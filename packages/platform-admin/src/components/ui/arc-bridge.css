@@ -24,9 +24,20 @@
 [data-rental-arc-action][data-button-danger]:active:not(:disabled) { border-color: var(--danger); background: var(--surface-muted); }
 .arc-copy-action button { border-radius: var(--rental-ui-radius-button, 18px); }
 [data-rental-arc-button][data-button-kind="link"] { padding-inline: var(--rental-control-padding-small); min-height: var(--rental-control-height-small); }
-[data-rental-arc-button][data-button-kind="link"]:not([data-button-danger]) { color: var(--accent); }
+[data-rental-arc-button][data-button-kind="link"]:not([data-button-danger]) { color: var(--accent-strong, var(--accent)); }
 :is(:root, .login-stage)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"] {
-  background: var(--accent); border-color: var(--accent); color: var(--accent-foreground);
+  background: var(--accent-solid, var(--accent)); border-color: var(--accent-solid, var(--accent)); color: var(--accent-solid-foreground, var(--accent-foreground));
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(:root, .login-stage)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"]:hover:not(:disabled) {
+    background: var(--accent-solid-hover, var(--accent-hover, var(--accent)));
+    border-color: var(--accent-solid-hover, var(--accent-hover, var(--accent)));
+    opacity: 1;
+  }
+  [data-rental-arc-button]:is([data-button-kind="default"], [data-button-kind="secondary"]):not([data-button-danger]):hover:not(:disabled),
+  [data-rental-arc-action][data-button-kind="secondary"]:not([data-button-danger]):hover:not(:disabled) {
+    border-color: var(--accent-border, var(--border-strong));
+  }
 }
 .arc-segmented-block > div { width: 100%; }
 /* Block sizing applies to the original inner track and options, not just its frame. */
@@ -55,10 +66,16 @@
   font-weight: var(--rental-choice-weight);
 }
 @media (hover: hover) and (pointer: fine) {
-  .rental-tabs > [data-overflow] [role="tab"]:hover:not(:disabled),
-  .arc-segmented [aria-pressed]:hover:not(:disabled),
-  .rental-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-disabled):hover .ant-tabs-tab-btn,
-  .arc-segmented.ant-segmented:not(.ant-segmented-disabled) .ant-segmented-item:not(.ant-segmented-item-disabled):hover { color: var(--rental-choice-text-selected); }
+  .rental-tabs > [data-overflow] [role="tab"]:not([data-state="active"]):hover:not(:disabled),
+  .arc-segmented [aria-pressed]:not([aria-pressed="true"]):hover:not(:disabled),
+  .rental-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-active):not(.ant-tabs-tab-disabled):hover .ant-tabs-tab-btn,
+  .arc-segmented.ant-segmented:not(.ant-segmented-disabled) .ant-segmented-item:not(.ant-segmented-item-selected):not(.ant-segmented-item-disabled):hover { color: var(--foreground); }
+}
+.rental-tabs > [data-overflow] [role="tab"][data-state="active"] [class*="selection"],
+.arc-segmented [aria-pressed="true"] [class*="selection"],
+.rental-tabs > [data-overflow] [class*="selection"],
+.arc-segmented [class*="selection"] {
+  border-color: var(--accent-border, var(--border));
 }
 .rental-arc-drawer { z-index: 920; }
 /* Radix tooltip portals must sit above both drawer and existing AntD modal layers. */
@@ -229,6 +246,12 @@
   .arc-animated-order-table th:nth-child(10), .arc-animated-order-table td:nth-child(10) { position: sticky; right: 0; z-index: 2; }
 }
 .arc-pagination { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; align-items: center; margin-top: 16px; }
+.arc-pagination [aria-current="page"] { color: var(--accent-strong, var(--foreground)); font-weight: 600; }
+.arc-pagination [class*="mark"],
+.arc-pagination nav:not([data-mark-ready]) [aria-current="page"] {
+  border-color: var(--accent-border, var(--border));
+  background: var(--accent-subtle, var(--surface));
+}
 .arc-pagination-main { display: flex; flex-direction: row; align-items: center; gap: 12px; }
 .arc-pagination-summary { font-size: var(--text-xs); color: var(--text-muted); }
 /* This size selector shows the selection in its trigger, not with a checkmark.
@@ -257,6 +280,39 @@
 .login-preview-viewport { overflow: visible; min-width: 0; padding: 6px; margin: -6px; }
 :root .rental-toast-viewport { z-index: 1300; }
 .arc-alert-actions { margin-top: var(--space-3); }
+/* Soft tinted semantic callouts, keeping page/card surfaces neutral while giving alerts crisp hierarchy. */
+.arc-alert-tone-info {
+  background: color-mix(in oklab, var(--rental-status-info-ink) 6%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-info-ink) 22%, var(--border)) !important;
+}
+.arc-alert-tone-success {
+  background: color-mix(in oklab, var(--rental-status-success-ink) 6%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-success-ink) 22%, var(--border)) !important;
+}
+.arc-alert-tone-warning {
+  background: color-mix(in oklab, var(--rental-status-warning-ink) 7%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-warning-ink) 26%, var(--border)) !important;
+}
+.arc-alert-tone-danger {
+  background: color-mix(in oklab, var(--rental-status-error-ink) 6%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-error-ink) 24%, var(--border)) !important;
+}
+:root[data-theme="dark"] .arc-alert-tone-info {
+  background: color-mix(in oklab, var(--rental-status-info-ink) 11%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-info-ink) 30%, var(--border)) !important;
+}
+:root[data-theme="dark"] .arc-alert-tone-success {
+  background: color-mix(in oklab, var(--rental-status-success-ink) 11%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-success-ink) 30%, var(--border)) !important;
+}
+:root[data-theme="dark"] .arc-alert-tone-warning {
+  background: color-mix(in oklab, var(--rental-status-warning-ink) 12%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-warning-ink) 32%, var(--border)) !important;
+}
+:root[data-theme="dark"] .arc-alert-tone-danger {
+  background: color-mix(in oklab, var(--rental-status-error-ink) 11%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--rental-status-error-ink) 30%, var(--border)) !important;
+}
 :is(.sider-nav, .sider-quick-nav) .arc-sidebar-menu:not(.ant-menu-inline-collapsed) .ant-menu-item {
   position: relative;
   isolation: isolate;

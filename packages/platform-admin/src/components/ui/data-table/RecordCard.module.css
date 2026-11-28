@@ -37,8 +37,8 @@
 .previewActions:empty, .context:empty, .footnote:empty { display: none; }
 .badge { display: inline-flex; gap: var(--space-1); align-items: center; max-width: 100%; padding: var(--space-1) var(--space-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--rental-ui-radius-control); color: var(--foreground); font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); font-weight: 500; }
 .badge[data-emphasis] { background: color-mix(in oklab, var(--warning) 10%, var(--surface)); border-color: color-mix(in oklab, var(--warning) 35%, var(--surface)); }
-.badge[data-tone="positive"] { color: var(--rental-status-success-ink); border-color: transparent; background: var(--rental-status-success-surface); }
-.badge[data-tone="accent"] { color: var(--rental-content-primary); border-color: transparent; background: var(--surface-muted); }
+.badge[data-tone="positive"] { color: var(--rental-status-success-ink); border-color: color-mix(in oklab, var(--rental-status-success-ink) 22%, transparent); background: var(--rental-status-success-surface); }
+.badge[data-tone="accent"] { color: var(--accent-strong, var(--rental-content-primary)); border-color: var(--accent-border, transparent); background: var(--accent-subtle, var(--surface-muted)); }
 .badge svg { width: var(--rental-icon-control-size); height: var(--rental-icon-control-size); stroke-width: var(--rental-icon-control-stroke); }
 .sheetMedia { margin-block: var(--space-2) var(--space-4); overflow: hidden; border-radius: var(--rental-ui-radius-container); }
 :global(body):has([data-record-card-preview-owner]) :global([data-list-selection-bar]) { visibility: hidden; pointer-events: none; }

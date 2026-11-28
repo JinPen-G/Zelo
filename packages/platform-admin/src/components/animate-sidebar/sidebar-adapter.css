@@ -78,18 +78,21 @@
   --rental-shell-muted: var(--text-muted);
   --rental-shell-border: var(--border);
   --rental-shell-field: var(--background);
-  --rental-shell-selected-icon: oklch(33% 0 0);
+  --rental-shell-selected-icon: var(--accent-strong);
   --rental-shell-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
-  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --rental-sidebar-selected-ink: var(--foreground);
+  --rental-sidebar-selected-bg: var(--accent-subtle);
+  --rental-sidebar-selected-ink: var(--accent-strong);
+  --rental-sidebar-selected-border: var(--accent-border);
 }
 :root[data-theme="dark"]:has(.app-frame-stage[data-tenant-console]) {
   --rental-sidebar-surface: var(--background);
   --rental-shell-panel: var(--surface);
   --rental-shell-field: color-mix(in oklab, var(--surface) 70%, var(--background));
-  --rental-shell-selected-icon: oklch(80% 0 0);
+  --rental-shell-selected-icon: var(--accent-strong);
   --rental-shell-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
-  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --rental-sidebar-selected-bg: var(--accent-subtle);
+  --rental-sidebar-selected-ink: var(--accent-strong);
+  --rental-sidebar-selected-border: var(--accent-border);
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors {
   --sidebar: var(--rental-sidebar-surface);
@@ -106,8 +109,12 @@
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) {
   color: var(--rental-shell-secondary);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]):is([data-active], :hover, :focus-visible) {
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]):is(:hover, :focus-visible) {
   color: var(--rental-shell-foreground);
+}
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
+  color: var(--rental-sidebar-selected-ink);
+  font-weight: 500;
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation [data-sidebar="menu-button"] > :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-muted);
@@ -134,7 +141,8 @@
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"][aria-current] {
   background: var(--rental-sidebar-selected-bg);
-  color: var(--rental-shell-foreground);
+  color: var(--rental-sidebar-selected-ink);
+  font-weight: 500;
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"] > span {
   color: inherit;
@@ -240,6 +248,7 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 /* One native controlled surface glides on selection; pointer/focus only gets neutral feedback. */
 .rental-sidebar-route-highlight {
   background: var(--rental-sidebar-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--rental-sidebar-selected-border, transparent);
   border-radius: var(--rental-ui-radius-button);
   pointer-events: none;
 }
@@ -247,6 +256,7 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 .rental-sidebar-colors :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
   background-color: transparent;
   color: var(--rental-sidebar-selected-ink);
+  font-weight: 500;
 }
 .rental-sidebar-colors :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] > svg { color: inherit; }
 

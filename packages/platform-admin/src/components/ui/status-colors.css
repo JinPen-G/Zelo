@@ -4,6 +4,7 @@ html[data-theme] .ant-tag[class]:not(.ant-tag-disabled) {
   color: var(--status-ink, var(--rental-status-neutral-ink));
   background: var(--status-surface, var(--rental-status-neutral-surface));
   border-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 18%, transparent);
   border-radius: var(--rental-table-status-radius-max);
   min-height: var(--rental-table-status-height);
   padding-inline: var(--space-2);
@@ -11,7 +12,16 @@ html[data-theme] .ant-tag[class]:not(.ant-tag-disabled) {
   font-weight: 500;
   line-height: calc(var(--rental-table-status-height) - 2px);
 }
-html[data-theme] .ant-tag:is(.ant-tag-success, .ant-tag-green, .ant-tag-cyan) { --status-ink: var(--rental-status-success-ink); --status-surface: var(--rental-status-success-surface); }
+html[data-theme] .ant-tag:is(.ant-tag-success, .ant-tag-green) { --status-ink: var(--rental-status-success-ink); --status-surface: var(--rental-status-success-surface); }
 html[data-theme] .ant-tag:is(.ant-tag-warning, .ant-tag-orange, .ant-tag-gold, .ant-tag-yellow, .ant-tag-volcano) { --status-ink: var(--rental-status-warning-ink); --status-surface: var(--rental-status-warning-surface); }
-html[data-theme] .ant-tag:is(.ant-tag-error, .ant-tag-red, .ant-tag-magenta) { --status-ink: var(--rental-status-error-ink); --status-surface: var(--rental-status-error-surface); }
-html[data-theme] .ant-tag:is(.ant-tag-processing, .ant-tag-blue, .ant-tag-geekblue, .ant-tag-purple) { --status-ink: var(--rental-status-info-ink); --status-surface: var(--rental-status-info-surface); }
+html[data-theme] .ant-tag:is(.ant-tag-error, .ant-tag-red) { --status-ink: var(--rental-status-error-ink); --status-surface: var(--rental-status-error-surface); }
+html[data-theme] .ant-tag:is(.ant-tag-processing, .ant-tag-blue) { --status-ink: var(--rental-status-info-ink); --status-surface: var(--rental-status-info-surface); }
+/* 扩展多色柔和分类标签（浅/深双模式独立校准），丰富列表维度辨识度而不喧宾夺主。 */
+html[data-theme="light"] .ant-tag.ant-tag-cyan { --status-ink: #0E7490; --status-surface: #ECFEFF; }
+html[data-theme="light"] .ant-tag:is(.ant-tag-magenta, .ant-tag-pink) { --status-ink: #BE185D; --status-surface: #FDF2F8; }
+html[data-theme="light"] .ant-tag.ant-tag-geekblue { --status-ink: #4338CA; --status-surface: #EEF2FF; }
+html[data-theme="light"] .ant-tag.ant-tag-purple { --status-ink: #6D28D9; --status-surface: #F5F3FF; }
+html[data-theme="dark"] .ant-tag.ant-tag-cyan { --status-ink: #67E8F9; --status-surface: #132F38; }
+html[data-theme="dark"] .ant-tag:is(.ant-tag-magenta, .ant-tag-pink) { --status-ink: #F9A8D4; --status-surface: #3B1A2D; }
+html[data-theme="dark"] .ant-tag.ant-tag-geekblue { --status-ink: #A5B4FC; --status-surface: #1E2247; }
+html[data-theme="dark"] .ant-tag.ant-tag-purple { --status-ink: #C4B5FD; --status-surface: #281E47; }
