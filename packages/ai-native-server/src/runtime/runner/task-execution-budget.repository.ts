@@ -235,19 +235,22 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, asy
 
   private fingerprint(input: AiTaskExecutionChargeRequest) { return requestFingerprint({ taskId: input.taskId, lease: input.lease, chargeId: input.chargeId, resource: input.resource, amount: input.amount.toString(), target: input.target }); }
 
-  private async mutate(value: AiTaskExecutionChargeRequest | { original: Pick<AiTaskExecutionSettlementRequest, 'taskId' | 'lease' | 'chargeId'> },
+  private async mutate(value: { charge: AiTaskExecutionChargeRequest } | { original: Pick<AiTaskExecutionSettlementRequest, 'taskId' | 'lease' | 'chargeId'> },
     action: 'reserve' | 'record' | 'reconcile' | 'unknown', evidence?: AiTaskExecutionChargeEvidence,
     expectedFingerprint?: string, recoveryTime = false) {
     const operation = recoveryTime ? 'recovery_time' : action === 'reserve' ? 'write' : this.settlementAccess;
     const prepare = async (native?: Tx) => {
-      const input = 'original' in value
-        ? await this.original((await this.access(value.original.taskId, value.original.lease, this.settlementAccess, native)).scopeId, value.original, native)
-        : value;
+      // Only the repository creates this envelope. Extra fields on a public
+      // reserve request cannot select an original charge or supply its fingerprint.
+      let input: AiTaskExecutionChargeRequest, originalFingerprint: string | undefined;
+      if ('original' in value) {
+        const saved = await this.original((await this.access(value.original.taskId, value.original.lease, this.settlementAccess, native)).scopeId, value.original, native);
+        input = saved; originalFingerprint = saved.persistedFingerprint;
+      } else input = value.charge;
       validateLease(input.taskId, input.lease); validateResource(input.resource, input.amount);
       if (!id(input.chargeId, 36) || !input.target || !['run', 'step'].includes(input.target.kind)) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
       const observed = await this.accessAndPolicy(input.taskId, input.lease, operation, action !== 'reserve' || recoveryTime, native);
-      return { input, ...observed, expected: expectedFingerprint
-        ?? ('persistedFingerprint' in input ? input.persistedFingerprint : this.fingerprint(input)) };
+      return { input, ...observed, expected: expectedFingerprint ?? originalFingerprint ?? this.fingerprint(input) };
     };
     // Each settlement still reads its own external evidence FIRST, then both
     // original access checks and saved charge/policy in one bounded read Native.
@@ -492,7 +495,7 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
     }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
   }
 
-  async reserve(input: AiTaskExecutionChargeRequest) { return this.mutate(structuredClone(input), 'reserve'); }
+  async reserve(input: AiTaskExecutionChargeRequest) { return this.mutate({ charge: structuredClone(input) }, 'reserve'); }
 
   /** Only the original recovery meter may reserve its bounded local observation.
    * No Step, invocation, new policy or new resource ceiling can use this path. */
@@ -500,7 +503,7 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
     input = structuredClone(input);
     if (!this.nativeScope || !input?.lease || !isRecoveryTimeLease(input.lease) || input.resource !== 'active_ms' || input.target?.kind !== 'run')
       throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-    return this.mutate(input, 'reserve', undefined, this.fingerprint(input), true);
+    return this.mutate({ charge: input }, 'reserve', undefined, this.fingerprint(input), true);
   }
 
   /** One original step's base resources share admission, not a new allowance.
