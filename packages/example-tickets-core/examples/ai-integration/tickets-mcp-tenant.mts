@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, Logger, UnauthorizedException } from "@nestjs/common";
 import type { infer as ZodInfer } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PlatformAuthService, PlatformPrincipalAuthority } from "@rental-os/platform-server";
@@ -154,12 +154,17 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
   const projection = (grant: TicketsMcpGrant): CurrentOAuthGrant => ({ id: grant.id, subject: grant.subject, revision: grant.revision,
     clientId: grant.policy.clientId, resource: resource.href, scopes: [...grant.policy.scopes], expiresAt: grant.expiresAt });
   const grantForOAuth = async (native: Tx, id: string, signal: AbortSignal) => {
+    const started = performance.now();
     try { return await currentGrant(native, id, signal); }
     catch (error) {
       // 只有原权威明确拒绝才是无有效grant；数据/账/结构异常继续交原OAuth不可用分支。
       if (error instanceof ForbiddenException || error instanceof UnauthorizedException
         || error instanceof TicketsMcpError && error.kind === "denied"
         || error instanceof TicketError && ["denied", "not_found"].includes(error.code)) return undefined;
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      new Logger("TicketsMcp").warn(JSON.stringify({ event: "tickets-mcp-failure", action: "grant", phase: "current-authority",
+        cause: typeof code === "string" && ["P2010", "P2024", "P2028", "P2034", "core_unavailable"].includes(code) ? code : "unavailable",
+        elapsedMs: Math.ceil(performance.now() - started), cancelled: signal.aborted }));
       throw error;
     }
   };

@@ -3,6 +3,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { Logger } from "@nestjs/common";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
@@ -52,6 +53,22 @@ const outputSchemas: Readonly<{ get: JsonSchemaType; receipt: JsonSchemaType }> 
 export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant: TicketsMcpTenant; tickets: TicketsMcpBusiness; resource: string }) {
   input = { ...input, database: createTicketsMcpSqlDatabase(input.database) };
   const { tenant } = input;
+  const logger = new Logger("TicketsMcp");
+  const observed = async <T,>(phase: "publication" | "read-authority", work: () => Promise<T>): Promise<T> => {
+    const started = performance.now();
+    try { return await work(); }
+    catch (error) {
+      // The protocol deliberately folds internal failures into 503. Retain only
+      // the participant, finite driver/category code and duration for diagnosis.
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      const cause = error instanceof TicketsMcpError ? `tenant_${error.kind}`
+        : typeof code === "string" && ["P2010", "P2024", "P2028", "P2034", "core_unavailable"].includes(code) ? code
+        : error instanceof Error && error.name === "OriginalMcpReadBudgetError" && "kind" in error
+          && ["denied", "limit", "unknown"].includes(String(error.kind)) ? `budget_${error.kind}` : "unavailable";
+      logger.warn(JSON.stringify({ event: "tickets-mcp-failure", action: "read", phase, cause, elapsedMs: Math.ceil(performance.now() - started) }));
+      throw error;
+    }
+  };
   const access = createPersistentOAuthAccessReader({ enabled: true, resourceUrl: input.resource, allowedScopes: TICKETS_MCP_SCOPES }, tenant.access);
   const active = new AsyncLocalStorage<{ active: boolean; service: TicketsService; grant: TicketsMcpGrant;
     authorization: McpReadAuthorization; tool: Tool; inputHash: string }>();
@@ -114,12 +131,12 @@ export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant
     return captureOriginalMcpReadTarget(goal.target, call);
   } });
   const providers: Omit<McpReadTools, "tools"> = {
-    publication: { allows: (authorization, tool, signal) => tenant.store.transaction(async view => {
+    publication: { allows: (authorization, tool, signal) => observed("publication", () => tenant.store.transaction(async view => {
       const verified = await access.readIn(view, authorization.token, signal); sameAuthorization(authorization, verified.authorization);
       return tenant.withGrantIn(tenant.store.native(view), verified.grantId, async grant => grant.policy.fieldPolicy === "tickets-summary-v1"
         && grant.policy.scopes.includes(kind(tool.name) === "get" ? TICKETS_MCP_SCOPES[0] : TICKETS_MCP_SCOPES[1]), signal);
-    }, signal) },
-    authority: { withRead: (authorization, name, value, consume, signal) => tenant.store.transaction(async view => {
+    }, signal)) },
+    authority: { withRead: (authorization, name, value, consume, signal) => observed("read-authority", () => tenant.store.transaction(async view => {
       const tool = name as Tool; kind(tool); const command = TICKETS_HTTP[kind(tool)].params.parse(value);
       const verified = await access.readIn(view, authorization.token, signal); sameAuthorization(authorization, verified.authorization);
       const native = tenant.store.native(view);
@@ -131,7 +148,7 @@ export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant
         });
       }, signal);
       const after = await access.readIn(view, authorization.token, signal); if (!equal(after, verified)) throw new TicketsMcpError("denied"); return result;
-    }, signal) },
+    }, signal)) },
     accounting,
     release: { async project(authorization, name, value, signal) {
       const entry = current(); live(signal);

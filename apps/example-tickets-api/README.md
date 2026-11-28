@@ -85,6 +85,8 @@ SaaS管理员沿同源OpenAPI的`/api/cores/example-tickets/mcp-clients/{read,sa
 
 普通工单的准入按清单读取平台、本Core及其正式数据依赖；AI权威另在自己的每次原事务边界完整核平台、公共AI数据及能力声明的Core前置，不额外扫描无依赖工单表。组合预检仍读取全部所选能力。这只减少无依赖表的重复物理扫描，不缓存就绪观察、权限或迁移结果；MCP选装包声明了MCP依赖，工单准入也必须读取该能力。
 
+同一真实 Native 事务内，[物理观察适配](src/physical-observation.ts)先以零行 SELECT 取得所选实际表的事务期元数据锁，再复用该事务已经取得的完整结构观察。MySQL 在事务结束前禁止这些表的并发 DDL；新事务和根 Client 每次重新观察。原 `_prisma_migrations`、身份、授权、政策和业务依据仍由原权威逐次读取，不缓存 ready 或放宽原准备计时／事务超时。此适配只接静态数据计划的结构查询，不接受请求提供的 SQL 或表名。
+
 固定源码先用[公共AI准备器](../../scripts/prepare-platform-public-ai.cjs)取得同源SDK、公共数据包和零Core+AI锁。选用者在自己的独占构建目录供给该SDK，按它的组合schema生成本宿主唯一Client，再构建本包与工单AI包。原公共`apps/platform-api/prisma/schema.prisma`保留，不能用组合schema覆盖公共基线。工单`build:ai`明确使用`apps/platform-api/generated/client`；不生成另一Client或依赖其他工作树的产物。
 
 完整工单AI标准包经过原`prepare-install`与`check`后，使用新的正式准备入口。命令均在同一固定源码根执行，下列四个参数必须改为实际绝对路径。
@@ -114,7 +116,7 @@ node scripts/package-platform-host.cjs --host example-tickets-ai \
 
 运行包入口为`apps/example-tickets-api/dist-ai/ai-main.mjs`，`CORE_DEPLOYMENT_LOCK`指向包内`apps/platform-api/prisma-deployment/core.deployment.lock.json`，`PLATFORM_AI_DATA_PACKAGE_DIR`指向包内`data-capabilities/ai-native`；Dockerfile已设置后两项。取得包管理当前材料还须沿上文登记同一底座归档与引用，不用运行收据代替标准包。MCP独立使用tenant参加者，内置AI证据不冒充MCP验收。
 
-AI宿主的失败日志仅记录固定动作、阶段及允许的错误码；连接等待、事务超时或写冲突可另记录`P2024`、`P2028`、`P2034`及对应的操作种类、模型表名、事务标记和耗时。事务过期时只提取驱动给出的时限与经过毫秒数。MCP控制面记录请求/响应阶段及tenant、注册表、合同或存储错误分类。日志不包含SQL、参数、身份、正文或完整异常，也不能证明事务已回滚。收到`AI_RESULT_UNKNOWN`或`MCP_RESULT_UNKNOWN`仍保留原任务和操作键，沿原结果入口核对，不重新准备或执行。
+AI宿主的失败日志仅记录固定动作、阶段及允许的错误码；连接等待、事务超时或写冲突可另记录`P2024`、`P2028`、`P2034`及对应的操作种类、模型表名、事务标记和耗时。事务过期时只提取驱动给出的时限与经过毫秒数。MCP控制面记录请求/响应阶段及tenant、注册表、合同或存储错误分类；协议读取另记录当前 grant、发布及读取参加者的固定分类与经过毫秒数，便于定位协议折叠的不可用。日志不包含SQL、参数、身份、正文或完整异常，也不能证明事务已回滚。收到`AI_RESULT_UNKNOWN`或`MCP_RESULT_UNKNOWN`仍保留原任务和操作键，沿原结果入口核对，不重新准备或执行。
 
 ## 独立后端运行包
 
