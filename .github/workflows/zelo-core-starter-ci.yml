@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, codex/productization-core-dev]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -320,15 +320,15 @@ jobs:
           }
           console.log('API持久重启后条目修订与原操作回执保持');
           NODE
-      - name: 固定公共AI材料与工单AI标准包
-        id: tickets-ai-materials
+      - name: 固定公共AI零Core工作台材料
+        id: public-agent-materials
         working-directory: ${{ env.CI_DIR }}/source
         shell: bash
         run: |
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$CI_DIR"
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
-          mkdir "$task/offline-ai" "$task/public-ai" "$task/prepared-ai"
+          mkdir "$task/offline-ai" "$task/public-ai"
           (
             export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
             export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/offline-ai/audit.log"
@@ -339,6 +339,15 @@ jobs:
             test ! -e "$AI_OFFLINE_AUDIT"
           )
           tar -xzf "$task/public-ai.tgz" -C "$task/public-ai"
+      - name: 固定工单AI标准包与运行材料
+        id: tickets-ai-materials
+        if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          mkdir "$task/prepared-ai"
           # 消费正式准备器的同次SDK字节；没有跨工作树链接、私有资料或第二套依赖。
           test ! -e packages/ai-native-server/dist
           test ! -e packages/ai-native-data/dist
@@ -650,7 +659,7 @@ jobs:
           } finally { await driver(session, undefined, 'DELETE'); }
           NODE
       - name: 公共AI零Core工作台与原会话冒烟
-        if: ${{ !cancelled() && steps.tickets-ai-materials.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
         working-directory: ${{ env.CI_DIR }}/public-ai
         shell: bash
         run: |
@@ -815,7 +824,7 @@ jobs:
           finally { if (session) await driver(session, undefined, 'DELETE'); }
           NODE
       - name: 保留公共工作台必要页面证据
-        if: ${{ !cancelled() && steps.tickets-ai-materials.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: public-agent-browser
