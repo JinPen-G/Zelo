@@ -7,13 +7,14 @@ import { TicketsAiRunCommandSchema } from "@rental-os/example-tickets-core/ai-ht
 import { createPersistentAiTaskRunner, snapshotAiTaskRunnerClaimLease,
   type AiTaskRunnerLease, type AiTaskPreparationTicket, type AiTaskRunnerOverheadTicket } from "@rental-os/platform-server/ai-runtime";
 import { createPublicAiTaskMeasuredRunnerPorts } from "@rental-os/ai-native-server/task-measured-effects";
+import type { AiTaskExecutionScopeSource } from "@rental-os/ai-native-server/task-resource-ledger";
 import { createPublicAiTaskTransitions, createPublicAiTaskRunnerOutcomePort } from "@rental-os/ai-native-server/task-transitions";
 import { createPublicAiTaskSteps, createPublicAiTaskRunnerStepPorts, type AiStepTransitionAuthority,
   type AiTaskRunnerRepositoryCommandFactory } from "@rental-os/ai-native-server/task-steps";
 import type { createPublicAiTaskPersistence } from "@rental-os/ai-native-server/task-persistence";
 import type { AiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
 import { createTicketsStartExecutor, createTicketsStartSource } from "./tickets-start.mjs";
-import { TicketsAiAuthority, TicketsAiSceneError, TicketsAiUnknownError, type TicketsBoundAuthority } from "./tickets-authority.mjs";
+import { TicketsAiAuthority, TicketsAiSceneError, TicketsAiUnknownError, TICKETS_AI_TRANSACTION, type TicketsBoundAuthority } from "./tickets-authority.mjs";
 import type { createTicketsAiApprovals } from "./tickets-approval.mjs";
 import { createTicketsAiPlans, ticketsAiStep, ticketsAiAdmitsTool } from "./tickets-plan.mjs";
 
@@ -33,7 +34,16 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   const plans = createTicketsAiPlans({ database: db, scene, bound, transactions });
   const executor = createTicketsStartExecutor({ database: db, transactions, authority: bound.transaction,
     source: createTicketsStartSource({ database: db, bound, clock: scene.clock }), approvals: approvals.approvals, tickets: scene.tickets });
-  const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes: bound.resourceScopes, transactions,
+  const scopes: AiTaskExecutionScopeSource = { resolve(taskId, lease, purpose, native) {
+    if (native) return bound.resourceScopes.resolve(taskId, lease, purpose, native);
+    // 原根观察会反复解析身份；把这一轮观察交给同一正式授权Native，当前身份/政策仍逐次核对。
+    // 数据在事务进入和退出时完整复核，不复用跨事务结果，也不在已有Native内另等连接。
+    return once(() => db.$transaction(tx => transactions.withAiTaskTransaction(tx,
+      purpose === "write" ? { kind: "task", taskId }
+        : { kind: "task_control", taskId, ...(purpose === "recovery_time" ? { operation: "claim_recovery_run" as const } : {}) },
+      () => bound.resourceScopes.resolve(taskId, lease, purpose, tx)), TICKETS_AI_TRANSACTION));
+  } };
+  const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
     planAuthority: plans.authority, actions: bound.actions, execution: { authorize: taskId => bound.actions.resolve(taskId, "transition_task") },
     tools: executor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock });
   const steps = createPublicAiTaskSteps({ db, transactions, registration: plans.registration, transition: input.transition,

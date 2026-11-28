@@ -106,7 +106,7 @@ export function composeTicketsReads(
 | [tickets-publication.mts](tickets-publication.mts) | 沿正式租户配置事务显式发布唯一工具与累计资源限额；不创建默认额度/权益。政策修订CAS与原操作日志收据同事务，提交失应答保留原operationId。 |
 | [tickets-approval.mts](tickets-approval.mts) | 从已登记Step和持久原输入形成提案，调用原C05创建及人类决定仓储；页面只提交提案引用和已查看摘要，批准正文从原表重读。批准与工单执行是不同动作。 |
 | [tickets-plan.mts](tickets-plan.mts) | 原计划只含一个已发布工具，输入正文、Step指纹与普通操作键同源；在原计划保存事务中登记ActionInput，原输入、发布或权限变化均拒绝。 |
-| [tickets-runner.mts](tickets-runner.mts) | 原Task/Run提交、准备计量、Step登记及C05待批完成后释放租约；明确批准后由正式`continuePending`接续同一Run。中途不明只观察原任务，不新建任务或重放工具。 |
+| [tickets-runner.mts](tickets-runner.mts) | 原Task/Run提交、准备计量、Step登记及C05待批完成后释放租约；明确批准后由正式`continuePending`接续同一Run。资源根观察在一个正式授权Native内逐次核身份/政策，已有Native直接参加，进入和退出完整复核数据；不缓存跨事务观察。中途不明只观察原任务，不新建任务或重放工具。 |
 | [tickets-results.mts](tickets-results.mts) | 同一Task、原artifact、C05消费与精确工单收据一起核对；业务已提交与任务计量是否完整分别显示，不用工单收据补造丢失的计量事实。 |
 | [tickets-evidence.mts](tickets-evidence.mts) | 只读原计划/ActionInput、原计量artifact及三种业务资源、C05和精确业务收据；成功产生`core:example-tickets:ticket`及原修订快照。缺消费或完整计量不得声明提交，unknown只保留原证据。 |
 | [tickets-application.mts](tickets-application.mts) | 当前签名请求组合正式正文保护、tenant身份、工单Step证据与上述参加者，结束时关闭绑定。 |
