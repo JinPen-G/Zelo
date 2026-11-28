@@ -7,6 +7,7 @@ import { useAdminSession, type AdminRuntime } from "@rental-os/platform-admin/ru
 import { PageHeading, resolveAdminBrandName } from "@rental-os/platform-admin/shell";
 import { ActionButton, Alert, Button, Empty, Switch } from "@rental-os/platform-admin/ui";
 import { AI_CONVERSATION_DRAFT_VERSION as version } from "@rental-os/platform-contracts/ai-original-result";
+import { AI_TASK_TERMINAL_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
 import { AI_PUBLIC_TEXT_SCENE, AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
 import { createAiAdminHost, type AiAdminHost } from "./host";
 import { PublicWorkCenterSession, type WorkCenterFeedback } from "./work-center/session";
@@ -15,10 +16,11 @@ import styles from "./work-center/WorkCenter.module.css";
 
 const identity = (runtime: AdminRuntime) => JSON.stringify([runtime.getSession(), runtime.currentSessionEpoch()]);
 const id = () => crypto.randomUUID();
-const terminal = new Set(["succeeded", "failed", "cancelled", "partial_completed"]);
+const terminal = new Set<string>(AI_TASK_TERMINAL_STATUSES_DRAFT);
 const labels: Record<string, [string, string]> = {
   queued: ["待执行", "Queued"], running: ["运行中", "Running"], succeeded: ["已完成", "Completed"], failed: ["失败", "Failed"],
-  cancelled: ["已取消", "Cancelled"], partial_completed: ["部分完成", "Partially completed"], waiting_approval: ["待批准", "Awaiting approval"],
+  cancelled: ["已取消", "Cancelled"], partially_succeeded: ["部分完成", "Partially completed"], waiting_confirmation: ["待批准", "Awaiting approval"],
+  cancel_requested: ["取消待核对", "Cancellation requested"],
   waiting_input: ["待补充", "Awaiting input"], waiting_external: ["等待外部结果", "Awaiting external result"], unknown: ["结果待核对", "Result unknown"],
 };
 const errors: Record<Exclude<WorkCenterFeedback, "idle">, [string, string]> = {
