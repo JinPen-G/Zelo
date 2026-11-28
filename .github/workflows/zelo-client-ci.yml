@@ -678,6 +678,9 @@ jobs:
                 assert(await dom('return Object.keys(localStorage).every(key => !key.includes(":original:"))'));
                 grant = await manage('tenant-grants', saas.accessToken, { tenantId, state: 'enabled', expectedRevision: grant.revision, operationId: randomUUID() });
                 await click('刷新页面'); await text('cancelled');
+                // 原客户 auth 的同来源地址配额为 30 次/60 秒。取消恢复已完成后再进入下一组场景，
+                // 等待一个原窗口，避免自动化把完整复权链挤成突发；不捕获 429 重试或改变限流。
+                await new Promise(resolve => setTimeout(resolve, 60_000));
               } else {
                 await text(service.name);
                 const serviceLink = await dom('return [...document.querySelectorAll(".zc-items a")].find(e => e.innerText === arguments[0])', service.name);
