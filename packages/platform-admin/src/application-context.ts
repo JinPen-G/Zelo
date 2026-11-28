@@ -21,6 +21,8 @@ export interface PlatformAdminApplicationOptions {
   platformAiPage?: ComponentType;
   /** Optional tenant-only AI settings supplied by a public host; no Core or workspace capability. */
   tenantAiPage?: ComponentType;
+  /** 公共 AI 工作中心的显式装配。沿同一 Router/会话；不为 SaaS 身份创建租户范围。 */
+  agentPage?: ComponentType<PlatformAgentPageProps>;
   /** 所选 Core 的 SaaS 管理页；复用公共身份守卫，不要求租户业务分配或经营空间。 */
   saasPages?: readonly PlatformSaasPage[];
   /** 原公共页面的领域文案由 Core 提供，不改变路由、权限或数据范围。 */
@@ -49,6 +51,11 @@ export interface PlatformAdminApplicationOptions {
   getCoreContainer?: (coreId: string, pageId: string) => CoreScopeReference["container"];
   /** 宿主提供原页面图标，沿公共页头呈现，不改变页面准入。 */
   getCorePageIcon?: (coreId: string, pageId: string) => ReactNode;
+}
+export interface PlatformAgentPageProps {
+  conversationId?: string;
+  onConversationChange(id?: string): void;
+  onSettings(): void;
 }
 export interface PlatformSaasPage {
   path: `/platform/${string}`;

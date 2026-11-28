@@ -20,6 +20,9 @@
       "deployment": [
         "dist/deployment.d.ts"
       ],
+      "phased-installation": [
+        "dist/phased-installation.d.ts"
+      ],
       "prisma": [
         "dist/prisma.d.ts"
       ],
@@ -28,6 +31,9 @@
       ],
       "development": [
         "dist/development.d.ts"
+      ],
+      "scaffold": [
+        "dist/scaffold.d.ts"
       ],
       "github-repository": [
         "dist/github-repository.d.ts"
@@ -67,6 +73,10 @@
       "types": "./dist/deployment.d.ts",
       "default": "./dist/deployment.js"
     },
+    "./phased-installation": {
+      "types": "./dist/phased-installation.d.ts",
+      "default": "./dist/phased-installation.js"
+    },
     "./prisma": {
       "types": "./dist/prisma.d.ts",
       "default": "./dist/prisma.js"
@@ -78,6 +88,10 @@
     "./development": {
       "types": "./dist/development.d.ts",
       "default": "./dist/development.js"
+    },
+    "./scaffold": {
+      "types": "./dist/scaffold.d.ts",
+      "default": "./dist/scaffold.js"
     },
     "./github-repository": {
       "types": "./dist/github-repository.d.ts",
@@ -105,6 +119,7 @@
     "lint": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/core-contracts.test.cjs",
     "check": "node dist/check.js",
+    "create": "node dist/create.js",
     "capabilities": "node dist/capabilities.js",
     "export:platform": "node dist/export-platform.js"
   },

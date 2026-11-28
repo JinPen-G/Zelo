@@ -23,7 +23,7 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nat
 
 ## 五步快速接入
 
-准备 Node.js 22 LTS、npm 锁定依赖和独立 MySQL 开发库，环境配置见[根 README](../../README.md#本地运行)。默认无Core的[API宿主](../../apps/platform-api/README.md)和[后台宿主](../../apps/platform-admin/README.md)提供公共框架。先[取得固定工单示例](#取得固定工单示例)，再按下面五步开发，运行前置沿各宿主说明准备。
+准备 Node.js 22 LTS、npm 锁定依赖和独立 MySQL 开发库，环境配置见[根 README](../../README.md#本地运行)。默认无Core的[API宿主](../../apps/platform-api/README.md)和[后台宿主](../../apps/platform-admin/README.md)提供公共框架。[安全生成命令](#安全生成最小-core)会创建含持久化 API、页面和宿主材料的本人条目 Core；也可[取得固定工单示例](#取得固定工单示例)参考其他业务。运行前置沿各宿主说明准备。
 
 1. **从最小Core确定业务和标识。** 以工单包为参考，在自己的Core中实现实体、状态、校验和存储。维护[业务合同](../example-tickets-core/src/contracts.ts)、[清单](../example-tickets-core/src/manifest.ts)及[独立迁移](../example-tickets-core/migrations/001-tickets.sql)，更换Core ID、名称、版本和业务字段。Core自行选择租户或自己的容器范围；会员、库存、金额等领域规则由业务决定。清单使用本文的唯一schema，固定声明来源、兼容范围、权限、入口和数据版本。
 2. **提供同源服务与API。** 参考[服务](../example-tickets-core/src/service.ts)、[HTTP合同](../example-tickets-core/src/http.ts)、[服务端贡献](../example-tickets-core/src/server.ts)和[Nest适配](../example-tickets-core/src/nest.ts)。复用公共当前身份、Core授权与成员范围，业务再校验角色、对象及提交条件；OpenAPI从同一请求/响应schema生成。Core可以省略AI贡献，普通业务仍按原权限工作。
@@ -64,6 +64,43 @@ AI工具可选，不提供时不要扫描API或数据库自行补工具。
 ### 快速路径之外按需查阅
 
 查功能从下方能力索引开始；查字段和注册规则沿正式源码；查宿主、数据或界面分别看对应模块README。后续章节提供包检查、服务端/HTTP/页面贡献、独立更新和GitHub发现的详细参考。
+
+## 安全生成最小 Core
+
+在固定公开底座工作区准备同版开发依赖并构建本包后，可直接使用包内命令。`platform-source.json` 是显式提供的来源 JSON，包含 `repository` 和 40 位小写 `commit`；官方底座的稳定来源使用 `https://github.com/JinPen-G/Nativark`。Git 工作区须位于该提交，接入合同、根锁与共用 TS 配置没有未提交差异；公开底座归档则按原 `platform.source.json` 回执核来源和合同文件摘要。命令不访问网络。
+
+```sh
+npm run build -w @rental-os/core-contracts
+node packages/core-contracts/dist/create.js --workspace . --target packages/acme-notes-core --id acme-notes --package @acme/notes-core --platform-source platform-source.json
+```
+
+也可从包脚本运行：`npm run create -w @rental-os/core-contracts -- --workspace ../.. --target packages/acme-notes-core --id acme-notes --package @acme/notes-core --platform-source <来源JSON绝对路径>`。npm 在包目录执行脚本，路径按该目录解释。`--help` 显示同一用法；成功 stdout 为 `created` JSON，包含真实目标、文件集合及命名空间；失败退出 1，并给出文件、字段及修复方向。
+
+生成器只在所选工作区的 `packages/<新目录>` 写入模板，目标须不存在或为空的普通目录。目录名使用小写字母、数字和单个连字符；包名采用小写 `name` 或 `@scope/name`，不使用范围/版本后缀。Core ID 沿正式 schema，并限定派生 MySQL 表名及约束名不超过 64 字符（当前模板的 Core ID 最多 44 字符）。目标或其父路径经过链接、存在同名 npm 包/已登记 Core、已有未装配的同 ID 模板时，均拒绝生成。
+
+| 命名空间 | `acme-notes` 的生成结果 |
+| --- | --- |
+| HTTP | `/api/cores/acme-notes/items` |
+| 精确权限 | `acme-notes:item:read`、`acme-notes:item:create`、`acme-notes:item:update`、`acme-notes:item:archive` |
+| OpenAPI | `acme-notes.list.Response` |
+| 原迁移账名称 | `core.acme-notes.items.initial` |
+| MySQL 表 | `core_acme_notes_items`、`core_acme_notes_locks`、`core_acme_notes_operations` |
+
+同一工作区的生成操作使用 `packages/.core-scaffold.lock` 独占锁。常规失败只回退本次创建的文件和目录，保留调用方原有空目录；崩溃遗留锁须核定原操作已退出后处理，命令不自动抢占、重命名或覆盖已有成果。冲突检查读取正式 workspace 能力目录以及 `packages/`、`apps/` 的直接子包，未知动态身份须先在所属 Core 的正式清单中明确，不把生成器当作全局 Core 名称注册中心。
+
+产物包含业务 schema、参数化 MySQL 读写与原操作回执、原平台身份/Core/成员/审计接入、同源 Nest HTTP/OpenAPI、四页后台、清单、独立 SQL、标准打包及部署准备命令，以及 API/Web 显式宿主材料。业务只读写本租户当前成员创建的条目，编辑和归档检查修订号。未知写入结果保留原键，页面只查原回执；已确认提交后的刷新错误单独处理。模板没有账号、密钥、业务 Seed、默认角色授权或 AI 工具。
+
+`core.scaffold.json` 保存底座完整来源、七个公共 workspace 和外部依赖的精确版本，以及公开手册的 LF 文本摘要。公共包元数据与外部解析版本都核同一根锁；迁移继续核原字节。Core 自己的发行来源在提交实际源码后传给清单/打包入口，生成时不伪造发行 SHA。
+
+生成器与生成清单共同支持底座 `>=0.2.2 <0.4.0`、Core 合同 `>=0.1.1 <0.2.0`；0.3 系列新增安装工具仍沿用这些公共接点及原迁移。范围只声明兼容，实际包与宿主必须固定到同一来源并完成下述检查；0.4 及以后继续拒绝，须另核合同与运行组合。含 Core 的数据计划由生成宿主准备，不套用零 Core 安装/升级计划。
+
+生成后按本 Core README 显式加入所选底座 workspace、核对锁并准备开发依赖。公共包使用所选固定底座的同名 workspace，不能把版本号当作 npm 公网发行。生成器不改根 package/lock，不复制底座或作者环境，也不安装依赖。标准包仍复用 `corePackageFiles`、`inspectCorePackageFiles`、`renderCoreGuide`、`createCoreArchive` 及原 `check`/`prepare-install`；部署准备复用原 `createCoreMigrationDeployment`，只产生 pending 材料。
+
+Node 开发调用使用 `@rental-os/core-contracts/scaffold` 的 `createCoreProject` 与 `CoreScaffoldOptionsSchema`，该出口需要本包的 TypeScript 开发依赖供现有能力索引使用，公共运行时总出口不加载生成器。[生成实现](src/scaffold.ts) · [CLI](src/create.ts) · [最小模板](templates/minimal/README.md.tpl)
+
+生成 README 给出开发构建、固定标准包、干净公开宿主准备、组合迁移、初始化、两端启动、显式准入/授权/绑定及停用/重开的步骤，也包含只改 Core 的“说明包含”筛选扩展。API 与 Web 在启动/构建前核同一个标准包和部署锁；实际迁移账/结构通过原观察器读取，权限目录登记不会授予角色，停止时等待原在途事务再断开唯一数据库。生成、编译、静态包检查与注册分别有自己的结果，真实持久化、页面、授权拒绝与生命周期仍须在获准环境核收。
+
+[生成 Core CI](../../.github/workflows/zelo-core-starter-ci.yml)给出可复现的完整命令：从固定公开源码归档生成、按本 Core README 扩展、制作/准备标准包，再用独占 MySQL 和临时身份运行正式 API/后台。它复用镜像预装的 Chrome/ChromeDriver 做必要页面操作，保留 HTTP 权限拒绝及停用/重开和进程重启回读；不连接部署者已有数据库、不携带真实供应商凭据，任务材料退出时清理。生成的临时 Core Git 提交仅用于 CI，不是可下载的公开发行。
 
 ## 取得固定工单示例
 
@@ -492,7 +529,7 @@ node packages/core-contracts/dist/prepare-install.js <Core包.tgz> <SHA256> <既
 
 Core 作者先按前面的命令生成标准包，文件命名为 `<Core ID>-<版本>.tgz`，例如 `example-tickets-0.1.1.tgz`。在公开仓库创建 `v0.1.1` Tag 和非预发行 Release，将这个包作为 Release 资产上传。同仓多个 Core 使用 `example-tickets/v0.1.1` 形式的独立 Tag；清单中的 `source.repository` 和 `source.commit` 对应该仓库和 Tag 实际指向的提交。包内清单可在构建阶段注入固定来源，避免用未提交工作区或 `target_commitish` 的分支名替代提交。
 
-部署者先读取选定发行，将输出 JSON 保存为一份固定来源记录。下面的命令显式访问公开 GitHub，无需本机 Key；首版不读取环境变量或 Git 凭据来访问私有仓库。
+部署者先读取选定发行，将输出 JSON 保存为一份固定来源记录。下面的命令显式访问公开 GitHub，无需本机 Key；命令不读取环境变量或 Git 凭据来访问私有仓库。
 
 ```sh
 node packages/core-contracts/dist/github-release.js inspect <owner/repo> <Core ID> <版本> [Tag]
@@ -511,6 +548,24 @@ node packages/core-contracts/dist/github-release.js prepare <固定Release JSON>
 Node专用出口 `@rental-os/core-contracts/github` 提供 `inspectGitHubCoreRelease`、`prepareGitHubCoreRelease` 及两份输入 schema。两条命令成功退出0，失败退出1；成功stdout只有JSON，失败stderr不包含响应正文、签名下载URL或凭据。下载有时间/大小上限，仅跟随GitHub受支持的HTTPS资产地址，失败没有落地半包。固定内容的检查不证明发布者或代码已经审核。
 
 仓库可添加 `zelo-core` Topic 供发现入口检索。Topic 不发布版本、不安装也不授权。GitHub 行为依据[按 Tag 读取 Release](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name)、[资产与摘要](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)、[读取引用](https://docs.github.com/en/rest/git/refs#get-a-reference)和[附注 Tag](https://docs.github.com/en/rest/git/tags#get-a-tag)。
+
+### 私有固定发行的服务端合同
+
+私有来源只支持 GitHub.com 上显式选定的固定 Release 资产，不参加公开 Topic 或仓库清单发现。`GitHubCoreReleaseSelectionSchema` 可显式携带 `visibility: "private"`；对应 pin 必须同时带 GitHub 实际数字 `repositoryId`。省略这两个字段仍是原公开 pin，原公开引用与摘要不变。私有仓库更名、转移、ID、Tag、提交或资产变化须停止并重新核定，不沿公开 Rental 更名特例放行。
+
+服务端调用 `inspectGitHubCoreRelease(selection, fetcher, credential)`、`downloadGitHubCoreRelease(pin, fetcher, credential)` 或 `verifyGitHubCoreRelease(pin, fetcher, credential)`。`credential` 为仅在服务端瞬时使用的 `{ repository, token }`，必须由宿主先核当前 SaaS 管理身份、已启用的加密来源配置和允许仓库范围。它不属于 pin、清单、原候选、锁或浏览器响应。合同层不读取本机环境、Git 凭据或用户登录信息；缺显式凭据时私有读取返回 `source_denied`。
+
+凭据输入复用 `GitHubPrivateTokenSchema`，有界接受最长 4096 字符的 opaque 或 JWT 格式，拒绝空白和控制字符，不按长度认定真实权限。GitHub 的新安装 token 是带 `ghs_` 前缀、包含两个点号的 JWT，约 520 字符；到期、组织批准和仓库权限仍由远端实际请求确认。本工具不解析或代发安装 token，也不自动续期；管理员可轮换已获权的细粒度 PAT 或安装 token，过期即停止新获取。格式依据见 [GitHub 官方变更说明](https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header)。
+
+私有读取在固定仓库 API 路径核 `private: true`、未归档、规范名称与实际 ID，再按原 Tag 解引用、Release/资产 ID、长度、SHA-256 和包内来源逐项核验。Bearer 只出现在该仓库首次 `https://api.github.com/repos/<owner>/<repo>/…` 请求。元数据跳转拒绝；资产跳转仍限定原 GitHub HTTPS 主机，所有后续跳转请求均不带 Authorization，即便跳回 API 同源也不重发凭据。异常不输出响应体、签名下载地址或秘密。
+
+`verifyGitHubCoreRelease` 只读当前远端权限与完整 pin，供缓存命中、候选及部署边界复用；验证成功不形成可长期复用的授权。宿主仍须在操作前后及原提交事务内核当前身份和来源配置修订。凭据轮换、停用、仓库移出范围或远端撤权后，缓存和原候选不能代替本次获取资格；已安装运行权、原收据、数据和租户/成员授权由各自原入口保持。此合同本身不提供通用部署执行器。
+
+### 开发者发行材料与许可边界
+
+每个标准 Core 包沿原 `pack`/`check` 入口交付：清单中的作者、许可、唯一 Core ID、版本、稳定来源与完整提交，明确的底座/合同/Node/能力兼容范围，完整入口及 OpenAPI、指南与公开 README、LICENSE、原 SQL 迁移和逐文件摘要。发行说明写清维护者、前置、升级步骤、数据变化与恢复限制；按本仓库[发行规则](../../AGENTS.md#release-workflow)保留 MIT 与第三方许可，不包含根私有 docs、凭据、依赖目录或维护者环境。已有迁移、Tag、资产不能回写，修复使用新版本。
+
+公开社区发现始终标记 `unreviewed`；摘要、固定来源和私有访问成功分别证明内容一致或本次可读取，不能自动变为可信作者或代码审查结论。可信来源需维护者另有明确审核依据。软件许可、部署安装权、租户 Core 使用权、成员分配与模型消费账分别核定：购买、私有 token、下载缓存或包已安装均不授予其他权限。商业 Core 可沿原许可声明和部署/租户/成员权限接点集成已批准政策；本期不实现计价、试用、期限、离线宽限、收费、市场或分账，缺商业授权依据不能补为允许。
 
 [官方 Rental Core](https://github.com/JinPen-G/Zelo-rental-core)可从 `JinPen-G/Zelo-rental-core` 或 `JinPen-G/nativark-rental-core` 读取。读取器核定两个地址在 GitHub 上均为同一未归档公开仓库（ID `1470386426`），才会用改名前的 `https://github.com/JinPen-G/nativark-rental-core` 作为固定发行来源；`v0.1.15` 也保留该来源。两个地址生成同一 pin，包内身份和历史安装锁按原值核对。仅认可该官方更名；其他仓库的重定向不会取得另一来源的发行身份。已有来源不同的安装仍遵守 `source_conflict`。
 
