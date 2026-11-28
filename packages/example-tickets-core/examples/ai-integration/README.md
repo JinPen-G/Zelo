@@ -2,7 +2,7 @@
 
 本目录提供两个 **MCP 只读适配**（当前可见工单、本人原收据），以及供原计量Runner登记的 **开始处理工单** 批准执行参加者。它们调用普通Core的同一`TicketsService`，复用[HTTP / Zod合同](../../src/http.ts)，不重写工单权限、状态转换或存储。普通Core无需导入本目录，也不需要模型或MCP。[普通业务与安装](../../README.md)
 
-内置任务已有显式`@rental-os/example-tickets-core/ai`请求端口和单独编译/标准包命令，尚未完成可选HTTP宿主的运行验收。内置AI与MCP分别接入、分别验收；参加者编译通过不代表真实数据库、OAuth或完整业务闭环已可用。
+内置任务使用显式`@rental-os/example-tickets-core/ai`请求端口、独立编译/标准包命令和[可选HTTP宿主](../../../../apps/example-tickets-api/README.md#可选工单ai宿主)。内置AI与MCP分别接入、分别验收；参加者编译通过不代表所选部署的数据库、OAuth或完整业务闭环已可用。
 
 ## 来源与使用条件
 
@@ -171,11 +171,11 @@ MCP的`/service`、`/persistent-oauth-authorization`、`/persistent-oauth-tokens
 
 同源`/mcp-http`出口只含浏览器DTO/路由/OpenAPI，不加载Node或MCP运行时。人工页面展示实际外发投影，明确同意/字段绑定/返回客户端分别执行；code和token不进入页面文本或存储。写请求关闭认证重发，原标记按会话与同意记录隔离；原结果不明时保留引用。一个写操作及其原结果回读结束前，其余写按钮同步禁用，避免下一动作被本地防重拦截而没有发送。SaaS注册、租户发布、个人同意、读取绑定四者分别核权，无默认许可。
 
-已核内存类型、标准包与选装SQL摘要/结构解析，以及参加者原生ESM组合加载及缺原身份拒绝。tenant MCP的真实数据库、OAuth往返与Chrome证据见下节；内置AI尚未完成运行验收，不声明A04完成。目录未发布的内置AI权益明确显示拒绝；原目录查询失败仍保持不可用，不用这一区分兜底其他异常。MCP限额耗尽、未发布和发布到期保留所属原因，其余缺失权威保持不可用。
+类型、标准包、选装SQL摘要/结构解析及原生ESM加载分别核对；数据库、OAuth往返与Chrome使用下节的正式运行入口取得证据。目录未发布的内置AI权益明确显示拒绝；原目录查询失败仍保持不可用，不用这一区分兜底其他异常。MCP限额耗尽、未发布和发布到期保留所属原因，其余缺失权威保持不可用。
 
 ## 必要验证与边界
 
-固定源码`3e6acd46e0d8355de4ff93c8c035bc83c20c1fe3`的[原独占CI运行46166122244](https://github.com/JinPen-G/Zelo/actions/runs/46166122244)中，tenant MCP步骤通过：正式包/同库、原登录及Chrome人工同意、字段审核和绑定、PKCE/OAuth换票、持久读取及原账、成员撤权、Core停用/重开、原20次累计额度与grant撤回。该路线未配置平台模型或AI权益，也未调用真实模型；job临时材料和容器清理成功。该运行整体因内置AI准备链失败而为failure，不能把MCP单项通过写成完整A04或整体CI通过。
+复用[生成Core与可选AI/MCP原CI](../../../../.github/workflows/zelo-core-starter-ci.yml)取得固定源码的独占MySQL/Chrome证据。工单AI步骤沿标准运行包、真实授权/发布、批准不执行、原Runner执行及收据、依据变化/撤权/累计限额拒绝、失应答回读和页面刷新验证；tenant MCP步骤分别核人工同意、字段审核和绑定、PKCE/OAuth、持久读取/原账、Core停用重开、原20次额度及grant撤回。公共AI零Core工作台另核原会话和Agent/Admin切换。每项以对应固定提交的实际步骤结果为准，不用整体中的单项成功替代其余链路。
 
 准备原锁对应的受管依赖后，可复用仓库内存类型入口；`--deps` 可指向明确的只读第三方依赖目录。源码和公共包出口始终取本工作树，不生成 Client / dist，也不连接数据库：
 
@@ -185,4 +185,4 @@ node scripts/check-selected-prisma-types.cjs --mode platform --config packages/m
 
 离线执行按 [原守卫](../../../../tests/fixtures/ai-native/prisma-offline-preload.cjs)设置 `DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline`，audit / TEMP / TMP / 缓存只写本树单一任务目录，结束后清理。这里的类型命令不代替正式包构建。原 [MCP 验证入口](../../../mcp-server/README.md#验证入口与证据范围)可核原注册及协议行为，不为本示例新增测试工程。
 
-内置AI还须取得批准依据变化、正式动作、撤权、原累计额度拒绝及unknown原收据的完整运行证据。MCP上述证据不覆盖模型或供应商、运行镜像、外网TLS和部署；类型检查、进程内替身冒烟和源码说明也不代替这些验证。
+上述CI不配置或调用真实模型，MCP纯读也不配置平台AI权益。模型或供应商、运行镜像、外网TLS及实际部署仍需各自获准环境的验证；类型检查、进程内替身冒烟和源码说明不能代替这些证据。失败时保留原引用和原账，只核对同键结果，不重放unknown。
