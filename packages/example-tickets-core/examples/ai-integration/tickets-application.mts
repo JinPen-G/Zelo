@@ -49,9 +49,18 @@ export function createTicketsAiRequests(input: {
     if (!Object.hasOwn(TICKETS_AI_INPUTS, action)) throw new TicketsAiSceneError("authority_unavailable");
     const command = TICKETS_AI_INPUTS[action].parse(value);
     const scene = new TicketsAiAuthority(db, input.tickets, input.subscriptions, signal, clock);
-    const bound = await createPublicTenantTaskAuthority({ db, auth: input.auth, principals: input.principals,
+    const originalAuthority = await createPublicTenantTaskAuthority({ db, auth: input.auth, principals: input.principals,
       creationPermission: "example-tickets:ticket:start", entryPermission: ticketsAiEntryPermission, clock,
       assertDataAvailable: input.assertDataAvailable, assertTaskAction: scene.assertTaskAction.bind(scene), assertReference: scene.assertReference.bind(scene) }).bind(request, signal);
+    // Root action observations also use one original Native: the public action
+    // checker re-reads identity/policy repeatedly. Separate autocommit schema
+    // scans at each read needlessly consume the original preparation interval.
+    // No authorization result survives this transaction; every public callback
+    // still repeats its complete original check, including delivery callbacks.
+    const bound: TicketsBoundAuthority = Object.freeze({ ...originalAuthority, actions: { resolve: (taskId, operation) =>
+      transactions.withAiTaskTransactionAuthority(originalAuthority.transaction, () => db.$transaction(tx =>
+        transactions.withAiTaskTransaction(tx, { kind: "task_control", taskId },
+          () => originalAuthority.actionOn(tx, taskId, operation)), TICKETS_AI_TRANSACTION)) } });
     try {
       const tasks = createPublicAiTaskPersistence({ db, actions: bound.actions, transactions, clock, creation: scene.creation(bound),
         creationReceipt: { async resolve(sceneCode, inputRef) {

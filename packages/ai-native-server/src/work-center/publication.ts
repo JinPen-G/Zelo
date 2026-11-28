@@ -28,7 +28,7 @@ export class WorkCenterPublication {
     private readonly conversations: WorkCenterConversations, private readonly clock: () => Date) {}
 
   async read() {
-    const owner = await this.conversations.current(), row = await policyRow(this.db, owner.scopeId);
+    const owner = await this.conversations.observeCurrent(), row = owner.scopeId === null ? null : await policyRow(this.db, owner.scopeId);
     await this.conversations.same(owner);
     return { policy: row && projection(row), execution: 'not_granted' as const };
   }
@@ -48,7 +48,8 @@ export class WorkCenterPublication {
   }
 
   async operation(operationKey: string) {
-    const owner = await this.conversations.current(), { prior } = await this.original(this.db, owner, operationKey);
+    const owner = await this.conversations.observeCurrent(), prior = owner.scopeId === null ? null
+      : (await this.original(this.db, { ...owner, scopeId: owner.scopeId }, operationKey)).prior;
     await this.conversations.same(owner);
     return prior ? { operationKey, status: 'observed' as const, policy: prior.savedPolicy, retryable: false as const }
       : { operationKey, status: 'not_observed' as const, policy: null, retryable: false as const, absence: 'not_proof_of_no_commit' as const };

@@ -638,7 +638,7 @@ jobs:
           npm run db:initialize
           node apps/platform-api/dist-ai/ai-main.js > "$task/public-agent-api.log" 2>&1 &
           api_pid=$!
-          trap 'kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} ${proxy_pid:+"$proxy_pid"} 2>/dev/null || true; wait || true' EXIT
+          trap 'result=$?; if ((result != 0)) && [[ -f "$task/public-agent-proxy.log" ]]; then cat "$task/public-agent-proxy.log"; fi; kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} ${proxy_pid:+"$proxy_pid"} 2>/dev/null || true; wait || true' EXIT
           # 只丢弃一次真实已提交create的响应；不伪造业务结果、不重复请求或调用模型。
           node --input-type=module - "$task" > "$task/public-agent-proxy.log" 2>&1 <<'NODE' &
           import { createServer, request } from 'node:http';
@@ -652,8 +652,15 @@ jobs:
               if (create && counts.creates === 1) {
                 const chunks = []; result.on('data', c => chunks.push(c)); result.on('end', () => {
                   const value = JSON.parse(Buffer.concat(chunks));
-                  if (result.statusCode === 200 && value.data?.status === 'observed') counts.committed++;
-                  writeFileSync(file, JSON.stringify(counts)); outgoing.destroy();
+                  const committed = result.statusCode === 200 && value.data?.status === 'observed';
+                  if (committed) counts.committed++;
+                  writeFileSync(file, JSON.stringify(counts));
+                  if (committed) outgoing.destroy();
+                  else {
+                    const code = ['AI_ACCESS_DENIED', 'AI_INVALID_INPUT', 'AI_RESULT_UNKNOWN', 'AI_RESOURCE_UNAVAILABLE', 'AI_REVISION_CONFLICT'].includes(value.code) ? value.code : 'unclassified';
+                    console.error(JSON.stringify({ event: 'public-agent-create-not-observed', status: result.statusCode, code }));
+                    outgoing.writeHead(result.statusCode, result.headers); outgoing.end(Buffer.concat(chunks));
+                  }
                 });
               } else { writeFileSync(file, JSON.stringify(counts)); outgoing.writeHead(result.statusCode, result.headers); result.pipe(outgoing); }
             });

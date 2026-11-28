@@ -60,14 +60,14 @@ export function createPublicAiWorkCenterRequests(dependencies: Dependencies): Wo
         const current = tenant(await authority.identities.resolve());
         if (caller.tenantId !== current.tenantId || caller.actorId !== current.ownerId) throw denied();
       };
-      const conversations = new WorkCenterConversations(db, authority, clock), initial = await conversations.current();
+      const conversations = new WorkCenterConversations(db, authority, clock), initial = await conversations.observeCurrent();
       const configuration = createPublicTenantInvocationConfiguration({ db, authority: authority.identities, secrets, authorize: check });
       const diagnostic = new WorkCenterDiagnostic(db, authority, configuration, mode === 'live' ? 'node_https' : 'mock', clock);
       const verify = diagnostic.verifyNative.bind(diagnostic);
       const tasks = createPublicAiTaskPersistence({ db, actions: authority.actions, transactions, clock,
         creation: taskAuthority.creation(conversations, authority, verify), creationReceipt: { async resolve(sceneCode, inputRef) {
           if (sceneCode !== SCENE) throw denied();
-          const context = await authority.identities.resolve(), { row } = await conversations.readOriginal(inputRef, db, initial);
+          const context = await authority.identities.resolve(), { row } = await conversations.readOriginal(inputRef, db);
           return { context, sceneCode, sceneVersion: SCENE_VERSION, inputRef: row.id, inputRevision: row.revision, inputHash: row.contentHash };
         } } });
       const results = createWorkCenterResultReaders({ db, authority, taskAuthority, conversations, diagnostic, tasks });
@@ -92,7 +92,7 @@ export function createPublicAiWorkCenterRequests(dependencies: Dependencies): Wo
           if (!observed?.task) throw new WorkCenterUnknownError();
           saved = observed.task;
         }
-        try { await authority.actions.resolve(saved.taskId, 'read_metadata'); await conversations.same(initial); }
+        try { await authority.actions.resolve(saved.taskId, 'read_metadata'); await conversations.same(turn.scope); }
         catch { throw new WorkCenterUnknownError(); }
         return { state: 'observed', creationKey: locator.creationKey, task: projected(saved), retryable: false, nextAction: 'read_original_task' };
       };

@@ -125,7 +125,8 @@ class TicketsAiController {
         const allowed = ["AI_RESULT_UNKNOWN", "AI_ACCESS_DENIED", "AI_RESOURCE_UNAVAILABLE", "AI_STORAGE_UNAVAILABLE",
           "AI_INVALID_INPUT", "AI_REVISION_CONFLICT", "AI_RUN_LIMIT", "P2024", "P2028", "P2034"];
         this.logger.warn(JSON.stringify({ event: "tickets-ai-failure", action, phase: error instanceof TicketsAiUnknownError ? error.phase ?? phase : phase,
-          cause: typeof cause === "string" && allowed.includes(cause) ? cause : "unclassified" }));
+          cause: typeof cause === "string" && allowed.includes(cause) ? cause : "unclassified",
+          ...(error instanceof TicketsAiUnknownError && error.timing ? error.timing : {}) }));
       }
       const code = error instanceof Error && "code" in error ? error.code : null;
       const safe = error instanceof TicketError ? error.code === "denied" || error.code === "not_found" ? "AI_ACCESS_DENIED" : "AI_PROPOSAL_STALE"
