@@ -112,7 +112,7 @@ node scripts/package-platform-host.cjs --host example-tickets-ai \
 
 运行包入口为`apps/example-tickets-api/dist-ai/ai-main.mjs`，`CORE_DEPLOYMENT_LOCK`指向包内`apps/platform-api/prisma-deployment/core.deployment.lock.json`，`PLATFORM_AI_DATA_PACKAGE_DIR`指向包内`data-capabilities/ai-native`；Dockerfile已设置后两项。取得包管理当前材料还须沿上文登记同一底座归档与引用，不用运行收据代替标准包。MCP独立使用tenant参加者，内置AI证据不冒充MCP验收。
 
-AI宿主的失败日志仅记录固定动作、阶段及允许的错误码；连接等待、事务超时或写冲突可另记录`P2024`、`P2028`、`P2034`。日志不包含SQL、参数、身份、正文或完整异常，也不能证明事务已回滚。收到`AI_RESULT_UNKNOWN`仍保留原任务和操作键，沿原结果入口核对，不重新准备或执行。
+AI宿主的失败日志仅记录固定动作、阶段及允许的错误码；连接等待、事务超时或写冲突可另记录`P2024`、`P2028`、`P2034`及对应的操作种类、模型表名、事务标记和耗时。事务过期时只提取驱动给出的时限与经过毫秒数。MCP控制面记录请求/响应阶段及tenant、注册表、合同或存储错误分类。日志不包含SQL、参数、身份、正文或完整异常，也不能证明事务已回滚。收到`AI_RESULT_UNKNOWN`或`MCP_RESULT_UNKNOWN`仍保留原任务和操作键，沿原结果入口核对，不重新准备或执行。
 
 ## 独立后端运行包
 

@@ -48,12 +48,19 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
             throw new Error("工单AI须与原Auth共用已选公共AI Client，不能使用另一连接池或普通平台Client");
           const logger = new Logger("TicketsAi");
           database.$use(async (parameters, next) => {
+            const started = performance.now();
             try { return await next(parameters); }
             catch (error) {
               // 公共仓储会将驱动失败折叠为unavailable；只保留有限码，不能输出SQL/参数/完整错误。
               const code = error instanceof Error && "code" in error ? error.code : undefined;
-              if (typeof code === "string" && ["P2024", "P2028", "P2034"].includes(code))
-                logger.warn(JSON.stringify({ event: "tickets-ai-storage-failure", cause: code }));
+              if (typeof code === "string" && ["P2024", "P2028", "P2034"].includes(code)) {
+                const detail = error instanceof Error && "meta" in error && error.meta && typeof error.meta === "object" && "error" in error.meta ? error.meta.error : undefined;
+                const expired = typeof detail === "string" && /timeout for this transaction was (\d+) ms, however (\d+) ms passed/u.exec(detail);
+                logger.warn(JSON.stringify({ event: "tickets-ai-storage-failure", cause: code,
+                  operation: parameters.action, model: parameters.model ?? null, inTransaction: parameters.runInTransaction,
+                  elapsedMs: Math.ceil(performance.now() - started),
+                  ...(expired ? { transactionTimeoutMs: Number(expired[1]), transactionElapsedMs: Number(expired[2]) } : {}) }));
+              }
               throw error;
             }
           });
