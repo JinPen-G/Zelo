@@ -34,7 +34,8 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
       const scope = { coreId: TICKETS_CORE_ID, tenantId: lease.principal.tenantId };
       const authorize = async () => {
         const user = await lease.revalidate();
-        if (user.isSaasAdmin || !hasPermission(user, request.permission)) throw new TicketError("denied", "当前账号缺少该工单操作权限");
+        if (user.isSaasAdmin || !hasPermission(user, request.permission)
+          || request.requiresRead && !hasPermission(user, "read")) throw new TicketError("denied", "当前账号缺少该工单操作权限");
         if (request.purpose === "business") {
           await access.requireMember(transaction, user, TICKETS_CORE_ID);
           await access.requireBusinessAdmission(transaction, TICKETS_CORE_ID);
@@ -54,7 +55,7 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
         await access.requireMember(transaction, assignee, TICKETS_CORE_ID);
       }
       return { tenantId: user.tenantId, userId: user.id, readAll: hasPermission(user, "read.all"),
-        canAssign: hasPermission(user, "assign"), authorizedAssigneeId: request.assigneeId,
+        canRead: hasPermission(user, "read"), canAssign: hasPermission(user, "assign"), authorizedAssigneeId: request.assigneeId,
         revalidate: async () => { await authorize(); } };
     },
     audit: (transaction, receipt) => input.audit.recordCoreBusinessReceipt(transaction, {

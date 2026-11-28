@@ -29,6 +29,8 @@ export interface TicketAccess {
   readonly userId: string;
   readonly readAll: boolean;
   readonly canAssign: boolean;
+  /** 原宿主的独立read权限投影；组合事实/收据读取缺此证据时拒绝。 */
+  readonly canRead?: boolean;
   /** 宿主在Core锁之前已核对并锁定的本租户、可使用本Core的受派成员。 */
   readonly authorizedAssigneeId?: string;
 }
@@ -37,6 +39,8 @@ export interface TicketExecutionRequest {
   permission: TicketPermission;
   purpose: "business" | "original_receipt";
   assigneeId?: string;
+  /** 同一次业务观察也返回原事实/收据时，原宿主在提交前一并复核read权。 */
+  requiresRead?: true;
 }
 export interface TicketExecution {
   /**
@@ -137,12 +141,13 @@ export class TicketsService {
   }
 
   /** 同一次受权观察读取开始动作的当前依据或精确原收据，不占用操作键。
-   * 已提交动作可解释事务结束前的状态前进；仍须当前start权、对象范围和同键同参。
+   * 已提交动作可解释事务结束前的状态前进；仍须当前start/read权、对象范围和同键同参。
    */
   readStartBasis(principal: CorePrincipal, input: unknown): Promise<
     { state: "prepared"; ticket: Ticket } | { state: "committed"; receipt: TicketReceipt }> {
     const parsed = ChangeTicketStateSchema.parse(input), fingerprint = changeFingerprint(principal, "start", parsed);
     return this.withAccess(principal, "start", async (store, access) => {
+      if (access.canRead !== true) throw new TicketError("denied", "缺少当前工单读取权限证据");
       const previous = await store.receipt(parsed.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint)
@@ -155,7 +160,7 @@ export class TicketsService {
       const ticket = this.visible(await store.find(parsed.ticketId), access);
       this.transitionable(ticket, access, parsed.expectedRevision, "open");
       return { state: "prepared", ticket };
-    });
+    }, undefined, "business", true);
   }
 
   close(principal: CorePrincipal, input: unknown): Promise<TicketReceipt> {
@@ -181,9 +186,9 @@ export class TicketsService {
 
   private withAccess<T>(principal: CorePrincipal, permission: TicketPermission,
     work: (repository: TicketRepository, access: TicketAccess) => Promise<T>, assigneeId?: string,
-    purpose: TicketExecutionRequest["purpose"] = "business"): Promise<T> {
+    purpose: TicketExecutionRequest["purpose"] = "business", requiresRead?: true): Promise<T> {
     if (principal.audience !== "operator") return Promise.reject(new TicketError("denied", "示范Core仅面向获权租户后台成员"));
-    return this.execution.run({ principal, permission, purpose, ...(assigneeId ? { assigneeId } : {}) }, (store, access) => {
+    return this.execution.run({ principal, permission, purpose, ...(assigneeId ? { assigneeId } : {}), ...(requiresRead ? { requiresRead } : {}) }, (store, access) => {
       if (access.tenantId !== principal.tenantId || access.userId !== principal.subjectId)
         throw new TicketError("denied", "工单事务身份与当前主体不一致");
       return work(store, access);
