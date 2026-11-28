@@ -18,4 +18,47 @@ SMTP配置复用同一表单与保存Promise；启用收信后才要求完整IMA
 
 [公共双语文案](messages.ts)由同一[语言Provider](../../app/locale.tsx)加载。原Rental中86项英文映射已迁入，原键和值保持；补齐18项供应商提示翻译。目录资源仍是原来源单份，公共组件仅适配现有主题和业务接口。
 
+## 服务识别图形的来源与许可
+
+[IntegrationProviderLogo](IntegrationProviderLogo.tsx)沿目录已有提供方配色呈现图形，颜色独立于账号主题。服务名称由同一条目的文字提供，SVG 隐藏于辅助技术，避免重复朗读。以下是所用开源图形的实际来源，不将开源集合中的品牌图形称为供应商官方资产或授权背书。
+
+| 条目 | 固定来源 | 使用方式 |
+| --- | --- | --- |
+| 阿里云短信、OSS | `@ant-design/icons-svg@4.5.0` 的 [AliyunOutlined](https://unpkg.com/@ant-design/icons-svg@4.5.0/lib/asn/AliyunOutlined.js) | 内联原 `viewBox` 和 `path`，仅适配尺寸、颜色及无障碍属性 |
+| 支付宝 | 同版本 [AlipayOutlined](https://unpkg.com/@ant-design/icons-svg@4.5.0/lib/asn/AlipayOutlined.js) | 内联原 `viewBox` 和 `path` |
+| 微信支付 | 同版本 [WechatFilled](https://unpkg.com/@ant-design/icons-svg@4.5.0/lib/asn/WechatFilled.js) | 使用微信品牌图形识别条目，不声称是微信支付专用官方标识 |
+| 腾讯云短信、COS | LobeHub `lobe-icons` 固定提交 `d832e82925e4cb01164d5b357ad7685853a0b3f8` 的 [TencentCloud/Mono](https://github.com/lobehub/lobe-icons/blob/d832e82925e4cb01164d5b357ad7685853a0b3f8/src/TencentCloud/components/Mono.tsx) | 内联原三条路径、`viewBox` 和填充规则，替换无可核来源的近似云图形；[MIT 许可](https://github.com/lobehub/lobe-icons/blob/d832e82925e4cb01164d5b357ad7685853a0b3f8/LICENSE) |
+| Stripe | 已有 `@hugeicons/core-free-icons@4.3.5` 的 `StripeIcon` | 经已有 `@hugeicons/react` 渲染，替换无可核来源的内联路径；保留依赖中的 [MIT 许可](https://unpkg.com/@hugeicons/core-free-icons@4.3.5/LICENSE.md)，Copyright (c) 2025 Hugeicons |
+| S3 compatible、SMTP | 本模块通用桶／信封图形 | 仅表示对象存储兼容协议和邮件协议，不使用 AWS 或特定邮件供应商品牌 |
+| 其他能力回退 | 已有 `lucide-react@1.49.0` 的 CreditCard、HardDrive、Mail、MessageSquare | 沿依赖 ISC 许可，用通用能力图形回退 |
+
+Ant Design 的三个路径与项目锁定的 `@ant-design/icons-svg@4.5.0` 发布内容逐字对应，发行与完整性由根锁文件固定，MIT 声明来自同源 `@ant-design/icons@6.3.2` 的 [LICENSE](https://unpkg.com/@ant-design/icons@6.3.2/LICENSE)。升级来源时应重新核对路径及许可，不能只改出处文字。
+
+以下 MIT 声明随本模块中的 Ant Design 和 LobeHub 内联路径保留；版权分别适用于各自图形，商标权仍归相应权利人：
+
+```text
+MIT License
+
+Ant Design 图形：Copyright (c) 2018-present Ant UED, https://xtech.antfin.com/
+LobeHub 图形：Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 验证优先使用公共包类型检查和服务端导读中的原定向用例。浏览器、真实HTTP/数据库和供应商连接需要各宿主的实际环境证据。
