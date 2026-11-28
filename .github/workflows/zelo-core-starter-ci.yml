@@ -407,7 +407,7 @@ jobs:
           finish_ai() {
             result=$?
             if [ "$result" -ne 0 ]; then
-              node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-ai-failure"[^\n]*\}/.exec(line);if(match)console.error(match[0]);}' "$task/tickets-ai-api.log" || true
+              node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-ai-(?:storage-)?failure"[^\n]*\}/.exec(line);if(match)console.error(match[0]);}' "$task/tickets-ai-api.log" || true
             fi
             kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} 2>/dev/null || true
             wait || true
@@ -632,22 +632,29 @@ jobs:
           npm run build:mcp -w @rental-os/example-tickets-core
           npm run build:mcp -w @rental-os/example-tickets-api
           mkdir "$task/mcp-data" "$task/prepared-mcp"
-          npm pack -w @rental-os/mcp-server --ignore-scripts --pack-destination "$task" > "$task/mcp-pack-name.txt"
+          npm pack -w @rental-os/mcp-server --ignore-scripts --json --pack-destination "$task" > "$task/mcp-pack.json"
           tar -xzf "$task/rental-os-mcp-server-0.1.2.tgz" --strip-components=1 -C "$task/mcp-data"
           node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
             "$task/platform-identity.json" "$task/tickets-mcp.tgz" > "$task/tickets-mcp-package.json"
           node --input-type=module - "$task" <<'NODE'
           import { readFileSync, writeFileSync } from 'node:fs';
           import { join } from 'node:path';
-          import { readCorePackageFiles } from '@rental-os/core-contracts/package';
           import { CORE_ARCHIVE_LIMITS } from '@rental-os/core-contracts/archive';
-          import { CoreDeploymentLockSchema, coreDeploymentHostVersions } from '@rental-os/core-contracts';
+          import { CoreDeploymentLockSchema, CorePackagePathSchema, coreDeploymentHostVersions } from '@rental-os/core-contracts';
+          import { readCorePackageOrdinaryFile } from '@rental-os/platform-core-host/core-package-preflight';
           import { createMcpDataRelease } from '@rental-os/mcp-server/data-capability';
           const task = process.argv[2], read = name => JSON.parse(readFileSync(join(task, name)));
           const source = { repository: 'https://github.com/JinPen-G/Zelo', commit: process.env.GITHUB_SHA };
-          writeFileSync(join(task, 'mcp-source.json'), JSON.stringify(source), { flag: 'wx' });
-          const files = readCorePackageFiles(join(task, 'mcp-data'), CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
+          const packed = read('mcp-pack.json'), files = new Map(); let total = 0;
+          if (packed.length !== 1 || packed[0].files.length > CORE_ARCHIVE_LIMITS.files) throw Error('MCP打包文件集合无效');
+          for (const item of packed[0].files) {
+            const file = CorePackagePathSchema.parse(item.path);
+            if (files.has(file)) throw Error('MCP打包路径重复');
+            const bytes = await readCorePackageOrdinaryFile(join(task, 'mcp-data', file), Math.min(CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes - total));
+            total += bytes.length; files.set(file, bytes);
+          }
           const release = createMcpDataRelease({ source, files });
+          writeFileSync(join(task, 'mcp-release.json'), JSON.stringify(release), { flag: 'wx' });
           const lock = CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: read('platform-release.json'), cores: [], dataCapabilities: [release] });
           writeFileSync(join(task, 'mcp-host.json'), JSON.stringify(coreDeploymentHostVersions(lock)), { flag: 'wx' });
           writeFileSync(join(task, 'tickets-mcp-config.json'), JSON.stringify({ enabled: true, origin: 'https://127.0.0.1:5194/',
@@ -657,7 +664,7 @@ jobs:
           node packages/core-contracts/dist/prepare-install.js "$task/tickets-mcp.tgz" "$core_hash" "$task/prepared-mcp" "$task/mcp-host.json" > "$task/tickets-mcp-prepared.json"
           selected=$(node -p "require(process.argv[1]).directory" "$task/tickets-mcp-prepared.json")
           node packages/core-contracts/dist/check.js "$selected" --host "$task/mcp-host.json" --json
-          node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs "$task/platform-release.json" "$task/mcp-source.json" \
+          node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs "$task/platform-release.json" "$task/mcp-release.json" \
             "$task/mcp-data" "$selected" "$PWD/apps/platform-api/prisma-deployment-tickets-mcp"
           tar -xzf "$task/tickets-mcp.tgz" -C packages/example-tickets-core
           export CORE_DEPLOYMENT_LOCK="$PWD/apps/platform-api/prisma-deployment-tickets-mcp/core.deployment.lock.json"

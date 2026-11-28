@@ -39,15 +39,17 @@ SaaS 的四组 Core 包管理 Controller 也从同一[应用工厂](src/assembly
 
 ## 工单MCP安装材料
 
-纯读取MCP使用独立选装包与公共Client，不需要AI数据模型、平台模型或云模型预算。先构建同一固定源码的公共/工单包与MCP 0.1.2包，再执行`npm run build:mcp -w @rental-os/example-tickets-core`和`npm run build:mcp -w @rental-os/example-tickets-api`。MCP完整材料须按其`package.json.files`和全部`dist`收集，保留原LICENSE/README/元数据与五份SQL；`createMcpDataRelease`会拒绝不完整、不同版本或摘要不符的材料，依赖安装目录不能冒充该材料包。
+纯读取MCP使用独立选装包与公共Client，不需要AI数据模型、平台模型或云模型预算。先构建同一固定源码的公共/工单包与MCP 0.1.2包，再执行`npm run build:mcp -w @rental-os/example-tickets-core`和`npm run build:mcp -w @rental-os/example-tickets-api`。MCP完整材料须按其`package.json.files`和全部`dist`收集，保留原LICENSE/README/元数据与五份SQL；`createMcpDataRelease({source, files})`会拒绝不完整、不同版本或摘要不符的材料。保存该正式出口返回的完整发行JSON，包含固定来源、全部文件摘要和能力包摘要；依赖安装目录不能冒充该材料包。
 
 ```sh
 npm run pack:core:mcp -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> <固定完整SHA> <底座来源JSON> <新工单MCP包.tgz>
 # 按正式prepare-install/check取得完整包目录后，五个参数均使用当前宿主内的绝对路径：
-node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs <底座发行JSON> <MCP固定来源JSON> <完整MCP包目录> <完整工单MCP包目录> <apps/platform-api下的新部署目录>
+node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs <底座发行JSON> <MCP固定发行JSON> <完整MCP包目录> <完整工单MCP包目录> <apps/platform-api下的新部署目录>
 ```
 
 [准备器](src/prepare-mcp-deployment.mts)复用正式包摘要、兼容及迁移生成入口，生成v1部署锁、同库公共14份/Core 2份/MCP 5份迁移和公共schema。工单MCP数据版为0.1.1，普通工单及内置AI候选保持原0.1.0；历史`001-tickets.sql`逐字不变。新增五表只互相引用，按Core迁移顺序执行，运行准入另核MCP能力的完整原账及物理观察。所有授权、发布、目标和绑定表初始为空，不seed角色或通配权限。
+
+MCP使用平台能力包的`readPlatformDataCapabilityPackage`逐项核发行材料，工单使用`readCorePackageFiles`核Core清单。MCP包没有`core.manifest.json`，不能给它调用Core专用读取器；仅有repository/commit的来源JSON也不能代替完整发行JSON。源码构建时可从`npm pack --ignore-scripts --json`取得完整文件表，对解包目录沿`readCorePackageOrdinaryFile`和原归档大小上限读取，再交`createMcpDataRelease`核定；[现有CI](../../.github/workflows/zelo-core-starter-ci.yml)包含同一公开流程。
 
 该入口只准备新目录，返回`prepared/deployment:pending`，不连接数据库或执行迁移。API、权限登记与后台核包都从同一部署锁取得能力版本。下方提供显式服务和人工页面步骤；真实OAuth与数据库仍须沿独占CI验收，安装材料准备通过不代表MCP已经可用。普通业务仍可独立运行。
 
@@ -107,6 +109,8 @@ node scripts/package-platform-host.cjs --host example-tickets-ai \
 ```
 
 运行包入口为`apps/example-tickets-api/dist-ai/ai-main.mjs`，`CORE_DEPLOYMENT_LOCK`指向包内`apps/platform-api/prisma-deployment/core.deployment.lock.json`，`PLATFORM_AI_DATA_PACKAGE_DIR`指向包内`data-capabilities/ai-native`；Dockerfile已设置后两项。取得包管理当前材料还须沿上文登记同一底座归档与引用，不用运行收据代替标准包。MCP独立使用tenant参加者，内置AI证据不冒充MCP验收。
+
+AI宿主的失败日志仅记录固定动作、阶段及允许的错误码；连接等待、事务超时或写冲突可另记录`P2024`、`P2028`、`P2034`。日志不包含SQL、参数、身份、正文或完整异常，也不能证明事务已回滚。收到`AI_RESULT_UNKNOWN`仍保留原任务和操作键，沿原结果入口核对，不重新准备或执行。
 
 ## 独立后端运行包
 

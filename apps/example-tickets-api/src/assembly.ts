@@ -52,7 +52,7 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
       cores: [{ coreId: manifest.id, ...(selected?.coreData ?? { data: manifest.data,
         migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
         readPhysical: readTicketsPhysicalData }) }], ...(selected ? { dataCapabilities: selected.data } : {}) });
-  const catalogueForTransaction = createCoreTransactionCatalogues((transaction: PublicDatabaseTransaction) =>
+  const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()],
       http: [http], observations: observation(transaction) }));
   const deploymentForTransaction = (transaction: PublicDatabaseTransaction): CoreDeploymentAvailability =>
@@ -72,11 +72,9 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
     tickets,
     // 此处固定为createCoreDeployedCatalogue的数据库级观察，第二参数不参与它的数据检查；不构造业务主体。
     requireCoreDataAvailable: (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
-      createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()], http: [http],
-        observations: observation(transaction) }).availability.requireAvailable(manifest.id, ""),
+      catalogueForTransaction(transaction).availability.requireAvailable(manifest.id, ""),
     requireDataCapabilityAvailable: (capabilityId: string, transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
-      createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()], http: [http],
-        observations: observation(transaction) }).requireDataCapabilityAvailable(capabilityId),
+      catalogueForTransaction(transaction).requireDataCapabilityAvailable(capabilityId),
     application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),
     packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
       ...options, deployment: options.deployment ?? sources.deployment, materials: options.materials ?? sources.materials,

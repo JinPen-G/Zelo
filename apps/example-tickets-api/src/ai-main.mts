@@ -4,7 +4,7 @@
 import "reflect-metadata";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Module } from "@nestjs/common";
+import { Logger, Module } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { CoreDeploymentLockSchema, checkPlatformDataCapabilities, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
@@ -46,6 +46,17 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
           if (database !== originalDatabase || delegates.some(name => !Object.hasOwn(database, name)
             || typeof Reflect.get(database, name)?.findFirst !== "function"))
             throw new Error("工单AI须与原Auth共用已选公共AI Client，不能使用另一连接池或普通平台Client");
+          const logger = new Logger("TicketsAi");
+          database.$use(async (parameters, next) => {
+            try { return await next(parameters); }
+            catch (error) {
+              // 公共仓储会将驱动失败折叠为unavailable；只保留有限码，不能输出SQL/参数/完整错误。
+              const code = error instanceof Error && "code" in error ? error.code : undefined;
+              if (typeof code === "string" && ["P2024", "P2028", "P2034"].includes(code))
+                logger.warn(JSON.stringify({ event: "tickets-ai-storage-failure", cause: code }));
+              throw error;
+            }
+          });
           return createTicketsAiRequests({ database, auth, secrets, subscriptions, tickets: assembly.tickets,
             principals: assembly.tickets.principals, assertDataAvailable: (tx: Pick<Prisma.TransactionClient, "$queryRaw">) =>
               assembly.requireDataCapabilityAvailable("ai-native", tx) });
