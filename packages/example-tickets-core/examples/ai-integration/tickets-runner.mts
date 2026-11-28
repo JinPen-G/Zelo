@@ -46,6 +46,10 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
     planAuthority: plans.authority, actions: bound.actions, execution: { authorize: taskId => bound.actions.resolve(taskId, "transition_task") },
     tools: executor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock });
+  // 原metadata仓储在同一Native前后重读read_metadata；退出后不保留授权结果。
+  // 仅本显式宿主选择该读口，Run领取/释放、业务及资源账仍用原写事务。
+  const runnerTasks = { ...measured.tasks, readMetadata: (taskId: string) => once(() => db.$transaction(
+    tx => measured.tasks.readMetadata(taskId, tx), { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 })) };
   const steps = createPublicAiTaskSteps({ db, transactions, registration: plans.registration, transition: input.transition,
     replay: { resolve: (command, tx) => tx ? bound.readActionOn(tx, command.taskId, "read_step_terminal")
       : bound.actions.resolve(command.taskId, "read_step_terminal") }, delivery: bound.actions, admitsTool: ticketsAiAdmitsTool, clock: scene.clock });
@@ -53,7 +57,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     async register(plan, lease) {
       if (!ticketsAiAdmitsTool(plan.toolCode, plan.toolVersion) || plan.operation !== "idempotent") throw unavailable();
       return { taskId: lease.taskId, registrationRef: plan.registrationRef,
-        expectedTaskRevision: (await tasks.readMetadata(lease.taskId)).revision, lease: leaseInput(lease) };
+        expectedTaskRevision: (await runnerTasks.readMetadata(lease.taskId)).revision, lease: leaseInput(lease) };
     },
     transition(kind, step, lease, resultRef) {
       if (kind === "pause" || !ticketsAiAdmitsTool(step.plan.toolCode, step.plan.toolVersion) || kind !== "start" && !resultRef) throw unavailable();
@@ -63,7 +67,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
           : step.registered.existingStatus === "unknown" ? "reconciled_committed" : "result_observed", lease: leaseInput(lease) };
     }
   };
-  const ports = createPublicAiTaskRunnerStepPorts(steps, { tasks: measured.tasks, commands });
+  const ports = createPublicAiTaskRunnerStepPorts(steps, { tasks: runnerTasks, commands });
   const outcome = createPublicAiTaskRunnerOutcomePort(createPublicAiTaskTransitions({ db, transactions, authority: bound, clock: scene.clock }), tasks);
   const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects, resources: measured.resources, taskOutcome: outcome });
 
@@ -126,7 +130,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
           const result = await approvals.prepare(before.task.id);
           within();
           enter("release");
-          const revision = (await tasks.readMetadata(before.task.id)).revision;
+          const revision = (await runnerTasks.readMetadata(before.task.id)).revision;
           const released = await measured.tasks.releaseRun({ taskId: lease.taskId, runId: lease.runId, holderId: lease.holderId,
             expectedTaskRevision: revision, expectedRunRevision: lease.revision, expectedFencingToken: lease.fencingToken });
           enter("settlement");

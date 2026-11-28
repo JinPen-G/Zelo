@@ -124,16 +124,20 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
   }
 
   private async accessAndPolicy(taskId: string, lease: AiTaskExecutionLease,
-    operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2] = 'write', originalOnly = false) {
+    operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2] = 'write', originalOnly = false, native?: Tx) {
     const observation = this.readObservation;
-    if (!observation) return { access: await this.access(taskId, lease, operation), policy: await this.policy(taskId, lease, originalOnly) };
-    return observation.withObservation(structuredClone(lease), async transaction => {
+    if (!observation) {
+      if (native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return { access: await this.access(taskId, lease, operation), policy: await this.policy(taskId, lease, originalOnly) };
+    }
+    const read = async (transaction: Tx) => {
       if (!transaction || '$transaction' in transaction) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
       const access = await this.access(taskId, lease, operation, transaction);
       const policy = structuredClone(await observation.policy(taskId, structuredClone(lease), originalOnly, transaction));
       validatePolicy(policy);
       return { access, policy };
-    });
+    };
+    return native ? read(native) : observation.withObservation(structuredClone(lease), read);
   }
 
   private async activeLease(tx: Tx, scopeId: string, lease: AiTaskExecutionLease, settlingRunTime = false) {
@@ -231,13 +235,30 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, asy
 
   private fingerprint(input: AiTaskExecutionChargeRequest) { return requestFingerprint({ taskId: input.taskId, lease: input.lease, chargeId: input.chargeId, resource: input.resource, amount: input.amount.toString(), target: input.target }); }
 
-  private async mutate(input: AiTaskExecutionChargeRequest, action: 'reserve' | 'record' | 'reconcile' | 'unknown',
-    evidence?: AiTaskExecutionChargeEvidence, expectedFingerprint = this.fingerprint(input), recoveryTime = false) {
-    validateLease(input.taskId, input.lease); validateResource(input.resource, input.amount);
-    if (!id(input.chargeId, 36) || !input.target || !['run', 'step'].includes(input.target.kind)) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
+  private async mutate(value: AiTaskExecutionChargeRequest | { original: Pick<AiTaskExecutionSettlementRequest, 'taskId' | 'lease' | 'chargeId'> },
+    action: 'reserve' | 'record' | 'reconcile' | 'unknown', evidence?: AiTaskExecutionChargeEvidence,
+    expectedFingerprint?: string, recoveryTime = false) {
     const operation = recoveryTime ? 'recovery_time' : action === 'reserve' ? 'write' : this.settlementAccess;
-    const { access, policy } = await this.accessAndPolicy(input.taskId, input.lease, operation, action !== 'reserve' || recoveryTime);
-    const scopeId = access.scopeId, expected = expectedFingerprint;
+    const prepare = async (native?: Tx) => {
+      const input = 'original' in value
+        ? await this.original((await this.access(value.original.taskId, value.original.lease, this.settlementAccess, native)).scopeId, value.original, native)
+        : value;
+      validateLease(input.taskId, input.lease); validateResource(input.resource, input.amount);
+      if (!id(input.chargeId, 36) || !input.target || !['run', 'step'].includes(input.target.kind)) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
+      const observed = await this.accessAndPolicy(input.taskId, input.lease, operation, action !== 'reserve' || recoveryTime, native);
+      return { input, ...observed, expected: expectedFingerprint
+        ?? ('persistedFingerprint' in input ? input.persistedFingerprint : this.fingerprint(input)) };
+    };
+    // Each settlement still reads its own external evidence FIRST, then both
+    // original access checks and saved charge/policy in one bounded read Native.
+    // No evidence callback, ledger writer or delivery check enters that window.
+    if ('original' in value) validateLease(value.original.taskId, value.original.lease);
+    const { input, access, policy, expected } = 'original' in value && this.readObservation
+      ? await this.readObservation.withObservation(structuredClone(value.original.lease), native => {
+        if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+        return prepare(native);
+      }) : await prepare();
+    const scopeId = access.scopeId;
     if (evidence && (evidence.scopeId !== scopeId || evidence.taskId !== input.taskId || evidence.runId !== input.lease.runId || evidence.chargeId !== input.chargeId
       || evidence.requestFingerprint !== expected || evidence.resource !== input.resource || !counter(evidence.actualAmount) || !id(evidence.evidenceRef) || !/^[a-f0-9]{64}$/u.test(evidence.evidenceHash))) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     const result = await this.db.$transaction(async tx => {
@@ -569,8 +590,8 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId: first
     return structuredClone(await this.evidenceSource.read(structuredClone(input), reconcile));
   }
 
-  private async original(scopeId: string, input: { taskId: string; lease: AiTaskExecutionLease; chargeId: string }) {
-    const row = await this.db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: input.taskId, chargeId: input.chargeId } } });
+  private async original(scopeId: string, input: { taskId: string; lease: AiTaskExecutionLease; chargeId: string }, native?: Tx) {
+    const row = await (native ?? this.db).aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: input.taskId, chargeId: input.chargeId } } });
     if (!row) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
     if (row.runId !== input.lease.runId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     const target = row.stepId ? { kind: 'step' as const, stepId: row.stepId, actionId: row.actionId ?? '', stepFingerprint: row.stepFingerprint ?? '', ...(row.gatewayInvocationId ? { gatewayInvocationId: row.gatewayInvocationId } : {}) } : { kind: 'run' as const };
@@ -581,9 +602,7 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId: first
     input = structuredClone(input);
     const evidence = await this.evidence(input, action === 'reconcile');
     if (evidence.evidenceRef !== input.evidenceRef) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-    const { scopeId } = await this.access(input.taskId, input.lease, this.settlementAccess);
-    const original = await this.original(scopeId, input);
-    return this.mutate(original, action, evidence, evidence.requestFingerprint);
+    return this.mutate({ original: input }, action, evidence, evidence.requestFingerprint);
   }
 
   async record(input: AiTaskExecutionSettlementRequest) { return this.settle(input, 'record'); }
@@ -591,8 +610,6 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId: first
   async markUnknown(input: { taskId: string; lease: AiTaskExecutionLease; chargeId: string; reason: string }) {
     input = structuredClone(input);
     if (!id(input.reason, 128)) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
-    const { scopeId } = await this.access(input.taskId, input.lease, this.settlementAccess);
-    const original = await this.original(scopeId, input);
-    return this.mutate(original, 'unknown', undefined, original.persistedFingerprint);
+    return this.mutate({ original: input }, 'unknown');
   }
 }

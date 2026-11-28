@@ -406,24 +406,31 @@ export class PrismaTaskRunPreparation {
     // Original measured time is an accounting receipt, not another held
     // preparation. A released Run still requires its current independent read
     // authority; initialization and new reservations retain the held path.
-    const lease = { ...structuredClone(input.lease), expiresAt: '' }, scopeId = await this.scope(lease, true);
-    if (input.taskId !== lease.taskId || input.evidenceRef !== `preparation:${input.chargeId}`) throw denied();
-    const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const row = await this.store().findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: input.chargeId } } });
-    if (!row) throw unknown();
-    this.definition(row, key);
-    const charge = await this.db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: input.chargeId } } });
-    const saved = await this.db.aiTaskRunPlan.findUnique({ where: { scopeId_taskId_runId: key } });
-    if (!row.completedAt || row.activeMs === null || row.chargeId !== input.chargeId || row.measurementHash !== this.measurement(row)
-      || !charge || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.runId !== lease.runId
-      || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
-      || charge.resource !== 'ACTIVE_MS' || charge.leaseOwnerId !== row.leaseOwnerId
-      || charge.fencingToken.toFixed(0) !== row.fencingToken.toFixed(0) || charge.requestFingerprint !== row.requestFingerprint
-      || row.activeMs < 0n || row.activeMs > charge.amount
-      || (row.prepared ? !saved || saved.planHash !== row.planHash || requestFingerprint(saved.payload) !== row.planHash : row.planHash !== null)) throw denied();
-    await this.scope(lease, true);
-    return { scopeId, taskId: lease.taskId, runId: lease.runId, chargeId: input.chargeId, requestFingerprint: charge.requestFingerprint,
-      resource: 'active_ms' as const, actualAmount: row.activeMs, evidenceHash: row.measurementHash!, evidenceRef: input.evidenceRef,
-      dispatchToken: null, gatewayInvocationId: null };
+    input = structuredClone(input);
+    const lease = { ...input.lease, expiresAt: '' };
+    const observe = async (native?: Prisma.TransactionClient) => {
+      if (this.nativeScope && (!native || '$transaction' in native)) throw denied();
+      const db = native ?? this.db, scopeId = await this.scope(lease, true, native);
+      if (input.taskId !== lease.taskId || input.evidenceRef !== `preparation:${input.chargeId}`) throw denied();
+      const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
+      const row = await this.store(db).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: input.chargeId } } });
+      if (!row) throw unknown();
+      this.definition(row, key);
+      const charge = await db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: input.chargeId } } });
+      const saved = await db.aiTaskRunPlan.findUnique({ where: { scopeId_taskId_runId: key } });
+      if (!row.completedAt || row.activeMs === null || row.chargeId !== input.chargeId || row.measurementHash !== this.measurement(row)
+        || !charge || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.runId !== lease.runId
+        || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
+        || charge.resource !== 'ACTIVE_MS' || charge.leaseOwnerId !== row.leaseOwnerId
+        || charge.fencingToken.toFixed(0) !== row.fencingToken.toFixed(0) || charge.requestFingerprint !== row.requestFingerprint
+        || row.activeMs < 0n || row.activeMs > charge.amount
+        || (row.prepared ? !saved || saved.planHash !== row.planHash || requestFingerprint(saved.payload) !== row.planHash : row.planHash !== null)) throw denied();
+      await this.scope(lease, true, native);
+      return { scopeId, taskId: lease.taskId, runId: lease.runId, chargeId: input.chargeId, requestFingerprint: charge.requestFingerprint,
+        resource: 'active_ms' as const, actualAmount: row.activeMs, evidenceHash: row.measurementHash!, evidenceRef: input.evidenceRef,
+        dispatchToken: null, gatewayInvocationId: null };
+    };
+    if (this.nativeScope && !this.evidence.withRunObservation) throw fail();
+    return this.nativeScope ? this.evidence.withRunObservation!(lease, observe) : observe();
   }
 }

@@ -412,7 +412,7 @@ jobs:
               node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-ai-(?:storage-)?failure"[^\n]*\}/.exec(line);if(match)console.error(match[0]);}' "$task/tickets-ai-api.log" || true
               # 只读本job原准备/计量状态；不输出正文、身份或原操作引用，不结算或重放unknown。
               MYSQL_PWD=zelo_ci_database_only mysql -h 127.0.0.1 -u zelo_ci --connect-timeout=5 --database zelo_tickets_ai_ci --batch --raw -e \
-                "SELECT 'tickets-ai-preparation' AS event, prepared, chargeId IS NOT NULL AS chargeBound, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_preparations LIMIT 10; SELECT 'tickets-ai-charge' AS event, resource, status, amount, actualAmount, unknownReason FROM ai_task_execution_charges LIMIT 20;" || true
+                "SELECT 'tickets-ai-preparation' AS event, prepared, chargeId IS NOT NULL AS chargeBound, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_preparations LIMIT 10; SELECT 'tickets-ai-charge' AS event, resource, stepId IS NOT NULL AS stepCharge, status, amount, actualAmount, unknownReason FROM ai_task_execution_charges LIMIT 20; SELECT 'tickets-ai-overhead' AS event, CASE WHEN segment='startup' THEN 'startup' WHEN segment LIKE 'pre:%' THEN 'pre_step' ELSE 'other' END AS intervalKind, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_overheads LIMIT 10;" || true
             fi
             kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} 2>/dev/null || true
             wait || true

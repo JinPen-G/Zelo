@@ -11,6 +11,7 @@ import { TicketsStartOriginalSchema, TICKETS_AI_TASK_RESPONSES } from "@rental-o
 import { TICKETS_AI_INPUTS, type TicketsAiAction, type TicketsAiRequests, type TicketsAiRequest } from "./tickets-application.mjs";
 import { TicketsAiPolicySchema, TicketsAiPublicationReceiptSchema } from "./tickets-publication.mjs";
 import { TicketsAiUnknownError } from "./tickets-authority.mjs";
+import { AiTaskRunnerError } from "@rental-os/platform-server/ai-runtime";
 
 // 正式Core/OpenAPI为CJS；固定同一Zod实例，避免ESM双入口令instanceof漏认同源schema。
 const { z } = createRequire(import.meta.url)("zod") as typeof import("zod");
@@ -124,8 +125,19 @@ class TicketsAiController {
         const cause = original instanceof Error && "code" in original ? original.code : undefined;
         const allowed = ["AI_RESULT_UNKNOWN", "AI_ACCESS_DENIED", "AI_RESOURCE_UNAVAILABLE", "AI_STORAGE_UNAVAILABLE",
           "AI_INVALID_INPUT", "AI_REVISION_CONFLICT", "AI_RUN_LIMIT", "P2024", "P2028", "P2034"];
+        // 只映射原Runner固定文案，不输出任意Error.message、对象引用或输入。
+        const runnerPhases: Record<string, string> = {
+          "task outcome commit acknowledgement is uncertain": "task_outcome_commit",
+          "task outcome acknowledgement requires original receipt": "task_outcome_receipt",
+          "lease release acknowledgement is uncertain": "release_run",
+          "released Run time acknowledgement is uncertain": "released_overhead_record",
+          "post-result accounting cannot be admitted": "post_result_accounting"
+        };
+        const runnerPhase = original instanceof AiTaskRunnerError && Object.hasOwn(runnerPhases, original.message)
+          ? runnerPhases[original.message] : undefined;
         this.logger.warn(JSON.stringify({ event: "tickets-ai-failure", action, phase: error instanceof TicketsAiUnknownError ? error.phase ?? phase : phase,
           cause: typeof cause === "string" && allowed.includes(cause) ? cause : "unclassified",
+          ...(runnerPhase ? { runnerPhase } : {}),
           ...(error instanceof TicketsAiUnknownError && error.timing ? error.timing : {}) }));
       }
       const code = error instanceof Error && "code" in error ? error.code : null;

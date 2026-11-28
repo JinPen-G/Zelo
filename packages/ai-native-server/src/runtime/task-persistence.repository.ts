@@ -128,7 +128,12 @@ export class TaskPersistenceRepository {
     }
   }
 
-  async readMetadata(taskId: string) {
+  async readMetadata(taskId: string, transaction?: Prisma.TransactionClient): Promise<Awaited<ReturnType<TaskPersistenceRepository['metadata']>>> {
+    if (transaction) {
+      const reader = nativeMetadataReaders.get(this);
+      if (!reader) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+      return reader.read(taskId, transaction);
+    }
     return this.metadata(taskId);
   }
 

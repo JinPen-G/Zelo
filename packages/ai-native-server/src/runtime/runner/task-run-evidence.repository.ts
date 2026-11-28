@@ -65,23 +65,29 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     if (!Number.isFinite(started)) throw unavailable();
     lease = structuredClone(lease);
     if (!id.max(36).safeParse(stepId).success || typeof execute !== 'function' || signal.aborted) throw denied();
-    const access = await this.access(lease); await this.held(this.db, lease, access);
-    const step = await this.db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId, status: 'RUNNING', resultRef: null } });
-    if (!step) throw denied();
-    if (prepare && (typeof prepare !== 'function' || step.effect !== 'POSSIBLE')) throw denied();
     const readyCharge = (charge: { status: string; actualAmount: bigint | null; evidenceRef: string | null } & Parameters<typeof isTaskModelCountCharge>[0]) =>
       isTaskModelCountCharge(charge) ? charge.status === 'RECORDED' && charge.actualAmount === 1n
         && charge.evidenceRef === `count:${charge.gatewayInvocationId}` : charge.status === 'RESERVED';
-    const charges = await this.db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId,
-      actionId: step.actionId, stepFingerprint: step.requestFingerprint }, take: 6 });
-    if (!taskStepChargesValid(charges) || prepare && (charges.length !== 3 || charges.some(c => c.gatewayInvocationId !== null))
-      || charges.some(c => !readyCharge(c)
-        || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken)) throw unavailable();
-    if (charges.some(c => c.resource === 'CALLS' || c.gatewayInvocationId)
-      && typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
-    const prior = await this.db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_runId_stepId_fencingToken: {
-      scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken) } } });
-    if (prior) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
+    const { access, step, charges } = await this.withRunObservation(lease, async native => {
+      const db = native ?? this.db, access = await this.access(lease, 'work', native);
+      await this.held(db, lease, access, false, 'work', native);
+      const step = await db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId, status: 'RUNNING', resultRef: null } });
+      if (!step) throw denied();
+      if (prepare && (typeof prepare !== 'function' || step.effect !== 'POSSIBLE')) throw denied();
+      const charges = await db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId,
+        actionId: step.actionId, stepFingerprint: step.requestFingerprint }, take: 6 });
+      if (!taskStepChargesValid(charges) || prepare && (charges.length !== 3 || charges.some(c => c.gatewayInvocationId !== null))
+        || charges.some(c => !readyCharge(c)
+          || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken)) throw unavailable();
+      if (charges.some(c => c.resource === 'CALLS' || c.gatewayInvocationId)
+        && typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
+      const prior = await db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_runId_stepId_fencingToken: {
+        scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken) } } });
+      if (prior) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
+      return { access, step, charges };
+    });
+    // Close the read Native before the original marker transaction. The clock
+    // above includes both; locked charges and current authority are read again.
     const ref = randomUUID();
     // A durable started marker precedes the callback. Its unique generation key
     // prevents two instances executing while neither has a completed artifact.
@@ -148,7 +154,7 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
       if (saved.count !== 1) throw conflict();
     }, 'settle');
     if (this.nativeScope) {
-      try { await this.held(this.db, lease, access, false, 'settle'); }
+      try { await this.withRunObservation(lease, native => this.held(native ?? this.db, lease, access, false, 'settle', native)); }
       catch { throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN'); }
     }
     return result.kind === 'failed' ? { kind: 'failed', errorCode: result.errorCode!, resultRef: ref, outputBytes }

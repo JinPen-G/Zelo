@@ -22,6 +22,8 @@
 
 [原工具计量收据](src/runtime/runner/task-run-evidence.repository.ts)逐份在一次只读 Native 内核当前结清权限、原计划、Artifact／Charge／Step 绑定及末次持有者，不合并资源结算或改变证据哈希。发现原 Gateway 调用时先退出观察，再从当前授权开始走完整模型收据路径；财务证据读取不进入这个 Native。原 capture、业务执行及 ledger 提交继续使用各自边界，读取失败或提交应答不明不允许重发动作。
 
+执行前的 scope／计划／Step 与资源原收据定位也沿正式 strict 工厂显式选择只读观察；工具目录查询留在前后两组读取之间，模型准备和实际工具调用不入窗。capture 的时钟从第一组读取前开始，原 marker 和 Artifact 各自提交后重新核交付权；原准备／编排计时收据的前后授权与哈希保持。逐份 ledger 结清先在观察外读取原证据，再将原 charge 定位和原 `access→policy` 前置放入同一有界 Native，三个资源仍分别提交、分别复权。工单宿主另显式把 Runner 的 `readMetadata(taskId, tx)` 交给原已登记的 `read_metadata` 参加者；未登记能力或 Native 已失效时拒绝，省略 tx 的旧调用保持原路径。
+
 - `task-steps` 将原 Step 登记、转换和回执接到同一 Runner。实例要求宿主的原证据、当前动作与收据权限、明确发布的工具及版本。写入复用原事务和原 CAS，重开只观察已登记 Step；提交后撤权保留原操作待核对。
 - `task-measured-effects` 在实际调用前保存原开始标记，测量原注册工具的活动时间与正文 UTF-8 字节，并与同一 Runner 资源账结清。恢复只读原 Artifact。模型步骤须接原 Gateway 调用准备与同一账本的 `readDispatch`，该模块不会选供应商或派发模型。
 - `gateway-admission` 提供租户级原调用的 `admission` 和 `dispatch` 参加者。使用同一严格 Task 事务边界和当次 `identities`，新建与领取须先绑定原 Invocation、当前主体、配置及期限；只有原令牌可以记录其终态。实际发送仍需原 Gateway 的路由、单账和末次授权。

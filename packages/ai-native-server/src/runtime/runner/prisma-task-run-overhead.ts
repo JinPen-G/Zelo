@@ -546,34 +546,43 @@ export class PrismaTaskRunOverhead {
   }
 
   async read(input: AiTaskExecutionSettlementRequest, _reconcile: boolean) {
-    const lease = { ...structuredClone(input.lease), expiresAt: '' }, scopeId = await this.evidence.assertAccountingRun(lease);
-    if (input.taskId !== lease.taskId || input.evidenceRef !== `overhead:${input.chargeId}`) throw denied();
-    const row = await store(this.db).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: input.chargeId } } });
-    if (!row) throw unknown();
-    boundRow(row, { scopeId, taskId: lease.taskId, runId: lease.runId });
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    const originalBudget = await this.db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: lease.taskId } } });
-    if (!task || !originalBudget || originalBudget.scopeId !== scopeId || originalBudget.taskId !== lease.taskId
-      || originalBudget.policyFingerprint !== row.policyHash || row.runRevision > lease.revision
-      || BigInt(row.fencingToken.toFixed(0)) > BigInt(lease.fencingToken)
-      || row.fencingToken.toFixed(0) === lease.fencingToken && row.leaseOwnerId !== lease.holderId) throw denied();
-    // Read immutable provenance under current receipt authority, not a fresh
-    // execution policy. A closed policy cannot erase the original measurement.
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, true, true);
-    const origin = await this.evidence.resourceOrigin(plan, lease, true);
-    if (row.originHash !== requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits })) throw denied();
-    const charge = await this.db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: input.chargeId } } });
-    if (!row.completedAt || row.activeMs === null || row.measurementHash !== measurement(row) || !charge
-      || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.runId !== lease.runId
-      || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
-      || charge.resource !== 'ACTIVE_MS' || charge.leaseOwnerId !== row.leaseOwnerId
-      || charge.fencingToken.toFixed(0) !== row.fencingToken.toFixed(0) || charge.requestFingerprint !== row.requestFingerprint
-      || row.activeMs < 0n || row.activeMs > charge.amount) throw denied();
-    await this.evidence.assertAccountingRun(lease);
-    return { scopeId, taskId: lease.taskId, runId: lease.runId, chargeId: input.chargeId,
-      requestFingerprint: charge.requestFingerprint, resource: 'active_ms' as const, actualAmount: row.activeMs,
-      evidenceHash: row.measurementHash!, evidenceRef: input.evidenceRef, dispatchToken: null, gatewayInvocationId: null };
+    input = structuredClone(input);
+    const lease = { ...input.lease, expiresAt: '' };
+    const observe = async (native?: Prisma.TransactionClient) => {
+      if (this.nativeScope && (!native || '$transaction' in native)) throw denied();
+      const db = native ?? this.db, scopeId = await this.evidence.assertAccountingRun(lease, native);
+      if (input.taskId !== lease.taskId || input.evidenceRef !== `overhead:${input.chargeId}`) throw denied();
+      const row = await store(db).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: input.chargeId } } });
+      if (!row) throw unknown();
+      boundRow(row, { scopeId, taskId: lease.taskId, runId: lease.runId });
+      const task = await db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
+      const originalBudget = await db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: lease.taskId } } });
+      if (!task || !originalBudget || originalBudget.scopeId !== scopeId || originalBudget.taskId !== lease.taskId
+        || originalBudget.policyFingerprint !== row.policyHash || row.runRevision > lease.revision
+        || BigInt(row.fencingToken.toFixed(0)) > BigInt(lease.fencingToken)
+        || row.fencingToken.toFixed(0) === lease.fencingToken && row.leaseOwnerId !== lease.holderId) throw denied();
+      // Read immutable provenance under current receipt authority, not a fresh
+      // execution policy. A closed policy cannot erase the original measurement.
+      const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+        status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
+        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, true, true, native);
+      const origin = await this.evidence.resourceOrigin(plan, lease, true, native);
+      if (row.originHash !== requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits })) throw denied();
+      const charge = await db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: input.chargeId } } });
+      if (!row.completedAt || row.activeMs === null || row.measurementHash !== measurement(row) || !charge
+        || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.runId !== lease.runId
+        || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
+        || charge.resource !== 'ACTIVE_MS' || charge.leaseOwnerId !== row.leaseOwnerId
+        || charge.fencingToken.toFixed(0) !== row.fencingToken.toFixed(0) || charge.requestFingerprint !== row.requestFingerprint
+        || row.activeMs < 0n || row.activeMs > charge.amount) throw denied();
+      await this.evidence.assertAccountingRun(lease, native);
+      return { scopeId, taskId: lease.taskId, runId: lease.runId, chargeId: input.chargeId,
+        requestFingerprint: charge.requestFingerprint, resource: 'active_ms' as const, actualAmount: row.activeMs,
+        evidenceHash: row.measurementHash!, evidenceRef: input.evidenceRef, dispatchToken: null, gatewayInvocationId: null };
+    };
+    // Only original receipt reads share this Native. Measurement/settlement
+    // writers and every current accounting check retain their own boundaries.
+    if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
+    return this.nativeScope ? this.evidence.withRunObservation!(lease, observe) : observe();
   }
 }
