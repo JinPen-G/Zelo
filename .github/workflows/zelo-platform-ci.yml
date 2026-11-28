@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      zp05_private_source:
+        description: 使用已批准固定私有 Release 验收独占安装目标
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +47,24 @@ jobs:
       CI_DIR: output/.tmp/zelo-platform-ci
       CI_PROFILE: ${{ matrix.profile }}
     steps:
+      - name: 核手动私有来源验收窗口
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source }}
+        shell: bash
+        env:
+          ZP05_APPROVED_REF: ${{ vars.ZP05_APPROVED_REF }}
+          ZP05_APPROVED_SHA: ${{ vars.ZP05_APPROVED_SHA }}
+          ZP05_REPOSITORY_FORK: ${{ github.event.repository.fork }}
+        run: |
+          set -euo pipefail
+          node <<'PRIVATE_WINDOW'
+          const e = process.env;
+          if (e.GITHUB_EVENT_NAME !== 'workflow_dispatch' || e.GITHUB_REPOSITORY !== 'JinPen-G/Zelo'
+            || e.ZP05_REPOSITORY_FORK !== 'false' || !/^refs\/heads\/(main|codex\/productization-distribution)$/.test(e.GITHUB_REF)
+            || !/^[a-f0-9]{40}$/.test(e.ZP05_APPROVED_SHA ?? '') || e.GITHUB_SHA !== e.ZP05_APPROVED_SHA
+            || e.GITHUB_REF !== e.ZP05_APPROVED_REF) {
+            console.error('真实私有来源验收仅允许维护者已核定的本仓手动 ref/SHA'); process.exit(1);
+          }
+          PRIVATE_WINDOW
       - name: 检出本次提交
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -130,8 +154,19 @@ jobs:
       - name: 独立安装、构建和登录
         working-directory: ${{ env.CI_DIR }}/platform
         shell: bash
+        env:
+          ZP05_REAL_PRIVATE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'JinPen-G/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && 'true' || 'false' }}
+          ZP05_TOKEN_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'JinPen-G/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_SOURCE_TOKEN || '' }}
+          ZP05_ACCEPTANCE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'JinPen-G/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_ACCEPTANCE || '' }}
         run: |
           set -euo pipefail
+          # 真实资料只交给下方验收进程，构建、API/Web、Chrome 均不继承它们。
+          private_source_token="$ZP05_TOKEN_INPUT" private_acceptance="$ZP05_ACCEPTANCE_INPUT"
+          unset ZP05_TOKEN_INPUT ZP05_ACCEPTANCE_INPUT
+          if [[ "$ZP05_REAL_PRIVATE_SOURCE" == true && ( -z "$private_source_token" || -z "$private_acceptance" ) ]]; then
+            echo '真实私有来源验收缺少专仓只读凭据或固定批准资料' >&2
+            exit 1
+          fi
           task="$GITHUB_WORKSPACE/$CI_DIR"
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" SEED_PLATFORM_PASSWORD="ZeloCi9-$(openssl rand -hex 12)"
           export API_PORT=3091 API_PROXY_TARGET=http://127.0.0.1:3091 VITE_API_BASE_URL=/api DATABASE_CONNECT_ON_START=true
@@ -139,6 +174,9 @@ jobs:
           node node_modules/@prisma/engines/scripts/postinstall.js
           npm run db:generate
           npm run build
+          if [[ "$CI_PROFILE" == public-ai ]]; then
+            (cd "$task/source" && npm run build -w @rental-os/example-tickets-core)
+          fi
           for tool in platform-doctor platform-doctor-install platform-doctor-upgrade; do
             node "scripts/ops/$tool.cjs" --help > /dev/null
           done
@@ -197,15 +235,41 @@ jobs:
           fi
           node "$entry" > "$task/api.log" 2>&1 &
           api_pid=$!
-          trap 'kill "$api_pid" ${web_pid:+"$web_pid"} 2>/dev/null || true; wait || true' EXIT
+          cleanup_services() {
+            kill "$api_pid" ${web_pid:+"$web_pid"} 2>/dev/null || true
+            if [[ -n "${driver_pid:-}" ]]; then kill -- "-$driver_pid" 2>/dev/null || true; fi
+            wait || true
+            test "$task" = "$GITHUB_WORKSPACE/$CI_DIR"
+            rm -rf -- "$task/distribution" "$task/private-source-browser"
+          }
+          trap cleanup_services EXIT
           node node_modules/vite/bin/vite.js preview apps/platform-admin --host 127.0.0.1 --port 5191 --strictPort "${web_args[@]}" > "$task/web.log" 2>&1 &
           web_pid=$!
           if ! curl -fsS --retry 15 --retry-connrefused --max-time 5 http://127.0.0.1:5191/api/health -o "$task/health.json"; then
             tail -n 30 "$task/api.log" "$task/web.log"
             exit 1
           fi
-          node --input-type=module <<'NODE'
+          if [[ "$CI_PROFILE" == public-ai ]]; then
+            google-chrome --version
+            "$CHROMEWEBDRIVER/chromedriver" --version
+            setsid "$CHROMEWEBDRIVER/chromedriver" --port=9515 --allowed-ips=127.0.0.1 > "$task/browser.log" 2>&1 &
+            driver_pid=$!
+            curl -fsS --retry 10 --retry-connrefused --max-time 5 http://127.0.0.1:9515/status -o "$task/browser-status.json"
+          fi
+          ZP05_TOKEN_INPUT="$private_source_token" ZP05_ACCEPTANCE_INPUT="$private_acceptance" node --input-type=module <<'NODE'
           import { strict as assert } from 'node:assert';
+          import { createRequire } from 'node:module';
+          import { randomBytes, randomUUID } from 'node:crypto';
+          import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          const realPrivateSource = process.env.ZP05_REAL_PRIVATE_SOURCE === 'true';
+          let realToken = process.env.ZP05_TOKEN_INPUT, acceptanceJson = process.env.ZP05_ACCEPTANCE_INPUT;
+          delete process.env.ZP05_TOKEN_INPUT; delete process.env.ZP05_ACCEPTANCE_INPUT;
+          // 真实源错误只显示阶段；断言、第三方响应及私有 pin 不得进入公开 CI 日志。
+          let privateStage = 'input';
+          if (realPrivateSource) process.setUncaughtExceptionCaptureCallback(() => {
+            console.error('真实私有来源验收失败，阶段：' + privateStage + '；原详情不写公开日志'); process.exit(1);
+          });
           const web = 'http://127.0.0.1:5191';
           async function request(path, init) {
             const response = await fetch(web + path, { ...init, signal: AbortSignal.timeout(8000) });
@@ -232,6 +296,285 @@ jobs:
               body: JSON.stringify({ currentPassword: process.env.SEED_PLATFORM_PASSWORD,
                 newPassword: `${process.env.SEED_PLATFORM_PASSWORD}-New8!` }) });
             const headers = { ...json, Authorization: `Bearer ${changed.accessToken}` };
+            // 仅在既有独占库核来源配置，不访问 GitHub；合成 token 不具有外部获取权限。
+            const sourcePath = '/api/platform/core-packages/private-source', repositories = ['https://github.com/zelo-ci/private-source-smoke'];
+            const sourceToken = 'ghs_ci_' + randomBytes(384).toString('base64url') + '.ci.signature';
+            const saveSource = value => body(sourcePath, { method: 'POST', headers, body: JSON.stringify(value) });
+            const beforeSource = await body(sourcePath, { headers });
+            const configured = await saveSource({ expectedRevision: beforeSource.revision, enabled: true, repositories, token: sourceToken });
+            assert.equal(configured.credentialConfigured, true);
+            assert.deepEqual(Object.keys(configured).sort(), ['credentialConfigured', 'enabled', 'provider', 'repositories', 'revision']);
+            const { PrismaClient } = createRequire(process.cwd() + '/package.json')('./apps/platform-api/generated/client');
+            const sourceDatabase = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+            try {
+              const stored = await sourceDatabase.tenantIntegrationConfig.findUnique({ where: {
+                tenantId_capability_provider: { tenantId: 'tenant_platform', capability: 'core-package', provider: 'github' } } });
+              assert(stored?.credentialsEncrypted?.startsWith('v2:') && !stored.credentialsEncrypted.includes(sourceToken), '来源凭据须以原加密信封保存');
+            } finally { await sourceDatabase.$disconnect(); }
+            const rotated = await saveSource({ expectedRevision: configured.revision, enabled: true, repositories, token: 'github_pat_ci_' + randomBytes(24).toString('hex') });
+            assert.notEqual(rotated.revision, configured.revision);
+            const revoked = await saveSource({ expectedRevision: rotated.revision, enabled: false, repositories, revokeToken: true });
+            assert.equal(revoked.enabled, false); assert.equal(revoked.credentialConfigured, false);
+            assert.deepEqual(await body(sourcePath, { headers }), revoked);
+            console.log('私有来源：原 SaaS HTTP、独占 MySQL 加密配置、轮换/撤销与脱敏回读通过；未访问真实私有源');
+            const task = resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR), installation = join(task, 'distribution');
+            const require = createRequire(process.cwd() + '/package.json'), sourceRequire = createRequire(join(task, 'source/package.json'));
+            const contracts = require('@rental-os/core-contracts');
+            const { packTicketsPackage } = sourceRequire('@rental-os/example-tickets-core/package');
+            const platformSource = JSON.parse(readFileSync('public-ai.workspace.json', 'utf8')).platform;
+            assert.equal(platformSource.source.commit, process.env.GITHUB_SHA);
+            let pack = realPrivateSource ? undefined : packTicketsPackage({ directory: join(task, 'source/packages/example-tickets-core'),
+              source: { repository: repositories[0], commit: process.env.GITHUB_SHA }, sourceDirectory: 'packages/example-tickets-core',
+              platformSource: platformSource.source, platformTask: readFileSync(join(task, 'source/packages/core-contracts/README.md'), 'utf8') });
+            const { GitHubCoreReleasePinSchema, GitHubPrivateTokenSchema } = require('@rental-os/core-contracts/github');
+            const { z } = require('zod');
+            const acceptance = realPrivateSource ? z.object({ format: z.literal('zp05-private-source-acceptance-1'),
+              workflow: z.object({ repository: z.literal('JinPen-G/Zelo'), ref: z.literal(process.env.GITHUB_REF), commit: z.literal(process.env.GITHUB_SHA) }).strict(),
+              release: GitHubCoreReleasePinSchema.refine(pin => pin.visibility === 'private' && pin.coreId === 'example-tickets' && pin.version === '0.1.6'),
+              deployment: z.object({ executorId: z.literal('ci-local-install'), approvalReference: z.string().min(1).max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/) }).strict()
+            }).strict().parse(JSON.parse(acceptanceJson)) : undefined;
+            if (realPrivateSource) realToken = GitHubPrivateTokenSchema.parse(realToken);
+            else assert(!realToken && !acceptanceJson, '默认检查不得注入私有源资料');
+            acceptanceJson = undefined;
+            const packageRepositories = acceptance ? [acceptance.release.repository] : repositories;
+            const packageToken = () => acceptance ? realToken : sourceToken;
+            const { composePlatformCorePackageAssembly } = require('@rental-os/platform-core-host/core-package-assembly');
+            const { createEmptyCoreCatalogue } = require('@rental-os/platform-core-host');
+            const { createPlatformCorePackageAudit } = require('@rental-os/platform-core-host/core-package-audit');
+            const { createMysqlCoreDeploymentObservation } = require('@rental-os/core-host/mysql-deployment');
+            const { createPublicPlatformDataPlan } = require('./apps/platform-api/dist/platform-data.js');
+            const { runWithRequestIdentity } = require('@rental-os/platform-server/request-identity');
+            const { PlatformIdentityRepository } = require('@rental-os/platform-server/identity');
+            const { PlatformAuthenticationRepository } = require('@rental-os/platform-server/authentication');
+            const { PlatformAuthService } = require('@rental-os/platform-server/auth');
+            const { SecretBox } = require('@rental-os/platform-server/secret-box');
+            const { composeCorePackageSourceSettings } = require('@rental-os/platform-core-host/core-package-source-settings');
+            const { createPlatformCorePackageGitHubSource } = require('@rental-os/platform-core-host/core-package-preparation');
+            const { TenantIntegrationService } = require('@rental-os/platform-server/tenant-integration');
+            const { PlatformOperationLogService } = require('@rental-os/platform-server/operation-log');
+            const { ConfigService } = require('@nestjs/config');
+            const { prepareCoreInstall, requireCorePackagePin } = require('@rental-os/core-contracts/install');
+            const config = new ConfigService({ AUTH_TOKEN_SECRET: process.env.AUTH_TOKEN_SECRET });
+            const db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL }), users = new PlatformIdentityRepository(db);
+            const auth = new PlatformAuthService(new PlatformAuthenticationRepository(db), config, undefined, undefined, db);
+            const access = await auth.resolveAccessContext(headers.Authorization); assert(access?.tenantUser.isSaasAdmin);
+            const identity = { tenantId: access.tenantUser.tenantId, userId: access.tenantUser.id, audience: 'operator', accessSession: access.accessSession };
+            const platformData = createPublicPlatformDataPlan();
+            // 选装归档与标准底座包不同；受控安装目标沿同源工作区回执的原底座 pin。
+            const base = contracts.CoreDeploymentLockSchema.parse({ lockVersion: 1, cores: [], platform: platformSource });
+            assert.deepEqual(base.platform.data, platformData.data);
+            for (const part of ['releases', 'candidates', 'archives', 'installed', 'results']) mkdirSync(join(installation, part), { recursive: true });
+            const activeFile = join(installation, 'active.json'), read = path => JSON.parse(readFileSync(path, 'utf8'));
+            writeFileSync(activeFile, JSON.stringify(base), { flag: 'wx' });
+            const snapshot = async transaction => { const lock = read(activeFile); return { lock,
+              installed: { platform: lock.platform, cores: lock.cores },
+              data: await createMysqlCoreDeploymentObservation({ database: transaction, platform: platformData, cores: [] }).read() }; };
+            let submissions = 0, rejectSubmission = true, redirected = 0;
+            const fetcher = realPrivateSource ? async (url, options) => {
+              const target = new URL(url), authorization = new Headers(options?.headers).get('authorization');
+              if (authorization) {
+                assert.equal(target.origin, 'https://api.github.com');
+                const prefix = '/repos/' + acceptance.release.repository.slice('https://github.com/'.length);
+                assert(target.pathname === prefix || target.pathname.startsWith(prefix + '/'), '凭据只发送到核定仓库');
+                assert(authorization === `Bearer ${realToken}`, '只使用本次专仓凭据');
+              } else if (target.hostname !== 'api.github.com') redirected++;
+              return fetch(url, options);
+            } : async (url, options) => {
+              const path = new URL(url).pathname, authorization = new Headers(options.headers).get('authorization');
+              if (new URL(url).hostname === 'release-assets.githubusercontent.com') {
+                assert.equal(authorization, null); redirected++; return new Response(pack.bytes);
+              }
+              assert.equal(new URL(url).origin, 'https://api.github.com'); assert(authorization === `Bearer ${sourceToken}`, '原仓库 API 须使用当前来源凭据');
+              const prefix = '/repos/zelo-ci/private-source-smoke'; let value;
+              if (path === prefix) value = { id: 1001, private: true, archived: false, html_url: repositories[0], full_name: 'zelo-ci/private-source-smoke' };
+              else if (path === `${prefix}/releases/tags/v${pack.manifest.version}`) value = { id: 1002, tag_name: `v${pack.manifest.version}`,
+                draft: false, prerelease: false, published_at: new Date().toISOString(), assets: [{ id: 1003, name: `${pack.manifest.id}-${pack.manifest.version}.tgz`,
+                  state: 'uploaded', size: pack.bytes.length, digest: `sha256:${pack.sha256}` }] };
+              else if (path === `${prefix}/git/ref/tags/v${pack.manifest.version}`) value = { ref: `refs/tags/v${pack.manifest.version}`,
+                object: { type: 'commit', sha: process.env.GITHUB_SHA } };
+              else if (path === `${prefix}/releases/assets/1003`) return new Response(null, { status: 302,
+                headers: { location: 'https://release-assets.githubusercontent.com/ci-private-asset' } });
+              else throw Error('受控 GitHub 传输出现未登记路径');
+              return Response.json(value);
+            };
+            const executor = { id: 'ci-local-install',
+              async authorize(transaction, operation, record) {
+                const approval = await transaction.operationLog.findUnique({ where: { id: operation.approvalReference } });
+                assert.equal(approval?.action, 'ci.core.deployment.approved'); assert.equal(approval.tenantId, identity.tenantId);
+                assert.equal(approval.userId, identity.userId); assert.equal(approval.detail.sha256, record.sha256);
+                assert.equal(approval.detail.executorId, operation.executorId);
+                if (acceptance) assert.equal(approval.detail.maintenanceApproval, acceptance.deployment.approvalReference);
+              },
+              async submit(operation, record) {
+                submissions++;
+                const result = { sha256: record.sha256, dispatchId: operation.dispatchId, receipt: operation.dispatchId };
+                if (rejectSubmission) {
+                  writeFileSync(join(installation, 'results', operation.dispatchId + '.json'), JSON.stringify({ ...result, status: 'failed' }), { flag: 'wx' }); return;
+                }
+                const installed = prepareCoreInstall(pack.bytes, pack.sha256, join(installation, 'installed'),
+                  contracts.coreDeploymentHostVersions(record.plan.candidate), pack.manifest);
+                requireCorePackagePin(installed.directory, record.plan.artifact.pin, contracts.coreDeploymentHostVersions(record.plan.candidate));
+                writeFileSync(activeFile + '.next', JSON.stringify(record.plan.candidate), { flag: 'wx' }); renameSync(activeFile + '.next', activeFile);
+                writeFileSync(join(installation, 'results', operation.dispatchId + '.json'), JSON.stringify({ ...result, status: 'succeeded', directory: installed.directory }), { flag: 'wx' });
+                throw Error('受控安装已提交后失应答');
+              },
+              async observe(operation) {
+                const result = read(join(installation, 'results', operation.dispatchId + '.json')), current = read(activeFile);
+                if (result.status === 'succeeded') requireCorePackagePin(result.directory, current.cores[0], contracts.coreDeploymentHostVersions(current));
+                return { status: result.status, sha256: result.sha256, dispatchId: result.dispatchId, receipt: result.receipt, current };
+              } };
+            const compose = () => composePlatformCorePackageAssembly({ database: db, users, audit: createPlatformCorePackageAudit(),
+              catalogue: createEmptyCoreCatalogue(), storageDirectory: installation, sourceVault: new SecretBox(config), fetcher, deploymentExecutor: executor,
+              deployment: { read: () => snapshot(db), readInTransaction: snapshot }, materials: { async read() { return { base,
+                platform: base.platform.data.migrations.map(migration => ({ name: migration.file.split('/')[2], sql: readFileSync(join('apps/platform-api', migration.file)) })), cores: new Map() }; } } });
+            try { await runWithRequestIdentity(identity, async () => {
+              privateStage = 'source';
+              let packages = compose();
+              const settings = await packages.sources.read();
+              await packages.sources.save({ expectedRevision: settings.revision, enabled: true, repositories: packageRepositories, token: packageToken() });
+              if (acceptance) {
+                privateStage = 'fixed-download';
+                const access = composeCorePackageSourceSettings({ database: db, users, vault: new SecretBox(config) }).access;
+                const source = createPlatformCorePackageGitHubSource({ releases: new Map([['approved-private', acceptance.release]]), privateAccess: access, fetcher });
+                const artifact = await source.read('approved-private'); assert.equal(artifact?.kind, 'core');
+                pack = { bytes: artifact.bytes, sha256: artifact.pin.sha256, manifest: artifact.pin.manifest };
+                assert.equal(pack.manifest.source.repository, acceptance.release.repository);
+                assert.equal(pack.manifest.source.commit, acceptance.release.commit);
+              }
+              privateStage = 'candidate';
+              const integrations = await new TenantIntegrationService(db, new SecretBox(config), new PlatformOperationLogService(db)).catalog(identity.tenantId);
+              assert(!integrations.configs.some(row => row.capability === 'core-package' || row.provider === 'github'), '私有来源不得投影进租户集成目录');
+              const selection = await packages.releases.preview({ repository: packageRepositories[0], coreId: pack.manifest.id,
+                version: pack.manifest.version, tag: acceptance?.release.tag ?? `v${pack.manifest.version}`, visibility: 'private' });
+              assert.equal(selection.status, 'inspected');
+              if (acceptance) assert.deepEqual(selection.release, acceptance.release);
+              await packages.releases.select({ release: selection.release });
+              const request = { operation: 'install', package: { reference: selection.reference } };
+              const preview = await packages.preparation.preview(request); assert.equal(preview.status, 'ready');
+              assert.equal((await packages.preparation.prepare({ request, expectedSha256: preview.sha256 })).status, 'prepared');
+              const approval = await db.operationLog.create({ data: { ...(acceptance ? { id: acceptance.deployment.approvalReference + '.failure' } : {}), tenantId: identity.tenantId, userId: identity.userId,
+                action: 'ci.core.deployment.approved', detail: { sha256: preview.sha256, executorId: executor.id,
+                  ...(acceptance ? { maintenanceApproval: acceptance.deployment.approvalReference } : {}) } } });
+              const command = { sha256: preview.sha256, dispatchId: randomUUID(), approvalReference: approval.id };
+              const defaultResponse = await body('/api/platform/core-packages/dispatch-deployment', { method: 'POST', headers, body: JSON.stringify(command) });
+              assert.equal(defaultResponse.status, 'unavailable'); assert.equal(defaultResponse.error.code, 'deployment_executor_unavailable');
+              const deniedSource = await packages.sources.read();
+              await packages.sources.save({ expectedRevision: deniedSource.revision, enabled: false, repositories: packageRepositories, revokeToken: true });
+              privateStage = 'revoked-dispatch';
+              await assert.rejects(packages.preparation.preview(request));
+              await assert.rejects(packages.preparation.prepare({ request, expectedSha256: preview.sha256 }));
+              await assert.rejects(packages.deployment.dispatch(command)); assert.equal(submissions, 0); assert.deepEqual(read(activeFile), base);
+              const restoreSource = await packages.sources.read();
+              await packages.sources.save({ expectedRevision: restoreSource.revision, enabled: true, repositories: packageRepositories, token: packageToken() });
+              privateStage = 'failed-install';
+              assert.equal((await packages.deployment.dispatch(command)).status, 'failed'); assert.deepEqual(read(activeFile), base);
+              assert.equal((await packages.deployment.dispatch({ ...command, dispatchId: command.dispatchId.toUpperCase() })).status, 'failed'); assert.equal(submissions, 1);
+              // 失败原意图不重做。另一个实际候选请求仍沿原文件存储，不能换 ID 重派原摘要。
+              await assert.rejects(packages.deployment.dispatch({ ...command, dispatchId: randomUUID() }));
+              const privateIndex = { format: 'core-package-archives-1', artifacts: [{ reference: 'private-local', file: 'tickets.tgz',
+                artifact: { kind: 'core', pin: { manifest: pack.manifest, sha256: pack.sha256 } }, privateRelease: selection.release }] };
+              writeFileSync(join(installation, 'archives/tickets.tgz'), pack.bytes, { flag: 'wx' });
+              writeFileSync(join(installation, 'archives/index.json'), JSON.stringify(privateIndex), { flag: 'wx' });
+              const nextRequest = { operation: 'install', package: { reference: 'private-local' } }, next = await packages.preparation.preview(nextRequest);
+              assert.equal(next.status, 'ready'); await packages.preparation.prepare({ request: nextRequest, expectedSha256: next.sha256 });
+              const nextApproval = await db.operationLog.create({ data: { ...(acceptance ? { id: acceptance.deployment.approvalReference + '.install' } : {}), tenantId: identity.tenantId, userId: identity.userId,
+                action: 'ci.core.deployment.approved', detail: { sha256: next.sha256, executorId: executor.id,
+                  ...(acceptance ? { maintenanceApproval: acceptance.deployment.approvalReference } : {}) } } });
+              const successful = { sha256: next.sha256, dispatchId: randomUUID(), approvalReference: nextApproval.id };
+              assert.equal((await packages.deployment.dispatch({ ...successful, dispatchId: command.dispatchId.toUpperCase() })).status, 'unknown');
+              assert.equal(submissions, 1, '原派发 ID 不得绑定另一候选再次执行');
+              privateStage = 'install-and-receipt';
+              rejectSubmission = false;
+              assert.equal((await packages.deployment.dispatch(successful)).status, 'unknown'); assert.equal(submissions, 2);
+              packages = compose(); // 重新打开原存储，同 ID 只读真实安装结果。
+              assert.equal((await packages.deployment.receipt({ sha256: next.sha256, dispatchId: successful.dispatchId })).status, 'succeeded');
+              const finalSource = await packages.sources.read();
+              await packages.sources.save({ expectedRevision: finalSource.revision, enabled: false, repositories: packageRepositories, revokeToken: true });
+              privateStage = 'revoked-materials';
+              await assert.rejects(packages.preflight.inspect({ reference: selection.reference }));
+              await assert.rejects(packages.preflight.inspect({ reference: 'private-local' }));
+              assert.equal((await packages.deployment.dispatch(successful)).status, 'succeeded'); assert.equal(submissions, 2);
+              assert.deepEqual(read(activeFile), next.plan.candidate); if (!acceptance) assert(redirected > 0);
+              assert.equal((await packages.preparation.receipt({ sha256: next.sha256 })).status, 'recorded');
+            }); } finally {
+              try { if (acceptance) await runWithRequestIdentity(identity, async () => {
+                const packages = compose(), current = await packages.sources.read();
+                await packages.sources.save({ expectedRevision: current.revision, enabled: false, repositories: [], revokeToken: true });
+              }); } finally { realToken = undefined; await db.$disconnect(); }
+            }
+            console.log(acceptance
+              ? '真实私有 GitHub：固定来源、原权限/加密保存、正式包安装、同ID恢复及撤权拒绝通过；目标仅为CI独占ci-local-install'
+              : '私有受控链：正式工单包、真实原身份/SQL、缓存/本地材料复权、显式宿主批准、实际安装提交及原ID恢复通过；未验证真实GitHub或最终环境');
+            privateStage = 'synthetic-browser';
+            const driver = async (path, value, method = 'POST') => {
+              const response = await fetch('http://127.0.0.1:9515' + path, { method,
+                ...(value === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }),
+                signal: AbortSignal.timeout(45000) });
+              const result = await response.json();
+              if (!response.ok || result.value?.error) {
+                const reason = ['element click intercepted', 'element not interactable', 'stale element reference', 'no such element'].includes(result.value?.error)
+                  ? result.value.error : 'webdriver_error';
+                throw Error('Chrome 操作未完成：' + path.split('/').at(-1) + ' / ' + reason);
+              }
+              return result.value;
+            };
+            let browser;
+            try {
+              browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome',
+                'goog:chromeOptions': { args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1440,1000',
+                  '--disable-background-networking', '--disable-component-update', '--no-first-run', '--disable-sync', '--no-proxy-server',
+                  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', `--user-data-dir=${join(task, 'private-source-browser')}`] } } } });
+              const prefix = '/session/' + browser.sessionId, elementId = 'element-6066-11e4-a52e-4f735466cecf';
+              const dom = (script, ...args) => driver(prefix + '/execute/sync', { script, args });
+              async function waitFor(read, label) {
+                const deadline = Date.now() + 30000;
+                do { if (await read()) return; await new Promise(resolve => setTimeout(resolve, 150)); } while (Date.now() < deadline);
+                throw Error('私有来源页面等待超时：' + label);
+              }
+              const element = async selector => (await driver(prefix + '/element', { using: 'css selector', value: selector }))[elementId];
+              const fill = async (selector, text) => { const id = await element(selector);
+                await driver(prefix + '/element/' + id + '/clear', {}); await driver(prefix + '/element/' + id + '/value', { text }); };
+              // 原 UIArc 同时保留可见字形和读屏标签；不把两份 DOM 文字当一个按钮名称。
+              const buttonReady = text => dom('return [...document.querySelectorAll("button")].some(e=>!e.disabled && e.getAttribute("aria-disabled")!=="true" && (!e.hasAttribute("data-rental-arc-action") || e.getAttribute("data-state")==="idle") && (e.textContent.trim()===arguments[0] || [...e.querySelectorAll("span")].some(s=>s.textContent.trim()===arguments[0])))', text);
+              const clickText = async text => {
+                await waitFor(() => buttonReady(text), text);
+                const result = await driver(prefix + '/element', { using: 'xpath', value: `//button[not(@disabled) and not(@aria-disabled='true') and (not(@data-rental-arc-action) or @data-state='idle') and (normalize-space(.)='${text}' or .//span[normalize-space(.)='${text}'])]` });
+                await dom('arguments[0].scrollIntoView({block:"center",inline:"nearest"})', result);
+                let previousBox;
+                await waitFor(async () => {
+                  const box = await dom('const e=arguments[0],r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2); return !e.disabled && !e.closest("[inert]") && (hit===e||e.contains(hit)) ? [r.x,r.y,r.width,r.height].map(v=>Math.round(v*10)) : null', result);
+                  const stable = box && JSON.stringify(box) === JSON.stringify(previousBox); previousBox = box; return stable;
+                }, text + '可点击位置');
+                await driver(prefix + '/element/' + result[elementId] + '/click', {});
+              };
+              await driver(prefix + '/url', { url: web + '/login' });
+              await waitFor(() => dom('return !!document.querySelector("#account")'), '登录表单');
+              await fill('#tenantCode', 'platform'); await fill('#account', 'admin'); await fill('#password', `${process.env.SEED_PLATFORM_PASSWORD}-New8!`);
+              await clickText('进入工作台'); await waitFor(() => dom('return !location.pathname.includes("login")'), '正式登录');
+              await driver(prefix + '/url', { url: web + '/platform/core-packages' });
+              await waitFor(() => buttonReady('私有来源'), '包管理页');
+              await clickText('私有来源'); await waitFor(() => dom('return !!document.querySelector("#repositories")'), '私有来源表单');
+              const uiToken = 'github_pat_ui_' + randomBytes(32).toString('hex');
+              await fill('#repositories', repositories[0]); await fill('input[autocomplete="new-password"]', uiToken);
+              await driver(prefix + '/element/' + await element('#enabled') + '/click', {});
+              await clickText('保存来源');
+              await waitFor(async () => (await body(sourcePath, { headers })).enabled, '首次保存');
+              await waitFor(() => dom('return document.querySelector("input[autocomplete=new-password]")?.value === ""'), '凭据清空');
+              await waitFor(() => buttonReady('保存来源'), '表单重开');
+              const firstRevision = (await body(sourcePath, { headers })).revision;
+              const rotatedUiToken = 'ghs_ui_' + randomBytes(384).toString('base64url') + '.ci.signature';
+              await fill('input[autocomplete="new-password"]', rotatedUiToken);
+              await clickText('保存来源');
+              await waitFor(async () => (await body(sourcePath, { headers })).revision !== firstRevision, '轮换');
+              await waitFor(() => dom('return document.querySelector("input[autocomplete=new-password]")?.value === ""'), '轮换清空');
+              for (const token of [uiToken, rotatedUiToken]) assert.equal(await dom('return document.body.innerText.includes(arguments[0]) || Object.values(localStorage).some(v=>v.includes(arguments[0])) || Object.values(sessionStorage).some(v=>v.includes(arguments[0]))', token), false);
+              await waitFor(() => buttonReady('撤销凭据'), '撤销入口');
+              await clickText('撤销凭据'); await waitFor(() => buttonReady('确认'), '二次确认');
+              await clickText('确认'); await waitFor(async () => !(await body(sourcePath, { headers })).credentialConfigured, '撤销回读');
+              await driver(prefix + '/window/rect', { width: 390, height: 844 });
+              await waitFor(() => dom('return !!document.querySelector("#repositories") && document.documentElement.scrollWidth <= innerWidth + 2'), '窄屏布局');
+              console.log('实际 Chrome：正式登录、私有来源保存/轮换/撤销、输入清空/浏览器存储脱敏、窄屏可见通过');
+            } finally { if (browser) await driver('/session/' + browser.sessionId, undefined, 'DELETE'); }
             const operationKey = 'ci-public-model-save', id = process.env.PLATFORM_AI_PROFILE_ID;
             const provider = '/api/platform/ai/providers/' + id;
             const result = await body(provider, { method: 'PUT', headers, body: JSON.stringify({
@@ -250,6 +593,7 @@ jobs:
             console.log('公共 AI：选装 API 和后台、显式授权、单连接模型保存及原键收据通过');
           }
           NODE
+          unset private_source_token private_acceptance
           if [[ "$CI_PROFILE" == platform ]]; then
             # A01 使用本 job 的独占库；固定两版公共数据完全一致后只切换程序。
             kill "$api_pid" "$web_pid"
@@ -459,3 +803,232 @@ jobs:
           }
           UPGRADE
           fi
+      - name: 固定 Core 与公共 AI 的原新装和观察接点
+        if: matrix.profile == 'public-ai'
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        env:
+          CORE_AI_PLATFORM_COMMIT: 5a6bbbf7593414a122a060018cb1abd87f1c20bf
+          CORE_AI_RENTAL_COMMIT: 7fec0e1a4fcd681425b11d58c47a82f37e79f561
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          export CORE_AI_ROOT="$task/core-ai"
+          test ! -e "$CORE_AI_ROOT"
+          api_pid=''
+          cleanup_core_ai() {
+            result=$?
+            if [[ -n "$api_pid" ]]; then kill "$api_pid" 2>/dev/null || true; wait "$api_pid" || true; fi
+            if [[ -f "$CORE_AI_ROOT/database.created" ]]; then
+              if ! node - "$task/platform" <<'DROP'
+          const { PrismaClient } = require(process.argv[2] + '/apps/platform-api/generated/client');
+          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          (async () => { try { await db.$executeRawUnsafe('DROP DATABASE zelo_platform_core_ai_ci'); }
+            finally { await db.$disconnect(); } })().catch(() => { console.error('独占组合库清理失败'); process.exitCode = 1; });
+          DROP
+              then result=1; fi
+            fi
+            test "$CORE_AI_ROOT" = "$GITHUB_WORKSPACE/$CI_DIR/core-ai" && test ! -L "$CORE_AI_ROOT" || return 1
+            cd "$GITHUB_WORKSPACE"
+            rm -rf -- "$CORE_AI_ROOT"
+            test ! -e "$CORE_AI_ROOT" || result=1
+            return "$result"
+          }
+          trap cleanup_core_ai EXIT
+          mkdir -p "$CORE_AI_ROOT/rental" "$CORE_AI_ROOT/offline" "$CORE_AI_ROOT/storage/archives"
+          git fetch --no-tags --depth=1 origin "$CORE_AI_PLATFORM_COMMIT"
+          test "$(git rev-parse "$CORE_AI_PLATFORM_COMMIT^{commit}")" = "$CORE_AI_PLATFORM_COMMIT"
+          git -C "$CORE_AI_ROOT/rental" init --quiet
+          git -C "$CORE_AI_ROOT/rental" remote add origin https://github.com/JinPen-G/Zelo-rental-core.git
+          git -C "$CORE_AI_ROOT/rental" fetch --no-tags --depth=1 origin "$CORE_AI_RENTAL_COMMIT"
+          git -C "$CORE_AI_ROOT/rental" checkout --detach FETCH_HEAD
+          test "$(git -C "$CORE_AI_ROOT/rental" rev-parse HEAD)" = "$CORE_AI_RENTAL_COMMIT"
+          (
+            export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+            export AI_OFFLINE_WRITE_ROOT="$CORE_AI_ROOT" AI_OFFLINE_AUDIT="$CORE_AI_ROOT/offline/audit.log"
+            export TEMP="$CORE_AI_ROOT/offline" TMP="$CORE_AI_ROOT/offline" TMPDIR="$CORE_AI_ROOT/offline" XDG_CACHE_HOME="$CORE_AI_ROOT/offline"
+            node --no-compilation-cache --max-old-space-size=6144 --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs \
+              scripts/prepare-rental-workspace.cjs --repo "$PWD" --repository https://github.com/JinPen-G/Nativark \
+              --commit "$CORE_AI_PLATFORM_COMMIT" --core-repo "$CORE_AI_ROOT/rental" --core-commit "$CORE_AI_RENTAL_COMMIT" \
+              --mode development --profile host --fresh-ai --out "$CORE_AI_ROOT/dependencies.tgz"
+            test ! -e "$AI_OFFLINE_AUDIT"
+          )
+          mkdir "$CORE_AI_ROOT/dependencies"
+          tar -xzf "$CORE_AI_ROOT/dependencies.tgz" -C "$CORE_AI_ROOT/dependencies"
+          (
+            cd "$CORE_AI_ROOT/dependencies"
+            npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
+          )
+          (
+            export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+            export AI_OFFLINE_WRITE_ROOT="$CORE_AI_ROOT" AI_OFFLINE_AUDIT="$CORE_AI_ROOT/offline/audit.log"
+            export TEMP="$CORE_AI_ROOT/offline" TMP="$CORE_AI_ROOT/offline" TMPDIR="$CORE_AI_ROOT/offline" XDG_CACHE_HOME="$CORE_AI_ROOT/offline"
+            node --no-compilation-cache --max-old-space-size=6144 --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs \
+              scripts/package-rental-host.cjs --development --fresh-ai --repo "$PWD" --repository https://github.com/JinPen-G/Nativark \
+              --commit "$CORE_AI_PLATFORM_COMMIT" --core-repo "$CORE_AI_ROOT/rental" --core-commit "$CORE_AI_RENTAL_COMMIT" \
+              --deps "$CORE_AI_ROOT/dependencies/node_modules" --output "$CORE_AI_ROOT/host.tgz"
+            test ! -e "$AI_OFFLINE_AUDIT"
+          )
+          node "$task/platform/packages/core-contracts/dist/export-platform.js" --repo "$PWD" \
+            --repository https://github.com/JinPen-G/Nativark --commit "$CORE_AI_PLATFORM_COMMIT" --out "$CORE_AI_ROOT/storage/archives/platform.tgz"
+          mkdir "$CORE_AI_ROOT/host"
+          tar -xzf "$CORE_AI_ROOT/host.tgz" -C "$CORE_AI_ROOT/host"
+          cd "$CORE_AI_ROOT/host"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
+          node node_modules/@prisma/engines/scripts/postinstall.js
+          node node_modules/prisma/build/index.js generate --schema apps/platform-api/prisma/schema.prisma
+          node node_modules/prisma/build/index.js generate --schema apps/rental-api/prisma-deployment/schema.prisma
+          node verify-runtime.cjs
+          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_platform_core_ai_ci?connection_limit=2'
+          export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" SEED_PLATFORM_PASSWORD="ZeloCoreCi9-$(openssl rand -hex 12)"
+          export API_PORT=3093 RENTAL_AI_MODE=enabled DATABASE_CONNECT_ON_START=true
+          export RENTAL_DEPLOYMENT_LOCK="$PWD/apps/rental-api/prisma-deployment/core.deployment.lock.json"
+          export RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR="$PWD/public-ai-data"
+          export CORE_PACKAGE_STORAGE_ROOT="$CORE_AI_ROOT/storage" CORE_PLATFORM_PACKAGE_REFERENCE=current-platform
+          node - "$task/platform" <<'EVIDENCE'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+          const { spawnSync } = require('node:child_process');
+          const load = require('node:module').createRequire(process.argv[2] + '/package.json');
+          const { readCoreArchive } = load('@rental-os/core-contracts/archive');
+          const { readPhasedPlatformRuntimeEvidence, readPlatformRuntimeEvidence } = load('@rental-os/platform-core-host/core-package-deployment');
+          const root = process.cwd(), lockFile = 'apps/rental-api/prisma-deployment/core.deployment.lock.json';
+          const lock = JSON.parse(fs.readFileSync(lockFile)), context = JSON.parse(fs.readFileSync('rental-host.context.json'));
+          assert.equal(lock.lockVersion, 2); assert.equal(lock.postCapability.length, 1);
+          assert.equal(lock.base.platform.source.commit, process.env.CORE_AI_PLATFORM_COMMIT);
+          assert.equal(lock.base.cores[0].manifest.source.commit, process.env.CORE_AI_RENTAL_COMMIT);
+          assert.equal(fs.readdirSync('apps/rental-api/prisma-deployment/migrations').filter(name => name !== 'migration_lock.toml').length, 18);
+          const modules = context.platformBuild.projects.map(item => item.project.replace('/tsconfig.json', ''));
+          const input = { directory: root, lock, receiptFile: 'rental-host.context.json', deploymentLockFile: lockFile,
+            runtimeDirectories: new Map(modules.map(item => [item, path.join(root, item)])),
+            runtimeEntries: new Map(modules.map(item => [item, path.join(root, item, item === 'apps/platform-api' ? 'dist/main.js' : 'dist/index.js')])),
+            platformFiles: readCoreArchive(fs.readFileSync(path.join(process.env.CORE_AI_ROOT, 'storage/archives/platform.tgz')), lock.base.platform.sha256).files };
+          assert.equal(readPhasedPlatformRuntimeEvidence(input), true);
+          assert.throws(() => readPlatformRuntimeEvidence(input));
+          const changed = structuredClone(lock); changed.postCapability[0].migration.sha256 = '0'.repeat(64);
+          assert.throws(() => readPhasedPlatformRuntimeEvidence({ ...input, lock: changed }));
+          fs.writeFileSync(path.join(process.env.CORE_AI_ROOT, 'storage/archives/index.json'), JSON.stringify({
+            format: 'core-package-archives-1', artifacts: [{ reference: 'current-platform', file: 'platform.tgz',
+              artifact: { kind: 'platform', release: lock.base.platform } }] }) + '\n', { flag: 'wx' });
+          (async () => {
+            const args = [path.join(process.argv[2], 'scripts/ops/platform-doctor.cjs'), '--profile', 'selected-core',
+              '--root', root, '--host', 'apps/rental-api', '--lock', process.env.RENTAL_DEPLOYMENT_LOCK,
+              '--core', 'rental=' + path.join(root, 'packages/rental-core'),
+              '--platform-package', path.join(process.env.CORE_AI_ROOT, 'storage/archives/platform.tgz'), '--steps', '--json'];
+            const missing = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 60000 });
+            const absent = JSON.parse(missing.stdout);
+            assert.equal(missing.status, 1);
+            assert(absent.checks.some(item => item.id === 'capability:ai-native' && item.state === 'missing'));
+            assert.equal(absent.database.checked, false); assert.equal(absent.database.state, 'unknown');
+            const { readFreshRentalPreparation } = require(path.join(root, 'apps/rental-api/dist-ai/ai-installation-observation.js'));
+            const prepared = await readFreshRentalPreparation(lock);
+            assert.equal(prepared.state, 'prepared'); assert.equal(prepared.deployment, 'pending');
+            assert.equal(prepared.lockSha256, context.deploymentLockSha256);
+            const complete = spawnSync(process.execPath, [...args, '--capability', 'ai-native=' + path.join(root, 'public-ai-data')],
+              { encoding: 'utf8', timeout: 60000 });
+            const report = JSON.parse(complete.stdout);
+            assert.equal(complete.status, 2); assert.equal(report.database.checked, false); assert.equal(report.database.state, 'unknown');
+            assert.deepEqual(report.checks.filter(item => ['missing', 'invalid'].includes(item.state)).map(item => item.id), []);
+            console.log('完整 v2 原上下文及公共六包核同；缺选装材料拒绝，原准备结果 prepared/pending，数据库未检查；原 v1 与后置锁变化拒绝保留');
+          })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
+          EVIDENCE
+          node - "$task/platform" <<'CREATE'
+          const { PrismaClient } = require(process.argv[2] + '/apps/platform-api/generated/client');
+          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          (async () => { try { await db.$executeRawUnsafe('CREATE DATABASE zelo_platform_core_ai_ci');
+            require('node:fs').writeFileSync(process.env.CORE_AI_ROOT + '/database.created', 'created-by-this-step\n', { flag: 'wx' });
+            await db.$executeRawUnsafe("GRANT ALL PRIVILEGES ON zelo_platform_core_ai_ci.* TO 'zelo_ci'@'%'"); }
+            finally { await db.$disconnect(); } })().catch(() => { console.error('独占组合库准备失败'); process.exitCode = 1; });
+          CREATE
+          node node_modules/prisma/build/index.js migrate deploy --schema apps/rental-api/prisma-deployment/schema.prisma
+          node apps/platform-api/dist/initialize.js
+          # 原启动强制要求完整数据；保留未初始化品类，以同一 SaaS 身份观察缺项后显式办理。
+          node apps/rental-api/dist-ai/ai-fresh-main.js > "$CORE_AI_ROOT/api.log" 2>&1 &
+          api_pid=$!
+          if ! curl -fsS --retry 24 --retry-delay 1 --retry-connrefused --max-time 3 http://127.0.0.1:3093/api/health > /dev/null; then
+            tail -n 30 "$CORE_AI_ROOT/api.log"
+            exit 1
+          fi
+          node - "$task/platform" <<'OBSERVATION'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), { spawnSync } = require('node:child_process');
+          const load = require('node:module').createRequire(process.argv[2] + '/package.json');
+          const { CorePhasedInstallationObservationSchema, PHASED_INSTALLATION_HTTP } = load('@rental-os/core-contracts/phased-installation');
+          (async () => {
+            const origin = 'http://127.0.0.1:3093';
+            const response = await fetch(origin + '/api/auth/login', { method: 'POST', signal: AbortSignal.timeout(10000),
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantCode: 'platform', account: 'admin', password: process.env.SEED_PLATFORM_PASSWORD }) });
+            assert.equal(response.status, 201); const body = await response.json(); let token = (body.data ?? body).accessToken; assert(token);
+            const changed = await fetch(origin + '/api/auth/change-password', { method: 'POST', signal: AbortSignal.timeout(10000),
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ currentPassword: process.env.SEED_PLATFORM_PASSWORD, newPassword: process.env.SEED_PLATFORM_PASSWORD + '-Changed8!' }) });
+            assert.equal(changed.status, 201); const changedBody = await changed.json(); token = (changedBody.data ?? changedBody).accessToken; assert(token);
+            const root = process.cwd(), args = [path.join(process.argv[2], 'scripts/ops/platform-doctor.cjs'), '--profile', 'selected-core',
+              '--root', root, '--host', 'apps/rental-api', '--lock', process.env.RENTAL_DEPLOYMENT_LOCK,
+              '--core', 'rental=' + path.join(root, 'packages/rental-core'), '--capability', 'ai-native=' + path.join(root, 'public-ai-data'),
+              '--platform-package', path.join(process.env.CORE_AI_ROOT, 'storage/archives/platform.tgz'), '--service', '--steps', '--json'];
+            const lock = JSON.parse(fs.readFileSync(process.env.RENTAL_DEPLOYMENT_LOCK));
+            const observe = async () => {
+              const response = await fetch(origin + '/api/' + PHASED_INSTALLATION_HTTP.path, {
+                headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(45000) });
+              assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'no-store');
+              const value = await response.json(), observed = CorePhasedInstallationObservationSchema.parse(value.data ?? value);
+              assert.equal(observed.status, 'observed'); assert.deepEqual(observed.lock, lock);
+              assert.deepEqual(observed.preparation, { status: 'prepared', deployment: 'pending' });
+              return observed;
+            };
+            const diagnose = expected => {
+              const checked = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 60000,
+                env: { ...process.env, PLATFORM_DOCTOR_API_URL: origin, PLATFORM_DOCTOR_ACCESS_TOKEN: token } });
+              const report = JSON.parse(checked.stdout);
+              if (checked.status !== expected) console.error({ expected, exitCode: checked.status,
+                checks: report.checks.filter(item => item.required && item.state !== 'pass').map(item => ({ id: item.id, state: item.state })),
+                issues: report.runtime.phasedInstallation?.issues, reason: report.runtime.phasedInstallation?.reason });
+              assert.equal(checked.status, expected);
+              assert.equal(report.database.checked, true); assert.equal(report.database.state, 'ready');
+              assert.equal(report.database.applied, 18); assert.equal(report.database.pending, 0);
+              assert.equal(report.runtime.phasedInstallation.runtimeIdentityVerified, true);
+              assert.equal(report.runtime.phasedInstallation.preparation, 'prepared');
+              assert.equal(report.nextSteps.steps.find(item => item.id === 'phased-preparation').state, 'prepared');
+              return report;
+            };
+            const missing = await observe();
+            assert.equal(missing.initialization.platform.state, 'initialized');
+            assert.equal(missing.initialization.cores.find(item => item.coreId === 'rental').state, 'uninitialized');
+            assert(missing.issues.some(item => item.scope === 'initialization' && item.code === 'initialization_required'));
+            assert.equal(diagnose(1).runtime.phasedInstallation.state, 'incomplete');
+            const initialized = spawnSync(process.execPath, ['apps/rental-api/dist-ai/ai-fresh-initialize.js'],
+              { encoding: 'utf8', timeout: 60000 });
+            assert.equal(initialized.status, 0, '原品类初始化失败');
+            assert(JSON.parse(initialized.stdout).categories.every(item => item.existed === false));
+            const ready = await observe();
+            assert.deepEqual(ready.issues, []);
+            assert.equal(ready.initialization.platform.receipt, 'recorded');
+            assert.equal(ready.initialization.cores.find(item => item.coreId === 'rental').state, 'initialized');
+            assert.equal(ready.initialization.cores.find(item => item.coreId === 'rental').receipt, 'recorded');
+            const report = diagnose(0), phased = report.runtime.phasedInstallation;
+            assert.equal(phased.state, 'ready'); assert.equal(phased.business, 'not_checked');
+            assert.equal(phased.upgrade, 'not_supported_by_v1');
+            assert.equal(phased.postCapability.length, 1); assert.equal(phased.postCapability[0].state, 'ready');
+            assert.equal(phased.postCapability[0].applied, 'observed');
+            assert(phased.postCapability[0].physical);
+            const { PrismaClient } = require(path.join(root, 'apps/rental-api/generated/client'));
+            const database = new PrismaClient();
+            try {
+              const snapshot = async () => ({
+                ledger: await database.$queryRawUnsafe('SELECT id,migration_name,checksum,finished_at,rolled_back_at,applied_steps_count FROM _prisma_migrations ORDER BY started_at,id'),
+                initialization: await database.operationLog.findMany({ where: { action: { in: ['platform.initialized', 'rental.categories.initialized'] } }, orderBy: { id: 'asc' } }),
+                categories: await database.rentalCategoryDefinition.findMany({ orderBy: { code: 'asc' } }) });
+              const before = await snapshot(); assert.equal(before.ledger.length, 18);
+              const repeated = spawnSync(process.execPath, ['apps/rental-api/dist-ai/ai-fresh-initialize.js'],
+                { encoding: 'utf8', timeout: 60000 });
+              assert.equal(repeated.status, 0, '重复原品类初始化失败');
+              assert(JSON.parse(repeated.stdout).categories.every(item => item.existed === true));
+              assert.deepEqual(await snapshot(), before);
+              const restored = await observe(); assert.deepEqual(restored.initialization, ready.initialization);
+              // 物理观察时间每次更新；原数据版本、结构摘要和应用收据必须保持。
+              const dataIdentity = value => ({ base: value.base, postCapability: value.postCapability.map(({ physical, ...item }) => ({
+                ...item, physical: physical && { version: physical.version, sha256: physical.sha256 } })) });
+              assert.deepEqual(dataIdentity(restored.database), dataIdentity(ready.database)); assert.deepEqual(restored.issues, []);
+            } finally { await database.$disconnect(); }
+            console.log('固定 Core＋公共 AI：缺项→原准备→18 条原迁移→未初始化观察→显式初始化→同身份 observed/doctor ready；原账、初始化收据和品类在重复执行后保持');
+          })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
+          OBSERVATION

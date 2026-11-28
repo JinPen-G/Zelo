@@ -73,7 +73,7 @@ node scripts/ops/platform-doctor.cjs --profile platform --database --steps
 
 公共 AI 将 `--profile platform` 替换为 `--profile public-ai`，并提供 `CORE_DEPLOYMENT_LOCK_FILE` 和 `PLATFORM_AI_DATA_PACKAGE_DIR`，或显式 `--lock` / `--capability ai-native=<绝对包目录>`。执行前后须使用同一选择。`selected-core` 暂不执行通用迁移或账号编排，继续由所属固定宿主提供数据和生命周期；材料诊断仍支持 Core＋AI。
 
-v2 分阶段新装锁的 `postCapability` 在诊断中保留原迁移、来源和前置声明。当前 v1 `catalogue`/准备回执不包含该后置阶段，不能拿 `v2.base` 的匹配当作完整运行或准备成功；`--service`/`--prepared` 保持未检查，等待所属宿主的完整分阶段读口。当前成员的准入/绑定就绪可单独读取，也不代替整库数据观察。
+v2 分阶段新装锁的 `postCapability` 在诊断中保留原迁移、来源和前置声明。`--service` 消费下方的完整分阶段只读接口；缺接口仍未检查。v1 `catalogue`/准备回执不包含后置阶段，不能拿 `v2.base` 匹配当作完整运行或准备成功；v2 的 `--prepared` 继续拒绝套用 v1 回执。当前成员的准入/绑定就绪可单独读取，也不代替整库数据观察。
 
 | 原库观察 | 含义与可继续入口 |
 | --- | --- |
@@ -91,6 +91,72 @@ v2 分阶段新装锁的 `postCapability` 在诊断中保留原迁移、来源�
 `initialization.state` 分为 `not_checked`、`uninitialized`、`initialized`、`conflict`。账号就绪复用原仓储的启用主体、租户、SaaS 身份和必要管理权限；只输出状态、首次改密标记以及 `platform.initialized` 审计是否存在。没有审计不补造历史收据。`initialize` 先核完整数据状态，再调用原初始化服务；旧的 `db:initialize`/workspace 命令保留。未知响应不自动重发，先用 `status` 判断原事务结果。账号存在不证明实际密码登录成功。
 
 安装 `status` 退出 `0` 表示本次观察完成（可能仍为空库或待迁移），`1` 表示已知冲突，`2` 表示未知或用法错误。执行命令退出 `0` 表示本步骤完成，`1` 表示前置拒绝，`2` 表示结果未核定；不能只看退出码判定整套服务就绪。
+
+## Core＋公共 AI 的完整 v2 观察
+
+在诊断工具已按原锁构建的目录运行，`--root` 指向所选宿主，材料都来自同一固定组合。环境中的 `PLATFORM_DOCTOR_API_URL` 和 `PLATFORM_DOCTOR_ACCESS_TOKEN` 只供原 SaaS 只读接口使用；成员检查另用自己的 `PLATFORM_DOCTOR_MEMBER_ACCESS_TOKEN`。
+
+```sh
+node scripts/ops/platform-doctor.cjs --profile selected-core --root <组合根目录> --host apps/rental-api --lock <完整v2锁绝对JSON> --platform-package <原底座绝对tgz> --core rental=<标准包绝对目录> --capability ai-native=<公共数据包绝对目录> --service --steps --json
+```
+
+`runtime.phasedInstallation` 分别展示原准备结果、已运行包身份、Client、基础原账、每项后置迁移及物理状态、平台/Core 初始化。`ready` 仅表示这一份安装观察齐全；原准备结果缺失时，即使已观察到运行与数据就绪，整体仍未检查，`--steps` 单列原分阶段准备缺项。租户开通、成员分配、绑定、业务和模型权限仍沿原入口核定，不由安装观察授予。缺字段、版本/摘要冲突、v1 锁、未结束原迁移或无可靠物理依据都不能返回成功；不自动安装、初始化、迁移或换键重试。
+
+`--root` 可指向原 `rental-host.context.json` 运行归档：诊断核该上下文的实际文件表，保留其中的开发来源证明，不把源码文件表误用于已投影运行包。标准包字节核同后，若只剩旧 API 路径许可，v2 本地检查仍为 `not_checked`；只有同一包摘要的正式宿主完整运行观察才能补足其可信策略依据。其他清单、迁移、摘要或兼容错误继续拒绝，v1 规则不变。
+
+### 宿主只读输出合同
+
+固定路径是 **GET `/api/platform/core-installation/status`**，不接收查询或动作参数。宿主沿原 Auth/Guard/ALS 的 operator audience、当前 SaaS 身份和 `system:tenant:manage` 权限，在原事务身份复核边界内读取；401/403 保留拒绝，404 表示该固定版本尚未提供入口。响应禁止缓存，不输出连接配置、账号 ID、业务数据、日志原文或文件系统路径。本入口不加入 v1 包管理/候选执行器。
+
+生产者和消费者必须从 **`@rental-os/core-contracts/phased-installation`** 读取同一正式出口，不能私写同名 DTO。可执行响应合同、HTTP 路径与格式的唯一来源为 [phased-installation.ts](../../packages/core-contracts/src/phased-installation.ts)，诊断投影位于 [projectPhasedInstallation](../../scripts/ops/platform-doctor-upgrade.cjs)。
+
+```ts
+import {
+  PHASED_INSTALLATION_HTTP,
+  CorePhasedInstallationObservationSchema,
+  type CorePhasedInstallationObservation
+} from "@rental-os/core-contracts/phased-installation";
+// 宿主在自己的原只读观察实现返回前解析；doctor 也解析同一响应 schema。
+// PHASED_INSTALLATION_HTTP.path 相对 /api；format 也从该常量取得。
+```
+
+封套分 `status: unavailable`（至少一个缺项原因）与 `status: observed`（完整字段）。字段均必需，缺观察明确使用 `null`、空观察集合或 `not_checked`；只有初始化的 `mustChangePassword` 可省略。`CorePhasedMigrationLockSchema`、发行、迁移执行、数据/物理观察与登记摘要直接复用原 schema。消费者对完整锁、集合、迁移 ID/原摘要作一致性检查，基础阶段复用 `planCoreUpdate` 的 `unchanged` 核验，再独立要求全部后置阶段。该局部校验不会把 v2 锁交给 v1 升级执行器。
+
+| 字段 | 宿主必须提供的原依据 |
+| --- | --- |
+| `lock` / `preparation` | 当前完整固定锁；原新装准备工厂的材料结果。锁文件存在不能补造 `prepared`，准备仍是 `deployment: pending`，不冒充候选存储收据 |
+| `installed` / `registered` | 核实际使用的原归档摘要、运行来源回执、Core 标准包、公共数据包和后置 SQL 的原字节后返回对应完整身份；不能照抄传入锁。登记摘要取实际受控服务注册 |
+| `runtimeClient` | 原宿主核生成 Client 与选定完整 schema 的语义及模型集合后，给出原组合 schema 的 SHA-256；缺 Client、构建或来源时为 null |
+| `database.base` | 同一原事务内调用原全阶段观察器，保留实际顺序/摘要和 execution；不能从 migration 文件推导已应用。观察器失败时为 null，不裁掉额外或未知账 |
+| `database.postCapability` | 从同次原读取中保留后置迁移的原应用事实、execution 和所属物理读取器的原结果。映射原 `corePostCapabilityPrismaMigrationName`；不另建账，不将执行成功布尔值或静态 SQL 摘要伪造成物理观察 |
+| `initialization` | 只读原启用主体/权限与原初始化审计，以及每个 Core 自己的原初始化状态。Rental 品类由其原初始化所有者核定；未执行业务绑定不是平台账号未初始化 |
+
+宿主应在同一次有界读取中返回这些字段，包/锁在读取前后变化时拒绝。只完成基础阶段、只有后置物理结构或缺原账都保持不完整；原后置观察没有独立数据版本声明时，其 `physical.version` 由所属固定计划核定，doctor 不猜测它。当前材料、数据库、初始化分别核验，缺原审计可以是 `not_found`，不得补造历史记录。
+
+完整 v2 运行材料使用 `@rental-os/platform-core-host/core-package-deployment` 的 `readPhasedPlatformRuntimeEvidence` 核原上下文及公共六包，再与所属宿主原选择器的实际 Client/Core/AI 扩展核验合并。它接收完整 v2 锁；原 `readPlatformRuntimeEvidence` 仍只接受 v1。缺公共运行证据或原选择器任一部分时，`installed/runtimeClient` 不能补为已核。[边界及签名](../../packages/platform-core-host/README.md#分阶段新装的只读运行证据)
+
+Rental 宿主沿原 `CORE_PACKAGE_STORAGE_ROOT` 和 `CORE_PLATFORM_PACKAGE_REFERENCE` 选择底座材料：在受管目录的 `archives/index.json` 登记与完整锁中 `base.platform` 一致的标准底座归档，实际 `.tgz` 放同一 `archives/` 目录。诊断的 `--platform-package` 也选择这份已核字节。缺原登记或归档时保持材料未检查，不能用运行上下文、源码目录或 `v2.base` 代替标准归档证据；登记不办理下载、部署或 v1 升级。索引格式复用[原包来源入口](../../packages/platform-core-host/src/core-package-preflight/README.md)。
+
+可复现的新装观察组合固定为 Zelo `5a6bbbf7593414a122a060018cb1abd87f1c20bf` 与 Rental `7fec0e1a4fcd681425b11d58c47a82f37e79f561`，准备方式见该版 [Rental 公开入口](https://github.com/JinPen-G/Zelo-rental-core/blob/7fec0e1a4fcd681425b11d58c47a82f37e79f561/workspace/apps/rental-api/README.md#新装-rental-与公共-ai)。该底座同时保留工单候选 `0.1.6` 的 0.3 兼容声明，Rental 双 Core 示例宿主也引用同版，原目录/权限回归使用同一来源；这些是待评审的固定开发源码，尚非正式发行。按同一组 SHA 准备 `--fresh-ai` 运行包、标准底座归档和原索引；先做本地材料诊断，缺选装包时按报告补齐明确材料，数据库保持未知。原打包结果 `prepared / deployment: pending` 也不代表迁移已执行。
+
+该宿主启动门禁要求完整 18 条原迁移（公共 14、Rental 2、公共 AI 1、Rental 扩展 1）通过原账与物理检查，不能为了提前提供 HTTP 状态绕过门禁。按原说明显式迁移和初始化 SaaS，再使用当前 SaaS 会话读取上面的诊断。品类尚未初始化时，报告可同时显示数据 `ready` 和安装 `incomplete / initialization_required`；在核定环境显式执行 `node apps/rental-api/dist-ai/ai-fresh-initialize.js` 后，用同一身份重读平台及 Core 的原初始化状态/收据、每阶段原账和完整安装 `ready`。重复执行该原入口保留已有品类及初始化收据；观察命令本身不会触发它。租户授权和具体业务可用性继续分别办理。
+
+原因码白名单为 `materials_unavailable`、`runtime_identity_unverified`、`deployment_changed`、`ledger_unavailable`、`ledger_incomplete`、`ledger_mismatch`、`physical_unavailable`、`physical_mismatch`、`initialization_unchecked`、`initialization_required`、`initialization_conflict`、`observation_unavailable`。其他安全代码投影为 `host_prerequisite`，均阻止整体 ready；原异常文字不进入诊断。未知/缺观察退出 2，已知冲突或待初始化退出 1，完整安装观察通过退出 0；整条 doctor 还会综合本地材料与成员检查。
+
+### 独立 Rental 的公共数据 SDK 映射
+
+原 [双仓准备入口](../../scripts/prepare-rental-workspace.cjs)按固定 Zelo 源码的 `packages/ai-native-data/package.public.json` 编译并回读 npm 归档；[锁投影](../../scripts/rental-host-lock.cjs)仅接受已支持的准确版本，保留旧 `0.2.3` 来源/文件名。新宿主应在自己的 `peerDependencies` 显式声明 `"@rental-os/public-ai-data": "0.2.5"`，原可选 peer 标记保持。新候选输出如下，不能手改原锁或沿用旧文件名：
+
+| 字段 | SDK 0.2.5 的固定投影 |
+| --- | --- |
+| 归档 | `vendor/ai-native-data-public-0.2.5.tgz` |
+| 宿主依赖 | `file:../../vendor/ai-native-data-public-0.2.5.tgz` |
+| 安装位置 | `apps/rental-api/node_modules/@rental-os/public-ai-data` |
+| 锁内真实包名、版本 | `@rental-os/ai-native-data`、`0.2.5` |
+| 锁内 resolved | `file:vendor/ai-native-data-public-0.2.5.tgz` |
+| integrity | 同次实际归档字节的 `sha512-<base64>`，由原准备器生成 |
+
+SDK 版本与 AI 数据发行版本分别核验；Rental 自己的底座兼容和后置迁移前置仍须明确支持所选发行。只改宿主依赖声明不会自动取得完整组合或 v2 观察支持。
 
 ## 单对象升级与中断接续
 
@@ -168,7 +234,7 @@ npm run start -w @rental-os/platform-api
 
 ## 选装公共 AI 管理
 
-默认入口没有 AI。需要在零 Core 环境管理平台模型、费率、预算和额度时，使用同一固定组合的公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.3` 和独立数据包 `0.2.2`。从原公共 schema 与锁定的数据包生成此宿主的 115 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
+默认入口没有 AI。本次底座 `0.3.0` 源码候选使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.5` 和独立数据包 `0.2.4`；它们是待评审的版本准备，尚未发行。历史底座组合继续使用其固定的数据 SDK `0.2.3` 与数据包 `0.2.2`，不改旧归档及兼容范围。从原公共 schema 与锁定的数据包生成此宿主的 115 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
 
 `start:ai` 使用原 `CORE_DEPLOYMENT_LOCK_FILE`、新安装的 `PLATFORM_AI_DATA_PACKAGE_DIR` 两个绝对路径，以及服务端固定的 `PLATFORM_AI_PROFILE_ID`。锁只能包含公共底座和一个公共 AI 数据包，包目录、版本、摘要及所选 Client 均须匹配。此入口不会安装包、应用迁移、建立默认模型或发起模型调用。实际接口走原 Guard、同一数据库/事务和原账观察；使用者仍须具有 `system:ai-provider:view` 或 `system:ai-provider:manage`，选装入口不会给默认角色授权。[显式启动与装配](src/ai-main.ts)
 
@@ -260,7 +326,22 @@ SaaS管理员通过 `POST /api/platform/tenants` 创建公共租户与首个管�
 
 标准Core管理位于 `/api/platform/core-host`，当前组合已登记管理、本人Core目录和范围HTTP，默认本人目录为空。真正选中Core时提供固定服务、业务HTTP、真实订阅和数据观察；SaaS授权、成员分配与绑定分别成立。[标准宿主用法](../../packages/platform-core-host/README.md)
 
-Core 包管理位于 `/api/platform/core-packages`，包含目录、发现、仓库、包检查、安装 / 更新预检、固定发行预览 / 保存 / 回读，以及候选预览 / 准备 / 回读十二个接口。四组 Controller 使用同一公共主体和数据库，原 Guard 的唯一 Core HTTP provider 合并标准管理与包管理政策。访问要求当前 SaaS 管理身份及 `system:tenant:manage` 或 `*`，保存与准备在原事务写入提交意图审计。[接口及状态](../../packages/platform-core-host/src/core-packages/README.md)
+Core 包管理位于 `/api/platform/core-packages`，包含目录、发现、仓库、包检查、安装 / 更新预检、固定发行预览 / 保存 / 回读，以及候选预览 / 准备 / 回读和私有来源配置。Controller 使用同一公共主体和数据库，原 Guard 的唯一 Core HTTP provider 合并标准管理与包管理政策。访问要求当前 SaaS 管理身份及 `system:tenant:manage` 或 `*`，保存与准备在原事务写入提交意图审计。[接口及状态](../../packages/platform-core-host/src/core-packages/README.md)
+
+公共宿主为私有来源装配原 `SecretBox(config)`，凭据仍加密保存在原集成表。生产须配置原 `INTEGRATION_ENCRYPTION_KEY` 及按需密钥环；来源 token 通过平台 SaaS 管理页面配置、轮换和撤销，不通过运行环境或 Git 凭据自动读取。只支持显式 GitHub.com 私有固定 Release，允许仓库与凭据均在服务端复权。管理读取默认归档索引时使用带来源复权的适配，活动版本/数据观察仍消费原本地字节，不因取包失权停现有服务。[配置和授权职责](../../packages/platform-core-host/README.md#githubcom-私有固定发行)
+
+默认公共 API 不注入部署执行器，`dispatch-deployment` 返回 `deployment_executor_unavailable`。目标宿主在受控装配显式提供 `deploymentExecutor` 后，才能沿当前 SaaS 身份、原批准引用、候选摘要及唯一派发 ID 进行有界提交；`deployment-receipt` 读取同 ID 的真实目标结果，提交失应答不能自动重发。此适配不扩展官方 Rental 自动更新器的来源或权限。[正式执行端口和恢复边界](../../packages/platform-core-host/src/core-package-preparation/README.md#私有候选与实际部署接点)
+
+私有 GitHub 真实传输可通过[原平台 CI](../../.github/workflows/zelo-platform-ci.yml)的手动输入 `zp05_private_source=true` 验收，默认关闭。维护者先审定本仓的 `main` 或 `codex/productization-distribution` 固定提交，将完整 `refs/heads/...` 和 40 位提交分别写入仓库变量 `ZP05_APPROVED_REF`、`ZP05_APPROVED_SHA`。只有本仓非 fork、手动选择、ref/SHA 全部相符时，`public-ai` job 的原安装步骤才取得下列专用 Secret；普通 push、PR、默认手动运行及 `platform` job 均不注入。
+
+- `ZP05_PRIVATE_SOURCE_TOKEN`：仅限已批准私有仓库的短期只读 GitHub 凭据。不得复用机器 Git 凭据或 Actions 自动 token。
+- `ZP05_PRIVATE_ACCEPTANCE`：JSON 对象，`format` 为 `zp05-private-source-acceptance-1`；`workflow` 含 `repository: "JinPen-G/Zelo"`、已批准的完整 `ref` 和工作流 `commit`；`release` 使用正式 [`GitHubCoreReleasePinSchema`](../../packages/core-contracts/src/github.ts) 的完整私有 pin；`deployment` 含 `executorId: "ci-local-install"` 和维护者批准引用 `approvalReference`（1～100 位字母、数字、点、下划线、冒号或连字符，首位为字母或数字）。
+
+首个验收材料固定为正式工单包 `example-tickets@0.1.6`。私有仓库的实际数字 ID、Release/资产 ID、Tag 对应提交、资产名称/大小和 GitHub SHA-256 均须在发布后回读；未创建的 ID 不得填示例值。`release.repository/commit` 须等于包内 `manifest.source`，其中提交是该私有源码仓的真实提交，与运行本工作流的 `workflow.commit` 分别核定。复制包到另一仓库但保留旧来源会被拒绝；需要专用验收仓时，从已核公开源码准备独立根提交，再通过原打包入口绑定它，不能修改旧包来源或放宽校验。
+
+输入就绪后由维护者在已批准 ref 手动运行一次。目标由此工作流静态装配为本 job 的独占 MySQL 和 `ci-local-install` 安装目录，不接受浏览器或 Secret 提供目标地址、命令或执行器。原受权获取、固定候选、许可/维护批准、实际文件安装、同 ID 结果恢复及撤权拒绝沿原断言执行；失败保持原组合。这验证独占安装目标，不代表业务服务器切换或新增收费许可。
+
+真实凭据只交给该验收进程并沿原 `SecretBox` 保存，构建、API/Web 和 Chrome 不继承它；页面保存/轮换/撤销仍使用合成凭据。真实传输异常只输出固定阶段，私有 pin、凭据和原始错误不写公开日志或 artifact。验收退出撤销临时来源，原退出清理释放服务并删除本片安装和浏览器目录；job 结束销毁独占数据库。维护者另行撤销专仓短期凭据、删除专用 Secret 和批准变量。未提供真实私有来源时，默认合成传输通过只证明受控链，不能记为真实 GitHub 私有源验收。
 
 发行引用与候选存储读取进程配置 `CORE_PACKAGE_STORAGE_ROOT`。部署方指定绝对根，并预先建立 `releases`、`candidates` 普通子目录及服务账户访问权。留空时相应存储返回 `unavailable`，目录与父路径由原文件存储核查。准备结果保持 `pending`，发布后结果不明沿原引用或 SHA 读取原记录。[实际配置供给](src/core-assembly.ts) · [存储边界](../../packages/platform-core-host/src/core-package-preparation/README.md)
 
