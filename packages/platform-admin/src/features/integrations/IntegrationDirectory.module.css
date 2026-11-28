@@ -6,11 +6,34 @@
 .root :global(.integrations_cardOpen__Om2hx):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .root :global(.integrations_cardOpen__Om2hx):after { display: none; }
 .root :global(.integrations_cardText__uE881) { white-space: normal; overflow-wrap: anywhere; }
+.root :global(.integrations_cardCategory__e8MK0) { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; background: var(--surface-muted); box-shadow: inset 0 0 0 1px var(--border); color: var(--text-secondary); font-weight: 500; line-height: 1.5; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr)); gap: var(--space-4); padding: var(--space-5); margin: 0; list-style: none; border-top: 1px solid var(--border); }
-.grid :global(.integrations_card__guLza) { border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); padding: var(--space-5); grid-template-columns: 32px minmax(0,1fr); align-items: start; gap: var(--space-3); }
+.grid :global(.integrations_card__guLza) { border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); padding: var(--space-5); grid-template-columns: 34px minmax(0,1fr); align-items: start; gap: var(--space-3); transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard); }
+@media (hover: hover) and (pointer: fine) {
+  .grid :global(.integrations_card__guLza):hover { border-color: var(--accent-border, var(--border-strong)); box-shadow: var(--shadow-resting); }
+}
 .grid :global(.integrations_cardActions__MY4J5) { grid-column: 1 / -1; justify-content: space-between; padding-top: var(--space-3); margin-top: var(--space-2); border-top: 1px solid var(--rental-content-divider); }
 .grid :global(.integrations_cardText__uE881) { margin-top: var(--space-2); min-height: 3em; }
-.icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--surface-muted); color: var(--rental-content-primary); }
+/* 服务商专属品牌底块：浅色柔和粉彩、深色低噪通透，与官方品牌色一致（如阿里云橙、腾讯云蓝、支付宝蓝、微信绿、Stripe 靛紫）。 */
+.icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--accent-subtle, var(--surface-muted)); color: var(--accent-strong, var(--rental-content-primary)); box-shadow: inset 0 0 0 1px var(--accent-border, var(--border)); }
+.icon[data-provider="alipay"] { background: #EFF6FF; color: #1677FF; box-shadow: inset 0 0 0 1px rgb(22 119 255 / .18); }
+.icon[data-provider="wechat_pay"] { background: #ECFDF3; color: #07C160; box-shadow: inset 0 0 0 1px rgb(7 193 96 / .20); }
+.icon[data-provider="stripe"] { background: #F3F2FF; color: #635BFF; box-shadow: inset 0 0 0 1px rgb(99 91 255 / .20); }
+.icon[data-provider="aliyun_sms"],
+.icon[data-provider="aliyun_oss"] { background: #FFF4EC; color: #FF6A00; box-shadow: inset 0 0 0 1px rgb(255 106 0 / .20); }
+.icon[data-provider="tencent_sms"],
+.icon[data-provider="tencent_cos"] { background: #EEF6FF; color: #006EFF; box-shadow: inset 0 0 0 1px rgb(0 110 255 / .18); }
+.icon[data-provider="s3_compatible"] { background: #FEF2F0; color: #D9483B; box-shadow: inset 0 0 0 1px rgb(217 72 59 / .18); }
+.icon[data-provider="smtp"] { background: #F5F3FF; color: #6D28D9; box-shadow: inset 0 0 0 1px rgb(109 40 217 / .18); }
+:global([data-theme="dark"]) .icon[data-provider="alipay"] { background: #142742; color: #69B1FF; box-shadow: inset 0 0 0 1px rgb(105 177 255 / .24); }
+:global([data-theme="dark"]) .icon[data-provider="wechat_pay"] { background: #102B1D; color: #38D982; box-shadow: inset 0 0 0 1px rgb(56 217 130 / .24); }
+:global([data-theme="dark"]) .icon[data-provider="stripe"] { background: #211F46; color: #A5A0FF; box-shadow: inset 0 0 0 1px rgb(165 160 255 / .26); }
+:global([data-theme="dark"]) .icon[data-provider="aliyun_sms"],
+:global([data-theme="dark"]) .icon[data-provider="aliyun_oss"] { background: #362112; color: #FF9447; box-shadow: inset 0 0 0 1px rgb(255 148 71 / .26); }
+:global([data-theme="dark"]) .icon[data-provider="tencent_sms"],
+:global([data-theme="dark"]) .icon[data-provider="tencent_cos"] { background: #132544; color: #5CA8FF; box-shadow: inset 0 0 0 1px rgb(92 168 255 / .24); }
+:global([data-theme="dark"]) .icon[data-provider="s3_compatible"] { background: #381C1B; color: #F88B7E; box-shadow: inset 0 0 0 1px rgb(248 139 126 / .24); }
+:global([data-theme="dark"]) .icon[data-provider="smtp"] { background: #281E47; color: #C4B5FD; box-shadow: inset 0 0 0 1px rgb(196 181 253 / .24); }
 .cardEditor { container-type: inline-size; min-width: 0; }
 .providerStatus { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
 .providerForm { display: grid; gap: var(--space-5); }
@@ -21,5 +44,9 @@
   .providerToggles { grid-template-columns: 1fr; }
   .providerForm :global(.ant-row) > :global(.ant-col) { flex: 0 0 100%; max-width: 100%; }
 }
-.status { color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); }
-.status[data-ready] { color: var(--rental-status-success-ink); }
+.status { display: inline-flex; align-items: center; gap: 6px; color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-muted); opacity: .55; }
+.status[data-state="pending"] { color: var(--rental-status-warning-ink); }
+.status[data-state="pending"]::before { background: var(--rental-status-warning-ink); opacity: 1; }
+.status[data-ready] { padding: 2px 8px; border-radius: 6px; background: var(--rental-status-success-surface); color: var(--rental-status-success-ink); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rental-status-success-ink) 20%, transparent); }
+.status[data-ready]::before { background: var(--rental-status-success-ink); opacity: 1; }

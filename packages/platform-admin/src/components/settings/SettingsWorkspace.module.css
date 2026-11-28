@@ -1,9 +1,11 @@
 .workspace { display: grid; grid-template-columns: var(--rental-settings-nav-width) minmax(0, 1fr); gap: var(--rental-insight-gap); min-width: 0; align-items: start; }
 .nav { display: flex; flex-direction: column; gap: var(--space-1); position: sticky; top: var(--space-2); min-width: 0; }
 .nav button { position: relative; display: flex; width: 100%; min-height: 38px; align-items: center; padding: var(--space-3); color: var(--rental-content-secondary); border: 0; border-radius: var(--rental-ui-radius-button); background: none; cursor: pointer; font: inherit; font-size: var(--rental-list-primary-size); text-align: start; }
-.nav button:hover, .nav button[aria-selected="true"] { color: var(--rental-content-primary); }
+.nav button:hover { color: var(--rental-content-primary); }
+.nav button[aria-selected="true"] { color: var(--accent-strong, var(--rental-content-primary)); font-weight: 500; }
+.nav button[aria-selected="true"] .label small { color: color-mix(in oklab, var(--accent-strong, var(--rental-content-primary)) 74%, var(--rental-content-secondary)); }
 .nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.active { position: absolute; inset: 0; border-radius: inherit; background: var(--surface-muted); }
+.active { position: absolute; inset: 0; border-radius: inherit; background: var(--accent-subtle, var(--surface-muted)); box-shadow: inset 0 0 0 1px var(--accent-border, transparent); }
 .label { position: relative; display: block; }
 .label small { display: block; color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); margin-top: var(--space-1); }
 .content { min-width: 0; max-width: 100%; }

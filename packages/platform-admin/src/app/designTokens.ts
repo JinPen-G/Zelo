@@ -9,7 +9,7 @@ import { ADMIN_UI_CORNER_RADIUS_DEFAULT, ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_
 export const ADMIN_FONT_FAMILY =
   "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif";
 
-export const ADMIN_DEFAULT_PRIMARY_COLOR = "#353535";
+export const ADMIN_DEFAULT_PRIMARY_COLOR = "#2563EB";
 /** Neutral hierarchy follows UIArc in both themes. Status and tenant accent remain separate roles. */
 export const ADMIN_CONTENT_TONES = {
   primary: "var(--foreground)",
@@ -31,8 +31,8 @@ export const ARC_DEFAULT_RADII = { container: 26, button: 18, input: 18 } as con
 export const ADMIN_DEFAULT_RADII = ADMIN_UI_CORNER_RADIUS_DEFAULTS;
 /** Idle text/search fields share the same theme-aware edge as date/select controls. */
 export const ADMIN_INPUT_COLORS = { borderDefault: "var(--border)" } as const;
-/** Navigation tabs and segmented criteria share neutral selection ink, never brand accent. */
-export const ADMIN_CHOICE_STYLE = { text: "var(--text-muted)", selectedText: "var(--foreground)", weight: 500 } as const;
+/** Navigation tabs and segmented criteria adopt calibrated accent ink for clear active hierarchy. */
+export const ADMIN_CHOICE_STYLE = { text: "var(--text-muted)", selectedText: "var(--accent-strong)", weight: 500 } as const;
 /** One density scale for UIArc and Ant compatibility; settings visibility is irrelevant. */
 export const ADMIN_CONTROL_HEIGHT = { small: 32, default: 36, large: 40, toolbar: 32, filter: 36, pageAction: 36 } as const;
 /** Widths express field roles, not individual pages. Forms may still fill their grid cell. */
@@ -100,8 +100,8 @@ export const ADMIN_SIDEBAR_REFERENCE_MOTION = {
 } as const;
 /** Status ink and surface are paired independently of the tenant brand color. */
 export const ADMIN_STATUS_COLORS = {
-  light: { success: ["#176B45", "#EDF7F0"], warning: ["#925600", "#FFF5E3"], error: ["#B42332", "#FFF0F1"], info: ["#2359B8", "#EDF3FF"], neutral: ["#535B66", "#F1F3F5"] },
-  dark: { success: ["#8DDBB3", "#1B3329"], warning: ["#F4CC86", "#3A2D1B"], error: ["#FFADB4", "#3E2329"], info: ["#A5C7FF", "#203149"], neutral: ["#C0C6CF", "#2C3037"] },
+  light: { success: ["#15803D", "#ECFDF3"], warning: ["#B45309", "#FEF6E7"], error: ["#BE123C", "#FFF1F2"], info: ["#1D4ED8", "#EFF6FF"], neutral: ["#4B5563", "#F3F4F6"] },
+  dark: { success: ["#6EE7B7", "#122B22"], warning: ["#FCD34D", "#332512"], error: ["#FDA4AF", "#381922"], info: ["#93C5FD", "#172742"], neutral: ["#CBD5E1", "#272B33"] },
 } as const;
 
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u;
