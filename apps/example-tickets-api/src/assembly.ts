@@ -47,11 +47,19 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
     throw new Error("工单选装数据观察须完整对应已核包中的原迁移链");
   let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   const http = selected?.http ?? createTicketsHttpContribution();
-  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
-    createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan,
-      cores: [{ coreId: manifest.id, ...(selected?.coreData ?? { data: manifest.data,
-        migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
-        readPhysical: readTicketsPhysicalData }) }], ...(selected ? { dataCapabilities: selected.data } : {}) });
+  const corePlan = { coreId: manifest.id, ...(selected?.coreData ?? { data: manifest.data,
+    migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
+    readPhysical: readTicketsPhysicalData }) };
+  const requiredData = selected?.data.filter(plan => manifest.requires.some(requirement => requirement.capability === plan.capabilityId));
+  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) => {
+    const complete = createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan,
+      cores: [corePlan], ...(selected ? { dataCapabilities: selected.data } : {}) });
+    // 普通工单准入只观察其正式依赖；选装AI有自己的同事务完整准入。
+    // 避免每次工单复权再扫描无依赖的AI物理表；每次读取仍重新查原账与所需结构，不缓存就绪。
+    const business = selected && requiredData!.length !== selected.data.length
+      ? createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan, cores: [corePlan], dataCapabilities: requiredData }) : complete;
+    return { read: (coreId?: string) => (coreId === undefined ? complete : business).read(coreId) };
+  };
   const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()],
       http: [http], observations: observation(transaction) }));
