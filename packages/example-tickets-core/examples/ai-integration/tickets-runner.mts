@@ -29,7 +29,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   transactions: AiTaskTransactionBoundary<Tx>; approvals: ReturnType<typeof createTicketsAiApprovals>;
   /** 本Core的真实Step/原收据证据；不能用客户端outcome或恒真回调替代。 */
   transition: AiStepTransitionAuthority }) {
-  const { database: db, scene, bound, tasks, transactions, approvals } = input;
+  const { database: db, scene, bound, transactions, approvals } = input;
   const once = <T,>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(bound.transaction, work);
   const plans = createTicketsAiPlans({ database: db, scene, bound, transactions });
   const executor = createTicketsStartExecutor({ database: db, transactions, authority: bound.transaction,
@@ -68,7 +68,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     }
   };
   const ports = createPublicAiTaskRunnerStepPorts(steps, { tasks: runnerTasks, commands });
-  const outcome = createPublicAiTaskRunnerOutcomePort(createPublicAiTaskTransitions({ db, transactions, authority: bound, clock: scene.clock }), tasks);
+  const outcome = createPublicAiTaskRunnerOutcomePort(createPublicAiTaskTransitions({ db, transactions, authority: bound, clock: scene.clock }), runnerTasks);
   const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects, resources: measured.resources, taskOutcome: outcome });
 
   async function original(value: unknown) {
