@@ -32,6 +32,7 @@
   :is(:root, .login-stage)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"]:hover:not(:disabled) {
     background: var(--accent-solid-hover, var(--accent-hover, var(--accent)));
     border-color: var(--accent-solid-hover, var(--accent-hover, var(--accent)));
+    color: var(--accent-solid-hover-foreground, var(--accent-solid-foreground, var(--accent-foreground)));
     opacity: 1;
   }
   [data-rental-arc-button]:is([data-button-kind="default"], [data-button-kind="secondary"]):not([data-button-danger]):hover:not(:disabled),

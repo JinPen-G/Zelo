@@ -52,9 +52,12 @@ function relativeLuminance(hex: string) {
   return toLinear(r) * .2126 + toLinear(g) * .7152 + toLinear(b) * .0722;
 }
 
-/** 根据填充色相对亮度选择前景字色，兼顾品牌蓝/翠绿的白字锐度与明黄/浅青的深字可读性。 */
+/** 优先保留白字，按实际 sRGB 亮度保证 4.5:1；深灰仍不足的中间亮度用黑字，不改填充色。 */
 function contrastInk(hex: string) {
-  return relativeLuminance(hex) > .34 ? "#18181B" : "#FFFFFF";
+  const luminance = relativeLuminance(hex);
+  if (1.05 / (luminance + .05) >= 4.5) return "#FFFFFF";
+  const darkInk = "#18181B";
+  return (luminance + .05) / (relativeLuminance(darkInk) + .05) >= 4.5 ? darkInk : "#000000";
 }
 
 /** 从默认品牌色或账户自定义色派生浅/深双模式色阶，避免一套 HEX 硬套两种底色。 */
@@ -116,7 +119,7 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
       foreground: contrastInk(accent),
       solidForeground: solidInk,
       controlGlyph: solidInk,
-      controlThumbOn: "#FFFFFF",
+      controlThumbOn: solidInk,
       subtleAlpha: ".18",
       borderMix: "34%",
     };
@@ -141,7 +144,7 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
     foreground: ink,
     solidForeground: ink,
     controlGlyph: controlInk,
-    controlThumbOn: "#FFFFFF",
+    controlThumbOn: controlInk,
     subtleAlpha: ".09",
     borderMix: "26%",
   };
@@ -183,6 +186,7 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--accent-solid": scale.solid,
     "--accent-solid-hover": scale.solidHover,
     "--accent-solid-foreground": scale.solidForeground,
+    "--accent-solid-hover-foreground": contrastInk(scale.solidHover),
     "--accent-subtle": `rgb(${accentChannels.join(" ")} / ${scale.subtleAlpha})`,
     "--accent-subtle-strong": `color-mix(in oklab, var(--accent) ${dark ? "24%" : "14%"}, var(--surface))`,
     "--accent-border": `color-mix(in oklab, var(--accent) ${scale.borderMix}, var(--border))`,
