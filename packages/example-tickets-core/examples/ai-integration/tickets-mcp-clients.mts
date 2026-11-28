@@ -13,6 +13,7 @@ import { requestFingerprint as hash } from "@rental-os/platform-contracts/reques
 import { createPrismaPublicClientRegistry } from "@rental-os/mcp-server/prisma-public-client-registry";
 import { TicketsMcpError, TICKETS_MCP_SCOPES, TICKETS_MCP_TRANSACTION } from "./tickets-mcp-tenant.mjs";
 import type { TicketsMcpRequest } from "./tickets-mcp-application.mjs";
+import { createTicketsMcpSqlDatabase } from "./tickets-mcp-sql.mjs";
 const { z } = createRequire(import.meta.url)("zod") as typeof import("zod");
 import { TICKETS_MCP_CLIENT_INPUTS, type TicketsMcpClientAction } from "@rental-os/example-tickets-core/mcp-http";
 export { TICKETS_MCP_CLIENT_INPUTS, TICKETS_MCP_CLIENT_RESPONSES } from "@rental-os/example-tickets-core/mcp-http";
@@ -20,6 +21,7 @@ const paths = Object.keys(TICKETS_MCP_CLIENT_INPUTS).map(action => `/cores/examp
 export function createTicketsMcpClients(input: { database: PrismaClient; auth: Pick<PlatformAuthService, "resolveAccessContext">;
   principals: Pick<PlatformPrincipalAuthority<Prisma.TransactionClient>, "lock">; origin: string;
   assertDataAvailable(native: Prisma.TransactionClient): Promise<void> }) {
+  input = { ...input, database: createTicketsMcpSqlDatabase(input.database) };
   const browser = new AsyncLocalStorage<{ actorId: string; tenantId: string; active: boolean }>();
   const current = () => {
     const identity = getRequestIdentity();

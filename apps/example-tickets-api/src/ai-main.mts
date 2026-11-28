@@ -56,8 +56,10 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
               if (typeof code === "string" && ["P2024", "P2028", "P2034"].includes(code)) {
                 const detail = error instanceof Error && "meta" in error && error.meta && typeof error.meta === "object" && "error" in error.meta ? error.meta.error : undefined;
                 const expired = typeof detail === "string" && /timeout for this transaction was (\d+) ms, however (\d+) ms passed/u.exec(detail);
+                const query = parameters.args?.query;
                 logger.warn(JSON.stringify({ event: "tickets-ai-storage-failure", cause: code,
                   operation: parameters.action, model: parameters.model ?? null, inTransaction: parameters.runInTransaction,
+                  queryKind: typeof query === "string" && query.includes("information_schema.") ? "physical_schema" : "other",
                   elapsedMs: Math.ceil(performance.now() - started),
                   ...(expired ? { transactionTimeoutMs: Number(expired[1]), transactionElapsedMs: Number(expired[2]) } : {}) }));
               }

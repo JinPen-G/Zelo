@@ -20,6 +20,7 @@ import type { McpReadAuthorization, McpReadTools } from "@rental-os/mcp-server";
 import type { JsonSchemaType } from "@rental-os/mcp-server/original-read-tool";
 import { createTicketsMcpReadTools, TICKETS_MCP_READ_NAMES } from "./tickets-reads.mjs";
 import { TICKETS_MCP_SCOPES, TicketsMcpError, type TicketsMcpTenant, type TicketsMcpGrant, type TicketsMcpBusiness } from "./tickets-mcp-tenant.mjs";
+import { createTicketsMcpSqlDatabase } from "./tickets-mcp-sql.mjs";
 
 type Tx = Prisma.TransactionClient;
 const toolNames = [TICKETS_MCP_READ_NAMES.get, TICKETS_MCP_READ_NAMES.receipt] as const;
@@ -49,6 +50,7 @@ const outputSchemas: Readonly<{ get: JsonSchemaType; receipt: JsonSchemaType }> 
 };
 
 export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant: TicketsMcpTenant; tickets: TicketsMcpBusiness; resource: string }) {
+  input = { ...input, database: createTicketsMcpSqlDatabase(input.database) };
   const { tenant } = input;
   const access = createPersistentOAuthAccessReader({ enabled: true, resourceUrl: input.resource, allowedScopes: TICKETS_MCP_SCOPES }, tenant.access);
   const active = new AsyncLocalStorage<{ active: boolean; service: TicketsService; grant: TicketsMcpGrant;

@@ -17,6 +17,7 @@ import { createPrismaPublicClientRegistry } from "@rental-os/mcp-server/prisma-p
 import { createPublicClientAuthorization } from "@rental-os/mcp-server/public-client-authorization";
 import type { OriginalOAuthConsentAuthority } from "@rental-os/mcp-server/persistent-oauth-authorization";
 import type { CurrentOAuthGrant, OriginalOAuthAccessAuthority, OriginalOAuthGrantAuthority } from "@rental-os/mcp-server/persistent-oauth-tokens";
+import { createTicketsMcpSqlDatabase } from "./tickets-mcp-sql.mjs";
 
 type Tx = Prisma.TransactionClient;
 const { z } = createRequire(import.meta.url)("zod") as typeof import("zod");
@@ -54,6 +55,7 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
   tickets: TicketsMcpBusiness; resource: string; authorizationEndpoint: string;
   /** 同Native核原MCP数据能力与本Core选装迁移；不得只看表存在或包已安装。 */
   assertDataAvailable(native: Tx): Promise<void> }) {
+  input = { ...input, database: createTicketsMcpSqlDatabase(input.database) };
   const resource = new URL(input.resource);
   if (resource.protocol !== "https:" || resource.href !== input.resource || resource.username || resource.password || resource.search || resource.hash) throw fail();
   const browser = new AsyncLocalStorage<{ owner: Owner; active: boolean; consentId?: string }>();
