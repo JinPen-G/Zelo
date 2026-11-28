@@ -656,7 +656,7 @@ main.app-workspace { background: transparent; }
   display: inline-flex;
   flex: none;
   margin-right: 8px;
-  color: var(--rental-color-text-secondary);
+  color: var(--accent-strong, var(--rental-color-text-secondary));
   font-size: var(--rental-icon-title-size);
 }
 .page-title-row .ant-btn { color: var(--rental-color-text-quaternary); }
@@ -748,10 +748,12 @@ h5.ant-typography {
   place-items: center;
   padding-inline: 8px;
   border-radius: min(var(--rental-ui-radius-sm), 9px);
-  color: var(--rental-color-text-secondary);
-  background: var(--rental-color-fill-tertiary);
+  color: var(--accent-strong, var(--rental-color-text-secondary));
+  background: var(--accent-subtle, var(--rental-color-fill-tertiary));
+  box-shadow: inset 0 0 0 1px var(--accent-border, transparent);
   font-size: var(--rental-typography-meta-size);
-  font-weight: var(--rental-typography-meta-weight);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: var(--rental-typography-meta-line-height);
 }
 .panel-toolbar,
@@ -786,6 +788,8 @@ h5.ant-typography {
   font-size: var(--rental-typography-metric-size);
   font-weight: var(--rental-typography-metric-weight);
   line-height: var(--rental-typography-metric-line-height);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
 }
 .metric-foot {
   display: flex;
@@ -814,6 +818,8 @@ h5.ant-typography {
   font-size: var(--rental-typography-metric-size);
   font-weight: var(--rental-typography-metric-weight);
   line-height: var(--rental-typography-metric-line-height);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
 }
 .muted { color: var(--rental-color-text-description); }
 .ant-card { box-shadow: none; }
@@ -838,8 +844,9 @@ h5.ant-typography {
 .ant-segmented .ant-segmented-item-label { padding-inline: 18px; }
 .arc-segmented.ant-segmented { border-color:var(--border); }
 .ant-segmented .ant-segmented-item-selected {
-  color: var(--rental-color-text);
+  color: var(--rental-choice-text-selected, var(--rental-color-text));
   background: var(--rental-color-bg-container);
+  box-shadow: inset 0 0 0 1px var(--accent-border, transparent);
   font-weight: var(--rental-typography-section-title-weight);
 }
 /* 外观切换：药丸容器 + 两枚图标按钮，选中项是一块平移过去的高亮滑块。
@@ -954,7 +961,7 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
   height: auto !important;
   border-radius: var(--rental-ui-radius-control);
   background: var(--rental-color-bg-container);
-  box-shadow: var(--rental-box-shadow-tertiary);
+  box-shadow: inset 0 0 0 1px var(--accent-border, transparent), var(--rental-box-shadow-tertiary);
 }
 
 .tabbed-workspace.ant-card {

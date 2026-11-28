@@ -19,7 +19,9 @@ export function Alert(props: AlertProps) {
   const { title, description, type = "info", closable, afterClose, action, style, className } = props;
   const noticeTitle = title ?? props.message;
   if ((noticeTitle != null && typeof noticeTitle !== "string") || !inlineDetail(description) || props.icon || props.banner || props.styles || props.classNames || props.onClose || (closable && typeof closable !== "boolean")) return <AntAlert {...props} />;
+  const alertTone = type === "error" ? "danger" : type;
+  const classes = [`arc-alert-tone-${alertTone}`, className].filter(Boolean).join(" ");
   // Inline rich descriptions (including real actions) can use the original notice without invalid nested paragraphs.
-  return <ArcLocale><ArcAlert title={noticeTitle ?? ""} tone={type === "error" ? "danger" : type} style={style} className={className}
+  return <ArcLocale><ArcAlert title={noticeTitle ?? ""} tone={alertTone} style={style} className={classes}
     onDismiss={closable ? () => { setDismissed(true); afterClose?.(); } : undefined}>{description}</ArcAlert>{action && !dismissed && <div className="arc-alert-actions">{action}</div>}</ArcLocale>;
 }

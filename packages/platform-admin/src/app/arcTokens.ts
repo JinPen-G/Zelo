@@ -15,10 +15,150 @@ export function oklchToHex(lightness: number, chroma = 0, hue = 0) {
   }).join("").toUpperCase();
 }
 
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+function hexToChannels(hex: string): [number, number, number] {
+  const normalized = hex.replace(/^#/, "");
+  return [
+    parseInt(normalized.slice(0, 2), 16),
+    parseInt(normalized.slice(2, 4), 16),
+    parseInt(normalized.slice(4, 6), 16),
+  ];
+}
+
+function toLinear(channel: number) {
+  const normalized = channel / 255;
+  return normalized <= .04045 ? normalized / 12.92 : ((normalized + .055) / 1.055) ** 2.4;
+}
+
+/** sRGB HEX 转感知均匀 OKLCH，供浅/深双模式分别校准明度与文字对比度。 */
+function hexToOklch(hex: string) {
+  const [r, g, b] = hexToChannels(hex);
+  const lr = toLinear(r), lg = toLinear(g), lb = toLinear(b);
+  const l = Math.cbrt(.4122214708 * lr + .5363325363 * lg + .0514459929 * lb);
+  const m = Math.cbrt(.2119034982 * lr + .6806995451 * lg + .1073969566 * lb);
+  const s = Math.cbrt(.0883024619 * lr + .2817188376 * lg + .6299787005 * lb);
+  const L = .2104542553 * l + .793617785 * m - .0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + .4505937099 * s;
+  const B = .0259040371 * l + .7827717662 * m - .808675766 * s;
+  const C = Math.hypot(A, B);
+  let H = Math.atan2(B, A) * 180 / Math.PI;
+  if (H < 0) H += 360;
+  return { l: L, c: C, h: C < .0005 ? 0 : H };
+}
+
+function relativeLuminance(hex: string) {
+  const [r, g, b] = hexToChannels(hex);
+  return toLinear(r) * .2126 + toLinear(g) * .7152 + toLinear(b) * .0722;
+}
+
+/** 优先保留白字，按实际 sRGB 亮度保证 4.5:1；深灰仍不足的中间亮度用黑字，不改填充色。 */
+function contrastInk(hex: string) {
+  const luminance = relativeLuminance(hex);
+  if (1.05 / (luminance + .05) >= 4.5) return "#FFFFFF";
+  const darkInk = "#18181B";
+  return (luminance + .05) / (relativeLuminance(darkInk) + .05) >= 4.5 ? darkInk : "#000000";
+}
+
+/** 从默认品牌色或账户自定义色派生浅/深双模式色阶，避免一套 HEX 硬套两种底色。 */
+function deriveAccentScale(baseHex: string, dark: boolean) {
+  const { l, c, h } = hexToOklch(baseHex);
+  const achromatic = c < .025;
+  if (achromatic) {
+    if (dark) {
+      const accent = oklchToHex(.82, c, h);
+      const solid = oklchToHex(.88, c, h);
+      return {
+        accent,
+        hover: oklchToHex(.9, c, h),
+        strong: oklchToHex(.92, c, h),
+        solid,
+        solidHover: oklchToHex(.95, c, h),
+        controlOn: solid,
+        foreground: "#18181B",
+        solidForeground: "#18181B",
+        controlGlyph: "#18181B",
+        controlThumbOn: "#18181B",
+        subtleAlpha: ".15",
+        borderMix: "28%",
+      };
+    }
+    const accent = oklchToHex(clamp(l, .22, .42), c, h);
+    return {
+      accent,
+      hover: oklchToHex(Math.max(.16, clamp(l, .22, .42) - .06), c, h),
+      strong: oklchToHex(Math.min(l, .26), c, h),
+      solid: accent,
+      solidHover: oklchToHex(Math.max(.16, clamp(l, .22, .42) - .06), c, h),
+      controlOn: accent,
+      foreground: "#FFFFFF",
+      solidForeground: "#FFFFFF",
+      controlGlyph: "#FFFFFF",
+      controlThumbOn: "#FFFFFF",
+      subtleAlpha: ".08",
+      borderMix: "20%",
+    };
+  }
+
+  if (dark) {
+    const accentL = clamp(Math.max(l + .14, .69), .68, .77);
+    const accentC = Math.min(c, .175);
+    const accent = oklchToHex(accentL, accentC, h);
+    const strong = oklchToHex(clamp(Math.max(l + .22, .8), .79, .86), Math.min(c, .135), h);
+    const solidL = clamp(Math.max(l + .05, .58), .56, .64);
+    const solid = oklchToHex(solidL, Math.min(c, .21), h);
+    const solidHover = oklchToHex(Math.min(.72, solidL + .05), Math.min(c, .2), h);
+    const solidInk = contrastInk(solid);
+    return {
+      accent,
+      hover: oklchToHex(Math.min(.84, accentL + .05), Math.min(c, .165), h),
+      strong,
+      solid,
+      solidHover,
+      controlOn: solid,
+      foreground: contrastInk(accent),
+      solidForeground: solidInk,
+      controlGlyph: solidInk,
+      controlThumbOn: solidInk,
+      subtleAlpha: ".18",
+      borderMix: "34%",
+    };
+  }
+
+  const warmBrightHue = h >= 65 && h <= 155;
+  const accent = l > .78 ? oklchToHex(.68, c, h) : baseHex;
+  const accentL = hexToOklch(accent).l;
+  const strongMaxL = warmBrightHue ? .45 : .48;
+  const strong = accentL > strongMaxL ? oklchToHex(strongMaxL, Math.min(c, .22), h) : accent;
+  const hover = oklchToHex(Math.max(.28, accentL - .055), Math.min(.28, c * 1.04), h);
+  const controlOn = accentL > .72 ? oklchToHex(.64, c, h) : accent;
+  const ink = contrastInk(accent);
+  const controlInk = contrastInk(controlOn);
+  return {
+    accent,
+    hover,
+    strong,
+    solid: accent,
+    solidHover: hover,
+    controlOn,
+    foreground: ink,
+    solidForeground: ink,
+    controlGlyph: controlInk,
+    controlThumbOn: controlInk,
+    subtleAlpha: ".09",
+    borderMix: "26%",
+  };
+}
+
 export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
+  const resolved = resolveAdminPrimaryColor(tenantColor);
+  const scale = deriveAccentScale(resolved, dark);
   return {
-    custom, primary: custom ? resolveAdminPrimaryColor(tenantColor) : oklchToHex(dark ? .8 : .33),
+    custom,
+    primary: scale.solid,
+    link: scale.strong,
+    accent: scale.accent,
     background: oklchToHex(dark ? .19 : 1), surface: oklchToHex(dark ? .215 : 1),
     raised: oklchToHex(dark ? .24 : 1), muted: oklchToHex(dark ? .26 : .978),
     foreground: oklchToHex(dark ? .96 : .15), secondary: oklchToHex(dark ? .77 : .46),
@@ -30,27 +170,31 @@ export function getArcPalette(dark: boolean, tenantColor?: string | null) {
 }
 
 export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColor?: string | null) {
-  const palette = getArcPalette(dark, tenantColor);
+  const resolved = resolveAdminPrimaryColor(tenantColor);
+  const scale = deriveAccentScale(resolved, dark);
   root.dataset.theme = dark ? "dark" : "light";
+  root.dataset.tenantAccent = "";
   for (const [tone, [ink, surface]] of Object.entries(ADMIN_STATUS_COLORS[dark ? "dark" : "light"])) {
     root.style.setProperty(`--rental-status-${tone}-ink`, ink);
     root.style.setProperty(`--rental-status-${tone}-surface`, surface);
   }
-  const overrides = ["--accent", "--accent-strong", "--accent-subtle", "--accent-foreground", "--control-on", "--control-glyph", "--control-thumb-on", "--control-fill"];
-  overrides.forEach(name => root.style.removeProperty(name));
-  delete root.dataset.tenantAccent;
-  if (!palette.custom) return;
-  root.dataset.tenantAccent = "";
-  const hex = palette.primary.slice(1);
-  const channels = [0, 2, 4].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
-  const luminance = channels.map(channel => {
-    const normalized = channel / 255;
-    return normalized <= .04045 ? normalized / 12.92 : ((normalized + .055) / 1.055) ** 2.4;
-  }).reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
-  const ink = luminance > .179 ? "#000000" : "#FFFFFF";
-  const values = { "--accent": palette.primary, "--accent-strong": palette.primary,
-    "--accent-subtle": `rgb(${channels.join(" ")} / ${dark ? ".2" : ".1"})`,
-    "--accent-foreground": ink, "--control-on": palette.primary, "--control-glyph": ink,
-    "--control-thumb-on": ink, "--control-fill": palette.primary };
+  const accentChannels = hexToChannels(scale.accent);
+  const values: Record<string, string> = {
+    "--accent": scale.accent,
+    "--accent-hover": scale.hover,
+    "--accent-strong": scale.strong,
+    "--accent-solid": scale.solid,
+    "--accent-solid-hover": scale.solidHover,
+    "--accent-solid-foreground": scale.solidForeground,
+    "--accent-solid-hover-foreground": contrastInk(scale.solidHover),
+    "--accent-subtle": `rgb(${accentChannels.join(" ")} / ${scale.subtleAlpha})`,
+    "--accent-subtle-strong": `color-mix(in oklab, var(--accent) ${dark ? "24%" : "14%"}, var(--surface))`,
+    "--accent-border": `color-mix(in oklab, var(--accent) ${scale.borderMix}, var(--border))`,
+    "--accent-foreground": scale.foreground,
+    "--control-on": scale.controlOn,
+    "--control-glyph": scale.controlGlyph,
+    "--control-thumb-on": scale.controlThumbOn,
+    "--control-fill": scale.controlOn,
+  };
   Object.entries(values).forEach(([key, value]) => root.style.setProperty(key, value));
 }

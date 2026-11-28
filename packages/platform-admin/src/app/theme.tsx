@@ -264,9 +264,8 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
     token: {
       colorPrimary: primaryColor,
       colorInfo: ADMIN_STATUS_COLORS[mode === "dark" ? "dark" : "light"].info[0],
-      // Link、文字按钮和主按钮必须使用同一品牌色；hover/active 色阶交给
-      // antd 根据这个主色生成，保留深浅主题下的可见反馈。
-      colorLink: primaryColor,
+      // Link、文字按钮消费校准后的高对比品牌文字色，深浅模式下均清晰锐利。
+      colorLink: palette.link,
       // Supply complete pairs: algorithm-derived pastel aliases can otherwise
       // turn into muddy green/grey in compatibility notices and status dots.
       ...Object.fromEntries(Object.entries({ Success: "success", Warning: "warning", Error: "error", Info: "info" } as const).flatMap(([name, tone]) => {
