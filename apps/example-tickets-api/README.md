@@ -87,6 +87,8 @@ SaaS管理员沿同源OpenAPI的`/api/cores/example-tickets/mcp-clients/{read,sa
 
 同一真实 Native 事务内，[物理观察适配](src/physical-observation.ts)先以零行 SELECT 取得所选实际表的事务期元数据锁，再复用该事务已经取得的完整结构观察。MySQL 在事务结束前禁止这些表的并发 DDL；新事务和根 Client 每次重新观察。原 `_prisma_migrations`、身份、授权、政策和业务依据仍由原权威逐次读取，不缓存 ready 或放宽原准备计时／事务超时。此适配只接静态数据计划的结构查询，不接受请求提供的 SQL 或表名。
 
+选装 AI/MCP 时，[静态宿主](src/assembly.ts)显式选择原 `PlatformIdentityRepository.findUserByIdInMysqlTransaction`，把每次当前身份复验的多层关系读取合为一条 MySQL 查询。每次仍从同一 Native 重读活跃用户/租户、组织、新旧角色及全部权限，继续由原平台映射处理角色顺序、停用和数据范围；不缓存身份或权限。原会话、主体锁、各前后复权和计时保持；普通工单与根 Auth 仍走原默认读取，Native 失败不回退根路径。
+
 固定源码先用[公共AI准备器](../../scripts/prepare-platform-public-ai.cjs)取得同源SDK、公共数据包和零Core+AI锁。选用者在自己的独占构建目录供给该SDK，按它的组合schema生成本宿主唯一Client，再构建本包与工单AI包。原公共`apps/platform-api/prisma/schema.prisma`保留，不能用组合schema覆盖公共基线。工单`build:ai`明确使用`apps/platform-api/generated/client`；不生成另一Client或依赖其他工作树的产物。
 
 完整工单AI标准包经过原`prepare-install`与`check`后，使用新的正式准备入口。命令均在同一固定源码根执行，下列四个参数必须改为实际绝对路径。

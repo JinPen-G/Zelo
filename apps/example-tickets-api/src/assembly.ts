@@ -78,7 +78,11 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
         dataCapabilities: selected?.data.map(plan => physicalPlan(plan, transaction)) ?? [] }) }));
   const deploymentForTransaction = (transaction: PublicDatabaseTransaction): CoreDeploymentAvailability =>
     catalogueForTransaction(transaction).availability;
-  const tickets = composeTicketsPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, deployment: {
+  // 选装AI/MCP的高频复权显式使用原仓储的MySQL关系读口；每次仍重读完整当前身份。
+  // 普通工单、公共管理及根Auth保持原ORM路径；进入Native后失败不能回退根读。
+  const users = selected ? { findUserById: (id: string, transaction?: PublicDatabaseTransaction) => transaction
+    ? dependencies.users.findUserByIdInMysqlTransaction(id, transaction) : dependencies.users.findUserById(id) } : dependencies.users;
+  const tickets = composeTicketsPlatformHost<PublicDatabaseTransaction>({ ...dependencies, users, deploymentForTransaction, deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
   } });

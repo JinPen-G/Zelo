@@ -467,6 +467,16 @@ jobs:
             assert(!role.permissions.includes('*')); assert.equal(role.fixedAllPermissions, false);
             const user = await request('/api/platform/users', admin.token, { account: 'worker', displayName: '测试工单成员', roleIds: [role.id], isPlatformAdmin: false, isActive: true }, 201);
             const actor = await login('ai-tickets-one', 'worker', user.temporaryPassword);
+            // 在同一原CI库核默认ORM与显式MySQL身份投影；不输出账号或权限正文。
+            const { createRequire } = await import('node:module'), { isDeepStrictEqual } = await import('node:util');
+            const runtimeRequire = createRequire(resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'tickets-ai-runtime/package.json'));
+            const { PrismaClient } = runtimeRequire('./apps/platform-api/generated/client/index.js');
+            const { PlatformIdentityRepository } = runtimeRequire('@rental-os/platform-server/identity');
+            const identityDatabase = new PrismaClient(), identities = new PlatformIdentityRepository(identityDatabase);
+            try { await identityDatabase.$transaction(async tx => {
+              for (const id of [tenant.admin.id, user.id]) assert(isDeepStrictEqual(await identities.findUserById(id, tx),
+                await identities.findUserByIdInMysqlTransaction(id, tx)), '原ORM与MySQL当前身份映射须一致');
+            }); } finally { await identityDatabase.$disconnect(); }
             let actorAssignment = await core('member-assignments', admin.token, { userId: user.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
             async function ticket(subject) {
               const created = await request(api + '/tickets', actor.token, { operationId: randomUUID(), subject, description: '来自原工单的批准事实' });
