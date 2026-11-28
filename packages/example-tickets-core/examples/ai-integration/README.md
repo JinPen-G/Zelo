@@ -132,6 +132,8 @@ OpenAPI从同一输入/输出schema投影，联合状态和仅null分支使用Op
 
 请求顺序是`prepareInput`保存受权事实 → `createTask`创建原任务 → `prepareApproval`计量准备并释放租约 → `approval`展示原提案 → `decide`记录人类决定 → `execute`明确执行 → `result`读取原收据。写请求失败、断线或超时后只用`originalInput`、`originalTask`、`approval`、`result`核对原引用，不换操作键或自动重发。`observeInterrupted`仅接原Runner的恢复观察，不能证明未消耗或重新派发工具。发布也有独立的`publicationOperation`原结果读口。
 
+`execute`在领取新Run前复用上述真实状态参加者读取同一Task的原累计账。已确认剩余额度不足以保留完整工具区间时，返回`unavailable/manual_handoff`，不领取租约、预占更小区间或改写原Task/Run/Step及资源账；这不是任务失败或未曾提交的证明。已有unknown仍按原结果核对。可用状态不授予执行权，正常请求继续由原Runner逐次复权、计量、批准消费和执行，原5秒事务、15秒区间与计时起点保持。
+
 准备链结果不明时，服务端`TicketsAi`日志只记录固定阶段、有限错误码及该阶段/原准备区间的耗时，便于定位原租约、计量、计划或批准参加者；不记录输入、身份、SQL、堆栈或凭据。阶段诊断不证明回滚，HTTP仍返回原`AI_RESULT_UNKNOWN`，只能按原引用核对。根动作观察也进入一次原 Native 复权事务，身份与政策的每次复核共用该事务的结构观察；不跨事务缓存权限，不扩大原15秒准备额度。
 
 显式宿主见[可选AI装配](../../../../apps/example-tickets-api/src/ai-main.mts)及[运行说明](../../../../apps/example-tickets-api/README.md#可选工单ai宿主)。它与普通HTTP共用原Auth、Guard、数据库和生命周期；公共AI数据包须由同一部署锁固定，并在原事务中核迁移及物理状态。包构建/HTTP合同和宿主接线不等于真库、浏览器或完整A04通过。

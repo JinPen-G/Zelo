@@ -151,6 +151,23 @@ export function createTicketsAiRequests(input: {
         }
       }
 
+      async function execute(raw: unknown) {
+        const selected = TICKETS_AI_INPUTS.execute.parse(raw), original = await results.read({ taskId: selected.taskId });
+        if (original.runId !== selected.runId || original.taskRevision !== selected.expectedRevision)
+          throw new TicketsAiSceneError("basis_changed", "TICKETS_AI_BASIS_CHANGED");
+        const availability = await status({ ticketId: original.ticketId, taskId: selected.taskId });
+        // A confirmed cumulative denial is not a new execution interval. Reuse
+        // the same current, original-budget observer as the UI before claiming a
+        // Run; otherwise a small remainder can become unknown merely admitting
+        // work which cannot reserve its full step. This returns no execution or
+        // terminal proof. Existing unknown stays on its original result path.
+        // An available observation grants nothing: the Runner still rechecks
+        // every authority and owns all reservations, clocks and effects.
+        if (availability.state === "denied" && availability.reason === "limit_reached")
+          return { status: "unavailable" as const, completedSteps: 0, cleanupFailed: 0, nextAction: "manual_handoff" as const };
+        return run().execute(selected);
+      }
+
       let result: unknown;
       switch (action) {
         case "status": result = await status(command); break;
@@ -164,7 +181,7 @@ export function createTicketsAiRequests(input: {
         case "prepareApproval": result = await run().prepare(command); break;
         case "approval": result = await approvals.read(taskRef.parse(command).taskId); break;
         case "decide": result = await approvals.decide(command); break;
-        case "execute": result = await run().execute(command); break;
+        case "execute": result = await execute(command); break;
         case "observeInterrupted": result = await run().observeInterrupted(command); break;
         case "result": result = await results.read(command); break;
       }

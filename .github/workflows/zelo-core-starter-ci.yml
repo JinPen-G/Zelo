@@ -585,9 +585,11 @@ jobs:
               expiresAt: publication.policy.expiresAt, limits: { ...limits, maxTotalMs: 15000 } });
             const limitedTicket = await ticket('原累计资源拒绝'), limitedTask = await start(limitedTicket);
             assert.equal((await ai('status', actor.token, { ticketId: limitedTicket.id, taskId: limitedTask.command.taskId })).reason, 'limit_reached');
+            const beforeLimit = await ai('result', actor.token, { taskId: limitedTask.command.taskId });
             const limited = await ai('execute', actor.token, limitedTask.command);
             assert(['failed', 'unavailable'].includes(limited.status)); assert.equal(limited.completedSteps, 0);
             if (limited.status === 'failed') assert.equal(limited.errorCode, 'AI_RUN_LIMIT');
+            assert.deepEqual(await ai('result', actor.token, { taskId: limitedTask.command.taskId }), beforeLimit, '已确认额度不足不能领取新Run或改写原账');
             assert.equal((await request(api + '/operations/' + limitedTask.binding.original.command.operationId, actor.token)).status, 'unavailable');
             assert.equal((await request(api + '/tickets/' + limitedTicket.id, actor.token)).revision, limitedTicket.revision);
             await ai('publish', admin.token, { operationId: randomUUID(), expectedRevision: limitedPolicy.policy.revision, enabled: true,
