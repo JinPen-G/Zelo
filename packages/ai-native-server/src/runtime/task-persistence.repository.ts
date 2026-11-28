@@ -32,6 +32,19 @@ export { AiTaskRepositoryError } from "../task-errors";
 export type AiTaskRepositoryOperation = "read_metadata" | "read_events" | "claim_run" | "claim_recovery_run" | "release_run" | "transition_task" | "read_step_terminal" | "takeover_run" | "request_input" | "submit_input" | "resume_input";
 export interface AiTaskRepositoryAuthority {
   resolve(taskId: string, operation: AiTaskRepositoryOperation): Promise<AiExecutionContext>;
+  /** Explicit host port: current read_metadata authority on the SAME original
+   * Native. Never fall back to root after this participant has been selected. */
+  readMetadataInTransaction?(taskId: string, transaction: Prisma.TransactionClient): Promise<AiExecutionContext>;
+}
+
+type NativeMetadataReader = (taskId: string, transaction: Prisma.TransactionClient) => ReturnType<TaskPersistenceRepository['readMetadata']>;
+const nativeMetadataReaders = new WeakMap<object, { boundary: object; read: NativeMetadataReader }>();
+/** Only this repository, constructed with an explicit Native action authority
+ * and strict boundary, supplies the observation. A same-named host method is
+ * not evidence of transaction participation. */
+export function originalTaskMetadataObservation(repository: Pick<TaskPersistenceRepository, 'readMetadata'>, boundary: object) {
+  const registered = nativeMetadataReaders.get(repository);
+  return registered?.boundary === boundary ? registered.read : undefined;
 }
 
 function recoveryTrace(taskId: string, runId: string): Prisma.AiRunWhereInput {
@@ -83,13 +96,26 @@ export class TaskPersistenceRepository {
     private readonly transactions: Pick<AiTaskTransactionBoundary<Prisma.TransactionClient>, 'hasAiTaskTransactionAuthority' | 'withAiTaskTransaction'>
   ) {
     if (!authority || typeof authority.resolve !== "function") throw new AiTaskRepositoryError("AI_ACCESS_DENIED");
+    if (typeof authority.readMetadataInTransaction === 'function' && isStrictAiTaskTransactionBoundary(transactions)) {
+      nativeMetadataReaders.set(this, { boundary: transactions, read: (taskId, transaction) => {
+        if (!transaction || '$transaction' in transaction) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+        return this.transactions.withAiTaskTransaction(transaction, { kind: 'task_control', taskId },
+          () => this.metadata(taskId, transaction));
+      } });
+    }
   }
 
   /** Internal shared access resolver for metadata and transactional repositories; never expose over HTTP. */
-  async resolveAccess(taskId: string, operation: AiTaskRepositoryOperation) {
+  async resolveAccess(taskId: string, operation: AiTaskRepositoryOperation, transaction?: Prisma.TransactionClient) {
     if (!id.safeParse(taskId).success) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
     let context: AiExecutionContext;
-    try { context = await this.authority.resolve(taskId, operation); }
+    try {
+      if (transaction) {
+        if (operation !== 'read_metadata' || !nativeMetadataReaders.has(this)
+          || typeof this.authority.readMetadataInTransaction !== 'function') throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+        context = await this.authority.readMetadataInTransaction(taskId, transaction);
+      } else context = await this.authority.resolve(taskId, operation);
+    }
     catch { throw new AiTaskRepositoryError("AI_ACCESS_DENIED"); }
     return aiTaskAccessFromContext(context, taskId, this.clock());
   }
@@ -103,12 +129,16 @@ export class TaskPersistenceRepository {
   }
 
   async readMetadata(taskId: string) {
-    const initial = await this.resolveAccess(taskId, "read_metadata");
-    const read = await this.stored(() => this.db.aiTask.findFirst({ where: initial.where, select: taskSelect }))
+    return this.metadata(taskId);
+  }
+
+  private async metadata(taskId: string, transaction?: Prisma.TransactionClient) {
+    const initial = await this.resolveAccess(taskId, "read_metadata", transaction);
+    const read = await this.stored(() => (transaction ?? this.db).aiTask.findFirst({ where: initial.where, select: taskSelect }))
       .then(row => ({ row }), failure => ({ failure }));
     // Even an empty or failed query must not hide revocation during its await.
     // Metadata cannot establish permission for the next event/result/effect.
-    const current = await this.resolveAccess(taskId, "read_metadata");
+    const current = await this.resolveAccess(taskId, "read_metadata", transaction);
     if (current.bindingKey !== initial.bindingKey) throw new AiTaskRepositoryError("AI_ACCESS_DENIED");
     if ("failure" in read) throw read.failure;
     const row = read.row;

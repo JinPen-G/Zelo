@@ -60,7 +60,8 @@ export function createTicketsAiRequests(input: {
     const bound: TicketsBoundAuthority = Object.freeze({ ...originalAuthority, actions: { resolve: (taskId, operation) =>
       transactions.withAiTaskTransactionAuthority(originalAuthority.transaction, () => db.$transaction(tx =>
         transactions.withAiTaskTransaction(tx, { kind: "task_control", taskId },
-          () => originalAuthority.actionOn(tx, taskId, operation)), TICKETS_AI_TRANSACTION)) } });
+          () => originalAuthority.actionOn(tx, taskId, operation)), TICKETS_AI_TRANSACTION)),
+      readMetadataInTransaction: (taskId: string, tx: Tx) => originalAuthority.actionOn(tx, taskId, "read_metadata") } });
     try {
       const tasks = createPublicAiTaskPersistence({ db, actions: bound.actions, transactions, clock, creation: scene.creation(bound),
         creationReceipt: { async resolve(sceneCode, inputRef) {

@@ -1,4 +1,5 @@
 import type { AiTaskResourceKindDraft } from '@rental-os/platform-contracts/ai-task';
+import type { Prisma } from '@prisma/client';
 export type AiTaskExecutionResource = AiTaskResourceKindDraft;
 export type AiTaskExecutionCounters = Readonly<Record<AiTaskExecutionResource, bigint>>;
 export interface AiTaskExecutionPolicy {
@@ -70,6 +71,13 @@ export interface AiTaskExecutionPolicySource {
   resolve(taskId: string, lease: AiTaskExecutionLease): Promise<AiTaskExecutionPolicy>;
   /** Current-authorized original plan bounds; does not grant any new resource. */
   resolveReconciliation?(taskId: string, lease: AiTaskExecutionLease): Promise<AiTaskExecutionPolicy>;
+}
+/** Explicit server composition for access -> policy reads only. No evidence,
+ * budget mutation, model or business callback may enter this observation. */
+export interface AiTaskExecutionReadObservation {
+  withObservation<T>(lease: AiTaskExecutionLease, read: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T>;
+  policy(taskId: string, lease: AiTaskExecutionLease, originalOnly: boolean,
+    transaction: Prisma.TransactionClient): Promise<AiTaskExecutionPolicy>;
 }
 export interface AiTaskExecutionChargeEvidence {
   scopeId: string;
