@@ -71,6 +71,7 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
           });
           const requests = createTicketsAiRequests({ database: costEnabled ? withTicketsAiTransactionCosts(database) : database,
             auth, secrets, subscriptions, tickets: assembly.tickets,
+            ...(costEnabled ? { runnerDiagnostic: (value: unknown) => logger.log(JSON.stringify(value)) } : {}),
             principals: assembly.tickets.principals, assertDataAvailable: (tx: Pick<Prisma.TransactionClient, "$queryRaw">) =>
               assembly.requireDataCapabilityAvailable("ai-native", tx) });
           return Object.freeze({ consume: (action, request, value, signal) =>

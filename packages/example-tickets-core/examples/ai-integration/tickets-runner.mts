@@ -28,8 +28,13 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   bound: TicketsBoundAuthority; tasks: ReturnType<typeof createPublicAiTaskPersistence>;
   transactions: AiTaskTransactionBoundary<Tx>; approvals: ReturnType<typeof createTicketsAiApprovals>;
   /** 本Core的真实Step/原收据证据；不能用客户端outcome或恒真回调替代。 */
-  transition: AiStepTransitionAuthority }) {
+  transition: AiStepTransitionAuthority;
+  /** 宿主显式启用的有限阶段诊断；不传对象定位、输入或权限内容。 */
+  diagnostic?(event: unknown): void }) {
   const { database: db, scene, bound, transactions, approvals } = input;
+  let reports = 32;
+  const report = (value: object) => { if (!input.diagnostic || reports-- < 1) return;
+    try { input.diagnostic({ event: "tickets-ai-runner", ...value }); } catch {} };
   const once = <T,>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(bound.transaction, work);
   const plans = createTicketsAiPlans({ database: db, scene, bound, transactions });
   const executor = createTicketsStartExecutor({ database: db, transactions, authority: bound.transaction,
@@ -68,8 +73,28 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     }
   };
   const ports = createPublicAiTaskRunnerStepPorts(steps, { tasks: runnerTasks, commands });
-  const outcome = createPublicAiTaskRunnerOutcomePort(createPublicAiTaskTransitions({ db, transactions, authority: bound, clock: scene.clock }), runnerTasks);
-  const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects, resources: measured.resources, taskOutcome: outcome });
+  const outcome = createPublicAiTaskRunnerOutcomePort(createPublicAiTaskTransitions({ db, transactions, authority: bound, clock: scene.clock,
+    ...(input.diagnostic ? { diagnostic: value => report({ stage: "transition", ...value }) } : {}) }), runnerTasks, { observeMetadata: true });
+  let remaining: number | undefined;
+  let outcomeObservation: { at: number; state: "in_flight" | "returned" | "failed"; limitMs: number } | undefined;
+  const taskOutcome = !input.diagnostic ? outcome : { ...outcome, async commit(value: Parameters<typeof outcome.commit>[0]) {
+    // Observe the exact last remainder returned to finishMs. This does not call
+    // remaining again, alter its clock, or wait/cancel/retry the original commit.
+    const sample = { at: performance.now(), state: "in_flight" as const,
+      limitMs: Math.min(5000, remaining === undefined ? 5000 : Math.floor(remaining)) };
+    outcomeObservation = sample;
+    try { const result = await outcome.commit(value); outcomeObservation = { ...sample, state: "returned" }; return result; }
+    catch (error) { outcomeObservation = { ...sample, state: "failed" }; throw error; }
+    finally { report({ stage: "outcome", state: outcomeObservation.state,
+      elapsedMs: Math.ceil(performance.now() - sample.at), limitMs: sample.limitMs }); }
+  } };
+  const resources = !input.diagnostic ? measured.resources : new Proxy(measured.resources, { get(target, key) {
+    if (key === "overhead" && target.overhead?.remaining) return { ...target.overhead, remaining: (...args: Parameters<NonNullable<typeof target.overhead.remaining>>) => {
+      const value = target.overhead!.remaining!(...args); remaining = value; return value;
+    } };
+    const value = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value;
+  } });
+  const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects, resources, taskOutcome });
 
   async function original(value: unknown) {
     const command = TicketsAiRunCommandSchema.parse(value), context = await bound.actions.resolve(command.taskId, "read_step_terminal");
@@ -152,7 +177,12 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
       if (before.task.status !== "RUNNING" || before.run.status !== "RUNNING" || decision.status !== "CONFIRMED"
         || decision.decision?.decision !== "approved") throw conflict();
       // 正式continuePending核原PENDING/NONE及原计量。已RUNNING/UNKNOWN步骤不会再次执行。
-      return once(() => runner.continuePending(claim(before), scene.signal));
+      try { return await once(() => runner.continuePending(claim(before), scene.signal)); }
+      catch (error) {
+        if (outcomeObservation) report({ stage: "runner_failure", outcomeState: outcomeObservation.state,
+          elapsedMs: Math.ceil(performance.now() - outcomeObservation.at), limitMs: outcomeObservation.limitMs });
+        throw error;
+      }
     },
     async observeInterrupted(value: unknown) {
       const before = await original(value);

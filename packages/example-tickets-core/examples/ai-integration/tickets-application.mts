@@ -41,6 +41,7 @@ export function createTicketsAiRequests(input: {
   subscriptions: Pick<SubscriptionService, "readCategoryCommercialContext" | "lockCategoryCommercialContext">;
   assertDataAvailable(database: Pick<Tx, "$queryRaw">): Promise<void>;
   clock?: () => Date;
+  runnerDiagnostic?: Parameters<typeof createTicketsAiRunner>[0]["diagnostic"];
 }) {
   const db = createAiBodyStorageDatabase(input.database, input.secrets), transactions = createAiTaskTransactionBoundary<Tx>();
   const clock = input.clock ?? (() => new Date());
@@ -81,7 +82,8 @@ export function createTicketsAiRequests(input: {
       const approvals = createTicketsAiApprovals({ database: db, scene, bound, transactions });
       const results = createTicketsAiResultReaders({ database: db, scene, bound, tasks });
       const transition = createTicketsAiStepEvidence({ database: db, scene, bound, transactions });
-      const run = () => createTicketsAiRunner({ database: db, scene, bound, tasks, transactions, approvals, transition });
+      const run = () => createTicketsAiRunner({ database: db, scene, bound, tasks, transactions, approvals, transition,
+        diagnostic: input.runnerDiagnostic });
       const create = async (inputRef: string, write: boolean) => {
         const locator = { inputRef, sceneCode: TICKETS_START_TOOL.scene, creationKey: ticketsAiCreationKey(inputRef) };
         const before = await tasks.readCreation(locator);

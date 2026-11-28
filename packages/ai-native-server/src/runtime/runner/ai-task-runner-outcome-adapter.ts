@@ -18,6 +18,10 @@ export interface AiTaskRunnerOutcomeAdapters {
   transitions: { transition(value: unknown): Promise<OutcomeReceipt>; settleCancellation?(value: unknown): Promise<OutcomeReceipt> };
   commands: AiTaskRunnerOutcomeCommandFactory;
   tasks?: Pick<TaskPersistenceRepository, 'readMetadata'>;
+  /** Explicit original factory participant. Only metadata and the pure command
+   * selection share a read Native; the transition writer runs after it closes. */
+  observedTransition?(taskId: string,
+    command: (metadata: Awaited<ReturnType<TaskPersistenceRepository['readMetadata']>>) => unknown): Promise<OutcomeReceipt>;
 }
 type OutcomeReceipt = { event: AiTaskEventDraft; runRevision: number | null };
 
@@ -64,13 +68,29 @@ export function createAiTaskRunnerOutcomePort(adapters: AiTaskRunnerOutcomeAdapt
       input = structuredClone(input);
       if (input.taskId !== input.lease.taskId) throw new AiTaskRunnerError('AI_INVALID_INPUT');
       let resumeReceipt: import('@rental-os/platform-server/ai-runtime').AiTaskRunnerStepCommit | undefined;
+      let observedResult: OutcomeReceipt | undefined;
+      let transitionObserved = false;
       if (adapters.tasks && (input.outcome.status === 'succeeded' || input.outcome.status === 'failed')) {
-        const metadata = await adapters.tasks.readMetadata(input.taskId);
-        if (metadata.taskId !== input.taskId || metadata.revision !== input.taskRevision) throw new Error('AI_STORAGE_UNAVAILABLE');
-        if (metadata.status === 'waiting_external') {
-          const resumed = observe(await adapters.transitions.transition(command({ taskId: input.taskId,
-            expectedRevision: input.taskRevision, to: 'running', reason: 'resume', lease: { runId: input.lease.runId,
-              holderId: input.lease.holderId, revision: input.lease.revision, fencingToken: input.lease.fencingToken } })));
+        let resume = false;
+        const select = (metadata: Awaited<ReturnType<TaskPersistenceRepository['readMetadata']>>) => {
+          if (metadata.taskId !== input.taskId || metadata.revision !== input.taskRevision) throw new Error('AI_STORAGE_UNAVAILABLE');
+          resume = metadata.status === 'waiting_external';
+          return command({ taskId: input.taskId, expectedRevision: input.taskRevision,
+            ...(resume ? { to: 'running' as const, reason: 'resume' as const } : target(input.outcome)),
+            lease: { runId: input.lease.runId, holderId: input.lease.holderId,
+              revision: input.lease.revision, fencingToken: input.lease.fencingToken } });
+        };
+        if (adapters.observedTransition) {
+          observedResult = observe(await adapters.observedTransition(input.taskId, select)); transitionObserved = true;
+        }
+        else {
+          const metadata = await adapters.tasks.readMetadata(input.taskId);
+          if (metadata.taskId !== input.taskId || metadata.revision !== input.taskRevision) throw new Error('AI_STORAGE_UNAVAILABLE');
+          resume = metadata.status === 'waiting_external';
+          if (resume) { observedResult = observe(await adapters.transitions.transition(select(metadata))); transitionObserved = true; }
+        }
+        if (resume) {
+          const resumed = observedResult!;
           if (!matchesAcknowledgement(resumed, input.taskId, input.taskRevision, input.lease.revision, ['running'], 'resume')
             || resumed.runRevision === null || resumed.event.type !== 'task.transition' || resumed.event.data.from !== 'waiting_external') throw unknown();
           // Preserve both original acknowledgements. Returning only the final
@@ -78,13 +98,20 @@ export function createAiTaskRunnerOutcomePort(adapters: AiTaskRunnerOutcomeAdapt
           resumeReceipt = { taskRevision: resumed.event.taskRevision, lease: { ...input.lease, revision: resumed.runRevision } };
           input.taskRevision = resumed.event.taskRevision;
           input.lease.revision = resumed.runRevision;
+          observedResult = undefined;
+          transitionObserved = false;
         }
       }
       const next = target(input.outcome);
-      const prepared = command({ taskId: input.taskId, expectedRevision: input.taskRevision, ...next,
-        lease: { runId: input.lease.runId, holderId: input.lease.holderId, revision: input.lease.revision, fencingToken: input.lease.fencingToken } });
-      const result = observe(input.outcome.status === 'cancelled' && adapters.transitions.settleCancellation
-        ? await adapters.transitions.settleCancellation(prepared) : await adapters.transitions.transition(prepared));
+      if (!transitionObserved) {
+        const prepared = command({ taskId: input.taskId, expectedRevision: input.taskRevision, ...next,
+          lease: { runId: input.lease.runId, holderId: input.lease.holderId, revision: input.lease.revision, fencingToken: input.lease.fencingToken } });
+        observedResult = observe(input.outcome.status === 'cancelled' && adapters.transitions.settleCancellation
+          ? await adapters.transitions.settleCancellation(prepared) : await adapters.transitions.transition(prepared));
+      }
+      // A malformed/empty acknowledgement is still an attempted transition;
+      // it must reach the original receipt checks, never dispatch another write.
+      const result = observedResult!;
       const runRevision = result?.runRevision;
       const nextRunRevision = typeof runRevision === 'number' ? runRevision : null;
       // Cancellation settlement may truthfully report committed/partial work;

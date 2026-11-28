@@ -181,10 +181,11 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
       status: String(row.status).toLowerCase() as AiTaskExecutionChargeReceipt['status'], revision: Number(row.revision) };
   }
 
-  private async readBudget(scopeId: string, taskId: string, lease: AiTaskExecutionLease, policy: AiTaskExecutionPolicy) {
-    const row = await this.db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId } } });
+  private async readBudget(scopeId: string, taskId: string, lease: AiTaskExecutionLease, policy: AiTaskExecutionPolicy, native?: Tx) {
+    const database = native ?? this.db;
+    const row = await database.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId } } });
     if (!row) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
-    const leaseRow = await this.db.aiRun.findFirst({ where: { scopeId, taskId, id: lease.runId, leaseOwnerId: lease.holderId,
+    const leaseRow = await database.aiRun.findFirst({ where: { scopeId, taskId, id: lease.runId, leaseOwnerId: lease.holderId,
       fencingToken: new prismaRuntime.Decimal(lease.fencingToken), revision: lease.revision, status: 'RUNNING', leaseExpiresAt: { gt: this.clock() } } });
     if (!leaseRow) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     return this.snapshot(row as unknown as Record<string, unknown>, policy);
@@ -210,12 +211,20 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, asy
 
   async load(taskId: string, lease: AiTaskExecutionLease) {
     lease = structuredClone(lease);
-    const { access, policy } = await this.accessAndPolicy(taskId, lease, 'read', true);
-    if (!await this.db.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] }, select: { id: true } })) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-    const result = await this.readBudget(access.scopeId, taskId, lease, policy);
-    const current = await this.access(taskId, lease, 'read');
-    if (current.bindingKey !== access.bindingKey || current.scopeId !== access.scopeId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-    return result;
+    const read = async (native?: Tx) => {
+      const { access, policy } = await this.accessAndPolicy(taskId, lease, 'read', true, native);
+      if (!await (native ?? this.db).aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] }, select: { id: true } })) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      const result = await this.readBudget(access.scopeId, taskId, lease, policy, native);
+      const current = await this.access(taskId, lease, 'read', native);
+      if (current.bindingKey !== access.bindingKey || current.scopeId !== access.scopeId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return result;
+    };
+    // This is one original budget/lease observation, not ledger admission or a
+    // settlement. Legacy remains on its root path; Native failures never retry.
+    return this.readObservation ? this.readObservation.withObservation(lease, native => {
+      if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return read(native);
+    }) : read();
   }
 
   private async target(tx: Tx, input: AiTaskExecutionChargeRequest, scopeId: string) {
