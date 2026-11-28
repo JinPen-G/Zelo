@@ -696,17 +696,27 @@ jobs:
           async function driver(path, data, method = data === undefined ? 'GET' : 'POST') {
             const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
               ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(30000) });
-            const { value } = await response.json(); assert(response.ok && !value?.error, '浏览器失败：' + path); return value;
+            const { value } = await response.json();
+            if (!response.ok || value?.error) throw Object.assign(Error('浏览器失败：' + path + ' ' + String(value?.error ?? response.status)), { code: value?.error });
+            return value;
           }
           const dom = (script, ...args) => driver(session + '/execute/sync', { script, args });
           async function waitFor(read, label) { const until = Date.now() + 30000; do { const value = await read(); if (value) return value;
             await new Promise(r => setTimeout(r, 200)); } while (Date.now() < until); throw Error('页面等待超时：' + label); }
           const text = value => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', value), value);
           async function click(label) {
-            const element = await waitFor(async () => {
-              const elements = await dom('return [...document.querySelectorAll("button,[role=menuitem],[role=menuitemradio]")].filter(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled&&e.getAttribute("aria-disabled")!=="true")');
-              for (const item of elements) if (await driver(`${session}/element/${item['element-6066-11e4-a52e-4f735466cecf']}/computedlabel`) === label) return item;
-            }, label); await driver(`${session}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
+            await waitFor(async () => {
+              // 路由/菜单动画可移除刚读取的元素；只重新定位明确失效且未点击的引用。
+              // 运输失败或已发出点击的未知结果仍抛出，不重放业务动作。
+              try {
+                const elements = await dom('return [...document.querySelectorAll("button,[role=menuitem],[role=menuitemradio]")].filter(e=>!e.closest("[inert],[aria-hidden=true]")&&e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled&&e.getAttribute("aria-disabled")!=="true")');
+                for (const item of elements) {
+                  const path = `${session}/element/${item['element-6066-11e4-a52e-4f735466cecf']}`;
+                  if (await driver(path + '/computedlabel') !== label) continue;
+                  await driver(path + '/click', {}); return true;
+                }
+              } catch (error) { if (error.code !== 'stale element reference') throw error; }
+            }, label);
           }
           async function fill(selector, value) { const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector), id = element['element-6066-11e4-a52e-4f735466cecf'];
             await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text: value }); }

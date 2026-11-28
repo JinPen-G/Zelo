@@ -130,16 +130,32 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     return this.locked(lease, (tx, access) => participant(tx, access.scopeId));
   }
 
-  async assertHeldRun(lease: AiTaskRunnerLease) {
-    const access = await this.access(lease);
-    await this.held(this.db, lease, access);
+  /** Infrastructure-only read observation. Keep repeated scope/plan checks on
+   * one original Native without the no-op Run update in withHeldRun. Callers
+   * may only read: budget commits, markers and effects keep their own boundary.
+   * An existing Native is reused; legacy suppliers retain their root reads. */
+  async withRunObservation<T>(lease: AiTaskRunnerLease, observe: (tx?: Tx) => Promise<T>, transaction?: Tx): Promise<T> {
+    if (!this.nativeScope) return observe();
+    if (transaction) return observe(transaction);
+    const fixed = structuredClone(lease);
+    return this.db.$transaction(tx => this.transactions.withAiTaskTransaction(tx,
+      { kind: 'task_control', taskId: fixed.taskId }, () => observe(tx)),
+    { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+  }
+
+  async assertHeldRun(lease: AiTaskRunnerLease, transaction?: Tx): Promise<string> {
+    if (this.nativeScope && !transaction) return this.withRunObservation(lease, tx => this.assertHeldRun(lease, tx));
+    const native = this.nativeScope ? transaction : undefined;
+    const access = await this.access(lease, 'work', native);
+    await this.held(native ?? this.db, lease, access, false, 'work', native);
     return access.scopeId;
   }
 
   /** Original time receipts only. A nonempty deadline still needs the exact
    * live holder; empty released/terminal observation can read saved measurements
    * after release/expiry, never capture, prepare, dispatch or write a new marker. */
-  async assertAccountingRun(lease: AiTaskRunnerLease, transaction?: Tx, mode: 'accounting' | 'recovery_time' = 'accounting') {
+  async assertAccountingRun(lease: AiTaskRunnerLease, transaction?: Tx, mode: 'accounting' | 'recovery_time' = 'accounting'): Promise<string> {
+    if (this.nativeScope && !transaction) return this.withRunObservation(lease, tx => this.assertAccountingRun(lease, tx, mode));
     const native = this.nativeScope ? transaction : undefined;
     const access = await this.access(lease, mode, native);
     await this.held(native ?? this.db, lease, access, false, mode, native);
@@ -188,13 +204,15 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     }
   }
 
-  async assertExecutable(lease: AiTaskRunnerLease) {
+  async assertExecutable(lease: AiTaskRunnerLease, transaction?: Tx): Promise<void> {
     lease = structuredClone(lease);
-    const access = await this.access(lease);
-    const task = await this.db.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId, status: 'RUNNING', cancelRequestedAt: null }] },
+    if (this.nativeScope && !transaction) return this.withRunObservation(lease, tx => this.assertExecutable(lease, tx));
+    const native = this.nativeScope ? transaction : undefined;
+    const access = await this.access(lease, 'work', native);
+    const task = await (native ?? this.db).aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId, status: 'RUNNING', cancelRequestedAt: null }] },
       select: { id: true, scopeId: true, status: true, cancelRequestedAt: true } });
     if (!task || task.id !== lease.taskId || task.scopeId !== access.scopeId || task.status !== 'RUNNING' || task.cancelRequestedAt !== null) throw denied();
-    await this.held(this.db, lease, access);
+    await this.held(native ?? this.db, lease, access, false, 'work', native);
   }
 
   async savePlan(value: AiTaskRunnerPlan, lease: AiTaskRunnerLease,
@@ -228,6 +246,8 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
   async resolve(task: AiTaskRunnerTaskMetadata, lease: AiTaskRunnerLease, recovery: boolean, accountingOnly = false, transaction?: Tx): Promise<AiTaskRunnerPlan> {
     task = structuredClone(task); lease = structuredClone(lease);
     if (accountingOnly && !recovery) throw denied();
+    if (this.nativeScope && !transaction) return this.withRunObservation(lease,
+      tx => this.resolve(task, lease, recovery, accountingOnly, tx));
     const native = this.nativeScope ? transaction : undefined, db = native ?? this.db;
     const mode = accountingOnly ? 'accounting' : recovery ? 'settle' : 'work';
     const access = await this.access(lease, mode, native);
@@ -240,6 +260,8 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
 
   async resourceOrigin(plan: AiTaskRunnerPlan, lease: AiTaskRunnerLease, accountingOnly = false, transaction?: Tx): Promise<AiTaskRunnerPlan> {
     plan = aiTaskRunPlanSchema.parse(structuredClone(plan)); lease = structuredClone(lease);
+    if (this.nativeScope && !transaction) return this.withRunObservation(lease,
+      tx => this.resourceOrigin(plan, lease, accountingOnly, tx));
     const native = this.nativeScope ? transaction : undefined, db = native ?? this.db;
     const mode = accountingOnly ? 'accounting' : 'work';
     const access = await this.access(lease, mode, native);

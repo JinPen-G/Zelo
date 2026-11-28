@@ -19,7 +19,8 @@ type Store = {
   updateMany(input: { where: object; data: object }): Promise<{ count: number }>;
 };
 type Db = Pick<PrismaClient, 'aiTask' | 'aiTaskExecutionCharge' | 'aiTaskExecutionBudget'>;
-type Evidence = Pick<TaskRunPlanRepository, 'assertHeldRun' | 'withHeldRun' | 'assertAccountingRun' | 'withAccountingRun' | 'resolve' | 'resourceOrigin'>;
+type Evidence = Pick<TaskRunPlanRepository, 'assertHeldRun' | 'withHeldRun' | 'assertAccountingRun' | 'withAccountingRun' | 'resolve' | 'resourceOrigin'>
+  & Partial<Pick<TaskRunPlanRepository, 'withRunObservation'>>;
 const unavailable = () => new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
 const unknown = () => new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
 const denied = () => new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
@@ -421,14 +422,21 @@ export class PrismaTaskRunOverhead {
         evidence: import('../task-execution-budget.ports').AiTaskExecutionChargeEvidence; at: number; wall: Date
       }>, budget: AiTaskExecutionBudgetPort): Promise<AiTaskRunnerOverheadTicket> {
     if (!this.ledger || typeof close !== 'function') throw unavailable();
-    const lease = structuredClone(leaseValue), scopeId = await this.evidence.assertHeldRun(lease);
+    const lease = structuredClone(leaseValue);
+    const observe = async (native?: Prisma.TransactionClient) => {
+      const scopeId = await this.evidence.assertHeldRun(lease, native);
+      const task = await (native ?? this.db).aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
+      if (!task) throw denied();
+      const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+        status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
+        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, false, native);
+      return { scopeId, plan, origin: await this.evidence.resourceOrigin(plan, lease, false, native) };
+    };
+    if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
+    const { scopeId, plan, origin } = this.nativeScope ? await this.evidence.withRunObservation!(lease, observe) : await observe();
+    // This read transaction is over before the original ledger rotation. Its
+    // close/open callbacks and current authorization remain in their own Native.
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    if (!task) throw denied();
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery);
-    const origin = await this.evidence.resourceOrigin(plan, lease);
     const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
     const id = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key,
       holder: lease.holderId, fence: lease.fencingToken, segment: 'startup' }));
