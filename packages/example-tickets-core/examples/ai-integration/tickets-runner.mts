@@ -36,11 +36,11 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     source: createTicketsStartSource({ database: db, bound, clock: scene.clock }), approvals: approvals.approvals, tickets: scene.tickets });
   const scopes: AiTaskExecutionScopeSource = { resolve(taskId, lease, purpose, native) {
     if (native) return bound.resourceScopes.resolve(taskId, lease, purpose, native);
-    // 原根观察会反复解析身份；把这一轮观察交给同一正式授权Native，当前身份/政策仍逐次核对。
+    // 原根观察会反复解析身份；把这一轮只读观察交给同一正式授权Native。
+    // 它不领取Run或写资源；原resourceScopes仍按purpose逐次核当前操作权、来源和租约。
     // 数据在事务进入和退出时完整复核，不复用跨事务结果，也不在已有Native内另等连接。
     return once(() => db.$transaction(tx => transactions.withAiTaskTransaction(tx,
-      purpose === "write" ? { kind: "task", taskId }
-        : { kind: "task_control", taskId, ...(purpose === "recovery_time" ? { operation: "claim_recovery_run" as const } : {}) },
+      { kind: "task_control", taskId, ...(purpose === "recovery_time" ? { operation: "claim_recovery_run" as const } : {}) },
       () => bound.resourceScopes.resolve(taskId, lease, purpose, tx)), TICKETS_AI_TRANSACTION));
   } };
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
