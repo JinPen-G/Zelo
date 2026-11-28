@@ -113,11 +113,12 @@ export function createTicketsAiRequests(input: {
           }
           return await db.$transaction(async tx => {
             const context = await bound.principalOn(tx), principal = ticketsAiPrincipal(context);
-            // 普通Core与真实start准备都核当前绑定、成员、权限及对象范围；随机只读键不会保存。
+            // 普通Core与真实start准备都核当前绑定、成员、权限及对象范围。
+            // 前置锁和依据观察均只读；随机只读键不会保存。
             await input.tickets.withTransaction(tx, async service => {
               const ticket = await service.get(principal, selected.ticketId);
               await service.prepareStart(principal, { ticketId: ticket.id, operationId: randomUUID(), expectedRevision: ticket.revision });
-            }, { principal, permission: "start" });
+            }, { principal, permission: "start", readOnly: true });
             await scene.entitlement(tx, principal.tenantId);
             if (!await tx.aiScope.findFirst({ where: aiTaskAccessFromContext(context, "tickets-publication", clock()).scope }))
               return { state: "unpublished", reason: "tool_not_published" };
