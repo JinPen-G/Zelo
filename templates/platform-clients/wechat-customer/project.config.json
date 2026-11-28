@@ -3,5 +3,5 @@
   "miniprogramRoot": "dist/",
   "compileType": "miniprogram",
   "projectname": "zelo-customer",
-  "setting": { "urlCheck": true, "es6": true, "minified": false }
+  "setting": { "urlCheck": true, "es6": true, "enhance": true, "minified": false }
 }

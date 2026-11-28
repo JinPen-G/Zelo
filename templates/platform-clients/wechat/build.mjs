@@ -14,6 +14,7 @@ export function createWechatBuild(root, title) {
       for (const [fileName, source] of Object.entries({
         'app.json': json({ pages: ['pages/client/index'], window: { navigationBarTitleText: title, navigationBarTextStyle: 'black', navigationBarBackgroundColor: '#ffffff' } }),
         'pages/client/index.json': json({ usingComponents: {} }),
+        'pages/client/index.wxss': '/* 页面样式统一来自 app.wxss，保留完整原生页面文件。 */\n',
         'pages/client/index.wxml': assets('view.wxml'), 'app.wxss': assets('view.wxss'),
       })) this.emitFile({ type: 'asset', fileName, source });
     } }],
