@@ -139,9 +139,10 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
     const grant = await readGrant(native, id);
     if (!grant || grant.revoked || grant.expiresAt <= Date.now() / 1000) return undefined;
     // 只恢复人工同意时由原Auth核过的会话定位；原principal随即锁定并复验当前会话/租户/账号/角色。
+    // 与原公共Guard保持operator分面（staffApi:false），才能复用同Native的原主体锁。
     // 此上下文不含缓存权限、经营workspace或客户自报身份，也不延长原签名的到期时间。
     return runWithRequestIdentity({ tenantId: grant.principal.tenantId, userId: grant.principal.subjectId, audience: "operator",
-      isSaasAdmin: false, accessSession: { ...grant.session } }, async () => {
+      isSaasAdmin: false, staffApi: false, accessSession: { ...grant.session } }, async () => {
       const lease = await ownerIn(native, grant, signal), consent = await readConsent(native, grant.consentId);
       if (!consent || consent.decision !== "approved" || consent.grantId !== grant.id || consent.grantSubject !== grant.subject
         || !same(consent.principal, grant.principal) || !same(consent.session, grant.session) || consent.policyHash !== grant.policyHash
@@ -210,7 +211,7 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
     async withGrantIn<T>(native: Tx, id: string, consume: (grant: Readonly<TicketsMcpGrant>) => Promise<T>, signal: AbortSignal): Promise<T> {
       const grant = await currentGrant(native, id, signal); if (!grant) throw deny();
       return runWithRequestIdentity({ tenantId: grant.principal.tenantId, userId: grant.principal.subjectId, audience: "operator",
-        isSaasAdmin: false, accessSession: { ...grant.session } }, async () => {
+        isSaasAdmin: false, staffApi: false, accessSession: { ...grant.session } }, async () => {
         const result = await consume(grant);
         if (!same(grant, await currentGrant(native, id, signal))) throw deny(); live(signal); return result;
       });

@@ -19,6 +19,7 @@ import { createTicketsAiRequests, TicketsAiHttpModule, createTicketsAiHttpContri
   withTicketsAiRequest, type TicketsAiHttpRequest, type TicketsAiRequests } from "@rental-os/example-tickets-core/ai";
 import { bootstrapTickets } from "./main.js";
 import { ticketsApplicationModule, type TicketsAssembly } from "./app.module.js";
+import { createTicketsAiCostObserver, observeTicketsAiQuery, withTicketsAiTransactionCosts } from "./physical-observation.js";
 
 export function selectTicketsAiApplication(value: CoreDeploymentLock, directory: string) {
   const lock = CoreDeploymentLockSchema.parse(value), selected = lock.dataCapabilities?.[0];
@@ -47,9 +48,11 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
             || typeof Reflect.get(database, name)?.findFirst !== "function"))
             throw new Error("工单AI须与原Auth共用已选公共AI Client，不能使用另一连接池或普通平台Client");
           const logger = new Logger("TicketsAi");
+          const costEnabled = process.env.TICKETS_AI_COST_DIAGNOSTICS === "1";
+          const observe = createTicketsAiCostObserver(costEnabled, value => logger.log(JSON.stringify(value)));
           database.$use(async (parameters, next) => {
             const started = performance.now();
-            try { return await next(parameters); }
+            try { return await observeTicketsAiQuery(parameters, () => next(parameters)); }
             catch (error) {
               // 公共仓储会将驱动失败折叠为unavailable；只保留有限码，不能输出SQL/参数/完整错误。
               const code = error instanceof Error && "code" in error ? error.code : undefined;
@@ -66,9 +69,12 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
               throw error;
             }
           });
-          return createTicketsAiRequests({ database, auth, secrets, subscriptions, tickets: assembly.tickets,
+          const requests = createTicketsAiRequests({ database: costEnabled ? withTicketsAiTransactionCosts(database) : database,
+            auth, secrets, subscriptions, tickets: assembly.tickets,
             principals: assembly.tickets.principals, assertDataAvailable: (tx: Pick<Prisma.TransactionClient, "$queryRaw">) =>
               assembly.requireDataCapabilityAvailable("ai-native", tx) });
+          return Object.freeze({ consume: (action, request, value, signal) =>
+            observe(action, () => requests.consume(action, request, value, signal)) } satisfies TicketsAiRequests);
         } }], exports: [requestsToken] })
       class TicketsAiRequestsModule {}
       return {

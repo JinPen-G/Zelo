@@ -36,6 +36,14 @@ class MysqlTicketRepository implements TicketRepository {
     await this.tx.$queryRaw`SELECT tenant_id FROM example_tickets_tenant_locks WHERE tenant_id = ${this.tenantId} FOR UPDATE`;
   }
 
+  /** 已存在工单必有原租户锁行；观察只取得同一行锁，不用no-op写入冒充读取。 */
+  async lockObservation(): Promise<void> {
+    const rows = await this.tx.$queryRaw<Array<{ tenant_id: string }>>`
+      SELECT tenant_id FROM example_tickets_tenant_locks WHERE tenant_id = ${this.tenantId} FOR UPDATE`;
+    if (rows.length !== 1 || rows[0].tenant_id !== this.tenantId)
+      throw new TicketError("not_found", "原工单租户锁尚未观察到");
+  }
+
   async list(query: ListTickets, viewerId?: string): Promise<Ticket[]> {
     const rows = await this.tx.$queryRaw<TicketRow[]>(sql`SELECT ${columns} FROM example_tickets
       ${this.visibleWhere(query, viewerId)} ORDER BY created_at DESC, id DESC LIMIT ${query.limit} OFFSET ${query.offset}`);
@@ -165,18 +173,23 @@ export function createMysqlTicketsExecution<TTransaction extends TicketsSqlTrans
         if (request.assigneeId && access.authorizedAssigneeId !== request.assigneeId)
           throw new TicketError("denied", "受派成员尚未通过当前事务授权");
         const store = new MysqlTicketRepository(tx, access.tenantId, receipt => authority.audit(tx, receipt));
-        if (permission !== "read" && permission !== "read.all") await store.lock();
+        if (request.readOnly !== undefined && request.readOnly !== true) throw unavailable();
+        if (permission !== "read" && permission !== "read.all") {
+          if (request.readOnly) await store.lockObservation();
+          else await store.lock();
+        }
         current();
-        const scoped = <Args extends unknown[], Result>(method: (...args: Args) => Promise<Result>) => async (...args: Args) => {
+        const scoped = <Args extends unknown[], Result>(method: (...args: Args) => Promise<Result>, write = false) => async (...args: Args) => {
           current(); if (!running) throw unavailable();
+          if (write && request.readOnly) throw unavailable();
           queries++;
           try { const result = await method(...args); current(); if (!running) throw unavailable(); return result; }
           finally { queries--; }
         };
         const repository: TicketRepository = Object.freeze({
           list: scoped(store.list.bind(store)), page: scoped(store.page.bind(store)), statusCounts: scoped(store.statusCounts.bind(store)),
-          find: scoped(store.find.bind(store)), create: scoped(store.create.bind(store)), update: scoped(store.update.bind(store)),
-          receipt: scoped(store.receipt.bind(store)), saveReceipt: scoped(store.saveReceipt.bind(store))
+          find: scoped(store.find.bind(store)), create: scoped(store.create.bind(store), true), update: scoped(store.update.bind(store), true),
+          receipt: scoped(store.receipt.bind(store)), saveReceipt: scoped(store.saveReceipt.bind(store), true)
         });
         const result = await work(repository, access);
         current();
