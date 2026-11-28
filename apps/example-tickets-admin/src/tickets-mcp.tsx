@@ -59,6 +59,7 @@ function McpAuthorization() {
     sessionStorage.setItem(storageKey, JSON.stringify(next)); setSent(next);
   };
   const busy = useRef(false);
+  const [writing, setWriting] = useState(false);
   const [consent, setConsent] = useState<Consent>(), [grantId, setGrantId] = useState(initial.get("grant") ?? ""), [grant, setGrant] = useState<Grant>();
   const [tool, setTool] = useState<string>(TICKETS_MCP_READ_NAMES.get), [targetId, setTargetId] = useState("");
   const [preview, setPreview] = useState<ZodInfer<typeof TICKETS_MCP_RESPONSES.preview>>();
@@ -72,8 +73,9 @@ function McpAuthorization() {
   }
   const once = async (action: string, work: () => Promise<void>) => {
     if (busy.current || sent.includes(action)) throw new Error(text("该操作已发送，请核对原结果", "This operation was sent. Read its original result."));
-    mark(action); busy.current = true;
-    try { await work(); } catch (error) { setUncertain(true); throw error; } finally { busy.current = false; }
+    mark(action); busy.current = true; setWriting(true);
+    try { await work(); } catch (error) { setUncertain(true); throw error; }
+    finally { busy.current = false; setWriting(false); }
   };
   const config = useQuery({ queryKey: [...queryKey, "mcp-configuration"], queryFn: () => call("configuration", {}), retry: false, meta: { liveRefresh: false } });
   const adopt = (value: Consent) => { setConsent(value); if (value.grantId) setGrantId(value.grantId); };
@@ -95,7 +97,7 @@ function McpAuthorization() {
       {!authorizationUrl ? <Alert type="info" title={text("请从外部客户端发起连接", "Start the connection in your external client")}
         description={text("已有授权可在下方按原编号读取。", "Read an existing grant below using its original reference.")} /> : <>
         <p>{text("授权记录", "Consent reference")}: {consentId}</p>
-        <ActionButton label={text("核对授权范围", "Review requested access")} disabled={sent.includes("prepare") || !config.data?.enabled}
+        <ActionButton label={text("核对授权范围", "Review requested access")} disabled={writing || sent.includes("prepare") || !config.data?.enabled}
           onAction={() => once("prepare", async () => adopt(await call("prepareConsent", { operationId: consentId, authorizationUrl })))} />
         <ActionButton intent="refresh" label={text("读取原授权记录", "Read original consent")} onAction={reloadConsent} />
         {consent && <>
@@ -103,12 +105,12 @@ function McpAuthorization() {
             <dt>{text("返回地址", "Callback")}</dt><dd>{consent.redirectUri}</dd><dt>{text("有效至", "Expires")}</dt><dd>{new Date(consent.expiresAt * 1000).toLocaleString(locale)}</dd></dl>
           <p>{text("允许外发的字段：工单编号、标题、状态、版本；收据仅含原操作编号及工单编号、状态、版本。授权不允许执行业务动作。", "Released fields: ticket ID, subject, state and revision. Receipts contain only the original operation ID and ticket ID, state and revision. This grant allows no business action.")}</p>
           {consent.decision === "pending" ? <>
-            <ActionButton label={text("同意读取范围", "Approve read access")} disabled={sent.includes("decide")}
+            <ActionButton label={text("同意读取范围", "Approve read access")} disabled={writing || sent.includes("decide")}
               onAction={() => once("decide", async () => adopt(await call("decide", { consentId, reviewHash: consent.reviewHash, decision: "approved" })))} />
-            <ActionButton label={text("拒绝", "Deny")} disabled={sent.includes("decide")}
+            <ActionButton label={text("拒绝", "Deny")} disabled={writing || sent.includes("decide")}
               onAction={() => once("decide", async () => adopt(await call("decide", { consentId, reviewHash: consent.reviewHash, decision: "denied" })))} />
           </> : <><Alert type={consent.decision === "approved" ? "success" : "info"} title={text(consent.decision === "approved" ? "已同意所示范围" : "已拒绝", consent.decision === "approved" ? "Read access approved" : "Denied")} />
-            <ActionButton label={text("返回原客户端", "Return to client")} disabled={sent.includes("complete")}
+            <ActionButton label={text("返回原客户端", "Return to client")} disabled={writing || sent.includes("complete")}
               onAction={() => once("complete", async () => { const result = await call("complete", { consentId, authorizationUrl });
                 const callback = new URL(result.callback), reviewed = new URL(consent.redirectUri);
                 if (callback.origin !== reviewed.origin || callback.pathname !== reviewed.pathname || callback.hash || callback.username || callback.password)
@@ -126,7 +128,7 @@ function McpAuthorization() {
         <Alert type={grant.revoked ? "warning" : "info"} title={text(grant.revoked ? "原授权已撤回" : "原授权记录可读", grant.revoked ? "Grant revoked" : "Original grant found")}
           description={`${grant.clientId} · ${text("有效至", "Expires")} ${new Date(grant.expiresAt * 1000).toLocaleString(locale)}`} />
         {!grant.revoked && <ConfirmAction label={text("撤回授权", "Revoke grant")} prompt={text("撤回此读取授权？", "Revoke this read grant?")}
-          disabled={sent.includes(`revoke:${grant.id}:${grant.revision}`)} onConfirm={() => once(`revoke:${grant.id}:${grant.revision}`, async () => {
+          disabled={writing || sent.includes(`revoke:${grant.id}:${grant.revision}`)} onConfirm={() => once(`revoke:${grant.id}:${grant.revision}`, async () => {
             await call("revoke", { grantId: grant.id, expectedRevision: grant.revision }); await loadGrant();
           })} />}
         {!grant.revoked && <><Form layout="vertical"><Form.Item label={text("读取内容", "Read type")}><Select value={tool}
@@ -138,7 +140,7 @@ function McpAuthorization() {
           <ActionButton label={text("审核当前对象", "Review current record")} onAction={readPreview} disabled={!targetId} />
           {preview && <><p>{text("以下为当前将外发的内容。实际调用读取当时的值，并复核当前权限、发布和累计限额。", "These are the fields released now. Each call reads their current values and rechecks access, publication and cumulative limits.")}</p>
             <pre aria-label={text("待外发字段", "Fields to release")}>{JSON.stringify(preview.released, null, 2)}</pre>
-            <ActionButton label={text("确认字段并绑定读取", "Confirm fields and bind read")} disabled={bound || bindingSent.current || sent.includes(`bind:${grantId}:${tool}:${targetId}`)}
+            <ActionButton label={text("确认字段并绑定读取", "Confirm fields and bind read")} disabled={writing || bound || bindingSent.current || sent.includes(`bind:${grantId}:${tool}:${targetId}`)}
               onAction={async () => { if (bindingSent.current) throw new Error(text("请核对原目标", "Read the original goal")); bindingSent.current = true;
                 await once(`bind:${grantId}:${tool}:${targetId}`, async () => { await call("authorizeRead", { grantId, tool: preview.tool, input: preview.input, reviewHash: preview.reviewHash }); setBound(true); bindingSent.current = false; await loadGrant(); }); }} />
             {tool === TICKETS_MCP_READ_NAMES.get && <ActionButton label={text("检查当前可用性", "Check current availability")}

@@ -83,7 +83,7 @@ SaaS管理员沿同源OpenAPI的`/api/cores/example-tickets/mcp-clients/{read,sa
 
 `CORE_DEPLOYMENT_LOCK`须只选择同一工单AI标准包与单个公共`ai-native`数据能力，`PLATFORM_AI_DATA_PACKAGE_DIR`为该数据包的绝对目录。启动核完整包和部署锁，业务请求在同一原事务内复核公共AI原迁移账及物理结构。沿同一公共初始化、部署准入、租户授权、成员分配和工单绑定步骤，不创建默认权益、工具发布、额度或角色。当前示例为无模型的内置业务任务，不要求平台模型连接或云模型预算；原Task累计资源仍适用。[装配入口](src/ai-main.mts) · [完整AI请求与原结果说明](../../packages/example-tickets-core/examples/ai-integration/README.md#完整宿主的接点)
 
-普通工单的准入按清单读取平台、本Core及其正式数据依赖；AI权威另在自己的每次原事务边界完整核公共AI数据。组合预检仍读取全部所选能力。这只减少无依赖表的重复物理扫描，不缓存就绪观察、权限或迁移结果；MCP选装包声明了MCP依赖，工单准入也必须读取该能力。
+普通工单的准入按清单读取平台、本Core及其正式数据依赖；AI权威另在自己的每次原事务边界完整核平台、公共AI数据及能力声明的Core前置，不额外扫描无依赖工单表。组合预检仍读取全部所选能力。这只减少无依赖表的重复物理扫描，不缓存就绪观察、权限或迁移结果；MCP选装包声明了MCP依赖，工单准入也必须读取该能力。
 
 固定源码先用[公共AI准备器](../../scripts/prepare-platform-public-ai.cjs)取得同源SDK、公共数据包和零Core+AI锁。选用者在自己的独占构建目录供给该SDK，按它的组合schema生成本宿主唯一Client，再构建本包与工单AI包。原公共`apps/platform-api/prisma/schema.prisma`保留，不能用组合schema覆盖公共基线。工单`build:ai`明确使用`apps/platform-api/generated/client`；不生成另一Client或依赖其他工作树的产物。
 
