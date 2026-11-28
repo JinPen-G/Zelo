@@ -118,13 +118,13 @@ node scripts/package-platform-host.cjs --host example-tickets-ai \
 
 ### 首次开通与原任务
 
-先沿[普通工单授权步骤](#登记授权与使用)完成部署准入、租户开通、成员分配和绑定。执行成员需要明确的工单 `read` 与 `start` 权限，且须为目标工单的受派者；创建、分派或关闭另按普通工单权限办理。以下三层条件分别设置，服务启动不会代办：
+先沿[普通工单授权步骤](#登记授权与使用)完成部署准入、租户开通、成员分配和绑定。执行成员需要明确的工单 `read` 与 `start` 权限，且须为目标工单的受派者或具有原分派权限的管理者；创建、分派或关闭另按普通工单权限办理。以下三层条件分别设置，服务启动不会代办：
 
 | 办理者 | 正式入口与条件 | 核对结果 |
 | --- | --- | --- |
 | 具有 `system:tenant:subscription:manage` 的 SaaS 管理者 | 沿[原订阅接口](../../packages/platform-server/src/modules/subscription/README.md)核目标租户有效服务期，并将公共目录的 `ai.native.use` 作为已发布、无行业品类限制的功能；目标租户须由套餐或显式 `feature-grants` 取得该权益 | `GET /api/platform/subscriptions/:tenantId` 的实际服务状态与功能权益；缺目录、未发布、期限不足或未授权时，工单 AI 状态返回 `entitlement_denied` |
 | 具有 `system:params:manage`、完整租户数据范围和工单读取准入的租户管理员 | `POST /api/cores/example-tickets/ai/publication` 读取当前政策，再向 `/ai/publish` 提交唯一 `operationId`、原 `expectedRevision`、明确 `enabled`、`expiresAt` 与资源 `limits`；首次无政策时修订为 `null` | 发布只登记 `example-tickets.ticket.start` 版本 `1`，不会批准任务。失应答按相同 `operationId` 调用 `/ai/publication-operation`，不生成第二次发布 |
-| 当前受派工单成员 | 在同一标准包的工单详情读取可选 AI 状态；`available` 后由本人明确准备事实、创建任务、准备提案、批准原内容，最后单独执行 | 批准后工单仍为 `open`；执行沿原 Runner、同事务批准消费与普通工单 `start`，原结果中业务收据与任务计量分别核对 |
+| 当前获权工单成员 | 在同一标准包的工单详情读取可选 AI 状态；`available` 后由本人明确准备事实、创建任务、准备提案、批准原内容，最后单独执行 | 批准后工单仍为 `open`；执行沿原 Runner、同事务批准消费与普通工单 `start`，原结果中业务收据与任务计量分别核对 |
 
 表中 `/ai/*` 均位于 `/api/cores/example-tickets` 下。订阅目录与服务期沿原管理合同维护，不能用工单发布代替权益授权；订阅办理失应答先读取原租户办理记录，不盲目重复开通。工单发布字段以[同源 schema](../../packages/example-tickets-core/examples/ai-integration/tickets-publication.mts)为准。`limits` 分别为 `maxSteps`、`maxCalls`、`maxConcurrent`（当前为1）、`maxTotalMs`、`maxStepMs`、`maxOutputBytes`，由管理员明确选择；准备与编排也计入同一Task累计资源，不只计算业务工具时长。原准备区间上限为15000ms，设定总资源不意味着获得新的准备区间或执行权。
 

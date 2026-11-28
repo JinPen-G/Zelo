@@ -623,6 +623,9 @@ jobs:
         run: |
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$CI_DIR"
+          # Ubuntu runner没有默认中文字体；实际页面证据须能显示已核的中文文案。
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_public_agent_ci; GRANT ALL ON zelo_public_agent_ci.* TO 'zelo_ci'@'%';"
           export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_public_agent_ci?connection_limit=1'
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" INTEGRATION_ENCRYPTION_KEY="$(openssl rand -hex 32)"
@@ -756,8 +759,13 @@ jobs:
             await click('账号菜单, 公共测试员'); await click('语言'); await click('English'); await text('Public capability: text verification');
             await click('Admin'); await click('Agent'); await text('Public capability: text verification');
             await click('Account menu, 公共测试员'); await click('Language'); await click('中文'); await text('公共能力：文本能力校验');
+            await driver(session + '/actions', { actions: [{ type: 'key', id: 'evidence-menu-close', actions: [
+              { type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' },
+              { type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] });
+            await waitFor(() => dom('return ![...document.querySelectorAll("[role=menu]")].some(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true}))'), '账号菜单关闭');
             writeFileSync(root + '/public-agent-desktop.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
             await driver(session + '/window/rect', { width: 600, height: 900 }); await text('文本能力校验');
+            await waitFor(() => dom('return [...document.querySelectorAll(".workspace-panel-dock")].every(e=>!e.checkVisibility({visibilityProperty:true,opacityProperty:true}) || e.getBoundingClientRect().top>=e.parentElement.getBoundingClientRect().bottom)'), '窄屏关闭面板动画结束');
             assert(await dom('return document.documentElement.scrollWidth<=innerWidth+1'), '窄屏不应横向溢出');
             writeFileSync(root + '/public-agent-mobile.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
             await driver(session + '/window/rect', { width: 1440, height: 1000 });
