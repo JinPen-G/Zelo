@@ -332,6 +332,17 @@ Core 包管理位于 `/api/platform/core-packages`，包含目录、发现、仓
 
 默认公共 API 不注入部署执行器，`dispatch-deployment` 返回 `deployment_executor_unavailable`。目标宿主在受控装配显式提供 `deploymentExecutor` 后，才能沿当前 SaaS 身份、原批准引用、候选摘要及唯一派发 ID 进行有界提交；`deployment-receipt` 读取同 ID 的真实目标结果，提交失应答不能自动重发。此适配不扩展官方 Rental 自动更新器的来源或权限。[正式执行端口和恢复边界](../../packages/platform-core-host/src/core-package-preparation/README.md#私有候选与实际部署接点)
 
+私有 GitHub 真实传输可通过[原平台 CI](../../.github/workflows/zelo-platform-ci.yml)的手动输入 `zp05_private_source=true` 验收，默认关闭。维护者先审定本仓的 `main` 或 `codex/productization-distribution` 固定提交，将完整 `refs/heads/...` 和 40 位提交分别写入仓库变量 `ZP05_APPROVED_REF`、`ZP05_APPROVED_SHA`。只有本仓非 fork、手动选择、ref/SHA 全部相符时，`public-ai` job 的原安装步骤才取得下列专用 Secret；普通 push、PR、默认手动运行及 `platform` job 均不注入。
+
+- `ZP05_PRIVATE_SOURCE_TOKEN`：仅限已批准私有仓库的短期只读 GitHub 凭据。不得复用机器 Git 凭据或 Actions 自动 token。
+- `ZP05_PRIVATE_ACCEPTANCE`：JSON 对象，`format` 为 `zp05-private-source-acceptance-1`；`workflow` 含 `repository: "JinPen-G/Zelo"`、已批准的完整 `ref` 和工作流 `commit`；`release` 使用正式 [`GitHubCoreReleasePinSchema`](../../packages/core-contracts/src/github.ts) 的完整私有 pin；`deployment` 含 `executorId: "ci-local-install"` 和维护者批准引用 `approvalReference`（1～100 位字母、数字、点、下划线、冒号或连字符，首位为字母或数字）。
+
+首个验收材料固定为正式工单包 `example-tickets@0.1.6`。私有仓库的实际数字 ID、Release/资产 ID、Tag 对应提交、资产名称/大小和 GitHub SHA-256 均须在发布后回读；未创建的 ID 不得填示例值。`release.repository/commit` 须等于包内 `manifest.source`，其中提交是该私有源码仓的真实提交，与运行本工作流的 `workflow.commit` 分别核定。复制包到另一仓库但保留旧来源会被拒绝；需要专用验收仓时，从已核公开源码准备独立根提交，再通过原打包入口绑定它，不能修改旧包来源或放宽校验。
+
+输入就绪后由维护者在已批准 ref 手动运行一次。目标由此工作流静态装配为本 job 的独占 MySQL 和 `ci-local-install` 安装目录，不接受浏览器或 Secret 提供目标地址、命令或执行器。原受权获取、固定候选、许可/维护批准、实际文件安装、同 ID 结果恢复及撤权拒绝沿原断言执行；失败保持原组合。这验证独占安装目标，不代表业务服务器切换或新增收费许可。
+
+真实凭据只交给该验收进程并沿原 `SecretBox` 保存，构建、API/Web 和 Chrome 不继承它；页面保存/轮换/撤销仍使用合成凭据。真实传输异常只输出固定阶段，私有 pin、凭据和原始错误不写公开日志或 artifact。验收退出撤销临时来源，原退出清理释放服务并删除本片安装和浏览器目录；job 结束销毁独占数据库。维护者另行撤销专仓短期凭据、删除专用 Secret 和批准变量。未提供真实私有来源时，默认合成传输通过只证明受控链，不能记为真实 GitHub 私有源验收。
+
 发行引用与候选存储读取进程配置 `CORE_PACKAGE_STORAGE_ROOT`。部署方指定绝对根，并预先建立 `releases`、`candidates` 普通子目录及服务账户访问权。留空时相应存储返回 `unavailable`，目录与父路径由原文件存储核查。准备结果保持 `pending`，发布后结果不明沿原引用或 SHA 读取原记录。[实际配置供给](src/core-assembly.ts) · [存储边界](../../packages/platform-core-host/src/core-package-preparation/README.md)
 
 本地已下载包放入同一根下的 `archives` 普通目录，部署人员按 `CorePackageArchiveIndexSchema` 在 `archives/index.json` 登记固定引用、相对 `.tgz` 文件及完整发行投影。后台的“使用已下载包”发送该引用，服务端沿原包校验读取全部字节。索引首次成功读取后固定到本进程，登记更新通过重启装配采用，读取失败可重试。[登记格式及边界](../../packages/platform-core-host/src/core-package-preflight/README.md)
