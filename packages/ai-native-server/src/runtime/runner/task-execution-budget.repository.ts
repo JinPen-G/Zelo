@@ -93,11 +93,20 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
 
   private async verifyDelivery(taskId: string, lease: AiTaskExecutionLease,
     before: Awaited<ReturnType<AiTaskExecutionScopeSource['resolve']>>,
-    operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2]) {
+    operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2], native?: Tx) {
     if (!this.nativeScope) return;
-    const current = await this.access(taskId, lease, operation);
+    const current = await this.access(taskId, lease, operation, native);
     if (current.scopeId !== before.scopeId || current.bindingKey !== before.bindingKey)
       throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+  }
+
+  /** Acknowledgement reads only, after the original writer has committed. No
+   * writer/evidence callback or prior authorization is carried into this Native. */
+  private observeDelivery<T>(lease: AiTaskExecutionLease, read: (native?: Tx) => Promise<T>): Promise<T> {
+    return this.readObservation ? this.readObservation.withObservation(structuredClone(lease), native => {
+      if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return read(native);
+    }) : read();
   }
 
   private async currentTask(tx: Tx, taskId: string, lease: AiTaskExecutionLease,
@@ -204,9 +213,11 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, asy
 
 });
 }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
-    const result = await this.readBudget(scopeId, taskId, lease, policy);
-    await this.verifyDelivery(taskId, lease, access, 'write');
-    return result;
+    return this.observeDelivery(lease, async native => {
+      const result = await this.readBudget(scopeId, taskId, lease, policy, native);
+      await this.verifyDelivery(taskId, lease, access, 'write', native);
+      return result;
+    });
   }
 
   async load(taskId: string, lease: AiTaskExecutionLease) {
@@ -357,10 +368,12 @@ const originalWork = async () => {
         ? this.transactions.withAiTaskTransaction(tx, { kind: 'task_control', taskId: input.taskId }, originalWork)
         : originalWork();
 }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
-    const fresh = await this.db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: input.taskId } } });
-    if (!fresh) throw new AiTaskExecutionBudgetError('AI_STORAGE_UNAVAILABLE');
-    await this.verifyDelivery(input.taskId, input.lease, access, operation);
-    return { replayed: result.replayed, budget: this.snapshot(fresh as unknown as Record<string, unknown>, policy), charge: this.chargeReceipt(result.charge as unknown as Record<string, unknown>) };
+    return this.observeDelivery(input.lease, async native => {
+      const fresh = await (native ?? this.db).aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: input.taskId } } });
+      if (!fresh) throw new AiTaskExecutionBudgetError('AI_STORAGE_UNAVAILABLE');
+      await this.verifyDelivery(input.taskId, input.lease, access, operation, native);
+      return { replayed: result.replayed, budget: this.snapshot(fresh as unknown as Record<string, unknown>, policy), charge: this.chargeReceipt(result.charge as unknown as Record<string, unknown>) };
+    });
   }
 
   /** Infrastructure participant, not a Runtime/model callback. Close one
@@ -452,6 +465,9 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
   async finalizeReleasedRunTime(input: { taskId: string; lease: AiTaskExecutionLease; expiresAt: string;
     chargeId: string; release: { released: true; revision: number } },
     participant: {
+      /** Explicit original accounting pre-read only, before access/policy.
+       * Never measure time, mutate, or invoke an external participant here. */
+      observe?(tx: Prisma.TransactionClient): Promise<void>;
       measure(tx: Prisma.TransactionClient, scopeId: string): Promise<AiTaskExecutionChargeEvidence>;
       verify(tx: Prisma.TransactionClient, scopeId: string): Promise<void>;
     }) {
@@ -461,7 +477,14 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
       || input.release?.released !== true || input.release.revision !== input.lease.revision + 1
       || input.release.revision >= 0xffffffff) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
     const lease = { ...input.lease, revision: input.release.revision };
-    const { access, policy } = await this.accessAndPolicy(input.taskId, lease, 'settle_released_run', true);
+    if (participant.observe && (!this.readObservation || typeof participant.observe !== 'function'))
+      throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+    const { access, policy } = participant.observe
+      ? await this.readObservation!.withObservation(lease, async native => {
+        if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+        await participant.observe!(native);
+        return this.accessAndPolicy(input.taskId, lease, 'settle_released_run', true, native);
+      }) : await this.accessAndPolicy(input.taskId, lease, 'settle_released_run', true);
     await this.db.$transaction(async tx => {
       const originalWork = async () => {
         await this.currentTask(tx, input.taskId, lease, access, 'settle_released_run');
@@ -588,12 +611,14 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId: first
     // Only this successfully acknowledged, write-free transaction proves a known
     // limit. An exception (including a lost denial reply) remains uncertain.
     if (result.limited) throw new AiTaskExecutionPreReservationLimitError();
-    const fresh = await this.db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: first.taskId } } });
-    if (!fresh) throw new AiTaskExecutionBudgetError('AI_STORAGE_UNAVAILABLE');
-    await this.verifyDelivery(first.taskId, first.lease, access, 'write');
-    const snapshot = this.snapshot(fresh as unknown as Record<string, unknown>, policy);
-    return result.charges.map(charge => ({ replayed: result.replayed, budget: structuredClone(snapshot),
-      charge: this.chargeReceipt(charge as unknown as Record<string, unknown>) }));
+    return this.observeDelivery(first.lease, async native => {
+      const fresh = await (native ?? this.db).aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: first.taskId } } });
+      if (!fresh) throw new AiTaskExecutionBudgetError('AI_STORAGE_UNAVAILABLE');
+      await this.verifyDelivery(first.taskId, first.lease, access, 'write', native);
+      const snapshot = this.snapshot(fresh as unknown as Record<string, unknown>, policy);
+      return result.charges.map(charge => ({ replayed: result.replayed, budget: structuredClone(snapshot),
+        charge: this.chargeReceipt(charge as unknown as Record<string, unknown>) }));
+    });
   }
 
   private async evidence(input: AiTaskExecutionSettlementRequest, reconcile: boolean) {

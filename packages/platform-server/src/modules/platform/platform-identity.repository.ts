@@ -109,18 +109,19 @@ export class PlatformIdentityRepository {
       || typeof transaction.$queryRaw !== "function") throw invalidIdentity();
     // 平铺关系避免每次复权的多层include往返；不用GROUP_CONCAT/聚合上限截断权限。
     // UserRole按原复合主键顺序在前，旧roleId在后，同一toUserRow仍拥有去重/首角色语义。
+    // 成员关系直接按原账号键读取，避免UNION重复展开租户/组织关联；外层活跃账号仍是唯一入口。
     const rows = await transaction.$queryRaw<MysqlIdentityRow[]>`
       WITH selected_user AS (
-        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId, u.roleId AS legacyRoleId,
+        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
           u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
           o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
         FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
         LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
         WHERE u.id = ${id} AND u.isActive = TRUE AND t.status = 'active'
       ), memberships AS (
-        SELECT ur.userId, ur.roleId, 0 AS source FROM \`UserRole\` ur INNER JOIN selected_user u ON u.id = ur.userId
+        SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${id}
         UNION ALL
-        SELECT id, legacyRoleId, 1 AS source FROM selected_user WHERE legacyRoleId IS NOT NULL
+        SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${id} AND roleId IS NOT NULL
       )
       SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
         u.organizationRowId, u.organizationName, u.organizationType,
@@ -151,17 +152,16 @@ export class PlatformIdentityRepository {
         WHERE id = ${input.sessionId} AND userId = ${input.userId} AND audience = ${input.audience}
           AND currentWorkspaceId <=> ${input.workspaceId} AND revokedAt IS NULL AND expiresAt > ${input.now}
       ), selected_user AS (
-        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId, u.roleId AS legacyRoleId,
+        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
           u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
           o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
         FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
-        INNER JOIN selected_session s ON s.userId = u.id
         LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
         WHERE u.id = ${input.userId} AND u.tenantId = ${input.tenantId} AND u.isActive = TRUE AND t.status = 'active'
       ), memberships AS (
-        SELECT ur.userId, ur.roleId, 0 AS source FROM \`UserRole\` ur INNER JOIN selected_user u ON u.id = ur.userId
+        SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${input.userId}
         UNION ALL
-        SELECT id, legacyRoleId, 1 AS source FROM selected_user WHERE legacyRoleId IS NOT NULL
+        SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${input.userId} AND roleId IS NOT NULL
       )
       SELECT s.id AS sessionId, s.userId AS sessionUserId, s.audience AS sessionAudience,
         s.currentWorkspaceId AS sessionWorkspaceId, s.expiresAt AS sessionExpiresAt, s.revokedAt AS sessionRevokedAt,

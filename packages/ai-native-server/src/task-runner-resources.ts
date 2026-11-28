@@ -59,7 +59,7 @@ export function createPublicAiTaskRunnerResources(input: {
     }),
     policy: (taskId, lease, originalOnly, tx) => policies.readInTransaction(taskId, lease, originalOnly, tx)
   });
-  overhead.bindLedger(accounting);
+  overhead.bindLedger(accounting, metadata ? { observeFinalization: true } : undefined);
   const source = new PrismaTaskRunnerResourceSource(db, scopes, plans, input.toolCatalog, wall, input.invocations, true,
     plans.withRunObservation.bind(plans));
   return Object.freeze({ plans, resources: new PersistentTaskRunnerResourceGate(accounting, source, preparation, overhead) });

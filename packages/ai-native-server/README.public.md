@@ -32,6 +32,8 @@
 
 正式 strict Runner 工厂把 scope、计划、原资源定位和前后复权的连续只读组放在同一原 Native 内；工具目录、Gateway、业务回调及所有 marker／Artifact／ledger 写入保持独立边界。每份原计量收据仍单独读取、结清与核交付权。已有显式 `actions.readMetadataInTransaction(taskId, tx)` 权威的宿主，可向 `task-measured-effects` 返回的 `tasks.readMetadata(taskId, tx)` 传入自己的5秒只读事务；仓储会进入同一 strict 参加者并在查询前后核 `read_metadata`。省略 tx 的旧消费者保持根读取，已进入 Native 后失败不回退。观察耗时仍计入原15秒区间及累计资源，不缓存授权、扩大额度或重发 unknown。
 
+同一正式工厂在原 ledger 初始化、预占和逐份结清提交后，将预算回读与交付复权放入独立只读 Native。Run 释放仍走原权限、CAS 与交付复核；释放后的计量结清仅合并 accounting 持有者观察和 `access→policy` 前置，随后才进入原写事务采样及结清。原锁序、开始时间、工具区间扣除、5秒事务及15秒区间保持；旧装配未明确选择时仍走原路径。
+
 从正式出口导入安全提交工厂，并复用同一请求的绑定和 Task／Step／Gateway 事务边界。
 
 ```ts

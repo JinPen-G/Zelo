@@ -101,16 +101,21 @@ export class PrismaTaskRunOverhead {
     recovery: boolean; originalTimeDebt: boolean }>();
   private ledger?: Pick<TaskExecutionBudgetRepository,
     'rotateRunTime' | 'finalizeReleasedRunTime'> & Partial<Pick<TaskExecutionBudgetRepository, 'reserveRecoveryTime'>>;
+  private observeFinalization = false;
   private readonly pendingContinuations = new Map<string, { expiresAt: number; debts: Map<string, string> }>();
   constructor(private readonly db: Db, private readonly evidence: Evidence,
     private readonly wall: () => Date = () => new Date(), private readonly monotonic: () => number = () => performance.now(),
     private readonly nativeScope = false) {}
 
-  bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>) {
+  bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>, options?: { observeFinalization: true }) {
     if (this.ledger || typeof ledger?.rotateRunTime !== 'function'
       || typeof ledger?.finalizeReleasedRunTime !== 'function'
-      || this.nativeScope && typeof ledger.reserveRecoveryTime !== 'function') throw unavailable();
+      || this.nativeScope && typeof ledger.reserveRecoveryTime !== 'function'
+      || options && (!this.nativeScope || options.observeFinalization !== true)) throw unavailable();
     this.ledger = ledger;
+    // Only the strict resource factory selects this after binding all original
+    // read participants. A same-named ledger method does not opt legacy in.
+    this.observeFinalization = options?.observeFinalization === true;
   }
 
   /** Same-process adapter observation only: exclude precisely the original
@@ -495,10 +500,12 @@ export class PrismaTaskRunOverhead {
     if (!started || started.taskId !== lease.taskId || started.runId !== lease.runId || started.holder !== lease.holderId
       || started.fence !== lease.fencingToken || started.expiresAt !== lease.expiresAt) throw unknown();
     const accountingLease = release ? { ...lease, revision: release.revision, expiresAt: '' } : lease;
-    const scopeId = await this.evidence.assertAccountingRun(accountingLease), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
+    const observe = release && this.observeFinalization;
+    let scopeId = observe ? undefined : await this.evidence.assertAccountingRun(accountingLease);
     try {
       const write = async (tx: Prisma.TransactionClient, currentScope: string) => {
-        if (currentScope !== scopeId) throw denied();
+        if (!scopeId || currentScope !== scopeId) throw denied();
+        const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
         const row = await store(tx).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: ticket.key } } });
         if (!row) throw unknown();
         boundRow(row, key);
@@ -528,7 +535,11 @@ export class PrismaTaskRunOverhead {
         // After this sample only the original receipt/ledger settlement remains;
         // it neither reopens active execution nor creates another timing charge.
         await this.ledger.finalizeReleasedRunTime({ taskId: lease.taskId, lease, expiresAt: lease.expiresAt,
-          chargeId: ticket.key, release }, { measure: write, verify: async (tx, currentScope) => {
+          chargeId: ticket.key, release }, {
+          ...(observe ? { observe: async (tx: Prisma.TransactionClient) => {
+            if (scopeId !== undefined) throw denied();
+            scopeId = await this.evidence.assertAccountingRun(accountingLease, tx);
+          } } : {}), measure: write, verify: async (tx, currentScope) => {
             if (currentScope !== scopeId) throw denied();
             await this.evidence.assertAccountingRun(accountingLease, tx);
           } });

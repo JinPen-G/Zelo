@@ -22,6 +22,8 @@
 
 `load` 的当前访问、原政策、Task、预算及持有者读取也在同一个已显式登记的观察内完成，最后重新比较当前授权绑定。它不预占或结清资源；未登记参加者的旧宿主保留原根读取，已进入 Native 的异常不能回退。
 
+原 ledger 的初始化、预占和逐份结清提交后，预算回读与原交付复权也使用同一已登记的只读 Native；原写事务已在此前结束，三个资源仍各自结算。Run 释放沿原 `release_run` 前置权限、独立 CAS 和交付复权；释放后的 `completeAfterRelease` 仅把原 accounting 持有者观察与 `access→policy` 前置合入一个读 Native，随后仍由原独立写事务锁 Task→Run→budget、采样并结清。开始时间、工具区间扣除、5秒事务和15秒区间保持，交付失败或超时仍按原键处理 unknown。未显式选择此观察的旧装配保持原路径。
+
 [原工具计量收据](src/runtime/runner/task-run-evidence.repository.ts)逐份在一次只读 Native 内核当前结清权限、原计划、Artifact／Charge／Step 绑定及末次持有者，不合并资源结算或改变证据哈希。发现原 Gateway 调用时先退出观察，再从当前授权开始走完整模型收据路径；财务证据读取不进入这个 Native。原 capture、业务执行及 ledger 提交继续使用各自边界，读取失败或提交应答不明不允许重发动作。
 
 执行前的 scope／计划／Step 与资源原收据定位也沿正式 strict 工厂显式选择只读观察；工具目录查询留在前后两组读取之间，模型准备和实际工具调用不入窗。capture 的时钟从第一组读取前开始，原 marker 和 Artifact 各自提交后重新核交付权；原准备／编排计时收据的前后授权与哈希保持。逐份 ledger 结清先在观察外读取原证据，再将原 charge 定位和原 `access→policy` 前置放入同一有界 Native，三个资源仍分别提交、分别复权。工单宿主另显式把 Runner 的 `readMetadata(taskId, tx)` 交给原已登记的 `read_metadata` 参加者；未登记能力或 Native 已失效时拒绝，省略 tx 的旧调用保持原路径。
