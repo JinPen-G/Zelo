@@ -13,7 +13,17 @@ export interface PlatformPrincipalLease {
 
 export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = PlatformAuthTransaction> {
   constructor(private readonly users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> },
-    private readonly clock: () => number = Date.now) {}
+    private readonly clock: () => number = Date.now,
+    /** Explicit server participant. Each call reads both original facts on the
+     * supplied Native; a same-named users method does not select this path. */
+    private readonly currentIdentity?: {
+      read(transaction: Tx, input: { sessionId: string; userId: string; tenantId: string;
+        audience: "operator"; workspaceId: string | null; now: Date }): Promise<{
+        session: { id: string; userId: string; audience: string; currentWorkspaceId: string | null;
+          expiresAt: Date; revokedAt: Date | null } | null;
+        user: SystemUserRow | undefined;
+      }>;
+    }) {}
 
   current(): PlatformPrincipal {
     const identity = getRequestIdentity();
@@ -77,12 +87,18 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
     for (const id of [...permissionIds].sort()) await transaction.$queryRaw`SELECT id FROM \`Permission\` WHERE id = ${id} FOR UPDATE`;
     const read = async () => {
       validTime();
-      const session = await transaction.authSession.findFirst({ where: { id: sessionId, userId: principal.subjectId,
-        audience: "operator", revokedAt: null, expiresAt: { gt: new Date(this.clock()) } } });
+      const at = new Date(this.clock());
+      const observed = this.currentIdentity ? await this.currentIdentity.read(transaction, {
+        sessionId, userId: principal.subjectId, tenantId: principal.tenantId, audience: "operator", workspaceId, now: at
+      }) : undefined;
+      const session = this.currentIdentity ? observed?.session : await transaction.authSession.findFirst({
+        where: { id: sessionId, userId: principal.subjectId, audience: "operator", revokedAt: null, expiresAt: { gt: at } } });
       if (!session || session.userId !== principal.subjectId || session.currentWorkspaceId !== workspaceId
-        || (session.audience ?? "operator") !== "operator")
+        || (session.audience ?? "operator") !== "operator"
+        || this.currentIdentity && (session.id !== sessionId || session.revokedAt !== null
+          || !(session.expiresAt instanceof Date) || !Number.isFinite(session.expiresAt.getTime()) || session.expiresAt <= at))
         throw new UnauthorizedException("原管理会话已经撤销或切换");
-      const user = await this.users.findUserById(principal.subjectId, transaction);
+      const user = this.currentIdentity ? observed?.user : await this.users.findUserById(principal.subjectId, transaction);
       if (!user || user.id !== principal.subjectId || user.tenantId !== principal.tenantId || !user.isActive || user.mustChangePassword)
         throw new ForbiddenException("当前管理账号已不可用");
       validTime();

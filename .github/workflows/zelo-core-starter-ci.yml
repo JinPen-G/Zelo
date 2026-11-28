@@ -473,10 +473,31 @@ jobs:
             const { PrismaClient } = runtimeRequire('./apps/platform-api/generated/client/index.js');
             const { PlatformIdentityRepository } = runtimeRequire('@rental-os/platform-server/identity');
             const identityDatabase = new PrismaClient(), identities = new PlatformIdentityRepository(identityDatabase);
-            try { await identityDatabase.$transaction(async tx => {
-              for (const id of [tenant.admin.id, user.id]) assert(isDeepStrictEqual(await identities.findUserById(id, tx),
-                await identities.findUserByIdInMysqlTransaction(id, tx)), '原ORM与MySQL当前身份映射须一致');
-            }); } finally { await identityDatabase.$disconnect(); }
+            const rollbackIdentityObservation = new Error('identity observation rollback');
+            try {
+              try { await identityDatabase.$transaction(async tx => {
+                let actorSession;
+                for (const id of [tenant.admin.id, user.id]) {
+                  const original = await identities.findUserById(id, tx), now = new Date();
+                  assert(isDeepStrictEqual(original, await identities.findUserByIdInMysqlTransaction(id, tx)), '原ORM与MySQL当前身份映射须一致');
+                  const session = await tx.authSession.findFirst({ where: { userId: id, audience: 'operator', revokedAt: null, expiresAt: { gt: now } },
+                    select: { id: true, userId: true, audience: true, currentWorkspaceId: true, expiresAt: true, revokedAt: true } });
+                  assert(session, '原测试会话存在');
+                  const input = { sessionId: session.id, userId: id, tenantId, audience: 'operator', workspaceId: session.currentWorkspaceId, now };
+                  const observed = await identities.readCurrentIdentityInMysqlTransaction(tx, input);
+                  assert(isDeepStrictEqual(observed.user, original) && isDeepStrictEqual(observed.session, session), '联合读取须保留原会话与身份字段');
+                  assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, { ...input, now: session.expiresAt })).session, null);
+                  assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, { ...input, sessionId: randomUUID() })).session, null);
+                  if (id === user.id) actorSession = input;
+                }
+                assert(actorSession);
+                await tx.user.update({ where: { id: user.id }, data: { isActive: false } });
+                assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, actorSession)).user, undefined);
+                await tx.authSession.update({ where: { id: actorSession.sessionId }, data: { revokedAt: new Date() } });
+                assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, actorSession)).session, null);
+                throw rollbackIdentityObservation;
+              }); } catch (error) { if (error !== rollbackIdentityObservation) throw error; }
+            } finally { await identityDatabase.$disconnect(); }
             let actorAssignment = await core('member-assignments', admin.token, { userId: user.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
             async function ticket(subject) {
               const created = await request(api + '/tickets', actor.token, { operationId: randomUUID(), subject, description: '来自原工单的批准事实' });

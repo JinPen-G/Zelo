@@ -9,6 +9,7 @@ import {
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
+import type { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
 import { createTicketsHttpContribution } from "@rental-os/example-tickets-core";
 import { composeTicketsPlatformHost } from "@rental-os/example-tickets-core/platform-host";
 import { readTicketsPhysicalData } from "@rental-os/example-tickets-core/mysql";
@@ -82,7 +83,10 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
   // 普通工单、公共管理及根Auth保持原ORM路径；进入Native后失败不能回退根读。
   const users = selected ? { findUserById: (id: string, transaction?: PublicDatabaseTransaction) => transaction
     ? dependencies.users.findUserByIdInMysqlTransaction(id, transaction) : dependencies.users.findUserById(id) } : dependencies.users;
-  const tickets = composeTicketsPlatformHost<PublicDatabaseTransaction>({ ...dependencies, users, deploymentForTransaction, deployment: {
+  const tickets = composeTicketsPlatformHost<PublicDatabaseTransaction>({ ...dependencies, users, deploymentForTransaction,
+    ...(selected ? { principalObservation: { read: (transaction: PublicDatabaseTransaction,
+      request: Parameters<PlatformIdentityRepository["readCurrentIdentityInMysqlTransaction"]>[1]) =>
+      dependencies.users.readCurrentIdentityInMysqlTransaction(transaction, request) } } : {}), deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
   } });

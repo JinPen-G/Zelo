@@ -64,8 +64,10 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
   deployment: CoreDeploymentAvailability;
   /** 复用当前授权事务观察部署，避免持成员锁时另等根连接。 */
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
+  /** 宿主显式选择原session＋当前账号联合读取；不改变主体锁或复权次数。 */
+  principalObservation?: ConstructorParameters<typeof PlatformPrincipalAuthority<Tx>>[2];
 }) {
-  const principals = new TicketsPrincipalAuthority<Tx>(input.users);
+  const principals = new TicketsPrincipalAuthority<Tx>(input.users, undefined, input.principalObservation);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
   const execution = createMysqlTicketsExecution<Tx>(input.database, {
     async authorize(transaction, request) {
