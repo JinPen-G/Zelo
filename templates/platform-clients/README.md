@@ -120,7 +120,9 @@ export const connection: RentalClientHostConfiguration = {
 
 中文截图使用 [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk/tree/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans) 固定字体，许可证为同源 SIL OFL 1.1；字体和许可证下载后核 SHA-256，只在本 job 的任务字体目录与 Fontconfig 缓存使用，随任务清理，不进入模板发行包。缺字截图不能作为可读的中文界面证据。
 
-API 新装输入是 Zelo `5a6bbbf7593414a122a060018cb1abd87f1c20bf` 与上述 Rental 固定 SHA。真实宿主 job 的两个 Web 分别调用同一准备器，在所选新底座上叠加当前客户端的必要包和原锁条目，各自构建，不共享可写依赖。报告同时登记底座、Rental、客户端完整 SHA，不把任意两条活动分支称作固定组合。
+API 新装输入是 Zelo `5a6bbbf7593414a122a060018cb1abd87f1c20bf` 与 [Rental 宿主 `6e9c91c125bbf218518db1cd6413778d319fa9a0`](https://github.com/JinPen-G/Zelo-rental-core/commit/6e9c91c125bbf218518db1cd6413778d319fa9a0)。客户端贡献继续固定上述 `2457a57b`；宿主补片只改 API 的数据库构造配置及公开说明，CI 在同一 Git 对象库核对领域、贡献、SQL、准备器与包依赖字节保持。真实宿主 job 的两个 Web 分别调用同一准备器，在所选底座上叠加当前客户端的必要包和原锁条目，各自构建，不共享可写依赖。报告分别登记底座、Rental 贡献、Rental 宿主、客户端完整 SHA，不把任意两条活动分支称作固定组合。
+
+独占 CI 明确配置 `RENTAL_TRANSACTION_TIMEOUT_MS=30000` 和连接池上限 10，与已核独占宿主条件一致；普通环境未配置时仍沿原 Prisma 默认值，构造及单次事务的显式选项优先。原 `fresh.inspect`、当前授权、运输超时及 unknown 原键不变。[CI 46172470418](https://github.com/JinPen-G/Zelo/actions/runs/46172470418) 使用旧 `2457a57b` 宿主，在原订单配货准备返回 503 后退出，未进入页面验证；后继采用已交付的显式宿主预算修复，不能把该失败称为本次页面通过或直接重发未知订单。
 
 前检沿原内存编译入口消费固定源码的正式 `@rental-os/rental-core/manifest` 工厂，再用正式版本合同检查兼容范围、同源 SDK、客户端贡献出口、固定来源及可选 peer。仓库根 `core.manifest.json` 是历史发行发现快照，不代替新候选工厂；前检没有制成发行归档，也不修改历史清单。当前 Rental 候选声明底座范围 `>=0.2.0 <0.4.0`、新装 SDK `0.2.5`，与所选底座一致。任何缺项仍报告 `unavailable` 并阻止宿主启动；齐备只表示可以尝试真实宿主。**前检成功不表示宿主或 A03 通过，跳过的宿主没有验收证据。**
 
