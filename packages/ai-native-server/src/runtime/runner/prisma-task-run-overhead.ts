@@ -142,6 +142,24 @@ export class PrismaTaskRunOverhead {
     return JSON.stringify([lease.taskId, lease.runId, lease.holderId, lease.fencingToken, lease.expiresAt]);
   }
 
+  /** Scope, held Run and saved resource lineage form one read observation.
+   * Callers retain their original clocks; no budget or marker callback belongs
+   * here. Recovery keeps its accounting mode and legacy suppliers stay on root. */
+  private async observePlan(lease: AiTaskRunnerLease, recovery: boolean, recoveryTime = false) {
+    const observe = async (native?: Prisma.TransactionClient) => {
+      const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, native, 'recovery_time')
+        : this.evidence.assertHeldRun(lease, native));
+      const task = await (native ?? this.db).aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
+      if (!task) throw denied();
+      const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+        status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
+        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, recoveryTime, native);
+      return { scopeId, plan, origin: await this.evidence.resourceOrigin(plan, lease, recoveryTime, native) };
+    };
+    if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
+    return this.nativeScope ? this.evidence.withRunObservation!(lease, observe) : observe();
+  }
+
   private timeDebt(row: Row, charge: AiTaskExecutionCharge | undefined | null, lease: AiTaskRunnerLease,
     originHash: string, policyHash: string, recovery = false) {
     boundRow(row, { scopeId: row.scopeId, taskId: lease.taskId, runId: lease.runId });
@@ -203,14 +221,8 @@ export class PrismaTaskRunOverhead {
       || maximumMs !== undefined && (!Number.isSafeInteger(maximumMs) || maximumMs < 1)) throw unavailable();
     const recoveryTime = this.nativeScope && recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance || pendingStart)) throw denied();
-    const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease));
+    const { scopeId, plan, origin } = await this.observePlan(lease, recovery, recoveryTime);
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    if (!task) throw denied();
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, recoveryTime);
-    const origin = await this.evidence.resourceOrigin(plan, lease, recoveryTime);
     const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
     let snapshot = recovery ? await budget.load(lease.taskId, lease) : await budget.initialize(lease.taskId, lease);
     if (snapshot.scopeId !== scopeId || snapshot.taskId !== lease.taskId) throw denied();
@@ -341,13 +353,8 @@ export class PrismaTaskRunOverhead {
     const recoveryTime = this.nativeScope && frame.recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance)) throw denied();
     const assertRun = () => recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease);
-    const scopeId = await assertRun(), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    if (!task) throw denied();
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, frame.recovery, recoveryTime);
-    const origin = await this.evidence.resourceOrigin(plan, lease, recoveryTime);
+    const { scopeId, plan, origin } = await this.observePlan(lease, frame.recovery, recoveryTime);
+    const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
     const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
     const nextId = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key, holder: lease.holderId, fence: lease.fencingToken, segment,
       ...(frame.recovery ? { recoveryRevision: lease.revision } : {}) }));
@@ -423,17 +430,7 @@ export class PrismaTaskRunOverhead {
       }>, budget: AiTaskExecutionBudgetPort): Promise<AiTaskRunnerOverheadTicket> {
     if (!this.ledger || typeof close !== 'function') throw unavailable();
     const lease = structuredClone(leaseValue);
-    const observe = async (native?: Prisma.TransactionClient) => {
-      const scopeId = await this.evidence.assertHeldRun(lease, native);
-      const task = await (native ?? this.db).aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-      if (!task) throw denied();
-      const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-        status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, false, native);
-      return { scopeId, plan, origin: await this.evidence.resourceOrigin(plan, lease, false, native) };
-    };
-    if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
-    const { scopeId, plan, origin } = this.nativeScope ? await this.evidence.withRunObservation!(lease, observe) : await observe();
+    const { scopeId, plan, origin } = await this.observePlan(lease, recovery);
     // This read transaction is over before the original ledger rotation. Its
     // close/open callbacks and current authorization remain in their own Native.
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
