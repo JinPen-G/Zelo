@@ -35,7 +35,7 @@ export function createTicketsAiPlans(input: { database: PrismaClient; scene: Tic
     return { context, task: task.row, who: task.who, ...source };
   }
 
-  async function definition(taskId: string, runId: string, native?: Tx): Promise<AiTaskPreparationDefinition> {
+  async function preparation(taskId: string, runId: string, native?: Tx) {
     return work(taskId, false, native, async tx => {
       const before = await original(taskId, false, tx), current = await scene.live(tx, before.context, before.row.id);
       const run = await tx.aiRun.findFirst({ where: { id: runId, scopeId: before.who.scopeId, taskId, sequence: 1,
@@ -44,19 +44,23 @@ export function createTicketsAiPlans(input: { database: PrismaClient; scene: Tic
         || run.sequence !== 1 || run.actorKind !== "USER" || run.actorId !== before.who.actorId
         || run.inputReceiptId || run.resourceOriginRunId || before.task.cancelRequestedAt) throw denied();
       scene.active();
-      return { taskId, runId, steps: [ticketsAiStep(before.row.id)], limits: current.policy.limits,
+      const definition: AiTaskPreparationDefinition = { taskId, runId, steps: [ticketsAiStep(before.row.id)], limits: current.policy.limits,
         bindingHash: hash({ version: "example-tickets-plan-1", input: before.row.contentHash, policy: current.policy.hash,
           scope: before.who.scopeId, subject: before.who.binding, entitlement: current.entitlementRevision }) };
+      return { definition, policyVersion: `tickets-plan:${current.row.policyRevision}`, expiresAt: current.row.expiresAt.toISOString() };
     });
+  }
+  async function definition(taskId: string, runId: string, native?: Tx): Promise<AiTaskPreparationDefinition> {
+    return (await preparation(taskId, runId, native)).definition;
   }
 
   const proof = async (plan: AiTaskPreparationDefinition | AiTaskRunnerPlan, lease: AiTaskRunnerLease, native?: Tx) =>
     work(lease.taskId, false, native, async tx => {
-      const expected = await definition(lease.taskId, lease.runId, tx), { bindingHash, ...base } = expected;
+      const prepared = await preparation(lease.taskId, lease.runId, tx), expected = prepared.definition, { bindingHash, ...base } = expected;
       const actual = "bindingHash" in plan ? plan : { taskId: plan.taskId, runId: plan.runId, steps: plan.steps, limits: plan.limits };
       if (hash(actual) !== hash("bindingHash" in plan ? expected : base)) throw denied();
-      const source = await original(lease.taskId, false, tx);
-      return { authorityHash: bindingHash, policyVersion: `tickets-plan:${source.row.policyRevision}`, expiresAt: source.row.expiresAt.toISOString() };
+      // 到期与发布修订取同次已复权的原来源；原仓储仍在提交前再次验证本proof。
+      return { authorityHash: bindingHash, policyVersion: prepared.policyVersion, expiresAt: prepared.expiresAt };
     });
   const authority: Required<TaskRunPlanAuthority> = { authorize: proof, authorizePreparation: proof };
 

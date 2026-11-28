@@ -634,6 +634,9 @@ jobs:
           mkdir "$task/mcp-data" "$task/prepared-mcp"
           npm pack -w @rental-os/mcp-server --ignore-scripts --json --pack-destination "$task" > "$task/mcp-pack.json"
           tar -xzf "$task/rental-os-mcp-server-0.1.2.tgz" --strip-components=1 -C "$task/mcp-data"
+          # workspace打包未继承仓库根许可；完整能力材料显式取同一固定Git对象。
+          test ! -e "$task/mcp-data/LICENSE"
+          git show "$GITHUB_SHA:LICENSE" > "$task/mcp-data/LICENSE"
           node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
             "$task/platform-identity.json" "$task/tickets-mcp.tgz" > "$task/tickets-mcp-package.json"
           node --input-type=module - "$task" <<'NODE'
@@ -653,6 +656,8 @@ jobs:
             const bytes = await readCorePackageOrdinaryFile(join(task, 'mcp-data', file), Math.min(CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes - total));
             total += bytes.length; files.set(file, bytes);
           }
+          if (files.has('LICENSE')) throw Error('MCP许可来源重复');
+          files.set('LICENSE', await readCorePackageOrdinaryFile(join(task, 'mcp-data/LICENSE'), Math.min(CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes - total)));
           const release = createMcpDataRelease({ source, files });
           writeFileSync(join(task, 'mcp-release.json'), JSON.stringify(release), { flag: 'wx' });
           const lock = CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: read('platform-release.json'), cores: [], dataCapabilities: [release] });

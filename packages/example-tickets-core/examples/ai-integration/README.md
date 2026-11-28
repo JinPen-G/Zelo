@@ -96,6 +96,8 @@ export function composeTicketsReads(
 
 `prepareTicketsStart`调用普通服务的`prepareStart`，与`start`共用当前权限、受派者、状态及版本校验，只读事实，不占用操作键。以下参加者提供该场景的持久接点，仍须由显式宿主组合后使用：
 
+原事务内复权使用普通服务的`readStartBasis`，一次受权观察同时检查当前start权限、对象范围和精确原操作键。尚未提交时核原事实；已提交时仅同键同参的原收据可解释状态前进。它不写业务或占用操作键，事务结束前仍沿原参加者复权，不缓存权限或数据就绪结果。
+
 | 参加者 | 权威与原结果 |
 | --- | --- |
 | [tickets-authority.mts](tickets-authority.mts) | 从正式tenant任务身份读取原scope；当前`ai.native.use`权益、精确发布及原输入摘要绑定同一工单事实。原输入使用普通operationId作为requestKey，同键异参拒绝，不覆盖旧输入；历史回读不恢复新工作权。 |

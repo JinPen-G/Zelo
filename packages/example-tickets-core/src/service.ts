@@ -136,6 +136,28 @@ export class TicketsService {
     });
   }
 
+  /** 同一次受权观察读取开始动作的当前依据或精确原收据，不占用操作键。
+   * 已提交动作可解释事务结束前的状态前进；仍须当前start权、对象范围和同键同参。
+   */
+  readStartBasis(principal: CorePrincipal, input: unknown): Promise<
+    { state: "prepared"; ticket: Ticket } | { state: "committed"; receipt: TicketReceipt }> {
+    const parsed = ChangeTicketStateSchema.parse(input), fingerprint = changeFingerprint(principal, "start", parsed);
+    return this.withAccess(principal, "start", async (store, access) => {
+      const previous = await store.receipt(parsed.operationId);
+      if (previous) {
+        if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint)
+          throw new TicketError("operation_conflict", "原操作键已用于不同请求，不能作为本次动作的提交证据");
+        this.visible(await store.find(previous.ticket.id), access);
+        if (previous.ticket.tenantId !== access.tenantId)
+          throw new TicketError("denied", "原工单收据不属于当前租户");
+        return { state: "committed", receipt: { operationId: previous.operationId, ticket: previous.ticket } };
+      }
+      const ticket = this.visible(await store.find(parsed.ticketId), access);
+      this.transitionable(ticket, access, parsed.expectedRevision, "open");
+      return { state: "prepared", ticket };
+    });
+  }
+
   close(principal: CorePrincipal, input: unknown): Promise<TicketReceipt> {
     return this.transition(principal, "close", input, "in_progress", "closed");
   }

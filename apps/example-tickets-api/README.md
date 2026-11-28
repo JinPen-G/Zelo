@@ -51,6 +51,8 @@ node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs <底座发行J
 
 MCP使用平台能力包的`readPlatformDataCapabilityPackage`逐项核发行材料，工单使用`readCorePackageFiles`核Core清单。MCP包没有`core.manifest.json`，不能给它调用Core专用读取器；仅有repository/commit的来源JSON也不能代替完整发行JSON。源码构建时可从`npm pack --ignore-scripts --json`取得完整文件表，对解包目录沿`readCorePackageOrdinaryFile`和原归档大小上限读取，再交`createMcpDataRelease`核定；[现有CI](../../.github/workflows/zelo-core-starter-ci.yml)包含同一公开流程。
 
+当前workspace的npm包不自动带入仓库根`LICENSE`。完整材料须另外从同一固定提交取得该许可证，置于MCP材料根并纳入上述文件表及发行摘要；不能省略许可或沿用其他版本材料。
+
 该入口只准备新目录，返回`prepared/deployment:pending`，不连接数据库或执行迁移。API、权限登记与后台核包都从同一部署锁取得能力版本。下方提供显式服务和人工页面步骤；真实OAuth与数据库仍须沿独占CI验收，安装材料准备通过不代表MCP已经可用。普通业务仍可独立运行。
 
 ### 启动与人工授权

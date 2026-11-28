@@ -114,16 +114,14 @@ export class TicketsAiAuthority {
     const { row, binding } = source;
     if (row.authorizationBindingHash !== who.binding || row.creationClosedAt || row.creationCloseKey || row.expiresAt <= this.clock()) throw changed();
     return this.tickets.withTransaction(tx, async service => {
-      const receipt = await service.receiptFor(who.principal, "start", binding.original.command);
-      // 同事务结束前的原复权会在业务行已前进后再次进入；精确原收据才可解释这次变化。
-      if (receipt.status !== "recorded") {
-        const current = await service.prepareStart(who.principal, binding.original.command);
-        if (hash(current) !== hash(binding.original.fact)) throw changed();
-      }
+      // 单次正式业务观察同时核start权、当前事实和原键；避免同Native重复锁/物理观察。
+      // 提交前复权仍执行本方法，只有精确原收据能解释本事务造成的状态前进。
+      const basis = await service.readStartBasis(who.principal, binding.original.command);
+      if (basis.state === "prepared" && hash(basis.ticket) !== hash(binding.original.fact)) throw changed();
       const entitlementRevision = await this.entitlement(tx, who.principal.tenantId), policy = await this.policy(tx, who.scopeId);
       if (row.policyHash !== policy.hash || row.policyRevision !== policy.revision) throw changed();
       this.active(); return { who, ...source, policy, entitlementRevision };
-    }, { principal: who.principal, permission: "start" });
+    });
   }
 
   async task(reader: Pick<Tx, "aiTask" | "aiScope">, context: AiExecutionContext, taskId: string) {
