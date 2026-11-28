@@ -8,8 +8,10 @@ import { AI_CONVERSATION_DRAFT_VERSION as version } from '@rental-os/platform-co
 import { publicTextOriginalReference } from '@rental-os/platform-contracts/ai-work-center';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { aiTaskHasUnresolvedEffects } from '../runtime/task-unresolved-effects';
+import { aiPersistenceScopeColumns } from '../runtime/persistence-scope';
 import { SCENE, SCENE_VERSION, REQUEST_VERSION, WorkCenterUnknownError, conflict, creationKey, denied, inputRequest,
-  originalPayload, owner, retentionMs, transactionOptions, unavailable, type BoundAuthority, type Owner, type SceneInput, type ScenePolicy, type Tx } from './scene';
+  originalPayload, owner, observeOwner, retentionMs, transactionOptions, unavailable, type BoundAuthority, type Owner,
+  type OwnerObservation, type SceneInput, type ScenePolicy, type Tx } from './scene';
 
 export type ConversationDatabase = Pick<PrismaClient, '$transaction' | '$queryRaw' | 'aiScope' | 'aiConversation' | 'aiConversationOperation'
   | 'aiConversationTurn' | 'aiTaskOriginalRequest' | 'aiTask' | 'aiRun'>;
@@ -39,9 +41,13 @@ export class WorkCenterConversations {
     const context = await (tx ? this.authority.principalOn(tx) : this.authority.identities.resolve());
     return owner(tx ?? this.db, context);
   }
-  async same(before: Owner, tx?: Tx) {
+  async observeCurrent(tx?: Tx) {
+    const context = await (tx ? this.authority.principalOn(tx) : this.authority.identities.resolve());
+    return observeOwner(tx ?? this.db, context);
+  }
+  async same(before: OwnerObservation, tx?: Tx) {
     const check = async (native: Tx) => {
-      if (hash(await this.current(native)) !== hash(before)) throw denied();
+      if (hash(await this.observeCurrent(native)) !== hash(before)) throw denied();
     };
     // Final delivery uses the original session, tenant and role locks in one
     // short transaction. A root Auth read can straddle session revocation.
@@ -49,17 +55,33 @@ export class WorkCenterConversations {
     else await this.db.$transaction(check, transactionOptions);
     this.authority.assertCurrent();
   }
-  async mutate<T>(scope: Owner, run: (tx: Tx, mark: () => void) => Promise<T>) {
+  async mutate<T>(scope: OwnerObservation, run: (tx: Tx, mark: () => void, current: Owner) => Promise<T>, registerScope = false) {
     let attempted = false, mayHaveCommitted = false;
+    let committedOwner = scope;
     try {
       const result = await this.db.$transaction(async tx => {
         await this.same(scope, tx);
-        const value = await run(tx, () => { attempted = true; });
-        await this.same(scope, tx);
+        let current = scope;
+        if (current.scopeId === null && registerScope) {
+          // Only an explicit conversation create enters here. The original
+          // principal locks precede the unique scope key, as in the original
+          // configuration/Task producers; no model, policy or quota is seeded.
+          const columns = aiPersistenceScopeColumns({ kind: 'tenant', tenantId: current.tenantId });
+          attempted = true;
+          const row = await tx.aiScope.upsert({ where: { scopeKey: columns.scopeKey },
+            create: { id: randomUUID(), ...columns }, update: {} });
+          if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$/u.test(row.id)
+            || Object.entries(columns).some(([key, value]) => row[key as keyof typeof row] !== value)) throw denied();
+          current = { ...current, scopeId: row.id };
+        }
+        if (current.scopeId === null) throw unavailable();
+        const value = await run(tx, () => { attempted = true; }, { ...current, scopeId: current.scopeId });
+        await this.same(current, tx);
+        committedOwner = current;
         mayHaveCommitted = attempted;
         return value;
       }, transactionOptions);
-      await this.same(scope);
+      await this.same(committedOwner);
       return result;
     } catch (error) {
       if (mayHaveCommitted) throw new WorkCenterUnknownError();
@@ -79,7 +101,8 @@ export class WorkCenterConversations {
     return row;
   }
   async operation(operationKey: string) {
-    const scope = await this.current(), row = await this.observed(this.db, scope, operationKey);
+    const scope = await this.observeCurrent(), row = scope.scopeId === null ? null
+      : await this.observed(this.db, { ...scope, scopeId: scope.scopeId }, operationKey);
     await this.same(scope);
     return row ? operationReceipt(row) : { draftVersion: version, operationKey, status: 'not_observed' as const,
       nextAction: 'read_original_operation' as const, absence: 'not_proof_of_no_commit' as const, retryable: false as const };
@@ -192,7 +215,13 @@ export class WorkCenterConversations {
     return { draftVersion: version, ...summary(row), currentTurn, taskCancellation: 'separate_original_operation', businessRecords: 'not_modified' };
   }
   async list(query: { status: 'active' | 'archived'; limit: number; beforeId?: string }) {
-    const scope = await this.current();
+    const observed = await this.observeCurrent();
+    if (observed.scopeId === null) {
+      if (query.beforeId) throw unavailable();
+      await this.same(observed);
+      return { draftVersion: version, items: [], nextBeforeId: null, coverage: 'page_not_total' };
+    }
+    const scope = { ...observed, scopeId: observed.scopeId };
     const where = { ...scoped(scope), status: query.status, capabilityCode: SCENE, deletedAt: null };
     const before = query.beforeId ? await this.db.aiConversation.findFirst({ where: { ...where, id: query.beforeId } }) : null;
     if (query.beforeId && (!before || before.id !== query.beforeId)) throw unavailable();
@@ -217,8 +246,9 @@ export class WorkCenterConversations {
       coverage: 'page_not_total', execution: 'not_started_by_read' };
   }
   async change(operation: HeadOp, command: { operationKey: string } | Mutation, authorize?: (tx: Tx, scope: Owner, head: AiConversation | null) => Promise<void>) {
-    const scope = await this.current(), inputHash = hash({ operation, command }), operationKey = command.operationKey;
-    return this.mutate(scope, async (tx, mark) => {
+    const before = operation === 'create' ? await this.observeCurrent() : await this.current();
+    const inputHash = hash({ operation, command }), operationKey = command.operationKey;
+    return this.mutate(before, async (tx, mark, scope) => {
       const existing = await this.observed(tx, scope, operationKey);
       if (existing) {
         if (existing.inputHash !== inputHash || existing.operation !== operation) throw conflict();
@@ -245,7 +275,7 @@ export class WorkCenterConversations {
       }
       return operationReceipt(await tx.aiConversationOperation.create({ data: { ...scoped(scope), operationKey,
         conversationId: id, operation, revision, inputHash, createdAt: at } }));
-    });
+    }, operation === 'create');
   }
   async admit(ref: TurnRef & { expectedRevision: number }, prepare: (scope: Owner) => Promise<{ payload: SceneInput; policy: ScenePolicy }>,
     verify: (tx: Tx, scope: Owner, prepared: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {

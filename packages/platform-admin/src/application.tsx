@@ -1,7 +1,7 @@
 /** 公共 Web 组合工厂，默认空Core。宿主注入登记页面，身份/权限来自原API。 */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AuthUser } from "@rental-os/platform-contracts";
-import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, useLocation, useNavigate, useParams } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey } from "@rental-os/core-contracts";
 import { AdminRuntimeProvider } from "./runtime";
 import { isTenantLoginAliasPath, resolveLoginTenantCode } from "./features/auth/login-entry";
@@ -10,7 +10,7 @@ import { AdminUiProvider } from "./AdminUiProvider";
 import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
 import { coreNavigationMessage } from "./coreNavigationMessage";
 import { AdminLoginPage, AdminPasswordPage, PasswordChangeGate } from "./session-pages";
-import { LoadingState, PageHeading, QueryState } from "./shell";
+import { LoadingState, PageHeading, QueryState, WorkspaceRouteReady } from "./shell";
 import { Alert, AnimatedIcon, Button, Result } from "./components/ui";
 import { SafetyCertificateOutlined } from "./components/ui/icons";
 import { useLocale } from "./app/locale";
@@ -101,9 +101,29 @@ function ProtectedLayout() {
   if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
   return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={session.signOut}
+    agentAvailable={Boolean(options.agentPage)}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
-    <Outlet key={session.currentSessionEpoch()} />
+    <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
   </Shell>;
+}
+
+function AgentWorkspace() {
+  const { agentPage: Page, tenantAiPage, brandName } = usePlatformApplication();
+  const { user, sessionVerified } = useAdminSession();
+  const [search, setSearch] = useSearchParams(), navigate = useNavigate();
+  const { locale } = useLocale(), en = locale === "en-US";
+  if (!Page) return <><PageHeading brandName={brandName} title={en ? "Enable the Agent workspace" : "启用 Agent 工作台"} />
+    <Alert type="info" title={en ? "Public AI is not installed in this Web host" : "此 Web 宿主未选装公共 AI"}
+      description={en ? "Choose the public AI API and Web from the same pinned source. Apply its selected data migrations explicitly before starting it. The standard admin console remains available."
+        : "从同一固定源码选择公共 AI API 与 Web，并显式核对所选数据迁移后启动。普通管理后台可继续独立使用。"} />
+    <Button href="https://github.com/JinPen-G/Zelo/blob/main/apps/platform-admin/README.md#选装公共-ai-管理" target="_blank" rel="noopener noreferrer">
+      {en ? "Installation guide" : "查看安装说明"}</Button></>;
+  if (!sessionVerified || !user || user.isSaasAdmin) return <Result status="403"
+    title={en ? "Sign in with a tenant account" : "请使用租户账号进入 Agent 工作台"}
+    subTitle={en ? "Platform administration does not grant a tenant identity." : "平台管理身份不自动取得租户 Agent 身份。"} />;
+  return <Page conversationId={search.get("conversation") ?? undefined}
+    onConversationChange={id => setSearch(id ? { conversation: id } : {})}
+    onSettings={() => navigate(tenantAiPage ? TENANT_AI_SETTINGS_PATH : "/agent")} />;
 }
 
 function SignIn() {
@@ -129,6 +149,7 @@ function TenantLoginAlias() {
 function Home() {
   const { brandName, pages, initialPage, onboardingPage, platformAiPage, saasPages } = usePlatformApplication();
   const location = useLocation();
+  const navigate = useNavigate();
   const cores = useCoreSession(), { locale } = useLocale(), en = locale === "en-US";
   const { user } = useAdminSession();
   if (user?.isSaasAdmin) {
@@ -144,7 +165,7 @@ function Home() {
     <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>
       <Alert type="info" showIcon title={en ? `Welcome to ${brandName}` : `欢迎使用 ${brandName}`}
         description={coreNavigationMessage(pages, cores, locale, Boolean(user?.isSaasAdmin))} />
-    </QueryState></>;
+    </QueryState>{!user?.isSaasAdmin && <Button onClick={() => navigate("/agent")}>{en ? "Agent workspace" : "Agent 工作台"}</Button>}</>;
 }
 
 function TenantSetting({ appearance = false }: { appearance?: boolean }) {
@@ -191,7 +212,7 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
   { path: "/:tenantCode", element: <TenantLoginAlias /> },
   { path: "/invite", element: <AcceptOperatorInvitationPage api={invitationApi} brandName={options.brandName} {...options.publicPageContent?.operatorInvitation} /> },
   { element: <ProtectedLayout />, children: [
-    { path: "/", element: <Home /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
+    { path: "/", element: <Home /> }, { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <TenantSetting appearance /> },
@@ -270,12 +291,21 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
     return Boolean(options.clientAuthorizationPage && state.sessionVerified
       && canManagePublicResource(state.user, "tenant", "system:params:manage"));
   };
+  const agentLocation = (href: string) => {
+    const state = session.getSnapshot();
+    if (!options.agentPage || !state.sessionVerified || !state.user || state.user.isSaasAdmin
+      || !href.startsWith("/") || href.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(href)) return null;
+    try {
+      const url = new URL(href, "https://platform.invalid");
+      return url.pathname === "/agent" ? url.pathname + url.search + url.hash : null;
+    } catch { return null; }
+  };
   const publicAccess = {
-    canAccess: (route: { path: string }) => route.path === clientAuthorizationPath
-      ? canClientAuthorization() : navigation.canAccess(route),
-    resolve: (href: string) => href === clientAuthorizationPath && canClientAuthorization()
-      ? clientAuthorizationPath : navigation.resolve(href),
-    originalPath: (pathname: string) => pathname === clientAuthorizationPath && canClientAuthorization()
+    canAccess: (route: { path: string }) => agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
+      ? canClientAuthorization() : navigation.canAccess(route)),
+    resolve: (href: string) => agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
+      ? clientAuthorizationPath : navigation.resolve(href)),
+    originalPath: (pathname: string) => agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.originalPath(pathname),
   };
   function useMenuAccess() {
@@ -309,4 +339,4 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
     useMenuAccess,
   } });
 }
-export type { PlatformAdminApplicationOptions, PlatformSaasPage } from "./application-context";
+export type { PlatformAdminApplicationOptions, PlatformAgentPageProps, PlatformSaasPage } from "./application-context";

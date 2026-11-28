@@ -51,11 +51,20 @@ export function tenant(context: AiExecutionContext) {
     || !('access' in context) || context.access.dataScope !== 'all' || !hasEffectivePermission(context.access.permissions, permission)) throw denied();
   return { tenantId: context.scope.tenantId, ownerId: context.actor.userId };
 }
-export async function owner(db: Pick<PrismaClient, 'aiScope'>, context: AiExecutionContext) {
+/** Observe the canonical tenant key without creating it. A mismatched row or
+ * failed query is not an absent scope, including under case-insensitive SQL. */
+export async function observeOwner(db: Pick<PrismaClient, 'aiScope'>, context: AiExecutionContext) {
   const subject = tenant(context), columns = aiPersistenceScopeColumns({ kind: 'tenant', tenantId: subject.tenantId });
-  const current = await db.aiScope.findFirst({ where: columns });
-  if (!current || Object.entries(columns).some(([key, value]) => current[key as keyof typeof current] !== value)) throw unavailable();
-  return { scopeId: current.id, ownerId: subject.ownerId, tenantId: subject.tenantId, binding: taskModelIdentity(context) };
+  const current = await db.aiScope.findUnique({ where: { scopeKey: columns.scopeKey } });
+  if (current && (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$/u.test(current.id)
+    || Object.entries(columns).some(([key, value]) => current[key as keyof typeof current] !== value))) throw unavailable();
+  return { scopeId: current?.id ?? null, ownerId: subject.ownerId, tenantId: subject.tenantId, binding: taskModelIdentity(context) };
+}
+export type OwnerObservation = Awaited<ReturnType<typeof observeOwner>>;
+export async function owner(db: Pick<PrismaClient, 'aiScope'>, context: AiExecutionContext) {
+  const current = await observeOwner(db, context);
+  if (current.scopeId === null) throw unavailable();
+  return { ...current, scopeId: current.scopeId };
 }
 export type Owner = Awaited<ReturnType<typeof owner>>;
 export const policyKey = (scopeId: string) => ({ scopeId, sceneCode: SCENE, sceneVersion: SCENE_VERSION });

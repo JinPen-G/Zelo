@@ -320,6 +320,199 @@ jobs:
           }
           console.log('API持久重启后条目修订与原操作回执保持');
           NODE
+      - name: 固定公共AI零Core工作台材料
+        id: public-agent-materials
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
+          mkdir "$task/offline-ai" "$task/public-ai"
+          (
+            export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+            export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/offline-ai/audit.log"
+            export TEMP="$task/offline-ai" TMP="$task/offline-ai" TMPDIR="$task/offline-ai" XDG_CACHE_HOME="$task/offline-ai"
+            node --no-compilation-cache --max-old-space-size=6144 --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs \
+              scripts/prepare-platform-public-ai.cjs --repo . --repository https://github.com/JinPen-G/Nativark \
+              --commit "$GITHUB_SHA" --out "$task/public-ai.tgz"
+            test ! -e "$AI_OFFLINE_AUDIT"
+          )
+          tar -xzf "$task/public-ai.tgz" -C "$task/public-ai"
+      - name: 公共AI零Core工作台与原会话冒烟
+        if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
+        working-directory: ${{ env.CI_DIR }}/public-ai
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          # Ubuntu runner没有默认中文字体；实际页面证据须能显示已核的中文文案。
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_public_agent_ci; GRANT ALL ON zelo_public_agent_ci.* TO 'zelo_ci'@'%';"
+          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_public_agent_ci?connection_limit=1'
+          export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" INTEGRATION_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          export SEED_PLATFORM_PASSWORD="PublicAgent9-$(openssl rand -hex 12)" DATABASE_CONNECT_ON_START=true
+          export API_PORT=3096 API_PROXY_TARGET=http://127.0.0.1:3095 VITE_API_BASE_URL=/api
+          export CORE_DEPLOYMENT_LOCK_FILE="$PWD/apps/platform-api/prisma-deployment/core.deployment.lock.json"
+          export PLATFORM_AI_DATA_PACKAGE_DIR="$PWD/public-ai-data" PLATFORM_AI_PROFILE_ID=ci-public-agent
+          npm ci --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
+          node node_modules/@prisma/engines/scripts/postinstall.js
+          npm run db:generate
+          npm run build
+          npm run db:migrate:deploy
+          npm run db:initialize
+          node apps/platform-api/dist-ai/ai-main.js > "$task/public-agent-api.log" 2>&1 &
+          api_pid=$!
+          trap 'result=$?; if ((result != 0)) && [[ -f "$task/public-agent-proxy.log" ]]; then cat "$task/public-agent-proxy.log"; fi; kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} ${proxy_pid:+"$proxy_pid"} 2>/dev/null || true; wait || true' EXIT
+          # 只丢弃一次真实已提交create的响应；不伪造业务结果、不重复请求或调用模型。
+          node --input-type=module - "$task" > "$task/public-agent-proxy.log" 2>&1 <<'NODE' &
+          import { createServer, request } from 'node:http';
+          import { writeFileSync } from 'node:fs';
+          const counts = { creates: 0, starts: 0, committed: 0 }, file = process.argv[2] + '/public-agent-transport.json';
+          const server = createServer((incoming, outgoing) => {
+            const create = incoming.method === 'POST' && incoming.url === '/api/ai-native/conversations/create';
+            if (create) counts.creates++;
+            if (incoming.url === '/api/ai-native/task-center/start') counts.starts++;
+            const upstream = request({ hostname: '127.0.0.1', port: 3096, path: incoming.url, method: incoming.method, headers: incoming.headers }, result => {
+              if (create && counts.creates === 1) {
+                const chunks = []; result.on('data', c => chunks.push(c)); result.on('end', () => {
+                  const value = JSON.parse(Buffer.concat(chunks));
+                  const committed = result.statusCode === 200 && value.data?.status === 'observed';
+                  if (committed) counts.committed++;
+                  writeFileSync(file, JSON.stringify(counts));
+                  if (committed) outgoing.destroy();
+                  else {
+                    const code = ['AI_ACCESS_DENIED', 'AI_INVALID_INPUT', 'AI_RESULT_UNKNOWN', 'AI_RESOURCE_UNAVAILABLE', 'AI_REVISION_CONFLICT'].includes(value.code) ? value.code : 'unclassified';
+                    console.error(JSON.stringify({ event: 'public-agent-create-not-observed', status: result.statusCode, code }));
+                    outgoing.writeHead(result.statusCode, result.headers); outgoing.end(Buffer.concat(chunks));
+                  }
+                });
+              } else { writeFileSync(file, JSON.stringify(counts)); outgoing.writeHead(result.statusCode, result.headers); result.pipe(outgoing); }
+            });
+            upstream.on('error', () => { if (!outgoing.headersSent) outgoing.writeHead(503); outgoing.end(); }); incoming.pipe(upstream);
+          });
+          server.listen(3095, '127.0.0.1'); process.on('SIGTERM', () => { server.closeAllConnections(); server.close(); });
+          NODE
+          proxy_pid=$!
+          node node_modules/vite/bin/vite.js preview apps/platform-admin --config apps/platform-admin/vite.config.ts --mode public-ai --outDir dist-ai --host 127.0.0.1 --port 5196 --strictPort > "$task/public-agent-web.log" 2>&1 &
+          web_pid=$!
+          curl -fsS --retry 30 --retry-delay 1 --retry-max-time 60 --retry-connrefused --max-time 5 http://127.0.0.1:5196/api/health -o "$task/public-agent-health.json"
+          "$CHROMEWEBDRIVER/chromedriver" --port=9515 --allowed-ips=127.0.0.1 > "$task/public-agent-browser.log" 2>&1 &
+          driver_pid=$!
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --max-time 5 http://127.0.0.1:9515/status -o "$task/public-agent-browser-status.json"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { randomUUID } from 'node:crypto';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          const root = resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR), origin = 'http://127.0.0.1:5196';
+          const { AI_CONVERSATION_DRAFT_VERSION: version } = await import('@rental-os/platform-contracts/ai-original-result');
+          let session, stage = 'setup';
+          async function api(path, token, data, expected = 200) {
+            const response = await fetch(origin + '/api' + path, { method: data === undefined ? 'GET' : 'POST',
+              headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+              ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(25000) });
+            assert.equal(response.status, expected, stage + ' ' + path); const json = await response.json(); return json.data ?? json;
+          }
+          async function login(tenantCode, account, password) {
+            const initial = await api('/auth/login', undefined, { tenantCode, account, password }, 201), next = 'Agent9-' + randomUUID();
+            return { password: next, token: (await api('/auth/change-password', initial.accessToken, { currentPassword: password, newPassword: next }, 201)).accessToken };
+          }
+          async function driver(path, data, method = data === undefined ? 'GET' : 'POST') {
+            const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
+              ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(30000) });
+            const { value } = await response.json();
+            if (!response.ok || value?.error) throw Object.assign(Error('浏览器失败：' + path + ' ' + String(value?.error ?? response.status)), { code: value?.error });
+            return value;
+          }
+          const dom = (script, ...args) => driver(session + '/execute/sync', { script, args });
+          async function waitFor(read, label) { const until = Date.now() + 30000; do { const value = await read(); if (value) return value;
+            await new Promise(r => setTimeout(r, 200)); } while (Date.now() < until); throw Error('页面等待超时：' + label); }
+          const text = value => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', value), value);
+          async function click(label) {
+            await waitFor(async () => {
+              // 路由/菜单动画可移除刚读取的元素；只重新定位明确失效且未点击的引用。
+              // 运输失败或已发出点击的未知结果仍抛出，不重放业务动作。
+              try {
+                const elements = await dom('return [...document.querySelectorAll("button,[role=menuitem],[role=menuitemradio]")].filter(e=>!e.closest("[inert],[aria-hidden=true]")&&e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled&&e.getAttribute("aria-disabled")!=="true")');
+                for (const item of elements) {
+                  const path = `${session}/element/${item['element-6066-11e4-a52e-4f735466cecf']}`;
+                  if (await driver(path + '/computedlabel') !== label) continue;
+                  await driver(path + '/click', {}); return true;
+                }
+              } catch (error) { if (error.code !== 'stale element reference') throw error; }
+            }, label);
+          }
+          async function fill(selector, value) { const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector), id = element['element-6066-11e4-a52e-4f735466cecf'];
+            await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text: value }); }
+          try {
+            const saas = await login('platform', 'admin', process.env.SEED_PLATFORM_PASSWORD);
+            const tenant = await api('/platform/tenants', saas.token, { tenantCode: 'public-agent', tenantName: '公共工作台测试', adminAccount: 'admin', adminDisplayName: '公共测试员' }, 201);
+            const admin = await login('public-agent', 'admin', tenant.temporaryPassword);
+            const otherTenant = await api('/platform/tenants', saas.token, { tenantCode: 'other-agent', tenantName: '隔离工作台测试', adminAccount: 'admin', adminDisplayName: '隔离测试员' }, 201);
+            const other = await login('other-agent', 'admin', otherTenant.temporaryPassword);
+            assert.deepEqual(JSON.parse(readFileSync(process.env.CORE_DEPLOYMENT_LOCK_FILE)).cores, []);
+            const browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome', 'goog:chromeOptions': { args: [
+              '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1440,1000', '--lang=zh-CN', '--disable-background-networking',
+              '--disable-component-update', '--no-first-run', '--disable-sync', '--no-proxy-server',
+              '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', `--user-data-dir=${root}/public-agent-browser-profile`] } } } });
+            session = '/session/' + browser.sessionId;
+            stage = 'tenant-login'; await driver(session + '/url', { url: origin + '/login' });
+            await fill('#tenantCode', 'public-agent'); await fill('#account', 'admin'); await fill('#password', admin.password); await click('进入工作台');
+            await waitFor(() => dom('return location.pathname === "/"'), '登录完成'); await click('Agent工作台');
+            await text('公共能力：文本能力校验');
+            stage = 'lost-response-same-key'; await click('新对话'); await text('原操作结果待核对');
+            assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
+            await driver(session + '/refresh', {}); await text('原操作结果待核对'); await click('核对原操作');
+            const selected = await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")'), '原会话定位');
+            await text('模型尚未就绪'); await text('校验能力未发布或已过期');
+            const listed = await api('/ai-native/conversations/list', admin.token, { draftVersion: version, status: 'active', limit: 20 });
+            assert.equal(listed.items.length, 1); assert.equal(listed.items[0].conversationId, selected);
+            const otherList = await api('/ai-native/conversations/list', other.token, { draftVersion: version, status: 'active', limit: 20 }); assert.equal(otherList.items.length, 0);
+            await api('/ai-native/conversations/list', saas.token, { draftVersion: version, status: 'active', limit: 20 }, 403);
+            stage = 'mode-and-settings'; await click('管理控制台'); await waitFor(() => dom('return location.pathname === "/"'), '管理模式');
+            await click('Agent工作台'); await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '恢复原会话');
+            await click('AI 服务设置'); await waitFor(() => dom('return location.pathname === "/settings/ai"'), '真实模型设置');
+            await click('Agent工作台'); await text('模型尚未就绪');
+            await click('账号菜单, 公共测试员'); await click('主题'); await click('深色');
+            await waitFor(() => dom('return document.documentElement.dataset.theme === "dark"'), '深色主题');
+            await click('管理控制台'); await click('Agent工作台');
+            assert.equal(await dom('return document.documentElement.dataset.theme'), 'dark', '模式切换保留同一主题');
+            await click('账号菜单, 公共测试员'); await click('语言'); await click('English'); await text('Public capability: text verification');
+            await click('Admin'); await click('Agent'); await text('Public capability: text verification');
+            await click('Account menu, 公共测试员'); await click('Language'); await click('中文'); await text('公共能力：文本能力校验');
+            await driver(session + '/actions', { actions: [{ type: 'key', id: 'evidence-menu-close', actions: [
+              { type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' },
+              { type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] });
+            await waitFor(() => dom('return ![...document.querySelectorAll("[role=menu]")].some(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true}))'), '账号菜单关闭');
+            writeFileSync(root + '/public-agent-desktop.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            await driver(session + '/window/rect', { width: 600, height: 900 }); await text('文本能力校验');
+            await waitFor(() => dom('return [...document.querySelectorAll(".workspace-panel-dock")].every(e=>!e.checkVisibility({visibilityProperty:true,opacityProperty:true}) || e.getBoundingClientRect().top>=e.parentElement.getBoundingClientRect().bottom)'), '窄屏关闭面板动画结束');
+            assert(await dom('return document.documentElement.scrollWidth<=innerWidth+1'), '窄屏不应横向溢出');
+            writeFileSync(root + '/public-agent-mobile.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            await driver(session + '/window/rect', { width: 1440, height: 1000 });
+            stage = 'logout-identity'; await click('账号菜单, 公共测试员'); await click('退出登录');
+            await waitFor(() => dom('return location.pathname === "/login"'), '退出');
+            assert.equal(await dom('return document.querySelector("[data-public-agent]")'), null);
+            await fill('#tenantCode', 'other-agent'); await fill('#account', 'admin'); await fill('#password', other.password); await click('进入工作台');
+            await waitFor(() => dom('return location.pathname === "/"'), '第二身份'); await click('Agent工作台'); await text('还没有对话');
+            assert.equal(await dom('return new URL(location.href).searchParams.has("conversation")'), false);
+            assert.equal(await dom('return document.body.innerText.includes("原操作结果待核对")'), false);
+            assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
+            console.log('公共Agent零Core：正式独立材料/同库、真实登录、双模式与设置、刷新同键恢复、退出/租户隔离、缺配置与窄屏通过；没有模型调用或默认授权');
+          } catch (error) { console.error('公共Agent阶段：' + stage); throw error; }
+          finally { if (session) await driver(session, undefined, 'DELETE'); }
+          NODE
+      - name: 保留公共工作台必要页面证据
+        if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-agent-browser
+          path: ${{ env.CI_DIR }}/public-agent-*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
       - name: 清理本 job 临时材料
         if: always()
         shell: bash
