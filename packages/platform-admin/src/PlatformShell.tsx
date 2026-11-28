@@ -1,6 +1,6 @@
 /** 公共后台外壳组合。业务路由、菜单和面包屑来自同一受控注册表，当前使用权来自服务端目录。 */
 import { Breadcrumb } from "antd";
-import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { matchRoutes, useLocation, useNavigate } from "react-router-dom";
 import { coreBreadcrumbEntries, coreNavigationEntries, type CoreRegisteredPage } from "@rental-os/core-contracts";
 import { BusinessShell } from "./components/BusinessShell";
@@ -10,6 +10,7 @@ import { NativeContextSwitcher } from "./components/animate-sidebar/NativeContex
 import { WorkspaceBreadcrumbCurrent } from "./components/workspace/WorkspaceHeader";
 import { WorkspacePanel, WorkspacePanelToggle } from "./components/workspace/WorkspacePanel";
 import { Empty } from "./components/ui/Empty";
+import { Button, Tabs } from "./components/ui";
 import { RightOutlined } from "./components/ui/icons";
 import { HeaderNotifications, type ShellNotifications } from "./features/notifications/HeaderNotifications";
 import { RestProvider } from "./features/rest/RestProvider";
@@ -29,7 +30,8 @@ import { publicAdminMenuPath } from "./application-navigation";
 const shellMessages = {
   "功能导航": "Navigation", "业务 Core": "Business Core", "平台管理面": "Platform administration", "管理后台": "Admin console",
   "面包屑": "Breadcrumb", "收起面板": "Collapse panel", "展开面板": "Expand panel",
-  "当前没有可用的业务工作区": "No business workspace is currently available"
+  "当前没有可用的业务工作区": "No business workspace is currently available",
+  "Agent工作台": "Agent", "管理控制台": "Admin", "工作模式": "Workspace mode"
 };
 
 const noMessages: ShellNotifications = { messages: [], loading: false, error: false, refresh: () => undefined, update: () => undefined };
@@ -51,6 +53,8 @@ export interface PlatformShellProps {
   notificationDetails?: (id: string) => ReactNode;
   panel?: ReactNode;
   layout?: Partial<PlatformShellLayout>;
+  /** 只有实际装配公共工作中心的宿主才展示双模式；普通底座走明确的安装说明。 */
+  agentAvailable?: boolean;
   /** 受控宿主仅调整已获权菜单的呈现与排序，业务访问仍由原路由/API核验。 */
   mapNavigation?: (sections: ShellNavigationSection[]) => ShellNavigationSection[];
 }
@@ -64,10 +68,14 @@ export function PlatformShell(props: PlatformShellProps) {
 }
 
 function ShellContents({ children, brandName, brand, publicSections, pages = noPages, onSignOut,
-  notifications = noMessages, notificationDetails, panel, contextSwitcher, mapNavigation, layout, identity }: PlatformShellProps & { identity: string }) {
+  notifications = noMessages, notificationDetails, panel, contextSwitcher, mapNavigation, layout, identity, agentAvailable }: PlatformShellProps & { identity: string }) {
   const { t: translate, locale } = useLocale(), session = useAdminSession(), cores = useCoreSession();
   const t = (value: string) => locale === "en-US" ? shellMessages[value as keyof typeof shellMessages] ?? translate(value) : value;
   const location = useLocation(), navigate = useNavigate();
+  const agent = agentAvailable && !session.user?.isSaasAdmin && location.pathname === "/agent";
+  const lastAdmin = useRef("/"), lastAgent = useRef("/agent");
+  if (agent) lastAgent.current = location.pathname + location.search;
+  else if (location.pathname !== "/agent") lastAdmin.current = location.pathname + location.search + location.hash;
   const brandIcon = useAdminBrandIcon();
   const [panelOpen, setPanelOpen] = useState(false);
   const closePanel = useCallback(() => setPanelOpen(false), []);
@@ -108,14 +116,20 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const items = breadcrumbs.length ? [...sectionCrumb, ...breadcrumbs.map((crumb, index) => ({ key: crumb.key, title: crumb.path
     ? <button type="button" className="breadcrumb-link" onClick={() => navigate(crumb.path!)}>{crumb.label}</button>
     : index === breadcrumbs.length - 1 ? <WorkspaceBreadcrumbCurrent>{crumb.label}</WorkspaceBreadcrumbCurrent> : crumb.label }))]
-    : [...sectionCrumb, { key: "current", title: <WorkspaceBreadcrumbCurrent>{t(publicRoute?.label ?? "工作台")}</WorkspaceBreadcrumbCurrent> }];
+    : [...(agent ? [] : sectionCrumb), { key: "current", title: <WorkspaceBreadcrumbCurrent>{t(agent ? "Agent工作台" : publicRoute?.label ?? "工作台")}</WorkspaceBreadcrumbCurrent> }];
   const saas = session.user?.isSaasAdmin === true;
   const settingsPath = saas ? "/platform/system" : "/settings/appearance";
   const canSettings = canManagePublicResource(session.user, saas ? "saas" : "tenant", saas ? "system:params:manage" : "system:integration:manage");
   const billingPermission = saas ? "system:tenant:subscription:manage" : "rental-os:subscription:view";
+  const returnToAdmin = () => {
+    const path = lastAdmin.current.split(/[?#]/u)[0];
+    // 只回到当前仍有菜单准入的原页面；已撤权的页面不从旧定位恢复。
+    return path === "/" || sections.some(section => section.routes.some(route => path === route.path || path.startsWith(route.path + "/")))
+      ? lastAdmin.current : sections[0]?.routes[0]?.path ?? "/";
+  };
   return <BusinessShell fullWidth={!saas} referenceSidebar identity={identity} selectedKey={current?.path ?? location.pathname}
     brand={contextSwitcher ?? <NativeContextSwitcher title={saas ? brandName : session.tenant?.tenantName || brandName}
-      fullTitle={saas ? brandName : session.tenant?.tenantName || brandName} subtitle={t(session.user?.isSaasAdmin ? "平台管理面" : "管理后台")}
+      fullTitle={saas ? brandName : session.tenant?.tenantName || brandName} subtitle={t(saas ? "平台管理面" : agent ? "Agent工作台" : "管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
     account={<NativeAccountMenuView name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}
       compact
@@ -128,7 +142,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       onSignOut={onSignOut} />}
     navigation={layout?.navigation ?? (({ query, onNavigate }) => <NativeNavigation sections={sections} selectedKey={current?.path ?? location.pathname}
       query={query} onNavigate={onNavigate} />)}
-    sidebarExtra={layout?.sidebarExtra}
+    sidebarExtra={slots => <>{agentAvailable && !saas && <div className="operator-mode-switch" style={{ padding: "var(--space-2)" }}>
+      <Tabs aria-label={t("工作模式")} className="group-data-[collapsible=icon]:hidden" activeKey={agent ? "agent" : "admin"}
+        items={[{ key: "agent", label: t("Agent工作台") }, { key: "admin", label: t("管理控制台") }]}
+        onChange={key => slots.onNavigate(key === "agent" ? lastAgent.current : returnToAdmin())} />
+      <Button className="hidden group-data-[collapsible=icon]:inline-flex" type="text" size="small"
+        aria-label={t(agent ? "管理控制台" : "Agent工作台")} title={t(agent ? "管理控制台" : "Agent工作台")}
+        onClick={() => slots.onNavigate(agent ? returnToAdmin() : lastAgent.current)}>{agent ? "A" : "AI"}</Button>
+    </div>}{layout?.sidebarExtra?.(slots)}</>}
     headerClassName={layout?.headerClassName}
     contentClassName={layout?.contentClassName}
     headerTitleTarget={false} headerContext={layout?.headerContext ?? <Breadcrumb aria-label={t("面包屑")}
