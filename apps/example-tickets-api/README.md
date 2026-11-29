@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | 按[公共 API](../platform-api/README.md#默认零-core-的五步)准备独立配置与公共 schema / Client，再构建本宿主 | 本树唯一公共 41 模型 Client 和公共 / 工单 API 编译产物 |
 | 2 | 按[公开打包和安装准备](../../packages/core-contracts/README.md#打包与本地安装准备)取得完整固定工单包 | `prepared / already_prepared`、完整包摘要及待部署目录 |
-| 3 | 以[固定底座发行 JSON](../platform-api/README.md#固定发行与部署锁)及同一工单包执行下方准备命令 | 新目录中的 `core.deployment.lock.json`、所选公共数据计划的迁移（当前 `0.1.9` 为 14 份）与工单 2 份迁移（001、003） |
+| 3 | 以[固定底座发行 JSON](../platform-api/README.md#固定发行与部署锁)及同一工单包执行下方准备命令 | 新目录中的 `core.deployment.lock.json`、所选公共数据计划的迁移（当前 `0.1.10` 为 15 份）与工单 2 份迁移（001、003） |
 | 4 | 在目标环境应用组合迁移、初始化公共账号、装配同一标准包并登记精确权限 | 公共 / 工单物理观察可核同，权限目录包含 7 项工单权限 |
 | 5 | 两端使用同一包和锁，启动 API / Web，再核部署准入、授权及绑定 | SaaS 显式登记所选 Core 的部署准入并开通租户，租户管理员分配自己和成员及角色，首次设置后完成业务链 |
 
@@ -168,7 +168,7 @@ npm run lint -w @rental-os/example-tickets-api
 node apps/example-tickets-api/dist/prepare-deployment.js <固定底座发行JSON> <已准备工单包目录> <新部署目录>
 ```
 
-底座发行JSON使用正式 `CorePlatformReleaseSchema`，包含真实来源提交、整体摘要、平台 / 合同 / Node版本及当前公共数据计划，不能使用`latest`或占位摘要。结果返回 `core.deployment.lock.json` 与所选公共迁移加1份工单的Prisma迁移组合；原SQL字节 / 摘要保留，输出路径不得覆盖已有部署。准备命令不连接数据库、不执行Core安装脚本。
+底座发行JSON使用正式 `CorePlatformReleaseSchema`，包含真实来源提交、整体摘要、平台 / 合同 / Node版本及当前公共数据计划，不能使用`latest`或占位摘要。结果返回 `core.deployment.lock.json` 与所选公共迁移加2份工单（001、003）的Prisma迁移组合；原SQL字节 / 摘要保留，输出路径不得覆盖已有部署。准备命令不连接数据库、不执行Core安装脚本。
 
 ## 登记、授权与使用
 

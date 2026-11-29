@@ -595,20 +595,33 @@ jobs:
           NODE
           unset private_source_token private_acceptance
           if [[ "$CI_PROFILE" == platform ]]; then
-            # A01 使用本 job 的独占库；固定两版公共数据完全一致后只切换程序。
+            # 当前新装保留自己的数据版本；历史同数据升级只使用本 job 另建的独占历史库。
             kill "$api_pid" "$web_pid"
             wait "$api_pid" "$web_pid" || true
             api_pid= web_pid=
             export CI_UPGRADE_ROOT="$task/upgrade"
             test ! -e "$CI_UPGRADE_ROOT"
             cleanup_upgrade() {
+              result=$?
+              if [[ -f "$CI_UPGRADE_ROOT/database.created" ]]; then
+                if ! node - "$task/platform" <<'DROP_HISTORY'
+          const { PrismaClient } = require(process.argv[2] + '/apps/platform-api/generated/client');
+          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          (async () => { try { await db.$executeRawUnsafe('DROP DATABASE IF EXISTS zelo_platform_upgrade_ci'); }
+            finally { await db.$disconnect(); } })().catch(() => { console.error('独占历史升级库清理失败'); process.exitCode = 1; });
+          DROP_HISTORY
+                then result=1; fi
+              fi
               test "$CI_UPGRADE_ROOT" = "$GITHUB_WORKSPACE/$CI_DIR/upgrade" && test ! -L "$CI_UPGRADE_ROOT" || return 1
               rm -rf -- "$CI_UPGRADE_ROOT"
-              test ! -e "$CI_UPGRADE_ROOT"
+              test ! -e "$CI_UPGRADE_ROOT" || result=1
+              cleanup_services || result=1
+              return "$result"
             }
             trap cleanup_upgrade EXIT
             mkdir -p "$CI_UPGRADE_ROOT/storage/archives" "$CI_UPGRADE_ROOT/storage/candidates"
-            for pair in previous:016086943419e3462fc7763a856f97de6d32b279 candidate:f3bfce5800ea971af6148e843f1e63437d5fa94a; do
+            # tools 为已核的 0.1.9 数据来源；不能用当前新增迁移的源码冒充同数据桥接目标。
+            for pair in previous:016086943419e3462fc7763a856f97de6d32b279 candidate:f3bfce5800ea971af6148e843f1e63437d5fa94a tools:d27034d3665b6660303510f87d4fb06477fcc0e0; do
               label="${pair%%:*}" commit="${pair#*:}"
               git -C "$task/source" fetch --no-tags --depth=1 origin "$commit"
               test "$(git -C "$task/source" rev-parse "$commit^{commit}")" = "$commit"
@@ -625,6 +638,28 @@ jobs:
                 npm run build -w @rental-os/platform-api
               )
             done
+            node --input-type=module <<'CREATE_HISTORY'
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          import { writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const { PrismaClient } = createRequire(process.cwd() + '/package.json')('./apps/platform-api/generated/client');
+          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          try {
+            const existing = await db.$queryRaw`SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'zelo_platform_upgrade_ci'`;
+            assert.equal(existing.length, 0, '历史升级库须由本 job 独占新建');
+            writeFileSync(join(process.env.CI_UPGRADE_ROOT, 'database.created'), 'owned-by-current-job', { flag: 'wx' });
+            await db.$executeRawUnsafe('CREATE DATABASE zelo_platform_upgrade_ci');
+            await db.$executeRawUnsafe("GRANT ALL ON zelo_platform_upgrade_ci.* TO 'zelo_ci'@'%'");
+          } finally { await db.$disconnect(); }
+          CREATE_HISTORY
+            export CI_CURRENT_DATABASE_URL="$DATABASE_URL"
+            export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_platform_upgrade_ci?connection_limit=1'
+            (
+              cd "$CI_UPGRADE_ROOT/previous"
+              npm run db:migrate:deploy
+              npm run db:initialize
+            )
             node --input-type=module <<'UPGRADE'
           import { strict as assert } from 'node:assert';
           import { createRequire } from 'node:module';
@@ -640,7 +675,7 @@ jobs:
           const read = file => JSON.parse(readFileSync(file, 'utf8'));
           const write = (file, value) => writeFileSync(file, JSON.stringify(value) + '\n', { flag: 'wx' });
           const releases = new Map();
-          for (const [label, version] of [['previous', '0.2.1'], ['candidate', '0.2.2']]) {
+          for (const [label, version] of [['previous', '0.2.1'], ['candidate', '0.2.2'], ['tools', '0.3.0']]) {
             const source = read(join(root, label + '.source.json'));
             assert.equal(source.version, version);
             const data = require(join(root, label, 'apps/platform-api/dist/platform-data.js')).createPublicPlatformDataPlan().data;
@@ -650,20 +685,27 @@ jobs:
             write(join(root, label + '.lock.json'), api.CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: release, cores: [] }));
           }
           assert(isDeepStrictEqual(releases.get('previous').data, releases.get('candidate').data), '本次程序升级不得改变迁移链');
-          const toolsSource = read('platform.source.json'), toolsVersion = read('package.json').version;
+          assert(isDeepStrictEqual(releases.get('candidate').data, releases.get('tools').data), '固定工具桥接须保持原数据合同');
+          assert.equal(releases.get('previous').data.version, '0.1.9'); assert.equal(releases.get('previous').data.migrations.length, 14);
+          const toolsSource = read(join(root, 'tools.source.json')), toolsVersion = releases.get('tools').versions.platform;
           assert(api.compareCoreReleaseVersions(toolsVersion, '0.2.2') > 0, '含新入口的发行必须使用严格前进版本');
           const toolsArchive = join(root, 'storage/archives/tools.tgz');
           assert.equal(root, join(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'upgrade'));
-          renameSync(join(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'platform.tgz'), toolsArchive);
-          const toolsRelease = api.CorePlatformReleaseSchema.parse({ source: toolsSource.source,
-            sha256: createHash('sha256').update(readFileSync(toolsArchive)).digest('hex'),
+          assert.equal(new URL(process.env.DATABASE_URL).pathname, '/zelo_platform_upgrade_ci');
+          assert.notEqual(new URL(process.env.CI_CURRENT_DATABASE_URL).pathname, new URL(process.env.DATABASE_URL).pathname);
+          const currentSource = read('platform.source.json'), currentArchive = join(storage, 'archives/current.tgz');
+          renameSync(join(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'platform.tgz'), currentArchive);
+          const currentRelease = api.CorePlatformReleaseSchema.parse({ source: currentSource.source,
+            sha256: createHash('sha256').update(readFileSync(currentArchive)).digest('hex'),
             data: require('./apps/platform-api/dist/platform-data.js').createPublicPlatformDataPlan().data,
-            versions: { platform: toolsVersion, contract: api.CORE_CONTRACT_VERSION, node: process.versions.node, capabilities: {} } });
-          releases.set('tools', toolsRelease);
-          write(join(root, 'tools.lock.json'), api.CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: toolsRelease, cores: [] }));
+            versions: { platform: read('package.json').version, contract: api.CORE_CONTRACT_VERSION, node: process.versions.node, capabilities: {} } });
+          assert.equal(currentRelease.data.version, '0.1.10'); assert.equal(currentRelease.data.migrations.length, 15);
+          assert(!isDeepStrictEqual(currentRelease.data, releases.get('candidate').data), '当前数据变化不能当同数据恢复');
+          releases.set('current', currentRelease);
+          write(join(root, 'current.lock.json'), api.CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: currentRelease, cores: [] }));
           write(join(storage, 'archives/index.json'), { format: 'core-package-archives-1', artifacts: [...releases].map(([label, release]) =>
             ({ reference: label, file: label + '.tgz', artifact: { kind: 'platform', release } })) });
-          const { PrismaClient } = require('./apps/platform-api/generated/client');
+          const { PrismaClient } = require(join(root, 'previous/apps/platform-api/generated/client'));
           const database = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
           const origin = 'http://127.0.0.1:3091';
           let child, proxy, session, stage = 'start-previous';
@@ -675,7 +717,7 @@ jobs:
             try { await exited; } finally { clearTimeout(timer); }
           };
           const start = async label => {
-            const cwd = label === 'tools' ? process.cwd() : join(root, label), log = openSync(join(root, label + '.log'), 'a');
+            const cwd = join(root, label), log = openSync(join(root, label + '.log'), 'a');
             try { child = spawn(process.execPath, ['apps/platform-api/dist/main.js'], { cwd,
               env: { ...process.env, CORE_PACKAGE_STORAGE_ROOT: storage,
                 CORE_DEPLOYMENT_LOCK_FILE: join(root, label + '.lock.json'), CORE_PLATFORM_PACKAGE_REFERENCE: label },
@@ -694,8 +736,9 @@ jobs:
               ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(45000) });
             assert(response.ok, `原 HTTP ${path}: ${response.status}`); const json = await response.json(); return json.data ?? json;
           };
-          const cli = async (args, address = origin, script = 'platform-doctor-upgrade') => {
+          const cli = async (args, address = origin, script = 'platform-doctor-upgrade', cwd = globalThis.process.cwd()) => {
             const process = spawn(globalThis.process.execPath, ['scripts/ops/' + script + '.cjs', ...args], {
+              cwd,
               env: { ...globalThis.process.env, PLATFORM_DOCTOR_API_URL: address, PLATFORM_DOCTOR_ACCESS_TOKEN: session },
               stdio: ['ignore', 'pipe', 'pipe'] });
             let stdout = ''; process.stdout.on('data', chunk => { stdout += chunk; }); process.stderr.resume();
@@ -767,18 +810,25 @@ jobs:
             assert.equal((await request('platform/security-baseline')).masking.email, true);
             assert(isDeepStrictEqual(before, await snapshot()), '兼容程序升级须保留配置、角色授权、原迁移和初始化/准备记录');
             console.log('A01：固定 0.2.1 → 0.2.2 兼容程序升级、真实准备失应答、重启原摘要恢复及配置/授权/迁移保留通过');
+            stage = 'changed-data-bridge-refusal';
+            const dataRefusal = await cli(['bridge', '--profile', 'platform', '--lock', join(root, 'current.lock.json'),
+              '--platform-package', currentArchive, '--previous-lock', join(root, 'candidate.lock.json'),
+              '--previous-package', join(storage, 'archives/candidate.tgz')], origin, 'platform-doctor-install');
+            assert.equal(dataRefusal.code, 1); assert.equal(dataRefusal.value.status, 'refused');
+            assert.equal(dataRefusal.value.reason, 'bridge_not_supported');
+            assert(isDeepStrictEqual(before, await snapshot()), '数据变化桥接拒绝不得修改历史库原账或权限');
             stage = 'new-tools-maintenance-bridge';
             const oldRefusal = await cli(['plan', '--kind', 'platform', '--reference', 'tools']);
             assert.equal(oldRefusal.code, 1, '旧版未知脚本拒绝不能被放宽');
             assert(oldRefusal.value.inspectionIssues.some(issue => issue.code === 'platform_source_mismatch'), '须确认旧源码白名单拒绝原因');
             const bridge = await cli(['bridge', '--profile', 'platform', '--lock', join(root, 'tools.lock.json'),
               '--platform-package', toolsArchive, '--previous-lock', join(root, 'candidate.lock.json'),
-              '--previous-package', join(storage, 'archives/candidate.tgz')], origin, 'platform-doctor-install');
+              '--previous-package', join(storage, 'archives/candidate.tgz')], origin, 'platform-doctor-install', join(root, 'tools'));
             if (bridge.code) console.error(bridge.value);
             assert.equal(bridge.code, 0); assert.equal(bridge.value.status, 'maintenance_bridge_checked');
             assert.equal(bridge.value.deployment, 'pending');
             await stop();
-            const stopped = await cli(['status', '--profile', 'platform', '--lock', join(root, 'tools.lock.json')], origin, 'platform-doctor-install');
+            const stopped = await cli(['status', '--profile', 'platform', '--lock', join(root, 'tools.lock.json')], origin, 'platform-doctor-install', join(root, 'tools'));
             assert.equal(stopped.code, 0); assert.equal(stopped.value.state, 'ready');
             await start('tools');
             const tools = await cli(['status']); assert.equal(tools.code, 0);
@@ -796,12 +846,15 @@ jobs:
             assert.equal((await cli(['status'])).value.current.platform.current.version, toolsVersion);
             assert.equal((await cli(['receipt', '--sha256', sha256])).value.preparedAt, preparedAt);
             console.log('A01：含新工具归档的只读桥接、真实运行切换与同数据应用恢复通过；候选来源：' + toolsSource.source.commit);
+            console.log('当前 0.1.10/15迁移新装与历史 0.1.9/14迁移库独立；含数据变化的当前候选被同数据bridge拒绝，未向历史库派发新迁移');
           } catch { console.error('A01 兼容升级未完成，阶段：' + stage); process.exitCode = 1; }
           finally {
             if (proxy) { proxy.closeAllConnections(); await new Promise(resolve => proxy.close(resolve)); }
             await stop(); await database.$disconnect();
           }
           UPGRADE
+            export DATABASE_URL="$CI_CURRENT_DATABASE_URL"
+            unset CI_CURRENT_DATABASE_URL
           fi
       - name: 固定 Core 与公共 AI 的原新装和观察接点
         if: matrix.profile == 'public-ai'

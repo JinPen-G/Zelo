@@ -938,7 +938,15 @@ jobs:
             await click('读取原模型能力'); await text('以下证据不能证明新模型兼容');
             assert.deepEqual(await unchanged(), beforeObservation, '草稿、兼容审阅和能力读取不得保存配置或创建Task/批准/调用账');
             writeFileSync(root + '/public-agent-model-development.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
-            await click('Agent工作台'); await text('模型尚未就绪');
+            await click('Agent工作台'); await waitFor(() => dom('return location.pathname === "/agent"'), '返回公共工作台');
+            // 设置页整页刷新会释放外壳的内存定位；从原受权历史选择既有对话，不创建第二个对话。
+            const history = await waitFor(async () => {
+              const items = await dom('return [...document.querySelectorAll("[data-public-agent] aside[aria-label=最近对话] button")].filter(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled)');
+              return items.length === 1 ? items[0] : null;
+            }, '唯一原对话');
+            await driver(`${session}/element/${history['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
+            await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '选择原会话');
+            await text('模型尚未就绪');
             stage = 'controlled-usage-page';
             const conversationRef = { draftVersion: version, conversationId: selected };
             const originalConversation = await api('/ai-native/conversations/read', admin.token, conversationRef);
@@ -1033,7 +1041,20 @@ jobs:
           npm run build:mcp -w @rental-os/example-tickets-api
           mkdir "$task/mcp-data" "$task/prepared-mcp"
           npm pack -w @rental-os/mcp-server --ignore-scripts --json --pack-destination "$task" > "$task/mcp-pack.json"
-          tar -xzf "$task/rental-os-mcp-server-0.1.2.tgz" --strip-components=1 -C "$task/mcp-data"
+          mcp_archive=$(node - "$task" <<'PACKED_MCP'
+          const assert = require('node:assert/strict'), { readFileSync, lstatSync } = require('node:fs'), { join } = require('node:path');
+          const task = process.argv[2], packed = JSON.parse(readFileSync(join(task, 'mcp-pack.json'), 'utf8'));
+          const manifest = JSON.parse(readFileSync('packages/mcp-server/package.json', 'utf8'));
+          assert.equal(packed.length, 1); assert.equal(packed[0].name, '@rental-os/mcp-server');
+          assert.equal(packed[0].name, manifest.name); assert.equal(packed[0].version, manifest.version);
+          assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+          assert.equal(packed[0].filename, 'rental-os-mcp-server-' + manifest.version + '.tgz');
+          const archive = join(task, packed[0].filename), info = lstatSync(archive);
+          assert(info.isFile() && !info.isSymbolicLink()); assert.equal(info.size, packed[0].size);
+          process.stdout.write(archive);
+          PACKED_MCP
+          )
+          tar -xzf "$mcp_archive" --strip-components=1 -C "$task/mcp-data"
           # workspace打包未继承仓库根许可；完整能力材料显式取同一固定Git对象。
           test ! -e "$task/mcp-data/LICENSE"
           git show "$GITHUB_SHA:LICENSE" > "$task/mcp-data/LICENSE"
