@@ -12,6 +12,7 @@ import type { TicketAccess, TicketExecution, TicketExecutionRequest, TicketRepos
 interface TicketRow {
   id: string; tenantId: string; subject: string; description: string; createdBy: string;
   assigneeId: string | null; state: Ticket["state"]; revision: bigint | number; createdAt: Date; updatedAt: Date;
+  category: Ticket["category"];
 }
 /** 仅声明实际使用的驱动方法；原Prisma事务对象可直接满足，不依赖组合库生成的行业模型。 */
 export interface TicketsSqlTransaction {
@@ -22,7 +23,7 @@ export interface TicketsSqlClient<TTransaction extends TicketsSqlTransaction> {
   $transaction<T>(work: (tx: TTransaction) => Promise<T>, options: { isolationLevel: "ReadCommitted" }): Promise<T>;
 }
 const columns = sql`id, tenant_id AS tenantId, subject, description, created_by AS createdBy,
-  assignee_id AS assigneeId, state, revision, created_at AS createdAt, updated_at AS updatedAt`;
+  assignee_id AS assigneeId, state, revision, category, created_at AS createdAt, updated_at AS updatedAt`;
 const ticket = (row: TicketRow): Ticket => TicketSchema.parse({ ...row, revision: Number(row.revision),
   createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 
@@ -99,15 +100,15 @@ class MysqlTicketRepository implements TicketRepository {
   async create(value: Ticket): Promise<void> {
     this.own(value);
     await this.tx.$executeRaw`INSERT INTO example_tickets
-      (tenant_id, id, subject, description, created_by, assignee_id, state, revision, created_at, updated_at)
+      (tenant_id, id, subject, description, created_by, assignee_id, state, revision, category, created_at, updated_at)
       VALUES (${this.tenantId}, ${value.id}, ${value.subject}, ${value.description}, ${value.createdBy}, ${value.assigneeId},
-        ${value.state}, ${value.revision}, ${new Date(value.createdAt)}, ${new Date(value.updatedAt)})`;
+        ${value.state}, ${value.revision}, ${value.category ?? null}, ${new Date(value.createdAt)}, ${new Date(value.updatedAt)})`;
   }
 
   async update(value: Ticket, expectedRevision: number): Promise<void> {
     this.own(value);
     const changed = await this.tx.$executeRaw`UPDATE example_tickets SET assignee_id = ${value.assigneeId}, state = ${value.state},
-      revision = ${value.revision}, updated_at = ${new Date(value.updatedAt)}
+      revision = ${value.revision}, category = ${value.category ?? null}, updated_at = ${new Date(value.updatedAt)}
       WHERE tenant_id = ${this.tenantId} AND id = ${value.id} AND revision = ${expectedRevision}`;
     if (changed !== 1) throw new TicketError("revision_conflict", "工单已变化，请重新读取后操作");
   }
@@ -296,7 +297,7 @@ export async function readTicketsPhysicalData(reader: Pick<TicketsSqlTransaction
     example_tickets_tenant_locks: [["tenant_id", "varchar(36)"]],
     example_tickets: [["tenant_id", "varchar(36)"], ["id", "varchar(36)"], ["subject", "varchar(160)"], ["description", "text"],
       ["created_by", "varchar(36)"], ["assignee_id", "varchar(36)", true], ["state", "varchar(20)"], ["revision", "bigint unsigned"],
-      ["created_at", "datetime(3)"], ["updated_at", "datetime(3)"]],
+      ["created_at", "datetime(3)"], ["updated_at", "datetime(3)"], ["category", "varchar(32)", true]],
     example_ticket_operations: [["tenant_id", "varchar(36)"], ["operation_id", "varchar(36)"], ["actor_id", "varchar(36)"],
       ["fingerprint", "char(64)"], ["ticket_id", "varchar(36)"], ["result", "json"]]
   };

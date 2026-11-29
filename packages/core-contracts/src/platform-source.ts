@@ -26,9 +26,18 @@ export const PLATFORM_SOURCE_SCRIPTS = [
   "scripts/ops/platform-doctor-steps.cjs",
   "scripts/ops/platform-doctor-runtime.cjs",
   "scripts/ops/platform-doctor-install.cjs",
-  "scripts/ops/platform-doctor-upgrade.cjs"
+  "scripts/ops/platform-doctor-upgrade.cjs",
+  "scripts/ops/platform-doctor-observe.cjs",
+  "scripts/ops/platform-doctor-bundle.cjs",
+  "scripts/ops/platform-backup.cjs", "scripts/ops/platform-backup-mysql.cjs",
+  "scripts/ops/dedicated-env.cjs", "scripts/ops/restore-core.cjs"
+] as const;
+const installationScripts = [
+  "scripts/ops/platform-doctor.cjs", "scripts/ops/platform-doctor-files.cjs", "scripts/ops/platform-doctor-steps.cjs",
+  "scripts/ops/platform-doctor-runtime.cjs", "scripts/ops/platform-doctor-install.cjs", "scripts/ops/platform-doctor-upgrade.cjs"
 ] as const;
 const sourcePaths = [
+  "scripts/ops/self-host/README.md",
   ...PLATFORM_SOURCE_WORKSPACES, "packages/ui-arc", "packages/ui-tablecn/LICENSE.md", "packages/ui-tablecn/README.md",
   "packages/ui-motiq/runtime", "packages/ui-motiq/LICENSE", "packages/ui-motiq/README.md",
   ...PLATFORM_SOURCE_SCRIPTS,
@@ -142,6 +151,13 @@ export function createPlatformSource(
 ): PlatformSource {
   const source = sourceIdentity(identity), files = new Map<string, Uint8Array>();
   for (const [path, bytes] of input) if (included(path)) files.set(path, bytes);
+  // 恢复内核早于新产品入口存在。旧提交未选择新入口时不扩大其归档或改变历史锁/README。
+  if (!files.has("scripts/ops/platform-backup.cjs")) {
+    files.delete("scripts/ops/platform-backup-mysql.cjs");
+    files.delete("scripts/ops/dedicated-env.cjs");
+    files.delete("scripts/ops/restore-core.cjs");
+  } else if (["scripts/ops/platform-backup-mysql.cjs", "scripts/ops/dedicated-env.cjs", "scripts/ops/restore-core.cjs",
+    ...installationScripts].some(file => !files.has(file))) throw new Error("备份恢复入口缺少原安装/恢复依赖");
   const root = json<Package>(files, "package.json"), packages = new Map<string, Package>();
   for (const path of PLATFORM_SOURCE_WORKSPACES) {
     const meta = json<Package>(files, path + "/package.json");
@@ -171,8 +187,7 @@ export function createPlatformSource(
     capabilities: "npm run capabilities -w @rental-os/core-contracts --"
   };
   // 旧固定归档缺少新工具时保持原投影字节，不能用新版入口使历史发行复核失效。
-  const installation = PLATFORM_SOURCE_SCRIPTS.filter(file => file.includes("/platform-doctor"))
-    .every(file => files.has(file));
+  const installation = installationScripts.every(file => files.has(file));
   if (installation) Object.assign(root.scripts, {
     doctor: "node scripts/ops/platform-doctor.cjs",
     "platform:install": "node scripts/ops/platform-doctor-install.cjs",

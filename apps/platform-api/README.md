@@ -1,5 +1,9 @@
 # 独立公共 API 宿主
 
+自部署维护沿[运维与恢复说明](../../scripts/ops/self-host/README.md)。在原 doctor 中显式加 `--diagnostics`，可读取当前 SaaS 维护权限下的六层状态与有界脱敏采样；详细权限、配置和缺项语义见[诊断合同说明](../../packages/platform-server/src/diagnostics/README.md)。默认及 selected 根模块均挂载该只读入口，selected 组合未提供完整安装观察时保持未检查。
+
+性能采样默认关闭，需要时设置 `PLATFORM_DIAGNOSTICS_ENABLED=true` 并重启；分层状态和当前维护权限检查一直可用。受权状态读取通过 `observeInstallationInTransaction` 复用当前主体事务，单连接池不会因诊断再次申请根事务；独立安装 CLI 继续由原 `observeInstallation` 建立原隔离级别的事务，初始化写入语义不变。
+
 这个宿主只装配公共 SaaS 服务和公共 schema，不依赖 `apps/api`、`@rental-os/shared`、Rental 或工单源码。默认不安装任何 Core。当前提供公共初始化、登录 / 本人 / 会话 / 改密、租户与人员角色 / 组织管理、安全配置、账户与租户外观、完整订阅办理、字典与编号、邀请 / 寄件 / 客服邮件、健康和 OpenAPI，基础集成、官方日历来源及标准 Core 管理也已接公共模块。独立运行包和标准 Core 组合已有正式入口，真实运行验收分别记录。[Core 接入手册](../../packages/core-contracts/README.md#五步快速接入)
 
 公共数据 `0.1.10` 新增 [文件定位扩宽迁移](prisma/migrations/20261129000000_public_file_storage_key/migration.sql)：`FileAsset.storageKey` 从191扩为500字符，与原上传会话容量一致。原上传键最多380字符，冻结追加112字符，最大492；旧14份SQL、原对象键和收据保持。升级须在获批环境按原迁移入口前进，并以原物理观察核列宽及迁移账。不可因上传完成失败而换键重传；先读原会话/冻结结果。已有超过191字符的定位后，不支持直接缩列回退。选装AI/MCP仍须使用明确兼容该公共数据版本的固定发行，旧兼容上界不会自动放宽。
@@ -147,15 +151,15 @@ Rental 宿主沿原 `CORE_PACKAGE_STORAGE_ROOT` 和 `CORE_PLATFORM_PACKAGE_REFER
 
 ### 独立 Rental 的公共数据 SDK 映射
 
-原 [双仓准备入口](../../scripts/prepare-rental-workspace.cjs)按固定 Zelo 源码的 `packages/ai-native-data/package.public.json` 编译并回读 npm 归档；[锁投影](../../scripts/rental-host-lock.cjs)仅接受已支持的准确版本，保留旧 `0.2.3` 来源/文件名。新宿主应在自己的 `peerDependencies` 显式声明 `"@rental-os/public-ai-data": "0.2.5"`，原可选 peer 标记保持。新候选输出如下，不能手改原锁或沿用旧文件名：
+原 [双仓准备入口](../../scripts/prepare-rental-workspace.cjs)按固定 Zelo 源码的 `packages/ai-native-data/package.public.json` 编译并回读 npm 归档；[锁投影](../../scripts/rental-host-lock.cjs)仅接受已支持的准确版本，保留旧 `0.2.3`、`0.2.5` 来源/文件名。新宿主应在自己的 `peerDependencies` 显式声明 `"@rental-os/public-ai-data": "0.2.7"`，原可选 peer 标记保持。新候选输出如下，不能手改原锁或沿用旧文件名：
 
-| 字段 | SDK 0.2.5 的固定投影 |
+| 字段 | SDK 0.2.7 的固定投影 |
 | --- | --- |
-| 归档 | `vendor/ai-native-data-public-0.2.5.tgz` |
-| 宿主依赖 | `file:../../vendor/ai-native-data-public-0.2.5.tgz` |
+| 归档 | `vendor/ai-native-data-public-0.2.7.tgz` |
+| 宿主依赖 | `file:../../vendor/ai-native-data-public-0.2.7.tgz` |
 | 安装位置 | `apps/rental-api/node_modules/@rental-os/public-ai-data` |
-| 锁内真实包名、版本 | `@rental-os/ai-native-data`、`0.2.5` |
-| 锁内 resolved | `file:vendor/ai-native-data-public-0.2.5.tgz` |
+| 锁内真实包名、版本 | `@rental-os/ai-native-data`、`0.2.7` |
+| 锁内 resolved | `file:vendor/ai-native-data-public-0.2.7.tgz` |
 | integrity | 同次实际归档字节的 `sha512-<base64>`，由原准备器生成 |
 
 SDK 版本与 AI 数据发行版本分别核验；Rental 自己的底座兼容和后置迁移前置仍须明确支持所选发行。只改宿主依赖声明不会自动取得完整组合或 v2 观察支持。
@@ -244,7 +248,7 @@ npm run start -w @rental-os/platform-api
 
 静态宿主调用 `readPlatformRuntimeEvidence` 时，通过 `capabilities` 传入所选完整数据包与正式组合器生成的 schema，使用对应的组合部署锁路径。读取会核完整文件表、原发行、编译来源和实际材料；这些运行证据不代替迁移账、初始化、部署许可或业务授权。
 
-默认入口没有 AI。本次底座 `0.3.0` 源码候选使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.5` 和独立数据包 `0.2.4`；它们是待评审的版本准备，尚未发行。历史底座组合继续使用其固定的数据 SDK `0.2.3` 与数据包 `0.2.2`，不改旧归档及兼容范围。从原公共 schema 与锁定的数据包生成此宿主的 115 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
+默认入口没有 AI。本次公共数据 `0.1.10` 组合使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.7` 和独立数据包 `0.2.6`；它们是源码候选，尚未发行。新AI数据前置 `[0.1.8, 0.1.11)` 覆盖公共文件存储键扩容；历史数据发行 `0.2.0/0.2.2/0.2.4` 仍保持原公共数据上界 `<0.1.10`，SDK `0.2.3/0.2.5` 与旧归档不改。从原公共 schema 与锁定的数据包生成此宿主的 115 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
 
 `start:ai` 使用原 `CORE_DEPLOYMENT_LOCK_FILE`、新安装的 `PLATFORM_AI_DATA_PACKAGE_DIR` 两个绝对路径，以及服务端固定的 `PLATFORM_AI_PROFILE_ID`。锁只能包含公共底座和一个公共 AI 数据包，包目录、版本、摘要及所选 Client 均须匹配。此入口不会安装包、应用迁移、建立默认模型或发起模型调用。实际接口走原 Guard、同一数据库/事务和原账观察；使用者仍须具有 `system:ai-provider:view` 或 `system:ai-provider:manage`，选装入口不会给默认角色授权。[显式启动与装配](src/ai-main.ts)
 

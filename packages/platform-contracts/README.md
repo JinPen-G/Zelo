@@ -1,5 +1,7 @@
 # 公共 SaaS 契约
 
+运维及原任务消费者从 `/diagnostics` 复用[分层状态、脱敏关联、当前权限投影及同源验证](src/diagnostics.ts)。详细读权威、采样边界和对象接入见[诊断说明](../platform-server/src/diagnostics/README.md)；本合同不赋予历史读取或执行权限。
+
 `@rental-os/platform-contracts` 提供租户、账号、角色、认证、公共设置、文件生命周期、第三方服务标识及原SaaS订阅的正式类型和运行时常量。此包没有运行依赖，不加载 Core、ORM 或 Web 框架。[唯一源码](src/index.ts) · [订阅合同](src/subscription.ts) · [包出口](package.json)
 
 ```ts

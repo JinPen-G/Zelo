@@ -7,6 +7,9 @@ import { createPlatformCoreHttpAccess, createPlatformCoreOpenApi, createPlatform
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
 import { CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY, publicCoreModule, publicCorePackagesModule, publicIntegrationBusiness } from "./core-assembly";
 import { PlatformApplicationLifecycle } from "./lifecycle";
+import { createPlatformDiagnosticsOpenApi, withPlatformDiagnosticsHttpAccess,
+  type PlatformHostDiagnostics } from "@rental-os/platform-server/diagnostics";
+import { publicDiagnostics } from "./diagnostics";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -14,13 +17,15 @@ import { PlatformApplicationLifecycle } from "./lifecycle";
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-const createOpenApi = () => createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi()));
+const createOpenApi = () => createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi())));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
-interface PlatformHostContribution {
+export interface PlatformHostContribution {
+  /** 受控宿主静态贡献；不来自请求/模型，不在运行时注册或替换Recorder。 */
+  diagnosticOperations?: readonly string[];
   extendHttp(access: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess;
   extendOpenApi(document: ReturnType<typeof createOpenApi>): ReturnType<typeof createOpenApi>;
-  modules(platform: DynamicModule): readonly DynamicModule[];
+  modules(platform: DynamicModule, diagnostics: PlatformHostDiagnostics): readonly DynamicModule[];
 }
 
 function platformServer(contribution?: PlatformHostContribution) {
@@ -34,15 +39,16 @@ function platformServer(contribution?: PlatformHostContribution) {
       }) },
     coreHttpProvider: { provide: "public.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
       useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) => {
-        const access = createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application));
+        const access = withPlatformDiagnosticsHttpAccess(createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application)));
         return contribution ? contribution.extendHttp(access) : access;
       } },
     openApiDocument: contribution ? contribution.extendOpenApi(document) : document });
 }
 
 const lifecycle = { provide: APP_INTERCEPTOR, useExisting: PlatformApplicationLifecycle };
+const diagnostics = publicDiagnostics(PlatformLifecycleModule, false);
 
-@Module({ imports: [PlatformLifecycleModule, platformServer()], providers: [lifecycle] })
+@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http], providers: [lifecycle] })
 export class PlatformAppModule {}
 
 @Module({})
@@ -50,6 +56,8 @@ class SelectedPlatformAppModule {}
 
 export function createSelectedPlatformAppModule(contribution: PlatformHostContribution): DynamicModule {
   const platform = platformServer(contribution);
-  return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, ...contribution.modules(platform)],
+  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, contribution.diagnosticOperations);
+  return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
+    ...contribution.modules(platform, selectedDiagnostics.bridge)],
     providers: [lifecycle] };
 }

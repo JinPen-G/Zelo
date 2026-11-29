@@ -32,6 +32,12 @@
       "development": [
         "dist/development.d.ts"
       ],
+      "development-plan": [
+        "dist/development-plan.d.ts"
+      ],
+      "development-ai": [
+        "dist/development-ai.d.ts"
+      ],
       "scaffold": [
         "dist/scaffold.d.ts"
       ],
@@ -95,6 +101,14 @@
       "types": "./dist/development.d.ts",
       "default": "./dist/development.js"
     },
+    "./development-plan": {
+      "types": "./dist/development-plan.d.ts",
+      "default": "./dist/development-plan.js"
+    },
+    "./development-ai": {
+      "types": "./dist/development-ai.d.ts",
+      "default": "./dist/development-ai.js"
+    },
     "./scaffold": {
       "types": "./dist/scaffold.d.ts",
       "default": "./dist/scaffold.js"
@@ -135,6 +149,7 @@
     "check": "node dist/check.js",
     "create": "node dist/create.js",
     "capabilities": "node dist/capabilities.js",
+    "plan": "node dist/plan.js",
     "export:platform": "node dist/export-platform.js"
   },
   "dependencies": {

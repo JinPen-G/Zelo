@@ -2,7 +2,8 @@
  * registered text verification challenge. Result fields also serve MCP reads. */
 import { AI_CONVERSATION_DRAFT_VERSION, AI_SCENE_REQUEST_DRAFT_VERSION, AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS } from './ai-original-result';
 import { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT } from './ai-task';
-import { AI_USAGE_DRAFT_SCHEMAS } from './ai-usage';
+import { AI_USAGE_DRAFT_SCHEMAS, type AiUsageQuantityDraft } from './ai-usage';
+import { PLATFORM_DIAGNOSTIC_SCHEMAS } from './diagnostics';
 import { leafClosed as obj, leafEnum as choice, leafId as id, leafInt as int, leafList as list,
   leafRef as ref, leafTime as time, type AiLeafSchemaDraft } from './ai-leaf-schema';
 
@@ -23,6 +24,7 @@ export const AI_PUBLIC_WORK_CENTER_OPERATIONS = Object.freeze({
   createTask: ['task-center', 'create', 'AiConversationTurnReferenceDraft', 'AiPublicTaskCreation', true],
   taskCreation: ['task-center', 'creation', 'AiConversationTurnReferenceDraft', 'AiPublicTaskCreation', false],
   snapshot: ['task-center', 'snapshot', 'AiPublicTaskRef', 'AiPublicTaskSnapshot', false],
+  diagnostics: ['task-center', 'diagnostics', 'AiPublicTaskRef', 'AiPublicTaskDiagnostics', false],
   start: ['task-center', 'start', 'AiPublicTaskStart', 'AiPublicTaskExecution', true],
   reconcile: ['task-center', 'reconcile', 'AiPublicTaskStart', 'AiPublicTaskExecution', true],
   result: ['task-center', 'result', 'AiPublicTaskResultRef', 'AiPublicTaskResult', false],
@@ -32,6 +34,14 @@ export const AI_PUBLIC_WORK_CENTER_OPERATIONS = Object.freeze({
   allowText: ['task-center', 'allowTextProbe', 'AiPublicTextAllowanceSave', 'AiTenantModelSettingsSummaryDraft', true],
 } as const);
 export type AiPublicWorkCenterOperation = keyof typeof AI_PUBLIC_WORK_CENTER_OPERATIONS;
+/** Only a currently authorized original settled ledger can supply this optional
+ * projection. Missing usage is unknown, never zero or permission to retry. */
+export interface AiPublicTaskUsage {
+  source: 'original_gateway_settlement'; evidence: 'live' | 'controlled';
+  receiptId: string; reservationId: string; inputTokens: string; outputTokens: string;
+  settled: AiUsageQuantityDraft; billingMode: 'tenant_managed' | 'platform_managed';
+  providerInvoice: 'not_observed'; reservation: 'not_a_charge';
+}
 export function publicWorkCenterPath(operation: AiPublicWorkCenterOperation) {
   const [group, method] = AI_PUBLIC_WORK_CENTER_OPERATIONS[operation];
   return `/ai-native/${group}/${method}`;
@@ -86,13 +96,21 @@ export const AI_PUBLIC_WORK_CENTER_SCHEMAS: Readonly<Record<string, AiLeafSchema
   AiPublicTaskRef: obj({ taskId: id(), runId: id() }),
   AiPublicTaskStart: obj({ taskId: id(), runId: id(), expectedRevision: revision }),
   AiPublicTaskSnapshot: obj(taskSnapshot),
+  // Diagnostic schemas and leaf schemas share JSON Schema; keep the original
+  // object and closed field set rather than defining a second diagnostic DTO.
+  AiPublicTaskDiagnostics: PLATFORM_DIAGNOSTIC_SCHEMAS.DiagnosticObjectSnapshot as unknown as AiLeafSchemaDraft,
   AiPublicTaskExecution: { oneOf: [ref('AiPublicTaskSnapshot'), obj({ ...taskSnapshot, runner: handoff })] },
   AiPublicTaskResultRef: obj({ taskId: id(), resultId: id() }),
+  AiPublicTaskUsage: obj({ source: choice('original_gateway_settlement'), evidence: choice('live', 'controlled'),
+    receiptId: id(), reservationId: id(), inputTokens: decimal, outputTokens: decimal,
+    settled: AI_USAGE_DRAFT_SCHEMAS.AiUsageQuantityDraft, billingMode: choice('tenant_managed', 'platform_managed'),
+    providerInvoice: choice('not_observed'), reservation: choice('not_a_charge') }),
   AiPublicTaskResult: obj({ contractVersion: choice(AI_TASK_DRAFT_VERSION), taskId: id(), runId: id(), resultId: id(),
     status: choice('available', 'failed', 'unknown'), diagnostic: optional(obj({ capability: choice('text'),
       check: choice('verified', 'mismatch', 'unverified') })),
     contentHash: hash, activeMs: decimal, outputBytes: decimal, observedAt: time, execution: choice('read_only_no_start_no_reconnect_side_effect'),
-    businessExecution: choice('not_inferred_from_model_result') }),
+    businessExecution: choice('not_inferred_from_model_result'), usage: ref('AiPublicTaskUsage') },
+    ['contractVersion', 'taskId', 'runId', 'resultId', 'status', 'diagnostic', 'contentHash', 'activeMs', 'outputBytes', 'observedAt', 'execution', 'businessExecution']),
   AiPublicConversationResult: obj({ ...conversation, admissionKey: key, result: optional(ref('AiPublicTaskResult')),
     status: choice('observed', 'not_observed'), execution: choice('read_only_no_start_no_dispatch') }),
   AiPublicTextPolicyRead: obj({}),

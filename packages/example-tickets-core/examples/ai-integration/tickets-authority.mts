@@ -21,7 +21,7 @@ import { TICKETS_START_TOOL, TicketsStartBindingSchema, prepareTicketsStart,
 type Tx = Prisma.TransactionClient;
 export type TicketsBoundAuthority = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>["bind"]>>;
 export const TICKETS_AI_WORK_ACTIONS: readonly AiTaskRepositoryOperation[] = ["claim_run", "transition_task"];
-export const TICKETS_AI_READ_ACTIONS: readonly AiTaskRepositoryOperation[] = ["read_metadata", "read_step_terminal", "claim_recovery_run", "release_run"];
+export const TICKETS_AI_READ_ACTIONS: readonly AiTaskRepositoryOperation[] = ["read_metadata", "read_step_terminal", "read_events", "claim_recovery_run", "release_run"];
 export const ticketsAiEntryPermission = (action: AiTaskRepositoryOperation) => TICKETS_AI_WORK_ACTIONS.includes(action)
   ? "example-tickets:ticket:start" : TICKETS_AI_READ_ACTIONS.includes(action) ? "example-tickets:ticket:read" : undefined;
 export const ticketsAiCreationKey = (inputRef: string) => `example-tickets:${inputRef}`;

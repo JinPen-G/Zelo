@@ -12,7 +12,7 @@ type Write = "create" | "archive" | "release" | "admit" | "createTask" | "start"
 type Pending = { write: Write; read: Operation | "configurationOperation"; input: Row };
 export type WorkCenterFeedback = "idle" | "unknown" | "unavailable" | "denied" | "conflict" | "invalid" | "reference_unavailable";
 export type WorkCenterState = Readonly<{ busy: boolean; pending: Pending | null; feedback: WorkCenterFeedback;
-  conversations: Row[]; next: string | null; conversation: Row | null; turns: Row[]; task: Row | null; result: Row | null;
+  conversations: Row[]; next: string | null; conversation: Row | null; turns: Row[]; task: Row | null; result: Row | null; diagnostics: Row | null;
   policy: Row | null; policyRead: boolean; model: AiTenantModelSettingsSummaryDraft | null; modelRead: boolean }>;
 const readers: Record<Write, Pending["read"]> = { create: "operation", archive: "operation", release: "operation", admit: "admission",
   createTask: "taskCreation", start: "snapshot", savePolicy: "policyOperation", allowText: "configurationOperation" };
@@ -50,7 +50,7 @@ export class PublicWorkCenterSession {
     const saved = readSettingsReference(storage, storageKey, parsePending);
     this.blocked = saved.blocked;
     this.state = { busy: false, pending: saved.pending, feedback: saved.blocked ? "reference_unavailable" : saved.pending ? "unknown" : "idle",
-      conversations: [], next: null, conversation: null, turns: [], task: null, result: null,
+      conversations: [], next: null, conversation: null, turns: [], task: null, result: null, diagnostics: null,
       policy: null, policyRead: false, model: null, modelRead: false };
   }
   snapshot = () => this.state;
@@ -73,7 +73,7 @@ export class PublicWorkCenterSession {
   }
   async load(conversationId?: string, beforeId?: string) {
     return this.exclusive(async generation => {
-      this.update({ feedback: this.state.pending ? "unknown" : "idle", conversation: null, turns: [], task: null, result: null });
+      this.update({ feedback: this.state.pending ? "unknown" : "idle", conversation: null, turns: [], task: null, result: null, diagnostics: null });
       let historyError: unknown;
       try {
         const page = await this.read("list", { draftVersion: version, status: "active", limit: 20,
@@ -106,7 +106,7 @@ export class PublicWorkCenterSession {
     const turns = await this.read("turns", { ...ref, limit: 20 });
     if (conversation.conversationId !== conversationId || turns.conversationId !== conversationId) throw Error("AI_INVALID_RESPONSE");
     if (!this.valid(generation)) return;
-    this.update({ conversation, turns: records(turns.items), task: null, result: null });
+    this.update({ conversation, turns: records(turns.items), task: null, result: null, diagnostics: null });
     const current = record(conversation.currentTurn), task = record(current?.task);
     if (task) await this.task(task, generation);
   }
@@ -114,7 +114,7 @@ export class PublicWorkCenterSession {
     const task = await this.read("snapshot", { taskId: locator.taskId, runId: locator.runId });
     if (task.taskId !== locator.taskId || task.runId !== locator.runId) throw Error("AI_INVALID_RESPONSE");
     if (!this.valid(generation)) return;
-    this.update({ task, result: null });
+    this.update({ task, result: null, diagnostics: null });
     if (task.resultId) {
       const result = await this.read("result", { taskId: task.taskId, resultId: task.resultId });
       if (result.taskId !== task.taskId || result.runId !== task.runId || result.resultId !== task.resultId) throw Error("AI_INVALID_RESPONSE");
@@ -123,9 +123,25 @@ export class PublicWorkCenterSession {
   }
   async observeTask(locator: Row) {
     return this.exclusive(async generation => {
-      this.update({ task: null, result: null });
+      this.update({ task: null, result: null, diagnostics: null });
       try { await this.task(locator, generation); }
       catch (error) { if (this.valid(generation)) this.update({ feedback: feedback(error) }); throw Error("AI_ORIGINAL_RESULT_UNAVAILABLE"); }
+    });
+  }
+  async observeDiagnostics(locator: Row) {
+    return this.exclusive(async generation => {
+      this.update({ diagnostics: null });
+      try {
+        const ref = { taskId: locator.taskId, runId: locator.runId }, before = await this.read("snapshot", ref);
+        if (before.taskId !== ref.taskId || before.runId !== ref.runId || JSON.stringify(before) !== JSON.stringify(this.state.task))
+          throw Error("AI_ORIGINAL_TASK_CHANGED");
+        const diagnostics = await this.read("diagnostics", ref), after = await this.read("snapshot", ref);
+        if (JSON.stringify(before) !== JSON.stringify(after)) throw Error("AI_ORIGINAL_TASK_CHANGED");
+        if (this.valid(generation)) this.update({ diagnostics });
+      } catch (error) {
+        if (this.valid(generation)) this.update({ feedback: feedback(error), task: null, result: null, diagnostics: null });
+        throw Error("AI_DIAGNOSTICS_UNAVAILABLE");
+      }
     });
   }
   private observed(pending: Pending, value: Row) {

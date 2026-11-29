@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./diagnostics": {
+      "types": "./dist/diagnostics/index.d.ts",
+      "default": "./dist/diagnostics/index.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -376,6 +380,7 @@
   },
   "typesVersions": {
     "*": {
+      "diagnostics": ["dist/diagnostics/index.d.ts"],
       "prisma-runtime": [
         "dist/prisma-runtime.d.ts"
       ],

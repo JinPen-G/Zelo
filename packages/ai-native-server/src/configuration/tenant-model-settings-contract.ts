@@ -6,11 +6,13 @@ import { AI_MODEL_SETTINGS_HTTP_DRAFT, AI_USAGE_DRAFT_SCHEMAS, type AiTenantMode
 import { AI_PROVIDER_DISCOVERY_INPUT_SCHEMA, AI_PROVIDER_DISCOVERY_RESULT_SCHEMA,
   type AiProviderDiscoveryInputDraft } from '@rental-os/platform-contracts/ai-provider-discovery';
 import { validModelConfigurationOperation } from '../runtime/model-configuration-operation';
+import { AI_TENANT_MODEL_DEVELOPMENT } from '@rental-os/platform-contracts/ai-model-development';
 
 export const TENANT_AI_MODEL_SETTINGS_PERMISSION = 'system:params:manage';
 const empty = { type: 'object', properties: {}, additionalProperties: false } as const;
 export const tenantModelSettingsOperations = {
   read: { operationId: 'readCurrentTenantModelSettings', write: false, request: empty, response: 'AiTenantModelSettingsSummaryDraft' },
+  capabilities: { operationId: 'readCurrentTenantModelCapabilities', write: false, request: AI_TENANT_MODEL_DEVELOPMENT.request, response: AI_TENANT_MODEL_DEVELOPMENT.response },
   save: { operationId: 'saveCurrentTenantModelSettings', write: true, request: 'AiTenantModelSettingsInputDraft', response: 'AiTenantModelSettingsSummaryDraft' },
   operation: { operationId: 'readOriginalTenantModelConfigurationSave', write: false, request: 'AiModelConfigurationOperationReadDraft', response: 'AiModelConfigurationOperationDraft' },
   legacy: { operationId: 'reviewPreservedLegacyTenantModelSettings', write: false, request: empty, response: 'AiLegacyModelConfigurationDraft' },
@@ -19,11 +21,13 @@ export const tenantModelSettingsOperations = {
 } as const;
 export type TenantModelSettingsAction = keyof typeof tenantModelSettingsOperations;
 export const tenantModelSettingsPath = (action: TenantModelSettingsAction) =>
-  `/${AI_MODEL_SETTINGS_HTTP_DRAFT.basePath}/${AI_MODEL_SETTINGS_HTTP_DRAFT[action]}`;
+  action === 'capabilities' ? AI_TENANT_MODEL_DEVELOPMENT.path : `/${AI_MODEL_SETTINGS_HTTP_DRAFT.basePath}/${AI_MODEL_SETTINGS_HTTP_DRAFT[action]}`;
 
 const ajv = new Ajv({ strict: true, coerceTypes: false, useDefaults: false, removeAdditional: false });
 addFormats(ajv);
 export const validTenantSettingsRead = ajv.compile(empty);
+export const validTenantCapabilitiesRead = ajv.compile<{ expectedRevision: number }>(AI_TENANT_MODEL_DEVELOPMENT.request);
+export const validTenantCapabilitiesResult = ajv.compile(AI_TENANT_MODEL_DEVELOPMENT.response);
 export const validTenantSettingsSave = ajv.compile<AiTenantModelSettingsInputDraft>(AI_USAGE_DRAFT_SCHEMAS.AiTenantModelSettingsInputDraft);
 export const validTenantSettingsOperation = ajv.compile<{ operationKey: string }>(AI_USAGE_DRAFT_SCHEMAS.AiModelConfigurationOperationReadDraft);
 export const validTenantSettingsSummary = ajv.compile<AiTenantModelSettingsSummaryDraft>(AI_USAGE_DRAFT_SCHEMAS.AiTenantModelSettingsSummaryDraft);

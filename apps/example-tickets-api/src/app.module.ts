@@ -3,6 +3,7 @@
 import { Module, type ExecutionContext, type DynamicModule, type Type } from "@nestjs/common";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
+import { randomUUID } from "node:crypto";
 import { CoreDeploymentLockSchema, type CoreDeploymentLock, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { PlatformAuthGuard, PlatformAuthService, PlatformServerModule, createPlatformOpenApi, type RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import {
@@ -15,18 +16,35 @@ import { TicketsHttpModule } from "@rental-os/example-tickets-core/nest";
 import { createTicketsOpenApi, TICKETS_FILTER_PRESET_CONTRIBUTION } from "@rental-os/example-tickets-core";
 import { composeTicketsApplication, type TicketsOptionalCapabilities } from "./assembly";
 import { TicketsApplicationLifecycle } from "./lifecycle";
+import { createPlatformDiagnosticsRuntime, type PlatformHostDiagnostics } from "@rental-os/platform-server/diagnostics";
+import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 
 /** Core和公共API共用原数据库provider，生命周期由宿主唯一模块负责。 */
 export type TicketsAssembly = ReturnType<typeof composeTicketsApplication>;
 export function ticketsApplicationModule(lock: CoreDeploymentLock, optional: {
   capabilities?: TicketsOptionalCapabilities;
   openapi?: CoreOpenApiContribution;
+  /** 原AI等静态贡献；普通工单省略，不创建额外诊断根或开放全局维护HTTP。 */
+  diagnosticOperations?: readonly string[];
   /** 只供受控宿主登记自身SaaS管理；原Guard建身份后仍由参加者同事务核当前权限。 */
   managementAccess?(assembly: TicketsAssembly, database: PlatformDatabaseClient, auth: PlatformAuthService): RegisteredCoreHttpAccess;
-  business?(host: { platformServer: DynamicModule; dependencies: Type<unknown>; lifecycle: Type<unknown>; assembledToken: symbol }): {
+  business?(host: { platformServer: DynamicModule; dependencies: Type<unknown>; lifecycle: Type<unknown>; assembledToken: symbol;
+    diagnostics?: PlatformHostDiagnostics }): {
     business: DynamicModule; additional: DynamicModule[] };
 } = {}) {
   const selectedLock = CoreDeploymentLockSchema.parse(lock);
+  const diagnosticOperations = optional.diagnosticOperations;
+  const diagnostics = diagnosticOperations && (() => {
+    const enabled = process.env.PLATFORM_DIAGNOSTICS_ENABLED;
+    if (enabled !== undefined && enabled !== "true" && enabled !== "false") throw new Error("diagnostic_policy_invalid");
+    return createPlatformDiagnosticsRuntime<[PlatformDatabaseClient]>({ imports: [PlatformDatabaseModule],
+      operations: [...diagnosticOperations, "example-tickets.db.query"], policy: { enabled: enabled === "true" }, observeRequests: true,
+      attach: { inject: [PlatformDatabaseClient], useFactory: (recorder, database) => {
+        database.attachQueryObservation(<T>(_model: string | undefined, _action: string, execute: () => Promise<T>): Promise<T> => recorder.policy.enabled
+          ? recorder.measureQuery("example-tickets.db.query", () => ({ tenantId: getRequestIdentity()?.tenantId ?? "system", id: randomUUID() }), execute)
+          : execute());
+      } } });
+  })();
   const assembledToken = Symbol("example-tickets.host-assembly");
   type Assembly = ReturnType<typeof composeTicketsApplication>;
   @Module({ imports: [PlatformDatabaseModule, ConfigModule], providers: [{
@@ -70,10 +88,10 @@ export function ticketsApplicationModule(lock: CoreDeploymentLock, optional: {
       filterPresetContributions: [TICKETS_FILTER_PRESET_CONTRIBUTION] }), [
       { manifest: selectedLock.cores[0].manifest, contribution: optional.openapi ?? createTicketsOpenApi() }
     ])) });
-  const business = optional.business?.({ platformServer, dependencies: TicketsDependenciesModule, lifecycle: TicketsLifecycleModule, assembledToken }) ?? {
+  const business = optional.business?.({ platformServer, dependencies: TicketsDependenciesModule, lifecycle: TicketsLifecycleModule, assembledToken, diagnostics }) ?? {
     business: TicketsHttpModule.registerFactory({ imports: [TicketsDependenciesModule], inject: [assembledToken],
       useFactory: (assembly: Assembly) => assembly.tickets }), additional: [] };
-  @Module({ imports: [TicketsLifecycleModule, platformServer, business.business, ...business.additional],
+  @Module({ imports: [TicketsLifecycleModule, platformServer, ...(diagnostics ? [diagnostics.runtime] : []), business.business, ...business.additional],
     providers: [{ provide: APP_INTERCEPTOR, useExisting: TicketsApplicationLifecycle }] })
   class TicketsApplicationModule {}
   return TicketsApplicationModule;

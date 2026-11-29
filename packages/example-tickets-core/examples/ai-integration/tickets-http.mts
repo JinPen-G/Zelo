@@ -7,24 +7,31 @@ import { createRequire } from "node:module";
 import type { ZodTypeAny, infer as ZodInfer } from "zod";
 import { CoreHttpContributionSchema, CoreOpenApiContributionSchema, coreOpenApiSchema } from "@rental-os/core-contracts";
 import { createTicketsHttpContribution, createTicketsOpenApi, TicketError } from "@rental-os/example-tickets-core";
-import { TicketsStartOriginalSchema, TICKETS_AI_TASK_RESPONSES } from "@rental-os/example-tickets-core/ai-http";
+import { TicketsStartOriginalSchema, TicketsTaskDiagnosticsSchema, TICKETS_TASK_DIAGNOSTICS_DOCUMENT, TICKETS_AI_TASK_RESPONSES } from "@rental-os/example-tickets-core/ai-http";
+import { aiLeafToOpenApi30 } from '@rental-os/platform-contracts/ai-gateway';
 import { TICKETS_AI_INPUTS, type TicketsAiAction, type TicketsAiRequests, type TicketsAiRequest } from "./tickets-application.mjs";
 import { TicketsAiPolicySchema, TicketsAiPublicationReceiptSchema } from "./tickets-publication.mjs";
 import { TicketsAiUnknownError } from "./tickets-authority.mjs";
 import { AiTaskRunnerError } from "@rental-os/platform-server/ai-runtime";
+import { validateAiDevelopmentInput } from "@rental-os/core-contracts/development-ai";
 
 // 正式Core/OpenAPI为CJS；固定同一Zod实例，避免ESM双入口令instanceof漏认同源schema。
 const { z } = createRequire(import.meta.url)("zod") as typeof import("zod");
 
-const responses = {
-  ...TICKETS_AI_TASK_RESPONSES,
+const publicationResponses = {
   publication: z.object({ policy: TicketsAiPolicySchema.nullable(), executionGranted: z.literal(false) }).strict(),
   publish: TicketsAiPublicationReceiptSchema,
   publicationOperation: z.object({ receipt: TicketsAiPublicationReceiptSchema.nullable(), retryable: z.literal(false), absence: z.literal("not_proof_of_no_commit") }).strict()
+};
+const responses: typeof TICKETS_AI_TASK_RESPONSES & typeof publicationResponses = {
+  ...TICKETS_AI_TASK_RESPONSES, ...publicationResponses
 } satisfies Record<TicketsAiAction, ZodTypeAny>;
 const writes = new Set<TicketsAiAction>(["publish", "prepareInput", "createTask", "prepareApproval", "decide", "execute", "observeInterrupted"]);
-const historical = new Set<TicketsAiAction>(["originalInput", "originalTask", "result", "observeInterrupted"]);
+const historical = new Set<TicketsAiAction>(["originalInput", "originalTask", "result", "observeInterrupted", "taskList", "taskEvents", "taskDiagnostics"]);
 const descriptions: Record<TicketsAiAction, string> = { status: "读取工单内置任务当前可用性", publication: "读取精确工具发布及累计限额",
+  readFacts: "只读当前受权工单依据，不保存输入、不准备批准或执行",
+  taskList: "按当前本人范围和创建时间读取原工单Task列表", taskEvents: "受权读取同一原Task事件，不暴露正文或自动恢复执行",
+  taskDiagnostics: "沿原Task与工单ACL读取本对象有限脱敏诊断，不返回全局状态或执行权",
   publish: "显式发布或停用唯一工单工具", publicationOperation: "读取原发布操作结果", prepareInput: "保存原受权工单事实",
   originalInput: "读取原操作键对应输入", createTask: "从同一原输入创建任务元数据", originalTask: "读取原输入的任务创建结果",
   prepareApproval: "计量准备原计划、步骤和待批准提案", approval: "读取原工单提案及人类决定", decide: "记录人类批准或拒绝，不执行工单",
@@ -32,7 +39,7 @@ const descriptions: Record<TicketsAiAction, string> = { status: "读取工单内
 export const TICKETS_AI_HTTP = Object.fromEntries(Object.entries(TICKETS_AI_INPUTS).map(([name, body]) => {
   const action = name as TicketsAiAction;
   return [action, { path: `ai/${action.replace(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`)}`, method: "POST" as const, body, response: responses[action], write: writes.has(action),
-    permission: ["prepareInput", "createTask", "prepareApproval", "execute"].includes(action) ? "start" as const : "read" as const,
+    permission: ["readFacts", "prepareInput", "createTask", "prepareApproval", "execute"].includes(action) ? "start" as const : "read" as const,
     purpose: historical.has(action) ? "original_receipt" as const : "business" as const, summary: descriptions[action] }];
 })) as { [Action in TicketsAiAction]: { path: string; method: "POST"; body: typeof TICKETS_AI_INPUTS[Action]; response: typeof responses[Action];
   write: boolean; permission: "read" | "start"; purpose: "business" | "original_receipt"; summary: string } };
@@ -42,6 +49,7 @@ export type TicketsAiResponses = { [Action in TicketsAiAction]: ZodInfer<typeof 
  * OpenAPI 3.0不能表达字段相等，明确登记该约束；运行时继续使用同一个superRefine。
  */
 function describeAiSchema(schema: ZodTypeAny): Record<string, unknown> {
+  if (schema === TicketsTaskDiagnosticsSchema) return { ...aiLeafToOpenApi30(TICKETS_TASK_DIAGNOSTICS_DOCUMENT, 'TicketsTaskDiagnostics') };
   if (schema === TicketsStartOriginalSchema) return { ...describeAiSchema(TicketsStartOriginalSchema.innerType()),
     "x-field-equalities": ["fact.tenantId=principal.tenantId", "fact.id=command.ticketId", "fact.revision=command.expectedRevision"] };
   if (schema instanceof z.ZodOptional) return describeAiSchema(schema.unwrap());
@@ -53,14 +61,17 @@ function describeAiSchema(schema: ZodTypeAny): Record<string, unknown> {
   if (schema instanceof z.ZodNull) return { type: "string", nullable: true, enum: [null] };
   if (schema instanceof z.ZodUnion) return { anyOf: schema.options.map(describeAiSchema) };
   if (schema instanceof z.ZodDiscriminatedUnion) return { oneOf: schema.options.map(describeAiSchema), discriminator: { propertyName: schema.discriminator } };
-  if (schema instanceof z.ZodArray) return { ...coreOpenApiSchema(schema), items: describeAiSchema(schema.element) };
+  if (schema instanceof z.ZodArray) return { type: 'array', items: describeAiSchema(schema.element),
+    ...(schema._def.minLength ? { minItems: schema._def.minLength.value } : {}),
+    ...(schema._def.maxLength ? { maxItems: schema._def.maxLength.value } : {}),
+    ...(schema._def.exactLength ? { minItems: schema._def.exactLength.value, maxItems: schema._def.exactLength.value } : {}) };
   if (schema instanceof z.ZodObject) {
     if (!(schema._def.catchall instanceof z.ZodNever) || schema._def.unknownKeys !== "strict")
       throw new Error("工单AI文档只接受闭合对象");
     const entries = Object.entries(schema.shape) as [string, ZodTypeAny][];
     return { type: "object", additionalProperties: false,
       properties: Object.fromEntries(entries.map(([key, value]) => [key, describeAiSchema(value)])),
-      required: entries.filter(([, value]) => !(value instanceof z.ZodOptional)).map(([key]) => key) };
+      required: entries.filter(([, value]) => !(value instanceof z.ZodOptional || value instanceof z.ZodDefault)).map(([key]) => key) };
   }
   return coreOpenApiSchema(schema);
 }
@@ -118,7 +129,9 @@ class TicketsAiController {
         phase = "response"; return route.response.parse(result);
       });
     } catch (error) {
-      if (!called && error instanceof z.ZodError) throw new HttpException({ code: "AI_INVALID_INPUT", retryable: false }, 400);
+      if (!called && error instanceof z.ZodError) throw new HttpException({ code: "AI_INVALID_INPUT", retryable: false,
+        validation: validateAiDevelopmentInput({ source: { module: "@rental-os/example-tickets-core/ai", file: "examples/ai-integration/tickets-application.mts",
+          symbol: "TICKETS_AI_INPUTS" }, schema: route.body, value: body }) }, 400);
       if (called && route.write) {
         // 只记服务端固定阶段与有限错误码，不记输入、身份、SQL、堆栈或凭据；保留原HTTP错误映射。
         const original = error instanceof TicketsAiUnknownError && error.cause ? error.cause : error;

@@ -6,7 +6,8 @@ import { PublicPlatformFinanceModule, createPlatformFinanceOpenApi,
   withPublicPlatformFinanceHttpAccess } from "@rental-os/ai-native-server/public-platform-finance";
 import { PublicTenantModelSettingsModule, createPublicTenantModelSettingsOpenApi,
   withPublicTenantModelSettingsHttpAccess } from "@rental-os/ai-native-server/public-tenant-model-settings";
-import { PublicAiWorkCenterModule, createPublicAiWorkCenterOpenApi, withPublicAiWorkCenterHttpAccess } from "@rental-os/ai-native-server/public-ai-work-center";
+import { PublicAiWorkCenterModule, PUBLIC_AI_DIAGNOSTIC_OPERATIONS, createPublicAiWorkCenterOpenApi, withPublicAiWorkCenterHttpAccess } from "@rental-os/ai-native-server/public-ai-work-center";
+import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
 import { createSelectedPlatformAppModule } from "./app.module";
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
 import { bootstrapPlatform } from "./main";
@@ -23,15 +24,18 @@ export async function selectPublicAiPlatform(config: { lockFile: string; dataDir
 export function createPublicAiPlatformModule({ profileId, assertDataAvailable }: { profileId: string;
   assertDataAvailable: Awaited<ReturnType<typeof selectPublicAiData>> }) {
   return createSelectedPlatformAppModule({
+    diagnosticOperations: PUBLIC_AI_DIAGNOSTIC_OPERATIONS,
     extendHttp: access => withPublicAiWorkCenterHttpAccess(withPublicTenantModelSettingsHttpAccess(
       withPublicPlatformFinanceHttpAccess(withPublicPlatformModelSettingsHttpAccess(access)))),
     extendOpenApi: document => createPublicAiWorkCenterOpenApi(createPublicTenantModelSettingsOpenApi(
       createPlatformFinanceOpenApi(createPlatformModelSettingsOpenApi(document)))),
-    modules: platformServer => {
+    modules: (platformServer, diagnostics) => {
       const host = { imports: [platformServer, PlatformDatabaseModule], inject: [PlatformDatabaseClient],
         useFactory: (db: PlatformDatabaseClient) => ({ db, assertDataAvailable, profileId }) };
       return [PublicPlatformModelSettingsModule.register(host), PublicPlatformFinanceModule.register(host), PublicTenantModelSettingsModule.register(host),
-        PublicAiWorkCenterModule.register(host)];
+        PublicAiWorkCenterModule.register({ imports: [...host.imports, diagnostics.runtime],
+          inject: [PlatformDatabaseClient, diagnostics.recorderToken],
+          useFactory: (db: PlatformDatabaseClient, recorder: PlatformDiagnosticRecorder) => ({ db, assertDataAvailable, recorder }) })];
     }
   });
 }

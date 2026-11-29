@@ -9,6 +9,8 @@ import { Alert, useCorePageHost, useCoreRequest, useLocale } from "@rental-os/pl
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { ActionButton, ConfirmAction } from "@rental-os/platform-admin/ui";
 import type { TicketAiRouteState } from "@rental-os/example-tickets-core";
+import { TicketsAiDebug } from "./tickets-ai-debug";
+import { TicketsAiOriginalUsage } from "./tickets-ai-observation";
 
 const journalSchema = z.object({ version: z.literal(1), operationId: z.string().uuid(), inputRef: z.string().uuid().optional(),
   taskId: z.string().uuid().optional(), runId: z.string().uuid().optional(),
@@ -160,6 +162,9 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
     waiting_external: ["等待原结果", "Awaiting original result"], cancel_requested: ["已请求取消", "Cancellation requested"],
     succeeded: ["已完成", "Completed"], partially_succeeded: ["部分完成", "Partially completed"], failed: ["失败", "Failed"], cancelled: ["已取消", "Cancelled"] };
   return <div aria-busy={busy}>
+    {tenant && user && <TicketsAiDebug key={`${generation}:${ticketRevision}`} ticketId={ticketId} ticketRevision={ticketRevision}
+      subject={user.id} tenant={tenant.tenantId} disabled={busy || !host.canAccess("example-tickets", permission)}
+      readFacts={value => consume("readFacts", value)} />}
     {!journal && renderStatus(state)}
     {ready && journal && snapshot.availability && renderStatus(snapshot.availability)}
     {storageFailure && <Alert type="error" title={text("无法读取原任务引用，请联系管理员核对；暂不发起新任务。", "Original references cannot be read. Contact an administrator; new tasks are blocked.")} />}
@@ -192,6 +197,9 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
         {proposal && proposal.status !== "NOT_OBSERVED" && <>
           <p>{text("批准内容：开始处理", "Approval: start processing")}「{proposal.original.fact.subject}」</p>
           <p>{text("原说明", "Original description")}：{proposal.original.fact.description || text("未填写", "Not provided")}</p>
+          <p>{text("原工单分类", "Original ticket category")}：{proposal.original.fact.category === "support" ? text("使用支持", "Support")
+            : proposal.original.fact.category === "maintenance" ? text("维护检修", "Maintenance") : proposal.original.fact.category === undefined
+              ? text("历史快照没有此字段", "Field absent from historical snapshot") : text("未分类", "Unclassified")}</p>
           <p>{text("工单版本", "Ticket revision")} {proposal.original.command.expectedRevision} · {text("受派成员", "Assignee")} {proposal.original.fact.assigneeId}</p>
           {proposal.status === "PENDING_CONFIRMATION" && <>
             <p>{text("批准仅确认上述原事实；执行需要下一次明确操作。", "Approval confirms the original facts above. Execution requires a separate action.")}</p>
@@ -218,10 +226,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
               }} />
           </>}
         </>}
-        {result.resources && <details><summary>{text("原任务用量", "Recorded task usage")}</summary>
-          <ul>{result.resources.map(row => <li key={row.kind}>{({ steps: text("步骤", "Steps"), calls: text("模型调用", "Model calls"),
-            active_ms: text("活动毫秒", "Active milliseconds"), output_bytes: text("输出字节", "Output bytes") })[row.kind]}：
-            {row.consumed} / {row.maximum} · {text("保留", "Reserved")} {row.reserved}</li>)}</ul></details>}
+        <details><summary>{text("原任务用量", "Recorded task usage")}</summary><TicketsAiOriginalUsage result={result} /></details>
       </>}
     </>}
   </div>;

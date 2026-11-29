@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { CoreHttpContributionSchema, type CoreHttpContribution } from "@rental-os/core-contracts";
 import { TicketAiStatusQuerySchema, TicketAiStatusSchema } from "./ai-status";
-import { AssignTicketSchema, ChangeTicketStateSchema, CreateTicketSchema, ListTicketsSchema, TicketPageQuerySchema, TicketStatusCountsQuerySchema, TicketStatusCountsSchema, TicketIdSchema, TicketSchema, TicketPageSchema,
+import { AssignTicketSchema, CategorizeTicketSchema, ChangeTicketStateSchema, CreateTicketSchema, ListTicketsSchema, TicketPageQuerySchema, TicketStatusCountsQuerySchema, TicketStatusCountsSchema, TicketIdSchema, TicketSchema, TicketPageSchema,
   TICKETS_CORE_ID, TICKETS_CORE_VERSION } from "./contracts";
 
 export const TICKETS_HTTP_BASE = "cores/example-tickets";
@@ -22,6 +22,7 @@ export const TICKETS_HTTP = {
   receipt: { method: "GET", path: "operations/:operationId", permission: "read", purpose: "original_receipt", startsNewBusiness: false, summary: "只读核对本人的原工单操作收据", params: z.object({ operationId: TicketIdSchema }).strict(), response: TicketReceiptLookupSchema },
   create: { method: "POST", path: "tickets", permission: "create", purpose: "business", startsNewBusiness: true, summary: "创建工单", body: CreateTicketSchema, response: TicketReceiptSchema },
   assign: { method: "POST", path: "tickets/:ticketId/assign", permission: "assign", purpose: "business", startsNewBusiness: false, summary: "分派待处理工单", params: TicketParamsSchema, body: AssignTicketSchema.omit({ ticketId: true }), response: TicketReceiptSchema },
+  categorize: { method: "POST", path: "tickets/:ticketId/categorize", permission: "categorize", purpose: "business", startsNewBusiness: false, summary: "按当前修订修改待处理工单分类", params: TicketParamsSchema, body: CategorizeTicketSchema.omit({ ticketId: true }), response: TicketReceiptSchema },
   start: { method: "POST", path: "tickets/:ticketId/start", permission: "start", purpose: "business", startsNewBusiness: false, summary: "开始处理已分派工单", params: TicketParamsSchema, body: ChangeTicketStateSchema.omit({ ticketId: true }), response: TicketReceiptSchema },
   close: { method: "POST", path: "tickets/:ticketId/close", permission: "close", purpose: "business", startsNewBusiness: false, summary: "关闭处理中的工单", params: TicketParamsSchema, body: ChangeTicketStateSchema.omit({ ticketId: true }), response: TicketReceiptSchema }
 } as const;

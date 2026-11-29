@@ -17,6 +17,7 @@ const packageShapes = new Map([
   ['691cd5e26ab2a7c4699fceecd34eb70fbf4eae0e15192b875511fb13c05e447d', '25d80b0e0fbeae7dfbf8cfc889d52e33772cb36f43a700156bf5c082042a07ca'],
   ['971ae3b1967475d8c9df84c972a8679db691e3f2f8c2577763e4806d0a913508', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
   ['b88cab5633e560a796405e1c430e8876ebc8ab5264163d5c074820ebf7e619cf', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
+  ['117cdb209672ba436384bea2ae1e9bc89f4c787906122e43393b6cbe137b15de', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
 ]);
 const migrations = [
   { id: 'mcp.0001-oauth', file: 'mysql-oauth-schema.sql', sha256: 'aa8f6004c1be402bd6adeda56bba9275d820cfdea43d52483429e684b5ddded4', requires: [] },
@@ -26,16 +27,17 @@ const migrations = [
   { id: 'mcp.0005-catalog-adoption', file: 'mysql-catalog-goal-adoption-schema.sql', sha256: '1b3e6d471224bf49c77da04d6970829634979cc340786907f1348e2ec098e929', requires: ['mysql-catalog-goal-intent-schema.sql'] }
 ] as const;
 
-export const MCP_DATA_CAPABILITY_VERSION = '0.1.2';
+export const MCP_DATA_CAPABILITY_VERSION = '0.1.3';
 
 /** 本数据版仅声明已核定的公共数据基线；运行时业务依赖仍由原宿主提供。 */
-export function mcpDataPrerequisites(): CorePlatformDataCapabilityRelease['prerequisites'] {
-  return { platform: { minInclusive: '0.1.9', maxExclusive: '0.1.10' }, cores: [] };
+export function mcpDataPrerequisites(version = MCP_DATA_CAPABILITY_VERSION): CorePlatformDataCapabilityRelease['prerequisites'] {
+  if (!['0.1.1', '0.1.2', '0.1.3'].includes(version)) throw new Error('MCP 发行版本不受支持');
+  return { platform: { minInclusive: '0.1.9', maxExclusive: version === '0.1.3' ? '0.1.11' : '0.1.10' }, cores: [] };
 }
 
 function releaseMetadata(version = MCP_DATA_CAPABILITY_VERSION): Omit<CorePlatformDataCapabilityRelease, 'source' | 'sha256' | 'files'> {
   // 平台发行版本与公共数据版本分开；旧包的许可范围不能随新 SDK 扩大。
-  if (version !== '0.1.1' && version !== MCP_DATA_CAPABILITY_VERSION) throw new Error('MCP 发行版本不受支持');
+  if (!['0.1.1', '0.1.2', '0.1.3'].includes(version)) throw new Error('MCP 发行版本不受支持');
   return {
     id: 'mcp', version,
     compatibility: { platform: { minInclusive: '0.1.0', maxExclusive: version === '0.1.1' ? '0.3.0' : '0.4.0' },
@@ -44,7 +46,7 @@ function releaseMetadata(version = MCP_DATA_CAPABILITY_VERSION): Omit<CorePlatfo
     schema: { ...schema },
     data: { version: '0.1.0', readable: { minInclusive: '0.1.0', maxExclusive: '0.1.1' },
       migrations: migrations.map(({ id, file, sha256 }) => ({ id, file, sha256 })) },
-    prerequisites: mcpDataPrerequisites()
+    prerequisites: mcpDataPrerequisites(version)
   };
 }
 

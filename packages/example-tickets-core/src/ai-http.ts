@@ -2,12 +2,36 @@
  * schema只校验传输形状，原输入摘要、当前身份、批准与执行权继续由服务端核定。
  */
 import { z } from "zod";
-import { AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
+import { validateAiDevelopmentInput } from "@rental-os/core-contracts/development-ai";
+import { AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT, AI_TASK_DRAFT_VERSION, AI_TASK_TRANSITION_REASONS_DRAFT,
+  AI_STEP_TRANSITION_REASONS_DRAFT } from "@rental-os/platform-contracts/ai-task";
 import { ChangeTicketStateSchema, TicketIdSchema, TicketSchema } from "./contracts";
 import { TicketReceiptSchema } from "./http";
 import { TicketAiRouteStateSchema } from "./ai-status";
+import { PLATFORM_DIAGNOSTIC_SCHEMAS, assertDiagnosticObservation, type DiagnosticObjectSnapshot } from '@rental-os/platform-contracts/diagnostics';
+import { validateAiLeafSchemaValue } from '@rental-os/platform-contracts/ai-gateway';
+
+/** 消费05正式闭合schema，不在业务Core复制诊断DTO或放宽字段集合。 */
+// 两个公共schema接口仅索引签名不同；转换器和校验器始终使用原对象、原字段集合。
+export const TICKETS_TASK_DIAGNOSTICS_DOCUMENT = PLATFORM_DIAGNOSTIC_SCHEMAS.DiagnosticObjectSnapshot as unknown as Parameters<typeof validateAiLeafSchemaValue>[0];
+export const TicketsTaskDiagnosticsSchema = z.custom<DiagnosticObjectSnapshot>(value => {
+  if (!validateAiLeafSchemaValue(TICKETS_TASK_DIAGNOSTICS_DOCUMENT, value, {})) return false;
+  try { (value as DiagnosticObjectSnapshot).observations.forEach(assertDiagnosticObservation); return true; }
+  catch { return false; }
+});
 
 const ref = z.string().uuid(), revision = z.number().int().min(1).max(4294967295), textHash = z.string().regex(/^[a-f0-9]{64}$/);
+/** 此元数据与原计划/执行登记共用；发现入口不发布工具或授予权限。 */
+export const TICKETS_START_TOOL = Object.freeze({ code: "example-tickets.ticket.start", version: "1", scene: "example-tickets.start" });
+export const TicketsStartOutputSchema = z.object({ operationId: TicketIdSchema, ticketId: TicketIdSchema, replayed: z.boolean() }).strict();
+/** 作者用原公开业务输入调试；正式Runner仍执行已保存source引用，不接客户端批准证明。 */
+export const TICKETS_START_DEVELOPMENT = Object.freeze({ code: TICKETS_START_TOOL.code, version: TICKETS_START_TOOL.version,
+  permissions: ["example-tickets:ticket:read", "example-tickets:ticket:start"], effect: "idempotent" as const,
+  input: ChangeTicketStateSchema, output: TicketsStartOutputSchema });
+export function validateTicketsAiInput(value: unknown) {
+  return validateAiDevelopmentInput({ source: { module: "@rental-os/example-tickets-core", file: "src/contracts.ts", symbol: "ChangeTicketStateSchema" },
+    schema: ChangeTicketStateSchema, value });
+}
 export const TicketsStartOriginalSchema = z.object({ version: z.literal("example-tickets-start-1"),
   principal: z.object({ tenantId: TicketIdSchema, subjectId: TicketIdSchema, audience: z.literal("operator") }).strict(),
   command: ChangeTicketStateSchema, fact: TicketSchema }).strict().superRefine((value, context) => {
@@ -24,6 +48,11 @@ export const TicketsAiDecisionSchema = taskRef.extend({ proposalId: ref, proposa
 export const TicketsAiRunCommandSchema = taskRef.extend({ runId: ref, expectedRevision: z.number().int().min(1).max(4294967294) }).strict();
 export const TICKETS_AI_TASK_INPUTS = {
   status: z.object({ ticketId: TicketIdSchema, taskId: ref.optional() }).strict(),
+  readFacts: ChangeTicketStateSchema,
+  taskList: z.object({ createdFrom: z.string().datetime({ offset: true }).optional(), createdBefore: z.string().datetime({ offset: true }).optional(),
+    status: z.enum(AI_TASK_STATUSES_DRAFT).optional(), cursor: z.string().min(1).max(512).optional(), limit: z.number().int().min(1).max(50).default(20) }).strict(),
+  taskEvents: taskRef.extend({ after: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).default("0"), limit: z.number().int().min(1).max(100).default(30) }).strict(),
+  taskDiagnostics: taskRef,
   prepareInput: ChangeTicketStateSchema, originalInput: z.object({ operationId: TicketIdSchema }).strict(),
   createTask: sourceRef, originalTask: sourceRef, prepareApproval: TicketsAiRunCommandSchema,
   approval: taskRef, decide: TicketsAiDecisionSchema, execute: TicketsAiRunCommandSchema,
@@ -41,6 +70,16 @@ const approval = z.object({ taskId: ref, proposalId: ref, proposalRevision: z.li
   decision: z.object({ approvalId: ref, decision: z.enum(["approved", "rejected"]), issuedAt: z.string().datetime(), expiresAt: z.string().datetime() }).strict().nullable(),
   retryable: z.literal(false), executionGranted: z.literal(false) }).strict();
 const counts = { completedSteps: z.number().int().nonnegative(), cleanupFailed: z.number().int().nonnegative() };
+const cursor = z.string().regex(/^(0|[1-9][0-9]{0,19})$/), eventBase = { contractVersion: z.literal(AI_TASK_DRAFT_VERSION), taskId: ref,
+  cursor, taskRevision: revision, occurredAt: z.string().datetime() };
+const event = z.discriminatedUnion("type", [
+  z.object({ ...eventBase, type: z.literal("task.transition"), data: z.object({ from: z.enum(AI_TASK_STATUSES_DRAFT), to: z.enum(AI_TASK_STATUSES_DRAFT), reason: z.enum(AI_TASK_TRANSITION_REASONS_DRAFT) }).strict() }).strict(),
+  z.object({ ...eventBase, type: z.literal("step.registered"), data: z.object({ stepId: ref, runId: ref, sequence: revision, stepRevision: z.literal(1) }).strict() }).strict(),
+  z.object({ ...eventBase, type: z.literal("step.changed"), data: z.object({ stepId: ref, runId: ref, stepRevision: revision, status: z.enum(AI_STEP_STATUSES_DRAFT), reason: z.enum(AI_STEP_TRANSITION_REASONS_DRAFT) }).strict() }).strict(),
+  z.object({ ...eventBase, type: z.literal("task.output_ready"), data: z.object({ resultId: ref }).strict() }).strict(),
+  z.object({ ...eventBase, type: z.literal("task.input_refreshed"), data: z.object({ requestId: ref, previousRevision: revision, revision }).strict() }).strict(),
+  z.object({ ...eventBase, type: z.literal("access.revoked"), data: z.object({ code: z.enum(["AI_ACCESS_DENIED", "AI_SCOPE_CHANGED"]) }).strict() }).strict()
+]);
 const outcome = z.union([
   z.object({ status: z.enum(["succeeded", "partially_succeeded", "paused", "cancel_requested", "cancelled", "unknown"]), ...counts }).strict(),
   z.object({ status: z.literal("unavailable"), ...counts, stopReason: z.literal("input_limit_reached").optional(), nextAction: z.literal("manual_handoff").optional() }).strict(),
@@ -56,7 +95,17 @@ const result = z.object({ taskId: ref, runId: ref, taskStatus: z.enum(AI_TASK_ST
   retryable: z.literal(false), execution: z.literal("not_invoked"), taskReconciliationRequired: z.boolean(),
   result: z.object({ resultId: ref, status: z.enum(["succeeded", "failed", "unknown"]), errorCode: z.string().nullable(),
     completeMeasurement: z.boolean(), observedAt: z.string().datetime() }).strict().nullable() }).strict();
-export const TICKETS_AI_TASK_RESPONSES = { status: TicketAiRouteStateSchema, prepareInput: TicketsStartBindingDataSchema,
+export const TICKETS_AI_TASK_RESPONSES = { status: TicketAiRouteStateSchema,
+  taskDiagnostics: TicketsTaskDiagnosticsSchema,
+  taskList: z.object({ items: z.array(z.object({ taskId: ref, status: z.enum(AI_TASK_STATUSES_DRAFT), revision,
+    sceneCode: z.literal(TICKETS_START_TOOL.scene), sceneVersion: z.literal(TICKETS_START_TOOL.version),
+    createdAt: z.string().datetime(), updatedAt: z.string().datetime(), cancelRequestedAt: z.string().datetime().nullable() }).strict()).max(50), nextCursor: z.string().nullable() }).strict(),
+  taskEvents: z.union([
+    z.object({ contractVersion: z.literal(AI_TASK_DRAFT_VERSION), taskId: ref, events: z.array(event).max(100), nextCursor: cursor, hasMore: z.boolean() }).strict(),
+    z.object({ contractVersion: z.literal(AI_TASK_DRAFT_VERSION), taskId: ref, status: z.literal("reset_required"), reason: z.enum(["cursor_expired", "unsupported_version"]) }).strict()
+  ]),
+  readFacts: z.object({ layer: z.literal("facts"), original: TicketsStartOriginalSchema, observedAt: z.string().datetime(),
+    persisted: z.literal(false), executionGranted: z.literal(false) }).strict(), prepareInput: TicketsStartBindingDataSchema,
   originalInput: z.object({ binding: TicketsStartBindingDataSchema.nullable(), retryable: z.literal(false), absence: z.literal("not_proof_of_no_commit") }).strict(),
   createTask: originalTask, originalTask, prepareApproval: approval, approval, decide: approval, execute: outcome, observeInterrupted: outcome, result } as const;
 export const TICKETS_AI_TASK_HTTP = Object.fromEntries(Object.entries(TICKETS_AI_TASK_INPUTS).map(([action, body]) =>

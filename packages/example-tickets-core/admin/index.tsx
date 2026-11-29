@@ -2,7 +2,7 @@
  * 工单自己的列表/新建/详情贡献，仅从正式平台适配出口取得外壳、组件和请求。
  * 本文件不注册到主应用、不自报授权；写入失败保留原请求键和输入供显式核对。
  */
-import { useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import {
@@ -147,13 +147,14 @@ export function TicketDetailPage({ ticketId, extension }: { ticketId: string;
   return <TicketDetailContent key={ticketId} ticketId={ticketId} extension={extension} />;
 }
 
-type TicketAction = "assign" | "start" | "close";
+type TicketAction = "assign" | "categorize" | "start" | "close";
 type TicketOperation = { action: TicketAction; data: Record<string, unknown> };
 
 function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: string;
   extension?: ComponentType<{ ticketId: string; ticketRevision: number }> }) {
   const { request, queryKey } = useCoreRequest(), client = useQueryClient(), host = useCorePageHost(), { t, locale } = useLocale();
   const [form] = Form.useForm<{ assigneeId: string }>();
+  const [categoryForm] = Form.useForm<{ category: "support" | "maintenance" | "unclassified" }>();
   const [failed, setFailed] = useState<TicketOperation>();
   const original = useRef<TicketOperation | undefined>(undefined);
   const confirmedRevision = useRef(0);
@@ -187,6 +188,7 @@ function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: str
       confirmedRevision.current = Math.max(confirmedRevision.current, result.receipt.ticket.revision);
       // 核对处理/关闭不保存分派草稿；分派原结果也不能清掉等待中换成的另一成员。
       if (operation.action === "assign" && form.getFieldValue("assigneeId") === operation.data.assigneeId) editor.markClean();
+      if (operation.action === "categorize" && (categoryForm.getFieldValue("category") === "unclassified" ? null : categoryForm.getFieldValue("category")) === operation.data.category) categoryEditor.markClean();
       original.current = undefined; setFailed(undefined);
       await refresh();
       return result.receipt;
@@ -227,9 +229,19 @@ function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: str
   };
   const editor = useCoreForm({ form, onSave: values => mutate("assign", values), permissions: permission("assign"),
     disabled: sending || Boolean(failed) || query.isFetching || Boolean(query.error || refreshFailure) || query.data?.state !== "open" });
-  const busy = sending || editor.busy;
+  const categoryEditor = useCoreForm({ form: categoryForm, onSave: values => mutate("categorize", { category: values.category === "unclassified" ? null : values.category }), permissions: permission("categorize"),
+    disabled: sending || Boolean(failed) || query.isFetching || Boolean(query.error || refreshFailure) || query.data?.state !== "open" });
+  const busy = sending || editor.busy || categoryEditor.busy;
   const actions: CoreAdminPageAction<Record<string, unknown>>[] = [{ id: "back", kind: "navigate", label: "返回工单", to: page("tickets") }];
   const current = query.data;
+  useEffect(() => {
+    if (!current || busy || failed || categoryEditor.dirty) return;
+    const category = current.category ?? "unclassified";
+    // 当前事实可更新尚未编辑的表单；已有草稿或待核原操作仍由原版本与收据处理。
+    if (categoryForm.getFieldValue("category") !== category) {
+      categoryForm.setFieldsValue({ category }); categoryEditor.markClean();
+    }
+  }, [categoryForm, current?.category, current?.revision, categoryEditor.dirty, busy, failed]);
   if (failed) actions.push({ id: "reconcile", kind: "command", label: "核对原操作", intent: "review", emphasis: "primary",
     permissions: permission("read"), disabled: query.isFetching || busy, execute: reconcile });
   else if (current && !query.error) {
@@ -239,20 +251,31 @@ function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: str
       confirmation: action === "close" ? "确认关闭这张工单？" : undefined, execute: () => mutate(action) });
   }
   const canAssign = host.canAccess(TICKETS_CORE_ID, permission("assign"));
+  const categoryLabel = (value: Ticket["category"]) => value === "support" ? locale === "en-US" ? "Support" : "使用支持"
+    : value === "maintenance" ? locale === "en-US" ? "Maintenance" : "维护检修" : locale === "en-US" ? "Unclassified" : "未分类";
   return <CorePage actions={actions}>
-    <UnsavedChangesGuard dirty={editor.dirty || Boolean(failed)} busy={busy} />
+    <UnsavedChangesGuard dirty={editor.dirty || categoryEditor.dirty || Boolean(failed)} busy={busy} />
     {Boolean(refreshFailure) && <Alert type="warning" title={locale === "en-US"
       ? "The ticket operation was recorded. Reload the current details." : "工单操作已记录，当前资料未更新，请重新读取。"}
       action={<Button onClick={() => { void retry().catch(setRefreshFailure); }}>{locale === "en-US" ? "Reload details" : "重新读取"}</Button>} />}
     <QueryState loading={query.isPending} error={query.error} onRetry={retry}>
       {current && <><ListSection title={current.subject}><p>{t(stateNames[current.state])}</p><p>{current.description || t("未填写说明")}</p>
-        <dl><dt>{t("创建者")}</dt><dd>{current.createdBy}</dd><dt>{t("受派成员")}</dt><dd>{current.assigneeId ?? t("尚未分派")}</dd></dl>
+        <dl><dt>{t("创建者")}</dt><dd>{current.createdBy}</dd><dt>{t("受派成员")}</dt><dd>{current.assigneeId ?? t("尚未分派")}</dd>
+          <dt>{locale === "en-US" ? "Ticket category" : "工单分类"}</dt><dd>{categoryLabel(current.category)}</dd></dl>
       </ListSection>
       {failed && <Alert type="warning" title={t("未能确认操作结果")} description={`${t("使用同一原操作核对，不要换键重做。")} ${String(failed.data.operationId)}`} />}
       {rejected && <Alert type="error" title={t("操作被拒绝，请读取当前状态并核对权限后再处理")} />}
       {canAssign && current.state === "open" && !failed && <Form form={form} layout="vertical" {...editor.formProps}>
         <Form.Item name="assigneeId" label={t("受派成员ID")} rules={[{ required: true }]}><Input disabled={busy} /></Form.Item>
         <SaveButton variant="secondary" label={t("分派工单")} disabled={query.isFetching || busy || Boolean(refreshFailure)} form={form} onSave={editor.submit} />
+      </Form>}
+      {host.canAccess(TICKETS_CORE_ID, permission("categorize")) && current.state === "open" && !failed && <Form form={categoryForm}
+        layout="vertical" initialValues={{ category: current.category ?? "unclassified" }} {...categoryEditor.formProps}>
+        <Form.Item name="category" label={locale === "en-US" ? "Ticket category" : "工单分类"}>
+          <Select disabled={busy} options={[{ value: "unclassified", label: categoryLabel(null) }, { value: "support", label: categoryLabel("support") },
+            { value: "maintenance", label: categoryLabel("maintenance") }]} /></Form.Item>
+        <SaveButton variant="secondary" label={locale === "en-US" ? "Save category" : "保存分类"} disabled={query.isFetching || busy || Boolean(refreshFailure)}
+          form={categoryForm} onSave={categoryEditor.submit} />
       </Form>}
       {Extension && !failed && !query.isFetching && !query.error && !refreshFailure
         && <Extension ticketId={ticketId} ticketRevision={current.revision} />}</>}
