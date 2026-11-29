@@ -22,6 +22,8 @@ export interface TicketRepository {
   create(ticket: Ticket): Promise<void>;
   update(ticket: Ticket, expectedRevision: number): Promise<void>;
   receipt(operationId: string): Promise<TicketStoredReceipt | undefined>;
+  /** 原锁内单次只读观察：当前对象和精确原操作；领域层仍核主体/指纹/可见性。 */
+  startBasis?(ticketId: string, operationId: string): Promise<{ ticket: Ticket | undefined; receipt: TicketStoredReceipt | undefined }>;
   saveReceipt(receipt: TicketStoredReceipt): Promise<void>;
 }
 export interface TicketAccess {
@@ -164,16 +166,17 @@ export class TicketsService {
     const parsed = ChangeTicketStateSchema.parse(input), fingerprint = changeFingerprint(principal, "start", parsed);
     return this.withAccess(principal, "start", async (store, access) => {
       if (access.canRead !== true) throw new TicketError("denied", "缺少当前工单读取权限证据");
-      const previous = await store.receipt(parsed.operationId);
+      const observed = store.startBasis ? await store.startBasis(parsed.ticketId, parsed.operationId) : undefined;
+      const previous = observed ? observed.receipt : await store.receipt(parsed.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint)
           throw new TicketError("operation_conflict", "原操作键已用于不同请求，不能作为本次动作的提交证据");
-        this.visible(await store.find(previous.ticket.id), access);
+        this.visible(observed ? observed.ticket : await store.find(previous.ticket.id), access);
         if (previous.ticket.tenantId !== access.tenantId)
           throw new TicketError("denied", "原工单收据不属于当前租户");
         return { state: "committed", receipt: { operationId: previous.operationId, ticket: previous.ticket } };
       }
-      const ticket = this.visible(await store.find(parsed.ticketId), access);
+      const ticket = this.visible(observed ? observed.ticket : await store.find(parsed.ticketId), access);
       this.transitionable(ticket, access, parsed.expectedRevision, "open");
       return { state: "prepared", ticket };
     }, undefined, "business", true, true);

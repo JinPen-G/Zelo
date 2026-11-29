@@ -14,7 +14,7 @@ import {
   type TenantSubscriptionOverview, type TenantSubscriptionPage, type TenantSubscriptionView,
   type UpgradeSubscriptionProRequest, type UpsertFeatureCatalogRequest
 } from "@rental-os/platform-contracts/subscription";
-import { sqltag as sql, join } from "@prisma/client/runtime/library";
+import { sqltag as sql, join, empty } from "@prisma/client/runtime/library";
 import {
   PLATFORM_SUBSCRIPTION_DATA_STORE, SUBSCRIPTION_CATEGORY_PARTICIPANT,
   type SubscriptionDataStore, type SubscriptionTransaction, type SubscriptionCategoryParticipant,
@@ -37,6 +37,9 @@ const tenantSelect = { id: true, name: true, code: true, subscription: true,
   subscriptionSegments: { where: { status: "SCHEDULED" } } } as const;
 type TenantIdentity = { id: string; name: string; code: string };
 type SubscriptionState = { current: TenantSubscription | null; next: TenantSubscriptionSegment | null; due: TenantSubscriptionSegment[] };
+type CommercialTerm = Pick<TenantSubscription, "revision" | "plan" | "startAt" | "endAt">;
+type CommercialFeature = Pick<SubscriptionFeatureCatalog, "code" | "name" | "module" | "categories" | "defaultOwnership"
+  | "currentOwnership" | "releaseStatus" | "valueText" | "externalFeeNote">;
 type OperationInput = ProvisionSubscriptionRequest | RenewSubscriptionRequest | UpgradeSubscriptionProRequest | ScheduleNextSubscriptionRequest;
 type EventOptions = { amount?: number | null; currency?: string | null; reason?: string; note?: string; operator?: string; effectiveAt?: Date };
 
@@ -45,6 +48,8 @@ function toDb(value: string): string { return value.toUpperCase(); }
 
 @Injectable()
 export class SubscriptionService {
+  // 只保存同一真实Native已取得的行锁，不保存期限、目录行、授权或其判断。
+  private readonly commercialLocks = new WeakMap<SubscriptionTransaction, Map<string, Set<string>>>();
   constructor(@Inject(PLATFORM_SUBSCRIPTION_DATA_STORE) protected readonly prisma: SubscriptionDataStore,
     @Optional() @Inject(SUBSCRIPTION_CATEGORY_PARTICIPANT) private readonly categories?: SubscriptionCategoryParticipant) {}
 
@@ -140,8 +145,16 @@ export class SubscriptionService {
    * Final adoption still needs tenant/catalog locking and explicit capability
    * to commercial-feature mappings; this snapshot is not an authorization. */
   async readCategoryCommercialContext(tenantId: string, tx: SubscriptionTransaction, now: Date, featureCodes?: readonly string[]) {
-    const [state, catalog, grants] = await Promise.all([
-      this.readState(tx, tenantId, now),
+    return this.categoryCommercialContext(tenantId, tx, now, featureCodes);
+  }
+
+  private async categoryCommercialContext(tenantId: string, tx: SubscriptionTransaction, now: Date, featureCodes?: readonly string[], nativeMysql = false) {
+    // 单一静态功能的期限、目录和租户授权可由同一语句快照观察，避免三次往返。
+    // 多功能继续原有有序目录读取，不做排期×目录的笛卡尔扩张。
+    const snapshot = nativeMysql && featureCodes?.length === 1
+      ? await this.readCommercialTermInMysql(tx, tenantId, now, featureCodes[0]) : undefined;
+    const [state, catalog, grants] = snapshot ? [snapshot, snapshot.feature!.catalog, snapshot.feature!.grants] : await Promise.all([
+      nativeMysql ? this.readCommercialTermInMysql(tx, tenantId, now) : this.readState(tx, tenantId, now),
       tx.subscriptionFeatureCatalog.findMany({ ...(featureCodes ? { where: { code: { in: [...featureCodes] } } } : {}), orderBy: [{ module: "asc" }, { name: "asc" }] }),
       tx.tenantFeatureGrant.findMany({ where: { tenantId, revokedAt: null, effectiveAt: { lte: now } } })
     ]);
@@ -163,21 +176,117 @@ export class SubscriptionService {
    * Parent lock serializes provision/term/grant/revoke; per-code row locks match
    * catalog updates. Unrelated catalog entries are neither locked nor returned.
    * Caller still owns capability mappings, applicability and final adoption. */
-  async lockCategoryCommercialContext(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[]) {
+  async lockCategoryCommercialContext(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date = () => new Date()) {
+    return this.lockedCommercialContext(tenantId, tx, featureCodes, clock, false);
+  }
+
+  /** 静态MySQL宿主显式选择；每次重读原期限/排期，不缓存授权或回根兜底。 */
+  async lockCategoryCommercialContextInMysqlTransaction(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date = () => new Date()) {
+    if (!tx || "$transaction" in tx) throw new BadRequestException("商业权益读取必须使用原MySQL Native事务");
+    return this.lockedCommercialContext(tenantId, tx, featureCodes, clock, true);
+  }
+
+  private async lockedCommercialContext(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date, nativeMysql: boolean) {
     if (!Array.isArray(featureCodes) || featureCodes.some((code) => typeof code !== "string" || !code.trim() || code !== code.trim() || code.length > 191)) {
       throw new BadRequestException("品类商业依赖编码无效");
     }
     const codes = [...new Set(featureCodes)].sort();
-    await this.lockTenant(tx, tenantId);
+    let held = nativeMysql ? this.commercialLocks.get(tx)?.get(tenantId) : undefined;
+    if (!held) {
+      await this.lockTenant(tx, tenantId);
+      if (nativeMysql) {
+        let tenants = this.commercialLocks.get(tx);
+        if (!tenants) { tenants = new Map(); this.commercialLocks.set(tx, tenants); }
+        held = new Set(); tenants.set(tenantId, held);
+      }
+    }
     for (const code of codes) {
+      if (held?.has(code)) continue;
       const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM subscription_feature_catalog WHERE code=${code} FOR UPDATE`;
       if (rows.length !== 1 || rows[0].code !== code) throw new ConflictException("品类依赖的商业功能未登记或编码不一致，采用未完成");
+      held?.add(code);
     }
     // Waiting for either lock may cross an expiry or scheduled activation.
-    const now = new Date();
-    const context = await this.readCategoryCommercialContext(tenantId, tx, now, codes);
+    // 显式宿主的当前时钟也须在取得全部原锁后采样。返回值就是本次锁内读取，
+    // 调用方可立即采用，不必丢弃后再读一遍；后续复权仍重新进入本方法。
+    const now = clock();
+    if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new BadRequestException("商业权益观察时间无效");
+    const context = nativeMysql ? await this.categoryCommercialContext(tenantId, tx, now, codes, true)
+      : await this.readCategoryCommercialContext(tenantId, tx, now, codes);
+    // 行锁不阻止本事务自身删除/修改：每次仍核完整当前目录，缺行不以旧句柄放行。
+    if (nativeMysql && codes.some(code => context.entitlements.filter(row => row.code === code).length !== 1))
+      throw new ConflictException("品类依赖的商业功能未登记或编码不一致，采用未完成");
     return { ...context, checkedAt: now.toISOString(), lockedFeatureCodes: codes,
       scope: "locked_subscription_term_and_required_feature_snapshot_without_capability_mapping" };
+  }
+
+  /** 权益只需要原plan/期限/修订。LEFT JOIN保留缺订阅与完整排期，沿同一纯投影选取当前期；
+   * 不读金额/备注，不激活排期或写账。普通ORM调用保持原路径。 */
+  private async readCommercialTermInMysql(tx: SubscriptionTransaction, tenantId: string, now: Date, featureCode?: string) {
+    type Row = { tenantId: string; currentId: string | null; revision: number | bigint | null; plan: string | null;
+      startAt: Date | null; endAt: Date | null; segmentId: string | null; segmentPlan: string | null;
+      segmentStartAt: Date | null; segmentEndAt: Date | null;
+      code?: string | null; name?: string; module?: string; categories?: CommercialFeature["categories"];
+      defaultOwnership?: DbOwnership; currentOwnership?: DbOwnership; releaseStatus?: DbRelease;
+      valueText?: string | null; externalFeeNote?: string | null; granted?: number | bigint | boolean };
+    const featureColumns = featureCode === undefined ? empty : sql`, f.code, f.name, f.module, f.categories,
+      UPPER(f.defaultOwnership) AS defaultOwnership, UPPER(f.currentOwnership) AS currentOwnership,
+      UPPER(f.releaseStatus) AS releaseStatus, f.valueText, f.externalFeeNote,
+      EXISTS(SELECT 1 FROM tenant_feature_grants a WHERE a.tenantId=t.id AND a.featureCode=f.code
+        AND a.revokedAt IS NULL AND a.effectiveAt <= ${now}) AS granted`;
+    const featureJoin = featureCode === undefined ? empty : sql`LEFT JOIN subscription_feature_catalog f ON f.code=${featureCode}`;
+    const rows = await tx.$queryRaw<Row[]>(sql`SELECT t.id AS tenantId, s.id AS currentId, s.revision, UPPER(s.plan) AS plan,
+      s.startAt, s.endAt, g.id AS segmentId, UPPER(g.plan) AS segmentPlan, g.startAt AS segmentStartAt, g.endAt AS segmentEndAt
+      ${featureColumns}
+      FROM Tenant t LEFT JOIN tenant_subscriptions s ON s.tenantId=t.id
+      LEFT JOIN tenant_subscription_segments g ON g.tenantId=t.id AND g.status='scheduled'
+      ${featureJoin} WHERE t.id=${tenantId}`);
+    if (!Array.isArray(rows) || !rows.length) throw new NotFoundException("租户不存在");
+    const validDate = (value: Date | null) => value === null || value instanceof Date && Number.isFinite(value.getTime());
+    const first = rows[0], revision = first.revision === null ? null : Number(first.revision);
+    const validPlan = (value: string | null): value is DbPlan => value === "STANDARD" || value === "PRO";
+    if (rows.some(row => row.tenantId !== tenantId || row.currentId !== first.currentId || row.revision !== first.revision
+      || row.plan !== first.plan || row.startAt?.getTime() !== first.startAt?.getTime() || row.endAt?.getTime() !== first.endAt?.getTime())
+      || !validDate(first.startAt) || !validDate(first.endAt)
+      || first.currentId !== null && (!first.currentId || !validPlan(first.plan) || !Number.isSafeInteger(revision) || revision! < 1)
+      || first.currentId === null && [first.revision, first.plan, first.startAt, first.endAt].some(value => value !== null))
+      throw new ServiceUnavailableException("原订阅期限投影不完整");
+    const current: CommercialTerm | null = first.currentId === null ? null
+      : { revision: revision!, plan: first.plan as DbPlan, startAt: first.startAt, endAt: first.endAt };
+    const ids = new Set<string>();
+    const segments = rows.flatMap(row => {
+      if (row.segmentId === null) {
+        if (rows.length !== 1 || [row.segmentPlan, row.segmentStartAt, row.segmentEndAt].some(value => value !== null))
+          throw new ServiceUnavailableException("原订阅排期投影不完整");
+        return [];
+      }
+      if (!row.segmentId || ids.has(row.segmentId) || !validPlan(row.segmentPlan)
+        || !validDate(row.segmentStartAt) || !validDate(row.segmentEndAt)) throw new ServiceUnavailableException("原订阅排期投影不完整");
+      ids.add(row.segmentId);
+      return [{ id: row.segmentId, status: "SCHEDULED", plan: row.segmentPlan, startAt: row.segmentStartAt, endAt: row.segmentEndAt }];
+    });
+    let feature: { catalog: CommercialFeature[]; grants: Array<{ featureCode: string }> } | undefined;
+    if (featureCode !== undefined) {
+      // 同一条语句内目录列在所有排期行上相同；SQL枚举/Boolean明确还原，不补造字段。
+      const projection = (row: Row) => ({ code: row.code, name: row.name, module: row.module, categories: row.categories,
+        defaultOwnership: row.defaultOwnership, currentOwnership: row.currentOwnership, releaseStatus: row.releaseStatus,
+        valueText: row.valueText, externalFeeNote: row.externalFeeNote });
+      const data = projection(first), same = JSON.stringify(data);
+      if (rows.some(row => JSON.stringify(projection(row)) !== same || row.granted !== first.granted)
+        || ![0, 1, 0n, 1n, false, true].includes(first.granted!)) throw new ServiceUnavailableException("原商业功能投影不完整");
+      if (first.code === null) feature = { catalog: [], grants: [] };
+      else {
+        if (first.code !== featureCode || typeof first.name !== "string" || typeof first.module !== "string"
+          || !Array.isArray(first.categories) || first.categories.some(value => typeof value !== "string")
+          || !["STANDARD", "PRO"].includes(first.defaultOwnership!) || !["STANDARD", "PRO"].includes(first.currentOwnership!)
+          || !["PLANNED", "PILOT", "RELEASED", "PAUSED", "RETIRED"].includes(first.releaseStatus!)
+          || !(first.valueText === null || typeof first.valueText === "string")
+          || !(first.externalFeeNote === null || typeof first.externalFeeNote === "string"))
+          throw new ServiceUnavailableException("原商业功能投影不完整");
+        feature = { catalog: [data as CommercialFeature], grants: [true, 1, 1n].includes(first.granted!) ? [{ featureCode }] : [] };
+      }
+    }
+    return { ...projectSubscriptionState(current, segments, now, segment => ({ plan: segment.plan, startAt: segment.startAt, endAt: segment.endAt })), feature };
   }
 
   async getStaffContext(tenantId: string): Promise<StaffSubscriptionContext> {
@@ -238,7 +347,7 @@ export class SubscriptionService {
     });
   }
 
-  private buildEntitlements(rows: SubscriptionFeatureCatalog[], sub: TenantSubscription | null, grants: Set<string>, now: Date): SubscriptionFeatureEntitlement[] {
+  private buildEntitlements(rows: CommercialFeature[], sub: CommercialTerm | null, grants: Set<string>, now: Date): SubscriptionFeatureEntitlement[] {
     const status = this.deriveStatus(sub, now);
     const active = status === SubscriptionServiceStatus.Active || status === SubscriptionServiceStatus.Expiring;
     return rows.map((row) => {
