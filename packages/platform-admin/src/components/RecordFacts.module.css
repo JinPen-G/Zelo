@@ -1,8 +1,8 @@
 .factsContainer { container: record-facts / inline-size; min-width: 0; }
-.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); margin: 0; }
-.facts > div { min-width: 0; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 20px; margin: 0; }
+.facts > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .facts .wide { grid-column: span 2; }
-.facts dt { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); }
-.facts dd { margin: var(--space-1) 0 0; color: var(--foreground); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.facts dt { color: var(--text-secondary); font-size: 11px; line-height: 16px; font-weight: 500; }
+.facts dd { margin: 0; color: var(--rental-content-primary, var(--foreground)); font-size: 13px; line-height: 19px; font-weight: 500; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 @media (max-width: 1023px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container record-facts (max-width: 720px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
