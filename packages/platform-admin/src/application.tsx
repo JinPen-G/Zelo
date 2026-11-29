@@ -37,9 +37,17 @@ import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, 
 
 const clientAuthorizationPath = "/settings/client-authorization";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
+import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations } from "./features/external-integrations/client";
+import type { FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
 export interface PlatformAutomationPageContribution { automationPage?: ComponentType }
+export interface PlatformExternalIntegrationPageContribution {
+  externalIntegrationsPage?: ComponentType;
+  enterpriseAccountPage?: ComponentType;
+  federationLoginPage?: ComponentType<FederationLoginPageProps>;
+}
+type ApplicationOptions = PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformExternalIntegrationPageContribution;
 
-function applicationPublicSections(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution, user: AuthUser, showOverview: boolean) {
+function applicationPublicSections(options: ApplicationOptions, user: AuthUser, showOverview: boolean) {
   const sections = publicAdminNavigation(user, showOverview, Boolean(options.platformAiPage), options.saasPages, Boolean(options.tenantAiPage));
   if (options.clientAuthorizationPage && canManagePublicResource(user, "tenant", "system:params:manage")) {
     let group = sections.find(section => section.key === "account-access");
@@ -53,6 +61,10 @@ function applicationPublicSections(options: PlatformAdminApplicationOptions & Pl
   if (options.automationPage && canManageAutomation(user)) sections.push({ key: "automation", label: "自动化", routes: [
     { path: AUTOMATION_PAGE_PATH, label: "自动化" }
   ] });
+  const external = [];
+  if (options.externalIntegrationsPage && canManageExternalIntegrations(user)) external.push({ path: EXTERNAL_INTEGRATIONS_PATH, label: "外部系统接入" });
+  if (options.enterpriseAccountPage && !user.isSaasAdmin) external.push({ path: "/settings/enterprise-login", label: "企业登录绑定" });
+  if (external.length) sections.push({ key: "external-integrations", label: "外部接入", routes: external });
   return sections;
 }
 
@@ -132,13 +144,17 @@ function AgentWorkspace() {
 }
 
 function SignIn() {
-  const { session, brandName, loginDisplay } = usePlatformApplication();
+  const { session, brandName, loginDisplay, federationLoginPage: FederationLogin } = usePlatformApplication() as ApplicationOptions;
+  const location = useLocation(), query = new URLSearchParams(location.search);
   const { tenantCode: rawTenantCode } = useParams();
   const tenantCode = resolveLoginTenantCode(rawTenantCode);
   const navigate = useNavigate();
   const [signingIn, setSigningIn] = useState(false);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const sameTenant = !tenantCode || state.tenant?.tenantCode === tenantCode;
+  const signedIn = (result: Parameters<FederationLoginPageProps["onSignedIn"]>[0]) => navigate("/", { replace: true, state: { needsTenantOnboarding: result.needsTenantOnboarding === true } });
+  if (FederationLogin && (query.has("federation") || query.get("method") !== "password" && !state.sessionVerified))
+    return <FederationLogin session={session} brandName={brandName} tenantCode={tenantCode} onSignedIn={signedIn} />;
   return state.sessionVerified && sameTenant && !signingIn ? <Navigate to="/" replace />
     : <AdminLoginPage {...loginDisplay} key={tenantCode} brandName={brandName} tenantCode={tenantCode} onLogin={async input => {
       setSigningIn(true);
@@ -206,11 +222,12 @@ function ToolsPage() {
     : <PlatformToolsPage />;
 }
 
-export function createPlatformAdminApplication(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution) {
+export function createPlatformAdminApplication(options: ApplicationOptions) {
   const { session } = options;
   const PlatformAiPage = options.platformAiPage;
   const TenantAiPage = options.tenantAiPage;
   const AutomationPage = options.automationPage;
+  const ExternalIntegrationsPage = options.externalIntegrationsPage, EnterpriseAccountPage = options.enterpriseAccountPage;
   const invitationApi = createOperatorInvitationApi(session.apiBaseURL);
   const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, children: [
   { path: "/login", element: <SignIn /> },
@@ -221,6 +238,8 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
     { path: "/", element: <Home /> }, { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
+    ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),
+    ...(EnterpriseAccountPage ? [{ path: "/settings/enterprise-login", element: <EnterpriseAccountPage /> }] : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <TenantSetting appearance /> },
     { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <TenantSetting appearance /> },

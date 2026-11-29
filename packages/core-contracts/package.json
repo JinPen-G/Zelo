@@ -8,6 +8,10 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
+      "external-webhooks": ["dist/external-webhooks.d.ts"],
+      "connectors": ["dist/connectors.d.ts"],
+      "federation": ["dist/federation.d.ts"],
+      "service-identities": ["dist/service-identities.d.ts"],
       "events": ["dist/events.d.ts"],
       "automation": ["dist/automation.d.ts"],
       "automation/http": ["dist/automation-http.d.ts"],
@@ -68,6 +72,10 @@
     }
   },
   "exports": {
+    "./external-webhooks": { "types": "./dist/external-webhooks.d.ts", "default": "./dist/external-webhooks.js" },
+    "./connectors": { "types": "./dist/connectors.d.ts", "default": "./dist/connectors.js" },
+    "./federation": { "types": "./dist/federation.d.ts", "default": "./dist/federation.js" },
+    "./service-identities": { "types": "./dist/service-identities.d.ts", "default": "./dist/service-identities.js" },
     "./automation/http": { "types": "./dist/automation-http.d.ts", "default": "./dist/automation-http.js" },
     "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
     "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },

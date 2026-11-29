@@ -8,6 +8,11 @@
   "types": "dist/index.d.ts",
   "exports": {
     "./commerce": { "types": "./dist/modules/commerce/index.d.ts", "default": "./dist/modules/commerce/index.js" },
+    "./integration-http-transport": { "types": "./dist/modules/integrations/system-outbound.d.ts", "default": "./dist/modules/integrations/system-outbound.js" },
+    "./external-webhooks": { "types": "./dist/modules/integrations/external-webhooks.d.ts", "default": "./dist/modules/integrations/external-webhooks.js" },
+    "./connectors": { "types": "./dist/modules/integrations/connectors.d.ts", "default": "./dist/modules/integrations/connectors.js" },
+    "./federation": { "types": "./dist/modules/federation/index.d.ts", "default": "./dist/modules/federation/index.js" },
+    "./service-identities": { "types": "./dist/modules/service-identities/index.d.ts", "default": "./dist/modules/service-identities/index.js" },
     "./automation": { "types": "./dist/modules/automation/index.d.ts", "default": "./dist/modules/automation/index.js" },
     "./diagnostics": {
       "types": "./dist/diagnostics/index.d.ts",
@@ -365,6 +370,9 @@
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "openid-client": "6.9.1",
+    "xml2js": "0.6.2",
+    "@node-saml/node-saml": "5.2.0",
     "@rental-os/platform-contracts": "0.1.0",
     "@rental-os/core-contracts": "0.1.0",
     "@nestjs/common": "^10.4.15",
@@ -378,11 +386,17 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@types/xml2js": "0.4.14",
     "@types/node": "^22.9.0"
   },
   "typesVersions": {
     "*": {
       "commerce": ["dist/modules/commerce/index.d.ts"],
+      "integration-http-transport": ["dist/modules/integrations/system-outbound.d.ts"],
+      "external-webhooks": ["dist/modules/integrations/external-webhooks.d.ts"],
+      "connectors": ["dist/modules/integrations/connectors.d.ts"],
+      "federation": ["dist/modules/federation/index.d.ts"],
+      "service-identities": ["dist/modules/service-identities/index.d.ts"],
       "automation": ["dist/modules/automation/index.d.ts"],
       "diagnostics": ["dist/diagnostics/index.d.ts"],
       "prisma-runtime": [

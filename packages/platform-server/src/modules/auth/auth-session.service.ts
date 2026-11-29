@@ -24,6 +24,7 @@ import type {
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { hashOpaqueToken } from "../../common/password";
 import type { PlatformAuthDataStore } from "../platform/platform-auth-data-store";
+import { FEDERATED_AUTH_SESSION_PREFIX, isFederatedAuthSession } from "../platform/platform-auth-data-store";
 
 export type AuthAudience = "operator" | "staff";
 export interface AuthAccessTokenPayload {
@@ -97,7 +98,12 @@ export interface PlatformAuthenticationSource {
   createAuthSession(
     input: NewPlatformAuthenticationSession,
     expectedVersion?: number,
+    passwordMode?: "login" | "recovery",
   ): PlatformAuthenticationSession | Promise<PlatformAuthenticationSession>;
+  /** 可选静态实现；一次性票据/绑定/当前成员与会话必须在原存储事务中一起核定。 */
+  createFederatedAuthSession?(ticket: string, input: Omit<NewPlatformAuthenticationSession, "userId">): Promise<{
+    session: PlatformAuthenticationSession; user: SystemUserRow; tenant: PlatformTenantSummary;
+  }>;
   rotateAuthSession(previousId: string, input: NewPlatformAuthenticationSession): Promise<boolean>;
   revokeAuthSession(id: string): boolean | Promise<boolean>;
   changeUserPassword(id: string, currentPassword: string, nextPassword: string): Promise<number>;
@@ -169,6 +175,16 @@ export abstract class AuthSessionService<
   protected readonly refreshTtlMs = 30 * 24 * 60 * 60 * 1000;
 
   async login(input: LoginRequest, audience: AuthAudience = "operator"): Promise<TLogin> {
+    return this.passwordLogin(input, audience, "login");
+  }
+
+  /** 显式恢复入口仍校验原密码和失败保护；是否允许由原事务中的登记维护者政策决定。 */
+  async recoverFederationLogin(input: LoginRequest): Promise<TLogin> {
+    if (!this.identity.createFederatedAuthSession) throw new ForbiddenException("当前宿主未装配联邦恢复入口");
+    return this.passwordLogin(input, "operator", "recovery");
+  }
+
+  private async passwordLogin(input: LoginRequest, audience: AuthAudience, mode: "login" | "recovery"): Promise<TLogin> {
     const tenantCode = input.tenantCode.trim().toLowerCase();
     const account = input.account.trim();
     if (!tenantCode || !account || !input.password) {
@@ -208,7 +224,23 @@ export abstract class AuthSessionService<
       undefined,
       loginResult.needsTenantOnboarding,
       audience,
+      undefined,
+      mode,
     );
+  }
+
+  /** 协议库只产生一次性核准票据；令牌签名和原响应始终留在本服务。 */
+  async exchangeFederatedSession(ticket: string): Promise<TLogin> {
+    if (!this.identity.createFederatedAuthSession) throw new ForbiddenException("当前宿主未装配联邦登录");
+    if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("联邦登录票据无效");
+    const sessionId = `${FEDERATED_AUTH_SESSION_PREFIX}${randomUUID()}`, refreshToken = randomBytes(48).toString("base64url");
+    const grant = await this.identity.createFederatedAuthSession(ticket, { id: sessionId,
+      refreshTokenHash: hashOpaqueToken(refreshToken), expiresAt: new Date(Date.now() + this.refreshTtlMs),
+      currentWorkspaceId: null, audience: "operator" });
+    if (grant.session.id !== sessionId || grant.session.userId !== grant.user.id || grant.user.isSaasAdmin
+      || grant.user.tenantId !== grant.tenant.tenantId || this.sessionAudience(grant.session) !== "operator")
+      throw new UnauthorizedException("联邦登录原主体核验失败");
+    return this.buildLoginResponse(grant.user, grant.tenant, sessionId, undefined, refreshToken, false, "operator");
   }
 
   async refresh(input: RefreshSessionRequest, audience: AuthAudience = "operator"): Promise<TLogin> {
@@ -224,7 +256,7 @@ export abstract class AuthSessionService<
     const workspaceId =
       (await this.resolveSessionWorkspaceId(user.id, session.currentWorkspaceId ?? undefined)) ??
       (await this.resolveSessionWorkspaceId(user.id));
-    const sessionId = randomUUID();
+    const sessionId = `${isFederatedAuthSession(session.id) ? FEDERATED_AUTH_SESSION_PREFIX : ""}${randomUUID()}`;
     const refreshToken = randomBytes(48).toString("base64url");
     const scoped = (await this.findWorkspaceScopedUser(user.id, workspaceId)) ?? user;
     // 响应可在写库前计算；令牌中的 sid 只有 rotate 成功创建会话后才会交给客户端。
@@ -307,6 +339,7 @@ export abstract class AuthSessionService<
     needsTenantOnboarding = false,
     audience: AuthAudience = "operator",
     expectedVersion?: number,
+    passwordMode: "login" | "recovery" = "login",
   ): Promise<TLogin> {
     const sessionId = randomUUID();
     const refreshToken = randomBytes(48).toString("base64url");
@@ -326,7 +359,7 @@ export abstract class AuthSessionService<
       expiresAt: new Date(Date.now() + this.refreshTtlMs),
       currentWorkspaceId: workspaceId ?? null,
       audience,
-    }, expectedVersion);
+    }, expectedVersion, passwordMode);
     // 权限必须按解析出的空间重算：成员关系上的角色与数据范围优先于租户级默认值。
     const scoped = (await this.findWorkspaceScopedUser(user.id, workspaceId)) ?? user;
     return this.buildLoginResponse(
@@ -410,8 +443,9 @@ export abstract class AuthSessionService<
     return `${header}.${body}.${signature}`;
   }
 
-  protected sessionAudience(session: { audience?: string | null }): AuthAudience {
-    return session.audience === "staff" ? "staff" : "operator";
+  protected sessionAudience(session: { audience?: string | null }): AuthAudience | undefined {
+    if (session.audience === "staff") return "staff";
+    return session.audience == null || session.audience === "operator" ? "operator" : undefined;
   }
 
   protected verifyAccessToken(token: string): AccessTokenPayload | undefined {

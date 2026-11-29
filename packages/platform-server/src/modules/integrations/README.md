@@ -2,6 +2,28 @@
 
 本模块维护租户共享的第三方配置、服务端凭据、配置修订和连接测试，并提供原短信发送／回执、对象存储签名／HTTP及SMTP/IMAP运输。业务结算、支付执行、通知 outbox、文件 ACL 和原业务事实由实际宿主供给。
 
+## 可选连接器与 Webhook
+
+`@rental-os/core-contracts/connectors` 的 `ConnectorDeclarationSchema` 固定适配身份、版本、原配置权威、协议、操作、结果和 unknown 政策。`@rental-os/platform-server/connectors` 的 `createPlatformConnectors` 只接宿主静态声明；通过 `PlatformConnectorsModule` 暴露 `/api/platform/connectors`，由原当前管理会话两次复权。它复用原第三方目录的字段、配置修订和脱敏摘要，不另存凭据。`last_check_passed` 仅表示该配置上次真实检查成功。
+
+首例 `SMTP_CONNECTOR` 复用 `TenantEmailRuntimeService`、原邀请/通知台账与 `/api/platform/dispatch`；保存和连接检查仍使用上文 `/platform/integrations/email/smtp`。新适配须先在原提供方合同登记字段、在受信宿主装配真实运输及原结果参加者，再给出静态声明。发现不提供任意 send/SQL/HTTP 执行器。文件调用继续原文件 ACL、冻结字节及上传结果；支付继续 `PaymentProviderTransport` 和固定商业/所属 Core 的原金额、幂等及回调账，不能从通用连接器重算或另记资金。
+
+连接错误分为 `configuration_missing`、`runtime_unavailable`、`access_denied`、`rate_limited`、`connection_failed` 和 `result_unknown`。原连接测试保留30秒 CAS 占用；Webhook 接收另用原持久 IP 桶，每分钟120次。运输失败不回显凭据或供应商正文；SMTP DATA 提交后失应答保持 `delivery_uncertain`，Webhook 提交后未知保持 `unknown`，都只核原结果。
+
+公共 selected 宿主明确设置 `connectors` 才挂载目录，并给原唯一邮箱实例注入默认严格的静态网络政策。独占验收或明确的内网部署可通过 `createSmtpNetworkPolicyModule({isolatedEndpoints:[{host,port,addresses,certificateAuthority}]})` 提供最多8个精确端点。连接只用本次核定 IP，证书必须匹配原 Host，STARTTLS/TLS 始终验证；租户输入、CA 文件路径或环境变量不能扩大该政策。普通旧装配不改变原行为。SMTP 标准宿主验证须使用任务独占账号，不能启用转发到真实邮箱。
+
+`@rental-os/platform-server/external-webhooks` 暴露 `createPlatformWebhooks`、`PlatformWebhooksModule`、`withWebhookGuard`/`withWebhookHttpAccess` 和同源 OpenAPI。公共 selected 装配的 `webhooks` 依赖同一个 `serviceIdentities`；默认不启外发 worker。`WebhookConnector` 的 `project`、`accept`、`readOriginalResult` 只消费原事务、当前服务租约和原动作键。连接器 ID/版本及方向由宿主静态登记，HTTP 不能加载代码。
+
+管理入口 `/api/platform/webhooks` 使用原租户 `system:integration:manage`。创建保存明确服务范围、订阅版本和目标；每次配置发布生成新不可变目标版并关闭，须显式启用。出站只冻结原事件引用；租户锁、原事件事实确认、同键去重、规则实例及 Webhook 交接同一事务，失败整体回滚。迟到/断序/不支持版本留 `manual`，不按正常事件派发。旧积压不得投向新地址。
+
+接收入口 `/api/integrations/webhooks/:id` 要求宿主 `rawBody:true`；POST 签名覆盖原始字节，GET 使用相同原身份签名空正文，只查原回执。头字段为 `x-zelo-key-id/timestamp/delivery-id/event-id/connection-id/target-version/signature`，算法见 [同源签名](webhook-signature.ts)：HMAC-SHA256 覆盖格式、上述身份和原文，允许时差300秒，重复/多值或格式不符拒绝。密钥只创建/轮换时展示一次；接收方用 `:id/import-key` 保存发送方一次性密钥，最多保留一把旧钥、过渡不超过600秒。不要把密钥放 URL、配置摘要、日志或归档。
+
+`receive` 只持久化加密报文和稳定动作键，返回 `acceptance:accepted, business:pending`。显式 `receipts/:id/process` 才调用原动作；派发标记先持久提交，再进入原动作事务，失应答后只执行 `readOriginalResult`。`deliveries/:id/reconcile` 只向原目标查询，不重投。2xx 本身不能证明业务成功；只有匹配原投递、事件、回执和动作键的正式结果可改变业务投影。真正撤销服务/对象/结果读权仍拒绝恢复读取。
+
+出站默认仅公开 HTTPS443，每次 DNS 全量校验、连接固定核定 IP、禁止重定向和跨源凭据。受控 HTTP 例外仅通过宿主静态 `isolatedEndpoints` 指定最多8个精确 origin/IP。每轮最多20条、每租户至多100连接/2000未完成投递；只有明确未提交的运输失败可按原键有限指数退避，最多5次。领取过期只是结果未知，不是可重试证据。
+
+恢复备份须含服务身份/凭据、连接/不可变版本、投递/接收账、原事件与业务收据及 SecretBox 密钥版本。入站报文加密保存；列表不返回正文或业务结果字段。未完成、unknown、manual 和尚需读结果的 accepted 不按 TTL 删除；原事件通过同事务保留接点保留。明确终态保存90天后有界清理，释放后原事件才可按自身规则清理。恢复时关闭 worker/外发，先核原结果；不能只恢复投递表后补发或更换原动作键。
+
 | 阅读入口 | 职责 |
 | --- | --- |
 | [租户 HTTP](tenant-integration.controller.ts)、[政策](integration-http-policy.ts)、[OpenAPI](integration-openapi.ts) | 原目录、保存和测试路径，共用当前租户的 `system:integration:manage` |
