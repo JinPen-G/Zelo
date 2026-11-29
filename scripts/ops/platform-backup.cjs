@@ -181,12 +181,12 @@ async function restore(options, environment = process.env) {
   }
   if (!isDeepStrictEqual(fileInventory(options.files), payload.files)) throw Error('restore_files_mismatch');
   await installation(options.root, raw, environment);
-  // 旧访问/刷新会话按原字段全部撤销；原业务/AI/事件操作账不改，目标密钥另行配新。
-  await mysql.query(config, 'UPDATE auth_sessions SET revokedAt=COALESCE(revokedAt,UTC_TIMESTAMP(3));');
+  // 原账/文件核同后才停用恢复入口；操作/unknown/动作键与SecretBox材料不改，目标网络仍由维护者隔离。
+  const accessIsolation = await mysql.isolateRestoredAccess(config, payload.tables);
   return { format: 'zelo-isolated-restore-1', state: 'restored_pending_application_verification', source,
     backupSha256: options.sha256, pointInTime: payload.pointInTime, elapsedMs: Math.round(performance.now() - started),
     validationMs: Math.round(validatedAt - started), materialRestoreMs: Math.round(performance.now() - validatedAt),
-    originalData: 'matched_before_session_revocation', files: 'byte_matched', sessions: 'revoked',
+    originalData: 'matched_before_access_isolation', files: 'byte_matched', sessions: 'revoked', accessIsolation,
     externalDispatch: 'not_started', originalUnknown: 'preserved_no_replay',
     installation: 'original_ledger_physical_and_account_verified',
     required: ['new_login_and_current_authorization', 'secret_box_decryption',
@@ -216,7 +216,7 @@ node scripts/ops/platform-backup.cjs inspect --input <加密包> --sha256 <固�
 node scripts/ops/platform-backup.cjs restore --root <完全同版归档根> --files <独占空文件根> --input <加密包> --sha256 <固定摘要> --maintenance <批准引用> --isolated
 仅Linux/Node24.13.0/MySQL8.4客户端，零Core公共schema。密钥只从PLATFORM_BACKUP_KEY读取；源/目标连接分别从PLATFORM_BACKUP_DATABASE_URL/PLATFORM_RESTORE_DATABASE_URL读取，不读.env。
 先停止应用写入/worker/外部派发；文件最多4096个/64MiB，SQL最多64MiB，加密包最多192MiB/保留7天。恢复只允许专用空目标，失应答不自动重试。
-恢复后旧会话撤销，应用不自动启动；登录/解密/权限/文件及原结果须继续核对。备份与原SecretBox密钥单独保管。`); return 0;
+恢复后旧会话撤销；已安装的automation暂停、联邦流程/票据作废并停用提供方、Webhook连接停用。应用不自动启动；登录/解密/权限/文件及原结果须继续核对。备份与原SecretBox密钥单独保管。`); return 0;
   }
   try {
     if (process.platform !== 'linux' || process.versions.node !== '24.13.0') throw Error('unsupported_runtime');
