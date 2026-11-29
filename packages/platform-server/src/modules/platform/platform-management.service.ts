@@ -14,6 +14,7 @@ import { PLATFORM_TENANT_SUMMARY_PROJECTION, type LegacyPlatformManagementCompat
 import { PlatformPrincipalAuthority } from "./platform-principal.authority";
 import { managesPlatformTenants, managesTenant, TENANT_ROLE_READ_PERMISSIONS } from "./platform-permissions";
 import { normalizeSecurityBaseline, PLATFORM_SECURITY_TENANT_ID, readPlatformSecurityBaseline, validateSecurityBaseline } from "./platform-security-baseline";
+import { COMMERCE_MEMBER_SEATS, type CommerceMemberSeats } from "../commerce/commerce-seats";
 
 interface ManagementRunOptions {
   memberId?: string;
@@ -25,8 +26,9 @@ export class PlatformManagementService {
   private readonly repository: PlatformManagementRepository;
   private readonly principals: PlatformPrincipalAuthority;
   constructor(@Inject(PLATFORM_AUTH_DATA_STORE) private readonly database: PlatformManagementDatabase,
-    @Optional() @Inject(PLATFORM_TENANT_SUMMARY_PROJECTION) private readonly tenantSummaryProjection?: PlatformTenantSummaryProjection) {
-    this.repository = new PlatformManagementRepository(database);
+    @Optional() @Inject(PLATFORM_TENANT_SUMMARY_PROJECTION) private readonly tenantSummaryProjection?: PlatformTenantSummaryProjection,
+    @Optional() @Inject(COMMERCE_MEMBER_SEATS) private readonly commerceSeats?: CommerceMemberSeats) {
+    this.repository = new PlatformManagementRepository(database, commerceSeats);
     this.principals = new PlatformPrincipalAuthority(this.repository);
   }
 
@@ -231,6 +233,7 @@ export class PlatformManagementService {
       const target = await this.repository.user(tx, id, tenantId);
       if (target.isPlatformAdmin && !user.isPlatformAdmin) throw new ForbiddenException("只有租户管理员可以管理管理员账号");
       await compatibility?.assertUserNotPrivileged(tx, id, tenantId, user);
+      await this.commerceSeats?.beforeMemberWrite(tx, tenantId, { userId: id, account: target.account, active });
       if (selfChange && !active) await beforeSelfRevocation();
       await tx.user.update({ where: { id }, data: { isActive: active } });
       if (!active) await tx.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });

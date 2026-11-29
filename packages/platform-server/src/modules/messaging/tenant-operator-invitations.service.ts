@@ -17,6 +17,7 @@ import { requireMessagingStorage } from "./tenant-messaging-storage";
 
 import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 import type { TenantInvitationAuthority, TenantInvitationDataStore, TenantInvitationSecurity, TenantInvitationTransaction } from "./messaging-store";
+import type { CommerceMemberSeats } from "../commerce/commerce-seats";
 
 const Prisma = { sql: sqltag, TransactionIsolationLevel: { Serializable: "Serializable" as const } };
 
@@ -34,7 +35,8 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
   private readonly publicLimits = new Map<string, { until: number; count: number }>();
   constructor(private readonly prisma: TenantInvitationDataStore<Transaction>, private readonly config: Pick<ConfigService, "get">,
     private readonly platform: TenantInvitationSecurity, private readonly accounts: TenantInvitationAuthority<Transaction>,
-    private readonly integrations: Pick<TenantIntegrationService, "assertEnabledInTransaction">, private readonly emailRuntime: Pick<TenantEmailRuntimeService, "configuration" | "send">) {}
+    private readonly integrations: Pick<TenantIntegrationService, "assertEnabledInTransaction">, private readonly emailRuntime: Pick<TenantEmailRuntimeService, "configuration" | "send">,
+    private readonly commerceSeats?: CommerceMemberSeats) {}
 
   private actor() {
     const identity = getRequestIdentity();
@@ -140,6 +142,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
         const pending = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM tenant_operator_invitations WHERE tenantId = ${actor.tenantId} AND email = ${email} AND status = 'pending' AND expiresAt > ${now} LIMIT 1`);
         if (pending.length) throw new ConflictException("该邮箱已有待接受邀请，不重复发送");
         const verified = await this.accounts.validateOperatorInvitationAccess(tx, actor.tenantId, actor.userId, clean);
+        await this.commerceSeats?.beforeInvitation(tx, actor.tenantId, email);
         await this.integrations.assertEnabledInTransaction(tx, actor.tenantId, "email", "smtp", { requireDefault: true, configRevision: config.revision });
         const access: AccessSnapshot = { organizationId: clean.organizationId, roleIds: clean.roleIds, workspaceAccesses: clean.workspaceAccesses,
           ...verified, tenantName: tenant.name };
@@ -153,6 +156,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
             renderedHtml: preview.html, sender: String(config.settings.fromEmail), templateVersion: OPERATOR_INVITATION_TEMPLATE_VERSION }, createdAt: now } });
         await tx.$executeRaw(Prisma.sql`INSERT INTO tenant_operator_invitations (id, tenantId, email, displayName, tokenHash, idempotencyKey, requestHash, invitedBy, accessSnapshot, dispatchId, status, expiresAt, createdAt, updatedAt)
           VALUES (${id}, ${actor.tenantId}, ${email}, ${clean.displayName}, ${sha(token)}, ${input.idempotencyKey}, ${requestHash}, ${actor.userId}, ${JSON.stringify(access)}, ${dispatchId}, 'pending', ${expiresAt}, ${now}, ${now})`);
+        await this.commerceSeats?.invitationCreated(tx, actor.tenantId, id, now);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       if (isPrismaKnownRequestError(error) && ["P2002", "P2034"].includes(error.code)) throw new ConflictException("账号或邀请已变化，请核对原记录");
@@ -256,6 +260,8 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
         if (!locked || locked.status !== "pending" || locked.expiresAt <= new Date()) throw new ConflictException("邀请已使用、到期或撤回");
         if (await this.existingAccount(row.tenantId, row.email, tx)) throw new ConflictException("该邮箱已有账号，无需接受邀请");
         const access = snapshot(locked);
+        // 沿同一有效预留转正式成员；原账号参加者也会在实际创建前核验，不另扣一席。
+        await this.commerceSeats?.beforeMemberWrite(tx, row.tenantId, { account: locked.email, active: true });
         const userId = await this.accounts.acceptOperatorInvitationInTransaction(tx, row.tenantId, locked.invitedBy, {
           account: locked.email, displayName, organizationId: access.organizationId, roleIds: access.roleIds,
           workspaceAccesses: access.workspaceAccesses, isActive: true }, passwordHash);

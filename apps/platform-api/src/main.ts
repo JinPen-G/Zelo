@@ -14,7 +14,7 @@ export async function bootstrapPlatform(select: () => Promise<Type<unknown> | Dy
   const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
   if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) throw new Error("TRUST_PROXY_HOPS 须为非负整数");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("API_PORT必须为1-65535的整数");
-  const app = await NestFactory.create(await select());
+  const app = await NestFactory.create(await select(), { rawBody: true });
   try {
     // 只按部署方声明的代理跳数解析客户端地址；缺省不采信转发头。
     if (trustProxyHops > 0) app.getHttpAdapter().getInstance().set("trust proxy", trustProxyHops);

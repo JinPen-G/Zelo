@@ -18,12 +18,14 @@ type Direction = "asc" | "desc";
 
 export interface StoredTenantSubscription {
   id: string; tenantId: string; revision: number; plan: StoredSubscriptionPlan; source: StoredSubscriptionSource;
+  commercePlanVersionId?: string | null; cancelAtPeriodEnd?: boolean;
   startAt: Date | null; endAt: Date | null; serviceTimeZone: string | null; billingAnniversary: Date | null;
   currentAmount: StoredAmount | null; currentCurrency: string | null; currentTaxInclusive: boolean | null;
   sourceReason: string | null; handledAt: Date | null; createdAt: Date; updatedAt: Date;
 }
 export interface StoredSubscriptionSegment {
   id: string; tenantId: string; status: StoredSegmentStatus; plan: StoredSubscriptionPlan; source: StoredSubscriptionSource;
+  commercePlanVersionId?: string | null; cancelAtPeriodEnd?: boolean;
   startAt: Date | null; endAt: Date | null; amount: StoredAmount | null; currency: string | null;
   taxInclusive: boolean | null; billingAnniversary: Date | null; reason: string | null; createdAt: Date;
 }

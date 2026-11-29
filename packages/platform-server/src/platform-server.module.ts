@@ -61,6 +61,12 @@ import { TenantSupportEmailController } from "./modules/messaging/tenant-support
 import { TENANT_OPERATOR_INVITATIONS_HTTP_APPLICATION, TENANT_DISPATCH_HTTP_APPLICATION, TENANT_SUPPORT_EMAIL_HTTP_APPLICATION,
   type TenantMessagingHttpApplications } from "./modules/messaging/tenant-messaging-http.application";
 import { createPublicMessagingApplications, type PublicMessagingDatabase } from "./platform-messaging";
+import { COMMERCE_MEMBER_SEATS, CommerceSeats } from "./modules/commerce/commerce-seats";
+import { createPlatformCommerce, PLATFORM_COMMERCE } from "./modules/commerce/commerce-runtime";
+import { CommerceUsage, type CommerceUsageAuthority, type CommerceServiceIdentityAuthority } from "./modules/commerce/commerce-usage";
+import { memberInvitationUsageAuthority } from "./modules/commerce/commerce-membership-usage";
+import type { CommerceDatabase } from "./modules/commerce/commerce-store";
+import { CommercePublicController, CommerceTenantController, CommerceOperatorController } from "./modules/commerce/commerce.controller";
 
 const PUBLIC_MESSAGING_APPLICATIONS = Symbol("platform.messaging.public-applications");
 const HOST_APPLICATIONS = Symbol("platform.host-applications");
@@ -106,6 +112,9 @@ export type PlatformDatabase = PlatformAuthDataStore & PlatformAppearanceDataSto
 export class PlatformServerModule {
   static register<Dependencies extends unknown[]>(options: { imports?: ModuleMetadata["imports"]; inject?: FactoryProvider["inject"];
     useFactory: (...args: Dependencies) => PlatformDatabase | Promise<PlatformDatabase>;
+    /** 受控源码显式装配；自助开关还须经营配置明确启用，默认不开放生产收费。 */
+    commerce?: { allowSelfService: boolean; allowLocalHttp: boolean;
+      usageAuthorities?: readonly CommerceUsageAuthority[]; serviceIdentityAuthorities?: readonly CommerceServiceIdentityAuthority[] };
     coreHttp?: RegisteredCoreHttpAccess;
     /** 受控宿主源码提供的 Core 页面偏好范围；不从请求或任意客户端 scope 建登记。 */
     filterPresetContributions?: readonly PlatformFilterPresetContribution[];
@@ -164,7 +173,8 @@ export class PlatformServerModule {
       controllers: [AuthSessionController, TenantAppearanceProfileController, AccountAppearanceController, PlatformHealthController, PlatformOpenApiController, PlatformManagementController,
         TenantSubscriptionController, PlatformSubscriptionController, TenantIntegrationController, OfficialCalendarSourceController, PlatformToolsController,
         PlatformFilterPresetController, PublicDemoRequestController, PlatformDemoRequestController,
-        TenantOperatorInvitationsController, AcceptTenantOperatorInvitationController, TenantDispatchController, TenantSupportEmailController],
+        TenantOperatorInvitationsController, AcceptTenantOperatorInvitationController, TenantDispatchController, TenantSupportEmailController,
+        ...(options.commerce ? [CommercePublicController, CommerceTenantController, CommerceOperatorController] : [])],
       providers: [
         { provide: PLATFORM_AUTH_DATA_STORE, inject: options.inject ?? [], useFactory: options.useFactory },
         { provide: PLATFORM_FILTER_PRESET_CONTRIBUTIONS, useValue: options.filterPresetContributions ?? [] },
@@ -172,8 +182,16 @@ export class PlatformServerModule {
         { provide: PLATFORM_SUBSCRIPTION_DATA_STORE, useExisting: PLATFORM_AUTH_DATA_STORE },
         { provide: OFFICIAL_CALENDAR_DATA_STORE, useExisting: PLATFORM_AUTH_DATA_STORE },
         ...applications,
+        ...(options.commerce ? [
+          { provide: COMMERCE_MEMBER_SEATS, useFactory: () => new CommerceSeats(new CommerceUsage(
+            [memberInvitationUsageAuthority(), ...(options.commerce!.usageAuthorities ?? [])], options.commerce!.serviceIdentityAuthorities)) },
+          { provide: PLATFORM_COMMERCE, inject: [PLATFORM_AUTH_DATA_STORE, SecretBox, SubscriptionService, COMMERCE_MEMBER_SEATS],
+            useFactory: (database: CommerceDatabase & SqlRateLimitStore, secrets: SecretBox, subscriptions: SubscriptionService, seats: CommerceSeats) =>
+              createPlatformCommerce({ database, secrets, subscriptions, seats, ...options.commerce! }) }
+        ] : []),
         { provide: PUBLIC_MESSAGING_APPLICATIONS,
-          inject: [PLATFORM_AUTH_DATA_STORE, ConfigService, TenantIntegrationService, TenantEmailRuntimeService, PlatformOperationLogService],
+          inject: [PLATFORM_AUTH_DATA_STORE, ConfigService, TenantIntegrationService, TenantEmailRuntimeService, PlatformOperationLogService,
+            ...(options.commerce ? [COMMERCE_MEMBER_SEATS] : [])],
           useFactory: createPublicMessagingApplications },
         { provide: TENANT_OPERATOR_INVITATIONS_HTTP_APPLICATION, inject: [PUBLIC_MESSAGING_APPLICATIONS],
           useFactory: (applications: TenantMessagingHttpApplications) => applications.invitations },
@@ -189,7 +207,7 @@ export class PlatformServerModule {
         { provide: OFFICIAL_CALENDAR_APPLICATION, useExisting: OfficialCalendarSourceService },
         { provide: OFFICIAL_CALENDAR_SOURCE_READER, inject: [OfficialCalendarSourceService], useFactory: createOfficialCalendarSourceReader },
         { provide: AUTH_HTTP_APPLICATION, useExisting: PlatformAuthService },
-        { provide: PLATFORM_OPENAPI_DOCUMENT, useValue: options.openApiDocument ?? createPlatformOpenApi({ filterPresetContributions: options.filterPresetContributions }) },
+        { provide: PLATFORM_OPENAPI_DOCUMENT, useValue: options.openApiDocument ?? createPlatformOpenApi({ filterPresetContributions: options.filterPresetContributions, commerce: !!options.commerce }) },
         ...(options.coreHttp ? [{ provide: REGISTERED_CORE_HTTP_ACCESS, useValue: options.coreHttp }] : []),
         ...(options.coreHttpProvider ? [{ ...options.coreHttpProvider, provide: REGISTERED_CORE_HTTP_ACCESS }] : []),
         options.guardProvider ? { ...options.guardProvider, provide: APP_GUARD }
@@ -201,6 +219,6 @@ export class PlatformServerModule {
         OfficialCalendarSourceService, OFFICIAL_CALENDAR_APPLICATION, OFFICIAL_CALENDAR_SOURCE_READER,
         TENANT_OPERATOR_INVITATIONS_HTTP_APPLICATION, TENANT_DISPATCH_HTTP_APPLICATION, TENANT_SUPPORT_EMAIL_HTTP_APPLICATION,
         PLATFORM_AUTH_DATA_STORE, PLATFORM_APPEARANCE_DATA_STORE, PLATFORM_SUBSCRIPTION_DATA_STORE, INTEGRATION_DATA_STORE,
-        OFFICIAL_CALENDAR_DATA_STORE] };
+        OFFICIAL_CALENDAR_DATA_STORE, ...(options.commerce ? [PLATFORM_COMMERCE, COMMERCE_MEMBER_SEATS] : [])] };
   }
 }
