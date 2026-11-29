@@ -608,7 +608,7 @@ jobs:
           curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --max-time 5 http://127.0.0.1:9515/status -o "$task/tickets-ai-browser-status.json"
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
+          import { readFileSync, writeFileSync } from 'node:fs';
           import { resolve } from 'node:path';
           const root = resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR), state = JSON.parse(readFileSync(resolve(root, 'tickets-ai-browser.json')));
           const redact = value => { let text = String(value ?? ''); for (const secret of [state.token, state.password, process.env.AUTH_TOKEN_SECRET,
@@ -616,7 +616,9 @@ jobs:
           async function driver(path, data, method = data === undefined ? 'GET' : 'POST') {
             const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
               ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(30000) });
-            const { value } = await response.json(); assert(response.ok && !value?.error, `浏览器 ${path}: ${redact(value?.message)}`); return value;
+            const { value } = await response.json();
+            if (!response.ok || value?.error) throw Object.assign(Error(`浏览器 ${path}: ${redact(value?.message)}`), { code: value?.error });
+            return value;
           }
           const browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome', 'goog:chromeOptions': { args: [
             '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1440,1000', '--lang=zh-CN', '--disable-background-networking',
@@ -633,17 +635,30 @@ jobs:
             await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text });
           }
           async function click(label) {
-            const element = await waitFor(async () => {
-              const buttons = await dom('return [...document.querySelectorAll("button")].filter(e => e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && !e.disabled && e.getAttribute("aria-disabled") !== "true")');
-              for (const button of buttons) if (await driver(`${session}/element/${button['element-6066-11e4-a52e-4f735466cecf']}/computedlabel`) === label) return button;
+            await waitFor(async () => {
+              try {
+                const buttons = await dom('return [...document.querySelectorAll("button")].filter(e => !e.closest("[inert],[aria-hidden=true]") && e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && !e.disabled && e.getAttribute("aria-disabled") !== "true")');
+                for (const button of buttons) {
+                  const path = `${session}/element/${button['element-6066-11e4-a52e-4f735466cecf']}`;
+                  if (await driver(path + '/computedlabel') !== label) continue;
+                  // 原确认控件在原位伸缩；滚到实际可见区域并核命中，不能强制点击穿透浮层。
+                  if (!await dom('const e=arguments[0]; e.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"}); const r=e.getBoundingClientRect(), x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2, y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2; return r.width>0 && r.height>0 && e.contains(document.elementFromPoint(x,y))', button)) continue;
+                  await driver(path + '/click', {}); return true;
+                }
+              } catch (error) {
+                // 仅WebDriver明确未派发的失效引用/遮挡可重新定位；运输失应答不重发。
+                if (!['stale element reference', 'element click intercepted'].includes(error.code)) throw error;
+              }
             }, label);
-            await driver(`${session}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
           }
           const text = label => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', label), label);
           try {
             await driver(session + '/url', { url: 'http://127.0.0.1:5193/login' });
             await fill('#tenantCode', 'ai-tickets-one'); await fill('#account', state.account); await fill('#password', state.password);
             await click('进入工作台'); await waitFor(() => dom('return location.pathname !== "/login"'), '登录完成');
+            // 本job明确只开通一天，原到期提醒会覆盖正文；沿其公开关闭按钮处理，不隐藏浮层或改订阅依据。
+            await text('请联系租户管理员处理续费'); await click('关闭提醒');
+            await waitFor(() => dom('return !document.querySelector(".subscription-reminder")'), '原到期提醒已关闭');
             // 沿服务端已核原引用恢复页面；当前政策已变化，入口可用不能覆盖原Task的拒绝。
             await dom('sessionStorage.setItem(arguments[0], JSON.stringify(arguments[1]))', state.limited.journalKey, state.limited.journal);
             await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.limited.ticketId });
@@ -662,7 +677,9 @@ jobs:
             await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.ticketId });
             await text('页面批准与执行'); await click('准备开始处理'); await text('原工单已读取'); await click('创建工单任务');
             await click('准备批准提案'); await text('批准内容：开始处理'); await text('来自原工单的批准事实');
-            await click('批准原提案'); await click('确认'); await text('已批准，尚未执行');
+            await click('批准原提案'); await text('确认以上工单、版本与开始处理动作？');
+            writeFileSync(resolve(root, 'tickets-ai-approval.png'), Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            await click('确认'); await text('已批准，尚未执行');
             const detail = async () => {
               const response = await fetch('http://127.0.0.1:5193/api/cores/example-tickets/tickets/' + state.ticketId,
                 { headers: { Authorization: 'Bearer ' + state.token } }); assert.equal(response.status, 200); return (await response.json()).data;
@@ -672,6 +689,7 @@ jobs:
             assert.equal((await detail()).state, 'in_progress'); assert.equal((await detail()).revision, 3);
             await driver(session + '/refresh', {}); await text('工单已开始处理');
             assert.equal((await detail()).revision, 3);
+            writeFileSync(resolve(root, 'tickets-ai-result.png'), Buffer.from(await driver(session + '/screenshot'), 'base64'));
             console.log('Chrome真实页面：登录、事实准备、任务、原提案、人类批准、明确执行、原收据与刷新回读通过；同库工单修订保持3');
           } catch (error) {
             try { console.error(redact(await dom('return document.body.innerText'))); } catch {}
@@ -843,12 +861,14 @@ jobs:
           } catch (error) { console.error('公共Agent阶段：' + stage); throw error; }
           finally { if (session) await driver(session, undefined, 'DELETE'); }
           NODE
-      - name: 保留公共工作台必要页面证据
+      - name: 保留公共工作台与工单必要页面证据
         if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: public-agent-browser
-          path: ${{ env.CI_DIR }}/public-agent-*.png
+          path: |
+            ${{ env.CI_DIR }}/public-agent-*.png
+            ${{ env.CI_DIR }}/tickets-ai-*.png
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
