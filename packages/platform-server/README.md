@@ -67,6 +67,8 @@ const platform = PlatformServerModule.register({
 
 所选宿主需要等待 Guard 的在途工作时，可通过 `PlatformServerModule.register` 的可选 `guardProvider` 提供受控 `FactoryProvider<CanActivate>`，注入同一个原 `PlatformAuthGuard` 并包装其调用。它只决定宿主如何等待原请求，不从 Core 清单或请求登记认证代码，也不复制权限逻辑。未提供时仍直接 `useExisting: PlatformAuthGuard`；已有 `applicationsProvider` 供给的同一真实 Guard 保持。[公共接点](src/platform-server.module.ts) · [单工单实际消费者](../../apps/example-tickets-api/src/app.module.ts) · [完整请求排空](../../apps/example-tickets-api/src/lifecycle.ts)
 
+企业OIDC/SAML从 `/federation` [显式选装](src/modules/federation/README.md)。`PlatformServerModule.register({ authSessionExtension: { inject, useFactory, provide } })` 将受信静态工厂的同一参加者注入唯一 `PlatformAuthenticationRepository(database, extension)`；依赖从原 `imports` 解析，不能由HTTP配置替换代码。该选项与完整 `applicationsProvider` 互斥；完整宿主须自行提供已正确接线的同一Auth组合。缺省不装配协议入口或查询联邦表；显式配置缺失时启动拒绝。原会话来源标记在选装关闭后仍被认证/刷新入口拒绝，不能退回普通密码会话。普通密码、失败保护、JWT签发和原refresh原子消费保持。
+
 公共邀请、寄件和客服邮件也由本模块装配到同一数据库与邮件运行时。默认 [成员邀请权威](src/modules/platform/platform-member-invitation.authority.ts)只授普通租户角色和有效组织，显式接受空业务范围；账号、角色、审计与一次性凭证在原接受事务中提交。Core 使用权另行分配，原 Rental 邀请继续原经营空间规则。HTTP、DTO 与 OpenAPI 从同一消息声明产生，查重、预览和 `inspect` 明确为读取。[接口与接入](src/modules/messaging/README.md)
 
 登录、刷新与改密沿原认证算法。刷新旧会话的撤销与新会话创建同事务。本人改密在原事务匹配已校验的密码哈希与令牌版本，冲突返回 409，密码、状态、版本递增及旧会话撤销共同提交或回滚。本次提交版本作为私有认证回执，替代会话创建在自身事务锁定用户行并精确匹配该版本，后续改密或重置会使旧回执失效。原组合的 demo 数据源在既有会话撤销入口推进私有版本，历史记录省略版本时从 1 开始，改密回执在首次等待前固定。租户外观权限沿 `system:integration:manage`，本人外观仅取当前签名主体。SaaS 身份不能借公共设置接口代替租户操作。旧品牌读取由 Rental 组合另外注入，公共服务不查询客户端业务表。[改密与会话围栏](src/modules/platform/platform-identity.repository.ts) · [共用认证调用](src/modules/auth/auth-session.service.ts) · [原组合适配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts)

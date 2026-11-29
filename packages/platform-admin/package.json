@@ -248,6 +248,7 @@
     "./platform-settings/official-calendar-dates": "./src/features/platform-settings/official-calendar-dates.ts",
     "./business-components": "./src/business-components/index.ts",
     "./automation": "./src/features/automation/index.ts",
+    "./external-integrations": "./src/features/external-integrations/index.ts",
     "./commerce": "./src/features/commerce/index.ts"
   },
   "scripts": {
@@ -314,6 +315,9 @@
       ],
       "automation": [
         "src/features/automation/index.ts"
+      ],
+      "external-integrations": [
+        "src/features/external-integrations/index.ts"
       ],
       "commerce": [
         "src/features/commerce/index.ts"

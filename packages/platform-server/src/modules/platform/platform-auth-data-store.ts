@@ -1,6 +1,10 @@
 /** 认证私有存储端口，仅包含真实公共身份操作；ORM及业务模型不穿过此边界。 */
 import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
 
+/** 原会话ID中的持久来源标记；关闭选装不能把已签发联邦会话当作普通密码会话。 */
+export const FEDERATED_AUTH_SESSION_PREFIX = "zf1.";
+export const isFederatedAuthSession = (id: string) => id.startsWith(FEDERATED_AUTH_SESSION_PREFIX);
+
 export type StoredPlatformRoleScope = "OPERATOR" | "CAR_SHOP" | "STORE" | "STATION";
 export type StoredPlatformDataScope = "ALL" | "ORGANIZATION" | "STORE" | "OWN";
 export type StoredTenantStatus = "ACTIVE" | "FROZEN" | "DISABLED";
@@ -60,6 +64,23 @@ export interface PlatformAuthTransaction {
   user: PlatformUserStore;
   authSession: PlatformSessionStore;
   $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): PromiseLike<T>;
+}
+/** 选装联邦身份只参加原会话事务，不另行签发JWT或拆开refresh消费与新会话创建。 */
+export interface PlatformFederatedSessionGrant {
+  tenantId: string; userId: string; bindingId: string; bindingRevision: number;
+  providerId: string; providerVersion: number; expiresAt: Date;
+}
+export interface PlatformAuthSessionExtension {
+  assertPassword(transaction: PlatformAuthTransaction, userId: string,
+    audience: "operator" | "staff", mode: "login" | "recovery"): Promise<void>;
+  consumeTicket(transaction: PlatformAuthTransaction, ticket: string): Promise<PlatformFederatedSessionGrant>;
+  associate(transaction: PlatformAuthTransaction, grant: PlatformFederatedSessionGrant,
+    session: PlatformAuthenticationSession): Promise<void>;
+  assertSession(transaction: PlatformAuthTransaction, session: Omit<PlatformAuthenticationSession, "refreshTokenHash">): Promise<void>;
+  /** 只准备有界新会话；associate在原新会话创建后、同一事务提交前调用。 */
+  rotate(transaction: PlatformAuthTransaction, previous: PlatformAuthenticationSession,
+    next: NewPlatformAuthenticationSession): Promise<{ input: NewPlatformAuthenticationSession;
+      associate(session: PlatformAuthenticationSession): Promise<void> }>;
 }
 export interface PlatformAuthDataStore extends PlatformAuthTransaction {
   tenant: { findUnique(query: { where: { id?: string; code?: string } }): PromiseLike<StoredPlatformTenant | null> };

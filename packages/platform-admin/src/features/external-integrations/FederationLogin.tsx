@@ -1,0 +1,87 @@
+/** 原浏览器会话的选装联邦呈现。协议回调仅触发显式同源exchange，失败不回退密码、不自动重派。 */
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import type { LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
+import type { FederationBrowserStart, FederationDiscovery } from "@rental-os/platform-contracts/federation";
+import { ActionButton, Alert, Button, Form, Input, Result, SaveButton } from "../../components/ui";
+import { PageHeading, QueryState } from "../../shell";
+import { resolveAdminBrandName } from "../../app/branding";
+import { createExternalIntegrationsApi, useExternalIntegrationsApi } from "./client";
+import { useAdminRuntime, useAdminSession, type createBrowserAdminSession } from "../../runtime";
+import { CommandError, useExternalCommand, useExternalText } from "./shared";
+import styles from "./ExternalIntegrations.module.css";
+
+export interface FederationLoginPageProps {
+  session: ReturnType<typeof createBrowserAdminSession>;
+  tenantCode?: string; brandName: string; onSignedIn(result: PlatformLoginResponse): void;
+}
+/** URL仅来自已登记服务端协议开始响应；不读取query/claim提供的跳转。 */
+export function continueFederation(start: FederationBrowserStart) {
+  const target = new URL(start.redirect);
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(target.hostname);
+  if (target.username || target.password || !(target.protocol === "https:" || target.protocol === "http:" && local)) throw new Error("federation_redirect_rejected");
+  window.location.assign(target.href);
+}
+export function FederationLoginPage({ session, tenantCode, brandName, onSignedIn }: FederationLoginPageProps) {
+  const text = useExternalText(), command = useExternalCommand(false), navigate = useNavigate(), location = useLocation();
+  const api = createExternalIntegrationsApi(session.runtime.request), callback = new URLSearchParams(location.search).get("federation");
+  const [form] = Form.useForm<{ tenantCode: string }>(), [recoveryForm] = Form.useForm<LoginRequest>();
+  const [discovery, setDiscovery] = useState<{ tenantCode: string; providers: FederationDiscovery }>(), [recovery, setRecovery] = useState(false);
+  const attempt = useRef(new AbortController());
+  useEffect(() => { attempt.current = new AbortController(); return () => attempt.current.abort(); }, []);
+  if (!session.federation) return <Result status="403" title={text("当前宿主未启用企业登录会话", "Enterprise sign-in is not enabled for this host")} />;
+  const signIn = (work: () => Promise<PlatformLoginResponse>) => command.run(async () => {
+    const result = await work(); if (!attempt.current.signal.aborted) onSignedIn(result); return result;
+  });
+  return <div className={styles.loginStage}><main className={`${styles.login} ${styles.stack}`}>
+    <h1>{brandName} · {text("企业登录", "Enterprise sign-in")}</h1><CommandError value={command.error} />
+    {callback === "complete" ? <><p>{text("身份提供方已返回，请完成本地登录。", "Your identity provider returned. Complete your local sign-in.")}</p>
+      <ActionButton label={text("完成登录", "Complete sign-in")} disabled={command.locked} onAction={() => signIn(() => session.federation!.exchange(attempt.current.signal))} /></>
+      : callback === "bound" ? <><Alert type="success" title={text("外部身份已绑定到原账号", "External identity bound to your existing account")} />
+        <Button onClick={() => navigate("/settings/enterprise-login", { replace: true })}>{text("返回账号", "Return to account")}</Button></>
+      : recovery ? <><Alert type="info" title={text("仅限明确登记的维护者", "Registered maintainers only")}
+        description={text("使用原本地密码，成功与失败均沿原认证审计。", "Use your original local password. The original authentication audit applies.")} />
+        <Form name="federation-recovery" form={recoveryForm} layout="vertical" disabled={command.locked} initialValues={{ tenantCode }}
+          onFinish={values => { void signIn(() => session.federation!.recover(values, attempt.current.signal)).catch(() => undefined); }}>
+          <Form.Item name="tenantCode" label={text("租户编码", "Tenant code")} rules={[{ required: true }]}><Input disabled={Boolean(tenantCode)} autoComplete="organization" /></Form.Item>
+          <Form.Item name="account" label={text("维护者账号", "Maintainer account")} rules={[{ required: true }]}><Input autoComplete="username" /></Form.Item>
+          <Form.Item name="password" label={text("原密码", "Original password")} rules={[{ required: true }]}><Input.Password autoComplete="current-password" /></Form.Item>
+          <SaveButton form={recoveryForm} label={text("显式恢复登录", "Recover sign-in")} pending={command.busy} disabled={command.uncertain}
+            onSave={values => signIn(() => session.federation!.recover(values, attempt.current.signal))} />
+        </Form></>
+      : <><Form name="federation-discovery" form={form} layout="vertical" disabled={command.locked} initialValues={{ tenantCode }}
+          onValuesChange={() => setDiscovery(undefined)} onFinish={values => { void command.run(() => api.discoverFederation(values.tenantCode),
+            providers => setDiscovery({ tenantCode: values.tenantCode, providers })).catch(() => undefined); }}>
+          <Form.Item name="tenantCode" label={text("租户编码", "Tenant code")} rules={[{ required: true, pattern: /^[a-zA-Z0-9_-]+$/u }]}><Input disabled={Boolean(tenantCode)} maxLength={100} /></Form.Item>
+          <SaveButton form={form} label={text("查找企业登录", "Find enterprise sign-in")} pending={command.busy} disabled={command.uncertain}
+            onSave={values => command.run(() => api.discoverFederation(values.tenantCode), providers => setDiscovery({ tenantCode: values.tenantCode, providers }))} />
+        </Form>
+        {discovery && <section className={styles.stack} aria-label={text("可用登录方式", "Available sign-in methods")}>
+          {!discovery.providers.items.length && <Alert type="info" title={text("未找到可用企业登录，请联系租户管理员。", "No enterprise sign-in is available. Contact your tenant administrator.")} />}
+          {discovery.providers.items.map(provider => <ActionButton key={provider.id} variant="secondary" label={`${provider.name} · ${provider.protocol.toUpperCase()}`}
+            disabled={command.locked} onAction={() => command.run(() => api.startFederation(discovery.tenantCode, provider.id), continueFederation)} />)}
+        </section>}</>}
+    <div className={styles.actions}>
+      {!callback && <Button disabled={command.busy} onClick={() => setRecovery(value => !value)}>{text(recovery ? "企业登录" : "维护者恢复", recovery ? "Enterprise sign-in" : "Maintainer recovery")}</Button>}
+      <Button disabled={command.busy} onClick={() => navigate(`${tenantCode ? `/login/${encodeURIComponent(tenantCode)}` : "/login"}?method=password`)}>{text("本地密码入口", "Local password sign-in")}</Button>
+    </div><p className={styles.note}>{text("首次使用须先由原账号明确绑定，邮箱相同不会自动合并。", "First use requires an explicit binding from your existing account. Matching email addresses never merge accounts.")}</p>
+  </main></div>;
+}
+export function EnterpriseAccountPage() {
+  const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), session = useAdminSession(), command = useExternalCommand(false);
+  const permitted = session.sessionVerified && session.user && !session.user.isSaasAdmin;
+  const providers = useQuery({ queryKey: ["external", runtime.currentSessionEpoch(), "my-federation"], enabled: Boolean(permitted && session.tenant?.tenantCode),
+    queryFn: () => api.discoverFederation(session.tenant!.tenantCode), retry: false, meta: { liveRefresh: false } });
+  if (!permitted) return <Result status="403" title={text("请使用本租户成员账号", "Use your tenant member account")} />;
+  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("企业登录绑定", "Enterprise sign-in binding")} /><CommandError value={command.error} />
+    <p>{text("绑定当前账号：", "Bind current account: ")}{session.user?.displayName ?? session.user?.id}</p>
+    <p className={styles.note}>{text("继续后需在可信提供方验证本人；外部角色不改变本地权限。", "Continue to verify your identity with the trusted provider. External roles do not change your local permissions.")}</p>
+    <QueryState loading={providers.isPending} error={providers.error} onRetry={() => providers.refetch()}>
+      {!providers.data?.items.length && <Alert type="info" title={text("管理员尚未启用企业登录", "Your administrator has not enabled enterprise sign-in")} />}
+      {providers.data?.items.map(provider => <ActionButton key={provider.id} variant="secondary" disabled={command.locked}
+        label={text("验证并绑定", "Verify and bind") + ` · ${provider.name} (${provider.protocol.toUpperCase()})`}
+        onAction={() => command.run(() => api.startBinding(provider.id), continueFederation)} />)}
+    </QueryState>
+  </div>;
+}

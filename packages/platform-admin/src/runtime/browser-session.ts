@@ -10,12 +10,13 @@ interface BrowserSessionSnapshot extends AdminSessionSnapshot {
   verificationError?: unknown;
 }
 
-export function createBrowserAdminSession({ baseURL, storageKey }: { baseURL: string; storageKey: string }) {
+export function createBrowserAdminSession({ baseURL, storageKey, federation = false }: { baseURL: string; storageKey: string; federation?: boolean }) {
   const accessKey = `${storageKey}:access`, refreshKey = `${storageKey}:refresh`;
   let state: BrowserSessionSnapshot = { ready: false, sessionVerified: false };
   const listeners = new Set<() => void>();
   const queries = createAdminSessionQueries(() => Boolean(localStorage.getItem(accessKey)));
   let verification: Promise<void> | undefined;
+  let disposed = false, federatedAttempt: Promise<PlatformLoginResponse> | undefined;
   const emit = (next: BrowserSessionSnapshot) => { state = next; for (const listener of listeners) listener(); };
   const token = () => localStorage.getItem(accessKey) ?? undefined;
   const refreshToken = () => localStorage.getItem(refreshKey) ?? undefined;
@@ -83,6 +84,35 @@ export function createBrowserAdminSession({ baseURL, storageKey }: { baseURL: st
     const pending = original ? transport.revokeSession(original) : Promise.resolve();
     clear(); await pending;
   }
+  /** 仅固定同源联邦入口可交原Auth回执；不接受页面提供的token或任意登录URL。
+   * 原request在epoch变化时先丢响应，此处保留成功回执以撤销迟到孤儿，绝不写入新身份。 */
+  function federationLogin(path: "/auth/federation/exchange" | "/auth/federation/recovery", input: unknown, signal?: AbortSignal) {
+    if (disposed || !federation) return Promise.reject(new Error("federation_not_enabled"));
+    if (signal?.aborted) return Promise.reject(new DOMException("联邦操作已取消", "AbortError"));
+    const api = new URL(baseURL, window.location.href);
+    if (api.origin !== window.location.origin || api.username || api.password || api.search || api.hash
+      || api.pathname.replace(/\/$/u, "") !== "/api") return Promise.reject(new Error("federation_requires_same_origin_api"));
+    if (federatedAttempt) return federatedAttempt;
+    const epoch = queries.currentSessionEpoch(), access = token(), refresh = refreshToken();
+    const pending = (async () => {
+      // 不绑定会话AbortSignal：退出仍须接收可得的原响应并撤销它；网络失应答保持unknown。
+      const response = await transport.http.request<{ data: PlatformLoginResponse }>({ url: `${api.href.replace(/\/$/u, "")}${path}`,
+        method: "post", data: input, withCredentials: true, signal: new AbortController().signal,
+        ...({ _authRetry: true } as object) });
+      const result = response.data.data;
+      if (disposed || signal?.aborted || epoch !== queries.currentSessionEpoch() || access !== token() || refresh !== refreshToken()) {
+        if (typeof result?.refreshToken === "string" && result.refreshToken) await transport.revokeSession(result.refreshToken);
+        throw new DOMException("联邦响应已失效，原会话未采用此身份", "AbortError");
+      }
+      if (!result?.accessToken || !result.refreshToken || !result.user || !result.tenant) {
+        if (typeof result?.refreshToken === "string" && result.refreshToken) await transport.revokeSession(result.refreshToken);
+        throw new Error("federation_session_response_invalid");
+      }
+      queries.clearSessionQueryCache(); accept(result, result); return result;
+    })();
+    const attempt = pending.finally(() => { if (federatedAttempt === attempt) federatedAttempt = undefined; });
+    federatedAttempt = attempt; return attempt;
+  }
   function stored(event: StorageEvent) {
     if (event.key !== null && event.key !== accessKey && event.key !== refreshKey) return;
     queries.clearSessionQueryCache(); verification = undefined;
@@ -97,5 +127,9 @@ export function createBrowserAdminSession({ baseURL, storageKey }: { baseURL: st
   window.addEventListener("storage", stored);
   return { apiBaseURL: baseURL, runtime, ...queries, getSnapshot: () => state, subscribe: runtime.subscribe,
     bootstrap, login, changePassword, signOut, invalidateBusinessScope,
-    dispose() { window.removeEventListener("storage", stored); queries.clearSessionQueryCache(); listeners.clear(); } };
+    federation: federation ? {
+      exchange: (signal?: AbortSignal) => federationLogin("/auth/federation/exchange", {}, signal),
+      recover: (input: LoginRequest, signal?: AbortSignal) => federationLogin("/auth/federation/recovery", input, signal)
+    } : undefined,
+    dispose() { disposed = true; window.removeEventListener("storage", stored); queries.clearSessionQueryCache(); listeners.clear(); } };
 }

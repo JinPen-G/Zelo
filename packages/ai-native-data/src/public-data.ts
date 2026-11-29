@@ -14,7 +14,7 @@ export const PUBLIC_AI_DATA_FILES = [
   { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
 ] as const;
 export const PUBLIC_AI_DATA_PREREQUISITES = {
-  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.14" }, cores: []
+  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.15" }, cores: []
 } as const;
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const materialHash = hash(JSON.stringify(PUBLIC_AI_DATA_FILES));
