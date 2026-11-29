@@ -14,6 +14,7 @@ import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
 import { PlatformApplicationLifecycle } from "./lifecycle";
 import { selectInstallation, observeInstallationInTransaction } from "./installation";
 import { Prisma } from "../generated/client";
+import { DIAGNOSTIC_TRANSACTION_OPTIONS, readDiagnosticRuntimeSettings } from "./diagnostic-settings";
 
 const actions = ["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany", "create", "createMany",
   "update", "updateMany", "upsert", "delete", "deleteMany", "aggregate", "count", "groupBy", "queryRaw", "executeRaw", "runCommandRaw"];
@@ -67,9 +68,10 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
         const version = JSON.parse(readFileSync(resolve(__dirname, "../../../package.json"), "utf8")).version;
         return new PlatformDiagnosticsApplication<Prisma.TransactionClient>({ recorder, principals,
           source: { version: /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(version) ? version : null, commit: null, selectionSha256: null },
+          runtimeSettings: readDiagnosticRuntimeSettings(process.env.DATABASE_URL, selectedHost),
           transaction: work => recorder.transaction({ kind: "transaction", tenantId: principals.current().tenantId, id: randomUUID() },
             "db.transaction", "db.transaction.acquireAndBegin", callback => database.$transaction(callback,
-              { isolationLevel: "RepeatableRead", timeout: 45000 }), work),
+              DIAGNOSTIC_TRANSACTION_OPTIONS), work),
           async readLayers(transaction) {
             const now = () => new Date().toISOString();
             const layers: DiagnosticLayer[] = [{ layer: "liveness", state: "available", reason: "observed", evidence: "process", observedAt: now() },

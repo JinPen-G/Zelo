@@ -16,6 +16,7 @@ export interface PlatformDiagnosticsHost<Tx extends PlatformAuthTransaction> {
   transaction<T>(work: (transaction: Tx) => Promise<T>): Promise<T>;
   principals: PlatformPrincipalAuthority<Tx>;
   source: PlatformDiagnosticSnapshot["source"];
+  runtimeSettings?: PlatformDiagnosticSnapshot["runtimeSettings"];
   /** 只读原来源。未装配/无证据返回缺项；禁止探针发业务动作或初始化数据库。 */
   readLayers(transaction: Tx): Promise<readonly DiagnosticLayer[]>;
 }
@@ -37,6 +38,7 @@ export class PlatformDiagnosticsApplication<Tx extends PlatformAuthTransaction =
       const result: PlatformDiagnosticSnapshot = { format: PLATFORM_DIAGNOSTICS_FORMAT, observedAt: new Date().toISOString(),
         instanceId: this.host.recorder.instanceId, projection: { audience: "maintainer", currentAuthority: "revalidated",
           historicalAccess: false, executionGranted: false }, source: { ...this.host.source }, layers,
+        ...(this.host.runtimeSettings ? { runtimeSettings: structuredClone(this.host.runtimeSettings) } : {}),
         ...this.host.recorder.read({ mode: "maintainer" }, limit) };
       assertPlatformDiagnosticSnapshot(result);
       if (!allowed(await lease.revalidate())) throw new ForbiddenException("诊断返回前维护权限已变化");
