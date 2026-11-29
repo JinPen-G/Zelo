@@ -84,36 +84,49 @@ export class PlatformDiagnosticRecorder {
   }
 
   /** 同一异步调用的耗时与结果观察；不会建立第二次执行。 */
-  async measure<T>(reference: DiagnosticReference, operation: string, execute: () => Promise<T>): Promise<T> {
+  measure<T>(reference: DiagnosticReference, operation: string, execute: () => Promise<T>): Promise<T> {
     if (!this.policy.enabled) return execute();
     if (!this.operations.has(operation)) { this.dropped++; return execute(); }
     const parentId = this.context.getStore()?.correlationId ?? null;
-    const start = performance.now();
-    const work = async () => {
-      let error: DiagnosticError = "none";
-      try { return await execute(); }
-      catch (caught) { error = classifyDiagnosticError(caught); throw caught; }
-      finally {
-        const durationMs = Math.round((performance.now() - start) * 1000) / 1000;
-        const threshold = reference.kind === "query" || reference.kind === "connection_wait" ? this.policy.slowQueryMs
-          : reference.kind === "transaction" ? this.policy.slowTransactionMs : this.policy.slowRequestMs;
-        const slow = durationMs >= threshold;
-        if (slow || error !== "none" || Math.random() < this.policy.sampleRate) {
-          // 采样失败不能覆盖原结果/错误，不能让调用者把诊断故障误认为原操作失败而重发。
-          try { this.append(reference, {
-            correlationId: this.correlate(reference), parentId, kind: reference.kind, operation, observedAt: new Date().toISOString(), durationMs,
-            state: error === "none" ? "succeeded" : error === "denied" ? "rejected"
-              : ["timeout", "dependency", "internal"].includes(error) ? "unknown" : "failed", error, slow,
-            count: null, countCoverage: "not_observed", oldestAgeMs: null
-          }); } catch { this.dropped++; }
-        }
-      }
-    };
-    // 查询/获取连接是叶观察：快速未入样调用不计算HMAC、不建立额外ALS，仍保留原父关联。
+    const work = () => this.time(reference.kind, () => reference, operation, parentId, execute);
     if (reference.kind === "query" || reference.kind === "connection_wait") return work();
     let correlationId: DiagnosticCorrelationId;
     try { correlationId = this.correlate(reference); } catch { this.dropped++; return execute(); }
     return this.context.run({ reference, correlationId }, work);
+  }
+
+  /** 查询是叶观察；只有实际入样时读取原请求作用域并生成关联引用，原next仍只调用一次。 */
+  measureQuery<T>(operation: string, reference: () => Omit<DiagnosticReference, "kind">, execute: () => Promise<T>): Promise<T> {
+    if (!this.policy.enabled) return execute();
+    if (!this.operations.has(operation)) { this.dropped++; return execute(); }
+    return this.time("query", () => ({ ...reference(), kind: "query" }), operation,
+      this.context.getStore()?.correlationId ?? null, execute);
+  }
+
+  private async time<T>(kind: DiagnosticKind, reference: () => DiagnosticReference, operation: string,
+    parentId: DiagnosticCorrelationId | null, execute: () => Promise<T>): Promise<T> {
+    const start = performance.now();
+    let error: DiagnosticError = "none";
+    try { return await execute(); }
+    catch (caught) { error = classifyDiagnosticError(caught); throw caught; }
+    finally {
+      const durationMs = Math.round((performance.now() - start) * 1000) / 1000;
+      const threshold = kind === "query" || kind === "connection_wait" ? this.policy.slowQueryMs
+        : kind === "transaction" ? this.policy.slowTransactionMs : this.policy.slowRequestMs;
+      const slow = durationMs >= threshold;
+      if (slow || error !== "none" || Math.random() < this.policy.sampleRate) {
+        // 采样失败不能覆盖原结果/错误，不能让调用者把诊断故障误认为原操作失败而重发。
+        try {
+          const selected = reference();
+          this.append(selected, {
+            correlationId: this.correlate(selected), parentId, kind, operation, observedAt: new Date().toISOString(), durationMs,
+            state: error === "none" ? "succeeded" : error === "denied" ? "rejected"
+              : ["timeout", "dependency", "internal"].includes(error) ? "unknown" : "failed", error, slow,
+            count: null, countCoverage: "not_observed", oldestAgeMs: null
+          });
+        } catch { this.dropped++; }
+      }
+    }
   }
 
   /** 原 job/event/AI 台账的只读投影；状态必须由原所有者提供，诊断本身不判断重试安全。 */

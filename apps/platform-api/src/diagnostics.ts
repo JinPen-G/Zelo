@@ -1,13 +1,11 @@
 /** 公共宿主的诊断参加者：同一数据库/生命周期和原安装读取器。缺实际组合证据保持未检查。
  * 不读取.env，不建后台worker，不执行迁移/初始化，不解析原SQL或保留查询参数。 */
 import { Module, type DynamicModule, type Type } from "@nestjs/common";
-import { APP_INTERCEPTOR } from "@nestjs/core";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PlatformDiagnosticRecorder, PlatformDiagnosticsApplication, PlatformDiagnosticsModule,
-  PlatformDiagnosticRequestInterceptor, PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS,
-  PLATFORM_DIAGNOSTIC_RECORDER, type PlatformHostDiagnostics } from "@rental-os/platform-server/diagnostics";
+  createPlatformDiagnosticsRuntime, PLATFORM_DIAGNOSTIC_RECORDER } from "@rental-os/platform-server/diagnostics";
 import { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
@@ -46,21 +44,21 @@ class PublicDiagnosticRuntime {}
 export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: boolean, operations: readonly string[] = []) {
   // 调用受信装配时冻结贡献，不接HTTP输入；构造Recorder还核总数/码格式。
   const contributedOperations = [...operations];
-  const runtime: DynamicModule = { module: PublicDiagnosticRuntime, imports: [PlatformDatabaseModule, lifecycleModule],
-    providers: [{ provide: DIAGNOSTIC_RECORDER, inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => {
-      const key = process.env.PLATFORM_DIAGNOSTICS_CORRELATION_KEY;
-      if (key !== undefined && !/^[a-f0-9]{64}$/iu.test(key)) throw new Error("diagnostic_correlation_key_invalid");
-      const recorder = new PlatformDiagnosticRecorder({ operations: [...PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS, ...queryOperations,
-        "db.transaction", "db.transaction.acquireAndBegin", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown", ...contributedOperations], policy: readPolicy(),
-        ...(key ? { correlationKey: Buffer.from(key, "hex") } : {}) });
+  const key = process.env.PLATFORM_DIAGNOSTICS_CORRELATION_KEY;
+  if (key !== undefined && !/^[a-f0-9]{64}$/iu.test(key)) throw new Error("diagnostic_correlation_key_invalid");
+  const bridge = createPlatformDiagnosticsRuntime<[PlatformDatabaseClient]>({ imports: [PlatformDatabaseModule],
+    operations: [...queryOperations, "db.transaction", "db.transaction.acquireAndBegin", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown", ...contributedOperations],
+    policy: readPolicy(), ...(key ? { correlationKey: Buffer.from(key, "hex") } : {}), observeRequests: true,
+    attach: { inject: [PlatformDatabaseClient], useFactory: (recorder, database) => {
       database.attachQueryObservation((model, action, execute) => {
         if (!recorder.policy.enabled) return execute();
         const operation = `db.${model ?? "raw"}.${action}`;
         if (!queryOperations.has(operation)) return execute();
-        return recorder.measure({ kind: "query", tenantId: getRequestIdentity()?.tenantId ?? "system", id: randomUUID() }, operation, execute);
+        return recorder.measureQuery(operation, () => ({ tenantId: getRequestIdentity()?.tenantId ?? "system", id: randomUUID() }), execute);
       });
-      return recorder;
-    } }, { provide: DIAGNOSTIC_APPLICATION, inject: [DIAGNOSTIC_RECORDER, PlatformDatabaseClient, PlatformApplicationLifecycle],
+    } } });
+  const runtime: DynamicModule = { module: PublicDiagnosticRuntime, imports: [bridge.runtime, PlatformDatabaseModule, lifecycleModule],
+    providers: [{ provide: DIAGNOSTIC_APPLICATION, inject: [DIAGNOSTIC_RECORDER, PlatformDatabaseClient, PlatformApplicationLifecycle],
       useFactory: (recorder: PlatformDiagnosticRecorder, database: PlatformDatabaseClient, lifecycle: PlatformApplicationLifecycle) => {
         const users = new PlatformIdentityRepository(database);
         const principals = new PlatformPrincipalAuthority<Prisma.TransactionClient>(users, Date.now, {
@@ -118,11 +116,8 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
             return layers;
           }
         });
-      } }, { provide: APP_INTERCEPTOR, inject: [DIAGNOSTIC_RECORDER],
-        useFactory: (recorder: PlatformDiagnosticRecorder) => new PlatformDiagnosticRequestInterceptor(recorder) }],
-    exports: [DIAGNOSTIC_APPLICATION, DIAGNOSTIC_RECORDER] };
+      } }], exports: [DIAGNOSTIC_APPLICATION] };
   const http = PlatformDiagnosticsModule.register({ imports: [runtime], provider: { provide: DIAGNOSTIC_APPLICATION,
     inject: [DIAGNOSTIC_APPLICATION], useFactory: (application: PlatformDiagnosticsApplication) => application } });
-  const bridge: PlatformHostDiagnostics = Object.freeze({ runtime, recorderToken: PLATFORM_DIAGNOSTIC_RECORDER });
   return { runtime, http, bridge };
 }

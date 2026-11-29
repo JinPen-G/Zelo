@@ -12,6 +12,8 @@
 
 selected宿主通过 `PlatformHostContribution.diagnosticOperations` 贡献有限静态操作码；`modules(platform, diagnostics)` 的第二参数为正式 `PlatformHostDiagnostics`。消费模块 `imports: [platform, diagnostics.runtime]`，通过 `/diagnostics` 导出的 `PLATFORM_DIAGNOSTIC_RECORDER`（等于 `diagnostics.recorderToken`）注入宿主同一实例。只使用旧 `modules(platform)` 的贡献继续兼容；不在AI/event模块另建Recorder、通过HTTP登记或修改全局目录。runtime由同一个selected根创建并共享，数据库attach、请求拦截器和原生命周期不重复挂载。
 
+独立宿主从同一出口调用 `createPlatformDiagnosticsRuntime<Dependencies>(options): PlatformHostDiagnostics`。每个应用根只调用一次，再把返回的runtime交给所有消费模块；不能每个模块各建一份。`options`显式接收已有`imports`、静态`operations`、`policy`、可选`correlationKey`、可选`attach: { inject, useFactory(recorder, ...dependencies) }`及`observeRequests`。默认不装请求观察；选择true时复用原请求拦截器。工厂不读取环境、不新建数据库、不接管宿主生命周期，也不开放SaaS维护HTTP；对象消费者仍沿自己的原ACL。公共宿主的详细安装/状态读取与维护HTTP保留在公共宿主，独立工单等宿主无需导入该私有实现。
+
 06/02或业务拥有者使用 `readAuthorizedObjectDiagnostics(recorder, authority, limit)`。`authority.withAccess` 必须在原请求/对象读权威内运行，供给当前 ACL 允许的 `DiagnosticReference[]` 及 `revalidate()`；引用来自服务端已读对象。函数不接受客户端提供的脱敏 ID 作为权限，只投影这批原对象，返回前复权。父关联不在本次允许集合时隐藏；不会返回平台状态、全局丢弃数或其他租户信息。记录已删除、ACL被撤销或保留期届满时，原读取权威须拒绝/缺省，不以历史可见性继续授权。
 
 ```ts
@@ -32,6 +34,8 @@ const snapshot = await readAuthorizedObjectDiagnostics(recorder, {
 公共维护读取的 `db.transaction.acquireAndBegin` 单独测量从原事务请求到原回调取得连接的耗时（包括池等待与 BEGIN）；`db.transaction` 测量同一次事务的完整耗时。它不是纯连接池等待计数。查询、事务及此获取阶段分别标 kind；没有接入的业务事务或独立池不会被补造为零耗时。
 
 `PlatformDiagnosticRecorder` 由宿主静态创建一次，登记有限操作码。请求只保存政策操作码，不保留 URL 值、headers 或 body；查询仅由原调用包装给出 model/action 或静态查询名称，SQL与参数不进入采样。连接等待须由实际获取连接的原端口单独测量；查询总耗时包含等待，不能把它冒称纯 SQL 执行或反推连接等待。事务只包装同一次原事务，不增加重试。job/event/AI 状态由所属原台账只读投影，数量明确 exact/lower_bound/not_observed。
+
+公共数据库使用 `measureQuery(operation, reference, execute)`：`reference()`只在慢查询、错误或随机入样时产生同租户关联引用，快速未入样查询不会提前生成UUID/HMAC。它是同一Recorder的查询叶观察，不为每条查询建立额外异步上下文；采样引用读取失败仍保留原返回值或原异常。其他对象的`measure`、`observe`与受权读取合同不变。
 
 | 配置 | 默认 | 允许范围 |
 | --- | --- | --- |
