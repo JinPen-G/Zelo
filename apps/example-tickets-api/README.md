@@ -79,6 +79,10 @@ SaaS管理员沿同源OpenAPI的`/api/cores/example-tickets/mcp-clients/{read,sa
 
 ## 可选工单AI宿主
 
+AI根通过 `@rental-os/platform-server/diagnostics` 的 `createPlatformDiagnosticsRuntime` 一次创建共享runtime，给原数据库接入有限查询观察，并将同一recorder注入工单请求。原 `TicketsApplicationLifecycle` 仍唯一管理启动、排空与断库；不创建第二Client，不复制公共全局维护HTTP。普通工单不选此runtime。进程显式设置 `PLATFORM_DIAGNOSTICS_ENABLED=true` 后采样，省略或 `false` 为关闭；非法值拒绝启动。默认仅本进程关联，不携带SQL参数、正文、凭据或跨租户父关联。
+
+`task-diagnostics` 仍须原Task读取权、当前工单ACL及交付前复权。页面“没有样本”可能是未启用、保留窗口或进程重启，不能据此认为原动作未执行；任务、批准、原结果和累计账始终沿原权威读取。
+
 默认 `start` 保持普通工单。显式 `npm run build:ai -w @rental-os/example-tickets-api` 编译选装入口，`npm run start:ai -w @rental-os/example-tickets-api` 使用同一启动、关闭、原Guard与数据库实例。前置是同一固定源码的公共AI Client、`ai-native-server@0.2.1`、`ai-native-data@0.2.7`及含`entries.ai`的完整工单`0.3.0`候选包；普通/内置AI工单数据版本为`0.2.0`，须追加分类迁移003。构建顺序先完成公共AI服务端与工单`build:ai`，再构建本宿主普通入口和AI入口，不能用普通41模型Client启动AI入口。
 
 `CORE_DEPLOYMENT_LOCK`须只选择同一工单AI标准包与单个公共`ai-native`数据能力，`PLATFORM_AI_DATA_PACKAGE_DIR`为该数据包的绝对目录。启动核完整包和部署锁，业务请求在同一原事务内复核公共AI原迁移账及物理结构。沿同一公共初始化、部署准入、租户授权、成员分配和工单绑定步骤，不创建默认权益、工具发布、额度或角色。当前示例为无模型的内置业务任务，不要求平台模型连接或云模型预算；原Task累计资源仍适用。[装配入口](src/ai-main.mts) · [完整AI请求与原结果说明](../../packages/example-tickets-core/examples/ai-integration/README.md#完整宿主的接点)

@@ -13,9 +13,10 @@ import { composePublicAiPrismaSchema } from "@rental-os/ai-native-data/public-da
 import { createPublicAiMysqlDataPlan } from "@rental-os/ai-native-data/public-mysql-data";
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "@rental-os/platform-api/database";
 import { PlatformAuthService, SecretBox, SubscriptionService, PLATFORM_AUTH_DATA_STORE } from "@rental-os/platform-server";
+import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
 import { TicketsHttpModule } from "@rental-os/example-tickets-core/nest";
 import { createTicketsAiStatus, TicketAiRouteStateSchema } from "@rental-os/example-tickets-core";
-import { createTicketsAiRequests, TicketsAiHttpModule, createTicketsAiHttpContribution, createTicketsAiOpenApi,
+import { createTicketsAiRequests, TICKETS_AI_DIAGNOSTIC_OPERATIONS, TicketsAiHttpModule, createTicketsAiHttpContribution, createTicketsAiOpenApi,
   withTicketsAiRequest, type TicketsAiHttpRequest, type TicketsAiRequests } from "@rental-os/example-tickets-core/ai";
 import { bootstrapTickets } from "./main.js";
 import { ticketsApplicationModule, type TicketsAssembly } from "./app.module.js";
@@ -35,15 +36,17 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
     .map(match => match[1][0].toLowerCase() + match[1].slice(1));
   if (!delegates.length) throw new Error("公共AI固定schema缺少模型声明");
   return ticketsApplicationModule(lock, {
+    diagnosticOperations: TICKETS_AI_DIAGNOSTIC_OPERATIONS,
     capabilities: { http: createTicketsAiHttpContribution(), data: [plan], files: new Map([[selected.id, files]]),
       composeRuntimeSchema: platformSchema => composePublicAiPrismaSchema(platformSchema, contribution) },
     openapi: createTicketsAiOpenApi(),
-    business({ platformServer, dependencies, assembledToken }) {
+    business({ platformServer, dependencies, assembledToken, diagnostics }) {
+      if (!diagnostics) throw new Error("工单AI诊断须显式共用原宿主runtime");
       const requestsToken = Symbol("tickets.ai.selected-requests");
-      @Module({ imports: [platformServer, dependencies, PlatformDatabaseModule], providers: [{ provide: requestsToken,
-        inject: [assembledToken, PlatformDatabaseClient, PLATFORM_AUTH_DATA_STORE, PlatformAuthService, SecretBox, SubscriptionService],
+      @Module({ imports: [platformServer, dependencies, PlatformDatabaseModule, diagnostics.runtime], providers: [{ provide: requestsToken,
+        inject: [assembledToken, PlatformDatabaseClient, PLATFORM_AUTH_DATA_STORE, PlatformAuthService, SecretBox, SubscriptionService, diagnostics.recorderToken],
         useFactory: (assembly: TicketsAssembly, database: PlatformDatabaseClient, originalDatabase: object,
-          auth: PlatformAuthService, secrets: SecretBox, subscriptions: SubscriptionService) => {
+          auth: PlatformAuthService, secrets: SecretBox, subscriptions: SubscriptionService, recorder: PlatformDiagnosticRecorder) => {
           if (database !== originalDatabase || delegates.some(name => !Object.hasOwn(database, name)
             || typeof Reflect.get(database, name)?.findFirst !== "function"))
             throw new Error("工单AI须与原Auth共用已选公共AI Client，不能使用另一连接池或普通平台Client");
@@ -70,7 +73,7 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
             }
           });
           const requests = createTicketsAiRequests({ database: costEnabled ? withTicketsAiTransactionCosts(database) : database,
-            auth, secrets, subscriptions, tickets: assembly.tickets,
+            auth, secrets, subscriptions, recorder, tickets: assembly.tickets,
             ...(costEnabled ? { runnerDiagnostic: (value: unknown) => logger.log(JSON.stringify(value)) } : {}),
             principals: assembly.tickets.principals, assertDataAvailable: (tx: Pick<Prisma.TransactionClient, "$queryRaw">) =>
               assembly.requireDataCapabilityAvailable("ai-native", tx) });

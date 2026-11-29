@@ -2,6 +2,7 @@
  * outcome of the fixed diagnostic is public; its provider reply stays private. */
 import type { PrismaClient } from '@prisma/client';
 import { readAuthorizedObjectDiagnostics, type PlatformDiagnosticRecorder } from '@rental-os/platform-server/diagnostics';
+import type { DiagnosticObjectSnapshot } from '@rental-os/platform-contracts/diagnostics';
 import { z } from 'zod';
 import { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, type AiTaskRunnerOutcomeDraft } from '@rental-os/platform-contracts/ai-task';
 import { AI_CONVERSATION_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-original-result';
@@ -133,7 +134,7 @@ export function createWorkCenterResultReaders(input: { db: PrismaClient; authori
     return { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: ref.conversationId, admissionKey: ref.admissionKey,
       result: current, status: current ? 'observed' as const : 'not_observed' as const, execution: 'read_only_no_start_no_dispatch' as const };
   }
-  async function diagnostics(ref: TaskRef) {
+  async function diagnostics(ref: TaskRef): Promise<DiagnosticObjectSnapshot> {
     const recorder = input.recorder;
     if (!recorder) throw unavailable();
     return readAuthorizedObjectDiagnostics(recorder, { withAccess: read => db.$transaction(async tx => {

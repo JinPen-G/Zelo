@@ -410,6 +410,7 @@ jobs:
           runtime="$task/tickets-ai-runtime"
           export CORE_DEPLOYMENT_LOCK="$runtime/apps/platform-api/prisma-deployment/core.deployment.lock.json"
           export PLATFORM_AI_DATA_PACKAGE_DIR="$runtime/data-capabilities/ai-native"
+          export PLATFORM_DIAGNOSTICS_ENABLED=true
           export CORE_PACKAGE_STORAGE_ROOT="$task/tickets-ai-storage" CORE_PLATFORM_PACKAGE_REFERENCE=ci-platform
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" INTEGRATION_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           export SEED_PLATFORM_PASSWORD="TicketsAi9-$(openssl rand -hex 12)" API_PORT=3093 API_PROXY_TARGET=http://127.0.0.1:3093 DATABASE_CONNECT_ON_START=true
