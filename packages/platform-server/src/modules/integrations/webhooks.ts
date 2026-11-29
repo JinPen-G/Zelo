@@ -392,16 +392,30 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id=${id} FOR UPDATE`;
       if (rows.length !== 1) throw new ConflictException("原投递不存在");
       await this.projected(tx, rows[0], "original_receipt");
+      const oldReceipt = rows[0].originalResult ? WebhookReceiptSchema.parse(webhookJson(rows[0].originalResult)) : null;
       if (receipt) {
-        const oldReceipt = rows[0].originalResult ? WebhookReceiptSchema.parse(webhookJson(rows[0].originalResult)) : null;
         if (oldReceipt && (oldReceipt.receiptId !== receipt.receiptId || oldReceipt.originalKey !== receipt.originalKey))
           throw new ConflictException("原接收回执或动作键发生变化，请人工核对");
+        if (oldReceipt) {
+          const referenceChanged = oldReceipt.resultReference?.type !== receipt.resultReference?.type
+            || oldReceipt.resultReference?.id !== receipt.resultReference?.id;
+          // 网络响应可能乱序；只依据持锁后的原结果收敛，不凭请求或完成时间覆盖已知事实。
+          if (oldReceipt.acceptance !== receipt.acceptance || businessFinished(oldReceipt) && businessFinished(receipt)
+            && (oldReceipt.business !== receipt.business || referenceChanged)
+            || referenceChanged && (businessFinished(oldReceipt) ? receipt.resultReference !== null : oldReceipt.resultReference !== null))
+            throw new ConflictException("原回执的业务结果或结果引用冲突，请人工核对");
+          if (businessFinished(oldReceipt)) return { id, state: "observed" as const, receipt: oldReceipt };
+        }
+        if (!["unknown", "manual", "accepted"].includes(rows[0].state))
+          throw new ConflictException("原投递状态已变化，请重新读取");
         const state = receipt.acceptance === "accepted" ? "accepted" : "rejected";
         const finished = businessFinished(receipt) ? rows[0].finishedAt ?? await webhookClock(tx) : null, encoded = JSON.stringify(receipt);
-        await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},originalReceiptId=${receipt.receiptId},originalResult=${encoded},reason='original_receipt_observed',finishedAt=${finished}
+        const changed = await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},originalReceiptId=${receipt.receiptId},originalResult=${encoded},reason='original_receipt_observed',finishedAt=${finished}
           WHERE tenantId=${user.tenantId} AND id=${id} AND state IN ('unknown','manual','accepted')`;
+        if (changed !== 1) throw new ConflictException("原投递状态已变化，请重新读取");
       }
-      return { id, state: receipt ? "observed" as const : "unknown" as const, receipt };
+      const observed = receipt ?? oldReceipt;
+      return { id, state: observed ? "observed" as const : "unknown" as const, receipt: observed };
     }));
   }
   async deliveries(cursor: string | null = null) {
