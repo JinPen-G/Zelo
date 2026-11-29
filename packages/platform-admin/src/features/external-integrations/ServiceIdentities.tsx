@@ -98,7 +98,8 @@ export function ServiceIdentities() {
     <QueryState loading={list.isPending || catalog.isPending} error={list.error ?? catalog.error} onRetry={async () => { await refresh(); await catalog.refetch({ throwOnError: true }); }}>
       {catalog.data && !catalog.data.configured && <Alert type="warning" title={text("当前宿主未配置服务身份权益", "Service identity entitlement authority is unavailable")} />}
       <Table<ServiceRow> rowKey="id" dataSource={list.data?.items ?? []} pagination={false} toolbar={<div className={styles.actions}>
-        <Button type="primary" disabled={!catalog.data?.configured || !catalog.data.cores.length} onClick={() => { setSecret(undefined); setEdit("new"); }}>{text("新建服务身份", "New service identity")}</Button>
+        <Button type="primary" disabled={!catalog.data?.configured || ![...catalog.data.cores, ...catalog.data.platform].some(source => source.operations.length > 0)}
+          onClick={() => { setSecret(undefined); setEdit("new"); }}>{text("新建服务身份", "New service identity")}</Button>
         <Button onClick={() => { void refresh().catch(() => undefined); }}>{text("刷新", "Refresh")}</Button></div>}
         columns={[{ title: text("服务名称", "Service"), render: (_, row) => <><span>{row.name}</span><p className={styles.note}>{row.id}</p></> },
           { title: text("状态", "Status"), render: (_, row) => <Tag color={row.status === "active" ? "success" : "default"}>{text(row.status === "active" ? "有效" : row.status === "expired" ? "已到期" : "已撤销", row.status)}</Tag> },
