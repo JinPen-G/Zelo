@@ -4,10 +4,11 @@ import { BadRequestException } from "@nestjs/common";
 import type { TenantInvitationAccess, TenantInvitationAuthority } from "../messaging/messaging-store";
 import { PlatformManagementRepository } from "./platform-management.repository";
 import type { PlatformManagementDatabase, PlatformManagementTransaction } from "./platform-management.store";
+import type { CommerceMemberSeats } from "../commerce/commerce-seats";
 
 export class PlatformMemberInvitationAuthority extends PlatformManagementRepository
   implements TenantInvitationAuthority<PlatformManagementTransaction> {
-  constructor(database: PlatformManagementDatabase) { super(database); }
+  constructor(database: PlatformManagementDatabase, seats?: CommerceMemberSeats) { super(database, seats); }
 
   async validateOperatorInvitationAccess(transaction: PlatformManagementTransaction, tenantId: string, actorUserId: string,
     input: TenantInvitationAccess) {

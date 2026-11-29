@@ -12,9 +12,10 @@ import { PlatformIdentityRepository } from "./platform-identity.repository";
 import type { LegacyPlatformManagementCompatibility, PlatformManagementDatabase, PlatformManagementTransaction } from "./platform-management.store";
 import type { StoredPlatformRoleScope, StoredPlatformDataScope } from "./platform-auth-data-store";
 import { PLATFORM_SECURITY_TENANT_ID } from "./platform-security-baseline";
+import type { CommerceMemberSeats } from "../commerce/commerce-seats";
 
 export class PlatformManagementRepository extends PlatformIdentityRepository {
-  constructor(database: PlatformManagementDatabase) { super(database); }
+  constructor(database: PlatformManagementDatabase, private readonly commerceSeats?: CommerceMemberSeats) { super(database); }
 
   async tenants(tx: PlatformManagementTransaction, tenantId?: string): Promise<PlatformTenantSummary[]> {
     const rows = await tx.tenant.findMany({ where: tenantId ? { id: tenantId } : { code: { not: "platform" } },
@@ -45,12 +46,13 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
   }
 
   async insertUser(tx: PlatformManagementTransaction, input: { tenantId: string; account: string; displayName: string;
-    phone?: string; organizationId?: string; roleId?: string; isSaasAdmin?: boolean; isPlatformAdmin: boolean; password: string; id?: string }) {
+    phone?: string; organizationId?: string; roleId?: string; isSaasAdmin?: boolean; isPlatformAdmin: boolean; password: string; id?: string; isActive?: boolean }) {
     if (!input.account || !input.displayName) throw new BadRequestException("账号和姓名不能为空");
     const id = input.id ?? randomUUID();
+    if (!input.isSaasAdmin) await this.commerceSeats?.beforeMemberWrite(tx, input.tenantId, { account: input.account, active: input.isActive ?? true });
     await tx.user.create({ data: { id, tenantId: input.tenantId, account: input.account, displayName: input.displayName,
       phone: input.phone, organizationId: input.organizationId, roleId: input.roleId, passwordHash: hashPassword(input.password),
-      isSaasAdmin: input.isSaasAdmin ?? false, isPlatformAdmin: input.isPlatformAdmin, mustChangePassword: true, isActive: true } });
+      isSaasAdmin: input.isSaasAdmin ?? false, isPlatformAdmin: input.isPlatformAdmin, mustChangePassword: true, isActive: input.isActive ?? true } });
     if (input.roleId) await tx.userRole.createMany({ data: [{ userId: id, roleId: input.roleId }] });
     return id;
   }
@@ -329,8 +331,10 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       await beforeSelfRevocation?.();
     }
     const temporaryPassword = existing ? undefined : generateTemporaryPassword();
+    if (existing) await this.commerceSeats?.beforeMemberWrite(tx, tenantId, { userId: existing.id, account,
+      active: input.isActive ?? storedExisting!.isActive });
     const id = existing?.id ?? await this.insertUser(tx, { tenantId, account, displayName, phone: input.phone,
-      organizationId: input.organizationId, roleId: roleIds[0], isPlatformAdmin: Boolean(input.isPlatformAdmin), password: temporaryPassword! });
+      organizationId: input.organizationId, roleId: roleIds[0], isPlatformAdmin: Boolean(input.isPlatformAdmin), password: temporaryPassword!, isActive: input.isActive });
     if (existing) await tx.user.update({ where: { id }, data: { account, displayName,
       // 省略字段沿原编辑语义保留存量，明确空值才参与更新。
       ...(input.phone !== undefined ? { phone: input.phone } : {}),

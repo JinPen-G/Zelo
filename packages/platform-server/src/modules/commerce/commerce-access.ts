@@ -1,0 +1,52 @@
+/** 原Auth/主体锁的经营授权参加者。受限期限不阻断原账单读取，身份/权限仍逐次现场复核。 */
+import { ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
+import type { SystemUserRow } from "@rental-os/platform-contracts";
+import { PlatformIdentityRepository } from "../platform/platform-identity.repository";
+import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
+import { hasEffectivePermission } from "../../permission-match";
+import type { CommerceDatabase, CommerceTransaction } from "./commerce-store";
+import { CommercePolicyError } from "./commerce-policy";
+
+export class CommerceAccess {
+  private readonly principals: PlatformPrincipalAuthority<CommerceTransaction>;
+  constructor(readonly database: CommerceDatabase) {
+    const identities = new PlatformIdentityRepository(database);
+    this.principals = new PlatformPrincipalAuthority<CommerceTransaction>(identities, Date.now,
+      { read: (tx, input) => identities.readCurrentIdentityInMysqlTransaction(tx, input) });
+  }
+
+  async run<T>(scope: "operator" | "tenant_read" | "tenant_manage", tenantId: string | undefined,
+    work: (tx: CommerceTransaction, actor: SystemUserRow, revalidate: () => Promise<void>) => Promise<T>): Promise<T> {
+    const principal = this.principals.current(), target = tenantId ?? principal.tenantId;
+    if (scope !== "operator" && target !== principal.tenantId) throw new ForbiddenException("经营查询不能跨租户");
+    const allowed = (user: SystemUserRow) => scope === "operator"
+      ? user.isSaasAdmin === true && hasEffectivePermission(user.permissions, "system:tenant:subscription:manage")
+      : user.isSaasAdmin !== true && (user.isPlatformAdmin || hasEffectivePermission(user.permissions,
+        scope === "tenant_read" ? "rental-os:subscription:view" : "rental-os:subscription:manage"));
+    try {
+      return await this.database.$transaction(async tx => {
+        // 冻结/停用目标不阻止获权经营者核账；租户自己的身份继续沿原active规则。
+        const lease = await this.principals.lock(tx, principal, target, undefined, scope !== "operator");
+        if (!allowed(lease.user)) throw new ForbiddenException("缺少当前经营权限");
+        const revalidate = async () => { if (!allowed(await lease.revalidate())) throw new ForbiddenException("经营权限已变化"); };
+        const result = await work(tx, lease.user, revalidate);
+        await revalidate();
+        return result;
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      if (error instanceof CommercePolicyError) throw new ConflictException({ code: error.code, field: error.field, message: error.message });
+      if (error && typeof error === "object" && "code" in error && ["P2002", "P2034"].includes(String(error.code)))
+        throw new ConflictException("经营记录已存在或发生并发变更；请查询原操作，不自动重做");
+      throw error;
+    }
+  }
+
+  /** 出站前/返回敏感原结果前再次使用当前会话；不能持有已结束Native或缓存授权。 */
+  check(scope: "operator" | "tenant_read" | "tenant_manage", tenantId?: string) {
+    return this.run(scope, tenantId, async () => undefined);
+  }
+}
+
+export function commerceUnknown(): ServiceUnavailableException {
+  return new ServiceUnavailableException({ code: "commerce_result_unknown", message: "原操作提交或结果交付未确认，请保留原操作键查询，不要另建操作", retryable: false });
+}
