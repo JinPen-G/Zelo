@@ -48,7 +48,7 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
       const key = process.env.PLATFORM_DIAGNOSTICS_CORRELATION_KEY;
       if (key !== undefined && !/^[a-f0-9]{64}$/iu.test(key)) throw new Error("diagnostic_correlation_key_invalid");
       const recorder = new PlatformDiagnosticRecorder({ operations: [...PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS, ...queryOperations,
-        "db.transaction", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown"], policy: readPolicy(),
+        "db.transaction", "db.transaction.acquireAndBegin", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown"], policy: readPolicy(),
         ...(key ? { correlationKey: Buffer.from(key, "hex") } : {}) });
       database.attachQueryObservation((model, action, execute) => {
         const operation = `db.${model ?? "raw"}.${action}`;
@@ -65,8 +65,9 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
         const version = JSON.parse(readFileSync(resolve(__dirname, "../../../package.json"), "utf8")).version;
         return new PlatformDiagnosticsApplication<Prisma.TransactionClient>({ recorder, principals,
           source: { version: /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(version) ? version : null, commit: null, selectionSha256: null },
-          transaction: work => recorder.measure({ kind: "transaction", tenantId: principals.current().tenantId, id: randomUUID() },
-            "db.transaction", () => database.$transaction(work, { isolationLevel: "RepeatableRead", timeout: 45000 })),
+          transaction: work => recorder.transaction({ kind: "transaction", tenantId: principals.current().tenantId, id: randomUUID() },
+            "db.transaction", "db.transaction.acquireAndBegin", callback => database.$transaction(callback,
+              { isolationLevel: "RepeatableRead", timeout: 45000 }), work),
           async readLayers(transaction) {
             const now = () => new Date().toISOString();
             const layers: DiagnosticLayer[] = [{ layer: "liveness", state: "available", reason: "observed", evidence: "process", observedAt: now() },

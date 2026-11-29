@@ -18,9 +18,9 @@ function configuration(raw) {
 }
 function options(config, command) {
   const common = ['--no-defaults', '--protocol=TCP', '--host=' + config.host, '--port=' + config.port, '--user=' + config.user,
-    '--connect-timeout=5', '--default-character-set=utf8mb4'];
+    '--default-character-set=utf8mb4'];
   const env = { PATH: process.env.PATH, HOME: '/nonexistent', LANG: 'C.UTF-8', MYSQL_PWD: config.password };
-  return { args: command === 'mysql' ? [...common, '--batch', '--raw', '--skip-column-names', '--unbuffered', '--database=' + config.database] : common, env };
+  return { args: command === 'mysql' ? [...common, '--connect-timeout=5', '--batch', '--raw', '--skip-column-names', '--unbuffered', '--database=' + config.database] : common, env };
 }
 function run(config, command, args, input, timeout = 120000) {
   const selection = options(config, command);

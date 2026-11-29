@@ -68,6 +68,21 @@ export class PlatformDiagnosticRecorder {
     return this.context.run({ reference, correlationId: this.correlate(reference) }, work);
   }
 
+  /** 原事务回调分段：acquire包含池等待和BEGIN，不猜测纯等待；只执行一次原transaction。 */
+  transaction<Tx, T>(reference: DiagnosticReference, operation: string, acquisitionOperation: string,
+    transaction: (consume: (tx: Tx) => Promise<T>) => Promise<T>, work: (tx: Tx) => Promise<T>): Promise<T> {
+    if (!this.policy.enabled) return transaction(work);
+    const started = performance.now();
+    return this.measure({ ...reference, kind: "transaction" }, operation, () => transaction(async tx => {
+      const durationMs = Math.round((performance.now() - started) * 1000) / 1000;
+      try { this.observe({ ...reference, kind: "connection_wait" }, { operation: acquisitionOperation,
+        observedAt: new Date().toISOString(), durationMs, state: "succeeded", error: "none",
+        slow: durationMs >= this.policy.slowQueryMs, count: null, countCoverage: "not_observed", oldestAgeMs: null });
+      } catch { this.dropped++; }
+      return work(tx);
+    }));
+  }
+
   /** 同一异步调用的耗时与结果观察；不会建立第二次执行。 */
   async measure<T>(reference: DiagnosticReference, operation: string, execute: () => Promise<T>): Promise<T> {
     if (!this.policy.enabled) return execute();
