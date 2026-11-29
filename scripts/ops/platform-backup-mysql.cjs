@@ -37,6 +37,8 @@ const name = value => {
   return '`' + value + '`';
 };
 async function inventory(config) {
+  const version = await query(config, 'SELECT VERSION();');
+  if (!/^8\.4\.\d+(?:[-.][A-Za-z0-9_.-]+)?$/u.test(version)) throw Error('mysql_version_unsupported');
   const rows = await query(config, "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;");
   const tables = rows ? rows.split('\n') : [];
   tables.forEach(name);

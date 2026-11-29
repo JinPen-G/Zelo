@@ -222,7 +222,12 @@ node scripts/ops/platform-backup.cjs restore --root <完全同版归档根> --fi
     const result = command === 'backup' ? await backup(options) : command === 'restore' ? await restore(options)
       : summary(inspect(options).payload, options.sha256);
     console.log(JSON.stringify(result, null, 2)); return 0;
-  } catch { console.error('备份/恢复未确认：核固定来源、独占空目标、维护停写/停派发、密钥、大小及原账；若已导入请保留目标按原内容核对，不自动重跑。'); return 2; }
+  } catch (error) {
+    const reason = /^(?:backup|restore|original|mysql|incompatible|maintenance|isolated|unsupported)_[a-z_]{1,70}$/u.test(error?.message ?? '')
+      ? error.message : 'operation_unconfirmed';
+    console.error(JSON.stringify({ state: 'unknown', reason, retryable: false,
+      repair: '核固定来源、独占空目标、维护停写/停派发、密钥、大小及原账；若已导入请保留目标按原内容核对，不自动重跑。' })); return 2;
+  }
 }
 if (require.main === module) main().then(code => { process.exitCode = code; });
 module.exports = { fixedSource, fileInventory, seal, unseal, backup, inspect, restore, argsFor, main };
