@@ -1,5 +1,7 @@
 # 通知与适配日志台账
 
+[自动化站内通知](automation-notification.ts)沿同一原委托/对象授权事务写NotificationSendLog，稳定动作键对应唯一本地交付。`automation-in-app-1`内容只从[自动化本人inbox](../automation/README.md)读取，通用日志不投影正文。该链不表示邮件/SMS已运输，也不消费`comment.mention`。
+
 从 `@rental-os/platform-server/notifications` 使用 [NotificationLedgerApplication](notification-ledger.ts) 和同文件的 `NotificationLedgerRepository`。它们提供当前租户的默认模板、通知记录、模拟通知与外部适配日志；实际短信/邮件投递继续使用所属服务的提供者和原回执。
 
 ## Core 接入

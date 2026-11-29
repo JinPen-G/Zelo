@@ -8,6 +8,12 @@ import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 
 type JobJsonObject = { [key: string]: PlatformJsonValue | undefined };
 
+// 这些原任务由所属领域的持久领取/对象授权执行；通用手动入口不能抢写其状态或结果。
+const isDomainManagedJob = (jobType: string) => ["automation.execute", "comment.mention"].includes(jobType.toLowerCase());
+function assertGenericJob(jobType: string): void {
+  if (isDomainManagedJob(jobType)) throw new BadRequestException("该任务由所属业务入口登记和处理，请查看原执行记录");
+}
+
 export interface JobLedgerStorage {
   listJobs(tenantId: string): PromiseLike<AsyncJobSummary[]>;
   createJob(input: CreateAsyncJobRequest, tenantId: string): PromiseLike<AsyncJobSummary>;
@@ -110,6 +116,7 @@ export class JobLedgerApplication {
     if (typeof input.jobType !== "string" || !input.jobType.trim()) {
       throw new BadRequestException("任务类型不能为空");
     }
+    assertGenericJob(input.jobType);
     const job = this.participants.usePersistentStorage()
       ? await this.participants.storage.createJob(input, requireRequestTenantId())
       : this.createMemoryJob(input);
@@ -143,6 +150,7 @@ export class JobLedgerApplication {
     if (!existingJob) {
       throw new BadRequestException("任务不存在");
     }
+    assertGenericJob(existingJob.jobType);
 
     const result = await execution.buildRunResult(existingJob);
     if (result === null || typeof result !== "object" || Array.isArray(result)) {
@@ -174,7 +182,7 @@ export class JobLedgerApplication {
     const jobs = await this.listJobs();
     const dueJobs = jobs.filter(
       (job) =>
-        job.status === "queued" &&
+        job.status === "queued" && !isDomainManagedJob(job.jobType) &&
         (!job.scheduledAt || new Date(job.scheduledAt).getTime() <= now)
     );
     const results = [];
@@ -253,6 +261,7 @@ export class JobLedgerRepository implements JobLedgerStorage, JobLedgerExecution
     input: CreateAsyncJobRequest,
     tenantId = requireRequestTenantId()
   ): Promise<AsyncJobSummary> {
+    assertGenericJob(input.jobType);
     const row = await this.dataStore.asyncJob.create({
       data: {
         id: `job_${Math.random().toString(36).slice(2, 10)}`,
@@ -294,6 +303,7 @@ export class JobLedgerRepository implements JobLedgerStorage, JobLedgerExecution
     if (!existing) {
       throw new NotFoundException(`Job ${id} was not found`);
     }
+    assertGenericJob(existing.jobType);
     const now = new Date();
     const row = await store.update({
       where: { id },
@@ -322,8 +332,9 @@ function toAsyncJobSummary(row: StoredAsyncJob): AsyncJobSummary {
     startedAt: row.startedAt?.toISOString(),
     finishedAt: row.finishedAt?.toISOString(),
     operator: row.operator ?? undefined,
-    payload: jobRecordValue(row.payload),
-    result: row.result ? jobRecordValue(row.result) : undefined,
+    // 通用列表只有运行元数据；业务输入/原结果须经所属详情的当前对象和字段复权。
+    payload: isDomainManagedJob(row.jobType) ? {} : jobRecordValue(row.payload),
+    result: !isDomainManagedJob(row.jobType) && row.result ? jobRecordValue(row.result) : undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
   };

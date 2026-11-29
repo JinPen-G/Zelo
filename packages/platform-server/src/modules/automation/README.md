@@ -1,0 +1,73 @@
+# 可靠事件与自动化
+
+本模块把原业务提交可靠交接到原AsyncJob，按不可变规则版调用已登记Core动作或交付站内通知。默认零Core也能建立定时站内通知，worker默认关闭。它不依赖模型，不执行用户脚本、任意HTTP/SQL，不代替Core业务校验、批准和原结果账。
+
+## 正式接点
+
+| 用途 | 正式导入与实现 |
+| --- | --- |
+| 事件和对象信封 | `@rental-os/core-contracts/events`：[静态登记](../../../../core-contracts/src/events.ts) |
+| 动作、规则、计划 | `@rental-os/core-contracts/automation`：[原权威合同](../../../../core-contracts/src/automation.ts) |
+| 管理输入和同源文档 | `@rental-os/core-contracts/automation/http`：[严格输入](../../../../core-contracts/src/automation-http.ts) |
+| 页面状态投影 | `@rental-os/platform-contracts/automation`、`/events` |
+| 一次静态装配 | `@rental-os/platform-server/automation`：[工厂](runtime.ts)、[模块与HTTP](http.ts) |
+| 提交与恢复 | [事件](events.ts) → [领取](queue.ts) → [原动作与结果](engine.ts) |
+| 管理与观察 | [规则](rules.ts)、[列表](observations.ts)、[暂停/恢复/清理](controls.ts) |
+
+一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
+
+[公共API](../../../../../apps/platform-api/src/app.module.ts)沿原Guard、生命周期和数据库挂载。selected宿主静态供给PlatformHostContribution.automation的imports/inject/useFactory，返回AutomationCoreParticipants。worker缺省关闭；独立根使用同一工厂接既有模块。HTTP不能注册执行代码。AUTOMATION_DIAGNOSTIC_OPERATIONS由宿主一次登记；采样不是提交收据。
+
+selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同一个`automation.runtime/token`。业务模块导入runtime并注入token，取得原事务handoff；已有只接前两个参数的贡献保持兼容。不要在业务模块再次调用工厂建立第二调度实例。
+
+## Core接入
+
+1. 用固定manifest调用registerCoreEvents、registerCoreAutomationActions，核同ID、实现版本与权限。字段最多32个有限标量，payload最多8000字符，未知字段拒绝。目录声明不授数据或动作权限。
+2. sources为Core登记confirm(transaction,event,receiptReference)，在**传入的原业务事务**核正式事实、对象版本和允许字段。业务变更后同事务调用runtime.handoff.append；交接失败须向原事务传播，不可捕获后仍提交业务。
+3. 原收据已提交时，用静态AutomationReceiptSource调用scanOriginalReceipts。来源稳定排序/可重复读、有真实收据，每批50条；事件与下一游标同事务提交。未知版本/失败保留原游标，不跳收据。
+4. cores.assertDefinition核当前Core开通/成员和字段权限；eventFields在原动作事务核对象ACL并返回可读字段；assertExecution在详情/通知读时核源对象与目标结果ACL。管理权限和事件订阅不代替这些权威。
+5. 动作withCurrentAuthority取得原授权事务；prepare核批准并给摘要；execute用稳定actionKey调用原动作；readOriginalResult只查该键收据。取得事务前只传最小执行定位，字段和输入复权后才交动作。原动作须以本键幂等，保持当前Core/对象/批准围栏到实际有界提交，不在回调退出后派发。
+
+事件含发生时间、稳定ID、对象revision及root/cause/depth。无序源不承诺全局顺序；object_sequence从1开始，按租户/Core/容器/对象/事件类型维护连续序号。迟到/断档不回退位置，实例转待处理。多个版本可静态共存；订阅版本不符保留引用等待处理，未登记的信封版本在交接入口拒绝。
+
+## 受权管理
+
+前缀`/api/platform/automation`，租户运营会话要求原system:integration:manage，SaaS不能代租户执行。管理前后复验原会话/账号/角色。发布者本人是明确委托人，worker逐次核其当前角色、Core、对象、批准。[HTTP清单](http.ts)和宿主`/api/openapi.json`提供同源输入和权限。
+
+- GET catalog/state/rules读目录、worker/暂停状态、规则元数据，目录不是获权证明。
+- POST rules/validate传{definition}得规范定义和摘要；POST rules存停用草稿；PUT rules/:id必带当前revision。
+- POST rules/:id/publish传{revision,hash}追加不可变版并启用；后续编辑只改草稿。每租户100规则，每规则1000发布版。
+- POST rules/:id/disable阻止新实例与新派发，已派发按原结果收尾。
+- POST schedule/preview预览有限日期、时区/DST政策，不执行。
+- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。
+- POST advance传{limit:1..20}推进本人租户一轮，不常驻启worker；动作仍按发布委托复权。
+- GET inbox读本人仍有对象权限的站内通知，沿原NotificationSendLog，无邮件/SMS运输；通用通知日志不释放正文。
+
+## 计划、领取和恢复
+
+计划为每日/指定星期和分钟，保存IANA时区与起止时间。不存在时刻跳过，重复时刻显式选earlier/later；补跑为skip（最近60秒）、latest或bounded（最多24次/168小时），重叠为skip或queue_one。政策必填，[预览/计算](schedule.ts)共用；游标和实例同事务提交。
+
+| 边界 | 限值 |
+| --- | --- |
+| 租户未终结积压/并发 | 2000/5，unknown和在途仍占并发 |
+| 规则积压/并发/每分钟派发 | 1～1000 / 1～5 / 1～60 |
+| 尝试/初始退避/上限 | 1～5 / 1～3600秒 / 1～86400秒 |
+| 因果链深度 | 1～8，同一根事件不自动再次触发同规则 |
+| 领取/核对间隔 | 60秒/30秒，到期不授重复动作权 |
+| 单轮查询 | 32租户候选、每租户20个规则首项，推进持久公平位置 |
+
+状态/attempt/result只在AsyncJob；关联表存规则版/触发键/动作键及claim/fence/lease。动作前独立持久化派发标记，原动作事务再核领取/启停。过期或失应答只读原结果，不换键、不以空结果推断未执行。只有原动作明确not_submitted、声明允许且未耗尽时才有限退避重试；核对路径不自动重发。
+
+cancel在未派发时终结，已派发只记取消请求；reconcile安排查原结果；resume仅继续未派发且依赖/准备/批准待核的同实例。迟到、断档、不兼容、重试耗尽要处理原来源/结果，不能靠继续越过。reprocess要求原实例已终结、事件在7天窗口、显式新UUID、当前更高发布版和摘要；生成独立执行保留旧账，unknown/在途不能绕过。
+
+通用JobLedger不创建/执行automation.execute或comment.mention，也不释放其payload/result；旧80条列表与10条手动运行不承担此调度。
+
+## 数据与运维
+
+第16份[前进迁移](../../../../../apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql)和公共数据候选0.1.11新增AutomationEvent/ObjectPosition/ReceiptCursor/Rule/RuleVersion/Execution/Tenant七模型，复用原AsyncJob/NotificationSendLog/OperationLog，历史SQL不改。旧AI/MCP候选声明`<0.1.11`时仍拒绝新版，须另核新兼容组合。
+
+retention/prune每轮清最多50个90天前已终结实例及50个无执行/因果引用旧事件，覆盖7天重放期。unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
+
+备份含七表、原任务/通知/操作账、Core收据、身份/角色和迁移账的一致快照。恢复空目标保持worker关闭，在开放管理前将已有automation_tenants.paused设true，不清dispatch/claim或重置attempt。备份后外部结果可能不在快照，须以同键和原Core核对，缺证据保持unknown。明确核准后才按租户解除pause，state展示两层开关。停用/缺Core保留原事件和结果。
+
+类型复用scripts/check-selected-prisma-types.cjs；数据库/HTTP用明确独占合成库。类型、OpenAPI和预览成功不等于真实Core执行、并发或页面验收。

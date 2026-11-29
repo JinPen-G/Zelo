@@ -1,5 +1,7 @@
 # Core 接入契约
 
+可靠事件与自动化使用窄出口`/events`、`/automation`和`/automation/http`，共用原manifest、对象引用、版本与权限。[接入和恢复说明](../platform-server/src/modules/automation/README.md)覆盖同事务事实交接、静态动作权威和原结果恢复；目录登记不授业务权限。
+
 这个包让底座和业务 Core 使用同一份清单、版本规则和对象引用。正式入口为 `@rental-os/core-contracts`；目录检查使用 Node 专用出口 `@rental-os/core-contracts/package`。包不导入 Rental、Nest、Prisma 或模型 SDK。
 
 这个包提供清单/页面/服务端合同、包检查、OpenAPI 贡献组合、独立升级预检及本地/固定 GitHub Release 包准备。[公共宿主适配](../platform-core-host/README.md)负责真实身份、租户授权、成员分配、绑定和HTTP接入；默认无Core宿主消费空目录，所选Core由固定包与部署锁装配。开发新Core从下面的五步开始，本手册与代码一起公开发布。

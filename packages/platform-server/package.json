@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./automation": { "types": "./dist/modules/automation/index.d.ts", "default": "./dist/modules/automation/index.js" },
     "./diagnostics": {
       "types": "./dist/diagnostics/index.d.ts",
       "default": "./dist/diagnostics/index.js"
@@ -376,6 +377,7 @@
   },
   "typesVersions": {
     "*": {
+      "automation": ["dist/modules/automation/index.d.ts"],
       "diagnostics": ["dist/diagnostics/index.d.ts"],
       "prisma-runtime": [
         "dist/prisma-runtime.d.ts"

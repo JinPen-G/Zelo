@@ -76,6 +76,13 @@ model Tenant {
   supportMailboxes                   TenantSupportMailbox[]
   supportEmails                     TenantSupportEmail[]
   asyncJobs                         AsyncJob[]
+  automationState                   AutomationTenant?
+  automationEvents                  AutomationEvent[]
+  automationObjectPositions         AutomationObjectPosition[]
+  automationReceiptCursors          AutomationReceiptCursor[]
+  automationRules                   AutomationRule[]
+  automationRuleVersions            AutomationRuleVersion[]
+  automationExecutions              AutomationExecution[]
   integrationConfigs                TenantIntegrationConfig[]
   files                             FileAsset[]
   fileUploadSessions                FileUploadSession[]
@@ -830,10 +837,141 @@ model AsyncJob {
   result       Json?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+  automation   AutomationExecution?
 
   @@index([tenantId, jobType, status])
   @@index([tenantId, scheduledAt])
   @@index([tenantId, businessType, businessId])
+}
+
+/// 事件持久交接；限定字段和原来源单属业务权威，成功事务与本行共同提交。
+model AutomationEvent {
+  tenantId         String   @db.VarChar(191)
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], map: "automation_events_tenant_fkey")
+  id               String   @db.VarChar(128)
+  coreId           String   @db.VarChar(64)
+  eventType        String   @db.VarChar(80)
+  eventVersion     Int
+  objectKey        String   @db.Char(64)
+  sequenceNo       BigInt?
+  envelope         Json
+  fingerprint      String   @db.Char(64)
+  handoff          String   @db.VarChar(32)
+  receiptReference String?  @db.VarChar(191)
+  state            String   @db.VarChar(32)
+  occurredAt       DateTime @db.DateTime(3)
+  recordedAt       DateTime @default(now()) @db.DateTime(3)
+  replayUntil      DateTime @db.DateTime(3)
+  executions       AutomationExecution[]
+
+  @@id([tenantId, id])
+  @@index([tenantId, coreId, eventType, recordedAt, id], map: "automation_event_source_idx")
+  @@index([tenantId, replayUntil], map: "automation_event_retention_idx")
+  @@map("automation_events")
+}
+
+/// 对象事件流的连续序号，不是业务对象当前版本，也不承诺跨对象全局顺序。
+model AutomationObjectPosition {
+  tenantId   String @db.VarChar(191)
+  tenant     Tenant @relation(fields: [tenantId], references: [id], map: "automation_object_positions_tenant_fkey")
+  objectKey  String @db.Char(64)
+  sequenceNo BigInt
+
+  @@id([tenantId, objectKey])
+  @@map("automation_object_positions")
+}
+
+/// 原收据扫描位置和事件登记同事务推进；不从业务表/通知日志猜测成功。
+model AutomationReceiptCursor {
+  tenantId String @db.VarChar(191)
+  tenant   Tenant @relation(fields: [tenantId], references: [id], map: "automation_receipt_cursors_tenant_fkey")
+  coreId   String @db.VarChar(64)
+  sourceId String @db.VarChar(80)
+  cursor   String? @db.VarChar(191)
+  revision Int @default(1)
+
+  @@id([tenantId, coreId, sourceId])
+  @@map("automation_receipt_cursors")
+}
+
+/// 草稿与启停指针可变，发布版本另表不可变；scheduleCursor由原定时事务推进。
+model AutomationRule {
+  tenantId         String @db.VarChar(191)
+  tenant           Tenant @relation(fields: [tenantId], references: [id], map: "automation_rules_tenant_fkey")
+  id               String @db.VarChar(191)
+  name             String @db.VarChar(100)
+  revision         Int @default(1)
+  enabled          Boolean @default(false)
+  publishedVersion Int?
+  draft            Json
+  createdBy        String @db.VarChar(191)
+  updatedBy        String @db.VarChar(191)
+  scheduleCursor   DateTime? @db.DateTime(3)
+  lastClaimedAt    DateTime @default(now()) @db.DateTime(3)
+  rateWindowStart  DateTime? @db.DateTime(3)
+  rateCount        Int @default(0)
+  createdAt        DateTime @default(now()) @db.DateTime(3)
+  updatedAt        DateTime @updatedAt @db.DateTime(3)
+  versions         AutomationRuleVersion[]
+
+  @@id([tenantId, id])
+  @@index([tenantId, enabled, id], map: "automation_rule_enabled_idx")
+  @@map("automation_rules")
+}
+
+/// 发布定义、明确委托账号及内容摘要只追加，历史执行不得换成当前规则。
+model AutomationRuleVersion {
+  tenantId       String @db.VarChar(191)
+  tenant         Tenant @relation(fields: [tenantId], references: [id], map: "automation_rule_versions_tenant_fkey")
+  ruleId         String @db.VarChar(191)
+  rule           AutomationRule @relation(fields: [tenantId, ruleId], references: [tenantId, id], map: "automation_rule_versions_rule_fkey")
+  version        Int
+  definition     Json
+  definitionHash String @db.Char(64)
+  delegateUserId String @db.VarChar(191)
+  publishedAt    DateTime @default(now()) @db.DateTime(3)
+  executions     AutomationExecution[]
+
+  @@id([tenantId, ruleId, version])
+  @@map("automation_rule_versions")
+}
+
+/// 原AsyncJob唯一拥有状态/attempt/result；本表仅绑定规则、触发、原动作键与领取fence。
+model AutomationExecution {
+  id                String @id @db.VarChar(191)
+  job               AsyncJob @relation(fields: [id], references: [id], map: "automation_executions_job_fkey")
+  tenantId          String @db.VarChar(191)
+  tenant            Tenant @relation(fields: [tenantId], references: [id], map: "automation_executions_tenant_fkey")
+  ruleId            String @db.VarChar(191)
+  ruleVersion       Int
+  version           AutomationRuleVersion @relation(fields: [tenantId, ruleId, ruleVersion], references: [tenantId, ruleId, version], map: "automation_executions_version_fkey")
+  triggerKey        String @db.Char(64)
+  actionKey         String @unique(map: "automation_execution_action_key") @db.VarChar(128)
+  eventId           String? @db.VarChar(128)
+  event             AutomationEvent? @relation(fields: [tenantId, eventId], references: [tenantId, id], onDelete: Restrict, map: "automation_executions_event_fkey")
+  scheduledFor      DateTime? @db.DateTime(3)
+  fence             Int @default(0)
+  claimToken        String? @db.Char(64)
+  leaseUntil        DateTime? @db.DateTime(3)
+  dispatchedAt      DateTime? @db.DateTime(3)
+  reason            String @db.VarChar(40)
+  preparationHash   String? @db.Char(64)
+  approvalReference String? @db.VarChar(191)
+
+  @@unique([tenantId, ruleId, ruleVersion, triggerKey], map: "automation_execution_trigger_key")
+  @@index([tenantId, leaseUntil, id], map: "automation_execution_lease_idx")
+  @@map("automation_executions")
+}
+
+/// 调度的持久公平位置与显式停派发开关；不授予本租户的业务执行权。
+model AutomationTenant {
+  tenantId      String @id @db.VarChar(191)
+  tenant        Tenant @relation(fields: [tenantId], references: [id], map: "automation_tenants_tenant_fkey")
+  lastClaimedAt DateTime @db.DateTime(3)
+  paused        Boolean @default(false)
+
+  @@index([paused, lastClaimedAt, tenantId], map: "automation_tenant_fair_idx")
+  @@map("automation_tenants")
 }
 
 /// 公共运营邀请保留原一次性凭证、授权快照和投递引用；业务授权由所选Core参加者裁定。
