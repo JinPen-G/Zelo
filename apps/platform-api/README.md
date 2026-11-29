@@ -6,6 +6,8 @@
 
 这个宿主只装配公共 SaaS 服务和公共 schema，不依赖 `apps/api`、`@rental-os/shared`、Rental 或工单源码。默认不安装任何 Core。当前提供公共初始化、登录 / 本人 / 会话 / 改密、租户与人员角色 / 组织管理、安全配置、账户与租户外观、完整订阅办理、字典与编号、邀请 / 寄件 / 客服邮件、健康和 OpenAPI，基础集成、官方日历来源及标准 Core 管理也已接公共模块。独立运行包和标准 Core 组合已有正式入口，真实运行验收分别记录。[Core 接入手册](../../packages/core-contracts/README.md#五步快速接入)
 
+公共数据 `0.1.10` 新增 [文件定位扩宽迁移](prisma/migrations/20261129000000_public_file_storage_key/migration.sql)：`FileAsset.storageKey` 从191扩为500字符，与原上传会话容量一致。原上传键最多380字符，冻结追加112字符，最大492；旧14份SQL、原对象键和收据保持。升级须在获批环境按原迁移入口前进，并以原物理观察核列宽及迁移账。不可因上传完成失败而换键重传；先读原会话/冻结结果。已有超过191字符的定位后，不支持直接缩列回退。选装AI/MCP仍须使用明确兼容该公共数据版本的固定发行，旧兼容上界不会自动放宽。
+
 ## 安装组合只读诊断
 
 源码检出可以先运行 [platform-doctor](../../scripts/ops/platform-doctor.cjs)。入口仅使用 Node 内置模块收集本地前置；已有同树 `@rental-os/core-contracts` 构建产物时，包、部署锁和兼容检查复用其正式出口。缺依赖时给出缺项，不安装依赖或借用父目录的 `node_modules`。
