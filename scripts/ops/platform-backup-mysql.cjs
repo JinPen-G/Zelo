@@ -64,6 +64,42 @@ async function dump(config) {
   return bytes;
 }
 
+/** 仅在同版原账/物理核同后隔离恢复的入口。旧版本没有的表不成为新前置；原结果和凭据密文不改。 */
+function restoreIsolationPlan(tables) {
+  const present = new Set(tables);
+  if (!present.has('auth_sessions')) throw Error('restore_sessions_missing');
+  const statements = ['UPDATE auth_sessions SET revokedAt=COALESCE(revokedAt,UTC_TIMESTAMP(3))'],
+    checks = ['(SELECT COUNT(*) FROM auth_sessions WHERE revokedAt IS NULL)'];
+  const automation = present.has('automation_tenants'), federation = present.has('federation_providers'),
+    webhooks = present.has('webhook_connections');
+  if (federation !== present.has('federation_flows')) throw Error('restore_federation_incomplete');
+  if (automation) {
+    statements.push('UPDATE automation_tenants SET paused=TRUE');
+    checks.push('(SELECT COUNT(*) FROM automation_tenants WHERE paused=FALSE)');
+  }
+  if (federation) {
+    statements.push('UPDATE federation_flows SET consumedAt=COALESCE(consumedAt,UTC_TIMESTAMP(3)), ticketConsumedAt=COALESCE(ticketConsumedAt,UTC_TIMESTAMP(3)), expiresAt=LEAST(expiresAt,UTC_TIMESTAMP(3)), ticketExpiresAt=LEAST(ticketExpiresAt,UTC_TIMESTAMP(3))',
+      'UPDATE federation_providers SET enabled=FALSE,revision=revision+1,updatedAt=UTC_TIMESTAMP(3) WHERE enabled=TRUE');
+    checks.push('(SELECT COUNT(*) FROM federation_flows WHERE consumedAt IS NULL OR ticketConsumedAt IS NULL)',
+      '(SELECT COUNT(*) FROM federation_providers WHERE enabled=TRUE)');
+  }
+  if (webhooks) {
+    statements.push('UPDATE webhook_connections SET enabled=FALSE,revision=revision+1,updatedAt=UTC_TIMESTAMP(3) WHERE enabled=TRUE');
+    checks.push('(SELECT COUNT(*) FROM webhook_connections WHERE enabled=TRUE)');
+  }
+  return { sql: 'START TRANSACTION;\n' + statements.join(';\n') + ';\nCOMMIT;', verification: 'SELECT ' + checks.join('+') + ';',
+    state: { sessions: 'revoked', automation: automation ? 'paused' : 'not_installed',
+      federation: federation ? 'flows_invalidated_providers_disabled' : 'not_installed',
+      webhooks: webhooks ? 'connections_disabled' : 'not_installed' } };
+}
+async function isolateRestoredAccess(config, tables) {
+  const plan = restoreIsolationPlan(tables);
+  // COMMIT失应答仍按原恢复unknown处理；不覆盖目标重跑，也不将配置停用误报成外部网络已隔离。
+  await query(config, plan.sql);
+  if (await query(config, plan.verification) !== '0') throw Error('restore_access_isolation_unconfirmed');
+  return plan.state;
+}
+
 /** 持有源库已有普通表读锁时取数据库/文件一致点；不锁其它数据库或写任何原账。
  * 表清单前后另核，读锁连接关闭即释放。整个备份超时/失败由finally结束该连接。 */
 async function withReadLock(config, tables, work) {
@@ -101,4 +137,5 @@ async function withReadLock(config, tables, work) {
     clearTimeout(timer);
   }
 }
-module.exports = { MAX_BYTES, configuration, query, inventory, migrationFingerprint, dataFingerprint, dump, withReadLock, run };
+module.exports = { MAX_BYTES, configuration, query, inventory, migrationFingerprint, dataFingerprint, dump, withReadLock, run,
+  restoreIsolationPlan, isolateRestoredAccess };
