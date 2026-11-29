@@ -7,7 +7,7 @@ import { ModelGatewayError, ProviderCapabilityReader, capabilityNameSchema, capa
   capabilityProfileFingerprint } from '@rental-os/platform-server/ai-gateway';
 import type { TenantConfigurationTransactionParticipant } from '../tenant-configuration-transactions';
 import { readStoredTenantModelConfiguration } from '../runtime/tenant-model-config.repository';
-import { tenantModelMode } from '../runtime/model-config-compatibility';
+import { AiModelConfigurationRevisionConflictError, tenantModelMode } from '../runtime/model-config-compatibility';
 import { parseAiProviderProfileRecord } from '../runtime/provider-profile.repository';
 import { aiPersistenceScopeColumns } from '../runtime/persistence-scope';
 import { PrismaTextCapabilityEvidenceReader, type TextProbeEvidenceDatabase } from './text-capability-evidence.reader';
@@ -23,8 +23,8 @@ export async function readTenantModelDevelopment(db: TenantModelDevelopmentDatab
     const lease = await participant.begin(tx, context);
     try {
       const selected = await readStoredTenantModelConfiguration(tx, context.tenantId);
-      if (!selected || selected.tenantId !== context.tenantId || selected.revision !== expectedRevision)
-        throw new ModelGatewayError('CONFIG_INVALID');
+      if (!selected || selected.tenantId !== context.tenantId) throw new ModelGatewayError('CONFIG_INVALID');
+      if (selected.revision !== expectedRevision) throw new AiModelConfigurationRevisionConflictError();
       const columns = aiPersistenceScopeColumns({ kind: 'tenant', tenantId: context.tenantId });
       const scope = await tx.aiScope.findUnique({ where: { scopeKey: columns.scopeKey } });
       if (scope && Object.entries(columns).some(([key, value]) => scope[key as keyof typeof scope] !== value)) throw denied();
@@ -33,10 +33,13 @@ export async function readTenantModelDevelopment(db: TenantModelDevelopmentDatab
       const profile = row ? parseAiProviderProfileRecord(row) : null;
       if (profile && (profile.scopeId !== scope!.id || profile.scopeKind !== 'TENANT' || profile.serviceMode !== 'tenant_managed'
         || profile.profileKey !== 'default' || profile.role !== 'DEFAULT' || profile.configRevision !== expectedRevision)) throw denied();
-      await lease.revalidate();
-      if (signal?.aborted) throw denied();
       return { selectedHash: hash(selected), mode: tenantModelMode(selected), profile };
-    } finally { lease.close(); }
+    } finally {
+      // A missing row or stale revision still leaves through the same current
+      // authority check; neither is permission to fall back to a root read.
+      try { await lease.revalidate(); if (signal?.aborted) throw denied(); }
+      finally { lease.close(); }
+    }
   }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
   const before = await current(), profile = before.profile;
   if (!profile) {
