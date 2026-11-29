@@ -5,6 +5,7 @@ import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION, type Automati
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
 import type { RegisteredCoreEvent } from "@rental-os/core-contracts/events";
 import type { AutomationRuleDefinition, AutomationSchedule, RegisteredCoreAutomationAction } from "@rental-os/core-contracts/automation";
+import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
 import { useMemo } from "react";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
 
@@ -36,7 +37,8 @@ export function createAutomationApi(request: AdminRuntime["request"]) {
       : write<Rule>("/rules", { definition }),
     validate: (definition: AutomationRuleDefinition) => write<{ definition: AutomationRuleDefinition; hash: string }>("/rules/validate", { definition }),
     publish: (rule: Rule, hash: string) => write<Rule>(`/rules/${encodeURIComponent(rule.id)}/publish`, { revision: rule.revision, hash }),
-    disable: (rule: Rule) => write<AutomationRuleDisabled>(`/rules/${encodeURIComponent(rule.id)}/disable`, { revision: rule.revision }),
+    disable: async (rule: Pick<Rule, "id" | "revision">): Promise<AutomationRuleDisabled> => AutomationRuleDisabledSchema.parse(
+      await write<unknown>(`/rules/${encodeURIComponent(rule.id)}/disable`, { revision: rule.revision })),
     preview: (schedule: AutomationSchedule, after: string, through: string) => write<AutomationSchedulePreview>("/schedule/preview", { schedule, after, through }),
     executions: (cursor?: string, ruleId?: string, signal?: AbortSignal) => read<Page<ExecutionRow>>("/executions", { cursor, ruleId }, signal),
     execution: (id: string, signal?: AbortSignal) => read<AutomationExecutionSummary>(`/executions/${encodeURIComponent(id)}`, undefined, signal),

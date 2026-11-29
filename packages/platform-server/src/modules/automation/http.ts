@@ -1,7 +1,7 @@
 /** 有限自动化管理HTTP与Guard/OpenAPI同源。没有发事件、任意任务/SQL/URL或动态动作注册入口。 */
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Inject, Module, Param, Post, Put, Query,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
-import { AUTOMATION_REQUEST_SCHEMAS, AutomationRuleIdSchema, AutomationExecutionIdSchema,
+import { AUTOMATION_REQUEST_SCHEMAS, AutomationRuleIdSchema, AutomationExecutionIdSchema, AutomationRuleDisabledSchema,
   automationOpenApiSchema } from "@rental-os/core-contracts/automation/http";
 import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION } from "@rental-os/platform-contracts/automation";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
@@ -127,6 +127,8 @@ export function withPlatformAutomationHttpAccess(previous: RegisteredCoreHttpAcc
 export function createPlatformAutomationOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
   components: { schemas: Record<string, unknown> } }>(document: T): T {
   const result = structuredClone(document);
+  if (result.components.schemas["Automation.RuleDisabled"]) throw new Error("automation_openapi_schema_conflict");
+  result.components.schemas["Automation.RuleDisabled"] = automationOpenApiSchema(AutomationRuleDisabledSchema);
   for (const [name, schema] of Object.entries(AUTOMATION_REQUEST_SCHEMAS)) {
     const key = `Automation.${name}`;
     if (result.components.schemas[key]) throw new Error("automation_openapi_schema_conflict");
@@ -144,7 +146,9 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
         ...Object.entries(querySchema?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],
       ...(operation.request ? { requestBody: { required: true, content: { "application/json": {
         schema: { $ref: `#/components/schemas/Automation.${operation.request}` } } } } } : {}),
-      responses: { "200": { description: "原响应信封。列表只含当前受权元数据，执行详情保持原动作键和原结果引用。" },
+      responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封。列表只含当前受权元数据，执行详情保持原动作键和原结果引用。",
+        ...(operation.id === "disable" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
+          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
         "400": { description: "合同或计划输入无效" }, "401": { description: "原会话无效" },
         "403": { description: "当前权限、Core或对象不可用" }, "409": { description: "修订/摘要冲突或原动作待核" } } };
   }

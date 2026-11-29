@@ -90,6 +90,8 @@ API 默认 3000，`API_PORT` 可显式调整；Web 默认 5177，`ADMIN_PORT` �
 
 Web 命令固定使用 Vite 的 `--configLoader runner`，让公共 `@rental-os/platform-admin/vite` 的 TypeScript 配置及其相对导入由同一加载器处理。直接调用 `vite build`、`vite preview` 或开发命令时也须保留此参数；默认 bundle 加载器可能把公共 TS 出口外部化，导致 Node 报 `ERR_MODULE_NOT_FOUND`。不应为此修改底座源码导入或复制公共配置。
 
+同源workspace的开发服务器若把公共合同的CommonJS产物作为浏览器ES模块加载，可能报告“does not provide an export”。可使用已构建产物的原预览入口核实页面：先执行上面的 `build:admin`，再在独立宿主根运行 `node node_modules/vite/bin/vite.js preview --configLoader runner --config <已准备Core目录>/host/admin/vite.config.mts --host 127.0.0.1 --port 5177 --strictPort`，保留同一个部署锁与API代理设置。预览是明确启动的本地验证服务，不替代正式反向代理部署；不要通过改包字节或关掉锁核验绕过模块问题。
+
 启动前会拒绝 Core 标识、版本、源码来源或完整字节与锁不一致的包，以及 Node/合同版本不符的组合。原 `CoreHostPermissionStartup` 在监听前登记本清单的精确权限目录；登记不是角色授权。[唯一生命周期](host/api/src/lifecycle.ts)等待原权限登记、Guard 和完整处理器结束，HTTP 关闭后释放同一数据库池，客户端断线不取消已派发的事务。
 
 ## 准入、授权、使用和停用

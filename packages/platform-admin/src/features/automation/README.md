@@ -8,4 +8,6 @@
 
 执行详情区分取消请求和已取消、明确失败和unknown、未派发恢复和原结果核对。推进一轮、暂停/恢复派发均需明确确认并等待真实Promise，worker默认关闭时页面如实显示。列表使用有界游标，可见页为空而仍有下一页，不把当前页当全部数据。中文/英文、窄屏布局、原主题及动效沿公共后台。
 
+规则列表提供直接停用，当前Core或字段读取权已失效时仍可止损；同源 `AutomationRuleDisabledSchema` 只接受 id/revision/enabled/publishedVersion，不带定义、条件或动作字面值。完整定义必须从原读取入口重新复权。客户端不把停用响应拼成可编辑草稿。
+
 完整权限、持久化、保留及恢复约束见[服务端说明](../../../../platform-server/src/modules/automation/README.md)。

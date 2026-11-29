@@ -8,6 +8,9 @@ export const AutomationRuleIdSchema = z.string().regex(/^rule_[a-f0-9]{8}-[a-f0-
 export const AutomationExecutionIdSchema = z.string().regex(/^auto_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/);
 const revision = z.number().int().min(1).max(2_000_000_000);
 const hash = z.string().length(64).regex(/^[a-f0-9]+$(?![\s\S])/);
+/** 停用是止损控制；当前定义不可读时也不能借响应取得草稿/条件/动作字面值。 */
+export const AutomationRuleDisabledSchema = z.object({ id: AutomationRuleIdSchema, revision,
+  enabled: z.literal(false), publishedVersion: z.number().int().min(1).max(1000).nullable() }).strict();
 export const AUTOMATION_REQUEST_SCHEMAS = {
   Definition: AutomationRuleDefinitionSchema,
   Create: z.object({ definition: AutomationRuleDefinitionSchema }).strict(),

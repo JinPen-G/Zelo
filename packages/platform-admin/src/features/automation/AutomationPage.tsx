@@ -175,7 +175,11 @@ function Overview() {
         toolbar={<Button type="primary" onClick={() => navigate(`${AUTOMATION_PAGE_PATH}/new`)}>{text("新建规则", "New rule")}</Button>}
         columns={[{ title: text("名称", "Name"), dataIndex: "name" }, { title: text("状态", "Status"), render: (_, row) => row.enabled ? text("已启用", "Enabled") : text("已停用", "Disabled") },
           { title: text("发布版本", "Published version"), render: (_, row) => row.publishedVersion ?? "—" }, { title: text("更新时间", "Updated"), dataIndex: "updatedAt" },
-          { title: text("操作", "Action"), render: (_, row) => <Button type="link" onClick={() => navigate(rulePath(row.id))}>{text("查看与编辑", "View and edit")}</Button> }]} />}
+          { title: text("操作", "Action"), render: (_, row) => <div className={styles.actions}>
+            <Button type="link" onClick={() => navigate(rulePath(row.id))}>{text("查看与编辑", "View and edit")}</Button>
+            {row.enabled && <ConfirmAction tone="neutral" label={text("停用", "Disable")} disabled={command.busy}
+              onConfirm={() => command.run(() => api.disable(row), refresh)} />}
+          </div> }]} />}
       {view === "executions" && <Table<ExecutionRow> rowKey="id" dataSource={executions.data?.rows ?? []} pagination={false} columns={[
         { title: text("登记时间", "Created"), dataIndex: "createdAt" }, { title: text("状态", "Status"), render: (_, row) => <ExecutionBadge state={row.state} /> },
         { title: text("原因", "Reason"), render: (_, row) => text(...reasonLabels[row.reason]) },

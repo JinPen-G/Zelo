@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition, type CoreAutomationRegistry } from "@rental-os/core-contracts/automation";
+import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
 import type { CoreEventRegistry } from "@rental-os/core-contracts/events";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { AutomationRuleSummary, AutomationRuleDisabled, AutomationExecutionSummary } from "@rental-os/platform-contracts/automation";
@@ -120,7 +121,7 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       await transaction.$executeRaw`UPDATE automation_rules SET enabled=FALSE,revision=revision+1,updatedBy=${user.id},updatedAt=UTC_TIMESTAMP(3)
         WHERE tenantId=${user.tenantId} AND id=${id}`;
       await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.rule.disable", id, {});
-      return { id, revision: row.revision + 1, enabled: false, publishedVersion: row.publishedVersion };
+      return AutomationRuleDisabledSchema.parse({ id, revision: row.revision + 1, enabled: false, publishedVersion: row.publishedVersion });
     });
   }
   previewSchedule(input: unknown, after: string, through: string) {
