@@ -1,0 +1,11 @@
+.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); }
+.full { grid-column: 1 / -1; }
+.scope { display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-3); border-bottom: 1px solid var(--border); }
+.note { color: var(--muted-foreground); margin: 0; overflow-wrap: anywhere; }
+.value { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+.secret { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); }
+.login { width: min(100%, 28rem); margin-inline: auto; padding: var(--space-6); }
+.loginStage { min-height: 100dvh; display: grid; align-items: center; background: var(--background); }
+@media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }

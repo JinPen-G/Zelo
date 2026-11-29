@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { PlatformDiagnosticRecorder, PlatformDiagnosticsApplication, PlatformDiagnosticsModule,
   createPlatformDiagnosticsRuntime, PLATFORM_DIAGNOSTIC_RECORDER } from "@rental-os/platform-server/diagnostics";
 import { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
+import { PlatformAuthenticationRepository } from "@rental-os/platform-server/authentication";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { DiagnosticLayer, DiagnosticPolicy } from "@rental-os/platform-contracts/diagnostics";
@@ -42,7 +43,8 @@ const DIAGNOSTIC_APPLICATION = Symbol("public.diagnostic-application");
 @Module({})
 class PublicDiagnosticRuntime {}
 
-export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: boolean, operations: readonly string[] = []) {
+export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: boolean, operations: readonly string[] = [],
+  authenticationModule?: DynamicModule) {
   // 调用受信装配时冻结贡献，不接HTTP输入；构造Recorder还核总数/码格式。
   const contributedOperations = [...operations];
   const key = process.env.PLATFORM_DIAGNOSTICS_CORRELATION_KEY;
@@ -58,10 +60,13 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
         return recorder.measureQuery(operation, () => ({ tenantId: getRequestIdentity()?.tenantId ?? "system", id: randomUUID() }), execute);
       });
     } } });
-  const runtime: DynamicModule = { module: PublicDiagnosticRuntime, imports: [bridge.runtime, PlatformDatabaseModule, lifecycleModule],
-    providers: [{ provide: DIAGNOSTIC_APPLICATION, inject: [DIAGNOSTIC_RECORDER, PlatformDatabaseClient, PlatformApplicationLifecycle],
-      useFactory: (recorder: PlatformDiagnosticRecorder, database: PlatformDatabaseClient, lifecycle: PlatformApplicationLifecycle) => {
-        const users = new PlatformIdentityRepository(database);
+  const runtime: DynamicModule = { module: PublicDiagnosticRuntime, imports: [bridge.runtime, PlatformDatabaseModule, lifecycleModule,
+    ...(authenticationModule ? [authenticationModule] : [])],
+    providers: [{ provide: DIAGNOSTIC_APPLICATION, inject: [DIAGNOSTIC_RECORDER, PlatformDatabaseClient, PlatformApplicationLifecycle,
+      ...(authenticationModule ? [PlatformAuthenticationRepository] : [])],
+      useFactory: (recorder: PlatformDiagnosticRecorder, database: PlatformDatabaseClient, lifecycle: PlatformApplicationLifecycle,
+        authentication?: PlatformAuthenticationRepository) => {
+        const users = authentication ?? new PlatformIdentityRepository(database);
         const principals = new PlatformPrincipalAuthority<Prisma.TransactionClient>(users, Date.now, {
           read: (transaction, input) => users.readCurrentIdentityInMysqlTransaction(transaction, input)
         });

@@ -3,6 +3,7 @@ import { ForbiddenException, ServiceUnavailableException } from "@nestjs/common"
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { registerPlatformEvents, type PlatformEventEnvelope, type PlatformEventContribution } from "@rental-os/core-contracts/platform-events";
 import type { AutomationRuleDefinition } from "@rental-os/core-contracts/automation";
+import type { PlatformServiceIdentityAuthority, PlatformServiceOperationScope, ServicePrincipal } from "@rental-os/core-contracts/service-identities";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { hasEffectivePermission } from "../../permission-match";
 import { PlatformIdentityRepository } from "../platform/platform-identity.repository";
@@ -106,6 +107,44 @@ export class CommerceEvents {
   private allowed(user: SystemUserRow | undefined, tenantId: string) {
     if (!user || user.tenantId !== tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword
       || !hasEffectivePermission(user.permissions, "rental-os:subscription:view")) throw new ForbiddenException("经营事件读取权限不可用");
+  }
+  /** 服务仍是独立主体；这里只核原负责人的委托读权和经营事实，不签发身份或接管服务占用。 */
+  serviceIdentityAuthority(): PlatformServiceIdentityAuthority<CommerceTransaction> {
+    const scopeDefinition = (scope: Readonly<PlatformServiceOperationScope>) => {
+      if (scope.kind !== "platform" || scope.source !== "commerce" || !knownType(scope.operation) || scope.version !== 1
+        || scope.fields.some(id => !fields.some(field => field.id === id))) throw new ForbiddenException("经营服务事件范围不可用");
+      return scope.operation as CommerceEventType;
+    };
+    return { source: "commerce", operations: Object.keys(types).map(id => ({ id, version: 1, fields: fields.map(field => field.id) })),
+      assertGrant: async (tx, input) => {
+        const type = scopeDefinition(input.scope);
+        this.allowed(await this.identities.findUserByIdInMysqlTransaction(input.managerUserId, tx), input.tenantId);
+        this.allowed(await this.identities.findUserByIdInMysqlTransaction(input.ownerUserId, tx), input.tenantId);
+        if (input.scope.objects.mode === "selected") for (const id of input.scope.objects.ids) await this.fact(tx, input.tenantId, type, id);
+        this.allowed(await this.identities.findUserByIdInMysqlTransaction(input.ownerUserId, tx), input.tenantId);
+      },
+      assertCurrent: async (tx, principal, scope, target) => {
+        const type = scopeDefinition(scope);
+        if (principal.kind !== "service" || principal.audience !== "service" || target.kind !== "platform"
+          || target.source !== "commerce" || target.operation !== type || target.version !== 1 || !target.objectId
+          || !["business", "original_receipt"].includes(target.purpose) || target.fields.some(id => !scope.fields.includes(id))
+          || scope.objects.mode === "selected" && !scope.objects.ids.includes(target.objectId))
+          throw new ForbiddenException("经营服务主体或对象范围不可用");
+        this.allowed(await this.identities.findUserByIdInMysqlTransaction(principal.ownerUserId, tx), principal.tenantId);
+        await this.fact(tx, principal.tenantId, type, target.objectId);
+        this.allowed(await this.identities.findUserByIdInMysqlTransaction(principal.ownerUserId, tx), principal.tenantId);
+      } };
+  }
+  /** 与人类eventFields共用同一原事实，明确接收ServicePrincipal，绝不伪装AutomationActor。 */
+  async serviceEventFields(tx: CommerceTransaction, principal: ServicePrincipal, event: PlatformEventEnvelope): Promise<readonly string[]> {
+    if (principal.kind !== "service" || principal.audience !== "service" || event.format !== "zelo-platform-event-1"
+      || event.source !== "commerce" || event.tenantId !== principal.tenantId || !knownType(event.type))
+      throw new ForbiddenException("经营服务事件主体或来源不可用");
+    this.allowed(await this.identities.findUserByIdInMysqlTransaction(principal.ownerUserId, tx), principal.tenantId);
+    if (requestFingerprint(event) !== requestFingerprint(await this.envelope(tx, event.tenantId, event.type, event.object.objectId)))
+      throw new ForbiddenException("原经营事实或字段依据不可用");
+    this.allowed(await this.identities.findUserByIdInMysqlTransaction(principal.ownerUserId, tx), principal.tenantId);
+    return fields.map(field => field.id);
   }
   participants(): AutomationPlatformParticipants<CommerceTransaction> {
     return { events: registerPlatformEvents([COMMERCE_EVENT_CONTRIBUTION]), sources: [{ source: "commerce", authority: {

@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ForbiddenException } from "@nestjs/common";
+import type { ServicePrincipal } from "@rental-os/core-contracts/service-identities";
 
-export interface RequestIdentity {
+export interface HumanRequestIdentity {
+  kind?: "human";
   tenantId: string;
   userId: string;
   /** 原认证分面，区分运营账号与客户；不由请求体/模型推断。 */
@@ -35,6 +37,16 @@ export interface RequestIdentity {
   staffLocationScope?: { mode: "all" | "selected"; locationIds: string[] };
 }
 
+export interface ServiceRequestIdentity extends Omit<HumanRequestIdentity,
+  "kind" | "userId" | "audience" | "accessSession" | "permissions" | "isPlatformAdmin" | "isSaasAdmin"
+  | "workspaceId" | "dataScope" | "organizationId" | "locationScope" | "staffApi" | "staffLocationScope" | "operationToken"> {
+  kind: "service"; audience: "service"; principal: ServicePrincipal;
+  userId?: never; accessSession?: never; permissions?: never; isPlatformAdmin?: never; isSaasAdmin: false;
+  workspaceId?: never; dataScope?: never; organizationId?: never; locationScope?: never;
+  staffApi?: never; staffLocationScope?: never; operationToken?: never;
+}
+export type RequestIdentity = HumanRequestIdentity | ServiceRequestIdentity;
+
 // 存储类型允许字段缺失：中间件先建立空上下文，守卫认证后才补全，
 // 类型上必须能表达“尚未认证”，避免依赖类型断言掩盖未认证状态。
 type RequestIdentityStore = Partial<RequestIdentity>;
@@ -49,8 +61,11 @@ export function requestIdentityMiddleware(_req: unknown, _res: unknown, next: ()
 }
 
 export function enterRequestIdentity(identity: RequestIdentity) {
+  assertIdentityKind(identity);
   const store = requestIdentityStorage.getStore();
   if (store) {
+    // 同一请求不能残留上一种主体的 userId/权限，从服务上下文切回人类时也同样清空。
+    for (const key of Object.keys(store)) delete (store as Record<string, unknown>)[key];
     Object.assign(store, identity);
     return;
   }
@@ -63,7 +78,21 @@ export function getRequestIdentity(): RequestIdentityStore | undefined {
 
 // 测试、Seed 和后台任务显式建立租户上下文的入口，等价于请求中间件建立的存储。
 export function runWithRequestIdentity<T>(identity: RequestIdentityStore, fn: () => T): T {
+  assertIdentityKind(identity);
   return requestIdentityStorage.run({ ...identity }, fn);
+}
+
+function assertIdentityKind(identity: RequestIdentityStore): void {
+  if (identity.kind === "service" || identity.audience === "service") {
+    if (identity.kind !== "service" || identity.audience !== "service" || !identity.principal
+      || identity.tenantId !== identity.principal.tenantId || identity.principal.kind !== "service"
+      || identity.principal.audience !== "service" || identity.isSaasAdmin !== false
+      || [identity.userId, identity.accessSession, identity.permissions, identity.isPlatformAdmin,
+        identity.workspaceId, identity.dataScope, identity.organizationId, identity.locationScope,
+        identity.staffApi, identity.staffLocationScope, identity.operationToken].some(value => value !== undefined))
+      throw new ForbiddenException("服务身份不能携带人类会话或权限字段");
+  } else if (identity.audience !== undefined && !["operator", "staff", "client"].includes(identity.audience))
+    throw new ForbiddenException("未知认证分面");
 }
 
 // 可选读取：调用方需要自行处理未认证（undefined）的情况。
@@ -103,12 +132,13 @@ export function getRequestDataScope(): RequestIdentity["dataScope"] {
 }
 
 export function getRequestUserId(): string | undefined {
-  return requestIdentityStorage.getStore()?.userId;
+  const identity = requestIdentityStorage.getStore();
+  return identity?.kind === "service" || identity?.audience === "service" ? undefined : identity?.userId;
 }
 
 // fail-closed：账户级自助设置的唯一取值入口。缺少已验证账号身份时直接拒绝，不做任何回退。
 export function requireRequestUserId(): string {
-  const userId = requestIdentityStorage.getStore()?.userId;
+  const userId = getRequestUserId();
   if (!userId) {
     throw new ForbiddenException("缺少已验证的账号身份，拒绝访问");
   }

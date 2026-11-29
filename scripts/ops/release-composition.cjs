@@ -27,7 +27,9 @@ const FRESH_AI_RELEASES = new Map([
   ["0.2.4", { extensionMaximum: "0.2.5", platformDataMaximum: "0.1.10" }],
   ["0.2.6", { extensionMaximum: "0.2.7", platformDataMaximum: "0.1.11" }],
   ["0.2.8", { extensionMaximum: "0.2.9", platformDataMaximum: "0.1.12" }],
-  ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }]
+  ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }],
+  ["0.2.12", { extensionMaximum: "0.2.13", platformDataMaximum: "0.1.14" }],
+  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }]
 ]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
@@ -157,10 +159,10 @@ function verifyAiData(capability, context, files, digests) {
 }
 
 function verifyMcpData(capability, files, digests) {
-  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
+  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
   if (capability.version !== "0.1.0") requireEvidence(isDeepStrictEqual(capability.prerequisites,
     { platform: { minInclusive: "0.1.9",
-      maxExclusive: capability.version === "0.1.5" ? "0.1.13" : capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
+      maxExclusive: capability.version === "0.1.7" ? "0.1.15" : capability.version === "0.1.6" ? "0.1.14" : capability.version === "0.1.5" ? "0.1.13" : capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
   "MCP 数据包公共数据前置与发行版本不一致");
   const material = verifyCapabilityFiles(capability, files, digests, "prisma/schema.prisma", "MCP");
   verifyCapabilityExports(material, ["data-capability", "mysql-data"], "import", "MCP");

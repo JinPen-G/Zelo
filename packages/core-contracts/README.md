@@ -649,3 +649,5 @@ node packages/core-contracts/dist/check.js <已解包Core目录> --host <同版�
 需要运行原合同用例时，从固定完整源码取得[原合同测试](https://github.com/JinPen-G/Zelo/blob/2e6e1714eae13e556a75b63d71070a147e8b1932/packages/core-contracts/test/core-contracts.test.cjs)，使用该版本的本包源码、根 `tsconfig.base.json`、锁文件及开发依赖，并在该源码检出根运行 `npm test -w @rental-os/core-contracts`。原入口先类型检查和编译，再运行空/单/双 Core、独立版本、越界/链接路径、迁移摘要、缺文件及 CLI 用例，退出清理本树 `output/.tmp/core-contracts`。类型、静态包检查、离线合同、租户、数据库与浏览器分别验收。
 
 公开使用说明以本手册及各源码模块README为入口。维护者的内部需求、任务、记录与接续在本地单独维护，标准包和指南生成均不依赖它们。
+
+跨 Core 显式关系从 `/collaboration` 登记版本化对象、字段投影及步骤，HTTP 从 `/collaboration/http` 消费；运行与恢复沿原 events/automation，见[协作模块](../platform-server/src/modules/collaboration/README.md)。声明不会授予双方业务权限，行业参加者留各自独立 Core。
