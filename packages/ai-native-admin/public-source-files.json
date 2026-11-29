@@ -37,10 +37,12 @@
     "src/work-center/WorkCenter.module.css",
     "src/tenant-model-settings/AiServiceSettingsCard.tsx",
     "src/tenant-model-settings/TenantSettingsEditor.tsx",
+    "src/tenant-model-settings/TenantModelEvidence.tsx",
     "src/tenant-model-settings/ai-service-settings-model.ts",
     "src/tenant-model-settings/aiModelSettings.ts",
     "src/tenant-model-settings/model-settings-session.ts",
     "src/tenant-model-settings/settings-save-session.ts",
+    "src/tenant-model-settings/model-change.ts",
     "tsconfig.json"
   ]
 }

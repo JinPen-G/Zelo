@@ -36,4 +36,10 @@ Bash 使用 `export CORE_DEPLOYMENT_LOCK=/my-host/prepared-tickets/core.deployme
 
 ## 验证入口
 
+AI选装包还注册 `/cores/example-tickets/ai-tasks` 本人任务观察页：当前权限与创建时间筛选、原事件游标、事实/批准版本、原收据及Task累计资源分别展示。历史任务缺少 `read_events` 政策时不补授，原结果必须再次受权后才能独立显示。复制摘要前重读原Task，只复制定位、状态、资源与原收据摘要，不带正文或提示词；查看/复制没有执行按钮。会话代次变化清空并隔离迟到结果。
+
+详情“工具接入调试”纯校验使用原schema，精确错误只给模块、字段、原因及修复入口，不回显任意输入/未知字段名。独立事实读取要求当前读取/开始权限，不登记输入、Task或批准；正式准备再次核事实。分类表单沿普通Core精确权限，与AI观察页均复用原UI和主题。[分类公开扩展](../../packages/example-tickets-core/README.md#公开小扩展分类字段页面权限与可选-ai)
+
+### 现有验证入口
+
 必要类型使用[现有内存类型入口](../../scripts/check-selected-prisma-types.cjs)的 `--mode platform --config apps/example-tickets-admin/tsconfig.json`，页面声明、保存和列表例子从[公开五步手册](../../packages/core-contracts/README.md#五步快速接入)及[工单四页](../../packages/example-tickets-core/admin/index.tsx)读取。源码声明和 fixture 构建、同包材料核验、真实安装与浏览器验收分别登记，API 原结果及权限拒绝证据沿[服务端验证入口](../example-tickets-api/README.md#验证入口与前置卡点)定位。

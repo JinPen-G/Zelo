@@ -3,6 +3,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { TicketsStartOutputSchema } from "@rental-os/example-tickets-core/ai-http";
 import { requestFingerprint as hash } from "@rental-os/platform-contracts/request-fingerprint";
 import { aiTaskAccessFromContext } from "@rental-os/ai-native-server/task-observation";
 import { aiStepActionId } from "@rental-os/ai-native-server/task-steps";
@@ -75,7 +76,7 @@ export function createTicketsAiResultReaders(input: { database: PrismaClient; sc
     // 公共读口只把已完成的原artifact作为结果；业务收据不能代填丢失的时间/资源事实。
     const item = results.items[0], result = item?.observation === "terminal_result" ? item.result : null;
     if (result?.status === "succeeded") {
-      const payload = z.object({ operationId: z.string(), ticketId: z.string(), replayed: z.boolean() }).strict().parse(result.payload);
+      const payload = TicketsStartOutputSchema.parse(result.payload);
       if (payload.operationId !== after.operationId || payload.ticketId !== after.ticketId || after.business !== "committed") throw unavailable();
     }
     bound.assertCurrent(); scene.active();

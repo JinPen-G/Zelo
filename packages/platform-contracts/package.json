@@ -79,6 +79,10 @@
       "types": "./dist/ai-work-center.d.ts",
       "default": "./dist/ai-work-center.js"
     },
+    "./ai-model-development": {
+      "types": "./dist/ai-model-development.d.ts",
+      "default": "./dist/ai-model-development.js"
+    },
     "./ai-retention": {
       "types": "./dist/ai-retention.d.ts",
       "default": "./dist/ai-retention.js"
@@ -104,6 +108,7 @@
     "*": {
       "diagnostics": ["dist/diagnostics.d.ts"],
       "ai-work-center": ["dist/ai-work-center.d.ts"],
+      "ai-model-development": ["dist/ai-model-development.d.ts"],
       "ai-retention": ["dist/ai-retention.d.ts"],
       "subscription": [
         "dist/subscription.d.ts"

@@ -3,6 +3,11 @@ import { useLocale } from '@rental-os/platform-admin/locale';
 import { platformAiEnglish } from './platform-management-locale';
 
 const english: Record<string, string> = {
+  '模型变更影响': 'Model change impact', '待核对字段': 'Fields to review', '服务模式': 'Service mode', '启用状态': 'Enabled state', '供应商地址': 'Provider endpoint',
+  '新任务使用确认后的配置。已有任务保留原模型和工具绑定；配置变化可能阻止后续派发，不自动转换历史上下文。': 'New tasks use the confirmed configuration. Existing tasks keep their original model and tool bindings. A configuration change may block a later dispatch; historical context is not converted automatically.',
+  '文本、图像等输入、结构输出和工具调用分别核对原能力证据；旧连接测试不能证明新模型兼容。': 'Verify original capability evidence for input types, structured output and tool calling separately. An earlier connection test does not prove compatibility of the new model.',
+  '平台费用、供应商费用与任务累计资源分别核对，切换模型不会重置原额度。结果不明只能读取原结果，不换模型、工具或操作键重做。': 'Check platform charges, provider charges and cumulative task resources separately. Changing a model does not reset allowances. For unknown outcomes, read the original result; do not repeat with another model, tool or operation key.',
+  '已核对变更影响，保存后按原入口验证新配置': 'I reviewed the impact and will verify the saved configuration through the original entry',
   '下一页币种': 'Next currencies', '下一页空间': 'Next workspaces', '返回第一页': 'Back to the first page',
   '放弃本页额度修改': 'Discard changes on this page',
   '未发送通知草稿': 'Unsent notification draft',

@@ -18,6 +18,7 @@
     "src/configuration/platform-model-settings-transport.ts",
     "src/configuration/provider-capability-evidence.ts",
     "src/configuration/tenant-model-connection.ts",
+    "src/configuration/tenant-model-development.ts",
     "src/configuration/tenant-model-profile.repository.ts",
     "src/configuration/tenant-model-settings-contract.ts",
     "src/configuration/tenant-model-settings-transport.ts",

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PlatformAuthService, PlatformPrincipalAuthority, SecretBox, SubscriptionService } from "@rental-os/platform-server";
+import type { PlatformDiagnosticRecorder } from '@rental-os/platform-server/diagnostics';
 import { TicketError, type TicketAiRouteState } from "@rental-os/example-tickets-core";
 import { TICKETS_AI_TASK_INPUTS } from "@rental-os/example-tickets-core/ai-http";
 import { requestFingerprint as hash } from "@rental-os/platform-contracts/request-fingerprint";
@@ -13,8 +14,8 @@ import { createPublicTenantTaskAuthority } from "@rental-os/ai-native-server/pub
 import { createPublicAiTaskPersistence } from "@rental-os/ai-native-server/task-persistence";
 import { createAiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
 import { createTenantConfigurationTransactions } from "@rental-os/ai-native-server/tenant-configuration-transactions";
-import { aiTaskAccessFromContext } from "@rental-os/ai-native-server/task-observation";
-import { TICKETS_START_TOOL, type TicketsTransactionHost } from "./tickets-start.mjs";
+import { aiTaskAccessFromContext, createPublicTaskObservation } from "@rental-os/ai-native-server/task-observation";
+import { TICKETS_START_TOOL, prepareTicketsStart, type TicketsTransactionHost } from "./tickets-start.mjs";
 import { TicketsAiAuthority, TicketsAiSceneError, TicketsAiUnknownError, TICKETS_AI_TRANSACTION,
   ticketsAiCreationKey, ticketsAiEntryPermission, ticketsAiPrincipal, type TicketsBoundAuthority } from "./tickets-authority.mjs";
 import { createTicketsAiPublication, TicketsAiPublicationCommandSchema } from "./tickets-publication.mjs";
@@ -22,6 +23,7 @@ import { createTicketsAiApprovals } from "./tickets-approval.mjs";
 import { createTicketsAiResultReaders } from "./tickets-results.mjs";
 import { createTicketsAiRunner } from "./tickets-runner.mjs";
 import { createTicketsAiStepEvidence } from "./tickets-evidence.mjs";
+import { readTicketsAiDiagnostics } from './tickets-diagnostics.mjs';
 
 type Tx = Prisma.TransactionClient;
 const { z } = createRequire(import.meta.url)("zod") as typeof import("zod");
@@ -42,9 +44,11 @@ export function createTicketsAiRequests(input: {
   assertDataAvailable(database: Pick<Tx, "$queryRaw">): Promise<void>;
   clock?: () => Date;
   runnerDiagnostic?: Parameters<typeof createTicketsAiRunner>[0]["diagnostic"];
+  recorder?: PlatformDiagnosticRecorder;
 }) {
   const db = createAiBodyStorageDatabase(input.database, input.secrets), transactions = createAiTaskTransactionBoundary<Tx>();
   const clock = input.clock ?? (() => new Date());
+  const recorder = input.recorder;
   return Object.freeze({ async consume<Action extends TicketsAiAction>(action: Action, request: TicketsAiRequest,
     value: unknown, signal: AbortSignal): Promise<unknown> {
     if (!Object.hasOwn(TICKETS_AI_INPUTS, action)) throw new TicketsAiSceneError("authority_unavailable");
@@ -81,6 +85,31 @@ export function createTicketsAiRequests(input: {
           requiredPermission: "system:params:manage", assertDataAvailable: input.assertDataAvailable }) });
       const approvals = createTicketsAiApprovals({ database: db, scene, bound, transactions });
       const results = createTicketsAiResultReaders({ database: db, scene, bound, tasks });
+      // Task 所有权不等于业务对象可见权。观察入口在每次原 action 前后都核当前
+      // 工单 ACL；不改变 Runner 的读口，也不把历史已持有的权限作为当前授权。
+      const observation = createPublicTaskObservation({ db, clock, actions: { resolve: (taskId, operation) =>
+        transactions.withAiTaskTransactionAuthority(bound.transaction, () => db.$transaction(tx =>
+          transactions.withAiTaskTransaction(tx, { kind: "task_control", taskId }, async () => {
+            const before = await bound.actionOn(tx, taskId, operation), task = await scene.task(tx, before, taskId);
+            const source = await scene.source(tx, task.who, task.row.inputRef!);
+            if (task.row.inputHash !== source.row.contentHash) throw new TicketsAiSceneError("original_evidence_unavailable");
+            await input.tickets.withTransaction(tx, service => service.get(task.who.principal, source.binding.original.command.ticketId),
+              { principal: task.who.principal, permission: "read", readOnly: true });
+            const after = await bound.actionOn(tx, taskId, operation);
+            if (aiTaskAccessFromContext(after, taskId, clock()).bindingKey !== task.who.binding)
+              throw new TicketsAiSceneError("permission_denied");
+            return after;
+          }), TICKETS_AI_TRANSACTION)) },
+        list: () => db.$transaction(async tx => {
+          const before = await bound.principalOn(tx), principal = ticketsAiPrincipal(before);
+          // 空页也必须现场核真实 Core 读权。仅取有界一项并丢弃正文，不能以恒真list authority补缺件。
+          await input.tickets.withTransaction(tx, service => service.list(principal, { limit: 1 }),
+            { principal, permission: "read", readOnly: true });
+          const after = await bound.principalOn(tx);
+          if (aiTaskAccessFromContext(after, "tickets-list", clock()).bindingKey !== aiTaskAccessFromContext(before, "tickets-list", clock()).bindingKey)
+            throw new TicketsAiSceneError("permission_denied");
+          return after;
+        }, TICKETS_AI_TRANSACTION), resultKind: code => code === TICKETS_START_TOOL.code ? "confirmation" : undefined });
       const transition = createTicketsAiStepEvidence({ database: db, scene, bound, transactions });
       const run = () => createTicketsAiRunner({ database: db, scene, bound, tasks, transactions, approvals, transition,
         diagnostic: input.runnerDiagnostic });
@@ -171,6 +200,19 @@ export function createTicketsAiRequests(input: {
       let result: unknown;
       switch (action) {
         case "status": result = await status(command); break;
+        case "taskList": result = await observation.list({ ...TICKETS_AI_INPUTS.taskList.parse(command), sceneCode: TICKETS_START_TOOL.scene }); break;
+        case "taskEvents": result = await observation.events(TICKETS_AI_INPUTS.taskEvents.parse(command)); break;
+        case "taskDiagnostics":
+          if (!recorder) throw new TicketsAiSceneError("authority_unavailable");
+          result = await readTicketsAiDiagnostics({ db, scene, bound, transactions, recorder, results }, taskRef.parse(command).taskId); break;
+        case "readFacts": result = await db.$transaction(async tx => {
+          const before = ticketsAiPrincipal(await bound.principalOn(tx));
+          const original = await input.tickets.withTransaction(tx, service => prepareTicketsStart(service, before, command),
+            { principal: before, permission: "start", readOnly: true });
+          if (hash(ticketsAiPrincipal(await bound.principalOn(tx))) !== hash(before)) throw new TicketsAiSceneError("permission_denied");
+          // 只读层不登记输入/Task/批准；后续准备必须重新获取当前原事实，不能回传此结果作权威。
+          return { layer: "facts", original, observedAt: clock().toISOString(), persisted: false, executionGranted: false };
+        }, TICKETS_AI_TRANSACTION); break;
         case "publication": result = await publication.read(); break;
         case "publish": result = await publication.save(command); break;
         case "publicationOperation": result = await publication.operation(TICKETS_AI_INPUTS.publicationOperation.parse(command).operationId); break;

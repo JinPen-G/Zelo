@@ -35,6 +35,8 @@ SQL宿主通过 `deploymentForTransaction(tx)` 将同一固定目录的部署观
 
 物理读取的外键关联同时限定库、所属表和约束名，避免在持有业务锁时反复扫描整个库的约束。每次仍读取当前结构并核对完整外键规则；不以缓存结果或延长事务超时替代当前数据就绪检查。
 
+CHECK 元数据使用 `STRAIGHT_JOIN`，从按当前库和所选表限定的 `TABLE_CONSTRAINTS` 连接 `CHECK_CONSTRAINTS`，避免 MySQL 反向展开信息模式的全部检查约束。原关联谓词、参数、排序、执行状态及表达式核验保持，返回行和结构摘要含义不变；读取异常仍拒绝就绪，不缓存授权或改变事务、计量期限。
+
 ## 部署准入与存量切换
 
 [部署准入服务](src/platform-core-admission.ts) 使用当前 SaaS 主体及 `system:tenant:manage` 管理同一公共数据库内的 Core 准入。`accepting` 允许继续按原授权检查普通业务，`stopped` 关闭新绑定、普通业务和新的任务准入；缺失、损坏或读失败是 `unknown`，拒绝新准入。三者都不代表物理数据就绪、租户授权或已经排空。原 [availability](../core-host/src/deployment.ts) 继续只核注册和实际数据；已派发结果、原收据和精确登记的善后仍由原对象与权限裁定。

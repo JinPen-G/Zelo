@@ -7,6 +7,8 @@ import { ModelGatewayError, capabilityProfileFingerprint, gatewayRoutingBinding,
   type TenantGatewayContext } from '@rental-os/platform-server/ai-gateway';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
+import type { AiPublicTaskUsage } from '@rental-os/platform-contracts/ai-work-center';
+import type { AiUsageAssociationDraft } from '@rental-os/platform-contracts/ai-usage';
 import { PrismaProviderProfileRepository, parseAiProviderProfileRecord } from '../runtime/provider-profile.repository';
 import { AiScopeRepository } from '../runtime/ai-scope.repository';
 import { createPublicTenantTaskGateway } from '../public-tenant-gateway';
@@ -18,12 +20,14 @@ import { checkedAccountingCall } from '../runtime/budget/prisma-gateway-accounti
 import { readStoredTenantModelConfiguration } from '../runtime/tenant-model-config.repository';
 import { tenantModelMode, tenantModelServiceEnabled } from '../runtime/model-config-compatibility';
 import { listCapabilityEvidence } from '../configuration/provider-capability-evidence';
-import { denied, unavailable, tenant, type BoundAuthority, type SceneInput, type Tx } from './scene';
+import { denied, unavailable, tenant, type BoundAuthority, type SceneInput, type TenantConfiguration, type Tx } from './scene';
 
 type Db = TextProbeEvidenceDatabase & Pick<PrismaClient, 'aiProviderProfile' | 'aiProviderCapabilityEvidence' | 'aiScope'
   | 'aiTenantModelConfiguration' | 'aiTextCapabilityReceipt'>;
 type Hooks = NonNullable<Parameters<typeof createPublicTenantTaskGateway>[0]['diagnostic']>;
 type Selection = Parameters<typeof createPublicTenantTaskGateway>[0]['selection'];
+type TerminalSource = { receiptId: string; callId: string; stepId: string; runId: string; scopeId: string; tenantId: string; ownerId: string;
+  check: 'verified' | 'mismatch' | 'unverified' };
 const checked = (profile: AiProviderProfileRecord, owner: string) => {
   if (!profile.enabled || profile.disabledAt || profile.scopeId !== owner || !profile.allowedCapabilities.includes('text'))
     throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
@@ -106,20 +110,44 @@ export class WorkCenterDiagnostic extends PrismaTextCapabilityEvidenceReader {
     }, observation: { record: observation => this.observeOriginal(input, observation) } };
   }
 
-  async terminalEvidence(db: Omit<TextProbeEvidenceDatabase, '$transaction'>, source: {
-    receiptId: string; callId: string; stepId: string; runId: string; scopeId: string; tenantId: string; ownerId: string;
-    check: 'verified' | 'mismatch' | 'unverified';
-  }) {
+  private async terminalOriginal(db: Omit<TextProbeEvidenceDatabase, '$transaction'>, source: TerminalSource) {
     const { receiptId, callId, stepId, runId, scopeId, tenantId, ownerId, check } = source;
     const row = await this.readFrom(db, receiptId);
     if (!row?.observation || row.descriptor.callId !== callId || row.descriptor.stepId !== stepId || row.descriptor.runId !== runId
-      || row.descriptor.scopeId !== scopeId || hash(row.descriptor.context) !== hash({ scopeKind: 'TENANT', tenantId, actorId: ownerId })
-      || !await this.original(db, row, row.observation, true)) throw unavailable();
+      || row.descriptor.scopeId !== scopeId || hash(row.descriptor.context) !== hash({ scopeKind: 'TENANT', tenantId, actorId: ownerId })) throw unavailable();
+    const original = await this.original(db, row, row.observation, true);
+    if (!original) throw unavailable();
     const observation = row.observation;
     if (check === 'verified' && (observation.transport !== 'node_https' || !observation.matched
       || observation.responseHash !== textDigest(textProbeIntent(row.descriptor.command.operationId, scopeId, 'text').expected))
       || check === 'mismatch' && observation.matched || check === 'unverified' && observation.transport !== 'mock') throw unavailable();
-    return textProbeEvidenceHash(row);
+    return { row, original, evidenceHash: textProbeEvidenceHash(row) };
+  }
+
+  async terminalEvidence(db: Omit<TextProbeEvidenceDatabase, '$transaction'>, source: TerminalSource) {
+    return (await this.terminalOriginal(db, source)).evidenceHash;
+  }
+
+  /** Project only the original verified settlement, under the scene's original
+   * financial read grant. Task access alone cannot release financial fields. */
+  async terminalUsage(db: Omit<TextProbeEvidenceDatabase, '$transaction'>,
+    source: TerminalSource & { taskId: string; configuration: TenantConfiguration },
+    authorize: (resource: { reservationId: string; association: AiUsageAssociationDraft }) => Promise<string>): Promise<AiPublicTaskUsage> {
+    const { row, original } = await this.terminalOriginal(db, source), { accounting, invocation, reservation } = original;
+    if (invocation.taskId !== source.taskId || invocation.configurationHash !== hash(source.configuration)) throw unavailable();
+    const resource = { reservationId: reservation.id, association: { scope: { kind: 'tenant' as const, tenantId: source.tenantId },
+      requestId: source.callId, idempotencyKey: source.callId, runId: source.runId, stepId: source.stepId,
+      actionId: invocation.actionId, config: source.configuration, priceVersion: invocation.priceVersion } };
+    const grant = await authorize(resource);
+    const settled: AiPublicTaskUsage['settled'] = reservation.unitKind === 'tokens'
+      ? { unit: 'tokens', value: Number(reservation.actualTokens!) }
+      : reservation.unitKind === 'calls' ? { unit: 'calls', value: reservation.actualCalls! }
+      : { unit: 'money', amount: reservation.actualMoney!.toFixed(6), currency: reservation.moneyCurrency!, scale: 6 };
+    const result: AiPublicTaskUsage = { source: 'original_gateway_settlement', evidence: row.observation!.transport === 'node_https' ? 'live' : 'controlled',
+      receiptId: accounting.id, reservationId: reservation.id, inputTokens: accounting.inputTokens!.toString(), outputTokens: accounting.outputTokens!.toString(),
+      settled, billingMode: source.configuration.serviceMode, providerInvoice: 'not_observed', reservation: 'not_a_charge' };
+    if (await authorize(resource) !== grant) throw denied();
+    return result;
   }
 
   async begin(tx: Tx, descriptor: TextProbeDescriptor) {

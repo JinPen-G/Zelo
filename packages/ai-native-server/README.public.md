@@ -28,6 +28,14 @@
 
 `start` 和 `reconcile` 的 `AiPublicTaskExecution` 返回原 Task 快照。Runner 要求人工接管时，快照附带 `runner.nextAction = manual_handoff` 和原运行计量观察。`pending_original_time` 表示该 Run 仍有待核的活动时间占用。已核结果通过原 `resultId` 读取，Task 状态继续按原快照展示。调用方应保留原定位并交人工核对；合同不会为此授予重新启动或重派权限。
 
+## 开发观察：原模型能力与结算
+
+宿主将 `PUBLIC_AI_DIAGNOSTIC_OPERATIONS` 作为有限静态贡献登记，向工作中心注入 `@rental-os/platform-server/diagnostics` 的同一 `recorder`。`POST /ai-native/task-center/diagnostics` 在原当前主体和Task/Run范围内调用 `readAuthorizedObjectDiagnostics`，交付前再核原对象；不接受脱敏关联ID作为授权，不返回全局维护状态。采样默认关闭，显式开启后才有有限进程样本；缺样本、重启或超时不证明任务未执行。原Task/收据始终是结果权威。
+
+公共租户设置增加同源只读 `POST /api/ai-native/model-settings/capabilities`，输入仅为已保存配置的 `expectedRevision`。它沿原签名会话、完整租户管理权限、同库数据可用性和主体参加者，使用原 `ProviderCapabilityReader` 与 `PrismaTextCapabilityEvidenceReader` 复核实际证据；不创建scope、不解密凭据、不探测草稿或调用模型。原修订变化返回 `AI_REVISION_CONFLICT`，须先重读当前设置；缺行、查询异常和修订冲突离开事务前仍复权，撤权不会退回根读取。返回能力允许范围、真实/受控记录、适用修订和当前核验状态；缺证据保持未验证。工作空间旧宿主不因同名路由取得此能力。
+
+公共工作中心的 `result` 与 `conversationResult` 共用原 `terminalEvidence` 校验链及可选 `usage` 合同。可见Task本身不释放金融字段：当前场景的 `budgetGrant('read')` 在投影前后核原调用关联、配置、Task/Run/Step、owner和读取政策，原结果随后再读、交付前再复权。只投影已核原结算的tokens/calls或精确金额与币种；reservation从不投影成已扣费用。没有完整原结算时不填零；受控响应明确标识，供应商发票不推算。此扩展不更改原Gateway、累计Task账或unknown恢复。
+
 ## Core 宿主的 Task 状态提交
 
 正式 strict Runner 工厂把 scope、计划、原资源定位和前后复权的连续只读组放在同一原 Native 内；工具目录、Gateway、业务回调及所有 marker／Artifact／ledger 写入保持独立边界。每份原计量收据仍单独读取、结清与核交付权。已有显式 `actions.readMetadataInTransaction(taskId, tx)` 权威的宿主，可向 `task-measured-effects` 返回的 `tasks.readMetadata(taskId, tx)` 传入自己的5秒只读事务；仓储会进入同一 strict 参加者并在查询前后核 `read_metadata`。省略 tx 的旧消费者保持根读取，已进入 Native 后失败不回退。观察耗时仍计入原15秒区间及累计资源，不缓存授权、扩大额度或重发 unknown。
@@ -67,7 +75,7 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 ## 源码与构建边界
 
-[公共保留清单](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/public-source-files.json) 列出本包的189个 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
+[公共保留清单](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/public-source-files.json) 列出本包的公共 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
 
 直接宿主见 [公共 API 选装入口](https://github.com/JinPen-G/Zelo/blob/main/apps/platform-api/src/ai-main.ts)及[公共数据准入](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-data/README.md)。服务端依赖公共 `platform-contracts`、`platform-server`、NestJS Common、Ajv、Ajv Formats、Zod 和宿主的 Prisma 5.22 Client。包本身不提供依赖默认混合 Client 的构建钩子，固定宿主构建沿 [prepare-platform-public-ai](https://github.com/JinPen-G/Zelo/blob/main/scripts/prepare-platform-public-ai.cjs)。
 

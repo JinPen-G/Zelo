@@ -6,11 +6,11 @@
 
 ## 来源与使用条件
 
-原读取示例固定于 `c9d6505201fd09786563262e04932673ea94156c`；宿主基础为Zelo `a18d1d763dbe8e98d85e862a83d58ee2ad7cf150`。该基础的npm包版本是`example-tickets-core` 0.1.6、`mcp-server` 0.1.1、`core-contracts` **0.1.0**、`ai-native-server` 0.2.1；本片工单候选为 **0.2.0**，新增同事务接点。Core接入协议`CORE_CONTRACT_VERSION`为 **0.1.1**，与npm包版本分别核对，不能将协议号写进依赖映射。这些源码候选不等于已发布或已安装。
+原读取示例固定于 `c9d6505201fd09786563262e04932673ea94156c`；原宿主基础为Zelo `a18d1d763dbe8e98d85e862a83d58ee2ad7cf150`。该基础的npm包版本是`example-tickets-core` 0.1.6、`mcp-server` 0.1.1、`core-contracts` **0.1.0**、`ai-native-server` 0.2.1。此前0.2.0加入同事务参加者；当前工单候选 **0.3.0** 增加分类字段与开发/任务观察入口，完整基线是已合`df0308ae33d8a66cc09b688a9fcb5f3c54301a02`。Core接入协议`CORE_CONTRACT_VERSION`为 **0.1.1**，与npm包版本分别核对，不能将协议号写进依赖映射。源码候选不等于已发布或已安装。
 
 Task/Run提交复用固定补片`831dbee0f699b68119fa11a53c34d7b1ff5769cd`的正式`@rental-os/ai-native-server/task-transitions`出口，Core事实类型消费其后继`1d6785212c032d2891f495c107978c1b0b9284df`。合并依赖为安装PR #11、Core模板PR #13、公共Task合同PR #16，再到本适配PR #15；不能用较早0.2.1源码的同名包替代这些固定出口。
 
-tenant MCP参加者精确消费固定补片`a3b6bc597d8962293460105520d2a7c6169329e2`的`mcp-server` **0.1.2**候选，平台发行兼容`>=0.1.0 <0.4.0`。旧0.1.1仍保持`<0.3.0`；数据版本仍为0.1.0，公共数据合同前置仍为`>=0.1.9 <0.1.10`，不能把它误写为平台发行0.3。原schema、五份SQL与来源摘要保持，当前候选未发布。
+tenant MCP参加者在固定补片`a3b6bc597d8962293460105520d2a7c6169329e2`的0.1.2基础上消费本次同源`mcp-server` **0.1.3**候选，平台发行兼容`>=0.1.0 <0.4.0`，公共数据前置为`>=0.1.9 <0.1.11`。历史0.1.1/0.1.2仍按原元数据读取，公共数据上界保持`<0.1.10`，不能把数据版本误写为平台发行0.3。原schema、五份SQL、数据版本0.1.0与来源核验保持，当前候选未发布。
 
 [MySQL数值视图](tickets-mcp-sql.mts)只将已知MCP表的原始uint32列从Prisma `bigint`无损转换为正式合同要求的JSON整数，随后仍由原读取器核修订、flag及累计限额。它转发同一个Native、SQL与事务参数，不开启连接池、不改原SQL或凭据账；未知表/字段不转换，越界拒绝。
 
@@ -126,6 +126,36 @@ tenant MCP 从原人工同意记录恢复同一签名会话时，保持公共 Gu
 
 原工单/版本或原输入、目标、提案、工具版本变化时拒绝；同键已有其他动作也拒绝。已提交的原批准只能回读同一操作收据；结果不明保持`retryable:false`和原operationId，原Runner通过原结果读口核对，不重新执行。服务端模型不是该业务执行器的职责，需要模型时另接唯一Gateway与财务账，不直连供应商。
 
+## 工具接入调试
+
+启用原工单 AI 宿主后，详情页的“工具接入调试”显示当前宿主、租户、成员、Core 和工具版本。校验、事实、准备、批准、执行与原结果各自操作，不在展开或切换页面时自动运行模型或业务动作。
+
+| 层 | 真实接点与副作用 |
+| --- | --- |
+| 纯校验 | `@rental-os/example-tickets-core/ai-http` 的 `validateTicketsAiInput` 使用普通工单同一 `ChangeTicketStateSchema`，不联网、不保存正文。错误定位模块/字段/公开 schema；复制只包含脱敏诊断。 |
+| 当前事实 | `POST /api/cores/example-tickets/ai/read-facts` 使用同一 command schema；原会话、Core、start/read 权限及对象范围在同一只读事务核定。返回当前事实与观察时间，不登记输入、Task 或批准、不占用操作键。 |
+| 准备 | 原 `prepare-input` 保存重新受权的原事实；`create-task` 和 `prepare-approval` 沿原 Task、计量与 C05。之前调试读到的事实不能从客户端充当准备证据。 |
+| 批准 | 原 `decide` 只记录人类对精确提案的决定，不执行工单。 |
+| 执行 | 原 `execute` 使用已批准的版本、原 Runner、同事务业务参加者和累计资源，条件变化仍拒绝。 |
+| 原结果 | 原 `result`、`original-input`、`original-task`、`approval` 只核对原引用。缺回执、超时或 unknown 不证明未提交，不换键重做。 |
+
+定位接入错误时，在输入中把 `expectedRevision` 改成字符串后点击“仅校验输入”，页面会指出 `src/contracts.ts` 的字段类型错误；原请求未派发。还原当前工单输入再读事实，然后沿原独立按钮完成准备→批准→执行→原收据。校验 HTTP 输入失败也返回同源 `validation` 投影，输入值不进入任意日志。普通 Core 无需启用该调试入口，内置示例不调用付费模型。
+
+## 任务观察与工具变更
+
+`task-list`按当前本人、固定工单scene和原创建时间过滤，事件读取沿原 `read_events` 政策及游标。每次列表/事件权限读取同时核原Core、对象可见性和末次身份；没有历史事件政策不补授。后台的[观察页](../../../../apps/example-tickets-admin/src/tickets-ai-observation.tsx)独立展示原事实版本、批准对象、事件和原资源。读取失败不是空任务；复制摘要前重读原结果，不复制事实正文或完整事件载荷。
+
+作者可以在自己的开发进程中比较实际工具定义，不执行任何工具：
+
+```js
+const { reviewAiToolDevelopmentChange } = require('@rental-os/core-contracts/development-ai');
+const { TICKETS_START_DEVELOPMENT: original } = require('@rental-os/example-tickets-core/ai-http');
+// 示例候选改变副作用声明；同码同版本明确冲突，不能发布替换旧绑定。
+console.log(reviewAiToolDevelopmentChange(original, { ...original, effect: 'read' }));
+```
+
+实际比较须传入原工具输入/输出Zod schema、精确权限、effect、code和version。函数逐项展示变化；相同code/version发生合同变化返回 `version_conflict`。新版本只表示待核，不保证兼容、发布或批准；历史Task必须保留原绑定读取，找不到旧实现时明确拒绝，不用新版本执行旧unknown。输入/输出、权限/副作用与原累计账分别核对。`TICKETS_START_DEVELOPMENT`共用实际开始动作的输入和成功输出，后者同时用于原执行器返回与收据读取。
+
 ## 完整宿主的接点
 
 选装入口为 `@rental-os/example-tickets-core/ai`；普通包不会加载它。`createTicketsAiHttpContribution()` 和 `createTicketsAiOpenApi()`必须与同一标准AI包及原Guard组合。`TicketsAiHttpModule`提供 `POST /api/cores/example-tickets/ai/<action>`，动作集合由 `TICKETS_AI_HTTP`声明；URL使用小写单连字符（如`prepare-input`、`create-task`、`prepare-approval`、`original-task`），程序动作名仍为`prepareInput`等。未知动作拒绝。发布另核当前`system:params:manage`，新工作核`example-tickets:ticket:start`，批准和执行各自重新核原依据；原结果读口不恢复新工作权。
@@ -171,7 +201,7 @@ MCP的`/service`、`/persistent-oauth-authorization`、`/persistent-oauth-tokens
 - 工单外发仅`id/subject/state/revision`；原收据仅原operationId及对象`id/state/revision`，保持`historicalSnapshot:true`。不外发tenant/user、说明或受派者。
 - `original(grantId)`只给当前原Auth确认的本人回读原目标、预算和调用状态。撤回授权或原签名到期后，新合法登录仍可查看本人的原账；这不恢复工具权限。`reserved/unknown`保留占用、原callId与`retryable:false`，不因TTL或缺行退款/重发，也不把`returned`当作客户端收到或业务提交证明。
 
-[选装SQL](../../migrations/002-tenant-mcp.sql)只定义工单自有的政策、同意、grant、目标及绑定五表；不修改原MCP五份SQL，不包含账号/业务Seed或token明文。五表只引用自身，沿正式Core迁移链追加到MCP选装包，数据版为`0.1.1`；普通工单及内置AI包保持原`0.1.0`链。`pack:core:mcp`声明`entries.ai=dist-mcp/index-mcp.mjs`与MCP 0.1.2能力前置，复用`check`、`prepare-install`及标准归档。运行物理观察同时核原工单三表与选装五表，缺任一仍不可用。完整安装材料见[宿主准备说明](../../../../apps/example-tickets-api/README.md#工单mcp安装材料)。
+[选装SQL](../../migrations/002-tenant-mcp.sql)只定义工单自有的政策、同意、grant、目标及绑定五表；不修改原MCP五份SQL，不包含账号/业务Seed或token明文。五表只引用自身。当前0.3.0候选追加分类迁移003，MCP数据版`0.2.1`使用001→002→003，普通工单及内置AI数据版`0.2.0`使用001→003；此前0.1.0/0.1.1发行和两份SQL不改写。`pack:core:mcp`声明`entries.ai=dist-mcp/index-mcp.mjs`与MCP 0.1.3能力前置，复用`check`、`prepare-install`及标准归档。运行物理观察同时核原工单三表、分类列与选装五表，缺任一仍不可用。完整安装材料见[宿主准备说明](../../../../apps/example-tickets-api/README.md#工单mcp安装材料)。
 
 同源`/mcp-http`出口只含浏览器DTO/路由/OpenAPI，不加载Node或MCP运行时。人工页面展示实际外发投影，明确同意/字段绑定/返回客户端分别执行；code和token不进入页面文本或存储。写请求关闭认证重发，原标记按会话与同意记录隔离；原结果不明时保留引用。一个写操作及其原结果回读结束前，其余写按钮同步禁用，避免下一动作被本地防重拦截而没有发送。SaaS注册、租户发布、个人同意、读取绑定四者分别核权，无默认许可。
 

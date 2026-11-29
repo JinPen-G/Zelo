@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/example-tickets-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "description": "租户范围的轻量工单 Core 接入示范",
@@ -120,7 +120,7 @@
     "@rental-os/core-host": "0.1.0",
     "@rental-os/platform-admin": "0.1.0",
     "@rental-os/ai-native-server": "0.2.1",
-    "@rental-os/mcp-server": "0.1.2"
+    "@rental-os/mcp-server": "0.1.3"
   },
   "peerDependenciesMeta": {
     "@prisma/client": {

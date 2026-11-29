@@ -4,12 +4,12 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { AssignTicketSchema, ChangeTicketStateSchema, CreateTicketSchema, ListTicketsSchema, TicketPageQuerySchema, TicketStatusCountsQuerySchema, TicketError, TicketIdSchema,
+import { AssignTicketSchema, CategorizeTicketSchema, ChangeTicketStateSchema, CreateTicketSchema, ListTicketsSchema, TicketPageQuerySchema, TicketStatusCountsQuerySchema, TicketError, TicketIdSchema,
   type ListTickets, type Ticket, type TicketPage, type TicketPageQuery, type TicketStatusCounts, type TicketPermission, type TicketReceipt } from "./contracts";
 
 export interface TicketStoredReceipt extends TicketReceipt { actorId: string; fingerprint: string }
 export type TicketChangeAction = Exclude<TicketPermission, "read" | "read.all">;
-const changeSchemas = { create: CreateTicketSchema, assign: AssignTicketSchema, start: ChangeTicketStateSchema, close: ChangeTicketStateSchema };
+const changeSchemas = { create: CreateTicketSchema, assign: AssignTicketSchema, categorize: CategorizeTicketSchema, start: ChangeTicketStateSchema, close: ChangeTicketStateSchema };
 const changeFingerprint = (principal: CorePrincipal, action: TicketChangeAction, input: unknown) =>
   createHash("sha256").update(JSON.stringify([principal.subjectId, action, input])).digest("hex");
 export interface TicketRepository {
@@ -108,7 +108,7 @@ export class TicketsService {
     return this.change(principal, "create", parsed, async (store, access) => {
       const now = this.clock().toISOString();
       const ticket: Ticket = { id: randomUUID(), tenantId: access.tenantId, subject: parsed.subject, description: parsed.description,
-        createdBy: access.userId, assigneeId: null, state: "open", revision: 1, createdAt: now, updatedAt: now };
+        createdBy: access.userId, assigneeId: null, state: "open", category: null, revision: 1, createdAt: now, updatedAt: now };
       await store.create(ticket);
       return ticket;
     });
@@ -132,14 +132,28 @@ export class TicketsService {
     return this.transition(principal, "start", input, "open", "in_progress");
   }
 
+  /** 可选业务扩展仍走原事务/精确权限/修订与收据；分类变化使旧AI准备依据失效。 */
+  categorize(principal: CorePrincipal, input: unknown): Promise<TicketReceipt> {
+    const parsed = CategorizeTicketSchema.parse(input);
+    return this.change(principal, "categorize", parsed, async (store, access) => {
+      const ticket = this.visible(await store.find(parsed.ticketId), access);
+      this.expected(ticket, parsed.expectedRevision);
+      if (ticket.state !== "open") throw new TicketError("state_conflict", "只有待处理工单可以修改分类");
+      const updated = this.next(ticket, { category: parsed.category });
+      await store.update(updated, parsed.expectedRevision);
+      return updated;
+    });
+  }
+
   /** 受权准备只读当前事实，与start共用权限/版本/状态规则；不占用操作键或执行动作。 */
   prepareStart(principal: CorePrincipal, input: unknown): Promise<Ticket> {
     const parsed = ChangeTicketStateSchema.parse(input);
     return this.withAccess(principal, "start", async (store, access) => {
+      if (access.canRead !== true) throw new TicketError("denied", "缺少当前工单读取权限证据");
       const ticket = this.visible(await store.find(parsed.ticketId), access);
       this.transitionable(ticket, access, parsed.expectedRevision, "open");
       return ticket;
-    }, undefined, "business", undefined, true);
+    }, undefined, "business", true, true);
   }
 
   /** 同一次受权观察读取开始动作的当前依据或精确原收据，不占用操作键。
@@ -227,7 +241,7 @@ export class TicketsService {
   private expected(ticket: Ticket, revision: number): void {
     if (ticket.revision !== revision) throw new TicketError("revision_conflict", "工单已变化，请重新读取后操作");
   }
-  private next(ticket: Ticket, update: Partial<Pick<Ticket, "assigneeId" | "state">>): Ticket {
+  private next(ticket: Ticket, update: Partial<Pick<Ticket, "assigneeId" | "state" | "category">>): Ticket {
     if (ticket.revision >= Number.MAX_SAFE_INTEGER) throw new TicketError("revision_conflict", "工单修订超出支持范围");
     return { ...ticket, ...update, revision: ticket.revision + 1, updatedAt: this.clock().toISOString() };
   }
