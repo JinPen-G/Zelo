@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ActionButton, Alert, Input, Segmented, Select, Switch } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Checkbox, Input, Segmented, Select, Switch } from "@rental-os/platform-admin/ui";
 import type { AiLegacyModelConfigurationReferenceDraft, AiTenantModelSettingsSummaryDraft } from "@rental-os/platform-contracts/ai-usage";
 import type { AiProviderDiscoveryInputDraft, AiProviderDiscoveryResultDraft, AiProviderDiscoveryProtocol } from "@rental-os/platform-contracts/ai-provider-discovery";
 import { useAiManagementLocale as useLocale } from '../ai-native/management-locale';
@@ -7,6 +7,9 @@ import { fromAiServiceSummary, setAiSettingsMode, toAiSettingsInput, validateAiS
 import { SettingsSaveSession } from "./settings-save-session";
 import { WorkspacePageActions } from "@rental-os/platform-admin/shell";
 import styles from '../ai-native/AiManagement.module.css';
+import { reviewAiModelSettingsChange } from "./model-change";
+import type { AiTenantModelDevelopment } from '@rental-os/platform-contracts/ai-model-development';
+import { TenantModelEvidence } from './TenantModelEvidence';
 
 export interface AiServiceSettingsCardProps {
   headerActions?: ReactNode;
@@ -21,12 +24,13 @@ export interface AiServiceSettingsCardProps {
   onSave?: (input: NonNullable<ReturnType<typeof toAiSettingsInput>>) => Promise<unknown>;
   onModeChange?: (mode: AiSettingsMode) => void;
   onDiscover?: (action: 'models' | 'detect', input: AiProviderDiscoveryInputDraft, signal: AbortSignal) => Promise<AiProviderDiscoveryResultDraft>;
+  onCapabilities?: (revision: number, signal: AbortSignal) => Promise<AiTenantModelDevelopment>;
   /** Only an explicitly reviewed legacy source; never an imported credential. */
   legacySource?: AiLegacyModelConfigurationReferenceDraft;
 }
 
 /** Feature-local preparation card. It has no transport, storage or route side effects. */
-export function AiServiceSettingsCard({ headerActions, summary, configId, expectedRevision, contextIdentity, readOnly = false, pending = false, error, onSave, legacySource, onModeChange, onDiscover }: AiServiceSettingsCardProps) {
+export function AiServiceSettingsCard({ headerActions, summary, configId, expectedRevision, contextIdentity, readOnly = false, pending = false, error, onSave, legacySource, onModeChange, onDiscover, onCapabilities }: AiServiceSettingsCardProps) {
   const { t } = useLocale();
   const fieldId = useId();
   const identity = JSON.stringify([contextIdentity, configId, expectedRevision, summary ?? null, legacySource ?? null]);
@@ -35,6 +39,7 @@ export function AiServiceSettingsCard({ headerActions, summary, configId, expect
   const draft = editor.identity === identity ? editor.draft : initial();
   const validation = validateAiSettingsDraft(draft);
   const [feedback, setFeedback] = useState({ identity, state: "idle" });
+  const [reviewed, setReviewed] = useState<string>();
   const [discovery, setDiscovery] = useState<{ identity: string; result?: AiProviderDiscoveryResultDraft; busy?: boolean; failed?: boolean }>({ identity });
   const flight = useRef<AbortController | null>(null), liveIdentity = useRef(identity);
   liveIdentity.current = identity;
@@ -46,7 +51,13 @@ export function AiServiceSettingsCard({ headerActions, summary, configId, expect
   session.current.bind(identity, onSave, readOnly || pending || !usable || !onSave);
   useEffect(() => { const current = session.current; current.activate(); return () => current.dispose(); }, []);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial());
+  const candidate = toAiSettingsInput(draft, configId, expectedRevision);
+  const change = candidate && reviewAiModelSettingsChange(summary, candidate);
+  // 只保存本次内存草稿的核对标记；密钥不会进入预览、存储、复制或诊断。
+  const reviewIdentity = identity;
+  const needsReview = dirty && change?.state === "review_required";
   const update = (next: AiServiceSettingsDraft) => { if (disabled) return;
+    setReviewed(undefined);
     if (next.mode !== draft.mode || next.baseUrl !== draft.baseUrl || next.protocol !== draft.protocol || next.apiKeyDraft !== draft.apiKeyDraft || next.secretOperation !== draft.secretOperation) {
       flight.current?.abort(); flight.current = null; setDiscovery({ identity });
     }
@@ -74,7 +85,8 @@ export function AiServiceSettingsCard({ headerActions, summary, configId, expect
   };
   const save = async () => {
     const input = toAiSettingsInput(draft, configId, expectedRevision);
-    if (!input || !onSave || disabled) throw new Error("AI 设置操作不可用");
+    if (!input || !onSave || disabled || needsReview && reviewed !== reviewIdentity
+      || change?.state === "revision_conflict" || change?.state === "unsupported_protocol") throw new Error("AI 设置操作不可用");
     if (legacySource && (input.mode !== "tenant_managed" || input.enabled || input.secretChange.operation !== "replace")) throw new Error(t("旧配置替换必须保持停用并输入新密钥"));
     const command = input.mode === "tenant_managed" && legacySource ? { ...input, legacySource: { ...legacySource } } : input;
     await session.current.run(() => onSave(command), state => {
@@ -128,7 +140,20 @@ export function AiServiceSettingsCard({ headerActions, summary, configId, expect
     </div>}
     {error || currentState === "failed" ? <Alert type="error" title={t("AI 设置保存未确认，请核对原操作收据、修订与权限。请勿盲目重试。")}/> : null}
     {!onSave && <p role="status">{t("保存能力未提供，当前配置不会写入。")}</p>}
-    {onSave && <WorkspacePageActions><ActionButton label={t("保存 AI 设置")} successLabel={t("请求已返回")} pendingLabel={t("保存中…")} disabled={disabled || discoveryState.busy || !validation.ok} onAction={save} /></WorkspacePageActions>}
+    {onCapabilities && summary && <TenantModelEvidence key={identity} identity={identity} revision={expectedRevision}
+      candidateChanged={dirty} disabled={disabled} read={onCapabilities} />}
+    {needsReview && <section className={styles.section} aria-label={t("模型变更影响")}>
+      <strong>{t("模型变更影响")}</strong>
+      <p>{t("待核对字段")}：{change.fields.map(field => t(({ mode: "服务模式", enabled: "启用状态", protocol: "协议", endpoint: "供应商地址", model: "默认模型", models: "可用模型", credentials: "密钥操作" })[field])).join("、")}</p>
+      <p>{t("新任务使用确认后的配置。已有任务保留原模型和工具绑定；配置变化可能阻止后续派发，不自动转换历史上下文。")}</p>
+      <p>{t("文本、图像等输入、结构输出和工具调用分别核对原能力证据；旧连接测试不能证明新模型兼容。")}</p>
+      <p>{t("平台费用、供应商费用与任务累计资源分别核对，切换模型不会重置原额度。结果不明只能读取原结果，不换模型、工具或操作键重做。")}</p>
+      <Checkbox checked={reviewed === reviewIdentity} disabled={disabled} onChange={event => setReviewed(event.target.checked ? reviewIdentity : undefined)}>
+        {t("已核对变更影响，保存后按原入口验证新配置")}</Checkbox>
+    </section>}
+    {onSave && <WorkspacePageActions><ActionButton label={t("保存 AI 设置")} successLabel={t("请求已返回")} pendingLabel={t("保存中…")}
+      disabled={disabled || discoveryState.busy || !validation.ok || !!needsReview && reviewed !== reviewIdentity
+        || change?.state === "revision_conflict" || change?.state === "unsupported_protocol"} onAction={save} /></WorkspacePageActions>}
     {onSave && dirty && <div className={styles.actions}><span className={styles.help} role="status">{t("更改尚未保存")}</span></div>}
   </section>;
 }

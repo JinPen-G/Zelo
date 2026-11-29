@@ -3,3 +3,4 @@ export { createTicketsAiRequests, TICKETS_AI_INPUTS, type TicketsAiAction, type 
   type TicketsAiRequests } from "./tickets-application.mjs";
 export { TicketsAiHttpModule, TICKETS_AI_HTTP, createTicketsAiHttpContribution, createTicketsAiOpenApi,
   withTicketsAiRequest, type TicketsAiHttpRequest, type TicketsAiResponses } from "./tickets-http.mjs";
+export { TICKETS_AI_DIAGNOSTIC_OPERATIONS } from './tickets-diagnostics.mjs';

@@ -19,11 +19,13 @@ import { createTenantConfigurationTransactions, mayManageTenantConfiguration } f
 import { createNativeModelEgressTransport, type ModelEgressTransport } from './runtime/model-egress.transport';
 import { discoverProviderMetadata } from './runtime/provider-discovery.service';
 import { AiModelConfigurationResultUnknownError } from './runtime/model-config-compatibility';
+import { readTenantModelDevelopment, type TenantModelDevelopmentDatabase } from './configuration/tenant-model-development';
 import { AiModelSettingsController, AI_NATIVE_MODEL_SETTINGS_REQUESTS, type TenantModelSettingsPorts,
   type TenantModelSettingsRequest } from './configuration/tenant-model-settings-transport';
 import { TENANT_AI_MODEL_SETTINGS_PERMISSION as permission, tenantModelSettingsOperations, tenantModelSettingsPath,
   validTenantSettingsRead, validTenantSettingsSave, validTenantSettingsOperation, validTenantSettingsSummary,
   validTenantSettingsLegacy, validTenantSettingsDiscovery, validTenantSettingsDiscoveryResult, validModelConfigurationOperation,
+  validTenantCapabilitiesRead, validTenantCapabilitiesResult,
   type TenantModelSettingsAction } from './configuration/tenant-model-settings-contract';
 
 export { AiModelSettingsController, AI_NATIVE_MODEL_SETTINGS_REQUESTS };
@@ -56,7 +58,7 @@ export function withPublicTenantModelSettingsHttpAccess(original?: RegisteredCor
   });
 }
 
-type Database = Parameters<typeof createPublicTenantModelConfiguration>[0]['db'] & Pick<Prisma.TransactionClient, '$queryRaw'>;
+type Database = Parameters<typeof createPublicTenantModelConfiguration>[0]['db'] & TenantModelDevelopmentDatabase;
 export interface PublicTenantModelSettingsHost {
   db: Database;
   assertDataAvailable(db: Pick<Prisma.TransactionClient, '$queryRaw'>): Promise<void>;
@@ -131,6 +133,13 @@ export function createPublicTenantModelSettingsRequests(dependencies: Dependenci
             await recheck();
           } });
         const config = application.configuration;
+        if (action === 'capabilities') {
+          if (!validTenantCapabilitiesRead(command)) throw invalid();
+          const result = await readTenantModelDevelopment(db, participant, context, command.expectedRevision, signal);
+          await recheck();
+          if (!validTenantCapabilitiesResult(result)) throw new ModelGatewayError('INVALID_RESPONSE');
+          return result;
+        }
         if (metadata) {
           if (!validTenantSettingsDiscovery(command)) throw invalid();
           admitDiscovery(context.tenantId);
@@ -187,7 +196,7 @@ export function createPublicTenantModelSettingsRequests(dependencies: Dependenci
   }
   const handler = (action: TenantModelSettingsAction) => (request: TenantModelSettingsRequest, value: unknown, signal?: AbortSignal) =>
     call(action, request, value, signal);
-  return Object.freeze({ read: handler('read'), save: handler('save'), operation: handler('operation'), legacy: handler('legacy'),
+  return Object.freeze({ read: handler('read'), save: handler('save'), operation: handler('operation'), legacy: handler('legacy'), capabilities: handler('capabilities'),
     discoverModels: handler('discoverModels'), detectProtocols: handler('detectProtocols') });
 }
 

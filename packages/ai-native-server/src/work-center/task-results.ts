@@ -1,6 +1,8 @@
 /** Both public readers project the same original measured Artifact. Only the
  * outcome of the fixed diagnostic is public; its provider reply stays private. */
 import type { PrismaClient } from '@prisma/client';
+import { readAuthorizedObjectDiagnostics, type PlatformDiagnosticRecorder } from '@rental-os/platform-server/diagnostics';
+import type { DiagnosticObjectSnapshot } from '@rental-os/platform-contracts/diagnostics';
 import { z } from 'zod';
 import { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, type AiTaskRunnerOutcomeDraft } from '@rental-os/platform-contracts/ai-task';
 import { AI_CONVERSATION_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-original-result';
@@ -20,11 +22,13 @@ type TaskRef = { taskId: string; runId: string };
 type ResultRef = { taskId: string; resultId: string };
 type TurnRef = { conversationId: string; admissionKey: string; resultId: string };
 type ReadAction = 'read_metadata' | 'read_step_terminal';
+export const PUBLIC_AI_DIAGNOSTIC_OPERATIONS = Object.freeze(['ai.task.original']);
 
 export function createWorkCenterResultReaders(input: { db: PrismaClient; authority: BoundAuthority;
   taskAuthority: WorkCenterTaskAuthority; conversations: WorkCenterConversations; diagnostic: WorkCenterDiagnostic;
-  tasks: ReturnType<typeof createPublicAiTaskPersistence> }) {
+  tasks: ReturnType<typeof createPublicAiTaskPersistence>; clock: () => Date; recorder?: PlatformDiagnosticRecorder }) {
   const { db, authority, taskAuthority, conversations, diagnostic, tasks } = input;
+  const budgetRead = taskAuthority.budgetGrant(conversations, authority);
   const task = async (taskId: string, action: ReadAction) =>
     taskAuthority.originalForTask(conversations, await authority.actions.resolve(taskId, action), taskId);
   const authorize = async (taskId: string, before: Owner, ...actions: ReadAction[]) => {
@@ -87,21 +91,33 @@ export function createWorkCenterResultReaders(input: { db: PrismaClient; authori
     if (!run || run.id !== original.runId || run.actorId !== before.who.ownerId || run.actorKind !== 'USER' || run.sequence !== 1
       || run.scopeId !== before.who.scopeId || run.taskId !== ref.taskId || original.resultId !== ref.resultId) throw unavailable();
     const parsed = original.status === 'succeeded' ? diagnosticArtifact.parse(original.payload) : null;
-    if (parsed) {
+    const readUsage = async () => {
+      if (!parsed) return undefined;
       if (!parsed.receiptId || parsed.callId !== challenge.intent.requestId) throw unavailable();
-      await diagnostic.terminalEvidence(db, { receiptId: parsed.receiptId, check: parsed.check, callId: parsed.callId, stepId: original.stepId,
-        runId: original.runId, scopeId: before.who.scopeId, tenantId: before.who.tenantId, ownerId: before.who.ownerId });
-    }
+      return diagnostic.terminalUsage(db, { receiptId: parsed.receiptId, check: parsed.check, callId: parsed.callId, stepId: original.stepId,
+        taskId: ref.taskId, configuration: before.input.configuration, runId: original.runId,
+        scopeId: before.who.scopeId, tenantId: before.who.tenantId, ownerId: before.who.ownerId }, async resource => {
+        const context = await authority.identities.resolve();
+        if (hash(await owner(db, context)) !== hash(before.who)) throw denied();
+        const grant = await budgetRead('read', context, resource);
+        if (!(grant.expiresAt instanceof Date) || grant.expiresAt <= input.clock()) throw denied();
+        authority.assertCurrent();
+        return grant.authorizationKey;
+      });
+    };
+    const usage = await readUsage();
     // Reopen the exact Artifact and reauthorize its Task after the conversation
     // association check. Conversation access alone cannot release a result.
     await checkAssociation?.(original.runId);
     const latest = await tasks.readResult(ref);
     if (hash(latest) !== hash(original)) throw conflict();
+    if (hash(await readUsage() ?? null) !== hash(usage ?? null)) throw conflict();
     await authorize(ref.taskId, before.who, 'read_step_terminal');
     return { contractVersion: original.contractVersion, taskId: original.taskId, runId: original.runId, resultId: original.resultId,
       status: original.status === 'succeeded' ? 'available' as const : original.status,
       diagnostic: parsed ? { capability: 'text' as const, check: parsed.check } : null, contentHash: original.contentHash,
       activeMs: original.activeMs, outputBytes: original.outputBytes, observedAt: original.observedAt,
+      ...(usage && { usage }),
       execution: 'read_only_no_start_no_reconnect_side_effect' as const, businessExecution: 'not_inferred_from_model_result' as const };
   }
 
@@ -118,5 +134,29 @@ export function createWorkCenterResultReaders(input: { db: PrismaClient; authori
     return { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: ref.conversationId, admissionKey: ref.admissionKey,
       result: current, status: current ? 'observed' as const : 'not_observed' as const, execution: 'read_only_no_start_no_dispatch' as const };
   }
-  return { snapshot, result, conversationResult };
+  async function diagnostics(ref: TaskRef): Promise<DiagnosticObjectSnapshot> {
+    const recorder = input.recorder;
+    if (!recorder) throw unavailable();
+    return readAuthorizedObjectDiagnostics(recorder, { withAccess: read => db.$transaction(async tx => {
+      const verify = async () => {
+        const context = await authority.readActionOn(tx, ref.taskId, 'read_metadata');
+        const original = await taskAuthority.originalForTask(conversations, context, ref.taskId, tx);
+        const run = await tx.aiRun.findFirst({ where: { id: ref.runId, taskId: ref.taskId, scopeId: original.who.scopeId,
+          sequence: 1, actorKind: 'USER', actorId: original.who.ownerId },
+          select: { id: true, taskId: true, scopeId: true, revision: true, status: true } });
+        if (!run || run.id !== ref.runId || run.taskId !== ref.taskId || run.scopeId !== original.who.scopeId) throw unavailable();
+        authority.assertCurrent();
+        return { row: original.row, who: original.who, run };
+      };
+      const before = await verify(), reference = { kind: 'ai_task' as const, tenantId: before.who.tenantId, id: ref.taskId };
+      recorder.observe(reference, { operation: PUBLIC_AI_DIAGNOSTIC_OPERATIONS[0], observedAt: input.clock().toISOString(), durationMs: null,
+        state: before.row.status === 'SUCCEEDED' ? 'succeeded' : ['FAILED', 'CANCELLED'].includes(before.row.status) ? 'failed' : 'pending',
+        error: before.row.status === 'CANCELLED' ? 'cancelled' : 'none', slow: false,
+        count: null, countCoverage: 'not_observed', oldestAgeMs: null });
+      return read({ references: [reference], revalidate: async () => {
+        if (hash(await verify()) !== hash(before)) throw conflict();
+      } });
+    }, transactionOptions) }, 20);
+  }
+  return { snapshot, result, conversationResult, diagnostics };
 }

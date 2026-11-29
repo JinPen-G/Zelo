@@ -15,3 +15,13 @@
 页面的 [请求](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-admin/src/work-center/client.ts) 复用同源 HTTP/schema；[会话](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-admin/src/work-center/session.ts) 只在浏览器 sessionStorage 保存当前租户／账号的非敏感原操作定位。失应答保留原键并阻止新写，刷新后“核对原操作”只读原收据；queued 不能证明未执行，不自动重发。切换身份或离页会取消原等待并隔离迟到结果，取消不证明服务端回滚。类型、正式取源、离线行为与真实数据库／Chrome 分别验证；实际结果以对应固定提交的 CI 为准，不等同真实模型验收。
 
 宿主从同次固定源码调用服务端的 `assemblePublicAiPackage('admin', sources, new Map(), ts)` 收集实际源闭包，随后使用原后台构建和主题。类型检查及源码投影分别验证声明与取源，实页检查由实际 Web 宿主执行。
+
+## 模型变更与原用量
+
+租户设置在保存前通过 `@rental-os/ai-native-admin/model-change` 对比原配置修订与本次候选。模式、模型、协议、地址或凭据变化需要明确核对；已有任务保留原绑定，旧连接或能力证据不能证明新配置兼容，unknown只读原结果。确认不授予执行权，保存仍沿原操作键与CAS。
+
+“读取原模型能力”消费 `@rental-os/platform-contracts/ai-model-development` 和公共租户设置的正式只读端口，显示输入类型、结构输出、工具调用的原允许范围、真实/受控来源及修订。未保存草稿不触发供应商探测，缺证据保持未验证；旧工作空间宿主不默认接入此租户端口。
+
+两种工作台原结果读取共用可选 `usage` 投影。只有原金融读取权及Gateway结算证据成立时才显示tokens、calls或六位小数金额；活动毫秒与输出字节单独显示，预留不是已扣费用。受控响应明确标识，供应商账单缺失不按零计算；提示词、供应商响应正文和凭据不进入页面。
+
+“读取本任务脱敏诊断”沿宿主共享采样器和原Task当前权限读取，交付前再次核对。采样默认关闭、重启或缺样本均不证明未执行；查询失败清除旧观察，脱敏关联ID不作为授权或恢复令牌。观察不会启动模型、工具或重发原unknown。

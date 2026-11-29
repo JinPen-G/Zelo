@@ -16,6 +16,7 @@ import { withRequestAbort, type AiRequestAbortSource } from './runtime/scenes/re
 import { createPublicAiWorkCenterRequests, type WorkCenterRequests, type WorkCenterRequest, type WorkCenterHost } from './work-center/application';
 
 export { createPublicAiWorkCenterRequests };
+export { PUBLIC_AI_DIAGNOSTIC_OPERATIONS } from './work-center/task-results';
 export type { WorkCenterRequests, WorkCenterHost };
 const actions = Object.keys(operations) as Action[];
 const paths = new Set(actions.map(action => matchableRequestPath(publicWorkCenterPath(action))));
@@ -101,6 +102,8 @@ export class PublicAiTaskCenterController {
   creation(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'taskCreation', req, body); }
   @Post(operations.snapshot[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')
   snapshot(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'snapshot', req, body); }
+  @Post(operations.diagnostics[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')
+  diagnostics(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'diagnostics', req, body); }
   @Post(operations.start[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')
   start(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'start', req, body); }
   @Post(operations.reconcile[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')

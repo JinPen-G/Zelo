@@ -74,6 +74,11 @@ export class TicketsController {
     return this.invoke(who => this.service.start(who, { ...TICKETS_HTTP.start.params.parse(params), ...TICKETS_HTTP.start.body.parse(body) }));
   }
 
+  @Post(TICKETS_HTTP.categorize.path) @HttpCode(200)
+  categorize(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.service.categorize(who, { ...TICKETS_HTTP.categorize.params.parse(params), ...TICKETS_HTTP.categorize.body.parse(body) }));
+  }
+
   @Post(TICKETS_HTTP.close.path) @HttpCode(200)
   close(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.service.close(who, { ...TICKETS_HTTP.close.params.parse(params), ...TICKETS_HTTP.close.body.parse(body) }));

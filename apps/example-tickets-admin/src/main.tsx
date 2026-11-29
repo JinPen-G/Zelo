@@ -12,8 +12,12 @@ import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admi
 import manifest from "virtual:core-manifest";
 import { TicketsAiDetailPage } from "./tickets-ai";
 import { createTicketsMcpLoginBridge, TicketsMcpPage } from "./tickets-mcp";
+import { TicketsAiObservationPage } from "./tickets-ai-observation";
 
 const contribution = createTicketsAdmin(TicketsAiDetailPage);
+if (manifest.entries.ai === "dist-ai/index.mjs") contribution.pages = [...contribution.pages, { id: "ai-tasks", path: "/ai-tasks",
+  title: { default: "AI 任务观察", translations: { "en-US": "AI task observation" } }, menu: { order: 21 },
+  permissions: [{ resource: "ticket", action: "read" }], component: TicketsAiObservationPage }];
 if (manifest.entries.ai === "dist-mcp/index-mcp.mjs") contribution.pages = [...contribution.pages, { id: "mcp-authorization", path: "/mcp-authorization",
   title: { default: "MCP 读取授权", translations: { "en-US": "MCP read access" } }, menu: { order: 20 },
   permissions: [{ resource: "ticket", action: "read" }], component: TicketsMcpPage }];

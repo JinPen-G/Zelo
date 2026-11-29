@@ -73,10 +73,13 @@ AI工具可选，不提供时不要扫描API或数据库自行补工具。
 
 ```sh
 npm run build -w @rental-os/core-contracts
+node packages/core-contracts/dist/create.js --plan --workspace . --target packages/acme-notes-core --id acme-notes --package @acme/notes-core --platform-source platform-source.json
 node packages/core-contracts/dist/create.js --workspace . --target packages/acme-notes-core --id acme-notes --package @acme/notes-core --platform-source platform-source.json
 ```
 
 也可从包脚本运行：`npm run create -w @rental-os/core-contracts -- --workspace ../.. --target packages/acme-notes-core --id acme-notes --package @acme/notes-core --platform-source <来源JSON绝对路径>`。npm 在包目录执行脚本，路径按该目录解释。`--help` 显示同一用法；成功 stdout 为 `created` JSON，包含真实目标、文件集合及命名空间；失败退出 1，并给出文件、字段及修复方向。
+
+先用 `--plan` 查看目标、全部新文件/摘要、命名空间和副作用。该命令只读，不建立锁或目录；确认后将返回的 `fingerprint` 传给同命令的 `--expect-plan <摘要>`。生成时重新核定来源、文件、目标及同名冲突；摘要变化退出且不写文件。命令不覆盖已有内容、不安装依赖、不执行迁移或授予角色。原不带预览参数的显式生成命令保留兼容。
 
 生成器只在所选工作区的 `packages/<新目录>` 写入模板，目标须不存在或为空的普通目录。目录名使用小写字母、数字和单个连字符；包名采用小写 `name` 或 `@scope/name`，不使用范围/版本后缀。Core ID 沿正式 schema，并限定派生 MySQL 表名及约束名不超过 64 字符（当前模板的 Core ID 最多 44 字符）。目标或其父路径经过链接、存在同名 npm 包/已登记 Core、已有未装配的同 ID 模板时，均拒绝生成。
 
@@ -98,7 +101,21 @@ node packages/core-contracts/dist/create.js --workspace . --target packages/acme
 
 生成后按本 Core README 显式加入所选底座 workspace、核对锁并准备开发依赖。公共包使用所选固定底座的同名 workspace，不能把版本号当作 npm 公网发行。生成器不改根 package/lock，不复制底座或作者环境，也不安装依赖。标准包仍复用 `corePackageFiles`、`inspectCorePackageFiles`、`renderCoreGuide`、`createCoreArchive` 及原 `check`/`prepare-install`；部署准备复用原 `createCoreMigrationDeployment`，只产生 pending 材料。
 
-Node 开发调用使用 `@rental-os/core-contracts/scaffold` 的 `createCoreProject` 与 `CoreScaffoldOptionsSchema`，该出口需要本包的 TypeScript 开发依赖供现有能力索引使用，公共运行时总出口不加载生成器。[生成实现](src/scaffold.ts) · [CLI](src/create.ts) · [最小模板](templates/minimal/README.md.tpl)
+Node 开发调用使用 `@rental-os/core-contracts/scaffold` 的 `planCoreProject`、`createCoreProject` 与 `CoreScaffoldOptionsSchema`。`createCoreProject(options, expectedPlan)` 可绑定已查看计划。该出口需要本包的 TypeScript 开发依赖供现有能力索引使用，公共运行时总出口不加载生成器。[生成实现](src/scaffold.ts) · [CLI](src/create.ts) · [最小模板](templates/minimal/README.md.tpl)
+
+### 编程 Agent 的同源变更计划和 AI 输入校验
+
+能力发现继续调用原 `capabilities.js`，例如 `--owner packages/ai-native-server --query task --json` 或 `--owner packages/example-tickets-core --query TICKETS_START_TOOL --json`。返回的包版本、Git 修订、未提交标记、正式出口和源码位置是本次检出的事实；工具目录不代表工具已发布、可调用或有权使用。私有 `docs/`、业务凭据和数据库均不是开发入口的必要材料。
+
+已有模块变更用两个公开检出比较，不加载它们的业务模块：
+
+```sh
+node packages/core-contracts/dist/plan.js --before <原公开检出目录> --after <候选公开检出目录> --owner packages/example-tickets-core
+```
+
+该命令消费原能力索引，返回增加/删除/变化、前后版本和文件摘要、已定位的直接消费者、未解析范围、公开说明与计划摘要。只读计划不改文件、不迁移、不调用模型；`review_required` 不能当作兼容或上线通过。消费者列表最多展示原索引的五个位置，完整计数仍保留；类型、实际宿主和历史绑定须核定。退出码 `0` 表示当前选择无变化且资料完整，`1` 表示需核对，`2` 表示参数或资料错误。程序入口是 `@rental-os/core-contracts/development-plan` 的 `planRepositoryDevelopmentChange`。
+
+`@rental-os/core-contracts/development-ai` 提供 `validateAiDevelopmentInput` 和同源 `AiDevelopmentValidationSchema`：传入工具自己的原 Zod schema 和公开源码定位，得到模块、字段、有限错误码、原因和修复方向。它不回显输入值、未知字段名或任意 refinement 文案；复制诊断使用返回的有限投影。校验不读取事实、不保存输入、不批准或执行。实际示例见[工单调试入口](../example-tickets-core/examples/ai-integration/README.md#工具接入调试)。
 
 生成 README 给出开发构建、固定标准包、干净公开宿主准备、组合迁移、初始化、两端启动、显式准入/授权/绑定及停用/重开的步骤，也包含只改 Core 的“说明包含”筛选扩展。API 与 Web 在启动/构建前核同一个标准包和部署锁；实际迁移账/结构通过原观察器读取，权限目录登记不会授予角色，停止时等待原在途事务再断开唯一数据库。生成、编译、静态包检查与注册分别有自己的结果，真实持久化、页面、授权拒绝与生命周期仍须在获准环境核收。
 

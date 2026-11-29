@@ -2,9 +2,12 @@
 import { CoreManifestSchema, type CoreManifest } from "@rental-os/core-contracts";
 import { TICKETS_CORE_ID, TICKETS_CORE_VERSION, TICKETS_DATA_VERSION, TICKETS_DATA_READABLE } from "./contracts";
 
-export const TICKETS_MCP_DATA_VERSION = "0.1.1";
+export const TICKETS_MCP_DATA_VERSION = "0.2.1";
 export const TICKETS_MCP_MIGRATION = Object.freeze({ id: "tickets.mcp-tenant", file: "migrations/002-tenant-mcp.sql",
   sha256: "1da1049527b378e94149732f4478d7d07d1b0d7d0af01d533915d0b9fea1f2c5" });
+// Prisma按迁移ID生成的目录排序；新ID必须位于既有initial/mcp-tenant之后，不改原账名。
+export const TICKETS_CATEGORY_MIGRATION = Object.freeze({ id: "tickets.schema-003-category", file: "migrations/003-ticket-category.sql",
+  sha256: "d33285ad7194af0dcefce2a40a37f0f4b358b5f48d14a63ef37f5f52cac7f5c8" });
 
 /** 各选装材料通过完整清单和sha256区分；声明入口不授予运行权。 */
 export function createTicketsManifest(source: CoreManifest["source"], options: { ai?: boolean; mcp?: boolean } = {}): CoreManifest {
@@ -32,22 +35,23 @@ export function createTicketsManifest(source: CoreManifest["source"], options: {
       { resource: "ticket", action: "read.all", name: "读取本租户全部工单" },
       { resource: "ticket", action: "create", name: "创建工单" },
       { resource: "ticket", action: "assign", name: "分派工单" },
+      { resource: "ticket", action: "categorize", name: "修改待处理工单分类" },
       { resource: "ticket", action: "start", name: "开始处理工单" },
       { resource: "ticket", action: "close", name: "关闭工单" }
     ],
     scope: { kind: "tenant" },
     data: { version: options.mcp ? TICKETS_MCP_DATA_VERSION : TICKETS_DATA_VERSION,
-      readable: options.mcp ? { minInclusive: TICKETS_MCP_DATA_VERSION, maxExclusive: "0.2.0" } : TICKETS_DATA_READABLE, migrations: [
+      readable: options.mcp ? { minInclusive: "0.1.1", maxExclusive: "0.3.0" } : TICKETS_DATA_READABLE, migrations: [
       { id: "tickets.initial", file: "migrations/001-tickets.sql", sha256: "d9abd89fed3f18c3c6c6690062b15bc30de53e04eae6f69cf049d310a24e3330" },
-      ...(options.mcp ? [TICKETS_MCP_MIGRATION] : [])
+      ...(options.mcp ? [TICKETS_MCP_MIGRATION] : []), TICKETS_CATEGORY_MIGRATION
     ] },
-    requires: options.mcp ? [{ capability: "mcp", version: { minInclusive: "0.1.2", maxExclusive: "0.2.0" } }] : [],
+    requires: options.mcp ? [{ capability: "mcp", version: { minInclusive: "0.1.3", maxExclusive: "0.2.0" } }] : [],
     assets: ["package.json", ...["contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.js`),
       // 闭合浏览器DTO不依赖MCP运行时；同一后台构建可按已核清单决定是否呈现选装页。
       "dist/mcp-http.js", "dist/mcp-http.d.ts",
       ...["index", "contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.d.ts`),
       ...(options.ai ? ["index", "tickets-application", "tickets-authority", "tickets-approval", "tickets-publication", "tickets-plan",
-        "tickets-runner", "tickets-results", "tickets-evidence", "tickets-start", "tickets-http"].flatMap(name =>
+        "tickets-runner", "tickets-results", "tickets-evidence", "tickets-start", "tickets-http", "tickets-diagnostics"].flatMap(name =>
         [...(name === "index" ? [] : [`dist-ai/${name}.mjs`]), `dist-ai/${name}.d.mts`]) : []),
       ...(options.mcp ? ["index-mcp", "tickets-reads", "tickets-mcp-tenant", "tickets-mcp-read-host", "tickets-mcp-data", "tickets-mcp-application", "tickets-mcp-http", "tickets-mcp-clients", "tickets-mcp-sql"].flatMap(name =>
         [...(name === "index-mcp" ? [] : [`dist-mcp/${name}.mjs`]), `dist-mcp/${name}.d.mts`]) : [])]
