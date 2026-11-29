@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { CoreIdSchema, corePermissionCode, type CoreManifest } from "./manifest";
 import { CoreReleaseVersionSchema } from "./version";
+import { PlatformEventSourceSchema } from "./platform-events";
 import { CoreEventFieldSchema, CoreEventNameSchema, CoreEventValueSchema, CoreEventFieldNameSchema,
   CoreEventPermissionSchema, assertCoreEventFields, type CoreEventValue, type CoreEventEnvelope } from "./events";
 
@@ -72,6 +73,8 @@ export const AutomationRuleDefinitionSchema = z.object({
   name: z.string().trim().min(1).max(100),
   trigger: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("event"), coreId: CoreIdSchema, type: CoreEventNameSchema,
+      version: z.number().int().min(1).max(65535) }).strict(),
+    z.object({ kind: z.literal("platform_event"), source: PlatformEventSourceSchema, type: CoreEventNameSchema,
       version: z.number().int().min(1).max(65535) }).strict(),
     z.object({ kind: z.literal("schedule"), schedule: AutomationScheduleSchema }).strict()
   ]),

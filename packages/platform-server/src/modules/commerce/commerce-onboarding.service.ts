@@ -15,6 +15,7 @@ import { CommerceConfigService } from "./commerce-config.service";
 import { commerceOperationKey } from "./commerce-policy";
 import { readCommercePlan, type CommerceDatabase, type CommerceSql, type StoredCommerceOnboarding } from "./commerce-store";
 import { commerceUnknown } from "./commerce-access";
+import type { CommerceEvents } from "./commerce-events";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const validSecret = (value: string) => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value);
@@ -27,7 +28,7 @@ type SendMail = (connection: SmtpConnection, message: SmtpMessage) => Promise<{ 
 export class CommerceOnboardingService {
   private readonly accounts: PlatformManagementRepository;
   constructor(private readonly database: CommerceDatabase & SqlRateLimitStore, private readonly configs: CommerceConfigService,
-    private readonly subscriptions: SubscriptionService, private readonly send: SendMail = runSmtp) {
+    private readonly subscriptions: SubscriptionService, private readonly send: SendMail = runSmtp, private readonly events?: CommerceEvents) {
     this.accounts = new PlatformManagementRepository(database);
   }
 
@@ -196,10 +197,12 @@ export class CommerceOnboardingService {
           price: { currency: "USD", minorUnit: 2, amountMinor: "0" }, taxInclusive: plan.policy.taxInclusive,
           quotedAt: at.toISOString(), expiresAt: end.toISOString(), overLimit: [], pendingItems: [], digest: "" };
         quote.digest = requestFingerprint({ ...quote, digest: undefined });
-        await this.subscriptions.applyCommerceInTransaction(tx, created.tenantId, { quote, plan, originalId: row.id, operator: created.adminId, trial: true });
+        const subscriptionEventId = await this.subscriptions.applyCommerceInTransaction(tx, created.tenantId, { quote, plan, originalId: row.id, operator: created.adminId, trial: true });
         await tx.$executeRaw`UPDATE commerce_onboardings SET state = 'completed', verificationCiphertext = NULL, tenantId = ${created.tenantId}, userId = ${created.adminId}, completedAt = NOW(3) WHERE id = ${row.id} AND state = 'verified'`;
         await tx.operationLog.create({ data: { tenantId: created.tenantId, userId: created.adminId, action: "commerce.onboarding.completed",
           detail: { originalId: row.id, planVersionId: plan.id, emailVerified: true } } });
+        await this.events?.append(tx, created.tenantId, "commerce.subscription.changed", subscriptionEventId);
+        await this.events?.append(tx, created.tenantId, "commerce.onboarding.completed", row.id);
         return this.view((await this.original(tx, row.operationKey))!);
       }, { isolationLevel: "Serializable" });
     } catch (error) {

@@ -15,6 +15,7 @@
 | [账单服务](commerce-billing.service.ts) | 固定预览、人工核款、原订阅应用及已到账待核处理 |
 | [付款服务](commerce-payments.service.ts) | 付款/退款原键、派发标记、原查询、验签通知与终态核对 |
 | [周期用量与服务占用](commerce-usage.ts) | 宿主静态来源与同一 Native 的额度检查、原事实去重和释放 |
+| [经营事件](commerce-events.ts) | 原业务事实同Native交给现有automation账，期限扫描复用原scheduler |
 | [原订阅](../subscription/subscription.service.ts) | 唯一期限、修订、排期和事件；商业付款确认通过原 Native 参加者落到这里 |
 
 公共 API 已显式装配本服务组；可独立宿主沿下节装配。HTTP 及 OpenAPI 来自同一[路由合同](commerce-http-contract.ts)，[公共页面](../../../../platform-admin/src/features/commerce/index.ts)消费相同合同。类型和迁移通过不表示邮件、Stripe 或页面链已验证；经营事件通知还须由同根宿主装配正式事件参加者。
@@ -48,6 +49,7 @@
 commerce: {
   allowSelfService: false,
   allowLocalHttp: false,
+  events: false,
   serviceIdentityAuthorities: [serviceIdentityAuthority],
   usageAuthorities: [storageUsageAuthority]
 }
@@ -93,6 +95,18 @@ await runtime.usage.serviceIdentity(originalTransaction, {
 6. 退款从原付款发起独立稳定操作。人工退款显式核原凭据；Stripe 退款只查询原对象，unknown仍占退款额度。`refund-result` 保留同键恢复。退款政策 v1 不自动停用原订阅，订阅变更需另行明确处理。
 
 Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/退款对象；重复通知去重，乱序只触发原查询。备份恢复须先停邮件/付款派发与 webhook，核恢复点之后的已知外部结果；旧 `dispatching/unknown` 不得重建操作，不能仅因库快照中缺行就断言未支付。
+
+## 经营事件与通知
+
+独立宿主明确设置 `commerce.events:true`，在同一应用根把 `runtime.events.participants()` 交给 `createPlatformAutomation({ …, platform })`，随后只连接一次 `runtime.events.attach(automation.handoff)`。两侧使用原数据库、Auth、订阅与生命周期；未选事件时不要求automation，选装后缺handoff会明确拒绝，避免静默漏记。公共API根已使用这组装配，不创建第二事件或执行台账。
+
+来源为 `commerce`，实现版本 `1.0.0`，事件版本均为 `1`：`commerce.onboarding.completed`、`commerce.invoice.created`、`commerce.payment.confirmed`、`commerce.refund.confirmed`、`commerce.subscription.changed`、`commerce.term.expiring`、`commerce.term.expired`。原操作ID决定稳定事件ID，字段仅有目录版本、原最小单位金额/币种和期间截止，缺失明确为null；没有邮箱、密码、付款凭据或供应商正文。原权限前后重读和同事务事实比对均成立才释放字段。
+
+业务提交把事件和当时已发布规则引用一起登记；重复不补订阅。业务/交接失败整体回滚；业务已提交后的通知失败不改付款、退款或权益，不再次开通。通知由租户有原自动化管理及订阅读权的成员明确建立、预览和发布 `platform_event` 规则，发布者本人为委托人；默认不自动创建规则、启worker或借SaaS身份代租户。
+
+到期提醒使用当前原分段截止前3天，到期事件使用原截止时点。原scheduler每轮观察有限候选，停机恢复只补7天窗口内的原事实，时间不改为“现在”；原事件去重。worker默认关闭，可在原自动化页显式推进本人租户一轮。当前权限、租户状态或字段变化时停止新通知，unknown只按原通知键核对。
+
+独立宿主有Webhook/协作等下游时，须同时保留原 `outbound`、`eventRetention` 和需要的 `executionRetention` 参加者；停用派发不卸载引用保留检查。备份包含商业原账、automation/AsyncJob/通知/OperationLog及下游引用，一致恢复后先保持worker关闭并按原结果核对。
 
 ## 数据与候选兼容
 

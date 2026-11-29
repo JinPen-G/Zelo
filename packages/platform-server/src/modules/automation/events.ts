@@ -1,7 +1,9 @@
 /** 原业务提交中的可靠事件登记与原收据游标交接。只接受宿主静态登记的业务权威，不开放任意HTTP发事件。
  * 同一tenant先锁原主体/租户，再写业务与本模块；任一失败须由原事务整体回滚。 */
 import { createHash } from "node:crypto";
-import { parseRegisteredCoreEvent, type CoreEventEnvelope, type CoreEventRegistry } from "@rental-os/core-contracts/events";
+import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import { parseRegisteredAutomationEvent, automationEventSourceKey, automationTriggerSourceKey, isPlatformEvent,
+  type AutomationEventEnvelope, type AutomationEventRegistry, type PlatformEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import { coreObjectKey } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { PlatformEventState } from "@rental-os/platform-contracts/events";
@@ -12,6 +14,9 @@ import { AUTOMATION_POLICY, assertAutomationTransaction, lockAutomationTenant, p
 export interface AutomationEventCommitAuthority<Tx extends AutomationTransaction> {
   /** 必须读取调用方同一原事务的正式业务事实；信封不能凭页面状态或通知日志生成。 */
   confirm(transaction: Tx, event: Readonly<CoreEventEnvelope>, receiptReference: string | null): Promise<void>;
+}
+export interface AutomationPlatformEventCommitAuthority<Tx extends AutomationTransaction> {
+  confirm(transaction: Tx, event: Readonly<PlatformEventEnvelope>, receiptReference: string | null): Promise<void>;
 }
 export interface AutomationReceiptSource<Tx extends AutomationTransaction> {
   readonly coreId: string;
@@ -25,21 +30,27 @@ export interface AutomationReceiptSource<Tx extends AutomationTransaction> {
 /** 宿主静态登记的外部订阅持久交接。只写本次原事务引用，不发HTTP、不新开根事务。 */
 export interface AutomationOutboundHandoff<Tx extends AutomationTransaction> {
   readonly id: string;
-  append(transaction: Tx, event: Readonly<CoreEventEnvelope>, state: PlatformEventState): Promise<void>;
+  append(transaction: Tx, event: Readonly<AutomationEventEnvelope>, state: PlatformEventState): Promise<void>;
 }
 /** 下游只在同一租户锁/原清理事务读取引用。true表示仍依赖；失败必须保留，禁止外部I/O。 */
 export interface AutomationEventRetention<Tx extends AutomationTransaction> {
   readonly id: string;
   retain(transaction: Tx, tenantId: string, eventId: string): Promise<boolean>;
 }
+/** 原execution/AsyncJob及结果的一起保留；与事件保留分开，防止只保事件却先删下游外键引用。 */
+export interface AutomationExecutionRetention<Tx extends AutomationTransaction> {
+  readonly id: string;
+  retain(transaction: Tx, tenantId: string, executionId: string): Promise<boolean>;
+}
 
 export class AutomationEventHandoff<Tx extends AutomationTransaction = AutomationTransaction> {
-  constructor(private readonly registry: CoreEventRegistry,
+  constructor(private readonly registry: AutomationEventRegistry,
     private readonly authorities: ReadonlyMap<string, AutomationEventCommitAuthority<Tx>>,
     /** 有界匹配并创建原AsyncJob的参加者，必须与事件处在同一原事务。 */
-    private readonly materialize: (transaction: Tx, event: CoreEventEnvelope, version: StoredAutomationRuleVersion,
+    private readonly materialize: (transaction: Tx, event: AutomationEventEnvelope, version: StoredAutomationRuleVersion,
       state: PlatformEventState) => Promise<void>, private readonly diagnostics?: PlatformDiagnosticRecorder,
-    private readonly outbound: readonly AutomationOutboundHandoff<Tx>[] = []) {
+    private readonly outbound: readonly AutomationOutboundHandoff<Tx>[] = [],
+    private readonly platformAuthorities: ReadonlyMap<string, AutomationPlatformEventCommitAuthority<Tx>> = new Map()) {
     if (outbound.length > 8 || new Set(outbound.map(item => item.id)).size !== outbound.length
       || outbound.some(item => !/^[a-z][a-z0-9.-]{0,79}$/u.test(item.id) || typeof item.append !== "function"))
       throw new Error("automation_outbound_registration_invalid");
@@ -50,21 +61,28 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
     id: string; state: PlatformEventState; duplicate: boolean;
   }> {
     assertAutomationTransaction(transaction);
-    const event = parseRegisteredCoreEvent(this.registry, input);
+    const event = parseRegisteredAutomationEvent(this.registry, input);
     // 这里只观察原事务内交接耗时；是否提交仍以原事件/业务账为准，采样不是提交收据。
     const work = () => this.appendRegistered(transaction, event, receiptReference);
     return this.diagnostics?.policy.enabled ? this.diagnostics.measure({ kind: "event", tenantId: event.tenantId, id: event.id },
       "automation.event.handoff", work) : work();
   }
-  private async appendRegistered(transaction: Tx, event: CoreEventEnvelope, receiptReference: string | null): Promise<{
+  private async appendRegistered(transaction: Tx, event: AutomationEventEnvelope, receiptReference: string | null): Promise<{
     id: string; state: PlatformEventState; duplicate: boolean;
   }> {
-    const authority = this.authorities.get(event.coreId);
-    if (!authority) throw new Error("automation_event_authority_unavailable");
     if (receiptReference !== null && (receiptReference.length < 1 || receiptReference.length > 191))
       throw new Error("automation_receipt_reference_invalid");
-    await lockAutomationTenant(transaction, event.tenantId);
-    await authority.confirm(transaction, event, receiptReference);
+    // 经营付款可能在冻结后到达。仍记录正式原事实；新领取/通知沿原active主体门槛，不据此恢复派发。
+    await lockAutomationTenant(transaction, event.tenantId, !isPlatformEvent(event));
+    if (isPlatformEvent(event)) {
+      const authority = this.platformAuthorities.get(event.source);
+      if (!authority) throw new Error("automation_platform_event_authority_unavailable");
+      await authority.confirm(transaction, event, receiptReference);
+    } else {
+      const authority = this.authorities.get(event.coreId);
+      if (!authority) throw new Error("automation_event_authority_unavailable");
+      await authority.confirm(transaction, event, receiptReference);
+    }
     const fingerprint = requestFingerprint(event);
     const existing = await transaction.$queryRaw<StoredAutomationEvent[]>`
       SELECT * FROM automation_events WHERE tenantId=${event.tenantId} AND id=${event.id} FOR UPDATE`;
@@ -82,11 +100,14 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
       const causes = await transaction.$queryRaw<StoredAutomationEvent[]>`
         SELECT * FROM automation_events WHERE tenantId=${event.tenantId} AND id=${event.causeEventId}`;
       if (causes.length !== 1) throw new Error("automation_cause_event_missing");
-      const cause = parseAutomationJson<CoreEventEnvelope>(causes[0].envelope);
+      const cause = parseAutomationJson<AutomationEventEnvelope>(causes[0].envelope);
       if (cause.rootEventId !== event.rootEventId || cause.depth + 1 !== event.depth) throw new Error("automation_event_chain_invalid");
     }
-    const { sequence: _sequence, ...reference } = event.object;
-    const objectKey = createHash("sha256").update(JSON.stringify([coreObjectKey(reference), event.type])).digest("hex");
+    // 旧Core对象键逐字保持；平台来源拥有独立前缀，不能与任何合法Core ID碰撞。
+    const reference = isPlatformEvent(event) ? JSON.stringify(["platform", event.source, event.tenantId, event.object.objectType, event.object.objectId])
+      : (() => { const { sequence: _sequence, ...object } = event.object; return coreObjectKey(object); })();
+    const objectKey = createHash("sha256").update(JSON.stringify([reference, event.type])).digest("hex");
+    const sourceKey = automationEventSourceKey(event);
     let state: PlatformEventState = "recorded";
     if (event.object.sequence !== null) {
       const positions = await transaction.$queryRaw<Array<{ sequenceNo: bigint | number }>>`
@@ -101,7 +122,7 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
     const handoff = receiptReference === null ? "business_transaction" : "original_receipt";
     await transaction.$executeRaw`INSERT INTO automation_events
       (tenantId,id,coreId,eventType,eventVersion,objectKey,sequenceNo,envelope,fingerprint,handoff,receiptReference,state,occurredAt,recordedAt,replayUntil)
-      VALUES (${event.tenantId},${event.id},${event.coreId},${event.type},${event.version},${objectKey},${event.object.sequence},
+      VALUES (${event.tenantId},${event.id},${sourceKey},${event.type},${event.version},${objectKey},${event.object.sequence},
         ${envelope},${fingerprint},${handoff},${receiptReference},${state},${occurred},${now},${replayUntil})`;
     // 租户锁下冻结此提交实际订阅的已发布版本。日后改规则不会给历史事件换动作或悄悄补订阅。
     const versions = await transaction.$queryRaw<StoredAutomationRuleVersion[]>`
@@ -110,8 +131,8 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
       WHERE r.tenantId=${event.tenantId} AND r.enabled=TRUE ORDER BY r.id LIMIT 101`;
     if (versions.length > AUTOMATION_POLICY.tenantRules) throw new Error("automation_rule_capacity");
     for (const version of versions) {
-      const rule = parseAutomationJson<{ trigger: { kind: string; coreId?: string; type?: string; version?: number } }>(version.definition);
-      if (rule.trigger.kind === "event" && rule.trigger.coreId === event.coreId && rule.trigger.type === event.type)
+      const rule = parseAutomationJson<{ trigger: { kind: string; coreId?: string; source?: string; type?: string; version?: number } }>(version.definition);
+      if (automationTriggerSourceKey(rule.trigger) === sourceKey && rule.trigger.type === event.type)
         await this.materialize(transaction, event, version, rule.trigger.version === event.version ? state : "unsupported_version");
     }
     // 接收实际顺序状态；异常传播使业务、事件、规则实例和外部交接全部回滚。
