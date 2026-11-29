@@ -9,7 +9,7 @@
 1. Core 声明 `BusinessObject`：稳定字段ID/类型/同源校验、分组条件、允许动作、适用端、当前权限与扩展权限方案。保留 `x_` 前缀给版本化扩展字段。
 2. Core 实现 `BusinessObjectPort<Native>`：同一 Native 上查询、对象读取、预览事实、原动作和原收据。服务端先裁对象范围再过滤/分页，Core 动作仍执行自己的业务校验。字段配置影响范围必须有真实 `extensionTargets`，没有则拒绝结构迁移。
 3. 宿主提供 `BusinessExecution`。平台宿主可使用 `@rental-os/platform-core-host/business-components` 的 `createPlatformBusinessExecution`，复用原 Auth/ALS/主体锁/Core准入及绑定；`join` 给已有文件事务使用，不创建嵌套事务。
-4. Core 把 `businessComponentsMigration(coreId)` 的输出固定到本 Core 的原迁移清单与摘要，拥有 `core_<id>_bc*` 三表。零Core没有这些表；第二Core必须使用自己的表名，不能指向示例表。停用保留数据；历史/unknown/附件绑定仍存在时移除保持阻断，不能顺带删公共通知/文件账。
+4. Core 把 `businessComponentsMigration(coreId)` 的输出固定到本 Core 的原迁移清单与摘要，拥有 `core_<id>_bc*` 三表。零Core没有这些表；第二Core必须使用自己的表名，不能指向示例表。Core自己的移除预检合并 `assessBusinessComponentsRemoval(reader, coreId, tenantId?)` 的阻碍，再沿原平台依赖检查；任一状态或历史仍存在时保留受权实现，缺表/读取失败不能当作已排空。停用不删除表、unknown原键或公共通知/文件账。
 5. 安装同一对象的 `createBusinessHttpContribution`、`createBusinessOpenApi` 和 `createBusinessHttpModule`。工厂只登记固定操作，每个请求/响应沿同源schema。写入口只装一套，不能同时开放绕过扩展版本的旧CRUD。
 6. 可选讨论通过 `BusinessDiscussionService` 接同一对象服务与 `FileStorageApplication`。缺文件配置或通知参加者保持unavailable；不能用mock或本地缓存表示接通。
 

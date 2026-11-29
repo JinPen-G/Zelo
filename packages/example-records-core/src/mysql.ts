@@ -4,6 +4,7 @@ import type { CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { IdSchema, ItemError, ItemSchema, type Item, type ListQuery } from "./contracts";
 import type { ItemAccess, ItemExecution, ExecutionRequest, ItemRepository, StoredReceipt } from "./service";
 import { readPhysicalData } from "./data-plan";
+import { assessBusinessComponentsRemoval } from "@rental-os/platform-server/business-components";
 
 export interface SqlTransaction {
   $executeRaw(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<number>;
@@ -89,16 +90,13 @@ export async function assessRemoval(reader: Pick<SqlTransaction, "$queryRaw">, t
   const tenant = tenantId === undefined ? undefined : IdSchema.parse(tenantId);
   const where = tenant === undefined ? empty : sql`WHERE tenant_id = ${tenant}`;
   const scope = tenant === undefined ? empty : sql`AND tenant_id = ${tenant}`;
-  const rows = await reader.$queryRaw<Array<{ active: number | bigint; history: number | bigint; receipts: number | bigint; components: number | bigint; componentHistory: number | bigint }>>(sql`
+  const rows = await reader.$queryRaw<Array<{ active: number | bigint; history: number | bigint; receipts: number | bigint }>>(sql`
     SELECT EXISTS(SELECT 1 FROM core_example_records_items WHERE state = 'active' ${scope}) AS active,
-      EXISTS(SELECT 1 FROM core_example_records_items ${where}) AS history, EXISTS(SELECT 1 FROM core_example_records_operations ${where}) AS receipts,
-      EXISTS(SELECT 1 FROM core_example_records_bc ${where}) AS components,
-      EXISTS(SELECT 1 FROM core_example_records_bc_history ${where}) AS componentHistory`);
+      EXISTS(SELECT 1 FROM core_example_records_items ${where}) AS history, EXISTS(SELECT 1 FROM core_example_records_operations ${where}) AS receipts`);
   if (rows.length !== 1 || Object.values(rows[0]).some(value => ![0, 1, 0n, 1n].includes(value))) throw new Error("条目移除缺少完整依赖证据");
   const blockers: CoreRemovalAssessment["blockers"] = [];
   if (Number(rows[0].active)) blockers.push({ kind: "in_flight", code: "items_active", message: "仍有未归档条目" });
   if (Number(rows[0].history) || Number(rows[0].receipts)) blockers.push({ kind: "history", code: "items_history", message: "仍有条目或原操作回执，须保留受权读取实现" });
-  if (Number(rows[0].components) || Number(rows[0].componentHistory)) blockers.push({ kind: "history", code: "components_history",
-    message: "仍有字段/视图/批次/附件/评论历史，须保留本Core受权读取与原引用" });
+  blockers.push(...(await assessBusinessComponentsRemoval(reader, "example-records", tenant)).blockers);
   return { blockers };
 }

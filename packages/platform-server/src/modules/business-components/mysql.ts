@@ -1,6 +1,6 @@
 /** Core 命名空间内的构件状态与只追加历史，使用宿主唯一 Client/原事务。
  * 迁移由 Core 显式声明并沿原迁移账应用；导入本模块不建表、不读取环境、不连接数据库。 */
-import { CoreIdSchema } from "@rental-os/core-contracts";
+import { CoreIdSchema, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { BusinessComponentsError, BusinessIdSchema, FieldIdSchema } from "@rental-os/core-contracts/business-components";
 import { prismaRuntime as prisma } from "../../prisma-runtime";
 import type { Sql } from "@prisma/client/runtime/library";
@@ -27,6 +27,20 @@ export function businessComponentsMigration(coreId: string): string {
       "INDEX `owner_lookup` (`tenant_id`, `object_type`, `kind`, `owner_id`, `id`)"])
     + table(n.history, [...columns, "`actor_id` VARCHAR(64) NOT NULL", "PRIMARY KEY (`tenant_id`, `object_type`, `kind`, `id`, `revision`)"]);
 
+}
+
+/** 并入Core自己的移除预检；只读本命名空间历史，不代替业务/平台依赖权威，也不删除表。 */
+export async function assessBusinessComponentsRemoval(reader: Pick<BusinessSqlTransaction, "$queryRaw">,
+  coreId: string, tenantId?: string): Promise<CoreRemovalAssessment> {
+  const tables = names(coreId);
+  const where = tenantId === undefined ? prisma.empty : prisma.sql`WHERE tenant_id = ${BusinessIdSchema.parse(tenantId)}`;
+  const rows = await reader.$queryRaw<Array<{ state: number | bigint; history: number | bigint }>>(prisma.sql`
+    SELECT EXISTS(SELECT 1 FROM ${prisma.raw(`\`${tables.state}\``)} ${where}) AS state,
+      EXISTS(SELECT 1 FROM ${prisma.raw(`\`${tables.history}\``)} ${where}) AS history`);
+  if (rows.length !== 1 || Object.values(rows[0]).some(value => ![0, 1, 0n, 1n].includes(value)))
+    throw new BusinessComponentsError("unavailable", "构件移除缺少完整依赖证据");
+  return { blockers: Number(rows[0].state) || Number(rows[0].history) ? [{ kind: "history", code: "components_history",
+    message: "仍有字段/视图/批次/附件/评论历史，须保留本Core受权读取与原引用" }] : [] };
 }
 type Row<T> = { id: string; revision: number; ownerId: string; body: T; updatedAt: Date; actorId?: string };
 const state = <T>(row: Row<T>): BusinessState<T> => ({ id: row.id, revision: Number(row.revision), ownerId: row.ownerId,
