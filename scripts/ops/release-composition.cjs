@@ -31,6 +31,14 @@ const FRESH_AI_RELEASES = new Map([
   ["0.2.12", { extensionMaximum: "0.2.13", platformDataMaximum: "0.1.14" }],
   ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }]
 ]);
+// 与 Rental 的 rentalAiExtensionPrerequisites 逐版对应；旧锁范围不变，未知数据版不推断兼容。
+const FRESH_RENTAL_DATA_RANGES = new Map([
+  ["0.1.0", { minInclusive: "0.1.0", maxExclusive: "0.1.2" }],
+  ["0.1.1", { minInclusive: "0.1.0", maxExclusive: "0.1.2" }],
+  ["0.1.4", { minInclusive: "0.1.4", maxExclusive: "0.1.5" }],
+  ["0.1.5", { minInclusive: "0.1.5", maxExclusive: "0.1.6" }],
+  ["0.1.6", { minInclusive: "0.1.6", maxExclusive: "0.1.7" }]
+]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
   ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
@@ -231,13 +239,14 @@ function verifyDeployment(files, deployment, lock, capabilities, digests, phased
     const post = phased.postCapability?.[0];
     const migration = { id: "rental.20261127000000-ai-extension", file: "prisma/ai-extension/20261127000000-initial.sql",
       sha256: "11954e36e6553b70d8613d5b4f00f44f7a2bb3abbf16b758919a331e87e4d86b", source: lock.cores[0].manifest.source };
-    const prerequisites = { core: { version: { minInclusive: "0.1.0", maxExclusive: "0.1.2" },
+    const rentalRange = FRESH_RENTAL_DATA_RANGES.get(lock.cores[0].manifest.data.version);
+    requireEvidence(rentalRange, "v2 后置扩展不支持所选 Rental 数据版本");
+    const prerequisites = { core: { version: rentalRange,
       migration: { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } },
       capability: { id: "ai-native", version: { minInclusive: ai.version, maxExclusive: fresh.extensionMaximum },
       migration: { id: ai.data.migrations[0].id, sha256: ai.data.migrations[0].sha256 } } };
     requireEvidence(phased.postCapability?.length === 1 && isDeepStrictEqual(post, { coreId: "rental", migration, prerequisites })
       && deployment.installation === "fresh-ai" && isDeepStrictEqual(deployment.postCapability, phased.postCapability)
-      && ["0.1.0", "0.1.1"].includes(lock.cores[0].manifest.data.version)
       && lock.cores[0].manifest.data.migrations.some(item => item.id === prerequisites.core.migration.id
         && item.sha256 === prerequisites.core.migration.sha256), "v2 后置扩展的原 SQL、来源或前置不一致");
     const extensionFiles = [
