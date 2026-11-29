@@ -45,7 +45,9 @@ export interface PlatformExternalIntegrationPageContribution {
   enterpriseAccountPage?: ComponentType;
   federationLoginPage?: ComponentType<FederationLoginPageProps>;
 }
-type ApplicationOptions = PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformExternalIntegrationPageContribution;
+import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./features/collaboration/client";
+export interface PlatformCollaborationPageContribution { collaborationPage?: ComponentType }
+type ApplicationOptions = PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformExternalIntegrationPageContribution & PlatformCollaborationPageContribution;
 
 function applicationPublicSections(options: ApplicationOptions, user: AuthUser, showOverview: boolean) {
   const sections = publicAdminNavigation(user, showOverview, Boolean(options.platformAiPage), options.saasPages, Boolean(options.tenantAiPage));
@@ -65,6 +67,9 @@ function applicationPublicSections(options: ApplicationOptions, user: AuthUser, 
   if (options.externalIntegrationsPage && canManageExternalIntegrations(user)) external.push({ path: EXTERNAL_INTEGRATIONS_PATH, label: "外部系统接入" });
   if (options.enterpriseAccountPage && !user.isSaasAdmin) external.push({ path: "/settings/enterprise-login", label: "企业登录绑定" });
   if (external.length) sections.push({ key: "external-integrations", label: "外部接入", routes: external });
+  if (options.collaborationPage && canManageCollaboration(user)) sections.push({ key: "collaboration", label: "跨Core协作", routes: [
+    { path: COLLABORATION_PAGE_PATH, label: "跨Core协作" }
+  ] });
   return sections;
 }
 
@@ -228,6 +233,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
   const TenantAiPage = options.tenantAiPage;
   const AutomationPage = options.automationPage;
   const ExternalIntegrationsPage = options.externalIntegrationsPage, EnterpriseAccountPage = options.enterpriseAccountPage;
+  const CollaborationPage = options.collaborationPage;
   const invitationApi = createOperatorInvitationApi(session.apiBaseURL);
   const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, children: [
   { path: "/login", element: <SignIn /> },
@@ -240,6 +246,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
     ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),
     ...(EnterpriseAccountPage ? [{ path: "/settings/enterprise-login", element: <EnterpriseAccountPage /> }] : []),
+    ...(CollaborationPage ? [{ path: `${COLLABORATION_PAGE_PATH}/*`, element: <CollaborationPage /> }] : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <TenantSetting appearance /> },
     { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <TenantSetting appearance /> },

@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./collaboration": { "types": "./dist/modules/collaboration/index.d.ts", "default": "./dist/modules/collaboration/index.js" },
     "./commerce": { "types": "./dist/modules/commerce/index.d.ts", "default": "./dist/modules/commerce/index.js" },
     "./integration-http-transport": { "types": "./dist/modules/integrations/system-outbound.d.ts", "default": "./dist/modules/integrations/system-outbound.js" },
     "./external-webhooks": { "types": "./dist/modules/integrations/external-webhooks.d.ts", "default": "./dist/modules/integrations/external-webhooks.js" },
@@ -391,6 +392,7 @@
   },
   "typesVersions": {
     "*": {
+      "collaboration": ["dist/modules/collaboration/index.d.ts"],
       "commerce": ["dist/modules/commerce/index.d.ts"],
       "integration-http-transport": ["dist/modules/integrations/system-outbound.d.ts"],
       "external-webhooks": ["dist/modules/integrations/external-webhooks.d.ts"],
