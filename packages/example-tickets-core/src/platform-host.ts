@@ -66,9 +66,11 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
   /** 宿主显式选择原session＋当前账号联合读取；不改变主体锁或复权次数。 */
   principalObservation?: ConstructorParameters<typeof PlatformPrincipalAuthority<Tx>>[2];
+  /** 静态MySQL宿主选择；本组合在每次requireMember之前由principals.lock持原Tenant父锁。 */
+  memberRead?: "mysql_with_tenant_lock";
 }) {
   const principals = new TicketsPrincipalAuthority<Tx>(input.users, undefined, input.principalObservation);
-  const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
+  const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction, input.memberRead);
   const execution = createMysqlTicketsExecution<Tx>(input.database, {
     async authorize(transaction, request) {
       const lease = await principals.lock(transaction, request.principal, request.principal.tenantId, request.assigneeId);
