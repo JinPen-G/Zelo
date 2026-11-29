@@ -26,9 +26,15 @@ export const PLATFORM_SOURCE_SCRIPTS = [
   "scripts/ops/platform-doctor-steps.cjs",
   "scripts/ops/platform-doctor-runtime.cjs",
   "scripts/ops/platform-doctor-install.cjs",
-  "scripts/ops/platform-doctor-upgrade.cjs"
+  "scripts/ops/platform-doctor-upgrade.cjs",
+  "scripts/ops/platform-doctor-observe.cjs"
+] as const;
+const installationScripts = [
+  "scripts/ops/platform-doctor.cjs", "scripts/ops/platform-doctor-files.cjs", "scripts/ops/platform-doctor-steps.cjs",
+  "scripts/ops/platform-doctor-runtime.cjs", "scripts/ops/platform-doctor-install.cjs", "scripts/ops/platform-doctor-upgrade.cjs"
 ] as const;
 const sourcePaths = [
+  "scripts/ops/self-host/README.md",
   ...PLATFORM_SOURCE_WORKSPACES, "packages/ui-arc", "packages/ui-tablecn/LICENSE.md", "packages/ui-tablecn/README.md",
   "packages/ui-motiq/runtime", "packages/ui-motiq/LICENSE", "packages/ui-motiq/README.md",
   ...PLATFORM_SOURCE_SCRIPTS,
@@ -171,8 +177,7 @@ export function createPlatformSource(
     capabilities: "npm run capabilities -w @rental-os/core-contracts --"
   };
   // 旧固定归档缺少新工具时保持原投影字节，不能用新版入口使历史发行复核失效。
-  const installation = PLATFORM_SOURCE_SCRIPTS.filter(file => file.includes("/platform-doctor"))
-    .every(file => files.has(file));
+  const installation = installationScripts.every(file => files.has(file));
   if (installation) Object.assign(root.scripts, {
     doctor: "node scripts/ops/platform-doctor.cjs",
     "platform:install": "node scripts/ops/platform-doctor-install.cjs",

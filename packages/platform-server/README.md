@@ -1,5 +1,7 @@
 # 公共 SaaS 服务
 
+自部署维护者和原任务消费者从 `/diagnostics` 使用[分层状态、有界采样与当前权限投影](src/diagnostics/README.md)。详细 HTTP 沿原 SaaS 会话/角色复验，原 `/health` 仍只给最小存活信息。
+
 `@rental-os/platform-server` 提供公共身份、会话、租户 / 人员角色 / 组织管理、安全配置、外观、完整订阅办理、字典与编号、基础集成、官方日历来源、文件存储原语、通知台账及运营邀请 / 寄件 / 客服邮件应用。宿主提供唯一持久化实例，服务通过各模块窄存储端口消费它。原 API 路径通过本包窄子出口再导出，Rental 认证仍继承同一会话实现。[包与子出口](package.json) · [公共合同](../platform-contracts/README.md)
 
 | 阅读步骤 | 源码与职责 |

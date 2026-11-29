@@ -1,0 +1,43 @@
+# 自部署分层诊断
+
+正式只读合同从 `@rental-os/platform-contracts/diagnostics` 导出；受控宿主从 `@rental-os/platform-server/diagnostics` 接入。[字段与同源 schema](../../../platform-contracts/src/diagnostics.ts) · [读取权威](application.ts) · [有界采样](recorder.ts) · [HTTP/文档](http.ts)
+
+`GET /api/platform/diagnostics?limit=100` 沿原 operator 会话，要求当前 SaaS 身份及 `system:params:manage`（保留原 `*` 语义）。应用读取在原数据库事务锁定会话、账号与角色，返回前再次复权。普通租户的同名角色码不开放平台诊断；详细出口不匿名。原 `/api/health` 仍仅表达进程存活。
+
+每次响应独立列出 liveness、readiness、dependencies、installation、authorization、business。各层有自己的观察时间和固定缺项原因；未观察时是 `not_checked / null`，依赖缺失时可以是 `unknown`。安装文件、迁移账、实际运行锁、当前权限和业务可用分别核定，不能相互代替。源码版本、提交、所选锁摘要不冒充实际运行组合；缺可靠来源返回 null。
+
+维护者可以用 `node scripts/ops/platform-doctor-observe.cjs` 单独读取，或原 doctor 的 `--diagnostics` 合并查看。两者使用进程配置 `PLATFORM_DOCTOR_API_URL` 与 `PLATFORM_DOCTOR_ACCESS_TOKEN`，只接受 HTTPS 或回环 HTTP、拒绝重定向、不读取 `.env`、不自动登录。退出码 0 表示所读各层无缺项，1 表示已知拒绝/缺项，2 表示仍有未知/未检查；不能把退出码用于自动执行修复。
+
+## 原对象消费者
+
+06/02或业务拥有者使用 `readAuthorizedObjectDiagnostics(recorder, authority, limit)`。`authority.withAccess` 必须在原请求/对象读权威内运行，供给当前 ACL 允许的 `DiagnosticReference[]` 及 `revalidate()`；引用来自服务端已读对象。函数不接受客户端提供的脱敏 ID 作为权限，只投影这批原对象，返回前复权。父关联不在本次允许集合时隐藏；不会返回平台状态、全局丢弃数或其他租户信息。记录已删除、ACL被撤销或保留期届满时，原读取权威须拒绝/缺省，不以历史可见性继续授权。
+
+```ts
+const snapshot = await readAuthorizedObjectDiagnostics(recorder, {
+  withAccess: read => originalObjectAuthority.withRead(async lease => read({
+    references: [{ kind: "ai_task", tenantId: lease.tenantId, id: lease.originalTaskId }],
+    revalidate: () => lease.revalidate()
+  }))
+});
+```
+
+这只是接点说明，`originalObjectAuthority` 必须是该消费者的实际权威。观察不启动任务，不重连外部 Provider，不形成第二套状态/用量/迁移账。`unknown` 仍查原操作/收据，不能自动换 ID 重发。
+
+## 采样与生效
+
+`PlatformDiagnosticRecorder` 由宿主静态创建一次，登记有限操作码。请求只保存政策操作码，不保留 URL 值、headers 或 body；查询仅由原调用包装给出 model/action 或静态查询名称，SQL与参数不进入采样。连接等待须由实际获取连接的原端口单独测量；查询总耗时包含等待，不能把它冒称纯 SQL 执行或反推连接等待。事务只包装同一次原事务，不增加重试。job/event/AI 状态由所属原台账只读投影，数量明确 exact/lower_bound/not_observed。
+
+| 配置 | 默认 | 允许范围 |
+| --- | --- | --- |
+| enabled | true | true/false；false不采样 |
+| sampleRate | 0.1 | 0～1；慢请求/错误仍保留在容量内 |
+| maxEntries | 1000 | 16～10000 |
+| retentionMs | 900000 | 1000～86400000 |
+| slowRequestMs / slowQueryMs / slowTransactionMs | 1000 / 200 / 1000 | 各1～60000 |
+| queueLagMs | 60000 | 1～86400000 |
+
+配置在宿主启动时校验并固定，修改须重启；响应列当前生效值。无独立采样后台线程、外部监控/上传或无限磁盘日志。环形缓冲满后覆盖最旧条目；读取清除过期条目，进程退出全部释放。`coverage` 是本进程有限样本，截断/丢弃明确显示，不代表全部请求或任务数量。
+
+关联值为 `d1_` 加 HMAC-SHA256，绑定租户、类别和原 ID。宿主可注入独立保管的32字节随机关联密钥；不提供时使用仅本进程随机密钥，重启后不能与旧关联对上。密钥不随诊断导出，关联值不是 Token 或授权依据。公开合同拒绝多余字段、任意错误消息和原业务正文；仍须只从静态操作码与上述受控来源采集。
+
+原操作的返回值与异常保持，采样保存失败不替换原结果。`durationMs` 是观察包装的实际总耗时，不能证明已提交、已回滚或安全重试。恢复与外部派发继续沿原所有者处理。

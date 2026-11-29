@@ -7,6 +7,8 @@ import { createPlatformCoreHttpAccess, createPlatformCoreOpenApi, createPlatform
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
 import { CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY, publicCoreModule, publicCorePackagesModule, publicIntegrationBusiness } from "./core-assembly";
 import { PlatformApplicationLifecycle } from "./lifecycle";
+import { createPlatformDiagnosticsOpenApi, withPlatformDiagnosticsHttpAccess } from "@rental-os/platform-server/diagnostics";
+import { publicDiagnostics } from "./diagnostics";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -14,7 +16,7 @@ import { PlatformApplicationLifecycle } from "./lifecycle";
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-const createOpenApi = () => createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi()));
+const createOpenApi = () => createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi())));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 interface PlatformHostContribution {
@@ -34,15 +36,16 @@ function platformServer(contribution?: PlatformHostContribution) {
       }) },
     coreHttpProvider: { provide: "public.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
       useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) => {
-        const access = createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application));
+        const access = withPlatformDiagnosticsHttpAccess(createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application)));
         return contribution ? contribution.extendHttp(access) : access;
       } },
     openApiDocument: contribution ? contribution.extendOpenApi(document) : document });
 }
 
 const lifecycle = { provide: APP_INTERCEPTOR, useExisting: PlatformApplicationLifecycle };
+const diagnostics = publicDiagnostics(PlatformLifecycleModule, false);
 
-@Module({ imports: [PlatformLifecycleModule, platformServer()], providers: [lifecycle] })
+@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http], providers: [lifecycle] })
 export class PlatformAppModule {}
 
 @Module({})
@@ -50,6 +53,7 @@ class SelectedPlatformAppModule {}
 
 export function createSelectedPlatformAppModule(contribution: PlatformHostContribution): DynamicModule {
   const platform = platformServer(contribution);
-  return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, ...contribution.modules(platform)],
+  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true);
+  return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http, ...contribution.modules(platform)],
     providers: [lifecycle] };
 }

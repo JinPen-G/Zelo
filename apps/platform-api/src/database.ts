@@ -17,17 +17,25 @@ export interface PlatformDatabaseHostLifecycle {
 export class PlatformDatabaseClient extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private hostLifecycle?: PlatformDatabaseHostLifecycle;
   private lifecycleHooksStarted = false;
+  private queryObservation?: <T>(model: string | undefined, action: string, execute: () => Promise<T>) => Promise<T>;
 
   constructor(options?: Prisma.PrismaClientOptions) {
     super(options);
     this.$use((parameters, next) => {
       parameters.args = mapPrismaNullInputs(parameters.args, Prisma);
-      return next(parameters);
+      const execute = () => next(parameters);
+      return this.queryObservation ? this.queryObservation(parameters.model, parameters.action, execute) : execute();
     });
   }
 
   updateTestConfiguration({ where, data }: IntegrationTestUpdate) {
     return this.tenantIntegrationConfig.updateMany({ where: integrationTestWhere(where, Prisma.JsonNull), data });
+  }
+
+  /** 启动前唯一只读采样参加者；不透出参数、不增加连接池或重复调用next。 */
+  attachQueryObservation(observer: NonNullable<PlatformDatabaseClient["queryObservation"]>): void {
+    if (this.queryObservation || this.lifecycleHooksStarted) throw new Error("数据库诊断参加者已确定");
+    this.queryObservation = observer;
   }
 
   /** 只接受一个启动前确定的实际宿主；不能在已有连接钩子运行后改变断库归属。 */

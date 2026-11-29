@@ -1,0 +1,8 @@
+/** 运维诊断窄出口；只提供脱敏观察，原业务/AI/事件所有者继续持有执行与结果账。 */
+export { PlatformDiagnosticRecorder, DEFAULT_DIAGNOSTIC_POLICY, classifyDiagnosticError } from "./recorder";
+export type { DiagnosticReference } from "./recorder";
+export { PlatformDiagnosticRequestInterceptor, PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS } from "./request";
+export { PlatformDiagnosticsApplication, readAuthorizedObjectDiagnostics } from "./application";
+export type { PlatformDiagnosticsHost } from "./application";
+export { PlatformDiagnosticsModule, PLATFORM_DIAGNOSTICS_APPLICATION, withPlatformDiagnosticsHttpAccess,
+  createPlatformDiagnosticsOpenApi } from "./http";

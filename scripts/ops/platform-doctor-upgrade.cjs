@@ -407,5 +407,6 @@ async function readMemberReadiness(selection, scopes, environment = process.env)
 }
 if (require.main === module) main().then(code => { process.exitCode = code; });
 module.exports = { argumentsFor, connection, requestHost, versions, preparation, run, readRunningVersions, readRunningLock, readPreparationReceipt,
+  requestJson,
   projectPhasedInstallation, readPhasedInstallation,
   observeMemberReadiness, readMemberReadiness, main };

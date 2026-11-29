@@ -1,0 +1,105 @@
+/** 公共宿主的诊断参加者：同一数据库/生命周期和原安装读取器。缺实际组合证据保持未检查。
+ * 不读取.env，不建后台worker，不执行迁移/初始化，不解析原SQL或保留查询参数。 */
+import { Module, type DynamicModule, type Type } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { PlatformDiagnosticRecorder, PlatformDiagnosticsApplication, PlatformDiagnosticsModule,
+  PlatformDiagnosticRequestInterceptor, PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS } from "@rental-os/platform-server/diagnostics";
+import { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
+import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
+import type { DiagnosticLayer, DiagnosticPolicy } from "@rental-os/platform-contracts/diagnostics";
+import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
+import { PlatformApplicationLifecycle } from "./lifecycle";
+import { selectInstallation, observeInstallation } from "./installation";
+import { Prisma } from "../generated/client";
+
+const actions = ["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany", "create", "createMany",
+  "update", "updateMany", "upsert", "delete", "deleteMany", "aggregate", "count", "groupBy", "queryRaw", "executeRaw", "runCommandRaw"];
+const queryOperations = new Set(["db.raw.queryRaw", "db.raw.executeRaw", ...Prisma.dmmf.datamodel.models.flatMap(model =>
+  actions.map(action => `db.${model.name}.${action}`))]);
+const policyNames = { enabled: "ENABLED", sampleRate: "SAMPLE_RATE", maxEntries: "MAX_ENTRIES", retentionMs: "RETENTION_MS",
+  slowRequestMs: "SLOW_REQUEST_MS", slowQueryMs: "SLOW_QUERY_MS", slowTransactionMs: "SLOW_TRANSACTION_MS", queueLagMs: "QUEUE_LAG_MS" } as const;
+function readPolicy(): Partial<Omit<DiagnosticPolicy, "activation">> {
+  const policy: Record<string, number | boolean> = {};
+  for (const [key, suffix] of Object.entries(policyNames)) {
+    const value = process.env[`PLATFORM_DIAGNOSTICS_${suffix}`];
+    if (value === undefined) continue;
+    if (key === "enabled") {
+      if (!["true", "false"].includes(value)) throw new Error("diagnostic_policy_invalid");
+      policy[key] = value === "true";
+    } else {
+      if (!/^(0|[1-9][0-9]*)(?:\.[0-9]+)?$/u.test(value)) throw new Error("diagnostic_policy_invalid");
+      policy[key] = Number(value);
+    }
+  }
+  return policy;
+}
+const DIAGNOSTIC_RECORDER = Symbol("public.diagnostic-recorder");
+const DIAGNOSTIC_APPLICATION = Symbol("public.diagnostic-application");
+@Module({})
+class PublicDiagnosticRuntime {}
+
+export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: boolean) {
+  const runtime: DynamicModule = { module: PublicDiagnosticRuntime, imports: [PlatformDatabaseModule, lifecycleModule],
+    providers: [{ provide: DIAGNOSTIC_RECORDER, inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => {
+      const key = process.env.PLATFORM_DIAGNOSTICS_CORRELATION_KEY;
+      if (key !== undefined && !/^[a-f0-9]{64}$/iu.test(key)) throw new Error("diagnostic_correlation_key_invalid");
+      const recorder = new PlatformDiagnosticRecorder({ operations: [...PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS, ...queryOperations,
+        "db.transaction", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown"], policy: readPolicy(),
+        ...(key ? { correlationKey: Buffer.from(key, "hex") } : {}) });
+      database.attachQueryObservation((model, action, execute) => {
+        const operation = `db.${model ?? "raw"}.${action}`;
+        if (!queryOperations.has(operation)) return execute();
+        return recorder.measure({ kind: "query", tenantId: getRequestIdentity()?.tenantId ?? "system", id: randomUUID() }, operation, execute);
+      });
+      return recorder;
+    } }, { provide: DIAGNOSTIC_APPLICATION, inject: [DIAGNOSTIC_RECORDER, PlatformDatabaseClient, PlatformApplicationLifecycle],
+      useFactory: (recorder: PlatformDiagnosticRecorder, database: PlatformDatabaseClient, lifecycle: PlatformApplicationLifecycle) => {
+        const users = new PlatformIdentityRepository(database);
+        const principals = new PlatformPrincipalAuthority<Prisma.TransactionClient>(users, Date.now, {
+          read: (transaction, input) => users.readCurrentIdentityInMysqlTransaction(transaction, input)
+        });
+        const version = JSON.parse(readFileSync(resolve(__dirname, "../../../package.json"), "utf8")).version;
+        return new PlatformDiagnosticsApplication<Prisma.TransactionClient>({ recorder, principals,
+          source: { version: /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(version) ? version : null, commit: null, selectionSha256: null },
+          transaction: work => recorder.measure({ kind: "transaction", tenantId: principals.current().tenantId, id: randomUUID() },
+            "db.transaction", () => database.$transaction(work, { isolationLevel: "RepeatableRead", timeout: 45000 })),
+          async readLayers(transaction) {
+            const now = () => new Date().toISOString();
+            const layers: DiagnosticLayer[] = [{ layer: "liveness", state: "available", reason: "observed", observedAt: now() },
+              { layer: "authorization", state: "available", reason: "observed", observedAt: now() },
+              { layer: "business", state: "not_checked", reason: "host_observation_required", observedAt: null }];
+            try {
+              await transaction.$queryRaw`SELECT 1`;
+              layers.push({ layer: "dependencies", state: "available", reason: "observed", observedAt: now() });
+            } catch {
+              layers.push({ layer: "dependencies", state: "unknown", reason: "source_unavailable", observedAt: null });
+            }
+            if (lifecycle.diagnosticState === "draining") layers.push({ layer: "readiness", state: "unavailable", reason: "draining", observedAt: now() });
+            // selected根可能装配AI等不同数据计划；未提供其原观察时不能拿零能力物理表判就绪。
+            if (selectedHost) return layers;
+            let installation;
+            try { installation = await observeInstallation(database, selectInstallation({ profile: "platform" })); }
+            catch { return layers; }
+            const inspectedAt = installation.checked ? now() : null;
+            const ready = installation.state === "ready" && installation.initialization.state === "initialized";
+            const state = installation.state === "unknown" ? "unknown" : ready ? "available" : "unavailable";
+            const reason = installation.state === "unknown" ? "source_unavailable" : ready ? "observed"
+              : installation.state === "migration_incomplete" ? "migration_incomplete"
+              : installation.state === "migration_pending" ? "migration_pending"
+              : installation.state === "incompatible" ? "selection_unverified" : "initialization_required";
+            layers.push({ layer: "installation", state, reason, observedAt: inspectedAt });
+            if (lifecycle.diagnosticState !== "draining") layers.push({ layer: "readiness", state, reason, observedAt: inspectedAt });
+            return layers;
+          }
+        });
+      } }, { provide: APP_INTERCEPTOR, inject: [DIAGNOSTIC_RECORDER],
+        useFactory: (recorder: PlatformDiagnosticRecorder) => new PlatformDiagnosticRequestInterceptor(recorder) }],
+    exports: [DIAGNOSTIC_APPLICATION, DIAGNOSTIC_RECORDER] };
+  const http = PlatformDiagnosticsModule.register({ imports: [runtime], provider: { provide: DIAGNOSTIC_APPLICATION,
+    inject: [DIAGNOSTIC_APPLICATION], useFactory: (application: PlatformDiagnosticsApplication) => application } });
+  return { runtime, http };
+}
