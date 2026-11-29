@@ -1,7 +1,7 @@
 /** Webhook运输/持久接收引用；业务结果由原动作参加者持有，不另建业务执行账。 */
 import type { WebhookConnectionDefinition, WebhookEnvelope, WebhookReceipt, WebhookSubscription } from "@rental-os/core-contracts/external-webhooks";
 import type { ServiceIdentityLease, ServiceOperationTarget } from "@rental-os/core-contracts/service-identities";
-import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import type { AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import type { WebhookDeliveryState } from "@rental-os/platform-contracts/external-webhooks";
 import type { AutomationTransaction, AutomationDatabase } from "../automation/store";
 import { serviceClock } from "../service-identities/store";
@@ -27,8 +27,8 @@ export interface WebhookConnector<Tx extends WebhookTransaction> {
   readonly events: readonly WebhookSubscription[];
   /** 当前动作/事件范围由静态Core参加者解析，不从body读取权限代码。 */
   target(envelope: WebhookEnvelope, purpose: "business" | "original_receipt"): ServiceOperationTarget;
-  eventTarget(event: CoreEventEnvelope, fields: readonly string[], purpose: "business" | "original_receipt"): ServiceOperationTarget;
-  project(transaction: Tx, lease: ServiceIdentityLease, event: CoreEventEnvelope, fields: readonly string[]): Promise<WebhookEnvelope["event"]>;
+  eventTarget(event: AutomationEventEnvelope, fields: readonly string[], purpose: "business" | "original_receipt"): ServiceOperationTarget;
+  project(transaction: Tx, lease: ServiceIdentityLease, event: AutomationEventEnvelope, fields: readonly string[]): Promise<WebhookEnvelope["event"]>;
   /** 使用原稳定业务键的正式参加者；入站本身不创建任意AsyncJob或新业务算法。 */
   accept(transaction: Tx, lease: ServiceIdentityLease, envelope: WebhookEnvelope, originalKey: string): Promise<void>;
   readOriginalResult(transaction: Tx, lease: ServiceIdentityLease, envelope: WebhookEnvelope, originalKey: string): Promise<Pick<WebhookReceipt, "business" | "resultReference">>;

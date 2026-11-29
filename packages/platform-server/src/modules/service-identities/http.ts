@@ -3,7 +3,7 @@
 import { BadRequestException, Body, Controller, Get, Inject, Module, Param, Post, Put, Query, Req, UnauthorizedException,
   type CanActivate, type DynamicModule, type ExecutionContext, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import { SERVICE_IDENTITY_REQUEST_SCHEMAS, ServiceIdentityIdSchema, ServiceOperationScopeSchema,
-  type ServiceIdentityLease, type ServiceOperationTarget } from "@rental-os/core-contracts/service-identities";
+  type ServiceIdentityLease, type CoreServiceOperationTarget } from "@rental-os/core-contracts/service-identities";
 import { SERVICE_IDENTITIES_PATH, SERVICE_IDENTITIES_PERMISSION } from "@rental-os/platform-contracts/service-identities";
 import { enterRequestIdentity, getRequestIdentity, runWithRequestIdentity } from "../../common/request-identity";
 import { matchableRequestPath } from "../../common/request-path";
@@ -16,7 +16,7 @@ import { firstValueFrom, isObservable } from "rxjs";
 export interface ServiceHttpOperation<Tx extends ServiceIdentityTransaction> {
   readonly coreId: string; readonly operation: string; readonly version: number;
   /** 仅负责结构映射；当前对象/字段/批准的最终判定仍在同一原事务的Core权威。 */
-  parse(input: unknown): { target: Omit<ServiceOperationTarget, "coreId" | "operation" | "version">; value: unknown };
+  parse(input: unknown): { target: Omit<CoreServiceOperationTarget, "coreId" | "operation" | "version">; value: unknown };
   invoke(transaction: Tx, lease: ServiceIdentityLease, value: unknown): Promise<unknown>;
 }
 interface ServiceRequest { method: string; url: string; headers: Record<string, string | string[] | undefined>; body?: unknown }

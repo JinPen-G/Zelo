@@ -13,7 +13,6 @@ import { createPlatformDiagnosticsOpenApi, withPlatformDiagnosticsHttpAccess,
 import { publicDiagnostics } from "./diagnostics";
 import { createPlatformAutomation, PlatformAutomationModule, createPlatformAutomationOpenApi, withPlatformAutomationHttpAccess,
   AUTOMATION_DIAGNOSTIC_OPERATIONS, PLATFORM_AUTOMATION, type PlatformHostAutomation, type AutomationCoreParticipants } from "@rental-os/platform-server/automation";
-import { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
 import type { PublicDatabaseTransaction } from "./database";
@@ -24,7 +23,7 @@ import { PLATFORM_COMMERCE, type PlatformCommerceRuntime } from "@rental-os/plat
 import { createPlatformServiceIdentities, createServiceIdentitiesOpenApi, serviceIdentityCommerceAuthority,
   PlatformServiceIdentitiesModule, PLATFORM_SERVICE_IDENTITIES, withServiceIdentityGuard, withServiceIdentityHttpAccess,
   type ServiceIdentityParticipants, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
-import { createPlatformWebhooks, createWebhooksOpenApi, PlatformWebhooksModule, PLATFORM_WEBHOOKS,
+import { createPlatformWebhooks, createWebhooksOpenApi, PlatformWebhooksModule, PLATFORM_WEBHOOKS, WEBHOOK_DIAGNOSTIC_OPERATIONS,
   withWebhookGuard, withWebhookHttpAccess, type WebhookConnector, type WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 import { createPlatformConnectors, createConnectorsOpenApi, createSmtpNetworkPolicyModule, PlatformConnectorsModule,
   SMTP_CONNECTOR, withConnectorsHttpAccess, type StaticSmtpNetworkPolicy } from "@rental-os/platform-server/connectors";
@@ -112,10 +111,10 @@ const lifecycle = { provide: APP_INTERCEPTOR, useExisting: PlatformApplicationLi
 const diagnostics = publicDiagnostics(PlatformLifecycleModule, false, AUTOMATION_DIAGNOSTIC_OPERATIONS);
 function automation(diagnosticBridge: PlatformHostDiagnostics, platform: DynamicModule, contribution?: PlatformHostContribution["automation"], webhooks?: DynamicModule) {
   return PlatformAutomationModule.register({ imports: [platform, PlatformDatabaseModule, diagnosticBridge.runtime, ...(contribution?.imports ?? []), ...(webhooks ? [webhooks] : [])],
-    provider: { provide: "public.automation", inject: [PlatformDatabaseClient, diagnosticBridge.recorderToken, PLATFORM_COMMERCE, ...(contribution?.inject ?? []), ...(webhooks ? [PLATFORM_WEBHOOKS] : [])],
-      useFactory: (database: PlatformDatabaseClient, recorder: PlatformDiagnosticRecorder, commerce: PlatformCommerceRuntime, ...dependencies: unknown[]) => {
+    provider: { provide: "public.automation", inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, diagnosticBridge.recorderToken, PLATFORM_COMMERCE, ...(contribution?.inject ?? []), ...(webhooks ? [PLATFORM_WEBHOOKS] : [])],
+      useFactory: (database: PlatformDatabaseClient, identities: PlatformAuthenticationRepository, recorder: PlatformDiagnosticRecorder,
+        commerce: PlatformCommerceRuntime, ...dependencies: unknown[]) => {
         const webhook = webhooks ? dependencies.pop() as WebhookHttpRuntime<PublicDatabaseTransaction> : undefined;
-        const identities = new PlatformIdentityRepository(database);
         const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
           { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
         const retention = createCollaborationRetention<PublicDatabaseTransaction>();
@@ -128,11 +127,11 @@ function automation(diagnosticBridge: PlatformHostDiagnostics, platform: Dynamic
       } } });
 }
 
-function collaboration(selectedAutomation: DynamicModule, contribution?: PlatformHostContribution["collaboration"]) {
-  return PlatformCollaborationModule.register({ imports: [PlatformDatabaseModule, selectedAutomation, ...(contribution?.imports ?? [])],
-    provider: { provide: "public.collaboration", inject: [PlatformDatabaseClient, PLATFORM_AUTOMATION, ...(contribution?.inject ?? [])],
-      useFactory: (database: PlatformDatabaseClient, runtime: PlatformAutomationRuntime<PublicDatabaseTransaction>, ...dependencies: unknown[]) => {
-        const identities = new PlatformIdentityRepository(database);
+function collaboration(platform: DynamicModule, selectedAutomation: DynamicModule, contribution?: PlatformHostContribution["collaboration"]) {
+  return PlatformCollaborationModule.register({ imports: [platform, PlatformDatabaseModule, selectedAutomation, ...(contribution?.imports ?? [])],
+    provider: { provide: "public.collaboration", inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, PLATFORM_AUTOMATION, ...(contribution?.inject ?? [])],
+      useFactory: (database: PlatformDatabaseClient, identities: PlatformAuthenticationRepository,
+        runtime: PlatformAutomationRuntime<PublicDatabaseTransaction>, ...dependencies: unknown[]) => {
         const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
           { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
         return createPlatformCollaboration({ database, principals, automation: runtime, cores: contribution?.useFactory(...dependencies) });
@@ -141,7 +140,7 @@ function collaboration(selectedAutomation: DynamicModule, contribution?: Platfor
 const defaultPlatform = platformServer();
 const defaultAutomation = automation(diagnostics.bridge, defaultPlatform);
 @Module({ imports: [PlatformLifecycleModule, defaultPlatform, diagnostics.runtime, diagnostics.http, defaultAutomation,
-  collaboration(defaultAutomation)], providers: [lifecycle] })
+  collaboration(defaultPlatform, defaultAutomation)], providers: [lifecycle] })
 export class PlatformAppModule {}
 
 @Module({})
@@ -151,7 +150,8 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
   if (contribution.webhooks && !contribution.serviceIdentities) throw new Error("webhooks_require_service_identities");
   const federationSessions = contribution.federation ? createFederationSessionBridge() : undefined;
   const platform = platformServer(contribution, federationSessions);
-  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS, ...(contribution.diagnosticOperations ?? [])]);
+  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS,
+    ...(contribution.webhooks ? WEBHOOK_DIAGNOSTIC_OPERATIONS : []), ...(contribution.diagnosticOperations ?? [])], platform);
   const federation = contribution.federation && federationSessions ? PlatformFederationModule.register({
     imports: [platform, PlatformDatabaseModule, federationSessions.runtime],
     provider: { provide: "public.federation", inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, PlatformAuthService, SecretBox, federationSessions.token],
@@ -166,12 +166,12 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
         createPlatformServiceIdentities({ database, authentication, commerce, participants: contribution.serviceIdentities!.useFactory(...dependencies) }) }
   }) : undefined;
   const webhooks = contribution.webhooks && services ? PlatformWebhooksModule.register({
-    imports: [platform, PlatformDatabaseModule, services, ...(contribution.webhooks.imports ?? [])],
+    imports: [platform, PlatformDatabaseModule, services, selectedDiagnostics.bridge.runtime, ...(contribution.webhooks.imports ?? [])],
     provider: { provide: "public.webhooks", inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, PLATFORM_SERVICE_IDENTITIES,
-      SecretBox, ...(contribution.webhooks.inject ?? [])],
+      SecretBox, selectedDiagnostics.bridge.recorderToken, ...(contribution.webhooks.inject ?? [])],
       useFactory: (database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository,
-        identities: ServiceIdentityHttpApplication<PublicDatabaseTransaction>, secrets: SecretBox, ...dependencies: unknown[]) =>
-        createPlatformWebhooks({ database, authentication, services: identities.management, secrets,
+        identities: ServiceIdentityHttpApplication<PublicDatabaseTransaction>, secrets: SecretBox, diagnostics: PlatformDiagnosticRecorder, ...dependencies: unknown[]) =>
+        createPlatformWebhooks({ database, authentication, services: identities.management, secrets, diagnostics,
           connectors: contribution.webhooks!.useFactory(...dependencies), network: contribution.webhooks!.network }) }
   }) : undefined;
   const selectedAutomation = automation(selectedDiagnostics.bridge, platform, contribution.automation, webhooks);
@@ -181,7 +181,7 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
         createPlatformConnectors({ database, authentication, integrations, declarations: contribution.connectors!.declarations ?? [SMTP_CONNECTOR] }) }
   }) : undefined;
   return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
-    selectedAutomation, collaboration(selectedAutomation, contribution.collaboration),
+    selectedAutomation, collaboration(platform, selectedAutomation, contribution.collaboration),
     ...(federation ? [federation] : []), ...(services ? [services] : []), ...(webhooks ? [webhooks] : []), ...(connectors ? [connectors] : []),
     ...contribution.modules(platform, selectedDiagnostics.bridge, { runtime: selectedAutomation, token: PLATFORM_AUTOMATION })],
     providers: [lifecycle] };

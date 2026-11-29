@@ -12,15 +12,17 @@ import { IntegrationHttpTransport, type StaticIntegrationNetworkPolicy } from ".
 import { WebhookApplication } from "./webhooks";
 import type { WebhookConnector, WebhookDatabase, WebhookTransaction } from "./webhook-store";
 import type { WebhookHttpRuntime } from "./webhook-http";
+import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
 export function createPlatformWebhooks<Tx extends WebhookTransaction & PlatformAuthTransaction>(options: {
   database: WebhookDatabase<Tx> & SqlRateLimitStore; authentication: PlatformAuthenticationRepository;
   services: ServiceIdentitiesApplication<Tx>; secrets: SecretBox; connectors: readonly WebhookConnector<Tx>[];
   network?: StaticIntegrationNetworkPolicy;
+  diagnostics?: PlatformDiagnosticRecorder;
 }): WebhookHttpRuntime<Tx> {
   const principals = new PlatformPrincipalAuthority<Tx>(options.authentication, Date.now,
     { read: (tx, input) => options.authentication.readCurrentIdentityInMysqlTransaction(tx, input) });
   const application = new WebhookApplication<Tx>(options.database, new PlatformServiceIdentityManagement(principals), options.services,
-    options.secrets, new IntegrationHttpTransport(options.network), options.connectors);
+    options.secrets, new IntegrationHttpTransport(options.network), options.connectors, options.diagnostics);
   return { application, async limit(request) {
     const count = await consumeRateLimitBucket(options.database, { code: "external_webhook", windowSeconds: 60 },
       `ip:${clientAddress(request)}`, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);

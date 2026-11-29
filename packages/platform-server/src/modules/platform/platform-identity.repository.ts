@@ -152,6 +152,7 @@ export class PlatformIdentityRepository {
     if (!transaction || transaction === this.prisma || "$transaction" in transaction
       || typeof transaction.$queryRaw !== "function" || input.audience !== "operator"
       || !(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) throw invalidIdentity();
+    this.requireSessionExtension(input.sessionId);
     const rows = await transaction.$queryRaw<MysqlCurrentIdentityRow[]>`
       WITH selected_session AS (
         SELECT id, userId, audience, currentWorkspaceId, expiresAt, revokedAt

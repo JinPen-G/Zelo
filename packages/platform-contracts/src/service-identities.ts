@@ -17,6 +17,7 @@ export interface ServiceCredentialIssued<Scope = unknown> {
 export interface ServiceIdentityRevoked { id: string; revision: number; status: "revoked"; revokedAt: string }
 export interface ServiceIdentityCatalog {
   cores: { coreId: string; operations: { id: string; version: number; fields: readonly string[] }[] }[];
+  platform: { source: string; operations: { id: string; version: number; fields: readonly string[] }[] }[];
   configured: boolean; maxCredentialDays: number; rotationOverlapSeconds: number;
 }
 export interface ServiceIdentityPage<Scope = unknown> { items: ServiceIdentitySummary<Scope>[]; nextCursor: string | null }

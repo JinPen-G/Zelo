@@ -4,12 +4,20 @@ import { z } from "zod";
 import { CoreIdSchema } from "./manifest";
 import { CoreEventNameSchema, CoreEventFieldNameSchema, CoreEventIdSchema } from "./events";
 import { ServiceIdentityIdSchema } from "./service-identities";
+import { PLATFORM_EVENT_FORMAT, PlatformEventSourceSchema } from "./platform-events";
 
 export const WEBHOOK_FORMAT = "zelo-webhook-1" as const;
 export const WebhookIdSchema = z.string().length(36).uuid();
-export const WebhookSubscriptionSchema = z.object({ coreId: CoreIdSchema, type: CoreEventNameSchema,
+export const WebhookCoreSubscriptionSchema = z.object({ coreId: CoreIdSchema, type: CoreEventNameSchema,
   version: z.number().int().min(1).max(65535), fields: z.array(CoreEventFieldNameSchema).max(32) }).strict();
+export const WebhookPlatformSubscriptionSchema = WebhookCoreSubscriptionSchema.omit({ coreId: true })
+  .extend({ format: z.literal(PLATFORM_EVENT_FORMAT), source: PlatformEventSourceSchema }).strict();
+export const WebhookSubscriptionSchema = z.union([WebhookCoreSubscriptionSchema, WebhookPlatformSubscriptionSchema]);
 export type WebhookSubscription = z.infer<typeof WebhookSubscriptionSchema>;
+/** 内部分组不改变Core原wire，也不能把platform索引交给Core授权。 */
+export function webhookEventSource(value: { coreId: string } | { source: string }): string {
+  return "source" in value ? `platform:${value.source}` : `core:${value.coreId}`;
+}
 export const WebhookConnectionDefinitionSchema = z.object({
   name: z.string().trim().min(1).max(100), serviceId: ServiceIdentityIdSchema,
   connectorId: CoreEventNameSchema, connectorVersion: z.number().int().min(1).max(65535),
@@ -25,12 +33,15 @@ export const WebhookConnectionDefinitionSchema = z.object({
 }).strict();
 export type WebhookConnectionDefinition = z.infer<typeof WebhookConnectionDefinitionSchema>;
 export const WebhookPayloadValueSchema = z.union([z.string().max(2000), z.number().finite(), z.boolean(), z.null()]);
+export const WebhookCoreEventSchema = z.object({ coreId: CoreIdSchema, type: CoreEventNameSchema, version: z.number().int().positive(),
+  object: z.object({ type: CoreEventNameSchema, id: z.string().min(1).max(191), revision: z.string().min(1).max(128) }).strict(),
+  payload: z.record(WebhookPayloadValueSchema) }).strict();
+export const WebhookPlatformEventSchema = WebhookCoreEventSchema.omit({ coreId: true })
+  .extend({ format: z.literal(PLATFORM_EVENT_FORMAT), source: PlatformEventSourceSchema }).strict();
 export const WebhookEnvelopeSchema = z.object({ format: z.literal(WEBHOOK_FORMAT),
   deliveryId: WebhookIdSchema, eventId: CoreEventIdSchema, connectionId: WebhookIdSchema,
   targetVersion: z.number().int().positive(), occurredAt: z.string().datetime({ precision: 3 }),
-  event: z.object({ coreId: CoreIdSchema, type: CoreEventNameSchema, version: z.number().int().positive(),
-    object: z.object({ type: CoreEventNameSchema, id: z.string().min(1).max(191), revision: z.string().min(1).max(128) }).strict(),
-    payload: z.record(WebhookPayloadValueSchema) }).strict()
+  event: z.union([WebhookCoreEventSchema, WebhookPlatformEventSchema])
 }).strict();
 export type WebhookEnvelope = z.infer<typeof WebhookEnvelopeSchema>;
 export const WebhookReceiptSchema = z.object({ format: z.literal(WEBHOOK_FORMAT),

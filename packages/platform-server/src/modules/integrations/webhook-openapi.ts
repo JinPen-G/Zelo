@@ -1,7 +1,9 @@
 /** 管理文档与签名原文均从正式Webhook合同投影，接收成功只表示持久接收。 */
 import { coreOpenApiSchema } from "@rental-os/core-contracts";
 import { z } from "zod";
-import { WEBHOOK_REQUEST_SCHEMAS, WebhookIdSchema, WebhookEnvelopeSchema, WebhookReceiptSchema, WebhookPayloadValueSchema } from "@rental-os/core-contracts/external-webhooks";
+import { WEBHOOK_REQUEST_SCHEMAS, WebhookIdSchema, WebhookEnvelopeSchema, WebhookReceiptSchema, WebhookPayloadValueSchema,
+  WebhookCoreEventSchema, WebhookPlatformEventSchema, WebhookCoreSubscriptionSchema,
+  WebhookPlatformSubscriptionSchema } from "@rental-os/core-contracts/external-webhooks";
 import { WEBHOOK_MANAGEMENT_PATH, WEBHOOK_RECEIVER_PATH } from "@rental-os/platform-contracts/external-webhooks";
 import { SERVICE_IDENTITIES_PERMISSION } from "@rental-os/platform-contracts/service-identities";
 import { WEBHOOK_HTTP_OPERATIONS } from "./webhook-http";
@@ -10,16 +12,27 @@ export function createWebhooksOpenApi<T extends { paths: Record<string, Record<s
   const result = structuredClone(document);
   for (const [name, schema] of Object.entries({ ...WEBHOOK_REQUEST_SCHEMAS, Receipt: WebhookReceiptSchema })) {
     const key = `Webhook.${name}`; if (result.components.schemas[key]) throw new Error("webhook_openapi_schema_conflict");
-    result.components.schemas[key] = coreOpenApiSchema(schema);
+    if (name === "Create" || name === "Update") {
+      const source = WEBHOOK_REQUEST_SCHEMAS[name], array = source.shape.subscriptions;
+      const projected = coreOpenApiSchema(name === "Create" ? WEBHOOK_REQUEST_SCHEMAS.Create.omit({ subscriptions: true })
+        : WEBHOOK_REQUEST_SCHEMAS.Update.omit({ subscriptions: true }));
+      result.components.schemas[key] = { ...projected, required: [...projected.required as string[], "subscriptions"],
+        properties: { ...projected.properties as Record<string, unknown>, subscriptions: { type: "array",
+          ...(array._def.minLength ? { minItems: array._def.minLength.value } : {}), maxItems: array._def.maxLength?.value,
+          items: { oneOf: [WebhookCoreSubscriptionSchema, WebhookPlatformSubscriptionSchema].map(coreOpenApiSchema) } } } };
+    } else result.components.schemas[key] = coreOpenApiSchema(schema);
   }
   // 通用转换器不接受任意Record；这里只将已授权事件字段的标量字典按同源值合同明确投影。
-  const event = coreOpenApiSchema(WebhookEnvelopeSchema.shape.event.omit({ payload: true }));
   const envelope = coreOpenApiSchema(WebhookEnvelopeSchema.omit({ event: true }));
   if (result.components.schemas["Webhook.Envelope"]) throw new Error("webhook_openapi_schema_conflict");
   const scalar = { nullable: true, anyOf: WebhookPayloadValueSchema.options.filter(value => !(value instanceof z.ZodNull)).map(coreOpenApiSchema) };
+  const variants = [WebhookCoreEventSchema.omit({ payload: true }), WebhookPlatformEventSchema.omit({ payload: true })].map(schema => {
+    const event = coreOpenApiSchema(schema);
+    return { ...event, required: [...(event.required as string[]), "payload"],
+      properties: { ...event.properties as Record<string, unknown>, payload: { type: "object", additionalProperties: scalar } } };
+  });
   result.components.schemas["Webhook.Envelope"] = { ...envelope, required: [...(envelope.required as string[]), "event"],
-    properties: { ...envelope.properties as Record<string, unknown>, event: { ...event, required: [...(event.required as string[]), "payload"],
-      properties: { ...event.properties as Record<string, unknown>, payload: { type: "object", additionalProperties: scalar } } } } };
+    properties: { ...envelope.properties as Record<string, unknown>, event: { oneOf: variants } } };
   for (const op of WEBHOOK_HTTP_OPERATIONS) {
     const path = `/api${WEBHOOK_MANAGEMENT_PATH}${op.suffix}`, method = op.method.toLowerCase(); result.paths[path] ??= {};
     if (result.paths[path][method]) throw new Error("webhook_openapi_path_conflict");

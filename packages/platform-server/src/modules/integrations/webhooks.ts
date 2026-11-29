@@ -1,14 +1,17 @@
 /** 版本固定的Webhook交接与接收。运输结果/接收回执不替代原业务结果；失应答不换业务键、不自动重执。
  * worker默认由宿主显式推进；原事件同事务交接只冻结引用，网络请求完全在交接事务之外。 */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
-import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import { AutomationEventEnvelopeSchema, isPlatformEvent, type AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import { WEBHOOK_FORMAT, WebhookConnectionDefinitionSchema, WebhookEnvelopeSchema, WebhookIdSchema, WebhookReceiptSchema, WebhookSubscriptionSchema,
-  type WebhookEnvelope, type WebhookReceipt } from "@rental-os/core-contracts/external-webhooks";
+  webhookEventSource, type WebhookEnvelope, type WebhookReceipt } from "@rental-os/core-contracts/external-webhooks";
 import type { PlatformEventState } from "@rental-os/platform-contracts/events";
 import type { WebhookConnectionSummary, WebhookDeliverySummary, WebhookDeliveryState } from "@rental-os/platform-contracts/external-webhooks";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { AutomationOutboundHandoff, AutomationEventRetention } from "../automation/events";
+import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
+import type { DiagnosticObservation } from "@rental-os/platform-contracts/diagnostics";
 import type { SecretBox } from "../../common/secret-box";
 import type { ServiceIdentitiesApplication } from "../service-identities/service";
 import type { ServiceIdentityManagement } from "../service-identities/authority";
@@ -22,28 +25,41 @@ import { WEBHOOK_POLICY, webhookTenant, webhookConnection, webhookVersion, webho
 type Keyring = { current: WebhookSigningKey; previous?: WebhookSigningKey };
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const businessFinished = (receipt: WebhookReceipt) => receipt.acceptance === "rejected" || ["succeeded", "failed", "denied"].includes(receipt.business);
+export const WEBHOOK_DIAGNOSTIC_OPERATIONS = ["external.webhook.delivery", "external.webhook.receipt"] as const;
 export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransaction> {
   private readonly connectors: ReadonlyMap<string, WebhookConnector<Tx>>;
   readonly outbound: AutomationOutboundHandoff<Tx>;
   readonly retention: AutomationEventRetention<Tx>;
   constructor(private readonly database: WebhookDatabase<Tx>, private readonly management: ServiceIdentityManagement<Tx>,
     private readonly services: ServiceIdentitiesApplication<Tx>, private readonly secrets: SecretBox,
-    private readonly transport: IntegrationHttpTransport, connectors: readonly WebhookConnector<Tx>[]) {
+    private readonly transport: IntegrationHttpTransport, connectors: readonly WebhookConnector<Tx>[],
+    private readonly diagnostics?: PlatformDiagnosticRecorder) {
     if (connectors.length > 32 || new Set(connectors.map(value => `${value.id}:${value.version}`)).size !== connectors.length)
       throw new Error("webhook_connector_registration_invalid");
     this.connectors = new Map(connectors.map(value => {
       const events = value.events.map(event => WebhookSubscriptionSchema.parse(event));
-      if (!events.length || events.length > 100 || new Set(events.map(event => `${event.coreId}:${event.type}:${event.version}`)).size !== events.length)
+      if (!events.length || events.length > 100 || new Set(events.map(event => `${webhookEventSource(event)}:${event.type}:${event.version}`)).size !== events.length)
         throw new Error("webhook_connector_events_invalid");
       return [`${value.id}:${value.version}`, Object.freeze({ ...value, events: structuredClone(events),
         target: value.target.bind(value), eventTarget: value.eventTarget.bind(value), project: value.project.bind(value),
         accept: value.accept.bind(value), readOriginalResult: value.readOriginalResult.bind(value) })];
     }));
-    this.outbound = Object.freeze({ id: "external.webhook", append: (tx: Tx, event: Readonly<CoreEventEnvelope>, state: PlatformEventState) => this.handoff(tx, event, state) });
+    this.outbound = Object.freeze({ id: "external.webhook", append: (tx: Tx, event: Readonly<AutomationEventEnvelope>, state: PlatformEventState) => this.handoff(tx, event, state) });
     this.retention = Object.freeze({ id: "external.webhook", retain: async (tx: Tx, tenantId: string, eventId: string) => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM webhook_deliveries WHERE tenantId=${tenantId} AND eventId=${eventId} LIMIT 1`;
       return rows.length > 0;
     } });
+  }
+  private observe(tenantId: string, eventId: string, operation: typeof WEBHOOK_DIAGNOSTIC_OPERATIONS[number],
+    state: DiagnosticObservation["state"], durationMs: number | null = null) {
+    if (!this.diagnostics?.policy.enabled) return;
+    try {
+      // 复用原事件关联；没有URL、密钥、正文或业务字段。观察失败不改变已提交的原结果。
+      this.diagnostics.observe({ kind: "event", tenantId, id: eventId }, { operation, observedAt: new Date().toISOString(),
+        state, error: state === "unknown" ? "unknown" : state === "rejected" ? "denied" : "none", durationMs,
+        slow: durationMs !== null && durationMs >= this.diagnostics.policy.slowRequestMs,
+        count: 1, countCoverage: "exact", oldestAgeMs: null });
+    } catch { /* 采样不是投递账或重发依据。 */ }
   }
   private connector(definition: WebhookConnectionDefinition) {
     const value = this.connectors.get(`${definition.connectorId}:${definition.connectorVersion}`);
@@ -67,7 +83,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   async save(input: unknown, previous?: { id: string; revision: number }) {
     const definition = WebhookConnectionDefinitionSchema.parse(input), connector = this.connector(definition);
     for (const selected of definition.subscriptions) {
-      const event = connector.events.find(value => value.coreId === selected.coreId && value.type === selected.type && value.version === selected.version);
+      const event = connector.events.find(value => webhookEventSource(value) === webhookEventSource(selected) && value.type === selected.type && value.version === selected.version);
       if (!event || selected.fields.some(field => !event.fields.includes(field))) throw new ForbiddenException("订阅事件、版本或字段未在当前连接器登记");
     }
     if (previous) WebhookIdSchema.parse(previous.id);
@@ -78,7 +94,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       if (target.search) throw new ConflictException("Webhook目标不接受查询参数或URL凭据");
     } else if (definition.target !== null || definition.subscriptions.length || !definition.sourceConnectionId || !definition.sourceVersion)
       throw new ConflictException("入站连接须固定来源连接与版本");
-    const selection = definition.subscriptions.map(value => `${value.coreId}:${value.type}:${value.version}`);
+    const selection = definition.subscriptions.map(value => `${webhookEventSource(value)}:${value.type}:${value.version}`);
     if (new Set(selection).size !== selection.length || definition.subscriptions.some(value => new Set(value.fields).size !== value.fields.length))
       throw new ConflictException("事件和字段选择不能重复");
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
@@ -144,7 +160,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       return { items, connectors: [...this.connectors.values()].map(value => ({ id: value.id, version: value.version, inbound: value.inbound, outbound: value.outbound, events: structuredClone(value.events) })) };
     }));
   }
-  private async handoff(tx: Tx, event: Readonly<CoreEventEnvelope>, state: PlatformEventState): Promise<void> {
+  private async handoff(tx: Tx, event: Readonly<AutomationEventEnvelope>, state: PlatformEventState): Promise<void> {
     if ("$transaction" in tx) throw new Error("webhook_requires_event_transaction");
     await webhookTenant(tx, event.tenantId);
     const rows = await tx.$queryRaw<Array<StoredWebhookConnection & { definition: unknown }>>`SELECT c.*,v.definition FROM webhook_connections c
@@ -156,7 +172,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     let backlog = Number(counts[0].count);
     for (const row of rows) {
       const definition = WebhookConnectionDefinitionSchema.parse(webhookJson(row.definition));
-      const selected = definition.subscriptions.find(value => value.coreId === event.coreId && value.type === event.type);
+      const selected = definition.subscriptions.find(value => webhookEventSource(value) === webhookEventSource(event) && value.type === event.type);
       if (!selected) continue;
       if (++backlog > WEBHOOK_POLICY.backlog) throw new Error("webhook_backlog_capacity");
       const now = await webhookClock(tx), valid = state === "recorded" && selected.version === event.version;
@@ -171,20 +187,26 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     const current = await webhookConnection(tx, row.tenantId, row.id, purpose === "business");
     if (current.serviceId !== row.serviceId || purpose === "business" && current.version !== version) throw new ForbiddenException("Webhook目标已变化，旧积压禁止投向新地址");
   }
-  private async event(tx: Tx, row: StoredWebhookDelivery): Promise<CoreEventEnvelope> {
-    const events = await tx.$queryRaw<Array<{ envelope: unknown }>>`SELECT envelope FROM automation_events WHERE tenantId=${row.tenantId} AND id=${row.eventId}`;
+  private async event(tx: Tx, row: StoredWebhookDelivery): Promise<AutomationEventEnvelope> {
+    const events = await tx.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`SELECT envelope,fingerprint FROM automation_events WHERE tenantId=${row.tenantId} AND id=${row.eventId}`;
     if (events.length !== 1) throw new Error("webhook_original_event_missing");
-    return CoreEventEnvelopeSchema.parse(webhookJson(events[0].envelope));
+    const event = AutomationEventEnvelopeSchema.parse(webhookJson(events[0].envelope));
+    if (event.tenantId !== row.tenantId || event.id !== row.eventId || requestFingerprint(event) !== events[0].fingerprint)
+      throw new Error("webhook_original_event_inconsistent");
+    return event;
   }
   private async projected(tx: Tx, delivery: StoredWebhookDelivery, purpose: "business" | "original_receipt") {
     const row = await webhookConnection(tx, delivery.tenantId, delivery.connectionId, purpose === "business"), version = await webhookVersion(tx, row.tenantId, row.id, delivery.targetVersion);
     const definition = WebhookConnectionDefinitionSchema.parse(webhookJson(version.definition)), connector = this.connector(definition), event = await this.event(tx, delivery);
-    const selection = definition.subscriptions.find(value => value.coreId === event.coreId && value.type === event.type && value.version === event.version);
+    const selection = definition.subscriptions.find(value => webhookEventSource(value) === webhookEventSource(event) && value.type === event.type && value.version === event.version);
     if (!selection || !definition.target) throw new Error("webhook_event_selection_changed");
+    const target = connector.eventTarget(event, selection.fields, purpose);
+    if (isPlatformEvent(event) ? !("source" in target) || target.source !== event.source
+      : !("coreId" in target) || target.coreId !== event.coreId) throw new ForbiddenException("Webhook事件必须由同一原来源复权");
     const envelope = await this.services.withConnection(tx, { tenantId: row.tenantId, serviceId: definition.serviceId, connectionId: row.id, version: version.version },
-      connector.eventTarget(event, selection.fields, purpose), () => this.bound(tx, row, version.version, purpose), async lease => {
+      target, () => this.bound(tx, row, version.version, purpose), async lease => {
         const projection = await connector.project(tx, lease, event, selection.fields);
-        if (projection.coreId !== event.coreId || projection.type !== event.type || projection.version !== event.version
+        if (webhookEventSource(projection) !== webhookEventSource(event) || projection.type !== event.type || projection.version !== event.version
           || projection.object.id !== event.object.objectId || projection.object.type !== event.object.objectType
           || projection.object.revision !== event.object.revision
           || Object.keys(projection.payload).some(field => !selection.fields.includes(field))) throw new Error("webhook_field_projection_invalid");
@@ -227,6 +249,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       return { ...projection, token, attempt: row.attempt + 1 };
     });
     if (!claimed) return;
+    const started = this.diagnostics?.policy.enabled ? performance.now() : null;
     let state: WebhookDeliveryState = "unknown", reason = "transport_result_unknown", status: number | null = null, receiptId: string | null = null;
     let observedReceipt: WebhookReceipt | null = null;
     try {
@@ -254,17 +277,21 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
         reason = state === "retry_wait" ? "transport_not_submitted" : "retry_exhausted";
       } else if (error instanceof ForbiddenException) { state = "denied"; reason = "current_access_or_target_denied"; }
     }
-    await this.database.$transaction(async tx => {
+    const recorded = await this.database.$transaction(async tx => {
       await webhookTenant(tx, tenantId);
       const now = await webhookClock(tx), next = state === "retry_wait" ? new Date(now.getTime()
         + Math.min(86400, claimed.definition.backoffSeconds * 2 ** (claimed.attempt - 1)) * 1000) : null;
       const finished = state === "denied" || observedReceipt && businessFinished(observedReceipt) ? now : null;
       const originalResult = observedReceipt ? JSON.stringify(observedReceipt) : null;
-      await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},reason=${reason},lastStatus=${status},originalReceiptId=${receiptId},originalResult=${originalResult},
+      const changed = await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},reason=${reason},lastStatus=${status},originalReceiptId=${receiptId},originalResult=${originalResult},
         claimToken=NULL,leaseUntil=NULL,nextAttemptAt=${next},finishedAt=${finished}
         WHERE tenantId=${tenantId} AND id=${id} AND claimToken=${claimed.token} AND state='sending'`;
       await webhookAudit(tx, tenantId, null, "webhook.transport_observed", id, { state, reason, httpStatus: status, attempt: claimed.attempt });
+      return changed === 1;
     });
+    if (recorded) this.observe(tenantId, claimed.envelope.eventId, "external.webhook.delivery",
+      state === "unknown" || state === "manual" ? "unknown" : state === "denied" || state === "rejected" ? "rejected"
+        : state === "retry_wait" ? "pending" : "succeeded", started === null ? null : Math.round((performance.now() - started) * 1000) / 1000);
   }
   private async terminal(tx: Tx, row: StoredWebhookDelivery, state: WebhookDeliveryState, reason: string) {
     const finished = state === "manual" || state === "unknown" ? null : await webhookClock(tx);
@@ -296,7 +323,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       if (envelope.connectionId !== signed.connectionId || envelope.targetVersion !== signed.targetVersion
         || envelope.deliveryId !== signed.deliveryId || envelope.eventId !== signed.eventId) throw new UnauthorizedException("Webhook报文与签名身份不同");
       const connector = this.connector(definition);
-      const registered = connector.events.find(value => value.coreId === envelope.event.coreId && value.type === envelope.event.type && value.version === envelope.event.version);
+      const registered = connector.events.find(value => webhookEventSource(value) === webhookEventSource(envelope.event) && value.type === envelope.event.type && value.version === envelope.event.version);
       if (!registered || Object.keys(envelope.event.payload).some(field => !registered.fields.includes(field))) throw new UnauthorizedException("入站事件版本或字段未登记");
       if (old.length) {
         if (old[0].payloadHash !== digest(bytes)) throw new ConflictException("原投递身份不能绑定不同字节");
@@ -414,7 +441,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       await tx.$executeRaw`UPDATE webhook_receipts SET dispatchedAt=UTC_TIMESTAMP(3),state='unknown' WHERE tenantId=${tenantId} AND id=${id}`;
       return true;
     });
-    return this.database.$transaction(async tx => {
+    const observed = await this.database.$transaction(async tx => {
       await webhookTenant(tx, tenantId);
       const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
       const receipt = rows[0]; if (!receipt) throw new ConflictException("Webhook原回执不存在");
@@ -433,6 +460,9 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       await webhookAudit(tx, tenantId, null, "webhook.original_result_observed", id, { state, originalKey: receipt.originalKey });
       return this.receipt({ ...receipt, state, result });
     });
+    this.observe(tenantId, observed.eventId, "external.webhook.receipt", observed.business === "pending" ? "pending"
+      : observed.business === "denied" ? "rejected" : observed.business);
+    return observed;
   }
   async prune() {
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {

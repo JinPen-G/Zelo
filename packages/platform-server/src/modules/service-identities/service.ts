@@ -2,9 +2,9 @@
  * 业务调用须使用 withCredential 的同一原事务和 Core 权威，不能拿解析结果当永久授权。 */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { ConflictException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
-import { ServiceIdentityDefinitionSchema, ServiceIdentityIdSchema, ServiceOperationScopeSchema,
+import { ServiceIdentityDefinitionSchema, ServiceIdentityIdSchema, ServiceOperationScopeSchema, serviceOperationSource,
   type ServiceIdentityDefinition, type ServiceOperationScope, type ServicePrincipal, type ServiceOperationTarget,
-  type ServiceIdentityLease, type CoreServiceIdentityAuthority } from "@rental-os/core-contracts/service-identities";
+  type ServiceIdentityLease, type CoreServiceIdentityAuthority, type PlatformServiceIdentityAuthority } from "@rental-os/core-contracts/service-identities";
 import type { ServiceCredentialIssued, ServiceIdentitySummary, ServiceIdentityRevoked } from "@rental-os/platform-contracts/service-identities";
 import { hashOpaqueToken } from "../../common/password";
 import type { ServiceIdentityManagement, ServiceIdentityEntitlements } from "./authority";
@@ -31,8 +31,10 @@ function assertLive(row: StoredServiceIdentity, now: Date) {
 
 export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction = ServiceIdentityTransaction> {
   private readonly cores: ReadonlyMap<string, CoreServiceIdentityAuthority<Tx>>;
+  private readonly platform: ReadonlyMap<string, PlatformServiceIdentityAuthority<Tx>>;
   constructor(private readonly database: ServiceIdentityDatabase<Tx>, private readonly management: ServiceIdentityManagement<Tx>,
-    cores: readonly CoreServiceIdentityAuthority<Tx>[], private readonly entitlements?: ServiceIdentityEntitlements<Tx>) {
+    cores: readonly CoreServiceIdentityAuthority<Tx>[], private readonly entitlements?: ServiceIdentityEntitlements<Tx>,
+    platform: readonly PlatformServiceIdentityAuthority<Tx>[] = []) {
     if (cores.length > 100 || new Set(cores.map(core => core.coreId)).size !== cores.length) throw new Error("service_core_registration_invalid");
     for (const core of cores) {
       if (core.operations.length > 100 || new Set(core.operations.map(op => `${op.id}:${op.version}`)).size !== core.operations.length)
@@ -42,16 +44,37 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     }
     this.cores = new Map(cores.map(core => [core.coreId, Object.freeze({ coreId: core.coreId,
       operations: structuredClone(core.operations), assertGrant: core.assertGrant.bind(core), assertCurrent: core.assertCurrent.bind(core) })]));
+    if (platform.length > 16 || new Set(platform.map(value => value.source)).size !== platform.length) throw new Error("service_platform_registration_invalid");
+    for (const source of platform) {
+      if (!source.operations.length || source.operations.length > 100 || new Set(source.operations.map(op => `${op.id}:${op.version}`)).size !== source.operations.length)
+        throw new Error("service_platform_operations_invalid");
+      for (const operation of source.operations) ServiceOperationScopeSchema.parse({ kind: "platform", source: source.source, operation: operation.id,
+        version: operation.version, fields: [...operation.fields], objects: { mode: "tenant" } });
+    }
+    this.platform = new Map(platform.map(value => [value.source, Object.freeze({ source: value.source, operations: structuredClone(value.operations),
+      assertGrant: value.assertGrant.bind(value), assertCurrent: value.assertCurrent.bind(value) })]));
   }
   private entitlement(): ServiceIdentityEntitlements<Tx> {
     if (!this.entitlements) throw new ServiceUnavailableException("当前宿主未装配服务身份权益权威");
     return this.entitlements;
   }
-  private core(scope: ServiceOperationScope) {
-    const core = this.cores.get(scope.coreId), operation = core?.operations.find(op => op.id === scope.operation && op.version === scope.version);
+  private authority(scope: ServiceOperationScope) {
+    const core = "source" in scope ? this.platform.get(scope.source) : this.cores.get(scope.coreId);
+    const operation = core?.operations.find(op => op.id === scope.operation && op.version === scope.version);
     if (!core || !operation || scope.fields.some(field => !operation.fields.includes(field)))
-      throw new ForbiddenException("服务身份操作或字段未在当前Core登记");
-    return core;
+      throw new ForbiddenException("服务身份操作或字段未在当前来源登记");
+    return {
+      assertGrant: (tx: Tx, tenantId: string, managerUserId: string, ownerUserId: string) => "source" in scope
+        ? this.platform.get(scope.source)!.assertGrant(tx, { tenantId, managerUserId, ownerUserId, scope })
+        : this.cores.get(scope.coreId)!.assertGrant(tx, { tenantId, managerUserId, ownerUserId, scope }),
+      assertCurrent: (tx: Tx, principal: ServicePrincipal, target: ServiceOperationTarget) => {
+        if ("source" in scope && "source" in target && scope.source === target.source)
+          return this.platform.get(scope.source)!.assertCurrent(tx, principal, scope, target);
+        if ("coreId" in scope && "coreId" in target && scope.coreId === target.coreId)
+          return this.cores.get(scope.coreId)!.assertCurrent(tx, principal, scope, target);
+        throw new ForbiddenException("服务范围与当前来源不一致");
+      }
+    };
   }
   private async owner(tx: Tx, tenantId: string, id: string) {
     const rows = await tx.$queryRaw<Array<{ id: string; isActive: number | boolean; isSaasAdmin: number | boolean; mustChangePassword: number | boolean }>>`
@@ -60,14 +83,14 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
       throw new ForbiddenException("服务身份负责人已停用或不属于当前租户成员");
   }
   private async validate(tx: Tx, tenantId: string, managerUserId: string, definition: ServiceIdentityDefinition) {
-    const keys = definition.scopes.map(scope => `${scope.coreId}:${scope.operation}:${scope.version}`);
+    const keys = definition.scopes.map(scope => `${serviceOperationSource(scope)}:${scope.operation}:${scope.version}`);
     if (new Set(keys).size !== keys.length) throw new ConflictException("同一操作只允许一份明确范围");
     await this.owner(tx, tenantId, definition.ownerUserId);
     for (const scope of definition.scopes) {
       if (new Set(scope.fields).size !== scope.fields.length
         || scope.objects.mode === "selected" && new Set(scope.objects.ids).size !== scope.objects.ids.length)
         throw new ConflictException("字段或对象范围不能重复");
-      await this.core(scope).assertGrant(tx, { tenantId, managerUserId, ownerUserId: definition.ownerUserId, scope });
+      await this.authority(scope).assertGrant(tx, tenantId, managerUserId, definition.ownerUserId);
     }
   }
   private async summary(tx: Tx, row: StoredServiceIdentity): Promise<ServiceIdentitySummary<ServiceOperationScope>> {
@@ -209,6 +232,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
   async catalog() {
     return this.database.$transaction(tx => this.management.withCurrent(tx, async () => ({
       cores: [...this.cores.values()].map(core => ({ coreId: core.coreId, operations: structuredClone(core.operations) })),
+      platform: [...this.platform.values()].map(source => ({ source: source.source, operations: structuredClone(source.operations) })),
       configured: Boolean(this.entitlements), maxCredentialDays: SERVICE_IDENTITY_POLICY.maxDays, rotationOverlapSeconds: 600
     })));
   }
@@ -234,11 +258,11 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     const principal: ServicePrincipal = Object.freeze({ kind: "service", audience: "service", tenantId, serviceId: id,
       credentialId, authentication: { kind: "credential" as const, id: credentialId }, ownerUserId: row.ownerUserId, revision: row.revision,
       expiresAt: new Date(Math.min(row.expiresAt.getTime(), credential.expiresAt.getTime())).toISOString() });
-    const scope = serviceScopes(row).find(value => value.coreId === target.coreId && value.operation === target.operation && value.version === target.version);
+    const scope = serviceScopes(row).find(value => serviceOperationSource(value) === serviceOperationSource(target) && value.operation === target.operation && value.version === target.version);
     if (!scope || target.fields.some(field => !scope.fields.includes(field))
       || scope.objects.mode === "selected" && (!target.objectId || !scope.objects.ids.includes(target.objectId)))
       throw new ForbiddenException("服务凭据不包含本次操作、对象或字段范围");
-    const core = this.core(scope);
+    const authority = this.authority(scope);
     const revalidate = async () => {
       const current = await serviceIdentityRow(tx, tenantId, id), time = await serviceClock(tx);
       assertLive(current, time); assertRevision(current, principal.revision);
@@ -248,14 +272,14 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
       if (keys.length !== 1 || keys[0].revokedAt || keys[0].expiresAt <= time) throw new UnauthorizedException("服务凭据已撤销");
       await this.owner(tx, tenantId, row.ownerUserId);
       await this.entitlement().assertUse(tx, principal, target);
-      await core.assertCurrent(tx, principal, scope, target);
+      await authority.assertCurrent(tx, principal, target);
     };
     await revalidate();
     const result = await work({ principal, scope: structuredClone(scope), revalidate });
     await revalidate();
     await tx.$executeRaw`UPDATE service_identity_credentials SET lastUsedAt=UTC_TIMESTAMP(3) WHERE tenantId=${tenantId} AND id=${credentialId}`;
     // 不把负责人写成该业务动作的执行人；详细服务主体沿原审计的结构化引用留下。
-    await serviceAudit(tx, tenantId, null, "service_identity.used", id, { credentialId, coreId: target.coreId,
+    await serviceAudit(tx, tenantId, null, "service_identity.used", id, { credentialId, source: serviceOperationSource(target),
       operation: target.operation, version: target.version, purpose: target.purpose,
       objectReferenceHash: target.objectId ? createHash("sha256").update(target.objectId).digest("hex") : null });
     return result;
@@ -272,10 +296,10 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     if (tenants.length !== 1 || tenants[0].status.toLowerCase() !== "active") throw new ForbiddenException("服务租户不可用");
     await assertBinding(tx);
     const row = await serviceIdentityRow(tx, input.tenantId, input.serviceId), now = await serviceClock(tx); assertLive(row, now);
-    const scope = serviceScopes(row).find(value => value.coreId === target.coreId && value.operation === target.operation && value.version === target.version);
+    const scope = serviceScopes(row).find(value => serviceOperationSource(value) === serviceOperationSource(target) && value.operation === target.operation && value.version === target.version);
     if (!scope || target.fields.some(field => !scope.fields.includes(field))
       || scope.objects.mode === "selected" && (!target.objectId || !scope.objects.ids.includes(target.objectId))) throw new ForbiddenException("服务连接范围已失效");
-    const core = this.core(scope), principal: ServicePrincipal = Object.freeze({ kind: "service", audience: "service", tenantId: input.tenantId,
+    const authority = this.authority(scope), principal: ServicePrincipal = Object.freeze({ kind: "service", audience: "service", tenantId: input.tenantId,
       serviceId: row.id, credentialId: null, authentication: { kind: "connection" as const, id: input.connectionId, version: input.version },
       ownerUserId: row.ownerUserId, revision: row.revision, expiresAt: row.expiresAt.toISOString() });
     const revalidate = async () => {
@@ -284,13 +308,13 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
       assertLive(current, time); assertRevision(current, principal.revision);
       await this.owner(tx, input.tenantId, current.ownerUserId);
       await this.entitlement().assertUse(tx, principal, target);
-      await core.assertCurrent(tx, principal, scope, target);
+      await authority.assertCurrent(tx, principal, target);
     };
     await revalidate();
     const result = await work({ principal, scope: structuredClone(scope), revalidate });
     await revalidate();
     await serviceAudit(tx, input.tenantId, null, "service_identity.connection_used", row.id,
-      { connectionId: input.connectionId, connectionVersion: input.version, coreId: target.coreId, operation: target.operation,
+      { connectionId: input.connectionId, connectionVersion: input.version, source: serviceOperationSource(target), operation: target.operation,
         version: target.version, purpose: target.purpose, fields: target.fields.join(",") });
     return result;
   }

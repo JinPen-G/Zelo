@@ -16,6 +16,21 @@
 
 管理入口 `/api/platform/webhooks` 使用原租户 `system:integration:manage`。创建保存明确服务范围、订阅版本和目标；每次配置发布生成新不可变目标版并关闭，须显式启用。出站只冻结原事件引用；租户锁、原事件事实确认、同键去重、规则实例及 Webhook 交接同一事务，失败整体回滚。迟到/断序/不支持版本留 `manual`，不按正常事件派发。旧积压不得投向新地址。
 
+`outbound.append` 接收正式 `AutomationEventEnvelope` 联合：原Core wire不变，平台事件按 `format:"zelo-platform-event-1"` / `source` 分支，不把平台内部索引当Core。`project` 必须调用该来源的当前字段权威；只选中字段进入原字节签名。经营事件的显式只读出站适配是 `createCommerceEventWebhookConnector(commerce.events)`，与同一个 `commerce.events.serviceIdentityAuthority()` 配对，原7种事件和4字段来自经营正式登记。它不接收入站付款或订阅写入。公共 selected 宿主可静态选择：
+
+```ts
+serviceIdentities: {
+  inject: [PLATFORM_COMMERCE],
+  useFactory: (commerce) => ({ cores: [], operations: [], platform: [commerce.events.serviceIdentityAuthority()] })
+},
+webhooks: {
+  inject: [PLATFORM_COMMERCE],
+  useFactory: (commerce) => [createCommerceEventWebhookConnector(commerce.events)]
+}
+```
+
+`PLATFORM_COMMERCE` 来自 `@rental-os/platform-server/commerce`，适配工厂来自 `@rental-os/platform-server/external-webhooks`。静态选择不等于已有服务配额、负责人读权或连接许可；管理者仍须创建明确服务范围、保存目标并启用。Core连接器沿原 `eventTarget/project` 读取其自身权威，不能借平台来源取得Core动作权。
+
 接收入口 `/api/integrations/webhooks/:id` 要求宿主 `rawBody:true`；POST 签名覆盖原始字节，GET 使用相同原身份签名空正文，只查原回执。头字段为 `x-zelo-key-id/timestamp/delivery-id/event-id/connection-id/target-version/signature`，算法见 [同源签名](webhook-signature.ts)：HMAC-SHA256 覆盖格式、上述身份和原文，允许时差300秒，重复/多值或格式不符拒绝。密钥只创建/轮换时展示一次；接收方用 `:id/import-key` 保存发送方一次性密钥，最多保留一把旧钥、过渡不超过600秒。不要把密钥放 URL、配置摘要、日志或归档。
 
 `receive` 只持久化加密报文和稳定动作键，返回 `acceptance:accepted, business:pending`。显式 `receipts/:id/process` 才调用原动作；派发标记先持久提交，再进入原动作事务，失应答后只执行 `readOriginalResult`。`deliveries/:id/reconcile` 只向原目标查询，不重投。2xx 本身不能证明业务成功；只有匹配原投递、事件、回执和动作键的正式结果可改变业务投影。真正撤销服务/对象/结果读权仍拒绝恢复读取。
@@ -23,6 +38,10 @@
 出站默认仅公开 HTTPS443，每次 DNS 全量校验、连接固定核定 IP、禁止重定向和跨源凭据。受控 HTTP 例外仅通过宿主静态 `isolatedEndpoints` 指定最多8个精确 origin/IP。每轮最多20条、每租户至多100连接/2000未完成投递；只有明确未提交的运输失败可按原键有限指数退避，最多5次。领取过期只是结果未知，不是可重试证据。
 
 恢复备份须含服务身份/凭据、连接/不可变版本、投递/接收账、原事件与业务收据及 SecretBox 密钥版本。入站报文加密保存；列表不返回正文或业务结果字段。未完成、unknown、manual 和尚需读结果的 accepted 不按 TTL 删除；原事件通过同事务保留接点保留。明确终态保存90天后有界清理，释放后原事件才可按自身规则清理。恢复时关闭 worker/外发，先核原结果；不能只恢复投递表后补发或更换原动作键。
+
+公共数据 `0.1.14` 第19迁移提供 `webhook_connections/connection_versions/deliveries/receipts`；同租户连接/版本/事件投递唯一，入站事件与投递ID分别唯一，动作原键唯一。出站外键指向原 `automation_events`，并通过 `eventRetention` 在原删除批次前主动保留，未完成结果不靠FK报错保护。入站外部事件不伪装成本地已提交事件。恢复空目标先停外发和处理，保留 `sending/unknown`、原目标版、摘要、派发时间与动作键；重启不会把它们变回queued。
+
+选择Webhook的公共宿主将 `WEBHOOK_DIAGNOSTIC_OPERATIONS` 加入原05 Recorder并注入同一实例。`external.webhook.delivery/receipt` 只在原结果落账后观察固定状态和耗时，通过同租户原事件ID的HMAC与 `automation.event.handoff` 关联；不记录URL、正文、密钥或原业务标识。`delivery:succeeded` 仅表示传输取得持久接收回执，业务状态仍读原回执，accepted/pending不会被诊断改成业务完成。独立宿主须把原 `PlatformHostDiagnostics.runtime/recorderToken` 注入 `createPlatformWebhooks({diagnostics})`，不得另建Recorder；采样默认关闭，读取沿原维护/对象授权。
 
 | 阅读入口 | 职责 |
 | --- | --- |

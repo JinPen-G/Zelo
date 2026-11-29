@@ -310,4 +310,23 @@ export class FederationApplication {
     });
     return this.protocols.metadata(version);
   }
+  /** 只清已过协议有效期的临时材料；绑定/政策/原会话和审计保留各自权威，不把过期当成业务回滚。 */
+  async prune() {
+    return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
+      const now = await serviceClock(tx), cutoff = new Date(now.getTime() - FEDERATION_POLICY.replayRetentionSeconds * 1000);
+      const flows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM federation_flows WHERE tenantId=${user.tenantId}
+        AND expiresAt<${cutoff} AND (ticketExpiresAt IS NULL OR ticketExpiresAt<${cutoff}) ORDER BY expiresAt,id LIMIT 50 FOR UPDATE`;
+      for (const row of flows) await tx.$executeRaw`DELETE FROM federation_flows WHERE tenantId=${user.tenantId} AND id=${row.id}`;
+      const replay = await tx.$queryRaw<Array<{ keyHash: string }>>`SELECT keyHash FROM federation_replay WHERE tenantId=${user.tenantId}
+        AND expiresAt<${cutoff} ORDER BY expiresAt,keyHash LIMIT 50 FOR UPDATE`;
+      for (const row of replay) await tx.$executeRaw`DELETE FROM federation_replay WHERE tenantId=${user.tenantId} AND keyHash=${row.keyHash}`;
+      const sessions = await tx.$queryRaw<Array<{ sessionId: string }>>`SELECT f.sessionId FROM federation_sessions f
+        JOIN auth_sessions s ON s.id=f.sessionId WHERE f.tenantId=${user.tenantId} AND f.expiresAt<${cutoff}
+        AND (s.revokedAt IS NOT NULL OR s.expiresAt<${cutoff}) ORDER BY f.expiresAt,f.sessionId LIMIT 50 FOR UPDATE`;
+      for (const row of sessions) await tx.$executeRaw`DELETE FROM federation_sessions WHERE tenantId=${user.tenantId} AND sessionId=${row.sessionId}`;
+      const result = { flows: flows.length, replay: replay.length, sessionLinks: sessions.length, limitPerKind: 50, expiryGraceSeconds: FEDERATION_POLICY.replayRetentionSeconds };
+      await federationAudit(tx, user.tenantId, user.id, "federation.expired_material_pruned", user.tenantId, result);
+      return result;
+    }));
+  }
 }

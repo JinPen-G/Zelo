@@ -24,5 +24,5 @@ export interface WebhookPage<T> { items: T[]; nextCursor: string | null }
 export interface WebhookOverview<Definition = unknown> {
   items: WebhookConnectionSummary<Definition>[];
   connectors: { id: string; version: number; inbound: boolean; outbound: boolean;
-    events: { coreId: string; type: string; version: number; fields: string[] }[] }[];
+    events: (({ coreId: string } | { format: "zelo-platform-event-1"; source: string }) & { type: string; version: number; fields: string[] })[] }[];
 }

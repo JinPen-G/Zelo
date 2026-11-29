@@ -3,9 +3,10 @@
 import { z } from "zod";
 import { CoreIdSchema } from "./manifest";
 import { CoreEventNameSchema, CoreEventFieldNameSchema } from "./events";
+import { PlatformEventSourceSchema } from "./platform-events";
 
 export const ServiceIdentityIdSchema = z.string().length(36).uuid();
-export const ServiceOperationScopeSchema = z.object({
+export const CoreServiceOperationScopeSchema = z.object({
   coreId: CoreIdSchema,
   operation: CoreEventNameSchema,
   version: z.number().int().min(1).max(65535),
@@ -15,6 +16,11 @@ export const ServiceOperationScopeSchema = z.object({
     z.object({ mode: z.literal("tenant") }).strict()
   ])
 }).strict();
+export const PlatformServiceOperationScopeSchema = CoreServiceOperationScopeSchema.omit({ coreId: true })
+  .extend({ kind: z.literal("platform"), source: PlatformEventSourceSchema }).strict();
+export const ServiceOperationScopeSchema = z.union([CoreServiceOperationScopeSchema, PlatformServiceOperationScopeSchema]);
+export type CoreServiceOperationScope = z.infer<typeof CoreServiceOperationScopeSchema>;
+export type PlatformServiceOperationScope = z.infer<typeof PlatformServiceOperationScopeSchema>;
 export type ServiceOperationScope = z.infer<typeof ServiceOperationScopeSchema>;
 export const ServiceIdentityDefinitionSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -37,13 +43,21 @@ export interface ServicePrincipal {
   readonly ownerUserId: string;
   readonly expiresAt: string;
 }
-export interface ServiceOperationTarget {
+export interface CoreServiceOperationTarget {
   readonly coreId: string;
   readonly operation: string;
   readonly version: number;
   readonly objectId: string | null;
   readonly fields: readonly string[];
   readonly purpose: "business" | "original_receipt";
+}
+export interface PlatformServiceOperationTarget extends Omit<CoreServiceOperationTarget, "coreId"> {
+  readonly kind: "platform"; readonly source: string;
+}
+export type ServiceOperationTarget = CoreServiceOperationTarget | PlatformServiceOperationTarget;
+/** 只用于内部分组，平台来源不可作为Core授权或公开Core标识。 */
+export function serviceOperationSource(value: ServiceOperationScope | ServiceOperationTarget): string {
+  return "source" in value ? `platform:${value.source}` : `core:${value.coreId}`;
 }
 export interface ServiceIdentityLease {
   readonly principal: ServicePrincipal;
@@ -58,9 +72,18 @@ export interface CoreServiceIdentityAuthority<Tx> {
   /** 只有宿主源码能登记；目录用于发现，当前许可仍由下面两项核验。 */
   readonly operations: readonly { id: string; version: number; fields: readonly string[] }[];
   assertGrant(transaction: Tx, input: { tenantId: string; managerUserId: string; ownerUserId: string;
-    scope: Readonly<ServiceOperationScope> }): Promise<void>;
-  assertCurrent(transaction: Tx, principal: ServicePrincipal, scope: Readonly<ServiceOperationScope>,
-    target: ServiceOperationTarget): Promise<void>;
+    scope: Readonly<CoreServiceOperationScope> }): Promise<void>;
+  assertCurrent(transaction: Tx, principal: ServicePrincipal, scope: Readonly<CoreServiceOperationScope>,
+    target: CoreServiceOperationTarget): Promise<void>;
+}
+/** 平台能力的原权威，与Core参加者分别登记。原source负责当前负责人、对象与字段的复权。 */
+export interface PlatformServiceIdentityAuthority<Tx> {
+  readonly source: string;
+  readonly operations: readonly { id: string; version: number; fields: readonly string[] }[];
+  assertGrant(transaction: Tx, input: { tenantId: string; managerUserId: string; ownerUserId: string;
+    scope: Readonly<PlatformServiceOperationScope> }): Promise<void>;
+  assertCurrent(transaction: Tx, principal: ServicePrincipal, scope: Readonly<PlatformServiceOperationScope>,
+    target: PlatformServiceOperationTarget): Promise<void>;
 }
 
 export const SERVICE_IDENTITY_REQUEST_SCHEMAS = {

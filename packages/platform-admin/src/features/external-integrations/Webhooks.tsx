@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Tag } from "antd";
-import { WebhookConnectionDefinitionSchema, type WebhookConnectionDefinition } from "@rental-os/core-contracts/external-webhooks";
+import { WebhookConnectionDefinitionSchema, webhookEventSource, type WebhookConnectionDefinition, type WebhookSubscription } from "@rental-os/core-contracts/external-webhooks";
 import type { WebhookOverview, WebhookDeliverySummary, WebhookReceiptSummary } from "@rental-os/platform-contracts/external-webhooks";
 import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, SaveButton, Select, Table, Tabs } from "../../components/ui";
 import { QueryState } from "../../shell";
@@ -14,7 +14,7 @@ import styles from "./ExternalIntegrations.module.css";
 
 type HookForm = Omit<WebhookConnectionDefinition, "connectorId" | "connectorVersion" | "subscriptions"> & {
   connector: string; subscriptions: { event: string; fields: string[] }[] };
-const eventKey = (event: { coreId: string; type: string; version: number }) => `${event.coreId}:${event.type}:${event.version}`;
+const eventKey = (event: WebhookSubscription) => `${webhookEventSource(event)}:${event.type}:${event.version}`;
 function WebhookEditor({ row, overview, onSaved, onClose }: { row?: WebhookRow; overview: WebhookOverview<WebhookConnectionDefinition>;
   onSaved(secret: { id: string; value: string }): Promise<void>; onClose(): void }) {
   const text = useExternalText(), api = useExternalIntegrationsApi(), command = useExternalCommand();
@@ -34,7 +34,7 @@ function WebhookEditor({ row, overview, onSaved, onClose }: { row?: WebhookRow; 
       maxAttempts: values.maxAttempts, backoffSeconds: values.backoffSeconds, lifetimeSeconds: values.lifetimeSeconds,
       subscriptions: values.direction === "inbound" ? [] : values.subscriptions.map(selection => {
         const event = selectedConnector?.events.find(value => eventKey(value) === selection.event);
-        return { coreId: event?.coreId, type: event?.type, version: event?.version, fields: selection.fields ?? [] };
+        return { ...event, fields: selection.fields ?? [] };
       }) });
     return api.saveWebhook(definition, row);
   }, async result => { setDirty(false); await onSaved({ id: result.signingKey.id, value: result.signingKey.secret }); });
@@ -56,7 +56,7 @@ function WebhookEditor({ row, overview, onSaved, onClose }: { row?: WebhookRow; 
           if (!value?.length || value.length > 20) throw new Error(text("请选择1至20项事件", "Select 1–20 events"));
         } }]}>{(fields, { add, remove }, meta) => <>{fields.map(field => <section key={field.key} className={styles.scope}>
           <Form.Item name={[field.name, "event"]} label={text("来源事件", "Source event")} rules={[{ required: true }]}><Select
-            options={events.map(event => ({ value: eventKey(event), label: `${event.coreId} · ${event.type} v${event.version}` }))}
+            options={events.map(event => ({ value: eventKey(event), label: `${webhookEventSource(event)} · ${event.type} v${event.version}` }))}
             onChange={() => form.setFieldValue(["subscriptions", field.name, "fields"], [])} /></Form.Item>
           <Form.Item noStyle shouldUpdate>{() => <Form.Item name={[field.name, "fields"]} label={text("发送字段", "Fields to send")}><Select mode="multiple"
             options={(events.find(event => eventKey(event) === form.getFieldValue(["subscriptions", field.name, "event"]))?.fields ?? []).map(value => ({ value, label: value }))} /></Form.Item>}</Form.Item>

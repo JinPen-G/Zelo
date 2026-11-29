@@ -1,6 +1,6 @@
 # 外部系统接入页面
 
-`@rental-os/platform-admin/external-integrations` 提供服务身份、双向Webhook、连接器目录和企业登录管理页。宿主在原 `createPlatformAdminApplication` 的 `externalIntegrations` 选项启用；页面复用同一个 `AdminRuntime`、原会话查询缓存、UIArc和租户管理权限。未装配的宿主不增加导航或协议入口。
+`@rental-os/platform-admin/external-integrations` 提供服务身份、双向Webhook、连接器目录和企业登录管理页。宿主在原 `createPlatformAdminApplication` 的 `externalIntegrationsPage` 选项启用；页面复用同一个 `AdminRuntime`、原会话查询缓存、UIArc和租户管理权限。未装配的宿主不增加导航或协议入口。
 
 管理页使用 `/settings/external-integrations`，本人企业身份绑定使用 `/settings/enterprise-login`。服务身份范围和Webhook事件字段只从静态登记目录选择，服务端仍逐次核原租户、Core、对象和字段权威。SMTP配置、连接检查和投递结果转到原第三方集成及寄件入口，不建立第二份配置或消息账。
 

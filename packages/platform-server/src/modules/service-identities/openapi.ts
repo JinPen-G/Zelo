@@ -1,6 +1,7 @@
 /** 服务身份管理文档沿正式Zod合同；业务操作只由静态宿主另供同源字段文档。 */
 import { coreOpenApiSchema } from "@rental-os/core-contracts";
-import { SERVICE_IDENTITY_REQUEST_SCHEMAS, ServiceIdentityIdSchema } from "@rental-os/core-contracts/service-identities";
+import { SERVICE_IDENTITY_REQUEST_SCHEMAS, ServiceIdentityIdSchema, CoreServiceOperationScopeSchema,
+  PlatformServiceOperationScopeSchema } from "@rental-os/core-contracts/service-identities";
 import { SERVICE_IDENTITIES_PATH, SERVICE_IDENTITIES_PERMISSION } from "@rental-os/platform-contracts/service-identities";
 export function createServiceIdentitiesOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
   components: { schemas: Record<string, unknown> } }>(document: T): T {
@@ -8,7 +9,16 @@ export function createServiceIdentitiesOpenApi<T extends { paths: Record<string,
   for (const [name, schema] of Object.entries(SERVICE_IDENTITY_REQUEST_SCHEMAS)) {
     const key = `ServiceIdentity.${name}`;
     if (result.components.schemas[key]) throw new Error("service_openapi_schema_conflict");
-    result.components.schemas[key] = coreOpenApiSchema(schema);
+    if (name === "Create" || name === "Update") {
+      // Core原wire没有kind字段；本地显式投影两份严格同源合同，不放宽公共转换器。
+      const source = SERVICE_IDENTITY_REQUEST_SCHEMAS[name], array = source.shape.scopes;
+      const projected = coreOpenApiSchema(name === "Create" ? SERVICE_IDENTITY_REQUEST_SCHEMAS.Create.omit({ scopes: true })
+        : SERVICE_IDENTITY_REQUEST_SCHEMAS.Update.omit({ scopes: true }));
+      result.components.schemas[key] = { ...projected, required: [...projected.required as string[], "scopes"],
+        properties: { ...projected.properties as Record<string, unknown>, scopes: { type: "array",
+          minItems: array._def.minLength?.value, maxItems: array._def.maxLength?.value,
+          items: { oneOf: [CoreServiceOperationScopeSchema, PlatformServiceOperationScopeSchema].map(coreOpenApiSchema) } } } };
+    } else result.components.schemas[key] = coreOpenApiSchema(schema);
   }
   const operations: readonly [string, string, keyof typeof SERVICE_IDENTITY_REQUEST_SCHEMAS | null][] = [
     ["get", "", null], ["get", "/catalog", null], ["post", "", "Create"], ["put", "/{id}", "Update"],

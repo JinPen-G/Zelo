@@ -8,6 +8,8 @@ OIDC与SAML是原Auth的显式选装。仅现有tenant成员可登录；外部�
 
 宿主用`withFederationGuard(originalGuard)`只放行已登记协议入口，`withFederationHttpAccess`包原受权HTTP，`createPlatformFederationOpenApi`合并同源文档。公共宿主从`createSelectedPlatformAppModule`的`federation`静态选项装配；未选装没有联邦路由，也不查询联邦表。协议入口仍须原限流表；启用前须完成正式公共数据迁移。选装代码不从HTTP或清单加载，不创建第二JWT、账号或数据库权威。
 
+同根的自动化、协作和维护诊断读取共享原 `PlatformAuthenticationRepository`，包括其联邦会话参加者；显式MySQL身份读口与登录/刷新一样拒绝缺参加者的 `zf1.` 会话，已装配时每次在原事务核当前绑定。身份一致不扩大权限：租户联邦成员仍须各入口原权限，不能读取要求SaaS及 `system:params:manage` 的维护诊断。旧默认主体读法继续核原会话撤销和绝对期限；自定义宿主须传同一个认证仓储，不能另建缺参加者的仓储读取联邦身份。
+
 生产回调必须是固定HTTPS origin；SAML使用Secure、HttpOnly、SameSite=None浏览器状态cookie。OIDC使用Code＋S256＋state/nonce，SAML为SP发起、签名请求、双签名响应/断言、InResponseTo及持久NameID。回调只303到同源`/login`，短票据放HttpOnly cookie；页面随后同源POST`/api/auth/federation/exchange`，由原Auth创建会话。所有协议网络等待在数据库事务外，最终身份/配置/绑定再次在原事务复验。
 
 ## 配置、轮换和管理
@@ -31,6 +33,8 @@ OIDC与SAML是原Auth的显式选装。仅现有tenant成员可登录；外部�
 默认只允许公开HTTPS443，DNS解析拒绝私网/保留地址，实际连接固定已核IP，不跟重定向，不转发Cookie或代理凭据。独占合成环境可由静态宿主源码限定最多8个精确origin及IP；环境变量、租户配置和请求不能放宽生产规则。元数据、响应大小和等待均有界。公共协议入口沿原持久限流桶按实际代理政策确认的地址计数，存储失败不退回内存无限放行。
 
 备份须一致包含提供方/不可变版本、稳定绑定/政策、原会话关联与SecretBox必要密钥；流程私料、协议重放和原会话不等于可恢复的长期凭据。恢复空目标先停协议登录，撤销恢复的联邦会话/流程，并重新核元数据与外部绑定后再开启；不能重放快照中的票据或把IdP当前角色代入历史授权。原用户、角色、审计与会话账不另建副本。
+
+公共数据 `0.1.14` 第19迁移提供7个 `federation_*` 模型：providers、provider_versions、bindings、flows、sessions、policies、replay。稳定身份摘要按租户/提供方唯一，票据摘要唯一，会话关联指向原AuthSession；原用户与提供方/绑定依赖不能直接级联删除。`POST /api/platform/federation/prune` 接受空对象，沿当前管理会话与原Tenant锁每类至多50条，清理已过协议有效期且再保留1小时的流程/票据、重放项和已撤销或过期原会话的过期关联；不删活跃会话、稳定绑定、配置、政策或审计。联邦会话的 `zf1.` 标记仍使缺关联拒绝，清理不会恢复普通密码身份。永久删除须由原用户/租户生命周期核定依赖。
 
 ## 协议实现和许可
 

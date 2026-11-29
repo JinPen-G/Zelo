@@ -44,6 +44,7 @@ const safe = (response: Response) => { response.setHeader("Cache-Control", "no-s
 export class FederationManagementController {
   constructor(@Inject(PLATFORM_FEDERATION) private readonly runtime: FederationHttpRuntime) {}
   @Get() list() { return this.runtime.application.list(); }
+  @Post("prune") prune(@Body() input: unknown) { parse(FEDERATION_REQUEST_SCHEMAS.Empty, input); return this.runtime.application.prune(); }
   @Post() create(@Body() input: unknown) { return this.runtime.application.save(parse(FEDERATION_REQUEST_SCHEMAS.Create, input)); }
   @Put(":id") update(@Param("id") id: string, @Body() input: unknown) {
     const { revision, definition } = parse(FEDERATION_REQUEST_SCHEMAS.Update, input);
@@ -139,6 +140,7 @@ export class PlatformFederationModule {
 export const FEDERATION_HTTP_OPERATIONS: readonly { id: string; method: "GET" | "POST" | "PUT"; path: string;
   access: "anonymous" | "member" | "management"; request?: keyof typeof FEDERATION_REQUEST_SCHEMAS; raw?: "start" | "redirect" | "metadata" | "exchange" }[] = [
   { id: "list", method: "GET", path: FEDERATION_MANAGEMENT_PATH, access: "management" },
+  { id: "prune", method: "POST", path: `${FEDERATION_MANAGEMENT_PATH}/prune`, access: "management", request: "Empty" },
   { id: "create", method: "POST", path: FEDERATION_MANAGEMENT_PATH, access: "management", request: "Create" },
   { id: "update", method: "PUT", path: `${FEDERATION_MANAGEMENT_PATH}/:id`, access: "management", request: "Update" },
   ...["enable", "disable"].map(id => ({ id, method: "POST" as const, path: `${FEDERATION_MANAGEMENT_PATH}/:id/${id}`, access: "management" as const, request: "Disable" as const })),

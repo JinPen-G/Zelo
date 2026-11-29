@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Tag } from "antd";
 import type { ServiceIdentityCatalog } from "@rental-os/platform-contracts/service-identities";
-import { ServiceIdentityDefinitionSchema, type ServiceIdentityDefinition } from "@rental-os/core-contracts/service-identities";
+import { ServiceIdentityDefinitionSchema, serviceOperationSource, type ServiceIdentityDefinition, type ServiceOperationScope } from "@rental-os/core-contracts/service-identities";
 import { Alert, Button, ConfirmAction, Form, FormSection, Input, SaveButton, Select, Table } from "../../components/ui";
 import { QueryState } from "../../shell";
 import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
@@ -14,20 +14,24 @@ import styles from "./ExternalIntegrations.module.css";
 
 type ScopeInput = { operation: string; fields: string[]; mode: "tenant" | "selected"; ids?: string };
 type ServiceForm = Omit<ServiceIdentityDefinition, "scopes"> & { scopes: ScopeInput[] };
-const operationKey = (core: string, id: string, version: number) => `${core}:${id}:${version}`;
+const operationKey = (scope: Pick<ServiceOperationScope, "operation" | "version"> & ({ coreId: string } | { source: string })) =>
+  `${"source" in scope ? `platform:${scope.source}` : `core:${scope.coreId}`}:${scope.operation}:${scope.version}`;
 function ServiceEditor({ row, catalog, onSaved, onClose }: { row?: ServiceRow; catalog: ServiceIdentityCatalog;
   onSaved(secret?: { id: string; value: string }): Promise<void>; onClose(): void }) {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), command = useExternalCommand();
   const [form] = Form.useForm<ServiceForm>(), [dirty, setDirty] = useState(false);
-  const operations = catalog.cores.flatMap(core => core.operations.map(op => ({ ...op, coreId: core.coreId, key: operationKey(core.coreId, op.id, op.version) })));
+  const operations = [...catalog.cores.flatMap(core => core.operations.map(op => ({ ...op, origin: { coreId: core.coreId }, label: `Core ${core.coreId}`,
+    key: operationKey({ coreId: core.coreId, operation: op.id, version: op.version }) }))),
+    ...catalog.platform.flatMap(source => source.operations.map(op => ({ ...op, origin: { kind: "platform" as const, source: source.source }, label: `${text("平台", "Platform")} ${source.source}`,
+      key: operationKey({ source: source.source, operation: op.id, version: op.version }) })))];
   const defaults: ServiceForm = { name: row?.name ?? "", ownerUserId: row?.ownerUserId ?? runtime.getSession().user!.id,
     expiresAt: row?.expiresAt ?? new Date(Date.now() + 7 * 86400000).toISOString(), scopes: row?.scopes.map(scope => ({
-      operation: operationKey(scope.coreId, scope.operation, scope.version), fields: scope.fields, mode: scope.objects.mode,
+      operation: operationKey(scope), fields: scope.fields, mode: scope.objects.mode,
       ids: scope.objects.mode === "selected" ? scope.objects.ids.join("\n") : "" })) ?? [{ operation: "", fields: [], mode: "selected" }] };
   const save = (values: ServiceForm) => command.run(async () => {
     const definition = ServiceIdentityDefinitionSchema.parse({ ...values, scopes: values.scopes.map(scope => {
       const op = operations.find(item => item.key === scope.operation);
-      return { coreId: op?.coreId, operation: op?.id, version: op?.version, fields: scope.fields ?? [],
+      return { ...op?.origin, operation: op?.id, version: op?.version, fields: scope.fields ?? [],
         objects: scope.mode === "tenant" ? { mode: "tenant" } : { mode: "selected", ids: (scope.ids ?? "").split(/\r?\n/u).map(value => value.trim()).filter(Boolean) } };
     }) });
     return row ? await api.updateService(row, definition) : await api.createService(definition);
@@ -45,8 +49,8 @@ function ServiceEditor({ row, catalog, onSaved, onClose }: { row?: ServiceRow; c
       <FormSection title={text("允许范围", "Allowed scope")} description={text("每次调用仍复核当前权益和对象权限。选择租户范围不会绕过字段ACL。", "Every call rechecks current entitlements and object access, including field permissions.")}>
         <Form.List name="scopes" rules={[{ validator: async (_, value) => { if (!value?.length || value.length > 32) throw new Error(text("请选择1至32项操作", "Select 1–32 operations")); } }]}>
           {(fields, { add, remove }, meta) => <>{fields.map(field => <section className={styles.scope} key={field.key}>
-            <Form.Item name={[field.name, "operation"]} label={text("Core与操作", "Core and operation")} rules={[{ required: true }]}><Select
-              options={operations.map(op => ({ value: op.key, label: `${op.coreId} · ${op.id} v${op.version}` }))}
+            <Form.Item name={[field.name, "operation"]} label={text("来源与操作", "Source and operation")} rules={[{ required: true }]}><Select
+              options={operations.map(op => ({ value: op.key, label: `${op.label} · ${op.id} v${op.version}` }))}
               onChange={() => form.setFieldValue(["scopes", field.name, "fields"], [])} /></Form.Item>
             <Form.Item noStyle shouldUpdate>{() => <Form.Item name={[field.name, "fields"]} label={text("允许字段", "Allowed fields")}>
               <Select mode="multiple" options={(operations.find(op => op.key === form.getFieldValue(["scopes", field.name, "operation"]))?.fields ?? []).map(value => ({ value, label: value }))} /></Form.Item>}</Form.Item>
@@ -99,7 +103,7 @@ export function ServiceIdentities() {
         columns={[{ title: text("服务名称", "Service"), render: (_, row) => <><span>{row.name}</span><p className={styles.note}>{row.id}</p></> },
           { title: text("状态", "Status"), render: (_, row) => <Tag color={row.status === "active" ? "success" : "default"}>{text(row.status === "active" ? "有效" : row.status === "expired" ? "已到期" : "已撤销", row.status)}</Tag> },
           { title: text("到期时间", "Expires"), dataIndex: "expiresAt" },
-          { title: text("允许操作", "Allowed operations"), render: (_, row) => row.scopes.map(scope => <p key={operationKey(scope.coreId, scope.operation, scope.version)} className={styles.value}>{scope.coreId} · {scope.operation} v{scope.version}</p>) },
+          { title: text("允许操作", "Allowed operations"), render: (_, row) => row.scopes.map(scope => <p key={operationKey(scope)} className={styles.value}>{serviceOperationSource(scope)} · {scope.operation} v{scope.version}</p>) },
           { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}>
             <Button type="link" disabled={command.locked} onClick={() => { setSecret(undefined); setEdit(row); }}>{text("查看与编辑", "View and edit")}</Button>
             <Button type="link" disabled={command.locked} onClick={() => { setSecret(undefined); setCredentials({ row, mode: row.status === "active" ? "rotate" : "restore" }); }}>{text(row.status === "active" ? "轮换" : "恢复", row.status === "active" ? "Rotate" : "Restore")}</Button>

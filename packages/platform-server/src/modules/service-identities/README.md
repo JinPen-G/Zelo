@@ -12,6 +12,8 @@
 
 公共 selected 宿主通过 `PlatformHostContribution.serviceIdentities` 接入，默认不挂载服务路由。配置管理在 `/api/platform/service-identities`，要求当前租户完整 `system:integration:manage`。管理页沿同源 [HTTP](http.ts) 与 [OpenAPI](openapi.ts)；`catalog` 只发现已静态登记操作。
 
+平台来源单独登记 `participants.platform: PlatformServiceIdentityAuthority[]`。其范围使用 `{kind:"platform", source, operation, version, fields, objects}`，Core原范围仍使用 `coreId`；`platform:commerce` 仅是内部索引，不能传入Core授权。正式经营事件可从同一 `PLATFORM_COMMERCE` 的 `events.serviceIdentityAuthority()` 登记7种事件type/version和原4字段；它在同一事务复核管理者、负责人当前 `rental-os:subscription:view`、对象与原事实。负责人只代表委托读权，调用和审计仍是独立service主体。静态HTTP动作继续只接受原明确Core路由，平台来源并未获得通用HTTP执行权。
+
 ## 凭据和恢复
 
 创建/轮换只返回一次 `zsi1` 令牌，数据库仅保存摘要；最长90天，旧钥过渡最多10分钟，再次轮换不会累计旧钥。更新负责人或范围撤销全部旧凭据，必须显式轮换。撤销后即时按当前原账拒绝；恢复也只发新钥，不复活旧令牌。请求须携带唯一 `Authorization: Bearer …` 和 `X-Zelo-Tenant`，租户字段仅用于定位，不能授予访问权。
@@ -19,3 +21,5 @@
 审计使用 `serviceId`、凭据或连接引用、Core/操作/版本和对象引用摘要，原业务执行人不会被伪装成人类负责人。列表不返回令牌摘要。Webhook 的连接认证沿 `withConnection` 复用同一身份、占用和 Core 权威，没有第二凭据权限表。
 
 服务身份、凭据、经营占用和原操作/通知/事件账须一致备份。恢复默认停外发，先核原租户/成员/Core授权、经营政策及 SecretBox；unknown 只读原收据。仅恢复身份行不证明旧外部动作未执行，不换键补做。
+
+持久化随公共数据 `0.1.14` 第19迁移交付：`service_identities` 与 `service_identity_credentials`。服务ID/凭据ID及token摘要唯一；原负责人外键和连接/版本引用阻止直接删除被使用身份。撤销/到期释放额度但保留历史身份与审计，旧令牌不会被恢复。主体永久删除须先由所属业务解除原连接/结果引用，不能用TTL删除代替撤销。

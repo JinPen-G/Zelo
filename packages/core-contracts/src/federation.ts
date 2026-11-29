@@ -27,6 +27,7 @@ export const FederationProviderDefinitionSchema = z.discriminatedUnion("protocol
 ]);
 export type FederationProviderDefinition = z.infer<typeof FederationProviderDefinitionSchema>;
 export const FEDERATION_REQUEST_SCHEMAS = {
+  Empty: z.object({}).strict(),
   Create: FederationProviderDefinitionSchema,
   Update: z.object({ revision: z.number().int().positive(), definition: FederationProviderDefinitionSchema }).strict(),
   Discover: z.object({ tenantCode: z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/) }).strict(),
