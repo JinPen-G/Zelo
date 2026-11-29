@@ -18,13 +18,14 @@ node scripts/ops/platform-doctor.cjs [--root <源码或解包目录>] [--profile
   [--host <目标根下的宿主目录>] [--lock <绝对JSON路径>]
   [--core <Core-ID=绝对包目录>] [--capability <能力-ID=绝对包目录>]
   [--platform-package <绝对tgz路径>] [--steps] [--database] [--service [--prepared <原候选摘要>]] [--json]
-  [--member [--scope <Core-ID=绝对范围JSON>]]
+  [--member [--scope <Core-ID=绝对范围JSON>]] [--diagnostics]
 
 默认 platform：零 Core。public-ai：零 Core + 公共 AI。selected-core：由锁选择 Core 及可选能力，须提供 --host。
 默认仅检查本地材料和进程配置。--database 须显式 --profile，在工具同树读取所选数据库的原账/结构/账号。
 不读 .env，不下载、安装、迁移、初始化、授权或启服务。selected-core 的数据库观察须由所属宿主提供。
 --service 使用当前 SaaS 会话读取原 catalogue 或完整 v2 安装观察；运行组合须与本地所选锁一致。
 --member 仅用于 selected-core，另用 PLATFORM_DOCTOR_MEMBER_ACCESS_TOKEN 读取本人目录/范围就绪；不输出主体或业务数据。
+--diagnostics 显式读取当前 SaaS 维护权限的六层状态与有界脱敏采样；不据此执行修复或重发。
 退出 0：所检查的本地前置无缺项；1：缺项/冲突；2：用法错误或本地检查不完整。
 未选 --database 或 v2 --service 时库与账号保持未检查；数据就绪不表示登录、授权或业务可用。`;
 
@@ -33,7 +34,7 @@ function parseArguments(args) {
   const seen = new Set();
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
-    if (['--json', '--help', '--steps', '--database', '--service', '--member'].includes(flag)) {
+    if (['--json', '--help', '--steps', '--database', '--service', '--member', '--diagnostics'].includes(flag)) {
       if (seen.has(flag)) throw Error('usage');
       options[flag.slice(2)] = true; seen.add(flag); continue;
     }
@@ -459,6 +460,7 @@ function formatReport(report) {
   if (report.selection) lines.push('锁声明（非运行版本）：' + JSON.stringify(report.selection));
   lines.push('数据库：' + JSON.stringify(report.database));
   lines.push('运行、初始化及业务状态：' + JSON.stringify(report.runtime));
+  if (report.observability) lines.push('当前维护权限的分层观察：' + JSON.stringify(report.observability));
   if (report.nextSteps) {
     lines.push('后续步骤（仅说明，不执行；各状态以所属观察为准）：');
     for (const step of report.nextSteps.steps) {
@@ -572,6 +574,14 @@ async function main(args = process.argv.slice(2)) {
         state: observed.exitCode === 0 ? 'pass' : observed.state === 'observed' ? 'missing' : 'not_checked',
         message: observed.exitCode === 0 ? '当前成员的原授权、准入、绑定及 Core 就绪已读取；具体业务动作仍须原权限核验。'
           : '当前成员读口未取得全部所选 Core 的就绪依据。', repair: observed.repair });
+      finish(report);
+    }
+    if (options.diagnostics) {
+      report.observability = await require('./platform-doctor-observe.cjs').readDiagnostics();
+      report.checks.push({ id: 'service:diagnostics', required: true,
+        state: report.observability.exitCode === 0 ? 'pass' : report.observability.exitCode === 1 ? 'missing' : 'not_checked',
+        message: '当前维护分层观察：' + report.observability.state,
+        repair: '沿 packages/platform-server/src/diagnostics/README.md 核当前维护权限及各层原来源；未知不执行修复。' });
       finish(report);
     }
     if (report.nextSteps) report.nextSteps = installationSteps(report, { host: options.host ?? 'apps/platform-api',

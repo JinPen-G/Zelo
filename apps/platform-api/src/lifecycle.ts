@@ -18,6 +18,9 @@ export class PlatformApplicationLifecycle implements OnModuleInit, OnModuleDestr
     database.manageLifecycle(this);
   }
 
+  /** 仅反映此生命周期是否已拒绝新请求；不代替安装、依赖或业务就绪。 */
+  get diagnosticState(): "draining" | "accepting" { return this.stopping ? "draining" : "accepting"; }
+
   onModuleInit(): Promise<void> {
     return this.initialization ??= this.initialize();
   }

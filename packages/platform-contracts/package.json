@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./diagnostics": {
+      "types": "./dist/diagnostics.d.ts",
+      "default": "./dist/diagnostics.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -102,6 +106,7 @@
   },
   "typesVersions": {
     "*": {
+      "diagnostics": ["dist/diagnostics.d.ts"],
       "ai-work-center": ["dist/ai-work-center.d.ts"],
       "ai-model-development": ["dist/ai-model-development.d.ts"],
       "ai-retention": ["dist/ai-retention.d.ts"],
