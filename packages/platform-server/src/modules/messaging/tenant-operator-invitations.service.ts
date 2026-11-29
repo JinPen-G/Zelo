@@ -156,6 +156,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
             renderedHtml: preview.html, sender: String(config.settings.fromEmail), templateVersion: OPERATOR_INVITATION_TEMPLATE_VERSION }, createdAt: now } });
         await tx.$executeRaw(Prisma.sql`INSERT INTO tenant_operator_invitations (id, tenantId, email, displayName, tokenHash, idempotencyKey, requestHash, invitedBy, accessSnapshot, dispatchId, status, expiresAt, createdAt, updatedAt)
           VALUES (${id}, ${actor.tenantId}, ${email}, ${clean.displayName}, ${sha(token)}, ${input.idempotencyKey}, ${requestHash}, ${actor.userId}, ${JSON.stringify(access)}, ${dispatchId}, 'pending', ${expiresAt}, ${now}, ${now})`);
+        await this.commerceSeats?.invitationCreated(tx, actor.tenantId, id, now);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       if (isPrismaKnownRequestError(error) && ["P2002", "P2034"].includes(error.code)) throw new ConflictException("账号或邀请已变化，请核对原记录");

@@ -5,11 +5,14 @@ import type { CommerceOccupancy } from "@rental-os/platform-contracts/commerce";
 import { readCommerceSubscriptionTerm } from "../subscription/subscription-commerce-reader";
 import type { CommerceSql } from "./commerce-store";
 import { readCommercePlan } from "./commerce-store";
+import { CommerceUsage } from "./commerce-usage";
+import { memberInvitationUsageAuthority, MEMBER_INVITATION_METER } from "./commerce-membership-usage";
 
 /** 只有宿主显式装配此参加者，普通管理/邀请构造保持原行为。 */
 export interface CommerceMemberSeats {
   beforeMemberWrite(tx: CommerceSql, tenantId: string, input: { userId?: string; account: string; active: boolean }): Promise<void>;
   beforeInvitation(tx: CommerceSql, tenantId: string, email: string): Promise<void>;
+  invitationCreated(tx: CommerceSql, tenantId: string, id: string, createdAt: Date): Promise<void>;
 }
 export const COMMERCE_MEMBER_SEATS = Symbol("platform.commerce.member-seats");
 type CountRow = { count: number | bigint | string };
@@ -20,6 +23,7 @@ function count(rows: CountRow[]): number {
 }
 
 export class CommerceSeats implements CommerceMemberSeats {
+  constructor(readonly usage = new CommerceUsage([memberInvitationUsageAuthority()])) {}
   async observe(tx: CommerceSql, tenantId: string): Promise<CommerceOccupancy | null> {
     await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
     // 新字段只能由所选正式schema供给。旧宿主根本不装配本参加者，不能查询失败后假装legacy。
@@ -76,5 +80,15 @@ export class CommerceSeats implements CommerceMemberSeats {
     if (existing.length) throw new ConflictException("该邮箱已有原成员，不能重复预留席位");
     if (occupancy.activeMembers + occupancy.reservedInvitations >= occupancy.humanLimit)
       throw new ConflictException("人类席位已满，不能创建新的邀请预留");
+  }
+
+  /** 原邀请已插入但尚未提交；计量拒绝时邀请/通知/预留一起回滚，没有出站。 */
+  async invitationCreated(tx: CommerceSql, tenantId: string, id: string, createdAt: Date) {
+    const current = await readCommerceSubscriptionTerm(tx, tenantId);
+    if (!current?.commercePlanVersionId) return;
+    const plan = await readCommercePlan(tx, current.commercePlanVersionId);
+    if (!plan) throw new ServiceUnavailableException("原商业目录不可用");
+    if (plan.policy.usage.some(row => row.code === MEMBER_INVITATION_METER))
+      await this.usage.record(tx, { tenantId, meterCode: MEMBER_INVITATION_METER, sourceId: id, quantity: "1", occurredAt: createdAt });
   }
 }

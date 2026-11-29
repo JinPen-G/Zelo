@@ -702,6 +702,7 @@ model CommercePlanVersion {
   onboardings   CommerceOnboarding[]
   invoices      CommerceInvoice[]
   usagePeriods  CommerceUsagePeriod[]
+  usageEntries  CommerceUsageEntry[]
 
   @@unique([planCode, version], map: "commerce_plan_code_version_key")
   @@map("commerce_plan_versions")
@@ -732,8 +733,9 @@ model CommerceOnboarding {
   requestHash       String @db.Char(64)
   recoveryHash      String @db.Char(64)
   tokenHash         String @unique(map: "commerce_onboarding_token_key") @db.Char(64)
+  verificationCiphertext String? @db.Text
   email             String @db.VarChar(191)
-  tenantCode        String @unique(map: "commerce_onboarding_tenant_code_key") @db.VarChar(64)
+  tenantCode        String @db.VarChar(64)
   tenantName        String @db.VarChar(120)
   displayName       String @db.VarChar(100)
   planVersionId     String @db.VarChar(191)
@@ -751,6 +753,7 @@ model CommerceOnboarding {
   createdAt         DateTime @default(now()) @db.DateTime(3)
 
   @@index([state, expiresAt], map: "commerce_onboarding_expiry_idx")
+  @@index([tenantCode, state, expiresAt], map: "commerce_onboarding_tenant_code_idx")
   @@map("commerce_onboardings")
 }
 
@@ -772,6 +775,7 @@ model CommerceInvoice {
   paidAt         DateTime? @db.DateTime(3)
   appliedAt      DateTime? @db.DateTime(3)
   subscriptionEventId String? @db.VarChar(191)
+  resolution     Json?
   payments       CommercePayment[]
 
   @@unique([tenantId, operationKey], map: "commerce_invoice_operation_key")
@@ -824,6 +828,7 @@ model CommerceRefund {
   operationKey     String @db.VarChar(80)
   requestHash      String @db.Char(64)
   providerObjectId String? @db.VarChar(191)
+  manualReference String? @unique(map: "commerce_refund_manual_reference_key") @db.VarChar(191)
   amountMinor      BigInt
   currency         String @db.Char(3)
   state            String @db.VarChar(32)
@@ -878,6 +883,10 @@ model CommerceUsageEntry {
   sourceId      String @db.VarChar(191)
   fingerprint   String @db.Char(64)
   quantity      BigInt
+  appliedQuantity BigInt
+  planVersionId String @db.VarChar(191)
+  planVersion   CommercePlanVersion @relation(fields: [planVersionId], references: [id], map: "commerce_usage_entry_plan_fkey")
+  reason        String? @db.VarChar(512)
   occurredAt    DateTime @db.DateTime(3)
   periodStart   DateTime @db.DateTime(3)
   adjustmentOf  String? @db.VarChar(191)
@@ -885,6 +894,7 @@ model CommerceUsageEntry {
 
   @@id([tenantId, meterCode, sourceId])
   @@index([tenantId, meterCode, periodStart], map: "commerce_usage_entry_period_idx")
+  @@index([tenantId, meterCode, adjustmentOf], map: "commerce_usage_entry_adjustment_idx")
   @@map("commerce_usage_entries")
 }
 

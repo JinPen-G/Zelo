@@ -72,6 +72,9 @@ export class CommerceOnboardingService {
     commerceOperationKey(input.operationKey);
     if (!validSecret(input.recoverySecret)) throw new BadRequestException("需要客户端生成的32字节随机恢复凭证");
     const email = normalizeEmail(input.email), tenantCode = input.tenantCode.trim().toLowerCase();
+    const emailAttempts = await consumeRateLimitBucket(this.database, { code: "commerce_onboarding_email", windowSeconds: 3600 },
+      hashRateLimitScope(email), Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    if (emailAttempts > 5) throw new HttpException("该邮箱申请过于频繁，请使用原申请核对", 429);
     if (!/^[a-z][a-z0-9-]{2,63}$/u.test(tenantCode) || tenantCode === "platform") throw new BadRequestException("租户编码须为3–64位小写字母、数字或连字符，不能使用保留编码");
     if (![input.tenantName, input.displayName].every(value => typeof value === "string" && value.trim() && !/[\r\n\0]/u.test(value))
       || input.tenantName.length > 120 || input.displayName.length > 100) throw new BadRequestException("租户名称或姓名无效");
@@ -92,30 +95,49 @@ export class CommerceOnboardingService {
       if (!plan || plan.retiredAt || plan.policy.trialDays <= 0) throw new ConflictException("所选目录没有开放试用，需通过经营者人工办理");
       if (!this.configs.runtime(config).mail) throw new ServiceUnavailableException("经营者邮件未配置");
       if (await tx.tenant.findUnique({ where: { code: tenantCode } })) throw new ConflictException("该租户编码已有原对象，请登录原租户或核对原开通");
-      await tx.$executeRaw`INSERT INTO commerce_onboardings (id, operationKey, requestHash, recoveryHash, tokenHash, email,
+      const reserved = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_onboardings
+        WHERE tenantCode = ${tenantCode} AND state <> 'completed' AND expiresAt > NOW(3) LIMIT 1`;
+      if (reserved.length) throw new ConflictException("该租户编码已有有效原申请，请使用原恢复凭证；到期前不重复占用");
+      await tx.$executeRaw`INSERT INTO commerce_onboardings (id, operationKey, requestHash, recoveryHash, tokenHash, verificationCiphertext, email,
         tenantCode, tenantName, displayName, planVersionId, configId, state, delivery, expiresAt, createdAt)
-        VALUES (${id}, ${input.operationKey}, ${fingerprint}, ${hash(input.recoverySecret)}, ${hash(token)}, ${email}, ${tenantCode},
+        VALUES (${id}, ${input.operationKey}, ${fingerprint}, ${hash(input.recoverySecret)}, ${hash(token)}, ${this.configs.sealVerification(token)}, ${email}, ${tenantCode},
         ${clean.tenantName}, ${clean.displayName}, ${plan.id}, ${config.id}, 'awaiting_email', 'queued', ${new Date(Date.now() + 24 * 3600000)}, NOW(3))`;
       created = true;
       return (await this.original(tx, input.operationKey))!;
     }, { isolationLevel: "Serializable" });
     if (!created) return this.view(row);
+    return this.dispatchOriginal(input.operationKey, input.recoverySecret);
+  }
+
+  /** 已保存而尚未派发的原邮件可明确继续；unknown/sent绝不因恢复而重新发送。 */
+  async dispatchOriginal(operationKey: string, recoverySecret: string) {
+    commerceOperationKey(operationKey);
+    let claimed = false;
+    try {
     // 提交不明时本次执行不会到这里；queued保持可核对，绝不在重试start时派第二封。
-    const runtime = await this.database.$transaction(async tx => {
+    const prepared = await this.database.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+      const row = await this.original(tx, operationKey);
+      if (!row) throw new NotFoundException("尚未读到原申请");
+      proof(recoverySecret, row.recoveryHash);
       const current = await this.configs.active(tx);
       if (!this.configs.deployment.allowSelfService || !current?.selfService || current.id !== row.configId)
         throw new ConflictException("经营配置已关闭或变化，邮件未派发，请核对原申请");
+      if (!row.verificationCiphertext) throw new ConflictException("原验证凭证已释放，不能重建令牌");
+      const token = this.configs.openVerification(row.verificationCiphertext);
+      proof(token, row.tokenHash);
+      claimed = true;
       const changed = await tx.$executeRaw`UPDATE commerce_onboardings SET delivery = 'unknown'
         WHERE id = ${row.id} AND delivery = 'queued' AND state = 'awaiting_email' AND expiresAt > NOW(3)`;
       if (changed !== 1) throw new ConflictException("原邮件状态已变化，不能重派");
-      return this.configs.runtime(current);
+      return { runtime: this.configs.runtime(current), row, token };
     });
+    const { runtime, row, token } = prepared, id = row.id;
     const url = new URL("/onboarding", runtime.publicBaseUrl); url.hash = `verify=${token}`;
     let delivery: "sent" | "unknown" | "failed" = "unknown";
     try {
       if (!runtime.mail) throw new ServiceUnavailableException("经营邮件配置不可用");
-      await this.send(runtime.mail, { to: email, subject: "验证邮箱并完成 Zelo 租户开通",
+      await this.send(runtime.mail, { to: row.email, subject: "验证邮箱并完成 Zelo 租户开通",
         text: `请在24小时内打开以下链接验证邮箱：\n${url.toString()}\n验证本身不会登录或开通任何业务Core。若非本人申请，请忽略。`,
         messageId: `${id}@${runtime.mail.fromEmail.split("@")[1]}` });
       delivery = "sent";
@@ -123,7 +145,8 @@ export class CommerceOnboardingService {
     try {
       await this.database.$transaction(tx => Promise.resolve(tx.$executeRaw`UPDATE commerce_onboardings SET delivery = ${delivery} WHERE id = ${id} AND delivery = 'unknown'`));
     } catch { throw commerceUnknown(); }
-    return this.read(input.operationKey, input.recoverySecret);
+    return await this.read(operationKey, recoverySecret);
+    } catch (error) { if (claimed) throw commerceUnknown(); throw error; }
   }
 
   async verify(token: string) {
@@ -137,7 +160,7 @@ export class CommerceOnboardingService {
     });
   }
 
-  async finish(input: { operationKey: string; recoverySecret: string; password: string }): Promise<CommerceOnboardingResult> {
+  async finish(input: { operationKey: string; recoverySecret: string; verificationToken: string; password: string }): Promise<CommerceOnboardingResult> {
     commerceOperationKey(input.operationKey);
     const prior = await this.read(input.operationKey, input.recoverySecret);
     if (prior.status === "completed") return prior;
@@ -153,6 +176,8 @@ export class CommerceOnboardingService {
         const row = (await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE operationKey = ${input.operationKey} FOR UPDATE`)[0];
         if (!row) throw new NotFoundException("原申请不存在");
         proof(input.recoverySecret, row.recoveryHash);
+        // 申请者持有恢复凭证不等于控制邮箱；最终设密仍须提交只发往邮箱的原凭证。
+        proof(input.verificationToken, row.tokenHash);
         if (row.state === "completed") return this.view(row);
         const config = await this.configs.active(tx), plan = await readCommercePlan(tx, row.planVersionId);
         if (!this.configs.deployment.allowSelfService || !config?.selfService) throw new ForbiddenException("自助开通已关闭，原申请保留供核对");
@@ -170,7 +195,7 @@ export class CommerceOnboardingService {
           quotedAt: at.toISOString(), expiresAt: end.toISOString(), overLimit: [], pendingItems: [], digest: "" };
         quote.digest = requestFingerprint({ ...quote, digest: undefined });
         await this.subscriptions.applyCommerceInTransaction(tx, created.tenantId, { quote, plan, originalId: row.id, operator: created.adminId, trial: true });
-        await tx.$executeRaw`UPDATE commerce_onboardings SET state = 'completed', tenantId = ${created.tenantId}, userId = ${created.adminId}, completedAt = NOW(3) WHERE id = ${row.id} AND state = 'verified'`;
+        await tx.$executeRaw`UPDATE commerce_onboardings SET state = 'completed', verificationCiphertext = NULL, tenantId = ${created.tenantId}, userId = ${created.adminId}, completedAt = NOW(3) WHERE id = ${row.id} AND state = 'verified'`;
         await tx.operationLog.create({ data: { tenantId: created.tenantId, userId: created.adminId, action: "commerce.onboarding.completed",
           detail: { originalId: row.id, planVersionId: plan.id, emailVerified: true } } });
         return this.view((await this.original(tx, row.operationKey))!);

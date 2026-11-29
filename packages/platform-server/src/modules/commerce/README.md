@@ -12,9 +12,12 @@
 | [经营配置](commerce-config.service.ts) | 经营者专用 SMTP 和 Stripe 测试配置，凭据沿原 SecretBox 保存 |
 | [开通服务](commerce-onboarding.service.ts) | 原请求及恢复凭证、真实邮件一次派发、验证与同事务租户/账号/试用建立 |
 | [席位参加者](commerce-seats.ts) | 原 Tenant 锁内读取有效人类成员和邀请，直接创建/恢复/接受邀请共用 |
+| [账单服务](commerce-billing.service.ts) | 固定预览、人工核款、原订阅应用及已到账待核处理 |
+| [付款服务](commerce-payments.service.ts) | 付款/退款原键、派发标记、原查询、验签通知与终态核对 |
+| [周期用量与服务占用](commerce-usage.ts) | 宿主静态来源与同一 Native 的额度检查、原事实去重和释放 |
 | [原订阅](../subscription/subscription.service.ts) | 唯一期限、修订、排期和事件；商业付款确认通过原 Native 参加者落到这里 |
 
-上述服务正在接入经营 HTTP、页面、账单与正式运行装配；目前不能仅凭这些源码入口声称完整开通、付款或运行验收已完成。公开调用步骤随真实宿主接线更新。
+公共 API 已显式装配本服务组；可独立宿主沿下节装配。HTTP 及 OpenAPI 来自同一[路由合同](commerce-http-contract.ts)，经营页面和事件通知仍在接续，完整商业运营验收尚未完成。类型和迁移通过不表示邮件、Stripe 或页面链已验证。
 
 ## 沙箱政策
 
@@ -31,8 +34,66 @@
 
 ## 原结果与席位
 
-开通请求使用稳定操作键和客户端随机 32 字节恢复凭证；数据库只存恢复/验证凭证摘要。验证邮件不携带密码，验证本身不登录或授予权限。账号、租户、原试用和首次租户管理角色在同一原事务建立；已完成申请只返回原登录指引，不再次建号或返回临时密码。SMTP 提交失应答保留 unknown，不因再次读取申请而重派邮件。
+开通请求使用稳定操作键和客户端随机 32 字节恢复凭证；数据库保存恢复/验证凭证摘要，并用原 SecretBox 加密尚待派发的验证凭证，以便明确继续尚未派发的原请求。完成后清除验证密文。验证邮件不携带密码，验证本身不登录或授予权限；完成向导须同时出示原恢复凭证和邮件验证凭证。账号、租户、原试用和首次租户管理角色在同一原事务建立；已完成申请只返回原登录指引，不再次建号或返回临时密码。SMTP 提交失应答保留 unknown，不因再次读取申请而重派邮件。
 
 人类席位按原租户有效 `User` 去重，含租户管理员、排除 SaaS 经营者。客户身份不在该人类成员表中。待接受有效邀请预留一席，同邮箱已有原账号不重复预留。接受邀请转成同一实际占用；停用释放、恢复重核，超额保留历史成员和原结果。服务身份只使用显式来源的独立配额，不从角色名或账号字段推断。
 
 数据在公共前进迁移中追加；旧订阅绑定字段为空，不能静默迁移。已绑定租户通过商业运营入口办理，旧年费写路径明确拒绝重复修改。历史SQL、价格政策、账单和付款原结果不覆盖。
+
+## 同根显式装配
+
+从 `@rental-os/platform-server` 使用原 `PlatformServerModule.register`，传入同一数据库及原身份依赖，并显式设置：
+
+```ts
+commerce: {
+  allowSelfService: false,
+  allowLocalHttp: false,
+  serviceIdentityAuthorities: [serviceIdentityAuthority],
+  usageAuthorities: [storageUsageAuthority]
+}
+```
+
+不需要的来源不传。`membership.invitations` 已由公共模块静态登记，不重复添加。自助开通还要求经营者配置中 `selfService=true`；公共宿主另以 `PLATFORM_COMMERCE_SELF_SERVICE=true` 明确允许。SMTP 与 Stripe 测试配置均由经营者通过 `/api/platform/commerce-operator/config` 保存，凭据只进入原 SecretBox，返回只含脱敏状态。生产环境不接受本地 HTTP 回跳。
+
+模块导出同一 `PLATFORM_COMMERCE` token。消费模块 `imports: [platform]` 后注入 `PlatformCommerceRuntime`，使用 `runtime.usage`；不能另建 Client、重新实例化占用服务或从请求登记来源。`@rental-os/platform-server/commerce` 提供这些窄类型与 token。
+
+### 服务身份同事务参加者
+
+宿主静态提供 `CommerceServiceIdentityAuthority { source, confirm(transaction, input) }`。`source` 为稳定受控命名空间；`input={tenantId, subjectId, active}` 中的 `subjectId` 是服务身份原稳定 ID。`confirm` 必须用传入的原 Native 读取身份原对象与当前操作依据，不能恒真、回根查询或使用客户端声明；停用/删除须验证原身份及本次明确动作。
+
+创建、恢复或启用在原 Tenant 父锁内写入身份，再于同一事务提交前调用：
+
+```ts
+await runtime.usage.serviceIdentity(originalTransaction, {
+  tenantId, source: "external-integrations", subjectId, active: true
+});
+```
+
+停用用 `active:false` 释放。删除先在同一事务停用并释放，再删除来源对象；不要先删对象导致 `confirm` 缺少原依据。原事务顺序为 Tenant → 服务身份 → 占用；拒绝或异常须整体回滚原身份修改。重复同状态不更换 `acquiredAt`。占用行保留为原释放记录，不因删除主体清空历史，也不换来源或重用主体 ID 规避额度。
+
+原商业套餐已绑定时，新增/恢复使用当前版本的独立 `serviceIdentities` 限额和原有效期限；超额保留既有占用，仅拒绝新增。降级直接显示真实超额，后续释放不要求有效付费期。旧未绑定租户返回 `managed:false` 并记录真实占用，它不代表已授商业配额或服务权限；旧宿主仍须由自身正式政策决定是否允许创建。套餐/配额变化不直接写占用行，原服务身份授权和凭据仍由来源负责。
+
+### 版本化周期用量
+
+`CommerceUsageAuthority` 固定 `meterCode/unit/kind`，提供同 Native 的 `confirm` 与完整 `observe`。缺来源或完整观察返回不可用，不能用没有计量行推导零。`record` 在原业务已写入但未提交时调用；超额一同回滚，出站动作只能在业务提交后按自己的可靠交接执行。`membership.invitations` 从真实邀请表按 `createdAt` 计已持久请求，撤销、过期、SMTP unknown 不减去已经发生的请求；这与即时人类席位预留是两个口径。
+
+原周期锚点、首次记录套餐、每笔所用版本和当前限额版本分别保存。迟到/修正有稳定来源；修正须提供原来源、预期旧数量和原因，不能重复减记或回写已结周期。自定义来源的完整观察必须按其声明口径处理修正，不能把一个局部计数当全部用量。未提供来源的套餐用量在页面/API保持 `unavailable`，不视作无限可用。
+
+## 原操作与恢复调用
+
+所有路径基于宿主 `/api`，请求/响应以本次同源 OpenAPI 为准。租户读使用原 `rental-os:subscription:view`，管理使用 `rental-os:subscription:manage`；经营者使用 SaaS 原 `system:tenant:manage`。受限期限不取消原账查询；撤权和跨租户仍拒绝。
+
+1. 经营者显式发布不可变套餐：`POST /platform/commerce-operator/plans`。既有 `planCode+version` 不能换价格或权益；停止新办理使用原版本的 `retire`。
+2. 自助入口先 `POST /public/commerce/start`，保存原键及恢复凭证；邮件验证后 `finish` 使用同一原请求。中断用 `read` 查询；只有原 `queued` 才能明确 `dispatch-original`，`unknown` 不重发。
+3. 租户 `POST /platform/commerce/preview`，明确确认后将原预览与稳定键传给 `/invoices`。重复/失应答使用 `/invoice-result`，不另建账单或重新计算旧价格。
+4. 人工核款由经营者调用目标租户账单的 `/manual`，核币种、金额和唯一原外部凭据；Stripe 测试调用账单的 `/stripe`，页面跳转不确认付款。
+5. 原付款 `prepared` 可由原发起人显式 `/dispatch` 或 `/cancel-prepared`；`dispatching/unknown` 仅 `/query` 官方原对象。原渠道已到账而权限、期限或版本变化时为 `paid_pending_review`，经营者通过新预览 `/resolve` 或原账全退后关闭，原报价与付款不会被覆盖。
+6. 退款从原付款发起独立稳定操作。人工退款显式核原凭据；Stripe 退款只查询原对象，unknown仍占退款额度。`refund-result` 保留同键恢复。退款政策 v1 不自动停用原订阅，订阅变更需另行明确处理。
+
+Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/退款对象；重复通知去重，乱序只触发原查询。备份恢复须先停邮件/付款派发与 webhook，核恢复点之后的已知外部结果；旧 `dispatching/unknown` 不得重建操作，不能仅因库快照中缺行就断言未支付。
+
+## 数据与候选兼容
+
+公共数据 `0.1.12` 追加 `20261129020000_public_commerce`，不修改前16份 SQL；原订阅只增加可空目录绑定与期末取消标记。AI 数据 `0.2.10`、SDK `0.2.11`、MCP `0.1.5` 兼容本数据候选并拒绝 `0.1.13`；历史包的前置范围与原 SQL 保持。此处均为源码候选，不是已发布 Tag/Release。
+
+升级先备份并按正式前进迁移部署；旧应用不可在未知新结构上直接回退。不删除新表或手改原迁移账模拟回退，恢复沿受控备份/版本核对入口。当前已核必要类型、完整数据材料与独占 MySQL 迁移/物理结构；完整HTTP/页面、真实SMTP以及官方Stripe沙箱须分别取得证据。

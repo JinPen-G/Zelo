@@ -34,6 +34,7 @@ CREATE TABLE `commerce_onboardings` (
   `requestHash` CHAR(64) NOT NULL,
   `recoveryHash` CHAR(64) NOT NULL,
   `tokenHash` CHAR(64) NOT NULL,
+  `verificationCiphertext` TEXT NULL,
   `email` VARCHAR(191) NOT NULL,
   `tenantCode` VARCHAR(64) NOT NULL,
   `tenantName` VARCHAR(120) NOT NULL,
@@ -51,7 +52,7 @@ CREATE TABLE `commerce_onboardings` (
   PRIMARY KEY (`id`),
   UNIQUE INDEX `commerce_onboarding_operation_key` (`operationKey`),
   UNIQUE INDEX `commerce_onboarding_token_key` (`tokenHash`),
-  UNIQUE INDEX `commerce_onboarding_tenant_code_key` (`tenantCode`),
+  INDEX `commerce_onboarding_tenant_code_idx` (`tenantCode`, `state`, `expiresAt`),
   INDEX `commerce_onboarding_expiry_idx` (`state`, `expiresAt`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
@@ -70,6 +71,7 @@ CREATE TABLE `commerce_invoices` (
   `paidAt` DATETIME(3) NULL,
   `appliedAt` DATETIME(3) NULL,
   `subscriptionEventId` VARCHAR(191) NULL,
+  `resolution` JSON NULL,
   PRIMARY KEY (`id`),
   UNIQUE INDEX `commerce_invoice_operation_key` (`tenantId`, `operationKey`),
   UNIQUE INDEX `commerce_invoice_tenant_id_key` (`tenantId`, `id`),
@@ -111,6 +113,7 @@ CREATE TABLE `commerce_refunds` (
   `operationKey` VARCHAR(80) NOT NULL,
   `requestHash` CHAR(64) NOT NULL,
   `providerObjectId` VARCHAR(191) NULL,
+  `manualReference` VARCHAR(191) NULL,
   `amountMinor` BIGINT NOT NULL,
   `currency` CHAR(3) NOT NULL,
   `state` VARCHAR(32) NOT NULL,
@@ -121,6 +124,7 @@ CREATE TABLE `commerce_refunds` (
   `dispatchedAt` DATETIME(3) NULL,
   `confirmedAt` DATETIME(3) NULL,
   PRIMARY KEY (`id`),
+  UNIQUE INDEX `commerce_refund_manual_reference_key` (`manualReference`),
   UNIQUE INDEX `commerce_refund_operation_key` (`tenantId`, `operationKey`),
   INDEX `commerce_refund_payment_idx` (`tenantId`, `paymentId`, `createdAt`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -153,12 +157,16 @@ CREATE TABLE `commerce_usage_entries` (
   `sourceId` VARCHAR(191) NOT NULL,
   `fingerprint` CHAR(64) NOT NULL,
   `quantity` BIGINT NOT NULL,
+  `appliedQuantity` BIGINT NOT NULL,
+  `planVersionId` VARCHAR(191) NOT NULL,
+  `reason` VARCHAR(512) NULL,
   `occurredAt` DATETIME(3) NOT NULL,
   `periodStart` DATETIME(3) NOT NULL,
   `adjustmentOf` VARCHAR(191) NULL,
   `recordedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`tenantId`, `meterCode`, `sourceId`),
-  INDEX `commerce_usage_entry_period_idx` (`tenantId`, `meterCode`, `periodStart`)
+  INDEX `commerce_usage_entry_period_idx` (`tenantId`, `meterCode`, `periodStart`),
+  INDEX `commerce_usage_entry_adjustment_idx` (`tenantId`, `meterCode`, `adjustmentOf`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE `commerce_service_occupancies` (
@@ -189,6 +197,7 @@ ALTER TABLE `commerce_webhook_receipts` ADD CONSTRAINT `commerce_webhook_config_
 ALTER TABLE `commerce_usage_periods` ADD CONSTRAINT `commerce_usage_period_tenant_fkey` FOREIGN KEY (`tenantId`) REFERENCES `Tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `commerce_usage_periods` ADD CONSTRAINT `commerce_usage_period_plan_fkey` FOREIGN KEY (`planVersionId`) REFERENCES `commerce_plan_versions` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `commerce_usage_entries` ADD CONSTRAINT `commerce_usage_entry_tenant_fkey` FOREIGN KEY (`tenantId`) REFERENCES `Tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE `commerce_usage_entries` ADD CONSTRAINT `commerce_usage_entry_plan_fkey` FOREIGN KEY (`planVersionId`) REFERENCES `commerce_plan_versions` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `commerce_service_occupancies` ADD CONSTRAINT `commerce_service_occupancy_tenant_fkey` FOREIGN KEY (`tenantId`) REFERENCES `Tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `tenant_subscriptions` ADD CONSTRAINT `tenant_subscription_commerce_plan_fkey` FOREIGN KEY (`commercePlanVersionId`) REFERENCES `commerce_plan_versions` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `tenant_subscription_segments` ADD CONSTRAINT `subscription_segment_commerce_plan_fkey` FOREIGN KEY (`commercePlanVersionId`) REFERENCES `commerce_plan_versions` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE;

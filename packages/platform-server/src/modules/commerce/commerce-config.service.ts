@@ -53,6 +53,13 @@ export class CommerceConfigService {
 
   read() { return this.access.run("operator", undefined, async tx => this.view(await this.active(tx))); }
 
+  sealVerification(token: string) { return this.secrets.encrypt({ verification: token }); }
+  openVerification(ciphertext: string) {
+    const token = this.secrets.decrypt(ciphertext).verification;
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(token)) throw new ServiceUnavailableException("原验证凭证无法解密");
+    return token;
+  }
+
   save(input: SaveCommerceOperatorConfigRequest) {
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || typeof input.selfService !== "boolean")
       throw new BadRequestException("请提供原配置版本和明确自助开关");

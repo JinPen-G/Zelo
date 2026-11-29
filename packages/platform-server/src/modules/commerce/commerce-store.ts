@@ -5,6 +5,7 @@ import type { CommerceChangePreview, CommercePlanPolicy, CommercePlanVersion } f
 import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { commercePlanDigest } from "./commerce-policy";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 
 export type CommerceTransaction = PlatformManagementTransaction & SubscriptionTransaction;
 export type CommerceDatabase = Omit<PlatformManagementDatabase, "$transaction"> & {
@@ -21,6 +22,7 @@ export interface StoredCommerceConfig {
 }
 export interface StoredCommerceOnboarding {
   id: string; operationKey: string; requestHash: string; recoveryHash: string; tokenHash: string;
+  verificationCiphertext: string | null;
   email: string; tenantCode: string; tenantName: string; displayName: string; planVersionId: string; configId: string;
   state: "awaiting_email" | "verified" | "completed"; delivery: "queued" | "sent" | "unknown" | "failed";
   expiresAt: Date; verifiedAt: Date | null; completedAt: Date | null; tenantId: string | null; userId: string | null; createdAt: Date;
@@ -29,6 +31,7 @@ export interface StoredCommerceInvoice {
   id: string; tenantId: string; operationKey: string; requestHash: string; planVersionId: string | null;
   quote: PlatformJsonValue; amountMinor: bigint; currency: string; state: string; createdBy: string;
   createdAt: Date; paidAt: Date | null; appliedAt: Date | null; subscriptionEventId: string | null;
+  resolution: PlatformJsonValue | null;
 }
 
 export function commerceJson<T>(value: PlatformJsonValue): T {
@@ -53,7 +56,9 @@ export async function readCommercePlan(tx: Pick<CommerceSql, "$queryRaw">, id: s
 
 export function invoiceQuote(row: StoredCommerceInvoice): CommerceChangePreview {
   const result = commerceJson<CommerceChangePreview>(row.quote);
+  const { digest, ...contents } = result;
   if (result.price?.currency !== row.currency || result.price.amountMinor !== String(row.amountMinor)
-    || result.targetPlanVersionId !== row.planVersionId) throw new ServiceUnavailableException("原账单金额与报价绑定不一致");
+    || result.targetPlanVersionId !== row.planVersionId || requestFingerprint(contents) !== digest)
+    throw new ServiceUnavailableException("原账单金额、报价或原摘要绑定不一致");
   return result;
 }

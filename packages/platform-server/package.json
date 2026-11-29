@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./commerce": { "types": "./dist/modules/commerce/index.d.ts", "default": "./dist/modules/commerce/index.js" },
     "./automation": { "types": "./dist/modules/automation/index.d.ts", "default": "./dist/modules/automation/index.js" },
     "./diagnostics": {
       "types": "./dist/diagnostics/index.d.ts",
@@ -381,6 +382,7 @@
   },
   "typesVersions": {
     "*": {
+      "commerce": ["dist/modules/commerce/index.d.ts"],
       "automation": ["dist/modules/automation/index.d.ts"],
       "diagnostics": ["dist/diagnostics/index.d.ts"],
       "prisma-runtime": [

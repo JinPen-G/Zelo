@@ -83,7 +83,7 @@ export interface CreateCommerceInvoiceRequest extends PreviewCommerceChangeReque
   expectedPreview: CommerceChangePreview;
 }
 
-export type CommerceInvoiceStatus = "open" | "paid" | "paid_pending_review" | "applied" | "void";
+export type CommerceInvoiceStatus = "open" | "paid" | "paid_pending_review" | "applied" | "void" | "refunded";
 export type CommercePaymentStatus = "prepared" | "dispatching" | "pending" | "unknown" | "succeeded" | "failed";
 export type CommercePaymentMethod = "manual" | "stripe_test";
 export interface CommercePaymentResult {
@@ -95,7 +95,7 @@ export interface CommercePaymentResult {
   providerObjectId: string | null;
   confirmedAt: string | null;
   /** 只允许原操作查询；unknown 永不投影为可重新创建同一付款。 */
-  nextAction: "query_original" | "open_checkout" | "none";
+  nextAction: "dispatch_original" | "query_original" | "open_checkout" | "none";
   checkoutUrl?: string;
 }
 
@@ -110,6 +110,9 @@ export interface CommerceInvoiceView {
   appliedAt: string | null;
   payments: readonly CommercePaymentResult[];
   refunded: CommerceMoney;
+  /** 原报价不覆盖；迟到到账的明确重新应用保留新的预览及办理依据。 */
+  resolution: { kind: "apply" | "close_refunded"; reason: string; resolvedAt: string; quote: CommerceChangePreview | null } | null;
+  refunds: readonly CommerceRefundView[];
   /** 账单不是法定税务发票；不返回渠道原报文、卡资料或凭据。 */
   documentType: "commercial_statement";
 }
@@ -129,11 +132,14 @@ export interface CommerceUsageView {
   kind: CommerceUsageLimit["kind"];
   periodStart: string | null;
   periodEnd: string | null;
-  used: string;
+  used: string | null;
   limit: string;
   /** 缺原数据保留 unavailable，不能用 0 代替。 */
   availability: "observed" | "unavailable";
   closed: boolean;
+  /** 原计量期版本与当前限额版本分开，升级不追改历史用量。 */
+  recordedPlanVersionId: string | null;
+  limitPlanVersionId: string;
 }
 
 export interface CommerceTenantView {
@@ -202,6 +208,13 @@ export interface RequestCommerceRefund {
   reason: string;
 }
 
+export interface ResolveCommerceInvoiceRequest {
+  kind: "apply" | "close_refunded";
+  operationKey: string;
+  reason: string;
+  preview?: CommerceChangePreview;
+}
+
 export interface CommerceRefundView {
   id: string;
   paymentId: string;
@@ -209,4 +222,5 @@ export interface CommerceRefundView {
   status: CommercePaymentStatus;
   entitlementEffect: "unchanged";
   originalResultRequired: boolean;
+  nextAction: "dispatch_original" | "confirm_manual" | "query_original" | "none";
 }

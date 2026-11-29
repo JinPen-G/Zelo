@@ -20,13 +20,18 @@ const RUNTIME_OUTPUT = /^(?:apps|packages)\/[^/]+\/dist(?:-[^/]+)?\/.*\.(?:js|cj
 const MCP_MANIFEST = "data-contribution.json";
 const MCP_SQL = /^mysql-[a-z0-9-]+\.sql$/u;
 const CAPABILITY_ROOTS = { "ai-native": "packages/ai-native-data/", mcp: "packages/mcp-server/" };
+// 同一固定映射同时约束新装、公共数据前置和Rental后置扩展；不接受任意0.2.x。
+const FRESH_AI_RELEASES = new Map([
+  ["0.2.0", { extensionMaximum: "0.2.1", platformDataMaximum: "0.1.10" }],
+  ["0.2.2", { extensionMaximum: "0.2.3", platformDataMaximum: "0.1.10" }],
+  ["0.2.4", { extensionMaximum: "0.2.5", platformDataMaximum: "0.1.10" }],
+  ["0.2.6", { extensionMaximum: "0.2.7", platformDataMaximum: "0.1.11" }],
+  ["0.2.8", { extensionMaximum: "0.2.9", platformDataMaximum: "0.1.12" }],
+  ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }]
+]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
-  ["0.2.0", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
-  ["0.2.2", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
-  ["0.2.4", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
-  ["0.2.6", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
-  ["0.2.8", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
+  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
 ]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
@@ -137,13 +142,13 @@ function verifyAiData(capability, context, files, digests) {
   const material = verifyCapabilityFiles(capability, files, digests, variant.schema, "AI",
     context.ledgerVersion === 2 ? "public-ai-data/" : CAPABILITY_ROOTS["ai-native"]);
   verifyCapabilityExports(material, variant.entries, "default", "AI");
-  if (["0.2.0", "0.2.2", "0.2.4", "0.2.6", "0.2.8"].includes(capability.version)) {
+  if (FRESH_AI_RELEASES.has(capability.version)) {
     const [initial] = capability.data.migrations;
     requireEvidence(material.declared.size === 12 && material.declared.has("prisma-public/provenance.json")
       && capability.data.migrations.length === 1 && initial.id === "ai-native.20261126000000-public-initial"
       && initial.file === "prisma-public/20261126000000-initial.sql"
       && isDeepStrictEqual(capability.prerequisites, { platform: { minInclusive: "0.1.8",
-        maxExclusive: capability.version === "0.2.8" ? "0.1.12" : capability.version === "0.2.6" ? "0.1.11" : "0.1.10" }, cores: [] }),
+        maxExclusive: FRESH_AI_RELEASES.get(capability.version).platformDataMaximum }, cores: [] }),
       "公共 AI 数据包的新装迁移、来源材料或前置不一致");
   } else {
     requireEvidence(capability.data.migrations.every(item => /^prisma\/migrations\/[^/]+\/migration\.sql$/u.test(item.file)),
@@ -152,10 +157,10 @@ function verifyAiData(capability, context, files, digests) {
 }
 
 function verifyMcpData(capability, files, digests) {
-  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
+  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
   if (capability.version !== "0.1.0") requireEvidence(isDeepStrictEqual(capability.prerequisites,
     { platform: { minInclusive: "0.1.9",
-      maxExclusive: capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
+      maxExclusive: capability.version === "0.1.5" ? "0.1.13" : capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
   "MCP 数据包公共数据前置与发行版本不一致");
   const material = verifyCapabilityFiles(capability, files, digests, "prisma/schema.prisma", "MCP");
   verifyCapabilityExports(material, ["data-capability", "mysql-data"], "import", "MCP");
@@ -219,15 +224,14 @@ function verifyDeployment(files, deployment, lock, capabilities, digests, phased
   }
   if (phased) {
     const ai = capabilities.find(item => item.id === "ai-native");
+    const fresh = FRESH_AI_RELEASES.get(ai?.version);
+    requireEvidence(fresh, "v2 后置扩展不支持所选 AI 数据发行版本");
     const post = phased.postCapability?.[0];
     const migration = { id: "rental.20261127000000-ai-extension", file: "prisma/ai-extension/20261127000000-initial.sql",
       sha256: "11954e36e6553b70d8613d5b4f00f44f7a2bb3abbf16b758919a331e87e4d86b", source: lock.cores[0].manifest.source };
     const prerequisites = { core: { version: { minInclusive: "0.1.0", maxExclusive: "0.1.2" },
       migration: { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } },
-      capability: { id: "ai-native", version: ai.version === "0.2.6"
-        ? { minInclusive: "0.2.6", maxExclusive: "0.2.7" } : ai.version === "0.2.4"
-          ? { minInclusive: "0.2.4", maxExclusive: "0.2.5" } : ai.version === "0.2.2"
-          ? { minInclusive: "0.2.2", maxExclusive: "0.2.3" } : { minInclusive: "0.2.0", maxExclusive: "0.2.1" },
+      capability: { id: "ai-native", version: { minInclusive: ai.version, maxExclusive: fresh.extensionMaximum },
       migration: { id: ai.data.migrations[0].id, sha256: ai.data.migrations[0].sha256 } } };
     requireEvidence(phased.postCapability?.length === 1 && isDeepStrictEqual(post, { coreId: "rental", migration, prerequisites })
       && deployment.installation === "fresh-ai" && isDeepStrictEqual(deployment.postCapability, phased.postCapability)
@@ -248,7 +252,10 @@ function verifyDeployment(files, deployment, lock, capabilities, digests, phased
       { format: "rental-fresh-ai-runtime-1", platform: lock.platform.source, rental: migration.source, extension: migration.source }),
     "v2 运行来源与双仓锁不一致");
     const directory = `post-capability.rental.${migration.id}`, file = prepared(`migrations/${directory}/migration.sql`);
-    requireEvidence(file.sha256 === migration.sha256 && expected.length === 17, "公共保留须包含18条原迁移");
+    // 公共前进迁移随所选固定数据合同增长；每条原文、来源和账名已在上面逐项核定。
+    const baseMigrationCount = owners.reduce((count, owner) => count + owner.release.data.migrations.length, 0);
+    requireEvidence(file.sha256 === migration.sha256 && expected.length === baseMigrationCount,
+      "公共保留须包含所选固定合同的全部原迁移与后置扩展");
     expected.push({ owner: "rental", source: migration.source, assetSha256: migration.sha256, id: migration.id,
       originalPath: migration.file, originalDirectory: posix.dirname(migration.file), directory,
       ledger: { table: "_prisma_migrations", migrationName: directory, checksum: file.sha256 }, file });
@@ -436,7 +443,7 @@ function verifyPreparedRental(files, expectedContextSha256, { requireFixedBuild 
         ...(freshAi ? { aiDataSha256: context.aiDataSha256 } : {}) }), "正式两阶段原归档摘要不一致");
   }
   if (freshAi) {
-    requireEvidence(["0.2.0", "0.2.2", "0.2.4", "0.2.6"].includes(capabilities[0].version)
+    requireEvidence(FRESH_AI_RELEASES.has(capabilities[0].version)
       && isDeepStrictEqual(capabilities[0].source, platform), "公共保留的数据发行须与底座同源");
     verifyPublicSdk(files, source, context, "publicRetention", false);
     verifyPublicSdk(files, source, context, "publicAiDataSdk", true);
