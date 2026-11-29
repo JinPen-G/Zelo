@@ -25,7 +25,7 @@ const requests = createTicketsAiRequests(dependencies);
 const result = await requests.consume("result", request, { taskId }, signal);
 ```
 
-工单场景在同一原 Native 中以窄查询读取真实 tenant scope 和所属 Task，只投影场景、原输入引用与生命周期字段。原公共 `actionOn` 的前后权限检查继续执行，原正文仍由正文保护仓储读取；缺 scope、错误归属、归档或失效 Task 明确拒绝。根读取保留原 ORM 路径，已进入 Native 的异常不回退，也不保存跨事务授权结果。
+工单场景在同一原 Native 中以窄查询读取真实 tenant scope 和所属 Task，只投影场景、原输入引用与生命周期字段。MySQL 原始 UINT32 修订无损还原为 ORM 相同的有界整数，枚举沿原 `@map` 映射；不接受溢出或字符串修订。原公共 `actionOn` 的前后权限检查继续执行，原正文仍由正文保护仓储读取；缺 scope、错误归属、归档或失效 Task 明确拒绝。根读取保留原 ORM 路径，已进入 Native 的异常不回退，也不保存跨事务授权结果。
 
 [tickets-reads.mts](tickets-reads.mts) 是 ESM 消费者，仅使用包的正式出口。宿主将该源码纳入自己的受控构建，并提供同版依赖及真实权威。禁止深层导入其他包的 `src`、从模型生成的路径调用 API，或用另一个工作树的活动构建产物运行。
 

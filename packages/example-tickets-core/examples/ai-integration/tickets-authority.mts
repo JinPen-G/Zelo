@@ -50,10 +50,20 @@ const taskFields = { id: true, scopeId: true, scopeKind: true, ownerKind: true, 
   archivedAt: true, sceneCode: true, sceneVersion: true, inputRef: true, inputRevision: true, inputHash: true,
   creationKey: true, status: true, revision: true, cancelRequestedAt: true } satisfies Prisma.AiTaskSelect;
 type TaskRow = Prisma.AiTaskGetPayload<{ select: typeof taskFields }>;
-type NativeTaskRow = Omit<TaskRow, "id"> & { id: string | null; canonicalScopeId: string;
+type NativeTaskRow = Omit<TaskRow, "id" | "revision" | "inputRevision"> & { id: string | null;
+  revision: number | bigint; inputRevision: number | bigint | null; canonicalScopeId: string;
   canonicalKind: string; canonicalKey: string; canonicalTenantId: string; canonicalWorkspaceId: string | null };
 const taskStatus = z.enum(["QUEUED", "RUNNING", "WAITING_INPUT", "WAITING_CONFIRMATION", "WAITING_EXTERNAL",
   "CANCEL_REQUESTED", "SUCCEEDED", "PARTIALLY_SUCCEEDED", "FAILED", "CANCELLED"]);
+function nativeTaskRevision(value: number | bigint): number {
+  // MySQL raw UINT32 can be bigint; restore the same bounded number as Prisma
+  // without accepting strings, truncating values or weakening revision checks.
+  if (typeof value !== "number" && typeof value !== "bigint") throw unavailable();
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 1 || number > 4294967295
+    || typeof value === "bigint" && BigInt(number) !== value) throw unavailable();
+  return number;
+}
 
 export function ticketsAiPrincipal(context: AiExecutionContext): CorePrincipal {
   if (context.scope.kind !== "tenant" || context.actor.kind !== "user" || context.audience !== "operator") throw deny();
@@ -158,7 +168,8 @@ export class TicketsAiAuthority {
         || canonicalTenantId !== access.scope.tenantId || canonicalWorkspaceId !== access.scope.workspaceId) throw unavailable();
       who = { scopeId: canonicalScopeId, actorId: principal.subjectId, principal, binding: access.bindingKey };
       if (typeof task.id !== "string") throw deny();
-      row = { ...task, id: task.id, status: taskStatus.parse(task.status) };
+      row = { ...task, id: task.id, status: taskStatus.parse(task.status), revision: nativeTaskRevision(task.revision),
+        inputRevision: task.inputRevision === null ? null : nativeTaskRevision(task.inputRevision) };
     } else {
       // 根读取与旧窄reader继续使用原ORM。已进入Native后的异常绝不回退到根。
       who = await this.owner(reader, context);
