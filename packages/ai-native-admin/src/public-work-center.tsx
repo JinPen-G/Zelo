@@ -11,7 +11,7 @@ import { AI_TASK_TERMINAL_STATUSES_DRAFT } from "@rental-os/platform-contracts/a
 import { AI_PUBLIC_TEXT_SCENE, AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
 import { createAiAdminHost, type AiAdminHost } from "./host";
 import { PublicWorkCenterSession, type WorkCenterFeedback } from "./work-center/session";
-import { record, text, type WorkCenterRecord as Row } from "./work-center/client";
+import { record, records, text, type WorkCenterRecord as Row } from "./work-center/client";
 import styles from "./work-center/WorkCenter.module.css";
 
 const identity = (runtime: AdminRuntime) => JSON.stringify([runtime.getSession(), runtime.currentSessionEpoch()]);
@@ -115,12 +115,20 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
               <strong>{say("已准备：文本能力校验", "Prepared: text verification")}</strong>
               <p className={styles.help}>{say("输入由服务端登记能力固定；请求准备不表示模型已调用。", "The registered server capability fixes the input. Preparation does not mean a model was called.")}</p>
               {task ? <><p role="status">{status(task.status)}</p>
+                <ActionButton label={say("读取本任务脱敏诊断", "Read redacted task diagnostics")} intent="review" variant="secondary" disabled={state.busy}
+                  onAction={() => session.observeDiagnostics(task)} />
+                {state.diagnostics && <section aria-label={say("本任务脱敏诊断", "Redacted task diagnostics")}>
+                  <p className={styles.help}>{say("只显示当前任务的有限进程样本。采样默认停用；未采样、重启或过期不证明未执行。", "Only bounded process observations for this task are shown. Sampling is off by default; missing or expired samples and restarts do not prove no execution.")}</p>
+                  {records(state.diagnostics.observations).length ? <ul>{records(state.diagnostics.observations).map((row, index) =>
+                    <li key={`${text(row.correlationId)}:${index}`}><code>{text(row.correlationId)}</code> · {text(row.state)} · {text(row.error)} · {time(row.observedAt)}</li>)}</ul>
+                    : <p>{say("当前没有本对象的采样。原任务结果仍从原记录核对。", "No sample is available for this object. Check the original task record for its result.")}</p>}
+                </section>}
                 {state.result ? <div className={styles.result}>
                   <h3>{say("原任务结果", "Original task result")}</h3>
                   <p>{say(record(state.result.diagnostic)?.check === "verified" ? "文本能力已真实核验" : record(state.result.diagnostic)?.check === "mismatch"
                     ? "模型响应未通过校验" : "未取得真实模型验证证明", record(state.result.diagnostic)?.check === "verified" ? "Text capability verified with a live model"
                       : record(state.result.diagnostic)?.check === "mismatch" ? "Model response did not match" : "No live model verification is attested")}</p>
-                  <p className={styles.help}>{say("原计量", "Original usage")}: {text(state.result.activeMs)} ms · {text(state.result.outputBytes)} bytes</p>
+                  <OriginalUsage result={state.result} />
                 </div> : <p className={styles.help}>{say("尚未观察到原结果；不会自动重发。", "No original result has been observed; no automatic retry.")}</p>}
               </> : <p>{say("尚未创建任务", "No task created yet")}</p>}
             </div> : <p>{say("本对话尚未准备请求。", "This conversation has no prepared request.")}</p>}
@@ -167,6 +175,22 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
               maxTotalMs: 120000, maxStepMs: 30000, maxOutputBytes: 8192 } })} />
       </details>
     </div></>;
+}
+
+function OriginalUsage({ result }: { result: Row }) {
+  const { locale } = useLocale(), say = (zh: string, en: string) => locale === 'en-US' ? en : zh;
+  const usage = record(result.usage), settled = record(usage?.settled);
+  return <section aria-label={say('原模型用量与任务资源', 'Original model usage and task resources')}>
+    <p className={styles.help}>{say('任务活动时间与输出字节', 'Task active time and output bytes')}: {text(result.activeMs)} ms · {text(result.outputBytes)} bytes</p>
+    {usage ? <>
+      <p>{say('原模型用量', 'Original model usage')}: {say('输入', 'Input')} {text(usage.inputTokens)} tokens · {say('输出', 'Output')} {text(usage.outputTokens)} tokens</p>
+      <p>{say('原账已结算', 'Original settled quantity')}: {settled?.unit === 'money'
+        ? `${text(settled.amount)} ${text(settled.currency)}` : `${String(settled?.value)} ${text(settled?.unit)}`}
+        {' · '}{say(usage.evidence === 'live' ? '真实响应证据' : '受控响应证据', usage.evidence === 'live' ? 'Live response evidence' : 'Controlled response evidence')}</p>
+      <p className={styles.help}>{say('预留不是已扣费用。供应商账单未取得，任务资源与业务金额独立。',
+        'A reservation is not a charge. Provider invoices are unavailable; task resources and business money are separate.')}</p>
+    </> : <p className={styles.help}>{say('尚无受权、可核对的原模型用量，不能按零计算。', 'No authorized original model usage is available; do not treat it as zero.')}</p>}
+  </section>;
 }
 
 export function createPublicAiWorkCenterPage(runtime: AdminRuntime) {

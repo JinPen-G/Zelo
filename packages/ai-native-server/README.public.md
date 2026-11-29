@@ -28,6 +28,12 @@
 
 `start` 和 `reconcile` 的 `AiPublicTaskExecution` 返回原 Task 快照。Runner 要求人工接管时，快照附带 `runner.nextAction = manual_handoff` 和原运行计量观察。`pending_original_time` 表示该 Run 仍有待核的活动时间占用。已核结果通过原 `resultId` 读取，Task 状态继续按原快照展示。调用方应保留原定位并交人工核对；合同不会为此授予重新启动或重派权限。
 
+## 开发观察：原模型能力与结算
+
+公共租户设置增加同源只读 `POST /api/ai-native/model-settings/capabilities`，输入仅为已保存配置的 `expectedRevision`。它沿原签名会话、完整租户管理权限、同库数据可用性和主体参加者，使用原 `ProviderCapabilityReader` 与 `PrismaTextCapabilityEvidenceReader` 复核实际证据；不创建scope、不解密凭据、不探测草稿或调用模型。原修订变化、撤权或数据异常直接拒绝。返回能力允许范围、真实/受控记录、适用修订和当前核验状态；缺证据保持未验证。工作空间旧宿主不因同名路由取得此能力。
+
+公共工作中心的 `result` 与 `conversationResult` 共用原 `terminalEvidence` 校验链及可选 `usage` 合同。可见Task本身不释放金融字段：当前场景的 `budgetGrant('read')` 在投影前后核原调用关联、配置、Task/Run/Step、owner和读取政策，原结果随后再读、交付前再复权。只投影已核原结算的tokens/calls或精确金额与币种；reservation从不投影成已扣费用。没有完整原结算时不填零；受控响应明确标识，供应商发票不推算。此扩展不更改原Gateway、累计Task账或unknown恢复。
+
 ## Core 宿主的 Task 状态提交
 
 正式 strict Runner 工厂把 scope、计划、原资源定位和前后复权的连续只读组放在同一原 Native 内；工具目录、Gateway、业务回调及所有 marker／Artifact／ledger 写入保持独立边界。每份原计量收据仍单独读取、结清与核交付权。已有显式 `actions.readMetadataInTransaction(taskId, tx)` 权威的宿主，可向 `task-measured-effects` 返回的 `tasks.readMetadata(taskId, tx)` 传入自己的5秒只读事务；仓储会进入同一 strict 参加者并在查询前后核 `read_metadata`。省略 tx 的旧消费者保持根读取，已进入 Native 后失败不回退。观察耗时仍计入原15秒区间及累计资源，不缓存授权、扩大额度或重发 unknown。

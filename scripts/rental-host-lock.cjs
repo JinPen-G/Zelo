@@ -21,12 +21,14 @@ const publicDataSdk = Object.freeze({
 const publicDataSdkVersions = new Map([
   [publicDataSdk.version, publicDataSdk],
   ['0.2.5', Object.freeze({ ...publicDataSdk, version: '0.2.5', declaration: '0.2.5',
-    archive: 'vendor/ai-native-data-public-0.2.5.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.5.tgz' })]
+    archive: 'vendor/ai-native-data-public-0.2.5.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.5.tgz' })],
+  ['0.2.7', Object.freeze({ ...publicDataSdk, version: '0.2.7', declaration: '0.2.7',
+    archive: 'vendor/ai-native-data-public-0.2.7.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.7.tgz' })]
 ]);
 /** 由固定源码的 package.public.json 选择准确归档；未知版本不猜测路径或放宽范围。 */
 function publicDataSdkFor(metadata) {
   const selected = publicDataSdkVersions.get(metadata?.version);
-  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受固定源码的 0.2.3 或 0.2.5');
+  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受固定源码的 0.2.3、0.2.5 或 0.2.7');
   return selected;
 }
 function publicDataSdkLock(metadata, bytes) {

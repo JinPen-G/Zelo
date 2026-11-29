@@ -1,0 +1,8 @@
+.panel { min-width: 0; margin-block: var(--space-3); }
+.panel > summary { cursor: pointer; padding-block: var(--space-2); }
+.stack { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.stack p { margin: 0; overflow-wrap: anywhere; }
+.stack ul { padding-inline-start: var(--space-5); margin-block: 0; }
+.stack li { padding-block: var(--space-2); overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.meta { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); }

@@ -182,7 +182,7 @@ function templateFiles(values: Readonly<Record<string, string>>): Map<string, Bu
   return files;
 }
 
-export function createCoreProject(input: CoreScaffoldOptions) {
+function prepareCoreProject(input: CoreScaffoldOptions) {
   const parsed = CoreScaffoldOptionsSchema.safeParse(input);
   if (!parsed.success) return fail("input_invalid", "create", parsed.error.issues[0].path.join("."), parsed.error.issues[0].message);
   const { coreId, packageName, target, platformSource } = parsed.data;
@@ -206,6 +206,29 @@ export function createCoreProject(input: CoreScaffoldOptions) {
   files.set("src/manifest.ts", Buffer.from(manifestFile.toString("utf8").replace("MIGRATION_SHA256", hash(migration))));
   files.set("core.scaffold.json", Buffer.from(json({ format: "zelo-core-scaffold-1", id: coreId, packageName,
     platform: { source: platformSource, ...materials }, namespaces })));
+  return { workspace, parent, target, coreId, packageName, platformSource, namespaces, files };
+}
+
+function describePlan(prepared: ReturnType<typeof prepareCoreProject>) {
+  const { target, coreId, packageName, platformSource, namespaces, files } = prepared;
+  const plan = { format: "zelo-core-scaffold-plan-1" as const, target, coreId, packageName, platformSource, namespaces,
+    files: [...files].map(([path, bytes]) => ({ path: `${target}/${path}`, bytes: bytes.length, sha256: hash(bytes), action: "create" as const })),
+    effects: { overwrite: false, install: false, database: false, defaultGrants: false, modelCalls: false } as const };
+  return { ...plan, fingerprint: hash(Buffer.from(json(plan))) };
+}
+
+/** 生成前只读预览。实际生成重新核来源、目标与冲突，不将预览摘要当成写权。 */
+export function planCoreProject(input: CoreScaffoldOptions) {
+  const prepared = prepareCoreProject(input);
+  checkConflicts(prepared.workspace, prepared.target, prepared.coreId, prepared.packageName, true);
+  return describePlan(prepared);
+}
+
+export function createCoreProject(input: CoreScaffoldOptions, expectedPlan?: string) {
+  const prepared = prepareCoreProject(input);
+  const { workspace, parent, target, coreId, packageName, platformSource, namespaces, files } = prepared;
+  if (expectedPlan !== undefined && (!/^[a-f0-9]{64}$/u.test(expectedPlan) || describePlan(prepared).fingerprint !== expectedPlan))
+    return fail("plan_changed", "create", "expectedPlan", "生成材料与已查看的计划不同，请重新预览；未写入文件");
 
   // 跨目标目录的同名生成共用一次独占锁；崩溃残锁须作者核对，不能自动抢占。
   const lock = join(parent, ".core-scaffold.lock"), directory = join(workspace, target);

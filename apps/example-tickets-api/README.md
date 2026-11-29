@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | 1 | 按[公共 API](../platform-api/README.md#默认零-core-的五步)准备独立配置与公共 schema / Client，再构建本宿主 | 本树唯一公共 41 模型 Client 和公共 / 工单 API 编译产物 |
 | 2 | 按[公开打包和安装准备](../../packages/core-contracts/README.md#打包与本地安装准备)取得完整固定工单包 | `prepared / already_prepared`、完整包摘要及待部署目录 |
-| 3 | 以[固定底座发行 JSON](../platform-api/README.md#固定发行与部署锁)及同一工单包执行下方准备命令 | 新目录中的 `core.deployment.lock.json`、所选公共数据计划的迁移（当前 `0.1.9` 为 14 份）与工单 1 份原迁移 |
-| 4 | 在目标环境应用组合迁移、初始化公共账号、装配同一标准包并登记精确权限 | 公共 / 工单物理观察可核同，权限目录包含 6 项工单权限 |
+| 3 | 以[固定底座发行 JSON](../platform-api/README.md#固定发行与部署锁)及同一工单包执行下方准备命令 | 新目录中的 `core.deployment.lock.json`、所选公共数据计划的迁移（当前 `0.1.9` 为 14 份）与工单 2 份迁移（001、003） |
+| 4 | 在目标环境应用组合迁移、初始化公共账号、装配同一标准包并登记精确权限 | 公共 / 工单物理观察可核同，权限目录包含 7 项工单权限 |
 | 5 | 两端使用同一包和锁，启动 API / Web，再核部署准入、授权及绑定 | SaaS 显式登记所选 Core 的部署准入并开通租户，租户管理员分配自己和成员及角色，首次设置后完成业务链 |
 
 工单三张业务表由本 Core 的参数化 SQL 适配读写，两条宿主路径均从 `apps/platform-api/prisma/schema.prisma` 生成公共 Client。准备目录中的 `schema.prisma` 为原迁移命令提供数据源，Client 的生成来源仍为上述公共 schema。[公共数据库](../platform-api/src/database.ts) · [组合迁移生成器](../../packages/core-contracts/src/deployment.ts) · [工单 SQL 适配](../../packages/example-tickets-core/src/mysql.ts)
@@ -23,7 +23,7 @@ API 启动读取当前进程 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`CORE_DEPLOY
 | 阅读路线 | 入口 |
 | --- | --- |
 | 固定包和部署准备 | [准备命令](src/prepare-deployment.ts)、[包核验](src/deployment-package.ts)；不安装或执行DDL，成功只显示pending |
-| Core权限登记 | [显式命令](src/register-permissions.ts)核相同包/锁后，在同一公共库事务登记六项工单权限；不自动授权或改角色 |
+| Core权限登记 | [显式命令](src/register-permissions.ts)核相同包/锁后，在同一公共库事务登记七项工单权限；不自动授权或改角色 |
 | 受控组合 | [装配](src/assembly.ts)、[Nest模块](src/app.module.ts)；只选择一个Core，版本与包摘要固定，公共与业务使用一个数据库实例，持主体锁的部署观察复用当前事务 |
 | 唯一生命周期 | [启动/排空](src/lifecycle.ts)、[启动失败关闭](src/main.ts)；权限登记、原Guard和完整处理器结束后，HTTP关闭再断同一池；断线不取消原业务 |
 | 当前准入 | [公共Core宿主](../../packages/platform-core-host/README.md)、[工单标准宿主](../../packages/example-tickets-core/src/platform-host.ts)；当前账号 / Core授权 / 成员分配 / 订阅 / 绑定与业务权限 |
@@ -39,7 +39,7 @@ SaaS 的四组 Core 包管理 Controller 也从同一[应用工厂](src/assembly
 
 ## 工单MCP安装材料
 
-纯读取MCP使用独立选装包与公共Client，不需要AI数据模型、平台模型或云模型预算。先构建同一固定源码的公共/工单包与MCP 0.1.2包，再执行`npm run build:mcp -w @rental-os/example-tickets-core`和`npm run build:mcp -w @rental-os/example-tickets-api`。MCP完整材料须按其`package.json.files`和全部`dist`收集，保留原LICENSE/README/元数据与五份SQL；`createMcpDataRelease({source, files})`会拒绝不完整、不同版本或摘要不符的材料。保存该正式出口返回的完整发行JSON，包含固定来源、全部文件摘要和能力包摘要；依赖安装目录不能冒充该材料包。
+纯读取MCP使用独立选装包与公共Client，不需要AI数据模型、平台模型或云模型预算。先构建同一固定源码的公共/工单包与MCP 0.1.3包，再执行`npm run build:mcp -w @rental-os/example-tickets-core`和`npm run build:mcp -w @rental-os/example-tickets-api`。MCP完整材料须按其`package.json.files`和全部`dist`收集，保留原LICENSE/README/元数据与五份SQL；`createMcpDataRelease({source, files})`会拒绝不完整、不同版本或摘要不符的材料。保存该正式出口返回的完整发行JSON，包含固定来源、全部文件摘要和能力包摘要；依赖安装目录不能冒充该材料包。
 
 ```sh
 npm run pack:core:mcp -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> <固定完整SHA> <底座来源JSON> <新工单MCP包.tgz>
@@ -47,7 +47,7 @@ npm run pack:core:mcp -w @rental-os/example-tickets-core -- <Core仓库HTTPS地�
 node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs <底座发行JSON> <MCP固定发行JSON> <完整MCP包目录> <完整工单MCP包目录> <apps/platform-api下的新部署目录>
 ```
 
-[准备器](src/prepare-mcp-deployment.mts)复用正式包摘要、兼容及迁移生成入口，生成v1部署锁、同库公共14份/Core 2份/MCP 5份迁移和公共schema。工单MCP数据版为0.1.1，普通工单及内置AI候选保持原0.1.0；历史`001-tickets.sql`逐字不变。新增五表只互相引用，按Core迁移顺序执行，运行准入另核MCP能力的完整原账及物理观察。所有授权、发布、目标和绑定表初始为空，不seed角色或通配权限。
+[准备器](src/prepare-mcp-deployment.mts)复用正式包摘要、兼容及迁移生成入口，生成v1部署锁、同库公共14份/Core 3份/MCP 5份迁移和公共schema。当前工单候选0.3.0的MCP数据版为0.2.1，普通及内置AI数据版为0.2.0。历史`001-tickets.sql`及`002-tenant-mcp.sql`逐字不变，分类字段仅追加`003-ticket-category.sql`。MCP五表只互相引用，按Core迁移顺序执行，运行准入另核MCP能力的完整原账及物理观察。所有授权、发布、目标和绑定表初始为空，不seed角色或通配权限。
 
 MCP使用平台能力包的`readPlatformDataCapabilityPackage`逐项核发行材料，工单使用`readCorePackageFiles`核Core清单。MCP包没有`core.manifest.json`，不能给它调用Core专用读取器；仅有repository/commit的来源JSON也不能代替完整发行JSON。源码构建时可从`npm pack --ignore-scripts --json`取得完整文件表，对解包目录沿`readCorePackageOrdinaryFile`和原归档大小上限读取，再交`createMcpDataRelease`核定；[现有CI](../../.github/workflows/zelo-core-starter-ci.yml)包含同一公开流程。
 
@@ -79,7 +79,7 @@ SaaS管理员沿同源OpenAPI的`/api/cores/example-tickets/mcp-clients/{read,sa
 
 ## 可选工单AI宿主
 
-默认 `start` 保持普通工单。显式 `npm run build:ai -w @rental-os/example-tickets-api` 编译选装入口，`npm run start:ai -w @rental-os/example-tickets-api` 使用同一启动、关闭、原Guard与数据库实例。前置是同一固定源码的公共AI Client、`ai-native-server@0.2.1`、`ai-native-data@0.2.5`及含`entries.ai`的完整工单`0.2.0`包；普通工单数据版本仍为`0.1.0`。构建顺序先完成公共AI服务端与工单`build:ai`，再构建本宿主普通入口和AI入口，不能用普通41模型Client启动AI入口。
+默认 `start` 保持普通工单。显式 `npm run build:ai -w @rental-os/example-tickets-api` 编译选装入口，`npm run start:ai -w @rental-os/example-tickets-api` 使用同一启动、关闭、原Guard与数据库实例。前置是同一固定源码的公共AI Client、`ai-native-server@0.2.1`、`ai-native-data@0.2.7`及含`entries.ai`的完整工单`0.3.0`候选包；普通/内置AI工单数据版本为`0.2.0`，须追加分类迁移003。构建顺序先完成公共AI服务端与工单`build:ai`，再构建本宿主普通入口和AI入口，不能用普通41模型Client启动AI入口。
 
 `CORE_DEPLOYMENT_LOCK`须只选择同一工单AI标准包与单个公共`ai-native`数据能力，`PLATFORM_AI_DATA_PACKAGE_DIR`为该数据包的绝对目录。启动核完整包和部署锁，业务请求在同一原事务内复核公共AI原迁移账及物理结构。沿同一公共初始化、部署准入、租户授权、成员分配和工单绑定步骤，不创建默认权益、工具发布、额度或角色。当前示例为无模型的内置业务任务，不要求平台模型连接或云模型预算；原Task累计资源仍适用。[装配入口](src/ai-main.mts) · [完整AI请求与原结果说明](../../packages/example-tickets-core/examples/ai-integration/README.md#完整宿主的接点)
 
@@ -182,7 +182,7 @@ node apps/example-tickets-api/dist/prepare-deployment.js <固定底座发行JSON
 npm run register:permissions -w @rental-os/example-tickets-api
 ```
 
-成功输出 `status=registered`、所选Core版本与 `permissions=6`，随后权限树可读到精确工单权限。登记失败时核包摘要、权限归属/类型及数据库，不能跳过门禁或用通配角色补成功。该命令不应用迁移、创建业务数据或授予租户/成员Core。
+成功输出 `status=registered`、所选Core版本与 `permissions=7`，随后权限树可读到精确工单权限。新增`example-tickets:ticket:categorize`须显式分配给需要修改分类的角色，不因升级默认授予。登记失败时核包摘要、权限归属/类型及数据库，不能跳过门禁或用通配角色补成功。该命令不应用迁移、创建业务数据或授予租户/成员Core。
 
 权限登记成功后，执行 `npm run start -w @rental-os/example-tickets-api`，再按[同包工单 Web 步骤](../example-tickets-admin/README.md#本地使用)启动界面。
 

@@ -25,6 +25,7 @@ const AI_RELEASES = new Map([
   ["0.2.0", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
   ["0.2.2", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
   ["0.2.4", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
+  ["0.2.6", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
 ]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
@@ -135,11 +136,13 @@ function verifyAiData(capability, context, files, digests) {
   const material = verifyCapabilityFiles(capability, files, digests, variant.schema, "AI",
     context.ledgerVersion === 2 ? "public-ai-data/" : CAPABILITY_ROOTS["ai-native"]);
   verifyCapabilityExports(material, variant.entries, "default", "AI");
-  if (["0.2.0", "0.2.2", "0.2.4"].includes(capability.version)) {
+  if (["0.2.0", "0.2.2", "0.2.4", "0.2.6"].includes(capability.version)) {
     const [initial] = capability.data.migrations;
     requireEvidence(material.declared.size === 12 && material.declared.has("prisma-public/provenance.json")
       && capability.data.migrations.length === 1 && initial.id === "ai-native.20261126000000-public-initial"
-      && initial.file === "prisma-public/20261126000000-initial.sql" && capability.prerequisites.cores.length === 0,
+      && initial.file === "prisma-public/20261126000000-initial.sql"
+      && isDeepStrictEqual(capability.prerequisites, { platform: { minInclusive: "0.1.8",
+        maxExclusive: capability.version === "0.2.6" ? "0.1.11" : "0.1.10" }, cores: [] }),
       "公共 AI 数据包的新装迁移、来源材料或前置不一致");
   } else {
     requireEvidence(capability.data.migrations.every(item => /^prisma\/migrations\/[^/]+\/migration\.sql$/u.test(item.file)),
@@ -148,7 +151,10 @@ function verifyAiData(capability, context, files, digests) {
 }
 
 function verifyMcpData(capability, files, digests) {
-  requireEvidence(["0.1.0", "0.1.1", "0.1.2"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
+  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
+  if (capability.version !== "0.1.0") requireEvidence(isDeepStrictEqual(capability.prerequisites,
+    { platform: { minInclusive: "0.1.9", maxExclusive: capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
+  "MCP 数据包公共数据前置与发行版本不一致");
   const material = verifyCapabilityFiles(capability, files, digests, "prisma/schema.prisma", "MCP");
   verifyCapabilityExports(material, ["data-capability", "mysql-data"], "import", "MCP");
   requireEvidence(material.metadata.exports?.["./data-contribution.json"] === `./${MCP_MANIFEST}`, "MCP 缺少正式包内数据清单出口");
@@ -216,8 +222,9 @@ function verifyDeployment(files, deployment, lock, capabilities, digests, phased
       sha256: "11954e36e6553b70d8613d5b4f00f44f7a2bb3abbf16b758919a331e87e4d86b", source: lock.cores[0].manifest.source };
     const prerequisites = { core: { version: { minInclusive: "0.1.0", maxExclusive: "0.1.2" },
       migration: { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } },
-      capability: { id: "ai-native", version: ai.version === "0.2.4"
-        ? { minInclusive: "0.2.4", maxExclusive: "0.2.5" } : ai.version === "0.2.2"
+      capability: { id: "ai-native", version: ai.version === "0.2.6"
+        ? { minInclusive: "0.2.6", maxExclusive: "0.2.7" } : ai.version === "0.2.4"
+          ? { minInclusive: "0.2.4", maxExclusive: "0.2.5" } : ai.version === "0.2.2"
           ? { minInclusive: "0.2.2", maxExclusive: "0.2.3" } : { minInclusive: "0.2.0", maxExclusive: "0.2.1" },
       migration: { id: ai.data.migrations[0].id, sha256: ai.data.migrations[0].sha256 } } };
     requireEvidence(phased.postCapability?.length === 1 && isDeepStrictEqual(post, { coreId: "rental", migration, prerequisites })
@@ -427,7 +434,7 @@ function verifyPreparedRental(files, expectedContextSha256, { requireFixedBuild 
         ...(freshAi ? { aiDataSha256: context.aiDataSha256 } : {}) }), "正式两阶段原归档摘要不一致");
   }
   if (freshAi) {
-    requireEvidence(["0.2.0", "0.2.2", "0.2.4"].includes(capabilities[0].version)
+    requireEvidence(["0.2.0", "0.2.2", "0.2.4", "0.2.6"].includes(capabilities[0].version)
       && isDeepStrictEqual(capabilities[0].source, platform), "公共保留的数据发行须与底座同源");
     verifyPublicSdk(files, source, context, "publicRetention", false);
     verifyPublicSdk(files, source, context, "publicAiDataSdk", true);

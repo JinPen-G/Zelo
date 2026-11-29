@@ -69,7 +69,11 @@ jobs:
           npm run build -w @rental-os/core-contracts
           node -e 'const fs=require("node:fs"); fs.writeFileSync(process.argv[1],JSON.stringify(require("./platform.source.json").source),{flag:"wx"});' "$task/platform-identity.json"
           node packages/core-contracts/dist/create.js --workspace . --target packages/ci-notes-core --id ci-notes --package @starter/ci-notes \
-            --platform-source "$task/platform-identity.json"
+            --platform-source "$task/platform-identity.json" --plan > "$task/core-create-plan.json"
+          test ! -e packages/ci-notes-core
+          plan=$(node -p "require(process.argv[1]).fingerprint" "$task/core-create-plan.json")
+          node packages/core-contracts/dist/create.js --workspace . --target packages/ci-notes-core --id ci-notes --package @starter/ci-notes \
+            --platform-source "$task/platform-identity.json" --expect-plan "$plan"
           before=$(sha256sum packages/ci-notes-core/core.scaffold.json)
           if node packages/core-contracts/dist/create.js --workspace . --target packages/ci-notes-core --id ci-notes --package @starter/ci-notes \
             --platform-source "$task/platform-identity.json" 2> "$task/repeat.log"; then exit 1; fi
@@ -470,7 +474,7 @@ jobs:
             await core('tenant-grants', saas.token, { tenantId, state: 'enabled', expectedRevision: 0, operationId: randomUUID() });
             await core('member-assignments', admin.token, { userId: tenant.admin.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
             await core('bindings', admin.token, { expectedRevision: 0, operationId: randomUUID() });
-            const permissions = ['read', 'create', 'assign', 'start', 'close'].map(action => 'example-tickets:ticket:' + action);
+            const permissions = ['read', 'create', 'assign', 'categorize', 'start', 'close'].map(action => 'example-tickets:ticket:' + action);
             const role = await request('/api/platform/roles', admin.token, { code: 'AI_TICKETS', name: '工单任务成员', scope: 'operator',
               enabledBusinessScopes: [], permissions, dataScope: 'own', isActive: true }, 201);
             assert(!role.permissions.includes('*')); assert.equal(role.fixedAllPermissions, false);
@@ -530,6 +534,23 @@ jobs:
             assert.equal(publication.policy.revision, 1);
             await ai('publish', actor.token, { operationId: randomUUID(), expectedRevision: 1, enabled: true, expiresAt: publication.policy.expiresAt, limits }, 403);
             assert.equal((await ai('status', actor.token, { ticketId: first.id })).state, 'available');
+            stage = 'development-input-and-read-only-facts';
+            const { validateTicketsAiInput, TICKETS_START_DEVELOPMENT } = runtimeRequire('@rental-os/example-tickets-core/ai-http');
+            const { reviewAiToolDevelopmentChange } = runtimeRequire('@rental-os/core-contracts/development-ai');
+            const invalid = validateTicketsAiInput({ operationId: randomUUID(), ticketId: first.id, expectedRevision: '2', secret: 'never-return-this' });
+            assert.equal(invalid.valid, false); assert(invalid.issues.some(item => item.field === 'expectedRevision' && item.code === 'type'));
+            assert(!JSON.stringify(invalid).includes('never-return-this')); assert(!JSON.stringify(invalid).includes('secret'));
+            assert.equal(reviewAiToolDevelopmentChange(TICKETS_START_DEVELOPMENT, { ...TICKETS_START_DEVELOPMENT, effect: 'read' }).state, 'version_conflict');
+            const readDatabase = new PrismaClient();
+            const unchangedObjects = async () => ({ tasks: await readDatabase.aiTask.findMany({ where: { ownerId: user.id, ownerKind: 'USER' }, orderBy: { id: 'asc' } }),
+              proposals: await readDatabase.aiProposal.findMany({ where: { task: { ownerId: user.id, ownerKind: 'USER' } }, orderBy: { id: 'asc' } }),
+              ticket: await request(api + '/tickets/' + first.id, actor.token) });
+            try {
+              const beforeFacts = await unchangedObjects();
+              const facts = await ai('readFacts', actor.token, { operationId: randomUUID(), ticketId: first.id, expectedRevision: first.revision });
+              assert.equal(facts.persisted, false); assert.equal(facts.executionGranted, false); assert.equal(facts.original.fact.id, first.id);
+              assert.deepEqual(await unchangedObjects(), beforeFacts, '只读事实不得创建Task/批准或改变业务对象');
+            } finally { await readDatabase.$disconnect(); }
             const start = async ticket => {
               const binding = await ai('prepareInput', actor.token, { operationId: randomUUID(), ticketId: ticket.id, expectedRevision: ticket.revision });
               const created = await ai('createTask', actor.token, { inputRef: binding.source.recordId });
@@ -541,6 +562,16 @@ jobs:
               assert.equal(decision.status, 'CONFIRMED');
               assert.equal((await request(api + '/tickets/' + ticket.id, actor.token)).state, 'open');
               const before = await ai('result', actor.token, { taskId: command.taskId });
+              if (ticket.id === first.id) {
+                await readDatabase.$connect();
+                try {
+                  const unchanged = await unchangedObjects(), priorDecision = await ai('approval', actor.token, { taskId: command.taskId });
+                  await ai('readFacts', actor.token, binding.original.command);
+                  assert.deepEqual(await unchangedObjects(), unchanged);
+                  assert.deepEqual(await ai('approval', actor.token, { taskId: command.taskId }), priorDecision);
+                  assert.deepEqual(await ai('result', actor.token, { taskId: command.taskId }), before);
+                } finally { await readDatabase.$disconnect(); }
+              }
               return { binding, command: { ...command, expectedRevision: before.taskRevision } };
             };
             stage = 'approval-to-business-receipt';
@@ -551,9 +582,21 @@ jobs:
             assert.equal(original.originalReceipt.operationId, firstTask.binding.original.command.operationId);
             assert.equal(original.originalReceipt.ticket.state, 'in_progress'); assert.equal(original.originalReceipt.ticket.revision, 3);
             assert.deepEqual(await ai('result', actor.token, { taskId: firstTask.command.taskId }), original);
+            stage = 'authorized-task-observation';
+            const observed = await ai('taskList', actor.token, { createdFrom: new Date(Date.now() - 3600000).toISOString(), limit: 20 });
+            assert(observed.items.some(item => item.taskId === firstTask.command.taskId));
+            const events = await ai('taskEvents', actor.token, { taskId: firstTask.command.taskId, after: '0', limit: 30 });
+            assert.equal(events.taskId, firstTask.command.taskId); assert(Array.isArray(events.events) && events.events.length > 0);
+            const diagnosis = await ai('taskDiagnostics', actor.token, { taskId: firstTask.command.taskId });
+            assert.equal(diagnosis.projection.audience, 'authorized_object'); assert.equal(diagnosis.projection.executionGranted, false);
+            assert(diagnosis.observations.length > 0 && diagnosis.observations.every(row => /^d1_[a-f0-9]{64}$/.test(row.correlationId) && row.parentId === null));
+            assert(!JSON.stringify(diagnosis).includes(first.id) && !JSON.stringify(diagnosis).includes(firstTask.command.taskId));
+            assert.deepEqual(await ai('result', actor.token, { taskId: firstTask.command.taskId }), original, '轨迹观察不得重置累计资源或执行原动作');
             stage = 'basis-change-refusal';
             const staleTicket = await ticket('批准依据变化'), staleTask = await start(staleTicket);
-            const changed = await request(api + `/tickets/${staleTicket.id}/assign`, actor.token, { operationId: randomUUID(), expectedRevision: staleTicket.revision, assigneeId: user.id });
+            const changed = await request(api + `/tickets/${staleTicket.id}/categorize`, actor.token, { operationId: randomUUID(), expectedRevision: staleTicket.revision, category: 'maintenance' });
+            assert.equal(changed.ticket.category, 'maintenance');
+            assert.equal((await request(api + '/tickets/' + staleTicket.id, actor.token)).category, 'maintenance');
             await ai('execute', actor.token, staleTask.command, 403);
             assert.equal((await request(api + '/tickets/' + staleTicket.id, actor.token)).revision, changed.ticket.revision);
             assert.equal((await request(api + '/operations/' + staleTask.binding.original.command.operationId, actor.token)).status, 'unavailable');
@@ -675,7 +718,11 @@ jobs:
               headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + state.token }, body: JSON.stringify({ taskId: state.limited.journal.taskId }) });
             assert.equal(unchanged.status, 200); assert.deepEqual((await unchanged.json()).data, state.limited.original);
             await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.ticketId });
-            await text('页面批准与执行'); await click('准备开始处理'); await text('原工单已读取'); await click('创建工单任务');
+            await text('页面批准与执行');
+            const disclosure = await waitFor(() => dom('return document.querySelector("[data-tickets-ai-debug] summary")'), '工具接入调试');
+            await driver(`${session}/element/${disclosure['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
+            await click('仅校验输入'); await text('输入校验通过'); await click('只读当前事实'); await text('这次只读结果不占用操作键');
+            await click('准备开始处理'); await text('原工单已读取'); await click('创建工单任务');
             await click('准备批准提案'); await text('批准内容：开始处理'); await text('来自原工单的批准事实');
             await click('批准原提案'); await text('确认以上工单、版本与开始处理动作？');
             writeFileSync(resolve(root, 'tickets-ai-approval.png'), Buffer.from(await driver(session + '/screenshot'), 'base64'));
@@ -690,6 +737,11 @@ jobs:
             await driver(session + '/refresh', {}); await text('工单已开始处理');
             assert.equal((await detail()).revision, 3);
             writeFileSync(resolve(root, 'tickets-ai-result.png'), Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/ai-tasks' });
+            await click('查询本人任务'); await text('当前页按最近更新时间排列');
+            await click('读取轨迹与原结果'); await text('原任务轨迹'); await text('原任务成本与资源');
+            await click('读取本任务脱敏诊断'); await text('仅本进程有限观察');
+            assert.equal((await detail()).revision, 3, '页面观察不能再次执行');
             console.log('Chrome真实页面：登录、事实准备、任务、原提案、人类批准、明确执行、原收据与刷新回读通过；同库工单修订保持3');
           } catch (error) {
             try { console.error(redact(await dom('return document.body.innerText'))); } catch {}

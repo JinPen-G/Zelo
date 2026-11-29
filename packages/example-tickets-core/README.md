@@ -14,6 +14,7 @@
 | `statusCounts` | 当前可见全部工单的total及open/in_progress/closed计数，沿read/read.all范围；不受列表分页、标题和状态筛选影响 |
 | `create` | 标题必填、说明可空；初始open、修订1、创建者取可信主体 |
 | `assign` | 管理者分派open工单；受派者须已是本租户可使用Core的成员 |
+| `categorize` | 精确categorize权限修改open工单分类；允许support、maintenance或明确null，修订、原收据与审计同事务 |
 | `start` | 已分派的open工单变为in_progress；当前受派者或获权管理者执行 |
 | `close` | in_progress变为closed；当前受派者或获权管理者执行，首版不提供重开 |
 
@@ -69,7 +70,21 @@ authority返回的`revalidate()`在提交前复核同一原会话/订阅等期�
 
 宿主把该函数传给[原迁移账读取器](../core-host/README.md#读取原迁移账与实际结构)的本Core `readPhysical`，同时提供已登记的Prisma迁移名称。独立工单及双Core宿主消费这一适配，完成收据与物理观察分别核对；未完/缺失/错误迁移都不能据此开放业务，包校验不代替真实数据库观察。
 
-## 构建与打包
+<a id="development-example"></a>
+
+## 公开小扩展：分类字段、页面、权限与可选 AI
+
+当前包候选 `0.3.0` 用“工单分类”演示完整扩展；此前发行及 SQL 原字节保持。普通/内置 AI 数据候选为 `0.2.0`，MCP 数据候选为 `0.2.1`。迁移链分别为 `001 → 003` 与 `001 → 002 → 003`；所选宿主仍沿原完整包/锁和迁移账验证，不能只改数据库版本字符串。旧绑定的可读范围只声明兼容，不代替新物理结构就绪。
+
+1. 从完整固定公开 Zelo 提交读取[合同](src/contracts.ts)、[HTTP](src/http.ts)、[业务服务](src/service.ts)、[MySQL参加者](src/mysql.ts)、[后台](admin/index.tsx)和[清单](src/manifest.ts)。不需要私有资料或维护者环境。先用[同源能力索引和变更计划](../core-contracts/README.md#编程-agent-的同源变更计划和-ai-输入校验)列出来源、受影响消费者及缺项；计划不代表运行兼容或授权。
+2. `TicketCategorySchema` 为字段唯一来源，`CategorizeTicketSchema` 复用原操作键、对象 ID 和修订。当前记录明确 `null` 表示未分类；旧收据未带字段时仍保持缺失。`categorize` 仅改变 open 工单，精确权限 `example-tickets:ticket:categorize` 必须显式给当前角色，不授予默认角色或通配符。没有该权限时服务端拒绝，页面不提供保存。
+3. 仅追加 [003-ticket-category.sql](migrations/003-ticket-category.sql)。原001/002不改，历史包和来源摘要不扩写。通过正式部署准备器组合所选包，按[宿主步骤](../../apps/example-tickets-api/README.md)在获准的独占数据库迁移，再重新绑定/读回原版本；不要在生产库手工补列。新实现需要category真实列，未迁移时保持不可用。新候选回退须先核旧实现能否接受新结构，不能删除迁移账冒充回滚。
+4. 页面复用 `useCoreForm`、`SaveButton` 与原操作恢复。分类修改走同源HTTP，写请求不自动重发，结果不明先读原收据；字段保存、刷新与后续详情均读实际持久值。公共数据、根宿主和其他Core不需要理解分类枚举。
+5. 可选AI从原工单事实获得分类，准备和人类批准都显示该事实；模型/客户端不能凭此扩展权限。分类改动使修订与事实摘要前进，旧批准执行应拒绝。历史原输入/收据不补造category；旧输入已不匹配当前事实时保留原键、读原结果，新任务须明确重新准备。工具码/版本仍精确绑定原开始动作，不因字段扩展自动重发 unknown。[分层调试与版本检查](examples/ai-integration/README.md#工具接入调试)
+
+仅需普通工单时构建/安装普通包即可；内置AI与MCP继续显式单独选装，不为分类字段强制模型、AI数据或凭据。正式打包会核每个追加迁移摘要、metadata版本、公开说明和入口字节。现有 [Core CI](../../.github/workflows/zelo-core-starter-ci.yml) 在公开归档上核生成计划、同库分类读写、批准失效及真实页面；类型/离线与该实际 CI 证据分别记录。
+
+## 构建与打包入口
 
 准备仓库锁文件对应依赖后，单独构建此Core。
 
@@ -105,9 +120,9 @@ npm run pack:core -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> 
 
 独立发行目录可从Node专用 `@rental-os/example-tickets-core/package` 使用packTicketsPackage，显式提供自己的编译目录、Core/底座来源及固定公开接入README原文。公开手册内容仍通过旧参数名`platformTask`传入，保持已有程序调用兼容。它只读声明文件并返回标准包字节，调用者负责在该来源版本构建后写一个新文件；标准包格式、检查和安装仍复用公共出口，不做第二套解压/安装器。
 
-自 `0.1.2` 起，打包时核对 npm 包名及版本与生成清单的发行身份。遇到版本不一致，先同步 [package.json](package.json) 与 [Core 版本](src/contracts.ts)，再从同一固定来源重建并打包。沿用已登记的旧包作为升级起点，候选继续使用数据版本 `0.1.0` 和原迁移，原绑定与收据按当前权限回读。
+自 `0.1.2` 起，打包时核对 npm 包名及版本与生成清单的发行身份。遇到版本不一致，先同步 [package.json](package.json) 与 [Core 版本](src/contracts.ts)，再从同一固定来源重建并打包。沿用已登记的旧包作为升级起点，当前候选的数据版本及新增迁移见[公开小扩展](#development-example)；原绑定与收据按当前权限回读。
 
-当前源码候选 `0.2.0` 增加原事务参加者与精确动作收据读取，供选装AI复用普通业务；普通HTTP和业务状态规则保持，数据版本仍为 `0.1.0`。包内默认入口不导入AI/MCP。[同事务批准执行参加者](examples/ai-integration/tickets-start.mts)已接入显式AI宿主，完整运行验收尚未通过。独立tenant MCP宿主已取得[真实OAuth与持久读取证据](examples/ai-integration/README.md#必要验证与边界)，不能以MCP通过代替内置AI验收。
+此前源码候选 `0.2.0` 加入原事务参加者与精确动作收据读取，供选装AI复用普通业务。当前 `0.3.0` 在同一业务入口增加分类与开发观察，包内默认入口不导入AI/MCP。[同事务批准执行参加者](examples/ai-integration/tickets-start.mts)沿已合基线`df0308ae33d8a66cc09b688a9fcb5f3c54301a02`；新候选仍须取得自身完整组合验证，不能沿用基线绿色结果代替新增行为验收。内置AI与tenant MCP的来源和边界见[必要验证](examples/ai-integration/README.md#必要验证与边界)。
 
 底座兼容沿用 `0.1.6` 的 `>=0.1.10 <0.4.0`，包含同一公共合同、授权和原迁移的0.3系列；公共Core合同为 `>=0.1.0 <0.2.0`，当前协议为 `0.1.1`。两个示范宿主精确引用当前候选，含Core部署使用自己的数据计划。候选尚未发布；历史资产、Tag、清单、迁移与收据不修改，0.4及以后另行核定。
 
@@ -119,7 +134,7 @@ npm run pack:core -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> 
 
 ## HTTP 与 API 文档
 
-宿主从 `@rental-os/example-tickets-core/nest`导入`TicketsHttpModule.register(service, principalAccessor)`，或用 `registerFactory` 消费公共宿主导出的同一服务；`principalAccessor.current()`仅从原Guard/ALS当前身份取值。[独立API组合](../../apps/example-tickets-api/src/assembly.ts)按同一贡献登记九条工单政策到公共Guard目录，原Rental宿主是否选择本Core由自身组合决定。[HTTP合同](src/http.ts)同时生成政策与API资料。
+宿主从 `@rental-os/example-tickets-core/nest`导入`TicketsHttpModule.register(service, principalAccessor)`，或用 `registerFactory` 消费公共宿主导出的同一服务；`principalAccessor.current()`仅从原Guard/ALS当前身份取值。[独立API组合](../../apps/example-tickets-api/src/assembly.ts)按同一贡献登记工单政策到公共Guard目录，原Rental宿主是否选择本Core由自身组合决定。[HTTP合同](src/http.ts)同时生成政策与API资料。
 
 | 方法与路径 | 业务权限 | 输入与返回 |
 | --- | --- | --- |
@@ -131,6 +146,7 @@ npm run pack:core -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> 
 | `GET /api/cores/example-tickets/operations/{operationId}` | 同上 | 本人的原操作键；recorded原收据或unavailable |
 | `POST /api/cores/example-tickets/tickets` | `example-tickets:ticket:create` | operationId/subject/description；原操作收据 |
 | `POST .../tickets/{ticketId}/assign` | `example-tickets:ticket:assign` | operationId/expectedRevision/assigneeId；原操作收据 |
+| `POST .../tickets/{ticketId}/categorize` | `example-tickets:ticket:categorize` | operationId/expectedRevision/category；仅open状态可改分类，返回原操作收据 |
 | `POST .../tickets/{ticketId}/start` | `example-tickets:ticket:start` | operationId/expectedRevision；原操作收据 |
 | `POST .../tickets/{ticketId}/close` | `example-tickets:ticket:close` | operationId/expectedRevision；原操作收据 |
 

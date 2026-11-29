@@ -3,6 +3,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { PlatformAuthService, PlatformPrincipalAuthority, SecretBox, SubscriptionService } from '@rental-os/platform-server';
 import { type GatewayCapacityPort } from '@rental-os/platform-server/ai-gateway';
+import type { PlatformDiagnosticRecorder } from '@rental-os/platform-server/diagnostics';
 import type { AiPublicWorkCenterOperation } from '@rental-os/platform-contracts/ai-work-center';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { createPublicTenantTaskAuthority } from '../public-tenant-task-authority';
@@ -25,7 +26,9 @@ import { CALL_PRICE_VERSION, SCENE, SCENE_VERSION, WorkCenterUnknownError, confl
 import { workCenterInput, workCenterOutput } from './contract';
 
 export type WorkCenterRequest = { headers: { authorization?: unknown } };
-export type WorkCenterHost = { db: PrismaClient; assertDataAvailable(db: Pick<Tx, '$queryRaw'>): Promise<void> };
+export type WorkCenterHost = { db: PrismaClient; assertDataAvailable(db: Pick<Tx, '$queryRaw'>): Promise<void>;
+  /** Same host instance; absent observers never create their own sampler. */
+  recorder?: PlatformDiagnosticRecorder };
 type Dependencies = WorkCenterHost & {
   auth: Pick<PlatformAuthService, 'resolveAccessContext'>;
   principals: Pick<PlatformPrincipalAuthority<Tx>, 'lock'>;
@@ -70,7 +73,8 @@ export function createPublicAiWorkCenterRequests(dependencies: Dependencies): Wo
           const context = await authority.identities.resolve(), { row } = await conversations.readOriginal(inputRef, db);
           return { context, sceneCode, sceneVersion: SCENE_VERSION, inputRef: row.id, inputRevision: row.revision, inputHash: row.contentHash };
         } } });
-      const results = createWorkCenterResultReaders({ db, authority, taskAuthority, conversations, diagnostic, tasks });
+      const results = createWorkCenterResultReaders({ db, authority, taskAuthority, conversations, diagnostic, tasks, clock,
+        recorder: dependencies.recorder });
       const publication = new WorkCenterPublication(db, conversations, clock);
 
       const createTask = async (write: boolean) => {
@@ -140,6 +144,7 @@ export function createPublicAiWorkCenterRequests(dependencies: Dependencies): Wo
         createTask: () => createTask(true),
         taskCreation: () => createTask(false),
         snapshot: () => results.snapshot({ taskId: command.taskId, runId: command.runId }),
+        diagnostics: () => results.diagnostics({ taskId: command.taskId, runId: command.runId }),
         start: () => start(false),
         reconcile: () => start(true),
         result: () => results.result({ taskId: command.taskId, resultId: command.resultId }),

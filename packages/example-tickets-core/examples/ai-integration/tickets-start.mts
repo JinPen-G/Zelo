@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ChangeTicketStateSchema, TicketSchema, TicketIdSchema, type TicketsService, type TicketExecutionRequest } from "@rental-os/example-tickets-core";
-import { TicketsStartOriginalSchema, TicketsStartBindingDataSchema } from "@rental-os/example-tickets-core/ai-http";
+import { TicketsStartOriginalSchema, TicketsStartBindingDataSchema, TicketsStartOutputSchema, TICKETS_START_TOOL } from "@rental-os/example-tickets-core/ai-http";
 import { AI_PROPOSAL_DRAFT_VERSION, type AiProposalPayloadDraft } from "@rental-os/platform-contracts";
 import { requestFingerprint as hash } from "@rental-os/platform-contracts/request-fingerprint";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
@@ -16,7 +16,7 @@ import type { createPublicTenantTaskAuthority } from "@rental-os/ai-native-serve
 import { aiTaskAccessFromContext } from "@rental-os/ai-native-server/runtime/public-rental-adapter-ports";
 
 type Tx = Prisma.TransactionClient;
-export const TICKETS_START_TOOL = Object.freeze({ code: "example-tickets.ticket.start", version: "1", scene: "example-tickets.start" });
+export { TICKETS_START_TOOL } from "@rental-os/example-tickets-core/ai-http";
 export { TicketsStartOriginalSchema } from "@rental-os/example-tickets-core/ai-http";
 export type TicketsStartOriginal = z.infer<typeof TicketsStartOriginalSchema>;
 export const TicketsStartBindingSchema = TicketsStartBindingDataSchema
@@ -197,7 +197,7 @@ export function createTicketsStartExecutor(input: {
         await effect.replay(fixed, originalResult);
         await input.database.$transaction(tx => verifyBusiness(tx, fixed, true), { isolationLevel: "ReadCommitted", maxWait: 2500, timeout: 15000 });
         current(signal);
-        return { kind: "succeeded" as const, payload: { operationId: originalResult, ticketId: fixed.original.command.ticketId, replayed: true } };
+        return { kind: "succeeded" as const, payload: TicketsStartOutputSchema.parse({ operationId: originalResult, ticketId: fixed.original.command.ticketId, replayed: true }) };
       }
       let callbackCompleted = false;
       try {
@@ -220,7 +220,7 @@ export function createTicketsStartExecutor(input: {
         // 同原批准/收据再观察当前权限；已提交但失去交付权时只交unknown元数据。
         await effect.replay(fixed, receipt.operationId);
         current(signal);
-        return { kind: "succeeded" as const, payload: { operationId: receipt.operationId, ticketId: receipt.ticket.id, replayed: false } };
+        return { kind: "succeeded" as const, payload: TicketsStartOutputSchema.parse({ operationId: receipt.operationId, ticketId: receipt.ticket.id, replayed: false }) };
       } catch (error) {
         if (!callbackCompleted && !signal.aborted) throw error;
         // COMMIT回包、交付或取消不能证明回滚。原Runner持久保留unknown，不能自动再调start。

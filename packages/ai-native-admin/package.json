@@ -8,6 +8,7 @@
   "exports": {
     "./host": "./src/host.tsx",
     "./work-center": "./src/public-work-center.tsx",
+    "./model-change": "./src/tenant-model-settings/model-change.ts",
     "./platform-model-settings/public-application": "./src/public-platform-application.tsx",
     "./tenant-model-settings/public-application": "./src/public-tenant-application.tsx",
     "./source/platform-model-settings/platformAiSettings": "./src/platform-model-settings/platformAiSettings.ts",
@@ -22,6 +23,7 @@
     "src/tenant-model-settings/AiServiceSettingsCard.tsx", "src/tenant-model-settings/ai-service-settings-model.ts",
     "src/tenant-model-settings/aiModelSettings.ts", "src/tenant-model-settings/model-settings-session.ts",
     "src/tenant-model-settings/settings-save-session.ts",
+    "src/tenant-model-settings/model-change.ts", "src/tenant-model-settings/TenantModelEvidence.tsx",
     "src/platform-model-settings/PlatformCapabilityObservation.tsx", "src/platform-model-settings/PlatformModelSettingsView.tsx",
     "src/platform-model-settings/model-runtime.ts", "src/platform-model-settings/platform-model-settings-session.ts",
     "src/platform-model-settings/platformAiSettings.ts", "src/platform-model-settings/request.ts",
