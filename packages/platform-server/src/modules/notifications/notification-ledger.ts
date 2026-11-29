@@ -175,9 +175,10 @@ export class NotificationLedgerApplication {
 
   async listNotificationLogs() {
     if (this.participants.usePersistentStorage()) {
-      return this.participants.storage.listNotificationLogs(requireRequestTenantId());
+      return (await this.participants.storage.listNotificationLogs(requireRequestTenantId()))
+        .filter(row => row.templateCode !== "automation-in-app-1");
     }
-    return [...this.memoryNotificationLogsForTenant(requireRequestTenantId())];
+    return this.memoryNotificationLogsForTenant(requireRequestTenantId()).filter(row => row.templateCode !== "automation-in-app-1");
   }
 
   async sendMockNotification(input: SendMockNotificationRequest) {
@@ -343,7 +344,8 @@ export class NotificationLedgerRepository {
       orderBy: { createdAt: "desc" },
       take: 80
     });
-    return rows.map(toNotificationLogSummary);
+    // 自动化站内内容只从当前收件人和原对象ACL的专用inbox读取。
+    return rows.filter(row => row.templateCode !== "automation-in-app-1").map(toNotificationLogSummary);
   }
 
   async recordNotification(

@@ -26,6 +26,7 @@ const AI_RELEASES = new Map([
   ["0.2.2", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
   ["0.2.4", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
   ["0.2.6", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
+  ["0.2.8", { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }],
 ]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
@@ -136,13 +137,13 @@ function verifyAiData(capability, context, files, digests) {
   const material = verifyCapabilityFiles(capability, files, digests, variant.schema, "AI",
     context.ledgerVersion === 2 ? "public-ai-data/" : CAPABILITY_ROOTS["ai-native"]);
   verifyCapabilityExports(material, variant.entries, "default", "AI");
-  if (["0.2.0", "0.2.2", "0.2.4", "0.2.6"].includes(capability.version)) {
+  if (["0.2.0", "0.2.2", "0.2.4", "0.2.6", "0.2.8"].includes(capability.version)) {
     const [initial] = capability.data.migrations;
     requireEvidence(material.declared.size === 12 && material.declared.has("prisma-public/provenance.json")
       && capability.data.migrations.length === 1 && initial.id === "ai-native.20261126000000-public-initial"
       && initial.file === "prisma-public/20261126000000-initial.sql"
       && isDeepStrictEqual(capability.prerequisites, { platform: { minInclusive: "0.1.8",
-        maxExclusive: capability.version === "0.2.6" ? "0.1.11" : "0.1.10" }, cores: [] }),
+        maxExclusive: capability.version === "0.2.8" ? "0.1.12" : capability.version === "0.2.6" ? "0.1.11" : "0.1.10" }, cores: [] }),
       "公共 AI 数据包的新装迁移、来源材料或前置不一致");
   } else {
     requireEvidence(capability.data.migrations.every(item => /^prisma\/migrations\/[^/]+\/migration\.sql$/u.test(item.file)),
@@ -151,9 +152,10 @@ function verifyAiData(capability, context, files, digests) {
 }
 
 function verifyMcpData(capability, files, digests) {
-  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
+  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
   if (capability.version !== "0.1.0") requireEvidence(isDeepStrictEqual(capability.prerequisites,
-    { platform: { minInclusive: "0.1.9", maxExclusive: capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
+    { platform: { minInclusive: "0.1.9",
+      maxExclusive: capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
   "MCP 数据包公共数据前置与发行版本不一致");
   const material = verifyCapabilityFiles(capability, files, digests, "prisma/schema.prisma", "MCP");
   verifyCapabilityExports(material, ["data-capability", "mysql-data"], "import", "MCP");

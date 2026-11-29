@@ -1,0 +1,126 @@
+/** 原业务提交中的可靠事件登记与原收据游标交接。只接受宿主静态登记的业务权威，不开放任意HTTP发事件。
+ * 同一tenant先锁原主体/租户，再写业务与本模块；任一失败须由原事务整体回滚。 */
+import { createHash } from "node:crypto";
+import { parseRegisteredCoreEvent, type CoreEventEnvelope, type CoreEventRegistry } from "@rental-os/core-contracts/events";
+import { coreObjectKey } from "@rental-os/core-contracts";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import type { PlatformEventState } from "@rental-os/platform-contracts/events";
+import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
+import { AUTOMATION_POLICY, assertAutomationTransaction, lockAutomationTenant, parseAutomationJson,
+  type AutomationTransaction, type StoredAutomationEvent, type StoredAutomationRuleVersion } from "./store";
+
+export interface AutomationEventCommitAuthority<Tx extends AutomationTransaction> {
+  /** 必须读取调用方同一原事务的正式业务事实；信封不能凭页面状态或通知日志生成。 */
+  confirm(transaction: Tx, event: Readonly<CoreEventEnvelope>, receiptReference: string | null): Promise<void>;
+}
+export interface AutomationReceiptSource<Tx extends AutomationTransaction> {
+  readonly coreId: string;
+  readonly sourceId: string;
+  /** 原收据源必须稳定排序/可重复读取；nextCursor只在全部事件登记同事务提交后推进。 */
+  read(transaction: Tx, tenantId: string, cursor: string | null, limit: number): Promise<{
+    items: readonly { event: CoreEventEnvelope; receiptReference: string }[];
+    nextCursor: string | null;
+  }>;
+}
+
+export class AutomationEventHandoff<Tx extends AutomationTransaction = AutomationTransaction> {
+  constructor(private readonly registry: CoreEventRegistry,
+    private readonly authorities: ReadonlyMap<string, AutomationEventCommitAuthority<Tx>>,
+    /** 有界匹配并创建原AsyncJob的参加者，必须与事件处在同一原事务。 */
+    private readonly materialize: (transaction: Tx, event: CoreEventEnvelope, version: StoredAutomationRuleVersion,
+      state: PlatformEventState) => Promise<void>, private readonly diagnostics?: PlatformDiagnosticRecorder) {}
+
+  append(transaction: Tx, input: unknown, receiptReference: string | null = null): Promise<{
+    id: string; state: PlatformEventState; duplicate: boolean;
+  }> {
+    assertAutomationTransaction(transaction);
+    const event = parseRegisteredCoreEvent(this.registry, input);
+    // 这里只观察原事务内交接耗时；是否提交仍以原事件/业务账为准，采样不是提交收据。
+    const work = () => this.appendRegistered(transaction, event, receiptReference);
+    return this.diagnostics?.policy.enabled ? this.diagnostics.measure({ kind: "event", tenantId: event.tenantId, id: event.id },
+      "automation.event.handoff", work) : work();
+  }
+  private async appendRegistered(transaction: Tx, event: CoreEventEnvelope, receiptReference: string | null): Promise<{
+    id: string; state: PlatformEventState; duplicate: boolean;
+  }> {
+    const authority = this.authorities.get(event.coreId);
+    if (!authority) throw new Error("automation_event_authority_unavailable");
+    if (receiptReference !== null && (receiptReference.length < 1 || receiptReference.length > 191))
+      throw new Error("automation_receipt_reference_invalid");
+    await lockAutomationTenant(transaction, event.tenantId);
+    await authority.confirm(transaction, event, receiptReference);
+    const fingerprint = requestFingerprint(event);
+    const existing = await transaction.$queryRaw<StoredAutomationEvent[]>`
+      SELECT * FROM automation_events WHERE tenantId=${event.tenantId} AND id=${event.id} FOR UPDATE`;
+    if (existing.length) {
+      if (existing[0].fingerprint !== fingerprint || existing[0].receiptReference !== receiptReference)
+        throw new Error("automation_event_identity_conflict");
+      return { id: event.id, state: existing[0].state, duplicate: true };
+    }
+    const clocks = await transaction.$queryRaw<Array<{ now: Date }>>`SELECT UTC_TIMESTAMP(3) AS now`;
+    const now = clocks[0].now, occurred = new Date(event.occurredAt);
+    if (occurred.getTime() > now.getTime() + 60_000
+      || occurred.getTime() < now.getTime() - AUTOMATION_POLICY.eventReplayDays * 86_400_000)
+      throw new Error("automation_event_outside_handoff_window");
+    if (event.causeEventId !== null) {
+      const causes = await transaction.$queryRaw<StoredAutomationEvent[]>`
+        SELECT * FROM automation_events WHERE tenantId=${event.tenantId} AND id=${event.causeEventId}`;
+      if (causes.length !== 1) throw new Error("automation_cause_event_missing");
+      const cause = parseAutomationJson<CoreEventEnvelope>(causes[0].envelope);
+      if (cause.rootEventId !== event.rootEventId || cause.depth + 1 !== event.depth) throw new Error("automation_event_chain_invalid");
+    }
+    const { sequence: _sequence, ...reference } = event.object;
+    const objectKey = createHash("sha256").update(JSON.stringify([coreObjectKey(reference), event.type])).digest("hex");
+    let state: PlatformEventState = "recorded";
+    if (event.object.sequence !== null) {
+      const positions = await transaction.$queryRaw<Array<{ sequenceNo: bigint | number }>>`
+        SELECT sequenceNo FROM automation_object_positions WHERE tenantId=${event.tenantId} AND objectKey=${objectKey} FOR UPDATE`;
+      const previous = positions.length ? Number(positions[0].sequenceNo) : 0;
+      state = event.object.sequence <= previous ? "late" : event.object.sequence === previous + 1 ? "recorded" : "sequence_gap";
+      if (state === "recorded") await transaction.$executeRaw`
+        INSERT INTO automation_object_positions (tenantId,objectKey,sequenceNo) VALUES (${event.tenantId},${objectKey},${event.object.sequence})
+        ON DUPLICATE KEY UPDATE sequenceNo=${event.object.sequence}`;
+    }
+    const envelope = JSON.stringify(event), replayUntil = new Date(occurred.getTime() + AUTOMATION_POLICY.eventReplayDays * 86_400_000);
+    const handoff = receiptReference === null ? "business_transaction" : "original_receipt";
+    await transaction.$executeRaw`INSERT INTO automation_events
+      (tenantId,id,coreId,eventType,eventVersion,objectKey,sequenceNo,envelope,fingerprint,handoff,receiptReference,state,occurredAt,recordedAt,replayUntil)
+      VALUES (${event.tenantId},${event.id},${event.coreId},${event.type},${event.version},${objectKey},${event.object.sequence},
+        ${envelope},${fingerprint},${handoff},${receiptReference},${state},${occurred},${now},${replayUntil})`;
+    // 租户锁下冻结此提交实际订阅的已发布版本。日后改规则不会给历史事件换动作或悄悄补订阅。
+    const versions = await transaction.$queryRaw<StoredAutomationRuleVersion[]>`
+      SELECT v.* FROM automation_rules r JOIN automation_rule_versions v
+        ON v.tenantId=r.tenantId AND v.ruleId=r.id AND v.version=r.publishedVersion
+      WHERE r.tenantId=${event.tenantId} AND r.enabled=TRUE ORDER BY r.id LIMIT 101`;
+    if (versions.length > AUTOMATION_POLICY.tenantRules) throw new Error("automation_rule_capacity");
+    for (const version of versions) {
+      const rule = parseAutomationJson<{ trigger: { kind: string; coreId?: string; type?: string; version?: number } }>(version.definition);
+      if (rule.trigger.kind === "event" && rule.trigger.coreId === event.coreId && rule.trigger.type === event.type)
+        await this.materialize(transaction, event, version, rule.trigger.version === event.version ? state : "unsupported_version");
+    }
+    return { id: event.id, state, duplicate: false };
+  }
+
+  async scanOriginalReceipts(transaction: Tx, tenantId: string, source: AutomationReceiptSource<Tx>): Promise<{ registered: number; cursor: string | null }> {
+    assertAutomationTransaction(transaction);
+    if (!/^[a-z][a-z0-9.-]{0,79}$/u.test(source.sourceId) || !this.authorities.has(source.coreId))
+      throw new Error("automation_receipt_source_not_registered");
+    await lockAutomationTenant(transaction, tenantId);
+    const stored = await transaction.$queryRaw<Array<{ cursor: string | null; revision: number }>>`
+      SELECT \`cursor\`,revision FROM automation_receipt_cursors
+      WHERE tenantId=${tenantId} AND coreId=${source.coreId} AND sourceId=${source.sourceId} FOR UPDATE`;
+    const cursor = stored[0]?.cursor ?? null;
+    const batch = await source.read(transaction, tenantId, cursor, AUTOMATION_POLICY.sourceBatch);
+    if (!Array.isArray(batch.items) || batch.items.length > AUTOMATION_POLICY.sourceBatch
+      || batch.nextCursor !== null && (typeof batch.nextCursor !== "string" || batch.nextCursor.length > 191)
+      || batch.items.length && batch.nextCursor === cursor) throw new Error("automation_receipt_batch_invalid");
+    for (const item of batch.items) {
+      if (item.event.tenantId !== tenantId || item.event.coreId !== source.coreId) throw new Error("automation_receipt_source_mismatch");
+      await this.append(transaction, item.event, item.receiptReference);
+    }
+    await transaction.$executeRaw`INSERT INTO automation_receipt_cursors (tenantId,coreId,sourceId,\`cursor\`,revision)
+      VALUES (${tenantId},${source.coreId},${source.sourceId},${batch.nextCursor},1)
+      ON DUPLICATE KEY UPDATE \`cursor\`=${batch.nextCursor},revision=revision+1`;
+    return { registered: batch.items.length, cursor: batch.nextCursor };
+  }
+}

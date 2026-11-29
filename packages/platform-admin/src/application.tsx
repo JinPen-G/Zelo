@@ -1,5 +1,5 @@
 /** 公共 Web 组合工厂，默认空Core。宿主注入登记页面，身份/权限来自原API。 */
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { AuthUser } from "@rental-os/platform-contracts";
 import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey } from "@rental-os/core-contracts";
@@ -36,8 +36,10 @@ import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, 
   hasTenantMessagingPermission } from "./features/messaging";
 
 const clientAuthorizationPath = "/settings/client-authorization";
+import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
+export interface PlatformAutomationPageContribution { automationPage?: ComponentType }
 
-function applicationPublicSections(options: PlatformAdminApplicationOptions, user: AuthUser, showOverview: boolean) {
+function applicationPublicSections(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution, user: AuthUser, showOverview: boolean) {
   const sections = publicAdminNavigation(user, showOverview, Boolean(options.platformAiPage), options.saasPages, Boolean(options.tenantAiPage));
   if (options.clientAuthorizationPage && canManagePublicResource(user, "tenant", "system:params:manage")) {
     let group = sections.find(section => section.key === "account-access");
@@ -48,6 +50,9 @@ function applicationPublicSections(options: PlatformAdminApplicationOptions, use
     }
     group.routes.push({ path: clientAuthorizationPath, label: "客户端授权", icon: <SafetyCertificateOutlined /> });
   }
+  if (options.automationPage && canManageAutomation(user)) sections.push({ key: "automation", label: "自动化", routes: [
+    { path: AUTOMATION_PAGE_PATH, label: "自动化" }
+  ] });
   return sections;
 }
 
@@ -201,10 +206,11 @@ function ToolsPage() {
     : <PlatformToolsPage />;
 }
 
-export function createPlatformAdminApplication(options: PlatformAdminApplicationOptions) {
+export function createPlatformAdminApplication(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution) {
   const { session } = options;
   const PlatformAiPage = options.platformAiPage;
   const TenantAiPage = options.tenantAiPage;
+  const AutomationPage = options.automationPage;
   const invitationApi = createOperatorInvitationApi(session.apiBaseURL);
   const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, children: [
   { path: "/login", element: <SignIn /> },
@@ -214,6 +220,7 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
   { element: <ProtectedLayout />, children: [
     { path: "/", element: <Home /> }, { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
+    ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <TenantSetting appearance /> },
     { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <TenantSetting appearance /> },
@@ -300,12 +307,20 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
       return url.pathname === "/agent" ? url.pathname + url.search + url.hash : null;
     } catch { return null; }
   };
+  const automationLocation = (href: string) => {
+    const state = session.getSnapshot();
+    if (!AutomationPage || !state.sessionVerified || !canManageAutomation(state.user) || !href.startsWith("/") || href.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(href)) return null;
+    try { const url = new URL(href, "https://platform.invalid");
+      return /^\/settings\/automation(?:\/new|\/rules\/rule_[a-f0-9-]{36}|\/executions\/auto_[a-f0-9-]{36})?$/u.test(url.pathname)
+        ? url.pathname + url.search + url.hash : null;
+    } catch { return null; }
+  };
   const publicAccess = {
-    canAccess: (route: { path: string }) => agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
+    canAccess: (route: { path: string }) => automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
       ? canClientAuthorization() : navigation.canAccess(route)),
-    resolve: (href: string) => agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
+    resolve: (href: string) => automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.resolve(href)),
-    originalPath: (pathname: string) => agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
+    originalPath: (pathname: string) => automationLocation(pathname) !== null ? AUTOMATION_PAGE_PATH : agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.originalPath(pathname),
   };
   function useMenuAccess() {

@@ -10,6 +10,12 @@ import { PlatformApplicationLifecycle } from "./lifecycle";
 import { createPlatformDiagnosticsOpenApi, withPlatformDiagnosticsHttpAccess,
   type PlatformHostDiagnostics } from "@rental-os/platform-server/diagnostics";
 import { publicDiagnostics } from "./diagnostics";
+import { createPlatformAutomation, PlatformAutomationModule, createPlatformAutomationOpenApi, withPlatformAutomationHttpAccess,
+  AUTOMATION_DIAGNOSTIC_OPERATIONS, PLATFORM_AUTOMATION, type PlatformHostAutomation, type AutomationCoreParticipants } from "@rental-os/platform-server/automation";
+import { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
+import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
+import type { PublicDatabaseTransaction } from "./database";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -17,15 +23,22 @@ import { publicDiagnostics } from "./diagnostics";
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-const createOpenApi = () => createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi())));
+const createOpenApi = () => createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi()))));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 export interface PlatformHostContribution {
   /** 受控宿主静态贡献；不来自请求/模型，不在运行时注册或替换Recorder。 */
   diagnosticOperations?: readonly string[];
+  /** 受信静态Core参加者；默认仅定时站内通知、worker关闭，不从HTTP或env登记执行代码。 */
+  automation?: {
+    imports?: DynamicModule["imports"];
+    inject?: import("@nestjs/common").FactoryProvider["inject"];
+    useFactory: (...dependencies: any[]) => AutomationCoreParticipants<PublicDatabaseTransaction>;
+    worker?: { enabled: boolean; intervalMs: number; onError(code: "automation_worker_unavailable"): void };
+  };
   extendHttp(access: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess;
   extendOpenApi(document: ReturnType<typeof createOpenApi>): ReturnType<typeof createOpenApi>;
-  modules(platform: DynamicModule, diagnostics: PlatformHostDiagnostics): readonly DynamicModule[];
+  modules(platform: DynamicModule, diagnostics: PlatformHostDiagnostics, automation: PlatformHostAutomation): readonly DynamicModule[];
 }
 
 function platformServer(contribution?: PlatformHostContribution) {
@@ -39,16 +52,27 @@ function platformServer(contribution?: PlatformHostContribution) {
       }) },
     coreHttpProvider: { provide: "public.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
       useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) => {
-        const access = withPlatformDiagnosticsHttpAccess(createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application)));
+        const access = withPlatformAutomationHttpAccess(withPlatformDiagnosticsHttpAccess(createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application))));
         return contribution ? contribution.extendHttp(access) : access;
       } },
     openApiDocument: contribution ? contribution.extendOpenApi(document) : document });
 }
 
 const lifecycle = { provide: APP_INTERCEPTOR, useExisting: PlatformApplicationLifecycle };
-const diagnostics = publicDiagnostics(PlatformLifecycleModule, false);
+const diagnostics = publicDiagnostics(PlatformLifecycleModule, false, AUTOMATION_DIAGNOSTIC_OPERATIONS);
+function automation(diagnosticBridge: PlatformHostDiagnostics, contribution?: PlatformHostContribution["automation"]) {
+  return PlatformAutomationModule.register({ imports: [PlatformDatabaseModule, diagnosticBridge.runtime, ...(contribution?.imports ?? [])],
+    provider: { provide: "public.automation", inject: [PlatformDatabaseClient, diagnosticBridge.recorderToken, ...(contribution?.inject ?? [])],
+      useFactory: (database: PlatformDatabaseClient, recorder: PlatformDiagnosticRecorder, ...dependencies: unknown[]) => {
+        const identities = new PlatformIdentityRepository(database);
+        const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
+          { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
+        return createPlatformAutomation({ database, identities, principals, diagnostics: recorder,
+          cores: contribution?.useFactory(...dependencies), worker: contribution?.worker });
+      } } });
+}
 
-@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http], providers: [lifecycle] })
+@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http, automation(diagnostics.bridge)], providers: [lifecycle] })
 export class PlatformAppModule {}
 
 @Module({})
@@ -56,8 +80,10 @@ class SelectedPlatformAppModule {}
 
 export function createSelectedPlatformAppModule(contribution: PlatformHostContribution): DynamicModule {
   const platform = platformServer(contribution);
-  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, contribution.diagnosticOperations);
+  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS, ...(contribution.diagnosticOperations ?? [])]);
+  const selectedAutomation = automation(selectedDiagnostics.bridge, contribution.automation);
   return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
-    ...contribution.modules(platform, selectedDiagnostics.bridge)],
+    selectedAutomation,
+    ...contribution.modules(platform, selectedDiagnostics.bridge, { runtime: selectedAutomation, token: PLATFORM_AUTOMATION })],
     providers: [lifecycle] };
 }

@@ -1,5 +1,7 @@
 # 独立公共 API 宿主
 
+公共数据候选0.1.11在原0.1.10后追加[第16份自动化迁移](prisma/migrations/20261129010000_public_automation/migration.sql)。默认和selected根挂载`/api/platform/automation`，复用原租户Auth/Guard、数据库及诊断，worker默认关闭。零Core可用定时站内通知；Core事件/动作须由受信宿主通过PlatformHostContribution.automation登记真实权威。[接入、HTTP、失败与备份恢复](../../packages/platform-server/src/modules/automation/README.md)。旧AI/MCP候选若声明`<0.1.11`仍不兼容，不应直接启用该组合。
+
 自部署维护沿[运维与恢复说明](../../scripts/ops/self-host/README.md)。在原 doctor 中显式加 `--diagnostics`，可读取当前 SaaS 维护权限下的六层状态与有界脱敏采样；详细权限、配置和缺项语义见[诊断合同说明](../../packages/platform-server/src/diagnostics/README.md)。默认及 selected 根模块均挂载该只读入口，selected 组合未提供完整安装观察时保持未检查。
 
 性能采样默认关闭，需要时设置 `PLATFORM_DIAGNOSTICS_ENABLED=true` 并重启；分层状态和当前维护权限检查一直可用。受权状态读取通过 `observeInstallationInTransaction` 复用当前主体事务，单连接池不会因诊断再次申请根事务；独立安装 CLI 继续由原 `observeInstallation` 建立原隔离级别的事务，初始化写入语义不变。

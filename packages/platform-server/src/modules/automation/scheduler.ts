@@ -1,0 +1,56 @@
+/** 定时计划与事件共用原AsyncJob执行链。计划游标、稳定触发键和实例在同一事务提交；停用不回滚旧事实。 */
+import { AutomationRuleDefinitionSchema } from "@rental-os/core-contracts/automation";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { AutomationQueue } from "./queue";
+import { dueAutomationSchedule } from "./schedule";
+import { AUTOMATION_TRANSACTION_OPTIONS, lockAutomationTenant, parseAutomationJson, readAutomationVersion,
+  type AutomationTransaction, type StoredAutomationRule } from "./store";
+
+export class AutomationScheduler<Tx extends AutomationTransaction = AutomationTransaction> {
+  constructor(private readonly queue: AutomationQueue<Tx>) {}
+  async runOnce(tenantId: string | null = null): Promise<{ examined: number; created: number }> {
+    const candidates = await this.queue.database.$transaction(async transaction => await transaction.$queryRaw<Array<{ tenantId: string; id: string }>>`
+      SELECT r.tenantId,r.id FROM automation_rules r JOIN automation_tenants t ON t.tenantId=r.tenantId
+      JOIN automation_rule_versions v ON v.tenantId=r.tenantId AND v.ruleId=r.id AND v.version=r.publishedVersion
+      WHERE r.enabled=TRUE AND t.paused=FALSE AND (${tenantId} IS NULL OR r.tenantId=${tenantId})
+        AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.trigger.kind'))='schedule'
+        AND (r.scheduleCursor IS NULL OR r.scheduleCursor<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 5 SECOND))
+      ORDER BY r.scheduleCursor,r.tenantId,r.id LIMIT 20`, AUTOMATION_TRANSACTION_OPTIONS);
+    let created = 0;
+    for (const candidate of candidates) {
+      created += await this.queue.database.$transaction(async transaction => {
+        await lockAutomationTenant(transaction, candidate.tenantId);
+        const controls = await transaction.$queryRaw<Array<{ paused: boolean | number }>>`
+          SELECT paused FROM automation_tenants WHERE tenantId=${candidate.tenantId} FOR UPDATE`;
+        if (controls[0].paused) return 0;
+        const rows = await transaction.$queryRaw<StoredAutomationRule[]>`
+          SELECT * FROM automation_rules WHERE tenantId=${candidate.tenantId} AND id=${candidate.id} FOR UPDATE`;
+        const rule = rows[0];
+        if (!rule?.enabled || rule.publishedVersion === null) return 0;
+        const version = await readAutomationVersion(transaction, rule.tenantId, rule.id, rule.publishedVersion);
+        const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
+        if (definition.trigger.kind !== "schedule") return 0;
+        const clocks = await transaction.$queryRaw<Array<{ now: Date }>>`SELECT UTC_TIMESTAMP(3) AS now`;
+        const now = clocks[0].now;
+        const due = dueAutomationSchedule(definition.trigger.schedule, (rule.scheduleCursor ?? version.publishedAt).toISOString(), now.toISOString());
+        let count = 0;
+        for (const occurrence of due.occurrences) {
+          const busy = await transaction.$queryRaw<Array<{ active: bigint | number; waiting: bigint | number }>>`
+            SELECT COALESCE(SUM(j.status IN ('running','unknown','cancel_requested')),0) AS active,
+              COALESCE(SUM(j.status IN ('queued','retry_wait','waiting_approval','manual')),0) AS waiting
+            FROM automation_executions e JOIN AsyncJob j ON j.id=e.id AND j.tenantId=e.tenantId
+            WHERE e.tenantId=${rule.tenantId} AND e.ruleId=${rule.id}`;
+          const overlaps = Number(busy[0].active) + Number(busy[0].waiting) > 0;
+          const skip = overlaps && (definition.trigger.schedule.overlap === "skip" || Number(busy[0].waiting) > 0);
+          await this.queue.enqueue(transaction, version, { eventId: null, scheduledFor: new Date(occurrence.at),
+            triggerKey: requestFingerprint({ schedule: occurrence.at, request: "original" }),
+            state: skip ? "skipped" : "queued", reason: skip ? "overlap_skipped" : "scheduled" });
+          count++;
+        }
+        await transaction.$executeRaw`UPDATE automation_rules SET scheduleCursor=${now} WHERE tenantId=${rule.tenantId} AND id=${rule.id}`;
+        return count;
+      }, AUTOMATION_TRANSACTION_OPTIONS);
+    }
+    return { examined: candidates.length, created };
+  }
+}

@@ -1,5 +1,7 @@
 # 公共异步作业台账
 
+[自动化模块](../automation/README.md)对同一AsyncJob做持久领取和原结果恢复。通用创建/单条运行/完成拒绝`automation.execute`和`comment.mention`，到期批次跳过两者，通用列表仅保留运行元数据；输入/结果从所属受权详情读取。
+
 `JobLedgerApplication` 与 `JobLedgerRepository` 提供原 AsyncJob 的列表、创建、读取、完成和手动运行编排。当前租户来自公共 ALS，数据由宿主的窄存储端口提供。业务结果、运行日志、批准及原结果恢复由宿主和业务 Core 的正式入口处理。[源码](job-ledger.ts)
 
 ## Core 接入
