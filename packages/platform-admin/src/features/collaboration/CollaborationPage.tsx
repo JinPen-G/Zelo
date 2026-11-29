@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { CollaborationMapping, CollaborationReference, CollaborationRun } from "@rental-os/core-contracts/collaboration";
+import { SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
 import { useLocale } from "../../app/locale";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
 import { ActionButton, Alert, Button, DataTableStatus, Form, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
@@ -20,7 +20,9 @@ function useCommand() {
     if (!current()) return Promise.reject(new Error("session_changed"));
     setBusy(true); setError(undefined);
     const request = action().then(async value => { if (current()) await accept?.(value); return value; })
-      .catch(error => { if (current()) setError(text("请求未完成。读取原记录核对后继续。", "The request did not finish. Read the original record before continuing.")); throw error; })
+      .catch(error => { if (current()) setError(error instanceof Error && error.message === "mapping_input_invalid"
+        ? text("请修正标出的字段；本次尚未提交。", "Correct the marked fields; this request has not been submitted.")
+        : text("请求未完成。读取原记录核对后继续。", "The request did not finish. Read the original record before continuing.")); throw error; })
       .finally(() => { pending.current = null; if (current()) setBusy(false); });
     pending.current = request; return request;
   };
@@ -61,7 +63,7 @@ function MappingPanel() {
         ? { container: { type: definition.target.containerType, id: values.targetContainer } } : {}) } satisfies CollaborationReference };
   };
   const query = async () => {
-    const values = await form.validateFields(["definition", "sourceId", "sourceRevision"]), { source, definition } = references(values);
+    const values = await form.validateFields(["definition", "sourceId", "sourceRevision", "sourceContainer"]), { source, definition } = references(values);
     const applied = { source, definitionId: definition.id, definitionVersion: definition.version };
     return { applied, result: await api.mappings(applied) };
   };
@@ -93,11 +95,24 @@ function MappingPanel() {
     return navigator.locks.request(operationKey, { mode: "exclusive" }, async () => {
       if (localStorage.getItem(operationKey)) throw new Error("original_operation_pending");
       const { source, target, definition } = references(values), operationId = crypto.randomUUID();
+      const parsed = SaveCollaborationMappingSchema.safeParse({ operationId, id: editing?.id, expectedRevision: editing?.revision ?? 0,
+        definitionId: definition.id, definitionVersion: definition.version, source, target, active: values.active, reason: values.reason });
+      if (!parsed.success) {
+        const fields: Record<string, keyof MappingFields> = { "source.objectId": "sourceId", "source.revision": "sourceRevision",
+          "source.container.id": "sourceContainer", "target.objectId": "targetId", "target.revision": "targetRevision",
+          "target.container.id": "targetContainer", reason: "reason", active: "active", definitionId: "definition" };
+        form.setFields(parsed.error.issues.map(issue => ({ name: fields[issue.path.join(".")] ?? "definition",
+          errors: [text("请按正式字段限制填写有效值，文本不能仅为空白。", "Enter a valid value within the field limits; text cannot be blank.")] })));
+        throw new Error("mapping_input_invalid");
+      }
       localStorage.setItem(operationKey, operationId); setUnknown(true);
-      return api.save({ operationId, id: editing?.id, expectedRevision: editing?.revision ?? 0, definitionId: definition.id,
-        definitionVersion: definition.version, source, target, active: values.active, reason: values.reason });
+      return api.save(parsed.data);
     });
-  }, accept);
+  }, accept).then(result => {
+    // 已处理的确定拒绝仍是保存失败，不能让原SaveButton将未保存草稿标为已保存。
+    if (result && typeof result === "object" && "state" in result && result.state === "not_submitted") throw new Error("mapping_not_submitted");
+    return result;
+  });
   const edit = (row: CollaborationMapping) => { setEditing(row); setHistory([]); setHistoryPage(undefined); form.setFieldsValue({ definition: `${row.definitionId}@${row.definitionVersion}`,
     sourceId: row.source.objectId, sourceRevision: row.source.revision, sourceContainer: row.source.container?.id,
     targetId: row.target.objectId, targetRevision: row.target.revision, targetContainer: row.target.container?.id, active: row.active, reason: "" }); };
@@ -114,11 +129,11 @@ function MappingPanel() {
           else { setMessageTone("warning"); setMessage(text("原结果仍未知，请保留当前操作。", "The original result is still unknown. Keep this operation.")); } })} />} />}
       <Form form={form} layout="vertical" initialValues={{ active: true }} disabled={command.busy}
         onFinish={values => { if (!unknown) void save(values).catch(() => undefined); }}>
-        <div className={styles.fields}><Form.Item name="definition" label={text("协作", "Collaboration")} rules={required}><Select disabled={Boolean(editing)}
+        <div className={styles.fields}><Form.Item name="definition" label={text("协作", "Collaboration")} rules={required}><Select disabled={Boolean(editing) || command.busy}
           options={choices.map(value => ({ label: `${value.title} · v${value.version}`, value: `${value.id}@${value.version}` }))} /></Form.Item>
-          <Form.Item name="sourceId" label={text("来源对象编号", "Source object ID")} rules={required}><Input disabled={Boolean(editing)} /></Form.Item>
+          <Form.Item name="sourceId" label={text("来源对象编号", "Source object ID")} rules={required}><Input disabled={Boolean(editing) || command.busy} /></Form.Item>
           <Form.Item name="sourceRevision" label={text("来源当前版本", "Current source revision")} rules={required}><Input /></Form.Item>
-          <Form.Item name="sourceContainer" label={text("来源经营空间（适用时）", "Source workspace (when applicable)")}><Input disabled={Boolean(editing)} /></Form.Item>
+          <Form.Item name="sourceContainer" label={text("来源经营空间（适用时）", "Source workspace (when applicable)")}><Input disabled={Boolean(editing) || command.busy} /></Form.Item>
           <Form.Item name="targetId" label={text("目标客户编号", "Target customer ID")} rules={required}><Input /></Form.Item>
           <Form.Item name="targetRevision" label={text("目标当前版本", "Current target revision")} rules={required}><Input /></Form.Item>
           <Form.Item name="targetContainer" label={text("目标范围（适用时）", "Target scope (when applicable)")}><Input /></Form.Item></div>
