@@ -13,6 +13,23 @@
 - `task-persistence` 复用原 Task/Run 仓储和结果读取。宿主注入当前动作权限、原输入和独立收据权威，使用与原预算账相同的 `createAiTaskTransactionBoundary()`。新建和领取受当次事务约束；原结果继续由宿主按来源和字段权限投影，读取不会启动任务。
 - `task-resource-ledger` 以同一严格事务边界维护 Task 的累计步骤数、调用数、活动耗时和输出字节。注入当前 Scope、已保存的计划上限及原计量证据。宿主须分别核新工作和原结清的权限，并在写入时复用传入事务。此出口可供 Runner 装配；Gateway 继续拥有模型金额账。
 - `task-runner-resources` 将原计划、准备、预占和计量接到 `createPersistentAiTaskRunner` 的 `plan` 与 `resources`。使用同一严格事务边界和当前请求的 `resourceScopes`，通过 `bindEffectEvidence` 绑定原计量证据。领取恢复与释放租约也使用当次 Task 事务权威。实际工具、步骤转换与唯一 Gateway 仍由宿主显式登记。
+
+公共 Runner 的根计划、准备政策及准备／执行区间交接前读取，在一次原 Native 参加者内逐次核对 scope、持有者、计划和资源来源，避免同一次观察反复开启权限事务。已有 Native 的调用继续复用该连接；旧 `nativeScope=false` 消费者保持原路径。此窗口只读，不调用持有者的 no-op 更新，不包裹预算提交、计量交接或业务／模型执行。原主体锁、逐次复权、5 秒仓储事务与原计量起点保持；观察耗时仍计入累计资源，不缓存授权或用扩大额度处理 unknown。
+
+[已保存计划的资源政策读取](src/runtime/runner/persisted-plan-resource-policy.source.ts)仍先核原准备政策、再读取获权Task元数据，随后读取计划和原资源来源。宿主可显式提供 `actions.readMetadataInTransaction(taskId, tx)`，在同一原 strict 参加者中调用当前 `bound.actionOn(tx, taskId, 'read_metadata')`。原metadata仓储保留前后权限与绑定检查，空行或查询失败也先复权。只有原仓储登记此能力、准备和计划参加者齐备时，正式资源工厂才把这组读取及 ledger 的 `access→policy` 前置接入一个5秒 Native；不通过同名方法猜授权。缺件的旧宿主在装配时沿原根路径，已进入Native后的错误不能回退。
+
+该只读观察在 initialize/reserve/rotate/record/reconcile 等原账提交前结束；普通计量与原账核对保持各自模式、原保存上限及指纹。原写事务、Task/Run锁序、CAS、逐份收据结算及交付前复权不变，外部evidence/Gateway/financial和业务回调不进入观察。原准备与步骤的15秒区间继续包含观察耗时，不能以此重发unknown或重置累计额度。
+
+`load` 的当前访问、原政策、Task、预算及持有者读取也在同一个已显式登记的观察内完成，最后重新比较当前授权绑定。它不预占或结清资源；未登记参加者的旧宿主保留原根读取，已进入 Native 的异常不能回退。
+
+原 ledger 的初始化、预占和逐份结清提交后，预算回读与原交付复权也使用同一已登记的只读 Native；原写事务已在此前结束，三个资源仍各自结算。Run 释放沿原 `release_run` 前置权限、独立 CAS 和交付复权；释放后的 `completeAfterRelease` 仅把原 accounting 持有者观察与 `access→policy` 前置合入一个读 Native，随后仍由原独立写事务锁 Task→Run→budget、采样并结清。开始时间、工具区间扣除、5秒事务和15秒区间保持，交付失败或超时仍按原键处理 unknown。未显式选择此观察的旧装配保持原路径。
+
+[原工具计量收据](src/runtime/runner/task-run-evidence.repository.ts)逐份在一次只读 Native 内核当前结清权限、原计划、Artifact／Charge／Step 绑定及末次持有者，不合并资源结算或改变证据哈希。发现原 Gateway 调用时先退出观察，再从当前授权开始走完整模型收据路径；财务证据读取不进入这个 Native。原 capture、业务执行及 ledger 提交继续使用各自边界，读取失败或提交应答不明不允许重发动作。
+
+执行前的 scope／计划／Step 与资源原收据定位也沿正式 strict 工厂显式选择只读观察；工具目录查询留在前后两组读取之间，模型准备和实际工具调用不入窗。capture 的时钟从第一组读取前开始，原 marker 和 Artifact 各自提交后重新核交付权；原准备／编排计时收据的前后授权与哈希保持。工单宿主另显式把 Runner 的 `readMetadata(taskId, tx)` 交给原已登记的 `read_metadata` 参加者；未登记能力或 Native 已失效时拒绝，省略 tx 的旧调用保持原路径。
+
+逐份 ledger 结清的外部证据先在观察外读取，再核原 charge 与 `access→policy`。正式 strict 工厂持有原 `TaskRunEvidenceRepository` 时，可将该实例的非模型原收据读取与这段前置合为一个5秒 Native：模块私有登记核同一数据库、scope／计划权威及事务边界，ledger 另核同一政策来源，不接受同名方法、子类、可注入回调或序列化标记。原收据的当前授权、计划、Artifact／Step／Charge 指纹及末次 held 仍按原顺序重读；三个资源仍分别提交、分别交付复权，原计时和15秒区间不变。`overhead:`、`preparation:` 与未登记外部证据保持原路径。读到真实 Gateway 标记只返回内部路线信号，退出 Native 后从当前授权重新走完整模型收据；查询异常、失权或 unknown 不能触发回退，Gateway／financial 与所有写入均不进入这个观察。
+
 - `task-steps` 将原 Step 登记、转换和回执接到同一 Runner。实例要求宿主的原证据、当前动作与收据权限、明确发布的工具及版本。写入复用原事务和原 CAS，重开只观察已登记 Step；提交后撤权保留原操作待核对。
 - `task-measured-effects` 在实际调用前保存原开始标记，测量原注册工具的活动时间与正文 UTF-8 字节，并与同一 Runner 资源账结清。恢复只读原 Artifact。模型步骤须接原 Gateway 调用准备与同一账本的 `readDispatch`，该模块不会选供应商或派发模型。
 - `gateway-admission` 提供租户级原调用的 `admission` 和 `dispatch` 参加者。使用同一严格 Task 事务边界和当次 `identities`，新建与领取须先绑定原 Invocation、当前主体、配置及期限；只有原令牌可以记录其终态。实际发送仍需原 Gateway 的路由、单账和末次授权。
@@ -45,6 +62,10 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 ```
 
 宿主仍须提供真实的 `assertTaskAction`、`assertReference`、主体锁和数据观察。工厂先核原动作，在 Serializable 事务中进入原 Native 参加者，再按原 Step 事实、Task revision、Run lease/fencing 和事件游标提交。启动使用 `transition_task`；原结果聚合与 external 恢复使用 `read_step_terminal`，事务内通过同一绑定的 `actionOn` 读取，提交后再次核结果交付权。
+
+宿主可显式选择 `createPublicAiTaskRunnerOutcomePort(transitions, tasks, { observeMetadata: true })`，把终态提交前的原 metadata 与 `read_step_terminal` 观察放入一个5秒 Native。此选项只接受正式转换工厂持有的参加者，metadata 由同一请求权威下的原仓储读取，保留前后 `read_metadata` 及空行／异常后的复权。观察结束后才进入原写事务；提交和交付仍各自核当前权限，waiting_external 的 resume 与终态仍是两份原 CAS 收据。省略选项保持原路径。
+
+`createPublicAiTaskTransitions` 可选 `diagnostic` 仅在每个 Native 结束后给出固定阶段、耗时、有限错误码和写入尝试／回调完成标记，不传对象定位、正文或授权内容。它用于区分观察、原提交和交付失败；外层 Runner 的5秒等待与原编排剩余仍同时生效，诊断结果不证明回滚或允许重发。
 
 `transition(command)` 接受原 taskId、expectedRevision、目标状态、reason 和完整 lease。它仅处理 queued／running／waiting_external 的原 Runner 转换，目标为 running／succeeded／partially_succeeded／failed／waiting_external。人工输入、批准确认和取消仍走各自原专用仓储。公共工作中心使用同一工厂。
 

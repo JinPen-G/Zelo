@@ -2,7 +2,13 @@
 import { CoreManifestSchema, type CoreManifest } from "@rental-os/core-contracts";
 import { TICKETS_CORE_ID, TICKETS_CORE_VERSION, TICKETS_DATA_VERSION, TICKETS_DATA_READABLE } from "./contracts";
 
-export function createTicketsManifest(source: CoreManifest["source"]): CoreManifest {
+export const TICKETS_MCP_DATA_VERSION = "0.1.1";
+export const TICKETS_MCP_MIGRATION = Object.freeze({ id: "tickets.mcp-tenant", file: "migrations/002-tenant-mcp.sql",
+  sha256: "1da1049527b378e94149732f4478d7d07d1b0d7d0af01d533915d0b9fea1f2c5" });
+
+/** 各选装材料通过完整清单和sha256区分；声明入口不授予运行权。 */
+export function createTicketsManifest(source: CoreManifest["source"], options: { ai?: boolean; mcp?: boolean } = {}): CoreManifest {
+  if (options.ai && options.mcp) throw new Error("内置任务和纯读取MCP须分别选择明确宿主；本候选不声明未装配的混合入口");
   const compatible = { minInclusive: "0.1.0", maxExclusive: "0.2.0" };
   return CoreManifestSchema.parse({
     manifestVersion: 1,
@@ -19,7 +25,8 @@ export function createTicketsManifest(source: CoreManifest["source"]): CoreManif
       contract: compatible
     },
     runtime: { node: { minInclusive: "22.12.0", maxExclusive: "25.0.0" } },
-    entries: { server: "dist/index.js", openapi: "openapi.json", admin: "admin/index.tsx" },
+    entries: { server: "dist/index.js", openapi: "openapi.json", admin: "admin/index.tsx",
+      ...(options.ai ? { ai: "dist-ai/index.mjs" } : options.mcp ? { ai: "dist-mcp/index-mcp.mjs" } : {}) },
     permissions: [
       { resource: "ticket", action: "read", name: "读取本人可见工单" },
       { resource: "ticket", action: "read.all", name: "读取本租户全部工单" },
@@ -29,11 +36,20 @@ export function createTicketsManifest(source: CoreManifest["source"]): CoreManif
       { resource: "ticket", action: "close", name: "关闭工单" }
     ],
     scope: { kind: "tenant" },
-    data: { version: TICKETS_DATA_VERSION, readable: TICKETS_DATA_READABLE, migrations: [
-      { id: "tickets.initial", file: "migrations/001-tickets.sql", sha256: "d9abd89fed3f18c3c6c6690062b15bc30de53e04eae6f69cf049d310a24e3330" }
+    data: { version: options.mcp ? TICKETS_MCP_DATA_VERSION : TICKETS_DATA_VERSION,
+      readable: options.mcp ? { minInclusive: TICKETS_MCP_DATA_VERSION, maxExclusive: "0.2.0" } : TICKETS_DATA_READABLE, migrations: [
+      { id: "tickets.initial", file: "migrations/001-tickets.sql", sha256: "d9abd89fed3f18c3c6c6690062b15bc30de53e04eae6f69cf049d310a24e3330" },
+      ...(options.mcp ? [TICKETS_MCP_MIGRATION] : [])
     ] },
-    requires: [],
-    assets: ["package.json", ...["contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host"].map(name => `dist/${name}.js`),
-      ...["index", "contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host"].map(name => `dist/${name}.d.ts`)]
+    requires: options.mcp ? [{ capability: "mcp", version: { minInclusive: "0.1.2", maxExclusive: "0.2.0" } }] : [],
+    assets: ["package.json", ...["contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.js`),
+      // 闭合浏览器DTO不依赖MCP运行时；同一后台构建可按已核清单决定是否呈现选装页。
+      "dist/mcp-http.js", "dist/mcp-http.d.ts",
+      ...["index", "contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.d.ts`),
+      ...(options.ai ? ["index", "tickets-application", "tickets-authority", "tickets-approval", "tickets-publication", "tickets-plan",
+        "tickets-runner", "tickets-results", "tickets-evidence", "tickets-start", "tickets-http"].flatMap(name =>
+        [...(name === "index" ? [] : [`dist-ai/${name}.mjs`]), `dist-ai/${name}.d.mts`]) : []),
+      ...(options.mcp ? ["index-mcp", "tickets-reads", "tickets-mcp-tenant", "tickets-mcp-read-host", "tickets-mcp-data", "tickets-mcp-application", "tickets-mcp-http", "tickets-mcp-clients", "tickets-mcp-sql"].flatMap(name =>
+        [...(name === "index-mcp" ? [] : [`dist-mcp/${name}.mjs`]), `dist-mcp/${name}.d.mts`]) : [])]
   });
 }

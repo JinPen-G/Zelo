@@ -20,6 +20,12 @@
 
 可信 SaaS 管理函数是原管理身份复验的窄出口。宿主供给 `useMysqlDataSource()` 和同一仓储的 `findUserById(id, transaction)`；调用前的签名会话、audience、租户/原操作绑定及事务锁仍由原认证和 MCP 管理参加者负责。函数只接受 `userId`、`tenantId` 两个可枚举数据字段，不读取 getter，不接受业务通配权限代替 SaaS 身份，也不自行建立事务。它不代表任意传入的客户端对象已通过认证。
 
+已选择 MySQL 的受控宿主可显式调用 [原身份仓储](platform-identity.repository.ts) 的 `findUserByIdInMysqlTransaction(id, native)`。它在每次原主体租约复验中，用一条参数化关系查询取得活跃用户、活跃租户、组织、`UserRole` 和旧 `roleId` 及完整权限，再交同一 `toUserRow` 映射；没有缓存或聚合截断，也不读取密码哈希。分配角色按原复合主键顺序在前，旧角色在后，去重、停用角色展示、固定全权、按钮权限、数据范围及首角色范围保持。MySQL Boolean、JSON 和映射枚举显式还原，关联缺失或查询失败拒绝，不能退回根查询。原会话/时间检查、主体锁序和提交前后复权仍由调用方沿原权威执行；此方法本身不授予身份或权限，拒绝根 Client。默认 `findUserById`、登录及其他旧消费者保持原 ORM 读取。[工单显式装配](../../../../../apps/example-tickets-api/src/assembly.ts)仅为选装 AI/MCP 的事务身份读取选择该入口。
+
+同一宿主还可向 `PlatformPrincipalAuthority` 第三个构造参数显式供给 `read` 参加者，委托原仓储的 `readCurrentIdentityInMysqlTransaction(native, input)`。每次原 `lease.revalidate()` 都在该 Native 以参数化 JOIN 重读当前 session 和上述完整身份，绑定原 sessionId、userId、tenant、audience、workspace、撤销状态与到期条件。只返回实际所需会话字段和同一 `toUserRow`，不读取 refreshTokenHash/passwordHash。原主体锁序、token 前后时钟检查及会话末次到期复验保持；活跃会话缺有效账号仍拒绝，新路径失败不回退。省略该构造参加者时继续原 session→user 两次读取，不能仅凭对象存在同名方法选择新路径。
+
+联合读取的成员关系按同一参数化 userId 分别取 `UserRole` 和旧 `roleId`，避免两分支重复展开 session、租户与组织关联。它们只能经外层已核原 session 和活跃账号连接返回；账号不可用时不泄漏角色，原顺序、完整关系和缺行拒绝不变。此调整不复用上一轮身份查询的结果。
+
 角色列表沿原账号管理或角色管理权限读取本租户角色，支持人员表单和邀请中的角色选择；基础成员仍需要全租户数据范围。创建、修改和删除角色继续要求角色管理权限，选择一个角色不会自动授予成员业务 Core。公共 Guard、管理服务的事务前后复验与 OpenAPI 使用同一读取权限声明，文档中的 `x-requiredPermissions` 按 `x-permissionMatch: any` 匹配。[读取声明](platform-permissions.ts) · [公共政策](../../platform-http-policy.ts)
 
 人员读取按当前可信主体投影到本人、归属组织、门店或当前组织连续启用的子树。普通账号的 `tenantId` 查询沿原规则落到本人租户；角色目标和管理写入核对当前租户。人员写入及角色管理还核对全租户数据范围和全部地点范围。SaaS 租户管理使用专用租户路径，管理员重置选择该租户最早创建的原管理员账号，并在同一事务更新密码状态、令牌版本及原会话。

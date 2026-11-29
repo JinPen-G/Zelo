@@ -14,7 +14,43 @@ import { hashPassword, verifyPassword } from "../../common/password";
 import { getRequestIdentity, type RequestIdentity } from "../../common/request-identity";
 import { PlatformPrincipalAuthority } from "./platform-principal.authority";
 import type { PlatformAuthDataStore, PlatformAuthTransaction, StoredPlatformUser,
-  StoredPlatformTenant, StoredPlatformRoleScope, StoredPlatformDataScope, StoredTenantStatus } from "./platform-auth-data-store";
+  StoredPlatformTenant, StoredPlatformRole, StoredPlatformRoleScope, StoredPlatformDataScope, StoredTenantStatus } from "./platform-auth-data-store";
+
+type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding">;
+type MysqlIdentityRow = {
+  id: string; tenantId: string; account: string; displayName: string; phone: string | null;
+  organizationId: string | null; organizationRowId: string | null; organizationName: string | null; organizationType: string | null;
+  isPlatformAdmin: unknown; isSaasAdmin: unknown; isActive: unknown; mustChangePassword: unknown;
+  membershipSource: number | bigint | null; membershipRoleId: string | null; roleId: string | null;
+  roleName: string | null; roleIsActive: unknown; roleFixedAllPermissions: unknown;
+  roleScope: string | null; roleDataScope: string | null; roleButtonsJson: string | null;
+  permissionId: string | null; permissionCode: string | null;
+};
+type CurrentPrincipalRead = NonNullable<ConstructorParameters<typeof PlatformPrincipalAuthority>[2]>["read"];
+type MysqlCurrentIdentityRow = Omit<MysqlIdentityRow, "id"> & {
+  id: string | null; sessionId: string; sessionUserId: string; sessionAudience: string;
+  sessionWorkspaceId: string | null; sessionExpiresAt: Date; sessionRevokedAt: Date | null;
+};
+const invalidIdentity = () => new ForbiddenException("当前公共身份关系不可用");
+const mysqlBoolean = (value: unknown): boolean => {
+  if (value === true || value === 1 || value === 1n) return true;
+  if (value === false || value === 0 || value === 0n) return false;
+  throw invalidIdentity();
+};
+const mysqlScope = (value: string | null): StoredPlatformRoleScope => {
+  if (value === "operator") return "OPERATOR";
+  if (value === "car_shop") return "CAR_SHOP";
+  if (value === "store") return "STORE";
+  if (value === "station") return "STATION";
+  throw invalidIdentity();
+};
+const mysqlDataScope = (value: string | null): StoredPlatformDataScope => {
+  if (value === "all") return "ALL";
+  if (value === "organization") return "ORGANIZATION";
+  if (value === "store") return "STORE";
+  if (value === "own") return "OWN";
+  throw invalidIdentity();
+};
 
 @Injectable()
 export class PlatformIdentityRepository {
@@ -64,6 +100,159 @@ export class PlatformIdentityRepository {
       include: this.userInclude(),
     });
     return user ? this.toUserRow(user) : undefined;
+  }
+
+  /** 显式MySQL宿主的当前身份读口。原主体围栏仍负责锁序、会话及逐次复权；
+   * 每次在传入Native执行完整关系查询，不缓存身份，也不改变默认ORM消费者。 */
+  async findUserByIdInMysqlTransaction(id: string, transaction: PlatformAuthTransaction): Promise<SystemUserRow | undefined> {
+    if (!transaction || transaction === this.prisma || "$transaction" in transaction
+      || typeof transaction.$queryRaw !== "function") throw invalidIdentity();
+    // 平铺关系避免每次复权的多层include往返；不用GROUP_CONCAT/聚合上限截断权限。
+    // UserRole按原复合主键顺序在前，旧roleId在后，同一toUserRow仍拥有去重/首角色语义。
+    // 成员关系直接按原账号键读取，避免UNION重复展开租户/组织关联；外层活跃账号仍是唯一入口。
+    const rows = await transaction.$queryRaw<MysqlIdentityRow[]>`
+      WITH selected_user AS (
+        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
+          u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+          o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
+        FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
+        LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
+        WHERE u.id = ${id} AND u.isActive = TRUE AND t.status = 'active'
+      ), memberships AS (
+        SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${id}
+        UNION ALL
+        SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${id} AND roleId IS NOT NULL
+      )
+      SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
+        u.organizationRowId, u.organizationName, u.organizationType,
+        u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+        m.source AS membershipSource, m.roleId AS membershipRoleId, r.id AS roleId, r.name AS roleName,
+        r.isActive AS roleIsActive, r.fixedAllPermissions AS roleFixedAllPermissions,
+        r.scope AS roleScope, r.dataScope AS roleDataScope, CAST(r.buttonPermissions AS CHAR) AS roleButtonsJson,
+        rp.permissionId, p.code AS permissionCode
+      FROM selected_user u LEFT JOIN memberships m ON m.userId = u.id
+      LEFT JOIN \`Role\` r ON r.id = m.roleId
+      LEFT JOIN \`RolePermission\` rp ON rp.roleId = r.id
+      LEFT JOIN \`Permission\` p ON p.id = rp.permissionId
+      ORDER BY m.source, m.roleId, rp.permissionId`;
+    return this.mysqlUserRow(id, rows);
+  }
+
+  /** 原主体锁已由调用方按既有顺序取得。每次复验以一条参数化读取观察
+   * 当前会话与完整身份；只减少往返，不缓存事实、不读取认证密文。 */
+  async readCurrentIdentityInMysqlTransaction(transaction: PlatformAuthTransaction,
+    input: Parameters<CurrentPrincipalRead>[1]): ReturnType<CurrentPrincipalRead> {
+    if (!transaction || transaction === this.prisma || "$transaction" in transaction
+      || typeof transaction.$queryRaw !== "function" || input.audience !== "operator"
+      || !(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) throw invalidIdentity();
+    const rows = await transaction.$queryRaw<MysqlCurrentIdentityRow[]>`
+      WITH selected_session AS (
+        SELECT id, userId, audience, currentWorkspaceId, expiresAt, revokedAt
+        FROM auth_sessions
+        WHERE id = ${input.sessionId} AND userId = ${input.userId} AND audience = ${input.audience}
+          AND currentWorkspaceId <=> ${input.workspaceId} AND revokedAt IS NULL AND expiresAt > ${input.now}
+      ), selected_user AS (
+        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
+          u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+          o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
+        FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
+        LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
+        WHERE u.id = ${input.userId} AND u.tenantId = ${input.tenantId} AND u.isActive = TRUE AND t.status = 'active'
+      ), memberships AS (
+        SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${input.userId}
+        UNION ALL
+        SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${input.userId} AND roleId IS NOT NULL
+      )
+      SELECT s.id AS sessionId, s.userId AS sessionUserId, s.audience AS sessionAudience,
+        s.currentWorkspaceId AS sessionWorkspaceId, s.expiresAt AS sessionExpiresAt, s.revokedAt AS sessionRevokedAt,
+        u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
+        u.organizationRowId, u.organizationName, u.organizationType,
+        u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+        m.source AS membershipSource, m.roleId AS membershipRoleId, r.id AS roleId, r.name AS roleName,
+        r.isActive AS roleIsActive, r.fixedAllPermissions AS roleFixedAllPermissions,
+        r.scope AS roleScope, r.dataScope AS roleDataScope, CAST(r.buttonPermissions AS CHAR) AS roleButtonsJson,
+        rp.permissionId, p.code AS permissionCode
+      FROM selected_session s LEFT JOIN selected_user u ON u.id = s.userId
+      LEFT JOIN memberships m ON m.userId = u.id
+      LEFT JOIN \`Role\` r ON r.id = m.roleId
+      LEFT JOIN \`RolePermission\` rp ON rp.roleId = r.id
+      LEFT JOIN \`Permission\` p ON p.id = rp.permissionId
+      ORDER BY m.source, m.roleId, rp.permissionId`;
+    if (!Array.isArray(rows)) throw invalidIdentity();
+    if (!rows.length) return { session: null, user: undefined };
+    const first = rows[0];
+    if (first.sessionId !== input.sessionId || first.sessionUserId !== input.userId
+      || first.sessionAudience !== input.audience || first.sessionWorkspaceId !== input.workspaceId
+      || first.sessionRevokedAt !== null || !(first.sessionExpiresAt instanceof Date)
+      || !Number.isFinite(first.sessionExpiresAt.getTime()) || first.sessionExpiresAt <= input.now) throw invalidIdentity();
+    const session = { id: first.sessionId, userId: first.sessionUserId, audience: first.sessionAudience,
+      currentWorkspaceId: first.sessionWorkspaceId, expiresAt: first.sessionExpiresAt, revokedAt: first.sessionRevokedAt };
+    for (const row of rows) if (row.sessionId !== session.id || row.sessionUserId !== session.userId
+      || row.sessionAudience !== session.audience || row.sessionWorkspaceId !== session.currentWorkspaceId
+      || row.sessionRevokedAt !== null || !(row.sessionExpiresAt instanceof Date)
+      || row.sessionExpiresAt.getTime() !== session.expiresAt.getTime()) throw invalidIdentity();
+    // A live session with an unavailable account is distinct from no session;
+    // the original principal authority retains that refusal after this read.
+    if (first.id === null) {
+      if (rows.length !== 1) throw invalidIdentity();
+      return { session, user: undefined };
+    }
+    const identities = rows.map(row => {
+      if (row.id === null || row.tenantId !== input.tenantId) throw invalidIdentity();
+      return { ...row, id: row.id };
+    });
+    return { session, user: this.mysqlUserRow(input.userId, identities) };
+  }
+
+  private mysqlUserRow(id: string, rows: MysqlIdentityRow[]): SystemUserRow | undefined {
+    if (!Array.isArray(rows)) throw invalidIdentity();
+    if (!rows.length) return undefined;
+    const first = rows[0];
+    if (first.id !== id || typeof first.tenantId !== "string"
+      || first.organizationId !== first.organizationRowId
+      || first.organizationRowId !== null && typeof first.organizationName !== "string") throw invalidIdentity();
+    const user: CurrentPlatformUser = {
+      id: first.id, tenantId: first.tenantId, account: first.account, displayName: first.displayName,
+      phone: first.phone, organizationId: first.organizationId,
+      organization: first.organizationRowId === null ? null : {
+        name: first.organizationName!, type: mysqlScope(first.organizationType)
+      },
+      isPlatformAdmin: mysqlBoolean(first.isPlatformAdmin), isSaasAdmin: mysqlBoolean(first.isSaasAdmin),
+      isActive: mysqlBoolean(first.isActive), mustChangePassword: mysqlBoolean(first.mustChangePassword),
+      role: null, roleAssignments: []
+    };
+    if (!user.isActive) throw invalidIdentity();
+    const roles = new Map<string, StoredPlatformRole>();
+    for (const row of rows) {
+      if (row.id !== id || row.tenantId !== user.tenantId || row.membershipRoleId !== row.roleId) throw invalidIdentity();
+      if (row.roleId === null) {
+        if (row.membershipSource !== null || row.permissionId !== null || row.permissionCode !== null) throw invalidIdentity();
+        continue;
+      }
+      const source = row.membershipSource === 0 || row.membershipSource === 0n ? 0
+        : row.membershipSource === 1 || row.membershipSource === 1n ? 1 : undefined;
+      if (source === undefined || typeof row.roleName !== "string"
+        || row.permissionId !== null && typeof row.permissionCode !== "string"
+        || row.permissionId === null && row.permissionCode !== null) throw invalidIdentity();
+      const key = `${source}:${row.roleId}`;
+      let role = roles.get(key);
+      if (!role) {
+        let buttons: unknown;
+        try { buttons = row.roleButtonsJson === null ? null : JSON.parse(row.roleButtonsJson); }
+        catch { throw invalidIdentity(); }
+        role = { id: row.roleId, name: row.roleName, isActive: mysqlBoolean(row.roleIsActive),
+          fixedAllPermissions: mysqlBoolean(row.roleFixedAllPermissions), scope: mysqlScope(row.roleScope),
+          dataScope: mysqlDataScope(row.roleDataScope), buttonPermissions: buttons, permissions: [] };
+        roles.set(key, role);
+        if (source === 0) user.roleAssignments.push({ role });
+        else {
+          if (user.role) throw invalidIdentity();
+          user.role = role;
+        }
+      }
+      if (row.permissionCode !== null) role.permissions.push({ permission: { code: row.permissionCode } });
+    }
+    return this.toUserRow(user);
   }
 
   /** 租户共享管理只读基础账号角色；公开邀请接受时也按原邀请人当前权限复验。
@@ -236,7 +425,7 @@ export class PlatformIdentityRepository {
   }
 
   protected toUserRow(
-    user: StoredPlatformUser,
+    user: CurrentPlatformUser,
   ): SystemUserRow {
     const roles = [
       ...user.roleAssignments.map((item) => item.role),

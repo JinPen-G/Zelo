@@ -19,7 +19,8 @@ type Store = {
   updateMany(input: { where: object; data: object }): Promise<{ count: number }>;
 };
 type Db = Pick<PrismaClient, 'aiTask' | 'aiTaskExecutionCharge' | 'aiTaskExecutionBudget'>;
-type Evidence = Pick<TaskRunPlanRepository, 'assertHeldRun' | 'withHeldRun' | 'assertAccountingRun' | 'withAccountingRun' | 'resolve' | 'resourceOrigin'>;
+type Evidence = Pick<TaskRunPlanRepository, 'assertHeldRun' | 'withHeldRun' | 'assertAccountingRun' | 'withAccountingRun' | 'resolve' | 'resourceOrigin'>
+  & Partial<Pick<TaskRunPlanRepository, 'withRunObservation'>>;
 const unavailable = () => new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
 const unknown = () => new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
 const denied = () => new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
@@ -100,16 +101,21 @@ export class PrismaTaskRunOverhead {
     recovery: boolean; originalTimeDebt: boolean }>();
   private ledger?: Pick<TaskExecutionBudgetRepository,
     'rotateRunTime' | 'finalizeReleasedRunTime'> & Partial<Pick<TaskExecutionBudgetRepository, 'reserveRecoveryTime'>>;
+  private observeFinalization = false;
   private readonly pendingContinuations = new Map<string, { expiresAt: number; debts: Map<string, string> }>();
   constructor(private readonly db: Db, private readonly evidence: Evidence,
     private readonly wall: () => Date = () => new Date(), private readonly monotonic: () => number = () => performance.now(),
     private readonly nativeScope = false) {}
 
-  bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>) {
+  bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>, options?: { observeFinalization: true }) {
     if (this.ledger || typeof ledger?.rotateRunTime !== 'function'
       || typeof ledger?.finalizeReleasedRunTime !== 'function'
-      || this.nativeScope && typeof ledger.reserveRecoveryTime !== 'function') throw unavailable();
+      || this.nativeScope && typeof ledger.reserveRecoveryTime !== 'function'
+      || options && (!this.nativeScope || options.observeFinalization !== true)) throw unavailable();
     this.ledger = ledger;
+    // Only the strict resource factory selects this after binding all original
+    // read participants. A same-named ledger method does not opt legacy in.
+    this.observeFinalization = options?.observeFinalization === true;
   }
 
   /** Same-process adapter observation only: exclude precisely the original
@@ -139,6 +145,24 @@ export class PrismaTaskRunOverhead {
 
   private continuationKey(lease: AiTaskRunnerLease) {
     return JSON.stringify([lease.taskId, lease.runId, lease.holderId, lease.fencingToken, lease.expiresAt]);
+  }
+
+  /** Scope, held Run and saved resource lineage form one read observation.
+   * Callers retain their original clocks; no budget or marker callback belongs
+   * here. Recovery keeps its accounting mode and legacy suppliers stay on root. */
+  private async observePlan(lease: AiTaskRunnerLease, recovery: boolean, recoveryTime = false) {
+    const observe = async (native?: Prisma.TransactionClient) => {
+      const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, native, 'recovery_time')
+        : this.evidence.assertHeldRun(lease, native));
+      const task = await (native ?? this.db).aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
+      if (!task) throw denied();
+      const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+        status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
+        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, recoveryTime, native);
+      return { scopeId, plan, origin: await this.evidence.resourceOrigin(plan, lease, recoveryTime, native) };
+    };
+    if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
+    return this.nativeScope ? this.evidence.withRunObservation!(lease, observe) : observe();
   }
 
   private timeDebt(row: Row, charge: AiTaskExecutionCharge | undefined | null, lease: AiTaskRunnerLease,
@@ -202,14 +226,8 @@ export class PrismaTaskRunOverhead {
       || maximumMs !== undefined && (!Number.isSafeInteger(maximumMs) || maximumMs < 1)) throw unavailable();
     const recoveryTime = this.nativeScope && recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance || pendingStart)) throw denied();
-    const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease));
+    const { scopeId, plan, origin } = await this.observePlan(lease, recovery, recoveryTime);
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    if (!task) throw denied();
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, recoveryTime);
-    const origin = await this.evidence.resourceOrigin(plan, lease, recoveryTime);
     const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
     let snapshot = recovery ? await budget.load(lease.taskId, lease) : await budget.initialize(lease.taskId, lease);
     if (snapshot.scopeId !== scopeId || snapshot.taskId !== lease.taskId) throw denied();
@@ -340,13 +358,8 @@ export class PrismaTaskRunOverhead {
     const recoveryTime = this.nativeScope && frame.recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance)) throw denied();
     const assertRun = () => recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease);
-    const scopeId = await assertRun(), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    if (!task) throw denied();
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, frame.recovery, recoveryTime);
-    const origin = await this.evidence.resourceOrigin(plan, lease, recoveryTime);
+    const { scopeId, plan, origin } = await this.observePlan(lease, frame.recovery, recoveryTime);
+    const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
     const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
     const nextId = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key, holder: lease.holderId, fence: lease.fencingToken, segment,
       ...(frame.recovery ? { recoveryRevision: lease.revision } : {}) }));
@@ -421,14 +434,11 @@ export class PrismaTaskRunOverhead {
         evidence: import('../task-execution-budget.ports').AiTaskExecutionChargeEvidence; at: number; wall: Date
       }>, budget: AiTaskExecutionBudgetPort): Promise<AiTaskRunnerOverheadTicket> {
     if (!this.ledger || typeof close !== 'function') throw unavailable();
-    const lease = structuredClone(leaseValue), scopeId = await this.evidence.assertHeldRun(lease);
+    const lease = structuredClone(leaseValue);
+    const { scopeId, plan, origin } = await this.observePlan(lease, recovery);
+    // This read transaction is over before the original ledger rotation. Its
+    // close/open callbacks and current authorization remain in their own Native.
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    if (!task) throw denied();
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery);
-    const origin = await this.evidence.resourceOrigin(plan, lease);
     const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
     const id = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key,
       holder: lease.holderId, fence: lease.fencingToken, segment: 'startup' }));
@@ -490,10 +500,12 @@ export class PrismaTaskRunOverhead {
     if (!started || started.taskId !== lease.taskId || started.runId !== lease.runId || started.holder !== lease.holderId
       || started.fence !== lease.fencingToken || started.expiresAt !== lease.expiresAt) throw unknown();
     const accountingLease = release ? { ...lease, revision: release.revision, expiresAt: '' } : lease;
-    const scopeId = await this.evidence.assertAccountingRun(accountingLease), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
+    const observe = release && this.observeFinalization;
+    let scopeId = observe ? undefined : await this.evidence.assertAccountingRun(accountingLease);
     try {
       const write = async (tx: Prisma.TransactionClient, currentScope: string) => {
-        if (currentScope !== scopeId) throw denied();
+        if (!scopeId || currentScope !== scopeId) throw denied();
+        const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
         const row = await store(tx).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: ticket.key } } });
         if (!row) throw unknown();
         boundRow(row, key);
@@ -523,7 +535,11 @@ export class PrismaTaskRunOverhead {
         // After this sample only the original receipt/ledger settlement remains;
         // it neither reopens active execution nor creates another timing charge.
         await this.ledger.finalizeReleasedRunTime({ taskId: lease.taskId, lease, expiresAt: lease.expiresAt,
-          chargeId: ticket.key, release }, { measure: write, verify: async (tx, currentScope) => {
+          chargeId: ticket.key, release }, {
+          ...(observe ? { observe: async (tx: Prisma.TransactionClient) => {
+            if (scopeId !== undefined) throw denied();
+            scopeId = await this.evidence.assertAccountingRun(accountingLease, tx);
+          } } : {}), measure: write, verify: async (tx, currentScope) => {
             if (currentScope !== scopeId) throw denied();
             await this.evidence.assertAccountingRun(accountingLease, tx);
           } });
@@ -541,34 +557,43 @@ export class PrismaTaskRunOverhead {
   }
 
   async read(input: AiTaskExecutionSettlementRequest, _reconcile: boolean) {
-    const lease = { ...structuredClone(input.lease), expiresAt: '' }, scopeId = await this.evidence.assertAccountingRun(lease);
-    if (input.taskId !== lease.taskId || input.evidenceRef !== `overhead:${input.chargeId}`) throw denied();
-    const row = await store(this.db).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: input.chargeId } } });
-    if (!row) throw unknown();
-    boundRow(row, { scopeId, taskId: lease.taskId, runId: lease.runId });
-    const task = await this.db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-    const originalBudget = await this.db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: lease.taskId } } });
-    if (!task || !originalBudget || originalBudget.scopeId !== scopeId || originalBudget.taskId !== lease.taskId
-      || originalBudget.policyFingerprint !== row.policyHash || row.runRevision > lease.revision
-      || BigInt(row.fencingToken.toFixed(0)) > BigInt(lease.fencingToken)
-      || row.fencingToken.toFixed(0) === lease.fencingToken && row.leaseOwnerId !== lease.holderId) throw denied();
-    // Read immutable provenance under current receipt authority, not a fresh
-    // execution policy. A closed policy cannot erase the original measurement.
-    const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-      status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, true, true);
-    const origin = await this.evidence.resourceOrigin(plan, lease, true);
-    if (row.originHash !== requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits })) throw denied();
-    const charge = await this.db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: input.chargeId } } });
-    if (!row.completedAt || row.activeMs === null || row.measurementHash !== measurement(row) || !charge
-      || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.runId !== lease.runId
-      || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
-      || charge.resource !== 'ACTIVE_MS' || charge.leaseOwnerId !== row.leaseOwnerId
-      || charge.fencingToken.toFixed(0) !== row.fencingToken.toFixed(0) || charge.requestFingerprint !== row.requestFingerprint
-      || row.activeMs < 0n || row.activeMs > charge.amount) throw denied();
-    await this.evidence.assertAccountingRun(lease);
-    return { scopeId, taskId: lease.taskId, runId: lease.runId, chargeId: input.chargeId,
-      requestFingerprint: charge.requestFingerprint, resource: 'active_ms' as const, actualAmount: row.activeMs,
-      evidenceHash: row.measurementHash!, evidenceRef: input.evidenceRef, dispatchToken: null, gatewayInvocationId: null };
+    input = structuredClone(input);
+    const lease = { ...input.lease, expiresAt: '' };
+    const observe = async (native?: Prisma.TransactionClient) => {
+      if (this.nativeScope && (!native || '$transaction' in native)) throw denied();
+      const db = native ?? this.db, scopeId = await this.evidence.assertAccountingRun(lease, native);
+      if (input.taskId !== lease.taskId || input.evidenceRef !== `overhead:${input.chargeId}`) throw denied();
+      const row = await store(db).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: input.chargeId } } });
+      if (!row) throw unknown();
+      boundRow(row, { scopeId, taskId: lease.taskId, runId: lease.runId });
+      const task = await db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
+      const originalBudget = await db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId: lease.taskId } } });
+      if (!task || !originalBudget || originalBudget.scopeId !== scopeId || originalBudget.taskId !== lease.taskId
+        || originalBudget.policyFingerprint !== row.policyHash || row.runRevision > lease.revision
+        || BigInt(row.fencingToken.toFixed(0)) > BigInt(lease.fencingToken)
+        || row.fencingToken.toFixed(0) === lease.fencingToken && row.leaseOwnerId !== lease.holderId) throw denied();
+      // Read immutable provenance under current receipt authority, not a fresh
+      // execution policy. A closed policy cannot erase the original measurement.
+      const plan = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+        status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
+        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, true, true, native);
+      const origin = await this.evidence.resourceOrigin(plan, lease, true, native);
+      if (row.originHash !== requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits })) throw denied();
+      const charge = await db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: input.chargeId } } });
+      if (!row.completedAt || row.activeMs === null || row.measurementHash !== measurement(row) || !charge
+        || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.runId !== lease.runId
+        || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
+        || charge.resource !== 'ACTIVE_MS' || charge.leaseOwnerId !== row.leaseOwnerId
+        || charge.fencingToken.toFixed(0) !== row.fencingToken.toFixed(0) || charge.requestFingerprint !== row.requestFingerprint
+        || row.activeMs < 0n || row.activeMs > charge.amount) throw denied();
+      await this.evidence.assertAccountingRun(lease, native);
+      return { scopeId, taskId: lease.taskId, runId: lease.runId, chargeId: input.chargeId,
+        requestFingerprint: charge.requestFingerprint, resource: 'active_ms' as const, actualAmount: row.activeMs,
+        evidenceHash: row.measurementHash!, evidenceRef: input.evidenceRef, dispatchToken: null, gatewayInvocationId: null };
+    };
+    // Only original receipt reads share this Native. Measurement/settlement
+    // writers and every current accounting check retain their own boundaries.
+    if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
+    return this.nativeScope ? this.evidence.withRunObservation!(lease, observe) : observe();
   }
 }

@@ -8,6 +8,10 @@ import { AssignTicketSchema, ChangeTicketStateSchema, CreateTicketSchema, ListTi
   type ListTickets, type Ticket, type TicketPage, type TicketPageQuery, type TicketStatusCounts, type TicketPermission, type TicketReceipt } from "./contracts";
 
 export interface TicketStoredReceipt extends TicketReceipt { actorId: string; fingerprint: string }
+export type TicketChangeAction = Exclude<TicketPermission, "read" | "read.all">;
+const changeSchemas = { create: CreateTicketSchema, assign: AssignTicketSchema, start: ChangeTicketStateSchema, close: ChangeTicketStateSchema };
+const changeFingerprint = (principal: CorePrincipal, action: TicketChangeAction, input: unknown) =>
+  createHash("sha256").update(JSON.stringify([principal.subjectId, action, input])).digest("hex");
 export interface TicketRepository {
   list(query: ListTickets, viewerId?: string): Promise<Ticket[]>;
   /** 正文与总数来自同一次数据库观察，不能统计当前成员无权读取的工单。 */
@@ -25,6 +29,8 @@ export interface TicketAccess {
   readonly userId: string;
   readonly readAll: boolean;
   readonly canAssign: boolean;
+  /** 原宿主的独立read权限投影；组合事实/收据读取缺此证据时拒绝。 */
+  readonly canRead?: boolean;
   /** 宿主在Core锁之前已核对并锁定的本租户、可使用本Core的受派成员。 */
   readonly authorizedAssigneeId?: string;
 }
@@ -33,6 +39,10 @@ export interface TicketExecutionRequest {
   permission: TicketPermission;
   purpose: "business" | "original_receipt";
   assigneeId?: string;
+  /** 同一次业务观察也返回原事实/收据时，原宿主在提交前一并复核read权。 */
+  requiresRead?: true;
+  /** 原动作依据观察保留start权及锁序，仓储仅可读取，不能写租户锁行或业务。 */
+  readOnly?: true;
 }
 export interface TicketExecution {
   /**
@@ -71,9 +81,22 @@ export class TicketsService {
 
   receipt(principal: CorePrincipal, operationId: string): Promise<{ status: "recorded"; receipt: TicketReceipt } | { status: "unavailable" }> {
     TicketIdSchema.parse(operationId);
+    return this.originalReceipt(principal, operationId);
+  }
+
+  /** 供原事务参加者核对精确动作的原结果；同键异参不能冒充已批准动作的提交证据。 */
+  receiptFor(principal: CorePrincipal, action: TicketChangeAction, input: unknown): Promise<{ status: "recorded"; receipt: TicketReceipt } | { status: "unavailable" }> {
+    if (!Object.hasOwn(changeSchemas, action)) return Promise.reject(new TicketError("operation_conflict", "未登记的工单动作"));
+    const parsed = changeSchemas[action].parse(input);
+    return this.originalReceipt(principal, parsed.operationId, changeFingerprint(principal, action, parsed));
+  }
+
+  private originalReceipt(principal: CorePrincipal, operationId: string, fingerprint?: string): Promise<{ status: "recorded"; receipt: TicketReceipt } | { status: "unavailable" }> {
     return this.withAccess(principal, "read", async (store, access) => {
       const receipt = await store.receipt(operationId);
       if (!receipt || receipt.actorId !== access.userId) return { status: "unavailable" };
+      if (fingerprint !== undefined && receipt.fingerprint !== fingerprint)
+        throw new TicketError("operation_conflict", "原操作键已用于不同请求，不能作为本次动作的提交证据");
       this.visible(await store.find(receipt.ticket.id), access);
       if (receipt.ticket.tenantId !== access.tenantId) throw new TicketError("denied", "原工单收据不属于当前租户");
       return { status: "recorded", receipt: { operationId, ticket: receipt.ticket } };
@@ -109,6 +132,39 @@ export class TicketsService {
     return this.transition(principal, "start", input, "open", "in_progress");
   }
 
+  /** 受权准备只读当前事实，与start共用权限/版本/状态规则；不占用操作键或执行动作。 */
+  prepareStart(principal: CorePrincipal, input: unknown): Promise<Ticket> {
+    const parsed = ChangeTicketStateSchema.parse(input);
+    return this.withAccess(principal, "start", async (store, access) => {
+      const ticket = this.visible(await store.find(parsed.ticketId), access);
+      this.transitionable(ticket, access, parsed.expectedRevision, "open");
+      return ticket;
+    }, undefined, "business", undefined, true);
+  }
+
+  /** 同一次受权观察读取开始动作的当前依据或精确原收据，不占用操作键。
+   * 已提交动作可解释事务结束前的状态前进；仍须当前start/read权、对象范围和同键同参。
+   */
+  readStartBasis(principal: CorePrincipal, input: unknown): Promise<
+    { state: "prepared"; ticket: Ticket } | { state: "committed"; receipt: TicketReceipt }> {
+    const parsed = ChangeTicketStateSchema.parse(input), fingerprint = changeFingerprint(principal, "start", parsed);
+    return this.withAccess(principal, "start", async (store, access) => {
+      if (access.canRead !== true) throw new TicketError("denied", "缺少当前工单读取权限证据");
+      const previous = await store.receipt(parsed.operationId);
+      if (previous) {
+        if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint)
+          throw new TicketError("operation_conflict", "原操作键已用于不同请求，不能作为本次动作的提交证据");
+        this.visible(await store.find(previous.ticket.id), access);
+        if (previous.ticket.tenantId !== access.tenantId)
+          throw new TicketError("denied", "原工单收据不属于当前租户");
+        return { state: "committed", receipt: { operationId: previous.operationId, ticket: previous.ticket } };
+      }
+      const ticket = this.visible(await store.find(parsed.ticketId), access);
+      this.transitionable(ticket, access, parsed.expectedRevision, "open");
+      return { state: "prepared", ticket };
+    }, undefined, "business", true, true);
+  }
+
   close(principal: CorePrincipal, input: unknown): Promise<TicketReceipt> {
     return this.transition(principal, "close", input, "in_progress", "closed");
   }
@@ -117,30 +173,35 @@ export class TicketsService {
     const parsed = ChangeTicketStateSchema.parse(input);
     return this.change(principal, action, parsed, async (store, access) => {
       const ticket = this.visible(await store.find(parsed.ticketId), access);
-      this.expected(ticket, parsed.expectedRevision);
-      if (ticket.assigneeId !== access.userId && !access.canAssign) throw new TicketError("denied", "只有受派成员或管理者可以处理工单");
-      if (!ticket.assigneeId || ticket.state !== from) throw new TicketError("state_conflict", "当前工单状态不支持此操作");
+      this.transitionable(ticket, access, parsed.expectedRevision, from);
       const updated = this.next(ticket, { state: to });
       await store.update(updated, parsed.expectedRevision);
       return updated;
     });
   }
 
+  private transitionable(ticket: Ticket, access: TicketAccess, revision: number, from: Ticket["state"]) {
+    this.expected(ticket, revision);
+    if (ticket.assigneeId !== access.userId && !access.canAssign) throw new TicketError("denied", "只有受派成员或管理者可以处理工单");
+    if (!ticket.assigneeId || ticket.state !== from) throw new TicketError("state_conflict", "当前工单状态不支持此操作");
+  }
+
   private withAccess<T>(principal: CorePrincipal, permission: TicketPermission,
     work: (repository: TicketRepository, access: TicketAccess) => Promise<T>, assigneeId?: string,
-    purpose: TicketExecutionRequest["purpose"] = "business"): Promise<T> {
+    purpose: TicketExecutionRequest["purpose"] = "business", requiresRead?: true, readOnly?: true): Promise<T> {
     if (principal.audience !== "operator") return Promise.reject(new TicketError("denied", "示范Core仅面向获权租户后台成员"));
-    return this.execution.run({ principal, permission, purpose, ...(assigneeId ? { assigneeId } : {}) }, (store, access) => {
+    return this.execution.run({ principal, permission, purpose, ...(assigneeId ? { assigneeId } : {}),
+      ...(requiresRead ? { requiresRead } : {}), ...(readOnly ? { readOnly } : {}) }, (store, access) => {
       if (access.tenantId !== principal.tenantId || access.userId !== principal.subjectId)
         throw new TicketError("denied", "工单事务身份与当前主体不一致");
       return work(store, access);
     });
   }
 
-  private change<T extends { operationId: string }>(principal: CorePrincipal, action: Exclude<TicketPermission, "read" | "read.all">,
+  private change<T extends { operationId: string }>(principal: CorePrincipal, action: TicketChangeAction,
     input: T, apply: (store: TicketRepository, access: TicketAccess) => Promise<Ticket>, assigneeId?: string): Promise<TicketReceipt> {
     // input来自对应唯一schema，字段顺序固定；Actor/动作/业务输入共同定义同一次请求。
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, action, input])).digest("hex");
+    const fingerprint = changeFingerprint(principal, action, input);
     return this.withAccess(principal, action, async (store, access) => {
       const previous = await store.receipt(input.operationId);
       if (previous) {

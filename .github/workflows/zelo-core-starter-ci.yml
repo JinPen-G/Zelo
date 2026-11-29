@@ -17,7 +17,7 @@ concurrency:
 jobs:
   core-starter:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     services:
       mysql:
         image: mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb
@@ -339,6 +339,363 @@ jobs:
             test ! -e "$AI_OFFLINE_AUDIT"
           )
           tar -xzf "$task/public-ai.tgz" -C "$task/public-ai"
+      - name: 固定工单AI标准包与运行材料
+        id: tickets-ai-materials
+        if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          mkdir "$task/prepared-ai"
+          # 消费正式准备器的同次SDK字节；没有跨工作树链接、私有资料或第二套依赖。
+          test ! -e packages/ai-native-server/dist
+          test ! -e packages/ai-native-data/dist
+          cp -R "$task/public-ai/packages/ai-native-server/dist" packages/ai-native-server/dist
+          cp -R "$task/public-ai/packages/ai-native-data/dist" packages/ai-native-data/dist
+          mkdir apps/platform-api/prisma-deployment-ai-client
+          cp "$task/public-ai/apps/platform-api/prisma-deployment/schema.prisma" apps/platform-api/prisma-deployment-ai-client/schema.prisma
+          node node_modules/@prisma/engines/scripts/postinstall.js
+          node node_modules/prisma/build/index.js generate --schema apps/platform-api/prisma-deployment-ai-client/schema.prisma
+          npm run build -w @rental-os/example-tickets-api
+          npm run build:ai -w @rental-os/example-tickets-core
+          npm run build:ai -w @rental-os/example-tickets-api
+          node packages/example-tickets-core/dist/metadata.js package:ai https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
+            "$task/platform-identity.json" "$task/tickets-ai.tgz" > "$task/tickets-ai-package.json"
+          node -e 'const fs=require("node:fs"),c=require("@rental-os/core-contracts"); const lock=JSON.parse(fs.readFileSync(process.argv[1])); fs.writeFileSync(process.argv[2],JSON.stringify(c.coreDeploymentHostVersions(lock)),{flag:"wx"});' \
+            "$task/public-ai/apps/platform-api/prisma-deployment/core.deployment.lock.json" "$task/ai-host.json"
+          core_hash=$(node -p "require(process.argv[1]).sha256" "$task/tickets-ai-package.json")
+          node packages/core-contracts/dist/prepare-install.js "$task/tickets-ai.tgz" "$core_hash" "$task/prepared-ai" "$task/ai-host.json" > "$task/tickets-ai-prepared.json"
+          selected=$(node -p "require(process.argv[1]).directory" "$task/tickets-ai-prepared.json")
+          node packages/core-contracts/dist/check.js "$selected" --host "$task/ai-host.json" --json
+          node apps/example-tickets-api/dist-ai/prepare-ai-deployment.mjs \
+            "$task/public-ai/apps/platform-api/prisma-deployment/core.deployment.lock.json" "$task/public-ai/public-ai-data" \
+            "$selected" "$PWD/apps/platform-api/prisma-deployment-tickets-ai"
+          # 正式运行包从同一固定源码复算公共SDK和运行证据，不由CI自造context。
+          node --max-old-space-size=6144 scripts/package-platform-host.cjs --host example-tickets-ai --public-ai-repo "$PWD" \
+            --lock "$PWD/apps/platform-api/prisma-deployment-tickets-ai/core.deployment.lock.json" --platform-package "$task/platform.tgz" \
+            --platform-client "$PWD/apps/platform-api/generated/client/index.d.ts" --tickets-package "$selected" --output "$task/tickets-ai-host.tgz"
+          mkdir "$task/tickets-ai-runtime" "$task/tickets-ai-storage" "$task/tickets-ai-storage/archives" "$task/tickets-ai-storage/releases" "$task/tickets-ai-storage/candidates"
+          tar -xzf "$task/tickets-ai-host.tgz" -C "$task/tickets-ai-runtime"
+          cp "$task/platform.tgz" "$task/tickets-ai-storage/archives/platform.tgz"
+          node - "$task" <<'NODE'
+          const fs = require('node:fs'), path = require('node:path'), task = process.argv[2];
+          const lock = JSON.parse(fs.readFileSync(path.join(task, 'tickets-ai-runtime/apps/platform-api/prisma-deployment/core.deployment.lock.json')));
+          fs.writeFileSync(path.join(task, 'tickets-ai-storage/archives/index.json'), JSON.stringify({ format: 'core-package-archives-1', artifacts: [
+            { reference: 'ci-platform', file: 'platform.tgz', artifact: { kind: 'platform', release: lock.platform } }
+          ] }), { flag: 'wx' });
+          NODE
+          # 独立运行包只安装自身投影锁；复用下载缓存，不链接或复制另一树依赖。
+          npm --prefix "$task/tickets-ai-runtime" ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
+          node "$task/tickets-ai-runtime/node_modules/@prisma/engines/scripts/postinstall.js"
+          node "$task/tickets-ai-runtime/node_modules/prisma/build/index.js" generate --schema "$task/tickets-ai-runtime/apps/platform-api/prisma-deployment/schema.prisma"
+          (cd "$task/tickets-ai-runtime" && node verify-runtime.cjs)
+          # 本job唯一源码无WIP；沿公开装配步骤供给已核完整包，然后不再重建该包。
+          tar -xzf "$task/tickets-ai.tgz" -C packages/example-tickets-core
+          export CORE_DEPLOYMENT_LOCK="$PWD/apps/platform-api/prisma-deployment-tickets-ai/core.deployment.lock.json"
+          export API_PROXY_TARGET=http://127.0.0.1:3093 VITE_API_BASE_URL=/api
+          npm run build -w @rental-os/example-tickets-admin
+      - name: 工单AI同库批准、执行与原结果冒烟
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_tickets_ai_ci; GRANT ALL ON zelo_tickets_ai_ci.* TO 'zelo_ci'@'%';"
+          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_tickets_ai_ci?connection_limit=1'
+          runtime="$task/tickets-ai-runtime"
+          export CORE_DEPLOYMENT_LOCK="$runtime/apps/platform-api/prisma-deployment/core.deployment.lock.json"
+          export PLATFORM_AI_DATA_PACKAGE_DIR="$runtime/data-capabilities/ai-native"
+          export CORE_PACKAGE_STORAGE_ROOT="$task/tickets-ai-storage" CORE_PLATFORM_PACKAGE_REFERENCE=ci-platform
+          export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" INTEGRATION_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          export SEED_PLATFORM_PASSWORD="TicketsAi9-$(openssl rand -hex 12)" API_PORT=3093 API_PROXY_TARGET=http://127.0.0.1:3093 DATABASE_CONNECT_ON_START=true
+          export TICKETS_AI_COST_DIAGNOSTICS=1
+          node "$runtime/node_modules/prisma/build/index.js" migrate deploy --schema "$runtime/apps/platform-api/prisma-deployment/schema.prisma"
+          node "$runtime/apps/platform-api/dist/initialize.js"
+          node "$runtime/apps/example-tickets-api/dist-ai/ai-main.mjs" > "$task/tickets-ai-api.log" 2>&1 &
+          api_pid=$!
+          finish_ai() {
+            result=$?
+            node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-ai-(?:cost|runner)"[^\n]*\}/.exec(line);if(match)console.log(match[0]);}' "$task/tickets-ai-api.log" || true
+            if [ "$result" -ne 0 ]; then
+              node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-ai-(?:storage-)?failure"[^\n]*\}/.exec(line);if(match)console.error(match[0]);}' "$task/tickets-ai-api.log" || true
+              # 只读本job原准备/计量状态；不输出正文、身份或原操作引用，不结算或重放unknown。
+              MYSQL_PWD=zelo_ci_database_only mysql -h 127.0.0.1 -u zelo_ci --connect-timeout=5 --database zelo_tickets_ai_ci --batch --raw -e \
+                "SELECT 'tickets-ai-preparation' AS event, prepared, chargeId IS NOT NULL AS chargeBound, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_preparations LIMIT 10; SELECT 'tickets-ai-charge' AS event, resource, stepId IS NOT NULL AS stepCharge, status, amount, actualAmount, unknownReason FROM ai_task_execution_charges LIMIT 20; SELECT 'tickets-ai-overhead' AS event, CASE WHEN segment='startup' THEN 'startup' WHEN segment LIKE 'pre:%' THEN 'pre_step' ELSE 'other' END AS intervalKind, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_overheads LIMIT 10;" || true
+            fi
+            kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} 2>/dev/null || true
+            wait || true
+          }
+          trap finish_ai EXIT
+          node node_modules/vite/bin/vite.js preview apps/example-tickets-admin --config apps/example-tickets-admin/vite.config.ts --host 127.0.0.1 --port 5193 --strictPort > "$task/tickets-ai-web.log" 2>&1 &
+          web_pid=$!
+          if ! curl -fsS --retry 30 --retry-delay 1 --retry-max-time 60 --retry-connrefused --max-time 5 http://127.0.0.1:5193/api/health -o "$task/tickets-ai-health.json"; then
+            node -e 'const fs=require("node:fs"); for(const name of process.argv.slice(1)){let value=fs.readFileSync(name,"utf8"); for(const key of ["DATABASE_URL","AUTH_TOKEN_SECRET","INTEGRATION_ENCRYPTION_KEY","SEED_PLATFORM_PASSWORD"])if(process.env[key])value=value.replaceAll(process.env[key],"[redacted]"); console.error(value.slice(-5000));}' "$task/tickets-ai-api.log" "$task/tickets-ai-web.log"
+            exit 1
+          fi
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { randomUUID } from 'node:crypto';
+          import { createServer } from 'node:http';
+          import { once } from 'node:events';
+          import { writeFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          const origin = 'http://127.0.0.1:5193', api = '/api/cores/example-tickets', management = '/api/platform/core-host/';
+          let stage = 'login';
+          async function request(path, token, data, expected = 200, method = data === undefined ? 'GET' : 'POST') {
+            const response = await fetch(origin + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+              ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(125000) });
+            const json = await response.json();
+            assert.equal(response.status, expected, `${stage} ${method} ${path}: HTTP ${response.status}, code=${json?.error?.code ?? json?.code ?? 'unavailable'}`);
+            return json.data ?? json;
+          }
+          const core = (action, token, data) => request(management + action, token, { coreId: 'example-tickets', ...data });
+          const ai = (action, token, data, expected = 200) => request(api + '/ai/' + action.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase()), token, data, expected);
+          async function login(code, account, password) {
+            const old = await request('/api/auth/login', undefined, { tenantCode: code, account, password }, 201), changed = 'Tickets9-' + randomUUID();
+            return { token: (await request('/api/auth/change-password', old.accessToken, { currentPassword: password, newPassword: changed }, 201)).accessToken, password: changed };
+          }
+          try {
+            const saas = await login('platform', 'admin', process.env.SEED_PLATFORM_PASSWORD);
+            stage = 'packaged-runtime-current-materials';
+            const catalogue = await request('/api/platform/core-packages/catalogue', saas.token);
+            assert.equal(catalogue.versions.status, 'observed');
+            assert.equal(catalogue.versions.platform.availability.status, 'available');
+            assert.equal(catalogue.versions.cores[0].availability.status, 'available');
+            assert.equal(catalogue.versions.dataCapabilities[0].availability.status, 'available');
+            stage = 'explicit-core-grants';
+            await core('deployment-admission', saas.token, { state: 'accepting', expectedRevision: 0, operationId: randomUUID() });
+            const tenant = await request('/api/platform/tenants', saas.token, { tenantCode: 'ai-tickets-one', tenantName: 'AI工单测试', adminAccount: 'admin', adminDisplayName: '测试管理员' }, 201);
+            const admin = await login('ai-tickets-one', 'admin', tenant.temporaryPassword), tenantId = tenant.tenant.tenantId;
+            await core('tenant-grants', saas.token, { tenantId, state: 'enabled', expectedRevision: 0, operationId: randomUUID() });
+            await core('member-assignments', admin.token, { userId: tenant.admin.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
+            await core('bindings', admin.token, { expectedRevision: 0, operationId: randomUUID() });
+            const permissions = ['read', 'create', 'assign', 'start', 'close'].map(action => 'example-tickets:ticket:' + action);
+            const role = await request('/api/platform/roles', admin.token, { code: 'AI_TICKETS', name: '工单任务成员', scope: 'operator',
+              enabledBusinessScopes: [], permissions, dataScope: 'own', isActive: true }, 201);
+            assert(!role.permissions.includes('*')); assert.equal(role.fixedAllPermissions, false);
+            const user = await request('/api/platform/users', admin.token, { account: 'worker', displayName: '测试工单成员', roleIds: [role.id], isPlatformAdmin: false, isActive: true }, 201);
+            const actor = await login('ai-tickets-one', 'worker', user.temporaryPassword);
+            // 在同一原CI库核默认ORM与显式MySQL身份投影；不输出账号或权限正文。
+            const { createRequire } = await import('node:module'), { isDeepStrictEqual } = await import('node:util');
+            const runtimeRequire = createRequire(resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'tickets-ai-runtime/package.json'));
+            const { PrismaClient } = runtimeRequire('./apps/platform-api/generated/client/index.js');
+            const { PlatformIdentityRepository } = runtimeRequire('@rental-os/platform-server/identity');
+            const identityDatabase = new PrismaClient(), identities = new PlatformIdentityRepository(identityDatabase);
+            const rollbackIdentityObservation = new Error('identity observation rollback');
+            try {
+              try { await identityDatabase.$transaction(async tx => {
+                let actorSession;
+                for (const id of [tenant.admin.id, user.id]) {
+                  const original = await identities.findUserById(id, tx), now = new Date();
+                  assert(isDeepStrictEqual(original, await identities.findUserByIdInMysqlTransaction(id, tx)), '原ORM与MySQL当前身份映射须一致');
+                  const session = await tx.authSession.findFirst({ where: { userId: id, audience: 'operator', revokedAt: null, expiresAt: { gt: now } },
+                    select: { id: true, userId: true, audience: true, currentWorkspaceId: true, expiresAt: true, revokedAt: true } });
+                  assert(session, '原测试会话存在');
+                  const input = { sessionId: session.id, userId: id, tenantId, audience: 'operator', workspaceId: session.currentWorkspaceId, now };
+                  const observed = await identities.readCurrentIdentityInMysqlTransaction(tx, input);
+                  assert(isDeepStrictEqual(observed.user, original) && isDeepStrictEqual(observed.session, session), '联合读取须保留原会话与身份字段');
+                  assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, { ...input, now: session.expiresAt })).session, null);
+                  assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, { ...input, sessionId: randomUUID() })).session, null);
+                  if (id === user.id) actorSession = input;
+                }
+                assert(actorSession);
+                await tx.user.update({ where: { id: user.id }, data: { isActive: false } });
+                assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, actorSession)).user, undefined);
+                await tx.authSession.update({ where: { id: actorSession.sessionId }, data: { revokedAt: new Date() } });
+                assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, actorSession)).session, null);
+                throw rollbackIdentityObservation;
+              }); } catch (error) { if (error !== rollbackIdentityObservation) throw error; }
+            } finally { await identityDatabase.$disconnect(); }
+            let actorAssignment = await core('member-assignments', admin.token, { userId: user.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
+            async function ticket(subject) {
+              const created = await request(api + '/tickets', actor.token, { operationId: randomUUID(), subject, description: '来自原工单的批准事实' });
+              return (await request(api + `/tickets/${created.ticket.id}/assign`, actor.token, { operationId: randomUUID(), expectedRevision: created.ticket.revision, assigneeId: user.id })).ticket;
+            }
+            const first = await ticket('AI正式执行');
+            assert.equal((await ai('status', actor.token, { ticketId: first.id })).reason, 'entitlement_denied');
+            stage = 'explicit-entitlement-and-publication';
+            const overview = (await request('/api/platform/subscriptions/' + tenantId, saas.token)).overview;
+            await request('/api/platform/subscriptions/' + tenantId + '/provision', saas.token, { plan: 'standard', source: 'pilot',
+              startAt: new Date(Date.now() - 60000).toISOString(), endAt: new Date(Date.now() + 86400000).toISOString(), timeZone: 'UTC',
+              expectedRevision: overview.revision, reason: '本job显式功能验收，不产生收费' }, 201);
+            await request('/api/platform/subscriptions/feature-catalog/ai.native.use', saas.token, { code: 'ai.native.use', name: '工单AI任务', module: 'AI Native',
+              categories: [], defaultOwnership: 'pro', currentOwnership: 'pro', releaseStatus: 'released', reason: '本job测试目录' }, 200, 'PUT');
+            const current = (await request('/api/platform/subscriptions/' + tenantId, saas.token)).overview;
+            await request('/api/platform/subscriptions/' + tenantId + '/feature-grants', saas.token, { featureCode: 'ai.native.use', expectedRevision: current.revision, reason: '本job显式授权' }, 201);
+            assert.equal((await ai('status', actor.token, { ticketId: first.id })).state, 'unpublished');
+            const limits = { maxSteps: 1, maxCalls: 1, maxConcurrent: 1, maxTotalMs: 120000, maxStepMs: 15000, maxOutputBytes: 65536 };
+            const publication = await ai('publish', admin.token, { operationId: randomUUID(), expectedRevision: null, enabled: true,
+              expiresAt: new Date(Date.now() + 3600000).toISOString(), limits });
+            assert.equal(publication.policy.revision, 1);
+            await ai('publish', actor.token, { operationId: randomUUID(), expectedRevision: 1, enabled: true, expiresAt: publication.policy.expiresAt, limits }, 403);
+            assert.equal((await ai('status', actor.token, { ticketId: first.id })).state, 'available');
+            const start = async ticket => {
+              const binding = await ai('prepareInput', actor.token, { operationId: randomUUID(), ticketId: ticket.id, expectedRevision: ticket.revision });
+              const created = await ai('createTask', actor.token, { inputRef: binding.source.recordId });
+              assert.equal(created.state, 'observed');
+              const command = { taskId: created.task.taskId, runId: created.task.runId, expectedRevision: created.task.revision };
+              const proposal = await ai('prepareApproval', actor.token, command); assert.equal(proposal.status, 'PENDING_CONFIRMATION');
+              const decision = await ai('decide', actor.token, { taskId: command.taskId, proposalId: proposal.proposalId,
+                proposalRevision: proposal.proposalRevision, reviewedPayloadHash: proposal.payloadHash, decision: 'approved' });
+              assert.equal(decision.status, 'CONFIRMED');
+              assert.equal((await request(api + '/tickets/' + ticket.id, actor.token)).state, 'open');
+              const before = await ai('result', actor.token, { taskId: command.taskId });
+              return { binding, command: { ...command, expectedRevision: before.taskRevision } };
+            };
+            stage = 'approval-to-business-receipt';
+            const firstTask = await start(first);
+            assert.equal((await ai('execute', actor.token, firstTask.command)).status, 'succeeded');
+            const original = await ai('result', actor.token, { taskId: firstTask.command.taskId });
+            assert.equal(original.business, 'committed'); assert.equal(original.step.effect, 'committed'); assert.equal(original.taskReconciliationRequired, false);
+            assert.equal(original.originalReceipt.operationId, firstTask.binding.original.command.operationId);
+            assert.equal(original.originalReceipt.ticket.state, 'in_progress'); assert.equal(original.originalReceipt.ticket.revision, 3);
+            assert.deepEqual(await ai('result', actor.token, { taskId: firstTask.command.taskId }), original);
+            stage = 'basis-change-refusal';
+            const staleTicket = await ticket('批准依据变化'), staleTask = await start(staleTicket);
+            const changed = await request(api + `/tickets/${staleTicket.id}/assign`, actor.token, { operationId: randomUUID(), expectedRevision: staleTicket.revision, assigneeId: user.id });
+            await ai('execute', actor.token, staleTask.command, 403);
+            assert.equal((await request(api + '/tickets/' + staleTicket.id, actor.token)).revision, changed.ticket.revision);
+            assert.equal((await request(api + '/operations/' + staleTask.binding.original.command.operationId, actor.token)).status, 'unavailable');
+            stage = 'lost-response-original-receipt';
+            const uncertain = await start(await ticket('失应答原结果'));
+            const proxy = createServer(async (incoming, outgoing) => {
+              try {
+                const chunks = []; for await (const chunk of incoming) chunks.push(chunk);
+                const response = await fetch(origin + api + '/ai/execute', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: incoming.headers.authorization }, body: Buffer.concat(chunks) });
+                assert.equal(response.status, 200); assert.equal((await response.json()).data.status, 'succeeded'); outgoing.destroy();
+              } catch { outgoing.destroy(); }
+            });
+            proxy.listen(0, '127.0.0.1'); await once(proxy, 'listening');
+            try { await assert.rejects(fetch(`http://127.0.0.1:${proxy.address().port}/`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + actor.token },
+              body: JSON.stringify(uncertain.command), signal: AbortSignal.timeout(125000) })); }
+            finally { proxy.closeAllConnections(); await new Promise(resolve => proxy.close(resolve)); }
+            const recovered = await ai('result', actor.token, { taskId: uncertain.command.taskId });
+            assert.equal(recovered.business, 'committed'); assert.equal(recovered.originalReceipt.operationId, uncertain.binding.original.command.operationId);
+            assert.equal((await request(api + '/tickets/' + recovered.ticketId, actor.token)).revision, 3);
+            stage = 'revoked-approved-action';
+            const revokedTicket = await ticket('执行前撤回成员'), revokedTask = await start(revokedTicket);
+            actorAssignment = await core('member-assignments', admin.token, { userId: user.id, state: 'revoked', expectedRevision: actorAssignment.revision, operationId: randomUUID() });
+            await ai('execute', actor.token, revokedTask.command, 403);
+            assert.equal((await request(api + '/operations/' + revokedTask.binding.original.command.operationId, actor.token)).status, 'unavailable');
+            actorAssignment = await core('member-assignments', admin.token, { userId: user.id, state: 'assigned', expectedRevision: actorAssignment.revision, operationId: randomUUID() });
+            assert.equal((await request(api + '/tickets/' + revokedTicket.id, actor.token)).revision, revokedTicket.revision);
+            stage = 'original-task-limit';
+            const limitedPolicy = await ai('publish', admin.token, { operationId: randomUUID(), expectedRevision: publication.policy.revision, enabled: true,
+              expiresAt: publication.policy.expiresAt, limits: { ...limits, maxTotalMs: 15000 } });
+            const limitedTicket = await ticket('原累计资源拒绝'), limitedTask = await start(limitedTicket);
+            assert.equal((await ai('status', actor.token, { ticketId: limitedTicket.id, taskId: limitedTask.command.taskId })).reason, 'limit_reached');
+            const beforeLimit = await ai('result', actor.token, { taskId: limitedTask.command.taskId });
+            const limited = await ai('execute', actor.token, limitedTask.command);
+            assert(['failed', 'unavailable'].includes(limited.status)); assert.equal(limited.completedSteps, 0);
+            if (limited.status === 'failed') assert.equal(limited.errorCode, 'AI_RUN_LIMIT');
+            assert.deepEqual(await ai('result', actor.token, { taskId: limitedTask.command.taskId }), beforeLimit, '已确认额度不足不能领取新Run或改写原账');
+            assert.equal((await request(api + '/operations/' + limitedTask.binding.original.command.operationId, actor.token)).status, 'unavailable');
+            assert.equal((await request(api + '/tickets/' + limitedTicket.id, actor.token)).revision, limitedTicket.revision);
+            await ai('publish', admin.token, { operationId: randomUUID(), expectedRevision: limitedPolicy.policy.revision, enabled: true,
+              expiresAt: publication.policy.expiresAt, limits });
+            const browserTicket = await ticket('页面批准与执行');
+            writeFileSync(resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'tickets-ai-browser.json'), JSON.stringify({ account: 'worker', password: actor.password,
+              token: actor.token, ticketId: browserTicket.id, limited: { ticketId: limitedTicket.id, original: beforeLimit,
+                journalKey: JSON.stringify(['tickets-ai-reference-1', tenantId, user.id, limitedTicket.id]),
+                journal: { version: 1, operationId: limitedTask.binding.original.command.operationId, inputRef: limitedTask.binding.source.recordId,
+                  taskId: limitedTask.command.taskId, runId: limitedTask.command.runId } } }), { mode: 0o600, flag: 'wx' });
+            console.log('工单AI：正式运行包材料、真实授权/发布、批准不执行、原Runner执行/收据、依据变化/撤权/累计限额拒绝与失应答回读通过；没有调用模型');
+          } catch (error) { console.error('工单AI阶段：' + stage); throw error; }
+          NODE
+          "$CHROMEWEBDRIVER/chromedriver" --port=9515 --allowed-ips=127.0.0.1 > "$task/tickets-ai-browser.log" 2>&1 &
+          driver_pid=$!
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --max-time 5 http://127.0.0.1:9515/status -o "$task/tickets-ai-browser-status.json"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          const root = resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR), state = JSON.parse(readFileSync(resolve(root, 'tickets-ai-browser.json')));
+          const redact = value => { let text = String(value ?? ''); for (const secret of [state.token, state.password, process.env.AUTH_TOKEN_SECRET,
+            process.env.INTEGRATION_ENCRYPTION_KEY, process.env.SEED_PLATFORM_PASSWORD]) if (secret) text = text.replaceAll(secret, '[redacted]'); return text.slice(0, 1200); };
+          async function driver(path, data, method = data === undefined ? 'GET' : 'POST') {
+            const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
+              ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(30000) });
+            const { value } = await response.json();
+            if (!response.ok || value?.error) throw Object.assign(Error(`浏览器 ${path}: ${redact(value?.message)}`), { code: value?.error });
+            return value;
+          }
+          const browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome', 'goog:chromeOptions': { args: [
+            '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1440,1000', '--lang=zh-CN', '--disable-background-networking',
+            '--disable-component-update', '--no-first-run', '--disable-sync', '--no-proxy-server',
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', `--user-data-dir=${resolve(root, 'tickets-ai-browser-profile')}`] } } } });
+          const session = '/session/' + browser.sessionId, dom = (script, ...args) => driver(session + '/execute/sync', { script, args });
+          async function waitFor(read, label) {
+            const deadline = Date.now() + 125000;
+            do { const value = await read(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 200)); } while (Date.now() < deadline);
+            throw Error('页面等待超时：' + label);
+          }
+          async function fill(selector, text) {
+            const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector), id = element['element-6066-11e4-a52e-4f735466cecf'];
+            await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text });
+          }
+          async function click(label) {
+            await waitFor(async () => {
+              try {
+                const buttons = await dom('return [...document.querySelectorAll("button")].filter(e => !e.closest("[inert],[aria-hidden=true]") && e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && !e.disabled && e.getAttribute("aria-disabled") !== "true")');
+                for (const button of buttons) {
+                  const path = `${session}/element/${button['element-6066-11e4-a52e-4f735466cecf']}`;
+                  if (await driver(path + '/computedlabel') !== label) continue;
+                  // 原确认控件在原位伸缩；滚到实际可见区域并核命中，不能强制点击穿透浮层。
+                  if (!await dom('const e=arguments[0]; e.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"}); const r=e.getBoundingClientRect(), x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2, y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2; return r.width>0 && r.height>0 && e.contains(document.elementFromPoint(x,y))', button)) continue;
+                  await driver(path + '/click', {}); return true;
+                }
+              } catch (error) {
+                // 仅WebDriver明确未派发的失效引用/遮挡可重新定位；运输失应答不重发。
+                if (!['stale element reference', 'element click intercepted'].includes(error.code)) throw error;
+              }
+            }, label);
+          }
+          const text = label => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', label), label);
+          try {
+            await driver(session + '/url', { url: 'http://127.0.0.1:5193/login' });
+            await fill('#tenantCode', 'ai-tickets-one'); await fill('#account', state.account); await fill('#password', state.password);
+            await click('进入工作台'); await waitFor(() => dom('return location.pathname !== "/login"'), '登录完成');
+            // 本job明确只开通一天，原到期提醒会覆盖正文；沿其公开关闭按钮处理，不隐藏浮层或改订阅依据。
+            await text('请联系租户管理员处理续费'); await click('关闭提醒');
+            await waitFor(() => dom('return !document.querySelector(".subscription-reminder")'), '原到期提醒已关闭');
+            // 沿服务端已核原引用恢复页面；当前政策已变化，入口可用不能覆盖原Task的拒绝。
+            await dom('sessionStorage.setItem(arguments[0], JSON.stringify(arguments[1]))', state.limited.journalKey, state.limited.journal);
+            await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.limited.ticketId });
+            await text('工单、授权或发布依据已变化，请重新读取并确认。');
+            let blockedExecute = false;
+            for (const button of await dom('return [...document.querySelectorAll("button")]')) {
+              const id = button['element-6066-11e4-a52e-4f735466cecf'];
+              if (await driver(`${session}/element/${id}/computedlabel`) === '执行已批准动作') {
+                blockedExecute = true; assert.equal(await driver(`${session}/element/${id}/enabled`), false);
+              }
+            }
+            assert(blockedExecute, '原Task拒绝时仍展示禁用的明确执行入口');
+            const unchanged = await fetch('http://127.0.0.1:5193/api/cores/example-tickets/ai/result', { method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + state.token }, body: JSON.stringify({ taskId: state.limited.journal.taskId }) });
+            assert.equal(unchanged.status, 200); assert.deepEqual((await unchanged.json()).data, state.limited.original);
+            await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.ticketId });
+            await text('页面批准与执行'); await click('准备开始处理'); await text('原工单已读取'); await click('创建工单任务');
+            await click('准备批准提案'); await text('批准内容：开始处理'); await text('来自原工单的批准事实');
+            await click('批准原提案'); await text('确认以上工单、版本与开始处理动作？');
+            writeFileSync(resolve(root, 'tickets-ai-approval.png'), Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            await click('确认'); await text('已批准，尚未执行');
+            const detail = async () => {
+              const response = await fetch('http://127.0.0.1:5193/api/cores/example-tickets/tickets/' + state.ticketId,
+                { headers: { Authorization: 'Bearer ' + state.token } }); assert.equal(response.status, 200); return (await response.json()).data;
+            };
+            assert.equal((await detail()).state, 'open');
+            await click('执行已批准动作'); await click('确认'); await text('工单已开始处理');
+            assert.equal((await detail()).state, 'in_progress'); assert.equal((await detail()).revision, 3);
+            await driver(session + '/refresh', {}); await text('工单已开始处理');
+            assert.equal((await detail()).revision, 3);
+            writeFileSync(resolve(root, 'tickets-ai-result.png'), Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            console.log('Chrome真实页面：登录、事实准备、任务、原提案、人类批准、明确执行、原收据与刷新回读通过；同库工单修订保持3');
+          } catch (error) {
+            try { console.error(redact(await dom('return document.body.innerText'))); } catch {}
+            throw error;
+          } finally { await driver(session, undefined, 'DELETE'); }
+          NODE
       - name: 公共AI零Core工作台与原会话冒烟
         if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
         working-directory: ${{ env.CI_DIR }}/public-ai
@@ -504,15 +861,268 @@ jobs:
           } catch (error) { console.error('公共Agent阶段：' + stage); throw error; }
           finally { if (session) await driver(session, undefined, 'DELETE'); }
           NODE
-      - name: 保留公共工作台必要页面证据
+      - name: 保留公共工作台与工单必要页面证据
         if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: public-agent-browser
-          path: ${{ env.CI_DIR }}/public-agent-*.png
+          path: |
+            ${{ env.CI_DIR }}/public-agent-*.png
+            ${{ env.CI_DIR }}/tickets-ai-*.png
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+      - name: 准备独立工单MCP组合
+        id: tickets-mcp-materials
+        if: ${{ !cancelled() && steps.tickets-ai-materials.outcome == 'success' }}
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          # 前一宿主已在EXIT排空；本组合重生唯一公共Client，不使用AI数据或模型。
+          # AI后台曾供给完整标准包；README是固定链接投影，另三份是生成材料。
+          # 本job独占源码无作者稿，只恢复这些已知投影，再由原打包器复核全部来源。
+          git restore --source="$GITHUB_SHA" --worktree -- packages/example-tickets-core/README.md
+          rm -- packages/example-tickets-core/core.manifest.json packages/example-tickets-core/openapi.json packages/example-tickets-core/CORE_GUIDE.md
+          npm run prisma:generate -w @rental-os/platform-api
+          npm run build -w @rental-os/example-tickets-api
+          npm run build -w @rental-os/mcp-server
+          npm run build:mcp -w @rental-os/example-tickets-core
+          npm run build:mcp -w @rental-os/example-tickets-api
+          mkdir "$task/mcp-data" "$task/prepared-mcp"
+          npm pack -w @rental-os/mcp-server --ignore-scripts --json --pack-destination "$task" > "$task/mcp-pack.json"
+          tar -xzf "$task/rental-os-mcp-server-0.1.2.tgz" --strip-components=1 -C "$task/mcp-data"
+          # workspace打包未继承仓库根许可；完整能力材料显式取同一固定Git对象。
+          test ! -e "$task/mcp-data/LICENSE"
+          git show "$GITHUB_SHA:LICENSE" > "$task/mcp-data/LICENSE"
+          node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
+            "$task/platform-identity.json" "$task/tickets-mcp.tgz" > "$task/tickets-mcp-package.json"
+          node --input-type=module - "$task" <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { CORE_ARCHIVE_LIMITS } from '@rental-os/core-contracts/archive';
+          import { CoreDeploymentLockSchema, CorePackagePathSchema, coreDeploymentHostVersions } from '@rental-os/core-contracts';
+          import { readCorePackageOrdinaryFile } from '@rental-os/platform-core-host/core-package-preflight';
+          import { createMcpDataRelease } from '@rental-os/mcp-server/data-capability';
+          const task = process.argv[2], read = name => JSON.parse(readFileSync(join(task, name)));
+          const source = { repository: 'https://github.com/JinPen-G/Zelo', commit: process.env.GITHUB_SHA };
+          const packed = read('mcp-pack.json'), files = new Map(); let total = 0;
+          if (packed.length !== 1 || packed[0].files.length > CORE_ARCHIVE_LIMITS.files) throw Error('MCP打包文件集合无效');
+          for (const item of packed[0].files) {
+            const file = CorePackagePathSchema.parse(item.path);
+            if (files.has(file)) throw Error('MCP打包路径重复');
+            const bytes = await readCorePackageOrdinaryFile(join(task, 'mcp-data', file), Math.min(CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes - total));
+            total += bytes.length; files.set(file, bytes);
+          }
+          if (files.has('LICENSE')) throw Error('MCP许可来源重复');
+          files.set('LICENSE', await readCorePackageOrdinaryFile(join(task, 'mcp-data/LICENSE'), Math.min(CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes - total)));
+          const release = createMcpDataRelease({ source, files });
+          writeFileSync(join(task, 'mcp-release.json'), JSON.stringify(release), { flag: 'wx' });
+          const lock = CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: read('platform-release.json'), cores: [], dataCapabilities: [release] });
+          writeFileSync(join(task, 'mcp-host.json'), JSON.stringify(coreDeploymentHostVersions(lock)), { flag: 'wx' });
+          writeFileSync(join(task, 'tickets-mcp-config.json'), JSON.stringify({ enabled: true, origin: 'https://127.0.0.1:5194/',
+            reviewedUntil: Math.floor(Date.now() / 1000) + 3600, tableCollation: 'utf8mb4_0900_ai_ci' }), { flag: 'wx' });
+          NODE
+          core_hash=$(node -p "require(process.argv[1]).sha256" "$task/tickets-mcp-package.json")
+          node packages/core-contracts/dist/prepare-install.js "$task/tickets-mcp.tgz" "$core_hash" "$task/prepared-mcp" "$task/mcp-host.json" > "$task/tickets-mcp-prepared.json"
+          selected=$(node -p "require(process.argv[1]).directory" "$task/tickets-mcp-prepared.json")
+          node packages/core-contracts/dist/check.js "$selected" --host "$task/mcp-host.json" --json
+          node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs "$task/platform-release.json" "$task/mcp-release.json" \
+            "$task/mcp-data" "$selected" "$PWD/apps/platform-api/prisma-deployment-tickets-mcp"
+          tar -xzf "$task/tickets-mcp.tgz" -C packages/example-tickets-core
+          export CORE_DEPLOYMENT_LOCK="$PWD/apps/platform-api/prisma-deployment-tickets-mcp/core.deployment.lock.json"
+          export API_PROXY_TARGET=http://127.0.0.1:3094 VITE_API_BASE_URL=/api
+          npm run build -w @rental-os/example-tickets-admin
+      - name: 工单tenant MCP人工授权与持久读取
+        if: ${{ !cancelled() && steps.tickets-mcp-materials.outcome == 'success' }}
+        working-directory: ${{ env.CI_DIR }}/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$CI_DIR"
+          MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_tickets_mcp_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL ON zelo_tickets_mcp_ci.* TO 'zelo_ci'@'%';"
+          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_tickets_mcp_ci?connection_limit=4'
+          export CORE_DEPLOYMENT_LOCK="$PWD/apps/platform-api/prisma-deployment-tickets-mcp/core.deployment.lock.json"
+          export PLATFORM_MCP_DATA_PACKAGE_DIR="$task/mcp-data" TICKETS_MCP_CONFIGURATION="$task/tickets-mcp-config.json"
+          export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" SEED_PLATFORM_PASSWORD="TicketsMcp9-$(openssl rand -hex 12)"
+          export API_PORT=3094 API_PROXY_TARGET=http://127.0.0.1:3094 DATABASE_CONNECT_ON_START=true
+          node node_modules/prisma/build/index.js migrate deploy --schema apps/platform-api/prisma-deployment-tickets-mcp/schema.prisma
+          npm run initialize -w @rental-os/platform-api
+          node apps/example-tickets-api/dist-mcp/mcp-main.mjs > "$task/tickets-mcp-api.log" 2>&1 &
+          api_pid=$!
+          finish_mcp() {
+            result=$?
+            if [ "$result" -ne 0 ]; then
+              node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-mcp-failure"[^\n]*\}/.exec(line);if(match)console.error(match[0]);}' "$task/tickets-mcp-api.log" || true
+            fi
+            kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} ${tls_pid:+"$tls_pid"} 2>/dev/null || true
+            wait || true
+          }
+          trap finish_mcp EXIT
+          node node_modules/vite/bin/vite.js preview apps/example-tickets-admin --config apps/example-tickets-admin/vite.config.ts --host 127.0.0.1 --port 5195 --strictPort > "$task/tickets-mcp-web.log" 2>&1 &
+          web_pid=$!
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -keyout "$task/mcp-tls.key" -out "$task/mcp-tls.crt" \
+            -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' > "$task/mcp-tls.log" 2>&1
+          chmod 600 "$task/mcp-tls.key"
+          # 本job唯一loopback TLS入口；保留已核Host，不接任何外部主机。
+          node --input-type=module - "$task" > "$task/tickets-mcp-tls.log" 2>&1 <<'NODE' &
+          import { createServer } from 'node:https';
+          import { request } from 'node:http';
+          import { readFileSync } from 'node:fs';
+          const task = process.argv[2];
+          const server = createServer({ key: readFileSync(task + '/mcp-tls.key'), cert: readFileSync(task + '/mcp-tls.crt') }, (incoming, outgoing) => {
+            const path = new URL(incoming.url, 'https://127.0.0.1:5194').pathname;
+            if (path === '/ci-callback') { outgoing.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); outgoing.end('客户端回调已到达'); return; }
+            const api = path === '/mcp' || path.startsWith('/oauth/') || path.startsWith('/.well-known/') || path.startsWith('/api/');
+            const upstream = request({ hostname: '127.0.0.1', port: api ? 3094 : 5195, path: incoming.url, method: incoming.method, headers: incoming.headers }, result => {
+              outgoing.writeHead(result.statusCode, result.headers); result.pipe(outgoing);
+            });
+            upstream.on('error', () => { if (!outgoing.headersSent) outgoing.writeHead(503); outgoing.end(); }); incoming.pipe(upstream);
+          });
+          server.listen(5194, '127.0.0.1'); process.on('SIGTERM', () => { server.closeAllConnections(); server.close(); });
+          NODE
+          tls_pid=$!
+          export NODE_EXTRA_CA_CERTS="$task/mcp-tls.crt"
+          if ! curl --cacert "$task/mcp-tls.crt" -fsS --retry 30 --retry-delay 1 --retry-max-time 60 --retry-connrefused --max-time 5 https://127.0.0.1:5194/api/health -o "$task/tickets-mcp-health.json"; then
+            node -e 'const fs=require("node:fs");for(const p of process.argv.slice(1)){let t=fs.readFileSync(p,"utf8");for(const k of ["DATABASE_URL","AUTH_TOKEN_SECRET","SEED_PLATFORM_PASSWORD"])if(process.env[k])t=t.replaceAll(process.env[k],"[redacted]");console.error(t.slice(-5000));}' "$task/tickets-mcp-api.log" "$task/tickets-mcp-web.log" "$task/tickets-mcp-tls.log"
+            exit 1
+          fi
+          "$CHROMEWEBDRIVER/chromedriver" --port=9515 --allowed-ips=127.0.0.1 > "$task/tickets-mcp-browser.log" 2>&1 &
+          driver_pid=$!
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --max-time 5 http://127.0.0.1:9515/status -o "$task/tickets-mcp-browser-status.json"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { randomUUID, randomBytes, createHash } from 'node:crypto';
+          import { resolve } from 'node:path';
+          const origin = 'https://127.0.0.1:5194', api = '/api/cores/example-tickets', secrets = [];
+          let stage = 'login', session;
+          const redact = value => { let text = String(value ?? ''); for (const secret of [...secrets, process.env.AUTH_TOKEN_SECRET, process.env.SEED_PLATFORM_PASSWORD])
+            if (secret) text = text.replaceAll(secret, '[redacted]'); return text.slice(0, 1600); };
+          async function request(path, token, data, expected = 200, method = data === undefined ? 'GET' : 'POST') {
+            const response = await fetch(origin + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+              ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(35000) });
+            const json = await response.json(); assert.equal(response.status, expected, `${stage} ${path}: ${response.status}, code=${json?.error?.code ?? json?.code ?? 'unavailable'}`); return json.data ?? json;
+          }
+          const core = (action, token, data) => request('/api/platform/core-host/' + action, token, { coreId: 'example-tickets', ...data });
+          const control = (action, token, data, expected = 200) => request(api + '/mcp/' + action.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase()), token, data, expected);
+          async function login(account, password, tenantCode = 'mcp-tickets-one', change = true) {
+            let auth = await request('/api/auth/login', undefined, { tenantCode, account, password }, 201); secrets.push(auth.accessToken, password);
+            if (change) { password = 'Mcp9-' + randomUUID(); auth = await request('/api/auth/change-password', auth.accessToken, { currentPassword: arguments[1], newPassword: password }, 201); secrets.push(auth.accessToken, password); }
+            return { token: auth.accessToken, password };
+          }
+          async function driver(path, data, method = data === undefined ? 'GET' : 'POST') {
+            const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
+              ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(30000) });
+            const { value } = await response.json(); assert(response.ok && !value?.error, `浏览器 ${path}: ${redact(value?.message)}`); return value;
+          }
+          const dom = (script, ...args) => driver(session + '/execute/sync', { script, args });
+          async function waitFor(read, label) {
+            const deadline = Date.now() + 30000;
+            do { const result = await read(); if (result) return result; await new Promise(resolve => setTimeout(resolve, 200)); } while (Date.now() < deadline);
+            throw Error('页面等待超时：' + label);
+          }
+          async function fill(selector, text) {
+            const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector), id = element['element-6066-11e4-a52e-4f735466cecf'];
+            await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text });
+          }
+          async function click(label) {
+            const element = await waitFor(async () => {
+              const buttons = await dom('return [...document.querySelectorAll("button")].filter(e => e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && !e.disabled && e.getAttribute("aria-disabled") !== "true")');
+              for (const button of buttons) if (await driver(`${session}/element/${button['element-6066-11e4-a52e-4f735466cecf']}/computedlabel`) === label) return button;
+            }, label); await driver(`${session}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
+          }
+          const text = label => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', label), label);
+          try {
+            const saas = await login('admin', process.env.SEED_PLATFORM_PASSWORD, 'platform');
+            await core('deployment-admission', saas.token, { state: 'accepting', expectedRevision: 0, operationId: randomUUID() });
+            const tenant = await request('/api/platform/tenants', saas.token, { tenantCode: 'mcp-tickets-one', tenantName: 'MCP工单测试', adminAccount: 'admin', adminDisplayName: '测试管理员' }, 201);
+            const admin = await login('admin', tenant.temporaryPassword), tenantId = tenant.tenant.tenantId;
+            let tenantGrant = await core('tenant-grants', saas.token, { tenantId, state: 'enabled', expectedRevision: 0, operationId: randomUUID() });
+            await core('member-assignments', admin.token, { userId: tenant.admin.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
+            await core('bindings', admin.token, { expectedRevision: 0, operationId: randomUUID() });
+            const permissions = ['read', 'create'].map(action => 'example-tickets:ticket:' + action);
+            const role = await request('/api/platform/roles', admin.token, { code: 'MCP_READER', name: '读取成员', scope: 'operator', enabledBusinessScopes: [], permissions, dataScope: 'own', isActive: true }, 201);
+            assert.equal(role.fixedAllPermissions, false); assert(!role.permissions.includes('*'));
+            const user = await request('/api/platform/users', admin.token, { account: 'reader', displayName: 'MCP成员', roleIds: [role.id], isPlatformAdmin: false, isActive: true }, 201);
+            const actor = await login('reader', user.temporaryPassword);
+            let assignment = await core('member-assignments', admin.token, { userId: user.id, state: 'assigned', expectedRevision: 0, operationId: randomUUID() });
+            const created = await request(api + '/tickets', actor.token, { operationId: randomUUID(), subject: '人工批准外发摘要', description: '内部说明不得外发' });
+            const ticketId = created.ticket.id, clientId = 'tickets-ci-public-client', scopes = ['example-tickets:read', 'example-tickets:receipt'];
+            const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+            stage = 'explicit-client-and-publication';
+            const registered = await request(api + '/mcp-clients/save', saas.token, { operationKey: randomUUID(), expectedRevision: 0,
+              registration: { clientId, enabled: true, expiresAt, redirectUris: [origin + '/ci-callback'], scopes } });
+            assert.equal(registered.state, 'saved');
+            await request(api + '/mcp-clients/read', actor.token, { clientId }, 403);
+            const policy = { operationId: randomUUID(), expectedRevision: null, clientId, clientRevision: registered.registration.revision,
+              enabled: true, resource: origin + '/mcp', scopes, expiresAt, fieldPolicy: 'tickets-summary-v1', discovery: { windowSeconds: 60, limit: 100 } };
+            await control('publish', actor.token, policy, 403); await control('publish', admin.token, policy);
+            assert.equal((await control('configuration', actor.token, {})).model, 'client_paid');
+            const verifier = randomBytes(32).toString('base64url'), oauthState = randomUUID(), authorization = new URL(origin + '/oauth/authorize');
+            authorization.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: origin + '/ci-callback', resource: origin + '/mcp',
+              scope: scopes.join(' '), state: oauthState, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' }).toString();
+            stage = 'chrome-human-consent';
+            const browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome', acceptInsecureCerts: true,
+              'goog:chromeOptions': { args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1440,1000', '--lang=zh-CN',
+                '--disable-background-networking', '--disable-component-update', '--no-first-run', '--disable-sync', '--no-proxy-server',
+                '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', `--user-data-dir=${resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'tickets-mcp-browser-profile')}`] } } } });
+            session = '/session/' + browser.sessionId;
+            await driver(session + '/url', { url: authorization.href });
+            await waitFor(() => dom('return location.pathname === "/login"'), '原登录入口');
+            await fill('#tenantCode', 'mcp-tickets-one'); await fill('#account', 'reader'); await fill('#password', actor.password); await click('进入工作台');
+            await waitFor(() => dom('return location.pathname === "/cores/example-tickets/mcp-authorization"'), '登录后原授权入口');
+            await text('客户端授权请求');
+            await click('核对授权范围'); await text(clientId); await click('同意读取范围'); await text('已同意所示范围');
+            const grantId = await dom('return document.querySelector("input[aria-label=原授权编号]").value'); assert.match(grantId, /^[a-f0-9-]{36}$/);
+            await click('读取原授权与用量'); await text('原授权记录可读'); await fill('input[aria-label=工单编号]', ticketId);
+            await click('审核当前对象'); await text('人工批准外发摘要');
+            const fields = await dom('return document.querySelector("pre[aria-label=待外发字段]").textContent');
+            assert.deepEqual(Object.keys(JSON.parse(fields)).sort(), ['id', 'revision', 'state', 'subject']); assert(!fields.includes('内部说明不得外发'));
+            await click('确认字段并绑定读取'); await click('检查当前可用性'); await text('当前读取可用');
+            await click('返回原客户端'); await waitFor(() => dom('return location.pathname === "/ci-callback"'), '原客户端回调');
+            const callback = new URL(await driver(session + '/url')); assert.equal(callback.searchParams.get('state'), oauthState);
+            const code = callback.searchParams.get('code'); assert(code); secrets.push(code);
+            await driver(session, undefined, 'DELETE'); session = undefined;
+            stage = 'token-and-persistent-read';
+            const response = await fetch(origin + '/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: origin + '/ci-callback', resource: origin + '/mcp', code_verifier: verifier }) });
+            assert.equal(response.status, 200); const token = await response.json(); secrets.push(token.access_token, token.refresh_token); assert(token.access_token);
+            let sequence = 0;
+            async function rpc(method, params, expected = 200) {
+              const reply = await fetch(origin + '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + token.access_token,
+                'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: ++sequence, method, params }), signal: AbortSignal.timeout(35000) });
+              assert.equal(reply.status, expected, stage + ' MCP HTTP'); const raw = await reply.text(); if (expected !== 200) return;
+              const data = raw.startsWith('data:') || raw.includes('\ndata:') ? JSON.parse(raw.split('\n').find(line => line.startsWith('data:')).slice(5)) : JSON.parse(raw);
+              return data;
+            }
+            assert.equal((await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'tickets-ci', version: '1' } })).result.protocolVersion, '2025-11-25');
+            const listed = await rpc('tools/list', {}); assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(), ['example_tickets_get', 'example_tickets_receipt']);
+            const read = await rpc('tools/call', { name: 'example_tickets_get', arguments: { ticketId } }); assert.equal(read.result.isError, undefined);
+            const content = read.result.structuredContent ?? JSON.parse(read.result.content.find(item => item.type === 'text').text);
+            assert.deepEqual(content, { id: ticketId, subject: created.ticket.subject, state: 'open', revision: 1 });
+            let original = await control('original', actor.token, { grantId }); assert.equal(original.budget.consumedCalls, 1); assert.equal(original.calls[0].state, 'returned');
+            const goalId = original.goal.id;
+            stage = 'revoked-member-and-core-stop';
+            assignment = await core('member-assignments', admin.token, { userId: user.id, state: 'revoked', expectedRevision: assignment.revision, operationId: randomUUID() });
+            await rpc('tools/list', {}, 401);
+            tenantGrant = await core('tenant-grants', saas.token, { tenantId, state: 'disabled', expectedRevision: tenantGrant.revision, operationId: randomUUID() });
+            tenantGrant = await core('tenant-grants', saas.token, { tenantId, state: 'enabled', expectedRevision: tenantGrant.revision, operationId: randomUUID() });
+            await rpc('tools/list', {}, 401);
+            await core('member-assignments', admin.token, { userId: user.id, state: 'assigned', expectedRevision: assignment.revision, operationId: randomUUID() });
+            stage = 'original-cumulative-limit';
+            // 同一个已批准输入与原目标，覆盖原20次额度；不换grant、任务或会话重置。
+            for (let index = 1; index < 20; index++) { const next = await rpc('tools/call', { name: 'example_tickets_get', arguments: { ticketId } }); assert.equal(next.result.isError, undefined); }
+            const denied = await rpc('tools/call', { name: 'example_tickets_get', arguments: { ticketId } }); assert(denied.error || denied.result?.isError);
+            original = await control('original', actor.token, { grantId }); assert.equal(original.goal.id, goalId); assert.equal(original.budget.consumedCalls, 20);
+            // 该actor的原登录与Chrome同意会话不同：原账可读，但不能借另一会话重新绑定或清零。
+            const grant = await control('grant', actor.token, { grantId }); await control('revoke', actor.token, { grantId, expectedRevision: grant.grant.revision });
+            await rpc('tools/list', {}, 401); assert.equal((await control('original', actor.token, { grantId })).budget.consumedCalls, 20);
+            console.log('tenant MCP：正式包/同库、原身份人工同意与字段审核、PKCE/OAuth、持久读取/原账、撤权/停用重开/累计限额通过；无平台模型或AI权益');
+          } catch (error) { console.error('工单MCP阶段：' + stage); if (session) { try { console.error(redact(await dom('return document.body.innerText'))); } catch {} } throw error; }
+          finally { if (session) await driver(session, undefined, 'DELETE'); }
+          NODE
       - name: 清理本 job 临时材料
         if: always()
         shell: bash

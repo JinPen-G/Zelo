@@ -8,8 +8,9 @@ import { z } from 'zod';
 import type { AiGatewayConfigReferenceDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { isGatewayConfig } from '@rental-os/platform-server/ai-gateway';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { AiTaskTransactionBoundary } from '../../task-transactions';
-import { AiTaskExecutionBudgetError, type AiTaskExecutionEvidenceSource, type AiTaskExecutionSettlementRequest } from '../task-execution-budget.ports';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from '../../task-transactions';
+import { AiTaskExecutionBudgetError, type AiTaskExecutionChargeEvidence, type AiTaskExecutionEvidenceSource, type AiTaskExecutionSettlementRequest,
+  type AiTaskExecutionPolicySource } from '../task-execution-budget.ports';
 import type { AiTaskExecutionScopeSource } from './task-execution-budget.repository';
 import type { AiTaskRunnerLease, AiTaskRunnerEffectResult, AiTaskRunnerConfirmationContinuation } from '@rental-os/platform-server/ai-runtime';
 import type { AiTaskRunnerObservedResult } from './task-observed-result';
@@ -25,6 +26,35 @@ const denied = () => new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskExecutionBudgetError('AI_REVISION_CONFLICT');
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
+type OriginalEvidenceBinding = { db: object; scopes: AiTaskExecutionScopeSource; planAuthority: TaskRunPlanAuthority;
+  transactions: object; controlResourceOrigin: AiTaskControlResourceOrigin | undefined };
+type OriginalEvidenceReader = (input: AiTaskExecutionSettlementRequest, reconcile: boolean, native: Tx) => Promise<AiTaskExecutionChargeEvidence | null>;
+const originalEvidenceReaders = new WeakMap<object, OriginalEvidenceBinding & { read: OriginalEvidenceReader }>();
+const originalEvidenceTokens = new WeakMap<object, OriginalEvidenceBinding & { policies: AiTaskExecutionPolicySource; read: OriginalEvidenceReader }>();
+
+/** Internal strict-factory capability, not an injectable evidence callback.
+ * Only the exact original repository and the same DB/authority/plan/boundary
+ * can issue this opaque token. Subclasses and same-named methods do not opt in. */
+export function originalTaskRunEvidenceObservation(source: AiTaskExecutionEvidenceSource,
+  binding: OriginalEvidenceBinding, policies: AiTaskExecutionPolicySource): object | undefined {
+  const registered = originalEvidenceReaders.get(source);
+  if (!registered || registered.db !== binding.db || registered.scopes !== binding.scopes
+    || registered.planAuthority !== binding.planAuthority || registered.transactions !== binding.transactions
+    || registered.controlResourceOrigin !== binding.controlResourceOrigin) return undefined;
+  const token = Object.freeze({});
+  originalEvidenceTokens.set(token, { ...registered, policies });
+  return token;
+}
+
+/** The owning ledger verifies custody before retaining the private reader.
+ * A forged/serialized token or another ledger's policy cannot enable it. */
+export function consumeOriginalTaskRunEvidenceObservation(token: object, binding: Pick<OriginalEvidenceBinding, 'db' | 'scopes' | 'transactions'>
+  & { policies: AiTaskExecutionPolicySource }): OriginalEvidenceReader {
+  const registered = originalEvidenceTokens.get(token);
+  if (!registered || registered.db !== binding.db || registered.scopes !== binding.scopes
+    || registered.transactions !== binding.transactions || registered.policies !== binding.policies) throw unavailable();
+  return registered.read;
+}
 
 /** Immutable plans/artifacts, current-owner scoped. No worker registration, model
  * call, approval, dispatch or financial ledger. Missing policy remains unavailable.
@@ -48,6 +78,11 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     transactions: Pick<AiTaskTransactionBoundary<Tx>, 'withAiTaskTransaction'>, nativeScope = false) {
     super(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, nativeScope);
     if (typeof db?.aiTaskResultArtifact?.create !== 'function') throw unavailable();
+    if (new.target === TaskRunEvidenceRepository && nativeScope && isStrictAiTaskTransactionBoundary(transactions)) {
+      const read = this.readOriginal.bind(this);
+      originalEvidenceReaders.set(this, { db, scopes, planAuthority, transactions, controlResourceOrigin,
+        read: (input, reconcile, native) => read(input, reconcile, native) });
+    }
   }
 
   /** Internal registered-tool boundary. Callback data is saved, not its claimed
@@ -65,23 +100,29 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     if (!Number.isFinite(started)) throw unavailable();
     lease = structuredClone(lease);
     if (!id.max(36).safeParse(stepId).success || typeof execute !== 'function' || signal.aborted) throw denied();
-    const access = await this.access(lease); await this.held(this.db, lease, access);
-    const step = await this.db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId, status: 'RUNNING', resultRef: null } });
-    if (!step) throw denied();
-    if (prepare && (typeof prepare !== 'function' || step.effect !== 'POSSIBLE')) throw denied();
     const readyCharge = (charge: { status: string; actualAmount: bigint | null; evidenceRef: string | null } & Parameters<typeof isTaskModelCountCharge>[0]) =>
       isTaskModelCountCharge(charge) ? charge.status === 'RECORDED' && charge.actualAmount === 1n
         && charge.evidenceRef === `count:${charge.gatewayInvocationId}` : charge.status === 'RESERVED';
-    const charges = await this.db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId,
-      actionId: step.actionId, stepFingerprint: step.requestFingerprint }, take: 6 });
-    if (!taskStepChargesValid(charges) || prepare && (charges.length !== 3 || charges.some(c => c.gatewayInvocationId !== null))
-      || charges.some(c => !readyCharge(c)
-        || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken)) throw unavailable();
-    if (charges.some(c => c.resource === 'CALLS' || c.gatewayInvocationId)
-      && typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
-    const prior = await this.db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_runId_stepId_fencingToken: {
-      scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken) } } });
-    if (prior) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
+    const { access, step, charges } = await this.withRunObservation(lease, async native => {
+      const db = native ?? this.db, access = await this.access(lease, 'work', native);
+      await this.held(db, lease, access, false, 'work', native);
+      const step = await db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId, status: 'RUNNING', resultRef: null } });
+      if (!step) throw denied();
+      if (prepare && (typeof prepare !== 'function' || step.effect !== 'POSSIBLE')) throw denied();
+      const charges = await db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId,
+        actionId: step.actionId, stepFingerprint: step.requestFingerprint }, take: 6 });
+      if (!taskStepChargesValid(charges) || prepare && (charges.length !== 3 || charges.some(c => c.gatewayInvocationId !== null))
+        || charges.some(c => !readyCharge(c)
+          || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken)) throw unavailable();
+      if (charges.some(c => c.resource === 'CALLS' || c.gatewayInvocationId)
+        && typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
+      const prior = await db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_runId_stepId_fencingToken: {
+        scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken) } } });
+      if (prior) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
+      return { access, step, charges };
+    });
+    // Close the read Native before the original marker transaction. The clock
+    // above includes both; locked charges and current authority are read again.
     const ref = randomUUID();
     // A durable started marker precedes the callback. Its unique generation key
     // prevents two instances executing while neither has a completed artifact.
@@ -148,7 +189,7 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
       if (saved.count !== 1) throw conflict();
     }, 'settle');
     if (this.nativeScope) {
-      try { await this.held(this.db, lease, access, false, 'settle'); }
+      try { await this.withRunObservation(lease, native => this.held(native ?? this.db, lease, access, false, 'settle', native)); }
       catch { throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN'); }
     }
     return result.kind === 'failed' ? { kind: 'failed', errorCode: result.errorCode!, resultRef: ref, outputBytes }
@@ -156,102 +197,128 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
   }
 
   async read(input: AiTaskExecutionSettlementRequest, _reconcile: boolean) {
+    const result = await this.readOriginal(input, _reconcile);
+    if (result === null) throw unavailable();
+    return result;
+  }
+
+  private async readOriginal(input: AiTaskExecutionSettlementRequest, _reconcile: boolean, transaction?: Tx) {
     input = structuredClone(input);
     const parts = input.evidenceRef.split(':');
     if (parts.length !== 2 || !z.string().uuid().safeParse(parts[0]).success || !['steps', 'calls', 'active_ms', 'output_bytes'].includes(parts[1])) throw denied();
-    const lease = { ...input.lease, expiresAt: '' }; const access = await this.access(lease, 'settle');
+    const lease = { ...input.lease, expiresAt: '' };
     if (input.taskId !== lease.taskId) throw denied();
-    await this.held(this.db, lease, access, false, 'settle');
-    await this.currentPlan(this.db, lease, access.scopeId, true);
-    const charge = await this.db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId: access.scopeId, taskId: input.taskId, chargeId: input.chargeId } } });
-    const artifact = await this.db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_id: { scopeId: access.scopeId, taskId: input.taskId, id: parts[0] } } });
-    if (!charge || !artifact || !artifact.completeMeasurement || !['SUCCEEDED', 'FAILED'].includes(artifact.outcome) || artifact.runId !== lease.runId || charge.runId !== lease.runId
-      || artifact.scopeId !== access.scopeId || artifact.taskId !== input.taskId || artifact.id !== parts[0]
-      || charge.scopeId !== access.scopeId || charge.taskId !== input.taskId || charge.chargeId !== input.chargeId
-      || charge.stepId !== artifact.stepId || charge.actionId !== artifact.actionId || charge.stepFingerprint !== artifact.stepFingerprint
-      || charge.leaseOwnerId !== artifact.leaseOwnerId || charge.fencingToken.toFixed(0) !== artifact.fencingToken.toFixed(0)
-      || charge.resource.toLowerCase() !== parts[1] || requestFingerprint(artifact.payload) !== artifact.contentHash
-      || BigInt(Buffer.byteLength(JSON.stringify(artifact.payload), 'utf8')) !== artifact.outputBytes) throw denied();
-    const step = await this.db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: input.taskId, runId: lease.runId, id: artifact.stepId,
-      resultRef: artifact.id, actionId: artifact.actionId, requestFingerprint: artifact.stepFingerprint, status: artifact.outcome } });
-    if (!step) throw unavailable();
-    let dispatchToken: string | null = null;
-    let nonDispatchProof: string | null = null;
-    if (charge.gatewayInvocationId) {
-      if (typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
-      const invocation = await this.db.aiGatewayInvocation.findFirst({ where: { id: charge.gatewayInvocationId, scopeId: access.scopeId,
-        taskId: input.taskId, runId: lease.runId, stepId: artifact.stepId, actionId: artifact.actionId, stepFingerprint: artifact.stepFingerprint } });
-      if (!invocation || invocation.id !== charge.gatewayInvocationId || invocation.scopeId !== access.scopeId
-        || invocation.taskId !== input.taskId || invocation.runId !== lease.runId || invocation.stepId !== artifact.stepId
-        || invocation.actionId !== artifact.actionId || invocation.stepFingerprint !== artifact.stepFingerprint
-        || invocation.leaseOwnerId !== artifact.leaseOwnerId || invocation.fencingToken.toFixed(0) !== artifact.fencingToken.toFixed(0)) throw denied();
-      const task = await this.db.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] },
-        select: { id: true, scopeId: true, scopeKind: true, ownerKind: true, ownerId: true, audience: true,
-          scope: { select: { id: true, kind: true, tenantId: true, workspaceId: true } } } });
-      if (!task || task.id !== input.taskId || task.scopeId !== access.scopeId || !task.scope || task.scope.id !== access.scopeId
-        || task.scopeKind !== task.scope.kind || task.ownerId !== invocation.actorId
-        || !isGatewayConfig(invocation.configuration) || requestFingerprint(invocation.configuration) !== invocation.configurationHash)
-        throw denied();
-      const platform = task.scopeKind === 'PLATFORM';
-      const tenantOnly = this.nativeScope && task.scopeKind === 'TENANT';
-      const configuration: AiGatewayConfigReferenceDraft = structuredClone(invocation.configuration);
-      if (platform ? task.ownerKind !== 'SAAS_ADMIN' || task.audience !== 'OPERATOR'
-        || task.scope.tenantId !== null || task.scope.workspaceId !== null
-        || !('consumerScope' in configuration) || configuration.consumerScope.kind !== 'platform'
-        : !task.scope.tenantId || !('tenantId' in configuration) || configuration.tenantId !== task.scope.tenantId
-          || (tenantOnly ? task.scope.workspaceId !== null || task.ownerKind !== 'USER' || task.audience !== 'OPERATOR'
-            : task.scopeKind !== 'WORKSPACE' || !task.scope.workspaceId
-              || !((task.ownerKind === 'USER' && ['OPERATOR', 'STAFF'].includes(task.audience))
-            || (task.ownerKind === 'CUSTOMER' && task.audience === 'CLIENT')
-            || (task.ownerKind === 'AUTOMATION' && task.audience === 'AUTOMATION')))) throw denied();
-      if (artifact.outcome === 'FAILED') {
-        const owner = platform ? { scopeId: task.scopeId, scopeKind: 'PLATFORM' as const, actorId: task.ownerId }
-          : tenantOnly ? { scopeId: task.scopeId, scopeKind: 'TENANT' as const, tenantId: task.scope.tenantId!, actorId: task.ownerId }
-            : { scopeId: task.scopeId, tenantId: task.scope.tenantId!, workspaceId: task.scope.workspaceId!, actorId: task.ownerId };
-        const unsent = await readModelNonDispatchEvidence(this.db, owner, invocation);
-        if (!unsent) throw unavailable();
-        dispatchToken = unsent.dispatchToken;
-        nonDispatchProof = unsent.proofHash;
-        // Task calls count the original bounded attempt (one), not provider
-        // usage or a monetary debit. Cancellation never grants a fresh call.
-      } else {
-        const receipt = await this.db.aiGatewayAccountingReceipt.findFirst({ where: { scopeId: access.scopeId, taskId: input.taskId, invocationId: charge.gatewayInvocationId } });
-        if (!receipt) throw unavailable();
-        const admission = await this.db.aiInvocationAdmission.findFirst({ where: { id: receipt.admissionId, tenantId: receipt.tenantId, workspaceId: receipt.workspaceId,
-          callId: invocation.callId, actorId: invocation.actorId, requestHash: receipt.requestHash, dispatchId: receipt.dispatchToken, revokedAt: null } });
-        if (!admission || !receipt.dispatchToken || !['dispatching', 'completed', 'unknown'].includes(admission.status)) throw denied();
-        // Consume the same authorized persistent accounting facts as the monetary
-        // budget. Do not create a second ledger or infer dispatch from a local flag.
-        const financial = structuredClone(await this.financialEvidence.readDispatch(receipt.reservationId));
-        if (!isGatewayConfig(invocation.configuration) || receipt.state !== 'dispatched'
-          || receipt.scopeId !== access.scopeId || receipt.taskId !== input.taskId || receipt.invocationId !== invocation.id
-          || invocation.id !== charge.gatewayInvocationId || invocation.scopeId !== access.scopeId
+    const modelPath = Symbol('original-model-evidence');
+    const observe = async (native?: Tx): Promise<AiTaskExecutionChargeEvidence | typeof modelPath> => {
+      const db = native ?? this.db, access = await this.access(lease, 'settle', native);
+      await this.held(db, lease, access, false, 'settle', native);
+      await this.currentPlan(db, lease, access.scopeId, true, native);
+      const charge = await db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId: access.scopeId, taskId: input.taskId, chargeId: input.chargeId } } });
+      const artifact = await db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_id: { scopeId: access.scopeId, taskId: input.taskId, id: parts[0] } } });
+      if (!charge || !artifact || !artifact.completeMeasurement || !['SUCCEEDED', 'FAILED'].includes(artifact.outcome) || artifact.runId !== lease.runId || charge.runId !== lease.runId
+        || artifact.scopeId !== access.scopeId || artifact.taskId !== input.taskId || artifact.id !== parts[0]
+        || charge.scopeId !== access.scopeId || charge.taskId !== input.taskId || charge.chargeId !== input.chargeId
+        || charge.stepId !== artifact.stepId || charge.actionId !== artifact.actionId || charge.stepFingerprint !== artifact.stepFingerprint
+        || charge.leaseOwnerId !== artifact.leaseOwnerId || charge.fencingToken.toFixed(0) !== artifact.fencingToken.toFixed(0)
+        || charge.resource.toLowerCase() !== parts[1] || requestFingerprint(artifact.payload) !== artifact.contentHash
+        || BigInt(Buffer.byteLength(JSON.stringify(artifact.payload), 'utf8')) !== artifact.outputBytes) throw denied();
+      const step = await db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: input.taskId, runId: lease.runId, id: artifact.stepId,
+        resultRef: artifact.id, actionId: artifact.actionId, requestFingerprint: artifact.stepFingerprint, status: artifact.outcome } });
+      if (!step) throw unavailable();
+      let dispatchToken: string | null = null;
+      let nonDispatchProof: string | null = null;
+      if (charge.gatewayInvocationId) {
+        // Model receipts keep their original cross-ledger authority. Leave this
+        // read Native before restarting the complete model path, including scope
+        // and held checks; no partial observation can authorize financial reads.
+        if (native) return modelPath;
+        if (typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
+        const invocation = await this.db.aiGatewayInvocation.findFirst({ where: { id: charge.gatewayInvocationId, scopeId: access.scopeId,
+          taskId: input.taskId, runId: lease.runId, stepId: artifact.stepId, actionId: artifact.actionId, stepFingerprint: artifact.stepFingerprint } });
+        if (!invocation || invocation.id !== charge.gatewayInvocationId || invocation.scopeId !== access.scopeId
           || invocation.taskId !== input.taskId || invocation.runId !== lease.runId || invocation.stepId !== artifact.stepId
           || invocation.actionId !== artifact.actionId || invocation.stepFingerprint !== artifact.stepFingerprint
-          || admission.id !== receipt.admissionId || admission.actorId !== invocation.actorId || admission.callId !== invocation.callId
-          || admission.profileId !== invocation.configuration.configId || admission.dispatchId !== receipt.dispatchToken
-          || admission.requestHash !== receipt.requestHash || admission.tenantId !== receipt.tenantId || admission.workspaceId !== receipt.workspaceId
-          || financial.state !== 'dispatched' || financial.dispatchToken !== receipt.dispatchToken
-          || financial.reservationId !== receipt.reservationId || financial.requestId !== invocation.callId
-          || financial.callId !== invocation.callId || financial.actorId !== invocation.actorId
-          || receipt.scopeKind !== task.scopeKind || admission.scopeKind !== task.scopeKind
-          || receipt.tenantId !== task.scope.tenantId || receipt.workspaceId !== task.scope.workspaceId
-          || financial.scopeKey !== `${task.scopeKind}:${access.scopeId}` || financial.runId !== lease.runId
-          || financial.stepId !== artifact.stepId || financial.actionId !== artifact.actionId
-          || financial.sceneCode !== invocation.sceneCode || financial.priceVersion !== invocation.priceVersion
-          || financial.configRevision !== invocation.configuration.configRevision
-          || financial.configurationHash !== invocation.configurationHash
-          || requestFingerprint(invocation.configuration) !== invocation.configurationHash) throw denied();
-        dispatchToken = receipt.dispatchToken;
-      }
-    } else if (charge.resource === 'CALLS') throw denied();
-    const actualAmount = charge.resource === 'ACTIVE_MS' ? artifact.activeMs : charge.resource === 'OUTPUT_BYTES' ? artifact.outputBytes : 1n;
-    await this.held(this.db, lease, access, false, 'settle');
-    return { scopeId: access.scopeId, taskId: input.taskId, runId: lease.runId, chargeId: input.chargeId, requestFingerprint: charge.requestFingerprint,
-      resource: charge.resource.toLowerCase() as 'steps' | 'calls' | 'active_ms' | 'output_bytes', actualAmount,
-      evidenceHash: requestFingerprint({ ref: input.evidenceRef, charge: charge.requestFingerprint, contentHash: artifact.contentHash, amount: actualAmount.toString(), dispatchToken,
-        ...(nonDispatchProof ? { nonDispatchProof } : {}) }),
-      evidenceRef: input.evidenceRef, dispatchToken, gatewayInvocationId: charge.gatewayInvocationId };
+          || invocation.leaseOwnerId !== artifact.leaseOwnerId || invocation.fencingToken.toFixed(0) !== artifact.fencingToken.toFixed(0)) throw denied();
+        const task = await this.db.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] },
+          select: { id: true, scopeId: true, scopeKind: true, ownerKind: true, ownerId: true, audience: true,
+            scope: { select: { id: true, kind: true, tenantId: true, workspaceId: true } } } });
+        if (!task || task.id !== input.taskId || task.scopeId !== access.scopeId || !task.scope || task.scope.id !== access.scopeId
+          || task.scopeKind !== task.scope.kind || task.ownerId !== invocation.actorId
+          || !isGatewayConfig(invocation.configuration) || requestFingerprint(invocation.configuration) !== invocation.configurationHash)
+          throw denied();
+        const platform = task.scopeKind === 'PLATFORM';
+        const tenantOnly = this.nativeScope && task.scopeKind === 'TENANT';
+        const configuration: AiGatewayConfigReferenceDraft = structuredClone(invocation.configuration);
+        if (platform ? task.ownerKind !== 'SAAS_ADMIN' || task.audience !== 'OPERATOR'
+          || task.scope.tenantId !== null || task.scope.workspaceId !== null
+          || !('consumerScope' in configuration) || configuration.consumerScope.kind !== 'platform'
+          : !task.scope.tenantId || !('tenantId' in configuration) || configuration.tenantId !== task.scope.tenantId
+            || (tenantOnly ? task.scope.workspaceId !== null || task.ownerKind !== 'USER' || task.audience !== 'OPERATOR'
+              : task.scopeKind !== 'WORKSPACE' || !task.scope.workspaceId
+                || !((task.ownerKind === 'USER' && ['OPERATOR', 'STAFF'].includes(task.audience))
+              || (task.ownerKind === 'CUSTOMER' && task.audience === 'CLIENT')
+              || (task.ownerKind === 'AUTOMATION' && task.audience === 'AUTOMATION')))) throw denied();
+        if (artifact.outcome === 'FAILED') {
+          const owner = platform ? { scopeId: task.scopeId, scopeKind: 'PLATFORM' as const, actorId: task.ownerId }
+            : tenantOnly ? { scopeId: task.scopeId, scopeKind: 'TENANT' as const, tenantId: task.scope.tenantId!, actorId: task.ownerId }
+              : { scopeId: task.scopeId, tenantId: task.scope.tenantId!, workspaceId: task.scope.workspaceId!, actorId: task.ownerId };
+          const unsent = await readModelNonDispatchEvidence(this.db, owner, invocation);
+          if (!unsent) throw unavailable();
+          dispatchToken = unsent.dispatchToken;
+          nonDispatchProof = unsent.proofHash;
+          // Task calls count the original bounded attempt (one), not provider
+          // usage or a monetary debit. Cancellation never grants a fresh call.
+        } else {
+          const receipt = await this.db.aiGatewayAccountingReceipt.findFirst({ where: { scopeId: access.scopeId, taskId: input.taskId, invocationId: charge.gatewayInvocationId } });
+          if (!receipt) throw unavailable();
+          const admission = await this.db.aiInvocationAdmission.findFirst({ where: { id: receipt.admissionId, tenantId: receipt.tenantId, workspaceId: receipt.workspaceId,
+            callId: invocation.callId, actorId: invocation.actorId, requestHash: receipt.requestHash, dispatchId: receipt.dispatchToken, revokedAt: null } });
+          if (!admission || !receipt.dispatchToken || !['dispatching', 'completed', 'unknown'].includes(admission.status)) throw denied();
+          // Consume the same authorized persistent accounting facts as the monetary
+          // budget. Do not create a second ledger or infer dispatch from a local flag.
+          const financial = structuredClone(await this.financialEvidence.readDispatch(receipt.reservationId));
+          if (!isGatewayConfig(invocation.configuration) || receipt.state !== 'dispatched'
+            || receipt.scopeId !== access.scopeId || receipt.taskId !== input.taskId || receipt.invocationId !== invocation.id
+            || invocation.id !== charge.gatewayInvocationId || invocation.scopeId !== access.scopeId
+            || invocation.taskId !== input.taskId || invocation.runId !== lease.runId || invocation.stepId !== artifact.stepId
+            || invocation.actionId !== artifact.actionId || invocation.stepFingerprint !== artifact.stepFingerprint
+            || admission.id !== receipt.admissionId || admission.actorId !== invocation.actorId || admission.callId !== invocation.callId
+            || admission.profileId !== invocation.configuration.configId || admission.dispatchId !== receipt.dispatchToken
+            || admission.requestHash !== receipt.requestHash || admission.tenantId !== receipt.tenantId || admission.workspaceId !== receipt.workspaceId
+            || financial.state !== 'dispatched' || financial.dispatchToken !== receipt.dispatchToken
+            || financial.reservationId !== receipt.reservationId || financial.requestId !== invocation.callId
+            || financial.callId !== invocation.callId || financial.actorId !== invocation.actorId
+            || receipt.scopeKind !== task.scopeKind || admission.scopeKind !== task.scopeKind
+            || receipt.tenantId !== task.scope.tenantId || receipt.workspaceId !== task.scope.workspaceId
+            || financial.scopeKey !== `${task.scopeKind}:${access.scopeId}` || financial.runId !== lease.runId
+            || financial.stepId !== artifact.stepId || financial.actionId !== artifact.actionId
+            || financial.sceneCode !== invocation.sceneCode || financial.priceVersion !== invocation.priceVersion
+            || financial.configRevision !== invocation.configuration.configRevision
+            || financial.configurationHash !== invocation.configurationHash
+            || requestFingerprint(invocation.configuration) !== invocation.configurationHash) throw denied();
+          dispatchToken = receipt.dispatchToken;
+        }
+      } else if (charge.resource === 'CALLS') throw denied();
+      const actualAmount = charge.resource === 'ACTIVE_MS' ? artifact.activeMs : charge.resource === 'OUTPUT_BYTES' ? artifact.outputBytes : 1n;
+      await this.held(db, lease, access, false, 'settle', native);
+      return { scopeId: access.scopeId, taskId: input.taskId, runId: lease.runId, chargeId: input.chargeId, requestFingerprint: charge.requestFingerprint,
+        resource: charge.resource.toLowerCase() as 'steps' | 'calls' | 'active_ms' | 'output_bytes', actualAmount,
+        evidenceHash: requestFingerprint({ ref: input.evidenceRef, charge: charge.requestFingerprint, contentHash: artifact.contentHash, amount: actualAmount.toString(), dispatchToken,
+          ...(nonDispatchProof ? { nonDispatchProof } : {}) }),
+        evidenceRef: input.evidenceRef, dispatchToken, gatewayInvocationId: charge.gatewayInvocationId };
+    };
+    if (transaction) {
+      if (!this.nativeScope || '$transaction' in transaction) throw denied();
+      const observed = await observe(transaction);
+      // Only this registered reader can emit the routing signal. No Gateway or
+      // financial read occurs here; the caller must close its Native first.
+      return observed === modelPath ? null : observed;
+    }
+    const observed = await this.withRunObservation(lease, observe);
+    if (observed !== modelPath) return observed;
+    const model = await observe();
+    if (model === modelPath) throw unavailable();
+    return model;
   }
 
   /** Reconcile a result committed before a crash, not a provider call. Missing

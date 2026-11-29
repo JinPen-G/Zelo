@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AiTaskStatusDraft } from '@rental-os/platform-contracts/ai-task';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskExecutionBudgetError, type AiTaskExecutionResource, type AiTaskExecutionBudgetPort, type AiTaskExecutionChargeRequest } from '../task-execution-budget.ports';
@@ -31,12 +31,23 @@ export class PrismaTaskRunnerResourceSource implements AiTaskRunnerResourceEvide
   constructor(private readonly db: Pick<PrismaClient, 'aiTask' | 'aiRun' | 'aiStep' | 'aiTaskExecutionCharge' | 'aiTaskExecutionBudget' | 'aiGatewayInvocation'>,
     private readonly scopes: AiTaskExecutionScopeSource, private readonly plans: Pick<TaskRunPlanRepository, 'resolve'>,
     private readonly catalog: AiTaskToolResourceCatalog, private readonly clock: () => Date = () => new Date(),
-    private readonly invocations?: AiTaskModelInvocationPreparation, originalSettlement = false) {
-    if (typeof plans?.resolve !== 'function' || typeof catalog?.resolve !== 'function') throw fail();
+    private readonly invocations?: AiTaskModelInvocationPreparation, originalSettlement = false,
+    /** Only the strict factory supplies its original plan participant. A legacy
+     * plans object with a same-named method does not opt into Native reads. */
+    private readonly readObservation?: TaskRunPlanRepository['withRunObservation']) {
+    if (typeof plans?.resolve !== 'function' || typeof catalog?.resolve !== 'function'
+      || readObservation && (!originalSettlement || typeof readObservation !== 'function')) throw fail();
     this.originalAccess = originalSettlement ? 'settle' : 'write';
     this.recovery = new PrismaTaskResourceRecoverySource(db, scopes, clock, this.originalAccess);
   }
   private readonly originalAccess: 'settle' | 'write';
+  private observe<T>(lease: AiTaskRunnerLease, read: (native?: Prisma.TransactionClient) => Promise<T>) {
+    if (!this.readObservation) return read();
+    return this.readObservation(lease, native => {
+      if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return read(native);
+    });
+  }
   async recoverTicket(step: AiTaskRunnerStepRef, lease: AiTaskRunnerLease, budget?: AiTaskExecutionBudgetPort) {
     const ticket = await this.recovery.recoverTicket(step, lease);
     if (budget) {
@@ -65,24 +76,32 @@ export class PrismaTaskRunnerResourceSource implements AiTaskRunnerResourceEvide
 
   async charges(step: AiTaskRunnerStepRef, lease: AiTaskRunnerLease) {
     step = structuredClone(step); lease = structuredClone(lease);
-    const access = structuredClone(await this.scopes.resolve(lease.taskId, lease, 'write'));
-    const task = await this.db.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] } });
-    if (!task) throw fail();
-    const plan = await this.plans.resolve({ taskId: task.id, revision: task.revision, status: task.status.toLowerCase() as AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, false);
-    const planned = plan.steps.find(row => row.registrationRef === step.plan.registrationRef);
-    if (!planned || requestFingerprint(planned) !== requestFingerprint(step.plan) || task.cancelRequestedAt !== null) throw fail();
-    const stored = await this.db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: step.registered.stepId,
-      toolCode: planned.toolCode, toolVersion: planned.toolVersion, revision: step.registered.stepRevision, status: 'PENDING' } });
-    if (!stored) throw fail();
+    const { access, plan, planned, stored } = await this.observe(lease, async native => {
+      const db = native ?? this.db, access = structuredClone(await this.scopes.resolve(lease.taskId, lease, 'write', native));
+      const task = await db.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] } });
+      if (!task) throw fail();
+      const plan = await this.plans.resolve({ taskId: task.id, revision: task.revision, status: task.status.toLowerCase() as AiTaskStatusDraft,
+        cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, false, false, native);
+      const planned = plan.steps.find(row => row.registrationRef === step.plan.registrationRef);
+      if (!planned || requestFingerprint(planned) !== requestFingerprint(step.plan) || task.cancelRequestedAt !== null) throw fail();
+      const stored = await db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: step.registered.stepId,
+        toolCode: planned.toolCode, toolVersion: planned.toolVersion, revision: step.registered.stepRevision, status: 'PENDING' } });
+      if (!stored) throw fail();
+      return { access, plan, planned, stored };
+    });
+    // The server catalogue stays after authorization and outside the read
+    // Native. Model preparation and Gateway callbacks never enter this window.
     const descriptor = structuredClone(await this.catalog.resolve(planned.toolCode, planned.toolVersion));
     if (!descriptor || typeof descriptor.modelCall !== 'boolean') throw fail();
     if (descriptor.modelCall && typeof this.invocations?.prepare !== 'function') throw fail();
-    const budget = await this.db.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId: access.scopeId, taskId: lease.taskId } } });
-    if (!budget || budget.scopeId !== access.scopeId || budget.taskId !== lease.taskId
-      || budget.consumedOutputBytes < 0n || budget.reservedOutputBytes < 0n) throw fail();
-    const current = await this.scopes.resolve(lease.taskId, lease, 'write');
-    if (access.bindingKey !== current.bindingKey || access.scopeId !== current.scopeId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+    const budget = await this.observe(lease, async native => {
+      const observed = await (native ?? this.db).aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId: access.scopeId, taskId: lease.taskId } } });
+      if (!observed || observed.scopeId !== access.scopeId || observed.taskId !== lease.taskId
+        || observed.consumedOutputBytes < 0n || observed.reservedOutputBytes < 0n) throw fail();
+      const current = await this.scopes.resolve(lease.taskId, lease, 'write', native);
+      if (access.bindingKey !== current.bindingKey || access.scopeId !== current.scopeId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return observed;
+    });
     const bounds = [
       [budget.maxSteps, budget.consumedSteps, budget.reservedSteps, BigInt(plan.limits.maxSteps)],
       [budget.maxActiveMs, budget.consumedActiveMs, budget.reservedActiveMs, BigInt(plan.limits.maxTotalMs)],
@@ -137,16 +156,18 @@ export class PrismaTaskRunnerResourceSource implements AiTaskRunnerResourceEvide
 
   async settlements(ticket: AiTaskRunnerResourceTicket, step: AiTaskRunnerStepRef, lease: AiTaskRunnerLease) {
     ticket = structuredClone(ticket); step = structuredClone(step); lease = structuredClone(lease);
-    const access = await this.scopes.resolve(lease.taskId, lease, this.originalAccess);
-    const stored = await this.db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: step.registered.stepId,
-      toolCode: step.plan.toolCode, toolVersion: step.plan.toolVersion, status: { in: ['SUCCEEDED', 'FAILED'] } } });
-    if (!stored?.resultRef) throw fail();
-    const rows = await this.db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId,
-      stepId: stored.id, actionId: stored.actionId, stepFingerprint: stored.requestFingerprint }, take: 6 });
-    if (rows.length !== ticket.chargeIds.length || !taskStepChargesValid(rows)
-      || rows.some(row => !ticket.chargeIds.includes(row.chargeId))) throw fail();
-    const current = await this.scopes.resolve(lease.taskId, lease, this.originalAccess);
-    if (current.bindingKey !== access.bindingKey || current.scopeId !== access.scopeId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-    return rows.map(row => ({ taskId: lease.taskId, lease: structuredClone(lease), chargeId: row.chargeId, evidenceRef: isTaskModelCountCharge(row) ? `count:${row.gatewayInvocationId}` : `${stored.resultRef}:${row.resource.toLowerCase()}` }));
+    return this.observe(lease, async native => {
+      const db = native ?? this.db, access = await this.scopes.resolve(lease.taskId, lease, this.originalAccess, native);
+      const stored = await db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: step.registered.stepId,
+        toolCode: step.plan.toolCode, toolVersion: step.plan.toolVersion, status: { in: ['SUCCEEDED', 'FAILED'] } } });
+      if (!stored?.resultRef) throw fail();
+      const rows = await db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId,
+        stepId: stored.id, actionId: stored.actionId, stepFingerprint: stored.requestFingerprint }, take: 6 });
+      if (rows.length !== ticket.chargeIds.length || !taskStepChargesValid(rows)
+        || rows.some(row => !ticket.chargeIds.includes(row.chargeId))) throw fail();
+      const current = await this.scopes.resolve(lease.taskId, lease, this.originalAccess, native);
+      if (current.bindingKey !== access.bindingKey || current.scopeId !== access.scopeId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return rows.map(row => ({ taskId: lease.taskId, lease: structuredClone(lease), chargeId: row.chargeId, evidenceRef: isTaskModelCountCharge(row) ? `count:${row.gatewayInvocationId}` : `${stored.resultRef}:${row.resource.toLowerCase()}` }));
+    });
   }
 }

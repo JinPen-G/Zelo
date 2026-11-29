@@ -5,17 +5,56 @@
  */
 import { isCoreVersionSupported, type CoreScopeRequest } from "@rental-os/core-contracts";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
-import { TicketsService } from "./service";
+import { TicketsService, type TicketExecutionRequest } from "./service";
 import { TicketError, TICKETS_CORE_ID, TICKETS_DATA_READABLE } from "./contracts";
 import { createTicketsServer } from "./server";
 import { createMysqlTicketsExecution, readTicketsRemoval } from "./mysql";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction, type PlatformCoreUsers, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 
 const hasPermission = (user: SystemUserRow, action: string) => user.permissions.includes("*")
   || user.permissions.includes(`${TICKETS_CORE_ID}:ticket:${action}`);
+
+/** 只复用本Native已持有的原主体锁句柄。每次获取和交付仍由原租约重新读会话与权限；
+ * 不保存user/permission判断，不能跨Native、签名会话或目标成员借用已锁主体。 */
+class TicketsPrincipalAuthority<Tx extends PlatformCoreTransaction> extends PlatformPrincipalAuthority<Tx> {
+  private readonly held = new WeakMap<Tx, { identity: string;
+    leases: Map<string, ReturnType<PlatformPrincipalAuthority<Tx>["lock"]>> }>();
+
+  override async lock(...args: Parameters<PlatformPrincipalAuthority<Tx>["lock"]>) {
+    const [transaction, actor, tenantId, memberId, enabling = true] = args;
+    if (!transaction || "$transaction" in transaction) throw new TicketError("denied", "主体锁必须属于原Native事务");
+    const identity = () => {
+      const current = getRequestIdentity();
+      return JSON.stringify([current?.tenantId, current?.userId, current?.audience, current?.isSaasAdmin,
+        current?.staffApi, current?.workspaceId, current?.accessSession?.sessionId, current?.accessSession?.expiresAt,
+        current?.accessSession?.workspaceId]);
+    };
+    const binding = identity();
+    let held = this.held.get(transaction);
+    if (!held) { held = { identity: binding, leases: new Map() }; this.held.set(transaction, held); }
+    const current = () => {
+      if (held.identity !== identity()) throw new TicketError("denied", "原Native主体或签名会话已变化");
+    };
+    current();
+    const key = JSON.stringify([actor.tenantId, actor.subjectId, actor.audience, tenantId, memberId, enabling]);
+    let locked = held.leases.get(key);
+    if (!locked) {
+      // 首次仍按平台原锁序取得租户、账号、会话、角色和权限行锁。
+      // 重复使用不缩小这些锁的存续期；事务退出后的revalidate必然访问原失效Native。
+      locked = super.lock(transaction, actor, tenantId, memberId, enabling);
+      held.leases.set(key, locked);
+    }
+    const lease = await locked;
+    const revalidate = async () => {
+      current(); const user = await lease.revalidate(); current(); return user;
+    };
+    return { principal: structuredClone(lease.principal), user: await revalidate(), revalidate };
+  }
+}
 
 export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">;
@@ -25,8 +64,10 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
   deployment: CoreDeploymentAvailability;
   /** 复用当前授权事务观察部署，避免持成员锁时另等根连接。 */
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
+  /** 宿主显式选择原session＋当前账号联合读取；不改变主体锁或复权次数。 */
+  principalObservation?: ConstructorParameters<typeof PlatformPrincipalAuthority<Tx>>[2];
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new TicketsPrincipalAuthority<Tx>(input.users, undefined, input.principalObservation);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
   const execution = createMysqlTicketsExecution<Tx>(input.database, {
     async authorize(transaction, request) {
@@ -34,7 +75,8 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
       const scope = { coreId: TICKETS_CORE_ID, tenantId: lease.principal.tenantId };
       const authorize = async () => {
         const user = await lease.revalidate();
-        if (user.isSaasAdmin || !hasPermission(user, request.permission)) throw new TicketError("denied", "当前账号缺少该工单操作权限");
+        if (user.isSaasAdmin || !hasPermission(user, request.permission)
+          || request.requiresRead && !hasPermission(user, "read")) throw new TicketError("denied", "当前账号缺少该工单操作权限");
         if (request.purpose === "business") {
           await access.requireMember(transaction, user, TICKETS_CORE_ID);
           await access.requireBusinessAdmission(transaction, TICKETS_CORE_ID);
@@ -54,7 +96,7 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
         await access.requireMember(transaction, assignee, TICKETS_CORE_ID);
       }
       return { tenantId: user.tenantId, userId: user.id, readAll: hasPermission(user, "read.all"),
-        canAssign: hasPermission(user, "assign"), authorizedAssigneeId: request.assigneeId,
+        canRead: hasPermission(user, "read"), canAssign: hasPermission(user, "assign"), authorizedAssigneeId: request.assigneeId,
         revalidate: async () => { await authorize(); } };
     },
     audit: (transaction, receipt) => input.audit.recordCoreBusinessReceipt(transaction, {
@@ -79,6 +121,10 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
     await lease.revalidate();
     return binding;
   }, { isolationLevel: "ReadCommitted" });
-  return { service: new TicketsService(execution), principals, server: createTicketsServer({ resolveAuthorizedBinding,
+  return { service: new TicketsService(execution), principals,
+    /** 显式AI/其他原事务参加者复用同一业务规则和当前授权；service不能逃出消费回调。 */
+    withTransaction: <T>(transaction: Tx, consume: (service: TicketsService) => Promise<T>, before?: Omit<TicketExecutionRequest, "purpose">) =>
+      execution.withTransaction(transaction, scoped => consume(new TicketsService(scoped)), before && { ...before, purpose: "business" }),
+    server: createTicketsServer({ resolveAuthorizedBinding,
     assessRemoval: tenantId => readTicketsRemoval(input.database, tenantId) }) };
 }
