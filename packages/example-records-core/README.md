@@ -144,6 +144,22 @@ CSV/XLSX导入只新增，使用当前字段模板、显式表头映射和重复
 
 独立消费者从 `@rental-os/example-records-core/business-components` 取得 `createRecordsBusinessPort<Tx>`，其 `apply` 与 `receipt` 是同一 `BusinessObjectPort` 的正式动作/原结果接点。`@rental-os/platform-core-host/business-components` 的 `createPlatformBusinessExecution` 提供 `run` 和 `join`；已有受控事务使用 `join` 复核原主体、Core、绑定及字段权，不新开嵌套事务。普通页面、导入和批量仍通过 `BusinessComponentsService`，不能直接调用低层参加者绕过扩展版本。
 
-`createRecordsBusinessPort` 的 `audit(tx, StoredReceipt)` 在业务行、原操作回执写入后、同一事务提交前调用。后续正式事件参加者可在宿主明确装配时沿该 `tx` 登记最少引用，同时保留原平台审计；异常使业务和交接一起回滚。`StoredReceipt` 从包主出口发布，含原操作键、操作者、输入指纹和记录当时的版本/快照。回放原键读取已有回执不会重复调用此参加者。记录快照不自动成为可公开事件正文，接收者须重新核当前对象和字段权限。本例尚未装配事件投递，不把审计或站内queued引用当成已投递事件。
+`createRecordsBusinessPort` 的 `audit(tx, StoredReceipt)` 在业务行、原操作回执写入后、同一事务提交前调用。正式事件参加者沿该 `tx` 登记最少引用，同时保留原平台审计；异常使业务和交接一起回滚。`StoredReceipt` 从包主出口发布，含原操作键、操作者、输入指纹和记录当时的版本/快照。回放原键读取已有回执不会重复调用此参加者。记录快照不自动成为可公开事件正文，接收者须重新核当前对象和字段权限。
+
+## 记录事件与自动化
+
+本宿主显式装配 [automation](src/automation.ts)，正式出口为 `@rental-os/example-records-core/automation`。需包含公共数据 **0.1.11 / 16份迁移**、正式events/automation及business-components窄出口的同一固定底座。历史0.1.10组合不含自动化表，不能只复制页面或新脚本运行；旧AI/MCP候选兼容范围保持，不在此例选装。新的标准包白名单含此适配的源码、JS及声明，原两份Core SQL/原账保持。
+
+事件 `record.changed@1` 使用原操作键的SHA-256建立稳定ID，含最少 `recordId/revision`，按对象修订从1连续编号。正式收据在同事务确认，不释放标题、描述、扩展字段或用户正文。当前对象/字段和Core准入在读取、执行、通知展示时复核；取消共享或撤权不释放历史对象定位。自动化引出的变更保留原root/cause/depth，同一因果链不会自动再次触发同规则。原提及账 `business-components.mention-reference` 由自己的受权入口消费，不交自动化或通用mock jobs。
+
+正式动作 `record.archive@1` 沿 `BusinessComponentsService` 的准备/执行/原收据，仍检查本人对象、归档状态、对象修订、扩展定义和字段权限。输入为 `recordId`、`revision`、`definitionRevision`；后者须来自当前“记录字段”的正式定义修订，变化后旧规则拒绝。自动化长动作键按同源 `recordsAutomationOperationId` 确定映射为原Core允许的36字符键，准备/执行/恢复始终用同一值；没有失败后换键。此动作不自动重试；原结果未知只读原收据。
+
+1. 按前文完成真实包/部署锁、18份组合迁移、Core准入、租户授权、成员分配、角色与首次绑定。租户委托还须有 `system:integration:manage` 及所选记录动作权限。SaaS不能代租户发业务。
+2. 本包后台显式贡献“自动化”页面。建立事件规则，选择“记录已提交”，条件 `revision = 1`，动作“通知本人”；保存、校验后发布。通知只经原账送达站内，不调用邮件或模型。
+3. 建第二条同源事件规则，条件同上，选择“归档本人记录”：recordId来源选事件字段recordId、revision选事件字段revision、definitionRevision填写已核定义修订。发布不会授予额外业务权。
+4. 通过原“业务记录”页面新建记录。原收据、事件和两条实例在业务提交事务中保存。默认worker关闭；到自动化页明确“推进一轮”，核记录已归档、站内通知以及原结果引用。定时通知可独立建立，先预览时区/DST/有限补跑与重叠策略，再发布。
+5. 重新打开页面仍读原实例。失应答、进程重启和租约到期不自动重发动作；详情提供原动作键和只读核对。停用规则或撤回成员/Core权阻止新动作，历史保留；不要以取消请求断言业务已回滚。
+
+部署装配见 [assembly](host/api/src/assembly.ts) 和 [app.module](host/api/src/app.module.ts)：一个数据库、一个诊断Recorder、一个自动化runtime。后台委托在原账号/角色锁内调用原Core准入及业务构件，不伪造浏览器会话。主链的公开管理/恢复入口与保留政策见[自动化说明](../platform-server/src/modules/automation/README.md)。
 
 类型、静态标准包检查与真实MySQL/浏览器/S3证据分别登记；源码存在不等于实际验收完成。本例不包含真实账号/凭据，不部署外网，也不改变前批四端客户端合同。

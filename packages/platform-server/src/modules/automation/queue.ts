@@ -45,10 +45,12 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
     const id = `auto_${randomUUID()}`, actionKey = `automation:${requestFingerprint({ tenantId: version.tenantId,
       ruleId: version.ruleId, version: version.version, trigger: input.triggerKey })}`;
     const payload = JSON.stringify({ format: "zelo-automation-job-1", ruleId: version.ruleId, ruleVersion: version.version });
+    // 重叠计划可直接终结而不经过领取；结束时间仍在原AsyncJob同事务记录，供90天保留清理使用。
+    const terminal = ["success", "failed", "denied", "cancelled", "skipped"].includes(input.state);
     await transaction.$executeRaw`INSERT INTO AsyncJob
-      (id,tenantId,jobType,businessType,status,attempt,maxAttempts,scheduledAt,operator,payload,createdAt,updatedAt)
+      (id,tenantId,jobType,businessType,status,attempt,maxAttempts,scheduledAt,operator,payload,createdAt,updatedAt,finishedAt)
       VALUES (${id},${version.tenantId},'automation.execute','automation',${input.state},0,${definition.limits.maxAttempts},
-        UTC_TIMESTAMP(3),${version.delegateUserId},${payload},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`;
+        UTC_TIMESTAMP(3),${version.delegateUserId},${payload},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),IF(${terminal},UTC_TIMESTAMP(3),NULL))`;
     await transaction.$executeRaw`INSERT INTO automation_executions
       (id,tenantId,ruleId,ruleVersion,triggerKey,actionKey,eventId,scheduledFor,fence,reason)
       VALUES (${id},${version.tenantId},${version.ruleId},${version.version},${input.triggerKey},${actionKey},${input.eventId},${input.scheduledFor},0,${input.reason})`;
@@ -181,12 +183,16 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
 
   async finish(claim: AutomationClaim, input: { state: AutomationExecutionState; reason: AutomationExecutionReason;
     reference?: { type: string; id: string } | null; delaySeconds?: number; approvalReference?: string | null;
+    /** 标记事务应答不确定时，从当前原账判断；不能由调用栈是否进入execute推断未派发。 */
+    inspectUncertainDispatch?: boolean;
     /** 只能在原执行者明确确认未提交时释放派发标记；结果核对路径不得自动重发。 */
     provenNotSubmitted?: boolean }): Promise<boolean> {
     return this.database.$transaction(async transaction => {
       await lockAutomationTenant(transaction, claim.execution.tenantId);
       let execution: StoredAutomationExecution;
       try { execution = await this.held(transaction, claim); } catch { return false; }
+      if (input.inspectUncertainDispatch && execution.dispatchedAt !== null)
+        input = { ...input, state: "unknown", reason: "original_result_required", provenNotSubmitted: false };
       if (input.provenNotSubmitted && (claim.recovery || input.state !== "retry_wait")) throw new Error("automation_retry_evidence_invalid");
       if (input.delaySeconds !== undefined && (!Number.isInteger(input.delaySeconds) || input.delaySeconds < 1 || input.delaySeconds > 86400))
         throw new Error("automation_delay_invalid");

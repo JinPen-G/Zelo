@@ -5,7 +5,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition, type CoreAutomationRegistry } from "@rental-os/core-contracts/automation";
 import type { CoreEventRegistry } from "@rental-os/core-contracts/events";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import type { AutomationRuleSummary, AutomationExecutionSummary } from "@rental-os/platform-contracts/automation";
+import type { AutomationRuleSummary, AutomationRuleDisabled, AutomationExecutionSummary } from "@rental-os/platform-contracts/automation";
 import type { AutomationManagementAuthority } from "./authority";
 import { automationDefinitionHash, validateAutomationDefinition } from "./definition";
 import { previewAutomationSchedule } from "./schedule";
@@ -112,7 +112,7 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       return this.summary(transaction, await this.rule(transaction, user.tenantId, id));
     });
   }
-  disable(id: string, revision: number) {
+  disable(id: string, revision: number): Promise<AutomationRuleDisabled> {
     return this.run(async (transaction, user) => {
       await lockAutomationTenant(transaction, user.tenantId);
       const row = await this.rule(transaction, user.tenantId, id);
@@ -120,7 +120,7 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       await transaction.$executeRaw`UPDATE automation_rules SET enabled=FALSE,revision=revision+1,updatedBy=${user.id},updatedAt=UTC_TIMESTAMP(3)
         WHERE tenantId=${user.tenantId} AND id=${id}`;
       await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.rule.disable", id, {});
-      return this.summary(transaction, await this.rule(transaction, user.tenantId, id));
+      return { id, revision: row.revision + 1, enabled: false, publishedVersion: row.publishedVersion };
     });
   }
   previewSchedule(input: unknown, after: string, through: string) {
@@ -141,7 +141,7 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
         attempt: row.attempt, maxAttempts: row.maxAttempts, nextAttemptAt: row.scheduledAt?.toISOString() ?? null,
         startedAt: row.startedAt?.toISOString() ?? null, finishedAt: row.finishedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
         originalResult: result?.originalResult ?? null, approvalReference: row.approvalReference,
-        recovery: ["unknown", "running", "cancel_requested"].includes(row.status) ? "read_original_result"
+        recovery: ["unknown", "running", "cancel_requested"].includes(row.status) || row.status === "manual" && row.dispatchedAt !== null ? "read_original_result"
           : row.status === "manual" ? "manual_review" : "none" };
     });
   }

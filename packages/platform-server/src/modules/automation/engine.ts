@@ -80,6 +80,7 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
 
   private async advance(claim: AutomationClaim): Promise<boolean> {
     let executionEntered = false;
+    let dispatchAttempted = false;
     try {
       const loaded = await this.queue.load(claim), actor = this.actor(loaded);
       if (loaded.definition.action.kind === "notification") {
@@ -93,6 +94,7 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
         const allowed = await this.queue.database.$transaction(transaction => this.authority.withDelegate(transaction, actor,
           async () => this.condition(loaded, await this.visibleEvent(transaction, loaded))), AUTOMATION_TRANSACTION_OPTIONS);
         if (!allowed) { await this.queue.finish(claim, { state: "skipped", reason: "conditions_false" }); return false; }
+        dispatchAttempted = true;
         loaded.execution.attempt = await this.queue.markDispatched(claim, { preparationHash: loaded.version.definitionHash, approvalReference: null });
         executionEntered = true;
         const action = loaded.definition.action;
@@ -134,6 +136,7 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
         throw new Error("automation_preparation_invalid");
       const definition = this.actions.resolve(action.coreId, action.id, action.version)!;
       if (definition.approval === "original_authority" && prepared.approvalReference === null) throw new Error("automation_approval_missing");
+      dispatchAttempted = true;
       loaded.execution.attempt = await this.queue.markDispatched(claim, prepared);
       const outcome = await within("execute", async (transaction, current) => {
         await this.queue.assertDispatch(transaction, claim);
@@ -154,7 +157,8 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
           : code === "automation_preparation_changed" ? "preparation_changed" : code === "automation_dispatch_rate_limited" ? "capacity" : "dependency_unavailable";
       const state = claim.recovery || executionEntered ? "unknown" : denied ? "denied"
         : reason === "rule_disabled" ? "cancelled" : reason === "capacity" ? "retry_wait" : "manual";
-      await this.queue.finish(claim, { state, reason, delaySeconds: 60 });
+      // COMMIT应答丢失不等于标记未提交；finish在同一原账锁下读取dispatchedAt后裁定只读恢复。
+      await this.queue.finish(claim, { state, reason, delaySeconds: 60, inspectUncertainDispatch: dispatchAttempted });
       return false;
     }
   }

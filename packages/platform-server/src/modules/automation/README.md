@@ -37,7 +37,7 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 - GET catalog/state/rules读目录、worker/暂停状态、规则元数据，目录不是获权证明。
 - POST rules/validate传{definition}得规范定义和摘要；POST rules存停用草稿；PUT rules/:id必带当前revision。
 - POST rules/:id/publish传{revision,hash}追加不可变版并启用；后续编辑只改草稿。每租户100规则，每规则1000发布版。
-- POST rules/:id/disable阻止新实例与新派发，已派发按原结果收尾。
+- POST rules/:id/disable阻止新实例与新派发，已派发按原结果收尾。响应仅id/revision/enabled/publishedVersion；停用止损不授予草稿/字段读权，完整定义须重新GET复权。
 - POST schedule/preview预览有限日期、时区/DST政策，不执行。
 - GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。
 - POST advance传{limit:1..20}推进本人租户一轮，不常驻启worker；动作仍按发布委托复权。
@@ -58,15 +58,21 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 
 状态/attempt/result只在AsyncJob；关联表存规则版/触发键/动作键及claim/fence/lease。动作前独立持久化派发标记，原动作事务再核领取/启停。过期或失应答只读原结果，不换键、不以空结果推断未执行。只有原动作明确not_submitted、声明允许且未耗尽时才有限退避重试；核对路径不自动重发。
 
-cancel在未派发时终结，已派发只记取消请求；reconcile安排查原结果；resume仅继续未派发且依赖/准备/批准待核的同实例。迟到、断档、不兼容、重试耗尽要处理原来源/结果，不能靠继续越过。reprocess要求原实例已终结、事件在7天窗口、显式新UUID、当前更高发布版和摘要；生成独立执行保留旧账，unknown/在途不能绕过。
+cancel在未派发时终结，已派发只记取消请求；reconcile安排查原结果；resume仅继续未派发且依赖/准备/批准待核的同实例。派发标记事务COMMIT失应答时，错误收尾在原锁内读取持久dispatchedAt：存在则unknown并只核原结果；无可靠读取时保留原领取供恢复，不清标记或重派。迟到、断档、不兼容、重试耗尽要处理原来源/结果，不能靠继续越过。reprocess要求原实例已终结、事件在7天窗口、显式新UUID、当前更高发布版和摘要；生成独立执行保留旧账，unknown/在途不能绕过。新版本请求失应答沿`POST executions/:id/reprocess-result`传原requestId/version/definitionHash只读原定位，不另起UUID或重派。
 
-通用JobLedger不创建/执行automation.execute或comment.mention，也不释放其payload/result；旧80条列表与10条手动运行不承担此调度。
+通用JobLedger不创建/执行automation.execute、comment.mention或正式business-components.mention-reference，也不释放其payload/result；旧80条列表与10条手动运行不承担此调度。
 
 ## 数据与运维
 
 第16份[前进迁移](../../../../../apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql)和公共数据候选0.1.11新增AutomationEvent/ObjectPosition/ReceiptCursor/Rule/RuleVersion/Execution/Tenant七模型，复用原AsyncJob/NotificationSendLog/OperationLog，历史SQL不改。旧AI/MCP候选声明`<0.1.11`时仍拒绝新版，须另核新兼容组合。
 
-retention/prune每轮清最多50个90天前已终结实例及50个无执行/因果引用旧事件，覆盖7天重放期。unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
+retention/prune每轮清最多50个90天前已终结实例及50个无执行/因果引用旧事件，覆盖7天重放期。重叠策略直接skipped的实例在原入队事务记finishedAt；unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
+
+## 页面与正式业务接手例
+
+管理页从`@rental-os/platform-admin/automation`导入`AutomationPage`，交宿主`createPlatformAdminApplication({ …, automationPage: AutomationPage })`显式选装。沿原会话/租户/权限，无默认模型依赖；规则、执行、最少事件元数据和本人通知分开。保存与发布分步、编辑使摘要失效，失败不显示成功。正文不进入浏览器永久缓存；只有失应答的新版本请求定位按原账号保存，之后只读同一请求结果。
+
+[records正式例](../../../../example-records-core/README.md#记录事件与自动化)提供真实原业务提交→事件→通知/归档动作→原收据接线；其宿主已显式选装管理页。零Core宿主可选择同一页面使用定时通知，未选装的宿主不出现菜单。页面/业务实际验收与静态检查分别记录。
 
 备份含七表、原任务/通知/操作账、Core收据、身份/角色和迁移账的一致快照。恢复空目标保持worker关闭，在开放管理前将已有automation_tenants.paused设true，不清dispatch/claim或重置attempt。备份后外部结果可能不在快照，须以同键和原Core核对，缺证据保持unknown。明确核准后才按租户解除pause，state展示两层开关。停用/缺Core保留原事件和结果。
 

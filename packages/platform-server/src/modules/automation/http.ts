@@ -12,7 +12,7 @@ import type { AutomationIdentityTransaction } from "./authority";
 
 export interface PlatformAutomationHttpApplication {
   rules: Pick<PlatformAutomationRuntime["rules"], "list" | "read" | "validate" | "save" | "publish" | "disable" | "previewSchedule" | "execution" | "cancel" | "reconcile">;
-  controls: Pick<PlatformAutomationRuntime["controls"], "state" | "pause" | "advance" | "resume" | "reprocess" | "prune">;
+  controls: Pick<PlatformAutomationRuntime["controls"], "state" | "pause" | "advance" | "resume" | "reprocess" | "readReprocess" | "prune">;
   observations: Pick<PlatformAutomationRuntime["observations"], "events" | "executions" | "inbox">;
   catalog: PlatformAutomationRuntime["catalog"];
 }
@@ -66,6 +66,9 @@ export class AutomationController {
   @Post("executions/:id/reprocess") reprocess(@Param("id") id: string, @Body() input: unknown) {
     return this.application.controls.reprocess(executionId(id), body("Reprocess", input));
   }
+  @Post("executions/:id/reprocess-result") readReprocess(@Param("id") id: string, @Body() input: unknown) {
+    return this.application.controls.readReprocess(executionId(id), body("Reprocess", input));
+  }
   @Get("inbox") inbox(@Query() query: unknown) { return this.application.observations.inbox(body("InboxQuery", query).cursor); }
   @Post("pause") pause(@Body() input: unknown) { return this.application.controls.pause(body("Pause", input).paused); }
   @Post("advance") advance(@Body() input: unknown) { return this.application.controls.advance(body("Advance", input).limit); }
@@ -102,6 +105,7 @@ export const AUTOMATION_HTTP_OPERATIONS: readonly Operation[] = [
   { method: "POST", path: "/executions/:id/reconcile", id: "reconcile", request: "Empty", summary: "安排只读核对原动作结果" },
   { method: "POST", path: "/executions/:id/resume", id: "resume", request: "Empty", summary: "继续未派发的原实例" },
   { method: "POST", path: "/executions/:id/reprocess", id: "reprocess", request: "Reprocess", summary: "明确请求按新规则版重新处理已终结事件" },
+  { method: "POST", path: "/executions/:id/reprocess-result", id: "readReprocess", request: "Reprocess", summary: "只读同一新版本请求的原实例定位，不重派发" },
   { method: "GET", path: "/inbox", id: "inbox", query: "InboxQuery", summary: "读取本人当前仍受权的站内通知" },
   { method: "POST", path: "/pause", id: "pause", request: "Pause", summary: "显式设置本租户停派发" },
   { method: "POST", path: "/advance", id: "advance", request: "Advance", summary: "推进本租户一轮有界计划与执行" },

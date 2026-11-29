@@ -105,6 +105,24 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
       return { id: executionId, originalExecutionId: id, ruleVersion: input.version };
     });
   }
+  /** 新版本请求失应答只读同一请求绑定；不存在仍是unknown，不能因此重发。 */
+  readReprocess(id: string, input: { requestId: string; version: number; definitionHash: string }) {
+    return this.run(async (transaction, user) => {
+      const original = await readAutomationExecution(transaction, user.tenantId, id);
+      if (!original) throw new NotFoundException("原执行不存在");
+      await this.access.assertExecution(transaction, user, id);
+      const version = await readAutomationVersion(transaction, user.tenantId, original.ruleId, input.version);
+      if (version.definitionHash !== input.definitionHash) throw new ConflictException("原新版本请求摘要不一致");
+      const triggerKey = requestFingerprint({ request: "explicit_new_version", requestId: input.requestId });
+      const rows = await transaction.$queryRaw<Array<{ id: string; eventId: string }>>`
+        SELECT id,eventId FROM automation_executions WHERE tenantId=${user.tenantId} AND ruleId=${original.ruleId}
+          AND ruleVersion=${input.version} AND triggerKey=${triggerKey}`;
+      if (rows.length !== 1) return { state: "unknown" as const, id: null };
+      if (rows[0].eventId !== original.eventId) throw new ConflictException("原新版本请求绑定不一致");
+      await this.access.assertExecution(transaction, user, rows[0].id);
+      return { state: "recorded" as const, id: rows[0].id };
+    });
+  }
   /** 仅清已终结且90天前的原记录；未知/人工处理/在途、原对象序号和收据游标始终保留。 */
   prune() {
     return this.run(async (transaction, user) => {

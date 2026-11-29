@@ -16,6 +16,8 @@ export interface AutomationRuleSummary<Definition = Record<string, unknown>> {
   delegateUserId: string; createdAt: string; updatedAt: string;
   definition: Definition;
 }
+/** 止损停用只释放控制元数据，不随响应泄露已失去Core/字段读取权的草稿或字面值。 */
+export interface AutomationRuleDisabled { id: string; revision: number; enabled: false; publishedVersion: number | null }
 export interface AutomationExecutionSummary {
   id: string; ruleId: string; ruleVersion: number; ruleHash: string; actionKey: string;
   eventId: string | null; scheduledFor: string | null; state: AutomationExecutionState; reason: AutomationExecutionReason;

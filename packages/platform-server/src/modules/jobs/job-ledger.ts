@@ -9,7 +9,7 @@ import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 type JobJsonObject = { [key: string]: PlatformJsonValue | undefined };
 
 // 这些原任务由所属领域的持久领取/对象授权执行；通用手动入口不能抢写其状态或结果。
-const isDomainManagedJob = (jobType: string) => ["automation.execute", "comment.mention"].includes(jobType.toLowerCase());
+const isDomainManagedJob = (jobType: string) => ["automation.execute", "comment.mention", "business-components.mention-reference"].includes(jobType.toLowerCase());
 function assertGenericJob(jobType: string): void {
   if (isDomainManagedJob(jobType)) throw new BadRequestException("该任务由所属业务入口登记和处理，请查看原执行记录");
 }
