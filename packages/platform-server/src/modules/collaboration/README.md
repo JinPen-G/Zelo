@@ -10,7 +10,7 @@
 
 保存成功仍返回原映射。若同租户锁内已确认本次原键无收据、尚未进入映射写入，且原事务以确定的对象/修订拒绝退出，原错误响应附 `CollaborationMappingRejectionSchema` 的 `not_submitted + operationId` 证明，允许用户修正后主动提交新操作。已有原键、写入/提交异常、网络/5xx或单纯查不到收据均不出此证明；原结果读口无记录仍为 `unknown`。证明只适用于该次保存响应，不是持久成功收据。
 
-关联和历史按当前双边ACL分页；`nextCursor/nextRevision` 定位原候选页，过滤后空页仍可能有后页。`conflict` 仅描述本页可见的有效关联，不能据其为false判定全来源唯一；执行仍由原全来源唯一关联检查裁定。
+关联每页扫描至多10个候选；历史还需核当前关系及每版双端引用，每页至多5个候选。两者逐条核当前双边ACL，沿原10秒事务预算，不缓存授权或延长事务来容纳整表读取。`nextCursor/nextRevision` 定位原候选页，过滤后空页仍可能有后页。`conflict` 仅描述本页可见的有效关联，不能据其为false判定全来源唯一；执行仍由原全来源唯一关联检查裁定。
 
 四张表 `collaboration_mappings`、`collaboration_mapping_versions`、`collaboration_runs`、`collaboration_steps` 只持有关系、原操作和执行定位；步骤成功、attempt、租约、重试及 unknown 唯一读取 `AutomationExecution + AsyncJob`。各领域仍分别提交业务与原收据，不承诺跨 Core 原子事务。来源事件与规则、动作键、委托及每个提供的投影字段都核持久原账。后继事件必须具有原协作和因果引用，前步结果未确认时不得重复创建前步业务。
 

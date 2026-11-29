@@ -12,7 +12,7 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { AutomationManagementAuthority } from "../automation/authority";
 import { AUTOMATION_TRANSACTION_OPTIONS, type AutomationDatabase, type AutomationTransaction } from "../automation/store";
 import { CollaborationObjects } from "./objects";
-import { MysqlCollaborationStore } from "./store";
+import { COLLABORATION_HISTORY_PAGE_SIZE, COLLABORATION_MAPPING_PAGE_SIZE, MysqlCollaborationStore } from "./store";
 
 export class CollaborationMappings<Tx extends AutomationTransaction> {
   constructor(private readonly database: AutomationDatabase<Tx>, private readonly authority: AutomationManagementAuthority<Tx>,
@@ -97,14 +97,14 @@ export class CollaborationMappings<Tx extends AutomationTransaction> {
     return this.run((transaction, store, actor) => this.objects.withObject(transaction, definition.source,
       { actor, reference: source, purpose: "business", intent: "read", fields: [] }, async () => {
         const candidates = await store.bySource({ ...input, source }), rows: CollaborationMapping[] = [];
-        for (const mapping of candidates.slice(0, 30)) {
+        for (const mapping of candidates.slice(0, COLLABORATION_MAPPING_PAGE_SIZE)) {
           try {
             const visible = await this.objects.withPair(transaction, definition, actor, mapping, "business", "read", async () => mapping);
             rows.push(visible);
           }
           catch (error) { if (!(error instanceof ForbiddenException || error instanceof NotFoundException)) throw error; }
         }
-        return { rows, nextCursor: candidates.length > 30 ? candidates[29].id : null,
+        return { rows, nextCursor: candidates.length > COLLABORATION_MAPPING_PAGE_SIZE ? candidates[COLLABORATION_MAPPING_PAGE_SIZE - 1].id : null,
           conflict: rows.filter(value => value.active).length > 1 };
       }));
   }
@@ -118,14 +118,20 @@ export class CollaborationMappings<Tx extends AutomationTransaction> {
       const definition = this.definition(current.definitionId, current.definitionVersion);
       return this.objects.withPair(transaction, definition, actor, current, "business", "read", async () => {
         const candidates = await store.history(id, beforeRevision), rows: CollaborationMapping[] = [];
-        for (const mapping of candidates.slice(0, 30)) {
+        const currentReferences = requestFingerprint({ source: current.source, target: current.target });
+        for (const mapping of candidates.slice(0, COLLABORATION_HISTORY_PAGE_SIZE)) {
+          // 完全相同的双端版本已在本次外层授权回调中持锁，回调退出仍由原参加者复验。
+          // 仅原因/开关变化无需递归重进同一授权；历史引用有任何变化则逐版重新核对。
+          if (requestFingerprint({ source: mapping.source, target: mapping.target }) === currentReferences) {
+            rows.push(mapping); continue;
+          }
           try {
             const visible = await this.objects.withPair(transaction, definition, actor, mapping, "business", "read", async () => mapping);
             rows.push(visible);
           }
           catch (error) { if (!(error instanceof ForbiddenException || error instanceof NotFoundException)) throw error; }
         }
-        return { rows, nextRevision: candidates.length > 30 ? candidates[29].revision : null };
+        return { rows, nextRevision: candidates.length > COLLABORATION_HISTORY_PAGE_SIZE ? candidates[COLLABORATION_HISTORY_PAGE_SIZE - 1].revision : null };
       });
     });
   }
