@@ -91,6 +91,8 @@ export const AutomationRuleDefinitionSchema = z.object({
 export type AutomationRuleDefinition = z.infer<typeof AutomationRuleDefinitionSchema>;
 
 export interface AutomationActor { readonly tenantId: string; readonly userId: string; readonly audience: "operator" }
+/** 新动作按当前业务准入；已持久派发仅按当前原结果读权观察，不因此恢复业务执行许可。 */
+export type AutomationObservationPurpose = "business" | "original_receipt";
 export interface AutomationOriginalReference { readonly type: string; readonly id: string }
 export type AutomationActionOutcome =
   | { state: "succeeded"; reference: AutomationOriginalReference }
@@ -116,6 +118,7 @@ export type AutomationAuthorityRequest = Pick<AutomationActionInvocation,
   "actor" | "actionKey" | "executionId" | "ruleId" | "ruleVersion" | "ruleHash" | "actionVersion" | "attempt">;
 
 /** 原业务权威必须在回调内锁定/复验当前主体、Core状态、对象、字段及原批准。
+ * read_original_result沿当前原收据读权与可读数据版本；Core停用不等于该读权撤销，也不授重新派发权。
  * prepare/execute/readOriginalResult 不是HTTP登记端口，也不能由用户提供运行代码。 */
 export interface CoreAutomationActionParticipant<Context = unknown> {
   readonly coreId: string;

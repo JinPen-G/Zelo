@@ -135,7 +135,7 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
         : { state: "unknown", reference: null };
     }
   };
-  const eventFields: AutomationCoreParticipants<Tx>["eventFields"] = (tx, actor, event) => context(tx, actor, "business", async current => {
+  const eventFields: AutomationCoreParticipants<Tx>["eventFields"] = (tx, actor, event, purpose = "business") => context(tx, actor, purpose, async current => {
     if (event.coreId !== CORE_ID || event.object.objectType !== RECORD_OBJECT.id || event.tenantId !== actor.tenantId)
       throw new ForbiddenException("当前记录事件不可见");
     await input.business.port.get(tx, current.access, event.object.objectId);
@@ -149,10 +149,11 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
         if (definition.action.kind === "core") current.access.require(`${CORE_ID}:item:archive`);
       });
     }, eventFields,
-    async assertExecution(tx, user, id) {
+    async assertExecution(tx, user, id, purpose = "business") {
       const actor: AutomationActor = { tenantId: user.tenantId, userId: user.id, audience: "operator" };
       const execution = await readAutomationExecution(tx, actor.tenantId, id);
-      if (!execution) throw new ForbiddenException("记录执行不可见");
+      if (!execution || purpose !== (execution.dispatchedAt ? "original_receipt" : "business"))
+        throw new ForbiddenException("记录执行或观察用途不符");
       const version = await readAutomationVersion(tx, actor.tenantId, execution.ruleId, execution.ruleVersion);
       // 原动作收据归原操作者；管理权不扩展成查看别人的结果权。
       if (version.delegateUserId !== actor.userId) throw new ForbiddenException("仅原委托人可读该记录执行");
@@ -161,12 +162,15 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
         const rows = await tx.$queryRaw<Array<{ envelope: unknown }>>`SELECT envelope FROM automation_events WHERE tenantId=${actor.tenantId} AND id=${execution.eventId}`;
         if (rows.length !== 1) throw new ForbiddenException("原事件缺失");
         event = parseAutomationJson(rows[0].envelope);
-        await eventFields(tx, actor, event!);
+        await eventFields(tx, actor, event!, purpose);
       }
       const rule = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
       if (rule.action.kind === "core") {
         const values = automationActionInput(rule, event, actions);
-        await joinedService(tx, actor).get(actorPrincipal(actor), String(values.recordId));
+        await context(tx, actor, purpose, async current => {
+          await input.business.port.get(tx, current.access, String(values.recordId));
+          await input.business.definition(current);
+        });
       }
     }
   };

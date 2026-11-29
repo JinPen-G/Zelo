@@ -2,7 +2,7 @@
  * 不新建数据库/身份/AI运行器；同一宿主显式提供当前委托与事件字段授权，并共享正式诊断Recorder。 */
 import { ForbiddenException } from "@nestjs/common";
 import type { AutomationActionInvocation, AutomationActionOutcome, AutomationActor, CoreAutomationActionParticipant,
-  CoreAutomationRegistry } from "@rental-os/core-contracts/automation";
+  CoreAutomationRegistry, AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
 import { parseCoreEventValues, type CoreEventEnvelope, type CoreEventRegistry } from "@rental-os/core-contracts/events";
 import type { AutomationExecutionReason, AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
@@ -15,8 +15,8 @@ export const AUTOMATION_DIAGNOSTIC_OPERATIONS = ["automation.event.handoff", "au
 export interface AutomationExecutionAuthority<Tx extends AutomationTransaction> {
   /** 事务必须是原动作的事务，不能在这里另开根事务。 */
   withDelegate<T>(transaction: Tx, actor: AutomationActor, work: () => Promise<T>): Promise<T>;
-  /** 返回仍允许读取的字段名；原对象不可见/源Core被停用时按所属权威拒绝，不返回恒真。 */
-  eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope): Promise<readonly string[]>;
+  /** 按本次用途复核原对象/字段读权；原结果观察不借道新业务准入，也不复用旧授权。 */
+  eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
 }
 export class AutomationEngine<Tx extends AutomationTransaction = AutomationTransaction> {
   private readonly participants: ReadonlyMap<string, CoreAutomationActionParticipant<Tx>>;
@@ -55,11 +55,12 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
   private actor(loaded: LoadedAutomationExecution): AutomationActor {
     return { tenantId: loaded.execution.tenantId, userId: loaded.version.delegateUserId, audience: "operator" };
   }
-  private async visibleEvent(transaction: Tx, loaded: LoadedAutomationExecution): Promise<CoreEventEnvelope | null> {
+  private async visibleEvent(transaction: Tx, loaded: LoadedAutomationExecution,
+    purpose: AutomationObservationPurpose = "business"): Promise<CoreEventEnvelope | null> {
     if (!loaded.event) return null;
     const event = loaded.event, definition = this.events.resolve(event.coreId, event.type, event.version);
     if (!definition) throw new Error("automation_event_version_unavailable");
-    const allowed = await this.authority.eventFields(transaction, this.actor(loaded), event);
+    const allowed = await this.authority.eventFields(transaction, this.actor(loaded), event, purpose);
     if (!Array.isArray(allowed) || allowed.length > 32 || new Set(allowed).size !== allowed.length
       || allowed.some(key => !definition.fields.some(field => field.id === key))) throw new Error("automation_event_projection_invalid");
     const payload = Object.fromEntries(allowed.filter(key => Object.hasOwn(event.payload, key)).map(key => [key, event.payload[key]]));
@@ -86,7 +87,7 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
       if (loaded.definition.action.kind === "notification") {
         if (claim.recovery) {
           const reference = await this.queue.database.$transaction(transaction => this.authority.withDelegate(transaction, actor, async () => {
-            await this.visibleEvent(transaction, loaded);
+            await this.visibleEvent(transaction, loaded, "original_receipt");
             return readAutomationNotificationResult(transaction, actor, loaded.execution.actionKey);
           }), AUTOMATION_TRANSACTION_OPTIONS);
           return this.recordOutcome(claim, loaded, reference ? { state: "succeeded", reference } : { state: "unknown", reference: null });
@@ -113,7 +114,7 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
         participant.withCurrentAuthority({ actor, actionKey: loaded.execution.actionKey, executionId: loaded.execution.id,
           ruleId: loaded.execution.ruleId, ruleVersion: loaded.execution.ruleVersion, ruleHash: loaded.version.definitionHash,
           actionVersion: action.version, attempt: loaded.execution.attempt }, purpose, transaction => this.authority.withDelegate(transaction, actor, async () => {
-          const visible = await this.visibleEvent(transaction, loaded);
+          const visible = await this.visibleEvent(transaction, loaded, purpose === "read_original_result" ? "original_receipt" : "business");
           return work(transaction, this.invocation(loaded, visible));
         }));
       if (claim.recovery) {

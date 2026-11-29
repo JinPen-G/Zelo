@@ -2,7 +2,8 @@
 import { ForbiddenException } from "@nestjs/common";
 import { registerCoreEvents, type CoreEventRegistry, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { registerCoreAutomationActions, AutomationRuleDefinitionSchema, type CoreAutomationRegistry,
-  type CoreAutomationActionParticipant, type AutomationRuleDefinition, type AutomationActor } from "@rental-os/core-contracts/automation";
+  type CoreAutomationActionParticipant, type AutomationRuleDefinition, type AutomationActor,
+  type AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
 import { hasEffectivePermission } from "../../permission-match";
@@ -26,9 +27,9 @@ export interface AutomationCoreParticipants<Tx extends AutomationIdentityTransac
   sources: readonly { coreId: string; authority: AutomationEventCommitAuthority<Tx> }[];
   participants: readonly CoreAutomationActionParticipant<Tx>[];
   assertDefinition(transaction: Tx, user: SystemUserRow, definition: AutomationRuleDefinition): Promise<void>;
-  eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope): Promise<readonly string[]>;
-  /** 执行/收据读取按原目标对象ACL，不能仅凭规则管理权限放行。 */
-  assertExecution(transaction: Tx, user: SystemUserRow, executionId: string): Promise<void>;
+  eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
+  /** 已派发观察按当前原结果读权/委托人/对象字段ACL和可读数据版本；不隐含要求仍可执行新动作。 */
+  assertExecution(transaction: Tx, user: SystemUserRow, executionId: string, purpose: AutomationObservationPurpose): Promise<void>;
 }
 export function createPlatformAutomation<Tx extends AutomationIdentityTransaction>(options: {
   database: AutomationDatabase<Tx>; identities: AutomationIdentityReader<Tx>; principals: PlatformPrincipalAuthority<Tx>;
@@ -43,9 +44,10 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     authorities.set(source.coreId, source.authority);
   }
   const management = new PlatformAutomationManagementAuthority(options.principals);
-  const eventFields = async (transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope) => {
+  const eventFields = async (transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope,
+    purpose: AutomationObservationPurpose = "business") => {
     if (!cores) throw new ForbiddenException("当前宿主未提供事件对象权威");
-    return cores.eventFields(transaction, actor, event);
+    return cores.eventFields(transaction, actor, event, purpose);
   };
   const assertDefinition: AutomationRuleAccess<Tx>["assertDefinition"] = async (transaction, user, definition) => {
     const event = definition.trigger.kind === "event" ? events.resolve(definition.trigger.coreId, definition.trigger.type, definition.trigger.version) : null;
@@ -63,8 +65,13 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     if (!execution) throw new ForbiddenException("当前执行不可见");
     const version = await readAutomationVersion(transaction, user.tenantId, execution.ruleId, execution.ruleVersion);
     const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
-    await assertDefinition(transaction, user, definition);
-    if (definition.trigger.kind === "event" || definition.action.kind === "core") await cores!.assertExecution(transaction, user, id);
+    const purpose = execution.dispatchedAt ? "original_receipt" : "business";
+    // 原结果投影不返回规则正文；重新发布/新请求仍走assertDefinition的当前业务与字段权限。
+    if (purpose === "business") await assertDefinition(transaction, user, definition);
+    if (definition.trigger.kind === "event" || definition.action.kind === "core") {
+      if (!cores) throw new ForbiddenException("当前宿主未提供原结果权威");
+      await cores.assertExecution(transaction, user, id, purpose);
+    }
     else if (version.delegateUserId !== user.id) throw new ForbiddenException("站内通知执行仅当前原委托人可见");
   } };
   const queue = new AutomationQueue(options.database);

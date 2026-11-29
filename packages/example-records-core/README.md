@@ -152,7 +152,7 @@ CSV/XLSX导入只新增，使用当前字段模板、显式表头映射和重复
 
 本宿主显式装配 [automation](src/automation.ts)，正式出口为 `@rental-os/example-records-core/automation`。需包含公共数据 **0.1.11 / 16份迁移**、正式events/automation及business-components窄出口的同一固定底座。历史0.1.10组合不含自动化表，不能只复制页面或新脚本运行；旧AI/MCP候选兼容范围保持，不在此例选装。新的标准包白名单含此适配的源码、JS及声明，原两份Core SQL/原账保持。
 
-事件 `record.changed@1` 使用原操作键的SHA-256建立稳定ID，含最少 `recordId/revision`，按对象修订从1连续编号。正式收据在同事务确认，不释放标题、描述、扩展字段或用户正文。当前对象/字段和Core准入在读取、执行、通知展示时复核；取消共享或撤权不释放历史对象定位。自动化引出的变更保留原root/cause/depth，同一因果链不会自动再次触发同规则。原提及账 `business-components.mention-reference` 由自己的受权入口消费，不交自动化或通用mock jobs。
+事件 `record.changed@1` 使用原操作键的SHA-256建立稳定ID，含最少 `recordId/revision`，按对象修订从1连续编号。正式收据在同事务确认，不释放标题、描述、扩展字段或用户正文。当前对象/字段和Core准入在新动作与普通事件读取时复核；已派发实例的核对、详情和通知收据按 `original_receipt` 观察用途复核本人原结果读权、对象/字段ACL及绑定数据版本。只停Core不清除仍合法的原结果读权，真正撤销读权仍拒绝且不重派。取消共享或撤权不释放历史对象定位。自动化引出的变更保留原root/cause/depth，同一因果链不会自动再次触发同规则。原提及账 `business-components.mention-reference` 由自己的受权入口消费，不交自动化或通用mock jobs。
 
 正式动作 `record.archive@1` 沿 `BusinessComponentsService` 的准备/执行/原收据，仍检查本人对象、归档状态、对象修订、扩展定义和字段权限。输入为 `recordId`、`revision`、`definitionRevision`；后者须来自当前“记录字段”的正式定义修订，变化后旧规则拒绝。自动化长动作键按同源 `recordsAutomationOperationId` 确定映射为原Core允许的36字符键，准备/执行/恢复始终用同一值；没有失败后换键。此动作不自动重试；原结果未知只读原收据。
 

@@ -25,7 +25,7 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 1. 用固定manifest调用registerCoreEvents、registerCoreAutomationActions，核同ID、实现版本与权限。字段最多32个有限标量，payload最多8000字符，未知字段拒绝。目录声明不授数据或动作权限。
 2. sources为Core登记confirm(transaction,event,receiptReference)，在**传入的原业务事务**核正式事实、对象版本和允许字段。业务变更后同事务调用runtime.handoff.append；交接失败须向原事务传播，不可捕获后仍提交业务。
 3. 原收据已提交时，用静态AutomationReceiptSource调用scanOriginalReceipts。来源稳定排序/可重复读、有真实收据，每批50条；事件与下一游标同事务提交。未知版本/失败保留原游标，不跳收据。
-4. cores.assertDefinition核当前Core开通/成员和字段权限；eventFields在原动作事务核对象ACL并返回可读字段；assertExecution在详情/通知读时核源对象与目标结果ACL。管理权限和事件订阅不代替这些权威。
+4. cores.assertDefinition核当前Core开通/成员和字段权限；eventFields在原动作事务核对象ACL并返回可读字段；assertExecution在详情/通知读时核源对象与目标结果ACL。后两者接收正式`AutomationObservationPurpose`：`business`供新动作/未派发实例，`original_receipt`仅用于已持久派发实例的原结果观察。Core停用阻止新动作，仍保留的原结果读权不借道业务准入；当前委托人、对象/字段ACL、数据可读版本与末次复权仍须全部成立。管理权限和事件订阅不代替这些权威。
 5. 动作withCurrentAuthority取得原授权事务；prepare核批准并给摘要；execute用稳定actionKey调用原动作；readOriginalResult只查该键收据。取得事务前只传最小执行定位，字段和输入复权后才交动作。原动作须以本键幂等，保持当前Core/对象/批准围栏到实际有界提交，不在回调退出后派发。
 
 事件含发生时间、稳定ID、对象revision及root/cause/depth。无序源不承诺全局顺序；object_sequence从1开始，按租户/Core/容器/对象/事件类型维护连续序号。迟到/断档不回退位置，实例转待处理。多个版本可静态共存；订阅版本不符保留引用等待处理，未登记的信封版本在交接入口拒绝。
