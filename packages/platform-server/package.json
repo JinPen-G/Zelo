@@ -346,6 +346,10 @@
     "./public-rate-limit": {
       "types": "./dist/modules/public-rate-limit/index.d.ts",
       "default": "./dist/modules/public-rate-limit/index.js"
+    },
+    "./business-components": {
+      "types": "./dist/modules/business-components/index.d.ts",
+      "default": "./dist/modules/business-components/index.js"
     }
   },
   "scripts": {
@@ -622,6 +626,9 @@
       ],
       "public-rate-limit": [
         "./dist/modules/public-rate-limit/index.d.ts"
+      ],
+      "business-components": [
+        "dist/modules/business-components/index.d.ts"
       ]
     }
   }
