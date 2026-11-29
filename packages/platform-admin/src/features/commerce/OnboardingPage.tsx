@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { CommerceOnboardingResult, CommercePlanVersion, StartCommerceOnboardingRequest } from "@rental-os/platform-contracts/commerce";
 import { ActionButton, Alert, Button, Form, Input, PasswordStrength, SaveButton, Select } from "../../components/ui";
-import { createCommerceOnboardingClient, type OnboardingRecovery } from "./client";
+import { createCommerceOnboardingClient, onboardingWasNotCreated, type OnboardingRecovery } from "./client";
 import { commerceAmount } from "./presentation";
 import { commerceError, useCommerceText } from "./state";
 import { useLocale } from "../../app/locale";
@@ -77,7 +77,18 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
     if (restore(localStorage.getItem(storageKey))) throw new Error("commerce_original_requires_read");
     const original = { operationKey: crypto.randomUUID(), recoverySecret: secret() };
     localStorage.setItem(storageKey, JSON.stringify(original)); setRecovery(original);
-    return api.start({ ...values, ...original });
+    try { return await api.start({ ...values, ...original }); }
+    catch (caught) {
+      if (onboardingWasNotCreated(caught, original)) {
+        const saved = restore(localStorage.getItem(storageKey));
+        // 不清理另一标签页后来保存的原申请或邮箱凭证；只有本次待建引用可释放。
+        if (saved?.operationKey === original.operationKey && saved.recoverySecret === original.recoverySecret) {
+          localStorage.removeItem(storageKey);
+          if (mounted.current) { setRecovery(undefined); setResult(undefined); application.setFieldsValue(values); }
+        }
+      }
+      throw caught;
+    }
   }, accepted);
   const read = () => run(async () => {
     const original = restore(localStorage.getItem(storageKey)); if (!original) throw new Error("commerce_original_missing");
@@ -151,7 +162,8 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
             label: `${plan.name} v${plan.version} · ${plan.policy.trialDays}${text("天试用", "-day trial")} · ${commerceAmount(plan.policy.price)}/${text("月", "month")}` }))} /></Form.Item>
           <Form.Item name="email" label={text("邮箱", "Email")} rules={[{ required: true, type: "email", max: 191 }]}><Input autoComplete="email" /></Form.Item>
           <Form.Item name="tenantName" label={text("租户名称", "Tenant name")} rules={[{ required: true, whitespace: true, max: 120 }]}><Input autoComplete="organization" /></Form.Item>
-          <Form.Item name="tenantCode" label={text("租户编码", "Tenant code")} rules={[{ required: true, pattern: /^[a-z][a-z0-9-]{2,31}$/u }]}><Input autoComplete="off" /></Form.Item>
+          <Form.Item name="tenantCode" label={text("租户编码", "Tenant code")} rules={[{ required: true, pattern: /^[a-z][a-z0-9-]{2,31}$/u },
+            { validator: (_, value: string) => value === "platform" ? Promise.reject(new Error(text("此编码为平台保留，请使用其他编码", "This code is reserved. Choose another code."))) : Promise.resolve() }]}><Input autoComplete="off" /></Form.Item>
           <Form.Item name="displayName" label={text("管理员姓名", "Administrator name")} rules={[{ required: true, whitespace: true, max: 100 }]}><Input autoComplete="name" /></Form.Item>
           <p className={styles.note}>{text("试用到期不自动扣款，也不自动宽限。完成后可明确选择付费办理。", "Trials do not charge automatically or add a grace period. Choose a paid plan explicitly afterwards.")}</p>
           <SaveButton form={application} label={text("创建申请并发送验证邮件", "Apply and send verification mail")} pending={busy} onSave={start} />

@@ -57,7 +57,9 @@ commerce: {
 
 不需要的来源不传。`membership.invitations` 已由公共模块静态登记，不重复添加。自助开通还要求经营者配置中 `selfService=true`；公共宿主另以 `PLATFORM_COMMERCE_SELF_SERVICE=true` 明确允许。SMTP 与 Stripe 测试配置均由经营者通过 `/api/platform/commerce-operator/config` 保存，凭据只进入原 SecretBox，返回只含脱敏状态。生产环境不接受本地 HTTP 回跳。
 
-配置更新带 `expectedVersion`。省略 `smtp`/`stripeTest` 保留原配置，传新对象明确替换，传 `null` 明确停用；自助开通开启时必须仍有经营邮箱。旧不可变配置保留给原付款/退款查询，不能在回调或恢复时换另一套凭据。公开开通状态给出原密码策略的最小长度；设置密码时仍由原安全基线再次核验，浏览器校验不替代服务端。
+配置更新带 `expectedVersion`。省略 `smtp`/`stripeTest` 保留原配置，传新对象明确替换，传 `null` 明确停用；自助开通开启时必须仍有经营邮箱。旧不可变配置保留给原付款/退款查询，不能在回调或恢复时换另一套凭据。公开开通状态给出原密码策略的最小长度；设置密码时在与安全基线保存相同的 platform Tenant 父锁内、任何账号写入前重读原政策。锁外预检和密码散列不能代替锁内当前校验；政策变严时拒绝建号并保留原申请。已完成申请仍只恢复原结果，浏览器校验不替代服务端。
+
+创建申请的编码/目录/入口拒绝只有在同一父锁内确认原键不存在、未尝试创建且该只读事务正常结束后，才返回 `commerce_onboarding_not_created` 及本次 `operationKey`。页面只据该明确响应释放仍匹配的本次待建引用，保留表单供纠错。已有原申请、普通4xx、单纯读取404、网络/5xx或提交未知均不具有此语义，必须保留原恢复凭证；不能用“重新申请”按钮推断未提交。
 
 模块导出同一 `PLATFORM_COMMERCE` token。消费模块 `imports: [platform]` 后注入 `PlatformCommerceRuntime`，使用 `runtime.usage`；不能另建 Client、重新实例化占用服务或从请求登记来源。`@rental-os/platform-server/commerce` 提供这些窄类型与 token。
 

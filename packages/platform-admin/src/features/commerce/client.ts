@@ -70,6 +70,12 @@ export function useCommerceOperatorClient() {
   return useMemo(() => createCommerceOperatorClient(runtime.request), [runtime]);
 }
 export type OnboardingRecovery = Pick<StartCommerceOnboardingRequest, "operationKey" | "recoverySecret">;
+/** 只消费本次start返回的服务端明确未创建证明；普通4xx、读404与运输失败均不释放原键。 */
+export function onboardingWasNotCreated(error: unknown, original: OnboardingRecovery): boolean {
+  const response = (error as { response?: { status?: number; data?: Partial<import("@rental-os/platform-contracts/commerce").CommerceOnboardingNotCreated> } })?.response;
+  return !!response && [400, 403, 409].includes(response.status ?? 0)
+    && response.data?.code === "commerce_onboarding_not_created" && response.data.operationKey === original.operationKey;
+}
 /** 匿名开通不附带已有租户/经营者凭据，不接管原登录。 */
 export function createCommerceOnboardingClient(baseURL: string) {
   const http = axios.create({ baseURL, timeout: 20_000, withCredentials: false,

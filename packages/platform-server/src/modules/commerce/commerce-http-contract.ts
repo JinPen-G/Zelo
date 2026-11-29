@@ -48,6 +48,7 @@ export const COMMERCE_SCHEMAS = {
   CreateInvoice: previewRequest.extend({ operationKey: key, expectedPreview: preview }), Invoice: invoice,
   Invoices: z.array(z.object({ id, status: invoiceState, quote: preview, createdAt: instant, paidAt: instant.nullable() }).strict()),
   Tenant: tenant, Payment: payment, Refund: refund, Config: config, Onboarding: onboarding,
+  OnboardingNotCreated: z.object({ code: z.literal("commerce_onboarding_not_created"), operationKey: key, message: text(512) }).strict(),
   Start: recover.extend({ email: text().email(), tenantCode: text(32), tenantName: text(120), displayName: text(100), planVersionId: id }),
   Recover: recover, Verify: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   Finish: recover.extend({ verificationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), password: z.string().min(8).max(128) }), Verified: z.object({ verified: z.literal(true), completed: z.boolean() }).strict(),
@@ -67,7 +68,8 @@ export const COMMERCE_OPENAPI_SCHEMAS = Object.fromEntries(Object.entries(COMMER
 const tenantPermission = "rental-os:subscription:manage", readPermission = "rental-os:subscription:view";
 export const COMMERCE_HTTP_OPERATIONS = [
   { method: "GET", path: "/public/commerce", id: "commerceAvailability", summary: "读取自助开通可用状态", access: "anonymous", response: "Commerce.Availability" },
-  { method: "POST", path: "/public/commerce/start", id: "commerceStart", summary: "建立原开通申请并发送验证邮件", access: "anonymous", request: "Commerce.Start", response: "Commerce.Onboarding" },
+  { method: "POST", path: "/public/commerce/start", id: "commerceStart", summary: "建立原开通申请并发送验证邮件", access: "anonymous", request: "Commerce.Start", response: "Commerce.Onboarding",
+    errorResponses: { "400": "Commerce.OnboardingNotCreated", "403": "Commerce.OnboardingNotCreated", "409": "Commerce.OnboardingNotCreated" } },
   { method: "POST", path: "/public/commerce/read", id: "commerceReadOnboarding", summary: "按原恢复凭证读取开通结果", access: "anonymous", request: "Commerce.Recover", response: "Commerce.Onboarding" },
   { method: "POST", path: "/public/commerce/verify", id: "commerceVerify", summary: "消费原邮箱验证凭证", access: "anonymous", request: "Commerce.Verify", response: "Commerce.Verified" },
   { method: "POST", path: "/public/commerce/finish", id: "commerceFinish", summary: "按原申请完成租户账号和试用", access: "anonymous", request: "Commerce.Finish", response: "Commerce.Onboarding" },

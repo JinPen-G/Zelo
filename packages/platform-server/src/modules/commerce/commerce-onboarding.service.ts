@@ -3,7 +3,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import type { CommerceChangePreview, CommerceOnboardingResult, StartCommerceOnboardingRequest } from "@rental-os/platform-contracts/commerce";
+import type { CommerceChangePreview, CommerceOnboardingNotCreated, CommerceOnboardingResult, StartCommerceOnboardingRequest } from "@rental-os/platform-contracts/commerce";
 import { hashPassword } from "../../common/password";
 import { normalizeEmail, SmtpDeliveryUnknownError, runSmtp, type SmtpConnection, type SmtpMessage } from "../integrations/smtp-transport";
 import { PlatformManagementRepository } from "../platform/platform-management.repository";
@@ -77,38 +77,43 @@ export class CommerceOnboardingService {
     const emailAttempts = await consumeRateLimitBucket(this.database, { code: "commerce_onboarding_email", windowSeconds: 3600 },
       hashRateLimitScope(email), Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
     if (emailAttempts > 5) throw new HttpException("该邮箱申请过于频繁，请使用原申请核对", 429);
-    // 与原租户登录入口的32位上限一致，不能建立无法按原登录别名定位的自助账号。
-    if (!/^[a-z][a-z0-9-]{2,31}$/u.test(tenantCode) || tenantCode === "platform") throw new BadRequestException("租户编码须为3–32位小写字母、数字或连字符，不能使用保留编码");
-    if (![input.tenantName, input.displayName].every(value => typeof value === "string" && value.trim() && !/[\r\n\0]/u.test(value))
-      || input.tenantName.length > 120 || input.displayName.length > 100) throw new BadRequestException("租户名称或姓名无效");
     const clean = { email, tenantCode, tenantName: input.tenantName.trim(), displayName: input.displayName.trim(), planVersionId: input.planVersionId };
     const fingerprint = requestFingerprint(clean), token = randomBytes(32).toString("base64url"), id = randomUUID();
-    let created = false;
-    const row = await this.database.$transaction(async tx => {
+    const prepared = await this.database.$transaction(async tx => {
       // 平台保留Tenant父锁同时串行经营配置发布与自助入口关闭。
-      await tx.$queryRaw`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+      const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+      if (parent.length !== 1) throw new ServiceUnavailableException("原平台主体不可用，申请未取得确定结果");
       const prior = await this.original(tx, input.operationKey);
       if (prior) {
         proof(input.recoverySecret, prior.recoveryHash);
         if (prior.requestHash !== fingerprint) throw new ConflictException("原开通操作键不能用于另一份申请");
-        return prior;
+        return { row: prior, created: false };
       }
+      // 只有取得与start/finish相同的父锁并确认原键不存在，才可证明本次写前拒绝。
+      // 先正常结束这个无申请写入的事务，再交付纠错信号；事务异常不转换成未创建。
+      const reject = (status: 400 | 403 | 409, message: string) => ({ rejection: { status, message } });
+      // 与原租户登录入口的32位上限一致，不能建立无法按原登录别名定位的自助账号。
+      if (!/^[a-z][a-z0-9-]{2,31}$/u.test(tenantCode) || tenantCode === "platform")
+        return reject(400, "租户编码须为3–32位小写字母、数字或连字符，不能使用保留编码");
+      if (![input.tenantName, input.displayName].every(value => typeof value === "string" && value.trim() && !/[\r\n\0]/u.test(value))
+        || input.tenantName.length > 120 || input.displayName.length > 100) return reject(400, "租户名称或姓名无效");
       const config = await this.configs.active(tx), plan = await readCommercePlan(tx, clean.planVersionId);
-      if (!this.configs.deployment.allowSelfService || !config?.selfService) throw new ForbiddenException("本部署未开放自助开通，请联系经营者");
-      if (!plan || plan.retiredAt || plan.policy.trialDays <= 0) throw new ConflictException("所选目录没有开放试用，需通过经营者人工办理");
+      if (!this.configs.deployment.allowSelfService || !config?.selfService) return reject(403, "本部署未开放自助开通，请联系经营者");
+      if (!plan || plan.retiredAt || plan.policy.trialDays <= 0) return reject(409, "所选目录没有开放试用，请选择当前目录或联系经营者办理");
       if (!this.configs.runtime(config).mail) throw new ServiceUnavailableException("经营者邮件未配置");
-      if (await tx.tenant.findUnique({ where: { code: tenantCode } })) throw new ConflictException("该租户编码已有原对象，请登录原租户或核对原开通");
+      if (await tx.tenant.findUnique({ where: { code: tenantCode } })) return reject(409, "该租户编码已被使用，请修改编码或登录原租户");
       const reserved = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_onboardings
         WHERE tenantCode = ${tenantCode} AND state <> 'completed' AND expiresAt > NOW(3) LIMIT 1`;
-      if (reserved.length) throw new ConflictException("该租户编码已有有效原申请，请使用原恢复凭证；到期前不重复占用");
+      if (reserved.length) return reject(409, "该租户编码已有有效原申请，请修改编码或恢复原申请；到期前不重复占用");
       await tx.$executeRaw`INSERT INTO commerce_onboardings (id, operationKey, requestHash, recoveryHash, tokenHash, verificationCiphertext, email,
         tenantCode, tenantName, displayName, planVersionId, configId, state, delivery, expiresAt, createdAt)
         VALUES (${id}, ${input.operationKey}, ${fingerprint}, ${hash(input.recoverySecret)}, ${hash(token)}, ${this.configs.sealVerification(token)}, ${email}, ${tenantCode},
         ${clean.tenantName}, ${clean.displayName}, ${plan.id}, ${config.id}, 'awaiting_email', 'queued', ${new Date(Date.now() + 24 * 3600000)}, NOW(3))`;
-      created = true;
-      return (await this.original(tx, input.operationKey))!;
+      return { row: (await this.original(tx, input.operationKey))!, created: true };
     }, { isolationLevel: "Serializable" });
-    if (!created) return this.view(row);
+    if ("rejection" in prepared) throw new HttpException({ code: "commerce_onboarding_not_created", operationKey: input.operationKey,
+      message: prepared.rejection.message } satisfies CommerceOnboardingNotCreated, prepared.rejection.status);
+    if (!prepared.created) return this.view(prepared.row);
     return this.dispatchOriginal(input.operationKey, input.recoverySecret);
   }
 
@@ -167,15 +172,18 @@ export class CommerceOnboardingService {
     commerceOperationKey(input.operationKey);
     const prior = await this.read(input.operationKey, input.recoverySecret);
     if (prior.status === "completed") return prior;
-    const security = await readPlatformSecurityBaseline(this.database), min = Math.max(8, security.passwordPolicy.minLength);
-    if (typeof input.password !== "string" || input.password.length < min || input.password.length > 128
-      || !/[A-Za-z]/u.test(input.password) || !/\d/u.test(input.password) || !/[^A-Za-z0-9]/u.test(input.password))
-      throw new BadRequestException(`密码须为${min}–128位并包含字母、数字及特殊字符`);
+    const checkPassword = (min: number) => {
+      if (typeof input.password !== "string" || input.password.length < min || input.password.length > 128
+        || !/[A-Za-z]/u.test(input.password) || !/\d/u.test(input.password) || !/[^A-Za-z0-9]/u.test(input.password))
+        throw new BadRequestException(`密码须为${min}–128位并包含字母、数字及特殊字符`);
+    };
+    checkPassword(Math.max(8, (await readPlatformSecurityBaseline(this.database)).passwordPolicy.minLength));
     const passwordHash = hashPassword(input.password);
     let wrote = false;
     try {
       return await this.database.$transaction(async tx => {
-        await tx.$queryRaw`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+        if (parent.length !== 1) throw new ServiceUnavailableException("原平台主体不可用，开通未取得确定结果");
         const row = (await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE operationKey = ${input.operationKey} FOR UPDATE`)[0];
         if (!row) throw new NotFoundException("原申请不存在");
         proof(input.recoverySecret, row.recoveryHash);
@@ -186,6 +194,9 @@ export class CommerceOnboardingService {
         if (!this.configs.deployment.allowSelfService || !config?.selfService) throw new ForbiddenException("自助开通已关闭，原申请保留供核对");
         if (row.state !== "verified" || !row.verifiedAt || row.expiresAt <= new Date()) throw new ConflictException("请先完成原邮箱验证，过期申请须经营者核对");
         if (!plan || plan.retiredAt || plan.policy.trialDays <= 0) throw new ConflictException("原目录已停止新开通，请经营者核对，不能自动更换套餐");
+        // 安全基线保存也持有platform父锁。锁外散列不证明取得锁后仍符合当前政策，
+        // 必须在任何账号写入前沿原Native重读；拒绝仍保留已验证申请供原键继续。
+        checkPassword(Math.max(8, (await readPlatformSecurityBaseline(tx)).passwordPolicy.minLength));
         // 原公共建租户权威只在已验证邮箱与原申请绑定后进入；临时密码不离开本方法。
         wrote = true;
         const created = await this.accounts.createTenant(tx, { tenantCode: row.tenantCode, tenantName: row.tenantName,

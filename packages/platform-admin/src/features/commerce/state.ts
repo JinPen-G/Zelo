@@ -14,6 +14,9 @@ export function commerceError(error: unknown, english = false) {
   if (response?.data?.code === "commerce_result_unknown" || !response || response.status! >= 500)
     return english ? "The outcome is unconfirmed. Check the original record; do not submit another payment or refund."
       : "结果尚未确认，请核对原记录，不要另建付款或退款。";
+  if (response.data?.code === "commerce_onboarding_not_created") return english
+    ? "No application was created. Correct the form or choose an available plan."
+    : typeof response.data.message === "string" ? response.data.message : "申请尚未创建，请修改表单或选择当前套餐。";
   if (response.status === 401 || response.status === 403) return english ? "The current session or permission is unavailable. Sign in with the authorized account." : "当前会话或权限不可用，请使用原获权账号登录。";
   const message = response.data?.message;
   return typeof message === "string" && message.length < 600 ? message

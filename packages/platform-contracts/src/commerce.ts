@@ -175,6 +175,13 @@ export interface CommerceOnboardingResult {
   nextAction: "verify_email" | "finish_original" | "login" | "contact_operator";
 }
 
+/** 仅start在原父锁内确认无原申请、且未尝试创建时返回。404/普通4xx不具有此语义。 */
+export interface CommerceOnboardingNotCreated {
+  code: "commerce_onboarding_not_created";
+  operationKey: string;
+  message: string;
+}
+
 export interface SaveCommerceOperatorConfigRequest {
   expectedVersion: number;
   selfService: boolean;
