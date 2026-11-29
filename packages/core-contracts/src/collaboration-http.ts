@@ -5,6 +5,14 @@ import { CollaborationIdSchema, CollaborationReferenceSchema, CollaborationRevis
 import { CoreEventNameSchema } from "./events";
 export const COLLABORATION_HTTP_PATH = "/platform/collaboration";
 export const COLLABORATION_PERMISSION = "system:integration:manage";
+/** 仅原保存请求在同租户锁内确认无原收据、尚未写入且事务已拒绝时返回。
+ * 单纯HTTP状态、网络失败或查不到收据均不构成此证明；此响应不是业务收据。 */
+export const CollaborationMappingRejectionSchema = z.object({
+  code: z.literal("collaboration_mapping_not_submitted"), state: z.literal("not_submitted"),
+  operationId: CollaborationIdSchema, statusCode: z.union([z.literal(403), z.literal(404), z.literal(409)]),
+  message: z.string().min(1).max(300)
+}).strict();
+export type CollaborationMappingRejection = z.infer<typeof CollaborationMappingRejectionSchema>;
 export const COLLABORATION_REQUESTS = {
   Save: SaveCollaborationMappingSchema,
   MappingQuery: z.object({ definitionId: CoreEventNameSchema, definitionVersion: CollaborationRevisionSchema,

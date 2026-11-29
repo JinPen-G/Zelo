@@ -7,6 +7,7 @@ import { CollaborationIdSchema, CollaborationReferenceSchema, CollaborationMappi
   type CollaborationDefinition, type CollaborationMapping, type CollaborationReference,
   type CollaborationRegistry } from "@rental-os/core-contracts/collaboration";
 import type { AutomationActor, AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
+import { CollaborationMappingRejectionSchema } from "@rental-os/core-contracts/collaboration/http";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { AutomationManagementAuthority } from "../automation/authority";
 import { AUTOMATION_TRANSACTION_OPTIONS, type AutomationDatabase, type AutomationTransaction } from "../automation/store";
@@ -28,30 +29,47 @@ export class CollaborationMappings<Tx extends AutomationTransaction> {
   }
   save(input: unknown): Promise<CollaborationMapping> {
     const command = SaveCollaborationMappingSchema.parse(input), definition = this.definition(command.definitionId, command.definitionVersion);
+    let rejection: ConflictException | ForbiddenException | NotFoundException | undefined;
     return this.run(async (transaction, store, actor) => {
       const fingerprint = requestFingerprint({ actor, command }), previous = await store.receipt(command.operationId);
       if (previous) {
         if (previous.actorId !== actor.userId || previous.fingerprint !== fingerprint) throw new ConflictException("原关联操作键已用于其他输入");
         return this.objects.withPair(transaction, definition, actor, previous.mapping, "original_receipt", "read", async () => previous.mapping);
       }
-      const current = command.id ? await store.mapping(command.id) : null;
-      if (command.id && !current) throw new NotFoundException("原关联不存在");
-      if (current && (current.revision !== command.expectedRevision || current.definitionId !== command.definitionId
-        || current.definitionVersion !== command.definitionVersion || coreObjectKey(current.source) !== coreObjectKey(command.source)))
-        throw new ConflictException("来源、协作版本或原修订变化，不能覆盖已有关系");
-      const save = () => this.objects.withPair(transaction, definition, actor, command, "business", "link", async () => {
-        const now = this.clock().toISOString();
-        const mapping = CollaborationMappingSchema.parse({ id: current?.id ?? `link_${randomUUID()}`, tenantId: actor.tenantId,
-          definitionId: command.definitionId, definitionVersion: command.definitionVersion, revision: command.expectedRevision + 1,
-          source: command.source, target: command.target, active: command.active, reason: command.reason,
-          createdBy: current?.createdBy ?? actor.userId, updatedBy: actor.userId, createdAt: current?.createdAt ?? now, updatedAt: now });
-        await store.save(mapping, command.expectedRevision, { operationId: command.operationId, actorId: actor.userId, fingerprint });
-        return mapping;
-      });
-      // 修正必须同时有权处置旧关系；不能借新目标覆盖当前无权的旧对象。
-      return current ? this.objects.withPair(transaction, definition, actor, current, "business", "read", observations =>
-        this.objects.withPair(transaction, definition, actor,
-          { source: observations.source.reference, target: observations.target.reference }, "business", "link", save)) : save();
+      let writing = false;
+      try {
+        const current = command.id ? await store.mapping(command.id) : null;
+        if (command.id && !current) throw new NotFoundException("原关联不存在");
+        if (current && (current.revision !== command.expectedRevision || current.definitionId !== command.definitionId
+          || current.definitionVersion !== command.definitionVersion || coreObjectKey(current.source) !== coreObjectKey(command.source)))
+          throw new ConflictException("来源、协作版本或原修订变化，不能覆盖已有关系");
+        const save = () => this.objects.withPair(transaction, definition, actor, command, "business", "link", async () => {
+          const now = this.clock().toISOString();
+          const mapping = CollaborationMappingSchema.parse({ id: current?.id ?? `link_${randomUUID()}`, tenantId: actor.tenantId,
+            definitionId: command.definitionId, definitionVersion: command.definitionVersion, revision: command.expectedRevision + 1,
+            source: command.source, target: command.target, active: command.active, reason: command.reason,
+            createdBy: current?.createdBy ?? actor.userId, updatedBy: actor.userId, createdAt: current?.createdAt ?? now, updatedAt: now });
+          writing = true;
+          await store.save(mapping, command.expectedRevision, { operationId: command.operationId, actorId: actor.userId, fingerprint });
+          return mapping;
+        });
+        // 修正必须同时有权处置旧关系；不能借新目标覆盖当前无权的旧对象。
+        return await (current ? this.objects.withPair(transaction, definition, actor, current, "business", "read", observations =>
+          this.objects.withPair(transaction, definition, actor,
+            { source: observations.source.reference, target: observations.target.reference }, "business", "link", save)) : save());
+      } catch (error) {
+        // 原收据检查在同租户锁内；只标记尚未调用存储的确定拒绝。已用原键、写入/提交异常保持unknown。
+        if (!writing && (error instanceof ConflictException || error instanceof ForbiddenException || error instanceof NotFoundException)) rejection = error;
+        throw error;
+      }
+    }).catch(error => {
+      // 必须等原事务拒绝原错误；提交失败或被其他错误替换时不能给出未提交证明。
+      if (!rejection || error !== rejection) throw error;
+      const body = CollaborationMappingRejectionSchema.parse({ code: "collaboration_mapping_not_submitted", state: "not_submitted",
+        operationId: command.operationId, statusCode: rejection.getStatus(), message: "本次关联未提交，请读取当前对象和映射后修正。" });
+      if (body.statusCode === 403) throw new ForbiddenException(body);
+      if (body.statusCode === 404) throw new NotFoundException(body);
+      throw new ConflictException(body);
     });
   }
   read(id: string, purpose: AutomationObservationPurpose = "business") {

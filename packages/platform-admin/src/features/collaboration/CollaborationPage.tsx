@@ -7,7 +7,7 @@ import { useLocale } from "../../app/locale";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
 import { ActionButton, Alert, Button, DataTableStatus, Form, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
-import { COLLABORATION_PAGE_PATH, canManageCollaboration, useCollaborationApi } from "./client";
+import { COLLABORATION_PAGE_PATH, canManageCollaboration, useCollaborationApi, type MappingQuery, type MappingSaveResult } from "./client";
 import styles from "./Collaboration.module.css";
 
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
@@ -43,6 +43,9 @@ function MappingPanel() {
   const catalog = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "catalog"], queryFn: ({ signal }) => api.catalog(signal) });
   const [form] = Form.useForm<MappingFields>(), [rows, setRows] = useState<CollaborationMapping[]>([]), [editing, setEditing] = useState<CollaborationMapping>();
   const [history, setHistory] = useState<CollaborationMapping[]>([]), [message, setMessage] = useState<string>();
+  const [messageTone, setMessageTone] = useState<"info" | "success" | "warning">("info");
+  const [mappingPage, setMappingPage] = useState<{ query: MappingQuery; previous: Array<string | undefined>; next: string | null }>();
+  const [historyPage, setHistoryPage] = useState<{ id: string; before?: number; previous: Array<number | undefined>; next: number | null }>();
   const scope = runtime.getSession(), operationScope = JSON.stringify([scope.tenant?.tenantId, scope.user?.id, "collaboration-mapping"]);
   const operationKey = `zelo:${operationScope}`;
   const [unknown, setUnknown] = useState(() => { try { return localStorage.getItem(operationKey) !== null; } catch { return true; } });
@@ -59,10 +62,32 @@ function MappingPanel() {
   };
   const query = async () => {
     const values = await form.validateFields(["definition", "sourceId", "sourceRevision"]), { source, definition } = references(values);
-    return api.mappings({ source, definitionId: definition.id, definitionVersion: definition.version });
+    const applied = { source, definitionId: definition.id, definitionVersion: definition.version };
+    return { applied, result: await api.mappings(applied) };
   };
-  const accept = (mapping: CollaborationMapping) => { setEditing(mapping); setRows(old => [mapping, ...old.filter(item => item.id !== mapping.id)]);
-    localStorage.removeItem(operationKey); setUnknown(false); setMessage(text("关联已保存。既有协作继续保留原目标与版本。", "Mapping saved. Existing collaborations retain their original target and version.")); };
+  const accept = (result: MappingSaveResult) => {
+    // 仅当前会话、当前原键接受结果；另一标签已开始的新操作不能被迟到结果清掉。
+    const pending = localStorage.getItem(operationKey);
+    if (pending !== result.operationId) { setUnknown(pending !== null); return; }
+    localStorage.removeItem(operationKey); setUnknown(false);
+    if (result.state === "not_submitted") {
+      setMessageTone("warning"); setMessage(text("本次关联确定未提交。请读取当前关联或修正对象版本，再主动保存。", "This mapping was not submitted. Read the current mapping or correct object revisions, then save explicitly."));
+      return;
+    }
+    setEditing(result.mapping); setRows([result.mapping]); setMappingPage(undefined); setHistory([]); setHistoryPage(undefined);
+    setMessageTone("success"); setMessage(text("关联已保存。既有协作继续保留原目标与版本。", "Mapping saved. Existing collaborations retain their original target and version."));
+  };
+  const acceptPage = (applied: MappingQuery, previous: Array<string | undefined>, result: Awaited<ReturnType<typeof api.mappings>>) => {
+    setRows(result.rows); setMappingPage({ query: applied, previous, next: result.nextCursor }); setMessageTone(result.conflict ? "warning" : "info");
+    setMessage(result.conflict ? text("本页有多个有效关联，请核对全部页并修正多余关系。", "This page has multiple active mappings. Review all pages and correct extra mappings.")
+      : text("这里只显示当前获权的一页。未见冲突不表示此来源没有其他有效关联。", "This is one authorized page. No conflict on this page does not exclude other active mappings."));
+  };
+  const mappingMove = (cursor: string | undefined, previous: Array<string | undefined>) => command.run(async () => {
+    if (!mappingPage) throw new Error("mapping_query_unavailable");
+    const applied = { ...mappingPage.query, cursor }; return { applied, result: await api.mappings(applied) };
+  }, value => acceptPage(value.applied, previous, value.result));
+  const historyMove = (id: string, before: number | undefined, previous: Array<number | undefined>) => command.run(
+    () => api.history(id, before), value => { setHistory(value.rows); setHistoryPage({ id, before, previous, next: value.nextRevision }); });
   const save = async (values: MappingFields) => command.run(async () => {
     if (!navigator.locks) throw new Error("mapping_operation_lock_unavailable");
     return navigator.locks.request(operationKey, { mode: "exclusive" }, async () => {
@@ -73,7 +98,7 @@ function MappingPanel() {
         definitionVersion: definition.version, source, target, active: values.active, reason: values.reason });
     });
   }, accept);
-  const edit = (row: CollaborationMapping) => { setEditing(row); setHistory([]); form.setFieldsValue({ definition: `${row.definitionId}@${row.definitionVersion}`,
+  const edit = (row: CollaborationMapping) => { setEditing(row); setHistory([]); setHistoryPage(undefined); form.setFieldsValue({ definition: `${row.definitionId}@${row.definitionVersion}`,
     sourceId: row.source.objectId, sourceRevision: row.source.revision, sourceContainer: row.source.container?.id,
     targetId: row.target.objectId, targetRevision: row.target.revision, targetContainer: row.target.container?.id, active: row.active, reason: "" }); };
   return <div className={styles.stack}><QueryState loading={catalog.isPending} error={catalog.error} onRetry={() => catalog.refetch()}>
@@ -81,11 +106,12 @@ function MappingPanel() {
       description={text("安装双方Core并完成成员授权后，这里显示正式协作。", "Install both Cores and grant membership to see their registered collaborations.")} /> : <>
       <Alert type="info" title={text("明确选择双方对象", "Choose both objects explicitly")}
         description={text("姓名、电话或邮箱不会自动建立客户或关系。填写原对象编号和当前版本。", "Names, phone numbers and email addresses never create customers or mappings automatically. Use original IDs and current revisions.")} />
-      {command.error && <Alert type="error" title={command.error} />}{message && <Alert type="success" title={message} />}
+      {command.error && <Alert type="error" title={command.error} />}{message && <Alert type={messageTone} title={message} />}
       {unknown && <Alert type="warning" title={text("关联请求结果待核，已保留原操作编号", "The original mapping request needs verification")}
         description={<ActionButton label={text("核对原结果", "Read original result")} disabled={command.busy} onAction={() => command.run(async () => {
           const id = localStorage.getItem(operationKey); if (!id) throw new Error("original_operation_unavailable"); return api.receipt(id);
-        }, value => { if (value.state === "recorded" && value.mapping) accept(value.mapping); else setMessage(text("原结果仍未知，请保留当前操作。", "The original result is still unknown. Keep this operation.")); })} />} />}
+        }, value => { if (value.state === "recorded" && value.mapping) accept({ state: "recorded", operationId: value.operationId, mapping: value.mapping });
+          else { setMessageTone("warning"); setMessage(text("原结果仍未知，请保留当前操作。", "The original result is still unknown. Keep this operation.")); } })} />} />}
       <Form form={form} layout="vertical" initialValues={{ active: true }} disabled={command.busy}
         onFinish={values => { if (!unknown) void save(values).catch(() => undefined); }}>
         <div className={styles.fields}><Form.Item name="definition" label={text("协作", "Collaboration")} rules={required}><Select disabled={Boolean(editing)}
@@ -100,20 +126,28 @@ function MappingPanel() {
         <Form.Item name="active" label={text("允许后续协作采用", "Allow future collaborations")} valuePropName="checked"><Switch /></Form.Item>
         <div className={styles.actions}><SaveButton form={form} disabled={unknown || command.busy} onSave={save} label={text("保存显式关联", "Save mapping")} />
           <ActionButton variant="secondary" label={text("读取此来源关联", "Read source mappings")} onAction={() => command.run(query, value => {
-            setRows(value.rows); setMessage(value.conflict ? text("同一来源有多个有效关联，须先修正或停用多余关系。", "Multiple active mappings exist. Correct or disable the extra mappings first.") : undefined); })} />
-          <Button disabled={unknown} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); }}>{text("建立另一条关联", "New mapping")}</Button></div>
+            acceptPage(value.applied, [], value.result); })} />
+          <Button disabled={unknown || command.busy} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); setHistoryPage(undefined); }}>{text("建立另一条关联", "New mapping")}</Button></div>
       </Form>
       <ListSection title={text("显式关联", "Mappings")}><Table<CollaborationMapping> rowKey="id" dataSource={rows} pagination={false} columns={[
         { title: text("来源", "Source"), render: (_, row) => `${row.source.objectId} · ${row.source.revision}` },
         { title: text("目标", "Target"), render: (_, row) => `${row.target.objectId} · ${row.target.revision}` },
         { title: text("版本 / 状态", "Revision / state"), render: (_, row) => `${row.revision} · ${row.active ? text("有效", "Active") : text("已停用", "Disabled")}` },
-        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={unknown} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
-          <ActionButton variant="secondary" label={text("历史", "History")} onAction={() => command.run(() => api.history(row.id), value => setHistory(value.rows))} /></div> }
-      ]} /></ListSection>
-      {history.length > 0 && <ListSection title={text("获权历史版本", "Authorized history")}><Table<CollaborationMapping> rowKey="revision" dataSource={history} pagination={false} columns={[
+        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={unknown || command.busy} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
+          <ActionButton variant="secondary" label={text("历史", "History")} disabled={command.busy} onAction={() => historyMove(row.id, undefined, [])} /></div> }
+      ]} />{mappingPage && <div className={styles.actions} aria-label={text("关联翻页", "Mapping pages")}>
+        <ActionButton variant="secondary" label={text("关联上一页", "Previous mappings")} disabled={command.busy || !mappingPage.previous.length}
+          onAction={() => mappingMove(mappingPage.previous.at(-1), mappingPage.previous.slice(0, -1))} />
+        <ActionButton variant="secondary" label={text("关联下一页", "Next mappings")} disabled={command.busy || !mappingPage.next}
+          onAction={() => mappingMove(mappingPage.next!, [...mappingPage.previous, mappingPage.query.cursor])} /></div>}</ListSection>
+      {historyPage && <ListSection title={text("获权历史版本", "Authorized history")}><Table<CollaborationMapping> rowKey="revision" dataSource={history} pagination={false} columns={[
         { title: text("版本", "Revision"), dataIndex: "revision" }, { title: text("目标", "Target"), render: (_, row) => row.target.objectId },
         { title: text("原因", "Reason"), dataIndex: "reason" }, { title: text("操作人", "Changed by"), dataIndex: "updatedBy" }, { title: text("时间", "Time"), dataIndex: "updatedAt" }
-      ]} /></ListSection>}
+      ]} /><div className={styles.actions} aria-label={text("历史翻页", "History pages")}>
+        <ActionButton variant="secondary" label={text("历史上一页", "Previous history")} disabled={command.busy || !historyPage.previous.length}
+          onAction={() => historyMove(historyPage.id, historyPage.previous.at(-1), historyPage.previous.slice(0, -1))} />
+        <ActionButton variant="secondary" label={text("历史下一页", "Next history")} disabled={command.busy || historyPage.next === null}
+          onAction={() => historyMove(historyPage.id, historyPage.next!, [...historyPage.previous, historyPage.before])} /></div></ListSection>}
     </>}
   </QueryState></div>;
 }
