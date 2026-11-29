@@ -778,12 +778,35 @@ jobs:
           # 只丢弃一次真实已提交create的响应；不伪造业务结果、不重复请求或调用模型。
           node --input-type=module - "$task" > "$task/public-agent-proxy.log" 2>&1 <<'NODE' &
           import { createServer, request } from 'node:http';
-          import { writeFileSync } from 'node:fs';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { isDeepStrictEqual } from 'node:util';
           const counts = { creates: 0, starts: 0, committed: 0 }, file = process.argv[2] + '/public-agent-transport.json';
-          const server = createServer((incoming, outgoing) => {
+          const server = createServer(async (incoming, outgoing) => {
             const create = incoming.method === 'POST' && incoming.url === '/api/ai-native/conversations/create';
             if (create) counts.creates++;
             if (incoming.url === '/api/ai-native/task-center/start') counts.starts++;
+            // 明确的页面协议替身，只在测试文件存在时供给三个只读响应；不是Task执行或金融授权证据。
+            // 每次先用本次真实会话重读原对话；原数据库及所有写入口不被替代。
+            let observation;
+            try { observation = JSON.parse(readFileSync(process.argv[2] + '/public-agent-observation.json')); }
+            catch (error) { if (error.code !== 'ENOENT') { outgoing.writeHead(503); outgoing.end(); return; } }
+            const controlled = observation?.responses[incoming.url];
+            if (incoming.method === 'POST' && controlled) {
+              try {
+                const chunks = []; for await (const chunk of incoming) chunks.push(chunk);
+                if (!isDeepStrictEqual(JSON.parse(Buffer.concat(chunks)), controlled.input)) throw Error('unexpected observation input');
+                const current = await fetch('http://127.0.0.1:3096/api/ai-native/conversations/read', { method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: incoming.headers.authorization ?? '' },
+                  body: JSON.stringify(observation.conversation), signal: AbortSignal.timeout(15000) });
+                const value = await current.json();
+                if (current.status !== 200 || value.data?.conversationId !== observation.conversation.conversationId) {
+                  outgoing.writeHead(current.status === 200 ? 403 : current.status, { 'Content-Type': 'application/json' }); outgoing.end(JSON.stringify(value)); return;
+                }
+                outgoing.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                outgoing.end(JSON.stringify({ data: controlled.output, requestId: value.requestId }));
+              } catch { outgoing.writeHead(503); outgoing.end(); }
+              return;
+            }
             const upstream = request({ hostname: '127.0.0.1', port: 3096, path: incoming.url, method: incoming.method, headers: incoming.headers }, result => {
               if (create && counts.creates === 1) {
                 const chunks = []; result.on('data', c => chunks.push(c)); result.on('end', () => {
@@ -814,10 +837,16 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { randomUUID } from 'node:crypto';
-          import { readFileSync, writeFileSync } from 'node:fs';
+          import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+          import { createRequire } from 'node:module';
           import { resolve } from 'node:path';
           const root = resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR), origin = 'http://127.0.0.1:5196';
-          const { AI_CONVERSATION_DRAFT_VERSION: version } = await import('@rental-os/platform-contracts/ai-original-result');
+          const { AI_CONVERSATION_DRAFT_VERSION: version, AI_SCENE_REQUEST_DRAFT_VERSION: requestVersion } = await import('@rental-os/platform-contracts/ai-original-result');
+          const { AI_TASK_DRAFT_VERSION: taskVersion } = await import('@rental-os/platform-contracts/ai-task');
+          const { AI_PUBLIC_WORK_CENTER_SCHEMAS: schemas, AI_PUBLIC_TEXT_SCENE: scene } = await import('@rental-os/platform-contracts/ai-work-center');
+          const { validateAiLeafSchemaValue } = await import('@rental-os/platform-contracts/ai-gateway');
+          const { PrismaClient } = createRequire(resolve('package.json'))('./apps/platform-api/generated/client/index.js');
+          const database = new PrismaClient(), observationFile = root + '/public-agent-observation.json';
           let session, stage = 'setup';
           async function api(path, token, data, expected = 200) {
             const response = await fetch(origin + '/api' + path, { method: data === undefined ? 'GET' : 'POST',
@@ -884,7 +913,66 @@ jobs:
             stage = 'mode-and-settings'; await click('管理控制台'); await waitFor(() => dom('return location.pathname === "/"'), '管理模式');
             await click('Agent工作台'); await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '恢复原会话');
             await click('AI 服务设置'); await waitFor(() => dom('return location.pathname === "/settings/ai"'), '真实模型设置');
+            stage = 'saved-capabilities-and-unsaved-model-change';
+            // 合成停用配置通过原保存合同入库；不发现供应商、不运行模型、不授予文本许可或权益。
+            const settingsPath = '/ai-native/model-settings';
+            const saved = await api(settingsPath + '/save', admin.token, { draftVersion: 'ain-c07-draft-2',
+              operationKey: randomUUID(), configId: tenant.tenant.tenantId, expectedRevision: 0, mode: 'tenant_managed', enabled: false,
+              protocol: 'openai_chat_completions', baseUrl: 'https://model.invalid/v1', model: 'ci-controlled', models: ['ci-controlled'],
+              secretChange: { operation: 'replace', apiKey: 'ci-nonfunctional-key' } });
+            const unchanged = async () => ({ settings: await api(settingsPath + '/read', admin.token, {}),
+              tasks: await database.aiTask.count(), proposals: await database.aiProposal.count(),
+              calls: await database.aiGatewayInvocation.count(), reservations: await database.aiBudgetReservation.count() });
+            const beforeObservation = await unchanged();
+            assert.equal(beforeObservation.calls, 0); assert.equal(beforeObservation.tasks, 0);
+            const capabilities = await api(settingsPath + '/capabilities', admin.token, { expectedRevision: saved.configRevision });
+            assert.equal(capabilities.state, 'observed'); assert.equal(capabilities.evidence.admission, 'not_granted');
+            assert(capabilities.evidence.items.every(item => item.readiness === 'configuration_disabled' && item.recorded === null));
+            assert.equal((await api(settingsPath + '/capabilities', admin.token, { expectedRevision: saved.configRevision + 1 }, 409)).code, 'AI_REVISION_CONFLICT');
+            await driver(session + '/refresh', {}); await click('读取原模型能力'); await text('配置停用');
+            await fill('input[id$="-url"]', 'https://candidate.invalid/v1'); await text('模型变更影响');
+            await text('旧连接测试不能证明新模型兼容'); await text('结果不明只能读取原结果');
+            assert(await dom('return [...document.querySelectorAll("button")].some(e=>e.textContent.includes("保存 AI 设置")&&e.disabled)'), '未确认影响不得保存');
+            await click('已核对变更影响，保存后按原入口验证新配置');
+            assert(await dom('return [...document.querySelectorAll("button")].some(e=>e.textContent.includes("保存 AI 设置")&&!e.disabled)'), '确认只开放原保存入口');
+            await click('读取原模型能力'); await text('以下证据不能证明新模型兼容');
+            assert.deepEqual(await unchanged(), beforeObservation, '草稿、兼容审阅和能力读取不得保存配置或创建Task/批准/调用账');
+            writeFileSync(root + '/public-agent-model-development.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
             await click('Agent工作台'); await text('模型尚未就绪');
+            stage = 'controlled-usage-page';
+            const conversationRef = { draftVersion: version, conversationId: selected };
+            const originalConversation = await api('/ai-native/conversations/read', admin.token, conversationRef);
+            const task = { taskId: randomUUID(), runId: randomUUID() }, resultId = randomUUID(), observedAt = new Date().toISOString();
+            const turn = { admissionKey: randomUUID(), turnId: randomUUID(), originalRequestKey: randomUUID(), requestHash: 'a'.repeat(64),
+              capabilityCode: scene, capabilityVersion: '1', createdAt: observedAt, automaticRetry: false, status: 'original_bound',
+              original: { draftVersion: requestVersion, inputRef: randomUUID() }, material: 'retained', creation: 'available_for_review',
+              task, execution: 'not_inferred_from_association' };
+            const snapshot = { contractVersion: taskVersion, ...task, status: 'succeeded', revision: 1, resultId, runStatus: 'succeeded', execution: 'observed_original_task' };
+            const result = { contractVersion: taskVersion, ...task, resultId, status: 'available', diagnostic: { capability: 'text', check: 'unverified' },
+              contentHash: 'b'.repeat(64), activeMs: '17', outputBytes: '29', observedAt, execution: 'read_only_no_start_no_reconnect_side_effect',
+              businessExecution: 'not_inferred_from_model_result', usage: { source: 'original_gateway_settlement', evidence: 'controlled',
+                receiptId: randomUUID(), reservationId: randomUUID(), inputTokens: '2', outputTokens: '3', settled: { unit: 'calls', value: 1 },
+                billingMode: 'tenant_managed', providerInvoice: 'not_observed', reservation: 'not_a_charge' } };
+            const observation = { conversation: conversationRef, responses: {
+              '/api/ai-native/conversations/read': { input: conversationRef, output: { ...originalConversation, currentTurn: turn } },
+              '/api/ai-native/task-center/snapshot': { input: task, output: snapshot },
+              '/api/ai-native/task-center/result': { input: { taskId: task.taskId, resultId }, output: result }
+            } };
+            const publishObservation = () => {
+              for (const [name, value] of [['AiPublicConversationRead', observation.responses['/api/ai-native/conversations/read'].output],
+                ['AiPublicTaskSnapshot', snapshot], ['AiPublicTaskResult', result]]) assert(validateAiLeafSchemaValue(schemas[name], value, schemas), name);
+              writeFileSync(observationFile, JSON.stringify(observation), { mode: 0o600 });
+            };
+            publishObservation(); await driver(session + '/refresh', {});
+            await text('受控响应证据'); await text('预留不是已扣费用'); await text('供应商账单未取得');
+            await text('输入 2 tokens'); await text('输出 3 tokens'); await text('1 calls'); await text('17 ms');
+            writeFileSync(root + '/public-agent-controlled-usage.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
+            delete result.usage; result.status = 'unknown'; result.diagnostic = null; snapshot.status = 'running'; snapshot.runStatus = 'running';
+            publishObservation(); await click('读取原任务结果'); await text('尚无受权、可核对的原模型用量，不能按零计算');
+            assert.equal(await dom('return document.body.innerText.includes("原账已结算")'), false);
+            rmSync(observationFile); await driver(session + '/refresh', {}); await text('本对话尚未准备请求');
+            assert.deepEqual(await unchanged(), beforeObservation, '受控页面观察不得生成Task、批准、模型调用或结算');
+            stage = 'theme-and-layout';
             await click('账号菜单, 公共测试员'); await click('主题'); await click('深色');
             await waitFor(() => dom('return document.documentElement.dataset.theme === "dark"'), '深色主题');
             await click('管理控制台'); await click('Agent工作台');
@@ -910,9 +998,9 @@ jobs:
             assert.equal(await dom('return new URL(location.href).searchParams.has("conversation")'), false);
             assert.equal(await dom('return document.body.innerText.includes("原操作结果待核对")'), false);
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
-            console.log('公共Agent零Core：正式独立材料/同库、真实登录、双模式与设置、刷新同键恢复、退出/租户隔离、缺配置与窄屏通过；没有模型调用或默认授权');
+            console.log('公共Agent零Core：正式同库/会话、原键恢复与隔离、真实能力读取/修订拒绝、未保存模型变更确认、受控usage与缺失页面、主题/窄屏通过；受控页面不作为Task执行/金融授权或真实模型证据，原库无新Task/批准/调用账');
           } catch (error) { console.error('公共Agent阶段：' + stage); throw error; }
-          finally { if (session) await driver(session, undefined, 'DELETE'); }
+          finally { rmSync(observationFile, { force: true }); try { if (session) await driver(session, undefined, 'DELETE'); } finally { await database.$disconnect(); } }
           NODE
       - name: 保留公共工作台与工单必要页面证据
         if: ${{ !cancelled() && steps.public-agent-materials.outcome == 'success' }}
