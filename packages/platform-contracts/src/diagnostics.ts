@@ -22,6 +22,7 @@ export interface DiagnosticLayer {
   layer: DiagnosticLayerName;
   state: DiagnosticState;
   reason: DiagnosticReason;
+  evidence: "process" | "original_installation" | "database_connection" | "current_principal" | "host" | "none";
   /** 没有读到该层的原事实时必须为 null，不能借报告生成时间补造。 */
   observedAt: string | null;
 }
@@ -97,7 +98,7 @@ const flag: Schema = { type: "boolean" }, no: Schema = { type: "boolean", enum: 
 const time = text("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$", 24);
 const correlation = text("^d1_[a-f0-9]{64}$", 67), duration = nullable(number(0, Number.MAX_SAFE_INTEGER));
 const layer = object({ layer: choices(...DIAGNOSTIC_LAYERS), state: choices(...DIAGNOSTIC_STATES),
-  reason: choices(...DIAGNOSTIC_REASONS), observedAt: nullable(time) });
+  reason: choices(...DIAGNOSTIC_REASONS), evidence: choices("process", "original_installation", "database_connection", "current_principal", "host", "none"), observedAt: nullable(time) });
 const observation = object({ correlationId: correlation, parentId: nullable(correlation), kind: choices(...DIAGNOSTIC_KINDS),
   operation: text("^[a-zA-Z][a-zA-Z0-9_.:-]{0,79}$", 80), observedAt: time, durationMs: duration,
   state: choices("succeeded", "failed", "rejected", "pending", "unknown"), error: choices(...DIAGNOSTIC_ERRORS), slow: flag,

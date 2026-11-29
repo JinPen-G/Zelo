@@ -27,7 +27,12 @@ export const PLATFORM_SOURCE_SCRIPTS = [
   "scripts/ops/platform-doctor-runtime.cjs",
   "scripts/ops/platform-doctor-install.cjs",
   "scripts/ops/platform-doctor-upgrade.cjs",
-  "scripts/ops/platform-doctor-observe.cjs"
+  "scripts/ops/platform-doctor-observe.cjs",
+  "scripts/ops/platform-doctor-bundle.cjs",
+  "scripts/ops/platform-backup.cjs",
+  "scripts/ops/platform-backup-mysql.cjs",
+  "scripts/ops/dedicated-env.cjs",
+  "scripts/ops/restore-core.cjs"
 ] as const;
 const installationScripts = [
   "scripts/ops/platform-doctor.cjs", "scripts/ops/platform-doctor-files.cjs", "scripts/ops/platform-doctor-steps.cjs",

@@ -33,7 +33,7 @@ export class PlatformDiagnosticsApplication<Tx extends PlatformAuthTransaction =
       const observed = await this.host.readLayers(transaction);
       if (new Set(observed.map(item => item.layer)).size !== observed.length) throw new Error("diagnostic_layer_duplicate");
       const layers: DiagnosticLayer[] = DIAGNOSTIC_LAYERS.map(layer => observed.find(item => item.layer === layer)
-        ?? { layer, state: "not_checked", reason: "host_observation_required", observedAt: null });
+        ?? { layer, state: "not_checked", reason: "host_observation_required", evidence: "none", observedAt: null });
       const result: PlatformDiagnosticSnapshot = { format: PLATFORM_DIAGNOSTICS_FORMAT, observedAt: new Date().toISOString(),
         instanceId: this.host.recorder.instanceId, projection: { audience: "maintainer", currentAuthority: "revalidated",
           historicalAccess: false, executionGranted: false }, source: { ...this.host.source }, layers,

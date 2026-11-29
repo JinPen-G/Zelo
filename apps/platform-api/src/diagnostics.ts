@@ -69,16 +69,33 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
             "db.transaction", () => database.$transaction(work, { isolationLevel: "RepeatableRead", timeout: 45000 })),
           async readLayers(transaction) {
             const now = () => new Date().toISOString();
-            const layers: DiagnosticLayer[] = [{ layer: "liveness", state: "available", reason: "observed", observedAt: now() },
-              { layer: "authorization", state: "available", reason: "observed", observedAt: now() },
-              { layer: "business", state: "not_checked", reason: "host_observation_required", observedAt: null }];
+            const layers: DiagnosticLayer[] = [{ layer: "liveness", state: "available", reason: "observed", evidence: "process", observedAt: now() },
+              { layer: "authorization", state: "available", reason: "observed", evidence: "current_principal", observedAt: now() },
+              selectedHost ? { layer: "business", state: "not_checked", reason: "host_observation_required", evidence: "none", observedAt: null }
+                : { layer: "business", state: "not_applicable", reason: "not_configured", evidence: "host", observedAt: now() }];
             try {
               await transaction.$queryRaw`SELECT 1`;
-              layers.push({ layer: "dependencies", state: "available", reason: "observed", observedAt: now() });
+              layers.push({ layer: "dependencies", state: "available", reason: "observed", evidence: "database_connection", observedAt: now() });
             } catch {
-              layers.push({ layer: "dependencies", state: "unknown", reason: "source_unavailable", observedAt: null });
+              layers.push({ layer: "dependencies", state: "unknown", reason: "source_unavailable", evidence: "none", observedAt: null });
             }
-            if (lifecycle.diagnosticState === "draining") layers.push({ layer: "readiness", state: "unavailable", reason: "draining", observedAt: now() });
+            // 只读本维护主体租户的原作业索引，最多201条；不读payload/result或修改attempt。
+            const tenantId = principals.current().tenantId;
+            try {
+              const jobs = await transaction.$queryRaw<Array<{ status: string; scheduledAt: Date | null; createdAt: Date }>>`
+                SELECT status, scheduledAt, createdAt FROM AsyncJob WHERE tenantId=${tenantId}
+                  AND status IN ('queued','running','failed','unknown') ORDER BY createdAt,id LIMIT 201`;
+              for (const status of ["queued", "running", "failed", "unknown"] as const) {
+                const group = jobs.slice(0, 200).filter(job => job.status === status), oldest = group.length
+                  ? Math.max(...group.map(job => Math.max(0, Date.now() - (job.scheduledAt ?? job.createdAt).getTime()))) : null;
+                recorder.observe({ kind: "job", tenantId, id: `AsyncJob:${status}` }, { operation: `jobs.${status}`, observedAt: now(),
+                  durationMs: null, state: status === "failed" ? "failed" : status === "unknown" ? "unknown" : "pending",
+                  error: status === "unknown" ? "unknown" : status === "failed" ? "internal" : "none",
+                  slow: oldest !== null && oldest >= recorder.policy.queueLagMs, count: group.length,
+                  countCoverage: jobs.length > 200 ? "lower_bound" : "exact", oldestAgeMs: oldest });
+              }
+            } catch { /* 作业来源未观察到时没有零数量记录；不影响原请求或补造任务结果。 */ }
+            if (lifecycle.diagnosticState === "draining") layers.push({ layer: "readiness", state: "unavailable", reason: "draining", evidence: "process", observedAt: now() });
             // selected根可能装配AI等不同数据计划；未提供其原观察时不能拿零能力物理表判就绪。
             if (selectedHost) return layers;
             let installation;
@@ -91,8 +108,8 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
               : installation.state === "migration_incomplete" ? "migration_incomplete"
               : installation.state === "migration_pending" ? "migration_pending"
               : installation.state === "incompatible" ? "selection_unverified" : "initialization_required";
-            layers.push({ layer: "installation", state, reason, observedAt: inspectedAt });
-            if (lifecycle.diagnosticState !== "draining") layers.push({ layer: "readiness", state, reason, observedAt: inspectedAt });
+            layers.push({ layer: "installation", state, reason, evidence: "original_installation", observedAt: inspectedAt });
+            if (lifecycle.diagnosticState !== "draining") layers.push({ layer: "readiness", state, reason, evidence: "original_installation", observedAt: inspectedAt });
             return layers;
           }
         });
