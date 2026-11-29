@@ -161,6 +161,8 @@ export class BusinessTransferService<Tx> {
         await this.business.run(principal, async context => {
           const batch = await this.batch(context, id), row = batch.value.rows.find(row => row.operationId === claim.operationId);
           if (!row || row.status !== "submitting" || !row.input) throw new BusinessComponentsError("conflict", "原行占用已变化");
+          // 占用与业务写入是两次事务；领取期间撤回导入权限后，当前Native不能继承旧准入。
+          if (batch.value.kind === "import") context.access.require(this.business.object.permissions.transfer);
           const receipt = await this.business.apply(context, row.input);
           const rows = batch.value.rows.map(value => value.row === row.row ? { ...value, objectId: receipt.record?.id ?? value.objectId, status: "succeeded" as const } : value);
           await context.store.put("batch", { id, ownerId: batch.ownerId, expectedRevision: batch.revision, value: { ...batch.value, rows } });
