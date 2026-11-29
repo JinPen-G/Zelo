@@ -48,13 +48,13 @@
 
 列表页使用 `CoreList`及本Core的 `GET ticket-pages`，返回rows/total。默认20条，条数、状态或标题搜索变化回首页；总数与正文共用同一个租户/当前成员/状态/标题条件。标题最多160字，去除首尾空白后按原列排序规则作区分大小写的字面包含匹配，空值不筛选；百分号、下划线、引号和反斜线都按普通文字处理。搜索由服务端在分页前完成，不仅过滤已显示的一页。空末页仍保留真实total，框架只读回有效页。原GET tickets数组合同及10万offset限制继续保留；新分页入口的安全整数offset独立声明。[简明列表写法](../platform-admin/src/core/README.md#列表只提供业务列和读取结果)
 
-`createTicketsHttpContribution()`从TICKETS_HTTP生成原Guard所需的九条政策，登记到当前部署目录的 `http`。创建工单标记startsNewBusiness，原操作收据标记original_receipt，其他查询/处理继续business；权限、分面和OpenAPI扩展来自同一合同。宿主按标准目录接入，Core作者不向原Guard追加工单专用分支。最终对象、幂等、停用/期限和本人原收据仍由工单服务核验。[HTTP合同](src/http.ts) · [平台标准](../core-contracts/README.md#登记core的http政策)
+`createTicketsHttpContribution()`从TICKETS_HTTP逐条生成原Guard政策，登记到当前部署目录的 `http`。创建工单标记startsNewBusiness，原操作收据标记original_receipt，其他查询/处理继续business；权限、分面和OpenAPI扩展来自同一合同。宿主按标准目录接入，Core作者不向原Guard追加工单专用分支。最终对象、幂等、停用/期限和本人原收据仍由工单服务核验。[HTTP合同](src/http.ts) · [平台标准](../core-contracts/README.md#登记core的http政策)
 
 业务创建 `new TicketsService(execution)`。`TicketExecution.run`在每次调用时使用原认证、当前租户/Core/成员及业务权限，并将只有本Core方法的仓储交给业务服务。不能用恒真权限或内存演示数据代替真实宿主。
 
 使用平台公共身份的宿主可从 `@rental-os/example-tickets-core/platform-host` 导入 `composeTicketsPlatformHost`，传真实数据库、当前公共账号、Core部署可用性、统一订阅和同事务审计。SQL宿主同时供给 `deploymentForTransaction(tx)`，使范围、业务与受派成员校验复用当前授权事务；单工单和Rental组合共用这个适配。它保留当前角色 / Core / 成员 / 对象 / 原收据核验，Core作者不复制原API源码。[实际标准适配](src/platform-host.ts)
 
-本Core的六项业务权限由同一清单生成。部署者通过[显式权限登记命令](../../apps/example-tickets-api/README.md)写入公共权限目录，原角色接口即可选择这些精确权限；登记不分配角色或Core。Core作者只维护清单，不另外手写Permission Seed或让页面自行注册权限。
+本Core的业务权限由同一清单生成，包含分类动作的精确 `categorize` 权限。部署者通过[显式权限登记命令](../../apps/example-tickets-api/README.md)写入公共权限目录，原角色接口即可选择这些精确权限；登记不分配角色或Core。Core作者只维护清单，不另外手写Permission Seed或让页面自行注册权限。
 
 MySQL入口单独从 `@rental-os/example-tickets-core/mysql` 导入 `createMysqlTicketsExecution(client, authority)`，接受实际Prisma交互事务的窄接口。适配只依赖Prisma5的SQL模板/Runtime，不要求生成Rental模型；SQL值全部参数化，查询和写入都含租户条件。`authority.authorize`和`authority.audit`是必须由宿主提供的真实适配，前者取得人员/授权锁并返回受权范围，后者沿原平台审计写同一事务。
 

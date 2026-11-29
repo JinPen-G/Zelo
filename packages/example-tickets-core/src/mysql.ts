@@ -278,7 +278,7 @@ export async function readTicketsPhysicalData(reader: Pick<TicketsSqlTransaction
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${join(tableNames)}) ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`),
     reader.$queryRaw<Array<{ tableName: string; name: string; enforced: string; clause: string }>>(sql`
       SELECT t.TABLE_NAME AS tableName, t.CONSTRAINT_NAME AS name, t.ENFORCED AS enforced, c.CHECK_CLAUSE AS clause
-      FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c
+      FROM information_schema.TABLE_CONSTRAINTS t STRAIGHT_JOIN information_schema.CHECK_CONSTRAINTS c
         ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME
       WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME IN (${join(tableNames)}) AND t.CONSTRAINT_TYPE = 'CHECK'
       ORDER BY t.TABLE_NAME, t.CONSTRAINT_NAME`),
