@@ -101,12 +101,25 @@ async function initialization(database: PrismaClient, transaction: Prisma.Transa
 }
 
 /** 必须由显式命令传入 Client。无法读取不是空库；未结束原收据不自动重放。 */
-export async function observeInstallation(database: PrismaClient, selected: InstallationSelection): Promise<InstallationObservation> {
+export function observeInstallation(database: PrismaClient, selected: InstallationSelection): Promise<InstallationObservation> {
+  return observeOriginalInstallation(database, selected);
+}
+
+/** 原维护读取已持有主体事务时复用同一Tx，避免单连接池中嵌套申请连接。
+ * 不开始/提交调用方事务；原显式CLI仍由observeInstallation持有RepeatableRead事务。 */
+export function observeInstallationInTransaction(database: PrismaClient, selected: InstallationSelection,
+  transaction: Prisma.TransactionClient): Promise<InstallationObservation> {
+  if (!transaction || transaction === database || "$transaction" in transaction) throw new Error("installation_transaction_required");
+  return observeOriginalInstallation(database, selected, transaction);
+}
+
+async function observeOriginalInstallation(database: PrismaClient, selected: InstallationSelection,
+  transaction?: Prisma.TransactionClient): Promise<InstallationObservation> {
   const result: InstallationObservation = { checked: false, state: "unknown", reason: "database_unavailable",
     selectionSha256: selected.sha256, applied: null, pending: null, initialization: { state: "not_checked" } };
   let stage = "metadata_visibility";
   try {
-    return await database.$transaction(async (tx): Promise<InstallationObservation> => {
+    const read = async (tx: Prisma.TransactionClient): Promise<InstallationObservation> => {
       // information_schema 只显示本账号可见对象。没有库级可见性不能把零行断言为空库。
       // 不输出 SHOW GRANTS 内容；角色/部分撤权等未覆盖形式保持 unknown。
       const databases = await tx.$queryRaw<Array<{ name: string | null }>>`SELECT DATABASE() AS name`;
@@ -180,7 +193,8 @@ export async function observeInstallation(database: PrismaClient, selected: Inst
       stage = "initialization_observation";
       return { ...result, state: "ready", reason: "original_ledger_and_physical_match", data,
         initialization: await initialization(database, tx) };
-    }, { isolationLevel: "RepeatableRead", timeout: 30_000 });
+    };
+    return await (transaction ? read(transaction) : database.$transaction(read, { isolationLevel: "RepeatableRead", timeout: 30_000 }));
   } catch {
     // Prisma/SQL 错误可能包含连接串或行内容，只公布固定原因。
     return { ...result, state: "unknown", reason: stage + "_unavailable" };

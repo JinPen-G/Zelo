@@ -25,13 +25,15 @@ const snapshot = await readAuthorizedObjectDiagnostics(recorder, {
 
 ## 采样与生效
 
+性能采样默认关闭。需要定位时由维护者显式设置 `PLATFORM_DIAGNOSTICS_ENABLED=true` 后重启，观察完成再关闭；原分层状态一直可用。关闭时原查询 middleware 在构造操作码、读取ALS和生成UUID之前直接调用原next；请求拦截器也直接放行，不创建采样上下文。关闭采样不关闭原日志/操作账或原权限检查。
+
 公共维护读取的 `db.transaction.acquireAndBegin` 单独测量从原事务请求到原回调取得连接的耗时（包括池等待与 BEGIN）；`db.transaction` 测量同一次事务的完整耗时。它不是纯连接池等待计数。查询、事务及此获取阶段分别标 kind；没有接入的业务事务或独立池不会被补造为零耗时。
 
 `PlatformDiagnosticRecorder` 由宿主静态创建一次，登记有限操作码。请求只保存政策操作码，不保留 URL 值、headers 或 body；查询仅由原调用包装给出 model/action 或静态查询名称，SQL与参数不进入采样。连接等待须由实际获取连接的原端口单独测量；查询总耗时包含等待，不能把它冒称纯 SQL 执行或反推连接等待。事务只包装同一次原事务，不增加重试。job/event/AI 状态由所属原台账只读投影，数量明确 exact/lower_bound/not_observed。
 
 | 配置 | 默认 | 允许范围 |
 | --- | --- | --- |
-| enabled | true | true/false；false不采样 |
+| enabled | false | true/false；false不采样，分层状态仍可读 |
 | sampleRate | 0.1 | 0～1；慢请求/错误仍保留在容量内 |
 | maxEntries | 1000 | 16～10000 |
 | retentionMs | 900000 | 1000～86400000 |

@@ -13,7 +13,7 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import type { DiagnosticLayer, DiagnosticPolicy } from "@rental-os/platform-contracts/diagnostics";
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
 import { PlatformApplicationLifecycle } from "./lifecycle";
-import { selectInstallation, observeInstallation } from "./installation";
+import { selectInstallation, observeInstallationInTransaction } from "./installation";
 import { Prisma } from "../generated/client";
 
 const actions = ["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany", "create", "createMany",
@@ -51,6 +51,7 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
         "db.transaction", "db.transaction.acquireAndBegin", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown"], policy: readPolicy(),
         ...(key ? { correlationKey: Buffer.from(key, "hex") } : {}) });
       database.attachQueryObservation((model, action, execute) => {
+        if (!recorder.policy.enabled) return execute();
         const operation = `db.${model ?? "raw"}.${action}`;
         if (!queryOperations.has(operation)) return execute();
         return recorder.measure({ kind: "query", tenantId: getRequestIdentity()?.tenantId ?? "system", id: randomUUID() }, operation, execute);
@@ -82,7 +83,7 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
             }
             // 只读本维护主体租户的原作业索引，最多201条；不读payload/result或修改attempt。
             const tenantId = principals.current().tenantId;
-            try {
+            if (recorder.policy.enabled) try {
               const jobs = await transaction.$queryRaw<Array<{ status: string; scheduledAt: Date | null; createdAt: Date }>>`
                 SELECT status, scheduledAt, createdAt FROM AsyncJob WHERE tenantId=${tenantId}
                   AND status IN ('queued','running','failed','unknown') ORDER BY createdAt,id LIMIT 201`;
@@ -100,7 +101,7 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
             // selected根可能装配AI等不同数据计划；未提供其原观察时不能拿零能力物理表判就绪。
             if (selectedHost) return layers;
             let installation;
-            try { installation = await observeInstallation(database, selectInstallation({ profile: "platform" })); }
+            try { installation = await observeInstallationInTransaction(database, selectInstallation({ profile: "platform" }), transaction); }
             catch { return layers; }
             const inspectedAt = installation.checked ? now() : null;
             const ready = installation.state === "ready" && installation.initialization.state === "initialized";

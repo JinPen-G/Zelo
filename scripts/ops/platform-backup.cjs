@@ -153,6 +153,7 @@ function inspect(options, environment = process.env) {
   return { bytes, payload: unseal(bytes, key(environment)) };
 }
 async function restore(options, environment = process.env) {
+  const started = performance.now();
   if (options.isolated !== true) throw Error('isolated_restore_required');
   const { payload } = inspect(options, environment), source = fixedSource(options.root);
   if (!isDeepStrictEqual(source, payload.source)) throw Error('incompatible_restore_application');
@@ -166,7 +167,7 @@ async function restore(options, environment = process.env) {
   if ((await mysql.inventory(config)).length) throw Error('restore_target_not_empty');
   files.ordinary(options.files, true);
   if (fs.readdirSync(options.files).length) throw Error('restore_files_not_empty');
-  const started = performance.now();
+  const validatedAt = performance.now();
   const sql = rewriteBackupForTarget(Buffer.from(payload.sql, 'base64').toString('utf8'), payload.sourceDatabase, config.database);
   // 命令/连接失应答不自动重试；目标视为部分恢复，须另行核原内容，不覆盖或补发。
   await mysql.run(config, 'mysql', [], sql);
@@ -184,6 +185,7 @@ async function restore(options, environment = process.env) {
   await mysql.query(config, 'UPDATE auth_sessions SET revokedAt=COALESCE(revokedAt,UTC_TIMESTAMP(3));');
   return { format: 'zelo-isolated-restore-1', state: 'restored_pending_application_verification', source,
     backupSha256: options.sha256, pointInTime: payload.pointInTime, elapsedMs: Math.round(performance.now() - started),
+    validationMs: Math.round(validatedAt - started), materialRestoreMs: Math.round(performance.now() - validatedAt),
     originalData: 'matched_before_session_revocation', files: 'byte_matched', sessions: 'revoked',
     externalDispatch: 'not_started', originalUnknown: 'preserved_no_replay',
     installation: 'original_ledger_physical_and_account_verified',

@@ -7,7 +7,7 @@ import { assertDiagnosticObservation, assertDiagnosticPolicy, DIAGNOSTIC_KINDS,
   type DiagnosticCorrelationId, type DiagnosticError, type DiagnosticKind, type DiagnosticObservation,
   type DiagnosticPolicy } from "@rental-os/platform-contracts/diagnostics";
 
-export const DEFAULT_DIAGNOSTIC_POLICY: Readonly<DiagnosticPolicy> = Object.freeze({ enabled: true, sampleRate: 0.1,
+export const DEFAULT_DIAGNOSTIC_POLICY: Readonly<DiagnosticPolicy> = Object.freeze({ enabled: false, sampleRate: 0.1,
   maxEntries: 1000, retentionMs: 900000, slowRequestMs: 1000, slowQueryMs: 200, slowTransactionMs: 1000,
   queueLagMs: 60000, activation: "restart" });
 export interface DiagnosticReference { kind: DiagnosticKind; tenantId: string; id: string }
