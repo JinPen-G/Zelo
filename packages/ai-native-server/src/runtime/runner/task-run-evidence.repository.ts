@@ -8,8 +8,9 @@ import { z } from 'zod';
 import type { AiGatewayConfigReferenceDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { isGatewayConfig } from '@rental-os/platform-server/ai-gateway';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { AiTaskTransactionBoundary } from '../../task-transactions';
-import { AiTaskExecutionBudgetError, type AiTaskExecutionChargeEvidence, type AiTaskExecutionEvidenceSource, type AiTaskExecutionSettlementRequest } from '../task-execution-budget.ports';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from '../../task-transactions';
+import { AiTaskExecutionBudgetError, type AiTaskExecutionChargeEvidence, type AiTaskExecutionEvidenceSource, type AiTaskExecutionSettlementRequest,
+  type AiTaskExecutionPolicySource } from '../task-execution-budget.ports';
 import type { AiTaskExecutionScopeSource } from './task-execution-budget.repository';
 import type { AiTaskRunnerLease, AiTaskRunnerEffectResult, AiTaskRunnerConfirmationContinuation } from '@rental-os/platform-server/ai-runtime';
 import type { AiTaskRunnerObservedResult } from './task-observed-result';
@@ -25,6 +26,35 @@ const denied = () => new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskExecutionBudgetError('AI_REVISION_CONFLICT');
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
+type OriginalEvidenceBinding = { db: object; scopes: AiTaskExecutionScopeSource; planAuthority: TaskRunPlanAuthority;
+  transactions: object; controlResourceOrigin: AiTaskControlResourceOrigin | undefined };
+type OriginalEvidenceReader = (input: AiTaskExecutionSettlementRequest, reconcile: boolean, native: Tx) => Promise<AiTaskExecutionChargeEvidence | null>;
+const originalEvidenceReaders = new WeakMap<object, OriginalEvidenceBinding & { read: OriginalEvidenceReader }>();
+const originalEvidenceTokens = new WeakMap<object, OriginalEvidenceBinding & { policies: AiTaskExecutionPolicySource; read: OriginalEvidenceReader }>();
+
+/** Internal strict-factory capability, not an injectable evidence callback.
+ * Only the exact original repository and the same DB/authority/plan/boundary
+ * can issue this opaque token. Subclasses and same-named methods do not opt in. */
+export function originalTaskRunEvidenceObservation(source: AiTaskExecutionEvidenceSource,
+  binding: OriginalEvidenceBinding, policies: AiTaskExecutionPolicySource): object | undefined {
+  const registered = originalEvidenceReaders.get(source);
+  if (!registered || registered.db !== binding.db || registered.scopes !== binding.scopes
+    || registered.planAuthority !== binding.planAuthority || registered.transactions !== binding.transactions
+    || registered.controlResourceOrigin !== binding.controlResourceOrigin) return undefined;
+  const token = Object.freeze({});
+  originalEvidenceTokens.set(token, { ...registered, policies });
+  return token;
+}
+
+/** The owning ledger verifies custody before retaining the private reader.
+ * A forged/serialized token or another ledger's policy cannot enable it. */
+export function consumeOriginalTaskRunEvidenceObservation(token: object, binding: Pick<OriginalEvidenceBinding, 'db' | 'scopes' | 'transactions'>
+  & { policies: AiTaskExecutionPolicySource }): OriginalEvidenceReader {
+  const registered = originalEvidenceTokens.get(token);
+  if (!registered || registered.db !== binding.db || registered.scopes !== binding.scopes
+    || registered.transactions !== binding.transactions || registered.policies !== binding.policies) throw unavailable();
+  return registered.read;
+}
 
 /** Immutable plans/artifacts, current-owner scoped. No worker registration, model
  * call, approval, dispatch or financial ledger. Missing policy remains unavailable.
@@ -48,6 +78,11 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     transactions: Pick<AiTaskTransactionBoundary<Tx>, 'withAiTaskTransaction'>, nativeScope = false) {
     super(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, nativeScope);
     if (typeof db?.aiTaskResultArtifact?.create !== 'function') throw unavailable();
+    if (new.target === TaskRunEvidenceRepository && nativeScope && isStrictAiTaskTransactionBoundary(transactions)) {
+      const read = this.readOriginal.bind(this);
+      originalEvidenceReaders.set(this, { db, scopes, planAuthority, transactions, controlResourceOrigin,
+        read: (input, reconcile, native) => read(input, reconcile, native) });
+    }
   }
 
   /** Internal registered-tool boundary. Callback data is saved, not its claimed
@@ -162,6 +197,12 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
   }
 
   async read(input: AiTaskExecutionSettlementRequest, _reconcile: boolean) {
+    const result = await this.readOriginal(input, _reconcile);
+    if (result === null) throw unavailable();
+    return result;
+  }
+
+  private async readOriginal(input: AiTaskExecutionSettlementRequest, _reconcile: boolean, transaction?: Tx) {
     input = structuredClone(input);
     const parts = input.evidenceRef.split(':');
     if (parts.length !== 2 || !z.string().uuid().safeParse(parts[0]).success || !['steps', 'calls', 'active_ms', 'output_bytes'].includes(parts[1])) throw denied();
@@ -266,6 +307,13 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
           ...(nonDispatchProof ? { nonDispatchProof } : {}) }),
         evidenceRef: input.evidenceRef, dispatchToken, gatewayInvocationId: charge.gatewayInvocationId };
     };
+    if (transaction) {
+      if (!this.nativeScope || '$transaction' in transaction) throw denied();
+      const observed = await observe(transaction);
+      // Only this registered reader can emit the routing signal. No Gateway or
+      // financial read occurs here; the caller must close its Native first.
+      return observed === modelPath ? null : observed;
+    }
     const observed = await this.withRunObservation(lease, observe);
     if (observed !== modelPath) return observed;
     const model = await observe();

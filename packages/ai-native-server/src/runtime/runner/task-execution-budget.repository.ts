@@ -2,11 +2,11 @@ import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } fro
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { AiTaskRunnerRecoveryLease } from '@rental-os/platform-server/ai-runtime';
+import { consumeOriginalTaskRunEvidenceObservation } from './task-run-evidence.repository';
 import {
-  AiTaskExecutionBudgetError, AiTaskExecutionPreReservationLimitError, type AiTaskExecutionBudgetPort, type AiTaskExecutionBudgetSnapshot,
+  AiTaskExecutionBudgetError, AiTaskExecutionPreReservationLimitError, isRecoveryTimeLease, type AiTaskExecutionBudgetPort, type AiTaskExecutionBudgetSnapshot,
   type AiTaskExecutionChargeEvidence, type AiTaskExecutionChargeReceipt, type AiTaskExecutionChargeRequest,
-  type AiTaskExecutionCounters, type AiTaskExecutionLease, type AiTaskExecutionReadObservation,
+  type AiTaskExecutionCounters, type AiTaskExecutionLease, type AiTaskExecutionReadObservation, type AiTaskExecutionMutation,
   type AiTaskExecutionPolicy, type AiTaskExecutionResource, type AiTaskExecutionSettlementRequest, type AiTaskExecutionEvidenceSource, type AiTaskExecutionPolicySource,
 } from '../task-execution-budget.ports';
 
@@ -45,10 +45,7 @@ function validateResource(resource: AiTaskExecutionResource, amount: bigint) {
   if (!resources[resource] || !positive(amount) || !counter(amount)) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
 }
 
-export function isRecoveryTimeLease(lease: AiTaskExecutionLease): lease is AiTaskRunnerRecoveryLease {
-  const receipt = lease as Partial<AiTaskRunnerRecoveryLease>;
-  return receipt.purpose === 'recovery_only' && typeof receipt.expiresAt === 'string' && Number.isFinite(Date.parse(receipt.expiresAt));
-}
+export { isRecoveryTimeLease } from '../task-execution-budget.ports';
 
 /**
  * Durable task-resource accounting. This is intentionally a repository/port
@@ -58,6 +55,7 @@ export function isRecoveryTimeLease(lease: AiTaskExecutionLease): lease is AiTas
  */
 export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort {
   private readObservation?: Readonly<AiTaskExecutionReadObservation>;
+  private readOriginalEvidence?: ReturnType<typeof consumeOriginalTaskRunEvidenceObservation>;
   constructor(private readonly db: Db, private readonly scopes: AiTaskExecutionScopeSource,
     private readonly policies: AiTaskExecutionPolicySource,
     private readonly evidenceSource: AiTaskExecutionEvidenceSource | undefined, private readonly clock: () => Date,
@@ -74,8 +72,12 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
     if (!this.nativeScope || !isStrictAiTaskTransactionBoundary(this.transactions) || this.readObservation
       || typeof observation?.withObservation !== 'function' || typeof observation.policy !== 'function')
       throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+    const original = observation.originalEvidence === undefined ? undefined
+      : consumeOriginalTaskRunEvidenceObservation(observation.originalEvidence,
+        { db: this.db, scopes: this.scopes, transactions: this.transactions, policies: this.policies });
     this.readObservation = Object.freeze({ withObservation: observation.withObservation.bind(observation),
       policy: observation.policy.bind(observation) });
+    this.readOriginalEvidence = original;
   }
 
   private async access(taskId: string, lease: AiTaskExecutionLease,
@@ -257,7 +259,12 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, asy
 
   private async mutate(value: { charge: AiTaskExecutionChargeRequest } | { original: Pick<AiTaskExecutionSettlementRequest, 'taskId' | 'lease' | 'chargeId'> },
     action: 'reserve' | 'record' | 'reconcile' | 'unknown', evidence?: AiTaskExecutionChargeEvidence,
-    expectedFingerprint?: string, recoveryTime = false) {
+    expectedFingerprint?: string, recoveryTime = false, originalReceipt?: AiTaskExecutionSettlementRequest): Promise<AiTaskExecutionMutation> {
+    // Only settle creates this same-request reference. Public input properties
+    // cannot select a reader, inject prepared access or bypass the original read.
+    if (originalReceipt && (!('original' in value) || value.original !== originalReceipt
+      || !this.readOriginalEvidence || !this.readObservation || !['record', 'reconcile'].includes(action)))
+      throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     const operation = recoveryTime ? 'recovery_time' : action === 'reserve' ? 'write' : this.settlementAccess;
     const prepare = async (native?: Tx) => {
       // Only the repository creates this envelope. Extra fields on a public
@@ -272,15 +279,30 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, asy
       const observed = await this.accessAndPolicy(input.taskId, input.lease, operation, action !== 'reserve' || recoveryTime, native);
       return { input, ...observed, expected: expectedFingerprint ?? originalFingerprint ?? this.fingerprint(input) };
     };
-    // Each settlement still reads its own external evidence FIRST, then both
-    // original access checks and saved charge/policy in one bounded read Native.
-    // No evidence callback, ledger writer or delivery check enters that window.
+    // Each resource retains its own read/write/delivery. Only the privately
+    // registered non-model receipt joins its original charge/access/policy
+    // prefix; all checks run again and no Native survives into the writer.
     if ('original' in value) validateLease(value.original.taskId, value.original.lease);
-    const { input, access, policy, expected } = 'original' in value && this.readObservation
-      ? await this.readObservation.withObservation(structuredClone(value.original.lease), native => {
+    const prepared = 'original' in value && this.readObservation
+      ? await this.readObservation.withObservation(structuredClone(value.original.lease), async native => {
         if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+        if (originalReceipt) {
+          const original = await this.readOriginalEvidence!(structuredClone(originalReceipt), action === 'reconcile', native);
+          if (original === null) return null;
+          evidence = structuredClone(original);
+          if (evidence.evidenceRef !== originalReceipt.evidenceRef) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+          expectedFingerprint = evidence.requestFingerprint;
+        }
         return prepare(native);
       }) : await prepare();
+    if (prepared === null) {
+      // An actual Gateway marker is the sole route signal, never an exception.
+      // This Native has closed; restart the complete original model read under
+      // fresh authority. No partial observation authorizes a cross-ledger read.
+      if (!originalReceipt || action !== 'record' && action !== 'reconcile') throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return this.settle(originalReceipt, action, false);
+    }
+    const { input, access, policy, expected } = prepared;
     const scopeId = access.scopeId;
     if (evidence && (evidence.scopeId !== scopeId || evidence.taskId !== input.taskId || evidence.runId !== input.lease.runId || evidence.chargeId !== input.chargeId
       || evidence.requestFingerprint !== expected || evidence.resource !== input.resource || !counter(evidence.actualAmount) || !id(evidence.evidenceRef) || !/^[a-f0-9]{64}$/u.test(evidence.evidenceHash))) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
@@ -635,8 +657,15 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId: first
     if (target.kind === 'step' && (!target.actionId || !target.stepFingerprint)) throw new AiTaskExecutionBudgetError('AI_STORAGE_UNAVAILABLE');
     return { taskId: input.taskId, lease: structuredClone(input.lease), chargeId: input.chargeId, resource: String(row.resource).toLowerCase() as AiTaskExecutionResource, amount: BigInt(row.amount), target, persistedFingerprint: row.requestFingerprint };
   }
-  private async settle(input: AiTaskExecutionSettlementRequest, action: 'record' | 'reconcile') {
+  private async settle(input: AiTaskExecutionSettlementRequest, action: 'record' | 'reconcile', observeOriginal = true): Promise<AiTaskExecutionMutation> {
     input = structuredClone(input);
+    if (!id(input.evidenceRef)) throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
+    // Route only the original Artifact reference shape. Other namespaces keep
+    // the external evidence source; matching this shape grants no authority.
+    if (observeOriginal && this.readOriginalEvidence
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(?:steps|calls|active_ms|output_bytes)$/iu.test(input.evidenceRef)) {
+      return this.mutate({ original: input }, action, undefined, undefined, false, input);
+    }
     const evidence = await this.evidence(input, action === 'reconcile');
     if (evidence.evidenceRef !== input.evidenceRef) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     return this.mutate({ original: input }, action, evidence, evidence.requestFingerprint);

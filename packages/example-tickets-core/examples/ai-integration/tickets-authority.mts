@@ -46,6 +46,14 @@ const changed = () => new TicketsAiSceneError("basis_changed", "TICKETS_AI_BASIS
 const deny = () => new TicketsAiSceneError("permission_denied", "AI_ACCESS_DENIED");
 const ownerFields = (who: { scopeId: string; actorId: string }) => ({ scopeId: who.scopeId,
   audience: "OPERATOR" as const, ownerKind: "USER" as const, ownerId: who.actorId });
+const taskFields = { id: true, scopeId: true, scopeKind: true, ownerKind: true, ownerId: true, audience: true,
+  archivedAt: true, sceneCode: true, sceneVersion: true, inputRef: true, inputRevision: true, inputHash: true,
+  creationKey: true, status: true, revision: true, cancelRequestedAt: true } satisfies Prisma.AiTaskSelect;
+type TaskRow = Prisma.AiTaskGetPayload<{ select: typeof taskFields }>;
+type NativeTaskRow = Omit<TaskRow, "id"> & { id: string | null; canonicalScopeId: string;
+  canonicalKind: string; canonicalKey: string; canonicalTenantId: string; canonicalWorkspaceId: string | null };
+const taskStatus = z.enum(["QUEUED", "RUNNING", "WAITING_INPUT", "WAITING_CONFIRMATION", "WAITING_EXTERNAL",
+  "CANCEL_REQUESTED", "SUCCEEDED", "PARTIALLY_SUCCEEDED", "FAILED", "CANCELLED"]);
 
 export function ticketsAiPrincipal(context: AiExecutionContext): CorePrincipal {
   if (context.scope.kind !== "tenant" || context.actor.kind !== "user" || context.audience !== "operator") throw deny();
@@ -124,9 +132,38 @@ export class TicketsAiAuthority {
     });
   }
 
-  async task(reader: Pick<Tx, "aiTask" | "aiScope">, context: AiExecutionContext, taskId: string) {
-    const who = await this.owner(reader, context), access = aiTaskAccessFromContext(context, reference.parse(taskId), this.clock());
-    const row = await reader.aiTask.findFirst({ where: { ...access.where, scopeId: who.scopeId } });
+  async task(reader: Pick<Tx, "aiTask" | "aiScope"> & Partial<Pick<Tx, "$queryRaw">>, context: AiExecutionContext, taskId: string) {
+    this.active();
+    const principal = ticketsAiPrincipal(context), access = aiTaskAccessFromContext(context, reference.parse(taskId), this.clock());
+    let who: Awaited<ReturnType<TicketsAiAuthority["owner"]>>, row: TaskRow | null;
+    if (typeof reader.$queryRaw === "function" && !("$transaction" in reader)) {
+      // 本场景只接受已经由公共权威核定的tenant/user/operator。每次重新读原scope和Task，
+      // 同一条语句保留完整归属谓词；不读正文、不缓存授权、不改变前后actionOn复权。
+      // LEFT JOIN保留缺scope与不可见Task的原拒绝，不因JOIN缺行把查询失败当空成功。
+      const rows = await reader.$queryRaw<NativeTaskRow[]>`
+        SELECT s.id AS canonicalScopeId, UPPER(s.kind) AS canonicalKind, s.scopeKey AS canonicalKey,
+          s.tenantId AS canonicalTenantId, s.workspaceId AS canonicalWorkspaceId,
+          t.id, t.scopeId, UPPER(t.scopeKind) AS scopeKind, UPPER(t.ownerKind) AS ownerKind,
+          t.ownerId, UPPER(t.audience) AS audience, t.archivedAt, t.sceneCode, t.sceneVersion,
+          t.inputRef, t.inputRevision, t.inputHash, t.creationKey, UPPER(t.status) AS status,
+          t.revision, t.cancelRequestedAt
+        FROM ai_scopes s LEFT JOIN ai_tasks t ON t.scopeId = s.id AND t.id = ${taskId}
+          AND t.scopeKind = 'tenant' AND t.ownerKind = 'user' AND t.ownerId = ${principal.subjectId}
+          AND t.audience = 'operator' AND t.archivedAt IS NULL
+        WHERE s.kind = 'tenant' AND s.scopeKey = ${access.scope.scopeKey}
+          AND s.tenantId = ${principal.tenantId} AND s.workspaceId IS NULL`;
+      if (!Array.isArray(rows) || rows.length !== 1) throw unavailable();
+      const { canonicalScopeId, canonicalKind, canonicalKey, canonicalTenantId, canonicalWorkspaceId, ...task } = rows[0];
+      if (!canonicalScopeId || canonicalKind !== access.scope.kind || canonicalKey !== access.scope.scopeKey
+        || canonicalTenantId !== access.scope.tenantId || canonicalWorkspaceId !== access.scope.workspaceId) throw unavailable();
+      who = { scopeId: canonicalScopeId, actorId: principal.subjectId, principal, binding: access.bindingKey };
+      if (typeof task.id !== "string") throw deny();
+      row = { ...task, id: task.id, status: taskStatus.parse(task.status) };
+    } else {
+      // 根读取与旧窄reader继续使用原ORM。已进入Native后的异常绝不回退到根。
+      who = await this.owner(reader, context);
+      row = await reader.aiTask.findFirst({ where: { ...access.where, scopeId: who.scopeId }, select: taskFields });
+    }
     if (!row || row.id !== taskId || row.scopeId !== who.scopeId || row.scopeKind !== "TENANT" || row.ownerId !== who.actorId
       || row.ownerKind !== "USER" || row.audience !== "OPERATOR" || row.archivedAt || row.sceneCode !== TICKETS_START_TOOL.scene
       || row.sceneVersion !== TICKETS_START_TOOL.version || !row.inputRef || row.inputRevision !== 1

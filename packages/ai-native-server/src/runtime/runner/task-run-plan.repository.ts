@@ -6,8 +6,8 @@ import { z } from 'zod';
 import type { AiTaskPreparationDefinition, AiTaskRunnerLease, AiTaskRunnerPlan, AiTaskRunnerTaskMetadata } from '@rental-os/platform-server/ai-runtime';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import type { AiTaskTransactionBoundary } from '../../task-transactions';
-import { AiTaskExecutionBudgetError } from '../task-execution-budget.ports';
-import { isRecoveryTimeLease, type AiTaskExecutionScopeSource } from './task-execution-budget.repository';
+import { AiTaskExecutionBudgetError, isRecoveryTimeLease } from '../task-execution-budget.ports';
+import type { AiTaskExecutionScopeSource } from './task-execution-budget.repository';
 
 type Db = Pick<PrismaClient, '$transaction' | 'aiTask' | 'aiRun' | 'aiTaskRunPlan' | 'aiTaskInputRequest' | 'aiTaskInputReceipt'>;
 type Tx = Prisma.TransactionClient;

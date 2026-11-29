@@ -1,4 +1,5 @@
 import type { AiTaskResourceKindDraft } from '@rental-os/platform-contracts/ai-task';
+import type { AiTaskRunnerRecoveryLease } from '@rental-os/platform-server/ai-runtime';
 import type { Prisma } from '@prisma/client';
 export type AiTaskExecutionResource = AiTaskResourceKindDraft;
 export type AiTaskExecutionCounters = Readonly<Record<AiTaskExecutionResource, bigint>>;
@@ -13,6 +14,12 @@ export interface AiTaskExecutionLease {
   holderId: string;
   revision: number;
   fencingToken: string;
+}
+/** Shared shape check only; current recovery authority remains with the host.
+ * Keep this below repositories so plan/evidence/ledger imports stay acyclic. */
+export function isRecoveryTimeLease(lease: AiTaskExecutionLease): lease is AiTaskRunnerRecoveryLease {
+  const receipt = lease as Partial<AiTaskRunnerRecoveryLease>;
+  return receipt.purpose === 'recovery_only' && typeof receipt.expiresAt === 'string' && Number.isFinite(Date.parse(receipt.expiresAt));
 }
 export interface AiTaskExecutionBudgetSnapshot {
   scopeId: string;
@@ -72,12 +79,15 @@ export interface AiTaskExecutionPolicySource {
   /** Current-authorized original plan bounds; does not grant any new resource. */
   resolveReconciliation?(taskId: string, lease: AiTaskExecutionLease): Promise<AiTaskExecutionPolicy>;
 }
-/** Explicit server composition for access -> policy reads only. No evidence,
- * budget mutation, model or business callback may enter this observation. */
+/** Explicit server composition for original read participants only. Arbitrary
+ * evidence, budget mutation, model or business callbacks stay outside it. */
 export interface AiTaskExecutionReadObservation {
   withObservation<T>(lease: AiTaskExecutionLease, read: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T>;
   policy(taskId: string, lease: AiTaskExecutionLease, originalOnly: boolean,
     transaction: Prisma.TransactionClient): Promise<AiTaskExecutionPolicy>;
+  /** Opaque module-registered original non-model receipt capability. This is
+   * never a caller-supplied evidence reader; the ledger verifies exact custody. */
+  originalEvidence?: object;
 }
 export interface AiTaskExecutionChargeEvidence {
   scopeId: string;

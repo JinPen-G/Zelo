@@ -13,6 +13,7 @@ import { PrismaTaskRunnerResourceSource, type AiTaskToolResourceCatalog,
   type AiTaskModelInvocationPreparation } from './runtime/runner/prisma-task-runner-resource.source';
 import { PersistentTaskRunnerResourceGate } from './runtime/runner/persistent-task-runner-resource-gate';
 import { originalTaskMetadataObservation, type TaskPersistenceRepository } from './runtime/task-persistence.repository';
+import { originalTaskRunEvidenceObservation } from './runtime/runner/task-run-evidence.repository';
 
 export { aiTaskRunPlanSchema, aiTaskRunnerLimitsSchema } from './runtime/runner/task-run-plan.repository';
 export type { TaskRunPlanAuthority, AiTaskControlResourceOrigin, AiTaskToolResourceCatalog, AiTaskModelInvocationPreparation };
@@ -52,12 +53,15 @@ export function createPublicAiTaskRunnerResources(input: {
     read: (request, reconcile) => request.evidenceRef.startsWith('overhead:') ? overhead.read(request, reconcile)
       : request.evidenceRef.startsWith('preparation:') ? preparation.read(request, reconcile) : effects.read(request, reconcile)
   } });
+  const originalEvidence = metadata ? originalTaskRunEvidenceObservation(effects,
+    { db, scopes, planAuthority, transactions, controlResourceOrigin }, policies) : undefined;
   if (metadata) accounting.bindReadObservation({
     withObservation: (lease, read) => plans.withRunObservation({ ...lease, expiresAt: '' }, tx => {
       if (!tx) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
       return read(tx);
     }),
-    policy: (taskId, lease, originalOnly, tx) => policies.readInTransaction(taskId, lease, originalOnly, tx)
+    policy: (taskId, lease, originalOnly, tx) => policies.readInTransaction(taskId, lease, originalOnly, tx),
+    ...(originalEvidence ? { originalEvidence } : {})
   });
   overhead.bindLedger(accounting, metadata ? { observeFinalization: true } : undefined);
   const source = new PrismaTaskRunnerResourceSource(db, scopes, plans, input.toolCatalog, wall, input.invocations, true,
