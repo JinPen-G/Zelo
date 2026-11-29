@@ -69,6 +69,13 @@ model Tenant {
   featureGrants                     TenantFeatureGrant[]
   subscriptionRequests              SubscriptionRequest[]
   subscriptionEvents                SubscriptionEvent[]
+  commerceOnboardings                CommerceOnboarding[]
+  commerceInvoices                   CommerceInvoice[]
+  commercePayments                   CommercePayment[]
+  commerceRefunds                    CommerceRefund[]
+  commerceUsagePeriods               CommerceUsagePeriod[]
+  commerceUsageEntries               CommerceUsageEntry[]
+  commerceServiceOccupancies         CommerceServiceOccupancy[]
   adapterLogs                       ExternalAdapterLog[]
   notificationTemplates             NotificationTemplate[]
   notificationLogs                  NotificationSendLog[]
@@ -488,6 +495,10 @@ model TenantSubscription {
   tenantId           String             @unique
   tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   revision           Int                @default(1)
+  /// 仅显式通用经营目录绑定；null保留原年费/PRO语义，不推断或自动迁移。
+  commercePlanVersionId String?           @db.VarChar(191)
+  commercePlanVersion CommercePlanVersion? @relation(fields: [commercePlanVersionId], references: [id], onDelete: Restrict, map: "tenant_subscription_commerce_plan_fkey")
+  cancelAtPeriodEnd   Boolean            @default(false)
   plan               SubscriptionPlan
   source             SubscriptionSource
   startAt            DateTime?
@@ -512,6 +523,9 @@ model TenantSubscriptionSegment {
   tenantId  String
   tenant    Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   status    SubscriptionSegmentStatus
+  commercePlanVersionId String? @db.VarChar(191)
+  commercePlanVersion CommercePlanVersion? @relation(fields: [commercePlanVersionId], references: [id], onDelete: Restrict, map: "subscription_segment_commerce_plan_fkey")
+  cancelAtPeriodEnd Boolean @default(false)
   plan      SubscriptionPlan
   source    SubscriptionSource
   startAt   DateTime?
@@ -672,6 +686,233 @@ model SubscriptionStandardPrice {
   updatedAt    DateTime         @updatedAt
 
   @@map("subscription_standard_prices")
+}
+
+/// 经营者明确发布的不可变目录版本；retiredAt仅阻止新办理，不改变历史合同。
+model CommercePlanVersion {
+  id            String @id @db.VarChar(191)
+  planCode      String @db.VarChar(64)
+  version       Int
+  name          String @db.VarChar(80)
+  policy        Json
+  policyDigest  String @db.Char(64)
+  publishedBy   String @db.VarChar(191)
+  publishedAt   DateTime @default(now()) @db.DateTime(3)
+  retiredAt     DateTime? @db.DateTime(3)
+  subscriptions TenantSubscription[]
+  segments      TenantSubscriptionSegment[]
+  onboardings   CommerceOnboarding[]
+  invoices      CommerceInvoice[]
+  usagePeriods  CommerceUsagePeriod[]
+  usageEntries  CommerceUsageEntry[]
+
+  @@unique([planCode, version], map: "commerce_plan_code_version_key")
+  @@map("commerce_plan_versions")
+}
+
+/// 经营者专用配置，不复用任意租户的收单/SMTP凭据；每次发布保留旧版本供原结果核对。
+model CommerceOperatorConfig {
+  id                String @id @db.VarChar(191)
+  version           Int @unique(map: "commerce_config_version_key")
+  active            Boolean @default(false)
+  selfService       Boolean @default(false)
+  settings          Json
+  sealedCredentials String @db.Text
+  createdBy         String @db.VarChar(191)
+  createdAt         DateTime @default(now()) @db.DateTime(3)
+  onboardings       CommerceOnboarding[]
+  payments          CommercePayment[]
+  webhookReceipts   CommerceWebhookReceipt[]
+
+  @@index([active, version], map: "commerce_config_active_idx")
+  @@map("commerce_operator_configs")
+}
+
+/// 开通原请求/凭证与已提交对象，验证和最终账号写入可按同键恢复；不保存明文Token或密码。
+model CommerceOnboarding {
+  id                String @id @db.VarChar(191)
+  operationKey      String @unique(map: "commerce_onboarding_operation_key") @db.VarChar(80)
+  requestHash       String @db.Char(64)
+  recoveryHash      String @db.Char(64)
+  tokenHash         String @unique(map: "commerce_onboarding_token_key") @db.Char(64)
+  verificationCiphertext String? @db.Text
+  email             String @db.VarChar(191)
+  tenantCode        String @db.VarChar(64)
+  tenantName        String @db.VarChar(120)
+  displayName       String @db.VarChar(100)
+  planVersionId     String @db.VarChar(191)
+  planVersion       CommercePlanVersion @relation(fields: [planVersionId], references: [id], map: "commerce_onboarding_plan_fkey")
+  configId          String @db.VarChar(191)
+  config            CommerceOperatorConfig @relation(fields: [configId], references: [id], map: "commerce_onboarding_config_fkey")
+  state             String @db.VarChar(32)
+  delivery          String @db.VarChar(32)
+  expiresAt         DateTime @db.DateTime(3)
+  verifiedAt        DateTime? @db.DateTime(3)
+  completedAt       DateTime? @db.DateTime(3)
+  tenantId          String? @db.VarChar(191)
+  tenant            Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "commerce_onboarding_tenant_fkey")
+  userId            String? @db.VarChar(191)
+  createdAt         DateTime @default(now()) @db.DateTime(3)
+
+  @@index([state, expiresAt], map: "commerce_onboarding_expiry_idx")
+  @@index([tenantCode, state, expiresAt], map: "commerce_onboarding_tenant_code_idx")
+  @@map("commerce_onboardings")
+}
+
+/// 固定金额/期间/原订阅修订的商业账单；不作法定税务发票，不取代支付或订阅事实。
+model CommerceInvoice {
+  id             String @id @db.VarChar(191)
+  tenantId       String @db.VarChar(191)
+  tenant         Tenant @relation(fields: [tenantId], references: [id], map: "commerce_invoice_tenant_fkey")
+  operationKey   String @db.VarChar(80)
+  requestHash    String @db.Char(64)
+  planVersionId  String? @db.VarChar(191)
+  planVersion    CommercePlanVersion? @relation(fields: [planVersionId], references: [id], onDelete: Restrict, map: "commerce_invoice_plan_fkey")
+  quote          Json
+  amountMinor    BigInt
+  currency       String @db.Char(3)
+  state          String @db.VarChar(32)
+  createdBy      String @db.VarChar(191)
+  createdAt      DateTime @default(now()) @db.DateTime(3)
+  paidAt         DateTime? @db.DateTime(3)
+  appliedAt      DateTime? @db.DateTime(3)
+  subscriptionEventId String? @db.VarChar(191)
+  resolution     Json?
+  payments       CommercePayment[]
+
+  @@unique([tenantId, operationKey], map: "commerce_invoice_operation_key")
+  @@unique([tenantId, id], map: "commerce_invoice_tenant_id_key")
+  @@index([tenantId, createdAt, id], map: "commerce_invoice_tenant_idx")
+  @@map("commerce_invoices")
+}
+
+/// 付款原操作账；人工核款与Stripe测试交易分列，dispatching/unknown禁止换键重派。
+model CommercePayment {
+  id               String @id @db.VarChar(191)
+  tenantId         String @db.VarChar(191)
+  tenant           Tenant @relation(fields: [tenantId], references: [id], map: "commerce_payment_tenant_fkey")
+  invoiceId        String @db.VarChar(191)
+  invoice          CommerceInvoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id], map: "commerce_payment_invoice_fkey")
+  operationKey     String @db.VarChar(80)
+  requestHash      String @db.Char(64)
+  method           String @db.VarChar(32)
+  configId         String? @db.VarChar(191)
+  config           CommerceOperatorConfig? @relation(fields: [configId], references: [id], onDelete: Restrict, map: "commerce_payment_config_fkey")
+  providerObjectId String? @db.VarChar(191)
+  providerChargeId String? @db.VarChar(191)
+  externalReference String? @db.VarChar(191)
+  amountMinor      BigInt
+  currency         String @db.Char(3)
+  state            String @db.VarChar(32)
+  checkoutUrl      String? @db.VarChar(2048)
+  reason           String? @db.VarChar(512)
+  createdBy        String @db.VarChar(191)
+  createdAt        DateTime @default(now()) @db.DateTime(3)
+  dispatchedAt     DateTime? @db.DateTime(3)
+  confirmedAt      DateTime? @db.DateTime(3)
+  refunds          CommerceRefund[]
+
+  @@unique([tenantId, operationKey], map: "commerce_payment_operation_key")
+  @@unique([configId, providerObjectId], map: "commerce_payment_provider_key")
+  @@unique([method, externalReference], map: "commerce_payment_manual_reference_key")
+  @@unique([tenantId, id], map: "commerce_payment_tenant_id_key")
+  @@index([tenantId, invoiceId, createdAt], map: "commerce_payment_invoice_idx")
+  @@map("commerce_payments")
+}
+
+/// 退款占用与原结果独立；未知不释放额度，v1退款不自行修改权益。
+model CommerceRefund {
+  id               String @id @db.VarChar(191)
+  tenantId         String @db.VarChar(191)
+  tenant           Tenant @relation(fields: [tenantId], references: [id], map: "commerce_refund_tenant_fkey")
+  paymentId        String @db.VarChar(191)
+  payment          CommercePayment @relation(fields: [tenantId, paymentId], references: [tenantId, id], map: "commerce_refund_payment_fkey")
+  operationKey     String @db.VarChar(80)
+  requestHash      String @db.Char(64)
+  providerObjectId String? @db.VarChar(191)
+  manualReference String? @unique(map: "commerce_refund_manual_reference_key") @db.VarChar(191)
+  amountMinor      BigInt
+  currency         String @db.Char(3)
+  state            String @db.VarChar(32)
+  reason           String @db.VarChar(512)
+  policyVersion    String @db.VarChar(64)
+  createdBy        String @db.VarChar(191)
+  createdAt        DateTime @default(now()) @db.DateTime(3)
+  dispatchedAt     DateTime? @db.DateTime(3)
+  confirmedAt      DateTime? @db.DateTime(3)
+
+  @@unique([tenantId, operationKey], map: "commerce_refund_operation_key")
+  @@index([tenantId, paymentId, createdAt], map: "commerce_refund_payment_idx")
+  @@map("commerce_refunds")
+}
+
+/// 已验签事件只保存原ID/摘要与处理结果；乱序通知必须再核原渠道对象。
+model CommerceWebhookReceipt {
+  configId   String @db.VarChar(191)
+  config     CommerceOperatorConfig @relation(fields: [configId], references: [id], map: "commerce_webhook_config_fkey")
+  eventId    String @db.VarChar(191)
+  bodyDigest String @db.Char(64)
+  objectId   String @db.VarChar(191)
+  state      String @db.VarChar(32)
+  receivedAt DateTime @default(now()) @db.DateTime(3)
+  processedAt DateTime? @db.DateTime(3)
+
+  @@id([configId, eventId])
+  @@map("commerce_webhook_receipts")
+}
+
+/// 周期用量原账；periodStart/End固定，关闭后只接受有来源的跨周期调整。
+model CommerceUsagePeriod {
+  tenantId      String @db.VarChar(191)
+  tenant        Tenant @relation(fields: [tenantId], references: [id], map: "commerce_usage_period_tenant_fkey")
+  meterCode     String @db.VarChar(96)
+  periodStart   DateTime @db.DateTime(3)
+  periodEnd     DateTime @db.DateTime(3)
+  planVersionId String @db.VarChar(191)
+  planVersion   CommercePlanVersion @relation(fields: [planVersionId], references: [id], map: "commerce_usage_period_plan_fkey")
+  used          BigInt @default(0)
+  closedAt      DateTime? @db.DateTime(3)
+
+  @@id([tenantId, meterCode, periodStart])
+  @@map("commerce_usage_periods")
+}
+
+/// 稳定业务来源去重；原事件与调整不可覆盖，供权益/恢复核对。
+model CommerceUsageEntry {
+  tenantId      String @db.VarChar(191)
+  tenant        Tenant @relation(fields: [tenantId], references: [id], map: "commerce_usage_entry_tenant_fkey")
+  meterCode     String @db.VarChar(96)
+  sourceId      String @db.VarChar(191)
+  fingerprint   String @db.Char(64)
+  quantity      BigInt
+  appliedQuantity BigInt
+  planVersionId String @db.VarChar(191)
+  planVersion   CommercePlanVersion @relation(fields: [planVersionId], references: [id], map: "commerce_usage_entry_plan_fkey")
+  reason        String? @db.VarChar(512)
+  occurredAt    DateTime @db.DateTime(3)
+  periodStart   DateTime @db.DateTime(3)
+  adjustmentOf  String? @db.VarChar(191)
+  recordedAt    DateTime @default(now()) @db.DateTime(3)
+
+  @@id([tenantId, meterCode, sourceId])
+  @@index([tenantId, meterCode, periodStart], map: "commerce_usage_entry_period_idx")
+  @@index([tenantId, meterCode, adjustmentOf], map: "commerce_usage_entry_adjustment_idx")
+  @@map("commerce_usage_entries")
+}
+
+/// 显式服务身份的配额投影，不签发凭据或伪造人类成员；来源权威在同事务复核。
+model CommerceServiceOccupancy {
+  tenantId   String @db.VarChar(191)
+  tenant     Tenant @relation(fields: [tenantId], references: [id], map: "commerce_service_occupancy_tenant_fkey")
+  source     String @db.VarChar(64)
+  subjectId  String @db.VarChar(191)
+  active     Boolean @default(true)
+  acquiredAt DateTime @default(now()) @db.DateTime(3)
+  releasedAt DateTime? @db.DateTime(3)
+
+  @@id([tenantId, source, subjectId])
+  @@index([tenantId, active], map: "commerce_service_occupancy_active_idx")
+  @@map("commerce_service_occupancies")
 }
 
 model TenantIntegrationConfig {

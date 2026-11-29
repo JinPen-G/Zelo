@@ -7,6 +7,7 @@ import { PLATFORM_TOOLS_HTTP_OPERATIONS } from "./modules/platform-tools/platfor
 import { PLATFORM_FILTER_PRESET_HTTP_OPERATIONS } from "./modules/platform-tools/filter-presets-http-policy";
 import { DEMO_REQUEST_HTTP_OPERATIONS } from "./modules/demo-requests/demo-request-http-policy";
 import { TENANT_MESSAGING_HTTP_OPERATIONS } from "./modules/messaging/tenant-messaging-http-policy";
+import { COMMERCE_HTTP_OPERATIONS } from "./modules/commerce/commerce-http-contract";
 import { PLATFORM_PERMISSIONS, PLATFORM_SAAS_IDENTITY_PERMISSIONS, TENANT_ROLE_READ_PERMISSIONS } from "./modules/platform/platform-permissions";
 
 /** HTTP 扫描目录包含角色码及原 SaaS 身份能力；不供 Seed 或租户角色分配使用。
@@ -57,6 +58,7 @@ export const PLATFORM_HTTP_OPERATIONS = [
   ...PLATFORM_FILTER_PRESET_HTTP_OPERATIONS,
   ...DEMO_REQUEST_HTTP_OPERATIONS,
   ...TENANT_MESSAGING_HTTP_OPERATIONS,
+  ...COMMERCE_HTTP_OPERATIONS,
 ] as const;
 
 export function platformHttpPolicy(method: string, path: string) {

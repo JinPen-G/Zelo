@@ -13,6 +13,7 @@ import type { TenantInvitationDataStore, TenantInvitationTransaction, TenantDisp
 import { PlatformMemberInvitationAuthority } from "./modules/platform/platform-member-invitation.authority";
 import type { PlatformManagementDatabase, PlatformManagementTransaction } from "./modules/platform/platform-management.store";
 import { readPlatformSecurityBaseline } from "./modules/platform/platform-security-baseline";
+import type { CommerceMemberSeats } from "./modules/commerce/commerce-seats";
 
 type PublicMessagingTransaction = PlatformManagementTransaction & TenantInvitationTransaction & TenantSupportEmailTransaction;
 export type PublicMessagingDatabase = PlatformManagementDatabase & TenantInvitationDataStore<PublicMessagingTransaction>
@@ -21,11 +22,11 @@ export type PublicMessagingDatabase = PlatformManagementDatabase & TenantInvitat
 export function createPublicMessagingApplications(database: PublicMessagingDatabase, config: Pick<ConfigService, "get">,
   integrations: Pick<TenantIntegrationService, "assertEnabledInTransaction">,
   email: Pick<TenantEmailRuntimeService, "configuration" | "send">,
-  audit: Pick<PlatformOperationLogService, "record">): TenantMessagingHttpApplications {
-  const accounts = new PlatformMemberInvitationAuthority(database);
+  audit: Pick<PlatformOperationLogService, "record">, seats?: CommerceMemberSeats): TenantMessagingHttpApplications {
+  const accounts = new PlatformMemberInvitationAuthority(database, seats);
   return {
     invitations: new PlatformTenantOperatorInvitationsService<PublicMessagingTransaction>(database, config,
-      { getSecurityBaseline: () => readPlatformSecurityBaseline(database) }, accounts, integrations, email),
+      { getSecurityBaseline: () => readPlatformSecurityBaseline(database) }, accounts, integrations, email, seats),
     dispatch: new PlatformTenantDispatchService(database, accounts, audit),
     support: new PlatformTenantSupportEmailService<PublicMessagingTransaction>(database, accounts, email, audit)
   };

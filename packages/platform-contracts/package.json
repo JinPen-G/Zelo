@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./commerce": {
+      "types": "./dist/commerce.d.ts",
+      "default": "./dist/commerce.js"
+    },
     "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
     "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },
     "./diagnostics": {
@@ -108,6 +112,7 @@
   },
   "typesVersions": {
     "*": {
+      "commerce": ["dist/commerce.d.ts"],
       "events": ["dist/events.d.ts"],
       "automation": ["dist/automation.d.ts"],
       "diagnostics": ["dist/diagnostics.d.ts"],

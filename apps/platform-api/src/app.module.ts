@@ -26,7 +26,7 @@ import type { PlatformAutomationRuntime } from "@rental-os/platform-server/autom
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi())))));
+const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: true }))))));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 export interface PlatformHostContribution {
@@ -53,6 +53,7 @@ function platformServer(contribution?: PlatformHostContribution) {
   const document = createOpenApi();
   return PlatformServerModule.register({ imports: [PlatformDatabaseModule, publicCoreModule, publicCorePackagesModule, PlatformLifecycleModule],
     inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => database,
+    commerce: { allowSelfService: process.env.PLATFORM_COMMERCE_SELF_SERVICE === "true", allowLocalHttp: process.env.NODE_ENV !== "production" },
     integrationBusiness: publicIntegrationBusiness,
     guardProvider: { provide: "public.request-guard", inject: [PlatformAuthGuard, PlatformApplicationLifecycle],
       useFactory: (guard: PlatformAuthGuard, lifecycle: PlatformApplicationLifecycle) => ({

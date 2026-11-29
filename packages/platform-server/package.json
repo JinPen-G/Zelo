@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "exports": {
     "./collaboration": { "types": "./dist/modules/collaboration/index.d.ts", "default": "./dist/modules/collaboration/index.js" },
+    "./commerce": { "types": "./dist/modules/commerce/index.d.ts", "default": "./dist/modules/commerce/index.js" },
     "./automation": { "types": "./dist/modules/automation/index.d.ts", "default": "./dist/modules/automation/index.js" },
     "./diagnostics": {
       "types": "./dist/diagnostics/index.d.ts",
@@ -383,6 +384,7 @@
   "typesVersions": {
     "*": {
       "collaboration": ["dist/modules/collaboration/index.d.ts"],
+      "commerce": ["dist/modules/commerce/index.d.ts"],
       "automation": ["dist/modules/automation/index.d.ts"],
       "diagnostics": ["dist/diagnostics/index.d.ts"],
       "prisma-runtime": [
