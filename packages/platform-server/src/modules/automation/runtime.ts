@@ -10,7 +10,7 @@ import { hasEffectivePermission } from "../../permission-match";
 import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import { PlatformAutomationManagementAuthority, withAutomationDelegate,
   type AutomationIdentityTransaction, type AutomationIdentityReader } from "./authority";
-import { AutomationEventHandoff, type AutomationEventCommitAuthority } from "./events";
+import { AutomationEventHandoff, type AutomationEventCommitAuthority, type AutomationOutboundHandoff, type AutomationEventRetention } from "./events";
 import { AutomationEngine } from "./engine";
 import { AutomationQueue } from "./queue";
 import { AutomationRulesApplication, type AutomationRuleAccess } from "./rules";
@@ -34,6 +34,8 @@ export interface AutomationCoreParticipants<Tx extends AutomationIdentityTransac
 export function createPlatformAutomation<Tx extends AutomationIdentityTransaction>(options: {
   database: AutomationDatabase<Tx>; identities: AutomationIdentityReader<Tx>; principals: PlatformPrincipalAuthority<Tx>;
   cores?: AutomationCoreParticipants<Tx>; diagnostics?: PlatformDiagnosticRecorder;
+  outbound?: readonly AutomationOutboundHandoff<Tx>[];
+  eventRetention?: readonly AutomationEventRetention<Tx>[];
   worker?: { enabled: boolean; intervalMs: number; onError(code: "automation_worker_unavailable"): void };
 }) {
   const cores = options.cores, events = cores?.events ?? registerCoreEvents([]), actions = cores?.actions ?? registerCoreAutomationActions([]);
@@ -76,7 +78,7 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
   } };
   const queue = new AutomationQueue(options.database);
   const handoff = new AutomationEventHandoff(events, authorities,
-    (transaction, event, version, state) => queue.materializeEvent(transaction, event, version, state), options.diagnostics);
+    (transaction, event, version, state) => queue.materializeEvent(transaction, event, version, state), options.diagnostics, options.outbound);
   const engine = new AutomationEngine(queue, events, actions, cores?.participants ?? [], {
     withDelegate: (transaction, actor, work) => withAutomationDelegate(transaction, options.identities, actor, work), eventFields
   }, options.diagnostics);
@@ -85,7 +87,7 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
   const worker = new AutomationWorker(engine, scheduler, options.worker ?? { enabled: false, intervalMs: 5000, onError: () => undefined });
   const observations = new AutomationObservations(options.database, management,
     { event: (transaction, user, event) => eventFields(transaction, { tenantId: user.tenantId, userId: user.id, audience: "operator" }, event) }, access);
-  const controls = new AutomationControls(options.database, management, queue, engine, scheduler, worker, access, eventFields);
+  const controls = new AutomationControls(options.database, management, queue, engine, scheduler, worker, access, eventFields, options.eventRetention);
   return { handoff, queue, engine, rules, scheduler, worker, observations, controls,
     async catalog() {
       return options.database.$transaction(transaction => management.withCurrent(transaction, async user => ({

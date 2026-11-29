@@ -30,6 +30,16 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 
 事件含发生时间、稳定ID、对象revision及root/cause/depth。无序源不承诺全局顺序；object_sequence从1开始，按租户/Core/容器/对象/事件类型维护连续序号。迟到/断档不回退位置，实例转待处理。多个版本可静态共存；订阅版本不符保留引用等待处理，未登记的信封版本在交接入口拒绝。
 
+## 下游持久交接与事件保留
+
+正式出口 `@rental-os/platform-server/automation` 提供 `AutomationOutboundHandoff<Tx>` 和 `AutomationEventRetention<Tx>`；宿主在一次性 `createPlatformAutomation({ …, outbound, eventRetention })` 装配中静态登记。两组各最多8个唯一参加者，标识须为有限小写登记码；装配冻结方法和列表，不接受HTTP动态注册，缺省为空时保持原行为。
+
+- `append(originalTx, event, state): Promise<void>` 在原业务权威确认、事件判重和规则实例登记后调用，与业务、事件、收据游标及下游引用共同提交或回滚。仅追加有限的持久引用，不能外发、开根事务或执行新业务。重复事件直接返回原结果，不重新调用参加者，不因配置更新补订阅。`state` 是原 `recorded/late/sequence_gap` 事实，后两者及订阅版本不匹配不能自动外发。
+- 下游发布配置、冻结订阅/目标不可变版本与交接须采用同一Tenant锁顺序及唯一约束；只保存事件引用不授予payload读取权。实际派发/核原结果仍须当前主体、对象/字段与目标版本复权，不把原事务成功当外部交付成功。
+- `retain(originalTx, tenantId, eventId): Promise<boolean>` 在原清理事务和同一Tenant锁内只读下游引用；任一参加者返回 `true` 即跳过该事件。异常或非布尔返回使本轮事务回滚，不能作为“无依赖”删除；无网络I/O，不能只靠FK异常阻止整批删除。
+
+Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留引用；终结后仍保留覆盖本模块90天去重/审计窗口所需的引用，仅在自己的正式保留策略允许释放且不再需要事件与原字段权威时解除。下游清理和解除引用也须沿同一Tenant锁；随后原prune才可删除事件。静态参加者是完整宿主装配的一部分，停用连接或worker不能卸掉保留检查。备份须包含下游引用及配置版本，恢复时保留检查先于清理/外发启用。
+
 ## 受权管理
 
 前缀`/api/platform/automation`，租户运营会话要求原system:integration:manage，SaaS不能代租户执行。管理前后复验原会话/账号/角色。发布者本人是明确委托人，worker逐次核其当前角色、Core、对象、批准。[HTTP清单](http.ts)和宿主`/api/openapi.json`提供同源输入和权限。
@@ -66,7 +76,7 @@ cancel在未派发时终结，已派发只记取消请求；reconcile安排查�
 
 第16份[前进迁移](../../../../../apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql)和公共数据候选0.1.11新增AutomationEvent/ObjectPosition/ReceiptCursor/Rule/RuleVersion/Execution/Tenant七模型，复用原AsyncJob/NotificationSendLog/OperationLog，历史SQL不改。旧AI/MCP候选声明`<0.1.11`时仍拒绝新版，须另核新兼容组合。
 
-retention/prune每轮清最多50个90天前已终结实例及50个无执行/因果引用旧事件，覆盖7天重放期。重叠策略直接skipped的实例在原入队事务记finishedAt；unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
+retention/prune每轮清最多50个90天前已终结实例，检查最多50个无执行/因果引用旧事件，覆盖7天重放期。有静态下游保留参加者时还须逐项通过上述检查，响应额外给出本轮`retainedEvents`；`events`仅计实际删除数。重叠策略直接skipped的实例在原入队事务记finishedAt；unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
 
 ## 页面与正式业务接手例
 
