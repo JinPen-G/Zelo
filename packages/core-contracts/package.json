@@ -52,6 +52,12 @@
       ],
       "github-http": [
         "dist/github-http.d.ts"
+      ],
+      "business-components": [
+        "dist/business-components.d.ts"
+      ],
+      "business-components-http": [
+        "dist/business-components-http.d.ts"
       ]
     }
   },
@@ -118,6 +124,14 @@
     "./github-http": {
       "types": "./dist/github-http.d.ts",
       "default": "./dist/github-http.js"
+    },
+    "./business-components": {
+      "types": "./dist/business-components.d.ts",
+      "default": "./dist/business-components.js"
+    },
+    "./business-components-http": {
+      "types": "./dist/business-components-http.d.ts",
+      "default": "./dist/business-components-http.js"
     }
   },
   "scripts": {

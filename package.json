@@ -13,6 +13,7 @@
     "packages/ai-native-server",
     "packages/core-contracts",
     "packages/core-host",
+    "packages/example-records-core",
     "packages/example-tickets-core",
     "packages/mcp-server",
     "packages/platform-admin",

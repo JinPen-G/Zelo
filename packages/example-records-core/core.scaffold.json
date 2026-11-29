@@ -1,0 +1,53 @@
+{
+  "format": "zelo-core-scaffold-1",
+  "id": "example-records",
+  "packageName": "@rental-os/example-records-core",
+  "platform": {
+    "source": {
+      "repository": "https://github.com/JinPen-G/Nativark",
+      "commit": "df0308ae33d8a66cc09b688a9fcb5f3c54301a02"
+    },
+    "dependencies": {
+      "@rental-os/core-contracts": "0.1.0",
+      "@rental-os/core-host": "0.1.0",
+      "@rental-os/platform-contracts": "0.1.0",
+      "@rental-os/platform-core-host": "0.1.0",
+      "@rental-os/platform-server": "0.1.0",
+      "@rental-os/platform-admin": "0.1.0",
+      "@rental-os/platform-api": "0.1.0",
+      "zod": "3.25.76",
+      "@prisma/client": "5.22.0",
+      "@nestjs/common": "10.4.22",
+      "@nestjs/core": "10.4.22",
+      "@nestjs/config": "3.3.0",
+      "@nestjs/platform-express": "10.4.22",
+      "class-validator": "0.14.4",
+      "class-transformer": "0.5.1",
+      "reflect-metadata": "0.2.2",
+      "rxjs": "7.8.2",
+      "react": "19.2.8",
+      "react-dom": "19.2.8",
+      "react-router-dom": "7.18.2",
+      "@tanstack/react-query": "5.101.4",
+      "motion": "14.6.0"
+    },
+    "devDependencies": {
+      "@types/node": "22.20.1",
+      "@types/react": "19.2.18",
+      "@types/react-dom": "19.2.4",
+      "typescript": "5.9.3",
+      "vite": "8.2.1",
+      "@vitejs/plugin-react": "6.0.5",
+      "tailwindcss": "4.3.3",
+      "@tailwindcss/vite": "4.3.3"
+    },
+    "guideSha256": "26b76ccbce2e89dc316d345468c25b7bcce88d38397a7ff7e9f25f5f21bb5498"
+  },
+  "namespaces": {
+    "api": "/api/cores/example-records",
+    "permission": "example-records:item:read",
+    "schema": "example-records.",
+    "migration": "core.example-records.items.initial",
+    "table": "core_example_records_items"
+  }
+}
