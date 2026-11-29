@@ -100,14 +100,14 @@ export class CommercePaymentsService {
     return this.readPayment(tenantId, id);
   }
 
-  async originalPayment(tenantId: string, operationKey: string) {
+  async originalPayment(tenantId: string, operationKey: string, operator = false) {
     commerceOperationKey(operationKey);
-    const id = await this.billing.access.run("tenant_read", tenantId, async tx => {
+    const id = await this.billing.access.run(operator ? "operator" : "tenant_read", tenantId, async tx => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_payments WHERE tenantId = ${tenantId} AND operationKey = ${operationKey}`;
       if (!rows[0]) throw new NotFoundException("尚未读到原付款，不证明未提交；保留原键核对");
       return rows[0].id;
     });
-    return this.readPayment(tenantId, id);
+    return this.readPayment(tenantId, id, operator);
   }
 
   private async recordFailure(tenantId: string, id: string, failed: boolean) {

@@ -17,7 +17,7 @@
 | [周期用量与服务占用](commerce-usage.ts) | 宿主静态来源与同一 Native 的额度检查、原事实去重和释放 |
 | [原订阅](../subscription/subscription.service.ts) | 唯一期限、修订、排期和事件；商业付款确认通过原 Native 参加者落到这里 |
 
-公共 API 已显式装配本服务组；可独立宿主沿下节装配。HTTP 及 OpenAPI 来自同一[路由合同](commerce-http-contract.ts)，经营页面和事件通知仍在接续，完整商业运营验收尚未完成。类型和迁移通过不表示邮件、Stripe 或页面链已验证。
+公共 API 已显式装配本服务组；可独立宿主沿下节装配。HTTP 及 OpenAPI 来自同一[路由合同](commerce-http-contract.ts)，[公共页面](../../../../platform-admin/src/features/commerce/index.ts)消费相同合同。类型和迁移通过不表示邮件、Stripe 或页面链已验证；经营事件通知还须由同根宿主装配正式事件参加者。
 
 ## 沙箱政策
 
@@ -55,6 +55,8 @@ commerce: {
 
 不需要的来源不传。`membership.invitations` 已由公共模块静态登记，不重复添加。自助开通还要求经营者配置中 `selfService=true`；公共宿主另以 `PLATFORM_COMMERCE_SELF_SERVICE=true` 明确允许。SMTP 与 Stripe 测试配置均由经营者通过 `/api/platform/commerce-operator/config` 保存，凭据只进入原 SecretBox，返回只含脱敏状态。生产环境不接受本地 HTTP 回跳。
 
+配置更新带 `expectedVersion`。省略 `smtp`/`stripeTest` 保留原配置，传新对象明确替换，传 `null` 明确停用；自助开通开启时必须仍有经营邮箱。旧不可变配置保留给原付款/退款查询，不能在回调或恢复时换另一套凭据。公开开通状态给出原密码策略的最小长度；设置密码时仍由原安全基线再次核验，浏览器校验不替代服务端。
+
 模块导出同一 `PLATFORM_COMMERCE` token。消费模块 `imports: [platform]` 后注入 `PlatformCommerceRuntime`，使用 `runtime.usage`；不能另建 Client、重新实例化占用服务或从请求登记来源。`@rental-os/platform-server/commerce` 提供这些窄类型与 token。
 
 ### 服务身份同事务参加者
@@ -87,7 +89,7 @@ await runtime.usage.serviceIdentity(originalTransaction, {
 2. 自助入口先 `POST /public/commerce/start`，保存原键及恢复凭证；邮件验证后 `finish` 使用同一原请求。中断用 `read` 查询；只有原 `queued` 才能明确 `dispatch-original`，`unknown` 不重发。
 3. 租户 `POST /platform/commerce/preview`，明确确认后将原预览与稳定键传给 `/invoices`。重复/失应答使用 `/invoice-result`，不另建账单或重新计算旧价格。
 4. 人工核款由经营者调用目标租户账单的 `/manual`，核币种、金额和唯一原外部凭据；Stripe 测试调用账单的 `/stripe`，页面跳转不确认付款。
-5. 原付款 `prepared` 可由原发起人显式 `/dispatch` 或 `/cancel-prepared`；`dispatching/unknown` 仅 `/query` 官方原对象。原渠道已到账而权限、期限或版本变化时为 `paid_pending_review`，经营者通过新预览 `/resolve` 或原账全退后关闭，原报价与付款不会被覆盖。
+5. 原付款 `prepared` 可由原发起人显式 `/dispatch` 或 `/cancel-prepared`；`dispatching/unknown` 仅 `/query` 官方原对象。经营者可在目标租户的 `/payment-result` 按原操作键核对人工付款结果。原渠道已到账而权限、期限或版本变化时为 `paid_pending_review`，经营者通过新预览 `/resolve` 或原账全退后关闭，原报价与付款不会被覆盖。
 6. 退款从原付款发起独立稳定操作。人工退款显式核原凭据；Stripe 退款只查询原对象，unknown仍占退款额度。`refund-result` 保留同键恢复。退款政策 v1 不自动停用原订阅，订阅变更需另行明确处理。
 
 Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/退款对象；重复通知去重，乱序只触发原查询。备份恢复须先停邮件/付款派发与 webhook，核恢复点之后的已知外部结果；旧 `dispatching/unknown` 不得重建操作，不能仅因库快照中缺行就断言未支付。

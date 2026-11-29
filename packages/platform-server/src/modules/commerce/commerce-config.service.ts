@@ -70,24 +70,35 @@ export class CommerceConfigService {
       mail = { host: parsed.host, port: parsed.port, secure: parsed.secure, fromEmail: parsed.fromEmail, fromName: parsed.fromName };
       credentials.smtpUsername = parsed.username; credentials.smtpPassword = parsed.password;
     }
-    if (input.selfService && !mail) throw new BadRequestException("开放自助开通需要经营者自己的邮件配置");
     if (input.stripeTest) {
       if (!/^(?:sk|rk)_test_[A-Za-z0-9]+$/u.test(input.stripeTest.secretKey) || !/^whsec_[A-Za-z0-9]+$/u.test(input.stripeTest.webhookSecret))
         throw new BadRequestException("仅接受明确Stripe测试密钥及Webhook签名密钥；实款密钥不能进入此入口");
       credentials.stripeSecretKey = input.stripeTest.secretKey; credentials.stripeWebhookSecret = input.stripeTest.webhookSecret;
     }
-    const settings: CommerceSettings = { publicBaseUrl: base, mail, stripeTest: !!input.stripeTest };
-    const sealed = this.secrets.encrypt(credentials);
     return this.access.run("operator", undefined, async (tx, actor, revalidate) => {
       const current = await this.active(tx);
       if ((current?.version ?? 0) !== input.expectedVersion) throw new ConflictException("经营配置已变化，请重新核对版本");
+      // 空白密码框不是清除指令。只在本次原配置锁内继承原密文内容，旧版本仍供原交易查询。
+      const previous = current ? commerceJson<CommerceSettings>(current.settings) : null;
+      const retained = current ? this.secrets.decrypt(current.sealedCredentials) : {};
+      const settings: CommerceSettings = { publicBaseUrl: base,
+        mail: input.smtp === undefined ? previous?.mail ?? null : mail,
+        stripeTest: input.stripeTest === undefined ? previous?.stripeTest ?? false : !!input.stripeTest };
+      if (input.selfService && !settings.mail) throw new BadRequestException("开放自助开通需要经营者自己的邮件配置");
+      if (input.smtp === undefined && settings.mail) {
+        credentials.smtpUsername = retained.smtpUsername; credentials.smtpPassword = retained.smtpPassword;
+      }
+      if (input.stripeTest === undefined && settings.stripeTest) {
+        credentials.stripeSecretKey = retained.stripeSecretKey; credentials.stripeWebhookSecret = retained.stripeWebhookSecret;
+      }
+      const sealed = this.secrets.encrypt(credentials);
       await revalidate();
       if (current) await tx.$executeRaw`UPDATE commerce_operator_configs SET active = FALSE WHERE id = ${current.id} AND active = TRUE`;
       const id = randomUUID(), version = input.expectedVersion + 1;
       await tx.$executeRaw`INSERT INTO commerce_operator_configs (id, version, active, selfService, settings, sealedCredentials, createdBy, createdAt)
         VALUES (${id}, ${version}, TRUE, ${input.selfService}, ${JSON.stringify(settings)}, ${sealed}, ${actor.id}, NOW(3))`;
       await tx.operationLog.create({ data: { tenantId: actor.tenantId, userId: actor.id, action: "commerce.config.saved",
-        detail: { configId: id, version, selfService: input.selfService, mailConfigured: !!mail, stripeTestConfigured: !!input.stripeTest } } });
+        detail: { configId: id, version, selfService: input.selfService, mailConfigured: !!settings.mail, stripeTestConfigured: settings.stripeTest } } });
       return this.view(await this.byId(tx, id));
     });
   }

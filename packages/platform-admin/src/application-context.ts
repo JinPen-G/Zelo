@@ -45,6 +45,12 @@ export interface PlatformAdminApplicationOptions {
   RouterBridge?: ComponentType;
   /** 原客户端授权内容，固定公共路径及租户 system:params:manage 守卫。 */
   clientAuthorizationPage?: ComponentType;
+  /** 显式选装商业运营；不改变旧订阅或登录权威，匿名向导只使用宿主原公开HTTP。 */
+  commerce?: {
+    tenantPage: ComponentType;
+    operatorPage: ComponentType;
+    onboardingPage: ComponentType<{ apiBaseURL: string; brandName: string }>;
+  };
   /** 宿主复用原菜单呈现 hook，仅重排当前公共/Core 登记项及品类称呼。 */
   useNavigationPresentation?: () => PlatformShellProps["mapNavigation"];
   /** 当前已验证业务投影；变化时调用同一 session.invalidateBusinessScope，使旧请求和页面失效。 */

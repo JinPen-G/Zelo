@@ -179,8 +179,9 @@ export interface SaveCommerceOperatorConfigRequest {
   expectedVersion: number;
   selfService: boolean;
   publicBaseUrl: string;
-  smtp?: { host: string; port: number; secure: boolean; fromEmail: string; fromName?: string; username: string; password: string };
-  stripeTest?: { secretKey: string; webhookSecret: string };
+  /** 省略保留原配置；null明确停用。凭据永不回显。 */
+  smtp?: { host: string; port: number; secure: boolean; fromEmail: string; fromName?: string; username: string; password: string } | null;
+  stripeTest?: { secretKey: string; webhookSecret: string } | null;
 }
 
 export interface CommerceOperatorConfigView {

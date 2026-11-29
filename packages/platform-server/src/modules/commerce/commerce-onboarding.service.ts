@@ -61,10 +61,11 @@ export class CommerceOnboardingService {
   async availability() {
     return this.database.$transaction(async tx => {
       const config = await this.configs.active(tx);
+      const security = await readPlatformSecurityBaseline(tx), minPasswordLength = Math.max(8, security.passwordPolicy.minLength);
       const enabled = this.configs.deployment.allowSelfService && !!config?.selfService;
-      if (!enabled) return { enabled: false, plans: [] };
+      if (!enabled) return { enabled: false, plans: [], minPasswordLength };
       const plans = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_plan_versions WHERE retiredAt IS NULL ORDER BY planCode, version DESC LIMIT 100`;
-      return { enabled: true, plans: await Promise.all(plans.map(row => readCommercePlan(tx, row.id))) };
+      return { enabled: true, plans: await Promise.all(plans.map(row => readCommercePlan(tx, row.id))), minPasswordLength };
     });
   }
 
@@ -75,7 +76,8 @@ export class CommerceOnboardingService {
     const emailAttempts = await consumeRateLimitBucket(this.database, { code: "commerce_onboarding_email", windowSeconds: 3600 },
       hashRateLimitScope(email), Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
     if (emailAttempts > 5) throw new HttpException("该邮箱申请过于频繁，请使用原申请核对", 429);
-    if (!/^[a-z][a-z0-9-]{2,63}$/u.test(tenantCode) || tenantCode === "platform") throw new BadRequestException("租户编码须为3–64位小写字母、数字或连字符，不能使用保留编码");
+    // 与原租户登录入口的32位上限一致，不能建立无法按原登录别名定位的自助账号。
+    if (!/^[a-z][a-z0-9-]{2,31}$/u.test(tenantCode) || tenantCode === "platform") throw new BadRequestException("租户编码须为3–32位小写字母、数字或连字符，不能使用保留编码");
     if (![input.tenantName, input.displayName].every(value => typeof value === "string" && value.trim() && !/[\r\n\0]/u.test(value))
       || input.tenantName.length > 120 || input.displayName.length > 100) throw new BadRequestException("租户名称或姓名无效");
     const clean = { email, tenantCode, tenantName: input.tenantName.trim(), displayName: input.displayName.trim(), planVersionId: input.planVersionId };

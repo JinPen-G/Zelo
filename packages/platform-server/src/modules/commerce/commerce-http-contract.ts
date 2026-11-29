@@ -4,8 +4,8 @@ import { coreOpenApiSchema } from "@rental-os/core-contracts";
 import { COMMERCE_POLICY_VERSION } from "@rental-os/platform-contracts/commerce";
 
 const text = (n = 191) => z.string().min(1).max(n);
-const id = text(), instant = z.string().datetime(), key = z.string().regex(/^[A-Za-z0-9_-]{16,80}$/u);
-const minor = z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/u), digest = z.string().regex(/^[a-f0-9]{64}$/u);
+const id = text(), instant = z.string().datetime(), key = z.string().regex(/^[A-Za-z0-9_-]{16,80}$/);
+const minor = z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/), digest = z.string().regex(/^[a-f0-9]{64}$/);
 const money = z.object({ currency: z.literal("USD"), minorUnit: z.literal(2), amountMinor: minor }).strict();
 const usage = z.object({ code: text(96), unit: z.enum(["count", "byte"]), kind: z.enum(["occupancy", "period_total"]), limit: minor }).strict();
 const policy = z.object({ schemaVersion: z.literal(COMMERCE_POLICY_VERSION), subscriptionMapping: z.literal("standard"), mode: z.literal("sandbox"),
@@ -34,7 +34,7 @@ const config = z.object({ id: id.nullable(), version: z.number().int(), selfServ
   publicBaseUrl: text(2048).nullable(), mailConfigured: z.boolean(), stripeTestConfigured: z.boolean(), productionPayments: z.literal("disabled") }).strict();
 const onboarding = z.object({ id, status: z.enum(["awaiting_email", "verified", "completed", "expired"]), delivery: z.enum(["queued", "sent", "unknown", "failed"]),
   tenantCode: text(64).nullable(), nextAction: z.enum(["verify_email", "finish_original", "login", "contact_operator"]) }).strict();
-const recover = z.object({ operationKey: key, recoverySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict();
+const recover = z.object({ operationKey: key, recoverySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 const occupancy = z.object({ activeMembers: z.number().int(), reservedInvitations: z.number().int(), humanLimit: z.number().int(),
   serviceIdentities: z.number().int(), serviceLimit: z.number().int(), overLimit: z.boolean() }).strict();
 const tenant = z.object({ tenantId: id, revision: z.number().int(), status: z.enum(["legacy", "unconfigured", "pending", "trial", "active", "expired", "cancelled", "unavailable"]),
@@ -48,13 +48,13 @@ export const COMMERCE_SCHEMAS = {
   CreateInvoice: previewRequest.extend({ operationKey: key, expectedPreview: preview }), Invoice: invoice,
   Invoices: z.array(z.object({ id, status: invoiceState, quote: preview, createdAt: instant, paidAt: instant.nullable() }).strict()),
   Tenant: tenant, Payment: payment, Refund: refund, Config: config, Onboarding: onboarding,
-  Start: recover.extend({ email: text().email(), tenantCode: text(64), tenantName: text(120), displayName: text(100), planVersionId: id }),
-  Recover: recover, Verify: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict(),
-  Finish: recover.extend({ verificationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/u), password: z.string().min(8).max(128) }), Verified: z.object({ verified: z.literal(true), completed: z.boolean() }).strict(),
-  Availability: z.object({ enabled: z.boolean(), plans: z.array(plan.nullable()) }).strict(),
+  Start: recover.extend({ email: text().email(), tenantCode: text(32), tenantName: text(120), displayName: text(100), planVersionId: id }),
+  Recover: recover, Verify: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
+  Finish: recover.extend({ verificationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), password: z.string().min(8).max(128) }), Verified: z.object({ verified: z.literal(true), completed: z.boolean() }).strict(),
+  Availability: z.object({ enabled: z.boolean(), plans: z.array(plan.nullable()), minPasswordLength: z.number().int().min(8).max(128) }).strict(),
   SaveConfig: z.object({ expectedVersion: z.number().int().min(0), selfService: z.boolean(), publicBaseUrl: text(2048),
-    smtp: z.object({ host: text(253), port: z.number().int(), secure: z.boolean(), fromEmail: text().email(), fromName: text(100).optional(), username: text(320), password: text(4096) }).strict().optional(),
-    stripeTest: z.object({ secretKey: text(512), webhookSecret: text(512) }).strict().optional() }).strict(),
+    smtp: z.object({ host: text(253), port: z.number().int(), secure: z.boolean(), fromEmail: text().email(), fromName: text(100).optional(), username: text(320), password: text(4096) }).strict().nullable().optional(),
+    stripeTest: z.object({ secretKey: text(512), webhookSecret: text(512) }).strict().nullable().optional() }).strict(),
   Manual: z.object({ operationKey: key, externalReference: text(), amount: money, reason: text(512) }).strict(),
   Key: z.object({ operationKey: key }).strict(), Reason: z.object({ reason: text(512) }).strict(),
   RefundRequest: z.object({ operationKey: key, paymentId: id, amount: money, reason: text(512) }).strict(),
@@ -104,6 +104,7 @@ export const COMMERCE_HTTP_OPERATIONS = [
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/invoice-result", id: "commerceOperatorInvoiceResult", summary: "经营者按原键核账单", access: "saas", permission: "system:tenant:manage", request: "Commerce.Key", response: "Commerce.Invoice" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/invoices/:id/void", id: "commerceOperatorVoid", summary: "经营者明确作废未付款账单", access: "saas", permission: "system:tenant:manage", request: "Commerce.Reason", response: "Commerce.Invoice" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/payments/:id/query", id: "commerceOperatorQueryPayment", summary: "经营者只查询Stripe原测试交易", access: "saas", permission: "system:tenant:manage", request: "Commerce.Empty", response: "Commerce.Payment" },
+  { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/payment-result", id: "commerceOperatorPaymentResult", summary: "经营者按原键核对付款", access: "saas", permission: "system:tenant:manage", request: "Commerce.Key", response: "Commerce.Payment" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/refunds", id: "commerceRefund", summary: "按原付款发起独立退款", access: "saas", permission: "system:tenant:manage", request: "Commerce.RefundRequest", response: "Commerce.Refund" },
   { method: "GET", path: "/platform/commerce-operator/tenants/:tenantId/refunds/:id", id: "commerceRefundResult", summary: "读取原退款账", access: "saas", permission: "system:tenant:manage", response: "Commerce.Refund" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/refunds/:id/manual", id: "commerceManualRefund", summary: "经营者核实人工退款原凭据", access: "saas", permission: "system:tenant:manage", request: "Commerce.ManualRefund", response: "Commerce.Refund" },
