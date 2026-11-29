@@ -1,7 +1,8 @@
 /** 对象评论和文件绑定参加者。评论历史只追加，文件激活沿公共原上传事务，下载复核当前对象ACL。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { z } from "zod";
-import { BusinessCommentSchema, BusinessComponentsError, BusinessIdSchema, BusinessRevisionSchema } from "@rental-os/core-contracts/business-components";
+import { BusinessComponentsError, BusinessIdSchema } from "@rental-os/core-contracts/business-components";
+import { businessCommentInput } from "@rental-os/core-contracts/business-components-http";
 import type { FileStorageApplicationTransaction } from "../files/file-storage.application-store";
 import type { FileStorageAuthority, FileAssetAuthorityContext } from "../files/file-storage-authority";
 import type { FileStorageOwner } from "../files/file-storage.store";
@@ -12,8 +13,6 @@ import type { BusinessNotificationPort, BusinessTransaction } from "./ports";
 
 export interface BusinessComment { objectId: string; authorId: string; operationId: string; text: string; mentions: string[]; deleted: boolean }
 export interface BusinessAttachment { objectId: string; fileAssetId: string; name: string; mimeType: string; size: number; state: "bound" | "unbound" }
-const commentInput = z.object({ id: BusinessIdSchema, objectId: BusinessIdSchema, operationId: BusinessIdSchema, expectedRevision: BusinessRevisionSchema,
-  comment: BusinessCommentSchema, deleted: z.boolean().default(false) }).strict();
 export class BusinessDiscussionService<Tx extends FileStorageApplicationTransaction> {
   constructor(private readonly business: BusinessComponentsService<Tx>, private readonly principal: { current(): CorePrincipal },
     private readonly notifications?: BusinessNotificationPort<Tx>, private readonly files?: FileStorageApplication<FileStorageOwner, Tx>) {}
@@ -46,17 +45,19 @@ export class BusinessDiscussionService<Tx extends FileStorageApplicationTransact
     });
   }
   saveComment(principal: CorePrincipal, input: unknown) {
-    const parsed = commentInput.parse(input);
+    const parsed = businessCommentInput(this.business.object).parse(input);
     return this.business.run(principal, async context => {
       context.access.require(this.business.object.permissions.comment);
       await this.business.port.get(context.native, context.access, parsed.objectId);
       const previous = await context.store.get<BusinessComment>("comment", parsed.id);
+      if (parsed.deleted && !previous) throw new BusinessComponentsError("not_found", "只能删除已有评论");
       if (previous && previous.value.objectId !== parsed.objectId) throw new BusinessComponentsError("not_found", "评论不属于该对象");
       if (previous && previous.ownerId !== context.access.userId) context.access.require(this.business.object.permissions.moderate);
       if (previous?.value.deleted) throw new BusinessComponentsError("conflict", "已删除评论不能恢复或再次编辑");
       if (!previous && (await context.store.list("comment", { objectId: parsed.objectId, limit: 200 })).length >= 200)
         throw new BusinessComponentsError("invalid", "每个对象最多200条评论");
-      const recipients = [...new Set(parsed.comment.mentions)];
+      // 删除只清当前正文和提及引用，旧接收者已撤权不能反过来阻止清理。
+      const recipients = parsed.deleted ? [] : [...new Set(parsed.comment.mentions)];
       if (recipients.length && (!this.notifications || !this.business.port.canMention)) throw new BusinessComponentsError("unavailable", "当前宿主未接入受权提及通知");
       for (const recipient of recipients) if (!await this.business.port.canMention!(context.native, context.access, parsed.objectId, recipient))
         throw new BusinessComponentsError("denied", "提及对象无当前记录读取权");
@@ -100,6 +101,7 @@ export class BusinessDiscussionService<Tx extends FileStorageApplicationTransact
     uploadScene: "business-attachment", ...(actorUserId ? { actorUserId } : {}) }; }
   private requireFiles() { if (!this.files) throw new BusinessComponentsError("unavailable", "文件存储尚未在当前宿主配置"); return this.files; }
   async upload(principal: CorePrincipal, input: unknown) {
+    if (!this.business.object.attachments) throw new BusinessComponentsError("not_found", "Core未开放新附件上传");
     const parsed = z.object({ objectId: BusinessIdSchema, operationId: BusinessIdSchema, fileName: z.string().min(1).max(160),
       mimeType: z.string().min(1).max(100), sizeBytes: z.number().int().positive().max(20 * 1024 * 1024) }).strict().parse(input);
     await this.business.run(principal, async context => { context.access.require(this.business.object.permissions.attach);
@@ -172,6 +174,17 @@ export class BusinessDiscussionService<Tx extends FileStorageApplicationTransact
         if (context.tenantId !== current.access.tenantId) throw new BusinessComponentsError("denied", "附件租户不符");
         current.access.require(this.business.object.permissions.attach);
         await this.business.port.get(current.native, current.access, context.request.businessId);
+        if (!this.business.object.attachments) {
+          // 原文件应用读收据/续发原PUT也调用此参加者；仅放行可信原会话，不能借通用文件入口新建。
+          const request = context.request;
+          const session = await current.native.fileUploadSession.findFirst({ where: { tenantId: current.access.tenantId,
+            idempotencyKey: request.idempotencyKey.trim() } });
+          const asset = session && await current.native.fileAsset.findFirst({ where: { id: session.fileAssetId, tenantId: current.access.tenantId } });
+          if (!session || !asset || asset.businessModule !== this.business.object.coreId || asset.businessType !== this.business.object.id
+            || asset.businessId !== request.businessId || asset.uploadScene !== "business-attachment" || asset.uploadedBy !== current.access.userId
+            || asset.fileName !== request.fileName.trim() || asset.mimeType !== request.mimeType.trim().toLowerCase() || asset.sizeBytes !== request.sizeBytes)
+            throw new BusinessComponentsError("denied", "Core已关闭附件，仅可核对本人原上传会话");
+        }
       }),
       assertAsset: check,
       afterActivate: (context, tx) => run(tx, async current => {

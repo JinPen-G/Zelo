@@ -90,16 +90,28 @@ const outputs: Record<keyof typeof declarations, z.ZodTypeAny> = {
 };
 export const BUSINESS_HTTP = Object.fromEntries(Object.entries(declarations).map(([key, route]) => [key,
   { ...route, output: outputs[key as keyof typeof declarations] }])) as { [Key in keyof typeof declarations]: typeof declarations[Key] & { output: z.ZodTypeAny } };
+/** 关闭评论后仅允许删除已有评论；是否存在及当前操作者权限仍由原服务核实。 */
+export function businessCommentInput(object: Pick<BusinessObject, "comments">) {
+  return object.comments ? declarations["save-comment"].input : declarations["save-comment"].input.extend({ deleted: z.literal(true) });
+}
+/** 能力关闭阻止新写入，保留原结果、历史和文件善后入口；不授予绕过当前ACL的恢复权。 */
+export function businessHttpOperations(object: Pick<BusinessObject, "comments" | "attachments">): Partial<Record<keyof typeof BUSINESS_HTTP,
+  { summary: string; input: z.ZodTypeAny; output: z.ZodTypeAny; receipt?: true }>> {
+  return Object.fromEntries(Object.entries(BUSINESS_HTTP)
+    .filter(([id]) => id !== "create-upload" || object.attachments)
+    .map(([id, route]) => [id, id === "save-comment" ? { ...route, input: businessCommentInput(object),
+      summary: object.comments ? route.summary : "仅删除已有评论并保留审计历史" } : route]));
+}
 export function createBusinessHttpContribution(object: BusinessObject) {
   const [, resource, action] = object.permissions.read.split(":");
   return CoreHttpContributionSchema.parse({ coreId: object.coreId, implementationVersion: object.version,
-    routes: Object.entries(BUSINESS_HTTP).map(([id, route]) => ({ id: `bc-${object.id}-${id}`, method: "POST",
+    routes: Object.entries(businessHttpOperations(object)).map(([id, route]) => ({ id: `bc-${object.id}-${id}`, method: "POST",
       path: `/components/${object.id}/${id}`, audiences: ["operator"], permissions: [{ resource, action }],
       purpose: "receipt" in route ? "original_receipt" : "business", startsNewBusiness: false })) });
 }
 export function createBusinessOpenApi(object: BusinessObject): CoreOpenApiContribution {
   const paths: CoreOpenApiContribution["paths"] = {}, schemas: CoreOpenApiContribution["schemas"] = {};
-  for (const [id, route] of Object.entries(BUSINESS_HTTP)) {
+  for (const [id, route] of Object.entries(businessHttpOperations(object))) {
     const name = `${object.coreId}.components.${object.id}.${id}`;
     schemas[`${name}.Request`] = businessOpenApiSchema(route.input);
     schemas[`${name}.Response`] = { type: "object", required: ["data", "requestId"], properties: {
@@ -107,7 +119,7 @@ export function createBusinessOpenApi(object: BusinessObject): CoreOpenApiContri
     paths[`/api/cores/${object.coreId}/components/${object.id}/${id}`] = { post: { operationId: name, summary: route.summary,
       security: [{ bearerAuth: [] }], "x-core-permissions": [object.permissions.read], "x-core-audiences": ["operator"],
       "x-core-purpose": "receipt" in route ? "original_receipt" : "business", "x-core-starts-new-business": false,
-      description: "当前主体/Core及对象范围在原事务复验；额外动作/字段权限由正式对象贡献约束。写入失应答只查原批次或收据。",
+      description: "当前主体/Core及对象范围在原事务复验；额外动作/字段权限由正式对象贡献约束。关闭评论后仅可删除已有评论；关闭附件后不创建新上传，保留原会话、绑定与清理接点。写入失应答只查原批次或收据。",
       requestBody: { required: true, content: { "application/json": { schema: { $ref: `#/components/schemas/${name}.Request` } } } },
       responses: { 200: { description: "当前受权结果；原平台data/requestId信封", content: { "application/json": { schema: { $ref: `#/components/schemas/${name}.Response` } } } }, 400: { description: "输入无效" },
         403: { description: "当前权限不足" }, 404: { description: "对象或原结果不可读" }, 409: { description: "版本、预览或原操作冲突" },

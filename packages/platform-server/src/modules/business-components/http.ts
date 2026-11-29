@@ -10,7 +10,7 @@ import type { BusinessTransferService } from "./transfers";
 import type { BusinessDiscussionService } from "./discussion";
 import type { FileStorageApplicationTransaction } from "../files/file-storage.application-store";
 
-import { BUSINESS_HTTP } from "@rental-os/core-contracts/business-components-http";
+import { BUSINESS_HTTP, businessHttpOperations } from "@rental-os/core-contracts/business-components-http";
 export { BUSINESS_HTTP, createBusinessHttpContribution, createBusinessOpenApi } from "@rental-os/core-contracts/business-components-http";
 type Discussion = Pick<BusinessDiscussionService<FileStorageApplicationTransaction>, "comments" | "mentions" | "saveComment" | "commentHistory" | "commentReceipt" | "attachments" | "upload" | "uploadReceipt" | "uploadByKey" | "complete" | "download" | "unbind" | "recycle">;
 export interface BusinessHttpApplication<Tx> { business: BusinessComponentsService<Tx>; transfers: BusinessTransferService<Tx>;
@@ -25,7 +25,9 @@ export function createBusinessHttpModule<Tx>(object: BusinessObject, options: { 
     async call(@Param("operation") operation: string, @Body() input: unknown) {
       if (!Object.hasOwn(BUSINESS_HTTP, operation)) throw new HttpException("操作不存在", 404);
       try {
-        const route = BUSINESS_HTTP[operation as keyof typeof BUSINESS_HTTP]; route.input.parse(input);
+        const route = businessHttpOperations(object)[operation as keyof typeof BUSINESS_HTTP];
+        if (!route) throw new BusinessComponentsError("not_found", "Core未开放此操作");
+        route.input.parse(input);
         const value = input as Record<string, never>, { business: b, transfers: t, discussion: d } = this.app, p = this.app.principals.current();
         if (["mentions", "comments", "save-comment", "comment-history", "comment-receipt", "attachments", "create-upload", "upload-receipt", "upload-key", "complete-upload", "download-attachment", "unbind-attachment", "recycle-attachment"].includes(operation) && !d)
           throw new BusinessComponentsError("unavailable", "当前宿主未接入对象附件评论");
