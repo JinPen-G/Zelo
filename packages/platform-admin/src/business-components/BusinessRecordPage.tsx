@@ -1,19 +1,21 @@
 /** 对象详情与条件表单共用正式动作；原键在当前身份命名空间保存，重开只读收据。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { BusinessActionInput, BusinessDescriptor, BusinessRecord, BusinessValues } from "@rental-os/core-contracts/business-components";
+import type { BusinessActionInput, BusinessDescriptor, BusinessField, BusinessRecord, BusinessValues } from "@rental-os/core-contracts/business-components";
 import { CorePage, Form, QueryState, UnsavedChangesGuard, useCoreForm, useCorePageHost, type CoreAdminPageAction } from "../core";
-import { Alert, Button, ListSection, Table } from "../components/ui";
+import { Alert, Button, ListSection, RecordFacts, Table } from "../components/ui";
 import { Space } from "antd";
 import { BusinessFields, businessValueLabel, editableBusinessValues } from "./BusinessFields";
 import { isBusinessRejection, useBusinessRequest, useBusinessReferenceKey } from "./client";
 import type { BusinessPageRoutes } from "./BusinessListPage";
 import { BusinessDiscussion } from "./BusinessDiscussion";
 
+type ValueHistory = { revision: number; updatedAt: string; value: { values: BusinessValues; fields?: BusinessField[] } };
+
 export function BusinessRecordPage({ objectType, routes, create = false }: { objectType: string; routes: BusinessPageRoutes; create?: boolean }) {
   const host = useCorePageHost(), objectId = host.params?.itemId, { call, queryKey } = useBusinessRequest(objectType);
   const [form] = Form.useForm<BusinessValues>(), [editing, setEditing] = useState(create), [error, setError] = useState<unknown>();
-  const [createdId, setCreatedId] = useState<string>(), [pending, setPending] = useState<string>(), [history, setHistory] = useState<Array<{ revision: number; updatedAt: string; value: unknown }>>();
+  const [createdId, setCreatedId] = useState<string>(), [pending, setPending] = useState<string>(), [history, setHistory] = useState<ValueHistory[]>();
   const inFlight = useRef(false), original = useRef<BusinessActionInput | undefined>(undefined);
   const storageKey = useBusinessReferenceKey(objectType, "operation", objectId ?? "create");
   useEffect(() => { const saved = localStorage.getItem(storageKey); if (saved && /^[a-zA-Z0-9_-]{1,64}$/.test(saved)) setPending(saved); }, [storageKey]);
@@ -29,7 +31,7 @@ export function BusinessRecordPage({ objectType, routes, create = false }: { obj
   const current = details.data;
   const permission = (value: string) => [{ resource: value.split(":")[1], action: value.split(":")[2] }];
   const confirmed = async (record?: BusinessRecord) => {
-    localStorage.removeItem(storageKey); setPending(undefined); original.current = undefined; setEditing(false); editor.markClean();
+    localStorage.removeItem(storageKey); setPending(undefined); original.current = undefined; setEditing(false); setError(undefined); editor.markClean();
     if (create && record) setCreatedId(record.id);
     else { const fresh = await details.refetch(); if (fresh.isError) setError(new Error("操作已提交，资料刷新失败，请重新读取")); }
   };
@@ -79,12 +81,15 @@ export function BusinessRecordPage({ objectType, routes, create = false }: { obj
         onRetry={async () => { await description.refetch(); if (!create) await details.refetch(); }}>
         {descriptor && (editing ? <BusinessFields descriptor={descriptor} form={form} disabled={Boolean(pending) || editor.busy} />
           : current && <>{descriptor.groups.map(group => <ListSection key={group.id} title={group.label}>
-            <dl>{descriptor.fields.filter(field => field.group === group.id).map(field => <div key={field.id}><dt>{field.label}</dt>
-              <dd>{businessValueLabel(field, current.values[field.id])}</dd></div>)}</dl></ListSection>)}
+            <RecordFacts items={descriptor.fields.filter(field => field.group === group.id).map(field => ({ key: field.id, label: field.label,
+              value: businessValueLabel(field, current.values[field.id]), wide: field.type === "text" && (field.maxLength ?? 0) > 160 }))} /></ListSection>)}
             <Space><Button onClick={() => { void call<typeof history>("history", { kind: "values", id: current.id }).then(setHistory).catch(setError); }}>字段历史</Button></Space>
             {history && <ListSection title="历史版本"><Table rowKey="revision" dataSource={history} pagination={false}
               columns={[{ key: "revision", title: "版本", dataIndex: "revision" }, { key: "time", title: "保存时间", dataIndex: "updatedAt" },
-                { key: "values", title: "历史值", render: (_, row) => JSON.stringify(row.value) }]} /></ListSection>}
+                { key: "values", title: "历史值", render: (_, row) => Object.entries(row.value.values).map(([id, value]) => {
+                  const field = row.value.fields?.find(field => field.id === id);
+                  return `${field?.label ?? id}：${field ? businessValueLabel(field, value) : String(value ?? "—")}`;
+                }).join("；") || "—" }]} /></ListSection>}
             <BusinessDiscussion objectType={objectType} objectId={current.id} descriptor={descriptor} />
           </>)}
       </QueryState>

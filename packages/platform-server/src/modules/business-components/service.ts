@@ -197,7 +197,8 @@ export class BusinessComponentsService<Tx> {
     }
     const structural = fields.some(field => {
       const before = current?.value.fields.find(previous => previous.id === field.id);
-      return !before ? field.required : businessDigest([before.type, before.required, before.options, before.min, before.max, before.maxLength])
+      // 停用期间可以改变规则而不迁移历史值；重新启用须按全部当前规则复核，不能只比较这次的required/type。
+      return !before ? field.required : !before.active && field.active || businessDigest([before.type, before.required, before.options, before.min, before.max, before.maxLength])
         !== businessDigest([field.type, field.required, field.options, field.min, field.max, field.maxLength]);
     });
     if (structural && !this.port.extensionTargets) throw new BusinessComponentsError("unavailable", "缺少Core全范围字段迁移权威");
