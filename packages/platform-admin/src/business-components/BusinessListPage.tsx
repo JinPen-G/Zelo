@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { BusinessDescriptor, BusinessFilter, BusinessQuery, BusinessRecord, BusinessView } from "@rental-os/core-contracts/business-components";
 import { Button, CoreList, CorePage, Input, Select, useCorePageHost } from "../core";
-import { Alert, ActionButton, ListSection, Table } from "../components/ui";
+import { Alert, ActionButton, ListFilterItem, ListSection, Table } from "../components/ui";
 import { Space } from "antd";
 import { QueryState } from "../components/QueryState";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
@@ -89,16 +89,16 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
             {query.sort.length > 0 && <Select aria-label="排序方向" value={query.sort[0].direction} options={[{ value: "asc", label: "升序" }, { value: "desc", label: "降序" }]}
               onChange={direction => apply({ ...query, offset: 0, sort: [{ ...query.sort[0], direction }] })} />}
             {descriptor.permissions.transfer && <><Select aria-label="导出格式" value={format} options={[{ value: "csv", label: "CSV" }, { value: "xlsx", label: "XLSX" }]} onChange={setFormat} />
-              <ActionButton intent="download" label={selected.length ? "导出所选" : "导出"} disabled={Boolean(exportId)} onAction={exportRows} />
+              <ListFilterItem kind="action"><ActionButton intent="download" label={selected.length ? "导出所选" : "导出"} disabled={Boolean(exportId)} onAction={exportRows} /></ListFilterItem>
               <Button onClick={() => navigate(routes.transfer)}>导入与批次</Button></>}
             {descriptor.comments && <Button onClick={() => setShowMentions(!showMentions)}>我的提及</Button>}
             {descriptor.permissions.configure && <Button onClick={() => navigate(routes.fields)}>扩展字段</Button>}
-            {selected.length > 0 && descriptor.actions.filter(action => action.bulk).map(action => <ActionButton key={action.id} label={`预览${action.label}`}
+            {selected.length > 0 && descriptor.actions.filter(action => action.bulk).map(action => <ListFilterItem key={action.id} kind="action"><ActionButton label={`预览${action.label}`}
               disabled={selected.length > action.limit || rows.isFetching} onAction={async () => {
                 const operationId = crypto.randomUUID(); localStorage.setItem(batchStorage, operationId); setBatchId(operationId);
                 await call("preview-bulk", { operationId, actionId: action.id, targets: selected.map(row => ({ id: row.id, revision: row.revision })),
                   values: {}, definitionRevision: descriptor.definitionRevision }); navigate(routes.transfer);
-              }} />)}
+              }} /></ListFilterItem>)}
           </>} />
         {showMentions && <ListSection title="我的提及"><QueryState loading={mentions.isPending} error={mentions.error} onRetry={mentions.refetch}>
           <Table rowKey="id" dataSource={mentions.data} pagination={false} columns={[{ title: "当前评论", dataIndex: "text" },

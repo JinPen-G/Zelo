@@ -138,4 +138,10 @@ CSV/XLSX导入只新增，使用当前字段模板、显式表头映射和重复
 
 停用不删除六张自有表、评论、批次或原账；存在这些数据时移除检查保留history阻断。正式安装/迁移/卸载沿原Core管理，通用包零Core时没有示例表依赖。
 
+## 正式动作与同事务交接
+
+独立消费者从 `@rental-os/example-records-core/business-components` 取得 `createRecordsBusinessPort<Tx>`，其 `apply` 与 `receipt` 是同一 `BusinessObjectPort` 的正式动作/原结果接点。`@rental-os/platform-core-host/business-components` 的 `createPlatformBusinessExecution` 提供 `run` 和 `join`；已有受控事务使用 `join` 复核原主体、Core、绑定及字段权，不新开嵌套事务。普通页面、导入和批量仍通过 `BusinessComponentsService`，不能直接调用低层参加者绕过扩展版本。
+
+`createRecordsBusinessPort` 的 `audit(tx, StoredReceipt)` 在业务行、原操作回执写入后、同一事务提交前调用。后续正式事件参加者可在宿主明确装配时沿该 `tx` 登记最少引用，同时保留原平台审计；异常使业务和交接一起回滚。`StoredReceipt` 从包主出口发布，含原操作键、操作者、输入指纹和记录当时的版本/快照。回放原键读取已有回执不会重复调用此参加者。记录快照不自动成为可公开事件正文，接收者须重新核当前对象和字段权限。本例尚未装配事件投递，不把审计或站内queued引用当成已投递事件。
+
 类型、静态标准包检查与真实MySQL/浏览器/S3证据分别登记；源码存在不等于实际验收完成。本例不包含真实账号/凭据，不部署外网，也不改变前批四端客户端合同。
