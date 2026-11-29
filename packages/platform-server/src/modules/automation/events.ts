@@ -22,13 +22,29 @@ export interface AutomationReceiptSource<Tx extends AutomationTransaction> {
     nextCursor: string | null;
   }>;
 }
+/** 宿主静态登记的外部订阅持久交接。只写本次原事务引用，不发HTTP、不新开根事务。 */
+export interface AutomationOutboundHandoff<Tx extends AutomationTransaction> {
+  readonly id: string;
+  append(transaction: Tx, event: Readonly<CoreEventEnvelope>, state: PlatformEventState): Promise<void>;
+}
+/** 下游只在同一租户锁/原清理事务读取引用。true表示仍依赖；失败必须保留，禁止外部I/O。 */
+export interface AutomationEventRetention<Tx extends AutomationTransaction> {
+  readonly id: string;
+  retain(transaction: Tx, tenantId: string, eventId: string): Promise<boolean>;
+}
 
 export class AutomationEventHandoff<Tx extends AutomationTransaction = AutomationTransaction> {
   constructor(private readonly registry: CoreEventRegistry,
     private readonly authorities: ReadonlyMap<string, AutomationEventCommitAuthority<Tx>>,
     /** 有界匹配并创建原AsyncJob的参加者，必须与事件处在同一原事务。 */
     private readonly materialize: (transaction: Tx, event: CoreEventEnvelope, version: StoredAutomationRuleVersion,
-      state: PlatformEventState) => Promise<void>, private readonly diagnostics?: PlatformDiagnosticRecorder) {}
+      state: PlatformEventState) => Promise<void>, private readonly diagnostics?: PlatformDiagnosticRecorder,
+    private readonly outbound: readonly AutomationOutboundHandoff<Tx>[] = []) {
+    if (outbound.length > 8 || new Set(outbound.map(item => item.id)).size !== outbound.length
+      || outbound.some(item => !/^[a-z][a-z0-9.-]{0,79}$/u.test(item.id) || typeof item.append !== "function"))
+      throw new Error("automation_outbound_registration_invalid");
+    this.outbound = Object.freeze(outbound.map(item => Object.freeze({ id: item.id, append: item.append.bind(item) })));
+  }
 
   append(transaction: Tx, input: unknown, receiptReference: string | null = null): Promise<{
     id: string; state: PlatformEventState; duplicate: boolean;
@@ -98,6 +114,9 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
       if (rule.trigger.kind === "event" && rule.trigger.coreId === event.coreId && rule.trigger.type === event.type)
         await this.materialize(transaction, event, version, rule.trigger.version === event.version ? state : "unsupported_version");
     }
+    // 接收实际顺序状态；异常传播使业务、事件、规则实例和外部交接全部回滚。
+    // 重复事件在前面返回，不因配置变化给历史事实补订阅。
+    for (const participant of this.outbound) await participant.append(transaction, event, state);
     return { id: event.id, state, duplicate: false };
   }
 

@@ -10,6 +10,7 @@ import type { AutomationQueue } from "./queue";
 import type { AutomationRuleAccess } from "./rules";
 import type { AutomationScheduler } from "./scheduler";
 import type { AutomationWorker } from "./worker";
+import type { AutomationEventRetention } from "./events";
 import { AUTOMATION_POLICY, AUTOMATION_TRANSACTION_OPTIONS, lockAutomationTenant, parseAutomationJson,
   readAutomationExecution, readAutomationVersion, writeAutomationAudit, type AutomationDatabase,
   type AutomationTransaction, type StoredAutomationEvent } from "./store";
@@ -19,7 +20,12 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
     private readonly queue: AutomationQueue<Tx>, private readonly engine: AutomationEngine<Tx>,
     private readonly scheduler: AutomationScheduler<Tx>, private readonly worker: AutomationWorker<Tx>,
     private readonly access: AutomationRuleAccess<Tx>, private readonly eventFields: (transaction: Tx, actor: AutomationActor,
-      event: CoreEventEnvelope) => Promise<readonly string[]>) {}
+      event: CoreEventEnvelope) => Promise<readonly string[]>, private readonly retention: readonly AutomationEventRetention<Tx>[] = []) {
+    if (retention.length > 8 || new Set(retention.map(value => value.id)).size !== retention.length
+      || retention.some(value => !/^[a-z][a-z0-9.-]{0,79}$/u.test(value.id) || typeof value.retain !== "function"))
+      throw new Error("automation_retention_registration_invalid");
+    this.retention = Object.freeze(retention.map(value => Object.freeze({ id: value.id, retain: value.retain.bind(value) })));
+  }
   private run<T>(work: (transaction: Tx, user: SystemUserRow) => Promise<T>): Promise<T> {
     return this.database.$transaction(transaction => this.authority.withCurrent(transaction,
       user => work(transaction, user)), AUTOMATION_TRANSACTION_OPTIONS);
@@ -144,10 +150,22 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
           AND NOT EXISTS (SELECT 1 FROM automation_events c WHERE c.tenantId=v.tenantId
             AND (JSON_UNQUOTE(JSON_EXTRACT(c.envelope,'$.causeEventId'))=v.id OR JSON_UNQUOTE(JSON_EXTRACT(c.envelope,'$.rootEventId'))=v.id) AND c.id<>v.id)
         ORDER BY v.recordedAt,v.id LIMIT 50`;
-      for (const event of events) await transaction.$executeRaw`DELETE FROM automation_events WHERE tenantId=${user.tenantId} AND id=${event.id}`;
+      let deletedEvents = 0, retainedEvents = 0;
+      for (const event of events) {
+        let retained = false;
+        for (const participant of this.retention) {
+          // 读取失败传播并回滚原事务，绝不把失败当成无下游依赖。
+          const required = await participant.retain(transaction, user.tenantId, event.id);
+          if (typeof required !== "boolean") throw new Error("automation_retention_result_invalid");
+          if (required) { retained = true; break; }
+        }
+        if (retained) { retainedEvents++; continue; }
+        deletedEvents += await transaction.$executeRaw`DELETE FROM automation_events WHERE tenantId=${user.tenantId} AND id=${event.id}`;
+      }
       await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.retention.prune", user.tenantId,
-        { executions: jobs.length, events: events.length });
-      return { executions: jobs.length, events: events.length, retentionDays: AUTOMATION_POLICY.retentionDays };
+        { executions: jobs.length, events: deletedEvents, ...(this.retention.length ? { retainedEvents } : {}) });
+      return { executions: jobs.length, events: deletedEvents, retentionDays: AUTOMATION_POLICY.retentionDays,
+        ...(this.retention.length ? { retainedEvents } : {}) };
     });
   }
 }
