@@ -1,5 +1,5 @@
 /** 当前会话范围内的显式关联、冲突处理和每步原结果。身份变化丢弃页面状态，保留隔离的原操作标识。 */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
@@ -14,16 +14,25 @@ function useText() { const { locale } = useLocale(); return (zh: string, en: str
 function useCommand() {
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch(), text = useText();
   const pending = useRef<Promise<unknown> | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const current = () => runtime.currentSessionEpoch() === epoch && runtime.getSession().sessionVerified && canManageCollaboration(runtime.getSession().user);
-  const run = <T,>(action: () => Promise<T>, accept?: (value: T) => void | Promise<void>) => {
+  const lifetime = useRef(0), session = runtime.getSession();
+  const subject = JSON.stringify([session.tenant?.tenantId, session.user?.tenantId, session.user?.id]);
+  useEffect(() => () => { lifetime.current += 1; }, []);
+  const current = () => {
+    const value = runtime.getSession();
+    return runtime.currentSessionEpoch() === epoch && value.sessionVerified && canManageCollaboration(value.user)
+      && JSON.stringify([value.tenant?.tenantId, value.user?.tenantId, value.user?.id]) === subject;
+  };
+  const run = <T,>(action: (assertCurrent: () => void) => Promise<T>, accept?: (value: T) => void | Promise<void>) => {
     if (pending.current) return pending.current;
     if (!current()) return Promise.reject(new Error("session_changed"));
+    const started = lifetime.current, active = () => current() && lifetime.current === started;
+    const assertCurrent = () => { if (!active()) throw new Error("session_changed"); };
     setBusy(true); setError(undefined);
-    const request = action().then(async value => { if (current()) await accept?.(value); return value; })
-      .catch(error => { if (current()) setError(error instanceof Error && error.message === "mapping_input_invalid"
+    const request = action(assertCurrent).then(async value => { assertCurrent(); await accept?.(value); return value; })
+      .catch(error => { if (active()) setError(error instanceof Error && error.message === "mapping_input_invalid"
         ? text("请修正标出的字段；本次尚未提交。", "Correct the marked fields; this request has not been submitted.")
         : text("请求未完成。读取原记录核对后继续。", "The request did not finish. Read the original record before continuing.")); throw error; })
-      .finally(() => { pending.current = null; if (current()) setBusy(false); });
+      .finally(() => { pending.current = null; if (active()) setBusy(false); });
     pending.current = request; return request;
   };
   return { busy, error, run };
@@ -90,9 +99,11 @@ function MappingPanel() {
   }, value => acceptPage(value.applied, previous, value.result));
   const historyMove = (id: string, before: number | undefined, previous: Array<number | undefined>) => command.run(
     () => api.history(id, before), value => { setHistory(value.rows); setHistoryPage({ id, before, previous, next: value.nextRevision }); });
-  const save = async (values: MappingFields) => command.run(async () => {
+  const save = async (values: MappingFields) => command.run(async assertCurrent => {
     if (!navigator.locks) throw new Error("mapping_operation_lock_unavailable");
     return navigator.locks.request(operationKey, { mode: "exclusive" }, async () => {
+      // Web Lock可能排队跨越退出、切身份或页面卸载；真正取得锁后才可保留原键及派发。
+      assertCurrent();
       if (localStorage.getItem(operationKey)) throw new Error("original_operation_pending");
       const { source, target, definition } = references(values), operationId = crypto.randomUUID();
       const parsed = SaveCollaborationMappingSchema.safeParse({ operationId, id: editing?.id, expectedRevision: editing?.revision ?? 0,
