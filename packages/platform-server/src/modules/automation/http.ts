@@ -4,6 +4,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Inject,
 import { AUTOMATION_REQUEST_SCHEMAS, AutomationRuleIdSchema, AutomationExecutionIdSchema, AutomationRuleDisabledSchema,
   automationOpenApiSchema } from "@rental-os/core-contracts/automation/http";
 import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION } from "@rental-os/platform-contracts/automation";
+import { AutomationEventEnvelopeSchema } from "@rental-os/core-contracts/platform-events";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
@@ -129,6 +130,8 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
   const result = structuredClone(document);
   if (result.components.schemas["Automation.RuleDisabled"]) throw new Error("automation_openapi_schema_conflict");
   result.components.schemas["Automation.RuleDisabled"] = automationOpenApiSchema(AutomationRuleDisabledSchema);
+  if (result.components.schemas["Automation.EventEnvelope"]) throw new Error("automation_openapi_schema_conflict");
+  result.components.schemas["Automation.EventEnvelope"] = automationOpenApiSchema(AutomationEventEnvelopeSchema);
   for (const [name, schema] of Object.entries(AUTOMATION_REQUEST_SCHEMAS)) {
     const key = `Automation.${name}`;
     if (result.components.schemas[key]) throw new Error("automation_openapi_schema_conflict");

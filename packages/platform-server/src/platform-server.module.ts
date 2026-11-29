@@ -113,7 +113,7 @@ export class PlatformServerModule {
   static register<Dependencies extends unknown[]>(options: { imports?: ModuleMetadata["imports"]; inject?: FactoryProvider["inject"];
     useFactory: (...args: Dependencies) => PlatformDatabase | Promise<PlatformDatabase>;
     /** 受控源码显式装配；自助开关还须经营配置明确启用，默认不开放生产收费。 */
-    commerce?: { allowSelfService: boolean; allowLocalHttp: boolean;
+    commerce?: { allowSelfService: boolean; allowLocalHttp: boolean; events?: boolean;
       usageAuthorities?: readonly CommerceUsageAuthority[]; serviceIdentityAuthorities?: readonly CommerceServiceIdentityAuthority[] };
     coreHttp?: RegisteredCoreHttpAccess;
     /** 受控宿主源码提供的 Core 页面偏好范围；不从请求或任意客户端 scope 建登记。 */

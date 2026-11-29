@@ -3,7 +3,8 @@
 import { ForbiddenException } from "@nestjs/common";
 import type { AutomationActionInvocation, AutomationActionOutcome, AutomationActor, CoreAutomationActionParticipant,
   CoreAutomationRegistry, AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
-import { parseCoreEventValues, type CoreEventEnvelope, type CoreEventRegistry } from "@rental-os/core-contracts/events";
+import { parseCoreEventValues } from "@rental-os/core-contracts/events";
+import { automationEventSourceKey, isPlatformEvent, type AutomationEventEnvelope, type AutomationEventRegistry } from "@rental-os/core-contracts/platform-events";
 import type { AutomationExecutionReason, AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
 import { deliverAutomationNotification, readAutomationNotificationResult } from "../notifications/automation-notification";
@@ -16,11 +17,11 @@ export interface AutomationExecutionAuthority<Tx extends AutomationTransaction> 
   /** 事务必须是原动作的事务，不能在这里另开根事务。 */
   withDelegate<T>(transaction: Tx, actor: AutomationActor, work: () => Promise<T>): Promise<T>;
   /** 按本次用途复核原对象/字段读权；原结果观察不借道新业务准入，也不复用旧授权。 */
-  eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
+  eventFields(transaction: Tx, actor: AutomationActor, event: AutomationEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
 }
 export class AutomationEngine<Tx extends AutomationTransaction = AutomationTransaction> {
   private readonly participants: ReadonlyMap<string, CoreAutomationActionParticipant<Tx>>;
-  constructor(private readonly queue: AutomationQueue<Tx>, private readonly events: CoreEventRegistry,
+  constructor(private readonly queue: AutomationQueue<Tx>, private readonly events: AutomationEventRegistry,
     private readonly actions: CoreAutomationRegistry, participants: readonly CoreAutomationActionParticipant<Tx>[],
     private readonly authority: AutomationExecutionAuthority<Tx>, private readonly diagnostics?: PlatformDiagnosticRecorder) {
     const entries = new Map<string, CoreAutomationActionParticipant<Tx>>();
@@ -56,9 +57,9 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
     return { tenantId: loaded.execution.tenantId, userId: loaded.version.delegateUserId, audience: "operator" };
   }
   private async visibleEvent(transaction: Tx, loaded: LoadedAutomationExecution,
-    purpose: AutomationObservationPurpose = "business"): Promise<CoreEventEnvelope | null> {
+    purpose: AutomationObservationPurpose = "business"): Promise<AutomationEventEnvelope | null> {
     if (!loaded.event) return null;
-    const event = loaded.event, definition = this.events.resolve(event.coreId, event.type, event.version);
+    const event = loaded.event, definition = this.events.resolve(automationEventSourceKey(event), event.type, event.version);
     if (!definition) throw new Error("automation_event_version_unavailable");
     const allowed = await this.authority.eventFields(transaction, this.actor(loaded), event, purpose);
     if (!Array.isArray(allowed) || allowed.length > 32 || new Set(allowed).size !== allowed.length
@@ -68,12 +69,13 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
     return { ...event, payload };
   }
   private invocation(loaded: LoadedAutomationExecution, event = loaded.event): AutomationActionInvocation {
+    if (event && isPlatformEvent(event)) throw new ForbiddenException("平台经营事件不授予Core动作执行权");
     return { actor: this.actor(loaded), actionKey: loaded.execution.actionKey, executionId: loaded.execution.id,
       ruleId: loaded.execution.ruleId, ruleVersion: loaded.execution.ruleVersion, ruleHash: loaded.version.definitionHash,
       actionVersion: loaded.definition.action.kind === "core" ? loaded.definition.action.version : 1,
       input: automationActionInput(loaded.definition, event, this.actions), event, attempt: loaded.execution.attempt };
   }
-  private condition(loaded: LoadedAutomationExecution, event: CoreEventEnvelope | null): boolean {
+  private condition(loaded: LoadedAutomationExecution, event: AutomationEventEnvelope | null): boolean {
     if (loaded.definition.conditions.some(condition => !event || !Object.hasOwn(event.payload, condition.field)))
       throw new ForbiddenException("规则所需事件字段已不可读");
     return automationConditionsMatch(loaded.definition, event);

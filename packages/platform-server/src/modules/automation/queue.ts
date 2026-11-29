@@ -2,7 +2,7 @@
  * dispatch标记持久化后只核原动作；过期claim、重启和失应答都不产生第二次派发。 */
 import { randomBytes, randomUUID } from "node:crypto";
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition } from "@rental-os/core-contracts/automation";
-import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import { AutomationEventEnvelopeSchema, isPlatformEvent, type AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { PlatformEventState } from "@rental-os/platform-contracts/events";
 import type { AutomationExecutionReason, AutomationExecutionState } from "@rental-os/platform-contracts/automation";
@@ -13,7 +13,7 @@ import { AUTOMATION_POLICY, AUTOMATION_TRANSACTION_OPTIONS, lockAutomationTenant
 export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransaction> {
   constructor(readonly database: AutomationDatabase<Tx>) {}
 
-  async materializeEvent(transaction: Tx, event: CoreEventEnvelope, version: StoredAutomationRuleVersion, state: PlatformEventState): Promise<void> {
+  async materializeEvent(transaction: Tx, event: AutomationEventEnvelope, version: StoredAutomationRuleVersion, state: PlatformEventState): Promise<void> {
     const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
     const reason: AutomationExecutionReason = state === "late" ? "late_event" : state === "sequence_gap" ? "sequence_gap"
       : state === "unsupported_version" ? "unsupported_version" : event.depth >= definition.limits.maxDepth ? "loop_limit" : "event_received";
@@ -22,15 +22,22 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
       SELECT e.id FROM automation_executions e JOIN automation_events v ON v.tenantId=e.tenantId AND v.id=e.eventId
       WHERE e.tenantId=${event.tenantId} AND e.ruleId=${version.ruleId}
         AND JSON_UNQUOTE(JSON_EXTRACT(v.envelope,'$.rootEventId'))=${event.rootEventId} LIMIT 1`;
-    await this.enqueue(transaction, version, { eventId: event.id, scheduledFor: null,
+    await this.enqueueInTransaction(transaction, version, { eventId: event.id, scheduledFor: null,
       triggerKey: requestFingerprint({ eventId: event.id, request: "original" }),
-      reason: repeated.length ? "loop_limit" : reason, state: !repeated.length && reason === "event_received" ? "queued" : "manual" });
+      reason: repeated.length ? "loop_limit" : reason, state: !repeated.length && reason === "event_received" ? "queued" : "manual" }, !isPlatformEvent(event));
   }
 
   async enqueue(transaction: Tx, version: StoredAutomationRuleVersion,
     input: { triggerKey: string; eventId: string | null; scheduledFor: Date | null;
       reason: AutomationExecutionReason; state: AutomationExecutionState }): Promise<string> {
-    await lockAutomationTenant(transaction, version.tenantId);
+    return this.enqueueInTransaction(transaction, version, input, true);
+  }
+
+  /** 只有已由事件权威确认的原平台事实可在冻结租户登记；普通显式入队始终要求active。 */
+  private async enqueueInTransaction(transaction: Tx, version: StoredAutomationRuleVersion,
+    input: { triggerKey: string; eventId: string | null; scheduledFor: Date | null;
+      reason: AutomationExecutionReason; state: AutomationExecutionState }, requireActive: boolean): Promise<string> {
+    await lockAutomationTenant(transaction, version.tenantId, requireActive);
     const existing = await transaction.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM automation_executions WHERE tenantId=${version.tenantId} AND ruleId=${version.ruleId}
         AND ruleVersion=${version.version} AND triggerKey=${input.triggerKey}`;
@@ -130,12 +137,12 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
       const version = await readAutomationVersion(transaction, execution.tenantId, execution.ruleId, execution.ruleVersion);
       const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
       if (requestFingerprint(definition) !== version.definitionHash) throw new Error("automation_rule_integrity_invalid");
-      let event: CoreEventEnvelope | null = null;
+      let event: AutomationEventEnvelope | null = null;
       if (execution.eventId) {
         const rows = await transaction.$queryRaw<StoredAutomationEvent[]>`
           SELECT * FROM automation_events WHERE tenantId=${execution.tenantId} AND id=${execution.eventId}`;
         if (rows.length !== 1) throw new Error("automation_event_missing");
-        event = CoreEventEnvelopeSchema.parse(parseAutomationJson(rows[0].envelope));
+        event = AutomationEventEnvelopeSchema.parse(parseAutomationJson(rows[0].envelope));
         if (requestFingerprint(event) !== rows[0].fingerprint) throw new Error("automation_event_integrity_invalid");
       }
       return { execution, definition, version, event };

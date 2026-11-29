@@ -9,6 +9,10 @@
 - [公共SettingsPage](../../packages/platform-admin/src/SettingsPage.tsx)调用本人资料、账户主题色、租户名称和品牌名 API。租户本人资料页只编辑名称，SaaS“租户管理”还提供后台简称。保存等待原 Promise，租户外观携带原 `expectedRevision`，本人资料、账户主题与租户名称使用草稿同步保护。后台读取保留草稿，明确重新读取才放弃草稿。设置保存显式禁止401后刷新重发；失败保留草稿，重新读取原设置核对后再保存。菜单隐藏不能替代服务端授权。
 - [Vite配置](vite.config.ts)复用公共适配与原环境白名单。开发端口5176，API代理使用原配置，Core代码不决定代理或读取秘密。
 
+## 商业运营
+
+默认公共 App 同时显式选择[商业运营页面](../../packages/platform-admin/src/features/commerce/index.ts)。SaaS“商业运营”维护不可变沙箱目录、经营者专用配置及目标租户原账；租户“套餐与账单”展示原套餐、席位、用量、预览和原付款结果，路径 `/platform/commerce`。原年费“版本与订阅”仍保持独立。登录页的“申请开通或恢复原申请”进入匿名 `/onboarding`；自助是否开放还须由服务端部署开关和经营配置共同决定。办理步骤、角色权限与付款边界见[经营服务说明](../../packages/platform-server/src/modules/commerce/README.md)。这些入口不依赖 AI 选装。
+
 ## 选装公共 AI 管理
 
 如果 API 已在同一部署选择[公共 AI 管理](../platform-api/README.md#选装公共-ai-管理)，在 Web 组合安装同源的公共 AI 后台源码包 `0.3.0`，执行 `npm run build:ai -w @rental-os/platform-admin-app`。产物在 `dist-ai`。原应用、会话、路由及视觉规范保持，通过已有 `/platform/ai` 权限入口提供原模型、费率、预算和额度页面；页面启用不会授予权限。默认 `build` 不需要安装 AI 源码包。[选装接点](src/start-ai.tsx)

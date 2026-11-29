@@ -10,6 +10,7 @@
     "*": {
       "collaboration": ["dist/collaboration.d.ts"],
       "collaboration/http": ["dist/collaboration-http.d.ts"],
+      "platform-events": ["dist/platform-events.d.ts"],
       "events": ["dist/events.d.ts"],
       "automation": ["dist/automation.d.ts"],
       "automation/http": ["dist/automation-http.d.ts"],
@@ -72,6 +73,7 @@
   "exports": {
     "./collaboration": { "types": "./dist/collaboration.d.ts", "default": "./dist/collaboration.js" },
     "./collaboration/http": { "types": "./dist/collaboration-http.d.ts", "default": "./dist/collaboration-http.js" },
+    "./platform-events": { "types": "./dist/platform-events.d.ts", "default": "./dist/platform-events.js" },
     "./automation/http": { "types": "./dist/automation-http.d.ts", "default": "./dist/automation-http.js" },
     "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
     "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },

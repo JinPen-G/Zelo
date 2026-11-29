@@ -3,4 +3,5 @@ export * from "./commerce-runtime";
 export * from "./commerce-policy";
 export * from "./commerce-seats";
 export * from "./commerce-usage";
+export * from "./commerce-events";
 export type { CommerceDatabase, CommerceTransaction, CommerceSql } from "./commerce-store";

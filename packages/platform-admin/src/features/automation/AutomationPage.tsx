@@ -186,7 +186,7 @@ function Overview() {
         { title: text("尝试", "Attempts"), render: (_, row) => `${row.attempt}/${row.maxAttempts}` },
         { title: text("操作", "Action"), render: (_, row) => <Button type="link" onClick={() => navigate(executionPath(row.id))}>{text("查看详情", "View details")}</Button> }]} />}
       {view === "events" && <Table<PlatformEventSummary> rowKey="id" dataSource={events.data?.rows ?? []} pagination={false} columns={[
-        { title: text("事件", "Event"), render: (_, row) => `${row.coreId} · ${row.type} v${row.version}` },
+        { title: text("事件", "Event"), render: (_, row) => `${row.sourceKind === "platform" ? `Platform / ${row.source}` : row.coreId} · ${row.type} v${row.version}` },
         { title: text("对象与版本", "Object and version"), render: (_, row) => `${row.objectType} · ${row.objectId} · ${row.objectVersion}` },
         { title: text("状态", "State"), render: (_, row) => ({ recorded: text("已登记", "Recorded"), late: text("迟到", "Late"), sequence_gap: text("序号缺失", "Sequence gap"), unsupported_version: text("版本不兼容", "Unsupported version") })[row.state] },
         { title: text("发生时间", "Occurred"), dataIndex: "occurredAt" }, { title: text("关联标识", "Correlation"), render: (_, row) => <p className={styles.value}>{row.id}<br />{row.rootEventId}</p> }]} />}

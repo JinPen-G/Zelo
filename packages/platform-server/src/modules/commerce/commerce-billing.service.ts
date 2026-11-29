@@ -11,6 +11,7 @@ import { commerceMoney, commerceOperationKey, quoteCommerceChange, type Commerce
 import { CommerceSeats } from "./commerce-seats";
 import { commerceJson, invoiceQuote, readCommercePlan, type CommerceTransaction, type StoredCommerceInvoice } from "./commerce-store";
 import type { CommerceUsage } from "./commerce-usage";
+import type { CommerceEvents } from "./commerce-events";
 
 export interface StoredCommercePayment {
   id: string; tenantId: string; invoiceId: string; operationKey: string; requestHash: string; method: "manual" | "stripe_test";
@@ -42,7 +43,7 @@ const scope = (operator: boolean, write = false) => operator ? "operator" as con
 
 export class CommerceBillingService {
   constructor(readonly access: CommerceAccess, private readonly subscriptions: SubscriptionService,
-    private readonly seats: CommerceSeats, private readonly usage: CommerceUsage) {}
+    private readonly seats: CommerceSeats, private readonly usage: CommerceUsage, readonly events?: CommerceEvents) {}
 
   async lockedInvoice(tx: CommerceTransaction, tenantId: string, id: string) {
     const row = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices WHERE tenantId = ${tenantId} AND id = ${id} FOR UPDATE`)[0];
@@ -128,8 +129,10 @@ export class CommerceBillingService {
           const plan = quote.targetPlanVersionId ? await readCommercePlan(tx, quote.targetPlanVersionId) : null;
           const eventId = await this.subscriptions.applyCommerceInTransaction(tx, tenantId, { quote, plan, originalId: id, operator: actor.id });
           await tx.$executeRaw`UPDATE commerce_invoices SET state = 'applied', appliedAt = NOW(3), subscriptionEventId = ${eventId} WHERE id = ${id}`;
+          await this.events?.append(tx, tenantId, "commerce.subscription.changed", eventId);
         }
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.created", detail: { invoiceId: id, quoteDigest: quote.digest } } });
+        await this.events?.append(tx, tenantId, "commerce.invoice.created", id);
         return id;
       });
       return await this.invoice(tenantId, id, operator);
@@ -211,6 +214,7 @@ export class CommerceBillingService {
     }
     const event = await this.subscriptions.applyCommerceInTransaction(tx, row.tenantId, { quote, plan, originalId: row.id, operator });
     await tx.$executeRaw`UPDATE commerce_invoices SET state = 'applied', paidAt = COALESCE(paidAt, NOW(3)), appliedAt = NOW(3), subscriptionEventId = ${event} WHERE id = ${row.id}`;
+    await this.events?.append(tx, row.tenantId, "commerce.subscription.changed", event);
   }
 
   /** 已到账但原依据失效的款项，只经新的明确预览应用；旧报价及付款不重写、不重复入账。 */
@@ -255,6 +259,7 @@ export class CommerceBillingService {
           appliedAt = ${quote ? new Date() : null}, subscriptionEventId = ${event} WHERE id = ${id} AND tenantId = ${tenantId}`;
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.resolved",
           detail: { invoiceId: id, kind: input.kind, reason: input.reason, quoteDigest: quote?.digest ?? null } } });
+        if (event) await this.events?.append(tx, tenantId, "commerce.subscription.changed", event);
       });
       return await this.invoice(tenantId, id, true);
     } catch (error) { if (wrote && !(error instanceof BadRequestException || error instanceof ConflictException)) throw commerceUnknown(); throw error; }
@@ -286,6 +291,7 @@ export class CommerceBillingService {
         await this.applyPaidInTransaction(tx, row, actor.id);
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.payment.manual_confirmed",
           detail: { invoiceId, paymentId: id, amountMinor: String(row.amountMinor), currency: row.currency, reason: input.reason } } });
+        await this.events?.append(tx, tenantId, "commerce.payment.confirmed", id);
       });
       return await this.invoice(tenantId, invoiceId, true);
     } catch (error) {

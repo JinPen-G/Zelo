@@ -85,7 +85,7 @@ export class CommerceStripeTestTransport implements CommerceStripeTransport {
   }
   async create(config: CommerceConfigRuntime, input: CommerceStripePaymentInput) {
     if (BigInt(input.amount.amountMinor) < 50n) throw new BadRequestException("Stripe美元测试付款最小50美分；更小差额须用明确人工办理政策");
-    const binding = this.bind(input, config), success = new URL("/platform/commerce", config.publicBaseUrl), cancel = new URL(success);
+    const binding = this.bind(input, config), success = new URL(`/platform/commerce/invoices/${encodeURIComponent(input.invoiceId)}`, config.publicBaseUrl), cancel = new URL(success);
     success.searchParams.set("invoice", input.invoiceId); cancel.searchParams.set("invoice", input.invoiceId);
     const form = new URLSearchParams({ mode: "payment", "payment_method_types[0]": "card", client_reference_id: input.id,
       success_url: success.toString(), cancel_url: cancel.toString(),

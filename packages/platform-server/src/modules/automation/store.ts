@@ -1,6 +1,6 @@
 /** 自动化沿唯一数据库与原 AsyncJob 保存状态/尝试/结果。新表只持有事件、不可变规则和领取/原键关联。
  * 所有SQL均为固定参数化语句；不得把此事务端口暴露给HTTP或用内存台账回退。 */
-import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import type { AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import type { AutomationRuleDefinition } from "@rental-os/core-contracts/automation";
 import type { AutomationExecutionReason, AutomationExecutionState } from "@rental-os/platform-contracts/automation";
 import type { PlatformEventState } from "@rental-os/platform-contracts/events";
@@ -39,7 +39,7 @@ export interface StoredAutomationExecution {
 export interface AutomationClaim { execution: StoredAutomationExecution; token: string; fence: number; recovery: boolean }
 export interface LoadedAutomationExecution {
   execution: StoredAutomationExecution; definition: AutomationRuleDefinition;
-  version: StoredAutomationRuleVersion; event: CoreEventEnvelope | null;
+  version: StoredAutomationRuleVersion; event: AutomationEventEnvelope | null;
 }
 export const AUTOMATION_JOB_TYPE = "automation.execute";
 export const AUTOMATION_TRANSACTION_OPTIONS = Object.freeze({ isolationLevel: "ReadCommitted" as const, maxWait: 2000, timeout: 10000 });
@@ -53,11 +53,11 @@ export function assertAutomationTransaction(transaction: AutomationTransaction):
 export function parseAutomationJson<T>(value: unknown): T {
   return (typeof value === "string" ? JSON.parse(value) : structuredClone(value)) as T;
 }
-export async function lockAutomationTenant(transaction: AutomationTransaction, tenantId: string): Promise<void> {
+export async function lockAutomationTenant(transaction: AutomationTransaction, tenantId: string, requireActive = true): Promise<void> {
   assertAutomationTransaction(transaction);
   const rows = await transaction.$queryRaw<Array<{ id: string; status: string }>>`
     SELECT id,status FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
-  if (rows.length !== 1 || rows[0].status.toLowerCase() !== "active") throw new Error("automation_tenant_unavailable");
+  if (rows.length !== 1 || requireActive && rows[0].status.toLowerCase() !== "active") throw new Error("automation_tenant_unavailable");
   await transaction.$executeRaw`INSERT IGNORE INTO automation_tenants (tenantId,lastClaimedAt,paused)
     VALUES (${tenantId},'1970-01-01 00:00:01.000',FALSE)`;
 }

@@ -15,6 +15,7 @@ import { CommerceConfigService } from "./commerce-config.service";
 import { commerceOperationKey } from "./commerce-policy";
 import { readCommercePlan, type CommerceDatabase, type CommerceSql, type StoredCommerceOnboarding } from "./commerce-store";
 import { commerceUnknown } from "./commerce-access";
+import type { CommerceEvents } from "./commerce-events";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const validSecret = (value: string) => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value);
@@ -27,7 +28,7 @@ type SendMail = (connection: SmtpConnection, message: SmtpMessage) => Promise<{ 
 export class CommerceOnboardingService {
   private readonly accounts: PlatformManagementRepository;
   constructor(private readonly database: CommerceDatabase & SqlRateLimitStore, private readonly configs: CommerceConfigService,
-    private readonly subscriptions: SubscriptionService, private readonly send: SendMail = runSmtp) {
+    private readonly subscriptions: SubscriptionService, private readonly send: SendMail = runSmtp, private readonly events?: CommerceEvents) {
     this.accounts = new PlatformManagementRepository(database);
   }
 
@@ -61,10 +62,11 @@ export class CommerceOnboardingService {
   async availability() {
     return this.database.$transaction(async tx => {
       const config = await this.configs.active(tx);
+      const security = await readPlatformSecurityBaseline(tx), minPasswordLength = Math.max(8, security.passwordPolicy.minLength);
       const enabled = this.configs.deployment.allowSelfService && !!config?.selfService;
-      if (!enabled) return { enabled: false, plans: [] };
+      if (!enabled) return { enabled: false, plans: [], minPasswordLength };
       const plans = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_plan_versions WHERE retiredAt IS NULL ORDER BY planCode, version DESC LIMIT 100`;
-      return { enabled: true, plans: await Promise.all(plans.map(row => readCommercePlan(tx, row.id))) };
+      return { enabled: true, plans: await Promise.all(plans.map(row => readCommercePlan(tx, row.id))), minPasswordLength };
     });
   }
 
@@ -75,7 +77,8 @@ export class CommerceOnboardingService {
     const emailAttempts = await consumeRateLimitBucket(this.database, { code: "commerce_onboarding_email", windowSeconds: 3600 },
       hashRateLimitScope(email), Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
     if (emailAttempts > 5) throw new HttpException("该邮箱申请过于频繁，请使用原申请核对", 429);
-    if (!/^[a-z][a-z0-9-]{2,63}$/u.test(tenantCode) || tenantCode === "platform") throw new BadRequestException("租户编码须为3–64位小写字母、数字或连字符，不能使用保留编码");
+    // 与原租户登录入口的32位上限一致，不能建立无法按原登录别名定位的自助账号。
+    if (!/^[a-z][a-z0-9-]{2,31}$/u.test(tenantCode) || tenantCode === "platform") throw new BadRequestException("租户编码须为3–32位小写字母、数字或连字符，不能使用保留编码");
     if (![input.tenantName, input.displayName].every(value => typeof value === "string" && value.trim() && !/[\r\n\0]/u.test(value))
       || input.tenantName.length > 120 || input.displayName.length > 100) throw new BadRequestException("租户名称或姓名无效");
     const clean = { email, tenantCode, tenantName: input.tenantName.trim(), displayName: input.displayName.trim(), planVersionId: input.planVersionId };
@@ -194,10 +197,12 @@ export class CommerceOnboardingService {
           price: { currency: "USD", minorUnit: 2, amountMinor: "0" }, taxInclusive: plan.policy.taxInclusive,
           quotedAt: at.toISOString(), expiresAt: end.toISOString(), overLimit: [], pendingItems: [], digest: "" };
         quote.digest = requestFingerprint({ ...quote, digest: undefined });
-        await this.subscriptions.applyCommerceInTransaction(tx, created.tenantId, { quote, plan, originalId: row.id, operator: created.adminId, trial: true });
+        const subscriptionEventId = await this.subscriptions.applyCommerceInTransaction(tx, created.tenantId, { quote, plan, originalId: row.id, operator: created.adminId, trial: true });
         await tx.$executeRaw`UPDATE commerce_onboardings SET state = 'completed', verificationCiphertext = NULL, tenantId = ${created.tenantId}, userId = ${created.adminId}, completedAt = NOW(3) WHERE id = ${row.id} AND state = 'verified'`;
         await tx.operationLog.create({ data: { tenantId: created.tenantId, userId: created.adminId, action: "commerce.onboarding.completed",
           detail: { originalId: row.id, planVersionId: plan.id, emailVerified: true } } });
+        await this.events?.append(tx, created.tenantId, "commerce.subscription.changed", subscriptionEventId);
+        await this.events?.append(tx, created.tenantId, "commerce.onboarding.completed", row.id);
         return this.view((await this.original(tx, row.operationKey))!);
       }, { isolationLevel: "Serializable" });
     } catch (error) {

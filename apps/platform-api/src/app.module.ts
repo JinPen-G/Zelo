@@ -16,9 +16,10 @@ import { PlatformIdentityRepository } from "@rental-os/platform-server/identity"
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
 import type { PublicDatabaseTransaction } from "./database";
-import { createPlatformCollaboration, PlatformCollaborationModule, createPlatformCollaborationOpenApi,
+import { createPlatformCollaboration, createCollaborationRetention, PlatformCollaborationModule, createPlatformCollaborationOpenApi,
   withPlatformCollaborationHttpAccess, type CollaborationCoreParticipants } from "@rental-os/platform-server/collaboration";
 import type { PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
+import { PLATFORM_COMMERCE, type PlatformCommerceRuntime } from "@rental-os/platform-server/commerce";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -53,7 +54,7 @@ function platformServer(contribution?: PlatformHostContribution) {
   const document = createOpenApi();
   return PlatformServerModule.register({ imports: [PlatformDatabaseModule, publicCoreModule, publicCorePackagesModule, PlatformLifecycleModule],
     inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => database,
-    commerce: { allowSelfService: process.env.PLATFORM_COMMERCE_SELF_SERVICE === "true", allowLocalHttp: process.env.NODE_ENV !== "production" },
+    commerce: { allowSelfService: process.env.PLATFORM_COMMERCE_SELF_SERVICE === "true", allowLocalHttp: process.env.NODE_ENV !== "production", events: true },
     integrationBusiness: publicIntegrationBusiness,
     guardProvider: { provide: "public.request-guard", inject: [PlatformAuthGuard, PlatformApplicationLifecycle],
       useFactory: (guard: PlatformAuthGuard, lifecycle: PlatformApplicationLifecycle) => ({
@@ -69,15 +70,19 @@ function platformServer(contribution?: PlatformHostContribution) {
 
 const lifecycle = { provide: APP_INTERCEPTOR, useExisting: PlatformApplicationLifecycle };
 const diagnostics = publicDiagnostics(PlatformLifecycleModule, false, AUTOMATION_DIAGNOSTIC_OPERATIONS);
-function automation(diagnosticBridge: PlatformHostDiagnostics, contribution?: PlatformHostContribution["automation"]) {
-  return PlatformAutomationModule.register({ imports: [PlatformDatabaseModule, diagnosticBridge.runtime, ...(contribution?.imports ?? [])],
-    provider: { provide: "public.automation", inject: [PlatformDatabaseClient, diagnosticBridge.recorderToken, ...(contribution?.inject ?? [])],
-      useFactory: (database: PlatformDatabaseClient, recorder: PlatformDiagnosticRecorder, ...dependencies: unknown[]) => {
+function automation(diagnosticBridge: PlatformHostDiagnostics, platform: DynamicModule, contribution?: PlatformHostContribution["automation"]) {
+  return PlatformAutomationModule.register({ imports: [platform, PlatformDatabaseModule, diagnosticBridge.runtime, ...(contribution?.imports ?? [])],
+    provider: { provide: "public.automation", inject: [PlatformDatabaseClient, diagnosticBridge.recorderToken, PLATFORM_COMMERCE, ...(contribution?.inject ?? [])],
+      useFactory: (database: PlatformDatabaseClient, recorder: PlatformDiagnosticRecorder, commerce: PlatformCommerceRuntime, ...dependencies: unknown[]) => {
         const identities = new PlatformIdentityRepository(database);
         const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
           { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
-        return createPlatformAutomation({ database, identities, principals, diagnostics: recorder,
-          cores: contribution?.useFactory(...dependencies), worker: contribution?.worker });
+        const retention = createCollaborationRetention<PublicDatabaseTransaction>();
+        const runtime = createPlatformAutomation({ database, identities, principals, diagnostics: recorder,
+          executionRetention: [retention.execution], eventRetention: [retention.event],
+          cores: contribution?.useFactory(...dependencies), platform: commerce.events.participants(), worker: contribution?.worker });
+        commerce.events.attach(runtime.handoff);
+        return runtime;
       } } });
 }
 
@@ -91,8 +96,9 @@ function collaboration(selectedAutomation: DynamicModule, contribution?: Platfor
         return createPlatformCollaboration({ database, principals, automation: runtime, cores: contribution?.useFactory(...dependencies) });
       } } });
 }
-const defaultAutomation = automation(diagnostics.bridge);
-@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http, defaultAutomation,
+const defaultPlatform = platformServer();
+const defaultAutomation = automation(diagnostics.bridge, defaultPlatform);
+@Module({ imports: [PlatformLifecycleModule, defaultPlatform, diagnostics.runtime, diagnostics.http, defaultAutomation,
   collaboration(defaultAutomation)], providers: [lifecycle] })
 export class PlatformAppModule {}
 
@@ -102,7 +108,7 @@ class SelectedPlatformAppModule {}
 export function createSelectedPlatformAppModule(contribution: PlatformHostContribution): DynamicModule {
   const platform = platformServer(contribution);
   const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS, ...(contribution.diagnosticOperations ?? [])]);
-  const selectedAutomation = automation(selectedDiagnostics.bridge, contribution.automation);
+  const selectedAutomation = automation(selectedDiagnostics.bridge, platform, contribution.automation);
   return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
     selectedAutomation, collaboration(selectedAutomation, contribution.collaboration),
     ...contribution.modules(platform, selectedDiagnostics.bridge, { runtime: selectedAutomation, token: PLATFORM_AUTOMATION })],
