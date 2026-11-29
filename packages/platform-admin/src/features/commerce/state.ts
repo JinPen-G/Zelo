@@ -1,5 +1,6 @@
 /** 页面命令围栏及非敏感原键。浏览器记录只定位原服务端结果，不赋权、不证明提交或回滚。 */
 import { useEffect, useRef, useState } from "react";
+import type { PublishCommercePlanRequest } from "@rental-os/platform-contracts/commerce";
 import { useAdminRuntime } from "../../runtime";
 import { useLocale } from "../../app/locale";
 import { canReadCommerce, canWriteCommerce } from "./client";
@@ -12,8 +13,8 @@ export function useCommerceText() {
 export function commerceError(error: unknown, english = false) {
   const response = (error as { response?: { status?: number; data?: { message?: unknown; code?: string } } })?.response;
   if (response?.data?.code === "commerce_result_unknown" || !response || response.status! >= 500)
-    return english ? "The outcome is unconfirmed. Check the original record; do not submit another payment or refund."
-      : "结果尚未确认，请核对原记录，不要另建付款或退款。";
+    return english ? "The outcome is unconfirmed. Read the original record before submitting anything again."
+      : "结果尚未确认，请先读取原记录，暂勿重复提交。";
   if (response.data?.code === "commerce_onboarding_not_created") return english
     ? "No application was created. Correct the form or choose an available plan."
     : typeof response.data.message === "string" ? response.data.message : "申请尚未创建，请修改表单或选择当前套餐。";
@@ -78,4 +79,40 @@ export function useCommerceOriginalKey(tenantId: string, slot: string) {
     }
   };
   return { saved, storageUnavailable, begin, original, observed, submit };
+}
+
+/** 发布前保存完整非敏感候选。浏览器锁只串行化跨标签的恢复记录，不替代服务端版本唯一约束。 */
+export function useCommercePublication() {
+  const runtime = useAdminRuntime(), user = runtime.getSession().user;
+  const key = JSON.stringify(["commerce-publication-v1", user?.tenantId, user?.id]);
+  const [saved, setSaved] = useState<PublishCommercePlanRequest>(), [ready, setReady] = useState(false), [unavailable, setUnavailable] = useState(false);
+  const read = (): PublishCommercePlanRequest | undefined => {
+    const raw = localStorage.getItem(key); if (raw === null) return undefined;
+    if (raw.length > 30000) throw new Error("commerce_publication_invalid");
+    const value = JSON.parse(raw) as PublishCommercePlanRequest;
+    if (!value || typeof value.planCode !== "string" || !Number.isSafeInteger(value.version) || typeof value.name !== "string"
+      || !value.policy || value.policy.price?.currency !== "USD" || typeof value.policy.price.amountMinor !== "string"
+      || !Array.isArray(value.policy.features) || value.policy.features.some(item => typeof item !== "string") || !Array.isArray(value.policy.usage))
+      throw new Error("commerce_publication_invalid");
+    return value;
+  };
+  useEffect(() => {
+    const sync = () => { try { setSaved(read()); setUnavailable(!navigator.locks); } catch { setUnavailable(true); } setReady(true); };
+    sync(); window.addEventListener("storage", sync); return () => window.removeEventListener("storage", sync);
+  }, [key]);
+  const begin = async (candidate: PublishCommercePlanRequest) => {
+    if (!navigator.locks) throw new Error("commerce_publication_storage_unavailable");
+    await navigator.locks.request(key, () => {
+      const previous = read(); if (previous) { setSaved(previous); throw new Error("commerce_original_requires_read"); }
+      localStorage.setItem(key, JSON.stringify(candidate)); setSaved(candidate);
+    });
+  };
+  const observed = async (expected: PublishCommercePlanRequest) => {
+    if (!navigator.locks) throw new Error("commerce_publication_storage_unavailable");
+    await navigator.locks.request(key, () => {
+      if (JSON.stringify(read()) === JSON.stringify(expected)) localStorage.removeItem(key);
+      setSaved(read());
+    });
+  };
+  return { saved, ready, unavailable, begin, observed };
 }

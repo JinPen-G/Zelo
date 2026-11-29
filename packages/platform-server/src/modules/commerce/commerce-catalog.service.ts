@@ -1,6 +1,6 @@
 /** 目录发布只追加不可变版本；停止新办理保留原订阅/账单。没有默认套餐发布副作用。 */
 import { ConflictException, NotFoundException } from "@nestjs/common";
-import type { PublishCommercePlanRequest } from "@rental-os/platform-contracts/commerce";
+import type { CommercePlanObservation, PublishCommercePlanRequest } from "@rental-os/platform-contracts/commerce";
 import { randomUUID } from "node:crypto";
 import { CommerceAccess } from "./commerce-access";
 import { commercePlanDigest, validateCommercePlan } from "./commerce-policy";
@@ -17,6 +17,20 @@ export class CommerceCatalogService {
       return rows.map(projectCommercePlan);
     });
     await this.access.check(operator ? "operator" : "tenant_read");
+    return result;
+  }
+
+  /** 单独读取原不可变版本，不受目录列表上限或停用状态影响；读取不补发发布。 */
+  async observePublication(input: PublishCommercePlanRequest): Promise<CommercePlanObservation> {
+    const clean = validateCommercePlan(input), digest = commercePlanDigest(clean);
+    const result = await this.access.run("operator", undefined, async tx => {
+      const rows = await tx.$queryRaw<StoredCommercePlan[]>`SELECT id, planCode, version, name, policy, policyDigest, publishedAt, retiredAt
+        FROM commerce_plan_versions WHERE planCode = ${clean.planCode} AND version = ${clean.version}`;
+      if (!rows.length) return { state: "not_observed", retryable: false } as const;
+      const plan = projectCommercePlan(rows[0]);
+      return { state: "observed", plan, matchesCandidate: plan.policyDigest === digest } as const;
+    });
+    await this.access.check("operator");
     return result;
   }
 

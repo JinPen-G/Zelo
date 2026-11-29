@@ -63,6 +63,7 @@ export class CommerceOperatorController {
   @Put("config") saveConfig(@Body() input: unknown) { return this.app.configs.save(parse("SaveConfig", input)); }
   @Get("plans") plans() { return this.app.catalog.list(true); }
   @Post("plans") publish(@Body() input: unknown) { return this.app.catalog.publish(parse("Publish", input)); }
+  @Post("plan-result") planResult(@Body() input: unknown) { return this.app.catalog.observePublication(parse("Publish", input)); }
   @Post("plans/:id/retire") retire(@Param("id") value: string, @Body() input: unknown) { parse("Empty", input); return this.app.catalog.retire(id(value)); }
   @Get("tenants/:tenantId") tenant(@Param("tenantId") tenantId: string) { return this.app.billing.tenant(id(tenantId), true); }
   @Get("tenants/:tenantId/invoices") invoices(@Param("tenantId") tenantId: string) { return this.app.billing.list(id(tenantId), true); }

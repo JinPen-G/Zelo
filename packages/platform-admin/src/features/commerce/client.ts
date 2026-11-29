@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import axios from "axios";
 import type { ApiResult, AuthUser, PlatformTenantSummary } from "@rental-os/platform-contracts";
 import type { CommerceChangePreview, CommerceInvoiceView, CommerceOnboardingResult, CommerceOperatorConfigView,
-  CommercePaymentResult, CommercePlanVersion, CommerceRefundView, CommerceTenantView, ConfirmCommerceManualPaymentRequest,
+  CommercePaymentResult, CommercePlanObservation, CommercePlanVersion, CommerceRefundView, CommerceTenantView, ConfirmCommerceManualPaymentRequest,
   CreateCommerceInvoiceRequest, PreviewCommerceChangeRequest, PublishCommercePlanRequest, RequestCommerceRefund,
   ResolveCommerceInvoiceRequest, SaveCommerceOperatorConfigRequest, StartCommerceOnboardingRequest } from "@rental-os/platform-contracts/commerce";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
@@ -62,6 +62,7 @@ export function createCommerceOperatorClient(request: AdminRuntime["request"]) {
     save: (data: SaveCommerceOperatorConfigRequest) => request<CommerceOperatorConfigView>(COMMERCE_OPERATOR_PATH + "/config", { method: "put", data, retryAuthentication: false }),
     plans: (signal?: AbortSignal) => request<CommercePlanVersion[]>(COMMERCE_OPERATOR_PATH + "/plans", { signal }),
     publish: (data: PublishCommercePlanRequest) => request<CommercePlanVersion>(COMMERCE_OPERATOR_PATH + "/plans", { method: "post", data, retryAuthentication: false }),
+    publication: (data: PublishCommercePlanRequest) => request<CommercePlanObservation>(COMMERCE_OPERATOR_PATH + "/plan-result", { method: "post", data, retryAuthentication: false }),
     retire: (id: string) => request<CommercePlanVersion>(`${COMMERCE_OPERATOR_PATH}/plans/${encodeURIComponent(id)}/retire`, { method: "post", data: {}, retryAuthentication: false })
   };
 }

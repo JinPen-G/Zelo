@@ -1,5 +1,5 @@
 /** 经营者专用目录、配置与目标租户核账。沿原SaaS身份，不借租户密钥或把经营身份转成租户。 */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { COMMERCE_POLICY_VERSION, type CommerceOperatorConfigView, type CommercePlanVersion, type PublishCommercePlanRequest, type SaveCommerceOperatorConfigRequest } from "@rental-os/platform-contracts/commerce";
@@ -10,34 +10,60 @@ import { UnsavedChangesGuard } from "../../core";
 import { canReadCommerce, COMMERCE_OPERATOR_PATH, useCommerceOperatorClient } from "./client";
 import { CommerceBillingWorkspace } from "./BillingPage";
 import { commerceAmount, commerceDate } from "./presentation";
-import { useCommerceCommand, useCommerceText } from "./state";
+import { useCommerceCommand, useCommercePublication, useCommerceText } from "./state";
 import styles from "./Commerce.module.css";
 
 type PlanValues = { planCode: string; version: number; name: string; amountMinor: string; taxInclusive: boolean;
   humanSeats: number; serviceIdentities: number; trialDays: number; features: string; usage: PublishCommercePlanRequest["policy"]["usage"] };
 function Catalog() {
-  const text = useCommerceText(), api = useCommerceOperatorClient(), runtime = useAdminRuntime(), command = useCommerceCommand(true);
+  const text = useCommerceText(), api = useCommerceOperatorClient(), runtime = useAdminRuntime(), command = useCommerceCommand(true), original = useCommercePublication();
   const [form] = Form.useForm<PlanValues>(), [editing, setEditing] = useState(false), [dirty, setDirty] = useState(false);
-  const [candidate, setCandidate] = useState<PublishCommercePlanRequest>(), [uncertain, setUncertain] = useState(false);
+  const [candidate, setCandidate] = useState<PublishCommercePlanRequest>(), [notice, setNotice] = useState<string>();
+  const uncertain = !!original.saved || !original.ready || original.unavailable;
   const query = useQuery({ queryKey: ["commerce", runtime.currentSessionEpoch(), "catalog"], queryFn: ({ signal }) => api.plans(signal), refetchOnWindowFocus: false, meta: { liveRefresh: false } });
-  const refresh = async () => { const result = await query.refetch({ throwOnError: true });
-    if (candidate && result.data?.some(plan => plan.planCode === candidate.planCode && plan.version === candidate.version)) {
-      setUncertain(false); setEditing(false); setDirty(false); setCandidate(undefined); form.resetFields();
-    } };
+  const refresh = async () => { await query.refetch({ throwOnError: true }); };
+  const values = (plan: PublishCommercePlanRequest): PlanValues => ({ planCode: plan.planCode, version: plan.version, name: plan.name,
+    amountMinor: plan.policy.price.amountMinor, taxInclusive: plan.policy.taxInclusive, humanSeats: plan.policy.humanSeats,
+    serviceIdentities: plan.policy.serviceIdentities, trialDays: plan.policy.trialDays, features: plan.policy.features.join("\n"), usage: plan.policy.usage });
+  useEffect(() => { if (original.saved) { setCandidate(original.saved); setEditing(true); setDirty(false); form.setFieldsValue(values(original.saved)); } }, [original.saved, form]);
+  const clearEditor = () => { setEditing(false); setDirty(false); setCandidate(undefined); form.resetFields(); };
+  const readOriginal = () => command.run(async () => {
+    if (!original.saved) throw new Error("commerce_original_key_missing");
+    return { result: await api.publication(original.saved), saved: original.saved };
+  }, async ({ result, saved }) => {
+    if (result.state === "not_observed") {
+      setNotice(text("尚未读到原版本，保留原候选继续核对；此结果不证明未提交。", "The original version was not observed. Keep this candidate for reconciliation; absence does not prove rollback.")); return;
+    }
+    await original.observed(saved);
+    if (result.matchesCandidate) { clearEditor(); setNotice(text("原版本与本次完整候选一致，发布已确认。", "The original version matches the complete candidate. Publication is confirmed.")); }
+    else {
+      setCandidate(undefined); setDirty(true); setEditing(true); form.setFieldsValue(values(saved));
+      setNotice(text("该编码和版本已发布不同内容，本次候选未被采用。请修改版本号后重新复核。", "This code and version contains different immutable content. This candidate was not adopted. Choose another version and review it."));
+    }
+    await refresh();
+  });
   const numeric = (name: string, label: string, min: number, max: number) => <Form.Item name={name} label={label}
     rules={[{ required: true, type: "integer", min, max }]} getValueFromEvent={e => e.target.value === "" ? undefined : Number(e.target.value)}>
     <Input type="number" step={1} min={min} max={max} /></Form.Item>;
-  const prepare = async () => { const v = await form.validateFields(); setCandidate({ planCode: v.planCode, version: v.version, name: v.name, policy: {
+  const prepare = async () => { const v = await form.validateFields(); const next: PublishCommercePlanRequest = { planCode: v.planCode, version: v.version, name: v.name, policy: {
     schemaVersion: COMMERCE_POLICY_VERSION, subscriptionMapping: "standard", mode: "sandbox", price: { currency: "USD", minorUnit: 2, amountMinor: v.amountMinor },
     interval: "month", timeZone: "UTC", taxInclusive: v.taxInclusive, trialDays: v.trialDays, graceDays: 0, upgrade: "remaining_time_half_up",
     downgrade: "period_end", cancellation: "period_end", refundEntitlements: "unchanged", humanSeats: v.humanSeats, serviceIdentities: v.serviceIdentities,
     features: v.features.split("\n").map(x => x.trim()).filter(Boolean), usage: v.usage ?? []
-  } }); };
+  } }; return command.run(() => api.publication(next), result => {
+    if (result.state === "observed") {
+      setCandidate(undefined);
+      if (result.matchesCandidate) { clearEditor(); setNotice(text("该完整版本已经发布。", "This complete version is already published.")); }
+      else setNotice(text("该编码和版本已发布不同内容，请使用新版本号。", "This code and version already has different content. Use a new version."));
+    } else { setNotice(undefined); setCandidate(next); }
+  }); };
   return <div className={styles.stack}>
     <UnsavedChangesGuard dirty={dirty} busy={command.busy} />
     {command.error && <Alert type="warning" title={command.error} />}
-    {uncertain && <Alert type="warning" title={text("发布结果待核，先按原编码和版本读取目录。", "Publication is unconfirmed. Read the original catalog code and version first.")}
-      description={<ActionButton variant="secondary" label={text("读取原目录", "Read original catalog")} onAction={refresh} />} />}
+    {notice && <Alert type="info" title={notice} />}
+    {original.unavailable && <Alert type="warning" title={text("本地原候选或浏览器恢复能力不可用，暂停发布并联系经营者核对。", "The saved candidate or browser recovery capability is unavailable. Publication is paused; contact the operator.")} />}
+    {original.saved && <Alert type="warning" title={text("发布结果待核，先按原编码、版本与完整内容读取。刷新页面不会重发。", "Publication is unconfirmed. Read the original code, version and complete content. Refresh does not resubmit.")}
+      description={<ActionButton variant="secondary" label={text("读取原发布结果", "Read original publication")} disabled={command.busy} onAction={readOriginal} />} />}
     <ListSection title={text("不可变目录版本", "Immutable plan versions")}><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>
       <Table<CommercePlanVersion> rowKey="id" dataSource={query.data ?? []} pagination={{ pageSize: 20 }} toolbar={<div className={styles.actions}>
         <Button type="primary" disabled={uncertain || command.busy} onClick={() => { setEditing(true); form.resetFields(); setCandidate(undefined); }}>{text("发布新版本", "Publish new version")}</Button>
@@ -87,8 +113,10 @@ function Catalog() {
         { key: "version", label: text("拟发布", "Candidate"), value: `${candidate.planCode} v${candidate.version} · ${candidate.name}` },
         { key: "price", label: text("月费", "Monthly price"), value: commerceAmount(candidate.policy.price) }
       ]} /><ConfirmAction tone="neutral" label={text("确认发布不可变版本", "Publish immutable version")} disabled={uncertain || command.busy}
-        onConfirm={() => command.run(async () => { try { return await api.publish(candidate); } catch (e) { if (command.current()) setUncertain(true); throw e; } }, async () => {
-          setEditing(false); setDirty(false); setCandidate(undefined); form.resetFields(); await refresh();
+        onConfirm={() => command.run(async () => { await original.begin(candidate);
+          if (!command.current()) throw new Error("commerce_session_changed");
+          return api.publish(candidate); }, async () => {
+          await original.observed(candidate); clearEditor(); setNotice(text("不可变版本已发布。", "The immutable version was published.")); await refresh();
         }, true)} /></>}
       <Button disabled={uncertain || command.busy} onClick={() => { setEditing(false); setDirty(false); setCandidate(undefined); form.resetFields(); }}>{text("取消编辑", "Cancel edit")}</Button>
     </div></ListSection>}
@@ -177,8 +205,8 @@ export function CommerceOperatorPage() {
         {tenantId && tenants.data?.some(row => row.tenantId === tenantId && row.tenantCode !== "platform") && !tenants.error
           ? <CommerceBillingWorkspace key={`${runtime.currentSessionEpoch()}:${tenantId}`} operator tenantId={tenantId} /> : <p className={styles.note}>{text("选择租户后读取原套餐、席位与账单。", "Select a tenant to read its original plan, seats and invoices.")}</p>}
       </div> },
-      { key: "plans", label: text("套餐目录", "Plan catalog"), children: <Catalog /> },
-      { key: "config", label: text("经营配置", "Operator configuration"), children: <Config /> }
+      { key: "plans", label: text("套餐目录", "Plan catalog"), children: <Catalog key={runtime.currentSessionEpoch()} /> },
+      { key: "config", label: text("经营配置", "Operator configuration"), children: <Config key={runtime.currentSessionEpoch()} /> }
     ]} />
   </div>;
 }

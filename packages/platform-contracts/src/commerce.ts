@@ -52,6 +52,11 @@ export interface CommercePlanVersion extends PublishCommercePlanRequest {
   retiredAt: string | null;
 }
 
+/** 按原编码/版本核对完整候选；没读到记录不证明未提交，也不授权重新发布。 */
+export type CommercePlanObservation =
+  | { state: "observed"; plan: CommercePlanVersion; matchesCandidate: boolean }
+  | { state: "not_observed"; retryable: false };
+
 export type CommerceChangeKind = "purchase" | "renew" | "upgrade" | "downgrade" | "cancel";
 export interface PreviewCommerceChangeRequest {
   targetPlanVersionId?: string;

@@ -45,6 +45,8 @@ const tenant = z.object({ tenantId: id, revision: z.number().int(), status: z.en
 
 export const COMMERCE_SCHEMAS = {
   Empty: z.object({}).strict(), Id: id, Plan: plan, Plans: z.array(plan), Publish: publish, PreviewRequest: previewRequest, Preview: preview,
+  PlanObservation: z.discriminatedUnion("state", [z.object({ state: z.literal("observed"), plan, matchesCandidate: z.boolean() }).strict(),
+    z.object({ state: z.literal("not_observed"), retryable: z.literal(false) }).strict()]),
   CreateInvoice: previewRequest.extend({ operationKey: key, expectedPreview: preview }), Invoice: invoice,
   Invoices: z.array(z.object({ id, status: invoiceState, quote: preview, createdAt: instant, paidAt: instant.nullable() }).strict()),
   Tenant: tenant, Payment: payment, Refund: refund, Config: config, Onboarding: onboarding,
@@ -93,6 +95,7 @@ export const COMMERCE_HTTP_OPERATIONS = [
   { method: "PUT", path: "/platform/commerce-operator/config", id: "commerceSaveConfig", summary: "经营者保存专用配置新版本", access: "saas", permission: "system:tenant:manage", request: "Commerce.SaveConfig", response: "Commerce.Config" },
   { method: "GET", path: "/platform/commerce-operator/plans", id: "commerceOperatorPlans", summary: "经营者核对目录历史版本", access: "saas", permission: "system:tenant:manage", response: "Commerce.Plans" },
   { method: "POST", path: "/platform/commerce-operator/plans", id: "commercePublishPlan", summary: "发布不可变经营目录版本", access: "saas", permission: "system:tenant:manage", request: "Commerce.Publish", response: "Commerce.Plan" },
+  { method: "POST", path: "/platform/commerce-operator/plan-result", id: "commercePlanResult", summary: "核对原不可变版本与完整发布候选", access: "saas", permission: "system:tenant:manage", request: "Commerce.Publish", response: "Commerce.PlanObservation" },
   { method: "POST", path: "/platform/commerce-operator/plans/:id/retire", id: "commerceRetirePlan", summary: "停止目录版本的新办理", access: "saas", permission: "system:tenant:manage", request: "Commerce.Empty", response: "Commerce.Plan" },
   ...(["GET"] as const).flatMap(method => [
     { method, path: "/platform/commerce-operator/tenants/:tenantId", id: "commerceOperatorTenant", summary: "经营者核对目标租户原订阅", access: "saas" as const, permission: "system:tenant:manage", response: "Commerce.Tenant" },
