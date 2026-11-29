@@ -596,7 +596,10 @@ jobs:
               expiresAt: publication.policy.expiresAt, limits });
             const browserTicket = await ticket('页面批准与执行');
             writeFileSync(resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'tickets-ai-browser.json'), JSON.stringify({ account: 'worker', password: actor.password,
-              token: actor.token, ticketId: browserTicket.id }), { mode: 0o600, flag: 'wx' });
+              token: actor.token, ticketId: browserTicket.id, limited: { ticketId: limitedTicket.id, original: beforeLimit,
+                journalKey: JSON.stringify(['tickets-ai-reference-1', tenantId, user.id, limitedTicket.id]),
+                journal: { version: 1, operationId: limitedTask.binding.original.command.operationId, inputRef: limitedTask.binding.source.recordId,
+                  taskId: limitedTask.command.taskId, runId: limitedTask.command.runId } } }), { mode: 0o600, flag: 'wx' });
             console.log('工单AI：正式运行包材料、真实授权/发布、批准不执行、原Runner执行/收据、依据变化/撤权/累计限额拒绝与失应答回读通过；没有调用模型');
           } catch (error) { console.error('工单AI阶段：' + stage); throw error; }
           NODE
@@ -641,6 +644,21 @@ jobs:
             await driver(session + '/url', { url: 'http://127.0.0.1:5193/login' });
             await fill('#tenantCode', 'ai-tickets-one'); await fill('#account', state.account); await fill('#password', state.password);
             await click('进入工作台'); await waitFor(() => dom('return location.pathname !== "/login"'), '登录完成');
+            // 沿服务端已核原引用恢复页面；当前政策已变化，入口可用不能覆盖原Task的拒绝。
+            await dom('sessionStorage.setItem(arguments[0], JSON.stringify(arguments[1]))', state.limited.journalKey, state.limited.journal);
+            await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.limited.ticketId });
+            await text('工单、授权或发布依据已变化，请重新读取并确认。');
+            let blockedExecute = false;
+            for (const button of await dom('return [...document.querySelectorAll("button")]')) {
+              const id = button['element-6066-11e4-a52e-4f735466cecf'];
+              if (await driver(`${session}/element/${id}/computedlabel`) === '执行已批准动作') {
+                blockedExecute = true; assert.equal(await driver(`${session}/element/${id}/enabled`), false);
+              }
+            }
+            assert(blockedExecute, '原Task拒绝时仍展示禁用的明确执行入口');
+            const unchanged = await fetch('http://127.0.0.1:5193/api/cores/example-tickets/ai/result', { method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + state.token }, body: JSON.stringify({ taskId: state.limited.journal.taskId }) });
+            assert.equal(unchanged.status, 200); assert.deepEqual((await unchanged.json()).data, state.limited.original);
             await driver(session + '/url', { url: 'http://127.0.0.1:5193/cores/example-tickets/tickets/' + state.ticketId });
             await text('页面批准与执行'); await click('准备开始处理'); await text('原工单已读取'); await click('创建工单任务');
             await click('准备批准提案'); await text('批准内容：开始处理'); await text('来自原工单的批准事实');

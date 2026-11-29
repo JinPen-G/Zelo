@@ -1,7 +1,7 @@
 /** 原工单任务的显式页面动作；只保存核对引用，不缓存事实/批准或自动重放写入。
  * 页面与身份变化中止等待，未知结果仍沿同一服务端Task、输入和操作键回读。
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { TICKETS_AI_TASK_HTTP as contract, type TicketsAiTaskAction, type TicketsAiTaskResponses } from "@rental-os/example-tickets-core/ai-http";
@@ -15,11 +15,11 @@ const journalSchema = z.object({ version: z.literal(1), operationId: z.string().
   attempted: z.enum(["prepareInput", "createTask", "prepareApproval", "decide", "execute", "observeInterrupted"]).optional() }).strict();
 type Journal = z.infer<typeof journalSchema>;
 type Snapshot = { binding?: TicketsAiTaskResponses["prepareInput"]; task?: TicketsAiTaskResponses["originalTask"];
-  approval?: TicketsAiTaskResponses["approval"]; result?: TicketsAiTaskResponses["result"] };
+  approval?: TicketsAiTaskResponses["approval"]; result?: TicketsAiTaskResponses["result"]; availability?: TicketAiRouteState };
 const permission = [{ resource: "ticket", action: "start" }];
 
-export function TicketsAiTask({ ticketId, ticketRevision, state }: {
-  ticketId: string; ticketRevision: number; state: TicketAiRouteState;
+export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }: {
+  ticketId: string; ticketRevision: number; state: TicketAiRouteState; renderStatus(value: TicketAiRouteState): ReactNode;
 }) {
   const { request, queryKey } = useCoreRequest(), host = useCorePageHost(), client = useQueryClient(), { locale } = useLocale();
   const { tenant, user, sessionVerified } = useAdminSession(), runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch();
@@ -95,6 +95,11 @@ export function TicketsAiTask({ ticketId, ticketRevision, state }: {
             saved = { ...saved, attempted: undefined }; save(saved);
           }
         }
+        if (!["succeeded", "partially_succeeded", "failed", "cancelled"].includes(next.result.taskStatus)) {
+          // 原Task状态使用同一已核引用，不能拿未指定Task的入口可用性覆盖其额度、批准或unknown。
+          next.availability = await consume("status", { ticketId, taskId: task.taskId });
+          if ("taskId" in next.availability && next.availability.taskId !== task.taskId) throw new Error("当前状态不属于原任务");
+        }
       }
     }
     current(); setSnapshot(next); return next;
@@ -155,6 +160,8 @@ export function TicketsAiTask({ ticketId, ticketRevision, state }: {
     waiting_external: ["等待原结果", "Awaiting original result"], cancel_requested: ["已请求取消", "Cancellation requested"],
     succeeded: ["已完成", "Completed"], partially_succeeded: ["部分完成", "Partially completed"], failed: ["失败", "Failed"], cancelled: ["已取消", "Cancelled"] };
   return <div aria-busy={busy}>
+    {!journal && renderStatus(state)}
+    {ready && journal && snapshot.availability && renderStatus(snapshot.availability)}
     {storageFailure && <Alert type="error" title={text("无法读取原任务引用，请联系管理员核对；暂不发起新任务。", "Original references cannot be read. Contact an administrator; new tasks are blocked.")} />}
     {failure && <Alert type="warning" title={text("未取得完整原结果", "Original result unavailable")}
       description={text("保留原编号并重新核对。没有回执不表示可以重新执行。", "Keep the original reference and reconcile it. A missing receipt does not permit another execution.")} />}
@@ -179,7 +186,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state }: {
         {result.taskReconciliationRequired && <Alert type="warning" title={text("任务结果仍需核对", "Task result still needs reconciliation")}
           description={text("业务收据和任务资源分别核对；不要重新执行。", "The business receipt and task usage are checked separately. Do not execute again.")} />}
         {result.taskStatus === "queued" && !result.step && <ActionButton intent="review" label={text("准备批准提案", "Prepare approval")}
-          disabled={disabled} onAction={() => write("prepareApproval", async () => {
+          disabled={disabled || snapshot.availability?.state !== "available"} onAction={() => write("prepareApproval", async () => {
             if ((await consume("prepareApproval", await taskCommand())).status === "NOT_OBSERVED") throw new Error("原提案尚未确认");
           })} />}
         {proposal && proposal.status !== "NOT_OBSERVED" && <>
@@ -196,11 +203,19 @@ export function TicketsAiTask({ ticketId, ticketRevision, state }: {
           {proposal.status === "CONFIRMED" && result.step?.status === "pending" && !result.taskReconciliationRequired && <>
             <Alert type="info" title={text("已批准，尚未执行", "Approved; not executed")} />
             <ConfirmAction label={text("执行已批准动作", "Execute approved action")} prompt={text("按已批准的原工单版本开始处理？", "Start the ticket using the approved original revision?")}
-              disabled={disabled} onConfirm={() => write("execute", async () => {
-                const outcome = await consume("execute", await taskCommand());
-                if (outcome.status !== "succeeded") throw new Error("请核对原任务结果");
-                await client.invalidateQueries({ queryKey, refetchType: "none" });
-              })} />
+              disabled={disabled || snapshot.availability?.state !== "available"} onConfirm={async () => {
+                let unavailable = false;
+                await write("execute", async () => {
+                  const outcome = await consume("execute", await taskCommand());
+                  // 明确的零步准入拒绝继续读取原状态；响应丢失/unknown仍保留原attempted防重。
+                  if (outcome.status === "unavailable" && outcome.completedSteps === 0 && outcome.cleanupFailed === 0
+                    && outcome.nextAction === "manual_handoff") { unavailable = true; return; }
+                  if (outcome.status !== "succeeded") throw new Error("请核对原任务结果");
+                  await client.invalidateQueries({ queryKey, refetchType: "none" });
+                });
+                // 核对成功不等于动作成功；把原拒绝交回确认控件，不能播放完成反馈。
+                if (unavailable) throw new Error("当前任务不可执行，请查看原状态");
+              }} />
           </>}
         </>}
         {result.resources && <details><summary>{text("原任务用量", "Recorded task usage")}</summary>

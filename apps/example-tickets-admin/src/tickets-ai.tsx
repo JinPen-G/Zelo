@@ -50,8 +50,10 @@ export function TicketAiPanel({ ticketId, ticketRevision }: { ticketId: string; 
     label={text("重新读取", "Reload")} disabled={query.isFetching} onAction={reload} />}>
     <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={reload}>
       {query.data && !query.error && !query.isFetching && <>
-        {route(text("内置工单任务", "Built-in ticket task"), query.data.builtin.status)}
-        {query.data.builtin.status.state !== "unconfigured" && <TicketsAiTask ticketId={ticketId} ticketRevision={ticketRevision} state={query.data.builtin.status} />}
+        {query.data.builtin.status.state === "unconfigured"
+          ? route(text("内置工单任务", "Built-in ticket task"), query.data.builtin.status)
+          : <TicketsAiTask ticketId={ticketId} ticketRevision={ticketRevision} state={query.data.builtin.status}
+              renderStatus={value => route(text("内置工单任务", "Built-in ticket task"), value)} />}
         {route(text("外部 MCP 读取", "External MCP reads"), query.data.mcp.status)}
         <p>{text("内置任务示例不调用模型；外部客户端的模型由使用者自付。", "The built-in task example makes no model call. External clients use models paid for by their users.")}</p>
       </>}
