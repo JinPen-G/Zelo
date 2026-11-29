@@ -86,12 +86,10 @@ export class PlatformDiagnosticRecorder {
   /** 同一异步调用的耗时与结果观察；不会建立第二次执行。 */
   async measure<T>(reference: DiagnosticReference, operation: string, execute: () => Promise<T>): Promise<T> {
     if (!this.policy.enabled) return execute();
-    let correlationId: DiagnosticCorrelationId;
-    try { this.assertOperation(operation); correlationId = this.correlate(reference); }
-    catch { this.dropped++; return execute(); }
+    if (!this.operations.has(operation)) { this.dropped++; return execute(); }
     const parentId = this.context.getStore()?.correlationId ?? null;
     const start = performance.now();
-    return this.context.run({ reference, correlationId }, async () => {
+    const work = async () => {
       let error: DiagnosticError = "none";
       try { return await execute(); }
       catch (caught) { error = classifyDiagnosticError(caught); throw caught; }
@@ -103,14 +101,19 @@ export class PlatformDiagnosticRecorder {
         if (slow || error !== "none" || Math.random() < this.policy.sampleRate) {
           // 采样失败不能覆盖原结果/错误，不能让调用者把诊断故障误认为原操作失败而重发。
           try { this.append(reference, {
-            correlationId, parentId, kind: reference.kind, operation, observedAt: new Date().toISOString(), durationMs,
+            correlationId: this.correlate(reference), parentId, kind: reference.kind, operation, observedAt: new Date().toISOString(), durationMs,
             state: error === "none" ? "succeeded" : error === "denied" ? "rejected"
               : ["timeout", "dependency", "internal"].includes(error) ? "unknown" : "failed", error, slow,
             count: null, countCoverage: "not_observed", oldestAgeMs: null
           }); } catch { this.dropped++; }
         }
       }
-    });
+    };
+    // 查询/获取连接是叶观察：快速未入样调用不计算HMAC、不建立额外ALS，仍保留原父关联。
+    if (reference.kind === "query" || reference.kind === "connection_wait") return work();
+    let correlationId: DiagnosticCorrelationId;
+    try { correlationId = this.correlate(reference); } catch { this.dropped++; return execute(); }
+    return this.context.run({ reference, correlationId }, work);
   }
 
   /** 原 job/event/AI 台账的只读投影；状态必须由原所有者提供，诊断本身不判断重试安全。 */
@@ -152,7 +155,7 @@ export class PlatformDiagnosticRecorder {
     const now = Date.now(), at = Date.parse(observation.observedAt);
     if (!Number.isFinite(at) || at > now + 1000 || at < now - this.policy.retentionMs) throw new Error("diagnostic_observation_time_invalid");
     if (this.entries[this.cursor] && this.entries[this.cursor]!.at >= now - this.policy.retentionMs) this.dropped++;
-    this.entries[this.cursor] = { observation: { ...observation }, scope: this.correlate(reference), at };
+    this.entries[this.cursor] = { observation: { ...observation }, scope: observation.correlationId, at };
     this.cursor = (this.cursor + 1) % this.entries.length;
   }
 }
