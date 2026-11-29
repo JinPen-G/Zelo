@@ -4,8 +4,8 @@ import { coreOpenApiSchema } from "@rental-os/core-contracts";
 import { COMMERCE_POLICY_VERSION } from "@rental-os/platform-contracts/commerce";
 
 const text = (n = 191) => z.string().min(1).max(n);
-const id = text(), instant = z.string().datetime(), key = z.string().regex(/^[A-Za-z0-9_-]{16,80}$/u);
-const minor = z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/u), digest = z.string().regex(/^[a-f0-9]{64}$/u);
+const id = text(), instant = z.string().datetime(), key = z.string().regex(/^[A-Za-z0-9_-]{16,80}$/);
+const minor = z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/), digest = z.string().regex(/^[a-f0-9]{64}$/);
 const money = z.object({ currency: z.literal("USD"), minorUnit: z.literal(2), amountMinor: minor }).strict();
 const usage = z.object({ code: text(96), unit: z.enum(["count", "byte"]), kind: z.enum(["occupancy", "period_total"]), limit: minor }).strict();
 const policy = z.object({ schemaVersion: z.literal(COMMERCE_POLICY_VERSION), subscriptionMapping: z.literal("standard"), mode: z.literal("sandbox"),
@@ -34,7 +34,7 @@ const config = z.object({ id: id.nullable(), version: z.number().int(), selfServ
   publicBaseUrl: text(2048).nullable(), mailConfigured: z.boolean(), stripeTestConfigured: z.boolean(), productionPayments: z.literal("disabled") }).strict();
 const onboarding = z.object({ id, status: z.enum(["awaiting_email", "verified", "completed", "expired"]), delivery: z.enum(["queued", "sent", "unknown", "failed"]),
   tenantCode: text(64).nullable(), nextAction: z.enum(["verify_email", "finish_original", "login", "contact_operator"]) }).strict();
-const recover = z.object({ operationKey: key, recoverySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict();
+const recover = z.object({ operationKey: key, recoverySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 const occupancy = z.object({ activeMembers: z.number().int(), reservedInvitations: z.number().int(), humanLimit: z.number().int(),
   serviceIdentities: z.number().int(), serviceLimit: z.number().int(), overLimit: z.boolean() }).strict();
 const tenant = z.object({ tenantId: id, revision: z.number().int(), status: z.enum(["legacy", "unconfigured", "pending", "trial", "active", "expired", "cancelled", "unavailable"]),
@@ -49,8 +49,8 @@ export const COMMERCE_SCHEMAS = {
   Invoices: z.array(z.object({ id, status: invoiceState, quote: preview, createdAt: instant, paidAt: instant.nullable() }).strict()),
   Tenant: tenant, Payment: payment, Refund: refund, Config: config, Onboarding: onboarding,
   Start: recover.extend({ email: text().email(), tenantCode: text(64), tenantName: text(120), displayName: text(100), planVersionId: id }),
-  Recover: recover, Verify: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict(),
-  Finish: recover.extend({ verificationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/u), password: z.string().min(8).max(128) }), Verified: z.object({ verified: z.literal(true), completed: z.boolean() }).strict(),
+  Recover: recover, Verify: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
+  Finish: recover.extend({ verificationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), password: z.string().min(8).max(128) }), Verified: z.object({ verified: z.literal(true), completed: z.boolean() }).strict(),
   Availability: z.object({ enabled: z.boolean(), plans: z.array(plan.nullable()) }).strict(),
   SaveConfig: z.object({ expectedVersion: z.number().int().min(0), selfService: z.boolean(), publicBaseUrl: text(2048),
     smtp: z.object({ host: text(253), port: z.number().int(), secure: z.boolean(), fromEmail: text().email(), fromName: text(100).optional(), username: text(320), password: text(4096) }).strict().optional(),
