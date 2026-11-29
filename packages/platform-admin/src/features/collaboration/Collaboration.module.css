@@ -1,0 +1,4 @@
+.stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-3); }
+.reference { overflow-wrap: anywhere; }

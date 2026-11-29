@@ -38,8 +38,10 @@ import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, 
 const clientAuthorizationPath = "/settings/client-authorization";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
 export interface PlatformAutomationPageContribution { automationPage?: ComponentType }
+import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./features/collaboration/client";
+export interface PlatformCollaborationPageContribution { collaborationPage?: ComponentType }
 
-function applicationPublicSections(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution, user: AuthUser, showOverview: boolean) {
+function applicationPublicSections(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformCollaborationPageContribution, user: AuthUser, showOverview: boolean) {
   const sections = publicAdminNavigation(user, showOverview, Boolean(options.platformAiPage), options.saasPages, Boolean(options.tenantAiPage));
   if (options.clientAuthorizationPage && canManagePublicResource(user, "tenant", "system:params:manage")) {
     let group = sections.find(section => section.key === "account-access");
@@ -52,6 +54,9 @@ function applicationPublicSections(options: PlatformAdminApplicationOptions & Pl
   }
   if (options.automationPage && canManageAutomation(user)) sections.push({ key: "automation", label: "自动化", routes: [
     { path: AUTOMATION_PAGE_PATH, label: "自动化" }
+  ] });
+  if (options.collaborationPage && canManageCollaboration(user)) sections.push({ key: "collaboration", label: "跨Core协作", routes: [
+    { path: COLLABORATION_PAGE_PATH, label: "跨Core协作" }
   ] });
   return sections;
 }
@@ -206,11 +211,12 @@ function ToolsPage() {
     : <PlatformToolsPage />;
 }
 
-export function createPlatformAdminApplication(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution) {
+export function createPlatformAdminApplication(options: PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformCollaborationPageContribution) {
   const { session } = options;
   const PlatformAiPage = options.platformAiPage;
   const TenantAiPage = options.tenantAiPage;
   const AutomationPage = options.automationPage;
+  const CollaborationPage = options.collaborationPage;
   const invitationApi = createOperatorInvitationApi(session.apiBaseURL);
   const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, children: [
   { path: "/login", element: <SignIn /> },
@@ -221,6 +227,7 @@ export function createPlatformAdminApplication(options: PlatformAdminApplication
     { path: "/", element: <Home /> }, { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
+    ...(CollaborationPage ? [{ path: `${COLLABORATION_PAGE_PATH}/*`, element: <CollaborationPage /> }] : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <TenantSetting appearance /> },
     { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <TenantSetting appearance /> },

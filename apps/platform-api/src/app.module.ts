@@ -16,6 +16,9 @@ import { PlatformIdentityRepository } from "@rental-os/platform-server/identity"
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
 import type { PublicDatabaseTransaction } from "./database";
+import { createPlatformCollaboration, PlatformCollaborationModule, createPlatformCollaborationOpenApi,
+  withPlatformCollaborationHttpAccess, type CollaborationCoreParticipants } from "@rental-os/platform-server/collaboration";
+import type { PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -23,7 +26,7 @@ import type { PublicDatabaseTransaction } from "./database";
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-const createOpenApi = () => createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi()))));
+const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi())))));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 export interface PlatformHostContribution {
@@ -35,6 +38,11 @@ export interface PlatformHostContribution {
     inject?: import("@nestjs/common").FactoryProvider["inject"];
     useFactory: (...dependencies: any[]) => AutomationCoreParticipants<PublicDatabaseTransaction>;
     worker?: { enabled: boolean; intervalMs: number; onError(code: "automation_worker_unavailable"): void };
+  };
+  collaboration?: {
+    imports?: DynamicModule["imports"];
+    inject?: import("@nestjs/common").FactoryProvider["inject"];
+    useFactory: (...dependencies: any[]) => CollaborationCoreParticipants<PublicDatabaseTransaction>;
   };
   extendHttp(access: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess;
   extendOpenApi(document: ReturnType<typeof createOpenApi>): ReturnType<typeof createOpenApi>;
@@ -52,7 +60,7 @@ function platformServer(contribution?: PlatformHostContribution) {
       }) },
     coreHttpProvider: { provide: "public.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
       useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) => {
-        const access = withPlatformAutomationHttpAccess(withPlatformDiagnosticsHttpAccess(createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application))));
+        const access = withPlatformCollaborationHttpAccess(withPlatformAutomationHttpAccess(withPlatformDiagnosticsHttpAccess(createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application)))));
         return contribution ? contribution.extendHttp(access) : access;
       } },
     openApiDocument: contribution ? contribution.extendOpenApi(document) : document });
@@ -72,7 +80,19 @@ function automation(diagnosticBridge: PlatformHostDiagnostics, contribution?: Pl
       } } });
 }
 
-@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http, automation(diagnostics.bridge)], providers: [lifecycle] })
+function collaboration(selectedAutomation: DynamicModule, contribution?: PlatformHostContribution["collaboration"]) {
+  return PlatformCollaborationModule.register({ imports: [PlatformDatabaseModule, selectedAutomation, ...(contribution?.imports ?? [])],
+    provider: { provide: "public.collaboration", inject: [PlatformDatabaseClient, PLATFORM_AUTOMATION, ...(contribution?.inject ?? [])],
+      useFactory: (database: PlatformDatabaseClient, runtime: PlatformAutomationRuntime<PublicDatabaseTransaction>, ...dependencies: unknown[]) => {
+        const identities = new PlatformIdentityRepository(database);
+        const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
+          { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
+        return createPlatformCollaboration({ database, principals, automation: runtime, cores: contribution?.useFactory(...dependencies) });
+      } } });
+}
+const defaultAutomation = automation(diagnostics.bridge);
+@Module({ imports: [PlatformLifecycleModule, platformServer(), diagnostics.runtime, diagnostics.http, defaultAutomation,
+  collaboration(defaultAutomation)], providers: [lifecycle] })
 export class PlatformAppModule {}
 
 @Module({})
@@ -83,7 +103,7 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
   const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS, ...(contribution.diagnosticOperations ?? [])]);
   const selectedAutomation = automation(selectedDiagnostics.bridge, contribution.automation);
   return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
-    selectedAutomation,
+    selectedAutomation, collaboration(selectedAutomation, contribution.collaboration),
     ...contribution.modules(platform, selectedDiagnostics.bridge, { runtime: selectedAutomation, token: PLATFORM_AUTOMATION })],
     providers: [lifecycle] };
 }

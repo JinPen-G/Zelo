@@ -83,6 +83,8 @@ model Tenant {
   automationRules                   AutomationRule[]
   automationRuleVersions            AutomationRuleVersion[]
   automationExecutions              AutomationExecution[]
+  collaborationMappings             CollaborationMapping[]
+  collaborationRuns                 CollaborationRun[]
   integrationConfigs                TenantIntegrationConfig[]
   files                             FileAsset[]
   fileUploadSessions                FileUploadSession[]
@@ -957,10 +959,90 @@ model AutomationExecution {
   reason            String @db.VarChar(40)
   preparationHash   String? @db.Char(64)
   approvalReference String? @db.VarChar(191)
+  collaborationSteps CollaborationStep[]
+
+  @@unique([tenantId, id], map: "automation_execution_tenant_identity")
 
   @@unique([tenantId, ruleId, ruleVersion, triggerKey], map: "automation_execution_trigger_key")
   @@index([tenantId, leaseUntil, id], map: "automation_execution_lease_idx")
   @@map("automation_executions")
+}
+
+/// 显式关联当前版本；不持有客户主档或跨Core业务权限。
+model CollaborationMapping {
+  tenantId String @db.VarChar(191)
+  tenant Tenant @relation(fields: [tenantId], references: [id], map: "collaboration_mappings_tenant_fkey")
+  id String @db.VarChar(128)
+  definitionId String @db.VarChar(80)
+  definitionVersion Int
+  sourceCoreId String @db.VarChar(64)
+  targetCoreId String @db.VarChar(64)
+  sourceKey String @db.Char(64)
+  revision Int
+  active Boolean
+  value Json
+  updatedAt DateTime @db.DateTime(3)
+  versions CollaborationMappingVersion[]
+
+  @@id([tenantId, id])
+  @@index([tenantId, definitionId, definitionVersion, sourceKey, id], map: "collaboration_mapping_source_idx")
+  @@index([tenantId, sourceCoreId, targetCoreId, active], map: "collaboration_mapping_cores_idx")
+  @@map("collaboration_mappings")
+}
+
+/// 不可变映射/原操作；历史引用不随修正覆盖。
+model CollaborationMappingVersion {
+  tenantId String @db.VarChar(191)
+  mappingId String @db.VarChar(128)
+  mapping CollaborationMapping @relation(fields: [tenantId, mappingId], references: [tenantId, id], map: "collaboration_mapping_versions_mapping_fkey")
+  revision Int
+  operationId String @db.VarChar(128)
+  actorId String @db.VarChar(191)
+  fingerprint String @db.Char(64)
+  value Json
+  createdAt DateTime @db.DateTime(3)
+
+  @@id([tenantId, mappingId, revision])
+  @@unique([tenantId, operationId], map: "collaboration_mapping_operation_key")
+  @@map("collaboration_mapping_versions")
+}
+
+/// status只持有显式关系处理状态；每步业务结果由原automation与AsyncJob唯一裁定。
+model CollaborationRun {
+  tenantId String @db.VarChar(191)
+  tenant Tenant @relation(fields: [tenantId], references: [id], map: "collaboration_runs_tenant_fkey")
+  id String @db.VarChar(128)
+  definitionId String @db.VarChar(80)
+  definitionVersion Int
+  sourceCoreId String @db.VarChar(64)
+  targetCoreId String @db.VarChar(64)
+  sourceEventId String @db.VarChar(128)
+  delegateUserId String @db.VarChar(191)
+  revision Int
+  status String @db.VarChar(32)
+  value Json
+  updatedAt DateTime @db.DateTime(3)
+  steps CollaborationStep[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, definitionId, definitionVersion, sourceEventId], map: "collaboration_run_event_key")
+  @@index([tenantId, sourceCoreId, targetCoreId, status], map: "collaboration_run_cores_idx")
+  @@map("collaboration_runs")
+}
+
+/// 原步骤定位，不保存独立attempt、派发租约、unknown或成功结果。
+model CollaborationStep {
+  tenantId String @db.VarChar(191)
+  runId String @db.VarChar(128)
+  run CollaborationRun @relation(fields: [tenantId, runId], references: [tenantId, id], map: "collaboration_steps_run_fkey")
+  stepId String @db.VarChar(80)
+  eventId String @db.VarChar(128)
+  automationExecutionId String @db.VarChar(191)
+  execution AutomationExecution @relation(fields: [tenantId, automationExecutionId], references: [tenantId, id], map: "collaboration_steps_execution_fkey")
+
+  @@id([tenantId, runId, stepId])
+  @@unique([tenantId, automationExecutionId], map: "collaboration_step_execution_key")
+  @@map("collaboration_steps")
 }
 
 /// 调度的持久公平位置与显式停派发开关；不授予本租户的业务执行权。
