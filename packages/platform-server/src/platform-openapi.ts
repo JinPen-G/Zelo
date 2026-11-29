@@ -13,6 +13,7 @@ import { PLATFORM_TOOLS_SCHEMAS } from "./modules/platform-tools/platform-tools-
 import { PLATFORM_FILTER_PRESET_SCHEMAS, PLATFORM_FILTER_PRESET_QUERY_SCHEMAS, createPlatformFilterPresetSchemas } from "./modules/platform-tools/filter-presets-openapi";
 import { DEMO_REQUEST_SCHEMAS, DEMO_REQUEST_QUERY_SCHEMAS } from "./modules/demo-requests/demo-request-openapi";
 import { TENANT_MESSAGING_OPENAPI_SCHEMAS } from "./modules/messaging/tenant-messaging-openapi";
+import { COMMERCE_OPENAPI_SCHEMAS } from "./modules/commerce/commerce-http-contract";
 
 type Schema = { [field: string]: unknown };
 const string: Schema = { type: "string" }, boolean: Schema = { type: "boolean" };
@@ -38,6 +39,7 @@ export const PLATFORM_OPENAPI_SCHEMAS = {
   ...PLATFORM_FILTER_PRESET_SCHEMAS,
   ...DEMO_REQUEST_SCHEMAS,
   ...TENANT_MESSAGING_OPENAPI_SCHEMAS,
+  ...COMMERCE_OPENAPI_SCHEMAS,
   "Platform.Health": object({ service: string, status: string, time: date }, ["service", "status", "time"]),
   "Platform.OpenApi": { type: "object", additionalProperties: true },
   "Platform.LoginRequest": object({ tenantCode: string, account: string, password }, ["tenantCode", "account", "password"]),
@@ -124,12 +126,13 @@ export const PLATFORM_OPENAPI_SCHEMAS = {
     items: object({ code: string, name: string, description: string }, ["code", "name"]) } }, ["code", "name", "children"]) }
 } satisfies Record<string, Schema>;
 
-export function createPlatformOpenApi(options: { filterPresetContributions?: readonly PlatformFilterPresetContribution[] } = {}) {
+export function createPlatformOpenApi(options: { filterPresetContributions?: readonly PlatformFilterPresetContribution[]; commerce?: boolean } = {}) {
   const filterSchemas = createPlatformFilterPresetSchemas(options.filterPresetContributions);
   const selectedQuerySchemas: Readonly<Record<string, Schema>> = { ...querySchemas,
     "filterPresets.scopeKey": filterSchemas["PlatformTools.FilterPresetScopes"].items };
   const paths: Record<string, Record<string, unknown>> = {};
   for (const item of PLATFORM_HTTP_OPERATIONS) {
+    if (item.id.startsWith("commerce") && !options.commerce) continue;
     const content = (schema: Schema) => ({ "application/json": { schema } });
     const raw = item.path === "/openapi.json";
     const response = raw ? ref(item.response) : object({ data: ref(item.response), requestId: string },
