@@ -286,7 +286,7 @@ model FileAsset {
   mimeType        String
   sizeBytes       Int                @default(0)
   storageProvider String             @default("local_mock")
-  storageKey      String
+  storageKey      String             @db.VarChar(500)
   publicUrl       String?
   checksum        String?
   uploadScene     String
