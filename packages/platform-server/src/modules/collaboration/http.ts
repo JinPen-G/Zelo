@@ -3,7 +3,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Inject,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import { CollaborationIdSchema } from "@rental-os/core-contracts/collaboration";
 import { COLLABORATION_HTTP_PATH, COLLABORATION_PERMISSION, COLLABORATION_REQUESTS,
-  collaborationOpenApiSchema } from "@rental-os/core-contracts/collaboration/http";
+  CollaborationMappingRejectionSchema, collaborationOpenApiSchema } from "@rental-os/core-contracts/collaboration/http";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
@@ -73,6 +73,8 @@ export function withPlatformCollaborationHttpAccess(previous: RegisteredCoreHttp
 export function createPlatformCollaborationOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
   components: { schemas: Record<string, unknown> } }>(document: T): T {
   const result = structuredClone(document);
+  if (result.components.schemas["Collaboration.MappingRejection"]) throw new Error("collaboration_openapi_schema_conflict");
+  result.components.schemas["Collaboration.MappingRejection"] = collaborationOpenApiSchema(CollaborationMappingRejectionSchema);
   for (const [name, schema] of Object.entries(COLLABORATION_REQUESTS)) {
     const key = `Collaboration.${name}`;
     if (result.components.schemas[key]) throw new Error("collaboration_openapi_schema_conflict");
@@ -92,7 +94,12 @@ export function createPlatformCollaborationOpenApi<T extends { paths: Record<str
         schema: { $ref: `#/components/schemas/Collaboration.${operation.request}` } } } } } : {}),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封；业务字段仅按当前双Core投影释放" },
         "400": { description: "输入不符合合同" }, "401": { description: "原会话无效" }, "403": { description: "当前一方权限不足" },
-        "409": { description: "映射/对象变化或原结果待核" }, "503": { description: "所选Core版本或权威缺失" } } };
+        "409": { description: "映射/对象变化或原结果待核" }, "503": { description: "所选Core版本或权威缺失" },
+        ...(operation.id === "save" ? Object.fromEntries([403, 404, 409].map(status => [String(status), {
+          description: "仅含not_submitted及本次operationId的同源证明可纠错；普通拒绝仍须保留原键核对",
+          content: { "application/json": { schema: { anyOf: [{ $ref: "#/components/schemas/Collaboration.MappingRejection" },
+            { type: "object", description: "普通会话/权限/原键拒绝，不证明未提交" }] } } }
+        }])) : {}) } };
   }
   return result;
 }
