@@ -3,7 +3,11 @@ import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/co
 import { createCoreDeployedCatalogue, createCoreTransactionCatalogues, type CoreDeploymentAvailability, type CorePlatformRemovalSource } from "@rental-os/core-host";
 import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { composePlatformCoreApplication } from "@rental-os/platform-core-host";
+import { composePlatformCoreApplication, PlatformCoreAccess } from "@rental-os/platform-core-host";
+import { createPlatformAutomation } from "@rental-os/platform-server/automation";
+import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
+import { createRecordsAutomation } from "@rental-os/example-records-core/automation";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
@@ -15,7 +19,7 @@ import { requireDeploymentPackage } from "./deployment-package";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 
 export function composeApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
-  options: { platformRemoval?: CorePlatformRemovalSource } = {}) {
+  options: { platformRemoval?: CorePlatformRemovalSource; diagnostics?: PlatformDiagnosticRecorder } = {}) {
   const lock = CoreDeploymentLockSchema.parse(input);
   const pin = lock.cores.find(core => core.manifest.id === CORE_ID);
   if (!pin || lock.cores.length !== 1 || lock.dataCapabilities?.length) throw new Error("本宿主须且仅选择 example-records，不选择数据能力");
@@ -31,11 +35,23 @@ export function composeApplication(database: PlatformDatabaseClient, input: Core
   const forTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) =>
     createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()], http: [http], observations: observation(tx) }));
   const deploymentForTransaction = (tx: PublicDatabaseTransaction): CoreDeploymentAvailability => forTransaction(tx).availability;
-  const core = composePlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, deployment: {
+  const deployment = {
     requireRegistered: id => catalogue.availability.requireRegistered(id),
     requireAvailable: (id, tenantId) => catalogue.availability.requireAvailable(id, tenantId)
-  } });
+  } satisfies CoreDeploymentAvailability;
+  // 原业务审计先落账，再同Tx交接；自动化装配失败不允许业务绕过可靠交接。
+  const core = composePlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, deployment,
+    audit: { async recordCoreBusinessReceipt(tx, receipt) {
+      await dependencies.audit.recordCoreBusinessReceipt(tx, receipt);
+      await recordsAutomation.afterAudit(tx, receipt, automation.handoff);
+    } } });
+  const recordsAutomation = createRecordsAutomation({ database, identities: dependencies.users, business: core.business, manifest,
+    access: new PlatformCoreAccess(dependencies.term, deployment, deploymentForTransaction) });
+  const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(dependencies.users, Date.now,
+    { read: (tx, value) => dependencies.users.readCurrentIdentityInMysqlTransaction(tx, value) });
+  const automation = createPlatformAutomation({ database, identities: dependencies.users, principals,
+    cores: recordsAutomation.cores, diagnostics: options.diagnostics });
   catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: core.server }], http: [http], observations: observation(database) });
-  return { core, application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction,
+  return { core, automation, application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction,
     ...(options.platformRemoval ? { platformRemoval: options.platformRemoval } : {}) }) };
 }

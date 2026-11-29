@@ -43,6 +43,10 @@
     "./business-definition": {
       "types": "./dist/business-definition.d.ts",
       "default": "./dist/business-definition.js"
+    },
+    "./automation": {
+      "types": "./dist/automation.d.ts",
+      "default": "./dist/automation.js"
     }
   },
   "typesVersions": {
@@ -73,6 +77,9 @@
       ],
       "business-definition": [
         "dist/business-definition.d.ts"
+      ],
+      "automation": [
+        "dist/automation.d.ts"
       ]
     }
   },

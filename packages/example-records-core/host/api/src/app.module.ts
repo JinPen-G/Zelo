@@ -13,12 +13,16 @@ import { composeApplication } from "./assembly";
 import { CoreApplicationLifecycle } from "./lifecycle";
 import { createBusinessHttpModule } from "@rental-os/platform-server/business-components";
 import { RECORD_OBJECT } from "@rental-os/example-records-core/business-definition";
+import { createPlatformDiagnosticsRuntime, type PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
+import { AUTOMATION_DIAGNOSTIC_OPERATIONS, PlatformAutomationModule, createPlatformAutomationOpenApi,
+  withPlatformAutomationHttpAccess } from "@rental-os/platform-server/automation";
 
 export function coreApplicationModule(input: CoreDeploymentLock) {
   const lock = CoreDeploymentLockSchema.parse(input), assembledToken = Symbol("example-records.host-assembly");
+  const diagnostics = createPlatformDiagnosticsRuntime({ operations: AUTOMATION_DIAGNOSTIC_OPERATIONS });
   type Assembly = ReturnType<typeof composeApplication>;
-  @Module({ imports: [PlatformDatabaseModule], providers: [{ provide: assembledToken, inject: [PlatformDatabaseClient],
-    useFactory: (database: PlatformDatabaseClient) => composeApplication(database, lock) }], exports: [assembledToken] })
+  @Module({ imports: [PlatformDatabaseModule, diagnostics.runtime], providers: [{ provide: assembledToken, inject: [PlatformDatabaseClient, diagnostics.recorderToken],
+    useFactory: (database: PlatformDatabaseClient, recorder: PlatformDiagnosticRecorder) => composeApplication(database, lock, { diagnostics: recorder }) }], exports: [assembledToken] })
   class DependenciesModule {}
   const coreModule = CoreHostModule.register({ imports: [DependenciesModule], inject: [assembledToken],
     useFactory: (assembly: Assembly) => assembly.application,
@@ -36,14 +40,16 @@ export function coreApplicationModule(input: CoreDeploymentLock) {
       useFactory: (guard: PlatformAuthGuard, lifecycle: CoreApplicationLifecycle) => ({
         canActivate: (context: ExecutionContext) => lifecycle.runRequest(() => guard.canActivate(context)) }) },
     coreHttpProvider: { provide: "example-records.core-http", inject: [CORE_HOST_APPLICATION],
-      useFactory: (application: CoreHostHttpApplication) => createPlatformCoreHttpAccess(application) },
-    openApiDocument: createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: createOpenApi() }])
+      useFactory: (application: CoreHostHttpApplication) => withPlatformAutomationHttpAccess(createPlatformCoreHttpAccess(application)) },
+    openApiDocument: createPlatformAutomationOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: createOpenApi() }]))
   });
   const components = createBusinessHttpModule(RECORD_OBJECT, { imports: [DependenciesModule, PlatformDatabaseModule, platform],
     inject: [assembledToken, PlatformDatabaseClient, TenantIntegrationService],
     useFactory: (assembly: Assembly, database: PlatformDatabaseClient, integrations: TenantIntegrationService) => ({ ...assembly.core,
       discussion: composeRecordsDiscussion(assembly.core, database, integrations) }) });
-  @Module({ imports: [LifecycleModule, platform, components], providers: [{ provide: APP_INTERCEPTOR, useExisting: CoreApplicationLifecycle }] })
+  const automation = PlatformAutomationModule.register({ imports: [DependenciesModule], provider: { provide: "example-records.automation",
+    inject: [assembledToken], useFactory: (assembly: Assembly) => assembly.automation } });
+  @Module({ imports: [LifecycleModule, platform, components, automation], providers: [{ provide: APP_INTERCEPTOR, useExisting: CoreApplicationLifecycle }] })
   class ApplicationModule {}
   return ApplicationModule;
 }
