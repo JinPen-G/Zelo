@@ -65,7 +65,9 @@ export function createRecordsBusinessPort<Tx extends BusinessSqlTransaction>(inp
       const expressions: Record<string, Sql> = { title: sql`i.title`, description: sql`i.description`, category: sql`i.category`, visibility: sql`i.visibility`, state: sql`i.state` };
       for (const field of extensions?.value.fields ?? []) {
         const expression = sql`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.body, ${`$.values.${field.id}`})), 'null')`;
-        expressions[field.id] = field.type === "number" ? sql`CAST(${expression} AS DECIMAL(30,8))` : expression;
+        // JSON_UNQUOTE返回"true"/"false"；直接与布尔参数比较会被MySQL都转成0。
+        expressions[field.id] = field.type === "number" ? sql`CAST(${expression} AS DECIMAL(30,8))`
+          : field.type === "boolean" ? sql`CASE ${expression} WHEN 'true' THEN 1 WHEN 'false' THEN 0 ELSE NULL END` : expression;
       }
       const clauses = businessQuerySql(query, expressions, sql`i.id ASC`);
       const rows = await tx.$queryRaw<Array<{ id: string | null; revision: number; title: string; description: string; category: string; visibility: string; state: string; total: number | bigint }>>(sql`

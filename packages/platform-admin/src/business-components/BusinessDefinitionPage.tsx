@@ -26,7 +26,7 @@ export function BusinessDefinitionPage({ objectType, routes }: { objectType: str
       {current.map((field, index) => { const update = (patch: Partial<BusinessField>) => change(current.map((item, at) => at === index ? { ...item, ...patch } : item));
         return <ListSection key={field.id} title={field.id}>
           <Space wrap><Input aria-label={`${field.id}显示名称`} value={field.label} maxLength={80} onChange={event => update({ label: event.target.value })} />
-            <Select aria-label={`${field.id}字段类型`} value={field.type} options={["text", "number", "date", "boolean", "enum"].map(value => ({ value, label: value }))}
+            <Select aria-label={`${field.id}字段类型`} value={field.type} options={Object.entries({ text: "文本", number: "数字", date: "日期", boolean: "是／否", enum: "选项" }).map(([value, label]) => ({ value, label }))}
               onChange={type => update({ type, options: type === "enum" ? [{ value: "first", label: "选项一" }] : undefined })} />
             <Select aria-label={`${field.id}表单分组`} value={field.group} options={descriptor?.groups.map(group => ({ value: group.id, label: group.label }))}
               onChange={group => update({ group })} />

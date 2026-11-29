@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { BusinessDescriptor } from "@rental-os/core-contracts/business-components";
 import type { FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
-import { ActionButton, Alert, Button, ConfirmAction, Input, ListSection, Table } from "../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, FileUpload, Input, ListSection, Table, type FileUploadItem } from "../components/ui";
 import { Space } from "antd";
 import { useAdminRuntime, useAdminSession } from "../runtime";
 import { isBusinessRejection, useBusinessRequest, useBusinessReferenceKey } from "./client";
@@ -19,7 +19,8 @@ function fileUrl(value: string): string {
 }
 export function BusinessDiscussion({ objectType, objectId, descriptor }: { objectType: string; objectId: string; descriptor: BusinessDescriptor }) {
   const { call, queryKey } = useBusinessRequest(objectType), [text, setText] = useState(""), [editing, setEditing] = useState<Comment>();
-  const [history, setHistory] = useState<Comment[]>(), [error, setError] = useState<unknown>(), [file, setFile] = useState<File>();
+  const [history, setHistory] = useState<Comment[]>(), [error, setError] = useState<unknown>(), [files, setFiles] = useState<FileUploadItem[]>([]);
+  const file = files[0]?.error ? undefined : files[0]?.file;
   const [upload, setUpload] = useState<FileUploadSessionSummary>(), [uploadKey, setUploadKey] = useState<string>(), [commentRef, setCommentRef] = useState<CommentRef>();
   const [mentions, setMentions] = useState(""), runtime = useAdminRuntime(), session = useAdminSession();
   const storage = useBusinessReferenceKey(objectType, "discussion", objectId), uploadStorage = `${storage}:upload`, commentStorage = `${storage}:comment`;
@@ -37,7 +38,7 @@ export function BusinessDiscussion({ objectType, objectId, descriptor }: { objec
     queryFn: ({ signal }) => call<Comment[]>("comments", { objectId }, signal) });
   const attachments = useQuery({ queryKey: [...queryKey, "attachments", objectId], enabled: descriptor.attachments,
     queryFn: ({ signal }) => call<Attachment[]>("attachments", { objectId }, signal) });
-  const clearComment = () => { localStorage.removeItem(commentStorage); setCommentRef(undefined); setEditing(undefined); setText(""); setMentions(""); };
+  const clearComment = () => { localStorage.removeItem(commentStorage); setCommentRef(undefined); setEditing(undefined); setText(""); setMentions(""); setError(undefined); };
   const save = async (comment?: Comment, deleted = false) => {
     if (commentRef || sending.current) throw new Error("请先核对原评论");
     const target = comment ?? editing, ref = { id: target?.id ?? crypto.randomUUID(), operationId: crypto.randomUUID(), revision: (target?.revision ?? 0) + 1 };
@@ -49,7 +50,7 @@ export function BusinessDiscussion({ objectType, objectId, descriptor }: { objec
     } catch (failure) { if (isBusinessRejection(failure)) { localStorage.removeItem(commentStorage); setCommentRef(undefined); }
       setError(failure); throw failure; } finally { sending.current = false; }
   };
-  const completed = async () => { localStorage.removeItem(uploadStorage); setUploadKey(undefined); setUpload(undefined); setFile(undefined); await attachments.refetch(); };
+  const completed = async () => { localStorage.removeItem(uploadStorage); setUploadKey(undefined); setUpload(undefined); setFiles([]); setError(undefined); await attachments.refetch(); };
   return <>
     {Boolean(error) && <Alert type="error" title={error instanceof Error ? error.message : "操作未完成"} />}
     {descriptor.comments && <ListSection title="评论">
@@ -88,7 +89,8 @@ export function BusinessDiscussion({ objectType, objectId, descriptor }: { objec
               await call("unbind-attachment", { objectId, id: row.id, expectedRevision: row.revision }); await attachments.refetch(); }} />}
           </Space> : descriptor.permissions.attach && <ConfirmAction label="回收原文件" prompt="确认沿原清理结果回收已解绑文件？历史绑定仍保留。"
             onConfirm={() => call("recycle-attachment", { objectId, id: row.id })} /> }]} />
-      {descriptor.permissions.attach && <><input type="file" aria-label="选择对象附件" disabled={Boolean(uploadKey)} onChange={event => setFile(event.target.files?.[0])} />
+      {descriptor.permissions.attach && <><FileUpload label="选择对象附件" description="单个文件最多20MiB，确认后上传并绑定到当前记录。"
+        multiple={false} maxSize={20 * 1024 * 1024} value={files} disabled={Boolean(uploadKey)} onChange={setFiles} />
         <ActionButton label="上传并绑定" disabled={!file || Boolean(uploadKey)} onAction={async () => {
           if (!file || sending.current || !boundary.current) throw new Error("当前上传不可用");
           const operationId = crypto.randomUUID(), epoch = runtime.currentSessionEpoch();

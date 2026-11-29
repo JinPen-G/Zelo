@@ -62,6 +62,7 @@ const upload = z.object({ sessionId: BusinessIdSchema, fileAssetId: BusinessIdSc
 const receipt = z.object({ operationId: BusinessIdSchema, record: BusinessRecordSchema.optional() }).strict();
 const outputs: Record<keyof typeof declarations, z.ZodTypeAny> = {
   describe: BusinessObjectSchema.innerType().omit({ permissions: true, fields: true }).extend({ fields: z.array(BusinessFieldSchema).max(64),
+    defaultColumns: z.array(z.string()).max(64),
     permissions: z.record(z.boolean()), definitionRevision: BusinessRevisionSchema, writableFields: z.array(z.string()), configuredFields: z.array(BusinessFieldSchema).optional() }),
   query: z.object({ rows: z.array(BusinessRecordSchema).max(100), total: z.number().int().nonnegative(), definitionRevision: BusinessRevisionSchema }),
   get: BusinessRecordSchema, execute: receipt,

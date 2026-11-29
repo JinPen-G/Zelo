@@ -1,23 +1,26 @@
 /** 分组/条件表单消费服务端投影及同源字段校验；原Form持有草稿，Core仍独立验证提交。 */
 import dayjs from "dayjs";
+import type { AriaAttributes } from "react";
 import { InputNumber, type FormInstance } from "antd";
 import { BusinessValuesSchema, validateBusinessValue, visibleBusinessField,
   type BusinessDescriptor, type BusinessField, type BusinessScalar, type BusinessValues } from "@rental-os/core-contracts/business-components";
 import { DatePicker, Form, Input, ListSection, Select, Switch } from "../components/ui";
 
-function DateField({ value, onChange, disabled }: { value?: string | null; onChange?: (value: string | null) => void; disabled?: boolean }) {
-  return <DatePicker value={value ? dayjs(value) : null} disabled={disabled} onChange={value => onChange?.(value ? value.format("YYYY-MM-DD") : null)} />;
+type FieldAccessibility = Pick<AriaAttributes, "aria-describedby" | "aria-invalid" | "aria-label"> & { id?: string };
+function DateField({ value, onChange, disabled, ...accessibility }: FieldAccessibility & { value?: string | null; onChange?: (value: string | null) => void; disabled?: boolean }) {
+  return <DatePicker {...accessibility} value={value ? dayjs(value) : null} disabled={disabled} onChange={value => onChange?.(value ? value.format("YYYY-MM-DD") : null)} />;
 }
-export function BusinessValueInput({ field, value, onChange, disabled }: {
+export function BusinessValueInput({ field, value, onChange, disabled, ...accessibility }: FieldAccessibility & {
   field: BusinessField; value?: BusinessScalar; onChange?: (value: BusinessScalar) => void; disabled?: boolean;
 }) {
-  if (field.type === "boolean") return <Switch checked={value === true} disabled={disabled} onChange={checked => onChange?.(checked)} />;
-  if (field.type === "number") return <InputNumber value={typeof value === "number" ? value : null} min={field.min} max={field.max}
+  const control = { "aria-label": field.label, ...accessibility };
+  if (field.type === "boolean") return <Switch {...control} checked={value === true} disabled={disabled} onChange={checked => onChange?.(checked)} />;
+  if (field.type === "number") return <InputNumber {...control} value={typeof value === "number" ? value : null} min={field.min} max={field.max}
     disabled={disabled} onChange={next => onChange?.(next === null ? null : Number(next))} />;
-  if (field.type === "date") return <DateField value={typeof value === "string" ? value : null} disabled={disabled} onChange={onChange} />;
-  if (field.type === "enum") return <Select value={typeof value === "string" ? value : undefined} disabled={disabled} allowClear={!field.required}
+  if (field.type === "date") return <DateField {...control} value={typeof value === "string" ? value : null} disabled={disabled} onChange={onChange} />;
+  if (field.type === "enum") return <Select {...control} value={typeof value === "string" ? value : undefined} disabled={disabled} allowClear={!field.required}
     options={field.options} onChange={next => onChange?.(next ?? null)} />;
-  return <Input value={typeof value === "string" ? value : ""} maxLength={field.maxLength ?? 4000} disabled={disabled} onChange={event => onChange?.(event.target.value)} />;
+  return <Input {...control} value={typeof value === "string" ? value : ""} maxLength={field.maxLength ?? 4000} disabled={disabled} onChange={event => onChange?.(event.target.value)} />;
 }
 export function editableBusinessValues(descriptor: BusinessDescriptor, values: BusinessValues): BusinessValues {
   return BusinessValuesSchema.parse(Object.fromEntries(descriptor.fields.filter(field => descriptor.writableFields.includes(field.id)

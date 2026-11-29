@@ -10,7 +10,8 @@ export function businessQuerySql(query: BusinessQuery, fields: Readonly<Record<s
     if ("or" in value) return p.sql`(${p.join(value.or.map(filter), " OR ")})`;
     const column = field(value.field), item = value.value;
     switch (value.op) {
-      case "empty": return p.sql`(${column} IS NULL OR ${column} = '')`;
+      // 字符比较避免MySQL把空字符串转成数值0，误把有效的0/false视为空。
+      case "empty": return p.sql`(${column} IS NULL OR CAST(${column} AS CHAR) = '')`;
       case "eq": return item === null ? p.sql`${column} IS NULL` : p.sql`${column} = ${item}`;
       case "ne": return item === null ? p.sql`${column} IS NOT NULL` : p.sql`${column} <> ${item}`;
       case "contains": return p.sql`LOCATE(${item}, ${column}) > 0`;
