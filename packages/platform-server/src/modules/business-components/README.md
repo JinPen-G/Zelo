@@ -4,6 +4,8 @@
 
 对象与请求/响应 schema 从 `@rental-os/core-contracts/business-components` 和 `/business-components-http` 导入；后台从 `@rental-os/platform-admin/business-components` 导入。它们不生成角色、身份、业务事实或字段读取权。
 
+`platform-server` 已声明 `core-contracts` 的正式依赖，原 `build` / `lint` 入口先编译公共协议与Core合同；干净零Core检出无需手工补前置构建。Core迁移清单须与Prisma按迁移ID的字典序一致，新增构件迁移排在其原业务迁移之后，原迁移ID和SQL保持。
+
 1. Core 声明 `BusinessObject`：稳定字段ID/类型/同源校验、分组条件、允许动作、适用端、当前权限与扩展权限方案。保留 `x_` 前缀给版本化扩展字段。
 2. Core 实现 `BusinessObjectPort<Native>`：同一 Native 上查询、对象读取、预览事实、原动作和原收据。服务端先裁对象范围再过滤/分页，Core 动作仍执行自己的业务校验。字段配置影响范围必须有真实 `extensionTargets`，没有则拒绝结构迁移。
 3. 宿主提供 `BusinessExecution`。平台宿主可使用 `@rental-os/platform-core-host/business-components` 的 `createPlatformBusinessExecution`，复用原 Auth/ALS/主体锁/Core准入及绑定；`join` 给已有文件事务使用，不创建嵌套事务。

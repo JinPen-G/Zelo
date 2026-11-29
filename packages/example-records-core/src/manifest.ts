@@ -3,7 +3,8 @@ import { CoreManifestSchema, type CoreManifest } from "@rental-os/core-contracts
 import { CORE_ID, CORE_VERSION, DATA_VERSION, DATA_READABLE } from "./contracts";
 import { COMPONENT_PERMISSIONS } from "./business-definition";
 
-export const MIGRATIONS = [{ id: "items.initial", file: "migrations/001-items.sql", sha256: "666c063d49c32615414b38aff9c643ec8e239951760e9f4b1624149f08a004e9" }, { id: "components.initial", file: "migrations/002-business-components.sql", sha256: "6dfa66be384a7b9e5cd16c9a6ae1e4642ed3a82095ec3ee94ad59c2a377960a4" }];
+// 部署按迁移ID字典序执行；扩展须排在原items.initial后，不能改写原账名称。
+export const MIGRATIONS = [{ id: "items.initial", file: "migrations/001-items.sql", sha256: "666c063d49c32615414b38aff9c643ec8e239951760e9f4b1624149f08a004e9" }, { id: "items.v2-components", file: "migrations/002-business-components.sql", sha256: "6dfa66be384a7b9e5cd16c9a6ae1e4642ed3a82095ec3ee94ad59c2a377960a4" }];
 export function createManifest(source: CoreManifest["source"]): CoreManifest {
   const modules = ["index", "contracts", "service", "server", "http", "openapi", "nest", "mysql", "data-plan", "platform-host", "manifest", "metadata", "business-components", "business-definition"];
   const hostModules = ["assembly", "app.module", "deployment-package", "lifecycle", "main", "prepare-deployment", "files"];
