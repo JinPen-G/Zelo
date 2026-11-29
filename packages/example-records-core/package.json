@@ -1,0 +1,132 @@
+{
+  "name": "@rental-os/example-records-core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "example-records 本人条目 Core 与受控宿主",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./admin": "./admin/index.tsx",
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts.d.ts",
+      "default": "./dist/contracts.js"
+    },
+    "./mysql": {
+      "types": "./dist/mysql.d.ts",
+      "default": "./dist/mysql.js"
+    },
+    "./nest": {
+      "types": "./dist/nest.d.ts",
+      "default": "./dist/nest.js"
+    },
+    "./platform-host": {
+      "types": "./dist/platform-host.d.ts",
+      "default": "./dist/platform-host.js"
+    },
+    "./data-plan": {
+      "types": "./dist/data-plan.d.ts",
+      "default": "./dist/data-plan.js"
+    },
+    "./business-components": {
+      "types": "./dist/business-components.d.ts",
+      "default": "./dist/business-components.js"
+    },
+    "./business-definition": {
+      "types": "./dist/business-definition.d.ts",
+      "default": "./dist/business-definition.js"
+    },
+    "./automation": {
+      "types": "./dist/automation.d.ts",
+      "default": "./dist/automation.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "admin": [
+        "admin/index.tsx"
+      ],
+      "http": [
+        "dist/http.d.ts"
+      ],
+      "contracts": [
+        "dist/contracts.d.ts"
+      ],
+      "mysql": [
+        "dist/mysql.d.ts"
+      ],
+      "nest": [
+        "dist/nest.d.ts"
+      ],
+      "platform-host": [
+        "dist/platform-host.d.ts"
+      ],
+      "data-plan": [
+        "dist/data-plan.d.ts"
+      ],
+      "business-components": [
+        "dist/business-components.d.ts"
+      ],
+      "business-definition": [
+        "dist/business-definition.d.ts"
+      ],
+      "automation": [
+        "dist/automation.d.ts"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p host/api/tsconfig.json",
+    "lint": "tsc -p tsconfig.json --noEmit && tsc -p host/api/tsconfig.json --noEmit",
+    "lint:admin": "tsc -p host/admin/tsconfig.json",
+    "build:admin": "npm run lint:admin && vite build --configLoader runner --config host/admin/vite.config.mts",
+    "dev:admin": "vite --configLoader runner --config host/admin/vite.config.mts --host 127.0.0.1 --strictPort",
+    "start:api": "node host/api/dist/main.js",
+    "prepare:deployment": "node host/api/dist/prepare-deployment.js",
+    "metadata": "node dist/metadata.js",
+    "prepack:core": "npm run build",
+    "pack:core": "node scripts/package.cjs"
+  },
+  "dependencies": {
+    "@rental-os/core-contracts": "0.1.0",
+    "@rental-os/core-host": "0.1.0",
+    "@rental-os/platform-contracts": "0.1.0",
+    "@rental-os/platform-core-host": "0.1.0",
+    "@rental-os/platform-server": "0.1.0",
+    "@rental-os/platform-admin": "0.1.0",
+    "@rental-os/platform-api": "0.1.0",
+    "zod": "3.25.76",
+    "@prisma/client": "5.22.0",
+    "@nestjs/common": "10.4.22",
+    "@nestjs/core": "10.4.22",
+    "@nestjs/config": "3.3.0",
+    "@nestjs/platform-express": "10.4.22",
+    "class-validator": "0.14.4",
+    "class-transformer": "0.5.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-router-dom": "7.18.2",
+    "@tanstack/react-query": "5.101.4",
+    "motion": "14.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "typescript": "5.9.3",
+    "vite": "8.2.1",
+    "@vitejs/plugin-react": "6.0.5",
+    "tailwindcss": "4.3.3",
+    "@tailwindcss/vite": "4.3.3"
+  }
+}

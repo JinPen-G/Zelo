@@ -244,7 +244,9 @@
     "./core-packages": "./src/features/core-packages/index.ts",
     "./appearance": "./src/features/appearance/index.ts",
     "./platform-settings/console-client": "./src/features/platform-settings/platform-console-client.ts",
-    "./platform-settings/official-calendar-dates": "./src/features/platform-settings/official-calendar-dates.ts"
+    "./platform-settings/official-calendar-dates": "./src/features/platform-settings/official-calendar-dates.ts",
+    "./business-components": "./src/business-components/index.ts",
+    "./automation": "./src/features/automation/index.ts"
   },
   "scripts": {
     "lint": "tsc -p tsconfig.json",
@@ -303,6 +305,12 @@
     "*": {
       "appearance": [
         "src/features/appearance/index.ts"
+      ],
+      "business-components": [
+        "src/business-components/index.ts"
+      ],
+      "automation": [
+        "src/features/automation/index.ts"
       ]
     }
   }

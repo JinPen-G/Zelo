@@ -8,6 +8,9 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
+      "events": ["dist/events.d.ts"],
+      "automation": ["dist/automation.d.ts"],
+      "automation/http": ["dist/automation-http.d.ts"],
       "package": [
         "dist/package.d.ts"
       ],
@@ -55,10 +58,19 @@
       ],
       "github-http": [
         "dist/github-http.d.ts"
+      ],
+      "business-components": [
+        "dist/business-components.d.ts"
+      ],
+      "business-components-http": [
+        "dist/business-components-http.d.ts"
       ]
     }
   },
   "exports": {
+    "./automation/http": { "types": "./dist/automation-http.d.ts", "default": "./dist/automation-http.js" },
+    "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
+    "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -126,6 +138,14 @@
     "./github-http": {
       "types": "./dist/github-http.d.ts",
       "default": "./dist/github-http.js"
+    },
+    "./business-components": {
+      "types": "./dist/business-components.d.ts",
+      "default": "./dist/business-components.js"
+    },
+    "./business-components-http": {
+      "types": "./dist/business-components-http.d.ts",
+      "default": "./dist/business-components-http.js"
     }
   },
   "scripts": {

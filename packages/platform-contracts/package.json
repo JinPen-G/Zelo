@@ -11,6 +11,8 @@
       "types": "./dist/commerce.d.ts",
       "default": "./dist/commerce.js"
     },
+    "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
+    "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },
     "./diagnostics": {
       "types": "./dist/diagnostics.d.ts",
       "default": "./dist/diagnostics.js"
@@ -111,6 +113,8 @@
   "typesVersions": {
     "*": {
       "commerce": ["dist/commerce.d.ts"],
+      "events": ["dist/events.d.ts"],
+      "automation": ["dist/automation.d.ts"],
       "diagnostics": ["dist/diagnostics.d.ts"],
       "ai-work-center": ["dist/ai-work-center.d.ts"],
       "ai-model-development": ["dist/ai-model-development.d.ts"],
