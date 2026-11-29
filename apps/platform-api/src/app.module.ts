@@ -7,7 +7,8 @@ import { createPlatformCoreHttpAccess, createPlatformCoreOpenApi, createPlatform
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "./database";
 import { CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY, publicCoreModule, publicCorePackagesModule, publicIntegrationBusiness } from "./core-assembly";
 import { PlatformApplicationLifecycle } from "./lifecycle";
-import { createPlatformDiagnosticsOpenApi, withPlatformDiagnosticsHttpAccess } from "@rental-os/platform-server/diagnostics";
+import { createPlatformDiagnosticsOpenApi, withPlatformDiagnosticsHttpAccess,
+  type PlatformHostDiagnostics } from "@rental-os/platform-server/diagnostics";
 import { publicDiagnostics } from "./diagnostics";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
@@ -19,10 +20,12 @@ class PlatformLifecycleModule {}
 const createOpenApi = () => createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi())));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
-interface PlatformHostContribution {
+export interface PlatformHostContribution {
+  /** 受控宿主静态贡献；不来自请求/模型，不在运行时注册或替换Recorder。 */
+  diagnosticOperations?: readonly string[];
   extendHttp(access: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess;
   extendOpenApi(document: ReturnType<typeof createOpenApi>): ReturnType<typeof createOpenApi>;
-  modules(platform: DynamicModule): readonly DynamicModule[];
+  modules(platform: DynamicModule, diagnostics: PlatformHostDiagnostics): readonly DynamicModule[];
 }
 
 function platformServer(contribution?: PlatformHostContribution) {
@@ -53,7 +56,8 @@ class SelectedPlatformAppModule {}
 
 export function createSelectedPlatformAppModule(contribution: PlatformHostContribution): DynamicModule {
   const platform = platformServer(contribution);
-  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true);
-  return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http, ...contribution.modules(platform)],
+  const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, contribution.diagnosticOperations);
+  return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
+    ...contribution.modules(platform, selectedDiagnostics.bridge)],
     providers: [lifecycle] };
 }

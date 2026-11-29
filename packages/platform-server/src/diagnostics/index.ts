@@ -4,5 +4,6 @@ export type { DiagnosticReference } from "./recorder";
 export { PlatformDiagnosticRequestInterceptor, PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS } from "./request";
 export { PlatformDiagnosticsApplication, readAuthorizedObjectDiagnostics } from "./application";
 export type { PlatformDiagnosticsHost } from "./application";
-export { PlatformDiagnosticsModule, PLATFORM_DIAGNOSTICS_APPLICATION, withPlatformDiagnosticsHttpAccess,
+export type { PlatformHostDiagnostics } from "./http";
+export { PlatformDiagnosticsModule, PLATFORM_DIAGNOSTICS_APPLICATION, PLATFORM_DIAGNOSTIC_RECORDER, withPlatformDiagnosticsHttpAccess,
   createPlatformDiagnosticsOpenApi } from "./http";

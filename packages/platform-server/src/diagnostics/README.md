@@ -10,6 +10,8 @@
 
 ## 原对象消费者
 
+selected宿主通过 `PlatformHostContribution.diagnosticOperations` 贡献有限静态操作码；`modules(platform, diagnostics)` 的第二参数为正式 `PlatformHostDiagnostics`。消费模块 `imports: [platform, diagnostics.runtime]`，通过 `/diagnostics` 导出的 `PLATFORM_DIAGNOSTIC_RECORDER`（等于 `diagnostics.recorderToken`）注入宿主同一实例。只使用旧 `modules(platform)` 的贡献继续兼容；不在AI/event模块另建Recorder、通过HTTP登记或修改全局目录。runtime由同一个selected根创建并共享，数据库attach、请求拦截器和原生命周期不重复挂载。
+
 06/02或业务拥有者使用 `readAuthorizedObjectDiagnostics(recorder, authority, limit)`。`authority.withAccess` 必须在原请求/对象读权威内运行，供给当前 ACL 允许的 `DiagnosticReference[]` 及 `revalidate()`；引用来自服务端已读对象。函数不接受客户端提供的脱敏 ID 作为权限，只投影这批原对象，返回前复权。父关联不在本次允许集合时隐藏；不会返回平台状态、全局丢弃数或其他租户信息。记录已删除、ACL被撤销或保留期届满时，原读取权威须拒绝/缺省，不以历史可见性继续授权。
 
 ```ts

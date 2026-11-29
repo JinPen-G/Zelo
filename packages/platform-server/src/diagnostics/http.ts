@@ -8,6 +8,12 @@ import { hasEffectivePermission } from "../permission-match";
 import { PlatformDiagnosticsApplication } from "./application";
 
 export const PLATFORM_DIAGNOSTICS_APPLICATION = Symbol("platform.diagnostics.application");
+/** 同一静态宿主的唯一Recorder注入点；模块不得另建实例或运行时登记操作码。 */
+export const PLATFORM_DIAGNOSTIC_RECORDER = Symbol("platform.diagnostics.recorder");
+export interface PlatformHostDiagnostics {
+  readonly runtime: DynamicModule;
+  readonly recorderToken: typeof PLATFORM_DIAGNOSTIC_RECORDER;
+}
 @Controller(PLATFORM_DIAGNOSTICS_PATH)
 export class PlatformDiagnosticsController {
   constructor(@Inject(PLATFORM_DIAGNOSTICS_APPLICATION) private readonly application: Pick<PlatformDiagnosticsApplication, "read">) {}

@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PlatformDiagnosticRecorder, PlatformDiagnosticsApplication, PlatformDiagnosticsModule,
-  PlatformDiagnosticRequestInterceptor, PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS } from "@rental-os/platform-server/diagnostics";
+  PlatformDiagnosticRequestInterceptor, PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS,
+  PLATFORM_DIAGNOSTIC_RECORDER, type PlatformHostDiagnostics } from "@rental-os/platform-server/diagnostics";
 import { PlatformIdentityRepository } from "@rental-os/platform-server/identity";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
@@ -37,18 +38,20 @@ function readPolicy(): Partial<Omit<DiagnosticPolicy, "activation">> {
   }
   return policy;
 }
-const DIAGNOSTIC_RECORDER = Symbol("public.diagnostic-recorder");
+const DIAGNOSTIC_RECORDER = PLATFORM_DIAGNOSTIC_RECORDER;
 const DIAGNOSTIC_APPLICATION = Symbol("public.diagnostic-application");
 @Module({})
 class PublicDiagnosticRuntime {}
 
-export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: boolean) {
+export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: boolean, operations: readonly string[] = []) {
+  // 调用受信装配时冻结贡献，不接HTTP输入；构造Recorder还核总数/码格式。
+  const contributedOperations = [...operations];
   const runtime: DynamicModule = { module: PublicDiagnosticRuntime, imports: [PlatformDatabaseModule, lifecycleModule],
     providers: [{ provide: DIAGNOSTIC_RECORDER, inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => {
       const key = process.env.PLATFORM_DIAGNOSTICS_CORRELATION_KEY;
       if (key !== undefined && !/^[a-f0-9]{64}$/iu.test(key)) throw new Error("diagnostic_correlation_key_invalid");
       const recorder = new PlatformDiagnosticRecorder({ operations: [...PLATFORM_DIAGNOSTIC_HTTP_OPERATIONS, ...queryOperations,
-        "db.transaction", "db.transaction.acquireAndBegin", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown"], policy: readPolicy(),
+        "db.transaction", "db.transaction.acquireAndBegin", "jobs.queued", "jobs.failed", "jobs.running", "jobs.unknown", ...contributedOperations], policy: readPolicy(),
         ...(key ? { correlationKey: Buffer.from(key, "hex") } : {}) });
       database.attachQueryObservation((model, action, execute) => {
         if (!recorder.policy.enabled) return execute();
@@ -120,5 +123,6 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
     exports: [DIAGNOSTIC_APPLICATION, DIAGNOSTIC_RECORDER] };
   const http = PlatformDiagnosticsModule.register({ imports: [runtime], provider: { provide: DIAGNOSTIC_APPLICATION,
     inject: [DIAGNOSTIC_APPLICATION], useFactory: (application: PlatformDiagnosticsApplication) => application } });
-  return { runtime, http };
+  const bridge: PlatformHostDiagnostics = Object.freeze({ runtime, recorderToken: PLATFORM_DIAGNOSTIC_RECORDER });
+  return { runtime, http, bridge };
 }
