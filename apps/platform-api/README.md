@@ -1,5 +1,9 @@
 # 独立公共 API 宿主
 
+自部署维护沿[运维与恢复说明](../../scripts/ops/self-host/README.md)。在原 doctor 中显式加 `--diagnostics`，可读取当前 SaaS 维护权限下的六层状态与有界脱敏采样；详细权限、配置和缺项语义见[诊断合同说明](../../packages/platform-server/src/diagnostics/README.md)。默认及 selected 根模块均挂载该只读入口，selected 组合未提供完整安装观察时保持未检查。
+
+性能采样默认关闭，需要时设置 `PLATFORM_DIAGNOSTICS_ENABLED=true` 并重启；分层状态和当前维护权限检查一直可用。受权状态读取通过 `observeInstallationInTransaction` 复用当前主体事务，单连接池不会因诊断再次申请根事务；独立安装 CLI 继续由原 `observeInstallation` 建立原隔离级别的事务，初始化写入语义不变。
+
 这个宿主只装配公共 SaaS 服务和公共 schema，不依赖 `apps/api`、`@rental-os/shared`、Rental 或工单源码。默认不安装任何 Core。当前提供公共初始化、登录 / 本人 / 会话 / 改密、租户与人员角色 / 组织管理、安全配置、账户与租户外观、完整订阅办理、字典与编号、邀请 / 寄件 / 客服邮件、健康和 OpenAPI，基础集成、官方日历来源及标准 Core 管理也已接公共模块。独立运行包和标准 Core 组合已有正式入口，真实运行验收分别记录。[Core 接入手册](../../packages/core-contracts/README.md#五步快速接入)
 
 ## 安装组合只读诊断

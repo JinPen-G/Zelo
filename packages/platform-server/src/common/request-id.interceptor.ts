@@ -28,9 +28,10 @@ export class RequestIdInterceptor implements NestInterceptor {
     const request = http.getRequest<HttpRequestLike>();
     const response = http.getResponse<HttpResponseLike>();
     const incoming = request.headers["x-request-id"];
-    const requestId = Array.isArray(incoming)
-      ? incoming[0] ?? randomUUID()
-      : incoming ?? randomUUID();
+    // 外部相关标识不可信，只接受单一规范UUID；不用于授权、幂等或唯一存储键。
+    const requestId = typeof incoming === "string"
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(incoming)
+      ? incoming.toLowerCase() : randomUUID();
 
     request.requestId = requestId;
     response.setHeader("x-request-id", requestId);

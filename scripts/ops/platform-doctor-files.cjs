@@ -22,10 +22,19 @@ function ordinary(file, directory = false) {
   const absolute = path.resolve(file);
   if (/^(?:\\\\|\/\/)/u.test(absolute)) throw Error('non_local_path');
   let current = path.parse(absolute).root;
-  for (const part of absolute.slice(current.length).split(path.sep).filter(Boolean)) {
+  const parts = absolute.slice(current.length).split(path.sep).filter(Boolean);
+  for (const part of parts) {
     if (/^\.env(?:\.|$)/iu.test(part) && part !== '.env.example') throw Error('environment_file');
-    current = path.join(current, part);
-    if (fs.lstatSync(current).isSymbolicLink()) throw Error('linked_path');
+  }
+  if (process.platform === 'linux') {
+    // Linux规范路径必须逐字相同，任一祖先/末级软链接都会改变它或解析失败。
+    // 使用原生解析减少跨容器挂载的逐段往返；Windows大小写/盘符语义仍沿原逐段检查。
+    if (fs.realpathSync.native(absolute) !== absolute) throw Error('linked_path');
+  } else {
+    for (const part of parts) {
+      current = path.join(current, part);
+      if (fs.lstatSync(current).isSymbolicLink()) throw Error('linked_path');
+    }
   }
   const stat = fs.lstatSync(absolute);
   if (directory ? !stat.isDirectory() : !stat.isFile()) throw Error('not_ordinary');
