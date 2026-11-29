@@ -39,6 +39,7 @@ const clientAuthorizationPath = "/settings/client-authorization";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
 import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations } from "./features/external-integrations/client";
 import type { FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
+import { COMMERCE_TENANT_PATH, COMMERCE_OPERATOR_PATH, COMMERCE_ONBOARDING_PATH, canReadCommerce } from "./features/commerce/client";
 export interface PlatformAutomationPageContribution { automationPage?: ComponentType }
 export interface PlatformExternalIntegrationPageContribution {
   externalIntegrationsPage?: ComponentType;
@@ -69,6 +70,9 @@ function applicationPublicSections(options: ApplicationOptions, user: AuthUser, 
   if (external.length) sections.push({ key: "external-integrations", label: "外部接入", routes: external });
   if (options.collaborationPage && canManageCollaboration(user)) sections.push({ key: "collaboration", label: "跨Core协作", routes: [
     { path: COLLABORATION_PAGE_PATH, label: "跨Core协作" }
+  ] });
+  if (options.commerce && canReadCommerce(user, !!user.isSaasAdmin)) sections.push({ key: "commerce", label: user.isSaasAdmin ? "商业运营" : "套餐与账单", routes: [
+    { path: user.isSaasAdmin ? COMMERCE_OPERATOR_PATH : COMMERCE_TENANT_PATH, label: user.isSaasAdmin ? "商业运营" : "套餐与账单", icon: <AnimatedIcon name="wallet" /> }
   ] });
   return sections;
 }
@@ -149,7 +153,7 @@ function AgentWorkspace() {
 }
 
 function SignIn() {
-  const { session, brandName, loginDisplay, federationLoginPage: FederationLogin } = usePlatformApplication() as ApplicationOptions;
+  const { session, brandName, loginDisplay, commerce, federationLoginPage: FederationLogin } = usePlatformApplication() as ApplicationOptions;
   const location = useLocation(), query = new URLSearchParams(location.search);
   const { tenantCode: rawTenantCode } = useParams();
   const tenantCode = resolveLoginTenantCode(rawTenantCode);
@@ -161,7 +165,8 @@ function SignIn() {
   if (FederationLogin && (query.has("federation") || query.get("method") !== "password" && !state.sessionVerified))
     return <FederationLogin session={session} brandName={brandName} tenantCode={tenantCode} onSignedIn={signedIn} />;
   return state.sessionVerified && sameTenant && !signingIn ? <Navigate to="/" replace />
-    : <AdminLoginPage {...loginDisplay} key={tenantCode} brandName={brandName} tenantCode={tenantCode} onLogin={async input => {
+    : <AdminLoginPage {...loginDisplay} key={tenantCode} brandName={brandName} tenantCode={tenantCode}
+      onOnboarding={commerce ? () => navigate(COMMERCE_ONBOARDING_PATH) : undefined} onLogin={async input => {
       setSigningIn(true);
       try { return await session.login(input); } catch (error) { setSigningIn(false); throw error; }
     }} onLoginSuccess={result => navigate("/", { replace: true, state: { needsTenantOnboarding: result.needsTenantOnboarding === true } })} />;
@@ -234,12 +239,15 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
   const AutomationPage = options.automationPage;
   const ExternalIntegrationsPage = options.externalIntegrationsPage, EnterpriseAccountPage = options.enterpriseAccountPage;
   const CollaborationPage = options.collaborationPage;
+  const commerce = options.commerce;
+  const CommerceTenant = commerce?.tenantPage, CommerceOperator = commerce?.operatorPage, CommerceOnboarding = commerce?.onboardingPage;
   const invitationApi = createOperatorInvitationApi(session.apiBaseURL);
   const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, children: [
   { path: "/login", element: <SignIn /> },
   { path: "/login/:tenantCode", element: <SignIn /> },
   { path: "/:tenantCode", element: <TenantLoginAlias /> },
   { path: "/invite", element: <AcceptOperatorInvitationPage api={invitationApi} brandName={options.brandName} {...options.publicPageContent?.operatorInvitation} /> },
+  ...(CommerceOnboarding ? [{ path: COMMERCE_ONBOARDING_PATH, element: <CommerceOnboarding apiBaseURL={session.apiBaseURL} brandName={options.brandName} /> }] : []),
   { element: <ProtectedLayout />, children: [
     { path: "/", element: <Home /> }, { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
@@ -247,6 +255,10 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),
     ...(EnterpriseAccountPage ? [{ path: "/settings/enterprise-login", element: <EnterpriseAccountPage /> }] : []),
     ...(CollaborationPage ? [{ path: `${COLLABORATION_PAGE_PATH}/*`, element: <CollaborationPage /> }] : []),
+    ...(CommerceTenant ? [COMMERCE_TENANT_PATH, `${COMMERCE_TENANT_PATH}/invoices/:invoiceId`].map(path => ({ path,
+      element: <SubscriptionRoute permission="rental-os:subscription:view"><CommerceTenant /></SubscriptionRoute> })) : []),
+    ...(CommerceOperator ? [COMMERCE_OPERATOR_PATH, `${COMMERCE_OPERATOR_PATH}/invoices/:invoiceId`].map(path => ({ path,
+      element: <SaasPage permission="system:tenant:manage"><CommerceOperator /></SaasPage> })) : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <TenantSetting appearance /> },
     { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <TenantSetting appearance /> },
@@ -300,7 +312,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
   function PlatformAdminApplication() {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const pathname = useSyncExternalStore(router.subscribe, () => router.state.location.pathname);
-  const publicLogin = pathname === "/login" || pathname.startsWith("/login/") || isTenantLoginAliasPath(pathname);
+  const publicLogin = pathname === "/login" || pathname.startsWith("/login/") || pathname === COMMERCE_ONBOARDING_PATH || isTenantLoginAliasPath(pathname);
   useEffect(() => { void session.bootstrap(); }, []);
   const identity = JSON.stringify([state.tenant?.tenantId, state.user?.id, state.user?.permissions, state.user?.dataScope,
     state.user?.locationScope, state.user?.organizationId, session.currentSessionEpoch(), state.sessionVerified]);
@@ -342,13 +354,22 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     } catch { return null; }
   };
   const publicAccess = {
-    canAccess: (route: { path: string }) => automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
+    canAccess: (route: { path: string }) => commerceLocation(route.path) !== null || automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
       ? canClientAuthorization() : navigation.canAccess(route)),
-    resolve: (href: string) => automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
+    resolve: (href: string) => commerceLocation(href) ?? automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.resolve(href)),
-    originalPath: (pathname: string) => automationLocation(pathname) !== null ? AUTOMATION_PAGE_PATH : agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
+    originalPath: (pathname: string) => commerceLocation(pathname) !== null ? pathname.startsWith(COMMERCE_OPERATOR_PATH) ? COMMERCE_OPERATOR_PATH : COMMERCE_TENANT_PATH
+      : automationLocation(pathname) !== null ? AUTOMATION_PAGE_PATH : agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.originalPath(pathname),
   };
+  function commerceLocation(href: string) {
+    const state = session.getSnapshot();
+    if (!commerce || !state.sessionVerified || !href.startsWith("/") || href.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(href)) return null;
+    try { const url = new URL(href, "https://platform.invalid");
+      const match = /^\/platform\/(commerce|commerce-operator)(?:\/invoices\/[a-f0-9-]{36})?$/u.exec(url.pathname);
+      return match && canReadCommerce(state.user, match[1] === "commerce-operator") ? url.pathname + url.search + url.hash : null;
+    } catch { return null; }
+  }
   function useMenuAccess() {
     const sections = useApplicationNavigationSections();
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);

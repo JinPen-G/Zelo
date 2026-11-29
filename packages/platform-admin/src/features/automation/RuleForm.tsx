@@ -12,16 +12,18 @@ import { useAutomationText } from "./labels";
 import { AutomationValueInput } from "./ValueInput";
 import styles from "./Automation.module.css";
 
-const eventKey = (item: AutomationCatalog["events"][number]) => `${item.coreId}:${item.type}:${item.version}`;
+const eventSource = (item: AutomationCatalog["events"][number]) => "source" in item ? `platform:${item.source}` : item.coreId;
+const eventKey = (item: AutomationCatalog["events"][number]) => `${eventSource(item)}:${item.type}:${item.version}`;
 const actionKey = (item: AutomationCatalog["actions"][number]) => `${item.coreId}:${item.id}:${item.version}`;
-type FormValue = { name: string; triggerKind: "event" | "schedule"; event?: string; schedule: AutomationSchedule;
+type FormValue = { name: string; triggerKind: "event" | "platform_event" | "schedule"; event?: string; schedule: AutomationSchedule;
   conditions: AutomationRuleDefinition["conditions"]; actionKind: "notification" | "core"; action?: string;
   title?: string; text?: string; input: Record<string, { kind: string; field?: string; value?: CoreEventValue }>;
   limits: AutomationRuleDefinition["limits"] };
 function initial(rule?: Rule): FormValue {
   const d = rule?.definition;
   return { name: d?.name ?? "", triggerKind: d?.trigger.kind ?? "schedule", event: d?.trigger.kind === "event"
-      ? `${d.trigger.coreId}:${d.trigger.type}:${d.trigger.version}` : undefined,
+      ? `${d.trigger.coreId}:${d.trigger.type}:${d.trigger.version}` : d?.trigger.kind === "platform_event"
+        ? `platform:${d.trigger.source}:${d.trigger.type}:${d.trigger.version}` : undefined,
     schedule: d?.trigger.kind === "schedule" ? d.trigger.schedule : { kind: "daily", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       localTime: "09:00", weekdays: [1, 2, 3, 4, 5], startsAt: new Date().toISOString(), endsAt: null,
       missingTime: "skip", repeatedTime: "earlier", catchUp: "skip", catchUpLimit: 1, catchUpHours: 24, overlap: "skip" },
@@ -60,8 +62,9 @@ export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; ca
     }));
     return AutomationRuleDefinitionSchema.parse({ name: values.name,
       trigger: values.triggerKind === "schedule" ? { kind: "schedule", schedule: values.schedule }
-        : { kind: "event", coreId: e?.coreId, type: e?.type, version: e?.version },
-      conditions: values.triggerKind === "event" ? values.conditions : [],
+        : values.triggerKind === "platform_event" ? { kind: "platform_event", source: e && "source" in e ? e.source : undefined, type: e?.type, version: e?.version }
+        : { kind: "event", coreId: e && "coreId" in e ? e.coreId : undefined, type: e?.type, version: e?.version },
+      conditions: values.triggerKind !== "schedule" ? values.conditions : [],
       action: values.actionKind === "notification" ? { kind: "notification", recipient: "delegate", title: values.title, text: values.text }
         : { kind: "core", coreId: a?.coreId, id: a?.id, version: a?.version, input }, limits: values.limits });
   }
@@ -85,10 +88,14 @@ export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; ca
       <Form.Item name="name" label={text("规则名称", "Rule name")} rules={required}><Input maxLength={100} /></Form.Item>
       <FormSection title={text("何时触发", "When to run")}>
         <Form.Item name="triggerKind" label={text("触发方式", "Trigger")}><Select options={[
-          { value: "schedule", label: text("定时", "Schedule") }, { value: "event", label: text("业务事件", "Business event"), disabled: !catalog.events.length }
-        ]} onChange={() => form.setFieldsValue({ conditions: [], input: {} })} /></Form.Item>
-        {triggerKind === "event" ? <Form.Item name="event" label={text("已登记事件", "Registered event")} rules={required}>
-          <Select options={catalog.events.map(item => ({ value: eventKey(item), label: `${item.title} · ${item.coreId} v${item.version}` }))}
+          { value: "schedule", label: text("定时", "Schedule") },
+          { value: "event", label: text("Core业务事件", "Core business event"), disabled: !catalog.events.some(item => "coreId" in item) },
+          { value: "platform_event", label: text("平台经营事件", "Platform event"), disabled: !catalog.events.some(item => "source" in item) }
+        ]} onChange={kind => form.setFieldsValue({ conditions: [], input: {}, event: undefined,
+          ...(kind === "platform_event" ? { actionKind: "notification" as const, action: undefined } : {}) })} /></Form.Item>
+        {triggerKind !== "schedule" ? <Form.Item name="event" label={text("已登记事件", "Registered event")} rules={required}>
+          <Select options={catalog.events.filter(item => triggerKind === "platform_event" ? "source" in item : "coreId" in item)
+            .map(item => ({ value: eventKey(item), label: `${item.title} · ${eventSource(item)} v${item.version}` }))}
             onChange={() => form.setFieldsValue({ conditions: [], input: {} })} /></Form.Item> : <div className={styles.grid}>
           <Form.Item name={["schedule", "timeZone"]} label={text("时区", "Time zone")} rules={required}><Input placeholder="Asia/Shanghai" /></Form.Item>
           <Form.Item name={["schedule", "localTime"]} label={text("当地时间", "Local time")} rules={required}><TimeInput /></Form.Item>
@@ -110,7 +117,7 @@ export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; ca
           {numeric(["schedule", "catchUpHours"], text("补跑窗口（小时）", "Catch-up window (hours)"), 1, 168)}
         </div>}
       </FormSection>
-      {triggerKind === "event" && <FormSection title={text("需要满足的条件", "Conditions")}>
+      {triggerKind !== "schedule" && <FormSection title={text("需要满足的条件", "Conditions")}>
         <Form.List name="conditions">{(fields, { add, remove }) => <>
           {fields.map(field => <div className={styles.line} key={field.key}>
             <Form.Item name={[field.name, "field"]} label={text("字段", "Field")} rules={required}><Select onChange={() => form.setFieldValue(["conditions", field.name, "value"], undefined)} options={event?.fields.filter(f => f.required).map(f => ({ value: f.id, label: f.id })) ?? []} /></Form.Item>
@@ -128,7 +135,7 @@ export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; ca
       </FormSection>}
       <FormSection title={text("执行什么", "Action")}>
         <Form.Item name="actionKind" label={text("动作类型", "Action type")}><Select options={[
-          { value: "notification", label: text("通知本人", "Notify me") }, { value: "core", label: text("已登记业务动作", "Registered business action"), disabled: !catalog.actions.length }
+          { value: "notification", label: text("通知本人", "Notify me") }, { value: "core", label: text("已登记业务动作", "Registered business action"), disabled: !catalog.actions.length || triggerKind === "platform_event" }
         ]} onChange={() => form.setFieldValue("input", {})} /></Form.Item>
         {actionKind === "notification" ? <>
           <p className={styles.note}>{text("发布者本人是委托人和站内收件人。", "The publisher is the delegate and in-app recipient.")}</p>

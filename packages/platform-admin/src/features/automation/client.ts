@@ -3,7 +3,7 @@ import type { AuthUser } from "@rental-os/platform-contracts";
 import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION, type AutomationRuleSummary, type AutomationRuleDisabled,
   type AutomationExecutionSummary, type AutomationSchedulePreview, type AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
-import type { RegisteredCoreEvent } from "@rental-os/core-contracts/events";
+import type { RegisteredAutomationEvent } from "@rental-os/core-contracts/platform-events";
 import type { AutomationRuleDefinition, AutomationSchedule, RegisteredCoreAutomationAction } from "@rental-os/core-contracts/automation";
 import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
 import { useMemo } from "react";
@@ -13,7 +13,7 @@ export const AUTOMATION_PAGE_PATH = "/settings/automation";
 export type Rule = AutomationRuleSummary<AutomationRuleDefinition>;
 export type RuleRow = Pick<Rule, "id" | "name" | "revision" | "enabled" | "publishedVersion" | "updatedAt">;
 export type ExecutionRow = Pick<AutomationExecutionSummary, "id" | "ruleId" | "ruleVersion" | "state" | "reason" | "attempt" | "maxAttempts" | "createdAt">;
-export interface AutomationCatalog { events: RegisteredCoreEvent[]; actions: RegisteredCoreAutomationAction[];
+export interface AutomationCatalog { events: RegisteredAutomationEvent[]; actions: RegisteredCoreAutomationAction[];
   notification: { channel: "IN_APP"; recipient: "delegate" }; worker: "disabled" | "stopped" | "running" }
 export interface AutomationState { worker: AutomationCatalog["worker"]; paused: boolean;
   policy: { tenantRules: number; tenantBacklog: number; tenantConcurrency: number; eventReplayDays: number; retentionDays: number } }

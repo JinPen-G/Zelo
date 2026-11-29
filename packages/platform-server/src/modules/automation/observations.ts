@@ -1,6 +1,6 @@
 /** 管理读取沿当前原会话与Core对象/字段ACL；列表有界扫描，去除无权记录，不泄露业务payload或原错误。 */
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
-import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import { AutomationEventEnvelopeSchema, isPlatformEvent, type AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
 import type { AutomationManagementAuthority } from "./authority";
@@ -9,7 +9,7 @@ import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, type AutomationDat
   type StoredAutomationEvent, type StoredAutomationExecution } from "./store";
 
 export interface AutomationObservationAccess<Tx extends AutomationTransaction> {
-  event(transaction: Tx, user: SystemUserRow, event: CoreEventEnvelope): Promise<readonly string[]>;
+  event(transaction: Tx, user: SystemUserRow, event: AutomationEventEnvelope): Promise<readonly string[]>;
 }
 export class AutomationObservations<Tx extends AutomationTransaction = AutomationTransaction> {
   constructor(private readonly database: AutomationDatabase<Tx>, private readonly authority: AutomationManagementAuthority<Tx>,
@@ -24,10 +24,10 @@ export class AutomationObservations<Tx extends AutomationTransaction = Automatio
         SELECT * FROM automation_events WHERE tenantId=${user.tenantId} AND id>${cursor} ORDER BY id LIMIT 51`;
       const rows: PlatformEventSummary[] = [];
       for (const row of scanned.slice(0, 50)) {
-        const event = CoreEventEnvelopeSchema.parse(parseAutomationJson(row.envelope));
+        const event = AutomationEventEnvelopeSchema.parse(parseAutomationJson(row.envelope));
         try { await this.access.event(transaction, user, event); }
         catch (error) { if (error instanceof ForbiddenException || error instanceof NotFoundException) continue; throw error; }
-        rows.push({ id: row.id, coreId: row.coreId, type: row.eventType, version: row.eventVersion,
+        rows.push({ id: row.id, ...(isPlatformEvent(event) ? { sourceKind: "platform" as const, source: event.source } : { coreId: row.coreId }), type: row.eventType, version: row.eventVersion,
           occurredAt: row.occurredAt.toISOString(), recordedAt: row.recordedAt.toISOString(), state: row.state,
           objectType: event.object.objectType, objectId: event.object.objectId, objectVersion: event.object.revision,
           sequence: event.object.sequence, rootEventId: event.rootEventId, causeEventId: event.causeEventId,

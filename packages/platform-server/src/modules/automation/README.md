@@ -7,6 +7,7 @@
 | 用途 | 正式导入与实现 |
 | --- | --- |
 | 事件和对象信封 | `@rental-os/core-contracts/events`：[静态登记](../../../../core-contracts/src/events.ts) |
+| 平台来源事件 | `@rental-os/core-contracts/platform-events`：[独立来源与联合信封](../../../../core-contracts/src/platform-events.ts) |
 | 动作、规则、计划 | `@rental-os/core-contracts/automation`：[原权威合同](../../../../core-contracts/src/automation.ts) |
 | 管理输入和同源文档 | `@rental-os/core-contracts/automation/http`：[严格输入](../../../../core-contracts/src/automation-http.ts) |
 | 页面状态投影 | `@rental-os/platform-contracts/automation`、`/events` |
@@ -14,7 +15,7 @@
 | 提交与恢复 | [事件](events.ts) → [领取](queue.ts) → [原动作与结果](engine.ts) |
 | 管理与观察 | [规则](rules.ts)、[列表](observations.ts)、[暂停/恢复/清理](controls.ts) |
 
-一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
+一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,platform?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
 
 [公共API](../../../../../apps/platform-api/src/app.module.ts)沿原Guard、生命周期和数据库挂载。selected宿主静态供给PlatformHostContribution.automation的imports/inject/useFactory，返回AutomationCoreParticipants。worker缺省关闭；独立根使用同一工厂接既有模块。HTTP不能注册执行代码。AUTOMATION_DIAGNOSTIC_OPERATIONS由宿主一次登记；采样不是提交收据。
 
@@ -30,13 +31,26 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 
 事件含发生时间、稳定ID、对象revision及root/cause/depth。无序源不承诺全局顺序；object_sequence从1开始，按租户/Core/容器/对象/事件类型维护连续序号。迟到/断档不回退位置，实例转待处理。多个版本可静态共存；订阅版本不符保留引用等待处理，未登记的信封版本在交接入口拒绝。
 
-## 下游持久交接与事件保留
+## 平台来源与经营通知
 
-正式出口 `@rental-os/platform-server/automation` 提供 `AutomationOutboundHandoff<Tx>` 和 `AutomationEventRetention<Tx>`；宿主在一次性 `createPlatformAutomation({ …, outbound, eventRetention })` 装配中静态登记。两组各最多8个唯一参加者，标识须为有限小写登记码；装配冻结方法和列表，不接受HTTP动态注册，缺省为空时保持原行为。
+平台能力通过 `registerPlatformEvents` 登记稳定 `source`、实现版本、事件版本、最小字段和原读权限，提供独立 `zelo-platform-event-1` 信封。它没有 `coreId`、容器或Core清单。Core事件继续使用原信封、解析顺序、对象键和指纹。联合合同通过 `format` 区分两类；下游必须先判来源，不能把平台事件当Core事实。
+
+静态 `AutomationPlatformParticipants.sources` 提供 `authority.confirm`、`assertDefinition` 和 `eventFields`：分别在原提交Native核事实、当前会话核发布许可、原委托事务核对象与字段。原事件登记不授新动作或跨租户权限。第一版 `platform_event` 触发器仅支持原站内通知，不取得任何Core动作权；规则管理仍要求原 `system:integration:manage`，经营来源另核 `rental-os:subscription:view`。
+
+[经营模块](../commerce/README.md#经营事件与通知)贡献开通、账单、付款、退款、订阅和期限事件；公开API根显式连接同一commerce实例和automation handoff。可选 `collect(originalTx, tenantId, definition)` 仅由原scheduler有界读取期限事实，同事务交接，无网络运输、新worker或第二事件账。定时和平台期限观察共用每轮20条候选及持久公平游标；未选此参加者保持原定时路径。
+
+原存储 `automation_events.coreId` 是兼容索引列：Core保留原值，平台来源保存保留前缀 `platform:<source>`（source最长48，完整值不超过64）。它不能通过合法Core ID校验，也不向公开响应投影为Core。公开事件摘要用 `sourceKind:"platform"`、`source`；原Core摘要字节结构保持。没有新增迁移或改历史行。
+
+经营付款可能在租户冻结后确认，平台权威仍可在原事务登记事实与订阅引用。普通显式入队、领取、新通知与原结果读取继续按各自原当前主体门槛，不因已入事件账恢复权限。
+
+## 下游持久交接与保留
+
+正式出口 `@rental-os/platform-server/automation` 提供 `AutomationOutboundHandoff<Tx>`、`AutomationEventRetention<Tx>` 和 `AutomationExecutionRetention<Tx>`；宿主在一次性 `createPlatformAutomation({ …, outbound, eventRetention, executionRetention })` 装配中静态登记。每组各最多8个唯一参加者，标识须为有限小写登记码；装配冻结方法和列表，不接受HTTP动态注册，缺省为空时保持原行为。
 
 - `append(originalTx, event, state): Promise<void>` 在原业务权威确认、事件判重和规则实例登记后调用，与业务、事件、收据游标及下游引用共同提交或回滚。仅追加有限的持久引用，不能外发、开根事务或执行新业务。重复事件直接返回原结果，不重新调用参加者，不因配置更新补订阅。`state` 是原 `recorded/late/sequence_gap` 事实，后两者及订阅版本不匹配不能自动外发。
 - 下游发布配置、冻结订阅/目标不可变版本与交接须采用同一Tenant锁顺序及唯一约束；只保存事件引用不授予payload读取权。实际派发/核原结果仍须当前主体、对象/字段与目标版本复权，不把原事务成功当外部交付成功。
 - `retain(originalTx, tenantId, eventId): Promise<boolean>` 在原清理事务和同一Tenant锁内只读下游引用；任一参加者返回 `true` 即跳过该事件。异常或非布尔返回使本轮事务回滚，不能作为“无依赖”删除；无网络I/O，不能只靠FK异常阻止整批删除。
+- `executionRetention.retain(originalTx, tenantId, executionId): Promise<boolean>` 在删除通知、原execution和AsyncJob之前检查其下游引用。任一 `true` 同时保留这三者和原结果；异常/非布尔返回同样回滚。仅保留事件无法保护先被清理的执行外键，引用execution的宿主必须装配本参加者；公共模块不硬编码协作或其他业务表。
 
 Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留引用；终结后仍保留覆盖本模块90天去重/审计窗口所需的引用，仅在自己的正式保留策略允许释放且不再需要事件与原字段权威时解除。下游清理和解除引用也须沿同一Tenant锁；随后原prune才可删除事件。静态参加者是完整宿主装配的一部分，停用连接或worker不能卸掉保留检查。备份须包含下游引用及配置版本，恢复时保留检查先于清理/外发启用。
 
@@ -76,7 +90,9 @@ cancel在未派发时终结，已派发只记取消请求；reconcile安排查�
 
 第16份[前进迁移](../../../../../apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql)和公共数据候选0.1.11新增AutomationEvent/ObjectPosition/ReceiptCursor/Rule/RuleVersion/Execution/Tenant七模型，复用原AsyncJob/NotificationSendLog/OperationLog，历史SQL不改。旧AI/MCP候选声明`<0.1.11`时仍拒绝新版，须另核新兼容组合。
 
-retention/prune每轮清最多50个90天前已终结实例，检查最多50个无执行/因果引用旧事件，覆盖7天重放期。有静态下游保留参加者时还须逐项通过上述检查，响应额外给出本轮`retainedEvents`；`events`仅计实际删除数。重叠策略直接skipped的实例在原入队事务记finishedAt；unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
+retention/prune每轮检查最多50个90天前已终结实例、50个无执行/因果引用旧事件，覆盖7天重放期。有静态保留参加者时逐项通过上述检查，响应额外给出相应的`retainedExecutions`/`retainedEvents`；`executions`/`events`仅计实际删除数。扫描位置与本轮删除保存在同一原OperationLog清理审计，按结束/登记时间及ID继续；永久保留的最老50条不会挡住后续候选。扫描到底后下一轮从头复核已释放引用。同毫秒审计用内部序号区分，createdAt保持真实采样时间；时钟回退或游标损坏拒绝本轮。位置不是授权，每次仍核原终态、引用和当前参加者，失败整轮回滚。无保留参加者不启用游标、不增加原响应字段。
+
+重叠策略直接skipped的实例在原入队事务记finishedAt；unknown/manual/在途、收据游标和连续序号不按TTL删。规则历史在明确上限内保留；租户永久删除须独立处理原引用，不级联抹结果。
 
 ## 页面与正式业务接手例
 
