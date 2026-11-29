@@ -47,7 +47,7 @@ npm run pack:core:mcp -w @rental-os/example-tickets-core -- <Core仓库HTTPS地�
 node apps/example-tickets-api/dist-mcp/prepare-mcp-deployment.mjs <底座发行JSON> <MCP固定发行JSON> <完整MCP包目录> <完整工单MCP包目录> <apps/platform-api下的新部署目录>
 ```
 
-[准备器](src/prepare-mcp-deployment.mts)复用正式包摘要、兼容及迁移生成入口，生成v1部署锁、同库公共14份/Core 3份/MCP 5份迁移和公共schema。当前工单候选0.3.0的MCP数据版为0.2.1，普通及内置AI数据版为0.2.0。历史`001-tickets.sql`及`002-tenant-mcp.sql`逐字不变，分类字段仅追加`003-ticket-category.sql`。MCP五表只互相引用，按Core迁移顺序执行，运行准入另核MCP能力的完整原账及物理观察。所有授权、发布、目标和绑定表初始为空，不seed角色或通配权限。
+[准备器](src/prepare-mcp-deployment.mts)复用正式包摘要、兼容及迁移生成入口，生成v1部署锁、同库公共15份/Core 3份/MCP 5份迁移和公共schema。当前工单候选0.3.0的MCP数据版为0.2.1，普通及内置AI数据版为0.2.0。历史`001-tickets.sql`及`002-tenant-mcp.sql`逐字不变，分类字段仅追加`003-ticket-category.sql`。MCP五表只互相引用，按Core迁移顺序执行，运行准入另核MCP能力的完整原账及物理观察。所有授权、发布、目标和绑定表初始为空，不seed角色或通配权限。
 
 MCP使用平台能力包的`readPlatformDataCapabilityPackage`逐项核发行材料，工单使用`readCorePackageFiles`核Core清单。MCP包没有`core.manifest.json`，不能给它调用Core专用读取器；仅有repository/commit的来源JSON也不能代替完整发行JSON。源码构建时可从`npm pack --ignore-scripts --json`取得完整文件表，对解包目录沿`readCorePackageOrdinaryFile`和原归档大小上限读取，再交`createMcpDataRelease`核定；[现有CI](../../.github/workflows/zelo-core-starter-ci.yml)包含同一公开流程。
 

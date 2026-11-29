@@ -5,7 +5,8 @@ import { TICKETS_CORE_ID, TICKETS_CORE_VERSION, TICKETS_DATA_VERSION, TICKETS_DA
 export const TICKETS_MCP_DATA_VERSION = "0.2.1";
 export const TICKETS_MCP_MIGRATION = Object.freeze({ id: "tickets.mcp-tenant", file: "migrations/002-tenant-mcp.sql",
   sha256: "1da1049527b378e94149732f4478d7d07d1b0d7d0af01d533915d0b9fea1f2c5" });
-export const TICKETS_CATEGORY_MIGRATION = Object.freeze({ id: "tickets.category", file: "migrations/003-ticket-category.sql",
+// Prisma按迁移ID生成的目录排序；新ID必须位于既有initial/mcp-tenant之后，不改原账名。
+export const TICKETS_CATEGORY_MIGRATION = Object.freeze({ id: "tickets.schema-003-category", file: "migrations/003-ticket-category.sql",
   sha256: "d33285ad7194af0dcefce2a40a37f0f4b358b5f48d14a63ef37f5f52cac7f5c8" });
 
 /** 各选装材料通过完整清单和sha256区分；声明入口不授予运行权。 */

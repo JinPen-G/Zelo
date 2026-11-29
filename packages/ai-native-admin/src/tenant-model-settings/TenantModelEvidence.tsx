@@ -33,10 +33,11 @@ export function TenantModelEvidence({ identity, revision, candidateChanged, disa
     {value?.state === 'unavailable' && <p>{say('当前没有所选租户模型的原能力记录。请核对服务模式及已保存配置。', 'No original capability record is available for the selected tenant model. Check its mode and saved configuration.')}</p>}
     {value?.state === 'observed' && <>
       <p>{say('配置修订', 'Configuration revision')} {value.evidence.configurationRevision} · {new Date(value.evidence.observedAt).toLocaleString(locale)}</p>
-      <ul>{value.evidence.items.map(item => <li key={item.capability}>{names[item.capability][en ? 1 : 0]}：{item.readiness === 'verified_supported'
-        ? say('原真实证据支持', 'Supported by original live evidence') : item.readiness === 'configuration_disabled'
-          ? say('配置停用', 'Configuration disabled') : say('未核验', 'Unverified')}
-        {item.recorded && ` · ${say('原记录修订', 'Recorded revision')} ${item.recorded.observedRevision} · ${item.recorded.mode === 'live' ? say('真实', 'Live') : item.recorded.mode === 'mock' ? say('受控响应', 'Controlled response') : say('未取得证明', 'Not attested')}`}</li>)}</ul>
+      <ul>{value.evidence.items.map(item => <li key={item.capability}>{names[item.capability][en ? 1 : 0]}：{item.readiness === 'configuration_disabled'
+        ? say('配置停用', 'Configuration disabled') : !item.allowed ? say('原配置未允许', 'Not allowed by the saved configuration')
+          : item.readiness === 'verified_supported' ? say('原真实证据支持', 'Supported by original live evidence') : say('未核验', 'Unverified')}
+        {item.recorded && ` · ${say('原记录修订', 'Recorded revision')} ${item.recorded.observedRevision} · ${item.recorded.mode === 'live' ? say('真实', 'Live') : item.recorded.mode === 'mock' ? say('受控响应', 'Controlled response') : say('未取得证明', 'Not attested')}`}
+        {item.recorded?.applicability === 'historical_configuration' && ` · ${say('仅对应历史配置', 'Historical configuration only')}`}</li>)}</ul>
     </>}
   </section>;
 }

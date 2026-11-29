@@ -78,7 +78,7 @@ authority返回的`revalidate()`在提交前复核同一原会话/订阅等期�
 
 1. 从完整固定公开 Zelo 提交读取[合同](src/contracts.ts)、[HTTP](src/http.ts)、[业务服务](src/service.ts)、[MySQL参加者](src/mysql.ts)、[后台](admin/index.tsx)和[清单](src/manifest.ts)。不需要私有资料或维护者环境。先用[同源能力索引和变更计划](../core-contracts/README.md#编程-agent-的同源变更计划和-ai-输入校验)列出来源、受影响消费者及缺项；计划不代表运行兼容或授权。
 2. `TicketCategorySchema` 为字段唯一来源，`CategorizeTicketSchema` 复用原操作键、对象 ID 和修订。当前记录明确 `null` 表示未分类；旧收据未带字段时仍保持缺失。`categorize` 仅改变 open 工单，精确权限 `example-tickets:ticket:categorize` 必须显式给当前角色，不授予默认角色或通配符。没有该权限时服务端拒绝，页面不提供保存。
-3. 仅追加 [003-ticket-category.sql](migrations/003-ticket-category.sql)。原001/002不改，历史包和来源摘要不扩写。通过正式部署准备器组合所选包，按[宿主步骤](../../apps/example-tickets-api/README.md)在获准的独占数据库迁移，再重新绑定/读回原版本；不要在生产库手工补列。新实现需要category真实列，未迁移时保持不可用。新候选回退须先核旧实现能否接受新结构，不能删除迁移账冒充回滚。
+3. 仅追加 [003-ticket-category.sql](migrations/003-ticket-category.sql)，稳定迁移ID为`tickets.schema-003-category`，使Prisma目录顺序保持在原`initial`和选装`mcp-tenant`之后。原001/002及账名不改，历史包和来源摘要不扩写。通过正式部署准备器组合所选包，按[宿主步骤](../../apps/example-tickets-api/README.md)在获准的独占数据库迁移，再重新绑定/读回原版本；不要在生产库手工补列。新实现需要category真实列，未迁移时保持不可用。新候选回退须先核旧实现能否接受新结构，不能删除迁移账冒充回滚。
 4. 页面复用 `useCoreForm`、`SaveButton` 与原操作恢复。分类修改走同源HTTP，写请求不自动重发，结果不明先读原收据；字段保存、刷新与后续详情均读实际持久值。公共数据、根宿主和其他Core不需要理解分类枚举。
 5. 可选AI从原工单事实获得分类，准备和人类批准都显示该事实；模型/客户端不能凭此扩展权限。分类改动使修订与事实摘要前进，旧批准执行应拒绝。历史原输入/收据不补造category；旧输入已不匹配当前事实时保留原键、读原结果，新任务须明确重新准备。工具码/版本仍精确绑定原开始动作，不因字段扩展自动重发 unknown。[分层调试与版本检查](examples/ai-integration/README.md#工具接入调试)
 
