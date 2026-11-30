@@ -61,10 +61,31 @@
 .rental-sidebar-colors [data-sidebar="brand-mark"][data-brand-unframed] img { width: var(--rental-shell-platform-mark-size); height: var(--rental-shell-platform-mark-size); max-width: 100%; max-height: 100%; border-radius: 0; background: transparent; filter: none; }
 .rental-sidebar-colors [data-sidebar="workspace-icon"] { border-radius: var(--rental-ui-radius-sm); }
 
-/* Resolve account accent before the reference palette shadows --accent locally. */
+/* Resolve neutral sidebar selection before the reference palette shadows --foreground locally. */
 :root {
-  --rental-sidebar-selected-bg: var(--accent);
-  --rental-sidebar-selected-ink: var(--accent-foreground);
+  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --rental-sidebar-selected-ink: var(--foreground);
+  /* 经营空间切换弹窗表面与选中态语义，保持中性克制层级。 */
+  --rental-workspace-popup-bg: var(--surface-raised, #ffffff);
+  --rental-workspace-popup-border: var(--border, oklch(92% 0 0));
+  --rental-workspace-popup-divider: var(--border-subtle, oklch(95% 0 0));
+  --rental-workspace-popup-shadow: 0 12px 32px -6px oklch(0% 0 0 / .12), 0 4px 12px -2px oklch(0% 0 0 / .06);
+  --rental-workspace-tile-bg: var(--surface-muted, oklch(97% 0 0));
+  --rental-workspace-tile-border: var(--border-subtle, oklch(93% 0 0));
+  --rental-workspace-option-active-bg: color-mix(in oklab, var(--foreground) 5.5%, var(--surface-raised, #ffffff));
+  --rental-workspace-option-active-border: var(--border, oklch(90% 0 0));
+}
+:root[data-theme="dark"] {
+  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --rental-sidebar-selected-ink: var(--foreground);
+  --rental-workspace-popup-bg: var(--surface-raised, oklch(24% 0 0));
+  --rental-workspace-popup-border: var(--border-strong, oklch(34% 0 0));
+  --rental-workspace-popup-divider: var(--border, oklch(29% 0 0));
+  --rental-workspace-popup-shadow: 0 16px 36px -6px oklch(0% 0 0 / .48), 0 4px 12px -2px oklch(0% 0 0 / .30);
+  --rental-workspace-tile-bg: color-mix(in oklab, var(--surface-muted, oklch(28% 0 0)) 85%, var(--surface-raised, oklch(24% 0 0)));
+  --rental-workspace-tile-border: var(--border, oklch(31% 0 0));
+  --rental-workspace-option-active-bg: color-mix(in oklab, var(--foreground) 9%, var(--surface-raised, oklch(24% 0 0)));
+  --rental-workspace-option-active-border: var(--border-strong, oklch(36% 0 0));
 }
 .rental-sidebar-colors { --sidebar-ring: var(--rental-sidebar-selected-bg); }
 /* UIArc screen-shell palette, measured at /components/screens/metrics-dashboard/frame.
@@ -78,21 +99,18 @@
   --rental-shell-muted: var(--text-muted);
   --rental-shell-border: var(--border);
   --rental-shell-field: var(--background);
-  --rental-shell-selected-icon: var(--accent-strong);
+  --rental-shell-selected-icon: oklch(33% 0 0);
   --rental-shell-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
-  --rental-sidebar-selected-bg: var(--accent-subtle);
-  --rental-sidebar-selected-ink: var(--accent-strong);
-  --rental-sidebar-selected-border: var(--accent-border);
+  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --rental-sidebar-selected-ink: var(--foreground);
 }
 :root[data-theme="dark"]:has(.app-frame-stage[data-tenant-console]) {
   --rental-sidebar-surface: var(--background);
   --rental-shell-panel: var(--surface);
   --rental-shell-field: color-mix(in oklab, var(--surface) 70%, var(--background));
-  --rental-shell-selected-icon: var(--accent-strong);
+  --rental-shell-selected-icon: oklch(80% 0 0);
   --rental-shell-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
-  --rental-sidebar-selected-bg: var(--accent-subtle);
-  --rental-sidebar-selected-ink: var(--accent-strong);
-  --rental-sidebar-selected-border: var(--accent-border);
+  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors {
   --sidebar: var(--rental-sidebar-surface);
@@ -109,12 +127,8 @@
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) {
   color: var(--rental-shell-secondary);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]):is(:hover, :focus-visible) {
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]):is([data-active], :hover, :focus-visible) {
   color: var(--rental-shell-foreground);
-}
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
-  color: var(--rental-sidebar-selected-ink);
-  font-weight: 500;
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation [data-sidebar="menu-button"] > :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-muted);
@@ -132,28 +146,27 @@
   caret-color: var(--rental-shell-foreground);
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors [data-sidebar="input"]::placeholder { color: var(--rental-shell-muted); }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"] {
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"] {
   color: var(--rental-shell-secondary);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"]:is(:hover, :focus, [data-highlighted]) {
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"]:is(:hover, :focus, [data-highlighted]) {
   background: var(--rental-shell-hover);
   color: var(--rental-shell-foreground);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"][aria-current] {
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"][aria-current] {
   background: var(--rental-sidebar-selected-bg);
-  color: var(--rental-sidebar-selected-ink);
-  font-weight: 500;
-}
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"] > span {
-  color: inherit;
-}
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"] :is(svg, .rental-animated-icon) {
-  color: var(--rental-shell-muted);
-}
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"]:is(:hover, :focus, [data-highlighted]) :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-foreground);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors :is(.rental-sidebar-submenu, .rental-workspace-popup) [data-slot="dropdown-menu-item"][aria-current] :is(svg, .rental-animated-icon) {
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"] > span {
+  color: inherit;
+}
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"] :is(svg, .rental-animated-icon) {
+  color: var(--rental-shell-muted);
+}
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"]:is(:hover, :focus, [data-highlighted]) :is(svg, .rental-animated-icon) {
+  color: var(--rental-shell-foreground);
+}
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-submenu [data-slot="dropdown-menu-item"][aria-current] :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-selected-icon);
 }
 
@@ -178,8 +191,9 @@
 .rental-workspace-identity > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rental-workspace-tenant-name { font-size: var(--rental-shell-tenant-name-size); line-height: var(--rental-shell-tenant-name-line-height); font-weight: 500; }
 .rental-workspace-name { font-size: var(--rental-shell-workspace-name-size); line-height: var(--rental-shell-workspace-name-line-height); font-weight: 400; color: var(--rental-shell-secondary); }
-.rental-sidebar-colors .rental-workspace-chevron { flex: none; width: 14px; height: 14px; color: var(--rental-shell-muted); }
+.rental-sidebar-colors .rental-workspace-chevron { flex: none; width: 14px; height: 14px; color: var(--rental-shell-muted); transition: opacity var(--rental-sidebar-label-duration, 150ms) var(--rental-sidebar-label-easing, cubic-bezier(.22,1,.36,1)), transform 160ms cubic-bezier(.22,1,.36,1), color 140ms ease; }
 .rental-sidebar-colors .rental-workspace-trigger:is(:hover, :focus-visible, [data-popup-open]) .rental-workspace-chevron { color: var(--rental-shell-foreground); }
+.rental-sidebar-colors .rental-workspace-trigger[data-popup-open] .rental-workspace-chevron { transform: rotate(180deg); }
 .rental-sidebar-colors .rental-account-trigger { height: var(--rental-shell-account-height) !important; padding-inline: 6px; column-gap: 10px; color: var(--rental-shell-foreground); }
 .rental-sidebar-colors .rental-account-trigger .text-xs { color: var(--rental-shell-muted); }
 .rental-sidebar-colors .rental-account-trigger > .rental-account-chevron { flex: none; width: 14px; height: 14px; margin-inline-start: auto; color: var(--rental-shell-muted); }
@@ -187,8 +201,144 @@
 .rental-sidebar-colors [data-sidebar="trigger"].rental-sidebar-top-trigger:hover { background: var(--rental-shell-hover); color: var(--rental-shell-foreground); }
 .rental-sidebar-colors :is(.rental-sidebar-top-trigger, .rental-workspace-trigger):focus-visible { outline: 2px solid var(--rental-shell-selected-icon); outline-offset: -2px; }
 .rental-sidebar-colors .rental-workspace-trigger[role="group"]:is(:hover, :active) { background: transparent; }
-.rental-sidebar-colors .rental-workspace-popup { max-width: min(var(--available-width), calc(100vw - var(--space-4))); }
-.rental-workspace-option-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+/* 经营空间切换弹窗：实底浮层、细描边与双行品类层级，禁用原生半透明磨砂透底。 */
+.rental-sidebar-colors .rental-workspace-popup {
+  width: max(var(--anchor-width, 0px), 232px);
+  min-width: 232px;
+  max-width: min(var(--available-width, 300px), 300px, calc(100vw - var(--space-4)));
+  padding: 6px;
+  background: var(--rental-workspace-popup-bg);
+  color: var(--rental-shell-foreground, var(--foreground));
+  border: 1px solid var(--rental-workspace-popup-border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  box-shadow: var(--rental-workspace-popup-shadow);
+  --tw-ring-shadow: 0 0 #0000;
+}
+.rental-sidebar-colors .rental-workspace-popup::before { display: none; }
+.rental-sidebar-colors .rental-workspace-popup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rental-sidebar-colors .rental-workspace-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 8px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--rental-workspace-popup-divider);
+}
+.rental-sidebar-colors .rental-workspace-popup-title {
+  font-size: 11.5px;
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--rental-shell-muted, var(--text-muted));
+}
+.rental-sidebar-colors .rental-workspace-popup-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--rental-ui-radius-pill, 9999px);
+  background: var(--rental-workspace-tile-bg);
+  color: var(--rental-shell-muted, var(--text-muted));
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.rental-sidebar-colors .rental-workspace-popup [data-slot="dropdown-menu-item"].rental-workspace-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--rental-ui-radius-button, 8px);
+  background: transparent;
+  color: var(--rental-shell-foreground, var(--foreground));
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.rental-sidebar-colors .rental-workspace-popup [data-slot="dropdown-menu-item"].rental-workspace-option:is(:hover, :focus, [data-highlighted]) {
+  background: var(--rental-shell-hover, var(--surface-muted));
+  color: var(--rental-shell-foreground, var(--foreground));
+}
+.rental-sidebar-colors .rental-workspace-popup [data-slot="dropdown-menu-item"].rental-workspace-option[aria-current="true"] {
+  background: var(--rental-workspace-option-active-bg);
+  box-shadow: inset 0 0 0 1px var(--rental-workspace-option-active-border);
+  color: var(--rental-shell-foreground, var(--foreground));
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--rental-ui-radius-sm, 6px);
+  background: var(--rental-workspace-tile-bg);
+  border: 1px solid var(--rental-workspace-tile-border);
+  color: var(--rental-shell-secondary, var(--text-secondary));
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-icon :is(svg, .rental-animated-icon) {
+  color: inherit;
+  font-size: 16px;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option:is(:hover, :focus, [data-highlighted]) .rental-workspace-option-icon {
+  color: var(--rental-shell-foreground, var(--foreground));
+  border-color: var(--rental-workspace-popup-border);
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option[aria-current="true"] .rental-workspace-option-icon {
+  background: var(--rental-sidebar-selected-bg);
+  border-color: var(--rental-sidebar-selected-border, var(--rental-workspace-option-active-border));
+  color: var(--rental-shell-selected-icon, var(--rental-sidebar-selected-ink));
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-copy {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-name {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--rental-shell-foreground, var(--foreground));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option[aria-current="true"] .rental-workspace-option-name {
+  font-weight: 600;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-desc {
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  font-weight: 400;
+  color: var(--rental-shell-muted, var(--text-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option[aria-current="true"] .rental-workspace-option-desc {
+  color: var(--rental-shell-secondary, var(--text-secondary));
+}
+.rental-sidebar-colors .rental-workspace-popup .rental-workspace-option-check {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--rental-shell-selected-icon, var(--rental-sidebar-selected-ink));
+}
 /* The rail opens from the logo's own slot; inactive workspace controls stay out of focus. */
 .rental-sidebar-rail-trigger { position: absolute; inset-inline-start: 0; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: var(--rental-shell-trigger-size); height: var(--rental-shell-trigger-size); padding: 0; border: 0; border-radius: var(--rental-ui-radius-button); background: transparent; color: var(--rental-shell-secondary); cursor: pointer; opacity: 0; pointer-events: none; }
 .rental-sidebar-rail-trigger > svg { opacity: 0; transition: opacity var(--rental-sidebar-label-duration, 150ms) var(--rental-sidebar-label-easing, cubic-bezier(.22,1,.36,1)); }
@@ -215,8 +365,10 @@
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-account-trigger { width: 100% !important; padding-inline: calc((var(--rental-sidebar-collapsed-width) - var(--space-4) - var(--rental-sidebar-avatar-size)) / 2) !important; column-gap: 0; }
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-account-trigger > :is(.rental-account-chevron, div:not([data-slot="avatar"])) { position: absolute; inset-inline-start: 40px; opacity: 0; pointer-events: none; }
 /* Stable submenu nodes let height disappear on the same spring as sidebar width. */
-.rental-sidebar-submenu-motion { overflow: hidden; transition: visibility 0s; }
+/* 使用 overflow: clip 避免 scrollIntoView / 焦点导致二级菜单容器产生横向滚动偏移。 */
+.rental-sidebar-submenu-motion { overflow: clip; transition: visibility 0s; }
 .rental-sidebar-submenu-content { width: calc(var(--rental-sidebar-expanded-width) - var(--space-4)); transition: opacity var(--rental-sidebar-label-duration, 150ms) var(--rental-sidebar-label-easing, cubic-bezier(.22,1,.36,1)); }
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-submenu-content { width: calc(var(--rental-sidebar-expanded-width) - var(--space-4) - 6px); }
 .rental-sidebar-submenu-motion[data-rail] { visibility: hidden; transition-delay: var(--rental-sidebar-label-duration, 150ms); }
 .rental-sidebar-submenu-motion[data-rail] > .rental-sidebar-submenu-content { opacity: 0; }
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-submenu-content > [data-sidebar="menu-sub"] { display: flex; }
@@ -224,7 +376,7 @@
 .rental-sidebar-group-chevron { margin-inline-start: auto; transition: transform 200ms cubic-bezier(.22,1,.36,1), opacity 150ms cubic-bezier(.22,1,.36,1); }
 .rental-menu-group[data-open] .rental-sidebar-group-chevron { transform: rotate(90deg); }
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-group-chevron { opacity: 0; }
-html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sidebar-submenu-content, .rental-sidebar-rail-trigger > svg, .rental-sidebar-top-trigger, .rental-sidebar-group-chevron) { transition-duration: 0s; transition-delay: 0s; }
+html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sidebar-submenu-content, .rental-sidebar-rail-trigger > svg, .rental-sidebar-top-trigger, .rental-sidebar-group-chevron, .rental-workspace-chevron, .rental-workspace-option, .rental-workspace-option-icon) { transition-duration: 0s; transition-delay: 0s; }
 /* Chinese labels use the shared control height and one compact spacing rhythm. */
 .rental-sidebar-colors [data-sidebar="content"] { gap: var(--rental-sidebar-menu-gap); }
 .rental-sidebar-colors [data-sidebar="menu"] { gap: var(--rental-sidebar-menu-gap); }
@@ -248,7 +400,6 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 /* One native controlled surface glides on selection; pointer/focus only gets neutral feedback. */
 .rental-sidebar-route-highlight {
   background: var(--rental-sidebar-selected-bg);
-  box-shadow: inset 0 0 0 1px var(--rental-sidebar-selected-border, transparent);
   border-radius: var(--rental-ui-radius-button);
   pointer-events: none;
 }
@@ -256,7 +407,6 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 .rental-sidebar-colors :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
   background-color: transparent;
   color: var(--rental-sidebar-selected-ink);
-  font-weight: 500;
 }
 .rental-sidebar-colors :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] > svg { color: inherit; }
 

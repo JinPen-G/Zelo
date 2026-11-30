@@ -31,8 +31,8 @@ export const ARC_DEFAULT_RADII = { container: 26, button: 18, input: 18 } as con
 export const ADMIN_DEFAULT_RADII = ADMIN_UI_CORNER_RADIUS_DEFAULTS;
 /** Idle text/search fields share the same theme-aware edge as date/select controls. */
 export const ADMIN_INPUT_COLORS = { borderDefault: "var(--border)" } as const;
-/** Navigation tabs and segmented criteria adopt calibrated accent ink for clear active hierarchy. */
-export const ADMIN_CHOICE_STYLE = { text: "var(--text-muted)", selectedText: "var(--accent-strong)", weight: 500 } as const;
+/** Navigation tabs and segmented criteria share neutral selection ink, never brand accent. */
+export const ADMIN_CHOICE_STYLE = { text: "var(--text-muted)", selectedText: "var(--foreground)", weight: 500 } as const;
 /** One density scale for UIArc and Ant compatibility; settings visibility is irrelevant. */
 export const ADMIN_CONTROL_HEIGHT = { small: 32, default: 36, large: 40, toolbar: 32, filter: 36, pageAction: 36 } as const;
 /** Widths express field roles, not individual pages. Forms may still fill their grid cell. */

@@ -1,6 +1,6 @@
 /** Read-only platform leads. The detail surface uses the current authorized list row;
  * it does not contact a lead, change its state or introduce a separate detail API. */
-import { Button, CopyButton, DataTableText, Drawer, FormSection, ListSection, SearchField, Table, Result } from "../../components/ui";
+import { Button, CopyButton, DataTableStatus, DataTableText, Drawer, FormSection, ListSection, SearchField, Table, Result } from "../../components/ui";
 import type { ColumnsType } from "antd/es/table";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import { isTransientRefreshError, useAdminRuntime, useAdminSession } from "../..
 import { canManagePublicResource } from "../../application-access";
 import { useDemoRequestsApi } from "./demo-requests-client";
 import { useListQueryIdentity } from "../../components/ui/LiveRefresh";
+import ui from "../../components/platform/PlatformConsole.module.css";
 import styles from "./DemoRequestsPage.module.css";
 
 export function DemoRequestsPage() {
@@ -43,9 +44,11 @@ function DemoRequestsWorkspace() {
   useEffect(() => { if (!detail) setDetailsOpen(false); }, [detail]);
   const contactLabels: Record<DemoContactType, string> = { phone: "手机", email: "邮箱", wechat: "微信" };
   const timestamp = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(locale, { hour12: false }) : "—";
+  const totalCount = query.data?.total ?? 0;
+
   const columns: ColumnsType<DemoRequestRow> = [
     { title: t("姓名"), render: (_, row) => <DataTableText primary={row.name} secondary={row.company} /> },
-    { title: t("联系方式"), render: (_, row) => <DataTableText primary={row.contactValue} secondary={t(contactLabels[row.contactType])} /> },
+    { title: t("联系方式"), render: (_, row) => <DataTableText primary={row.contactValue} secondary={<DataTableStatus tone="neutral">{t(contactLabels[row.contactType])}</DataTableStatus>} /> },
     { title: t("需求说明"), dataIndex: "message", render: (value: string) => <span className={styles.excerpt}>{value || "—"}</span> },
     { title: t("提交时间"), dataIndex: "createdAt", render: timestamp },
     { title: t("操作"), key: "actions", render: (_, row) => <Button type="link" onClick={() => { setSelection({ scope, id: row.id }); setDetailsOpen(true); }}>{t("查看详情")}</Button> },
@@ -53,16 +56,32 @@ function DemoRequestsWorkspace() {
   return <>
     <PageHeader title={t("演示预约")} />
     <QueryState loading={query.isLoading} error={query.error} transitionKey={scope} onRetry={() => query.refetch({ throwOnError: true })}>
-      <ListSection controls={<SearchField label={t("姓名、公司或联系方式，回车搜索")} placeholder={t("姓名、公司或联系方式，回车搜索")}
-        value={keywordInput} onValueChange={value => { setKeywordInput(value); if (!value.trim()) { setKeyword(""); setPage(1); } }}
-        onSearch={value => { setKeyword(value.trim().slice(0, 120)); setPage(1); }} />}>
-        <Table<DemoRequestRow>
-          rowKey="id" columns={columns} onRefresh={() => query.refetch({ throwOnError: true })} dataSource={query.data?.items ?? []} loading={query.isLoading || query.isPlaceholderData} refreshing={query.isFetching}
-          locale={{ emptyText: t(keyword ? "没有匹配的记录" : "暂无演示预约，官网提交后会显示在这里。") }} emptyScene={keyword ? "search" : "empty"}
-          pagination={{ current: page, pageSize, total: query.data?.total ?? 0, showSizeChanger: true,
-            onChange: (nextPage, nextSize) => { setPage(nextSize === pageSize ? nextPage : 1); setPageSize(nextSize); } }}
-        />
-      </ListSection>
+      <div className={ui.root}>
+        <section className={ui.panelCard}>
+          <div className={ui.panelHeader}>
+            <div className={ui.panelTitleBlock}>
+              <div className={ui.panelTitleGroup}>
+                <h2 className={ui.panelTitle}>{t("官网预约线索")}</h2>
+                <span className={ui.panelCount}>{totalCount}</span>
+                <DataTableStatus tone="neutral">{t("只读同步")}</DataTableStatus>
+              </div>
+              <p className={ui.panelSubtitle}>{t("官网提交的演示预约会自动同步至此，支持按姓名、公司或联系方式检索并查阅需求详情。")}</p>
+            </div>
+          </div>
+          <div className={ui.panelTableWrap}>
+            <ListSection controls={<SearchField label={t("姓名、公司或联系方式，回车搜索")} placeholder={t("姓名、公司或联系方式，回车搜索")}
+              value={keywordInput} onValueChange={value => { setKeywordInput(value); if (!value.trim()) { setKeyword(""); setPage(1); } }}
+              onSearch={value => { setKeyword(value.trim().slice(0, 120)); setPage(1); }} />}>
+              <Table<DemoRequestRow>
+                rowKey="id" columns={columns} onRefresh={() => query.refetch({ throwOnError: true })} dataSource={query.data?.items ?? []} loading={query.isLoading || query.isPlaceholderData} refreshing={query.isFetching}
+                locale={{ emptyText: t(keyword ? "没有匹配的记录" : "暂无演示预约，官网提交后会显示在这里。") }} emptyScene={keyword ? "search" : "empty"}
+                pagination={{ current: page, pageSize, total: totalCount, showSizeChanger: true,
+                  onChange: (nextPage, nextSize) => { setPage(nextSize === pageSize ? nextPage : 1); setPageSize(nextSize); } }}
+              />
+            </ListSection>
+          </div>
+        </section>
+      </div>
     </QueryState>
     <Drawer title={t("演示预约详情")} open={detailsOpen && Boolean(detail)} size={640} destroyOnHidden onClose={() => setDetailsOpen(false)}>
       {detail && <div className={styles.detail}>
