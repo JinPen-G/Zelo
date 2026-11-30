@@ -31,6 +31,40 @@ webhooks: {
 
 `PLATFORM_COMMERCE` 来自 `@rental-os/platform-server/commerce`，适配工厂来自 `@rental-os/platform-server/external-webhooks`。静态选择不等于已有服务配额、负责人读权或连接许可；管理者仍须创建明确服务范围、保存目标并启用。Core连接器沿原 `eventTarget/project` 读取其自身权威，不能借平台来源取得Core动作权。
 
+### 从正式业务事件启用出站
+
+先核宿主的固定源码、完整标准包及部署锁，再从 `GET /api/platform/service-identities/catalog` 和 `GET /api/platform/webhooks` 取得本次实际目录。普通双Core协作入口只提供参加者，并不自动挂服务路由或开启外发；宿主还须显式装配本节的同一运行器、Guard、经营占用和诊断接点。接手时保留三仓完整提交、标准包摘要、公共及各Core迁移账，不能以准备器的 `prepared:true` 作为安装完成依据。
+
+已登记的 Rental/CRM 只读出站按以下对象选择范围；不把事件正文中的引用当作服务对象编号：
+
+| 连接器 / 事件 | 服务范围 `objects.ids` | 可选字段 |
+| --- | --- | --- |
+| `rental.completion@1` / `rental:order.settled v1` | 当前获权的 Rental 订单编号 | `orderId`、`completedAt` |
+| `crm.service-recorded@1` / `crm:service.recorded v1` | 当前获权的已有 CRM Customer 编号 | `collaborationId`、`activityId`、`customerRevision` |
+
+两Core的参加者由独立源码提供，当前目录未出现对应条目时不能靠手填名称启用。CRM 的 `activityId` 是本次服务记录引用，范围仍绑定客户；双方当前成员、原订单和客户读权由原参加者核验。连接应在业务提交前保存并启用；后建订阅不会补投已交接事件，重放原业务成功收据也不会补建投递。
+
+1. 当前租户集成管理者沿原服务身份入口创建有限期限、明确负责人和字段/对象范围的身份。保存失败先核原结果；身份更新/轮换仍用当前 `revision`。Webhook连接直接复用该身份，不把一次性服务token写进目标URL或Webhook配置。
+2. 按 [同源请求合同](../../../../core-contracts/src/external-webhooks.ts)保存连接。下面的 `serviceId` 来自实际身份结果，`receiverUrl` 是已核定接收方的完整HTTPS地址；正文不含密钥。创建返回的一次性签名密钥通过接收方的受控秘密入口交付。
+
+   ```ts
+   import { WebhookConnectionDefinitionSchema } from "@rental-os/core-contracts/external-webhooks";
+
+   const definition = WebhookConnectionDefinitionSchema.parse({
+     name: "CRM服务记录通知", serviceId, connectorId: "crm.service-recorded", connectorVersion: 1,
+     direction: "outbound", target: receiverUrl, sourceConnectionId: null, sourceVersion: null,
+     subscriptions: [{ coreId: "crm", type: "service.recorded", version: 1,
+       fields: ["collaborationId", "activityId", "customerRevision"] }],
+     maxAttempts: 3, backoffSeconds: 30, lifetimeSeconds: 86400
+   }); // 原管理客户端 POST /api/platform/webhooks；不在启动时自动提交。
+   ```
+
+3. 接收方保存签名配置并具备持久去重/原结果查询后，沿 `POST /api/platform/webhooks/:id/enabled` 提交最新 `{revision, enabled:true}`。修改目标或字段会产生新版本并关闭连接，旧积压不会采用新地址。签名密钥轮换沿 `/rotate`；最多一把旧钥、过渡不超过600秒。
+4. 正常执行原业务和协作。Rental完成事件触发CRM原服务记录与跟进，CRM的 `service.recorded` 表示服务记录已经提交，**不表示后续Task已成功**；Task状态仍读原协作步骤。由原受权入口 `POST /api/platform/webhooks/advance` 传 `{limit:1}` 有界推进，运输等待不在原业务事务中。
+5. 从 `/deliveries` 同时观察 `state` 与 `business`：`accepted/pending` 只证明接收方已持久接收。失应答或业务待核时调用 `/deliveries/:id/reconcile`，正文为 `{}`，只向原目标GET原身份；未查到保持unknown，不能换键再发。先前成功步骤及原动作键继续保留。
+
+接收方实现应直接复用下节原字节签名与 [WebhookReceiptSchema](../../../../core-contracts/src/external-webhooks.ts)，POST回执与GET核对返回同一个 `receiptId/originalKey`，原 `deliveryId/eventId` 不变；业务完成及 `resultReference` 只来自自身原收据。外部接收成功不会更改CRM跟进结果。诊断用同根Recorder关联这次原事件；跨Rental与CRM的因果关系沿原事件/协作引用读取，不强造一个相同事件ID。
+
 接收入口 `/api/integrations/webhooks/:id` 要求宿主 `rawBody:true`；POST 签名覆盖原始字节，GET 使用相同原身份签名空正文，只查原回执。头字段为 `x-zelo-key-id/timestamp/delivery-id/event-id/connection-id/target-version/signature`，算法见 [同源签名](webhook-signature.ts)：HMAC-SHA256 覆盖格式、上述身份和原文，允许时差300秒，重复/多值或格式不符拒绝。密钥只创建/轮换时展示一次；接收方用 `:id/import-key` 保存发送方一次性密钥，最多保留一把旧钥、过渡不超过600秒。不要把密钥放 URL、配置摘要、日志或归档。
 
 `receive` 只持久化加密报文和稳定动作键，返回 `acceptance:accepted, business:pending`。显式 `receipts/:id/process` 才调用原动作；派发标记先持久提交，再进入原动作事务，失应答后只执行 `readOriginalResult`。`deliveries/:id/reconcile` 只向原目标查询，不重投。2xx 本身不能证明业务成功；只有匹配原投递、事件、回执和动作键的正式结果可改变业务投影。真正撤销服务/对象/结果读权仍拒绝恢复读取。

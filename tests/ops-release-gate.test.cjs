@@ -82,7 +82,7 @@ function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(
     const root = "packages/ai-native-data/", legacy = aiRelease === "0.1.1";
     const data = { version: legacy ? "0.1.0" : "0.2.0", readable, migrations: [] };
     const release = { id: "ai-native", source: platformSource, sha256: "3".repeat(64), version: aiRelease, data,
-      prerequisites: { platform: readable, cores: [] } };
+      prerequisites: { platform: aiRelease === "0.2.0" ? { minInclusive: "0.1.8", maxExclusive: "0.1.10" } : readable, cores: [] } };
     const id = legacy ? "ai-native.initial" : "ai-native.20261126000000-public-initial";
     const original = legacy ? "prisma/migrations/001_ai/migration.sql" : "prisma-public/20261126000000-initial.sql";
     addMigration({ owner: "ai-native", ...release }, data, id, original, `platform-capability.${id}`, aiSql, root);

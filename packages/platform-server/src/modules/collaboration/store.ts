@@ -5,6 +5,11 @@ import { coreObjectKey, type CoreObjectReference } from "@rental-os/core-contrac
 import { CollaborationMappingSchema, type CollaborationMapping } from "@rental-os/core-contracts/collaboration";
 import { assertAutomationTransaction, parseAutomationJson, type AutomationTransaction } from "../automation/store";
 
+// 每个候选仍执行双方当前授权，限制一页工作量以沿用原10秒事务预算；过滤后的空页保留游标。
+export const COLLABORATION_MAPPING_PAGE_SIZE = 10;
+// 历史先核当前关系，再逐版核两个历史引用，比来源列表多一侧观察，采用更小的扫描页。
+export const COLLABORATION_HISTORY_PAGE_SIZE = 5;
+
 export function collaborationObjectKey(reference: CoreObjectReference): string {
   return createHash("sha256").update(coreObjectKey(reference)).digest("hex");
 }
@@ -24,7 +29,7 @@ export class MysqlCollaborationStore<Tx extends AutomationTransaction> {
     const rows = await this.transaction.$queryRaw<Array<{ value: unknown }>>`
       SELECT value FROM collaboration_mappings WHERE tenantId=${this.tenantId} AND definitionId=${input.definitionId}
         AND definitionVersion=${input.definitionVersion} AND sourceKey=${key} AND id>${input.cursor ?? ""}
-        AND (${input.activeOnly === true}=FALSE OR active=TRUE) ORDER BY id LIMIT 31 FOR UPDATE`;
+        AND (${input.activeOnly === true}=FALSE OR active=TRUE) ORDER BY id LIMIT ${COLLABORATION_MAPPING_PAGE_SIZE + 1} FOR UPDATE`;
     return rows.map(row => this.parse(row.value));
   }
   async receipt(operationId: string): Promise<CollaborationMappingReceipt | null> {
@@ -36,7 +41,7 @@ export class MysqlCollaborationStore<Tx extends AutomationTransaction> {
   async history(id: string, beforeRevision: number): Promise<CollaborationMapping[]> {
     const rows = await this.transaction.$queryRaw<Array<{ value: unknown }>>`
       SELECT value FROM collaboration_mapping_versions WHERE tenantId=${this.tenantId} AND mappingId=${id}
-        AND revision<${beforeRevision} ORDER BY revision DESC LIMIT 31`;
+        AND revision<${beforeRevision} ORDER BY revision DESC LIMIT ${COLLABORATION_HISTORY_PAGE_SIZE + 1}`;
     return rows.map(row => this.parse(row.value));
   }
   async save(value: CollaborationMapping, expectedRevision: number, receipt: Omit<CollaborationMappingReceipt, "mapping">): Promise<void> {
