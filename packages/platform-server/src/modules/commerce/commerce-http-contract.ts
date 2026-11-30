@@ -18,6 +18,7 @@ const plan = publish.extend({ id, policyDigest: digest, publishedAt: instant, re
 const kind = z.enum(["purchase", "renew", "upgrade", "downgrade", "cancel"]);
 const previewRequest = z.object({ targetPlanVersionId: id.optional(), kind, expectedRevision: z.number().int().min(0) }).strict();
 const preview = z.object({ kind, sourcePlanVersionId: id.nullable(), targetPlanVersionId: id.nullable(), expectedRevision: z.number().int().min(0),
+  scheduledTermId: id.optional(), startsOnConfirmation: z.literal(true).optional(),
   effectiveAt: instant, periodStart: instant, periodEnd: instant, billingAnchor: instant, price: money, taxInclusive: z.boolean(),
   quotedAt: instant, expiresAt: instant, overLimit: z.array(text()), pendingItems: z.array(text(512)), digest }).strict();
 const paymentState = z.enum(["prepared", "dispatching", "pending", "unknown", "succeeded", "failed"]);
@@ -27,7 +28,8 @@ const refund = z.object({ id, paymentId: id, amount: money, status: paymentState
   nextAction: z.enum(["dispatch_original", "confirm_manual", "query_original", "none"]) }).strict();
 const invoiceState = z.enum(["open", "paid", "paid_pending_review", "applied", "void", "refunded"]);
 const invoice = z.object({ id, tenantId: id, status: invoiceState, quote: preview, plan: plan.nullable(), createdAt: instant,
-  paidAt: instant.nullable(), appliedAt: instant.nullable(), payments: z.array(payment), refunded: money, refunds: z.array(refund),
+  paidAt: instant.nullable(), appliedAt: instant.nullable(), appliedPeriod: z.object({ startAt: instant, endAt: instant }).strict().nullable(),
+  payments: z.array(payment), refunded: money, refunds: z.array(refund),
   resolution: z.object({ kind: z.enum(["apply", "close_refunded"]), reason: text(512), resolvedAt: instant, quote: preview.nullable() }).strict().nullable(),
   documentType: z.literal("commercial_statement") }).strict();
 const config = z.object({ id: id.nullable(), version: z.number().int(), selfService: z.boolean(), deploymentAllowsSelfService: z.boolean(),
@@ -37,8 +39,12 @@ const onboarding = z.object({ id, status: z.enum(["awaiting_email", "verified", 
 const recover = z.object({ operationKey: key, recoverySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 const occupancy = z.object({ activeMembers: z.number().int(), reservedInvitations: z.number().int(), humanLimit: z.number().int(),
   serviceIdentities: z.number().int(), serviceLimit: z.number().int(), overLimit: z.boolean() }).strict();
+const scheduledTerm = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("confirmed"), plan, startAt: instant, endAt: instant, cancelAtPeriodEnd: z.boolean(), invoiceId: id }).strict(),
+  z.object({ status: z.literal("unavailable") }).strict()
+]);
 const tenant = z.object({ tenantId: id, revision: z.number().int(), status: z.enum(["legacy", "unconfigured", "pending", "trial", "active", "expired", "cancelled", "unavailable"]),
-  plan: plan.nullable(), startAt: instant.nullable(), endAt: instant.nullable(), cancelAtPeriodEnd: z.boolean(), occupancy: occupancy.nullable(),
+  plan: plan.nullable(), startAt: instant.nullable(), endAt: instant.nullable(), cancelAtPeriodEnd: z.boolean(), scheduledTerm: scheduledTerm.nullable(), occupancy: occupancy.nullable(),
   usage: z.array(usage.extend({ periodStart: instant.nullable(), periodEnd: instant.nullable(), used: minor.nullable(),
     recordedPlanVersionId: id.nullable(), limitPlanVersionId: id,
     availability: z.enum(["observed", "unavailable"]), closed: z.boolean() })), allowedActions: z.array(z.enum(["read_original", "manage_billing", "add_occupancy"])) }).strict();

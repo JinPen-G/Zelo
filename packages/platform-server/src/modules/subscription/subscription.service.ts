@@ -29,7 +29,7 @@ import {
 import { anniversaryFromAnchor, calendarYear, endFromServiceYears, exclusiveEndFromDate, isValidTimeZone } from "./subscription-term";
 import { deriveSubscriptionStatus, projectSubscriptionState, subscriptionReminderDays } from "./subscription-state";
 import type { CommerceChangePreview, CommercePlanVersion } from "@rental-os/platform-contracts/commerce";
-import { commerceMajorAmount, commercePlanDigest } from "../commerce/commerce-policy";
+import { commerceMajorAmount, commerceMonthAnniversary, commercePlanDigest } from "../commerce/commerce-policy";
 
 const DAY_MS = 86400000;
 const DEFAULT_ZONE = "Asia/Shanghai";
@@ -526,19 +526,34 @@ export class SubscriptionService {
     const { current, next } = await this.writableState(tx, tenantId, quote.expectedRevision, now, true);
     if (current && (!current.commercePlanVersionId || current.plan !== "STANDARD"))
       throw new ConflictException("原年费或PRO订阅须独立迁移决定，不能自动映射通用经营目录");
-    if (next || (current?.commercePlanVersionId ?? null) !== quote.sourcePlanVersionId)
+    if ((current?.commercePlanVersionId ?? null) !== quote.sourcePlanVersionId || (next?.id ?? undefined) !== quote.scheduledTermId
+      || (next && quote.kind !== "cancel"))
       throw new ConflictException("原订阅或排期已变化，请经营者核对已付款原账单");
     if (quote.kind === "cancel") {
-      if (!current?.endAt || current.endAt <= now) throw new ConflictException("原订阅已经到期");
-      await this.bump(tx, tenantId, quote.expectedRevision, { cancelAtPeriodEnd: true });
-      await tx.tenantSubscriptionSegment.updateMany({ where: { tenantId, status: "CURRENT" }, data: { cancelAtPeriodEnd: true } });
+      const ending = next ?? current;
+      if (!current?.startAt || current.startAt > now || !current.endAt || current.endAt <= now || !ending?.endAt
+        || !ending.commercePlanVersionId || ending.cancelAtPeriodEnd || ending.endAt.toISOString() !== quote.effectiveAt)
+        throw new ConflictException("原取消期间或排期已变化，请重新核对");
+      if (next) {
+        await this.bump(tx, tenantId, quote.expectedRevision);
+        await tx.tenantSubscriptionSegment.update({ where: { id: next.id }, data: { cancelAtPeriodEnd: true } });
+      } else {
+        await this.bump(tx, tenantId, quote.expectedRevision, { cancelAtPeriodEnd: true });
+        await tx.tenantSubscriptionSegment.updateMany({ where: { tenantId, status: "CURRENT" }, data: { cancelAtPeriodEnd: true } });
+      }
       return this.appendEvent(tx, tenantId, "TERM_CORRECTION", this.snapshot(current), { commerceOperationId: input.originalId,
-        commercePlanVersionId: current.commercePlanVersionId!, cancelAtPeriodEnd: true }, { operator: input.operator, effectiveAt: current.endAt });
+        commercePlanVersionId: ending.commercePlanVersionId, cancelAtPeriodEnd: true, endAt: ending.endAt.toISOString(),
+        ...(next ? { scheduledTermId: next.id } : {}) }, { operator: input.operator, effectiveAt: ending.endAt });
     }
     if (!plan) throw new BadRequestException("开通缺少固定目录版本");
-    const start = this.parseInstant(quote.periodStart, "经营期间开始无效"), end = this.parseInstant(quote.periodEnd, "经营期间截止无效"),
+    let start = this.parseInstant(quote.periodStart, "经营期间开始无效"), end = this.parseInstant(quote.periodEnd, "经营期间截止无效"),
       anchor = this.parseInstant(quote.billingAnchor, "经营账期锚点无效");
     if (end <= start || end <= now || anchor > start) throw new ConflictException("原账单期间已经失效，请核对原付款后办理调整");
+    if (quote.startsOnConfirmation) {
+      if (input.trial || !(quote.kind === "purchase" || (quote.kind === "renew" && current?.endAt && current.endAt <= start)))
+        throw new ConflictException("该期间不能按付款确认时间重新建立");
+      start = now; end = commerceMonthAnniversary(now, 1); anchor = now;
+    }
     const data = { plan: "STANDARD" as const, source: input.trial ? "PILOT" as const : "SALE" as const,
       startAt: start, endAt: end, serviceTimeZone: "UTC", billingAnniversary: anchor,
       currentAmount: input.trial ? null : commerceMajorAmount(quote.price), currentCurrency: input.trial ? null : "USD",

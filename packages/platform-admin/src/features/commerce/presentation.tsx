@@ -31,8 +31,8 @@ export function CommercePreview({ value }: { value: CommerceChangePreview }) {
     <RecordFacts items={[
       { key: "price", label: text("本次应付", "Amount due"), value: commerceAmount(value.price) },
       { key: "tax", label: text("税口径", "Tax basis"), value: value.taxInclusive ? text("含税", "Tax inclusive") : text("未税", "Tax exclusive") },
-      { key: "start", label: text("生效时间", "Effective at"), value: commerceDate(value.effectiveAt) },
-      { key: "end", label: text("期间截止", "Period ends"), value: commerceDate(value.periodEnd) },
+      { key: "start", label: value.startsOnConfirmation ? text("预计开始（以确认付款为准）", "Estimated start (at payment confirmation)") : text("生效时间", "Effective at"), value: commerceDate(value.effectiveAt) },
+      { key: "end", label: value.startsOnConfirmation ? text("预计截止", "Estimated end") : text("期间截止", "Period ends"), value: commerceDate(value.periodEnd) },
       { key: "expires", label: text("预览有效至", "Preview expires"), value: commerceDate(value.expiresAt) },
       { key: "version", label: text("原订阅修订", "Subscription revision"), value: value.expectedRevision }
     ]} />

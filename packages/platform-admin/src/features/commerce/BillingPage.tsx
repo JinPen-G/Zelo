@@ -46,6 +46,8 @@ export function CommerceBillingWorkspace({ tenantId, operator = false, invoiceId
           { key: "created", label: text("建立时间", "Created"), value: commerceDate(row.createdAt) },
           { key: "paid", label: text("到账时间", "Payment confirmed"), value: commerceDate(row.paidAt) },
           { key: "applied", label: text("办理时间", "Applied"), value: commerceDate(row.appliedAt) },
+          ...(row.appliedPeriod ? [{ key: "period", label: text("已确认的服务期间", "Confirmed service period"),
+            value: `${commerceDate(row.appliedPeriod.startAt)} → ${commerceDate(row.appliedPeriod.endAt)}` }] : []),
           { key: "refunded", label: text("已确认退款", "Confirmed refunds"), value: commerceAmount(row.refunded) }
         ]} />
         <ListSection title={text("原报价", "Original quote")}><CommercePreview value={row.quote} /></ListSection>
@@ -105,6 +107,20 @@ export function CommerceBillingWorkspace({ tenantId, operator = false, invoiceId
         {row.occupancy?.overLimit && <Alert type="warning" title={text("已有占用超过当前限额", "Current occupancy exceeds the limit")}
           description={text("历史成员和原数据保留；新增或恢复将重新核额。", "Existing members and data are retained. New or restored occupancy is checked again.")} />}
       </div></ListSection>
+      {row.scheduledTerm && <ListSection title={text("下期服务", "Next service period")}>
+        {row.scheduledTerm.status === "unavailable" ? <Alert type="warning" title={text("下期原账待核，暂不能调整。", "The next period cannot be changed until its original invoice is verified.")} />
+          : <div className={styles.stack}>
+            <RecordFacts items={[
+              { key: "plan", label: text("下期套餐", "Next plan"), value: `${row.scheduledTerm.plan.name} · v${row.scheduledTerm.plan.version}` },
+              { key: "start", label: text("生效时间", "Starts"), value: commerceDate(row.scheduledTerm.startAt) },
+              { key: "end", label: text("截止时间", "Ends"), value: commerceDate(row.scheduledTerm.endAt) }
+            ]} />
+            {row.scheduledTerm.cancelAtPeriodEnd && <Alert type="info" title={text("已登记下期结束后取消，已付款期间仍保留。", "Cancellation is scheduled for the end of the paid period.")} />}
+            <div className={styles.actions}><Button onClick={() => {
+              if (row.scheduledTerm?.status === "confirmed") openInvoice(row.scheduledTerm.invoiceId);
+            }}>{text("核对下期原账单", "View original invoice")}</Button></div>
+          </div>}
+      </ListSection>}
       {row.usage.length > 0 && <ListSection title={text("版本化周期用量", "Versioned period usage")}><Table rowKey="code" dataSource={[...row.usage]} pagination={false} columns={[
         { title: text("计量项目", "Meter"), dataIndex: "code" },
         { title: text("已用 / 限额", "Used / limit"), render: (_: unknown, usage: typeof row.usage[number]) => `${usage.used ?? text("待核", "Unavailable")} / ${usage.limit} ${usage.unit}` },
