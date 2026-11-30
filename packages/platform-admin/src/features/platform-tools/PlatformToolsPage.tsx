@@ -7,14 +7,17 @@ import type { GeneratePlatformNumberResult, PlatformDictionaryGroup, PlatformNum
 } from "@rental-os/platform-contracts";
 import { Col, InputNumber, Row, Space, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, BookOpen, Calendar, Cpu, FileBox, Filter, Hash, Lock, Printer, Shield, SlidersHorizontal, Workflow } from "lucide-react";
 import { useLocale } from "../../app/locale";
 import { resolveAdminBrandName } from "../../app/branding";
 import { useServerFormSync } from "../../app/useServerFormSync";
 import { PageHeading } from "../../components/PageHeading";
 import { QueryState } from "../../components/QueryState";
-import { Alert, App, Button, Drawer, Form, Input, ListFilters, ListSection, Result,
+import { Alert, App, Button, DataTableStatus, Drawer, Form, Input, ListFilters, ListSection, Result,
   SaveButton, Select, Switch, Table, Tabs, useListFilter } from "../../components/ui";
+import ui from "../../components/platform/PlatformConsole.module.css";
 import { DeleteOutlined, PlayCircleOutlined, PlusOutlined } from "../../components/ui/icons";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { usePlatformToolsApi } from "./client";
@@ -252,6 +255,93 @@ function useToolMutation<Values, Result>({ authority, mutationFn, success, failu
   return { ...mutation, submit };
 }
 
+function SaasPlatformToolsBoundary() {
+  const { t } = useLocale();
+  const navigate = useNavigate();
+  const tenantTools = [
+    { key: "dictionaries", title: "数据字典", desc: "按租户独立维护的业务枚举与选项项定义。", icon: BookOpen },
+    { key: "numbers", title: "编号规则", desc: "订单、工单等单据前缀、日期格式与独立流水序号。", icon: Hash },
+    { key: "presets", title: "筛选预设", desc: "各租户运营团队常用的自定义列表检索视图。", icon: Filter },
+    { key: "files", title: "文件资产", desc: "租户业务附件元数据与所属对象存储提供方记录。", icon: FileBox },
+    { key: "print", title: "打印任务", desc: "单据模板渲染与门店交接单打印作业队列。", icon: Printer },
+    { key: "jobs", title: "异步任务与通知", desc: "租户域内的定时任务、执行队列与通知投递日志。", icon: Workflow },
+  ] as const;
+  const platformShortcuts = [
+    { key: "system", title: "平台参数", desc: "全平台登录限流、密码策略与脱敏基线", path: "/platform/system", icon: SlidersHorizontal },
+    { key: "calendars", title: "公共官方日历", desc: "登记跨租户引用的法定节假日来源与年度版本", path: "/platform/official-calendars", icon: Calendar },
+    { key: "core-packages", title: "Core 包管理", desc: "查看已注册 Core、版本兼容与部署候选包", path: "/platform/core-packages", icon: Cpu },
+    { key: "core-access", title: "租户 Core 授权", desc: "管理部署新业务准入与各租户 Core 开通状态", path: "/platform/core-access", icon: Shield },
+  ] as const;
+  return <div className={ui.root}>
+    <section className={ui.heroCard} aria-label={t("平台工具访问边界")}>
+      <div className={ui.heroTop}>
+        <div className={ui.heroLead}>
+          <span className={ui.heroIcon}><Lock size={18} strokeWidth={1.75} aria-hidden="true" /></span>
+          <div className={ui.heroIdentity}>
+            <div className={ui.heroTitleRow}>
+              <h2 className={ui.heroTitle}>{t("这些工具暂不向平台账号开放")}</h2>
+              <DataTableStatus tone="neutral">{t("租户域隔离")}</DataTableStatus>
+            </div>
+            <p className={ui.heroDesc}>{t("字典、编号规则、筛选预设、文件与任务仍属于租户工具。当前平台入口不会读取租户资料或执行工具操作。")}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section className={ui.panelCard} aria-label={t("租户独立维护工具清单")}>
+      <div className={ui.panelHeader}>
+        <div className={ui.panelTitleBlock}>
+          <div className={ui.panelTitleGroup}>
+            <h3 className={ui.panelTitle}>{t("租户独立维护的工具范围")}</h3>
+            <span className={ui.panelCount}>{tenantTools.length}</span>
+          </div>
+          <p className={ui.panelSubtitle}>{t("以下能力受多租户数据边界保护，需在对应租户空间内由获权运营人员操作。")}</p>
+        </div>
+      </div>
+      <div className={ui.panelBody}>
+        <div className={ui.toolGrid}>
+          {tenantTools.map(item => {
+            const Icon = item.icon;
+            return <div key={item.key} className={ui.toolCard}>
+              <div className={ui.toolCardTop}>
+                <span className={ui.toolCardName}><Icon size={15} strokeWidth={1.75} aria-hidden="true" />{t(item.title)}</span>
+                <DataTableStatus tone="neutral">{t("租户域")}</DataTableStatus>
+              </div>
+              <p className={ui.toolCardDesc}>{t(item.desc)}</p>
+            </div>;
+          })}
+        </div>
+      </div>
+    </section>
+
+    <section className={ui.panelCard} aria-label={t("平台级治理入口")}>
+      <div className={ui.panelHeader}>
+        <div className={ui.panelTitleBlock}>
+          <div className={ui.panelTitleGroup}>
+            <h3 className={ui.panelTitle}>{t("平台级治理快捷入口")}</h3>
+            <span className={ui.panelCount}>{platformShortcuts.length}</span>
+          </div>
+          <p className={ui.panelSubtitle}>{t("当前 SaaS 管理员账号可直接维护的跨租户平台级配置与核心治理项。")}</p>
+        </div>
+      </div>
+      <div className={ui.panelBody}>
+        <div className={ui.shortcutGrid}>
+          {platformShortcuts.map(item => {
+            const Icon = item.icon;
+            return <button key={item.key} type="button" className={ui.shortcutCard} onClick={() => navigate(item.path)}>
+              <div className={ui.shortcutHead}>
+                <span className={ui.toolCardName}><Icon size={15} strokeWidth={1.75} aria-hidden="true" />{t(item.title)}</span>
+                <ArrowRight size={14} className={ui.shortcutArrow} aria-hidden="true" />
+              </div>
+              <p className={ui.toolCardDesc}>{t(item.desc)}</p>
+            </button>;
+          })}
+        </div>
+      </div>
+    </section>
+  </div>;
+}
+
 export function PlatformToolsPage() {
   const { t } = useLocale();
   const { user, tenant, sessionVerified } = useAdminSession();
@@ -259,8 +349,7 @@ export function PlatformToolsPage() {
   if (!sessionVerified) return <Result status="403" title="403" />;
   if (user?.isSaasAdmin) return <>
     <PageHeading title={t("平台工具与治理")} brandName={resolveAdminBrandName(tenant, user)} />
-    <Alert type="info" showIcon title={t("这些工具暂不向平台账号开放")}
-      description={t("字典、编号规则、筛选预设、文件与任务仍属于租户工具。当前平台入口不会读取租户资料或执行工具操作。")} />
+    <SaasPlatformToolsBoundary />
   </>;
   if (!canManagePlatformTools(user)) return <Result status="403" title="403" />;
   return <TenantToolsWorkspace key={runtime.currentSessionEpoch()} />;
