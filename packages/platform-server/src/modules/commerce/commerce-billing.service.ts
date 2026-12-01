@@ -83,11 +83,12 @@ export class CommerceBillingService {
     const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${tenantId}`;
     if (tenant.length !== 1 || tenant[0].status.toLowerCase() !== "active")
       throw new ConflictException("冻结或停用租户保留核账入口，不能新办理套餐权益");
-    const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, new Date());
+    const observedAt = new Date();
+    const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, observedAt);
     if (current && !current.commercePlanVersionId) throw new ConflictException("该租户沿原年费合同办理，不能自动转入通用月度目录");
     const source = current?.commercePlanVersionId ? await readCommercePlan(tx, current.commercePlanVersionId) : null,
       target = input.targetPlanVersionId ? await readCommercePlan(tx, input.targetPlanVersionId) : null;
-    const occupancy = target ? await this.seats.observe(tx, tenantId) : null;
+    const occupancy = target ? await this.seats.observe(tx, tenantId, observedAt) : null;
     const scheduled = next && input.kind === "cancel" ? await this.confirmedSchedule(tx, tenantId, next) : null;
     const term: CommerceOriginalTerm | null = current ? {
       revision: current.revision, planVersionId: current.commercePlanVersionId!,
@@ -101,7 +102,7 @@ export class CommerceBillingService {
       const count = await tx.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM \`User\` WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE`;
       humans = Number(count[0]?.count);
     }
-    const usage = target && current?.commercePlanVersionId ? (await this.usage.read(tx, tenantId)).filter(row => row.used !== null
+    const usage = target && current?.commercePlanVersionId ? (await this.usage.read(tx, tenantId, observedAt)).filter(row => row.used !== null
       && target.policy.usage.some(meter => meter.code === row.code && meter.kind === row.kind && meter.unit === row.unit)) : [];
     return quoteCommerceChange({ kind: input.kind, current: term, source, target, expectedRevision: input.expectedRevision, at,
       occupancy: { humans, services: occupancy?.serviceIdentities ?? 0, usage: Object.fromEntries(usage.map(row => [row.code, row.used!])) } });
@@ -109,19 +110,20 @@ export class CommerceBillingService {
 
   async tenant(tenantId: string, operator = false): Promise<CommerceTenantView> {
     const result = await this.access.run(scope(operator), tenantId, async tx => {
-      const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, new Date());
+      const at = new Date();
+      const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, at);
       const plan = current?.commercePlanVersionId ? await readCommercePlan(tx, current.commercePlanVersionId) : null;
       const scheduled = next && plan ? await this.confirmedSchedule(tx, tenantId, next) : null;
       const scheduledTerm: CommerceScheduledTermView | null = scheduled ? { status: "confirmed", plan: scheduled.plan,
         invoiceId: scheduled.invoiceId, startAt: scheduled.startAt.toISOString(), endAt: scheduled.endAt.toISOString(),
         cancelAtPeriodEnd: scheduled.cancelAtPeriodEnd } : next && plan ? { status: "unavailable" } : null;
-      const at = new Date(), expired = !!current?.endAt && current.endAt <= at;
+      const expired = !!current?.endAt && current.endAt <= at;
       const status: CommerceTenantView["status"] = !current ? "unconfigured" : !current.commercePlanVersionId ? "legacy"
         : !plan || !current.startAt || !current.endAt ? "unavailable" : expired ? current.cancelAtPeriodEnd ? "cancelled" : "expired"
         : current.startAt > at ? "pending" : current.source === "PILOT" ? "trial" : "active";
       return { tenantId, revision: current?.revision ?? 0, status, plan, startAt: current?.startAt?.toISOString() ?? null,
         endAt: current?.endAt?.toISOString() ?? null, cancelAtPeriodEnd: current?.cancelAtPeriodEnd ?? false,
-        scheduledTerm, occupancy: await this.seats.observe(tx, tenantId), usage: plan ? await this.usage.read(tx, tenantId) : [],
+        scheduledTerm, occupancy: await this.seats.observe(tx, tenantId, at), usage: plan ? await this.usage.read(tx, tenantId, at) : [],
         allowedActions: ["read_original", "manage_billing", ...(["active", "trial"].includes(status) ? ["add_occupancy" as const] : [])] as CommerceTenantView["allowedActions"] };
     });
     await this.access.check(scope(operator), tenantId);

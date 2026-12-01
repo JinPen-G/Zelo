@@ -39,10 +39,10 @@ export class CommerceUsage {
       || services.some(x => !/^[a-z][a-z0-9.-]{0,63}$/u.test(x.source) || typeof x.confirm !== "function")) throw new Error("commerce_source_registration_invalid");
     this.authorities = new Map(authorities.map(x => [x.meterCode, x])); this.services = new Map(services.map(x => [x.source, x]));
   }
-  private async context(tx: CommerceSql, tenantId: string) {
+  private async context(tx: CommerceSql, tenantId: string, at?: Date) {
     if (!tx || "$transaction" in tx) throw new Error("commerce_requires_original_transaction");
     await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
-    const now = new Date(), current = await readCommerceSubscriptionTerm(tx, tenantId, now);
+    const now = at ?? new Date(), current = await readCommerceSubscriptionTerm(tx, tenantId, now);
     if (!current?.commercePlanVersionId || current.plan !== "STANDARD" || !current.billingAnniversary)
       throw new ServiceUnavailableException("原商业订阅或账期锚点不可用");
     const plan = await readCommercePlan(tx, current.commercePlanVersionId);
@@ -122,8 +122,8 @@ export class CommerceUsage {
     return { duplicate: false };
   }
 
-  async read(transaction: CommerceSql, tenantId: string): Promise<CommerceUsageView[]> {
-    const { current, plan, now } = await this.context(transaction, tenantId);
+  async read(transaction: CommerceSql, tenantId: string, at?: Date): Promise<CommerceUsageView[]> {
+    const { current, plan, now } = await this.context(transaction, tenantId, at);
     const result: CommerceUsageView[] = [];
     for (const definition of plan.policy.usage) {
       const period = definition.kind === "period_total" ? commerceUsagePeriod(current.billingAnniversary!, now < current.billingAnniversary! ? current.billingAnniversary! : now)
