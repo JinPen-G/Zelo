@@ -18,7 +18,9 @@
 
 原资源来源检查直接采用本次 Native 持有者校验刚读取的 Run 来源字段；两步间没有写入或外部回调。原输入收据、父 Run、原计划及末次持有者仍逐项核对，返回字段不作为后续调用的授权缓存；旧根读取保留原独立查询。
 
-严格资源工厂的准备交接及执行区间轮换，将原持有者／计划／来源观察与随后原 `access→policy` 前置读取放在同一有界 Native。每项当前授权仍原位执行，读取结束后才进入原账的独立写事务；close/open、计量样本、marker 和 ledger 写入不进入读窗。未显式装配此能力的旧消费者仍走原独立读取，读窗异常不回根或重开原区间。
+严格资源工厂的准备交接及执行区间轮换，将原持有者／计划／来源观察与随后原 `access→policy` 前置读取放在同一有界 Native。普通 work 目的的完整计划／来源部分按一次有界原读取组进行首尾当前授权，减少组内同目的的重复完整 access；组外当前授权保持原位。读取结束后才进入原账的独立写事务，close/open、计量样本、marker 和 ledger 写入不进入读窗。未显式装配此能力的旧消费者仍走原独立读取，读窗异常不回根或重开原区间。
+
+计划／来源组只由原 strict 工厂发给两个原消费者的不透明参加者启用，私有登记核定原仓储实例和事务边界，任意同名方法、子类或请求布尔值均不生效。首尾分别调用原完整 scope／action／identity 权威，并核相同 scope、绑定及 Task；组内保留 Task／Run 所有权、状态、取消、修订、holder／fence、期限、计划 schema／hash 与原来源 receipt／request／parent／origin／额度上界校验，末次按当前时钟重验。原 planAuthority 使用同一 Native，所有数据完成出口复权后才交出，不保留跨读取授权。settle／accounting／recovery_time／settle_released_run 及装配了外部 controlResourceOrigin 的仓储在进入前继续原完整路径，不因查询失败切回旧路径。该参加者不开放一般 callback、业务／模型／金融调用或账写入，5 秒事务及原15秒计量不变。
 
 `public-tenant-task-authority` 在已锁定当前主体的 MySQL Native 上显式采用两组有限只读投影：canonical scope 与 Task 原归属、canonical scope 与原 action policy。两组各自保留 scope 前后身份解析，外层两轮动作复验及全部 lease 复验仍执行；原宿主 `assertTaskAction` 位于两组之间，不跨此调用复用 scope 或政策。LEFT JOIN 分别保留缺 scope、缺 Task、缺政策的原拒绝语义，原归属谓词、到期、JSON 权限和 revision 校验不变。普通 ORM／根读取及其他 scope 消费者保持原实现，查询失败不回退或缓存授权；此投影不改变事务、计时或原账。
 

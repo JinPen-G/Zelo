@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from './task-transactions';
 import { AiTaskExecutionBudgetError, createPublicAiTaskResourceLedger, type AiTaskExecutionEvidenceSource,
   type AiTaskExecutionScopeSource } from './task-resource-ledger';
-import { TaskRunPlanRepository, type AiTaskControlResourceOrigin, type TaskRunPlanAuthority } from './runtime/runner/task-run-plan.repository';
+import { TaskRunPlanRepository, originalTaskRunPlanObservation, type AiTaskControlResourceOrigin, type TaskRunPlanAuthority } from './runtime/runner/task-run-plan.repository';
 import { PrismaTaskRunPreparation } from './runtime/runner/prisma-task-run-preparation';
 import { PrismaTaskRunOverhead } from './runtime/runner/prisma-task-run-overhead';
 import { PersistedPlanResourcePolicySource } from './runtime/runner/persisted-plan-resource-policy.source';
@@ -40,8 +40,9 @@ export function createPublicAiTaskRunnerResources(input: {
   const { db, scopes, transactions, planAuthority, controlResourceOrigin, monotonic } = input;
   const wall = input.wall ?? (() => new Date());
   const plans = new TaskRunPlanRepository(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, true);
+  const planObservation = originalTaskRunPlanObservation(plans, transactions);
   const preparation = new PrismaTaskRunPreparation(db, plans, planAuthority, wall, monotonic, controlResourceOrigin, true, input.diagnostic);
-  const overhead = new PrismaTaskRunOverhead(db, plans, wall, monotonic, true, input.diagnostic);
+  const overhead = new PrismaTaskRunOverhead(db, plans, wall, monotonic, true, input.diagnostic, planObservation);
   const effects = input.bindEffectEvidence(overhead.excludeToolActivity.bind(overhead));
   if (typeof effects?.read !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
   // The metadata port is registered only by the original repository with an
@@ -49,7 +50,8 @@ export function createPublicAiTaskRunnerResources(input: {
   // not opt in merely by exposing a same-named method.
   const metadata = originalTaskMetadataObservation(input.tasks, transactions);
   const policies = new PersistedPlanResourcePolicySource(input.tasks, plans, preparation, metadata ? {
-    metadata, preparation: (taskId, lease, originalOnly, tx) => preparation.resourcePolicy(taskId, lease, originalOnly, tx)
+    metadata, preparation: (taskId, lease, originalOnly, tx) => preparation.resourcePolicy(taskId, lease, originalOnly, tx),
+    ...(planObservation ? { planObservation } : {})
   } : undefined);
   const accounting = createPublicAiTaskResourceLedger({ db, scopes, policies, transactions, clock: wall, evidence: {
     read: (request, reconcile) => request.evidenceRef.startsWith('overhead:') ? overhead.read(request, reconcile)

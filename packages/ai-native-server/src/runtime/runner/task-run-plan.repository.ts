@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient, AiTaskStatus } from '@prisma/client';
 import { z } from 'zod';
 import type { AiTaskPreparationDefinition, AiTaskRunnerLease, AiTaskRunnerPlan, AiTaskRunnerTaskMetadata } from '@rental-os/platform-server/ai-runtime';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { AiTaskTransactionBoundary } from '../../task-transactions';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from '../../task-transactions';
 import { AiTaskExecutionBudgetError, isRecoveryTimeLease } from '../task-execution-budget.ports';
 import type { AiTaskExecutionScopeSource } from './task-execution-budget.repository';
 
@@ -42,6 +42,27 @@ export interface TaskRunPlanAuthority {
 export type AiTaskControlResourceOrigin = (key: { scopeId: string; taskId: string; runId: string;
   resourceOriginRunId: string }, tx?: Tx) => Promise<AiTaskRunnerPlan>;
 
+type PlanRead = (lease: AiTaskRunnerLease, native: Tx, task?: AiTaskRunnerTaskMetadata) => Promise<{
+  scopeId: string; plan: AiTaskRunnerPlan; origin: AiTaskRunnerPlan;
+}>;
+const planReaders = new WeakMap<object, { boundary: object; read: PlanRead }>();
+const planReadTokens = new WeakMap<object, { repository: object; read: PlanRead }>();
+
+/** Only the strict factory issues an opaque participant for this exact original
+ * repository. No method name, subclass, request flag or arbitrary callback opts in. */
+export function originalTaskRunPlanObservation(repository: object, boundary: object): object | undefined {
+  const registered = planReaders.get(repository);
+  if (!registered || registered.boundary !== boundary || !isStrictAiTaskTransactionBoundary(boundary)) return undefined;
+  const token = Object.freeze({});
+  planReadTokens.set(token, { repository, read: registered.read });
+  return token;
+}
+export function consumeOriginalTaskRunPlanObservation(token: object, repository: object): PlanRead {
+  const registered = planReadTokens.get(token);
+  if (!registered || registered.repository !== repository) throw unavailable();
+  return registered.read;
+}
+
 export class TaskRunPlanRepository<Database extends Db = Db> {
   constructor(protected readonly db: Database, private readonly scopes: AiTaskExecutionScopeSource,
     private readonly planAuthority: TaskRunPlanAuthority, protected readonly wall: () => Date,
@@ -50,6 +71,12 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     protected readonly nativeScope = false) {
     if (typeof db?.$transaction !== 'function' || typeof db?.aiTaskRunPlan?.findUnique !== 'function'
       || typeof scopes?.resolve !== 'function' || typeof planAuthority?.authorize !== 'function') throw unavailable();
+    // Registration alone cannot select the observation. The strict resource
+    // factory must issue its token and give it only to the two original readers.
+    // An external control-origin callback retains the complete legacy route.
+    if (new.target === TaskRunPlanRepository && nativeScope && !controlResourceOrigin
+      && isStrictAiTaskTransactionBoundary(transactions))
+      planReaders.set(this, { boundary: transactions, read: this.readWorkPlan.bind(this) });
   }
 
   private authorize(plan: AiTaskRunnerPlan, lease: AiTaskRunnerLease, transaction?: Tx) {
@@ -71,11 +98,17 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
 
   protected async held(db: Pick<PrismaClient, 'aiTask' | 'aiRun'>, lease: AiTaskRunnerLease,
     before: Awaited<ReturnType<TaskRunPlanRepository['access']>>, locked = false, mode: RunAccess = 'work', transaction?: Tx) {
+    const current = await this.access(lease, mode, transaction);
+    if (current.bindingKey !== before.bindingKey || current.scopeId !== before.scopeId) throw denied();
+    return this.heldRows(db, lease, current, locked, mode);
+  }
+
+  /** Row fences only. Never exposed as an authorization or callback port. */
+  private async heldRows(db: Pick<PrismaClient, 'aiTask' | 'aiRun'>, lease: AiTaskRunnerLease,
+    current: Awaited<ReturnType<TaskRunPlanRepository['access']>>, locked = false, mode: RunAccess = 'work') {
     const statuses: AiTaskStatus[] = mode === 'accounting'
       ? ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED']
       : mode === 'recovery_time' ? ['RUNNING'] : ['QUEUED', 'RUNNING'];
-    const current = await this.access(lease, mode, transaction);
-    if (current.bindingKey !== before.bindingKey || current.scopeId !== before.scopeId) throw denied();
     const task = await db.aiTask.findFirst({ where: { AND: [current.taskWhere, { scopeId: current.scopeId }] }, select: { id: true, scopeId: true } });
     const receiptOnly = mode === 'accounting' && lease.expiresAt === '';
     const run = await db.aiRun.findFirst({ where: { scopeId: current.scopeId, taskId: lease.taskId, id: lease.runId,
@@ -100,6 +133,40 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
       leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken), revision: lease.revision,
       status: { in: statuses }, leaseExpiresAt: { gt: this.wall() } }, data: { revision: lease.revision } })).count !== 1) throw denied();
     return run;
+  }
+
+  /** One work-purpose read with full current authorization on entry and exit.
+   * Nothing escapes until the final owner/lease/time checks complete. No result
+   * or authorization is retained for another read, transaction or writer. */
+  private async readWorkPlan(leaseValue: AiTaskRunnerLease, native: Tx, provided?: AiTaskRunnerTaskMetadata) {
+    const lease = structuredClone(leaseValue), task = provided && structuredClone(provided);
+    if (!this.nativeScope || !native || '$transaction' in native || this.controlResourceOrigin
+      || isRecoveryTimeLease(lease) || 'purpose' in lease && lease.purpose === 'recovery_only'
+      || task && task.taskId !== lease.taskId) throw denied();
+    const before = await this.access(lease, 'work', native);
+    await this.heldRows(native, lease, before);
+    const readTask = (access: typeof before) => native.aiTask.findFirst({ where: {
+      AND: [access.taskWhere, { scopeId: access.scopeId }] }, select: {
+      id: true, scopeId: true, revision: true, status: true, cancelRequestedAt: true } });
+    const current = await readTask(before);
+    if (!current || current.id !== lease.taskId || current.scopeId !== before.scopeId
+      || !Number.isSafeInteger(current.revision) || current.revision < 1 || current.revision >= 0xffffffff
+      || current.cancelRequestedAt !== null || !['QUEUED', 'RUNNING'].includes(current.status)
+      || task && (task.revision !== current.revision || task.status !== current.status.toLowerCase()
+        || task.cancelRequestedAt !== null)) throw denied();
+    // Keep the original current plan authority, including its Native host checks.
+    const saved = await this.currentPlan(native, lease, before.scopeId, false, native);
+    await this.heldRows(native, lease, before);
+    const plan = { ...saved, taskRevision: current.revision };
+    const origin = await this.originRows(plan, lease, before, native,
+      () => this.heldRows(native, lease, before), native);
+    const after = await this.access(lease, 'work', native);
+    if (after.scopeId !== before.scopeId || after.bindingKey !== before.bindingKey) throw denied();
+    const final = await readTask(after);
+    if (!final || final.id !== current.id || final.scopeId !== current.scopeId || final.revision !== current.revision
+      || final.status !== current.status || final.cancelRequestedAt !== null) throw denied();
+    await this.heldRows(native, lease, after);
+    return { scopeId: before.scopeId, plan, origin };
   }
 
   protected async locked<T>(lease: AiTaskRunnerLease,
@@ -267,7 +334,13 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     const native = this.nativeScope ? transaction : undefined, db = native ?? this.db;
     const mode = accountingOnly ? 'accounting' : 'work';
     const access = await this.access(lease, mode, native);
-    const held = await this.held(db, lease, access, false, mode, native);
+    return this.originRows(plan, lease, access, db, () => this.held(db, lease, access, false, mode, native), native);
+  }
+
+  private async originRows(plan: AiTaskRunnerPlan, lease: AiTaskRunnerLease,
+    access: Awaited<ReturnType<TaskRunPlanRepository['access']>>, db: Db | Tx,
+    checkHeld: () => ReturnType<TaskRunPlanRepository['held']>, native?: Tx): Promise<AiTaskRunnerPlan> {
+    const held = await checkHeld();
     const key = { scopeId: access.scopeId, taskId: lease.taskId };
     // The exact Native observation just checked this Run and its immutable
     // lineage. No callback or write separates these reads. Reuse that row,
@@ -277,7 +350,7 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     if (!run || run.id !== lease.runId || run.scopeId !== key.scopeId || run.taskId !== key.taskId
       || plan.runId !== run.id || plan.taskId !== key.taskId) throw denied();
     if (run.inputReceiptId == null && run.resourceOriginRunId == null) {
-      if (this.nativeScope) await this.held(db, lease, access, false, mode, native);
+      if (this.nativeScope) await checkHeld();
       return plan;
     }
     if (run.inputReceiptId == null && run.resourceOriginRunId && run.sequence > 1 && this.controlResourceOrigin) {
@@ -290,7 +363,7 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
         || original.taskId !== key.taskId || original.runId !== run.resourceOriginRunId
         || stored.planHash !== requestFingerprint(stored.payload) || stored.planHash !== requestFingerprint(original)
         || Object.entries(original.limits).some(([name, ceiling]) => plan.limits[name as keyof typeof plan.limits] > ceiling)) throw denied();
-      await this.held(db, lease, access, false, mode, native);
+      await checkHeld();
       return original;
     }
     if (!run.inputReceiptId || !run.resourceOriginRunId || run.sequence < 2) throw denied();
@@ -313,7 +386,7 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     const original = aiTaskRunPlanSchema.parse(stored.payload);
     if (original.taskId !== key.taskId || original.runId !== origin.id
       || Object.entries(original.limits).some(([name, ceiling]) => plan.limits[name as keyof typeof plan.limits] > ceiling)) throw denied();
-    await this.held(db, lease, access, false, mode, native);
+    await checkHeld();
     return original;
   }
 

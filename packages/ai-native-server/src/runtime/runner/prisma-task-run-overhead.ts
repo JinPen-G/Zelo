@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskExecutionBudgetError, type AiTaskExecutionBudgetPort, type AiTaskExecutionSettlementRequest } from '../task-execution-budget.ports';
 import type { AiTaskRunnerLease, AiTaskRunnerOverheadTicket } from '@rental-os/platform-server/ai-runtime';
-import type { TaskRunPlanRepository } from './task-run-plan.repository';
+import { consumeOriginalTaskRunPlanObservation, type TaskRunPlanRepository } from './task-run-plan.repository';
 import { isRecoveryTimeLease, type TaskExecutionBudgetRepository } from './task-execution-budget.repository';
 
 type Row = AiTaskRunOverhead;
@@ -103,12 +103,19 @@ export class PrismaTaskRunOverhead {
     'rotateRunTime' | 'finalizeReleasedRunTime'> & Partial<Pick<TaskExecutionBudgetRepository, 'reserveRecoveryTime' | 'rotateObservedRunTime'>>;
   private observeFinalization = false;
   private observeRotation = false;
+  private readonly workPlan?: ReturnType<typeof consumeOriginalTaskRunPlanObservation>;
   private readonly pendingContinuations = new Map<string, { expiresAt: number; debts: Map<string, string> }>();
   constructor(private readonly db: Db, private readonly evidence: Evidence,
     private readonly wall: () => Date = () => new Date(), private readonly monotonic: () => number = () => performance.now(),
     private readonly nativeScope = false,
     private readonly diagnostic?: (event: Readonly<{ phase: string; elapsedMs?: number; outcome?: 'returned' | 'failed';
-      cause?: string; wallMs?: number; excludedMs?: number; allowanceMs?: number; overAllowance?: boolean }>) => void) {}
+      cause?: string; wallMs?: number; excludedMs?: number; allowanceMs?: number; overAllowance?: boolean }>) => void,
+    planObservation?: object) {
+    if (planObservation) {
+      if (!nativeScope) throw unavailable();
+      this.workPlan = consumeOriginalTaskRunPlanObservation(planObservation, evidence);
+    }
+  }
 
   private report(event: Parameters<NonNullable<PrismaTaskRunOverhead['diagnostic']>>[0]) {
     try { this.diagnostic?.(event); } catch { /* Observation cannot change original accounting. */ }
@@ -161,6 +168,12 @@ export class PrismaTaskRunOverhead {
    * here. Recovery keeps its accounting mode and legacy suppliers stay on root. */
   private async observePlan(lease: AiTaskRunnerLease, recovery: boolean, recoveryTime = false, native?: Prisma.TransactionClient) {
     const observe = async (native?: Prisma.TransactionClient) => {
+      // Select the purpose before entering the read. Special recovery/accounting
+      // routes keep all original checks; a failed selected read never falls back.
+      if (this.workPlan && !recovery && !recoveryTime) {
+        if (!native) throw denied();
+        return this.workPlan(lease, native);
+      }
       const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, native, 'recovery_time')
         : this.evidence.assertHeldRun(lease, native));
       const task = await (native ?? this.db).aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
