@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   CORE_CONTRACT_VERSION, CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDataObservation, type CoreDeploymentLock
 } from "@rental-os/core-contracts";
-import { CORE_ARCHIVE_LIMITS, createCoreArchive, readCoreArchive } from "@rental-os/core-contracts/archive";
+import { CORE_ARCHIVE_LIMITS, matchesInstalledCoreArchive, readCoreArchive } from "@rental-os/core-contracts/archive";
 import { readCorePackageFiles, readPackageArtifacts } from "@rental-os/core-contracts/package";
 import { readPlatformRuntimeEvidence } from "@rental-os/platform-core-host";
 import {
@@ -113,8 +113,8 @@ export function createTicketsCorePackageSources(input: TicketsCorePackageSources
       || relative(resolve(directory, "packages/example-tickets-core"), tickets.root) !== "")
       throw new Error("实际工单包与当前固定部署上下文不一致");
     const ticketsFiles = readCorePackageFiles(tickets.root, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
-    // 原入口已完整核包；再次读取材料后核摘要，拒绝两次读取之间的变化。
-    if (createCoreArchive(ticketsFiles).sha256 !== pin.sha256)
+    // 原入口已完整核包；复用同一展开包校验，仅归一已知 gzip OS 头，仍拒绝两次读取之间的变化。
+    if (!matchesInstalledCoreArchive(ticketsFiles, pin.sha256))
       throw new Error("工单包材料在读取期间已变化");
     const platform = lock.platform.data.migrations.map(migration => {
       const match = /^prisma\/migrations\/([^/]+)\/migration\.sql$/.exec(migration.file);
