@@ -162,7 +162,9 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   }
   private async handoff(tx: Tx, event: Readonly<AutomationEventEnvelope>, state: PlatformEventState): Promise<void> {
     if ("$transaction" in tx) throw new Error("webhook_requires_event_transaction");
-    await webhookTenant(tx, event.tenantId);
+    // 原平台权威已在同一事件事务确认事实；冻结只阻止实际派发，仍保存当时订阅/目标版引用。
+    // Core交接与所有派发/接收路径仍要求active，不在交接时读取字段或发网络。
+    await webhookTenant(tx, event.tenantId, !isPlatformEvent(event));
     const rows = await tx.$queryRaw<Array<StoredWebhookConnection & { definition: unknown }>>`SELECT c.*,v.definition FROM webhook_connections c
       JOIN webhook_connection_versions v ON v.tenantId=c.tenantId AND v.connectionId=c.id AND v.version=c.version
       WHERE c.tenantId=${event.tenantId} AND c.enabled=TRUE AND c.direction='outbound' ORDER BY c.id LIMIT 101`;

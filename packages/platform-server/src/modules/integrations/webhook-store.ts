@@ -35,9 +35,9 @@ export interface WebhookConnector<Tx extends WebhookTransaction> {
 }
 export const WEBHOOK_POLICY = Object.freeze({ subscriptions: 100, backlog: 2000, batch: 20, retentionDays: 90, signatureSeconds: 300, claimSeconds: 30 });
 export const webhookJson = <T>(value: unknown): T => (typeof value === "string" ? JSON.parse(value) : structuredClone(value)) as T;
-export async function webhookTenant(tx: WebhookTransaction, tenantId: string): Promise<void> {
+export async function webhookTenant(tx: WebhookTransaction, tenantId: string, requireActive = true): Promise<void> {
   const rows = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
-  if (rows.length !== 1 || rows[0].status.toLowerCase() !== "active") throw new Error("webhook_tenant_unavailable");
+  if (rows.length !== 1 || requireActive && rows[0].status.toLowerCase() !== "active") throw new Error("webhook_tenant_unavailable");
 }
 export async function webhookConnection(tx: WebhookTransaction, tenantId: string, id: string, enabled = true) {
   const rows = await tx.$queryRaw<StoredWebhookConnection[]>`SELECT * FROM webhook_connections WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;

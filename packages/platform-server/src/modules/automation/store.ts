@@ -53,11 +53,15 @@ export function assertAutomationTransaction(transaction: AutomationTransaction):
 export function parseAutomationJson<T>(value: unknown): T {
   return (typeof value === "string" ? JSON.parse(value) : structuredClone(value)) as T;
 }
+/** 锁内确认的租户不可用与数据库/结构读取失败分别处理；不按任意错误文本判断可跳过。 */
+export class AutomationTenantUnavailableError extends Error {
+  constructor() { super("automation_tenant_unavailable"); }
+}
 export async function lockAutomationTenant(transaction: AutomationTransaction, tenantId: string, requireActive = true): Promise<void> {
   assertAutomationTransaction(transaction);
   const rows = await transaction.$queryRaw<Array<{ id: string; status: string }>>`
     SELECT id,status FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
-  if (rows.length !== 1 || requireActive && rows[0].status.toLowerCase() !== "active") throw new Error("automation_tenant_unavailable");
+  if (rows.length !== 1 || requireActive && rows[0].status.toLowerCase() !== "active") throw new AutomationTenantUnavailableError();
   await transaction.$executeRaw`INSERT IGNORE INTO automation_tenants (tenantId,lastClaimedAt,paused)
     VALUES (${tenantId},'1970-01-01 00:00:01.000',FALSE)`;
 }

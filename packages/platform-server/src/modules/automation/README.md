@@ -43,6 +43,8 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 
 经营付款可能在租户冻结后确认，平台权威仍可在原事务登记事实与订阅引用。普通显式入队、领取、新通知与原结果读取继续按各自原当前主体门槛，不因已入事件账恢复权限。
 
+定时/期限候选在原20项上限前排除非active租户，领取队列也在原32租户上限前排除非active租户；两者取得Tenant锁后仍复核当前状态和暂停标志。选中后冻结/失权的调度候选只回滚自身，继续其余候选，不推进失败计划游标。未知数据库、结构或提交错误在有限批次后返回脱敏失败；不会据此重试或把该项计作成功。可选worker每轮分别办理调度与已持久队列，即使调度失败仍让engine按自己的原权限领取/核原结果，整轮最多报告一次`automation_worker_unavailable`。原公平顺序、领取fence和已派发unknown只读恢复保持。
+
 ## 下游持久交接与保留
 
 正式出口 `@rental-os/platform-server/automation` 提供 `AutomationOutboundHandoff<Tx>`、`AutomationEventRetention<Tx>` 和 `AutomationExecutionRetention<Tx>`；宿主在一次性 `createPlatformAutomation({ …, outbound, eventRetention, executionRetention })` 装配中静态登记。每组各最多8个唯一参加者，标识须为有限小写登记码；装配冻结方法和列表，不接受HTTP动态注册，缺省为空时保持原行为。

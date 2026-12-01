@@ -10,4 +10,31 @@
 
 企业登录页需要同一浏览器会话工厂显式设置 `federation: true`，并由宿主开启相应服务端选装。`session.federation.exchange(signal?)` 与 `recover(input, signal?)` 只请求当前同源 `/api/auth/federation/exchange` 和 `/recovery`；票据只由HttpOnly cookie携带，不接页面token或任意登录URL。迟到响应不采用新身份；确实收到的新刷新凭据沿原logout撤销，网络失应答不谎称已撤销。维护恢复是显式入口，联邦失败不会自动回退密码。
 
+## 宿主启用三个页面
+
+在原宿主创建唯一会话和公共应用的位置增加以下贡献，保留原 `storageKey`、品牌、Core页面及其它选装项。三个页面分别提供管理、本人绑定和协议返回后的登录；只设置 `externalIntegrationsPage` 不会自动注册后两项。
+
+```tsx
+import { createBrowserAdminSession } from "@rental-os/platform-admin/runtime";
+import { createPlatformAdminApplication } from "@rental-os/platform-admin/application";
+import {
+  ExternalIntegrationsPage, EnterpriseAccountPage, FederationLoginPage
+} from "@rental-os/platform-admin/external-integrations";
+
+// 沿宿主原有这一处创建，不另外新建 session、Router 或 token storage。
+const session = createBrowserAdminSession({
+  baseURL: "/api", storageKey: "zelo-admin", federation: true
+});
+const application = createPlatformAdminApplication({
+  session, brandName: "Zelo", brand: "Zelo",
+  externalIntegrationsPage: ExternalIntegrationsPage,
+  enterpriseAccountPage: EnterpriseAccountPage,
+  federationLoginPage: FederationLoginPage
+});
+```
+
+示例中的 `storageKey` 和品牌替换为宿主原值，其余已有应用参数继续传入。后台与 `/api` 须同源；跨域API即使配置了CORS，也不满足联邦票据交换要求。服务端须同时显式选择 `federation` 并固定相同 `publicOrigin`；此页面配置不创建联邦提供方、租户权限或数据库表。
+
+管理员在 `/settings/external-integrations` 选择“企业登录”，成员在 `/settings/enterprise-login` 发起本人绑定。普通 `/login` 显示企业入口；`?method=password` 仅显示原密码界面，服务端仍执行当前密码政策。回调 query 只决定显示绑定完成或票据交换页面，不是认证证据；只有原会话交换成功后才进入已登录状态。[Keycloak首次配置与绑定步骤](../../../../platform-server/src/modules/federation/README.md#首次接入从提供方配置到成员登录)
+
 OIDC/SAML提供方、首次绑定、撤销及最长15分钟本地会话界限见[服务端联邦说明](../../../../platform-server/src/modules/federation/README.md)。本地页面渲染、真实IdP协议、正式数据迁移与目标环境启用是不同证据，不能互相替代。

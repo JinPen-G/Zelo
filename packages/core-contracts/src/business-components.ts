@@ -146,15 +146,21 @@ export function validateBusinessValue(field: BusinessField, value: BusinessScala
   return undefined;
 }
 export function validateBusinessValues(fields: readonly BusinessField[], values: BusinessValues,
-  writable: ReadonlySet<string>, options: { partial?: boolean } = {}): Record<string, string> {
+  writable: ReadonlySet<string>, options: { partial?: boolean; /** 仅作when依据的当前受权事实，不是待写入值。 */ current?: BusinessValues } = {}): Record<string, string> {
   const errors: Record<string, string> = Object.create(null);
+  const conditions = { ...options.current };
+  // 先核本次写权，伪造的只读控制字段不能参与条件判断。
   for (const id of Object.keys(values)) {
     const field = fields.find(field => field.id === id);
     if (!field || !field.active || !writable.has(id)) errors[id] = "字段不可写";
-    else if (!visibleBusinessField(field, values) && values[id] !== null && values[id] !== "") errors[id] = "字段当前不适用";
+    else conditions[id] = values[id];
+  }
+  for (const id of Object.keys(values)) {
+    const field = fields.find(field => field.id === id);
+    if (!errors[id] && field && !visibleBusinessField(field, conditions) && values[id] !== null && values[id] !== "") errors[id] = "字段当前不适用";
   }
   for (const field of fields) {
-    if (!writable.has(field.id) || !visibleBusinessField(field, values) || options.partial && !Object.hasOwn(values, field.id)) continue;
+    if (!writable.has(field.id) || !visibleBusinessField(field, conditions) || options.partial && !Object.hasOwn(values, field.id)) continue;
     const error = validateBusinessValue(field, values[field.id]);
     if (error) errors[field.id] = error;
   }

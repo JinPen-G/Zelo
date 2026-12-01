@@ -16,6 +16,8 @@
 
 管理入口 `/api/platform/webhooks` 使用原租户 `system:integration:manage`。创建保存明确服务范围、订阅版本和目标；每次配置发布生成新不可变目标版并关闭，须显式启用。出站只冻结原事件引用；租户锁、原事件事实确认、同键去重、规则实例及 Webhook 交接同一事务，失败整体回滚。迟到/断序/不支持版本留 `manual`，不按正常事件派发。旧积压不得投向新地址。
 
+原平台权威确认的经营事实可在租户冻结后交接：Webhook仍在同一原事务保存当时已启用订阅、事件和不可变目标版引用，没有订阅则不创建投递；不因此回滚已确认事实，也不读业务字段或发送网络。重复事件沿原handoff判重，不补投新订阅，任一交接错误仍使原事务整体回滚。Core事件继续要求active。实际推进/派发、接收、服务身份、对象字段、权益和目标版均保留当前授权；恢复租户后也不能把旧积压投向新版本或重派unknown。
+
 `outbound.append` 接收正式 `AutomationEventEnvelope` 联合：原Core wire不变，平台事件按 `format:"zelo-platform-event-1"` / `source` 分支，不把平台内部索引当Core。`project` 必须调用该来源的当前字段权威；只选中字段进入原字节签名。经营事件的显式只读出站适配是 `createCommerceEventWebhookConnector(commerce.events)`，与同一个 `commerce.events.serviceIdentityAuthority()` 配对，原7种事件和4字段来自经营正式登记。它不接收入站付款或订阅写入。公共 selected 宿主可静态选择：
 
 ```ts
