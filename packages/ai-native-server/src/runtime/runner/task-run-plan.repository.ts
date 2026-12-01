@@ -84,7 +84,8 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
         { leaseOwnerId: lease.holderId, leaseExpiresAt: { gt: this.wall() } },
         { leaseOwnerId: null, leaseExpiresAt: null }] }
         : { leaseOwnerId: lease.holderId, leaseExpiresAt: { gt: this.wall() } }) },
-      select: { id: true, scopeId: true, taskId: true, leaseOwnerId: true, fencingToken: true, revision: true, status: true, leaseExpiresAt: true } });
+      select: { id: true, scopeId: true, taskId: true, leaseOwnerId: true, fencingToken: true, revision: true, status: true, leaseExpiresAt: true,
+        inputReceiptId: true, resourceOriginRunId: true, sequence: true, actorKind: true, actorId: true } });
     // A released or terminal receipt is not a held execution lease. It can
     // verify original measured time, never reserve or enter ordinary marker writes.
     const terminalReceipt = receiptOnly && run && (!['QUEUED', 'RUNNING'].includes(run.status)
@@ -98,6 +99,7 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     if (locked && (await db.aiRun.updateMany({ where: { scopeId: current.scopeId, taskId: lease.taskId, id: lease.runId,
       leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken), revision: lease.revision,
       status: { in: statuses }, leaseExpiresAt: { gt: this.wall() } }, data: { revision: lease.revision } })).count !== 1) throw denied();
+    return run;
   }
 
   protected async locked<T>(lease: AiTaskRunnerLease,
@@ -265,9 +267,13 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     const native = this.nativeScope ? transaction : undefined, db = native ?? this.db;
     const mode = accountingOnly ? 'accounting' : 'work';
     const access = await this.access(lease, mode, native);
-    await this.held(db, lease, access, false, mode, native);
+    const held = await this.held(db, lease, access, false, mode, native);
     const key = { scopeId: access.scopeId, taskId: lease.taskId };
-    const run = await db.aiRun.findFirst({ where: { ...key, id: lease.runId } });
+    // The exact Native observation just checked this Run and its immutable
+    // lineage. No callback or write separates these reads. Reuse that row,
+    // never its authorization: all subsequent held/current checks remain.
+    // Legacy root readers retain their separate observation.
+    const run = this.nativeScope ? held : await db.aiRun.findFirst({ where: { ...key, id: lease.runId } });
     if (!run || run.id !== lease.runId || run.scopeId !== key.scopeId || run.taskId !== key.taskId
       || plan.runId !== run.id || plan.taskId !== key.taskId) throw denied();
     if (run.inputReceiptId == null && run.resourceOriginRunId == null) {

@@ -505,10 +505,12 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
       throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
     const report = (phase: string, at: number, outcome: 'returned' | 'failed', error?: unknown) => {
       if (!participant.diagnostic) return;
-      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-      const cause = ['AI_ACCESS_DENIED', 'AI_RESULT_UNKNOWN', 'AI_REVISION_CONFLICT', 'AI_RESOURCE_UNAVAILABLE',
-        'AI_STORAGE_UNAVAILABLE', 'AI_RUN_LIMIT', 'P2024', 'P2028', 'P2034'].includes(code) ? code : undefined;
-      try { participant.diagnostic({ phase, elapsedMs: Math.ceil(performance.now() - at), outcome, ...(cause ? { cause } : {}) }); } catch {}
+      try {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        const cause = ['AI_ACCESS_DENIED', 'AI_RESULT_UNKNOWN', 'AI_REVISION_CONFLICT', 'AI_RESOURCE_UNAVAILABLE',
+          'AI_STORAGE_UNAVAILABLE', 'AI_RUN_LIMIT', 'P2024', 'P2028', 'P2034'].includes(code) ? code : undefined;
+        participant.diagnostic({ phase, elapsedMs: Math.ceil(performance.now() - at), outcome, ...(cause ? { cause } : {}) });
+      } catch { /* Preserve the original failure even if diagnostic extraction fails. */ }
     };
     const observed = async <T>(phase: string, work: () => Promise<T>): Promise<T> => {
       const at = participant.diagnostic ? performance.now() : 0;

@@ -129,6 +129,8 @@ export class PlatformIdentityRepository {
         SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${id}
         UNION ALL
         SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${id} AND roleId IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM \`UserRole\` existing
+            WHERE existing.userId = \`User\`.id AND existing.roleId = \`User\`.roleId)
       )
       SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
         u.organizationRowId, u.organizationName, u.organizationType,
@@ -170,6 +172,8 @@ export class PlatformIdentityRepository {
         SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${input.userId}
         UNION ALL
         SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${input.userId} AND roleId IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM \`UserRole\` existing
+            WHERE existing.userId = \`User\`.id AND existing.roleId = \`User\`.roleId)
       )
       SELECT s.id AS sessionId, s.userId AS sessionUserId, s.audience AS sessionAudience,
         s.currentWorkspaceId AS sessionWorkspaceId, s.expiresAt AS sessionExpiresAt, s.revokedAt AS sessionRevokedAt,
