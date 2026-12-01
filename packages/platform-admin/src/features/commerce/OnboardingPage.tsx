@@ -34,7 +34,9 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
   const [recovery, setRecovery] = useState<OnboardingRecovery>(), [result, setResult] = useState<CommerceOnboardingResult>();
   const [availability, setAvailability] = useState<{ enabled: boolean; plans: (CommercePlanVersion | null)[]; minPasswordLength: number }>();
   const [token, setToken] = useState("");
-  const [ready, setReady] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [verified, setVerified] = useState(false);
+  const [ready, setReady] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
+  const [verifiedToken, setVerifiedToken] = useState<string>();
+  const verified = !!token && verifiedToken === token;
   const [finishUncertain, setFinishUncertain] = useState(false), [blocked, setBlocked] = useState(false), [restoreOpen, setRestoreOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const mounted = useRef(true), running = useRef<Promise<unknown> | null>(null);
@@ -81,7 +83,7 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
     if (incoming === null) return;
     try {
       if (!recoveryPattern.test(incoming)) throw new Error("commerce_verification_invalid");
-      sessionStorage.setItem(tokenKey, incoming); setToken(incoming); setVerified(false); password.resetFields();
+      sessionStorage.setItem(tokenKey, incoming); setToken(incoming); setVerifiedToken(undefined); password.resetFields();
     } catch (caught) { setError(commerceError(caught, locale === "en-US")); }
     // A same-tab email navigation changes only the fragment. Consume it without
     // restarting the application read, submitting a command or exposing it in history.
@@ -172,7 +174,7 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
             onAction={() => { const original = recovery; return run(() => api.dispatch(original), value => accepted(value, original)); }} />}
         </>}
         {token && !verified && result?.status !== "expired" && <ActionButton label={text("验证原邮件", "Verify original email")} disabled={busy}
-          onAction={() => run(() => api.verify(token), () => { setVerified(true); })} />}
+          onAction={() => { const originalEmail = token; return run(() => api.verify(originalEmail), () => { setVerifiedToken(originalEmail); }); }} />}
         {token && !recovery && <p>{text("已打开原邮件。请回到提交申请的浏览器，或输入原恢复凭证。", "This is the original email link. Return to the browser used to apply, or restore the original recovery credential.")}</p>}
         {recovery && token && (verified || result?.status === "verified") && result?.status !== "expired" && availability && <Form form={password} layout="vertical"
           disabled={busy || finishUncertain} onFinish={values => { void finish(values).catch(() => undefined); }}>
