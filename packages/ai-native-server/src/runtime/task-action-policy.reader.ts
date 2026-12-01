@@ -32,6 +32,17 @@ export class PrismaTaskActionPolicySource implements AiTaskActionPolicySource {
   }
 
   async resolve(taskId: string, operation: AiTaskRepositoryOperation, context: AiExecutionContext) {
+    return (await this.read(taskId, operation, context)).policy;
+  }
+
+  /** Internal Native consumer: return the canonical row actually read alongside
+   * the policy. This performs the same full checks; it accepts no supplied scope. */
+  async resolveWithScope(taskId: string, operation: AiTaskRepositoryOperation, context: AiExecutionContext) {
+    if (!this.native) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    return this.read(taskId, operation, context);
+  }
+
+  private async read(taskId: string, operation: AiTaskRepositoryOperation, context: AiExecutionContext) {
     if (!operations.includes(operation) || typeof taskId !== 'string' || !context) {
       throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     }
@@ -58,15 +69,15 @@ export class PrismaTaskActionPolicySource implements AiTaskActionPolicySource {
     if (!row || row.taskId !== taskId || row.operation !== operation
       || !Number.isSafeInteger(row.revision) || row.revision < 1
       || !(row.expiresAt instanceof Date) || !Number.isFinite(row.expiresAt.getTime())
-      || row.expiresAt.getTime() <= this.clock().getTime()) return null;
+      || row.expiresAt.getTime() <= this.clock().getTime()) return { scopeId: current.scope.id, policy: null };
     if (!Array.isArray(row.requiredPermissions) || row.requiredPermissions.length < 1 || row.requiredPermissions.length > 64
       || row.requiredPermissions.some(value => typeof value !== 'string' || value.length < 1 || value.length > 191)
       || new Set(row.requiredPermissions).size !== row.requiredPermissions.length) {
       throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     }
-    return {
+    return { scopeId: current.scope.id, policy: {
       taskId: row.taskId, operation: row.operation, revision: row.revision,
       expiresAt: row.expiresAt.toISOString(), requiredPermissions: [...row.requiredPermissions] as string[]
-    };
+    } };
   }
 }

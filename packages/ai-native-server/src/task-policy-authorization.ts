@@ -19,11 +19,11 @@ export type PublicTenantTaskContext = Extract<AiExecutionContext, { access: unkn
 type PermissionSource = (operation: Action) => string | undefined;
 type ResourcePurpose = 'write' | 'read' | 'settle' | 'settle_released_run';
 type ResourceCall = { factory: object; native: object; identities: AiCurrentScopeAuthority; invocation: object;
-  taskId: string; operation: Action; purpose?: ResourcePurpose; active: boolean; scopeIds: string[] };
+  taskId: string; operation: Action; purpose?: ResourcePurpose; active: boolean; scopeIds: string[]; policyScopeIds: string[] };
 const resourceCalls = new AsyncLocalStorage<ResourceCall>();
 const nativeResourceReaders = new WeakMap<object, { native: object; identities: AiCurrentScopeAuthority;
   read(taskId: string, operation: Action, purpose: ResourcePurpose, invocation: object): Promise<object> }>();
-const resourceResults = new WeakMap<object, Omit<ResourceCall, 'active' | 'scopeIds'> & { scopeId: string; context: AiExecutionContext }>();
+const resourceResults = new WeakMap<object, Omit<ResourceCall, 'active' | 'scopeIds' | 'policyScopeIds'> & { scopeId: string; context: AiExecutionContext }>();
 
 /** Internal one-call participant. A method name, caller context or root authority
  * cannot supply a scope. Only this factory's two real owner observations can. */
@@ -100,18 +100,28 @@ function createActionAuthority(input: ActionAuthorityInput, native?: PublicTenan
       call.scopeIds.push(owner.scope.id);
     }
     await input.assertTaskAction(structuredClone(context as PublicTenantTaskContext), taskId, operation);
-    const policy = await original.resolve(taskId, operation, context);
+    const policyObservation = call?.purpose ? await original.resolveWithScope(taskId, operation, context) : undefined;
+    if (call?.purpose) {
+      if (!call.active || !policyObservation || !policyObservation.scopeId
+        || call.policyScopeIds.length !== call.scopeIds.length - 1
+        || policyObservation.scopeId !== call.scopeIds[0]) throw denied();
+      call.policyScopeIds.push(policyObservation.scopeId);
+    }
+    const policy = policyObservation ? policyObservation.policy : await original.resolve(taskId, operation, context);
     if (call?.purpose && call.scopeIds.length === 2) {
       // Both owner observations precede their host callback. Recheck the actual
       // Task after the second host/policy, before checks performs final identity:
       // a same-Native host mutation must not escape via the observed scope ID.
       const finalTask = await db.aiTask.findFirst({ where: { ...access.where, scopeId: call.scopeIds[0] }, select: {
-        id: true, scopeId: true, scopeKind: true, audience: true, ownerKind: true, ownerId: true, archivedAt: true
+        id: true, scopeId: true, scopeKind: true, audience: true, ownerKind: true, ownerId: true, archivedAt: true,
+        scope: { select: { id: true, kind: true, scopeKey: true, tenantId: true, workspaceId: true } }
       } });
       if (!call.active || !finalTask || finalTask.id !== taskId || finalTask.scopeId !== call.scopeIds[0]
         || finalTask.scopeKind !== access.scope.kind || finalTask.audience !== access.audience
         || finalTask.ownerKind !== access.actorKind || finalTask.ownerId !== access.actorId
-        || finalTask.archivedAt !== null) throw denied();
+        || finalTask.archivedAt !== null || !finalTask.scope || finalTask.scope.id !== call.scopeIds[0]
+        || finalTask.scope.kind !== access.scope.kind || finalTask.scope.scopeKey !== access.scope.scopeKey
+        || finalTask.scope.tenantId !== access.scope.tenantId || finalTask.scope.workspaceId !== access.scope.workspaceId) throw denied();
     }
     return policy;
   } }, clock, native ? originalNativeTaskIdentityHandoff(native, identities, entryPermission) : undefined);
@@ -119,17 +129,18 @@ function createActionAuthority(input: ActionAuthorityInput, native?: PublicTenan
   // No authority or partial observation survives this invocation.
   const resolve = (taskId: string, operation: Action, purpose?: ResourcePurpose, invocation = Object.freeze({})):
     Promise<{ context: AiExecutionContext; token?: object }> => {
-    const call: ResourceCall = { factory, native: db, identities, invocation, taskId, operation, purpose, active: true, scopeIds: [] };
+    const call: ResourceCall = { factory, native: db, identities, invocation, taskId, operation, purpose, active: true, scopeIds: [], policyScopeIds: [] };
     return resourceCalls.run(call, async () => {
       try {
         const context = await checks.resolve(taskId, operation);
         if (!purpose) return { context };
-        if (!call.active || call.scopeIds.length !== 2 || !call.scopeIds[0] || call.scopeIds[0] !== call.scopeIds[1]) throw denied();
+        if (!call.active || call.scopeIds.length !== 2 || !call.scopeIds[0] || call.scopeIds[0] !== call.scopeIds[1]
+          || call.policyScopeIds.length !== 2 || call.policyScopeIds.some(id => id !== call.scopeIds[0])) throw denied();
         const token = Object.freeze({});
         resourceResults.set(token, { factory, native: db, identities, invocation, taskId, operation, purpose,
           scopeId: call.scopeIds[0], context });
         return { context, token };
-      } finally { call.active = false; call.scopeIds.length = 0; }
+      } finally { call.active = false; call.scopeIds.length = 0; call.policyScopeIds.length = 0; }
     });
   };
   const factory: Readonly<{ resolve(taskId: string, operation: Action): Promise<AiExecutionContext> }> =
