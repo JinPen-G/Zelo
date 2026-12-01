@@ -1,5 +1,7 @@
 # 独立公共 API 宿主
 
+首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前公共数据版本、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；部署前按所选提交读取，不手填文档中的历史计数。
+
 公共数据候选 `0.1.12` 在上述固定自动化前置之后追加[第17份商业迁移](prisma/migrations/20261129020000_public_commerce/migration.sql)，当前58模型；旧16份SQL字节保持。商业运营显式装配复用同一数据库、Auth、原订阅及SecretBox，自助开通还需部署 `PLATFORM_COMMERCE_SELF_SERVICE=true` 和经营配置双开关；生产收费关闭。新组合消费AI数据 `0.2.10` / SDK `0.2.11`、MCP `0.1.5`，上界均拒绝公共数据 `0.1.13`，旧候选不扩大范围。[经营装配、数据恢复与原结果](../../packages/platform-server/src/modules/commerce/README.md)。
 
 公共数据候选0.1.11在原0.1.10后追加[第16份自动化迁移](prisma/migrations/20261129010000_public_automation/migration.sql)。默认和selected根挂载`/api/platform/automation`，复用原租户Auth/Guard、数据库及诊断，worker默认关闭。零Core可用定时站内通知；Core事件/动作须由受信宿主通过PlatformHostContribution.automation登记真实权威。[接入、HTTP、失败与备份恢复](../../packages/platform-server/src/modules/automation/README.md)。旧AI/MCP候选若声明`<0.1.11`仍不兼容，不应直接启用该组合。
@@ -209,7 +211,7 @@ node scripts/ops/platform-doctor-upgrade.cjs receipt --sha256 <同一摘要>
 
 ## 默认零 Core 的五步
 
-在所选源码根目录执行以下步骤。workspace 命令同时适用于完整源码检出和零 Core 源码发行，实际依赖采用该发行的 npm v3 锁文件。开发环境使用 Node.js 22.12 或更新的受支持 LTS、Prisma 5.22.0 与独立 MySQL，独立 Linux 运行包的固定 Node 版本见下方打包说明。
+在所选源码根目录执行以下步骤。workspace 命令同时适用于完整源码检出和零 Core 源码发行，实际依赖采用该发行的 npm v3 锁文件。自部署推荐与正式运行包一致的 Node 24.13.0、Prisma 5.22.0 与 MySQL 8.4；依赖的最低 Node 要求不等于其它版本已完成部署验收。
 
 | 步骤 | 操作 | 应取得的结果 |
 | --- | --- | --- |
@@ -241,6 +243,8 @@ npm run start -w @rental-os/platform-api
 ```
 
 构建成功后，可用 `node packages/platform-server/dist/platform-openapi.js` 读取同版本公共接口资料。Web 的代理、首次改密和默认空态见[公共后台步骤](../platform-admin/README.md#本地使用)。已有组合库切换沿下方迁移边界核定。
+
+上面列的是直接 workspace 原入口；新装需要先观察和确认迁移时，按[显式安装与真实就绪](#显式安装与真实就绪)用 `status → migrate --approve → initialize` 代替直接迁移/初始化两行。两条路径操作同一原迁移账和初始化服务，选择一条执行；不在结果未知时交替重跑。完整 Git 根的 `db:*`/`dev` 包装器使用回环 `ZELO_PLATFORM_DATABASE_URL`，零 Core 归档根则投影成上面的 `DATABASE_URL` workspace 命令，来源以该根 `package.json` 为准。
 
 ## 选装公共 AI 管理
 
@@ -320,7 +324,7 @@ Client 输出在本宿主 `generated/client`，运行产物从同一宿主目录
 
 ## 独立后端运行包
 
-[离线打包入口](../../scripts/package-platform-host.cjs)消费固定的完整底座源码归档、零 Core 部署锁、本树已构建的六个公共后端包和同一公共 Client 声明。它按原配置在内存重新编译六包、核对实际运行字节，并从原 npm 锁投影所需依赖；复用原迁移生成器输出所选发行的公共 schema、原 SQL 和完整部署锁。当前源码的数据计划为58模型、17份迁移，旧发行仍按其固定数据计划办理。
+[离线打包入口](../../scripts/package-platform-host.cjs)消费固定的完整底座源码归档、零 Core 部署锁、本树已构建的六个公共后端包和同一公共 Client 声明。它按原配置在内存重新编译六包、核对实际运行字节，并从原 npm 锁投影所需依赖；复用原迁移生成器输出所选发行的公共 schema、原 SQL 和完整部署锁。当前模型与迁移分别沿本次[原 schema](prisma/schema.prisma)和[数据计划](src/platform-data.ts)核定，旧发行仍按其固定数据计划办理。
 
 ```powershell
 node scripts/package-platform-host.cjs --lock C:\release\core.deployment.lock.json --platform-package C:\release\platform-source.tgz --platform-client C:\checkout\apps\platform-api\generated\client\index.d.ts --output C:\release\platform-host.tgz --deps C:\checkout\node_modules

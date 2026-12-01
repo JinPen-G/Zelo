@@ -2,6 +2,8 @@
 
 本应用只依赖公共合同、公共 React 后台和对应[公共 API](../platform-api/README.md)。默认不安装或装配任何业务 Core，原 Rental 后台继续使用自己的组合入口。
 
+新部署沿[零 Core 安装与首次登录](../../scripts/ops/self-host/README.md#从零开始自部署)准备同源 API。使用初始化的 `platform / admin` 完成首次改密后，由 SaaS 管理员创建业务租户及首位管理员；租户成员使用自己的账号。Admin 公共管理不依赖模型，Agent 按下方显式选装，不用截图中的行业页面或模型结果判定本部署已启用这些能力。
+
 ## 阅读入口
 
 - [默认入口](src/start.tsx)选择空 Core；[main](src/main.tsx)加载正式公共样式与动效，挂载同一个[公共 App](src/App.tsx)。公共应用沿验证后的身份过滤菜单与直接地址。
@@ -50,6 +52,8 @@ npm run dev -w @rental-os/platform-admin-app
 ```
 
 workspace 名来自本宿主 [package.json](package.json)，可直接用于完整检出和零 Core 源码发行。
+
+正式交付使用同次构建的 `dist`（选装 AI 使用 `dist-ai`），由部署方静态服务提供 HTTPS、SPA 路由回退及同源 `/api` 反向代理。`API_PROXY_TARGET` 是 Vite 开发代理配置，不能替代生产代理；构建输出不包含 API、数据库或服务端密钥，`VITE_*` 均按公开浏览器配置处理。默认 Git 根包装器与源码发行的 API 端口可能不同，启动前按所选入口核实际端口，再设置代理。运行材料/锁与失败恢复沿[发行接手](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。
 
 平台账号可登录公共后台；租户管理员或普通账号的可见设置由原权限决定，临时密码先完成改密。未开通 Core 的首页提示联系管理员，侧栏、面包屑/页名、铃铛和面板仍存在。休息入口向已验证租户会话开放，SaaS 账号隐藏该入口。通知默认为空；公共 Agent 工作中心按上方显式选装，行业业务工具由 Core 贡献。休息组件沿原本地媒体与选择文件行为，默认录音没有随包分发，缺失保持真实失败。
 

@@ -1,4 +1,43 @@
-# Rental 组合留存与发布复核
+# 自部署发行接手与 Rental 组合复核
+
+<a id="self-host-release-handoff"></a>
+
+## 自部署开源版发行接手
+
+零 Core 的安装、登录、选装和日常维护统一从[自部署说明](../self-host/README.md#从零开始自部署)进入；本节供发行维护者固定材料，不要求普通使用者办理下面的 Rental 双仓发布。根 `package.json.version` 只是源码版本：当前 `0.3.0` 是待审候选，不能据此假设同名 Tag、Release、镜像或运行环境已经存在。正式发布只采用获准且通过必要检查的固定 main，候选分支的包用于核对和接手。
+
+| 顺序 | 原入口与交付材料 | 到此为止能证明什么 |
+| --- | --- | --- |
+| 1. 固定来源与范围 | 记录完整源码 SHA、根版本、原 `package-lock.json` SHA-256、所选 Core/能力及兼容合同；保留已有运行包/锁和备份 | 来源和选择已固定；不表示构建或发布成功 |
+| 2. 导出零 Core 源码 | 按下列原命令导出；保存 stdout 中实际 `source/version/files/bytes/sha256`，回读包内 `platform.source.json` | 公共源码、精确脚本、许可和配置已随包提供 |
+| 3. 固定发行与锁 | 沿[固定发行与部署锁](../../../apps/platform-api/README.md#固定发行与部署锁)解析 `CorePlatformReleaseSchema` 和零 Core `CoreDeploymentLockSchema`；数据来自同次 `createPublicPlatformDataPlan().data`，不能手填旧迁移计数 | 候选描述和原归档核同；原账/物理结构仍未检查 |
+| 4. 制备实际运行材料 | 按[原运行包入口](../../../apps/platform-api/README.md#独立后端运行包)构建六包和同根 Client、生成 `platform-host.tgz`；Web 由同源 `npm run build -w @rental-os/platform-admin-app` 取得 `dist` | 同源编译和材料闭包；目标镜像构建与运行另核 |
+| 5. 在独立目标核收 | 原 doctor 的安装/数据库/服务观察、真实登录改密与必要保存；升级先 plan、准备回执和数据前置，恢复只进独占空目标 | 仅证明该固定目标的实际检查，不外推其它 Core/AI/MCP |
+| 6. 由维护者正式发布 | 确认版本未占用后办理 Tag/Release，上传实际核收资产，重新下载核文件名、长度、SHA-256与 Tag 解引用；附兼容、迁移/回退与未验项 | 实际发行可获取；不表示生产已切换 |
+| 7. 运维接手 | 交同次源码/运行包/Web/锁/镜像摘要、配置字段清单、密钥保管方式、备份恢复结果与批准引用；显式部署后核实际运行版本 | 部署、业务就绪与持续运行分别核收 |
+
+步骤2在固定检出根执行，沿原锁准备构建依赖后：
+
+```sh
+npm run build -w @rental-os/core-contracts
+node packages/core-contracts/dist/export-platform.js --repo . --repository https://github.com/JinPen-G/Nativark --commit <完整SHA> --out <新tgz绝对路径>
+```
+
+步骤3在同一源码/归档完成公共 API 构建后，可只读打印真实数据合同，再交上表正式 schema 解析：
+
+```sh
+node -e "console.log(JSON.stringify(require('@rental-os/platform-api/data-plan').createPublicPlatformDataPlan().data, null, 2))"
+```
+
+该命令从固定 SQL 校验摘要，不连接数据库。发行锁的 `versions.platform`、`source`、`sha256` 取步骤2原结果，Node固定24.13.0、合同版取同次 `CORE_CONTRACT_VERSION`；零 Core 的 `cores` 与所选数据能力为空。不要把源码 npm 投影锁、候选部署锁和已应用迁移账混为同一份记录。
+
+官方归档沿用[稳定发行身份](../../../packages/core-contracts/README.md#stable-release-source) `https://github.com/JinPen-G/Nativark`，源码/Release在 Zelo 仓库维护；不能为品牌更名改写既有安装锁。原命令拒绝覆盖输出，修改候选后须重新固定 SHA、归档及摘要。维护者自己的必要依赖、Git检出、解包和运行目录分开保管；不携带私有 docs、output、机器配置、真实密钥或整套环境。原 npm 及运行部署锁随各自产物提供，配置交接只列字段/保管引用，不附秘密值。
+
+公开源码包内可直接取得安装/诊断/备份恢复的脚本及其依赖。AI/MCP、Core、镜像发布工作流与下面 Rental 配对工具属于所选完整源码/宿主，零 Core 包内对应链接固定回原提交，不能在精简包中假定这些工具齐全。选装时使用所属正式准备入口和唯一组合 Client，不手动拼接运行包或替换旧迁移字节。MIT及保留第三方许可随源码和运行材料分别核；源码授权不等于供应商调用、私有包下载或业务部署许可。
+
+升级失败先以原 `receipt` / 迁移账核当前状态，保留候选和失败材料；准备成功不等于切换成功。只在旧应用仍可读当前数据时回到原应用/镜像，不能回写迁移账；否则沿[同版独占恢复](../self-host/README.md#备份与恢复边界)办理并重新核账号、文件、SecretBox及原结果。恢复目标保持外发/worker关闭，未知动作不重派。历史 Tag、资产和锁不覆盖，同版本不同字节不当作一次兼容补发。
+
+## 既有 Rental 镜像部署范围
 
 存量 `nativark-demo` 使用已部署的 API 和 Web 镜像。[小时更新器](hourly-update.py) 沿原 cron 和排他锁检查现有健康地址，并发现官方 Zelo `main` 成功的正式配对运行。`--check` 核收候选并报告门禁状态，`--apply` 在本机授权有效、原数据材料完全相同且现场基线核同后成对切换。已有 `rollback.json` 优先进入原恢复入口，健康通过后才清除日志。数据库恢复由获批维护流程执行。
 

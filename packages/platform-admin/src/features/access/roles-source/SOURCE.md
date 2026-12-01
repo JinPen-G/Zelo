@@ -3,7 +3,7 @@
 Selected after inspecting https://uiarc.dev/components/blocks/roles-permissions on 2026-11-08.
 
 `original.css` and `classes.json` come from the user-supplied
-`D:/工作文件/uiarc-pro-archive/preview/src/components/roles-permissions`.
+UIArc public-preview archive, at its internal path `preview/src/components/roles-permissions`.
 The CSS is the preserved public rendering stylesheet; SHA-256:
 `957ccbb4ff8156b4d35b6780510f0cadf55ba7b155dd7edede1e6746243b7fe6`.
 

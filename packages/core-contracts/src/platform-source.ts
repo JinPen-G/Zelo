@@ -38,6 +38,7 @@ const installationScripts = [
 ] as const;
 const sourcePaths = [
   "scripts/ops/self-host/README.md",
+  "scripts/ops/deployment/README.md",
   ...PLATFORM_SOURCE_WORKSPACES, "packages/ui-arc", "packages/ui-tablecn/LICENSE.md", "packages/ui-tablecn/README.md",
   "packages/ui-motiq/runtime", "packages/ui-motiq/LICENSE", "packages/ui-motiq/README.md",
   ...PLATFORM_SOURCE_SCRIPTS,
@@ -151,6 +152,10 @@ export function createPlatformSource(
 ): PlatformSource {
   const source = sourceIdentity(identity), files = new Map<string, Uint8Array>();
   for (const [path, bytes] of input) if (included(path)) files.set(path, bytes);
+  // 只随新的公共发行接手入口携带此说明，历史固定源码导出的文件集和链接投影保持原字节。
+  const deliveryGuide = "scripts/ops/deployment/README.md";
+  if (!Buffer.from(files.get(deliveryGuide) ?? []).toString("utf8").includes('<a id="self-host-release-handoff"></a>'))
+    files.delete(deliveryGuide);
   // 恢复内核早于新产品入口存在。旧提交未选择新入口时不扩大其归档或改变历史锁/README。
   if (!files.has("scripts/ops/platform-backup.cjs")) {
     files.delete("scripts/ops/platform-backup-mysql.cjs");
