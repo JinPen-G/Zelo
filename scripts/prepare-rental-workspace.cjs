@@ -63,9 +63,10 @@ const verificationTests = [
   'legacy-access-preparation.test.cjs', 'legacy-access-adoption.test.cjs', 'core-session-cases.cjs',
 ].map(file => coreDirectory + '/test/' + file);
 const verificationGuard = 'tests/fixtures/ai-native/prisma-offline-preload.cjs';
-// The paired report tools and their original consumers share one public source.
+// The paired report/recovery tools and their original consumers share one public source.
 // Independent snapshots may retain identical copies, never competing implementations.
 const verificationSupport = [verificationGuard,
+  'scripts/ops/dedicated-env.cjs', 'scripts/ops/restore-core.cjs',
   'scripts/ai-native-b06-acceptance-report.cjs', 'scripts/ai-native-b07-report-extension.cjs',
   'scripts/ai-native-b06-offline-guard.cjs',
   'tests/ai-native-b06-w15-report.test.cjs', 'tests/ai-native-b07-w14-report.test.cjs',
@@ -678,6 +679,7 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
       `该命令先跑四份 dist 用例，再串行执行两份 legacy 用例；后者自行建立并清理 \`output/.tmp/rental-lead-participants\`，已有目录会拒绝覆盖。` +
       `这六份用例不启动服务或连接数据库；行存储和部署观察仍是用例内的明确 fixture。` +
       `独立清单若另行登记 \`workspace/tests\`、\`workspace/scripts\`，原字节随组合保留，但不会自动执行或追加到上述命令。` +
+      `已登记的公共报告与恢复辅助文件采用固定底座来源；独立仓副本须逐字节相同，否则准备失败，不覆盖差异。` +
       `其他用例的实际宿主/辅助文件与数据库前提须按其源码核对，历史脚本不可当作当前环境操作授权。` +
       `发行和未选择 \`--with-tests\` 的组合不携带这些材料。\n\n` : '') +
     `发布前将 Core 自己的改动提交并打版本标签，再按 [Core 构建与发行](packages/rental-core/README.md#使用与构建)` +
