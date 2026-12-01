@@ -31,6 +31,7 @@ type OriginalEvidenceBinding = { db: object; scopes: AiTaskExecutionScopeSource;
 type OriginalEvidenceReader = (input: AiTaskExecutionSettlementRequest, reconcile: boolean, native: Tx) => Promise<AiTaskExecutionChargeEvidence | null>;
 const originalEvidenceReaders = new WeakMap<object, OriginalEvidenceBinding & { read: OriginalEvidenceReader }>();
 const originalEvidenceTokens = new WeakMap<object, OriginalEvidenceBinding & { policies: AiTaskExecutionPolicySource; read: OriginalEvidenceReader }>();
+const boundedOriginalEvidence = Object.freeze({});
 
 /** Internal strict-factory capability, not an injectable evidence callback.
  * Only the exact original repository and the same DB/authority/plan/boundary
@@ -81,7 +82,8 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     if (new.target === TaskRunEvidenceRepository && nativeScope && isStrictAiTaskTransactionBoundary(transactions)) {
       const read = this.readOriginal.bind(this);
       originalEvidenceReaders.set(this, { db, scopes, planAuthority, transactions, controlResourceOrigin,
-        read: (input, reconcile, native) => read(input, reconcile, native) });
+        read: (input, reconcile, native) => read(input, reconcile, native,
+          controlResourceOrigin ? undefined : boundedOriginalEvidence) });
     }
   }
 
@@ -202,7 +204,7 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     return result;
   }
 
-  private async readOriginal(input: AiTaskExecutionSettlementRequest, _reconcile: boolean, transaction?: Tx) {
+  private async readOriginal(input: AiTaskExecutionSettlementRequest, _reconcile: boolean, transaction?: Tx, participant?: object) {
     input = structuredClone(input);
     const parts = input.evidenceRef.split(':');
     if (parts.length !== 2 || !z.string().uuid().safeParse(parts[0]).success || !['steps', 'calls', 'active_ms', 'output_bytes'].includes(parts[1])) throw denied();
@@ -210,8 +212,12 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     if (input.taskId !== lease.taskId) throw denied();
     const modelPath = Symbol('original-model-evidence');
     const observe = async (native?: Tx): Promise<AiTaskExecutionChargeEvidence | typeof modelPath> => {
+      // Only the exact strict repository's registered reader supplies this
+      // module-private capability. A root/model read never uses this group.
+      const bounded = participant === boundedOriginalEvidence && native !== undefined;
       const db = native ?? this.db, access = await this.access(lease, 'settle', native);
-      await this.held(db, lease, access, false, 'settle', native);
+      if (bounded) await this.heldRows(db, lease, access, false, 'settle');
+      else await this.held(db, lease, access, false, 'settle', native);
       await this.currentPlan(db, lease, access.scopeId, true, native);
       const charge = await db.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId: access.scopeId, taskId: input.taskId, chargeId: input.chargeId } } });
       const artifact = await db.aiTaskResultArtifact.findUnique({ where: { scopeId_taskId_id: { scopeId: access.scopeId, taskId: input.taskId, id: parts[0] } } });
@@ -231,7 +237,12 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
         // Model receipts keep their original cross-ledger authority. Leave this
         // read Native before restarting the complete model path, including scope
         // and held checks; no partial observation can authorize financial reads.
-        if (native) return modelPath;
+        if (native) {
+          // Close this partial read under current authority before returning
+          // only the route signal; no evidence or authorization escapes.
+          if (bounded) await this.held(db, lease, access, false, 'settle', native);
+          return modelPath;
+        }
         if (typeof this.financialEvidence?.readDispatch !== 'function') throw unavailable();
         const invocation = await this.db.aiGatewayInvocation.findFirst({ where: { id: charge.gatewayInvocationId, scopeId: access.scopeId,
           taskId: input.taskId, runId: lease.runId, stepId: artifact.stepId, actionId: artifact.actionId, stepFingerprint: artifact.stepFingerprint } });

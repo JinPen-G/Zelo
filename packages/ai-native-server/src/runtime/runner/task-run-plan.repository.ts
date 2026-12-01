@@ -116,8 +116,8 @@ type PreparationReads = {
   plan(task: AiTaskRunnerTaskMetadata, lease: AiTaskRunnerLease, native: Tx): Promise<AiTaskRunnerPlan>;
   origin(plan: AiTaskRunnerPlan, lease: AiTaskRunnerLease, native: Tx): Promise<AiTaskRunnerPlan>;
 };
-const planReaders = new WeakMap<object, { database: object; boundary: object; read: PlanRead; preparation: PreparationReads }>();
-const planReadTokens = new WeakMap<object, { repository: object; read: PlanRead }>();
+const planReaders = new WeakMap<object, { database: object; boundary: object; read: PlanRead; accounting: PlanRead; preparation: PreparationReads }>();
+const planReadTokens = new WeakMap<object, { repository: object; read: PlanRead; accounting: PlanRead }>();
 const preparationTokens = new WeakMap<object, { repository: object; participant: object; reads: PreparationReads }>();
 
 /** Only the strict factory issues an opaque participant for this exact original
@@ -126,13 +126,20 @@ export function originalTaskRunPlanObservation(repository: object, boundary: obj
   const registered = planReaders.get(repository);
   if (!registered || registered.boundary !== boundary || !isStrictAiTaskTransactionBoundary(boundary)) return undefined;
   const token = Object.freeze({});
-  planReadTokens.set(token, { repository, read: registered.read });
+  planReadTokens.set(token, { repository, read: registered.read, accounting: registered.accounting });
   return token;
 }
 export function consumeOriginalTaskRunPlanObservation(token: object, repository: object): PlanRead {
   const registered = planReadTokens.get(token);
   if (!registered || registered.repository !== repository) throw unavailable();
   return registered.read;
+}
+/** A separate original-accounting reader. The work port cannot select this
+ * purpose, and the reader rejects any nonempty or recovery-time lease. */
+export function consumeOriginalTaskRunAccountingObservation(token: object, repository: object): PlanRead {
+  const registered = planReadTokens.get(token);
+  if (!registered || registered.repository !== repository) throw unavailable();
+  return registered.accounting;
 }
 
 /** Internal factory handshake, separate from work-plan observations. The
@@ -164,7 +171,8 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     // An external control-origin callback retains the complete legacy route.
     if (new.target === TaskRunPlanRepository && nativeScope && !controlResourceOrigin
       && isStrictAiTaskTransactionBoundary(transactions))
-      planReaders.set(this, { database: db, boundary: transactions, read: this.readWorkPlan.bind(this), preparation: Object.freeze({
+      planReaders.set(this, { database: db, boundary: transactions, read: this.readWorkPlan.bind(this),
+        accounting: this.readAccountingPlan.bind(this), preparation: Object.freeze({
         start: this.readPreparationStart.bind(this), plan: this.readPreparationPlan.bind(this),
         origin: this.readPreparationWorkOrigin.bind(this)
       }) });
@@ -195,7 +203,7 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
   }
 
   /** Row fences only. Never exposed as an authorization or callback port. */
-  private async heldRows(db: Pick<PrismaClient, 'aiTask' | 'aiRun'>, lease: AiTaskRunnerLease,
+  protected async heldRows(db: Pick<PrismaClient, 'aiTask' | 'aiRun'>, lease: AiTaskRunnerLease,
     current: Awaited<ReturnType<TaskRunPlanRepository['access']>>, locked = false, mode: RunAccess = 'work') {
     const statuses: AiTaskStatus[] = mode === 'accounting'
       ? ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED']
@@ -271,6 +279,32 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     if (!task || task.id !== lease.taskId || task.scopeId !== access.scopeId
       || !Number.isSafeInteger(task.revision) || task.revision < 1 || task.revision >= 0xffffffff) throw denied();
     return task;
+  }
+
+  /** Immutable resource lineage for the original reconciliation policy only.
+   * No current work admission, reservation or recovery-time grant is derived. */
+  private async readAccountingPlan(leaseValue: AiTaskRunnerLease, native: Tx, provided?: AiTaskRunnerTaskMetadata) {
+    const lease = structuredClone(leaseValue), metadata = provided && structuredClone(provided);
+    this.preparationNative(native);
+    if (lease.expiresAt !== '' || 'purpose' in lease && lease.purpose === 'recovery_only'
+      || metadata && metadata.taskId !== lease.taskId) throw denied();
+    const before = await this.access(lease, 'accounting', native);
+    await this.heldRows(native, lease, before, false, 'accounting');
+    const task = await this.preparationTask(native, lease, before);
+    if (metadata && (task.revision !== metadata.revision || task.status.toLowerCase() !== metadata.status
+      || (task.cancelRequestedAt?.toISOString() ?? null) !== metadata.cancelRequestedAt)) throw denied();
+    const saved = await this.currentPlan(native, lease, before.scopeId, true, native);
+    await this.heldRows(native, lease, before, false, 'accounting');
+    const plan = { ...saved, taskRevision: task.revision };
+    const origin = await this.originRows(plan, lease, before, native,
+      () => this.heldRows(native, lease, before, false, 'accounting'), native);
+    const after = await this.access(lease, 'accounting', native);
+    if (after.scopeId !== before.scopeId || after.bindingKey !== before.bindingKey) throw denied();
+    const current = await this.preparationTask(native, lease, after);
+    if (current.revision !== task.revision || current.status !== task.status
+      || current.cancelRequestedAt?.getTime() !== task.cancelRequestedAt?.getTime()) throw denied();
+    await this.heldRows(native, lease, after, false, 'accounting');
+    return { scopeId: before.scopeId, plan, origin };
   }
 
   private async finishPreparationRead(native: Tx, lease: AiTaskRunnerLease, mode: 'work' | 'settle',

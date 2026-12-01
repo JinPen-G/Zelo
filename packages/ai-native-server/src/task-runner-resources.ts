@@ -52,7 +52,7 @@ export function createPublicAiTaskRunnerResources(input: {
   const metadata = originalTaskMetadataObservation(input.tasks, transactions);
   const policies = new PersistedPlanResourcePolicySource(input.tasks, plans, preparation, metadata ? {
     metadata, preparation: (taskId, lease, originalOnly, tx) => preparation.resourcePolicy(taskId, lease, originalOnly, tx),
-    ...(planObservation ? { planObservation } : {})
+    ...(planObservation ? { planObservation, accountingPlanObservation: planObservation } : {})
   } : undefined);
   const accounting = createPublicAiTaskResourceLedger({ db, scopes, policies, transactions, clock: wall, evidence: {
     read: (request, reconcile) => request.evidenceRef.startsWith('overhead:') ? overhead.read(request, reconcile)

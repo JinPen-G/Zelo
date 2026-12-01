@@ -156,7 +156,12 @@ export class PrismaTaskRunOverhead {
     if (!frame || frame.taskId !== lease.taskId || frame.runId !== lease.runId || frame.holder !== lease.holderId
       || frame.fence !== lease.fencingToken || frame.expiresAt !== lease.expiresAt || !Number.isFinite(now)
       || now < frame.lastToolEnd) throw unknown();
-    return frame.allowance - Math.ceil(now - frame.at - frame.excludedMs);
+    const elapsed = now - frame.at - frame.excludedMs;
+    const remaining = frame.allowance - Math.ceil(elapsed);
+    if (remaining < 1) this.report({ phase: 'remaining_measurement', elapsedMs: elapsed,
+      wallMs: now - frame.at, excludedMs: frame.excludedMs, allowanceMs: frame.allowance,
+      overAllowance: elapsed > frame.allowance });
+    return remaining;
   }
 
   private continuationKey(lease: AiTaskRunnerLease) {

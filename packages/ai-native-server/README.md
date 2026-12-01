@@ -20,7 +20,7 @@
 
 严格资源工厂的准备交接及执行区间轮换，将原持有者／计划／来源观察与随后原 `access→policy` 前置读取放在同一有界 Native。普通 work 目的的完整计划／来源部分按一次有界原读取组进行首尾当前授权，减少组内同目的的重复完整 access；组外当前授权保持原位。读取结束后才进入原账的独立写事务，close/open、计量样本、marker 和 ledger 写入不进入读窗。未显式装配此能力的旧消费者仍走原独立读取，读窗异常不回根或重开原区间。
 
-计划／来源组只由原 strict 工厂发给两个原消费者的不透明参加者启用，私有登记核定原仓储实例和事务边界，任意同名方法、子类或请求布尔值均不生效。首尾分别调用原完整 scope／action／identity 权威，并核相同 scope、绑定及 Task；组内保留 Task／Run 所有权、状态、取消、修订、holder／fence、期限、计划 schema／hash 与原来源 receipt／request／parent／origin／额度上界校验，末次按当前时钟重验。原 planAuthority 使用同一 Native，所有数据完成出口复权后才交出，不保留跨读取授权。settle／accounting／recovery_time／settle_released_run 及装配了外部 controlResourceOrigin 的仓储在进入前继续原完整路径，不因查询失败切回旧路径。该参加者不开放一般 callback、业务／模型／金融调用或账写入，5 秒事务及原15秒计量不变。
+计划／来源组只由原 strict 工厂发给原消费者的不透明参加者启用，私有登记核定原仓储实例和事务边界，任意同名方法、子类或请求布尔值均不生效。首尾分别调用原完整 scope／action／identity 权威，并核相同 scope、绑定及 Task；组内保留 Task／Run 所有权、状态、取消、修订、holder／fence、期限、计划 schema／hash 与原来源 receipt／request／parent／origin／额度上界校验，末次按当前时钟重验。原 planAuthority 使用同一 Native，所有数据完成出口复权后才交出，不保留跨读取授权。原 reconciliation 政策在 preparation、metadata 之后，另用独立参加者读取空期限 accounting 的计划／来源，首尾均为原 settle_released_run 权威；终态、已释放和仍持有的原行条件不变，不以当前新工作准入抹除旧账。非空期限、recovery_time、准备阶段 requirePrepared=false 及外部 controlResourceOrigin 保持原完整路径，不因查询失败切回旧路径。两个目的不互授权限，不开放一般 callback、业务／模型／金融调用或账写入，5 秒事务及原15秒计量不变。
 
 准备阶段使用单独的 strict 私有参加者，绑定原 preparation 实例、计划仓储与事务边界。begin 只有连续的执行资格／定义／来源读取按 work 目的进行首尾当前授权；没有提供定义时仍读取真实保存计划。admission 及后续 predecessor reconcile、marker、initialize、reserve 和关联更新保留原复权与写入边界。原 measure 在已持有的 writer Native 内，依次完成 settle 目的保存计划读取及其出口复权、work 目的来源读取及其出口复权，再调用原 admission；settle 使用 originalOnly，不替换为活跃计划准入。accounting／已释放原结果和外部来源参加者继续旧路径。读取失败不交出半成品、不回退，采样位置、ceil、原收据摘要、CAS 和提交后交付不变。诊断的 preparation_initial_read 只计最前一段纯读取，不代表整个 resources.begin 的成本。
 
@@ -38,7 +38,7 @@
 
 执行前的 scope／计划／Step 与资源原收据定位也沿正式 strict 工厂显式选择只读观察；工具目录查询留在前后两组读取之间，模型准备和实际工具调用不入窗。capture 的时钟从第一组读取前开始，原 marker 和 Artifact 各自提交后重新核交付权；原准备／编排计时收据的前后授权与哈希保持。工单宿主另显式把 Runner 的 `readMetadata(taskId, tx)` 交给原已登记的 `read_metadata` 参加者；未登记能力或 Native 已失效时拒绝，省略 tx 的旧调用保持原路径。
 
-逐份 ledger 结清的外部证据先在观察外读取，再核原 charge 与 `access→policy`。正式 strict 工厂持有原 `TaskRunEvidenceRepository` 时，可将该实例的非模型原收据读取与这段前置合为一个5秒 Native：模块私有登记核同一数据库、scope／计划权威及事务边界，ledger 另核同一政策来源，不接受同名方法、子类、可注入回调或序列化标记。原收据的当前授权、计划、Artifact／Step／Charge 指纹及末次 held 仍按原顺序重读；三个资源仍分别提交、分别交付复权，原计时和15秒区间不变。`overhead:`、`preparation:` 与未登记外部证据保持原路径。读到真实 Gateway 标记只返回内部路线信号，退出 Native 后从当前授权重新走完整模型收据；查询异常、失权或 unknown 不能触发回退，Gateway／financial 与所有写入均不进入这个观察。
+逐份 ledger 结清的外部证据先在观察外读取，再核原 charge 与 `access→policy`。正式 strict 工厂持有原 `TaskRunEvidenceRepository` 时，可将该实例的非模型原收据读取与这段前置合为一个5秒 Native：模块私有登记核同一数据库、scope／计划权威及事务边界，ledger 另核同一政策来源，不接受同名方法、子类、可注入回调或序列化标记。无外部 controlResourceOrigin 的 exact 原实例，其非模型收据组按 settle 目的首尾完整当前授权，保留原计划、Artifact／Step／Charge 绑定、哈希、长度与计量和各处 held 行检查。它与后续 accounting 政策组分别完成出口复权，不共享授权；三个资源仍分别提交、分别交付复权，原计时和15秒区间不变。`overhead:`、`preparation:` 与未登记外部证据保持原路径。读到真实 Gateway 标记时完成当前读组出口核验，仅返回内部路线信号，退出 Native 后从当前授权重新走完整模型收据；查询异常、失权或 unknown 不能触发回退，Gateway／financial 与所有写入均不进入这个观察。
 
 - `task-steps` 将原 Step 登记、转换和回执接到同一 Runner。实例要求宿主的原证据、当前动作与收据权限、明确发布的工具及版本。写入复用原事务和原 CAS，重开只观察已登记 Step；提交后撤权保留原操作待核对。
 - `task-measured-effects` 在实际调用前保存原开始标记，测量原注册工具的活动时间与正文 UTF-8 字节，并与同一 Runner 资源账结清。恢复只读原 Artifact。模型步骤须接原 Gateway 调用准备与同一账本的 `readDispatch`，该模块不会选供应商或派发模型。
@@ -77,7 +77,7 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 `createPublicAiTaskTransitions` 可选 `diagnostic` 仅在每个 Native 结束后给出固定阶段、耗时、有限错误码和写入尝试／回调完成标记，不传对象定位、正文或授权内容。它用于区分观察、原提交和交付失败；外层 Runner 的5秒等待与原编排剩余仍同时生效，诊断结果不证明回滚或允许重发。
 
-Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本及交接的有限失败码，用于区分区间超额与原事务错误。该回调不增加采样、停止计时或补建收据；报告失败不影响原结果，准备未知仍只能查原键。
+Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本及交接的有限失败码，用于区分区间超额与原事务错误。剩余额度不足时还报告原 remaining 样本的总时长、已排除工具时长和原预留，不增采样或改变舍入。该回调不停止计时或补建收据；报告失败不影响原结果，未知仍只能查原键。
 
 轮换参加者的可选诊断只报告相邻检查点耗时：读窗进入、原计划与来源、access／policy、读窗关闭、writer 回调进入及原 close 前读取。进入读窗的时间还包括 strict 前置核验，不能当作纯连接等待；这些检查点使用独立观察时钟，不改变原 close/open 的采样、权限或提交顺序，也不提供恢复或重派依据。
 
