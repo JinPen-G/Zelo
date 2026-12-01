@@ -12,6 +12,13 @@ import {
 
 type Db = PrismaClient;
 type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+type RunTimeRotationRequest = { taskId: string; lease: AiTaskExecutionLease; expiresAt: string;
+  previousChargeId: string; nextChargeId: string; maximumMs: number; retainMs: bigint };
+type RunTimeRotationParticipant<T> = {
+  close(tx: Prisma.TransactionClient, scopeId: string, charge: import('@prisma/client').AiTaskExecutionCharge,
+    policyFingerprint: string): Promise<AiTaskExecutionChargeEvidence>;
+  open(tx: Prisma.TransactionClient, scopeId: string, charge: { amount: bigint; requestFingerprint: string }): Promise<T>;
+};
 
 export interface AiTaskExecutionScopeSource {
   /** `settle` observes an existing charge. `recovery_time` requires a current
@@ -402,21 +409,48 @@ const originalWork = async () => {
    * original RESERVED Run-time charge and reserve its successor atomically.
    * The successor covers this transaction/COMMIT/reply; lost delivery is not a
    * retry token. Financial, step and invocation accounting remain untouched. */
-  async rotateRunTime<T>(input: { taskId: string; lease: AiTaskExecutionLease; expiresAt: string;
-    previousChargeId: string; nextChargeId: string; maximumMs: number; retainMs: bigint }, participant: {
-    close(tx: Prisma.TransactionClient, scopeId: string, charge: import('@prisma/client').AiTaskExecutionCharge,
-      policyFingerprint: string): Promise<AiTaskExecutionChargeEvidence>;
-    open(tx: Prisma.TransactionClient, scopeId: string, charge: { amount: bigint; requestFingerprint: string }): Promise<T>;
-  }, recoveryTime = false) {
-    input = structuredClone(input); validateLease(input.taskId, input.lease);
-    if (!id(input.previousChargeId, 36) || !id(input.nextChargeId, 36) || input.previousChargeId === input.nextChargeId
-      || !Number.isSafeInteger(input.maximumMs) || input.maximumMs < 1 || !counter(input.retainMs)
-      || !Number.isFinite(Date.parse(input.expiresAt)) || typeof participant?.close !== 'function'
-      || typeof participant?.open !== 'function') throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
-    if (recoveryTime && (!this.nativeScope || !isRecoveryTimeLease(input.lease) || input.retainMs !== 0n))
-      throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+  async rotateRunTime<T>(input: RunTimeRotationRequest, participant: RunTimeRotationParticipant<T>, recoveryTime = false) {
+    return this.rotateOriginalRunTime(input, participant, recoveryTime);
+  }
+
+  /** Explicit strict composition only: original plan/origin reads precede the
+   * same access/policy reads in one bounded Native. No measure/open/close or
+   * external evidence callback runs until this read transaction has ended. */
+  async rotateObservedRunTime<T>(lease: AiTaskExecutionLease,
+    observe: (tx: Prisma.TransactionClient) => Promise<RunTimeRotationRequest>,
+    participant: RunTimeRotationParticipant<T>, recoveryTime = false) {
+    if (!this.readObservation || !this.nativeScope || typeof observe !== 'function')
+      throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+    const original = structuredClone(lease); validateLease(original.taskId, original);
+    return this.rotateOriginalRunTime({ lease: original, observe }, participant, recoveryTime);
+  }
+
+  private async rotateOriginalRunTime<T>(request: RunTimeRotationRequest | {
+    lease: AiTaskExecutionLease; observe(tx: Prisma.TransactionClient): Promise<RunTimeRotationRequest>
+  }, participant: RunTimeRotationParticipant<T>, recoveryTime: boolean) {
+    const validate = (value: RunTimeRotationRequest) => {
+      const input = structuredClone(value); validateLease(input.taskId, input.lease);
+      if (!id(input.previousChargeId, 36) || !id(input.nextChargeId, 36) || input.previousChargeId === input.nextChargeId
+        || !Number.isSafeInteger(input.maximumMs) || input.maximumMs < 1 || !counter(input.retainMs)
+        || !Number.isFinite(Date.parse(input.expiresAt)) || typeof participant?.close !== 'function'
+        || typeof participant?.open !== 'function') throw new AiTaskExecutionBudgetError('AI_INVALID_INPUT');
+      if (recoveryTime && (!this.nativeScope || !isRecoveryTimeLease(input.lease) || input.retainMs !== 0n))
+        throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+      return input;
+    };
     const operation = recoveryTime ? 'recovery_time' : 'write';
-    const { access, policy } = await this.accessAndPolicy(input.taskId, input.lease, operation, recoveryTime);
+    const read = async () => {
+      if ('observe' in request) return this.readObservation!.withObservation(request.lease, async native => {
+        if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+        const input = validate(await request.observe(native));
+        if (input.taskId !== request.lease.taskId || requestFingerprint(input.lease) !== requestFingerprint(request.lease))
+          throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+        return { input, ...await this.accessAndPolicy(input.taskId, input.lease, operation, recoveryTime, native) };
+      });
+      const input = validate(request);
+      return { input, ...await this.accessAndPolicy(input.taskId, input.lease, operation, recoveryTime) };
+    };
+    const { input, access, policy } = await read();
     return this.db.$transaction(async tx => {
 return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_control' : 'task', taskId: input.taskId }, async () => {
       await this.currentTask(tx, input.taskId, input.lease, access, operation);

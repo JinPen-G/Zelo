@@ -100,8 +100,9 @@ export class PrismaTaskRunOverhead {
     expiresAt: string; allowance: number; excludedMs: number; lastToolEnd: number; toolCharges: Set<string>;
     recovery: boolean; originalTimeDebt: boolean }>();
   private ledger?: Pick<TaskExecutionBudgetRepository,
-    'rotateRunTime' | 'finalizeReleasedRunTime'> & Partial<Pick<TaskExecutionBudgetRepository, 'reserveRecoveryTime'>>;
+    'rotateRunTime' | 'finalizeReleasedRunTime'> & Partial<Pick<TaskExecutionBudgetRepository, 'reserveRecoveryTime' | 'rotateObservedRunTime'>>;
   private observeFinalization = false;
+  private observeRotation = false;
   private readonly pendingContinuations = new Map<string, { expiresAt: number; debts: Map<string, string> }>();
   constructor(private readonly db: Db, private readonly evidence: Evidence,
     private readonly wall: () => Date = () => new Date(), private readonly monotonic: () => number = () => performance.now(),
@@ -113,15 +114,17 @@ export class PrismaTaskRunOverhead {
     try { this.diagnostic?.(event); } catch { /* Observation cannot change original accounting. */ }
   }
 
-  bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>, options?: { observeFinalization: true }) {
+  bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>, options?: { observeFinalization: true; observeRotation?: true }) {
     if (this.ledger || typeof ledger?.rotateRunTime !== 'function'
       || typeof ledger?.finalizeReleasedRunTime !== 'function'
       || this.nativeScope && typeof ledger.reserveRecoveryTime !== 'function'
-      || options && (!this.nativeScope || options.observeFinalization !== true)) throw unavailable();
+      || options && (!this.nativeScope || options.observeFinalization !== true
+        || options.observeRotation !== undefined && (options.observeRotation !== true || typeof ledger.rotateObservedRunTime !== 'function'))) throw unavailable();
     this.ledger = ledger;
     // Only the strict resource factory selects this after binding all original
     // read participants. A same-named ledger method does not opt legacy in.
     this.observeFinalization = options?.observeFinalization === true;
+    this.observeRotation = options?.observeRotation === true;
   }
 
   /** Same-process adapter observation only: exclude precisely the original
@@ -156,7 +159,7 @@ export class PrismaTaskRunOverhead {
   /** Scope, held Run and saved resource lineage form one read observation.
    * Callers retain their original clocks; no budget or marker callback belongs
    * here. Recovery keeps its accounting mode and legacy suppliers stay on root. */
-  private async observePlan(lease: AiTaskRunnerLease, recovery: boolean, recoveryTime = false) {
+  private async observePlan(lease: AiTaskRunnerLease, recovery: boolean, recoveryTime = false, native?: Prisma.TransactionClient) {
     const observe = async (native?: Prisma.TransactionClient) => {
       const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, native, 'recovery_time')
         : this.evidence.assertHeldRun(lease, native));
@@ -167,6 +170,10 @@ export class PrismaTaskRunOverhead {
         cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, recovery, recoveryTime, native);
       return { scopeId, plan, origin: await this.evidence.resourceOrigin(plan, lease, recoveryTime, native) };
     };
+    if (native) {
+      if (!this.nativeScope || '$transaction' in native) throw denied();
+      return observe(native);
+    }
     if (this.nativeScope && !this.evidence.withRunObservation) throw unavailable();
     return this.nativeScope ? this.evidence.withRunObservation!(lease, observe) : observe();
   }
@@ -364,16 +371,22 @@ export class PrismaTaskRunOverhead {
     const recoveryTime = this.nativeScope && frame.recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance)) throw denied();
     const assertRun = () => recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease);
-    const { scopeId, plan, origin } = await this.observePlan(lease, frame.recovery, recoveryTime);
+    let scopeId = '', originHash = '', nextId = '', observationComplete = false;
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
-    const nextId = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key, holder: lease.holderId, fence: lease.fencingToken, segment,
-      ...(frame.recovery ? { recoveryRevision: lease.revision } : {}) }));
+    const observe = async (native?: Prisma.TransactionClient) => {
+      const observed = await this.observePlan(lease, frame.recovery, recoveryTime, native), { plan, origin } = observed;
+      scopeId = observed.scopeId; key.scopeId = scopeId;
+      originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
+      nextId = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key, holder: lease.holderId, fence: lease.fencingToken, segment,
+        ...(frame.recovery ? { recoveryRevision: lease.revision } : {}) }));
+      observationComplete = true;
+      return { taskId: lease.taskId, lease, expiresAt: lease.expiresAt, previousChargeId: ticket.key, nextChargeId: nextId,
+        maximumMs: maximumMs ?? plan.limits.maxStepMs, retainMs: retainStepAllowance ? BigInt(plan.limits.maxStepMs) : 0n };
+    };
+    const originalRequest = this.observeRotation ? undefined : await observe();
     let nextAt = 0, nextWall: Date | undefined, nextPolicyHash = '';
     try {
-      const rotated = await this.ledger.rotateRunTime({ taskId: lease.taskId, lease, expiresAt: lease.expiresAt,
-        previousChargeId: ticket.key, nextChargeId: nextId, maximumMs: maximumMs ?? plan.limits.maxStepMs,
-        retainMs: retainStepAllowance ? BigInt(plan.limits.maxStepMs) : 0n }, {
+      const participant: Parameters<TaskExecutionBudgetRepository['rotateRunTime']>[1] = {
         close: async (tx, currentScope, charge, policyFingerprint) => {
           if (currentScope !== scopeId) throw denied();
           nextPolicyHash = policyFingerprint;
@@ -414,7 +427,9 @@ export class PrismaTaskRunOverhead {
             leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken), runRevision: lease.revision,
             expiresAt: new Date(lease.expiresAt), startedAt: nextWall, chargeId: nextId, requestFingerprint: charge.requestFingerprint } });
         }
-      }, recoveryTime);
+      };
+      const rotated = originalRequest ? await this.ledger.rotateRunTime(originalRequest, participant, recoveryTime)
+        : await this.ledger.rotateObservedRunTime!(lease, observe, participant, recoveryTime);
       await assertRun();
       const elapsed = this.monotonic() - nextAt, remainingMs = Number(rotated.amount) - Math.ceil(elapsed);
       if (!Number.isFinite(elapsed) || elapsed < 0 || remainingMs < 1) throw unknown();
@@ -424,9 +439,10 @@ export class PrismaTaskRunOverhead {
       return { key: nextId, remainingMs, ...(rotated.stepAllowanceUnavailable ? { stepAllowanceUnavailable: true as const } : {}),
         ...(frame.originalTimeDebt ? { originalTimeDebt: true as const } : {}) };
     } catch (error) {
+      if (!observationComplete) throw error;
       if (error instanceof AiTaskExecutionBudgetError && error.code === 'AI_RUN_LIMIT') throw error;
       this.starts.delete(ticket.key);
-      await budget.markUnknown({ taskId: lease.taskId, lease, chargeId: nextId, reason: 'orchestration_handoff_uncertain' }).catch(() => {});
+      if (nextId) await budget.markUnknown({ taskId: lease.taskId, lease, chargeId: nextId, reason: 'orchestration_handoff_uncertain' }).catch(() => {});
       throw unknown();
     }
   }
@@ -441,19 +457,25 @@ export class PrismaTaskRunOverhead {
       }>, budget: AiTaskExecutionBudgetPort): Promise<AiTaskRunnerOverheadTicket> {
     if (!this.ledger || typeof close !== 'function') throw unavailable();
     const lease = structuredClone(leaseValue);
-    const { scopeId, plan, origin } = await this.observePlan(lease, recovery);
-    // This read transaction is over before the original ledger rotation. Its
-    // close/open callbacks and current authorization remain in their own Native.
+    let scopeId = '', originHash = '', id = '', observationComplete = false;
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-    const originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
-    const id = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key,
-      holder: lease.holderId, fence: lease.fencingToken, segment: 'startup' }));
-    if (this.starts.has(id)) throw unknown();
+    const observe = async (native?: Prisma.TransactionClient) => {
+      const observed = await this.observePlan(lease, recovery, false, native), { plan, origin } = observed;
+      scopeId = observed.scopeId; key.scopeId = scopeId;
+      originHash = requestFingerprint({ taskId: origin.taskId, runId: origin.runId, steps: origin.steps, limits: origin.limits });
+      id = uuid(requestFingerprint({ version: 'run-overhead-charge-1', ...key,
+        holder: lease.holderId, fence: lease.fencingToken, segment: 'startup' }));
+      if (this.starts.has(id)) throw unknown();
+      observationComplete = true;
+      return { taskId: lease.taskId, lease, expiresAt: lease.expiresAt, previousChargeId, nextChargeId: id,
+        maximumMs: plan.limits.maxStepMs, retainMs: retainStepAllowance ? BigInt(plan.limits.maxStepMs) : 0n };
+    };
+    // Legacy retains its independent original observation. Strict composition
+    // closes the combined read Native before the ledger close/open callbacks.
+    const originalRequest = this.observeRotation ? undefined : await observe();
     let at = 0, wall: Date | undefined, policyHash = '';
     try {
-      const result = await this.ledger.rotateRunTime({ taskId: lease.taskId, lease, expiresAt: lease.expiresAt,
-        previousChargeId, nextChargeId: id, maximumMs: plan.limits.maxStepMs,
-        retainMs: retainStepAllowance ? BigInt(plan.limits.maxStepMs) : 0n }, {
+      const participant: Parameters<TaskExecutionBudgetRepository['rotateRunTime']>[1] = {
         close: async (tx, currentScope, charge, fingerprint) => {
           if (currentScope !== scopeId) throw denied();
           // A preparation receipt cannot clear an earlier unmeasured Run. Do not
@@ -473,7 +495,9 @@ export class PrismaTaskRunOverhead {
             leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken), runRevision: lease.revision,
             expiresAt: new Date(lease.expiresAt), startedAt: wall, chargeId: id, requestFingerprint: charge.requestFingerprint } });
         }
-      });
+      };
+      const result = originalRequest ? await this.ledger.rotateRunTime(originalRequest, participant)
+        : await this.ledger.rotateObservedRunTime!(lease, observe, participant);
       await this.evidence.assertHeldRun(lease);
       const spent = this.monotonic() - at, remainingMs = Number(result.amount) - Math.ceil(spent);
       if (!Number.isFinite(spent) || spent < 0 || remainingMs < 1) throw unknown();
@@ -481,11 +505,20 @@ export class PrismaTaskRunOverhead {
         fence: lease.fencingToken, expiresAt: lease.expiresAt, allowance: Number(result.amount),
         excludedMs: 0, lastToolEnd: at, toolCharges: new Set(), recovery, originalTimeDebt: false });
       return { key: id, remainingMs, ...(result.stepAllowanceUnavailable ? { stepAllowanceUnavailable: true as const } : {}) };
-    } catch {
+    } catch (error) {
       // Even a local rollback does not make a spent preparation repeatable. A
       // committed but undelivered startup retains its original unknown charge.
-      this.starts.delete(id);
-      await budget.markUnknown({ taskId: lease.taskId, lease, chargeId: id, reason: 'preparation_startup_handoff_uncertain' }).catch(() => {});
+      if (!observationComplete) throw error;
+      let cause = 'other';
+      try {
+        const code = error && typeof error === 'object' ? Reflect.get(error, 'code') : undefined;
+        if (typeof code === 'string' && /^(?:AI_[A-Z_]{1,64}|P[0-9]{4})$/.test(code)) cause = code;
+      } catch { /* Diagnostics cannot replace an original failure. */ }
+      this.report({ phase: 'preparation_handoff', outcome: 'failed', cause });
+      if (id) {
+        this.starts.delete(id);
+        await budget.markUnknown({ taskId: lease.taskId, lease, chargeId: id, reason: 'preparation_startup_handoff_uncertain' }).catch(() => {});
+      }
       throw unknown();
     }
   }

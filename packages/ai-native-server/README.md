@@ -18,6 +18,8 @@
 
 原资源来源检查直接采用本次 Native 持有者校验刚读取的 Run 来源字段；两步间没有写入或外部回调。原输入收据、父 Run、原计划及末次持有者仍逐项核对，返回字段不作为后续调用的授权缓存；旧根读取保留原独立查询。
 
+严格资源工厂的准备交接及执行区间轮换，将原持有者／计划／来源观察与随后原 `access→policy` 前置读取放在同一有界 Native。每项当前授权仍原位执行，读取结束后才进入原账的独立写事务；close/open、计量样本、marker 和 ledger 写入不进入读窗。未显式装配此能力的旧消费者仍走原独立读取，读窗异常不回根或重开原区间。
+
 `public-tenant-task-authority` 在已锁定当前主体的 MySQL Native 上显式采用两组有限只读投影：canonical scope 与 Task 原归属、canonical scope 与原 action policy。两组各自保留 scope 前后身份解析，外层两轮动作复验及全部 lease 复验仍执行；原宿主 `assertTaskAction` 位于两组之间，不跨此调用复用 scope 或政策。LEFT JOIN 分别保留缺 scope、缺 Task、缺政策的原拒绝语义，原归属谓词、到期、JSON 权限和 revision 校验不变。普通 ORM／根读取及其他 scope 消费者保持原实现，查询失败不回退或缓存授权；此投影不改变事务、计时或原账。
 
 [已保存计划的资源政策读取](src/runtime/runner/persisted-plan-resource-policy.source.ts)仍先核原准备政策、再读取获权Task元数据，随后读取计划和原资源来源。宿主可显式提供 `actions.readMetadataInTransaction(taskId, tx)`，在同一原 strict 参加者中调用当前 `bound.actionOn(tx, taskId, 'read_metadata')`。原metadata仓储保留前后权限与绑定检查，空行或查询失败也先复权。只有原仓储登记此能力、准备和计划参加者齐备时，正式资源工厂才把这组读取及 ledger 的 `access→policy` 前置接入一个5秒 Native；不通过同名方法猜授权。缺件的旧宿主在装配时沿原根路径，已进入Native后的错误不能回退。
@@ -70,6 +72,8 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 宿主可显式选择 `createPublicAiTaskRunnerOutcomePort(transitions, tasks, { observeMetadata: true })`，把终态提交前的原 metadata 与 `read_step_terminal` 观察放入一个5秒 Native。此选项只接受正式转换工厂持有的参加者，metadata 由同一请求权威下的原仓储读取，保留前后 `read_metadata` 及空行／异常后的复权。观察结束后才进入原写事务；提交和交付仍各自核当前权限，waiting_external 的 resume 与终态仍是两份原 CAS 收据。省略选项保持原路径。
 
 `createPublicAiTaskTransitions` 可选 `diagnostic` 仅在每个 Native 结束后给出固定阶段、耗时、有限错误码和写入尝试／回调完成标记，不传对象定位、正文或授权内容。它用于区分观察、原提交和交付失败；外层 Runner 的5秒等待与原编排剩余仍同时生效，诊断结果不证明回滚或允许重发。
+
+Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本及交接的有限失败码，用于区分区间超额与原事务错误。该回调不增加采样、停止计时或补建收据；报告失败不影响原结果，准备未知仍只能查原键。
 
 `transition(command)` 接受原 taskId、expectedRevision、目标状态、reason 和完整 lease。它仅处理 queued／running／waiting_external 的原 Runner 转换，目标为 running／succeeded／partially_succeeded／failed／waiting_external。人工输入、批准确认和取消仍走各自原专用仓储。公共工作中心使用同一工厂。
 

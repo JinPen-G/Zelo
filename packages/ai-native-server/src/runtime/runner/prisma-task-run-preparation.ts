@@ -70,7 +70,8 @@ export class PrismaTaskRunPreparation {
       & Partial<Pick<TaskRunPlanRepository, 'assertAccountingRun' | 'withRunObservation'>>,
     private readonly authority: TaskRunPlanAuthority, private readonly wall: () => Date = () => new Date(),
     private readonly monotonic: () => number = () => performance.now(),
-    private readonly controlResourceOrigin?: AiTaskControlResourceOrigin, private readonly nativeScope = false) {}
+    private readonly controlResourceOrigin?: AiTaskControlResourceOrigin, private readonly nativeScope = false,
+    private readonly diagnostic?: ConstructorParameters<typeof import('./prisma-task-run-overhead').PrismaTaskRunOverhead>[5]) {}
 
   private store(db: Partial<Pick<PrismaClient, 'aiTaskRunPreparation'>> = this.db) {
     const value = db.aiTaskRunPreparation;
@@ -348,6 +349,9 @@ export class PrismaTaskRunPreparation {
     }
     const charge = await tx.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: ticket.key } } });
     const at = this.monotonic(), wall = this.wall(), elapsed = at - started.at;
+    try { this.diagnostic?.({ phase: 'preparation_measure', elapsedMs: elapsed,
+      ...(charge ? { allowanceMs: Number(charge.amount), overAllowance: elapsed > Number(charge.amount) } : {}) }); }
+    catch { /* Observation cannot change the original measurement or error. */ }
     // Current published successor and cumulative origin remain distinct. A
     // successful preparation does not manufacture a plan or execution grant.
     if (!Number.isFinite(elapsed) || elapsed < 0 || !charge || elapsed > Number(charge.amount)

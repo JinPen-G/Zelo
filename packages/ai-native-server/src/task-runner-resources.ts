@@ -40,7 +40,7 @@ export function createPublicAiTaskRunnerResources(input: {
   const { db, scopes, transactions, planAuthority, controlResourceOrigin, monotonic } = input;
   const wall = input.wall ?? (() => new Date());
   const plans = new TaskRunPlanRepository(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, true);
-  const preparation = new PrismaTaskRunPreparation(db, plans, planAuthority, wall, monotonic, controlResourceOrigin, true);
+  const preparation = new PrismaTaskRunPreparation(db, plans, planAuthority, wall, monotonic, controlResourceOrigin, true, input.diagnostic);
   const overhead = new PrismaTaskRunOverhead(db, plans, wall, monotonic, true, input.diagnostic);
   const effects = input.bindEffectEvidence(overhead.excludeToolActivity.bind(overhead));
   if (typeof effects?.read !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
@@ -65,7 +65,7 @@ export function createPublicAiTaskRunnerResources(input: {
     policy: (taskId, lease, originalOnly, tx) => policies.readInTransaction(taskId, lease, originalOnly, tx),
     ...(originalEvidence ? { originalEvidence } : {})
   });
-  overhead.bindLedger(accounting, metadata ? { observeFinalization: true } : undefined);
+  overhead.bindLedger(accounting, metadata ? { observeFinalization: true, observeRotation: true } : undefined);
   const source = new PrismaTaskRunnerResourceSource(db, scopes, plans, input.toolCatalog, wall, input.invocations, true,
     plans.withRunObservation.bind(plans));
   return Object.freeze({ plans, resources: new PersistentTaskRunnerResourceGate(accounting, source, preparation, overhead) });
