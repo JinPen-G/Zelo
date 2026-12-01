@@ -7,7 +7,7 @@ import { Alert, ActionButton, ListFilterItem, ListSection, Table } from "../comp
 import { Space } from "antd";
 import { QueryState } from "../components/QueryState";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
-import { useBusinessRequest, useBusinessReferenceKey, saveBusinessDownload } from "./client";
+import { useBusinessRequest, useBusinessReferenceKey, saveBusinessDownload, isBusinessRejection } from "./client";
 import { businessValueLabel } from "./BusinessFields";
 import { BusinessQueryEditor } from "./BusinessQueryEditor";
 import { businessBatchId, validBusinessBatch, useBusinessOperation } from "./operation-reference";
@@ -49,8 +49,15 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
   columns.push({ key: "actions", title: "操作", render: (_: unknown, row: BusinessRecord) => <Button onClick={() => navigate(routes.detail, row.id)}>查看详情</Button> });
   const exportRows = () => exportOperation.run(async scope => {
     const operationId = crypto.randomUUID(); await scope.claim(operationId); scope.assertCurrent();
-    const result = await call<{ id: string }>("create-export", { operationId, query,
-      ...(selected.length ? { selected: selected.map(row => row.id) } : {}) });
+    let result: { id: string };
+    try {
+      result = await call("create-export", { operationId, query,
+        ...(selected.length ? { selected: selected.map(row => row.id) } : {}) });
+    } catch (failure) {
+      // 只释放创建阶段的确定拒绝；后续下载失败不能证明导出未登记。
+      if (isBusinessRejection(failure)) await scope.release(operationId);
+      throw failure;
+    }
     if (result.id !== operationId) throw new Error("原导出与请求不一致");
     scope.assertCurrent();
     const download = await call<{ filename: string; content: string }>("download-export", { id: operationId, format });
@@ -108,8 +115,13 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
             {selected.length > 0 && descriptor.actions.filter(action => action.bulk).map(action => <ListFilterItem key={action.id} kind="action"><ActionButton label={`预览${action.label}`}
               disabled={batchOperation.blocked || selected.length > action.limit || rows.isFetching} onAction={() => batchOperation.run(async scope => {
                 const operationId = crypto.randomUUID(); await scope.claim(operationId); scope.assertCurrent();
-                await call("preview-bulk", { operationId, actionId: action.id, targets: selected.map(row => ({ id: row.id, revision: row.revision })),
-                  values: {}, definitionRevision: descriptor.definitionRevision });
+                try {
+                  await call("preview-bulk", { operationId, actionId: action.id, targets: selected.map(row => ({ id: row.id, revision: row.revision })),
+                    values: {}, definitionRevision: descriptor.definitionRevision });
+                } catch (failure) {
+                  if (isBusinessRejection(failure)) await scope.release(operationId);
+                  throw failure;
+                }
                 await scope.accept(operationId, () => navigate(routes.transfer));
               })} /></ListFilterItem>)}
           </>} />
