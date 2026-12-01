@@ -35,6 +35,8 @@ SaaS 的四组 Core 包管理 Controller 也从同一[应用工厂](src/assembly
 
 配置 `CORE_PACKAGE_STORAGE_ROOT` 为宿主独占的绝对目录，按[包管理存储约定](../../packages/platform-core-host/src/core-packages/README.md)准备原归档、发行和候选目录。`CORE_PLATFORM_PACKAGE_REFERENCE` 指向该目录 `archives/index.json` 中与启动锁完全相同的底座源码归档引用；实际 Nest 装配将两项配置传给当前版本及更新材料读取源。
 
+完整工单包的首次核验与更新材料二次读取使用同一展开包归档校验，支持 Windows 制备后在 Linux 读取；只接受原 helper 已定义的 gzip OS=3/10 差异，文件内容或其他压缩头变化仍拒绝。固定底座下载归档继续按原压缩字节严格核 SHA-256。
+
 读取源从六个公共包的正式静态入口核 `platform-host.context.json` 同源编译证据。普通工单要求`host=example-tickets`及`apps/example-tickets-api/prisma-deployment/core.deployment.lock.json`等于当前锁；显式AI路线要求`host=example-tickets-ai`、固定`dist-ai/ai-main.mjs`入口和`apps/platform-api/prisma-deployment`中的完整锁/schema。AI静态宿主从已核数据包调用正式组合器，核所有上下文文件及`data-capabilities/ai-native`全部字节。实际公共schema、原SQL和完整工单包也须同源。MCP运行归档尚无正式选型，不能用源码启动冒充当前包材料。版本读取复用原Prisma账及物理观察，更新材料读取不查库；缺证据保持 unavailable，不一致则拒绝。候选准备仍是待部署状态。[公共数据计划](../platform-api/src/platform-data.ts)
 
 ## 工单MCP安装材料
