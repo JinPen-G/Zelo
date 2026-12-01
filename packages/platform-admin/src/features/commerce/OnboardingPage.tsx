@@ -38,7 +38,6 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
   const [finishUncertain, setFinishUncertain] = useState(false), [blocked, setBlocked] = useState(false), [restoreOpen, setRestoreOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const mounted = useRef(true), running = useRef<Promise<unknown> | null>(null);
-  const passwordValue = Form.useWatch("password", password) ?? "";
   const withRecovery = <T,>(work: () => T): Promise<T> => {
     if (!navigator.locks) return Promise.reject(new Error("commerce_recovery_storage_unavailable"));
     return navigator.locks.request(storageKey, work);
@@ -62,11 +61,9 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
     try {
       const saved = restore(localStorage.getItem(storageKey)); setRecovery(saved);
       setFinishUncertain(localStorage.getItem(finishKey) !== null);
-      const incoming = new URLSearchParams(location.hash.slice(1)).get("verify");
-      const original = incoming ?? sessionStorage.getItem(tokenKey) ?? "";
+      const original = sessionStorage.getItem(tokenKey) ?? "";
       if (original && !recoveryPattern.test(original)) throw new Error("commerce_verification_invalid");
       if (original) { sessionStorage.setItem(tokenKey, original); setToken(original); }
-      if (incoming) navigate(location.pathname, { replace: true });
       Promise.allSettled([api.availability(abort.signal), saved ? api.read(saved) : Promise.resolve(undefined)])
         .then(async ([current, prior]) => { if (!abort.signal.aborted) {
           if (current.status === "fulfilled") setAvailability(current.value); else setError(commerceError(current.reason, locale === "en-US"));
@@ -79,6 +76,17 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
     }
     return () => { mounted.current = false; abort.abort(); };
   }, [api, storageKey]);
+  useEffect(() => {
+    const incoming = new URLSearchParams(location.hash.slice(1)).get("verify");
+    if (incoming === null) return;
+    try {
+      if (!recoveryPattern.test(incoming)) throw new Error("commerce_verification_invalid");
+      sessionStorage.setItem(tokenKey, incoming); setToken(incoming); setVerified(false); password.resetFields();
+    } catch (caught) { setError(commerceError(caught, locale === "en-US")); }
+    // A same-tab email navigation changes only the fragment. Consume it without
+    // restarting the application read, submitting a command or exposing it in history.
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true });
+  }, [location.hash, location.pathname, location.search, tokenKey, navigate, password, locale]);
   useEffect(() => { document.title = `${text("自助开通", "Self-service onboarding")} · ${brandName}`; }, [brandName, locale]);
   const run = <T,>(work: () => Promise<T>, accept?: (value: T) => void | Promise<void>): Promise<T> => {
     if (running.current) return Promise.reject(new Error("commerce_onboarding_in_progress"));
@@ -155,7 +163,7 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
             <p className={styles.note}>{text("请保存在你控制的安全位置。恢复仍须原邮箱验证，不会跳过验证或登录。", "Keep it in a secure place you control. Recovery still requires the original email verification; it does not bypass verification or sign-in.")}</p>
           </div>}
           {result && <p>{result.status === "expired" ? text("原申请已到期，请联系经营者核对。", "The original request expired. Contact the operator.")
-            : result.status === "verified" ? text("邮箱已验证，可完成原申请。", "Email verified. Complete the original request.")
+            : verified || result.status === "verified" ? text("邮箱已验证，可完成原申请。", "Email verified. Complete the original request.")
             : result.delivery === "unknown" ? text("邮件投递结果待核，请查收原邮件，不自动重发。", "Mail delivery is unconfirmed. Check for the original message; it will not be resent automatically.")
             : result.delivery === "failed" ? text("邮件明确失败，请联系经营者处理原申请。", "Mail failed. Contact the operator about this request.")
             : text("请查收验证邮件并回到本浏览器继续。", "Check your verification email and continue in this browser.")}</p>}
@@ -168,15 +176,15 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
         {token && !recovery && <p>{text("已打开原邮件。请回到提交申请的浏览器，或输入原恢复凭证。", "This is the original email link. Return to the browser used to apply, or restore the original recovery credential.")}</p>}
         {recovery && token && (verified || result?.status === "verified") && result?.status !== "expired" && availability && <Form form={password} layout="vertical"
           disabled={busy || finishUncertain} onFinish={values => { void finish(values).catch(() => undefined); }}>
-          <Form.Item name="password" label={text("设置密码", "Set password")} rules={[{ required: true, min: availability.minPasswordLength, max: 128 },
+          <Form.Item name="password" rules={[{ required: true, min: availability.minPasswordLength, max: 128 },
             { validator: (_, value: string) => value && /[A-Za-z]/u.test(value) && /\d/u.test(value) && /[^A-Za-z0-9]/u.test(value)
-              ? Promise.resolve() : Promise.reject(new Error(text("须包含字母、数字和特殊字符", "Include a letter, number and symbol"))) }]}><Input.Password autoComplete="new-password" /></Form.Item>
-          <PasswordStrength label={text("密码要求", "Password requirements")} value={passwordValue} rules={[
+              ? Promise.resolve() : Promise.reject(new Error(text("须包含字母、数字和特殊字符", "Include a letter, number and symbol"))) }]}>
+          <PasswordStrength label={text("设置密码", "Set password")} autoComplete="new-password" aria-required maxLength={128} rules={[
             { id: "length", label: text(`至少${availability.minPasswordLength}个字符`, `At least ${availability.minPasswordLength} characters`), test: value => value.length >= availability.minPasswordLength },
             { id: "letter", label: text("字母", "Letter"), test: value => /[A-Za-z]/u.test(value) },
             { id: "number", label: text("数字", "Number"), test: value => /\d/u.test(value) },
             { id: "symbol", label: text("特殊字符", "Symbol"), test: value => /[^A-Za-z0-9]/u.test(value) }
-          ]} />
+          ]} /></Form.Item>
           <Form.Item name="confirmation" label={text("确认密码", "Confirm password")} dependencies={["password"]} rules={[{ required: true },
             { validator: (_, value) => value === password.getFieldValue("password") ? Promise.resolve() : Promise.reject(new Error(text("两次输入不一致", "Passwords do not match"))) }]}><Input.Password autoComplete="new-password" /></Form.Item>
           <SaveButton form={password} label={text("完成原开通申请", "Complete original onboarding")} pending={busy} disabled={finishUncertain} onSave={finish} />
