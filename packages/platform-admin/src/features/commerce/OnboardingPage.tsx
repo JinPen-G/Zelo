@@ -23,6 +23,8 @@ function restore(value: string | null): OnboardingRecovery | undefined {
   return { operationKey: parsed.operationKey, recoverySecret: parsed.recoverySecret };
 }
 function secret() { return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, ""); }
+const sameRecovery = (left: OnboardingRecovery | undefined, right: OnboardingRecovery) =>
+  left?.operationKey === right.operationKey && left.recoverySecret === right.recoverySecret;
 
 export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboardingPageProps) {
   const text = useCommerceText(), { locale } = useLocale(), navigate = useNavigate(), location = useLocation();
@@ -37,11 +39,24 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
   const [backupOpen, setBackupOpen] = useState(false);
   const mounted = useRef(true), running = useRef<Promise<unknown> | null>(null);
   const passwordValue = Form.useWatch("password", password) ?? "";
-  const accepted = (value: CommerceOnboardingResult) => {
-    setResult(value); if (value.status === "completed") {
-      localStorage.removeItem(storageKey); localStorage.removeItem(finishKey); sessionStorage.removeItem(tokenKey); setRecovery(undefined); setToken(""); password.resetFields();
-    }
+  const withRecovery = <T,>(work: () => T): Promise<T> => {
+    if (!navigator.locks) return Promise.reject(new Error("commerce_recovery_storage_unavailable"));
+    return navigator.locks.request(storageKey, work);
   };
+  const accepted = (value: CommerceOnboardingResult, original: OnboardingRecovery, email = token) => withRecovery(() => {
+    const current = restore(localStorage.getItem(storageKey));
+    // A late result may only consume its own recovery slot. Every writer uses
+    // the same browser lock, so a new tab cannot replace it between check/delete.
+    if (!sameRecovery(current, original)) return;
+    if (value.status === "completed") {
+      localStorage.removeItem(storageKey);
+      if (localStorage.getItem(finishKey) === original.operationKey) localStorage.removeItem(finishKey);
+      if (email && sessionStorage.getItem(tokenKey) === email) sessionStorage.removeItem(tokenKey);
+    }
+    if (!mounted.current) return;
+    setResult(value); setRecovery(value.status === "completed" ? undefined : current);
+    if (value.status === "completed") { setToken(currentToken => currentToken === email ? "" : currentToken); password.resetFields(); }
+  });
   useEffect(() => {
     mounted.current = true; const abort = new AbortController();
     try {
@@ -53,9 +68,9 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
       if (original) { sessionStorage.setItem(tokenKey, original); setToken(original); }
       if (incoming) navigate(location.pathname, { replace: true });
       Promise.allSettled([api.availability(abort.signal), saved ? api.read(saved) : Promise.resolve(undefined)])
-        .then(([current, prior]) => { if (!abort.signal.aborted) {
+        .then(async ([current, prior]) => { if (!abort.signal.aborted) {
           if (current.status === "fulfilled") setAvailability(current.value); else setError(commerceError(current.reason, locale === "en-US"));
-          if (prior.status === "fulfilled") { if (prior.value) accepted(prior.value); } else setError(commerceError(prior.reason, locale === "en-US"));
+          if (prior.status === "fulfilled") { if (prior.value && saved) await accepted(prior.value, saved, original); } else setError(commerceError(prior.reason, locale === "en-US"));
         } })
         .catch(caught => { if (!abort.signal.aborted) setError(commerceError(caught, locale === "en-US")); })
         .finally(() => { if (!abort.signal.aborted) setReady(true); });
@@ -65,48 +80,58 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
     return () => { mounted.current = false; abort.abort(); };
   }, [api, storageKey]);
   useEffect(() => { document.title = `${text("自助开通", "Self-service onboarding")} · ${brandName}`; }, [brandName, locale]);
-  const run = <T,>(work: () => Promise<T>, accept?: (value: T) => void): Promise<T> => {
+  const run = <T,>(work: () => Promise<T>, accept?: (value: T) => void | Promise<void>): Promise<T> => {
     if (running.current) return Promise.reject(new Error("commerce_onboarding_in_progress"));
     setBusy(true); setError(undefined);
-    const request = Promise.resolve().then(work).then(value => { if (mounted.current) accept?.(value); return value; })
+    const request = Promise.resolve().then(work).then(async value => { if (mounted.current) await accept?.(value); return value; })
       .catch(caught => { if (mounted.current) setError(commerceError(caught, locale === "en-US")); throw caught; })
       .finally(() => { running.current = null; if (mounted.current) setBusy(false); });
     running.current = request; return request;
   };
   const start = (values: ApplicationValues) => run(async () => {
-    if (restore(localStorage.getItem(storageKey))) throw new Error("commerce_original_requires_read");
     const original = { operationKey: crypto.randomUUID(), recoverySecret: secret() };
-    localStorage.setItem(storageKey, JSON.stringify(original)); setRecovery(original);
-    try { return await api.start({ ...values, ...original }); }
+    await withRecovery(() => {
+      if (restore(localStorage.getItem(storageKey))) throw new Error("commerce_original_requires_read");
+      localStorage.setItem(storageKey, JSON.stringify(original)); setRecovery(original);
+    });
+    try { return { value: await api.start({ ...values, ...original }), original }; }
     catch (caught) {
-      if (onboardingWasNotCreated(caught, original)) {
+      if (onboardingWasNotCreated(caught, original)) await withRecovery(() => {
         const saved = restore(localStorage.getItem(storageKey));
         // 不清理另一标签页后来保存的原申请或邮箱凭证；只有本次待建引用可释放。
-        if (saved?.operationKey === original.operationKey && saved.recoverySecret === original.recoverySecret) {
+        if (sameRecovery(saved, original)) {
           localStorage.removeItem(storageKey);
           if (mounted.current) { setRecovery(undefined); setResult(undefined); application.setFieldsValue(values); }
         }
-      }
+      });
       throw caught;
     }
-  }, accepted);
+  }, ({ value, original }) => accepted(value, original));
   const read = () => run(async () => {
     const original = restore(localStorage.getItem(storageKey)); if (!original) throw new Error("commerce_original_missing");
-    return api.read(original);
-  }, accepted);
+    return { value: await api.read(original), original };
+  }, ({ value, original }) => accepted(value, original));
   const finish = (values: PasswordValues) => run(async () => {
     if (!recovery || !token || finishUncertain) throw new Error("commerce_original_proof_required");
-    localStorage.setItem(finishKey, recovery.operationKey);
-    try { return await api.finish({ ...recovery, verificationToken: token, password: values.password }); }
+    const original = recovery, email = token;
+    await withRecovery(() => {
+      if (!sameRecovery(restore(localStorage.getItem(storageKey)), original)) throw new Error("commerce_original_requires_read");
+      if (localStorage.getItem(finishKey) !== null) throw new Error("commerce_original_requires_read");
+      localStorage.setItem(finishKey, original.operationKey);
+    });
+    try { return { value: await api.finish({ ...original, verificationToken: email, password: values.password }), original, email }; }
     catch (caught) {
       const status = (caught as { response?: { status?: number } })?.response?.status;
       // 原服务写后不确定为503。只有明确的输入/当前准入拒绝才允许改正；旧状态未完成不证明可重发。
-      if ([400, 401, 403, 409, 422].includes(status ?? 0)) localStorage.removeItem(finishKey);
+      if ([400, 401, 403, 409, 422].includes(status ?? 0)) await withRecovery(() => {
+        if (sameRecovery(restore(localStorage.getItem(storageKey)), original)
+          && localStorage.getItem(finishKey) === original.operationKey) localStorage.removeItem(finishKey);
+      });
       else if (mounted.current) setFinishUncertain(true);
       throw caught;
     }
     finally { if (mounted.current) password.resetFields(); }
-  }, accepted);
+  }, ({ value, original, email }) => accepted(value, original, email));
   const plans = availability?.plans.filter((plan): plan is CommercePlanVersion => !!plan && plan.policy.trialDays > 0 && !plan.retiredAt) ?? [];
   return <main className={`${loginStyles.screen} ${loginStyles.fullScreen}`}>
     <header className={loginStyles.bar}><span className={loginStyles.mark}>{brandName}</span><Button onClick={() => navigate("/login")}>{text("登录已有账号", "Sign in")}</Button></header>
@@ -136,7 +161,7 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
             : text("请查收验证邮件并回到本浏览器继续。", "Check your verification email and continue in this browser.")}</p>}
           <ActionButton variant="secondary" label={text("读取原开通结果", "Read original onboarding result")} disabled={busy} onAction={read} />
           {result?.delivery === "queued" && result.status !== "expired" && <ActionButton variant="secondary" label={text("发送尚未派发的原邮件", "Send the undispatched original mail")} disabled={busy}
-            onAction={() => run(() => api.dispatch(recovery), accepted)} />}
+            onAction={() => { const original = recovery; return run(() => api.dispatch(original), value => accepted(value, original)); }} />}
         </>}
         {token && !verified && result?.status !== "expired" && <ActionButton label={text("验证原邮件", "Verify original email")} disabled={busy}
           onAction={() => run(() => api.verify(token), () => { setVerified(true); })} />}
@@ -173,8 +198,14 @@ export function CommerceOnboardingPage({ apiBaseURL, brandName }: CommerceOnboar
             <Form.Item name="operationKey" label={text("原操作键", "Original operation key")} rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{16,80}$/u }]}><Input autoComplete="off" /></Form.Item>
             <Form.Item name="recoverySecret" label={text("原恢复凭证", "Original recovery credential")} rules={[{ required: true, pattern: recoveryPattern }]}><Input.Password autoComplete="off" /></Form.Item>
             <SaveButton form={recoveryForm} label={text("读取并恢复原申请", "Read and restore original request")} onSave={value => run(async () => {
-              const prior = await api.read(value); localStorage.setItem(storageKey, JSON.stringify(value)); return { value, prior };
-            }, ({ value, prior }) => { setRecovery(value); setBlocked(false); setRestoreOpen(false); recoveryForm.resetFields(); accepted(prior); })} />
+              const prior = await api.read(value);
+              await withRecovery(() => {
+                const current = restore(localStorage.getItem(storageKey));
+                if (current && !sameRecovery(current, value)) throw new Error("commerce_original_requires_read");
+                localStorage.setItem(storageKey, JSON.stringify(value));
+              });
+              return { value, prior };
+            }, async ({ value, prior }) => { setRecovery(value); setBlocked(false); setRestoreOpen(false); recoveryForm.resetFields(); await accepted(prior, value); })} />
           </Form>}
         </>}
       </>}
