@@ -75,6 +75,8 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本及交接的有限失败码，用于区分区间超额与原事务错误。该回调不增加采样、停止计时或补建收据；报告失败不影响原结果，准备未知仍只能查原键。
 
+轮换参加者的可选诊断只报告相邻检查点耗时：读窗进入、原计划与来源、access／policy、读窗关闭、writer 回调进入及原 close 前读取。进入读窗的时间还包括 strict 前置核验，不能当作纯连接等待；这些检查点使用独立观察时钟，不改变原 close/open 的采样、权限或提交顺序，也不提供恢复或重派依据。
+
 `transition(command)` 接受原 taskId、expectedRevision、目标状态、reason 和完整 lease。它仅处理 queued／running／waiting_external 的原 Runner 转换，目标为 running／succeeded／partially_succeeded／failed／waiting_external。人工输入、批准确认和取消仍走各自原专用仓储。公共工作中心使用同一工厂。
 
 提交应答丢失或提交后撤权返回 `AI_RESULT_UNKNOWN`、`retryable=false`、`nextAction=reconcile`。保留原 Task／Run／Step 定位，通过原 `task-persistence` 和 `task-observation` 读取事实；不得换键重派或以错误证明回滚。该出口不写业务结果或模型金额账。

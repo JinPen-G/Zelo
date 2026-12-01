@@ -387,6 +387,7 @@ export class PrismaTaskRunOverhead {
     let nextAt = 0, nextWall: Date | undefined, nextPolicyHash = '';
     try {
       const participant: Parameters<TaskExecutionBudgetRepository['rotateRunTime']>[1] = {
+        ...(this.diagnostic ? { diagnostic: (event: { phase: string; elapsedMs: number }) => this.report(event) } : {}),
         close: async (tx, currentScope, charge, policyFingerprint) => {
           if (currentScope !== scopeId) throw denied();
           nextPolicyHash = policyFingerprint;
@@ -476,6 +477,7 @@ export class PrismaTaskRunOverhead {
     let at = 0, wall: Date | undefined, policyHash = '';
     try {
       const participant: Parameters<TaskExecutionBudgetRepository['rotateRunTime']>[1] = {
+        ...(this.diagnostic ? { diagnostic: (event: { phase: string; elapsedMs: number }) => this.report(event) } : {}),
         close: async (tx, currentScope, charge, fingerprint) => {
           if (currentScope !== scopeId) throw denied();
           // A preparation receipt cannot clear an earlier unmeasured Run. Do not

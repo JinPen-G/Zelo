@@ -133,7 +133,8 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
         let preparationMeasured = false, overheadMeasured = false;
         let phase: ConstructorParameters<typeof TicketsAiUnknownError>[0] = "start";
         let phaseStarted = performance.now(), preparationStarted: number | undefined;
-        const enter = (next: NonNullable<typeof phase>) => { phase = next; phaseStarted = performance.now();
+        const enter = (next: NonNullable<typeof phase>) => { const at = performance.now();
+          report({ stage: "preparation_phase", phase, elapsedMs: at - phaseStarted }); phase = next; phaseStarted = at;
           if (next === "preparation") preparationStarted = phaseStarted; };
         try {
           const started = await outcome.start!({ taskId: before.task.id, taskRevision: before.task.revision, lease });

@@ -15,6 +15,8 @@ type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 type RunTimeRotationRequest = { taskId: string; lease: AiTaskExecutionLease; expiresAt: string;
   previousChargeId: string; nextChargeId: string; maximumMs: number; retainMs: bigint };
 type RunTimeRotationParticipant<T> = {
+  /** Optional bounded checkpoints; never supplies accounting time or authority. */
+  diagnostic?(event: Readonly<{ phase: string; elapsedMs: number }>): void;
   close(tx: Prisma.TransactionClient, scopeId: string, charge: import('@prisma/client').AiTaskExecutionCharge,
     policyFingerprint: string): Promise<AiTaskExecutionChargeEvidence>;
   open(tx: Prisma.TransactionClient, scopeId: string, charge: { amount: bigint; requestFingerprint: string }): Promise<T>;
@@ -428,6 +430,12 @@ const originalWork = async () => {
   private async rotateOriginalRunTime<T>(request: RunTimeRotationRequest | {
     lease: AiTaskExecutionLease; observe(tx: Prisma.TransactionClient): Promise<RunTimeRotationRequest>
   }, participant: RunTimeRotationParticipant<T>, recoveryTime: boolean) {
+    let checkpointAt = participant?.diagnostic ? performance.now() : 0;
+    const checkpoint = (phase: string) => {
+      if (!participant?.diagnostic) return;
+      const at = performance.now(), elapsedMs = at - checkpointAt; checkpointAt = at;
+      try { participant.diagnostic({ phase, elapsedMs }); } catch { /* Preserve the original result. */ }
+    };
     const validate = (value: RunTimeRotationRequest) => {
       const input = structuredClone(value); validateLease(input.taskId, input.lease);
       if (!id(input.previousChargeId, 36) || !id(input.nextChargeId, 36) || input.previousChargeId === input.nextChargeId
@@ -442,16 +450,23 @@ const originalWork = async () => {
     const read = async () => {
       if ('observe' in request) return this.readObservation!.withObservation(request.lease, async native => {
         if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+        // Includes acquisition and strict entry checks, not pure connection wait.
+        checkpoint('rotation_before_plan');
         const input = validate(await request.observe(native));
         if (input.taskId !== request.lease.taskId || requestFingerprint(input.lease) !== requestFingerprint(request.lease))
           throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-        return { input, ...await this.accessAndPolicy(input.taskId, input.lease, operation, recoveryTime, native) };
+        checkpoint('rotation_plan_origin');
+        const authority = await this.accessAndPolicy(input.taskId, input.lease, operation, recoveryTime, native);
+        checkpoint('rotation_access_policy');
+        return { input, ...authority };
       });
       const input = validate(request);
       return { input, ...await this.accessAndPolicy(input.taskId, input.lease, operation, recoveryTime) };
     };
     const { input, access, policy } = await read();
+    checkpoint('rotation_read_closed');
     return this.db.$transaction(async tx => {
+checkpoint('rotation_writer_acquired');
 return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_control' : 'task', taskId: input.taskId }, async () => {
       await this.currentTask(tx, input.taskId, input.lease, access, operation);
       const held = await this.activeLease(tx, access.scopeId, input.lease);
@@ -477,6 +492,7 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
       }
       if (await tx.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { ...key, chargeId: input.nextChargeId } } }))
         throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
+      checkpoint('rotation_before_measure');
       const evidence = await participant.close(tx, access.scopeId, original, policy.fingerprint);
       if (evidence.scopeId !== key.scopeId || evidence.taskId !== key.taskId || evidence.runId !== original.runId
         || evidence.chargeId !== original.chargeId || evidence.requestFingerprint !== original.requestFingerprint
