@@ -5,9 +5,9 @@
   <img src="packages/platform-admin/public/brand/zelo-logo-black.svg" alt="Zelo" width="240">
 </picture>
 
-**面向 AI Native 应用的开源多租户 SaaS 底座。**
+**面向多 Core 协同与 AI Native 应用的开源多租户业务操作系统（Zelo OS）底座。**
 
-*An open-source, multi-tenant SaaS foundation built for AI-native business applications.*
+*An open-source, multi-tenant Business OS foundation (Zelo OS) for interoperable Business Cores and AI-native applications.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform Base](https://img.shields.io/github/v/release/JinPen-G/Zelo?label=Base&color=0F766E)](https://github.com/JinPen-G/Zelo/releases/latest)
@@ -21,11 +21,15 @@
 
 ---
 
-**Zelo** 是一个可独立运行的开源多租户 SaaS 底座。它把几乎所有企业级 SaaS 都要重复建设的底层能力——身份认证、多租户与组织权限、SaaS 订阅、公共管理后台、加密外部集成、受控 AI Native / MCP 引擎，以及标准化的 **Core 插件化接入与独立升级机制**——沉淀为纯净的公共平台。
+**Zelo** 的定位不只是一个多租户脚手架，而是一个面向未来 **Zelo OS** 形态的开源业务操作系统底座——**让一家公司仅使用一个 Zelo，即可构建并运行公司内的全部对内与对外业务系统**。
 
-业务系统通过独立的 **Core（业务包）** 接入底座，各自维护领域模型、数据迁移、页面贡献与可选 AI 工具。**底座默认零 Core 即可独立启动、打包与源码导出**；本仓库保留轻量教学包 **Example Tickets Core** 作为接入示例。**[Rental Core](#内置业务-core-示例)** 的领域代码、API、后台、预约网站、企业门户及客户／员工小程序在 [JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core) 独立维护，供 CRM、TMS、工单等业务 Core 参考。
+在 Zelo OS 上，企业的不同业务领域以独立 **Core（业务包）** 形态按需装配——对内涵盖租赁（Rental）、客户关系（CRM）、运输调度（TMS）、仓储（WMS）、工单与售后等核心运营系统，对外延伸至品牌官网/预约商城、企业客户门户、客户与员工小程序及受控开放接口。底座统一承载身份认证、多租户与组织权限、SaaS 订阅、公共管理外壳、加密外部集成、**跨 Core 对象引用与可靠事件/自动化协作总线**、可选通用业务构件、受控 AI Native / MCP 引擎，以及标准化的 **Core 插件化接入与独立升级机制**。
 
-> **快速导航**：[为什么选择 Zelo](#为什么选择-zelo) · [底座核心能力](#底座核心能力) · [架构与 Core 模型](#架构与-core-扩展模型) · [五步接入业务 Core](#五步接入自己的业务-core) · [Core 生态与商业扩展](#共建-core-业务包生态与商业扩展) · [内置 Core 示例](#内置业务-core-示例) · [本地运行](#本地运行) · [项目组成](#项目组成) · [开发导读](#开发导读) · [验证改动](#验证改动) · [参与贡献](#参与贡献)
+**员工与用户无需退出系统，在同一底座上凭权限即可切换工作空间、直达不同业务领域**（例如销售人员在 CRM 跟进客户的同时，按受限权限直接查看关联工单或履约状态）。业务之间可以基于底座快速扩展、受控共享事实与高效协作，同时底座坚守核心原则：**承载多 Core 数据互通，绝不僭越任何 Core 的数据主权与业务裁决权**。
+
+**底座默认零 Core 即可独立启动、打包与源码导出。** 本仓库内置轻量教学包 **Example Tickets Core** 与通用构件/自动化参考包 **Example Records Core**；首个完整行业业务包 **[Rental Core](#内置业务-core-示例)** 在 [JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core) 独立维护（含领域代码、API/后台宿主、预约网站、企业门户与客户/员工小程序），与演进中的 CRM Core 一起为社区构建 TMS、WMS、ERP、售后等多元 Core 生态提供完整范本。
+
+> **快速导航**：[为什么是 Zelo OS](#平台定位为什么是-zelo-os一家公司一个底座互通而不僭越) · [为什么选择 Zelo](#为什么选择-zelo) · [底座核心能力](#底座核心能力) · [架构与 Core 模型](#架构与-core-扩展模型) · [五步接入业务 Core](#五步接入自己的业务-core) · [Core 生态与商业扩展](#共建-core-业务包生态与商业扩展) · [内置 Core 示例](#内置业务-core-示例) · [本地运行](#本地运行) · [项目组成](#项目组成) · [开发导读](#开发导读) · [验证改动](#验证改动) · [参与贡献](#参与贡献)
 
 ---
 
@@ -60,13 +64,58 @@
 
 ---
 
+## 平台定位：为什么是 Zelo OS？（一家公司，一个底座，互通而不僭越）
+
+### 一家公司，仅用一个 Zelo，构建全部对内与对外业务系统
+
+现实中，一家成长中的公司往往被迫同时采购或自研五六套彼此割裂的系统：对内有 CRM、业务主系统、工单售后、调度 TMS、仓储 WMS、财务对账，对外还有官网预约端、企业客户自助门户与移动端小程序。结果是员工每天在多个系统间反复登录、复制单号，客户和资产数据散落各处，既难以快速扩展新业务，又随时面临权限失控风险。
+
+**Zelo OS 的目标，就是让一家公司只需部署一个 Zelo 底座，即可统一承载全部对内与对外业务系统：**
+
+- **一个底座、随业务生长按需扩展**：公司可以先从 1 个核心业务 Core 起步，随着业务扩张随时在同一底座上插装 CRM、工单、TMS、WMS 等新 Core；新业务天生复用同一套账号、组织、权限、集成、文件与消息底座，数据得以快速扩展与受控共享。
+- **不退系统，按权限无缝切换工作空间与业务域**：员工与用户只需一次登录，即可在同一个 Zelo 界面内，按自身获授的租户 Core 权限、成员角色与数据范围，直接切换工作空间与业务领域——**彻底告别多系统反复登录与切号**。
+- **同底座下的精细化跨业务权限协同**（看得到需要的，碰不到越权的）：
+  - **销售人员**：日常主工作区在 **CRM Core** 管理客户与商机，同时在底座授权下直接拥有 **工单 Core** 的受限查看权限（实时掌握名下客户的售后维修进展，避免客户投诉而销售不知情）以及 **租赁/订单 Core** 的只读履约摘要——不用退出系统找人截屏，也无法越权修改工单结论或查看他人的财务与客户数据。
+  - **车队与调度主管**：主战场在 **TMS Core** 做运力排班与车辆精细化管理，同时在同界面内按权限查看 **Rental Core** 的待送车/待归还单据与 **工单 Core** 的车辆维保记录，一站式完成调度协同。
+  - **外部客户与合作伙伴**：通过挂在同一底座上的**品牌预约官网、企业客户门户与微信小程序**自助下单、报修、查账单与履约进度；外部请求实时联动内部业务，同时严格锁死在本人或本企业受权字段投影内，绝不触达任何内部营运权限。
+
+| 架构形态 | 模块演进与装配 | 员工体验与跨业务联动 | 权限与数据主权边界 |
+| --- | --- | --- | --- |
+| **巨石一体 ERP / SaaS** | 所有模块强耦合，升级锁死 | 同一数据库直连耦合 | 容易跨模块直读直写，职责边界模糊，权限难以细拆 |
+| **孤立多系统 + 胶水同步** | 各系统独立但体验割裂 | 员工反复切账号登录；靠导表或脆弱 Webhook 同步 | 鉴权分散，易出现脏数据、重复动作与越权泄漏 |
+| **Zelo OS（操作系统内核 + 独立 Core）** | 一家公司一个底座，按需插拔多个 Core，底座与单 Core 独立升级 | **不退系统切换工作空间与业务域**；底座统一承载跨 Core 对象引用、可靠事件与自动化流转 | **数据互通但不僭越**：全公司权限由底座统一管控，业务表、校验与写入权威严格留在各 Core 内部 |
+
+### 底座如何做到“互通数据”却“不僭越数据”？
+
+这不是口号，而是已经写进 Zelo 公共契约与运行时边界的四条工程铁律：
+
+1. **零行业入侵的数据主权**：底座维护 58 个行业无关的平台模型与 17 份基础迁移；每个 Core 独享自己的 MySQL 业务表、原始 SQL 迁移、领域规则与写入权威。底座**不建行业表、不重算业务金额/库存/运价、不绕过 Core 写入业务数据**。
+2. **统一对象定位，但“引用 ≠ 权限”**：底座通过 [`CoreObjectReference`](packages/core-contracts/src/reference.ts)（租户 + Core ID + 容器 + 对象类型 + 对象 ID + 修订号）为跨 Core 关联提供统一坐标，避免各 Core 互传裸 ID 或私自拼库表。但引用本身绝不是访问凭证——任何跨 Core 投影读取或联动动作，都必须实时复核当前操作人/委托人在**源 Core 与目标 Core 双侧的成员资格、对象 ACL 与字段权限**；只要源侧撤权或停用，目标侧即刻停止释放源引用。
+3. **同事务事实交接 + 幂等原操作收据**：通过底座内置的[可靠事件与自动化引擎](packages/platform-server/src/modules/automation/README.md)（`@rental-os/core-contracts/events`、`/automation`），源 Core 只在原业务事务内向外确认并交接最小受权事实；目标 Core 按显式发布的不可变规则与固定幂等键执行自身原动作并留存原收据。遇到超时、断线或结果不明（`unknown`）时，只按原键核对原收据，绝不盲目重试或伪造成功。
+4. **统一入口体验与受控 AI 编排**：所有已装配的 Core 共用同一套登录会话、多租户导航外壳、主题/国际化与可选 AI Native / MCP 控制面。跨 Core 的业务流转和 AI 任务编排在底座中天然连贯，而每一次真实读取与正式业务写入始终由对应 Core 亲自鉴权、审批与落账。
+
+### 多 Core 协同场景示例
+
+在 Zelo OS 形态下，企业无需在一开始就买下一整套臃肿系统，而是像给操作系统装应用一样按阶段叠加 Core，并让它们自然协作：
+
+- **Rental Core × CRM Core（租赁履约 × 客户深度经营与分析）**：Rental Core 专注租赁全流程（器材/车辆库存、计价报价、订单履约、押金结算）；当一笔租赁订单结算完成后，Rental 在原事务内向底座交接“服务完成事实”与对象引用。CRM Core 经租户授权与显式客户主关联映射后，自动沉淀服务时间线、生成跟进待办，并在 CRM 内对租赁客户做**价值分层、复购周期分析、客单趋势追踪与沉默客户唤醒**——同时 CRM 既无法越权窥探未授权租户/订单明细，也绝不能篡改 Rental 的租金与结算账本。
+- **Rental Core × TMS Core（车辆/重型装备租赁 × 车队运力与运输精细化管理）**：Rental Core 管理车辆或工程机械的租期合同、租费结算与交付单；当订单涉及送车上门、异地取还或跨仓调拨时，租赁侧只将受权的对象引用与调度事实交由底座流转，由 TMS Core 接手**车队排班、运输路线规划、在途轨迹跟踪、司机任务、运费核算与车辆精细化调度维保**，履约完毕后回传原操作收据。租约账务始终归 Rental，运力与车辆精细运营始终归 TMS，互不越界。
+- **Rental / CRM Core × 工单与售后服务 Core（业务履约 × 维修整备与客诉闭环）**：租赁设备归还验收发现故障待修，或 CRM 收到大客户售后投诉时，通过底座可靠事件自动在工单 Core 拉起维修/整备/客诉工单；售后工程师仅凭工单权限与最小受权上下文即可推进处理，处理进度与完结收据按权限回映原业务视图，无需向售后团队敞开全量财务和客户隐私数据。
+- **CRM / 订单 Core × WMS / ERP / 财务 Core（商机赢单 × 仓储履约 × 业财协同）**：CRM 赢单或业务 Core 确认正式履约后，经受控规则自动触发 WMS 备货出库，出库确认后再触发财务/ERP Core 生成应收与开票任务；库存扣减权威留在 WMS，资金与凭证权威留在财务 Core，底座保障全链路幂等与因果追踪，彻底消除重复扣库存或重复开票。
+- **多 Core × 统一 AI Native Agent / MCP（跨系统受控智能协同）**：在同一租户下，Agent 工作台与 MCP 服务依据当前操作人的真实多 Core 授权，跨多个 Core 串联读取受权事实并编排复杂任务（例如：“识别本月租约即将到期的高价值客户（CRM）→ 核对在租车辆的在途调度与整备状态（Rental + TMS）→ 起草续租沟通与回访任务待人工审批”）。模型只做理解与编排，真实事实、权限裁决、人工审批与原操作收据始终归属底座与各自 Core。
+
+> **当前能力与生态演进边界**：上述底座核心机制——零 Core 独立运行、两级 Core 授权与独立升级、`CoreObjectReference`、可靠事件与自动化（`/events`、`/automation`）、可选通用业务构件（`/business-components`）及受控 AI Native / MCP 控制面——**均已在主仓落地**。`Example Tickets Core`、`Example Records Core` 与独立仓 `Rental Core` 可作为现成范本，`CRM Core` 正在独立仓推进客户与跨 Core 窄协作验证；`TMS`、`WMS`、`ERP` 等更多垂直 Core 面向开源社区与行业伙伴持续共建。
+
+---
+
 ## 为什么选择 Zelo
 
-- **零 Core 独立运行与一键导出**：提供独立的 `platform-api` 与 `platform-admin`，开箱即用 41 个公共模型与 14 份基础迁移；运行 `npm run export:platform` 即可导出一份完全不含行业业务的纯净底座源码包。
+- **零 Core 独立运行与一键导出**：提供独立的 `platform-api` 与 `platform-admin`，开箱即用 58 个公共模型与 17 份基础迁移；运行 `npm run export:platform` 即可导出一份完全不含行业业务的纯净底座源码包。
+- **多 Core 互通而不僭越数据主权**：内置跨模块对象引用（`CoreObjectReference`）、同事务可靠事件与自动化规则引擎（`/events`、`/automation`）以及可选通用业务构件（`/business-components`），支撑多 Core 在严格双侧权限复核与幂等原收据下协同运转。
 - **标准化 Core 契约与独立升级**：所有业务 Core 通过 `@rental-os/core-contracts` 声明清单、权限、页面、OpenAPI 与 SQL 迁移；SaaS 后台内置 **Core 包管理（`/platform/core-packages`）**，支持按 GitHub Topic（`zelo-core`）在线发现、校验 Release 摘要、生成固定部署锁，实现**底座与每个 Core 各自独立升级与安全回退**。
 - **多租户与公共后台**：内置 SaaS / 租户两级身份、组织与角色权限、成员邮箱邀请、安全基线、字典与编号、订阅期限、AES-GCM 凭据加密、邮件/短信/文件/支付基础服务，以及基于 React 19 + UIArc 的现代化公共管理外壳。
 - **按需选装、严格受控的 AI Native 与 MCP**：AI 是可选能力层（不装 AI 亦可完整运行普通业务）。启用后复用统一任务编排与恢复、Model Gateway、预算单账、知识库 ACL、人工审批与原操作收据核对，并支持标准 OAuth 保护的 MCP Server 与 Harness 客户端消费。
-- **为开发者与 AI 编程助手设计**：提供[五步快速接入手册](packages/core-contracts/README.md#五步快速接入)、可直接复制的 [Agent 任务模板](packages/core-contracts/README.md#交给开发agent的任务模板)、标准包静态校验器（`check.js`）以及统一能力索引 CLI（`capabilities.js`），一条命令即可查清底座已有的组件、页面、API 与公共导出。
+- **为开发者与 AI 编程助手设计**：提供[五步快速接入手册](packages/core-contracts/README.md#五步快速接入)、安全最小 Core 生成器（`create.js`）、可直接复制的 [Agent 任务模板](packages/core-contracts/README.md#交给开发agent的任务模板)、标准包静态校验器（`check.js`）以及统一能力索引 CLI（`capabilities.js`），一条命令即可查清底座已有的组件、页面、API 与公共导出。
 
 ---
 
@@ -83,16 +132,18 @@ Zelo 将“跨行业复用的公共 SaaS 底座”与“按需装配的行业业
 | **订阅与平台工具** | 租户订阅目录与期限控制、字典与自动编号规则、筛选预设、官网演示申请与持久限流 | [platform-api](apps/platform-api/README.md) |
 | **消息与基础集成** | 运营成员邮箱邀请与公开接受页、SMTP / IMAP 寄件与客服邮件、AES-GCM 加密凭据保险箱、文件存储依赖核验、通知与异步任务台账、官方日历来源 | [platform-server](packages/platform-server/README.md) |
 | **Core 生命周期与包管理** | 标准 Core 注册与版本兼容检查、SaaS 租户授权、租户成员分配、Core 绑定/停用/移除依赖检查、GitHub Topic 发现、固定 Release 校验与独立升级预检 | [core-contracts](packages/core-contracts/README.md) · [core-host](packages/core-host/README.md) · [platform-core-host](packages/platform-core-host/README.md) |
+| **跨 Core 协作、可靠事件与通用构件** | 跨模块对象引用（`CoreObjectReference`）、同事务可靠事件与不可变自动化规则引擎（双侧实时复权与原收据恢复）、可选通用业务构件（扩展字段/导入导出/站内讨论与附件） | [可靠事件与自动化](packages/platform-server/src/modules/automation/README.md) · [通用业务构件](packages/platform-server/src/modules/business-components/README.md) · [对象引用合同](packages/core-contracts/src/reference.ts) |
 | **可选 AI Native 与 MCP** | 任务编排与恢复、统一 Model Gateway、财务预算账本、知识库与记忆权限策略、审批关联与原收据核对；标准 RFC 9728 / 8414 受保护 MCP 传输与 Harness 插件 | [ai-native-server](packages/ai-native-server/README.md) · [ai-native-data](packages/ai-native-data/README.md) · [mcp-server](packages/mcp-server/README.md) · [harness-plugin](clients/harness-plugin/README.md) |
 
 ### 2. 底座与业务 Core 的职责边界
 
-| 维度 | Zelo 公共底座负责 | 业务 Core 负责 |
+| 维度 | Zelo OS 公共底座负责 | 业务 Core 负责 |
 | --- | --- | --- |
 | **身份与多租户** | 账号、会话、租户、组织、公共角色及可信请求上下文 | 定义业务角色、业务容器（如空间/项目/门店）与细粒度数据范围 |
 | **授权与订阅** | 部署准入、租户 Core 授权、成员 Core 分配、统一订阅期限与撤销 | 声明业务功能权限码、动作前置条件与权益边界 |
+| **跨 Core 互通与边界** | 提供统一对象引用协议、可靠事件交接、自动化调度与双侧复权/原收据恢复框架 | 在原事务确认并释放最小业务事实、裁定本 Core 对象与字段 ACL、执行自身幂等原动作 |
 | **管理后台** | 登录、侧栏/页头/面包屑、主题、语言、公共设置与会话缓存隔离 | 通过正式贡献声明业务路由、页面正文、主操作按钮与深链接 |
-| **数据与升级** | 公共 41 模型与迁移链、部署锁校验、底座与 Core 独立升级预检 | 维护自身业务表与原始 SQL 迁移、历史只读兼容与在途业务收尾 |
+| **数据与升级** | 公共 58 模型与 17 份基础迁移链、部署锁校验、底座与 Core 独立升级预检 | 维护自身业务表与原始 SQL 迁移、历史只读兼容与在途业务收尾 |
 | **AI Native** | Runtime 编排、Model Gateway、预算与用量记账、审批关联与恢复 | 提供可信业务事实、可选 AI 工具、正式业务执行与原操作收据 |
 | **基础服务** | 文件原语、通知/邮件通道、加密集成、审计日志与作业接点 | 裁定业务文件 ACL、字段释放范围、消息正文与业务事件事实 |
 
@@ -102,19 +153,21 @@ Zelo 将“跨行业复用的公共 SaaS 底座”与“按需装配的行业业
 
 ```mermaid
 flowchart TD
-    UI[公共管理后台 & 多端业务客户端] --> Identity
-    subgraph Base[Zelo 公共 SaaS 底座]
-        Identity[身份认证 / 多租户 / 组织权限] --> CoreHost[Core 宿主与包管理 · core-host / platform-core-host]
-        Console[公共后台外壳 / 订阅 / 工具 / 集成] --> CoreHost
+    Internal[对内统一工作台 · 不退系统按权限切换工作空间与业务域] --> Identity
+    External[对外业务触点 · 品牌官网 / 企业客户门户 / 小程序 / 受控 MCP] --> Identity
+    subgraph Base[Zelo OS 公共底座内核 · 一家公司统一身份、权限与协作总线]
+        Identity[统一身份认证 / 多租户 / 组织 RBAC & 细粒度数据边界] --> CoreHost[Core 宿主、两级授权与包管理]
+        Console[公共后台外壳 / 订阅 / 工具 / 集成 / 业务构件] --> CoreHost
+        Collab[跨 Core 对象引用 · 可靠事件 & 自动化协作总线] --> CoreHost
         AI[可选 AI Native Runtime / Model Gateway / MCP] --> CoreHost
-        Data[公共平台数据层 · 41 模型 / 14 迁移]
+        Data[公共平台数据层 · 58 模型 / 17 迁移]
     end
-    CoreHost --> Tickets[Example Tickets Core · 轻量教学包]
-    CoreHost --> Rental[Rental Core · 官方业务包]
-    CoreHost --> Custom[你的业务 Core · CRM / TMS / 自定义]
-    Tickets --> TicketsData[独立工单数据与迁移]
-    Rental --> RentalData[独立租赁数据、规则与客户端]
-    Custom --> CustomData[独立业务领域数据与迁移]
+    CoreHost <-->|仅经受权事实、引用与原收据互通| Rental[Rental Core · 租赁业务包]
+    CoreHost <-->|仅经受权事实、引用与原收据互通| CRM[CRM Core · 客户经营包]
+    CoreHost <-->|仅经受权事实、引用与原收据互通| Ecosystem[TMS / WMS / ERP / 工单 / 你的 Core]
+    Rental --> RentalData[自治租赁库表、计价规则与多端]
+    CRM --> CrmData[自治客户库表、跟进时间线与分析]
+    Ecosystem --> EcoData[各 Core 自治业务库表与独立 SQL 迁移]
 ```
 
 ### 运行形态与授权隔离
@@ -170,6 +223,7 @@ Zelo 开源公共底座的核心愿景，是不再让不同行业的研发团队
 
 - **架构零耦合，自主演进**：每个 Core 独立维护自己的代码仓库、数据库迁移、后台页面与发版节奏，不依赖也不受限于 Zelo 底座升级周期。
 - **开箱即获企业级底座**：无需自建多租户、组织权限树、订阅控制、凭据加密、消息集成及可选受控 AI Native / MCP 能力，把精力 100% 投入在行业领域模型与业务闭环。
+- **多 Core 组合与生态网络效应**：你的 Core 不是孤岛——基于统一的对象引用与可靠事件契约，你开发的 TMS、CRM、WMS 或售后 Core 可以直接与已有的 Rental Core 或其他社区业务包在同一租户的 Zelo OS 中组合交付，相互放大产品价值而不破坏各自数据主权。
 - **原生在线发现与分发**：公开业务包仓库只需在 GitHub 添加 **`zelo-core`** Topic 并随 Release 发布标准 `.tgz` 产物，即可直接进入全球 Zelo 底座后台的 Core 在线发现列表。
 
 ### 开放的商业化与扩展功能售卖
@@ -193,13 +247,18 @@ Zelo 维护公共底座与工单教学示例。Rental 业务应用及 Rental 与
 - **演示能力**：工单创建 → 分派 → 开始处理 → 关闭，完整展示 3 张独立业务表迁移、幂等与原操作收据、服务端分页搜索、四页后台声明及停用重开边界。
 - **入口**：[Core 源码](packages/example-tickets-core/README.md) · [单工单 API 宿主](apps/example-tickets-api/README.md) · [单工单 Web 宿主](apps/example-tickets-admin/README.md)
 
-### 2. Rental Core（官方业务包）
-- **定位**：Zelo 首个完整行业业务 Core，作为复杂业务接入底座的全景参考实现——**它是装在底座上的一个业务包，而非底座本体**。
-- **演示能力**：覆盖摄影设备、露营装备、车辆载具与工程设备四品类租赁全链路（商品/资产/库存/计价策略/报价/订单/交付/归还/检查/结算/企业授信），支持无 AI 与选装 AI Native 两种组合，并附带租户官网、企业客户门户、客户与员工微信小程序四端消费示例。
+### 2. Example Records Core（通用业务构件与可靠事件/自动化范本）
+- **定位**：由底座官方生成器创建并扩展的非租赁参考 Core，完整演示通用业务构件与底座事件/自动化协作接线的标准做法。
+- **演示能力**：扩展字段与视图、有界 CSV/XLSX 导入导出、受控评论与附件绑定，以及「原业务提交 → 同事务事件交接 → 自动化规则触发动作/站内通知 → 原收据恢复」闭环。
+- **入口**：[Records Core 源码与接线说明](packages/example-records-core/README.md)
+
+### 3. Rental Core（官方生产级行业业务包）
+- **定位**：Zelo 首个完整行业业务 Core，作为复杂业务接入底座的全景参考实现——**它是装在 Zelo OS 上的一个业务包，而非底座本体**。
+- **演示能力**：覆盖摄影设备、露营装备、车辆载具与工程设备四品类租赁全链路（商品/资产/库存/计价策略/报价/订单/交付/归还/检查/结算/企业授信），支持无 AI 与选装 AI Native 两种组合，并附带租户官网、企业客户门户、客户与员工微信小程序四端消费示例；同时可作为多 Core 协同中的上游履约来源（如向 CRM 交接结算完成事实、向 TMS 交接车辆调度事实）。
 - **独立仓库与发行**：同步开源于 **[JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core)**，标准发行包可从 [GitHub Releases](https://github.com/JinPen-G/Zelo-rental-core/releases) 获取，直接通过底座的 GitHub Topic（`zelo-core`）发现接入。
 - **接入入口**：[Rental Core 包导读](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/README.md) · [Rental 独立 API 宿主](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/README.md) · [独立仓的 Rental Web 宿主](https://github.com/JinPen-G/Zelo-rental-core/blob/5cef75a1814814a4a4ccc1172de15f16dc5ff74e/workspace/apps/rental-admin/README.md)
 
-### 3. Multi-Core 组合宿主（双 Core 并存示范）
+### 4. Multi-Core 组合宿主（多 Core 并存示范）
 - **定位**：同时装配 **Rental Core** 与 **Example Tickets Core**，在同一套公共身份、数据库与管理后台中演示多 Core 独立授权、独立路由与缓存隔离。
 - **普通开发**：按[独立 Rental 开发说明](https://github.com/JinPen-G/Zelo-rental-core#rental-与工单双-core-示例)固定两仓完整提交，选 `--profile multi-core`。在生成的工作区使用 `build:example-multi-core-api` 与 `build:example-multi-core-admin`，两端共用同一份含 Rental 和工单的固定部署锁。
 - **历史构建、打包和回归**：旧单仓双 Core（含 AI）只在[完整历史检出 `46db0945…`](https://github.com/JinPen-G/Zelo/tree/46db0945dee92ac916f7265e95948943fc8b641d)沿原锁构建。旧打包使用 `npm run package:rental-host -- --host example-multi-core` 及该版要求的材料；`tests/rental-host-package.test.cjs`、`tests/admin-branding.test.cjs` 和 `tests/admin-copilot-style-boundary.test.cjs` 也在该检出运行。现行 `multi-core` 范围提供普通开发源码，其回执不能用于旧双 Core 打包或部署。
@@ -287,21 +346,22 @@ node scripts/verify-rental-distribution.cjs --commit <Zelo完整SHA> --core-repo
 ```text
 Zelo/
 ├── apps/
-│   ├── platform-api/                 # [纯底座] 零 Core 独立公共 API 宿主（41 模型 / 14 迁移）
+│   ├── platform-api/                 # [纯底座] 零 Core 独立公共 API 宿主（58 模型 / 17 迁移）
 │   ├── platform-admin/               # [纯底座] 零 Core 独立公共 Web 后台宿主
 │   ├── example-tickets-api/          # [示例宿主] 底座 + 工单 Core 独立 API
 │   └── example-tickets-admin/        # [示例宿主] 底座 + 工单 Core 独立后台
 ├── packages/
-│   ├── core-contracts/               # [底座] Core 清单/兼容/包校验/能力索引 CLI 与底座源码导出
+│   ├── core-contracts/               # [底座] Core 清单/兼容/对象引用/事件与自动化合同、包校验与能力索引 CLI
 │   ├── core-host/                    # [底座] Core 注册目录、生命周期与移除预检内核
 │   ├── platform-contracts/           # [底座] 无行业依赖的公共身份、租户、人员与设置契约
-│   ├── platform-server/              # [底座] 公共认证、管理、订阅、工具、消息、集成与文件服务单源
+│   ├── platform-server/              # [底座] 公共认证、管理、订阅、工具、消息、集成、文件、自动化与业务构件单源
 │   ├── platform-core-host/           # [底座] 公共身份与标准 Core 授权/绑定/包管理宿主适配
 │   ├── platform-admin/               # [底座] 公共后台外壳、设置页与 Core 页面框架（CorePage 等）
 │   ├── ui-arc/ & ui-motiq/ & ui-tablecn/  # [底座 UI] 设计系统、动效与数据表格源库
 │   ├── ai-native-server/ & ai-native-data/ & ai-native-admin/  # [可选 AI] AI Runtime、数据迁移与控制台
 │   ├── mcp-server/                   # [可选 MCP] 受保护 MCP 传输与 OAuth 授权控制面
-│   └── example-tickets-core/         # [示例 Core] 轻量工单业务包
+│   ├── example-tickets-core/         # [示例 Core] 轻量工单业务包
+│   └── example-records-core/         # [示例 Core] 通用业务构件与可靠事件/自动化参考包
 ├── clients/
 │   └── harness-plugin/               # [可选 MCP 客户端] Harness 标准 MCP 消费插件
 ├── config/                           # 统一环境加载与部署校验
@@ -338,6 +398,7 @@ Zelo/
 | 路径 | 职责说明 | 阅读入口 |
 | --- | --- | --- |
 | `packages/example-tickets-core` | 轻量工单 Core 示例包（非租赁最小参考） | [工单 Core](packages/example-tickets-core/README.md) · [API](apps/example-tickets-api/README.md) · [Web](apps/example-tickets-admin/README.md) |
+| `packages/example-records-core` | 通用业务构件与可靠事件/自动化完整接手例 | [Records Core](packages/example-records-core/README.md) · [可靠事件与自动化](packages/platform-server/src/modules/automation/README.md) · [通用业务构件](packages/platform-server/src/modules/business-components/README.md) |
 | 独立 Rental 仓：领域包及 `workspace/packages/rental-mcp-host` | 官方租赁业务 Core 包及显式选装的 Rental MCP 宿主 | [Rental Core](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/README.md) · [API](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/README.md) · [独立 Web](https://github.com/JinPen-G/Zelo-rental-core/blob/5cef75a1814814a4a4ccc1172de15f16dc5ff74e/workspace/apps/rental-admin/README.md) · [MCP 宿主](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/README.md) |
 | 独立 Rental 的 `multi-core` 开发组合 | Rental + 工单双 Core API 和后台 | [独立组合与历史入口](https://github.com/JinPen-G/Zelo-rental-core#rental-与工单双-core-示例) |
 | 独立 Rental 的 `workspace/apps/` | 配套预约网站、企业门户、客户和员工微信小程序；以双仓 `full` 组合构建 | [四端开发与旧验证入口](https://github.com/JinPen-G/Zelo-rental-core/blob/main/README.md#源码开发工作区) |
@@ -357,6 +418,7 @@ Zelo/
 | **扩展身份、多租户、订阅或公共设置** | 阅读 [platform-server](packages/platform-server/README.md) 与 [platform-contracts](packages/platform-contracts/README.md) |
 | **定制公共后台外壳与 Core 页面组件** | 阅读 [platform-admin](packages/platform-admin/README.md)、[Core 页面开发说明](packages/platform-admin/src/core/README.md) 与 [后台规范](packages/platform-admin/AGENTS.md) |
 | **接入或定制 Core 包管理与独立升级** | 阅读 [platform-core-host](packages/platform-core-host/README.md#core-包管理接入) 与 [Core 包管理前端](packages/platform-admin/src/features/core-packages/README.md) |
+| **接入跨 Core 可靠事件、自动化或通用业务构件** | 阅读 [可靠事件与自动化](packages/platform-server/src/modules/automation/README.md)、[通用业务构件](packages/platform-server/src/modules/business-components/README.md) 与 [example-records-core](packages/example-records-core/README.md) |
 | **启用可选 AI Native 或标准 MCP** | 阅读 [ai-native-server](packages/ai-native-server/README.md)、[mcp-server](packages/mcp-server/README.md) 与 [harness-plugin](clients/harness-plugin/README.md) |
 | **参考复杂业务 Core 架构** | 阅读 [Rental Core 导读](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/README.md) 与 [Rental 独立宿主](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/README.md) |
 
