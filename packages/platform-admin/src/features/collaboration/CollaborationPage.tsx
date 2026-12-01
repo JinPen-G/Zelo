@@ -1,5 +1,5 @@
 /** 当前会话范围内的显式关联、冲突处理和每步原结果。身份变化丢弃页面状态，保留隔离的原操作标识。 */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
@@ -11,31 +11,31 @@ import { COLLABORATION_PAGE_PATH, canManageCollaboration, useCollaborationApi, t
 import styles from "./Collaboration.module.css";
 
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
-function useCommand() {
+function useCommand(failureText?: string) {
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch(), text = useText();
   const pending = useRef<Promise<unknown> | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   const lifetime = useRef(0), session = runtime.getSession();
   const subject = JSON.stringify([session.tenant?.tenantId, session.user?.tenantId, session.user?.id]);
   useEffect(() => () => { lifetime.current += 1; }, []);
-  const current = () => {
+  const isCurrent = useCallback(() => {
     const value = runtime.getSession();
     return runtime.currentSessionEpoch() === epoch && value.sessionVerified && canManageCollaboration(value.user)
       && JSON.stringify([value.tenant?.tenantId, value.user?.tenantId, value.user?.id]) === subject;
-  };
+  }, [epoch, runtime, subject]);
   const run = <T,>(action: (assertCurrent: () => void) => Promise<T>, accept?: (value: T) => void | Promise<void>) => {
     if (pending.current) return pending.current;
-    if (!current()) return Promise.reject(new Error("session_changed"));
-    const started = lifetime.current, active = () => current() && lifetime.current === started;
+    if (!isCurrent()) return Promise.reject(new Error("session_changed"));
+    const started = lifetime.current, active = () => isCurrent() && lifetime.current === started;
     const assertCurrent = () => { if (!active()) throw new Error("session_changed"); };
     setBusy(true); setError(undefined);
     const request = action(assertCurrent).then(async value => { assertCurrent(); await accept?.(value); return value; })
       .catch(error => { if (active()) setError(error instanceof Error && error.message === "mapping_input_invalid"
         ? text("请修正标出的字段；本次尚未提交。", "Correct the marked fields; this request has not been submitted.")
-        : text("请求未完成。读取原记录核对后继续。", "The request did not finish. Read the original record before continuing.")); throw error; })
+        : failureText ?? text("请求未完成。读取原记录核对后继续。", "The request did not finish. Read the original record before continuing.")); throw error; })
       .finally(() => { pending.current = null; if (active()) setBusy(false); });
     pending.current = request; return request;
   };
-  return { busy, error, run };
+  return { busy, error, isCurrent, run };
 }
 function State({ value }: { value: string }) {
   const text = useText(); const labels: Record<string, [string, string]> = {
@@ -49,8 +49,12 @@ function State({ value }: { value: string }) {
 }
 type MappingFields = { definition: string; sourceId: string; sourceRevision: string; sourceContainer?: string;
   targetId: string; targetRevision: string; targetContainer?: string; active: boolean; reason: string };
+function readMappingOperation(key: string) {
+  try { return localStorage.getItem(key); } catch { return undefined; }
+}
 function MappingPanel() {
-  const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), command = useCommand();
+  const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText();
+  const command = useCommand(text("请求未完成。", "The request did not finish."));
   const catalog = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "catalog"], queryFn: ({ signal }) => api.catalog(signal) });
   const [form] = Form.useForm<MappingFields>(), [rows, setRows] = useState<CollaborationMapping[]>([]), [editing, setEditing] = useState<CollaborationMapping>();
   const [history, setHistory] = useState<CollaborationMapping[]>([]), [message, setMessage] = useState<string>();
@@ -59,7 +63,26 @@ function MappingPanel() {
   const [historyPage, setHistoryPage] = useState<{ id: string; before?: number; previous: Array<number | undefined>; next: number | null }>();
   const scope = runtime.getSession(), operationScope = JSON.stringify([scope.tenant?.tenantId, scope.user?.id, "collaboration-mapping"]);
   const operationKey = `zelo:${operationScope}`;
-  const [unknown, setUnknown] = useState(() => { try { return localStorage.getItem(operationKey) !== null; } catch { return true; } });
+  const [pendingOperation, setPendingOperation] = useState(() => readMappingOperation(operationKey));
+  const [unconfirmedReceipt, setUnconfirmedReceipt] = useState<string>();
+  const saveBlocked = pendingOperation !== null;
+  useEffect(() => {
+    const refresh = () => { if (command.isCurrent()) setPendingOperation(readMappingOperation(operationKey)); };
+    const onStorage = (event: StorageEvent) => { if (event.key === operationKey || event.key === null) refresh(); };
+    window.addEventListener("storage", onStorage);
+    refresh();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [command.isCurrent, operationKey]);
+  const readPending = () => {
+    const pending = readMappingOperation(operationKey);
+    setPendingOperation(pending);
+    if (pending === undefined) throw new Error("mapping_operation_storage_unavailable");
+    return pending;
+  };
+  const withOperationLock = async <T,>(assertCurrent: () => void, action: () => T | Promise<T>) => {
+    if (!navigator.locks) throw new Error("mapping_operation_lock_unavailable");
+    return navigator.locks.request(operationKey, { mode: "exclusive" }, () => { assertCurrent(); return action(); });
+  };
   const choices = catalog.data?.definitions ?? [], required = [{ required: true }];
   const references = (values: MappingFields) => {
     const definition = choices.find(value => `${value.id}@${value.version}` === values.definition), tenantId = scope.user?.tenantId;
@@ -76,18 +99,32 @@ function MappingPanel() {
     const applied = { source, definitionId: definition.id, definitionVersion: definition.version };
     return { applied, result: await api.mappings(applied) };
   };
-  const accept = (result: MappingSaveResult) => {
+  const releaseOperation = (id: string, assertCurrent: () => void) => {
     // 仅当前会话、当前原键接受结果；另一标签已开始的新操作不能被迟到结果清掉。
-    const pending = localStorage.getItem(operationKey);
-    if (pending !== result.operationId) { setUnknown(pending !== null); return; }
-    localStorage.removeItem(operationKey); setUnknown(false);
-    if (result.state === "not_submitted") {
-      setMessageTone("warning"); setMessage(text("本次关联确定未提交。请读取当前关联或修正对象版本，再主动保存。", "This mapping was not submitted. Read the current mapping or correct object revisions, then save explicitly."));
-      return;
-    }
-    setEditing(result.mapping); setRows([result.mapping]); setMappingPage(undefined); setHistory([]); setHistoryPage(undefined);
-    setMessageTone("success"); setMessage(text("关联已保存。既有协作继续保留原目标与版本。", "Mapping saved. Existing collaborations retain their original target and version."));
+    assertCurrent();
+    if (readPending() !== id) return false;
+    localStorage.removeItem(operationKey); setPendingOperation(null);
+    return true;
   };
+  const showMapping = (mapping: CollaborationMapping, notice: string) => {
+    setRows([mapping]); setMappingPage(undefined); setHistory([]); setHistoryPage(undefined);
+    setMessageTone("success"); setMessage(notice);
+  };
+  const checkReceipt = () => command.run(async assertCurrent => {
+    const id = readPending();
+    if (id === null) return;
+    const value = await api.receipt(id);
+    assertCurrent();
+    if (value.operationId !== id) throw new Error("mapping_receipt_mismatch");
+    const mapping = value.mapping;
+    if (value.state === "recorded" && mapping) {
+      await withOperationLock(assertCurrent, () => {
+        if (releaseOperation(id, assertCurrent)) showMapping(mapping, text("已核对原关联结果。可在列表中选择修正。", "Original mapping confirmed. Edit it from the list if needed."));
+      });
+    } else if (readPending() === id) {
+      setUnconfirmedReceipt(id);
+    }
+  });
   const acceptPage = (applied: MappingQuery, previous: Array<string | undefined>, result: Awaited<ReturnType<typeof api.mappings>>) => {
     setRows(result.rows); setMappingPage({ query: applied, previous, next: result.nextCursor }); setMessageTone(result.conflict ? "warning" : "info");
     setMessage(result.conflict ? text("本页有多个有效关联，请核对全部页并修正多余关系。", "This page has multiple active mappings. Review all pages and correct extra mappings.")
@@ -99,12 +136,9 @@ function MappingPanel() {
   }, value => acceptPage(value.applied, previous, value.result));
   const historyMove = (id: string, before: number | undefined, previous: Array<number | undefined>) => command.run(
     () => api.history(id, before), value => { setHistory(value.rows); setHistoryPage({ id, before, previous, next: value.nextRevision }); });
-  const save = async (values: MappingFields) => command.run(async assertCurrent => {
-    if (!navigator.locks) throw new Error("mapping_operation_lock_unavailable");
-    return navigator.locks.request(operationKey, { mode: "exclusive" }, async () => {
-      // Web Lock可能排队跨越退出、切身份或页面卸载；真正取得锁后才可保留原键及派发。
-      assertCurrent();
-      if (localStorage.getItem(operationKey)) throw new Error("original_operation_pending");
+  const save = async (values: MappingFields) => command.run(assertCurrent =>
+    withOperationLock(assertCurrent, async () => {
+      if (readPending() !== null) return "original_operation_pending" as const;
       const { source, target, definition } = references(values), operationId = crypto.randomUUID();
       const parsed = SaveCollaborationMappingSchema.safeParse({ operationId, id: editing?.id, expectedRevision: editing?.revision ?? 0,
         definitionId: definition.id, definitionVersion: definition.version, source, target, active: values.active, reason: values.reason });
@@ -116,10 +150,19 @@ function MappingPanel() {
           errors: [text("请按正式字段限制填写有效值，文本不能仅为空白。", "Enter a valid value within the field limits; text cannot be blank.")] })));
         throw new Error("mapping_input_invalid");
       }
-      localStorage.setItem(operationKey, operationId); setUnknown(true);
-      return api.save(parsed.data);
-    });
-  }, accept).then(result => {
+      localStorage.setItem(operationKey, operationId); setPendingOperation(operationId);
+      const result: MappingSaveResult = await api.save(parsed.data);
+      if (releaseOperation(result.operationId, assertCurrent)) {
+        if (result.state === "not_submitted") {
+          setMessageTone("warning"); setMessage(text("本次关联确定未提交。请读取当前关联或修正对象版本，再主动保存。", "This mapping was not submitted. Read the current mapping or correct object revisions, then save explicitly."));
+        } else {
+          setEditing(result.mapping);
+          showMapping(result.mapping, text("关联已保存。既有协作继续保留原目标与版本。", "Mapping saved. Existing collaborations retain their original target and version."));
+        }
+      }
+      return result;
+    })).then(result => {
+    if (result === "original_operation_pending") throw new Error(result);
     // 已处理的确定拒绝仍是保存失败，不能让原SaveButton将未保存草稿标为已保存。
     if (result && typeof result === "object" && "state" in result && result.state === "not_submitted") throw new Error("mapping_not_submitted");
     return result;
@@ -127,19 +170,20 @@ function MappingPanel() {
   const edit = (row: CollaborationMapping) => { setEditing(row); setHistory([]); setHistoryPage(undefined); form.setFieldsValue({ definition: `${row.definitionId}@${row.definitionVersion}`,
     sourceId: row.source.objectId, sourceRevision: row.source.revision, sourceContainer: row.source.container?.id,
     targetId: row.target.objectId, targetRevision: row.target.revision, targetContainer: row.target.container?.id, active: row.active, reason: "" }); };
-  return <div className={styles.stack}><QueryState loading={catalog.isPending} error={catalog.error} onRetry={() => catalog.refetch()}>
+  return <div className={styles.stack}>
+    {command.error && <Alert type="error" title={command.error} />}{message && <Alert type={messageTone} title={message} />}
+    {pendingOperation === undefined && <Alert type="warning" title={text("无法读取本机的原操作记录，暂不能保存关联。", "The original operation record is unavailable in this browser. Saving is disabled.")} />}
+    {pendingOperation != null && <Alert type="warning" title={unconfirmedReceipt === pendingOperation
+      ? text("原结果仍未知，请保留当前操作。", "The original result is still unknown. Keep this operation.")
+      : text("关联请求结果待核，已保留原操作编号", "The original mapping request needs verification")}
+      description={<ActionButton label={text("核对原结果", "Read original result")} disabled={command.busy} onAction={checkReceipt} />} />}
+    <QueryState loading={catalog.isPending} error={catalog.error} onRetry={() => catalog.refetch()}>
     {choices.length === 0 ? <Alert type="info" title={text("尚无同时可用的协作Core", "No authorized Core pair is available")}
       description={text("安装双方Core并完成成员授权后，这里显示正式协作。", "Install both Cores and grant membership to see their registered collaborations.")} /> : <>
       <Alert type="info" title={text("明确选择双方对象", "Choose both objects explicitly")}
         description={text("姓名、电话或邮箱不会自动建立客户或关系。填写原对象编号和当前版本。", "Names, phone numbers and email addresses never create customers or mappings automatically. Use original IDs and current revisions.")} />
-      {command.error && <Alert type="error" title={command.error} />}{message && <Alert type={messageTone} title={message} />}
-      {unknown && <Alert type="warning" title={text("关联请求结果待核，已保留原操作编号", "The original mapping request needs verification")}
-        description={<ActionButton label={text("核对原结果", "Read original result")} disabled={command.busy} onAction={() => command.run(async () => {
-          const id = localStorage.getItem(operationKey); if (!id) throw new Error("original_operation_unavailable"); return api.receipt(id);
-        }, value => { if (value.state === "recorded" && value.mapping) accept({ state: "recorded", operationId: value.operationId, mapping: value.mapping });
-          else { setMessageTone("warning"); setMessage(text("原结果仍未知，请保留当前操作。", "The original result is still unknown. Keep this operation.")); } })} />} />}
       <Form form={form} layout="vertical" initialValues={{ active: true }} disabled={command.busy}
-        onFinish={values => { if (!unknown) void save(values).catch(() => undefined); }}>
+        onFinish={values => { if (!saveBlocked) void save(values).catch(() => undefined); }}>
         <div className={styles.fields}><Form.Item name="definition" label={text("协作", "Collaboration")} rules={required}><Select disabled={Boolean(editing) || command.busy}
           options={choices.map(value => ({ label: `${value.title} · v${value.version}`, value: `${value.id}@${value.version}` }))} /></Form.Item>
           <Form.Item name="sourceId" label={text("来源对象编号", "Source object ID")} rules={required}><Input disabled={Boolean(editing) || command.busy} /></Form.Item>
@@ -150,16 +194,16 @@ function MappingPanel() {
           <Form.Item name="targetContainer" label={text("目标范围（适用时）", "Target scope (when applicable)")}><Input /></Form.Item></div>
         <Form.Item name="reason" label={text("建立或修正原因", "Reason for this mapping change")} rules={required}><Input maxLength={300} /></Form.Item>
         <Form.Item name="active" label={text("允许后续协作采用", "Allow future collaborations")} valuePropName="checked"><Switch /></Form.Item>
-        <div className={styles.actions}><SaveButton form={form} disabled={unknown || command.busy} onSave={save} label={text("保存显式关联", "Save mapping")} />
+        <div className={styles.actions}><SaveButton form={form} disabled={saveBlocked || command.busy} onSave={save} label={text("保存显式关联", "Save mapping")} />
           <ActionButton variant="secondary" label={text("读取此来源关联", "Read source mappings")} onAction={() => command.run(query, value => {
             acceptPage(value.applied, [], value.result); })} />
-          <Button disabled={unknown || command.busy} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); setHistoryPage(undefined); }}>{text("建立另一条关联", "New mapping")}</Button></div>
+          <Button disabled={saveBlocked || command.busy} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); setHistoryPage(undefined); }}>{text("建立另一条关联", "New mapping")}</Button></div>
       </Form>
       <ListSection title={text("显式关联", "Mappings")}><Table<CollaborationMapping> rowKey="id" dataSource={rows} pagination={false} columns={[
         { title: text("来源", "Source"), render: (_, row) => `${row.source.objectId} · ${row.source.revision}` },
         { title: text("目标", "Target"), render: (_, row) => `${row.target.objectId} · ${row.target.revision}` },
         { title: text("版本 / 状态", "Revision / state"), render: (_, row) => `${row.revision} · ${row.active ? text("有效", "Active") : text("已停用", "Disabled")}` },
-        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={unknown || command.busy} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
+        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={saveBlocked || command.busy} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
           <ActionButton variant="secondary" label={text("历史", "History")} disabled={command.busy} onAction={() => historyMove(row.id, undefined, [])} /></div> }
       ]} />{mappingPage && <div className={styles.actions} aria-label={text("关联翻页", "Mapping pages")}>
         <ActionButton variant="secondary" label={text("关联上一页", "Previous mappings")} disabled={command.busy || !mappingPage.previous.length}
