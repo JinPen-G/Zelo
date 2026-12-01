@@ -154,7 +154,7 @@ export class CommercePaymentsService {
     return result;
   }
 
-  private async queryPaymentOriginal(tenantId: string, id: string) {
+  private async queryPaymentOriginal(tenantId: string, id: string, eventObjectId?: string) {
     const stored = await this.billing.access.database.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
       const row = await this.payment(tx, tenantId, id);
@@ -162,6 +162,8 @@ export class CommercePaymentsService {
       return { row, config: await this.configs.byId(tx, row.configId) };
     });
     const observation = await this.transport.payment(this.configs.runtime(stored.config), this.input(stored.row), stored.row.providerObjectId);
+    if (observation && eventObjectId !== undefined && observation.sessionId !== eventObjectId)
+      throw new ConflictException("回调对象与正式渠道查询的原付款不一致");
     if (observation) await this.recordPayment(tenantId, id, observation);
     return !!observation;
   }
@@ -287,7 +289,7 @@ export class CommercePaymentsService {
     });
     return this.readRefund(tenantId, id);
   }
-  private async queryRefundOriginal(tenantId: string, id: string) {
+  private async queryRefundOriginal(tenantId: string, id: string, eventObjectId?: string) {
     const prepared = await this.billing.access.database.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
       const row = await this.originalRefund(tx, tenantId, id), payment = await this.payment(tx, tenantId, row.paymentId);
@@ -297,6 +299,8 @@ export class CommercePaymentsService {
     });
     const observation = await this.transport.refundResult(this.configs.runtime(prepared.config), { id,
       paymentId: prepared.payment.id, paymentIntentId: prepared.payment.providerChargeId!, amount: money(prepared.row) }, prepared.row.providerObjectId);
+    if (observation && eventObjectId !== undefined && observation.id !== eventObjectId)
+      throw new ConflictException("回调对象与正式渠道查询的原退款不一致");
     if (observation) await this.recordRefund(tenantId, id, observation);
     return !!observation;
   }
@@ -316,7 +320,7 @@ export class CommercePaymentsService {
       const rows = await tx.$queryRaw<Array<{ bodyDigest: string; state: string }>>`SELECT bodyDigest, state FROM commerce_webhook_receipts WHERE configId = ${configId} AND eventId = ${event.id}`;
       if (rows[0]) {
         if (rows[0].bodyDigest !== digest) throw new ConflictException("同一Stripe事件ID的原字节发生变化");
-        return rows[0].state === "processed";
+        return rows[0].state === "processed" || rows[0].state === "ignored";
       }
       await tx.$executeRaw`INSERT INTO commerce_webhook_receipts (configId, eventId, bodyDigest, objectId, state, receivedAt)
         VALUES (${configId}, ${event.id}, ${digest}, ${objectId}, 'received', NOW(3))`;
@@ -335,7 +339,7 @@ export class CommercePaymentsService {
             throw new ConflictException("回调原配置或对象绑定不一致");
           return { tenantId: row.tenantId, id: row.id };
         });
-        confirmed = await this.queryPaymentOriginal(target.tenantId, target.id);
+        confirmed = await this.queryPaymentOriginal(target.tenantId, target.id, objectId);
       }
     } else if (event.type.startsWith("refund.")) {
       supported = true;
@@ -348,7 +352,7 @@ export class CommercePaymentsService {
             throw new ConflictException("回调原退款或配置绑定不一致");
           return rows[0];
         });
-        confirmed = await this.queryRefundOriginal(target.tenantId, target.id);
+        confirmed = await this.queryRefundOriginal(target.tenantId, target.id, objectId);
       }
     }
     // 未找到原对象不证明没发生；保留received供原查询，不以已接收冒充业务完成。
