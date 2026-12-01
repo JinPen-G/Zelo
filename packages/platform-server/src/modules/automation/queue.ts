@@ -68,7 +68,8 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
     return this.database.$transaction(async transaction => {
       // 查询实际到期集合而非后台80条列表。每次只占一个租户，原Tenant锁按统一锁序取得。
       const tenants = await transaction.$queryRaw<Array<{ tenantId: string }>>`
-        SELECT t.tenantId FROM automation_tenants t WHERE t.paused=FALSE AND (${tenantId} IS NULL OR t.tenantId=${tenantId}) AND EXISTS (
+        SELECT t.tenantId FROM automation_tenants t JOIN Tenant tenant ON tenant.id=t.tenantId AND tenant.status='active'
+        WHERE t.paused=FALSE AND (${tenantId} IS NULL OR t.tenantId=${tenantId}) AND EXISTS (
           SELECT 1 FROM automation_executions e JOIN AsyncJob j ON j.id=e.id AND j.tenantId=e.tenantId
           WHERE e.tenantId=t.tenantId AND (e.leaseUntil IS NULL OR e.leaseUntil<=UTC_TIMESTAMP(3))
             AND (j.scheduledAt IS NULL OR j.scheduledAt<=UTC_TIMESTAMP(3))
@@ -80,7 +81,8 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
         if (tenantsLocked.length !== 1 || tenantsLocked[0].status.toLowerCase() !== "active") continue;
         const current = await transaction.$queryRaw<Array<{ paused: boolean | number }>>`
           SELECT paused FROM automation_tenants WHERE tenantId=${candidate.tenantId} FOR UPDATE`;
-        if (current[0]?.paused) continue;
+        if (current.length !== 1) throw new Error("automation_tenant_controls_missing");
+        if (current[0].paused) continue;
         const jobs = await transaction.$queryRaw<StoredAutomationExecution[]>`
           WITH candidates AS (
             SELECT e.id, ROW_NUMBER() OVER (PARTITION BY e.ruleId

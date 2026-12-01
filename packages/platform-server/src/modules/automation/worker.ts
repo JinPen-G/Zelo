@@ -26,8 +26,13 @@ export class AutomationWorker<Tx extends AutomationTransaction = AutomationTrans
     this.timer.unref();
   }
   private async tick(): Promise<void> {
-    try { await this.scheduler.runOnce(); await this.engine.runOnce(); }
-    catch { try { this.options.onError("automation_worker_unavailable"); } catch { /* 日志失败不重新运行本轮。 */ } }
+    let unavailable = false;
+    try { await this.scheduler.runOnce(); } catch { unavailable = true; }
+    // 调度和已持久队列各自复权；前者失败不能跳过本轮原队列领取/原结果核对。
+    try { await this.engine.runOnce(); } catch { unavailable = true; }
+    if (unavailable) {
+      try { this.options.onError("automation_worker_unavailable"); } catch { /* 日志失败不重新运行本轮。 */ }
+    }
   }
   async onModuleDestroy(): Promise<void> {
     this.stopped = true;
