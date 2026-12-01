@@ -29,6 +29,17 @@ const readerBuildIdentity = sdk => sha256(json({ metadata: sdk.metadata, lock: s
 // A declared snapshot belongs to Rental; it must never be filled from Zelo.
 const compatibilityPackages = ['packages/shared', 'packages/ai-native-server',
   'packages/ai-native-admin', 'packages/ai-native-data'];
+// A closed compatibility bridge for the three confirmed consumers of the
+// original Rental AI snapshot. New targets or SDKs require a source change.
+const freshAiCompatibilityDirectory = 'compatibility/fresh-ai';
+const freshAiCompatibilityScope = { format: 'rental-fresh-ai-compatibility-1',
+  platformVersion: '0.3.0', publicAiDataSdkVersion: '0.2.15',
+  legacyCommit: 'ce0abd68583889c07a5aa52bee287396b81a349a' };
+const freshAiCompatibilityTargets = new Map([
+  ['payment.runtime.service.ts', 'runtime/rental-adapters/payment.runtime.service.ts'],
+  ['rental-core-fact.repository.ts', 'runtime/rental-adapters/rental-core-fact.repository.ts'],
+  ['work-center.application.ts', 'work-center/application.ts'],
+].map(([source, target]) => [freshAiCompatibilityDirectory + '/' + source, 'packages/ai-native-server/src/' + target]));
 const historicalRepository = 'https://github.com/JinPen-G/nativark-rental-core';
 const renamedRepository = 'https://github.com/JinPen-G/Zelo-rental-core';
 const rootLayout = { format: 'rental-source-layout-1', paths: [{ source: '.', target: coreDirectory,
@@ -140,6 +151,40 @@ function compatibilitySnapshot(raw, entry) {
   return declared;
 }
 
+/** Read only the three registered replacements from the same fixed Rental Git
+ * snapshot. The original directory and its complete checksum are checked first. */
+function mapFreshAiCompatibility(raw, layout, source) {
+  const declaration = layout.freshAiCompatibility;
+  const supplied = [...raw.keys()].filter(file => file.startsWith(freshAiCompatibilityDirectory + '/'));
+  if (declaration === undefined) {
+    if (supplied.length) throw Error('新装 AI 兼容源码未登记');
+    return undefined;
+  }
+  const legacy = layout.paths.find(entry => entry.target === 'packages/ai-native-server')?.compatibility;
+  if (Object.entries(freshAiCompatibilityScope).some(([key, value]) => declaration?.[key] !== value)
+    || legacy?.commit !== freshAiCompatibilityScope.legacyCommit
+    || legacy.files !== 821 || legacy.sha256 !== '5ba3c556bc56da12580d9a8d4ade2d589424b0ec50d2d442041b16ab8c187d33'
+    || Object.keys(declaration).some(key => key !== 'files' && !Object.hasOwn(freshAiCompatibilityScope, key))
+    || !Array.isArray(declaration.files) || declaration.files.length !== freshAiCompatibilityTargets.size
+    || supplied.length !== freshAiCompatibilityTargets.size)
+    throw Error('新装 AI 兼容覆盖须匹配已登记的原快照与固定 SDK');
+  const files = new Map(), origins = new Map();
+  for (const entry of declaration.files) {
+    if (!entry || freshAiCompatibilityTargets.get(entry.source) !== entry.target || files.has(entry.target)
+      || Object.keys(entry).some(key => !['source', 'target', 'originalSha256', 'sha256'].includes(key)))
+      throw Error('新装 AI 兼容覆盖目标未登记或重复');
+    const originalPath = 'workspace/' + entry.target;
+    const original = raw.get(originalPath), bytes = raw.get(entry.source);
+    if (!original || !bytes || sha256(original) !== entry.originalSha256 || sha256(bytes) !== entry.sha256)
+      throw Error('新装 AI 兼容覆盖的原文件或补片摘要不一致：' + entry.target);
+    files.set(entry.target, bytes);
+    origins.set(entry.target, { ...source, path: entry.source, sha256: entry.sha256,
+      compatibilityOverride: { ...freshAiCompatibilityScope,
+        original: { ...source, path: originalPath, sha256: entry.originalSha256, compatibility: legacy } } });
+  }
+  return { declaration, files, origins };
+}
+
 /** 声明决定源码归属，不执行其中代码；每个目标只允许来自独立仓一次。 */
 function mapRentalSource(raw, layout, source) {
   if (layout?.format !== 'rental-source-layout-1' || !Array.isArray(layout.paths) || !layout.paths.length)
@@ -211,6 +256,7 @@ function mapRentalSource(raw, layout, source) {
     for (const [name, bytes] of raw) {
       assertSourcePath(name);
       if (verification.roots.some(directory => name.startsWith(directory + '/'))) continue;
+      if (name.startsWith(freshAiCompatibilityDirectory + '/')) continue;
       if (!name.startsWith(prefix) || name === layoutFile || name === 'tools/prepare-workspace.cjs') continue;
       if (entry.source === '.' && name.startsWith('workspace/')
         && !layout.paths.some(other => other !== entry && name.startsWith(other.source + '/')))
@@ -229,7 +275,9 @@ function mapRentalSource(raw, layout, source) {
     }
   }
   if (!targets.has(coreDirectory)) throw Error('Rental 源码清单缺少领域包');
-  return { snapshot: snapshotFromFiles(source.commit, files), origins, workspaces: [...targets], layout, verification };
+  const freshAiCompatibility = mapFreshAiCompatibility(raw, layout, source);
+  return { snapshot: snapshotFromFiles(source.commit, files), origins, workspaces: [...targets], layout, verification,
+    freshAiCompatibility };
 }
 
 /** 开发只核固定提交；正式发行仍强制版本Tag。旧根布局由显式兼容清单映射。 */
@@ -475,6 +523,17 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
   }
   if (adapterSources) for (const [file, bytes] of adapterSources.files)
     files.set(adapterSources.directory + '/' + file, bytes);
+  const compatibilityOverrides = options.freshAi
+    && platform.version === freshAiCompatibilityScope.platformVersion
+    && publicAiDataSdk?.metadata.version === freshAiCompatibilityScope.publicAiDataSdkVersion
+    ? rental.freshAiCompatibility : undefined;
+  if (compatibilityOverrides) for (const [file, bytes] of compatibilityOverrides.files) {
+    const origin = compatibilityOverrides.origins.get(file);
+    if (!files.has(file) || sha256(files.get(file)) !== origin?.compatibilityOverride.original.sha256
+      || sha256(bytes) !== origin.sha256 || origin.commit !== rental.source.commit)
+      throw Error('新装 AI 兼容覆盖与本次固定来源不一致：' + file);
+    files.set(file, bytes);
+  }
   const workspaces = new Map();
   for (const directory of new Set([...api.PLATFORM_SOURCE_WORKSPACES, ...supportWorkspaces, ...selected.map(entry => entry.target)])) {
     const packageFile = directory + '/package.json';
@@ -660,6 +719,7 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
       supportWorkspaces: ['packages/example-tickets-core'], scripts: verificationScripts } } : {}),
     platform: { version: platform.version, source: platform.source, layout: 'platform-source', packageRoot: '.' },
     ...(options.freshAi ? { installation: 'fresh-ai' } : {}),
+    ...(compatibilityOverrides ? { freshAiCompatibility: { ...compatibilityOverrides.declaration, source: rental.source } } : {}),
     ...(publicRetention ? { publicRetention: publicRetention.receipt } : {}),
     ...(publicAiDataSdk ? { publicAiDataSdk: publicAiDataSdk.receipt } : {}),
     core: { version: rental.metadata.version, source: rental.source, tag: rental.tag,
@@ -672,6 +732,7 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
     files: [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([file, bytes]) => ({ ...describe(file, bytes),
       ...(generated.has(file) ? { generated: true } : {
         origin: (withTests && verificationSupport.includes(file) ? { ...platform.source, path: file } : undefined)
+          ?? compatibilityOverrides?.origins.get(file)
           ?? rental.origins.get(slash(path.join(root, file)))
           ?? (withTests ? rental.verification?.origins.get(slash(path.join(root, file))) : undefined)
           ?? { ...platform.source, path: file },
