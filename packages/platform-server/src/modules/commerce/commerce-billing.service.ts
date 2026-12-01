@@ -79,7 +79,7 @@ export class CommerceBillingService {
       ? { startAt: state.startAt, endAt: state.endAt } : null;
   }
 
-  private async previewIn(tx: CommerceTransaction, tenantId: string, input: PreviewCommerceChangeRequest, at: Date) {
+  private async previewIn(tx: CommerceTransaction, tenantId: string, input: PreviewCommerceChangeRequest, quotedAt?: Date) {
     const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${tenantId}`;
     if (tenant.length !== 1 || tenant[0].status.toLowerCase() !== "active")
       throw new ConflictException("冻结或停用租户保留核账入口，不能新办理套餐权益");
@@ -104,7 +104,7 @@ export class CommerceBillingService {
     }
     const usage = target && current?.commercePlanVersionId ? (await this.usage.read(tx, tenantId, observedAt)).filter(row => row.used !== null
       && target.policy.usage.some(meter => meter.code === row.code && meter.kind === row.kind && meter.unit === row.unit)) : [];
-    return quoteCommerceChange({ kind: input.kind, current: term, source, target, expectedRevision: input.expectedRevision, at,
+    return quoteCommerceChange({ kind: input.kind, current: term, source, target, expectedRevision: input.expectedRevision, at: quotedAt ?? observedAt,
       occupancy: { humans, services: occupancy?.serviceIdentities ?? 0, usage: Object.fromEntries(usage.map(row => [row.code, row.used!])) } });
   }
 
@@ -131,7 +131,7 @@ export class CommerceBillingService {
   }
 
   preview(tenantId: string, input: PreviewCommerceChangeRequest, operator = false) {
-    return this.access.run(scope(operator, true), tenantId, tx => this.previewIn(tx, tenantId, input, new Date()));
+    return this.access.run(scope(operator, true), tenantId, tx => this.previewIn(tx, tenantId, input));
   }
 
   async createInvoice(tenantId: string, input: CreateCommerceInvoiceRequest, operator = false) {
