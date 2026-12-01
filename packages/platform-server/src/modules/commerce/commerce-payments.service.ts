@@ -126,12 +126,17 @@ export class CommercePaymentsService {
       if (!initial) throw new NotFoundException("原付款不存在");
       const authorized = await this.billing.access.originalInitiator(tx, tenantId, initial.createdBy);
       const row = await this.payment(tx, tenantId, id);
-      if (row.method !== "stripe_test" || !row.dispatchedAt || row.providerObjectId && row.providerObjectId !== observation.sessionId
-        || row.providerChargeId && row.providerChargeId !== observation.paymentIntentId)
+      if (row.method !== "stripe_test" || !row.dispatchedAt || row.providerObjectId && row.providerObjectId !== observation.sessionId)
         throw new ConflictException("原渠道对象或派发绑定不一致");
-      if (row.state === "succeeded") return;
-      if (row.state === "failed") {
-        if (observation.state !== "failed") throw new ConflictException("渠道原终态发生冲突，请经营者核对");
+      // An earlier query may finish after a later one has committed. A pending
+      // Checkout for the same session carries no PaymentIntent confirmation.
+      const terminal = row.state === "succeeded" || row.state === "failed";
+      if (terminal && observation.state === "pending" && row.providerObjectId === observation.sessionId
+        && observation.paymentIntentId === null) return;
+      if (row.providerChargeId && row.providerChargeId !== observation.paymentIntentId)
+        throw new ConflictException("原渠道付款对象绑定不一致");
+      if (terminal) {
+        if (observation.state !== row.state) throw new ConflictException("渠道原终态发生冲突，请经营者核对");
         return;
       }
       const invoice = await this.billing.lockedInvoice(tx, tenantId, row.invoiceId);
@@ -260,6 +265,7 @@ export class CommercePaymentsService {
       const row = await this.originalRefund(tx, tenantId, id);
       if (!row.dispatchedAt || row.providerObjectId && row.providerObjectId !== observation.id) throw new ConflictException("原退款对象发生变化");
       if (["failed", "succeeded"].includes(row.state)) {
+        if (observation.state === "pending" && row.providerObjectId === observation.id) return;
         if (row.state !== observation.state) throw new ConflictException("原退款终态冲突，须经营者按原账核对");
         return;
       }
