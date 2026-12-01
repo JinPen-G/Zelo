@@ -12,12 +12,16 @@
 
 ```sh
 npm run build -w @rental-os/core-contracts
-npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nativark --commit <完整SHA> --out zelo-platform.tgz
+node packages/core-contracts/dist/export-platform.js --repo . --repository https://github.com/JinPen-G/Nativark --commit <完整SHA> --out <新tgz绝对路径>
 ```
 
 解包后包含公共 API、公共后台、平台包、UIArc 源码和许可、公共数据库链及必要配置。独立后端运行包所需的具名打包脚本也随源码提供，按[公共 API 的运行包步骤](../../apps/platform-api/README.md#独立后端运行包)使用。根 workspace、默认构建/启动命令和 npm v3 锁文件按同一闭包生成。包内 README 给出安装、初始化和启动步骤，`platform.source.json` 保存固定来源及文件摘要。现有输出文件会被拒绝，不读取工作区未提交代码。[发行实现](src/platform-source.ts) · [命令入口](src/export-platform.ts)
 
 `@rental-os/core-contracts/platform-source` 也提供文件集与归档接口，可用于源码发行。它只准备源码；运行环境和业务 Core 由使用者按接入说明配置。
+
+上面的直接 Node 命令在源码根执行，避免 npm workspace 改变相对路径基准；沿原 `npm run export:platform --` 入口时，`--repo` 和 `--out` 都使用绝对路径。自部署从随包的[安装与运维导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始，[发行接手](../../scripts/ops/deployment/README.md#自部署开源版发行接手)区分源码、运行包、固定 Release 和已部署版本。只导出已提交文件，README 未随源码提交时不会进入该固定包。
+
+零 Core 源码包包含上述两份运维说明、doctor/安装/升级、诊断包和备份恢复的具名脚本、公共 schema/迁移、配置模板及原许可；脚本依赖和数据仍按同一次固定来源检查。私有 `docs`、`output`、实际 `.env`、依赖目录与生成产物不入包。未选择的 Core/AI/MCP 与完整仓库发行工具保留同提交的公开链接，按需取得固定源码；源码包不是镜像或已运行的安装。历史归档继续按其原字节、来源和锁核验，不能用新导出结果覆盖已发布同版本资产。
 
 使用独立 Rental Core 源码开发时，按[开发工作区准备](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/README.md#使用与构建)组合两个固定 Git 来源。开发归档保留底座锁定的完整开发工具依赖及 Core 所需依赖，宿主运行包另按生产依赖生成；无需手工补锁或复制维护者的依赖目录。
 
@@ -25,7 +29,7 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nat
 
 ## 五步快速接入
 
-准备 Node.js 22 LTS、npm 锁定依赖和独立 MySQL 开发库，环境配置见[根 README](../../README.md#本地运行)。默认无Core的[API宿主](../../apps/platform-api/README.md)和[后台宿主](../../apps/platform-admin/README.md)提供公共框架。[安全生成命令](#安全生成最小-core)会创建含持久化 API、页面和宿主材料的本人条目 Core；也可[取得固定工单示例](#取得固定工单示例)参考其他业务。运行前置沿各宿主说明准备。
+准备所选宿主支持的 Node、npm 锁定依赖和独立 MySQL 开发库，环境配置见[公共 API 五步](../../apps/platform-api/README.md#默认零-core-的五步)。默认无Core的[API宿主](../../apps/platform-api/README.md)和[后台宿主](../../apps/platform-admin/README.md)提供公共框架。[安全生成命令](#安全生成最小-core)会创建含持久化 API、页面和宿主材料的本人条目 Core；也可[取得固定工单示例](#取得固定工单示例)参考其他业务。运行前置沿各宿主说明准备。
 
 1. **从最小Core确定业务和标识。** 以工单包为参考，在自己的Core中实现实体、状态、校验和存储。维护[业务合同](../example-tickets-core/src/contracts.ts)、[清单](../example-tickets-core/src/manifest.ts)及[独立迁移](../example-tickets-core/migrations/001-tickets.sql)，更换Core ID、名称、版本和业务字段。Core自行选择租户或自己的容器范围；会员、库存、金额等领域规则由业务决定。清单使用本文的唯一schema，固定声明来源、兼容范围、权限、入口和数据版本。
 2. **提供同源服务与API。** 参考[服务](../example-tickets-core/src/service.ts)、[HTTP合同](../example-tickets-core/src/http.ts)、[服务端贡献](../example-tickets-core/src/server.ts)和[Nest适配](../example-tickets-core/src/nest.ts)。复用公共当前身份、Core授权与成员范围，业务再校验角色、对象及提交条件；OpenAPI从同一请求/响应schema生成。Core可以省略AI贡献，普通业务仍按原权限工作。
@@ -505,7 +509,7 @@ Node 出口 `@rental-os/core-contracts/platform-data-package` 提供 `readPlatfo
 
 `createCoreMigrationDeployment({ lock, platform, cores, dataCapabilities })` 中的能力字节 Map 必须与锁中所选集合完整一致，部署顺序为公共 → `core.*` → `platform-capability.*`。能力迁移用自身 ID 命名空间，保留原摘要与顺序；未选材料、缺包或摘要变化都会拒绝。只有所选数据所有者的真实物理观察和原执行账均就绪，才通过宿主数据门禁。[迁移组合](src/deployment.ts) · [原账观察](../core-host/README.md#读取原迁移账与实际结构)
 
-独立更新请求使用 `{ kind: "platform-capability", capabilityId, release }`，观察项位于 `dataCapabilities` 并包含必需的 `execution`。预检保留底座与其他 Core／能力，拒绝改写已发布迁移、同版本资料变造、降版、缺观察及unknown。[AI数据包示例](../ai-native-data/README.md#显式选装与独立更新)
+独立更新请求使用 `{ kind: "platform-capability", capabilityId, release }`，观察项位于 `dataCapabilities` 并包含必需的 `execution`。预检保留底座与其他 Core／能力，拒绝改写已发布迁移、同版本资料变造、降版、缺观察及unknown。[AI数据包示例](../ai-native-data/README.md)
 
 ## 生成随包指南与归档
 
@@ -544,7 +548,7 @@ node packages/core-contracts/dist/prepare-install.js <Core包.tgz> <SHA256> <既
 
 程序调用使用Node专用`@rental-os/core-contracts/install`出口的`packCoreDirectory`和`prepareCoreInstall`。解包文件检查与原目录检查共用[包检查实现](src/package.ts)。此阶段已具备本地文件准备，后续仍需受控组合构建、迁移/数据核对、实际部署注册，再办理租户授权与成员分配；包完整性不能证明代码已经审核。
 
-[工单示范](../example-tickets-core/README.md#构建与打包)提供pack:core命令，将固定源码构建、清单/API/手册生成及声明文件收集合成一个包。作者从同一标准复用所需步骤，平台安装仍只读检查标准文件，不执行包内打包命令或脚本。
+[工单示范](../example-tickets-core/README.md#构建与打包入口)提供pack:core命令，将固定源码构建、清单/API/手册生成及声明文件收集合成一个包。作者从同一标准复用所需步骤，平台安装仍只读检查标准文件，不执行包内打包命令或脚本。
 
 ## 从 GitHub 固定发行准备
 
