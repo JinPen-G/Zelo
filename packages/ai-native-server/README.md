@@ -18,6 +18,8 @@
 
 原资源来源检查直接采用本次 Native 持有者校验刚读取的 Run 来源字段；两步间没有写入或外部回调。原输入收据、父 Run、原计划及末次持有者仍逐项核对，返回字段不作为后续调用的授权缓存；旧根读取保留原独立查询。
 
+`public-tenant-task-authority` 在已锁定当前主体的 MySQL Native 上显式采用两组有限只读投影：canonical scope 与 Task 原归属、canonical scope 与原 action policy。两组各自保留 scope 前后身份解析，外层两轮动作复验及全部 lease 复验仍执行；原宿主 `assertTaskAction` 位于两组之间，不跨此调用复用 scope 或政策。LEFT JOIN 分别保留缺 scope、缺 Task、缺政策的原拒绝语义，原归属谓词、到期、JSON 权限和 revision 校验不变。普通 ORM／根读取及其他 scope 消费者保持原实现，查询失败不回退或缓存授权；此投影不改变事务、计时或原账。
+
 [已保存计划的资源政策读取](src/runtime/runner/persisted-plan-resource-policy.source.ts)仍先核原准备政策、再读取获权Task元数据，随后读取计划和原资源来源。宿主可显式提供 `actions.readMetadataInTransaction(taskId, tx)`，在同一原 strict 参加者中调用当前 `bound.actionOn(tx, taskId, 'read_metadata')`。原metadata仓储保留前后权限与绑定检查，空行或查询失败也先复权。只有原仓储登记此能力、准备和计划参加者齐备时，正式资源工厂才把这组读取及 ledger 的 `access→policy` 前置接入一个5秒 Native；不通过同名方法猜授权。缺件的旧宿主在装配时沿原根路径，已进入Native后的错误不能回退。
 
 该只读观察在 initialize/reserve/rotate/record/reconcile 等原账提交前结束；普通计量与原账核对保持各自模式、原保存上限及指纹。原写事务、Task/Run锁序、CAS、逐份收据结算及交付前复权不变，外部evidence/Gateway/financial和业务回调不进入观察。原准备与步骤的15秒区间继续包含观察耗时，不能以此重发unknown或重置累计额度。

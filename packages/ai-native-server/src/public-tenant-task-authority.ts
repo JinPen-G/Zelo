@@ -15,7 +15,7 @@ import type { AiTaskTransactionAuthority, AiTaskTransactionReference } from './t
 import { aiTaskAccessFromContext, assertOriginalTaskRecoveryLease, type AiTaskRepositoryOperation } from './runtime/task-persistence.repository';
 import type { AiTaskExecutionScopeSource } from './task-resource-ledger';
 import { isRecoveryTimeLease } from './runtime/runner/task-execution-budget.repository';
-import { createPublicTaskActionAuthority, type PublicTenantTaskContext as TenantContext } from './task-policy-authorization';
+import { createPublicTaskActionAuthority, createPublicTenantNativeTaskActionAuthority, type PublicTenantTaskContext as TenantContext } from './task-policy-authorization';
 
 type Tx = Prisma.TransactionClient;
 type Action = AiTaskRepositoryOperation;
@@ -90,10 +90,13 @@ export function createPublicTenantTaskAuthority(input: {
         await available(db);
         return current(await resolveRoot());
       } };
-      const actionsFor = (reader: TenantIdentity, trusted: typeof identities, transaction?: Tx) => createPublicTaskActionAuthority({
-        db: reader, identities: trusted, entryPermission, clock,
-        assertTaskAction: (context, taskId, operation) => input.assertTaskAction(reader, context, taskId, operation, transaction)
-      });
+      const actionsFor = (reader: TenantIdentity, trusted: typeof identities, transaction?: Tx) => {
+        const options = { db: reader, identities: trusted, entryPermission, clock,
+          assertTaskAction: (context: TenantContext, taskId: string, operation: Action) =>
+            input.assertTaskAction(reader, context, taskId, operation, transaction) };
+        return transaction ? createPublicTenantNativeTaskActionAuthority({ ...options, db: transaction })
+          : createPublicTaskActionAuthority(options);
+      };
       const actions = actionsFor(db, identities);
       const lockPrincipal = async (tx: Tx) => {
         active();

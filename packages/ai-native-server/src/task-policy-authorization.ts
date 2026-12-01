@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client';
 import type { AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { AiTaskRepositoryError } from './task-errors';
-import { AiScopeRepository, type AiCurrentScopeAuthority } from './runtime/ai-scope.repository';
+import { AiScopeRepository, PublicTenantNativeTaskScopes, type AiCurrentScopeAuthority } from './runtime/ai-scope.repository';
 import { aiTaskAccessFromContext } from './runtime/task-owner-access';
 import { AiTaskActionChecks } from './runtime/task-action-checks';
 import { PrismaTaskActionPolicySource } from './runtime/task-action-policy.reader';
@@ -20,19 +20,31 @@ type PermissionSource = (operation: Action) => string | undefined;
 /** Accepts a host-authenticated identity source, never an execution context
  * from a body. When used inside a held transaction, both the identity source
  * and db must be bound to that exact transaction. No policy is seeded here. */
-export function createPublicTaskActionAuthority(input: {
+type ActionAuthorityInput = {
   db: Database;
   identities: AiCurrentScopeAuthority;
   entryPermission: PermissionSource;
   assertTaskAction(context: PublicTenantTaskContext, taskId: string, operation: Action): Promise<void>;
   clock?: () => Date;
-}) {
+};
+export function createPublicTaskActionAuthority(input: ActionAuthorityInput) {
+  return createActionAuthority(input);
+}
+
+/** Internal explicit assembly; not a public package export or a method-shape
+ * capability. Only the original public tenant factory selects it after locking
+ * the current signed principal on this Native. Root/legacy never select it. */
+export function createPublicTenantNativeTaskActionAuthority(input: ActionAuthorityInput & { db: Prisma.TransactionClient }) {
+  return createActionAuthority(input, new PublicTenantNativeTaskScopes(input.db, input.identities, input.clock ?? (() => new Date())));
+}
+
+function createActionAuthority(input: ActionAuthorityInput, native?: PublicTenantNativeTaskScopes) {
   if (typeof input?.db?.aiTask?.findFirst !== 'function' || typeof input.identities?.resolve !== 'function'
     || typeof input.entryPermission !== 'function' || typeof input.assertTaskAction !== 'function')
     throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   const { db, identities, entryPermission } = input, clock = input.clock ?? (() => new Date());
   const scopes = new AiScopeRepository(db, identities, clock);
-  const original = new PrismaTaskActionPolicySource(db, scopes, clock);
+  const original = new PrismaTaskActionPolicySource(db, scopes, clock, native);
   const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
   const checks = new AiTaskActionChecks(identities, { async resolve(taskId, operation, context) {
     // Identity policy determines the current permission; the owner predicate
@@ -42,12 +54,13 @@ export function createPublicTaskActionAuthority(input: {
     if (!permission || !effective || context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || context.audience !== 'operator'
       || !hasEffectivePermission(effective, permission)) throw denied();
     const access = aiTaskAccessFromContext(context, taskId, clock());
-    const owner = await scopes.resolveCurrent();
+    const observed = native ? await native.resolveTaskOwner(taskId, access) : undefined;
+    const owner = observed ?? await scopes.resolveCurrent();
     const current = aiTaskAccessFromContext(owner.context, taskId, clock());
     if (current.bindingKey !== access.bindingKey) throw denied();
     // Root and Native sources use the same owner predicate. Comparing the
     // returned row protects the authorization path from mismatched custody.
-    const task = await db.aiTask.findFirst({ where: { ...access.where, scopeId: owner.scope.id }, select: {
+    const task = observed ? observed.task : await db.aiTask.findFirst({ where: { ...access.where, scopeId: owner.scope.id }, select: {
       id: true, scopeId: true, scopeKind: true, audience: true, ownerKind: true, ownerId: true, archivedAt: true
     } });
     if (!task || task.id !== taskId || task.scopeId !== owner.scope.id || task.scopeKind !== access.scope.kind

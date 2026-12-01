@@ -4,7 +4,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { AiTaskRepositoryError } from '../task-errors';
 import type { AiTaskRepositoryOperation } from './task-persistence.repository';
 import type { AiTaskActionPolicySource } from './task-action-checks';
-import type { AiScopeRepository } from './ai-scope.repository';
+import type { AiScopeRepository, PublicTenantNativeTaskScopes } from './ai-scope.repository';
 import { isAiStepExecutionContext } from '../execution-context-validation';
 
 const policySelect = {
@@ -23,7 +23,8 @@ export class PrismaTaskActionPolicySource implements AiTaskActionPolicySource {
   constructor(
     private readonly db: Pick<PrismaClient, 'aiTaskActionPolicy'>,
     private readonly scopes: Pick<AiScopeRepository, 'resolveCurrent'>,
-    private readonly clock: () => Date = () => new Date()
+    private readonly clock: () => Date = () => new Date(),
+    private readonly native?: PublicTenantNativeTaskScopes
   ) {
     if (typeof db?.aiTaskActionPolicy?.findUnique !== 'function' || typeof scopes?.resolveCurrent !== 'function') {
       throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -34,7 +35,8 @@ export class PrismaTaskActionPolicySource implements AiTaskActionPolicySource {
     if (!operations.includes(operation) || typeof taskId !== 'string' || !context) {
       throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     }
-    const current = structuredClone(await this.scopes.resolveCurrent());
+    const observed = this.native ? await this.native.resolveTaskActionPolicy(taskId, operation) : undefined;
+    const current = structuredClone(observed ?? await this.scopes.resolveCurrent());
     if (!isAiStepExecutionContext(context) || !isAiStepExecutionContext(current.context)) {
       throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     }
@@ -44,7 +46,8 @@ export class PrismaTaskActionPolicySource implements AiTaskActionPolicySource {
       throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     }
     let row: PolicyRow | null;
-    try {
+    if (observed) row = observed.policy;
+    else try {
       row = await this.db.aiTaskActionPolicy.findUnique({
         where: { scopeId_taskId_operation: { scopeId: current.scope.id, taskId, operation } },
         select: policySelect
