@@ -50,10 +50,16 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   } };
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
     planAuthority: plans.authority, actions: bound.actions, execution: { authorize: taskId => bound.actions.resolve(taskId, "transition_task") },
-    tools: executor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock });
+    tools: executor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock,
+    ...(input.diagnostic ? { diagnostic: event => report({ stage: 'run_time', ...event }) } : {}) });
+  const releaseRun: typeof measured.tasks.releaseRun = !input.diagnostic ? measured.tasks.releaseRun : async value => {
+    const at = performance.now(); let state = 'failed';
+    try { const receipt = await measured.tasks.releaseRun(value); state = 'returned'; return receipt; }
+    finally { report({ stage: 'release', state, elapsedMs: Math.ceil(performance.now() - at) }); }
+  };
   // 原metadata仓储在同一Native前后重读read_metadata；退出后不保留授权结果。
   // 仅本显式宿主选择该读口，Run领取/释放、业务及资源账仍用原写事务。
-  const runnerTasks = { ...measured.tasks, readMetadata: (taskId: string) => once(() => db.$transaction(
+  const runnerTasks = { ...measured.tasks, releaseRun, readMetadata: (taskId: string) => once(() => db.$transaction(
     tx => measured.tasks.readMetadata(taskId, tx), { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 })) };
   const steps = createPublicAiTaskSteps({ db, transactions, registration: plans.registration, transition: input.transition,
     replay: { resolve: (command, tx) => tx ? bound.readActionOn(tx, command.taskId, "read_step_terminal")
@@ -156,7 +162,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
           within();
           enter("release");
           const revision = (await runnerTasks.readMetadata(before.task.id)).revision;
-          const released = await measured.tasks.releaseRun({ taskId: lease.taskId, runId: lease.runId, holderId: lease.holderId,
+          const released = await releaseRun({ taskId: lease.taskId, runId: lease.runId, holderId: lease.holderId,
             expectedTaskRevision: revision, expectedRunRevision: lease.revision, expectedFencingToken: lease.fencingToken });
           enter("settlement");
           await time.completeAfterRelease!(overhead, lease, released);

@@ -105,7 +105,13 @@ export class PrismaTaskRunOverhead {
   private readonly pendingContinuations = new Map<string, { expiresAt: number; debts: Map<string, string> }>();
   constructor(private readonly db: Db, private readonly evidence: Evidence,
     private readonly wall: () => Date = () => new Date(), private readonly monotonic: () => number = () => performance.now(),
-    private readonly nativeScope = false) {}
+    private readonly nativeScope = false,
+    private readonly diagnostic?: (event: Readonly<{ phase: string; elapsedMs?: number; outcome?: 'returned' | 'failed';
+      cause?: string; wallMs?: number; excludedMs?: number; allowanceMs?: number; overAllowance?: boolean }>) => void) {}
+
+  private report(event: Parameters<NonNullable<PrismaTaskRunOverhead['diagnostic']>>[0]) {
+    try { this.diagnostic?.(event); } catch { /* Observation cannot change original accounting. */ }
+  }
 
   bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>, options?: { observeFinalization: true }) {
     if (this.ledger || typeof ledger?.rotateRunTime !== 'function'
@@ -511,6 +517,11 @@ export class PrismaTaskRunOverhead {
         boundRow(row, key);
         const charge = await tx.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: ticket.key } } });
         const ended = this.monotonic(), elapsed = ended - started.at - started.excludedMs;
+        // Reuse the original accounting sample. Diagnostic time never replaces
+        // this sample or removes release/authorization work from the interval.
+        this.report({ phase: release ? 'released_measurement' : 'held_measurement', elapsedMs: elapsed, wallMs: ended - started.at,
+          excludedMs: started.excludedMs, allowanceMs: charge ? Number(charge.amount) : started.allowance,
+          overAllowance: charge ? elapsed > Number(charge.amount) : undefined });
         if (ended < started.lastToolEnd) throw unknown();
         if (!charge || charge.status !== 'RESERVED' || charge.resource !== 'ACTIVE_MS' || charge.runId !== lease.runId
           || charge.scopeId !== scopeId || charge.taskId !== lease.taskId || charge.stepId !== null
@@ -536,6 +547,7 @@ export class PrismaTaskRunOverhead {
         // it neither reopens active execution nor creates another timing charge.
         await this.ledger.finalizeReleasedRunTime({ taskId: lease.taskId, lease, expiresAt: lease.expiresAt,
           chargeId: ticket.key, release }, {
+          ...(this.diagnostic ? { diagnostic: (event: Parameters<NonNullable<PrismaTaskRunOverhead['diagnostic']>>[0]) => this.report(event) } : {}),
           ...(observe ? { observe: async (tx: Prisma.TransactionClient) => {
             if (scopeId !== undefined) throw denied();
             scopeId = await this.evidence.assertAccountingRun(accountingLease, tx);

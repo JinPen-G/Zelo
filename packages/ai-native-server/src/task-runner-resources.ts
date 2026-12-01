@@ -32,6 +32,8 @@ export function createPublicAiTaskRunnerResources(input: {
   controlResourceOrigin?: AiTaskControlResourceOrigin;
   wall?: () => Date;
   monotonic?: () => number;
+  /** Explicit bounded original-time observation; never an accounting authority. */
+  diagnostic?: ConstructorParameters<typeof PrismaTaskRunOverhead>[5];
 }) {
   if (!isStrictAiTaskTransactionBoundary(input?.transactions) || typeof input.planAuthority?.authorizePreparation !== 'function'
     || typeof input.bindEffectEvidence !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
@@ -39,7 +41,7 @@ export function createPublicAiTaskRunnerResources(input: {
   const wall = input.wall ?? (() => new Date());
   const plans = new TaskRunPlanRepository(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, true);
   const preparation = new PrismaTaskRunPreparation(db, plans, planAuthority, wall, monotonic, controlResourceOrigin, true);
-  const overhead = new PrismaTaskRunOverhead(db, plans, wall, monotonic, true);
+  const overhead = new PrismaTaskRunOverhead(db, plans, wall, monotonic, true, input.diagnostic);
   const effects = input.bindEffectEvidence(overhead.excludeToolActivity.bind(overhead));
   if (typeof effects?.read !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
   // The metadata port is registered only by the original repository with an

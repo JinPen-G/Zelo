@@ -487,6 +487,8 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
   async finalizeReleasedRunTime(input: { taskId: string; lease: AiTaskExecutionLease; expiresAt: string;
     chargeId: string; release: { released: true; revision: number } },
     participant: {
+      /** Bounded host diagnostics only; no object references, SQL or authority. */
+      diagnostic?(event: Readonly<{ phase: string; elapsedMs: number; outcome: 'returned' | 'failed'; cause?: string }>): void;
       /** Explicit original accounting pre-read only, before access/policy.
        * Never measure time, mutate, or invoke an external participant here. */
       observe?(tx: Prisma.TransactionClient): Promise<void>;
@@ -501,13 +503,26 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
     const lease = { ...input.lease, revision: input.release.revision };
     if (participant.observe && (!this.readObservation || typeof participant.observe !== 'function'))
       throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
-    const { access, policy } = participant.observe
+    const report = (phase: string, at: number, outcome: 'returned' | 'failed', error?: unknown) => {
+      if (!participant.diagnostic) return;
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      const cause = ['AI_ACCESS_DENIED', 'AI_RESULT_UNKNOWN', 'AI_REVISION_CONFLICT', 'AI_RESOURCE_UNAVAILABLE',
+        'AI_STORAGE_UNAVAILABLE', 'AI_RUN_LIMIT', 'P2024', 'P2028', 'P2034'].includes(code) ? code : undefined;
+      try { participant.diagnostic({ phase, elapsedMs: Math.ceil(performance.now() - at), outcome, ...(cause ? { cause } : {}) }); } catch {}
+    };
+    const observed = async <T>(phase: string, work: () => Promise<T>): Promise<T> => {
+      const at = participant.diagnostic ? performance.now() : 0;
+      try { const result = await work(); report(phase, at, 'returned'); return result; }
+      catch (error) { report(phase, at, 'failed', error); throw error; }
+    };
+    const { access, policy } = await observed('released_preread', async () => participant.observe
       ? await this.readObservation!.withObservation(lease, async native => {
         if (!native || '$transaction' in native) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
         await participant.observe!(native);
         return this.accessAndPolicy(input.taskId, lease, 'settle_released_run', true, native);
-      }) : await this.accessAndPolicy(input.taskId, lease, 'settle_released_run', true);
-    await this.db.$transaction(async tx => {
+      }) : await this.accessAndPolicy(input.taskId, lease, 'settle_released_run', true));
+    await observed('released_transaction', () => this.db.$transaction(async tx => {
+      const enteredAt = participant.diagnostic ? performance.now() : 0;
       const originalWork = async () => {
         await this.currentTask(tx, input.taskId, lease, access, 'settle_released_run');
         const released = await this.activeLease(tx, access.scopeId, lease, true);
@@ -522,7 +537,8 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
           || charge.stepId !== null || charge.actionId !== null || charge.stepFingerprint !== null || charge.gatewayInvocationId !== null
           || charge.actualAmount !== null || charge.outcomeFingerprint !== null || charge.evidenceRef !== null)
           throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
-        const evidence = await participant.measure(tx, access.scopeId);
+        report('released_to_measure', enteredAt, 'returned');
+        const evidence = await observed('released_measure', () => participant.measure(tx, access.scopeId));
         if (evidence.scopeId !== key.scopeId || evidence.taskId !== key.taskId || evidence.runId !== lease.runId
           || evidence.chargeId !== charge.chargeId || evidence.requestFingerprint !== charge.requestFingerprint
           || evidence.resource !== 'active_ms' || !counter(evidence.actualAmount) || evidence.actualAmount > charge.amount
@@ -546,7 +562,7 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
       return this.nativeScope
         ? this.transactions.withAiTaskTransaction(tx, { kind: 'task_control', taskId: input.taskId }, originalWork)
         : originalWork();
-    }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+    }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 }));
   }
 
   async reserve(input: AiTaskExecutionChargeRequest) { return this.mutate({ charge: structuredClone(input) }, 'reserve'); }
