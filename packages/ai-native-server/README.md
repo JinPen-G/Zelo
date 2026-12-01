@@ -22,6 +22,8 @@
 
 计划／来源组只由原 strict 工厂发给两个原消费者的不透明参加者启用，私有登记核定原仓储实例和事务边界，任意同名方法、子类或请求布尔值均不生效。首尾分别调用原完整 scope／action／identity 权威，并核相同 scope、绑定及 Task；组内保留 Task／Run 所有权、状态、取消、修订、holder／fence、期限、计划 schema／hash 与原来源 receipt／request／parent／origin／额度上界校验，末次按当前时钟重验。原 planAuthority 使用同一 Native，所有数据完成出口复权后才交出，不保留跨读取授权。settle／accounting／recovery_time／settle_released_run 及装配了外部 controlResourceOrigin 的仓储在进入前继续原完整路径，不因查询失败切回旧路径。该参加者不开放一般 callback、业务／模型／金融调用或账写入，5 秒事务及原15秒计量不变。
 
+准备阶段使用单独的 strict 私有参加者，绑定原 preparation 实例、计划仓储与事务边界。begin 只有连续的执行资格／定义／来源读取按 work 目的进行首尾当前授权；没有提供定义时仍读取真实保存计划。admission 及后续 predecessor reconcile、marker、initialize、reserve 和关联更新保留原复权与写入边界。原 measure 在已持有的 writer Native 内，依次完成 settle 目的保存计划读取及其出口复权、work 目的来源读取及其出口复权，再调用原 admission；settle 使用 originalOnly，不替换为活跃计划准入。accounting／已释放原结果和外部来源参加者继续旧路径。读取失败不交出半成品、不回退，采样位置、ceil、原收据摘要、CAS 和提交后交付不变。诊断的 preparation_initial_read 只计最前一段纯读取，不代表整个 resources.begin 的成本。
+
 `public-tenant-task-authority` 在已锁定当前主体的 MySQL Native 上显式采用两组有限只读投影：canonical scope 与 Task 原归属、canonical scope 与原 action policy。两组各自保留 scope 前后身份解析，外层两轮动作复验及全部 lease 复验仍执行；原宿主 `assertTaskAction` 位于两组之间，不跨此调用复用 scope 或政策。LEFT JOIN 分别保留缺 scope、缺 Task、缺政策的原拒绝语义，原归属谓词、到期、JSON 权限和 revision 校验不变。普通 ORM／根读取及其他 scope 消费者保持原实现，查询失败不回退或缓存授权；此投影不改变事务、计时或原账。
 
 [已保存计划的资源政策读取](src/runtime/runner/persisted-plan-resource-policy.source.ts)仍先核原准备政策、再读取获权Task元数据，随后读取计划和原资源来源。宿主可显式提供 `actions.readMetadataInTransaction(taskId, tx)`，在同一原 strict 参加者中调用当前 `bound.actionOn(tx, taskId, 'read_metadata')`。原metadata仓储保留前后权限与绑定检查，空行或查询失败也先复权。只有原仓储登记此能力、准备和计划参加者齐备时，正式资源工厂才把这组读取及 ledger 的 `access→policy` 前置接入一个5秒 Native；不通过同名方法猜授权。缺件的旧宿主在装配时沿原根路径，已进入Native后的错误不能回退。

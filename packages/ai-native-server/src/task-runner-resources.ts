@@ -6,7 +6,7 @@ import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } fro
 import { AiTaskExecutionBudgetError, createPublicAiTaskResourceLedger, type AiTaskExecutionEvidenceSource,
   type AiTaskExecutionScopeSource } from './task-resource-ledger';
 import { TaskRunPlanRepository, originalTaskRunPlanObservation, type AiTaskControlResourceOrigin, type TaskRunPlanAuthority } from './runtime/runner/task-run-plan.repository';
-import { PrismaTaskRunPreparation } from './runtime/runner/prisma-task-run-preparation';
+import { bindOriginalPreparationObservation, PrismaTaskRunPreparation } from './runtime/runner/prisma-task-run-preparation';
 import { PrismaTaskRunOverhead } from './runtime/runner/prisma-task-run-overhead';
 import { PersistedPlanResourcePolicySource } from './runtime/runner/persisted-plan-resource-policy.source';
 import { PrismaTaskRunnerResourceSource, type AiTaskToolResourceCatalog,
@@ -42,6 +42,7 @@ export function createPublicAiTaskRunnerResources(input: {
   const plans = new TaskRunPlanRepository(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, true);
   const planObservation = originalTaskRunPlanObservation(plans, transactions);
   const preparation = new PrismaTaskRunPreparation(db, plans, planAuthority, wall, monotonic, controlResourceOrigin, true, input.diagnostic);
+  if (!controlResourceOrigin) bindOriginalPreparationObservation(preparation, plans, transactions);
   const overhead = new PrismaTaskRunOverhead(db, plans, wall, monotonic, true, input.diagnostic, planObservation);
   const effects = input.bindEffectEvidence(overhead.excludeToolActivity.bind(overhead));
   if (typeof effects?.read !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');

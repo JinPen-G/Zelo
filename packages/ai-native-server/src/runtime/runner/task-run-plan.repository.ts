@@ -42,11 +42,83 @@ export interface TaskRunPlanAuthority {
 export type AiTaskControlResourceOrigin = (key: { scopeId: string; taskId: string; runId: string;
   resourceOriginRunId: string }, tx?: Tx) => Promise<AiTaskRunnerPlan>;
 
+/** Original preparation lineage only. Authorization remains with the owning
+ * preparation/read participant; this helper opens no transaction or write. */
+export async function readOriginalPreparationOrigin(database: Pick<Db, 'aiRun' | 'aiTaskRunPlan' | 'aiTaskInputReceipt' | 'aiTaskInputRequest'>, authority: TaskRunPlanAuthority,
+  controlResourceOrigin: AiTaskControlResourceOrigin | undefined, nativeScope: boolean,
+  definition: AiTaskPreparationDefinition, lease: AiTaskRunnerLease, scopeId: string, transaction?: Tx) {
+    const native = nativeScope ? transaction : undefined, db = native ?? database;
+    const key = { scopeId, taskId: lease.taskId };
+    const run = await db.aiRun.findFirst({ where: { ...key, id: lease.runId } });
+    if (!run || run.id !== lease.runId || run.scopeId !== scopeId || run.taskId !== lease.taskId) throw denied();
+    const currentDefinition = run.id === definition.runId;
+    if (currentDefinition && run.inputReceiptId == null && run.resourceOriginRunId == null) {
+      if (run.sequence !== 1) throw denied();
+      return definition;
+    }
+    // A registered successor host may prepare a different formal action after
+    // clarification. Its current plan is not a new cumulative resource origin.
+    // Preserve the exact original answer/parent chain before accepting either.
+    const originId = run.resourceOriginRunId;
+    if (run.inputReceiptId == null && originId && run.sequence > 1 && controlResourceOrigin) {
+      if (run.actorKind !== 'USER' || (!currentDefinition && originId !== definition.runId)) throw denied();
+      const original = aiTaskRunPlanSchema.parse(await controlResourceOrigin({ ...key, runId: run.id,
+        resourceOriginRunId: originId }, native));
+      const saved = await db.aiTaskRunPlan.findUnique({ where: { scopeId_taskId_runId: { ...key, runId: originId } } });
+      if (!saved || saved.scopeId !== scopeId || saved.taskId !== lease.taskId || saved.runId !== originId
+        || original.taskId !== lease.taskId || original.runId !== originId
+        || saved.planHash !== requestFingerprint(saved.payload) || saved.planHash !== requestFingerprint(original)
+        || (currentDefinition ? typeof authority.authorizePreparation !== 'function'
+          || Object.entries(original.limits).some(([name, ceiling]) => definition.limits[name as keyof typeof definition.limits] > ceiling)
+          : requestFingerprint(original.steps) !== requestFingerprint(definition.steps)
+            || requestFingerprint(original.limits) !== requestFingerprint(definition.limits))) throw denied();
+      return original;
+    }
+    if (!run.inputReceiptId || !originId || run.sequence < 2
+      || (!currentDefinition && originId !== definition.runId)) throw denied();
+    const receipt = await db.aiTaskInputReceipt.findUnique({ where: { scopeId_taskId_id: { ...key, id: run.inputReceiptId } } });
+    const request = receipt && await db.aiTaskInputRequest.findUnique({ where: { scopeId_taskId_id: { ...key, id: receipt.requestId } } });
+    if (!receipt || receipt.id !== run.inputReceiptId || receipt.scopeId !== scopeId || receipt.taskId !== lease.taskId
+      || receipt.actorKind !== run.actorKind || receipt.actorId !== run.actorId || !receipt.consumedAt || !receipt.consumedTaskRevision
+      || !request || request.id !== receipt.requestId || request.scopeId !== scopeId || request.taskId !== lease.taskId
+      || request.status !== 'CONSUMED' || request.planHash !== receipt.planHash
+      || request.waitingTaskRevision + 1 !== receipt.consumedTaskRevision) throw denied();
+    const parent = await db.aiRun.findFirst({ where: { ...key, id: request.runId } });
+    const origin = await db.aiRun.findFirst({ where: { ...key, id: originId } });
+    if (!parent || parent.scopeId !== scopeId || parent.taskId !== lease.taskId || parent.id !== request.runId
+      || parent.sequence + 1 !== run.sequence || parent.status !== 'SUCCEEDED'
+      || (parent.resourceOriginRunId ?? parent.id) !== originId
+      || !origin || origin.id !== originId || origin.scopeId !== scopeId || origin.taskId !== lease.taskId
+      || origin.sequence !== 1 || origin.status !== 'SUCCEEDED' || origin.inputReceiptId != null || origin.resourceOriginRunId != null) throw denied();
+    const saved = await db.aiTaskRunPlan.findUnique({ where: { scopeId_taskId_runId: { ...key, runId: origin.id } } });
+    if (!saved || saved.scopeId !== scopeId || saved.taskId !== lease.taskId || saved.runId !== origin.id
+      || requestFingerprint(saved.payload) !== saved.planHash) throw denied();
+    const original = aiTaskRunPlanSchema.parse(saved.payload);
+    if (original.taskId !== definition.taskId || original.runId !== originId) throw denied();
+    if (currentDefinition) {
+      // Only a real preparation authorizer can admit an unpublished successor
+      // action. Its limits cannot exceed the original frozen plan; accounting
+      // below still uses that original plan's fingerprint and ceilings.
+      if (typeof authority.authorizePreparation !== 'function'
+        || Object.entries(original.limits).some(([name, ceiling]) => definition.limits[name as keyof typeof definition.limits] > ceiling)) throw denied();
+    } else if (requestFingerprint(original.steps) !== requestFingerprint(definition.steps)
+      || requestFingerprint(original.limits) !== requestFingerprint(definition.limits)) throw denied();
+    return original;
+}
+
 type PlanRead = (lease: AiTaskRunnerLease, native: Tx, task?: AiTaskRunnerTaskMetadata) => Promise<{
   scopeId: string; plan: AiTaskRunnerPlan; origin: AiTaskRunnerPlan;
 }>;
-const planReaders = new WeakMap<object, { boundary: object; read: PlanRead }>();
+type PreparationReads = {
+  start(lease: AiTaskRunnerLease, definition: AiTaskPreparationDefinition | undefined, native: Tx): Promise<{
+    scopeId: string; definition: AiTaskPreparationDefinition; origin: Awaited<ReturnType<typeof readOriginalPreparationOrigin>>;
+  }>;
+  plan(task: AiTaskRunnerTaskMetadata, lease: AiTaskRunnerLease, native: Tx): Promise<AiTaskRunnerPlan>;
+  origin(plan: AiTaskRunnerPlan, lease: AiTaskRunnerLease, native: Tx): Promise<AiTaskRunnerPlan>;
+};
+const planReaders = new WeakMap<object, { database: object; boundary: object; read: PlanRead; preparation: PreparationReads }>();
 const planReadTokens = new WeakMap<object, { repository: object; read: PlanRead }>();
+const preparationTokens = new WeakMap<object, { repository: object; participant: object; reads: PreparationReads }>();
 
 /** Only the strict factory issues an opaque participant for this exact original
  * repository. No method name, subclass, request flag or arbitrary callback opts in. */
@@ -63,6 +135,22 @@ export function consumeOriginalTaskRunPlanObservation(token: object, repository:
   return registered.read;
 }
 
+/** Internal factory handshake, separate from work-plan observations. The
+ * preparation module supplies its privately registered original instance. */
+export function originalTaskRunPreparationObservation(repository: object, boundary: object, participant: object, database: object): object | undefined {
+  const registered = planReaders.get(repository);
+  if (!registered || registered.database !== database || registered.boundary !== boundary || !isStrictAiTaskTransactionBoundary(boundary)) return undefined;
+  const token = Object.freeze({});
+  preparationTokens.set(token, { repository, participant, reads: registered.preparation });
+  return token;
+}
+export function consumeOriginalTaskRunPreparationObservation(token: object, repository: object, participant: object): PreparationReads {
+  const registered = preparationTokens.get(token);
+  if (!registered || registered.repository !== repository || registered.participant !== participant) throw unavailable();
+  preparationTokens.delete(token);
+  return registered.reads;
+}
+
 export class TaskRunPlanRepository<Database extends Db = Db> {
   constructor(protected readonly db: Database, private readonly scopes: AiTaskExecutionScopeSource,
     private readonly planAuthority: TaskRunPlanAuthority, protected readonly wall: () => Date,
@@ -76,7 +164,10 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     // An external control-origin callback retains the complete legacy route.
     if (new.target === TaskRunPlanRepository && nativeScope && !controlResourceOrigin
       && isStrictAiTaskTransactionBoundary(transactions))
-      planReaders.set(this, { boundary: transactions, read: this.readWorkPlan.bind(this) });
+      planReaders.set(this, { database: db, boundary: transactions, read: this.readWorkPlan.bind(this), preparation: Object.freeze({
+        start: this.readPreparationStart.bind(this), plan: this.readPreparationPlan.bind(this),
+        origin: this.readPreparationWorkOrigin.bind(this)
+      }) });
   }
 
   private authorize(plan: AiTaskRunnerPlan, lease: AiTaskRunnerLease, transaction?: Tx) {
@@ -167,6 +258,82 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
       || final.status !== current.status || final.cancelRequestedAt !== null) throw denied();
     await this.heldRows(native, lease, after);
     return { scopeId: before.scopeId, plan, origin };
+  }
+
+  private preparationNative(native: Tx) {
+    if (!this.nativeScope || !native || '$transaction' in native || this.controlResourceOrigin) throw denied();
+  }
+
+  private async preparationTask(native: Tx, lease: AiTaskRunnerLease,
+    access: Awaited<ReturnType<TaskRunPlanRepository['access']>>) {
+    const task = await native.aiTask.findFirst({ where: { AND: [access.taskWhere, { scopeId: access.scopeId }] },
+      select: { id: true, scopeId: true, revision: true, status: true, cancelRequestedAt: true } });
+    if (!task || task.id !== lease.taskId || task.scopeId !== access.scopeId
+      || !Number.isSafeInteger(task.revision) || task.revision < 1 || task.revision >= 0xffffffff) throw denied();
+    return task;
+  }
+
+  private async finishPreparationRead(native: Tx, lease: AiTaskRunnerLease, mode: 'work' | 'settle',
+    before: Awaited<ReturnType<TaskRunPlanRepository['access']>>,
+    task: Awaited<ReturnType<TaskRunPlanRepository['preparationTask']>>) {
+    const after = await this.access(lease, mode, native);
+    if (after.scopeId !== before.scopeId || after.bindingKey !== before.bindingKey) throw denied();
+    const current = await this.preparationTask(native, lease, after);
+    if (current.revision !== task.revision || current.status !== task.status
+      || current.cancelRequestedAt?.getTime() !== task.cancelRequestedAt?.getTime()) throw denied();
+    await this.heldRows(native, lease, after, false, mode);
+  }
+
+  /** Initial preparation facts only. Admission and every marker/budget writer
+   * occur after this group's exit authority; no authorization leaves the group. */
+  private async readPreparationStart(leaseValue: AiTaskRunnerLease, provided: AiTaskPreparationDefinition | undefined, native: Tx) {
+    const lease = structuredClone(leaseValue);
+    this.preparationNative(native);
+    const before = await this.access(lease, 'work', native);
+    const task = await this.preparationTask(native, lease, before);
+    if (task.status !== 'RUNNING' || task.cancelRequestedAt !== null) throw denied();
+    await this.heldRows(native, lease, before);
+    let definition = provided && structuredClone(provided);
+    if (!definition) {
+      const saved = await this.currentPlan(native, lease, before.scopeId, false, native);
+      await this.heldRows(native, lease, before);
+      const plan = { ...saved, taskRevision: task.revision };
+      const origin = await this.originRows(plan, lease, before, native, () => this.heldRows(native, lease, before), native);
+      definition = { taskId: origin.taskId, runId: origin.runId, steps: structuredClone(origin.steps), limits: structuredClone(origin.limits),
+        bindingHash: requestFingerprint({ version: 'existing-plan-preparation-1', plan: requestFingerprint(origin) }) };
+    }
+    if (definition.taskId !== lease.taskId) throw denied();
+    const origin = await readOriginalPreparationOrigin(this.db, this.planAuthority, undefined, true,
+      definition, lease, before.scopeId, native);
+    await this.finishPreparationRead(native, lease, 'work', before, task);
+    return { scopeId: before.scopeId, definition, origin };
+  }
+
+  /** The measurement's saved-plan read retains settle/originalOnly. It never
+   * substitutes current work admission for original accounting evidence. */
+  private async readPreparationPlan(value: AiTaskRunnerTaskMetadata, leaseValue: AiTaskRunnerLease, native: Tx) {
+    const task = structuredClone(value), lease = structuredClone(leaseValue);
+    this.preparationNative(native);
+    const before = await this.access(lease, 'settle', native);
+    await this.heldRows(native, lease, before, false, 'settle');
+    const current = await this.preparationTask(native, lease, before);
+    if (current.id !== task.taskId || current.revision !== task.revision) throw denied();
+    const plan = await this.currentPlan(native, lease, before.scopeId, true, native);
+    if (plan.taskId !== task.taskId) throw denied();
+    await this.finishPreparationRead(native, lease, 'settle', before, current);
+    return { ...plan, taskRevision: task.revision };
+  }
+
+  /** Separate work-purpose lineage read, after settle has completed. This does
+   * not reuse its authorization and does not call admission or a writer. */
+  private async readPreparationWorkOrigin(value: AiTaskRunnerPlan, leaseValue: AiTaskRunnerLease, native: Tx) {
+    const plan = aiTaskRunPlanSchema.parse(structuredClone(value)), lease = structuredClone(leaseValue);
+    this.preparationNative(native);
+    const before = await this.access(lease, 'work', native);
+    const task = await this.preparationTask(native, lease, before);
+    const origin = await this.originRows(plan, lease, before, native, () => this.heldRows(native, lease, before), native);
+    await this.finishPreparationRead(native, lease, 'work', before, task);
+    return origin;
   }
 
   protected async locked<T>(lease: AiTaskRunnerLease,
