@@ -10,7 +10,7 @@ import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts"
 import { useBusinessRequest, useBusinessReferenceKey, saveBusinessDownload, isBusinessRejection } from "./client";
 import { businessValueLabel } from "./BusinessFields";
 import { BusinessQueryEditor } from "./BusinessQueryEditor";
-import { businessBatchId, validBusinessBatch, useBusinessOperation } from "./operation-reference";
+import { businessBatchId, validBusinessBatch, useBusinessOperation, type BusinessOperationScope } from "./operation-reference";
 
 export interface BusinessPageRoutes { list: string; create: string; detail: string; fields: string; transfer: string }
 export function useBusinessNavigation() {
@@ -32,6 +32,7 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
   const batchOperation = useBusinessOperation(batchStorage, validBusinessBatch), exportOperation = useBusinessOperation(exportStorage);
   const batchId = batchOperation.reference ? businessBatchId(batchOperation.reference) : undefined, exportId = exportOperation.reference;
   const [confirmedExport, setConfirmedExport] = useState<string>(), [format, setFormat] = useState<"csv" | "xlsx">("csv"), [showMentions, setShowMentions] = useState(false);
+  const [unavailableExport, setUnavailableExport] = useState<{ id: string; reason: "expired" | "conflict" }>();
   const description = useQuery({ queryKey: [...queryKey, "describe"], queryFn: ({ signal }) => call<BusinessDescriptor>("describe", {}, signal) });
   const descriptor = description.data;
   const listKey = [...queryKey, "query", query];
@@ -47,6 +48,19 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
     return field ? [{ key: id, title: field.label, render: (_: unknown, row: BusinessRecord) => businessValueLabel(field, row.values[id]) }] : [];
   });
   columns.push({ key: "actions", title: "操作", render: (_: unknown, row: BusinessRecord) => <Button onClick={() => navigate(routes.detail, row.id)}>查看详情</Button> });
+  const downloadExport = async (scope: BusinessOperationScope, id: string) => {
+    await scope.accept(id, () => {}); scope.assertCurrent();
+    let download: { filename: string; content: string };
+    try { download = await call("download-export", { id, format }); }
+    catch (failure) {
+      const response = (failure as { response?: { status?: number; data?: { code?: string } } })?.response, code = response?.data?.code;
+      // 原下载先核本人导出存在；这两种409证明不能再交付，不代表下载成功，也不自动释放。
+      if (response?.status === 409 && (code === "expired" || code === "conflict"))
+        await scope.accept(id, () => setUnavailableExport({ id, reason: code }));
+      throw failure;
+    }
+    await scope.accept(id, () => { saveBusinessDownload(download); setConfirmedExport(id); setUnavailableExport(undefined); });
+  };
   const exportRows = () => exportOperation.run(async scope => {
     const operationId = crypto.randomUUID(); await scope.claim(operationId); scope.assertCurrent();
     let result: { id: string };
@@ -59,9 +73,7 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
       throw failure;
     }
     if (result.id !== operationId) throw new Error("原导出与请求不一致");
-    scope.assertCurrent();
-    const download = await call<{ filename: string; content: string }>("download-export", { id: operationId, format });
-    await scope.accept(operationId, () => { saveBusinessDownload(download); setConfirmedExport(operationId); });
+    await downloadExport(scope, operationId);
   });
   return <CorePage actions={create ? [{ id: "create", kind: "navigate", label: create.label, emphasis: "primary", permissions: actionPermissions(create.permission),
     to: { coreId: host.page.coreId, pageId: routes.create } }] : []}>
@@ -71,14 +83,13 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
         {(batchOperation.unavailable || exportOperation.unavailable) && <Alert type="warning" title="原批次存储或安全锁尚不可用，暂不能提交" />}
         {[batchOperation.error, exportOperation.error].filter(Boolean).map((failure, index) => <Alert key={index} type="error" title={failure instanceof Error ? failure.message : "原操作未完成"} />)}
         {batchId && <Alert type="info" title="原批次引用，先读取原结果" description={batchId} action={<Button onClick={() => navigate(routes.transfer)}>查看并确认原批次</Button>} />}
-        {exportId && <Alert type="info" title="原导出引用" description={exportId} action={<Space wrap>
-          <ActionButton label="读取并下载原导出" intent="download" disabled={exportOperation.busy} onAction={() => exportOperation.run(async scope => {
-            await scope.accept(exportId, () => {}); scope.assertCurrent();
-            const download = await call<{ filename: string; content: string }>("download-export", { id: exportId, format });
-            await scope.accept(exportId, () => { saveBusinessDownload(download); setConfirmedExport(exportId); });
-          })} />
-          <ActionButton label="结束此导出" disabled={exportOperation.busy || confirmedExport !== exportId} onAction={() => exportOperation.run(async scope => {
-            await scope.release(exportId, () => setConfirmedExport(undefined));
+        {exportId && <Alert type="info" title="原导出引用" description={unavailableExport?.id === exportId
+          ? `${exportId}：${unavailableExport.reason === "expired" ? "原导出已到期" : "字段版本已变化"}，不能再交付。可结束本机引用，服务端记录仍保留。` : exportId} action={<Space wrap>
+          <ActionButton label="读取并下载原导出" intent="download" disabled={exportOperation.busy}
+            onAction={() => exportOperation.run(scope => downloadExport(scope, exportId))} />
+          <ActionButton label="结束此导出" disabled={exportOperation.busy || confirmedExport !== exportId && unavailableExport?.id !== exportId} onAction={() => exportOperation.run(async scope => {
+            if (confirmedExport !== exportId && unavailableExport?.id !== exportId) throw new Error("请先核对原导出结果");
+            await scope.release(exportId, () => { setConfirmedExport(undefined); setUnavailableExport(undefined); });
           })} /></Space>} />}
         <Space wrap><Select aria-label="已保存视图" placeholder="选择个人或共享视图" value={viewId} allowClear
           options={views.data?.map(view => ({ value: view.id, label: `${view.name}${view.status === "repair_required" ? "（需要修复）" : ""}` }))}

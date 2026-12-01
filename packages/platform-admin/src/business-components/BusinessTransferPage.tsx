@@ -30,9 +30,19 @@ export function BusinessTransferPage({ objectType, routes }: { objectType: strin
     await scope.accept(expected, () => { setBatch({ reference: expected, batch: result }); setId(result.id); setUnknown(false); setError(undefined); });
   };
   const read = () => operation.run(async scope => {
-    const reference = operation.reference ?? id;
-    await scope.adopt(reference); scope.assertCurrent();
-    await accept(scope, reference, await call<Batch>("read-batch", { id: businessBatchId(reference) }));
+    const existing = operation.reference, reference = existing ?? JSON.stringify({ id, attempt: crypto.randomUUID() });
+    // claim在锁内证明本次从空引用登记；唯一attempt区分另一标签随后查询的同一个批次ID。
+    if (existing) await scope.accept(existing, () => {}); else await scope.claim(reference);
+    scope.assertCurrent();
+    let result: Batch;
+    try { result = await call<Batch>("read-batch", { id: businessBatchId(reference) }); }
+    catch (failure) {
+      const response = (failure as { response?: { status?: number; data?: { code?: string } } })?.response;
+      if (!existing && response?.status === 404 && response.data?.code === "not_found")
+        await scope.release(reference, () => { setBatch(undefined); setUnknown(false); });
+      throw failure;
+    }
+    await accept(scope, reference, result);
   });
   const run = (expected: string, work: () => Promise<Batch>) => operation.run(async scope => {
     // 本机attempt只让其他标签丢弃旧批次观察；服务端仍接收原批次及原行操作键。
