@@ -66,7 +66,8 @@ export class PersistedPlanResourcePolicySource implements AiTaskExecutionPolicyS
     const observedLease = { ...lease, expiresAt: '' };
     const observe = async (native?: Prisma.TransactionClient) => {
       // Preparation and metadata retain their own authority and original order.
-      // Only this following work-purpose plan/origin group uses the opaque port.
+      // Work and the original empty-deadline accounting projection have
+      // independent ports. Neither carries authority from preparation/metadata.
       const reader = reconciliation
         ? !('purpose' in lease && lease.purpose === 'recovery_only') ? this.accountingPlan : undefined
         : this.workPlan;
