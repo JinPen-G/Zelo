@@ -1,7 +1,7 @@
 /** Bind public tenant Tasks to the same signed request and Native principal.
  * The host must register real scene/source, entitlement and publication gates. */
 import { randomUUID } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { PlatformAuthService, PlatformPrincipalAuthority } from '@rental-os/platform-server';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
@@ -11,7 +11,8 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { captureAiRequestBinding } from './request-binding';
 import { isAiStepExecutionContext } from './execution-context-validation';
 import { AiTaskRepositoryError } from './task-errors';
-import type { AiTaskTransactionAuthority, AiTaskTransactionReference } from './task-transactions';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary,
+  type AiTaskTransactionAuthority, type AiTaskTransactionReference } from './task-transactions';
 import { aiTaskAccessFromContext, assertOriginalTaskRecoveryLease, type AiTaskRepositoryOperation } from './runtime/task-persistence.repository';
 import type { AiTaskExecutionScopeSource } from './task-resource-ledger';
 import { isRecoveryTimeLease } from './runtime/runner/task-execution-budget.repository';
@@ -22,6 +23,17 @@ type Tx = Prisma.TransactionClient;
 type Action = AiTaskRepositoryOperation;
 type TenantIdentity = Pick<Tx, 'aiScope' | 'aiTask' | 'aiRun' | 'aiTaskActionPolicy' | '$queryRaw'>;
 type Permission = (operation: Action) => string | undefined;
+const effectAuthorities = new WeakMap<object, { db: object; actions: object; execution: object; transactions: object;
+  actionOn(tx: Tx, taskId: string): Promise<AiExecutionContext> }>();
+
+/** Internal factory handshake for two bounded effect reads. The token grants no
+ * cached identity; every use enters the original bound transition_task action. */
+export function consumePublicTenantEffectAuthority(token: object, db: object, actions: object, execution: object, transactions: object) {
+  const registered = effectAuthorities.get(token);
+  if (!registered || registered.db !== db || registered.actions !== actions || registered.execution !== execution
+    || registered.transactions !== transactions) throw denied();
+  return registered.actionOn;
+}
 const bearer = z.string().max(8192).regex(/^Bearer [A-Za-z0-9._~+/-]+=*$/u);
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -181,8 +193,30 @@ export function createPublicTenantTaskAuthority(input: {
         if (!held) throw denied();
         return held.resolve(taskId, operation);
       };
+      const measuredEffects = (database: Pick<PrismaClient, '$transaction'>, boundary: AiTaskTransactionBoundary<Tx>,
+        rootObservation: { isolationLevel: Prisma.TransactionIsolationLevel; maxWait: number; timeout: number }) => {
+        active();
+        if (database !== (db as object) || !isStrictAiTaskTransactionBoundary(boundary) || !rootObservation
+          || !['ReadUncommitted', 'ReadCommitted', 'RepeatableRead', 'Serializable'].includes(rootObservation.isolationLevel)
+          || !Number.isSafeInteger(rootObservation.maxWait) || rootObservation.maxWait < 1
+          || !Number.isSafeInteger(rootObservation.timeout) || rootObservation.timeout < 1) throw denied();
+        const rootOptions = Object.freeze({ isolationLevel: rootObservation.isolationLevel,
+          maxWait: rootObservation.maxWait, timeout: rootObservation.timeout });
+        // These exact producers are branded together. A host's extra checks or
+        // another bound authority can never be replaced by this Native port.
+        const effectActions = Object.freeze({ resolve: (taskId: string, operation: Action) =>
+          boundary.withAiTaskTransactionAuthority(transaction, () => database.$transaction(tx =>
+            boundary.withAiTaskTransaction(tx, { kind: 'task_control', taskId }, () => actionOn(tx, taskId, operation)),
+          rootOptions)),
+          readMetadataInTransaction: (taskId: string, tx: Tx) => actionOn(tx, taskId, 'read_metadata') });
+        const execution = Object.freeze({ authorize: (taskId: string) => effectActions.resolve(taskId, 'transition_task') });
+        const authority = Object.freeze({});
+        effectAuthorities.set(authority, { db, actions: effectActions, execution, transactions: boundary,
+          actionOn: (tx, taskId) => { active(); return actionOn(tx, taskId, 'transition_task'); } });
+        return Object.freeze({ actions: effectActions, execution, authority });
+      };
       return Object.freeze({ identities, actions, transaction, principalOn, actionOn, readActionOn, assertCurrent: active,
-        resourceScopes: Object.freeze(resourceScopes), close: binding.close });
+        measuredEffects, resourceScopes: Object.freeze(resourceScopes), close: binding.close });
     } catch (error) { binding.close(); throw error; }
   } });
 }

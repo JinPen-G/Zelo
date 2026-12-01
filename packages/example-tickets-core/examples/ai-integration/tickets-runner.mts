@@ -17,6 +17,7 @@ import { createTicketsStartExecutor, createTicketsStartSource } from "./tickets-
 import { TicketsAiAuthority, TicketsAiSceneError, TicketsAiUnknownError, TICKETS_AI_TRANSACTION, type TicketsBoundAuthority } from "./tickets-authority.mjs";
 import type { createTicketsAiApprovals } from "./tickets-approval.mjs";
 import { createTicketsAiPlans, ticketsAiStep, ticketsAiAdmitsTool } from "./tickets-plan.mjs";
+import { TICKETS_START_TOOL } from "./tickets-start.mjs";
 
 type Tx = Prisma.TransactionClient;
 export { TicketsAiRunCommandSchema } from "@rental-os/example-tickets-core/ai-http";
@@ -63,9 +64,12 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
       { kind: "task_control", taskId, ...(purpose === "recovery_time" ? { operation: "claim_recovery_run" as const } : {}) },
       () => bound.resourceScopes.resolve(taskId, lease, purpose, tx)), TICKETS_AI_TRANSACTION));
   } };
+  const effectAuthority = bound.measuredEffects(db, transactions, TICKETS_AI_TRANSACTION);
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
-    planAuthority: plans.authority, actions: bound.actions, execution: { authorize: taskId => bound.actions.resolve(taskId, "transition_task") },
+    planAuthority: plans.authority, actions: effectAuthority.actions, execution: effectAuthority.execution,
     tools: observedExecutor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock,
+    nativeEffectReads: { authority: effectAuthority.authority, tools: [{ code: TICKETS_START_TOOL.code, version: TICKETS_START_TOOL.version }] },
+    ...(input.diagnostic ? { effectDiagnostic: event => report({ stage: 'effect_read', ...event }) } : {}),
     ...(input.diagnostic ? { diagnostic: event => report({ stage: 'run_time', ...event }) } : {}) });
   const releaseRun: typeof measured.tasks.releaseRun = !input.diagnostic ? measured.tasks.releaseRun : async value => {
     const at = performance.now(); let state = 'failed';
@@ -115,7 +119,9 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     } };
     const value = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value;
   } });
-  // Preserve the original effect wait and its signal. An interrupted capture may
+  // "capture" below measures the whole effects.execute port (step/registry and
+  // repository capture); effect_read.capture_enter marks the actual repository
+  // entry. Preserve the original effect wait and its signal. Interrupted capture may
   // leave no measurable tool interval; the later remaining() failure alone does
   // not identify whether the business callback ran or which port first failed.
   const effects = !input.diagnostic ? measured.effects : new Proxy(measured.effects, { get(target, key) {
