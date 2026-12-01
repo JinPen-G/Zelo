@@ -501,6 +501,8 @@ AI 等公共数据能力通过可省略的 `lock.dataCapabilities` 选择，单�
 
 Node 出口 `@rental-os/core-contracts/platform-data-package` 提供 `readPlatformDataCapabilityPackage(directory, release)` 和 `requirePlatformDataCapabilityFiles(files, release)`，只读取明确文件、校验整个归档与逐文件摘要，不执行包代码或 SQL。宿主兼容检查使用 `coreDeploymentHostVersions(lock)`，数据前置使用 `checkPlatformDataCapabilities(lock)`；缺选装能力仍按原 `manifest.requires` 兼容规则拒绝。
 
+两个读取入口对已展开的固定包使用同一归档核验。跨 Windows/Linux 读取时，仅兼容原确定性 gzip 头的 OS 字节 `10`/`3` 差异，文件集合、逐文件摘要及其余归档字节仍须匹配原发行。下载的压缩包始终由 `readCoreArchive` 按原完整字节 SHA-256 严格核验。
+
 `createCoreMigrationDeployment({ lock, platform, cores, dataCapabilities })` 中的能力字节 Map 必须与锁中所选集合完整一致，部署顺序为公共 → `core.*` → `platform-capability.*`。能力迁移用自身 ID 命名空间，保留原摘要与顺序；未选材料、缺包或摘要变化都会拒绝。只有所选数据所有者的真实物理观察和原执行账均就绪，才通过宿主数据门禁。[迁移组合](src/deployment.ts) · [原账观察](../core-host/README.md#读取原迁移账与实际结构)
 
 独立更新请求使用 `{ kind: "platform-capability", capabilityId, release }`，观察项位于 `dataCapabilities` 并包含必需的 `execution`。预检保留底座与其他 Core／能力，拒绝改写已发布迁移、同版本资料变造、降版、缺观察及unknown。[AI数据包示例](../ai-native-data/README.md#显式选装与独立更新)
