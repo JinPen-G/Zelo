@@ -94,7 +94,10 @@ export class BusinessComponentsService<Tx> {
       const extensions = await context.store.get<ExtensionValues>("values", row.id);
       priorValues = { ...row.values, ...extensions?.value.values };
     }
-    const errors = validateBusinessValues(definition.fields, input.values, definition.write, { partial: action.kind === "command" });
+    // 条件依赖原Tx当前受权事实；只将本次已获写权的字段叠加作when依据，原Core输入保持不变。
+    const conditionValues = Object.fromEntries(Object.entries(priorValues).filter(([id]) => definition.read.has(id)));
+    const errors = validateBusinessValues(definition.fields, input.values, definition.write,
+      { partial: action.kind === "command", current: conditionValues });
     if (Object.keys(errors).length) throw new BusinessComponentsError("invalid", "表单包含不可写、缺失或不适用的字段");
     if (action.kind !== "command") for (const field of definition.fields) {
       const values = { ...priorValues, ...input.values };
