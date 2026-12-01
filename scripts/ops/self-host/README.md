@@ -6,6 +6,44 @@
 
 部署时分别准备公开域名和可信 HTTPS 反向代理、明确的代理跳数、原邮件/文件配置、独立保管的加密密钥，以及单独的备份存储。健康检查只表达进程存活；安装账、文件可读、邮件可达、租户/成员授权和业务状态须分别核对。未配置邮件/对象存储不允许用假成功替代。网络或授权故障按原操作/结果读取，不能换 ID 重发。
 
+## 从零开始自部署
+
+先选择材料：已有正式 Release 时核原 Tag、完整提交和下载摘要；自行评估源码候选时，按[正式源码导出](../../../packages/core-contracts/README.md#单独取出底座源码)取得一个固定提交的零 Core 归档。根版本号、分支推送或源码导出成功均不表示已发布。本指南使用原命令，不提供未经核收的镜像或下载地址。软件许可见包内 `LICENSE` 和各保留第三方许可；模型、邮件及业务 Core 的服务和授权另行配置。
+
+以下在**零 Core 源码归档的解包根**执行，先通过受控进程环境提供 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`SEED_PLATFORM_PASSWORD`，值及规则见[公共 API 配置表](../../../apps/platform-api/README.md#默认零-core-的五步)。`.env.example` 仅作字段参考，不把模板密码用于部署，也不复制成会被 Prisma 隐式读取的 `.env`。完整 Git 检出的根包装器使用另一套 `ZELO_PLATFORM_*` 配置，不能混用两种根命令。
+
+```sh
+node scripts/ops/platform-doctor.cjs --profile platform --steps
+npm ci
+npm run db:generate
+npm run build
+node scripts/ops/platform-doctor-install.cjs status --profile platform
+```
+
+首次 doctor 缺依赖、Client 或构建产物会报告缺项；只运行到上一步不会写数据库。`status` 真正读取原账和物理状态，取得空库或兼容前缀的 `migrationApproval` 后，核准目标与迁移范围再继续：
+
+```sh
+node scripts/ops/platform-doctor-install.cjs migrate --profile platform --approve <本次migrationApproval>
+node scripts/ops/platform-doctor-install.cjs initialize --profile platform
+node scripts/ops/platform-doctor.cjs --profile platform --database --steps
+npm run dev
+```
+
+`npm run dev` 供首次验证，启动已构建 API 和 Vite 后台：API 默认3000、后台默认5176。用租户编码 `platform`、账号 `admin` 和本次提供的初始口令登录，先完成改密；重复初始化保留原口令。SaaS 管理员创建业务租户与首位管理员，后者用返回的一次性口令登录并改密。初始化不创建业务租户、Core 或默认模型；未知结果先读原状态，不能改密码后反复初始化。
+
+正式 Linux 运行沿[独立后端运行包](../../../apps/platform-api/README.md#独立后端运行包)制备 Docker 上下文，公共 Web 使用同次 `apps/platform-admin/dist` 并由受管 HTTPS 代理提供同源 `/api` 和 SPA 路由回退；不要把 Vite 开发服务作为生产入口。镜像构建、迁移、启动和验收分别办理，源码归档不附带已安装依赖、生成 Client 或业务数据库。
+
+| 下一步 | 原入口与实际边界 |
+| --- | --- |
+| Admin 与首次租户管理 | [后台使用](../../../apps/platform-admin/README.md#本地使用)；零 Core 可登录和管理公共设置，业务目录为空 |
+| Agent 与模型 | [公共 AI 选装](../../../apps/platform-api/README.md#选装公共-ai-管理)及[Web入口](../../../apps/platform-admin/README.md#选装公共-ai-管理)；未选装不挂工作中心，已选装但缺模型/权益/政策仍不可执行，切模式不调用模型 |
+| 业务 Core | [五步接入](../../../packages/core-contracts/README.md#五步快速接入)；固定标准包/部署锁/专属 Client，再核部署准入、租户授权、成员及对象范围，保存候选不是安装完成 |
+| MCP | [正式选装合同](../../../packages/mcp-server/README.md)；须由所选宿主装配 OAuth、当前授权、计量及工具，默认公共 API 和公共 AI 启动不自动开放 MCP |
+| 排错、备份与恢复 | 本文下方正式入口；诊断默认只读，恢复进独占空目标，外发保持关闭 |
+| 升级或发行接手 | [当前/候选及原结果](../../../apps/platform-api/README.md#单对象升级与中断接续)、[发行顺序](../deployment/README.md#自部署开源版发行接手)；先核兼容与可恢复备份，失应答不换键重做 |
+
+选装 AI、MCP、独立 Core 的准备器和源码不属于零 Core 包的依赖闭包；上述链接在发行包中指向相同固定源码。取得该固定完整检出及相容的正式材料后再执行所属准备命令，不能把当前源码中的可选入口误作已安装模块。公共模型以[所选 schema](../../../apps/platform-api/prisma/schema.prisma)为准，数据版本、迁移集合与摘要统一读取[数据计划](../../../apps/platform-api/src/platform-data.ts)；不要把下文历史演练的计数当成当前安装清单。
+
 ## 推荐操作顺序
 
 1. 固定正式源码/标准包、完整组合锁、Node与MySQL版本；按[公共宿主五步](../../../apps/platform-api/README.md#默认零-core-的五步)准备独立库和Client，显式迁移/初始化后运行状态诊断。生产运行包沿同文的“独立后端运行包”使用原Docker构建入口，不能把当前测试目录变成部署路径。

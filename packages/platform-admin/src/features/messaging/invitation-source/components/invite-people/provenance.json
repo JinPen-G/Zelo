@@ -36,8 +36,8 @@
   },
   "hostIntegration": {
     "host": "Rental OS tenant operator invitations",
-    "sourceDirectory": "D:/工作文件/uiarc-pro-archive/preview/src/components/invite-people",
-    "sourceManifest": "D:/工作文件/uiarc-pro-archive/preview/output/invite-people-20261115-source-manifest.json",
+    "sourceDirectory": "Owner-provided UIArc public-preview archive: preview/src/components/invite-people (archive-internal path)",
+    "sourceManifest": "Historical archive record: preview/output/invite-people-20261115-source-manifest.json (not included in this release package)",
     "sourceTreeSha256": "7c116b812eca1eb2c232028619a312ad0561fb85d42b3c653c039107624799df",
     "adaptations": [
       "Shared effective motion preference including CSS",

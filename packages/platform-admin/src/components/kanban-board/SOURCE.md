@@ -3,7 +3,7 @@
 Source: [UIArc Pro Kanban board](https://uiarc.dev/components/blocks/kanban-board).
 
 The owner authorized reuse of the complete local implementation from
-`D:/工作文件/uiarc-pro-archive/preview/src/components/kanban-board` on 2026-11-08.
+the owner-provided UIArc public-preview archive at its internal path `preview/src/components/kanban-board` on 2026-11-08.
 The fixed copies in `archive/` preserve that implementation and its provenance.
 They are the public compiled preview plus the archive's local adapters, not the
 protected original Pro TSX. No protected registry or token was accessed.
