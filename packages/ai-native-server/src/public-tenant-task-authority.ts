@@ -15,7 +15,8 @@ import type { AiTaskTransactionAuthority, AiTaskTransactionReference } from './t
 import { aiTaskAccessFromContext, assertOriginalTaskRecoveryLease, type AiTaskRepositoryOperation } from './runtime/task-persistence.repository';
 import type { AiTaskExecutionScopeSource } from './task-resource-ledger';
 import { isRecoveryTimeLease } from './runtime/runner/task-execution-budget.repository';
-import { createPublicTaskActionAuthority, createPublicTenantNativeTaskActionAuthority, type PublicTenantTaskContext as TenantContext } from './task-policy-authorization';
+import { createPublicTaskActionAuthority, createPublicTenantNativeTaskActionAuthority, readPublicTenantNativeResourceScope,
+  type PublicTenantTaskContext as TenantContext } from './task-policy-authorization';
 
 type Tx = Prisma.TransactionClient;
 type Action = AiTaskRepositoryOperation;
@@ -113,6 +114,16 @@ export function createPublicTenantTaskAuthority(input: {
         if (!authority) throw denied();
         const operation = purpose === 'write' ? 'transition_task' : purpose === 'read' ? 'read_metadata'
           : purpose === 'recovery_time' ? 'claim_recovery_run' : 'read_step_terminal';
+        if (tx && purpose !== 'recovery_time') {
+          // One complete action already checks two actual owner rows, both host
+          // gates/policies and final identity. Consume its exact scope result;
+          // do not wrap it in a second complete action or reuse it for a writer.
+          const observed = await readPublicTenantNativeResourceScope(authority, tx, taskId, operation, purpose);
+          active();
+          if (grants.get(tx) !== authority) throw denied();
+          const access = aiTaskAccessFromContext(observed.context, taskId, clock());
+          return { scopeId: observed.scopeId, bindingKey: access.bindingKey, taskWhere: access.where };
+        }
         const access = aiTaskAccessFromContext(await authority.resolve(taskId, operation), taskId, clock());
         const row = await reader.aiTask.findFirst({ where: access.where, select: { scopeId: true } });
         if (!row) throw denied();
