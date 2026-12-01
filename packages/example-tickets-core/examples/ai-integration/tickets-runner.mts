@@ -35,10 +35,25 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   let reports = 32;
   const report = (value: object) => { if (!input.diagnostic || reports-- < 1) return;
     try { input.diagnostic({ event: "tickets-ai-runner", ...value }); } catch {} };
+  const observeEffect = async <T,>(phase: string, signal: AbortSignal, invoke: () => Promise<T>): Promise<T> => {
+    const at = performance.now(); let state = 'returned', code: string | undefined;
+    try { return await invoke(); }
+    catch (error) {
+      state = 'failed';
+      const value = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      if (typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)) code = value;
+      throw error;
+    } finally { report({ stage: 'effect', phase, state, elapsedMs: Math.ceil(performance.now() - at),
+      signalAborted: signal.aborted, ...(code ? { code } : {}) }); }
+  };
   const once = <T,>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(bound.transaction, work);
   const plans = createTicketsAiPlans({ database: db, scene, bound, transactions });
   const executor = createTicketsStartExecutor({ database: db, transactions, authority: bound.transaction,
     source: createTicketsStartSource({ database: db, bound, clock: scene.clock }), approvals: approvals.approvals, tickets: scene.tickets });
+  const observedExecutor: typeof executor = !input.diagnostic ? executor : { async resolve(code, version) {
+    const tool = await executor.resolve(code, version);
+    return tool && { ...tool, execute: (command, signal) => observeEffect('business', signal, () => tool.execute(command, signal)) };
+  } };
   const scopes: AiTaskExecutionScopeSource = { resolve(taskId, lease, purpose, native) {
     if (native) return bound.resourceScopes.resolve(taskId, lease, purpose, native);
     // 原根观察会反复解析身份；把这一轮只读观察交给同一正式授权Native。
@@ -50,7 +65,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   } };
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
     planAuthority: plans.authority, actions: bound.actions, execution: { authorize: taskId => bound.actions.resolve(taskId, "transition_task") },
-    tools: executor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock,
+    tools: observedExecutor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock,
     ...(input.diagnostic ? { diagnostic: event => report({ stage: 'run_time', ...event }) } : {}) });
   const releaseRun: typeof measured.tasks.releaseRun = !input.diagnostic ? measured.tasks.releaseRun : async value => {
     const at = performance.now(); let state = 'failed';
@@ -100,7 +115,17 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     } };
     const value = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value;
   } });
-  const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects, resources, taskOutcome });
+  // Preserve the original effect wait and its signal. An interrupted capture may
+  // leave no measurable tool interval; the later remaining() failure alone does
+  // not identify whether the business callback ran or which port first failed.
+  const effects = !input.diagnostic ? measured.effects : new Proxy(measured.effects, { get(target, key) {
+    if (key === 'execute') return (...args: Parameters<typeof target.execute>) =>
+      observeEffect('capture', args[1], () => target.execute(...args));
+    if (key === 'readInterrupted') return (...args: Parameters<typeof target.readInterrupted>) =>
+      observeEffect('original_receipt', args[1], () => target.readInterrupted(...args));
+    const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects, resources, taskOutcome });
 
   async function original(value: unknown) {
     const command = TicketsAiRunCommandSchema.parse(value), context = await bound.actions.resolve(command.taskId, "read_step_terminal");

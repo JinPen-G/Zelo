@@ -168,6 +168,8 @@ OpenAPI从同一输入/输出schema投影，联合状态和仅null分支使用Op
 
 准备链结果不明时，服务端`TicketsAi`日志只记录固定阶段、有限错误码及该阶段/原准备区间的耗时，便于定位原租约、计量、计划或批准参加者；不记录输入、身份、SQL、堆栈或凭据。阶段诊断不证明回滚，HTTP仍返回原`AI_RESULT_UNKNOWN`，只能按原引用核对。根动作观察也进入一次原 Native 复权事务，身份与政策的每次复核共用该事务的结构观察；不跨事务缓存权限，不扩大原15秒准备额度。
 
+显式启用阶段诊断时，执行另区分原计量捕获、业务参加者和中断后的原收据读取，只报告返回/失败、耗时、原信号是否中断及有限错误码。捕获未完成时工具排除区间可能为零，后续`remaining`超额不能独自解释更早的失败；须连同原标记、业务原收据和资源账核对。观察不重试、不改变原等待期限或计时，也不输出异常正文。
+
 显式宿主见[可选AI装配](../../../../apps/example-tickets-api/src/ai-main.mts)及[运行说明](../../../../apps/example-tickets-api/README.md#可选工单ai宿主)。它与普通HTTP共用原Auth、Guard、数据库和生命周期；公共AI数据包须由同一部署锁固定，并在原事务中核迁移及物理状态。包构建/HTTP合同和宿主接线不等于真库、浏览器或完整A04通过。
 
 普通 HTTP 已提供 `GET /api/cores/example-tickets/tickets/:ticketId/ai-status`，单源schema和OpenAPI沿[工单HTTP](../../src/http.ts)。`createTicketsAiStatus({ service, builtin?, mcp? })` 接受宿主的真实只读状态参加者，并复用普通工单详情权限与返回前版本检查；`TicketsHttpModule.registerFactory` 的 `aiStatus` 注入该服务，缺省两条路线均明确 `unconfigured/host_not_selected`。这个默认值只说明尚未装配，不能作为完整AI验收。
