@@ -30,6 +30,8 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 
 事件含发生时间、稳定ID、对象revision及root/cause/depth。无序源不承诺全局顺序；object_sequence从1开始，按租户/Core/容器/对象/事件类型维护连续序号。迟到/断档不回退位置，实例转待处理。多个版本可静态共存；订阅版本不符保留引用等待处理，未登记的信封版本在交接入口拒绝。
 
+定时候选在原20项上限前排除非active租户，领取队列也在原32租户上限前排除非active租户；两者取得Tenant锁后仍复核当前状态和暂停标志。选中后冻结/失权的调度候选只回滚自身，继续其余候选，不推进失败计划游标。未知数据库、结构或提交错误在有限批次后返回脱敏失败；不会据此重试或把该项计作成功。可选worker每轮分别办理调度与已持久队列，即使调度失败仍让engine按自己的原权限领取/核原结果，整轮最多报告一次`automation_worker_unavailable`。原公平顺序、领取fence和已派发unknown只读恢复保持。
+
 ## 受权管理
 
 前缀`/api/platform/automation`，租户运营会话要求原system:integration:manage，SaaS不能代租户执行。管理前后复验原会话/账号/角色。发布者本人是明确委托人，worker逐次核其当前角色、Core、对象、批准。[HTTP清单](http.ts)和宿主`/api/openapi.json`提供同源输入和权限。
