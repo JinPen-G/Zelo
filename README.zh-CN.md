@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform Base](https://img.shields.io/github/v/release/JinPen-G/Zelo?label=Base&color=0F766E)](https://github.com/JinPen-G/Zelo/releases/latest)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933.svg)](package.json)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6.svg)](tsconfig.base.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6.svg)](package-lock.json)
 [![NestJS](https://img.shields.io/badge/NestJS-10-E0234E.svg)](apps/platform-api/README.md)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](apps/platform-admin/README.md)
 [![Prisma](https://img.shields.io/badge/Prisma-5.22-2D3748.svg)](apps/platform-api/README.md)
@@ -71,7 +71,7 @@
 
 ### 互通数据，但绝不僭越数据主权
 
-1. **零行业入侵**：底座只维护 58 个通用平台模型与 17 份基础迁移；每个 Core 自治其 MySQL 表、SQL 迁移、计价/库存规则与写入权威，底座绝不替 Core 改写或重算业务事实。
+1. **零行业入侵**：底座只维护通用平台模型与迁移，当前清单以[公共 schema](apps/platform-api/prisma/schema.prisma)和[公共数据计划](apps/platform-api/src/platform-data.ts)为准；每个 Core 自治其 MySQL 表、SQL 迁移、计价/库存规则与写入权威，底座绝不替 Core 改写或重算业务事实。
 2. **统一引用，但“引用 ≠ 权限”**：底座通过 [`CoreObjectReference`](packages/core-contracts/src/reference.ts) 统一跨 Core 对象定位，但每次跨 Core 读取或触发动作都实时复核**源 Core 与目标 Core 双侧的成员、对象及字段 ACL**，源侧撤权即止。
 3. **同事务交接 + 幂等原收据**：依托底座内置的[可靠事件与自动化引擎](packages/platform-server/src/modules/automation/README.md)（`/events`、`/automation`），源 Core 在原事务内交接最小受权事实，目标 Core 按固定幂等键执行自身原动作并留存收据，结果不明时只查原收据、绝不盲目重发。
 4. **独立升级与受控 AI**：底座与每个 Core 各自独立升级和回退；AI Native / MCP 完全可选，跨 Core 编排全程受当前操作人真实权限、审批门禁与预算单账约束。
@@ -101,7 +101,7 @@ flowchart TD
         Console[公共外壳 / 订阅 / 集成 / 业务构件] --> CoreHost
         Collab[跨 Core 对象引用 · 可靠事件 & 自动化总线] --> CoreHost
         AI[可选 AI Native Runtime / Model Gateway / MCP] --> CoreHost
-        Data[公共平台数据层 · 58 模型 / 17 迁移]
+        Data[公共平台数据层 · 通用模型 / 版本化迁移]
     end
     CoreHost <-->|受权事实、对象引用与原收据| Rental[Rental Core · 租赁]
     CoreHost <-->|受权事实、对象引用与原收据| CRM[CRM Core · 客户经营]
@@ -160,7 +160,7 @@ npm run dev
 npm run build -w @rental-os/core-contracts
 node packages/core-contracts/dist/capabilities.js --query SaveButton --json          # 查底座已有组件/页面/API
 node packages/core-contracts/dist/check.js <Core目录> --host <宿主版本JSON> --json    # 校验标准 Core 包合规
-npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nativark --commit <完整SHA> --out zelo-platform.tgz
+npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zelo --commit <完整SHA> --out zelo-platform.tgz
 ```
 
 > **生态发现与商业化**：公开 Core 仓库打上 GitHub Topic **`zelo-core`** 并在 Release 附 `.tgz` 产物，全球 Zelo 实例即可在 `/platform/core-packages` 在线发现并核验安装。底座采用宽松的 **[MIT License](LICENSE)**——你可以自由开源基础 Core，也可以采用 **Open-Core** 售卖增值插件/多端/行业连接器，或发行独立商业 Core，并与其他社区 Core 在同一 Zelo OS 中组合交付。
@@ -169,7 +169,7 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nat
 
 ## 模块与示例导读
 
-技术栈：**TypeScript 5.6 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4**（npm workspaces）。
+技术栈：**TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4**（npm workspaces）。
 
 | 分类 | 路径 / 仓库 | 说明与文档入口 |
 | --- | --- | --- |

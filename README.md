@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform Base](https://img.shields.io/github/v/release/JinPen-G/Zelo?label=Base&color=0F766E)](https://github.com/JinPen-G/Zelo/releases/latest)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933.svg)](package.json)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6.svg)](tsconfig.base.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6.svg)](package-lock.json)
 [![NestJS](https://img.shields.io/badge/NestJS-10-E0234E.svg)](apps/platform-api/README.md)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](apps/platform-admin/README.md)
 [![Prisma](https://img.shields.io/badge/Prisma-5.22-2D3748.svg)](apps/platform-api/README.md)
@@ -71,7 +71,7 @@ Enterprise software has been stuck between **rigid monolithic ERPs** (tangled sc
 
 ### Interoperable Data Without Data Trespassing
 
-1. **Zero Industry Intrusion**: The base maintains 58 industry-agnostic platform models and 17 base migrations. Each Core owns its own MySQL tables, raw SQL migrations, pricing/stock logic, and write authority—the base never creates industry tables or mutates Core facts behind its back.
+1. **Zero Industry Intrusion**: The base maintains industry-agnostic models in the [public schema](apps/platform-api/prisma/schema.prisma) and migrations in the [public data plan](apps/platform-api/src/platform-data.ts). Each Core owns its own MySQL tables, raw SQL migrations, pricing/stock logic, and write authority—the base never creates industry tables or mutates Core facts behind its back.
 2. **Canonical References Where Reference ≠ Authority**: [`CoreObjectReference`](packages/core-contracts/src/reference.ts) gives Cores a uniform way to point at objects across domains, but every cross-Core read or action re-verifies live membership, Core grants, and object/field ACLs on **both source and target Cores**. Source revocation stops downstream reads immediately.
 3. **Transactional Fact Handoff & Original Receipts**: Powered by the built-in [Reliable Events & Automation Engine](packages/platform-server/src/modules/automation/README.md) (`/events`, `/automation`), a source Core hands off minimal authorized facts inside its original transaction; target Cores run idempotent actions and persist original receipts—`unknown` states always reconcile by original receipt, never blind retries.
 4. **Independent Upgrades & Opt-In AI**: Base and Cores upgrade and roll back independently. AI Native and MCP are strictly opt-in; cross-Core agent orchestration enforces live multi-Core permissions, approval gates, and a single budget ledger.
@@ -101,7 +101,7 @@ flowchart TD
         Console[Admin Shell / Subscriptions / Integrations / Business Components] --> CoreHost
         Collab[Cross-Core Object Ref · Reliable Events & Automation Bus] --> CoreHost
         AI[Optional AI Native Runtime / Model Gateway / MCP] --> CoreHost
-        Data[Platform Data Layer · 58 Models / 17 Migrations]
+        Data[Platform Data Layer · Public Schema / Versioned Migrations]
     end
     CoreHost <-->|Authorized facts, references & original receipts| Rental[Rental Core · Rental]
     CoreHost <-->|Authorized facts, references & original receipts| CRM[CRM Core · Customer Ops]
@@ -162,7 +162,7 @@ Attach a new vertical Core without modifying base source code—follow the [5-St
 npm run build -w @rental-os/core-contracts
 node packages/core-contracts/dist/capabilities.js --query SaveButton --json          # Index live base components/pages/APIs
 node packages/core-contracts/dist/check.js <core-dir> --host <host-json> --json      # Verify Core package compliance
-npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nativark --commit <full-sha> --out zelo-platform.tgz
+npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zelo --commit <full-sha> --out zelo-platform.tgz
 ```
 
 > **Discovery & Commercialization**: Add GitHub Topic **`zelo-core`** and attach your `.tgz` artifact to a Release to appear automatically in `/platform/core-packages` on any Zelo deployment. Because the base is **[MIT-licensed](LICENSE)**, you control your Core's license and business model—open-source, **Open-Core** with paid add-ons/clients/connectors, or standalone commercial Cores that compose cleanly with other community Cores on Zelo OS.
@@ -171,7 +171,7 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Nat
 
 ## Modules & Examples
 
-Stack: **TypeScript 5.6 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4** (npm workspaces).
+Stack: **TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4** (npm workspaces).
 
 | Category | Path / Repository | Purpose & Docs |
 | --- | --- | --- |
