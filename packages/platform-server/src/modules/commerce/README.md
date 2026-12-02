@@ -90,7 +90,7 @@ await runtime.usage.serviceIdentity(originalTransaction, {
 5. 原付款 `prepared` 可由原发起人显式 `/dispatch` 或 `/cancel-prepared`；`dispatching/unknown` 仅 `/query` 官方原对象。原渠道已到账而权限、期限或版本变化时为 `paid_pending_review`，经营者通过新预览 `/resolve` 或原账全退后关闭，原报价与付款不会被覆盖。
 6. 退款从原付款发起独立稳定操作。人工退款显式核原凭据；Stripe 退款只查询原对象，unknown仍占退款额度。`refund-result` 保留同键恢复。退款政策 v1 不自动停用原订阅，订阅变更需另行明确处理。
 
-Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/退款对象；重复通知去重，乱序只触发原查询。备份恢复须先停邮件/付款派发与 webhook，核恢复点之后的已知外部结果；旧 `dispatching/unknown` 不得重建操作，不能仅因库快照中缺行就断言未支付。
+Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/退款对象；重复通知去重，乱序只触发原查询。首次恢复未知结果也须核对正式渠道查询返回的对象与验签事件一致。同一已绑定渠道对象的旧处理中观察晚到时保留已记录终态，冲突终态或对象不符仍要求原账核对。备份恢复须先停邮件/付款派发与 webhook，核恢复点之后的已知外部结果；旧 `dispatching/unknown` 不得重建操作，不能仅因库快照中缺行就断言未支付。
 
 ## 数据与候选兼容
 
