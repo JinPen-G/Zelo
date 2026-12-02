@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { BUSINESS_LIMITS, BatchConfirmationSchema, BulkPreviewSchema, BusinessComponentsError, BusinessIdSchema, BusinessQuerySchema,
-  ImportPreviewSchema, validateBusinessQuery, type BusinessActionInput, type BusinessQuery, type BusinessRecord, type BusinessRowOutcome } from "@rental-os/core-contracts/business-components";
+  ImportPreviewSchema, type BusinessActionInput, type BusinessQuery, type BusinessRecord, type BusinessRowOutcome } from "@rental-os/core-contracts/business-components";
 import { BusinessComponentsService, businessDigest } from "./service";
 import type { BusinessState, BusinessTransaction } from "./ports";
 import { cellValue, csvText, parseTransfer, xlsxBytes } from "./transfer-codec";
@@ -219,7 +219,7 @@ export class BusinessTransferService<Tx> {
     return this.business.run(principal, async context => {
       context.access.require(this.business.object.permissions.transfer);
       const definition = await this.business.definition(context), columns = parsed.query.columns ?? this.business.object.defaultColumns;
-      validateBusinessQuery({ ...parsed.query, columns }, definition.fields, definition.export);
+      this.business.validateQuery({ ...parsed.query, columns }, definition, definition.export);
       const previous = await context.store.get<ExportState>("export", parsed.operationId);
       if (previous) throw new BusinessComponentsError("conflict", "导出键已存在，请读取原导出");
       let records: BusinessRecord[] = [];
@@ -253,7 +253,7 @@ export class BusinessTransferService<Tx> {
       if (item.value.redacted || item.value.expiresAt <= this.clock().toISOString()) throw new BusinessComponentsError("expired", "导出已到期");
       const definition = await this.business.definition(context);
       if (definition.revision !== item.value.definitionRevision) throw new BusinessComponentsError("conflict", "字段版本已变化，请重新生成受权导出");
-      validateBusinessQuery({ ...item.value.query, columns: item.value.columns }, definition.fields, definition.export);
+      this.business.validateQuery({ ...item.value.query, columns: item.value.columns }, definition, definition.export);
       for (const row of item.value.rows) await this.business.port.get(context.native, context.access, row.id);
       const rows = [item.value.columns, ...item.value.rows.map(row => item.value.columns.map(id => row.values[id] ?? null))];
       return { filename: `${this.business.object.id}.${format}`, cutoff: item.value.cutoff,

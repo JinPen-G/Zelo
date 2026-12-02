@@ -40,10 +40,12 @@ function dependencyCheck(profile = 'platform', repair = false) {
   const modules = path.join(root, 'node_modules');
   if (!fs.existsSync(modules)) throw Error('缺少本树依赖；请先按 README 安装锁定依赖。启动脚本不会下载或清空 node_modules。');
   localPath(modules);
+  const declaredWorkspaces = new Set(json(path.join(root, 'package.json')).workspaces);
   const workspaces = new Map();
   for (const [key, value] of Object.entries(lock.packages)) {
     if (!value.link || !key.startsWith('node_modules/')) continue;
-    if (!/^(?:apps|packages)\/[^/]+$/u.test(value.resolved ?? '')) throw Error('锁文件 workspace 路径不属于本树：' + key);
+    if (!/^(?:apps|packages|templates\/platform-clients)\/[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(value.resolved ?? '')
+        || !declaredWorkspaces.has(value.resolved)) throw Error('锁文件 workspace 路径不属于本树：' + key);
     const name = key.slice('node_modules/'.length);
     workspaces.set(name, { relative: value.resolved, target: path.join(root, key) });
   }

@@ -250,6 +250,8 @@ npm run start -w @rental-os/platform-api
 
 上面列的是直接 workspace 原入口；新装需要先观察和确认迁移时，按[显式安装与真实就绪](#显式安装与真实就绪)用 `status → migrate --approve → initialize` 代替直接迁移/初始化两行。两条路径操作同一原迁移账和初始化服务，选择一条执行；不在结果未知时交替重跑。完整 Git 根的 `db:*`/`dev` 包装器使用回环 `ZELO_PLATFORM_DATABASE_URL`，零 Core 归档根则投影成上面的 `DATABASE_URL` workspace 命令，来源以该根 `package.json` 为准。
 
+完整 Git 根的本地依赖预检接受根清单已登记的 `apps/*`、`packages/*` 与 `templates/platform-clients/*` workspace；只核启动所需的依赖闭包，仍拒绝未登记路径、跨工作树或错误的现有链接。
+
 ## 选装公共 AI 管理
 
 ### 工单 AI 运行材料

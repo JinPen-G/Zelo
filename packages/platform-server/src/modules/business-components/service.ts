@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ActionInputSchema, BUSINESS_LIMITS, BusinessComponentsError, BusinessIdSchema, BusinessObjectSchema, BusinessQuerySchema,
   BusinessRevisionSchema, BusinessValuesSchema, BusinessViewSchema, ExtensionDefinitionSchema,
   validateBusinessQuery, validateBusinessValue, validateBusinessValues,
-  type BusinessField, type BusinessObject, type BusinessRecord, type BusinessValues, type BusinessView } from "@rental-os/core-contracts/business-components";
+  type BusinessField, type BusinessObject, type BusinessQuery, type BusinessRecord, type BusinessValues, type BusinessView } from "@rental-os/core-contracts/business-components";
 import type { BusinessAccess, BusinessExecution, BusinessObjectPort, BusinessState, BusinessTransaction } from "./ports";
 
 export function businessDigest(value: unknown): string {
@@ -62,12 +62,16 @@ export class BusinessComponentsService<Tx> {
     return { id: record.id, revision: record.revision, definitionRevision: definition.revision, extensionRevision: extensions?.revision ?? 0,
       values: Object.fromEntries(Object.entries(values).filter(([id]) => definition.read.has(id))) };
   }
+  validateQuery(query: BusinessQuery, definition: EffectiveDefinition, columns: ReadonlySet<string> = definition.read): void {
+    // 筛选和排序始终核查询权；显示或导出列各核自己的权限，不能互相替代。
+    validateBusinessQuery({ ...query, columns: undefined }, definition.fields, definition.query);
+    validateBusinessQuery({ ...query, filter: undefined, sort: [] }, definition.fields, columns);
+  }
   list(principal: CorePrincipal, input: unknown) {
     const query = BusinessQuerySchema.parse(input);
     return this.run(principal, async context => {
       const definition = await this.definition(context);
-      validateBusinessQuery({ ...query, columns: undefined }, definition.fields, definition.query);
-      validateBusinessQuery({ ...query, filter: undefined, sort: [] }, definition.fields, definition.read);
+      this.validateQuery(query, definition);
       const page = await this.port.list(context.native, context.access, query);
       if (page.rows.length > query.limit || !Number.isSafeInteger(page.total) || page.total < page.rows.length)
         throw new BusinessComponentsError("unavailable", "Core 未返回有效的分页与总数");
@@ -119,7 +123,7 @@ export class BusinessComponentsService<Tx> {
       const prior = await context.store.get<ExtensionValues>("values", receipt.record.id);
       if ((prior?.revision ?? 0) !== input.extensionRevision) throw new BusinessComponentsError("conflict", "扩展值已变化，请重新读取");
       const values = Object.fromEntries(Object.entries(input.values).filter(([id]) => id.startsWith("x_")));
-      if (Object.keys(values).length || prior) {
+      if (Object.keys(values).length) {
         context.access.require(this.object.permissions.extendWrite);
         await context.store.put("values", { id: receipt.record.id, ownerId: prior?.ownerId ?? context.access.userId,
           expectedRevision: input.extensionRevision, value: { definitionRevision: definition.revision,
@@ -160,7 +164,7 @@ export class BusinessComponentsService<Tx> {
       for (const view of views) {
         if (view.ownerId !== context.access.userId && view.value.visibility !== "shared") continue;
         try {
-          validateBusinessQuery({ offset: 0, limit: 20, ...view.value.query }, definition.fields, definition.query);
+          this.validateQuery({ offset: 0, limit: 20, ...view.value.query }, definition);
           result.push({ id: view.id, revision: view.revision, own: view.ownerId === context.access.userId, status: "ready" as const, ...view.value });
         } catch { result.push({ id: view.id, revision: view.revision, own: view.ownerId === context.access.userId,
           status: "repair_required" as const, name: view.value.name }); }
@@ -175,7 +179,7 @@ export class BusinessComponentsService<Tx> {
       if (previous && previous.ownerId !== context.access.userId) throw new BusinessComponentsError("denied", "只能修改本人创建的视图");
       if (parsed.view.visibility === "shared" || previous?.value.visibility === "shared") context.access.require(this.object.permissions.share);
       const definition = await this.definition(context);
-      validateBusinessQuery({ ...parsed.view.query, offset: 0, limit: 20 }, definition.fields, definition.query);
+      this.validateQuery({ ...parsed.view.query, offset: 0, limit: 20 }, definition);
       if (!previous && (await context.store.list("view", { limit: BUSINESS_LIMITS.views })).length >= BUSINESS_LIMITS.views)
         throw new BusinessComponentsError("invalid", "最多保存50个视图");
       return context.store.put("view", { id: parsed.id, ownerId: context.access.userId, expectedRevision: parsed.expectedRevision, value: parsed.view });
