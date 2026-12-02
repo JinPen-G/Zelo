@@ -1,5 +1,7 @@
 # example-records
 
+[English](https://github.com/JinPen-G/Zelo/blob/main/packages/example-records-core/README.en.md)
+
 `@rental-os/example-records-core` 是租户范围的通用业务构件接手例（由正式生成器生成后扩展），包含真实 MySQL 读写、列表/详情/新建/编辑/归档页面、同源 HTTP/OpenAPI、标准包命令和可启动的 API/后台宿主。底座依赖固定于[提交 df0308ae33d8a66cc09b688a9fcb5f3c54301a02](https://github.com/JinPen-G/Nativark/blob/df0308ae33d8a66cc09b688a9fcb5f3c54301a02/packages/core-contracts/README.md)，精确版本、公开手册摘要与命名空间保存在 [core.scaffold.json](core.scaffold.json)。使用者不需要维护者的私有资料。
 
 记录默认仅创建者可读写；创建者具备 `example-records:item:share` 才能显式设为租户内获权成员可读，修改仍限创建者。其他租户始终不可见。SaaS 管理员不取得业务身份。包内没有账号、密钥、业务 Seed、默认角色授权、AI 工具或第二套认证实现。
