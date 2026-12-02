@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition, type CoreAutomationRegistry } from "@rental-os/core-contracts/automation";
 import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
-import type { CoreEventRegistry } from "@rental-os/core-contracts/events";
+import type { AutomationEventRegistry } from "@rental-os/core-contracts/platform-events";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { AutomationRuleSummary, AutomationRuleDisabled, AutomationExecutionSummary } from "@rental-os/platform-contracts/automation";
 import type { AutomationManagementAuthority } from "./authority";
@@ -22,7 +22,7 @@ export interface AutomationRuleAccess<Tx extends AutomationTransaction> {
 
 export class AutomationRulesApplication<Tx extends AutomationTransaction = AutomationTransaction> {
   constructor(private readonly database: AutomationDatabase<Tx>, private readonly authority: AutomationManagementAuthority<Tx>,
-    private readonly events: CoreEventRegistry, private readonly actions: CoreAutomationRegistry,
+    private readonly events: AutomationEventRegistry, private readonly actions: CoreAutomationRegistry,
     private readonly access: AutomationRuleAccess<Tx>) {}
   private definition(input: unknown): AutomationRuleDefinition {
     try { return validateAutomationDefinition(input, this.events, this.actions); }

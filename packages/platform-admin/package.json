@@ -6,6 +6,7 @@
   "type": "module",
   "description": "公共 React 后台外壳、UIArc 适配和声明式 Core 页面接入",
   "exports": {
+    "./collaboration": "./src/features/collaboration/index.ts",
     ".": "./src/index.ts",
     "./core": "./src/core/index.ts",
     "./ui": "./src/components/ui/index.ts",
@@ -246,7 +247,9 @@
     "./platform-settings/console-client": "./src/features/platform-settings/platform-console-client.ts",
     "./platform-settings/official-calendar-dates": "./src/features/platform-settings/official-calendar-dates.ts",
     "./business-components": "./src/business-components/index.ts",
-    "./automation": "./src/features/automation/index.ts"
+    "./automation": "./src/features/automation/index.ts",
+    "./external-integrations": "./src/features/external-integrations/index.ts",
+    "./commerce": "./src/features/commerce/index.ts"
   },
   "scripts": {
     "lint": "tsc -p tsconfig.json",
@@ -303,6 +306,7 @@
   },
   "typesVersions": {
     "*": {
+      "collaboration": ["src/features/collaboration/index.ts"],
       "appearance": [
         "src/features/appearance/index.ts"
       ],
@@ -311,6 +315,12 @@
       ],
       "automation": [
         "src/features/automation/index.ts"
+      ],
+      "external-integrations": [
+        "src/features/external-integrations/index.ts"
+      ],
+      "commerce": [
+        "src/features/commerce/index.ts"
       ]
     }
   }

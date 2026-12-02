@@ -12,6 +12,7 @@
 | [Core授权目录](src/CoreAccessPage.tsx)、[可见性口径](src/application-access.ts) | SaaS选择真实租户和已登记Core；租户选择真实成员和服务端可分配Core，复用同一授权面板与原操作核对 |
 | [Core包管理](src/features/core-packages/README.md) | `/core-packages` 提供同一 SaaS 页面与请求，发现、版本、固定发行及 pending 候选共用原会话和查询缓存 |
 | [公共订阅](src/features/subscription/README.md) | 六条原路由、版本对比、申请与办理、目录与年费、无金额到期浮窗，复用同一宿主会话和请求 |
+| [商业运营页面](src/features/commerce/index.ts)、[正式经营合同与办理说明](../platform-server/src/modules/commerce/README.md) | `/commerce` 显式选装自助开通、租户套餐/用量/原账单与经营者目录/核款/退款；沿原会话和权限，不替换旧年费合同 |
 | [公共第三方服务](src/features/integrations/README.md) | 原目录、配置抽屉和测试反馈；零Core与工单宿主共用同一路由、权限、请求及双语文案 |
 | [公共租户/人员/角色](src/features/access/PublicManagementPages.tsx)、[权限编辑器](src/features/access/PermissionMatrix.tsx) | SaaS租户创建/资料/状态与本租户人员角色管理；共用原目录、保存、草稿与权限组件，旧Rental入口转接 |
 | [公共平台管理](src/features/platform-settings/README.md) | 原组织、安全、平台参数/运维、演示预约和官方日历，保持原字段、列表、弹层与双语文案；公共应用和原后台消费同一实现 |
@@ -52,6 +53,14 @@ Rental 的租户网站、企业门户、客户小程序和员工小程序在[独
 公共平台页面继续使用原路由和权限。宿主显式提供 `platformAiPage` 时，原平台 AI 配置页进入同一 SaaS 菜单及 Router；[组合工厂](../ai-native-admin/src/public-platform-application.tsx)复用宿主唯一 `AdminRuntime`，页面选择不启用模型或业务工具。Rental 的原公共页面领域文案由 [Core 文案贡献](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/admin/public-page-content.ts)提供。
 
 所选 Core 的 SaaS 管理页通过 `saasPages` 提供原路径、标题、权限和组件，经过同一 SaaS 身份守卫；这类管理页不借用租户 Core 分配或经营空间。工厂返回的 `App.navigation` 只定位真实 Router 中已登记且当前公共权限允许的页面，供原助手受控跳转；未登记、撤权或 Core 页面不会借此获得公共权限。[导航实现](src/application-navigation.tsx)
+
+通用经营页面由宿主向 `createPlatformAdminApplication` 显式传 `commerce: { tenantPage, operatorPage, onboardingPage }`，三个页面均从 `@rental-os/platform-admin/commerce` 导入。公共 Web 已选择该贡献；其它宿主未选择时没有新增菜单或开通路由。租户的 `/platform/commerce` 使用原订阅读/管理权限，经营者的 `/platform/commerce-operator` 使用 SaaS 租户管理身份；账单详情仍在同一 Router，切换身份会中止原请求并丢弃旧页面结果。匿名 `/onboarding` 不附带已有登录凭据，自助开关关闭时仍可查询原申请。登录页的开通链接只定位这个明确装配的入口。
+
+商业写操作单次提交，不随认证刷新重发。账单、付款和退款的原操作键按当前用户/租户保存在浏览器；结果不明时保留定位，先读取原结果。匿名开通分别保管原恢复凭证与邮件验证凭证，密码只用于本次提交；浏览器丢失恢复凭证不会降低服务端证明要求。页面回跳、刷新、菜单可见或付款页打开均不证明到账。金额按 API 返回的 USD 分精确展示；用量缺来源保持待核，不显示为零。配置凭据不回显，省略保留原版本内容，明确停用才清除新版本中的能力。
+
+自助开通的恢复记录使用同一浏览器锁串行写入和清理。完成或明确未创建的响应只处理相同操作键与恢复凭证；旧标签页的迟到响应不能清除或覆盖另一申请。完成提交前再次核对原引用和未决标记，网络／提交未知继续只读原结果，缺少浏览器锁时不另建或重派申请。
+
+验证邮件在同一标签页或新页面打开均沿原验证入口，片段凭证转入本标签页后从地址移除，不自动提交验证或开通。设置密码直接使用带强度提示的原表单控件，校验与确认仍由同一表单负责，不另保存密码。
 
 [登录页](src/features/auth/LoginPage.tsx)保留原双栏演示、租户专属网址、验证码与第三方预览、语言主题切换及原密码表单。可选 `loginDisplay` 只提供公开品牌和显式开发快捷入口，登录继续调用宿主唯一会话；`initialPage` 与 `onboardingPage` 只能在当前获权登记页面里选择。主面板没有额外 Core 状态抽屉。
 
@@ -152,5 +161,7 @@ SaaS“租户管理”读取公共租户目录；创建还须有 `system:tenant:
 “第三方服务”沿原 `/tenant/integrations` 进入。公共应用与原Rental后台共用同一页面；租户平台管理员、明确集成权限或通配权限可见，SaaS账号沿原规则不进入租户配置页。目录、保存及连接测试使用宿主唯一请求入口，供应商可用性与历史配置由服务端裁定。集成双语在公共模块维护，Core无需再复制词条。[页面与请求](src/features/integrations/index.ts) · [公共文案](src/features/integrations/messages.ts)
 
 记录事实和浮层退出可从正式 `/shell` 的 `RecordFacts`、`RecordFact` 及 `/ui` 的 `useModalDismissal` 使用。旧Rental路径已转接这些实际出口，Core作者无需导入兼容源码路径。
+
+可选 `/collaboration` 页面提供显式对象关联、冲突/历史和各步原结果，通过应用工厂 `collaborationPage` 装配；零Core不强制提供行业目录。[接入与恢复边界](src/features/collaboration/README.md)
 
 “平台工具”沿原 `/platform/tools` 使用 `/platform-tools` 的页面与 `usePlatformToolsTabs`；需要嵌入原页面时复用其页签和结果浮层。`/platform-tools/client` 提供五个原请求方法，消费宿主唯一 HTTP 客户端。字典与编号各自按原权限开放，SaaS 账号不进入租户工具。零 Core 缺省列表为空，可填写首个字典项建立第一组；编号保存省略页面没有编辑控件的当前流水，由服务在锁内保留最新值。取号成功与随后刷新失败分别反馈。[简单接入及表单行为](src/features/platform-tools/README.md)

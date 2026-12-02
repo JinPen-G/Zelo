@@ -18,6 +18,7 @@ const plan = publish.extend({ id, policyDigest: digest, publishedAt: instant, re
 const kind = z.enum(["purchase", "renew", "upgrade", "downgrade", "cancel"]);
 const previewRequest = z.object({ targetPlanVersionId: id.optional(), kind, expectedRevision: z.number().int().min(0) }).strict();
 const preview = z.object({ kind, sourcePlanVersionId: id.nullable(), targetPlanVersionId: id.nullable(), expectedRevision: z.number().int().min(0),
+  scheduledTermId: id.optional(), startsOnConfirmation: z.literal(true).optional(),
   effectiveAt: instant, periodStart: instant, periodEnd: instant, billingAnchor: instant, price: money, taxInclusive: z.boolean(),
   quotedAt: instant, expiresAt: instant, overLimit: z.array(text()), pendingItems: z.array(text(512)), digest }).strict();
 const paymentState = z.enum(["prepared", "dispatching", "pending", "unknown", "succeeded", "failed"]);
@@ -27,7 +28,8 @@ const refund = z.object({ id, paymentId: id, amount: money, status: paymentState
   nextAction: z.enum(["dispatch_original", "confirm_manual", "query_original", "none"]) }).strict();
 const invoiceState = z.enum(["open", "paid", "paid_pending_review", "applied", "void", "refunded"]);
 const invoice = z.object({ id, tenantId: id, status: invoiceState, quote: preview, plan: plan.nullable(), createdAt: instant,
-  paidAt: instant.nullable(), appliedAt: instant.nullable(), payments: z.array(payment), refunded: money, refunds: z.array(refund),
+  paidAt: instant.nullable(), appliedAt: instant.nullable(), appliedPeriod: z.object({ startAt: instant, endAt: instant }).strict().nullable(),
+  payments: z.array(payment), refunded: money, refunds: z.array(refund),
   resolution: z.object({ kind: z.enum(["apply", "close_refunded"]), reason: text(512), resolvedAt: instant, quote: preview.nullable() }).strict().nullable(),
   documentType: z.literal("commercial_statement") }).strict();
 const config = z.object({ id: id.nullable(), version: z.number().int(), selfService: z.boolean(), deploymentAllowsSelfService: z.boolean(),
@@ -37,24 +39,31 @@ const onboarding = z.object({ id, status: z.enum(["awaiting_email", "verified", 
 const recover = z.object({ operationKey: key, recoverySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 const occupancy = z.object({ activeMembers: z.number().int(), reservedInvitations: z.number().int(), humanLimit: z.number().int(),
   serviceIdentities: z.number().int(), serviceLimit: z.number().int(), overLimit: z.boolean() }).strict();
+const scheduledTerm = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("confirmed"), plan, startAt: instant, endAt: instant, cancelAtPeriodEnd: z.boolean(), invoiceId: id }).strict(),
+  z.object({ status: z.literal("unavailable") }).strict()
+]);
 const tenant = z.object({ tenantId: id, revision: z.number().int(), status: z.enum(["legacy", "unconfigured", "pending", "trial", "active", "expired", "cancelled", "unavailable"]),
-  plan: plan.nullable(), startAt: instant.nullable(), endAt: instant.nullable(), cancelAtPeriodEnd: z.boolean(), occupancy: occupancy.nullable(),
+  plan: plan.nullable(), startAt: instant.nullable(), endAt: instant.nullable(), cancelAtPeriodEnd: z.boolean(), scheduledTerm: scheduledTerm.nullable(), occupancy: occupancy.nullable(),
   usage: z.array(usage.extend({ periodStart: instant.nullable(), periodEnd: instant.nullable(), used: minor.nullable(),
     recordedPlanVersionId: id.nullable(), limitPlanVersionId: id,
     availability: z.enum(["observed", "unavailable"]), closed: z.boolean() })), allowedActions: z.array(z.enum(["read_original", "manage_billing", "add_occupancy"])) }).strict();
 
 export const COMMERCE_SCHEMAS = {
   Empty: z.object({}).strict(), Id: id, Plan: plan, Plans: z.array(plan), Publish: publish, PreviewRequest: previewRequest, Preview: preview,
+  PlanObservation: z.discriminatedUnion("state", [z.object({ state: z.literal("observed"), plan, matchesCandidate: z.boolean() }).strict(),
+    z.object({ state: z.literal("not_observed"), retryable: z.literal(false) }).strict()]),
   CreateInvoice: previewRequest.extend({ operationKey: key, expectedPreview: preview }), Invoice: invoice,
   Invoices: z.array(z.object({ id, status: invoiceState, quote: preview, createdAt: instant, paidAt: instant.nullable() }).strict()),
   Tenant: tenant, Payment: payment, Refund: refund, Config: config, Onboarding: onboarding,
-  Start: recover.extend({ email: text().email(), tenantCode: text(64), tenantName: text(120), displayName: text(100), planVersionId: id }),
+  OnboardingNotCreated: z.object({ code: z.literal("commerce_onboarding_not_created"), operationKey: key, message: text(512) }).strict(),
+  Start: recover.extend({ email: text().email(), tenantCode: text(32), tenantName: text(120), displayName: text(100), planVersionId: id }),
   Recover: recover, Verify: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
   Finish: recover.extend({ verificationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), password: z.string().min(8).max(128) }), Verified: z.object({ verified: z.literal(true), completed: z.boolean() }).strict(),
-  Availability: z.object({ enabled: z.boolean(), plans: z.array(plan.nullable()) }).strict(),
+  Availability: z.object({ enabled: z.boolean(), plans: z.array(plan.nullable()), minPasswordLength: z.number().int().min(8).max(128) }).strict(),
   SaveConfig: z.object({ expectedVersion: z.number().int().min(0), selfService: z.boolean(), publicBaseUrl: text(2048),
-    smtp: z.object({ host: text(253), port: z.number().int(), secure: z.boolean(), fromEmail: text().email(), fromName: text(100).optional(), username: text(320), password: text(4096) }).strict().optional(),
-    stripeTest: z.object({ secretKey: text(512), webhookSecret: text(512) }).strict().optional() }).strict(),
+    smtp: z.object({ host: text(253), port: z.number().int(), secure: z.boolean(), fromEmail: text().email(), fromName: text(100).optional(), username: text(320), password: text(4096) }).strict().nullable().optional(),
+    stripeTest: z.object({ secretKey: text(512), webhookSecret: text(512) }).strict().nullable().optional() }).strict(),
   Manual: z.object({ operationKey: key, externalReference: text(), amount: money, reason: text(512) }).strict(),
   Key: z.object({ operationKey: key }).strict(), Reason: z.object({ reason: text(512) }).strict(),
   RefundRequest: z.object({ operationKey: key, paymentId: id, amount: money, reason: text(512) }).strict(),
@@ -67,7 +76,8 @@ export const COMMERCE_OPENAPI_SCHEMAS = Object.fromEntries(Object.entries(COMMER
 const tenantPermission = "rental-os:subscription:manage", readPermission = "rental-os:subscription:view";
 export const COMMERCE_HTTP_OPERATIONS = [
   { method: "GET", path: "/public/commerce", id: "commerceAvailability", summary: "读取自助开通可用状态", access: "anonymous", response: "Commerce.Availability" },
-  { method: "POST", path: "/public/commerce/start", id: "commerceStart", summary: "建立原开通申请并发送验证邮件", access: "anonymous", request: "Commerce.Start", response: "Commerce.Onboarding" },
+  { method: "POST", path: "/public/commerce/start", id: "commerceStart", summary: "建立原开通申请并发送验证邮件", access: "anonymous", request: "Commerce.Start", response: "Commerce.Onboarding",
+    errorResponses: { "400": "Commerce.OnboardingNotCreated", "403": "Commerce.OnboardingNotCreated", "409": "Commerce.OnboardingNotCreated" } },
   { method: "POST", path: "/public/commerce/read", id: "commerceReadOnboarding", summary: "按原恢复凭证读取开通结果", access: "anonymous", request: "Commerce.Recover", response: "Commerce.Onboarding" },
   { method: "POST", path: "/public/commerce/verify", id: "commerceVerify", summary: "消费原邮箱验证凭证", access: "anonymous", request: "Commerce.Verify", response: "Commerce.Verified" },
   { method: "POST", path: "/public/commerce/finish", id: "commerceFinish", summary: "按原申请完成租户账号和试用", access: "anonymous", request: "Commerce.Finish", response: "Commerce.Onboarding" },
@@ -91,6 +101,7 @@ export const COMMERCE_HTTP_OPERATIONS = [
   { method: "PUT", path: "/platform/commerce-operator/config", id: "commerceSaveConfig", summary: "经营者保存专用配置新版本", access: "saas", permission: "system:tenant:manage", request: "Commerce.SaveConfig", response: "Commerce.Config" },
   { method: "GET", path: "/platform/commerce-operator/plans", id: "commerceOperatorPlans", summary: "经营者核对目录历史版本", access: "saas", permission: "system:tenant:manage", response: "Commerce.Plans" },
   { method: "POST", path: "/platform/commerce-operator/plans", id: "commercePublishPlan", summary: "发布不可变经营目录版本", access: "saas", permission: "system:tenant:manage", request: "Commerce.Publish", response: "Commerce.Plan" },
+  { method: "POST", path: "/platform/commerce-operator/plan-result", id: "commercePlanResult", summary: "核对原不可变版本与完整发布候选", access: "saas", permission: "system:tenant:manage", request: "Commerce.Publish", response: "Commerce.PlanObservation" },
   { method: "POST", path: "/platform/commerce-operator/plans/:id/retire", id: "commerceRetirePlan", summary: "停止目录版本的新办理", access: "saas", permission: "system:tenant:manage", request: "Commerce.Empty", response: "Commerce.Plan" },
   ...(["GET"] as const).flatMap(method => [
     { method, path: "/platform/commerce-operator/tenants/:tenantId", id: "commerceOperatorTenant", summary: "经营者核对目标租户原订阅", access: "saas" as const, permission: "system:tenant:manage", response: "Commerce.Tenant" },
@@ -104,6 +115,7 @@ export const COMMERCE_HTTP_OPERATIONS = [
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/invoice-result", id: "commerceOperatorInvoiceResult", summary: "经营者按原键核账单", access: "saas", permission: "system:tenant:manage", request: "Commerce.Key", response: "Commerce.Invoice" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/invoices/:id/void", id: "commerceOperatorVoid", summary: "经营者明确作废未付款账单", access: "saas", permission: "system:tenant:manage", request: "Commerce.Reason", response: "Commerce.Invoice" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/payments/:id/query", id: "commerceOperatorQueryPayment", summary: "经营者只查询Stripe原测试交易", access: "saas", permission: "system:tenant:manage", request: "Commerce.Empty", response: "Commerce.Payment" },
+  { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/payment-result", id: "commerceOperatorPaymentResult", summary: "经营者按原键核对付款", access: "saas", permission: "system:tenant:manage", request: "Commerce.Key", response: "Commerce.Payment" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/refunds", id: "commerceRefund", summary: "按原付款发起独立退款", access: "saas", permission: "system:tenant:manage", request: "Commerce.RefundRequest", response: "Commerce.Refund" },
   { method: "GET", path: "/platform/commerce-operator/tenants/:tenantId/refunds/:id", id: "commerceRefundResult", summary: "读取原退款账", access: "saas", permission: "system:tenant:manage", response: "Commerce.Refund" },
   { method: "POST", path: "/platform/commerce-operator/tenants/:tenantId/refunds/:id/manual", id: "commerceManualRefund", summary: "经营者核实人工退款原凭据", access: "saas", permission: "system:tenant:manage", request: "Commerce.ManualRefund", response: "Commerce.Refund" },

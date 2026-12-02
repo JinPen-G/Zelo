@@ -2,8 +2,9 @@
  * 不读取收件箱、不记录凭据、不自动重投 DATA 结果未知的邮件。 */
 import { lookup } from "node:dns/promises";
 import { isIP, connect as connectTcp, type Socket } from "node:net";
-import { connect as connectTls, type TLSSocket } from "node:tls";
+import { checkServerIdentity, connect as connectTls, type TLSSocket } from "node:tls";
 import { isPrivateOrLocalHost } from "../../common/outbound-url";
+import { isPublicIntegrationAddress } from "./system-outbound";
 
 export class SmtpDeliveryUnknownError extends Error {
   constructor() { super("邮件提交后未收到确定响应，请在邮箱服务商核对，系统不会自动重发"); }
@@ -14,6 +15,39 @@ export interface SmtpConnection {
   fromEmail: string; fromName?: string; replyTo?: string;
 }
 export interface SmtpMessage { to: string; subject: string; text: string; html?: string; messageId: string; }
+/** 新连接器宿主的静态网络政策；可核定的独占SMTP/私有CA只由部署代码注入，不从租户配置或env放宽。 */
+export interface StaticSmtpNetworkPolicy {
+  readonly isolatedEndpoints?: readonly { readonly host: string; readonly port: number; readonly addresses: readonly string[];
+    readonly certificateAuthority?: string }[];
+}
+export function freezeSmtpNetworkPolicy(policy: StaticSmtpNetworkPolicy): StaticSmtpNetworkPolicy {
+  const endpoints = policy.isolatedEndpoints ?? [];
+  if (endpoints.length > 8 || new Set(endpoints.map(value => `${value.host}:${value.port}`)).size !== endpoints.length
+    || endpoints.some(value => !/^[a-z0-9.-]{1,253}$/u.test(value.host) || value.host.includes("..") || ![25, 465, 587, 2525].includes(value.port)
+      || !value.addresses.length || value.addresses.length > 8 || value.addresses.some(address => !isIP(address))
+      || value.certificateAuthority !== undefined && (value.certificateAuthority.length > 65536
+        || !value.certificateAuthority.includes("-----BEGIN CERTIFICATE-----") || value.certificateAuthority.includes("PRIVATE KEY"))))
+    throw new Error("smtp_static_network_policy_invalid");
+  return Object.freeze({ isolatedEndpoints: Object.freeze(endpoints.map(value => Object.freeze({ ...value, addresses: Object.freeze([...value.addresses]) }))) });
+}
+async function staticSmtpAddress(config: SmtpConnection, policy: StaticSmtpNetworkPolicy) {
+  const fixed = freezeSmtpNetworkPolicy(policy), endpoint = fixed.isolatedEndpoints?.find(value => value.host === config.host && value.port === config.port);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const addresses = isIP(config.host) ? [{ address: config.host, family: isIP(config.host) }] : await Promise.race([
+      lookup(config.host, { all: true, verbatim: true }), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error()), 3000); })]);
+    if (!addresses.length || addresses.length > 16 || addresses.some(value => endpoint
+      ? !endpoint.addresses.includes(value.address) : !isPublicIntegrationAddress(value.address))) throw new Error();
+    return { ...addresses[0], certificateAuthority: endpoint?.certificateAuthority };
+  } catch { throw new SmtpTransportError("SMTP地址不在当前宿主允许范围或无法解析"); }
+  finally { if (timer) clearTimeout(timer); }
+}
+function smtpTlsOptions(host: string, certificateAuthority?: string) {
+  return { servername: isIP(host) ? undefined : host, rejectUnauthorized: true, minVersion: "TLSv1.2" as const,
+    ...(certificateAuthority ? { ca: certificateAuthority } : {}),
+    // 连接已固定为IP，证书仍必须证明原配置域名/IP，不能验证成连接池里的另一个主机。
+    checkServerIdentity: (_hostname: string, certificate: Parameters<typeof checkServerIdentity>[1]) => checkServerIdentity(host, certificate) };
+}
 
 export function normalizeEmail(value: string) {
   const email = value.trim().toLowerCase();
@@ -104,10 +138,10 @@ class SmtpSession {
     if (!codes.includes(reply.code)) throw new SmtpTransportError(`SMTP 服务器拒绝请求（${reply.code}），请核对账号、发件地址和服务器设置`);
     return reply;
   }
-  async startTls(host: string) {
+  async startTls(host: string, certificateAuthority?: string) {
     if (this.buffer || this.replies.length || this.lines.length) throw new SmtpTransportError("SMTP TLS 升级状态无效");
     this.detach();
-    const secured = connectTls({ socket: this.socket, servername: isIP(host) ? undefined : host, rejectUnauthorized: true, minVersion: "TLSv1.2" });
+    const secured = connectTls({ socket: this.socket, ...smtpTlsOptions(host, certificateAuthority) });
     this.socket = secured; this.attach();
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { secured.destroy(); reject(new SmtpTransportError("SMTP TLS 握手超时")); }, 8000);
@@ -146,11 +180,11 @@ export function mimeMessage(config: SmtpConnection, message: SmtpMessage) {
     'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", base64Lines(message.html), `--${boundary}--`, ""].join("\r\n");
 }
 
-export async function runSmtp(config: SmtpConnection, message?: SmtpMessage) {
-  const address = await pinnedMailAddress(config.host);
+export async function runSmtp(config: SmtpConnection, message?: SmtpMessage, policy?: StaticSmtpNetworkPolicy) {
+  const address = policy ? await staticSmtpAddress(config, policy) : { ...await pinnedMailAddress(config.host), certificateAuthority: undefined };
   const options = { host: address.address, port: config.port, family: address.family };
   const socket = config.secure
-    ? connectTls({ ...options, servername: isIP(config.host) ? undefined : config.host, rejectUnauthorized: true, minVersion: "TLSv1.2" })
+    ? connectTls({ ...options, ...smtpTlsOptions(config.host, address.certificateAuthority) })
     : connectTcp(options);
   const session = new SmtpSession(socket);
   const lifetime = setTimeout(() => socket.destroy(), 40000);
@@ -160,7 +194,7 @@ export async function runSmtp(config: SmtpConnection, message?: SmtpMessage) {
     let hello = await session.expect([250], "EHLO nativark");
     if (!config.secure) {
       if (!hello.lines.some(line => /\bSTARTTLS\b/iu.test(line))) throw new SmtpTransportError("SMTP 服务器不支持 STARTTLS，请使用直接 TLS，不能发送明文密码");
-      await session.expect([220], "STARTTLS"); await session.startTls(config.host);
+      await session.expect([220], "STARTTLS"); await session.startTls(config.host, address.certificateAuthority);
       hello = await session.expect([250], "EHLO nativark");
     }
     const auth = hello.lines.find(line => /^250[ -]AUTH[ =]/iu.test(line)) ?? "";

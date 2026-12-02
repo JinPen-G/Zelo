@@ -84,7 +84,7 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
   const users = selected ? { findUserById: (id: string, transaction?: PublicDatabaseTransaction) => transaction
     ? dependencies.users.findUserByIdInMysqlTransaction(id, transaction) : dependencies.users.findUserById(id) } : dependencies.users;
   const tickets = composeTicketsPlatformHost<PublicDatabaseTransaction>({ ...dependencies, users, deploymentForTransaction,
-    ...(selected ? { principalObservation: { read: (transaction: PublicDatabaseTransaction,
+    ...(selected ? { memberRead: "mysql_with_tenant_lock" as const, principalObservation: { read: (transaction: PublicDatabaseTransaction,
       request: Parameters<PlatformIdentityRepository["readCurrentIdentityInMysqlTransaction"]>[1]) =>
       dependencies.users.readCurrentIdentityInMysqlTransaction(transaction, request) } } : {}), deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),

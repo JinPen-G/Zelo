@@ -73,7 +73,7 @@ export function ticketsAiPrincipal(context: AiExecutionContext): CorePrincipal {
 /** 此class核工单自己的场景/业务来源，公共bound继续拥有签名会话、Task政策与同Native复权。 */
 export class TicketsAiAuthority {
   constructor(readonly database: PrismaClient, readonly tickets: TicketsTransactionHost,
-    private readonly subscriptions: Pick<SubscriptionService, "readCategoryCommercialContext" | "lockCategoryCommercialContext">,
+    private readonly subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">,
     readonly signal: AbortSignal, readonly clock: () => Date = () => new Date()) {}
 
   active() { if (this.signal.aborted) throw unavailable(); }
@@ -106,8 +106,9 @@ export class TicketsAiAuthority {
     // 只有确认无行才归类拒绝；读取异常仍抛出。已存在项继续沿原锁/期限/授权复核。
     if (!await tx.subscriptionFeatureCatalog.findUnique({ where: { code: feature } }))
       throw new TicketsAiSceneError("entitlement_denied", "AI_ACCESS_DENIED");
-    await this.subscriptions.lockCategoryCommercialContext(tenantId, tx, [feature]);
-    const current = await this.subscriptions.readCategoryCommercialContext(tenantId, tx, this.clock(), [feature]);
+    // 原锁方法已经读取完整权益。直接采用本次取得锁后按场景当前时钟读取的结果；
+    // 不保留到下一次复权，也不以锁句柄代替当前订阅/目录/授权读取。
+    const current = await this.subscriptions.lockCategoryCommercialContextInMysqlTransaction(tenantId, tx, [feature], this.clock);
     const rows = current.entitlements.filter(row => row.code === feature);
     if (!["active", "expiring"].includes(current.serviceStatus) || !current.newBusinessAllowed
       || !Number.isSafeInteger(current.revision) || current.revision < 1 || rows.length !== 1 || !rows[0].available
@@ -129,6 +130,15 @@ export class TicketsAiAuthority {
 
   async live(tx: Tx, context: AiExecutionContext, inputRef: string) {
     const who = await this.owner(tx, context), source = await this.source(tx, who, inputRef);
+    return this.liveSource(tx, who, source);
+  }
+
+  /** 只消费本次调用刚读到的原scope/受保护输入；不保存到下一次授权检查。
+   * Task入口已经读取这两份事实，无需在未经过任何外部回调或写入时再次读取正文。
+   * 每次前后action检查仍重新进入task/source并核当前业务、权益和发布。
+   */
+  private async liveSource(tx: Tx, who: Awaited<ReturnType<TicketsAiAuthority["owner"]>>,
+    source: Awaited<ReturnType<TicketsAiAuthority["source"]>>) {
     const { row, binding } = source;
     if (row.authorizationBindingHash !== who.binding || row.creationClosedAt || row.creationCloseKey || row.expiresAt <= this.clock()) throw changed();
     return this.tickets.withTransaction(tx, async service => {
@@ -188,7 +198,7 @@ export class TicketsAiAuthority {
     const check = async (tx: Tx) => {
       const task = await this.task(tx, context, taskId), source = await this.source(tx, task.who, task.row.inputRef!);
       if (task.row.inputHash !== source.row.contentHash) throw changed();
-      if (TICKETS_AI_WORK_ACTIONS.includes(operation)) await this.live(tx, context, source.row.id);
+      if (TICKETS_AI_WORK_ACTIONS.includes(operation)) await this.liveSource(tx, task.who, source);
       else if (source.row.createdAt.getTime() + TICKETS_AI_RETENTION_MS <= this.clock().getTime()) throw unavailable();
       // 历史状态不重新要求新工作权益；精确业务收据另走Core自己的善后授权。
       this.active();

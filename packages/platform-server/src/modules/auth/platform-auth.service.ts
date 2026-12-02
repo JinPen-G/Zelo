@@ -41,7 +41,7 @@ export class PlatformAuthService extends AuthSessionService<
     const token = authorization?.replace(/^Bearer\s+/i, "").trim();
     if (!token) return undefined;
     const payload = this.verifyAccessToken(token);
-    if (!payload || (payload.aud ?? "operator") !== "operator") return undefined;
+    if (!payload || payload.aud !== undefined && payload.aud !== "operator") return undefined;
     const session = await this.identity.getAuthSession(payload.sid);
     if (!session || session.userId !== payload.sub || this.sessionAudience(session) !== "operator")
       return undefined;

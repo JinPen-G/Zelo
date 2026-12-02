@@ -111,7 +111,7 @@ export interface CommerceOriginalTerm {
   billingAnchor: Date;
   trial: boolean;
   cancelAtPeriodEnd: boolean;
-  hasScheduledTerm: boolean;
+  scheduledTerm: { id: string; endAt: Date; billingAnchor: Date; cancelAtPeriodEnd: boolean } | "unavailable" | null;
 }
 export interface CommerceQuoteInput {
   kind: CommerceChangeKind;
@@ -133,8 +133,11 @@ export function quoteCommerceChange(input: CommerceQuoteInput): CommerceChangePr
   for (const plan of [source, target]) if (plan && commercePlanDigest(plan) !== plan.policyDigest) fail("plan", "目录版本内容与原摘要不一致");
   if (kind !== "cancel" && (!target || target.retiredAt)) fail("targetPlanVersionId", "目标目录版本不存在或已停止新办理");
   if (kind === "cancel" && target) fail("targetPlanVersionId", "取消不接受目标套餐");
-  if (current?.hasScheduledTerm) throw new CommercePolicyError("commerce_pending_change", "current", "已有原下期排期，先核对该原结果");
+  const scheduled = current?.scheduledTerm;
+  if (scheduled === "unavailable" || (scheduled && kind !== "cancel"))
+    throw new CommercePolicyError("commerce_pending_change", "current", "已有下期排期，请先核对原账单及下期服务");
   const active = !!current && isWithinTerm(at.toISOString(), current.startAt.toISOString(), current.endAt.toISOString());
+  const startsOnConfirmation = kind === "purchase" || (kind === "renew" && !!current && current.endAt <= at);
   let start = new Date(at), end = commerceMonthAnniversary(start, 1), anchor = new Date(start);
   let amount = BigInt(target?.policy.price.amountMinor ?? "0");
   const pending: string[] = [];
@@ -145,14 +148,17 @@ export function quoteCommerceChange(input: CommerceQuoteInput): CommerceChangePr
     if (kind === "renew") {
       if (source.id !== target!.id) fail("targetPlanVersionId", "续期使用原合同版本；变更版本须显式预览升降级");
       start = current.endAt > at ? new Date(current.endAt) : new Date(at);
-      const period = commerceUsagePeriod(current.billingAnchor, start);
-      const aligned = !current.trial && period.start.getTime() === start.getTime();
+      const period = startsOnConfirmation ? null : commerceUsagePeriod(current.billingAnchor, start);
+      const aligned = !current.trial && period?.start.getTime() === start.getTime();
       anchor = aligned ? new Date(current.billingAnchor) : new Date(start);
-      end = aligned ? period.end : commerceMonthAnniversary(start, 1);
+      end = aligned && period ? period.end : commerceMonthAnniversary(start, 1);
     } else if (kind === "cancel") {
       if (!active) fail("current", "仅当前有效订阅可以登记期末取消");
-      start = new Date(current.endAt); end = new Date(start); anchor = new Date(current.billingAnchor); amount = 0n;
-      pending.push("当前期间保持；到期后停止新增占用，原账单与业务原结果继续受权可读");
+      const ending = scheduled || current;
+      if (ending.cancelAtPeriodEnd) throw new CommercePolicyError("commerce_pending_change", "current", "该期间已经登记期末取消");
+      start = new Date(ending.endAt); end = new Date(start); anchor = new Date(ending.billingAnchor); amount = 0n;
+      if (scheduled) pending.push("已付款的下期保持有效，取消在该期结束时生效；本次不收费、不退款");
+      else pending.push("当前期间保持；到期后停止新增占用，原账单与业务原结果继续受权可读");
     } else {
       if (!active || current.trial) fail("current", "升降级需要有效付费期间；试用转付费使用开通");
       if (source.policy.price.currency !== target!.policy.price.currency || source.policy.taxInclusive !== target!.policy.taxInclusive)
@@ -187,6 +193,8 @@ export function quoteCommerceChange(input: CommerceQuoteInput): CommerceChangePr
     }
   }
   const quote: Omit<CommerceChangePreview, "digest"> = { kind, sourcePlanVersionId: source?.id ?? null, targetPlanVersionId: target?.id ?? null,
+    ...(scheduled && { scheduledTermId: scheduled.id }),
+    ...(startsOnConfirmation && { startsOnConfirmation: true as const }),
     expectedRevision: input.expectedRevision, effectiveAt: start.toISOString(), periodStart: start.toISOString(), periodEnd: end.toISOString(),
     billingAnchor: anchor.toISOString(), price: { currency: "USD", minorUnit: 2, amountMinor: amount.toString() },
     taxInclusive: (target ?? source)!.policy.taxInclusive, quotedAt: at.toISOString(),

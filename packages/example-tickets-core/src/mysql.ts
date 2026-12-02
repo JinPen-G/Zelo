@@ -123,6 +123,30 @@ class MysqlTicketRepository implements TicketRepository {
     return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, ticket: value };
   }
 
+  /** 与原receipt→find相同对象，沿当前已锁租户的一条语句观察；不登记操作或改变工单。 */
+  async startBasis(ticketId: string, operationId: string) {
+    type Row = Omit<TicketRow, "id"> & { id: string | null; receiptId: string | null;
+      receiptActor: string | null; receiptFingerprint: string | null; receiptResult: unknown };
+    const rows = await this.tx.$queryRaw<Row[]>`SELECT t.id, t.tenant_id AS tenantId, t.subject, t.description,
+      t.created_by AS createdBy, t.assignee_id AS assigneeId, t.state, t.revision, t.category,
+      t.created_at AS createdAt, t.updated_at AS updatedAt, o.operation_id AS receiptId,
+      o.actor_id AS receiptActor, o.fingerprint AS receiptFingerprint, o.result AS receiptResult
+      FROM (SELECT 1) anchor
+      LEFT JOIN example_ticket_operations o ON o.tenant_id=${this.tenantId} AND o.operation_id=${operationId}
+      LEFT JOIN example_tickets t ON t.tenant_id=${this.tenantId}
+        AND t.id=CASE WHEN o.operation_id IS NULL THEN ${ticketId} ELSE JSON_UNQUOTE(JSON_EXTRACT(o.result,'$.id')) END`;
+    if (rows.length !== 1) throw new TicketError("denied", "原工单依据观察不完整");
+    const { receiptId, receiptActor, receiptFingerprint, receiptResult, ...row } = rows[0];
+    let receipt: TicketStoredReceipt | undefined;
+    if (receiptId !== null) {
+      if (receiptId !== operationId || typeof receiptActor !== "string" || typeof receiptFingerprint !== "string")
+        throw new TicketError("operation_conflict", "原操作依据不完整");
+      const value = TicketSchema.parse(receiptResult); this.own(value);
+      receipt = { operationId, actorId: receiptActor, fingerprint: receiptFingerprint, ticket: value };
+    }
+    return { ticket: row.id === null ? undefined : ticket({ ...row, id: row.id }), receipt };
+  }
+
   async saveReceipt(value: TicketStoredReceipt): Promise<void> {
     this.own(value.ticket);
     await this.tx.$executeRaw`INSERT INTO example_ticket_operations (tenant_id, operation_id, actor_id, fingerprint, ticket_id, result)
@@ -190,7 +214,7 @@ export function createMysqlTicketsExecution<TTransaction extends TicketsSqlTrans
         const repository: TicketRepository = Object.freeze({
           list: scoped(store.list.bind(store)), page: scoped(store.page.bind(store)), statusCounts: scoped(store.statusCounts.bind(store)),
           find: scoped(store.find.bind(store)), create: scoped(store.create.bind(store), true), update: scoped(store.update.bind(store), true),
-          receipt: scoped(store.receipt.bind(store)), saveReceipt: scoped(store.saveReceipt.bind(store), true)
+          receipt: scoped(store.receipt.bind(store)), startBasis: scoped(store.startBasis.bind(store)), saveReceipt: scoped(store.saveReceipt.bind(store), true)
         });
         const result = await work(repository, access);
         current();

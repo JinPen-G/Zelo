@@ -47,8 +47,10 @@ export interface AdminLoginPageProps extends AdminLoginDisplay {
   tenantCode?: string;
   onLogin: (input: LoginRequest) => Promise<PlatformLoginResponse>;
   onLoginSuccess?: (result: PlatformLoginResponse) => void;
+  /** 宿主显式提供的公开开通/原申请恢复入口，不修改登录或自动创建账号。 */
+  onOnboarding?: () => void;
 }
-export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, onLoginSuccess,
+export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, onLoginSuccess, onOnboarding,
   brandLogo = ADMIN_DEFAULT_LOGO, apiAssetOrigin = "", loadTenantBrand, development }: AdminLoginPageProps) {
   const LOCAL_DEMO_ACCOUNTS = development?.accounts ?? [];
   const SHOW_ACCOUNT_SHORTCUTS = Boolean(development);
@@ -280,6 +282,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
                     ) : null}
                   </div>
                 ) : null}
+              {!isTenantLocked && onOnboarding && <Button type="link" onClick={onOnboarding}>{locale === "en-US" ? "Apply or resume onboarding" : "申请开通或恢复原申请"}</Button>}
               <Typography.Text className="login-support" type="secondary">{t("登录即表示你正在访问获授权的租户数据范围。")}</Typography.Text>
               </div>
               <footer className={attributionStyles.footer}>

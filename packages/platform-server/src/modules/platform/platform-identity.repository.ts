@@ -1,7 +1,7 @@
 /** 公共租户、账号角色与原签名会话的持久化仓储。
  * 登录/刷新/撤权仅访问平台表，业务空间和品类由Core适配补充。
  * 保留原角色映射与刷新事务；本仓储不创建业务绑定或授予Core使用权。 */
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { isDeepStrictEqual } from "node:util";
 import {
   RoleScope,
@@ -14,7 +14,10 @@ import { hashPassword, verifyPassword } from "../../common/password";
 import { getRequestIdentity, type RequestIdentity } from "../../common/request-identity";
 import { PlatformPrincipalAuthority } from "./platform-principal.authority";
 import type { PlatformAuthDataStore, PlatformAuthTransaction, StoredPlatformUser,
-  StoredPlatformTenant, StoredPlatformRole, StoredPlatformRoleScope, StoredPlatformDataScope, StoredTenantStatus } from "./platform-auth-data-store";
+  StoredPlatformTenant, StoredPlatformRole, StoredPlatformRoleScope, StoredPlatformDataScope, StoredTenantStatus,
+  PlatformAuthSessionExtension } from "./platform-auth-data-store";
+import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
+import { isFederatedAuthSession } from "./platform-auth-data-store";
 
 type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding">;
 type MysqlIdentityRow = {
@@ -54,7 +57,11 @@ const mysqlDataScope = (value: string | null): StoredPlatformDataScope => {
 
 @Injectable()
 export class PlatformIdentityRepository {
-  constructor(protected readonly prisma: PlatformAuthDataStore) {}
+  constructor(protected readonly prisma: PlatformAuthDataStore, private readonly sessionExtension?: PlatformAuthSessionExtension) {}
+
+  private requireSessionExtension(id: string) {
+    if (isFederatedAuthSession(id) && !this.sessionExtension) throw new UnauthorizedException("原联邦会话的受信参加者尚未装配");
+  }
 
   async findTenantByCode(code: string): Promise<PlatformTenantSummary | undefined> {
     const tenant = await this.prisma.tenant.findUnique({ where: { code } });
@@ -122,6 +129,8 @@ export class PlatformIdentityRepository {
         SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${id}
         UNION ALL
         SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${id} AND roleId IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM \`UserRole\` existing
+            WHERE existing.userId = \`User\`.id AND existing.roleId = \`User\`.roleId)
       )
       SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
         u.organizationRowId, u.organizationName, u.organizationType,
@@ -145,6 +154,7 @@ export class PlatformIdentityRepository {
     if (!transaction || transaction === this.prisma || "$transaction" in transaction
       || typeof transaction.$queryRaw !== "function" || input.audience !== "operator"
       || !(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) throw invalidIdentity();
+    this.requireSessionExtension(input.sessionId);
     const rows = await transaction.$queryRaw<MysqlCurrentIdentityRow[]>`
       WITH selected_session AS (
         SELECT id, userId, audience, currentWorkspaceId, expiresAt, revokedAt
@@ -162,6 +172,8 @@ export class PlatformIdentityRepository {
         SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${input.userId}
         UNION ALL
         SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${input.userId} AND roleId IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM \`UserRole\` existing
+            WHERE existing.userId = \`User\`.id AND existing.roleId = \`User\`.roleId)
       )
       SELECT s.id AS sessionId, s.userId AS sessionUserId, s.audience AS sessionAudience,
         s.currentWorkspaceId AS sessionWorkspaceId, s.expiresAt AS sessionExpiresAt, s.revokedAt AS sessionRevokedAt,
@@ -187,6 +199,7 @@ export class PlatformIdentityRepository {
       || !Number.isFinite(first.sessionExpiresAt.getTime()) || first.sessionExpiresAt <= input.now) throw invalidIdentity();
     const session = { id: first.sessionId, userId: first.sessionUserId, audience: first.sessionAudience,
       currentWorkspaceId: first.sessionWorkspaceId, expiresAt: first.sessionExpiresAt, revokedAt: first.sessionRevokedAt };
+    if (this.sessionExtension) await this.sessionExtension.assertSession(transaction, session);
     for (const row of rows) if (row.sessionId !== session.id || row.sessionUserId !== session.userId
       || row.sessionAudience !== session.audience || row.sessionWorkspaceId !== session.currentWorkspaceId
       || row.sessionRevokedAt !== null || !(row.sessionExpiresAt instanceof Date)
@@ -295,15 +308,40 @@ export class PlatformIdentityRepository {
     expiresAt: Date;
     currentWorkspaceId?: string | null;
     audience?: "operator" | "staff";
-  }, expectedVersion?: number) {
-    if (expectedVersion === undefined) return this.prisma.authSession.create({ data: input });
+  }, expectedVersion?: number, passwordMode: "login" | "recovery" = "login") {
+    if (isFederatedAuthSession(input.id)) throw new UnauthorizedException("普通登录不能创建联邦会话");
+    if (expectedVersion === undefined && !this.sessionExtension && passwordMode === "login") return this.prisma.authSession.create({ data: input });
     return this.prisma.$transaction(async transaction => {
-      const users = await transaction.$queryRaw<Array<{ tokenVersion: number }>>`
-        SELECT tokenVersion FROM User WHERE id = ${input.userId} FOR UPDATE`;
-      if (users.length !== 1 || users[0].tokenVersion !== expectedVersion) {
-        throw new ConflictException("密码已变化，请重新登录");
+      if (passwordMode === "recovery" && !this.sessionExtension) throw new ForbiddenException("联邦恢复入口尚未装配");
+      if (this.sessionExtension) await this.sessionExtension.assertPassword(transaction, input.userId, input.audience ?? "operator", passwordMode);
+      if (expectedVersion !== undefined) {
+        const users = await transaction.$queryRaw<Array<{ tokenVersion: number }>>`
+          SELECT tokenVersion FROM User WHERE id = ${input.userId} FOR UPDATE`;
+        if (users.length !== 1 || users[0].tokenVersion !== expectedVersion) throw new ConflictException("密码已变化，请重新登录");
       }
       return transaction.authSession.create({ data: input });
+    });
+  }
+
+  async createFederatedAuthSession(ticket: string, input: Omit<NewPlatformAuthenticationSession, "userId">) {
+    const extension = this.sessionExtension;
+    if (!extension || !isFederatedAuthSession(input.id) || input.audience !== "operator" || input.currentWorkspaceId != null)
+      throw new ForbiddenException("当前宿主未装配租户成员联邦登录");
+    return this.prisma.$transaction(async tx => {
+      const grant = await extension.consumeTicket(tx, ticket);
+      const user = await this.findUserByIdInMysqlTransaction(grant.userId, tx);
+      if (!user || user.tenantId !== grant.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword)
+        throw new UnauthorizedException("联邦绑定的租户成员已不可用");
+      const tenants = await tx.$queryRaw<Array<StoredPlatformTenant & { status: string }>>`
+        SELECT id,code,name,operatorShortName,status FROM Tenant WHERE id=${grant.tenantId} FOR UPDATE`;
+      if (tenants.length !== 1 || String(tenants[0].status).toLowerCase() !== "active")
+        throw new UnauthorizedException("联邦绑定租户已不可用");
+      const expiresAt = new Date(Math.min(input.expiresAt.getTime(), grant.expiresAt.getTime()));
+      if (expiresAt <= new Date()) throw new UnauthorizedException("联邦认证已到期");
+      const session = await tx.authSession.create({ data: { ...input, userId: grant.userId, expiresAt } });
+      await extension.associate(tx, grant, session);
+      await extension.assertSession(tx, session);
+      return { session, user, tenant: this.toTenantIdentity({ ...tenants[0], status: "ACTIVE" }) };
     });
   }
 
@@ -319,18 +357,40 @@ export class PlatformIdentityRepository {
       audience?: "operator" | "staff";
     },
   ): Promise<boolean> {
+    this.requireSessionExtension(previousSessionId);
+    if (isFederatedAuthSession(previousSessionId) !== isFederatedAuthSession(input.id))
+      throw new UnauthorizedException("刷新不能改变原会话认证来源");
     return this.prisma.$transaction(async (tx) => {
+      let next = input;
+      let associate: ((session: PlatformAuthenticationSession) => Promise<void>) | undefined;
+      if (this.sessionExtension) {
+        const previous = await tx.authSession.findFirst({ where: { id: previousSessionId, userId: input.userId,
+          revokedAt: null, expiresAt: { gt: new Date() } } });
+        if (!previous) return false;
+        await this.sessionExtension.assertSession(tx, previous);
+        const rotation = await this.sessionExtension.rotate(tx, previous, input);
+        next = rotation.input; associate = rotation.associate;
+      }
       const revoked = await tx.authSession.updateMany({
         where: { id: previousSessionId, revokedAt: null, expiresAt: { gt: new Date() } },
         data: { revokedAt: new Date() },
       });
       if (revoked.count !== 1) return false;
-      await tx.authSession.create({ data: input });
+      const session = await tx.authSession.create({ data: next });
+      if (associate) await associate(session);
       return true;
     });
   }
 
-  async getAuthSession(id: string, transaction?: PlatformAuthTransaction) {
+  async getAuthSession(id: string, transaction?: PlatformAuthTransaction): Promise<PlatformAuthenticationSession | null> {
+    this.requireSessionExtension(id);
+    if (!transaction && this.sessionExtension) return this.prisma.$transaction(tx => this.getAuthSession(id, tx));
+    if (transaction && this.sessionExtension) {
+      const before = await transaction.authSession.findFirst({ where: { id, revokedAt: null, expiresAt: { gt: new Date() } } });
+      if (!before) return null;
+      // 联邦tenant/provider/binding先锁，随后沿原session锁和末次复读，避免与停用路径反向加锁。
+      await this.sessionExtension.assertSession(transaction, before);
+    }
     // Trusted browser consent uses the original session fence, in the caller's
     // transaction. Normal Web reads retain their original query/behavior.
     if (transaction) {
@@ -338,17 +398,27 @@ export class PlatformIdentityRepository {
         throw new ForbiddenException("浏览器身份事务未就绪");
       await transaction.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${id} FOR UPDATE`;
     }
-    return (transaction ?? this.prisma).authSession.findFirst({
+    const session = await (transaction ?? this.prisma).authSession.findFirst({
       where: { id, revokedAt: null, expiresAt: { gt: new Date() } },
       include: { user: { include: { tenant: true } } },
     });
+    if (session && this.sessionExtension) await this.sessionExtension.assertSession(transaction!, session);
+    return session;
   }
 
   async getAuthSessionByRefreshHash(refreshTokenHash: string) {
-    return this.prisma.authSession.findFirst({
+    if (this.sessionExtension) return this.prisma.$transaction(async tx => {
+      const session = await tx.authSession.findFirst({ where: { refreshTokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
+        include: { user: { include: { tenant: true } } } });
+      if (session) await this.sessionExtension!.assertSession(tx, session);
+      return session;
+    });
+    const session = await this.prisma.authSession.findFirst({
       where: { refreshTokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
       include: { user: { include: { tenant: true } } },
     });
+    if (session) this.requireSessionExtension(session.id);
+    return session;
   }
 
   async revokeAuthSession(id: string): Promise<boolean> {

@@ -21,6 +21,20 @@ const count = (frame: CostFrame, value: number) => { if (value >= 1000000) { fra
 const elapsed = (at: number) => Math.max(0, performance.now() - at);
 const round = (value: number) => Math.round(value * 10) / 10;
 
+/** Cumulative counters at an existing bounded runner checkpoint. Differences
+ * locate actual queries inside each phase; inclusive durations are not summed
+ * as wall time and no SQL, parameter or object identifier leaves this view. */
+export function ticketsAiCostCheckpoint() {
+  const frame = costs.getStore();
+  if (!frame?.active) return undefined;
+  return { queryUnit: "prisma_request", durations: "inclusive_cumulative",
+    queries: Object.fromEntries(groups.map(group => [group, {
+      count: frame.queries[group].native.count + frame.queries[group].root.count,
+      elapsedMs: round(frame.queries[group].native.elapsedMs + frame.queries[group].root.elapsedMs)
+    }])), transactions: frame.transactions.count, physicalMisses: frame.physical.misses,
+    physicalHits: frame.physical.hits, inFlight: frame.inFlight };
+}
+
 /** One opt-in bounded summary per original request. It neither retries work nor
  * changes its clock/deadline; overlapping durations are explicitly cumulative. */
 export function createTicketsAiCostObserver(enabled: boolean, report: (value: unknown) => void) {

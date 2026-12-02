@@ -100,14 +100,14 @@ export class CommercePaymentsService {
     return this.readPayment(tenantId, id);
   }
 
-  async originalPayment(tenantId: string, operationKey: string) {
+  async originalPayment(tenantId: string, operationKey: string, operator = false) {
     commerceOperationKey(operationKey);
-    const id = await this.billing.access.run("tenant_read", tenantId, async tx => {
+    const id = await this.billing.access.run(operator ? "operator" : "tenant_read", tenantId, async tx => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_payments WHERE tenantId = ${tenantId} AND operationKey = ${operationKey}`;
       if (!rows[0]) throw new NotFoundException("尚未读到原付款，不证明未提交；保留原键核对");
       return rows[0].id;
     });
-    return this.readPayment(tenantId, id);
+    return this.readPayment(tenantId, id, operator);
   }
 
   private async recordFailure(tenantId: string, id: string, failed: boolean) {
@@ -145,6 +145,7 @@ export class CommercePaymentsService {
         confirmedAt = CASE WHEN ${observation.state === "succeeded"} THEN COALESCE(confirmedAt, NOW(3)) ELSE confirmedAt END WHERE id = ${row.id}`;
       if (observation.state === "succeeded") await this.billing.applyPaidInTransaction(tx, invoice, row.createdBy,
         authorized && await this.billing.access.originalInitiator(tx, tenantId, row.createdBy));
+      if (observation.state === "succeeded") await this.billing.events?.append(tx, tenantId, "commerce.payment.confirmed", id);
     }, { isolationLevel: "Serializable" });
   }
 
@@ -252,6 +253,7 @@ export class CommercePaymentsService {
       await revalidate(); wrote = true;
       await tx.$executeRaw`UPDATE commerce_refunds SET state = 'succeeded', manualReference = ${externalReference}, confirmedAt = NOW(3) WHERE id = ${id}`;
       await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.refund.manual_confirmed", detail: { refundId: id, paymentId: payment.id, entitlementEffect: "unchanged" } } });
+      await this.billing.events?.append(tx, tenantId, "commerce.refund.confirmed", id);
     });
     return await this.readRefund(tenantId, id);
     } catch (error) {
@@ -271,6 +273,7 @@ export class CommercePaymentsService {
       }
       await tx.$executeRaw`UPDATE commerce_refunds SET state = ${observation.state}, providerObjectId = ${observation.id},
         confirmedAt = CASE WHEN ${observation.state === "succeeded"} THEN COALESCE(confirmedAt, NOW(3)) ELSE confirmedAt END WHERE id = ${id}`;
+      if (observation.state === "succeeded") await this.billing.events?.append(tx, tenantId, "commerce.refund.confirmed", id);
     });
   }
   async readRefund(tenantId: string, id: string) {

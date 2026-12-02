@@ -15,18 +15,48 @@ export class PlatformCoreAccess<Tx extends PlatformCoreTransaction> {
   constructor(private readonly term: PlatformCoreTermPolicy<Tx>,
     private readonly deployment: CoreDeploymentAvailability,
     /** SQL宿主供给当前事务；原非SQL可用性对象继续使用二参数入口。 */
-    private readonly deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability) {}
+    private readonly deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability,
+    /** 仅受信MySQL宿主在原Tenant父锁内显式选择；不接受请求或数据库字段启用。 */
+    private readonly memberRead?: "mysql_with_tenant_lock") {}
 
   async requireMember(transaction: Tx, user: SystemUserRow, coreId: string): Promise<void> {
-    const grants = await transaction.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
+    type Row = { state: string; revision: bigint | number; operationId: string };
+    type MemberRow = { memberId: string | null; memberState: string | null;
+      memberRevision: bigint | number | null; memberOperationId: string | null };
+    let grants: Row[], members: MemberRow[] | undefined;
+    if (this.memberRead !== undefined) {
+      if (this.memberRead !== "mysql_with_tenant_lock" || !transaction || "$transaction" in transaction)
+        throw new ForbiddenException("Core联合读取需要原MySQL事务及已持有的租户父锁");
+      // LIMIT阻止grant派生表被合并；成员LATERAL依赖其锁后结果，不能由const表优化提前读取。
+      // 两个查询块各自FOR UPDATE，保持grant→member当前锁定读。停用grant不读member，
+      // LEFT JOIN保留缺成员时的原grant优先拒绝；这里不以快照或偶然连接顺序代替行锁。
+      const rows = await transaction.$queryRaw<Array<Row & MemberRow>>`
+        SELECT g.state, g.revision, g.operation_id AS operationId,
+          a.user_id AS memberId, a.state AS memberState, a.revision AS memberRevision, a.operation_id AS memberOperationId
+        FROM (SELECT tenant_id, core_id, state, revision, operation_id
+          FROM platform_tenant_core_grants FORCE INDEX (PRIMARY)
+          WHERE tenant_id=${user.tenantId} AND core_id=${coreId} LIMIT 1 FOR UPDATE) g
+        LEFT JOIN LATERAL (SELECT user_id, state, revision, operation_id
+          FROM platform_member_core_assignments FORCE INDEX (PRIMARY)
+          WHERE tenant_id=g.tenant_id AND core_id=g.core_id AND user_id=${user.id}
+            AND g.state='enabled' LIMIT 1 FOR UPDATE) a ON TRUE`;
+      if (!Array.isArray(rows) || rows.length > 1) throw new ForbiddenException("Core原授权记录无法唯一核定");
+      grants = rows.map(row => ({ state: row.state, revision: row.revision, operationId: row.operationId }));
+      members = rows;
+    } else grants = await transaction.$queryRaw<Row[]>`
       SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
       WHERE tenant_id = ${user.tenantId} AND core_id = ${coreId} FOR UPDATE`;
     if (!grants[0]) throw new ForbiddenException("租户尚未获得该Core使用权");
     const grant = TenantCoreGrantSchema.parse({ ...grants[0], revision: Number(grants[0].revision), tenantId: user.tenantId, coreId });
     if (grant.state !== "enabled") throw new ForbiddenException("该Core的租户授权已停用");
-    const assignments = await transaction.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
+    const assignments = members === undefined ? await transaction.$queryRaw<Row[]>`
       SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
-      WHERE tenant_id = ${user.tenantId} AND core_id = ${coreId} AND user_id = ${user.id} FOR UPDATE`;
+      WHERE tenant_id = ${user.tenantId} AND core_id = ${coreId} AND user_id = ${user.id} FOR UPDATE`
+      : members.flatMap(row => {
+        if (row.memberId === null) return [];
+        if (row.memberId !== user.id) throw new ForbiddenException("Core原成员分配与当前主体不一致");
+        return [{ state: row.memberState, revision: row.memberRevision, operationId: row.memberOperationId }];
+      });
     if (!assignments[0]) throw new ForbiddenException("成员尚未分配该Core");
     const assignment = MemberCoreAssignmentSchema.parse({ ...assignments[0], revision: Number(assignments[0].revision),
       tenantId: user.tenantId, coreId, userId: user.id });

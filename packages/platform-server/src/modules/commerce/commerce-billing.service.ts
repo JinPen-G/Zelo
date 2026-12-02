@@ -3,14 +3,16 @@
 import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import type { CommerceChangePreview, CommerceInvoiceView, CommercePaymentResult, CommerceTenantView, CommerceRefundView,
+import type { CommerceChangePreview, CommerceInvoiceView, CommercePaymentResult, CommerceScheduledTermView, CommerceTenantView, CommerceRefundView,
   ConfirmCommerceManualPaymentRequest, CreateCommerceInvoiceRequest, PreviewCommerceChangeRequest, ResolveCommerceInvoiceRequest } from "@rental-os/platform-contracts/commerce";
 import type { SubscriptionService } from "../subscription/subscription.service";
+import type { StoredSubscriptionEvent, StoredSubscriptionSegment } from "../subscription/subscription-store";
 import { CommerceAccess, commerceUnknown } from "./commerce-access";
 import { commerceMoney, commerceOperationKey, quoteCommerceChange, type CommerceOriginalTerm } from "./commerce-policy";
 import { CommerceSeats } from "./commerce-seats";
 import { commerceJson, invoiceQuote, readCommercePlan, type CommerceTransaction, type StoredCommerceInvoice } from "./commerce-store";
 import type { CommerceUsage } from "./commerce-usage";
+import type { CommerceEvents } from "./commerce-events";
 
 export interface StoredCommercePayment {
   id: string; tenantId: string; invoiceId: string; operationKey: string; requestHash: string; method: "manual" | "stripe_test";
@@ -42,7 +44,7 @@ const scope = (operator: boolean, write = false) => operator ? "operator" as con
 
 export class CommerceBillingService {
   constructor(readonly access: CommerceAccess, private readonly subscriptions: SubscriptionService,
-    private readonly seats: CommerceSeats, private readonly usage: CommerceUsage) {}
+    private readonly seats: CommerceSeats, private readonly usage: CommerceUsage, readonly events?: CommerceEvents) {}
 
   async lockedInvoice(tx: CommerceTransaction, tenantId: string, id: string) {
     const row = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices WHERE tenantId = ${tenantId} AND id = ${id} FOR UPDATE`)[0];
@@ -50,44 +52,78 @@ export class CommerceBillingService {
     return row;
   }
 
-  private async previewIn(tx: CommerceTransaction, tenantId: string, input: PreviewCommerceChangeRequest, at: Date) {
+  private async confirmedSchedule(tx: CommerceTransaction, tenantId: string, next: StoredSubscriptionSegment) {
+    const reference = /^commerce:([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/u.exec(next.reason ?? "")?.[1];
+    if (!reference || next.plan !== "STANDARD" || !next.commercePlanVersionId || !next.startAt || !next.endAt || !next.billingAnniversary) return null;
+    const row = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices
+      WHERE tenantId = ${tenantId} AND id = ${reference} AND state = 'applied'`)[0];
+    if (!row?.appliedAt || !row.paidAt || !row.subscriptionEventId || row.amountMinor <= 0n) return null;
+    const original = invoiceQuote(row), resolution = row.resolution ? commerceJson<CommerceInvoiceView["resolution"]>(row.resolution) : null;
+    const applied = resolution ? resolution.kind === "apply" ? resolution.quote : null : original;
+    if (!applied || !["renew", "downgrade"].includes(applied.kind) || applied.targetPlanVersionId !== next.commercePlanVersionId
+      || applied.periodStart !== next.startAt.toISOString() || applied.periodEnd !== next.endAt.toISOString()
+      || applied.billingAnchor !== next.billingAnniversary.toISOString()) return null;
+    const plan = await readCommercePlan(tx, next.commercePlanVersionId);
+    return plan && { plan, invoiceId: row.id, startAt: next.startAt, endAt: next.endAt, billingAnchor: next.billingAnniversary,
+      cancelAtPeriodEnd: next.cancelAtPeriodEnd ?? false, id: next.id };
+  }
+
+  private async appliedPeriod(tx: CommerceTransaction, row: StoredCommerceInvoice): Promise<CommerceInvoiceView["appliedPeriod"]> {
+    if (!row.appliedAt || !row.subscriptionEventId) return null;
+    const event = (await tx.$queryRaw<Array<Pick<StoredSubscriptionEvent, "afterJson">>>`SELECT afterJson FROM subscription_events
+      WHERE tenantId = ${row.tenantId} AND id = ${row.subscriptionEventId}`)[0];
+    if (!event?.afterJson) return null;
+    const state = commerceJson<{ commerceOperationId?: string; startAt?: string; endAt?: string }>(event.afterJson);
+    return state.commerceOperationId === row.id && typeof state.startAt === "string" && typeof state.endAt === "string"
+      && Number.isFinite(Date.parse(state.startAt)) && Date.parse(state.endAt) > Date.parse(state.startAt)
+      ? { startAt: state.startAt, endAt: state.endAt } : null;
+  }
+
+  private async previewIn(tx: CommerceTransaction, tenantId: string, input: PreviewCommerceChangeRequest, quotedAt?: Date) {
     const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${tenantId}`;
     if (tenant.length !== 1 || tenant[0].status.toLowerCase() !== "active")
       throw new ConflictException("冻结或停用租户保留核账入口，不能新办理套餐权益");
-    const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, new Date());
+    const observedAt = new Date();
+    const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, observedAt);
     if (current && !current.commercePlanVersionId) throw new ConflictException("该租户沿原年费合同办理，不能自动转入通用月度目录");
     const source = current?.commercePlanVersionId ? await readCommercePlan(tx, current.commercePlanVersionId) : null,
       target = input.targetPlanVersionId ? await readCommercePlan(tx, input.targetPlanVersionId) : null;
-    const occupancy = await this.seats.observe(tx, tenantId);
+    const occupancy = target ? await this.seats.observe(tx, tenantId, observedAt) : null;
+    const scheduled = next && input.kind === "cancel" ? await this.confirmedSchedule(tx, tenantId, next) : null;
     const term: CommerceOriginalTerm | null = current ? {
       revision: current.revision, planVersionId: current.commercePlanVersionId!,
       startAt: current.startAt!, endAt: current.endAt!, billingAnchor: current.billingAnniversary!, trial: current.source === "PILOT",
-      cancelAtPeriodEnd: current.cancelAtPeriodEnd ?? false, hasScheduledTerm: !!next
+      cancelAtPeriodEnd: current.cancelAtPeriodEnd ?? false, scheduledTerm: next ? scheduled ?? "unavailable" : null
     } : null;
     if (current && (!term?.startAt || !term.endAt || !term.billingAnchor || current.plan !== "STANDARD"))
       throw new ServiceUnavailableException("原商业订阅期限/映射不完整，不能猜测可用权益");
     let humans = occupancy ? occupancy.activeMembers + occupancy.reservedInvitations : 0;
-    if (!occupancy) {
+    if (target && !occupancy) {
       const count = await tx.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM \`User\` WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE`;
       humans = Number(count[0]?.count);
     }
-    const usage = current?.commercePlanVersionId ? await this.usage.read(tx, tenantId) : [];
-    return quoteCommerceChange({ kind: input.kind, current: term, source, target, expectedRevision: input.expectedRevision, at,
-      occupancy: { humans, services: occupancy?.serviceIdentities ?? 0,
-        usage: Object.fromEntries(usage.filter(row => row.used !== null).map(row => [row.code, row.used!])) } });
+    const usage = target && current?.commercePlanVersionId ? (await this.usage.read(tx, tenantId, observedAt)).filter(row => row.used !== null
+      && target.policy.usage.some(meter => meter.code === row.code && meter.kind === row.kind && meter.unit === row.unit)) : [];
+    return quoteCommerceChange({ kind: input.kind, current: term, source, target, expectedRevision: input.expectedRevision, at: quotedAt ?? observedAt,
+      occupancy: { humans, services: occupancy?.serviceIdentities ?? 0, usage: Object.fromEntries(usage.map(row => [row.code, row.used!])) } });
   }
 
   async tenant(tenantId: string, operator = false): Promise<CommerceTenantView> {
     const result = await this.access.run(scope(operator), tenantId, async tx => {
-      const { current } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, new Date());
+      const at = new Date();
+      const { current, next } = await this.subscriptions.readCommerceStateInTransaction(tx, tenantId, at);
       const plan = current?.commercePlanVersionId ? await readCommercePlan(tx, current.commercePlanVersionId) : null;
-      const at = new Date(), expired = !!current?.endAt && current.endAt <= at;
+      const scheduled = next && plan ? await this.confirmedSchedule(tx, tenantId, next) : null;
+      const scheduledTerm: CommerceScheduledTermView | null = scheduled ? { status: "confirmed", plan: scheduled.plan,
+        invoiceId: scheduled.invoiceId, startAt: scheduled.startAt.toISOString(), endAt: scheduled.endAt.toISOString(),
+        cancelAtPeriodEnd: scheduled.cancelAtPeriodEnd } : next && plan ? { status: "unavailable" } : null;
+      const expired = !!current?.endAt && current.endAt <= at;
       const status: CommerceTenantView["status"] = !current ? "unconfigured" : !current.commercePlanVersionId ? "legacy"
         : !plan || !current.startAt || !current.endAt ? "unavailable" : expired ? current.cancelAtPeriodEnd ? "cancelled" : "expired"
         : current.startAt > at ? "pending" : current.source === "PILOT" ? "trial" : "active";
       return { tenantId, revision: current?.revision ?? 0, status, plan, startAt: current?.startAt?.toISOString() ?? null,
         endAt: current?.endAt?.toISOString() ?? null, cancelAtPeriodEnd: current?.cancelAtPeriodEnd ?? false,
-        occupancy: await this.seats.observe(tx, tenantId), usage: plan ? await this.usage.read(tx, tenantId) : [],
+        scheduledTerm, occupancy: await this.seats.observe(tx, tenantId, at), usage: plan ? await this.usage.read(tx, tenantId, at) : [],
         allowedActions: ["read_original", "manage_billing", ...(["active", "trial"].includes(status) ? ["add_occupancy" as const] : [])] as CommerceTenantView["allowedActions"] };
     });
     await this.access.check(scope(operator), tenantId);
@@ -95,7 +131,7 @@ export class CommerceBillingService {
   }
 
   preview(tenantId: string, input: PreviewCommerceChangeRequest, operator = false) {
-    return this.access.run(scope(operator, true), tenantId, tx => this.previewIn(tx, tenantId, input, new Date()));
+    return this.access.run(scope(operator, true), tenantId, tx => this.previewIn(tx, tenantId, input));
   }
 
   async createInvoice(tenantId: string, input: CreateCommerceInvoiceRequest, operator = false) {
@@ -128,8 +164,10 @@ export class CommerceBillingService {
           const plan = quote.targetPlanVersionId ? await readCommercePlan(tx, quote.targetPlanVersionId) : null;
           const eventId = await this.subscriptions.applyCommerceInTransaction(tx, tenantId, { quote, plan, originalId: id, operator: actor.id });
           await tx.$executeRaw`UPDATE commerce_invoices SET state = 'applied', appliedAt = NOW(3), subscriptionEventId = ${eventId} WHERE id = ${id}`;
+          await this.events?.append(tx, tenantId, "commerce.subscription.changed", eventId);
         }
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.created", detail: { invoiceId: id, quoteDigest: quote.digest } } });
+        await this.events?.append(tx, tenantId, "commerce.invoice.created", id);
         return id;
       });
       return await this.invoice(tenantId, id, operator);
@@ -153,6 +191,7 @@ export class CommerceBillingService {
       return { id: row.id, tenantId, status: row.state as CommerceInvoiceView["status"], quote,
         plan: row.planVersionId ? await readCommercePlan(tx, row.planVersionId) : null,
         createdAt: row.createdAt.toISOString(), paidAt: row.paidAt?.toISOString() ?? null, appliedAt: row.appliedAt?.toISOString() ?? null,
+        appliedPeriod: await this.appliedPeriod(tx, row),
         payments: payments.map(paymentResult), refunded: { currency: "USD" as const, minorUnit: 2 as const,
           amountMinor: String(refunds[0]?.amount ?? 0) }, refunds: refundRows.map(row => refundResult(row, row.method)),
         resolution: row.resolution ? (() => { const r = commerceJson<NonNullable<CommerceInvoiceView["resolution"]>>(row.resolution);
@@ -198,19 +237,26 @@ export class CommerceBillingService {
   /** 原付款成功后进入同一Tenant/账单锁；异步结果已发生，依据变化时保留到账事实待人工处理。 */
   async applyPaidInTransaction(tx: CommerceTransaction, row: StoredCommerceInvoice, operator: string, currentAuthority = true) {
     if (row.appliedAt || row.state === "applied") return;
-    const quote = invoiceQuote(row), state = await this.subscriptions.readCommerceStateInTransaction(tx, row.tenantId, new Date());
+    const now = new Date(), quote = invoiceQuote(row), state = await this.subscriptions.readCommerceStateInTransaction(tx, row.tenantId, now);
     const plan = row.planVersionId ? await readCommercePlan(tx, row.planVersionId) : null;
     const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${row.tenantId}`;
     const matching = currentAuthority && tenant.length === 1 && tenant[0].status.toLowerCase() === "active"
       && !state.next && (state.current?.revision ?? 0) === quote.expectedRevision
       && (state.current?.commercePlanVersionId ?? null) === quote.sourcePlanVersionId && !!plan && !plan.retiredAt
-      && new Date(quote.expiresAt) > new Date() && new Date(quote.periodEnd) > new Date();
+      && new Date(quote.expiresAt) > now && new Date(quote.periodEnd) > now
+      && this.scheduledPaymentStillTimely(quote, now);
     if (!matching) {
       await tx.$executeRaw`UPDATE commerce_invoices SET state = 'paid_pending_review', paidAt = COALESCE(paidAt, NOW(3)) WHERE id = ${row.id}`;
       return;
     }
     const event = await this.subscriptions.applyCommerceInTransaction(tx, row.tenantId, { quote, plan, originalId: row.id, operator });
     await tx.$executeRaw`UPDATE commerce_invoices SET state = 'applied', paidAt = COALESCE(paidAt, NOW(3)), appliedAt = NOW(3), subscriptionEventId = ${event} WHERE id = ${row.id}`;
+    await this.events?.append(tx, row.tenantId, "commerce.subscription.changed", event);
+  }
+
+  private scheduledPaymentStillTimely(quote: CommerceChangePreview, now: Date) {
+    return quote.startsOnConfirmation === true || (quote.kind !== "renew" && quote.kind !== "downgrade")
+      || quote.periodStart === quote.quotedAt || new Date(quote.periodStart) > now;
   }
 
   /** 已到账但原依据失效的款项，只经新的明确预览应用；旧报价及付款不重写、不重复入账。 */
@@ -242,7 +288,8 @@ export class CommerceBillingService {
           if (!Number.isFinite(at.getTime()) || at > now || new Date(input.preview.expiresAt) <= now) throw new ConflictException("新处理预览已失效");
           quote = await this.previewIn(tx, tenantId, { kind: input.preview.kind, expectedRevision: input.preview.expectedRevision,
             ...(input.preview.targetPlanVersionId ? { targetPlanVersionId: input.preview.targetPlanVersionId } : {}) }, at);
-          if (requestFingerprint(quote) !== requestFingerprint(input.preview)) throw new ConflictException("订阅或新处理预览已变化");
+          if (requestFingerprint(quote) !== requestFingerprint(input.preview) || !this.scheduledPaymentStillTimely(quote, now))
+            throw new ConflictException("订阅或新处理预览已变化");
           const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${tenantId}`;
           if (tenant[0]?.status.toLowerCase() !== "active") throw new ConflictException("冻结或停用租户只能核账，不能新开权益");
         } else if (input.kind !== "close_refunded" || balance !== 0n || input.preview) throw new ConflictException("关闭待核账单须已全额原路或人工核实退款，不修改任何原权益");
@@ -255,6 +302,7 @@ export class CommerceBillingService {
           appliedAt = ${quote ? new Date() : null}, subscriptionEventId = ${event} WHERE id = ${id} AND tenantId = ${tenantId}`;
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.resolved",
           detail: { invoiceId: id, kind: input.kind, reason: input.reason, quoteDigest: quote?.digest ?? null } } });
+        if (event) await this.events?.append(tx, tenantId, "commerce.subscription.changed", event);
       });
       return await this.invoice(tenantId, id, true);
     } catch (error) { if (wrote && !(error instanceof BadRequestException || error instanceof ConflictException)) throw commerceUnknown(); throw error; }
@@ -286,6 +334,7 @@ export class CommerceBillingService {
         await this.applyPaidInTransaction(tx, row, actor.id);
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.payment.manual_confirmed",
           detail: { invoiceId, paymentId: id, amountMinor: String(row.amountMinor), currency: row.currency, reason: input.reason } } });
+        await this.events?.append(tx, tenantId, "commerce.payment.confirmed", id);
       });
       return await this.invoice(tenantId, invoiceId, true);
     } catch (error) {

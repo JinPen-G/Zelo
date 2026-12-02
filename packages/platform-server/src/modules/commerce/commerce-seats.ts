@@ -24,10 +24,10 @@ function count(rows: CountRow[]): number {
 
 export class CommerceSeats implements CommerceMemberSeats {
   constructor(readonly usage = new CommerceUsage([memberInvitationUsageAuthority()])) {}
-  async observe(tx: CommerceSql, tenantId: string): Promise<CommerceOccupancy | null> {
+  async observe(tx: CommerceSql, tenantId: string, at?: Date): Promise<CommerceOccupancy | null> {
     await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
     // 新字段只能由所选正式schema供给。旧宿主根本不装配本参加者，不能查询失败后假装legacy。
-    const current = await readCommerceSubscriptionTerm(tx, tenantId);
+    const current = await readCommerceSubscriptionTerm(tx, tenantId, at);
     if (!current?.commercePlanVersionId) return null;
     const plan = await readCommercePlan(tx, current.commercePlanVersionId);
     if (!plan || current.plan !== "STANDARD") throw new ServiceUnavailableException("原商业目录版本或映射不可用");
@@ -35,7 +35,7 @@ export class CommerceSeats implements CommerceMemberSeats {
       WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE`);
     // 旧导入的邀请若已有原成员，不重复预留；原接受入口仍拒绝已有账号。
     const reserved = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(DISTINCT i.email) AS count FROM tenant_operator_invitations i
-      WHERE i.tenantId = ${tenantId} AND i.status = 'pending' AND i.expiresAt > NOW(3)
+      WHERE i.tenantId = ${tenantId} AND i.status = 'pending' AND i.expiresAt > COALESCE(${at ?? null}, NOW(3))
       AND NOT EXISTS (SELECT 1 FROM \`User\` u WHERE u.tenantId = i.tenantId AND u.account = i.email)`);
     const services = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS count FROM commerce_service_occupancies
       WHERE tenantId = ${tenantId} AND active = TRUE`);

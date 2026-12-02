@@ -52,6 +52,11 @@ export interface CommercePlanVersion extends PublishCommercePlanRequest {
   retiredAt: string | null;
 }
 
+/** 按原编码/版本核对完整候选；没读到记录不证明未提交，也不授权重新发布。 */
+export type CommercePlanObservation =
+  | { state: "observed"; plan: CommercePlanVersion; matchesCandidate: boolean }
+  | { state: "not_observed"; retryable: false };
+
 export type CommerceChangeKind = "purchase" | "renew" | "upgrade" | "downgrade" | "cancel";
 export interface PreviewCommerceChangeRequest {
   targetPlanVersionId?: string;
@@ -64,7 +69,11 @@ export interface CommerceChangePreview {
   kind: CommerceChangeKind;
   sourcePlanVersionId: string | null;
   targetPlanVersionId: string | null;
+  /** 仅期末取消已确认下期时绑定原订阅分段。历史报价没有此字段，保持原摘要。 */
+  scheduledTermId?: string;
   expectedRevision: number;
+  /** 开通或到期后续期的预览期间为估算；锁内确认付款时建立实际月度锚点。 */
+  startsOnConfirmation?: true;
   effectiveAt: string;
   periodStart: string;
   periodEnd: string;
@@ -108,6 +117,7 @@ export interface CommerceInvoiceView {
   createdAt: string;
   paidAt: string | null;
   appliedAt: string | null;
+  appliedPeriod: { startAt: string; endAt: string } | null;
   payments: readonly CommercePaymentResult[];
   refunded: CommerceMoney;
   /** 原报价不覆盖；迟到到账的明确重新应用保留新的预览及办理依据。 */
@@ -142,6 +152,10 @@ export interface CommerceUsageView {
   limitPlanVersionId: string;
 }
 
+export type CommerceScheduledTermView =
+  | { status: "confirmed"; plan: CommercePlanVersion; startAt: string; endAt: string; cancelAtPeriodEnd: boolean; invoiceId: string }
+  | { status: "unavailable" };
+
 export interface CommerceTenantView {
   tenantId: string;
   revision: number;
@@ -150,6 +164,7 @@ export interface CommerceTenantView {
   startAt: string | null;
   endAt: string | null;
   cancelAtPeriodEnd: boolean;
+  scheduledTerm: CommerceScheduledTermView | null;
   occupancy: CommerceOccupancy | null;
   usage: readonly CommerceUsageView[];
   /** 无有效订阅时仍保留受权账单/付款/原结果入口。 */
@@ -175,12 +190,20 @@ export interface CommerceOnboardingResult {
   nextAction: "verify_email" | "finish_original" | "login" | "contact_operator";
 }
 
+/** 仅start在原父锁内确认无原申请、且未尝试创建时返回。404/普通4xx不具有此语义。 */
+export interface CommerceOnboardingNotCreated {
+  code: "commerce_onboarding_not_created";
+  operationKey: string;
+  message: string;
+}
+
 export interface SaveCommerceOperatorConfigRequest {
   expectedVersion: number;
   selfService: boolean;
   publicBaseUrl: string;
-  smtp?: { host: string; port: number; secure: boolean; fromEmail: string; fromName?: string; username: string; password: string };
-  stripeTest?: { secretKey: string; webhookSecret: string };
+  /** 省略保留原配置；null明确停用。凭据永不回显。 */
+  smtp?: { host: string; port: number; secure: boolean; fromEmail: string; fromName?: string; username: string; password: string } | null;
+  stripeTest?: { secretKey: string; webhookSecret: string } | null;
 }
 
 export interface CommerceOperatorConfigView {

@@ -1,6 +1,6 @@
 # Core 接入契约
 
-可靠事件与自动化使用窄出口`/events`、`/automation`和`/automation/http`，共用原manifest、对象引用、版本与权限。[接入和恢复说明](../platform-server/src/modules/automation/README.md)覆盖同事务事实交接、静态动作权威和原结果恢复；目录登记不授业务权限。
+可靠事件与自动化使用窄出口`/events`、`/automation`和`/automation/http`，共用原manifest、对象引用、版本与权限。明确的平台能力来源使用独立`/platform-events`，不构造Core ID或清单，也不取得Core动作权限。[接入和恢复说明](../platform-server/src/modules/automation/README.md)覆盖同事务事实交接、静态动作权威、原结果恢复及下游执行/事件引用保留；目录登记不授业务权限。
 
 这个包让底座和业务 Core 使用同一份清单、版本规则和对象引用。正式入口为 `@rental-os/core-contracts`；目录检查使用 Node 专用出口 `@rental-os/core-contracts/package`。包不导入 Rental、Nest、Prisma 或模型 SDK。
 
@@ -655,5 +655,7 @@ node packages/core-contracts/dist/check.js <已解包Core目录> --host <同版�
 需要运行原合同用例时，从固定完整源码取得[原合同测试](https://github.com/JinPen-G/Zelo/blob/2e6e1714eae13e556a75b63d71070a147e8b1932/packages/core-contracts/test/core-contracts.test.cjs)，使用该版本的本包源码、根 `tsconfig.base.json`、锁文件及开发依赖，并在该源码检出根运行 `npm test -w @rental-os/core-contracts`。原入口先类型检查和编译，再运行空/单/双 Core、独立版本、越界/链接路径、迁移摘要、缺文件及 CLI 用例，退出清理本树 `output/.tmp/core-contracts`。类型、静态包检查、离线合同、租户、数据库与浏览器分别验收。
 
 公开使用说明以本手册及各源码模块README为入口。维护者的内部需求、任务、记录与接续在本地单独维护，标准包和指南生成均不依赖它们。
+
+跨 Core 显式关系从 `/collaboration` 登记版本化对象、字段投影及步骤，HTTP 从 `/collaboration/http` 消费；运行与恢复沿原 events/automation，见[协作模块](../platform-server/src/modules/collaboration/README.md)。声明不会授予双方业务权限，行业参加者留各自独立 Core。
 
 通用业务字段从 `/business-components` 消费同源校验。`validateBusinessValues` 的 `current` 选项仅供服务端传入同一事务中当前可读的对象事实，用于 `when` 条件；本次输入仍逐字段检查写权，只有获写权的输入覆盖条件依据。校验不修改输入、不把只读事实返回为写入值，新建没有既有对象事实，命令可保留 `partial` 语义。正式动作、导入及批量均经[构件服务](../platform-server/src/modules/business-components/README.md)复核，不能把浏览器草稿当作当前授权事实。

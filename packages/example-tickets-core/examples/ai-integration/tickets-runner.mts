@@ -17,6 +17,7 @@ import { createTicketsStartExecutor, createTicketsStartSource } from "./tickets-
 import { TicketsAiAuthority, TicketsAiSceneError, TicketsAiUnknownError, TICKETS_AI_TRANSACTION, type TicketsBoundAuthority } from "./tickets-authority.mjs";
 import type { createTicketsAiApprovals } from "./tickets-approval.mjs";
 import { createTicketsAiPlans, ticketsAiStep, ticketsAiAdmitsTool } from "./tickets-plan.mjs";
+import { TICKETS_START_TOOL } from "./tickets-start.mjs";
 
 type Tx = Prisma.TransactionClient;
 export { TicketsAiRunCommandSchema } from "@rental-os/example-tickets-core/ai-http";
@@ -35,10 +36,28 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   let reports = 32;
   const report = (value: object) => { if (!input.diagnostic || reports-- < 1) return;
     try { input.diagnostic({ event: "tickets-ai-runner", ...value }); } catch {} };
+  const observePort = async <T,>(stage: "effect" | "metadata" | "resource_record", phase: string,
+    invoke: () => Promise<T>, details?: () => object): Promise<T> => {
+    const at = performance.now(); let state = 'returned', code: string | undefined;
+    try { return await invoke(); }
+    catch (error) {
+      state = 'failed';
+      const value = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      if (typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)) code = value;
+      throw error;
+    } finally { report({ stage, phase, state, elapsedMs: Math.ceil(performance.now() - at),
+      ...(details?.()), ...(code ? { code } : {}) }); }
+  };
+  const observeEffect = <T,>(phase: string, signal: AbortSignal, invoke: () => Promise<T>) =>
+    observePort("effect", phase, invoke, () => ({ signalAborted: signal.aborted }));
   const once = <T,>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(bound.transaction, work);
   const plans = createTicketsAiPlans({ database: db, scene, bound, transactions });
   const executor = createTicketsStartExecutor({ database: db, transactions, authority: bound.transaction,
     source: createTicketsStartSource({ database: db, bound, clock: scene.clock }), approvals: approvals.approvals, tickets: scene.tickets });
+  const observedExecutor: typeof executor = !input.diagnostic ? executor : { async resolve(code, version) {
+    const tool = await executor.resolve(code, version);
+    return tool && { ...tool, execute: (command, signal) => observeEffect('business', signal, () => tool.execute(command, signal)) };
+  } };
   const scopes: AiTaskExecutionScopeSource = { resolve(taskId, lease, purpose, native) {
     if (native) return bound.resourceScopes.resolve(taskId, lease, purpose, native);
     // 原根观察会反复解析身份；把这一轮只读观察交给同一正式授权Native。
@@ -48,13 +67,31 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
       { kind: "task_control", taskId, ...(purpose === "recovery_time" ? { operation: "claim_recovery_run" as const } : {}) },
       () => bound.resourceScopes.resolve(taskId, lease, purpose, tx)), TICKETS_AI_TRANSACTION));
   } };
+  const effectAuthority = bound.measuredEffects(db, transactions, TICKETS_AI_TRANSACTION);
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db, scopes, transactions,
-    planAuthority: plans.authority, actions: bound.actions, execution: { authorize: taskId => bound.actions.resolve(taskId, "transition_task") },
-    tools: executor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock });
+    planAuthority: plans.authority, actions: effectAuthority.actions, execution: effectAuthority.execution,
+    tools: observedExecutor, toolCatalog: { async resolve(code, version) { return ticketsAiAdmitsTool(code, version) ? { modelCall: false } : null; } }, wall: scene.clock,
+    nativeEffectReads: { authority: effectAuthority.authority, tools: [{ code: TICKETS_START_TOOL.code, version: TICKETS_START_TOOL.version }] },
+    ...(input.diagnostic ? { effectDiagnostic: event => report({ stage: 'effect_read', ...event }) } : {}),
+    ...(input.diagnostic ? { diagnostic: event => report({ stage: 'run_time', ...event }) } : {}) });
+  const releaseRun: typeof measured.tasks.releaseRun = !input.diagnostic ? measured.tasks.releaseRun : async value => {
+    const at = performance.now(); let state = 'failed';
+    try { const receipt = await measured.tasks.releaseRun(value); state = 'returned'; return receipt; }
+    finally { report({ stage: 'release', state, elapsedMs: Math.ceil(performance.now() - at) }); }
+  };
   // 原metadata仓储在同一Native前后重读read_metadata；退出后不保留授权结果。
   // 仅本显式宿主选择该读口，Run领取/释放、业务及资源账仍用原写事务。
-  const runnerTasks = { ...measured.tasks, readMetadata: (taskId: string) => once(() => db.$transaction(
-    tx => measured.tasks.readMetadata(taskId, tx), { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 })) };
+  let remaining: number | undefined;
+  const readMetadata = (taskId: string) => once(() => db.$transaction(
+    tx => measured.tasks.readMetadata(taskId, tx), { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 }));
+  const runnerTasks = { ...measured.tasks, releaseRun,
+    readMetadata: !input.diagnostic ? readMetadata : (taskId: string) => {
+      // The last meter sample can precede other work. Report it as an
+      // observation, not as the metadata port's enforced wait limit.
+      const lastRemainingMs = remaining;
+      return observePort("metadata", "read", () => readMetadata(taskId),
+        () => lastRemainingMs === undefined ? {} : { lastRemainingMs });
+    } };
   const steps = createPublicAiTaskSteps({ db, transactions, registration: plans.registration, transition: input.transition,
     replay: { resolve: (command, tx) => tx ? bound.readActionOn(tx, command.taskId, "read_step_terminal")
       : bound.actions.resolve(command.taskId, "read_step_terminal") }, delivery: bound.actions, admitsTool: ticketsAiAdmitsTool, clock: scene.clock });
@@ -75,7 +112,6 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
   const ports = createPublicAiTaskRunnerStepPorts(steps, { tasks: runnerTasks, commands });
   const outcome = createPublicAiTaskRunnerOutcomePort(createPublicAiTaskTransitions({ db, transactions, authority: bound, clock: scene.clock,
     ...(input.diagnostic ? { diagnostic: value => report({ stage: "transition", ...value }) } : {}) }), runnerTasks, { observeMetadata: true });
-  let remaining: number | undefined;
   let outcomeObservation: { at: number; state: "in_flight" | "returned" | "failed"; limitMs: number } | undefined;
   const taskOutcome = !input.diagnostic ? outcome : { ...outcome, async commit(value: Parameters<typeof outcome.commit>[0]) {
     // Observe the exact last remainder returned to finishMs. This does not call
@@ -92,9 +128,23 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
     if (key === "overhead" && target.overhead?.remaining) return { ...target.overhead, remaining: (...args: Parameters<NonNullable<typeof target.overhead.remaining>>) => {
       const value = target.overhead!.remaining!(...args); remaining = value; return value;
     } };
+    if (key === "record") return (...args: Parameters<typeof target.record>) =>
+      observePort("resource_record", args[3] ? "reconcile" : "record", () => target.record(...args));
     const value = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value;
   } });
-  const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects, resources, taskOutcome });
+  // "capture" below measures the whole effects.execute port (step/registry and
+  // repository capture); effect_read.capture_enter marks the actual repository
+  // entry. Preserve the original effect wait and its signal. Interrupted capture may
+  // leave no measurable tool interval; the later remaining() failure alone does
+  // not identify whether the business callback ran or which port first failed.
+  const effects = !input.diagnostic ? measured.effects : new Proxy(measured.effects, { get(target, key) {
+    if (key === 'execute') return (...args: Parameters<typeof target.execute>) =>
+      observeEffect('capture', args[1], () => target.execute(...args));
+    if (key === 'readInterrupted') return (...args: Parameters<typeof target.readInterrupted>) =>
+      observeEffect('original_receipt', args[1], () => target.readInterrupted(...args));
+    const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects, resources, taskOutcome });
 
   async function original(value: unknown) {
     const command = TicketsAiRunCommandSchema.parse(value), context = await bound.actions.resolve(command.taskId, "read_step_terminal");
@@ -127,7 +177,8 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
         let preparationMeasured = false, overheadMeasured = false;
         let phase: ConstructorParameters<typeof TicketsAiUnknownError>[0] = "start";
         let phaseStarted = performance.now(), preparationStarted: number | undefined;
-        const enter = (next: NonNullable<typeof phase>) => { phase = next; phaseStarted = performance.now();
+        const enter = (next: NonNullable<typeof phase>) => { const at = performance.now();
+          report({ stage: "preparation_phase", phase, elapsedMs: at - phaseStarted }); phase = next; phaseStarted = at;
           if (next === "preparation") preparationStarted = phaseStarted; };
         try {
           const started = await outcome.start!({ taskId: before.task.id, taskRevision: before.task.revision, lease });
@@ -156,7 +207,7 @@ export function createTicketsAiRunner(input: { database: PrismaClient; scene: Ti
           within();
           enter("release");
           const revision = (await runnerTasks.readMetadata(before.task.id)).revision;
-          const released = await measured.tasks.releaseRun({ taskId: lease.taskId, runId: lease.runId, holderId: lease.holderId,
+          const released = await releaseRun({ taskId: lease.taskId, runId: lease.runId, holderId: lease.holderId,
             expectedTaskRevision: revision, expectedRunRevision: lease.revision, expectedFencingToken: lease.fencingToken });
           enter("settlement");
           await time.completeAfterRelease!(overhead, lease, released);

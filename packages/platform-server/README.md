@@ -34,6 +34,7 @@
 | 公共文件台账 | [列表与模拟元数据](src/modules/files/file-ledger.ts)从 `/files` 提供，原IntegrationsService委托；当前租户、实际业务可读范围、等待后复核及原创建日志保持，实际上传仍走原键应用 |
 | 通知与适配日志 | [三步接入](src/modules/notifications/README.md)、[台账](src/modules/notifications/notification-ledger.ts)与[HTTP模块](src/modules/notifications/notifications-http.module.ts)从 `/notifications` 提供，字段和政策共用正式声明；模板由宿主供给，原租户隔离、模拟登记和日志失败后的事实保留 |
 | 异步任务台账 | [三步接入](src/modules/jobs/README.md)、[应用/仓储](src/modules/jobs/job-ledger.ts)与[HTTP模块](src/modules/jobs/jobs-http.module.ts)从 `/jobs` 提供；共用原租户内任务、排期及尝试次数，业务执行/日志由宿主供给，缺打印参加者明确不可用 |
+| 跨 Core 协作 | [接入与原结果](src/modules/collaboration/README.md)从 `/collaboration` 提供；显式版本化关系、当前双边对象与字段权威，步骤状态和恢复继续使用原自动化执行账 |
 | 文件清理与下载 | [按租户清理](src/modules/files/file-cleanup.ts)、[受保护下载](src/modules/files/file-download.ts)；原完成暂存及待删除文件先持久占用，失应答仅核原键；下载沿实际业务 ACL、原绑定复核与成功审计 |
 | 文件配置围栏 | [只读文件依赖](src/modules/files/file-integration-dependencies.ts) 从 `/file-integration-dependencies` 提供，原配置同事务读取文件、上传/冻结/清理收据，空 Core 目录不能代替依赖证据 |
 | 公共设置 | [租户外观](src/modules/client/tenant-appearance-profile.service.ts)、[本人外观](src/modules/client/account-appearance.service.ts)、[存储端口](src/modules/platform/platform-appearance-data-store.ts)及[本人/租户表单](../platform-admin/src/SettingsPage.tsx)，修订冲突、省略与清空沿原语义 |
@@ -65,6 +66,8 @@ const platform = PlatformServerModule.register({
 注册时公共认证、外观、管理与订阅指向同一实例。HTTP 中间件使用 [同一个 ALS](src/common/request-identity.ts)，公共新会话不签发业务空间。保留旧 `wid` 的有效签名仍须与原会话一致；进入公共面不从旧 ID 恢复业务权限。Rental 专属范围继续由原认证适配解析。
 
 所选宿主需要等待 Guard 的在途工作时，可通过 `PlatformServerModule.register` 的可选 `guardProvider` 提供受控 `FactoryProvider<CanActivate>`，注入同一个原 `PlatformAuthGuard` 并包装其调用。它只决定宿主如何等待原请求，不从 Core 清单或请求登记认证代码，也不复制权限逻辑。未提供时仍直接 `useExisting: PlatformAuthGuard`；已有 `applicationsProvider` 供给的同一真实 Guard 保持。[公共接点](src/platform-server.module.ts) · [单工单实际消费者](../../apps/example-tickets-api/src/app.module.ts) · [完整请求排空](../../apps/example-tickets-api/src/lifecycle.ts)
+
+企业OIDC/SAML从 `/federation` [显式选装](src/modules/federation/README.md)。`PlatformServerModule.register({ authSessionExtension: { inject, useFactory, provide } })` 将受信静态工厂的同一参加者注入唯一 `PlatformAuthenticationRepository(database, extension)`；依赖从原 `imports` 解析，不能由HTTP配置替换代码。该选项与完整 `applicationsProvider` 互斥；完整宿主须自行提供已正确接线的同一Auth组合。缺省不装配协议入口或查询联邦表；显式配置缺失时启动拒绝。原会话来源标记在选装关闭后仍被认证/刷新入口拒绝，不能退回普通密码会话。普通密码、失败保护、JWT签发和原refresh原子消费保持。
 
 公共邀请、寄件和客服邮件也由本模块装配到同一数据库与邮件运行时。默认 [成员邀请权威](src/modules/platform/platform-member-invitation.authority.ts)只授普通租户角色和有效组织，显式接受空业务范围；账号、角色、审计与一次性凭证在原接受事务中提交。Core 使用权另行分配，原 Rental 邀请继续原经营空间规则。HTTP、DTO 与 OpenAPI 从同一消息声明产生，查重、预览和 `inspect` 明确为读取。[接口与接入](src/modules/messaging/README.md)
 

@@ -20,7 +20,7 @@ import { createTicketsAiRequests, TICKETS_AI_DIAGNOSTIC_OPERATIONS, TicketsAiHtt
   withTicketsAiRequest, type TicketsAiHttpRequest, type TicketsAiRequests } from "@rental-os/example-tickets-core/ai";
 import { bootstrapTickets } from "./main.js";
 import { ticketsApplicationModule, type TicketsAssembly } from "./app.module.js";
-import { createTicketsAiCostObserver, observeTicketsAiQuery, withTicketsAiTransactionCosts } from "./physical-observation.js";
+import { createTicketsAiCostObserver, observeTicketsAiQuery, ticketsAiCostCheckpoint, withTicketsAiTransactionCosts } from "./physical-observation.js";
 
 export function selectTicketsAiApplication(value: CoreDeploymentLock, directory: string) {
   const lock = CoreDeploymentLockSchema.parse(value), selected = lock.dataCapabilities?.[0];
@@ -74,7 +74,9 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
           });
           const requests = createTicketsAiRequests({ database: costEnabled ? withTicketsAiTransactionCosts(database) : database,
             auth, secrets, subscriptions, recorder, tickets: assembly.tickets,
-            ...(costEnabled ? { runnerDiagnostic: (value: unknown) => logger.log(JSON.stringify(value)) } : {}),
+            ...(costEnabled ? { runnerDiagnostic: (value: unknown) => logger.log(JSON.stringify({
+              ...(value && typeof value === "object" ? value : {}), diagnosticAtMs: performance.now(), costs: ticketsAiCostCheckpoint()
+            })) } : {}),
             principals: assembly.tickets.principals, assertDataAvailable: (tx: Pick<Prisma.TransactionClient, "$queryRaw">) =>
               assembly.requireDataCapabilityAvailable("ai-native", tx) });
           return Object.freeze({ consume: (action, request, value, signal) =>

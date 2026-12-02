@@ -63,6 +63,7 @@ export class CommerceOperatorController {
   @Put("config") saveConfig(@Body() input: unknown) { return this.app.configs.save(parse("SaveConfig", input)); }
   @Get("plans") plans() { return this.app.catalog.list(true); }
   @Post("plans") publish(@Body() input: unknown) { return this.app.catalog.publish(parse("Publish", input)); }
+  @Post("plan-result") planResult(@Body() input: unknown) { return this.app.catalog.observePublication(parse("Publish", input)); }
   @Post("plans/:id/retire") retire(@Param("id") value: string, @Body() input: unknown) { parse("Empty", input); return this.app.catalog.retire(id(value)); }
   @Get("tenants/:tenantId") tenant(@Param("tenantId") tenantId: string) { return this.app.billing.tenant(id(tenantId), true); }
   @Get("tenants/:tenantId/invoices") invoices(@Param("tenantId") tenantId: string) { return this.app.billing.list(id(tenantId), true); }
@@ -74,6 +75,7 @@ export class CommerceOperatorController {
   @Post("tenants/:tenantId/invoice-result") originalInvoice(@Param("tenantId") tenantId: string, @Body() input: unknown) { return this.app.billing.original(id(tenantId), parse("Key", input).operationKey, true); }
   @Post("tenants/:tenantId/invoices/:id/void") void(@Param("tenantId") tenantId: string, @Param("id") value: string, @Body() input: unknown) { return this.app.billing.void(id(tenantId), id(value), parse("Reason", input).reason, true); }
   @Post("tenants/:tenantId/payments/:id/query") queryPayment(@Param("tenantId") tenantId: string, @Param("id") value: string, @Body() input: unknown) { parse("Empty", input); return this.app.payments.query(id(tenantId), id(value), true); }
+  @Post("tenants/:tenantId/payment-result") originalPayment(@Param("tenantId") tenantId: string, @Body() input: unknown) { return this.app.payments.originalPayment(id(tenantId), parse("Key", input).operationKey, true); }
   @Post("tenants/:tenantId/refunds") refund(@Param("tenantId") tenantId: string, @Body() input: unknown) { return this.app.payments.refund(id(tenantId), parse("RefundRequest", input)); }
   @Get("tenants/:tenantId/refunds/:id") refundResult(@Param("tenantId") tenantId: string, @Param("id") value: string) { return this.app.payments.readRefund(id(tenantId), id(value)); }
   @Post("tenants/:tenantId/refunds/:id/manual") manualRefund(@Param("tenantId") tenantId: string, @Param("id") value: string, @Body() input: unknown) { return this.app.payments.confirmManualRefund(id(tenantId), id(value), parse("ManualRefund", input).externalReference); }

@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { AiTaskExecutionLease, AiTaskExecutionPolicy, AiTaskExecutionPolicySource } from '../task-execution-budget.ports';
 import { AiTaskExecutionBudgetError } from '../task-execution-budget.ports';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { TaskRunPlanRepository } from './task-run-plan.repository';
+import { consumeOriginalTaskRunPlanObservation, consumeOriginalTaskRunAccountingObservation, type TaskRunPlanRepository } from './task-run-plan.repository';
 import type { AiTaskRunnerTaskMetadata } from '@rental-os/platform-server/ai-runtime';
 
 /** New reservations require today's execution policy. Original accounting
@@ -11,6 +11,8 @@ import type { AiTaskRunnerTaskMetadata } from '@rental-os/platform-server/ai-run
  * Neither mode grants permission; recovery cannot mint a fresh allowance.
  */
 export class PersistedPlanResourcePolicySource implements AiTaskExecutionPolicySource {
+  private readonly workPlan?: ReturnType<typeof consumeOriginalTaskRunPlanObservation>;
+  private readonly accountingPlan?: ReturnType<typeof consumeOriginalTaskRunAccountingObservation>;
   constructor(private readonly tasks: Pick<TaskPersistenceRepository, 'readMetadata'>,
     private readonly plans: Pick<TaskRunPlanRepository, 'resolve'> & Partial<Pick<TaskRunPlanRepository, 'resourceOrigin' | 'withRunObservation'>>,
     private readonly preparation?: import('./task-run-preparation.ports').AiTaskPreparationPolicySource,
@@ -19,6 +21,8 @@ export class PersistedPlanResourcePolicySource implements AiTaskExecutionPolicyS
       metadata(taskId: string, transaction: Prisma.TransactionClient): ReturnType<TaskPersistenceRepository['readMetadata']>;
       preparation(taskId: string, lease: AiTaskExecutionLease, originalOnly: boolean,
         transaction: Prisma.TransactionClient): ReturnType<import('./task-run-preparation.ports').AiTaskPreparationPolicySource['resourcePolicy']>;
+      planObservation?: object;
+      accountingPlanObservation?: object;
     }) {
     if (typeof tasks?.readMetadata !== 'function' || typeof plans?.resolve !== 'function') {
       throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
@@ -26,6 +30,8 @@ export class PersistedPlanResourcePolicySource implements AiTaskExecutionPolicyS
     if (native && (typeof native.metadata !== 'function' || typeof native.preparation !== 'function'
       || typeof plans.withRunObservation !== 'function' || typeof plans.resourceOrigin !== 'function'))
       throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+    if (native?.planObservation) this.workPlan = consumeOriginalTaskRunPlanObservation(native.planObservation, plans);
+    if (native?.accountingPlanObservation) this.accountingPlan = consumeOriginalTaskRunAccountingObservation(native.accountingPlanObservation, plans);
   }
 
   async resolve(taskId: string, presented: AiTaskExecutionLease) {
@@ -59,10 +65,17 @@ export class PersistedPlanResourcePolicySource implements AiTaskExecutionPolicyS
     if (metadata.taskId !== taskId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     const observedLease = { ...lease, expiresAt: '' };
     const observe = async (native?: Prisma.TransactionClient) => {
-      const current = structuredClone(await this.plans.resolve(metadata as AiTaskRunnerTaskMetadata,
+      // Preparation and metadata retain their own authority and original order.
+      // Work and the original empty-deadline accounting projection have
+      // independent ports. Neither carries authority from preparation/metadata.
+      const reader = reconciliation
+        ? !('purpose' in lease && lease.purpose === 'recovery_only') ? this.accountingPlan : undefined
+        : this.workPlan;
+      const grouped = reader && native ? await reader(observedLease, native, metadata as AiTaskRunnerTaskMetadata) : undefined;
+      const current = grouped?.plan ?? structuredClone(await this.plans.resolve(metadata as AiTaskRunnerTaskMetadata,
         observedLease, reconciliation, reconciliation, native));
       if (current.taskId !== taskId || current.runId !== lease.runId) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-      const plan = this.plans.resourceOrigin ? await this.plans.resourceOrigin(current, observedLease, reconciliation, native) : current;
+      const plan = grouped?.origin ?? (this.plans.resourceOrigin ? await this.plans.resourceOrigin(current, observedLease, reconciliation, native) : current);
       const bounds = [plan.limits.maxSteps, plan.limits.maxCalls, plan.limits.maxTotalMs, plan.limits.maxOutputBytes];
       if (bounds.some(value => !Number.isSafeInteger(value) || value <= 0)) throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
       const limits = { steps: BigInt(bounds[0]), calls: BigInt(bounds[1]), active_ms: BigInt(bounds[2]), output_bytes: BigInt(bounds[3]) };
@@ -72,9 +85,9 @@ export class PersistedPlanResourcePolicySource implements AiTaskExecutionPolicyS
       // separately fenced, not reasons to reset durable resource counters.
       return { version: stable.version, fingerprint: requestFingerprint(stable), limits };
     };
-    // Preparation -> metadata -> plan/origin retain their original order and
-    // each authority check. Only explicit strict composition shares their
-    // Native; legacy suppliers keep the prior independent root observations.
+    // Preparation -> metadata -> plan/origin retain their original order.
+    // The selected work group owns its entry/exit authority; all other checks
+    // stay in place. Legacy suppliers retain independent root observations.
     if (transaction) return observe(transaction);
     return this.plans.withRunObservation ? this.plans.withRunObservation(observedLease, observe) : observe();
   }

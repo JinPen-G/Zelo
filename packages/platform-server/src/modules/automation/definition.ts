@@ -1,14 +1,16 @@
 /** 同一规则校验/输入解析用于预览与持久发布；条件只读已声明字段，不解释属性路径或代码。 */
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition, type CoreAutomationRegistry } from "@rental-os/core-contracts/automation";
-import { parseCoreEventValues, type CoreEventEnvelope, type CoreEventRegistry, type CoreEventValue } from "@rental-os/core-contracts/events";
+import { parseCoreEventValues, type CoreEventValue } from "@rental-os/core-contracts/events";
+import { automationTriggerSourceKey, type AutomationEventEnvelope, type AutomationEventRegistry } from "@rental-os/core-contracts/platform-events";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { parseAutomationSchedule } from "./schedule";
 
-export function validateAutomationDefinition(input: unknown, events: CoreEventRegistry, actions: CoreAutomationRegistry): AutomationRuleDefinition {
+export function validateAutomationDefinition(input: unknown, events: AutomationEventRegistry, actions: CoreAutomationRegistry): AutomationRuleDefinition {
   const rule = AutomationRuleDefinitionSchema.parse(input);
   if (rule.limits.maxBackoffSeconds < rule.limits.backoffSeconds) throw new Error("automation_backoff_invalid");
-  const event = rule.trigger.kind === "event" ? events.resolve(rule.trigger.coreId, rule.trigger.type, rule.trigger.version) : undefined;
-  if (rule.trigger.kind === "event" && !event) throw new Error("automation_event_not_registered");
+  const event = rule.trigger.kind !== "schedule" ? events.resolve(automationTriggerSourceKey(rule.trigger)!, rule.trigger.type, rule.trigger.version) : undefined;
+  if (rule.trigger.kind !== "schedule" && !event) throw new Error("automation_event_not_registered");
+  if (rule.trigger.kind === "platform_event" && rule.action.kind === "core") throw new Error("automation_platform_core_action_unavailable");
   if (rule.trigger.kind === "schedule") {
     rule.trigger.schedule = parseAutomationSchedule(rule.trigger.schedule);
     if (rule.conditions.length) throw new Error("automation_schedule_event_condition_invalid");
@@ -56,7 +58,7 @@ export function automationDefinitionHash(rule: AutomationRuleDefinition): string
   return requestFingerprint(rule);
 }
 
-export function automationConditionsMatch(rule: AutomationRuleDefinition, event: CoreEventEnvelope | null): boolean {
+export function automationConditionsMatch(rule: AutomationRuleDefinition, event: AutomationEventEnvelope | null): boolean {
   return rule.conditions.every(condition => {
     if (!event || !Object.hasOwn(event.payload, condition.field)) return false;
     const actual = event.payload[condition.field], expected = condition.value;
@@ -70,7 +72,7 @@ export function automationConditionsMatch(rule: AutomationRuleDefinition, event:
   });
 }
 
-export function automationActionInput(rule: AutomationRuleDefinition, event: CoreEventEnvelope | null,
+export function automationActionInput(rule: AutomationRuleDefinition, event: AutomationEventEnvelope | null,
   actions: CoreAutomationRegistry): Record<string, CoreEventValue> {
   if (rule.action.kind !== "core") return {};
   const definition = actions.resolve(rule.action.coreId, rule.action.id, rule.action.version);

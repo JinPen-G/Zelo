@@ -10,7 +10,8 @@ import { z } from 'zod';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskExecutionBudgetError, type AiTaskExecutionBudgetPort, type AiTaskExecutionLease,
   type AiTaskExecutionPolicy, type AiTaskExecutionSettlementRequest } from '../task-execution-budget.ports';
-import { aiTaskRunPlanSchema, type TaskRunPlanAuthority, type TaskRunPlanRepository } from './task-run-plan.repository';
+import { aiTaskRunPlanSchema, readOriginalPreparationOrigin, originalTaskRunPreparationObservation,
+  consumeOriginalTaskRunPreparationObservation, type TaskRunPlanAuthority, type TaskRunPlanRepository } from './task-run-plan.repository';
 import { type AiTaskPreparationDefinition, type AiTaskPreparationTicket } from '@rental-os/platform-server/ai-runtime';
 import { taskPreparationDefinitionSchema, type AiTaskControlResourceOrigin } from './task-run-preparation.ports';
 import type { AiTaskRunnerLease } from '@rental-os/platform-server/ai-runtime';
@@ -26,6 +27,16 @@ const conflict = () => new AiTaskExecutionBudgetError('AI_REVISION_CONFLICT');
 const uuid = (hash: string) => `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 const proofSchema = z.object({ authorityHash: z.string().regex(/^[a-f0-9]{64}$/u), policyVersion: z.string().min(1).max(64),
   expiresAt: z.string().datetime({ offset: true }) }).strict();
+const originalPreparations = new WeakMap<object, { database: object; repository: object; bind(token: object): void }>();
+
+/** Internal strict factory handshake. A matching method, subclass or host flag
+ * cannot register a replacement participant or supply a read callback. */
+export function bindOriginalPreparationObservation(preparation: object, repository: object, boundary: object) {
+  const registered = originalPreparations.get(preparation);
+  if (!registered || registered.repository !== repository) throw fail();
+  const token = originalTaskRunPreparationObservation(repository, boundary, preparation, registered.database);
+  if (token) registered.bind(token);
+}
 
 function preparationMeasurement(row: Row) {
   return requestFingerprint({ version: 'run-preparation-measurement-1', scopeId: row.scopeId, taskId: row.taskId, runId: row.runId,
@@ -65,12 +76,20 @@ export async function taskPreparationNonEffectChargeIds(db: Partial<Pick<PrismaC
 
 export class PrismaTaskRunPreparation {
   private readonly starts = new Map<string, { at: number; lease: string }>();
+  private observation?: ReturnType<typeof consumeOriginalTaskRunPreparationObservation>;
   constructor(private readonly db: Db,
     private readonly evidence: Pick<TaskRunPlanRepository, 'assertHeldRun' | 'assertExecutable' | 'withHeldRun' | 'withAccountingRun' | 'resolve' | 'resourceOrigin'>
       & Partial<Pick<TaskRunPlanRepository, 'assertAccountingRun' | 'withRunObservation'>>,
     private readonly authority: TaskRunPlanAuthority, private readonly wall: () => Date = () => new Date(),
     private readonly monotonic: () => number = () => performance.now(),
-    private readonly controlResourceOrigin?: AiTaskControlResourceOrigin, private readonly nativeScope = false) {}
+    private readonly controlResourceOrigin?: AiTaskControlResourceOrigin, private readonly nativeScope = false,
+    private readonly diagnostic?: ConstructorParameters<typeof import('./prisma-task-run-overhead').PrismaTaskRunOverhead>[5]) {
+    if (new.target === PrismaTaskRunPreparation && nativeScope && !controlResourceOrigin)
+      originalPreparations.set(this, { database: db, repository: evidence, bind: token => {
+        if (this.observation) throw fail();
+        this.observation = consumeOriginalTaskRunPreparationObservation(token, evidence, this);
+      } });
+  }
 
   private store(db: Partial<Pick<PrismaClient, 'aiTaskRunPreparation'>> = this.db) {
     const value = db.aiTaskRunPreparation;
@@ -92,64 +111,9 @@ export class PrismaTaskRunPreparation {
       || !Number.isSafeInteger(row.runRevision) || row.runRevision < 1) throw denied();
     return definition;
   }
-  private async origin(definition: AiTaskPreparationDefinition, lease: AiTaskRunnerLease, scopeId: string, transaction?: Prisma.TransactionClient) {
-    const native = this.nativeScope ? transaction : undefined, db = native ?? this.db;
-    const key = { scopeId, taskId: lease.taskId };
-    const run = await db.aiRun.findFirst({ where: { ...key, id: lease.runId } });
-    if (!run || run.id !== lease.runId || run.scopeId !== scopeId || run.taskId !== lease.taskId) throw denied();
-    const currentDefinition = run.id === definition.runId;
-    if (currentDefinition && run.inputReceiptId == null && run.resourceOriginRunId == null) {
-      if (run.sequence !== 1) throw denied();
-      return definition;
-    }
-    // A registered successor host may prepare a different formal action after
-    // clarification. Its current plan is not a new cumulative resource origin.
-    // Preserve the exact original answer/parent chain before accepting either.
-    const originId = run.resourceOriginRunId;
-    if (run.inputReceiptId == null && originId && run.sequence > 1 && this.controlResourceOrigin) {
-      if (run.actorKind !== 'USER' || (!currentDefinition && originId !== definition.runId)) throw denied();
-      const original = aiTaskRunPlanSchema.parse(await this.controlResourceOrigin({ ...key, runId: run.id,
-        resourceOriginRunId: originId }, native));
-      const saved = await db.aiTaskRunPlan.findUnique({ where: { scopeId_taskId_runId: { ...key, runId: originId } } });
-      if (!saved || saved.scopeId !== scopeId || saved.taskId !== lease.taskId || saved.runId !== originId
-        || original.taskId !== lease.taskId || original.runId !== originId
-        || saved.planHash !== requestFingerprint(saved.payload) || saved.planHash !== requestFingerprint(original)
-        || (currentDefinition ? typeof this.authority.authorizePreparation !== 'function'
-          || Object.entries(original.limits).some(([name, ceiling]) => definition.limits[name as keyof typeof definition.limits] > ceiling)
-          : requestFingerprint(original.steps) !== requestFingerprint(definition.steps)
-            || requestFingerprint(original.limits) !== requestFingerprint(definition.limits))) throw denied();
-      return original;
-    }
-    if (!run.inputReceiptId || !originId || run.sequence < 2
-      || (!currentDefinition && originId !== definition.runId)) throw denied();
-    const receipt = await db.aiTaskInputReceipt.findUnique({ where: { scopeId_taskId_id: { ...key, id: run.inputReceiptId } } });
-    const request = receipt && await db.aiTaskInputRequest.findUnique({ where: { scopeId_taskId_id: { ...key, id: receipt.requestId } } });
-    if (!receipt || receipt.id !== run.inputReceiptId || receipt.scopeId !== scopeId || receipt.taskId !== lease.taskId
-      || receipt.actorKind !== run.actorKind || receipt.actorId !== run.actorId || !receipt.consumedAt || !receipt.consumedTaskRevision
-      || !request || request.id !== receipt.requestId || request.scopeId !== scopeId || request.taskId !== lease.taskId
-      || request.status !== 'CONSUMED' || request.planHash !== receipt.planHash
-      || request.waitingTaskRevision + 1 !== receipt.consumedTaskRevision) throw denied();
-    const parent = await db.aiRun.findFirst({ where: { ...key, id: request.runId } });
-    const origin = await db.aiRun.findFirst({ where: { ...key, id: originId } });
-    if (!parent || parent.scopeId !== scopeId || parent.taskId !== lease.taskId || parent.id !== request.runId
-      || parent.sequence + 1 !== run.sequence || parent.status !== 'SUCCEEDED'
-      || (parent.resourceOriginRunId ?? parent.id) !== originId
-      || !origin || origin.id !== originId || origin.scopeId !== scopeId || origin.taskId !== lease.taskId
-      || origin.sequence !== 1 || origin.status !== 'SUCCEEDED' || origin.inputReceiptId != null || origin.resourceOriginRunId != null) throw denied();
-    const saved = await db.aiTaskRunPlan.findUnique({ where: { scopeId_taskId_runId: { ...key, runId: origin.id } } });
-    if (!saved || saved.scopeId !== scopeId || saved.taskId !== lease.taskId || saved.runId !== origin.id
-      || requestFingerprint(saved.payload) !== saved.planHash) throw denied();
-    const original = aiTaskRunPlanSchema.parse(saved.payload);
-    if (original.taskId !== definition.taskId || original.runId !== originId) throw denied();
-    if (currentDefinition) {
-      // Only a real preparation authorizer can admit an unpublished successor
-      // action. Its limits cannot exceed the original frozen plan; accounting
-      // below still uses that original plan's fingerprint and ceilings.
-      if (typeof this.authority.authorizePreparation !== 'function'
-        || Object.entries(original.limits).some(([name, ceiling]) => definition.limits[name as keyof typeof definition.limits] > ceiling)) throw denied();
-    } else if (requestFingerprint(original.steps) !== requestFingerprint(definition.steps)
-      || requestFingerprint(original.limits) !== requestFingerprint(definition.limits)) throw denied();
-    return original;
+  private origin(definition: AiTaskPreparationDefinition, lease: AiTaskRunnerLease, scopeId: string, transaction?: Prisma.TransactionClient) {
+    return readOriginalPreparationOrigin(this.db, this.authority, this.controlResourceOrigin, this.nativeScope,
+      definition, lease, scopeId, transaction);
   }
   private async validatePredecessor(previous: Row, key: { scopeId: string; taskId: string; runId: string },
     definition: AiTaskPreparationDefinition, lease: AiTaskRunnerLease, origin: Awaited<ReturnType<PrismaTaskRunPreparation['origin']>>,
@@ -219,22 +183,33 @@ export class PrismaTaskRunPreparation {
     if (!Number.isFinite(started) || signal?.aborted || !Number.isSafeInteger(maximumMs) || maximumMs < 1) throw fail();
     const observe = async (native?: Prisma.TransactionClient) => {
       const db = native ?? this.db;
-      await this.evidence.assertExecutable(lease, native);
-      const scopeId = await this.scope(lease, false, native), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
-      let definition: AiTaskPreparationDefinition;
-      if (provided) definition = taskPreparationDefinitionSchema.parse(structuredClone(provided));
-      else {
-        const task = await db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
-        if (!task) throw denied();
-        const current = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
-          status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-          cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, false, false, native);
-        const origin = await this.evidence.resourceOrigin(current, lease, false, native);
-        definition = { taskId: origin.taskId, runId: origin.runId, steps: structuredClone(origin.steps), limits: structuredClone(origin.limits),
-          bindingHash: requestFingerprint({ version: 'existing-plan-preparation-1', plan: requestFingerprint(origin) }) };
-      }
-      if (definition.taskId !== lease.taskId) throw denied();
-      const origin = await this.origin(definition, lease, scopeId, native);
+      const readStarted = this.diagnostic ? performance.now() : 0;
+      const initial = async () => {
+        if (this.observation) {
+          if (!native) throw denied();
+          return this.observation.start(lease,
+            provided && taskPreparationDefinitionSchema.parse(structuredClone(provided)), native);
+        }
+        await this.evidence.assertExecutable(lease, native);
+        const scopeId = await this.scope(lease, false, native);
+        let definition: AiTaskPreparationDefinition;
+        if (provided) definition = taskPreparationDefinitionSchema.parse(structuredClone(provided));
+        else {
+          const task = await db.aiTask.findFirst({ where: { scopeId, id: lease.taskId } });
+          if (!task) throw denied();
+          const current = await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+            status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
+            cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, false, false, native);
+          const origin = await this.evidence.resourceOrigin(current, lease, false, native);
+          definition = { taskId: origin.taskId, runId: origin.runId, steps: structuredClone(origin.steps), limits: structuredClone(origin.limits),
+            bindingHash: requestFingerprint({ version: 'existing-plan-preparation-1', plan: requestFingerprint(origin) }) };
+        }
+        if (definition.taskId !== lease.taskId) throw denied();
+        return { scopeId, definition, origin: await this.origin(definition, lease, scopeId, native) };
+      };
+      const { scopeId, definition, origin } = await initial(), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
+      try { this.diagnostic?.({ phase: 'preparation_initial_read', elapsedMs: performance.now() - readStarted }); }
+      catch { /* Observation cannot alter admission or the original clock. */ }
       const proof = await this.admission(definition, lease, native);
       if (Date.parse(proof.expiresAt) <= this.wall().getTime() || signal?.aborted) throw fail();
       if (await db.aiStep.findFirst({ where: { ...key, status: { in: ['RUNNING', 'UNKNOWN'] } } })) throw unknown();
@@ -330,13 +305,19 @@ export class PrismaTaskRunPreparation {
       || published.taskId !== lease.taskId || published.runId !== lease.runId
       || requestFingerprint(published) !== saved.planHash)) throw denied();
     const accountingOnly = this.nativeScope && !requirePrepared;
-    const plan = saved ? await this.evidence.resolve({ taskId: task.id, revision: task.revision,
+    const metadata = { taskId: task.id, revision: task.revision,
       status: task.status.toLowerCase() as import('@rental-os/platform-contracts/ai-task').AiTaskStatusDraft,
-      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null }, lease, true, accountingOnly, tx) : null;
+      cancelRequestedAt: task.cancelRequestedAt?.toISOString() ?? null };
+    // The two purposes finish independently, in their original order. Saved
+    // settlement facts do not provide work authority for origin or admission.
+    const observation = requirePrepared ? this.observation : undefined;
+    const plan = saved ? observation ? await observation.plan(metadata, lease, tx)
+      : await this.evidence.resolve(metadata, lease, true, accountingOnly, tx) : null;
     // resolve substitutes the current CAS revision for execution. The original
     // time receipt must bind the immutable published plan, not that projection.
     if (plan && saved && published && requestFingerprint({ ...plan, taskRevision: published.taskRevision }) !== saved.planHash) throw denied();
-    const origin = plan ? await this.evidence.resourceOrigin(plan, lease, accountingOnly, tx) : null;
+    const origin = plan ? observation ? await observation.origin(plan, lease, tx)
+      : await this.evidence.resourceOrigin(plan, lease, accountingOnly, tx) : null;
     if (requirePrepared && !plan) throw unknown();
     const row = await this.store(tx).findUnique({ where: { scopeId_taskId_id: { scopeId, taskId: lease.taskId, id: ticket.key } } });
     if (!row) throw unknown();
@@ -348,6 +329,9 @@ export class PrismaTaskRunPreparation {
     }
     const charge = await tx.aiTaskExecutionCharge.findUnique({ where: { scopeId_taskId_chargeId: { scopeId, taskId: lease.taskId, chargeId: ticket.key } } });
     const at = this.monotonic(), wall = this.wall(), elapsed = at - started.at;
+    try { this.diagnostic?.({ phase: 'preparation_measure', elapsedMs: elapsed,
+      ...(charge ? { allowanceMs: Number(charge.amount), overAllowance: elapsed > Number(charge.amount) } : {}) }); }
+    catch { /* Observation cannot change the original measurement or error. */ }
     // Current published successor and cumulative origin remain distinct. A
     // successful preparation does not manufacture a plan or execution grant.
     if (!Number.isFinite(elapsed) || elapsed < 0 || !charge || elapsed > Number(charge.amount)

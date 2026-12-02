@@ -50,6 +50,9 @@ enum ConfigStatus {
 }
 
 model Tenant {
+  serviceIdentities ServiceIdentity[]
+  federationProviders FederationProvider[]
+  federationPolicy FederationPolicy?
   id                                String                                   @id @default(uuid())
   code                              String                                   @unique
   name                              String
@@ -90,6 +93,8 @@ model Tenant {
   automationRules                   AutomationRule[]
   automationRuleVersions            AutomationRuleVersion[]
   automationExecutions              AutomationExecution[]
+  collaborationMappings             CollaborationMapping[]
+  collaborationRuns                 CollaborationRun[]
   integrationConfigs                TenantIntegrationConfig[]
   files                             FileAsset[]
   fileUploadSessions                FileUploadSession[]
@@ -121,6 +126,8 @@ model OrganizationUnit {
 }
 
 model User {
+  ownedServiceIdentities ServiceIdentity[]
+  federationBindings FederationBinding[]
   id                 String            @id @default(uuid())
   tenantId           String
   tenant             Tenant            @relation(fields: [tenantId], references: [id])
@@ -169,6 +176,7 @@ model UserAppearancePreference {
 }
 
 model AuthSession {
+  federationSession FederationSession?
   id                 String             @id @default(uuid())
   userId             String
   user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1087,6 +1095,7 @@ model AsyncJob {
 
 /// 事件持久交接；限定字段和原来源单属业务权威，成功事务与本行共同提交。
 model AutomationEvent {
+  webhookDeliveries WebhookDelivery[]
   tenantId         String   @db.VarChar(191)
   tenant           Tenant   @relation(fields: [tenantId], references: [id], map: "automation_events_tenant_fkey")
   id               String   @db.VarChar(128)
@@ -1198,10 +1207,90 @@ model AutomationExecution {
   reason            String @db.VarChar(40)
   preparationHash   String? @db.Char(64)
   approvalReference String? @db.VarChar(191)
+  collaborationSteps CollaborationStep[]
+
+  @@unique([tenantId, id], map: "automation_execution_tenant_identity")
 
   @@unique([tenantId, ruleId, ruleVersion, triggerKey], map: "automation_execution_trigger_key")
   @@index([tenantId, leaseUntil, id], map: "automation_execution_lease_idx")
   @@map("automation_executions")
+}
+
+/// 显式关联当前版本；不持有客户主档或跨Core业务权限。
+model CollaborationMapping {
+  tenantId String @db.VarChar(191)
+  tenant Tenant @relation(fields: [tenantId], references: [id], map: "collaboration_mappings_tenant_fkey")
+  id String @db.VarChar(128)
+  definitionId String @db.VarChar(80)
+  definitionVersion Int
+  sourceCoreId String @db.VarChar(64)
+  targetCoreId String @db.VarChar(64)
+  sourceKey String @db.Char(64)
+  revision Int
+  active Boolean
+  value Json
+  updatedAt DateTime @db.DateTime(3)
+  versions CollaborationMappingVersion[]
+
+  @@id([tenantId, id])
+  @@index([tenantId, definitionId, definitionVersion, sourceKey, id], map: "collaboration_mapping_source_idx")
+  @@index([tenantId, sourceCoreId, targetCoreId, active], map: "collaboration_mapping_cores_idx")
+  @@map("collaboration_mappings")
+}
+
+/// 不可变映射/原操作；历史引用不随修正覆盖。
+model CollaborationMappingVersion {
+  tenantId String @db.VarChar(191)
+  mappingId String @db.VarChar(128)
+  mapping CollaborationMapping @relation(fields: [tenantId, mappingId], references: [tenantId, id], map: "collaboration_mapping_versions_mapping_fkey")
+  revision Int
+  operationId String @db.VarChar(128)
+  actorId String @db.VarChar(191)
+  fingerprint String @db.Char(64)
+  value Json
+  createdAt DateTime @db.DateTime(3)
+
+  @@id([tenantId, mappingId, revision])
+  @@unique([tenantId, operationId], map: "collaboration_mapping_operation_key")
+  @@map("collaboration_mapping_versions")
+}
+
+/// status只持有显式关系处理状态；每步业务结果由原automation与AsyncJob唯一裁定。
+model CollaborationRun {
+  tenantId String @db.VarChar(191)
+  tenant Tenant @relation(fields: [tenantId], references: [id], map: "collaboration_runs_tenant_fkey")
+  id String @db.VarChar(128)
+  definitionId String @db.VarChar(80)
+  definitionVersion Int
+  sourceCoreId String @db.VarChar(64)
+  targetCoreId String @db.VarChar(64)
+  sourceEventId String @db.VarChar(128)
+  delegateUserId String @db.VarChar(191)
+  revision Int
+  status String @db.VarChar(32)
+  value Json
+  updatedAt DateTime @db.DateTime(3)
+  steps CollaborationStep[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, definitionId, definitionVersion, sourceEventId], map: "collaboration_run_event_key")
+  @@index([tenantId, sourceCoreId, targetCoreId, status], map: "collaboration_run_cores_idx")
+  @@map("collaboration_runs")
+}
+
+/// 原步骤定位，不保存独立attempt、派发租约、unknown或成功结果。
+model CollaborationStep {
+  tenantId String @db.VarChar(191)
+  runId String @db.VarChar(128)
+  run CollaborationRun @relation(fields: [tenantId, runId], references: [tenantId, id], map: "collaboration_steps_run_fkey")
+  stepId String @db.VarChar(80)
+  eventId String @db.VarChar(128)
+  automationExecutionId String @db.VarChar(191)
+  execution AutomationExecution @relation(fields: [tenantId, automationExecutionId], references: [tenantId, id], map: "collaboration_steps_execution_fkey")
+
+  @@id([tenantId, runId, stepId])
+  @@unique([tenantId, automationExecutionId], map: "collaboration_step_execution_key")
+  @@map("collaboration_steps")
 }
 
 /// 调度的持久公平位置与显式停派发开关；不授予本租户的业务执行权。
@@ -1313,4 +1402,260 @@ model PlatformApiRateBucket {
   @@unique([scopeKey, bucketStart], map: "platform_api_rate_bucket_key")
   @@index([bucketStart], map: "platform_api_rate_bucket_expiry_idx")
   @@map("platform_api_rate_buckets")
+}
+
+// 外部接入只持有身份、协议与运输引用；业务结果仍属原Core/平台动作账。
+model ServiceIdentity {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  name String @db.VarChar(100)
+  ownerUserId String @db.VarChar(191)
+  revision Int
+  scopes Json
+  expiresAt DateTime @db.DateTime(3)
+  revokedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.DateTime(3)
+  @@id([id])
+  @@unique([tenantId,id], map: "service_identities_tenant_id")
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "service_identities_tenant_fkey")
+  owner User @relation(fields: [tenantId, ownerUserId], references: [tenantId, id], onDelete: Restrict, map: "service_identities_owner_fkey")
+  credentials ServiceIdentityCredential[]
+  webhookConnections WebhookConnection[]
+  @@index([tenantId, revokedAt, expiresAt, id], map: "service_identities_expiry_idx")
+  @@map("service_identities")
+}
+
+model ServiceIdentityCredential {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  serviceId String @db.VarChar(36)
+  tokenHash String @db.VarChar(64)
+  expiresAt DateTime @db.DateTime(3)
+  revokedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @db.DateTime(3)
+  lastUsedAt DateTime? @db.DateTime(3)
+  @@id([id])
+  @@unique([tokenHash], map: "service_identity_credentials_token_hash")
+  @@index([tenantId,serviceId], map: "service_identity_credentials_service_keys")
+  service ServiceIdentity @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict, map: "service_identity_credentials_service_fkey")
+  @@index([tenantId, serviceId, createdAt, id], map: "service_credentials_history_idx")
+  @@map("service_identity_credentials")
+}
+
+model FederationProvider {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  name String @db.VarChar(100)
+  protocol String @db.VarChar(8)
+  enabled Boolean
+  revision Int
+  version Int
+  createdAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.DateTime(3)
+  @@id([id])
+  @@unique([tenantId,id], map: "federation_providers_tenant_id")
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "federation_providers_tenant_fkey")
+  versions FederationProviderVersion[]
+  bindings FederationBinding[]
+  replay FederationReplay[]
+  @@map("federation_providers")
+}
+
+model FederationProviderVersion {
+  tenantId String @db.VarChar(191)
+  providerId String @db.VarChar(36)
+  version Int
+  protocol String @db.VarChar(8)
+  issuer String @db.VarChar(2048)
+  configuration Json
+  configurationHash String @db.VarChar(64)
+  credentialsEncrypted String @db.Text
+  sessionSeconds Int
+  metadataExpiresAt DateTime @db.DateTime(3)
+  createdAt DateTime @db.DateTime(3)
+  @@id([tenantId,providerId,version])
+  provider FederationProvider @relation(fields: [tenantId, providerId], references: [tenantId, id], onDelete: Restrict, map: "federation_versions_provider_fkey")
+  flows FederationFlow[]
+  sessions FederationSession[]
+  @@map("federation_provider_versions")
+}
+
+model FederationBinding {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  providerId String @db.VarChar(36)
+  protocol String @db.VarChar(8)
+  subjectHash String @db.VarChar(64)
+  identityEncrypted String @db.Text
+  userId String @db.VarChar(191)
+  revision Int
+  enabled Boolean
+  createdAt DateTime @db.DateTime(3)
+  revokedAt DateTime? @db.DateTime(3)
+  @@id([id])
+  @@unique([tenantId,providerId,subjectHash], map: "federation_bindings_stable_subject")
+  @@index([tenantId,userId], map: "federation_bindings_member")
+  provider FederationProvider @relation(fields: [tenantId, providerId], references: [tenantId, id], onDelete: Restrict, map: "federation_bindings_provider_fkey")
+  user User @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict, map: "federation_bindings_user_fkey")
+  flows FederationFlow[]
+  sessions FederationSession[]
+  @@unique([tenantId, id], map: "federation_bindings_tenant_id")
+  @@map("federation_bindings")
+}
+
+model FederationFlow {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  providerId String @db.VarChar(36)
+  providerVersion Int
+  browserHash String @db.VarChar(64)
+  stateHash String @db.VarChar(64)
+  privateEncrypted String @db.Text
+  expiresAt DateTime @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  ticketHash String? @db.VarChar(64)
+  ticketExpiresAt DateTime? @db.DateTime(3)
+  ticketConsumedAt DateTime? @db.DateTime(3)
+  bindingId String? @db.VarChar(36)
+  authenticatedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @db.DateTime(3)
+  @@id([id])
+  @@unique([ticketHash], map: "federation_flows_ticket")
+  @@index([expiresAt], map: "federation_flows_expiry")
+  @@index([tenantId,providerId], map: "federation_flows_provider")
+  provider FederationProviderVersion @relation(fields: [tenantId, providerId, providerVersion], references: [tenantId, providerId, version], onDelete: Restrict, map: "federation_flows_version_fkey")
+  binding FederationBinding? @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, map: "federation_flows_binding_fkey")
+  @@index([tenantId, expiresAt, id], map: "federation_flows_tenant_expiry_idx")
+  @@map("federation_flows")
+}
+
+model FederationSession {
+  sessionId String @db.VarChar(191)
+  tenantId String @db.VarChar(191)
+  providerId String @db.VarChar(36)
+  providerVersion Int
+  bindingId String @db.VarChar(36)
+  bindingRevision Int
+  expiresAt DateTime @db.DateTime(3)
+  @@id([sessionId])
+  @@index([tenantId,providerId], map: "federation_sessions_provider")
+  @@index([tenantId,bindingId], map: "federation_sessions_binding")
+  session AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, map: "federation_sessions_auth_fkey")
+  provider FederationProviderVersion @relation(fields: [tenantId, providerId, providerVersion], references: [tenantId, providerId, version], onDelete: Restrict, map: "federation_sessions_version_fkey")
+  binding FederationBinding @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, map: "federation_sessions_binding_fkey")
+  @@index([tenantId, expiresAt, sessionId], map: "federation_sessions_expiry_idx")
+  @@map("federation_sessions")
+}
+
+model FederationPolicy {
+  tenantId String @db.VarChar(191)
+  revision Int
+  passwordMode String @db.VarChar(20)
+  maintainers Json
+  @@id([tenantId])
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "federation_policies_tenant_fkey")
+  @@map("federation_policies")
+}
+
+model FederationReplay {
+  tenantId String @db.VarChar(191)
+  providerId String @db.VarChar(36)
+  keyHash String @db.VarChar(64)
+  value String @db.VarChar(4096)
+  expiresAt DateTime @db.DateTime(3)
+  @@id([tenantId,keyHash])
+  @@index([expiresAt], map: "federation_replay_expiry")
+  provider FederationProvider @relation(fields: [tenantId, providerId], references: [tenantId, id], onDelete: Restrict, map: "federation_replay_provider_fkey")
+  @@index([tenantId, expiresAt, keyHash], map: "federation_replay_tenant_expiry_idx")
+  @@map("federation_replay")
+}
+
+model WebhookConnection {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  name String @db.VarChar(100)
+  serviceId String @db.VarChar(36)
+  revision Int
+  version Int
+  enabled Boolean
+  direction String @db.VarChar(8)
+  createdAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.DateTime(3)
+  @@id([id])
+  @@unique([tenantId,id], map: "webhook_connections_tenant_id")
+  service ServiceIdentity @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict, map: "webhook_connections_service_fkey")
+  versions WebhookConnectionVersion[]
+  @@index([tenantId, enabled, direction, id], map: "webhook_connections_outbound_idx")
+  @@map("webhook_connections")
+}
+
+model WebhookConnectionVersion {
+  tenantId String @db.VarChar(191)
+  connectionId String @db.VarChar(36)
+  version Int
+  definition Json
+  configurationHash String @db.VarChar(64)
+  keyId String @db.VarChar(36)
+  keysEncrypted String @db.Text
+  previousKeyUntil DateTime? @db.DateTime(3)
+  createdAt DateTime @db.DateTime(3)
+  @@id([tenantId,connectionId,version])
+  connection WebhookConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id], onDelete: Restrict, map: "webhook_versions_connection_fkey")
+  deliveries WebhookDelivery[]
+  receipts WebhookReceipt[]
+  @@map("webhook_connection_versions")
+}
+
+model WebhookDelivery {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  connectionId String @db.VarChar(36)
+  targetVersion Int
+  eventId String @db.VarChar(128)
+  state String @db.VarChar(24)
+  attempt Int
+  claimToken String? @db.VarChar(36)
+  leaseUntil DateTime? @db.DateTime(3)
+  nextAttemptAt DateTime? @db.DateTime(3)
+  expiresAt DateTime @db.DateTime(3)
+  payloadHash String? @db.VarChar(64)
+  lastStatus Int?
+  reason String @db.VarChar(80)
+  originalReceiptId String? @db.VarChar(36)
+  finishedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @db.DateTime(3)
+  originalResult Json?
+  @@id([id])
+  @@unique([tenantId,connectionId,targetVersion,eventId], map: "webhook_deliveries_event_delivery")
+  @@index([tenantId,state,nextAttemptAt,id], map: "webhook_deliveries_due")
+  @@index([tenantId,eventId], map: "webhook_deliveries_event_reference")
+  connection WebhookConnectionVersion @relation(fields: [tenantId, connectionId, targetVersion], references: [tenantId, connectionId, version], onDelete: Restrict, map: "webhook_deliveries_version_fkey")
+  event AutomationEvent @relation(fields: [tenantId, eventId], references: [tenantId, id], onDelete: Restrict, map: "webhook_deliveries_event_fkey")
+  @@index([tenantId, finishedAt, id], map: "webhook_deliveries_retention_idx")
+  @@map("webhook_deliveries")
+}
+
+model WebhookReceipt {
+  id String @db.VarChar(36)
+  tenantId String @db.VarChar(191)
+  connectionId String @db.VarChar(36)
+  targetVersion Int
+  deliveryId String @db.VarChar(36)
+  eventId String @db.VarChar(128)
+  payloadHash String @db.VarChar(64)
+  envelopeEncrypted String @db.Text
+  originalKey String @db.VarChar(191)
+  state String @db.VarChar(24)
+  dispatchedAt DateTime? @db.DateTime(3)
+  result Json?
+  receivedAt DateTime @db.DateTime(3)
+  finishedAt DateTime? @db.DateTime(3)
+  @@id([id])
+  @@unique([tenantId,connectionId,deliveryId], map: "webhook_receipts_delivery")
+  @@unique([tenantId,connectionId,eventId], map: "webhook_receipts_event_acceptance")
+  @@unique([originalKey], map: "webhook_receipts_original_action")
+  connection WebhookConnectionVersion @relation(fields: [tenantId, connectionId, targetVersion], references: [tenantId, connectionId, version], onDelete: Restrict, map: "webhook_receipts_version_fkey")
+  @@index([tenantId, finishedAt, id], map: "webhook_receipts_retention_idx")
+  @@map("webhook_receipts")
 }

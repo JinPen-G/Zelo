@@ -7,7 +7,7 @@ import { AiTaskExecutionBudgetError } from './task-resource-ledger';
 import { TaskPersistenceRepository, type AiTaskRepositoryAuthority } from './runtime/task-persistence.repository';
 import { TaskRunEvidenceRepository } from './runtime/runner/task-run-evidence.repository';
 import { TaskMeasuredEffects, type TaskInputAnswer, type TaskRegisteredExecutor,
-  type AiTaskExecutionAuthorization } from './runtime/runner/task-measured-effects';
+  originalTaskMeasuredEffectObservation, type EffectReadDiagnostic, type AiTaskExecutionAuthorization } from './runtime/runner/task-measured-effects';
 import type { GatewayDispatchEvidenceSource } from './runtime/budget/gateway-dispatch-evidence.ports';
 import type { TaskInputReader } from './runtime/task-input/task-input-context.ports';
 
@@ -26,6 +26,10 @@ export function createPublicAiTaskMeasuredRunnerPorts<Answer = TaskInputAnswer>(
   tools: TaskRegisteredExecutor<Answer>;
   dispatchEvidence?: GatewayDispatchEvidenceSource;
   inputs?: TaskInputReader<Answer>;
+  /** Explicit non-model/non-confirmation static tools, using the same bound
+   * public tenant actionOn authority for each independent Native read. */
+  nativeEffectReads?: { authority: object; tools: readonly { code: string; version: string }[] };
+  effectDiagnostic?(event: EffectReadDiagnostic): void;
 }) {
   if (!isStrictAiTaskTransactionBoundary(input?.transactions) || typeof input.actions?.resolve !== 'function'
     || typeof input.execution?.authorize !== 'function' || typeof input.tools?.resolve !== 'function'
@@ -40,7 +44,11 @@ export function createPublicAiTaskMeasuredRunnerPorts<Answer = TaskInputAnswer>(
     evidence.bindToolActivityObserver(observe);
     return evidence;
   } });
-  const effects = new TaskMeasuredEffects(db, tasks, evidence, input.tools, input.execution, input.inputs, wall, () => false, true);
+  if (input.nativeEffectReads && input.invocations) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+  const nativeObservation = input.nativeEffectReads ? originalTaskMeasuredEffectObservation({
+    db, tasks, evidence, transactions, actions: input.actions, execution: input.execution, ...input.nativeEffectReads }) : undefined;
+  const effects = new TaskMeasuredEffects(db, tasks, evidence, input.tools, input.execution, input.inputs, wall, () => false, true,
+    nativeObservation, input.effectDiagnostic);
   return Object.freeze({ plans, resources, effects, tasks: {
     readMetadata: tasks.readMetadata.bind(tasks), claimRun: tasks.claimRun.bind(tasks), claimRecoveryRun: tasks.claimRecoveryRun.bind(tasks),
     assertRecoveryRun: tasks.assertRecoveryRun.bind(tasks), releaseRun: tasks.releaseRun.bind(tasks)

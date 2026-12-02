@@ -163,7 +163,10 @@ export function createPlatformOpenApi(options: { filterPresetContributions?: rea
         "403": { description: "当前主体或操作权限不足" }, "404": { description: "目标租户或原申请不存在" }, "409": { description: "会话或配置修订已变化" },
         "429": { description: "请求超出当前限流，按原操作或凭证核对，不换键重发" },
         "503": { description: "实际必需参加者不可用，操作未完成" },
-        "500": { description: "实际持久化失败；不能视为已保存或可重发" } } };
+        "500": { description: "实际持久化失败；不能视为已保存或可重发" },
+        ...("errorResponses" in item ? Object.fromEntries(Object.entries(item.errorResponses).map(([status, schema]) => [status, {
+          description: "仅所示明确业务码证明本次写前拒绝；没有该码的普通错误仍须保留原键核对", content: content({ anyOf: [ref(schema), { type: "object", additionalProperties: true }] })
+        }])) : {}) } };
     (paths[`/api${item.path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`] ??= {})[item.method.toLowerCase()] = operation;
   }
   return { openapi: "3.0.3", info: { title: "Zelo Platform API", version: "0.1.0", description: "公共宿主接口；业务Core另贡献同版本文档，文档可见不授予Agent业务权限。" },

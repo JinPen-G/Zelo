@@ -6,7 +6,7 @@ import { PlatformAuthGuard, REGISTERED_CORE_HTTP_ACCESS, type RegisteredCoreHttp
 import { PlatformAuthService } from "./modules/auth/platform-auth.service";
 import { AuthSessionController, AUTH_HTTP_APPLICATION, type AuthHttpApplication } from "./modules/auth/auth-session.controller";
 import { PlatformAuthenticationRepository } from "./modules/platform/platform-authentication.source";
-import { PLATFORM_AUTH_DATA_STORE, type PlatformAuthDataStore } from "./modules/platform/platform-auth-data-store";
+import { PLATFORM_AUTH_DATA_STORE, type PlatformAuthDataStore, type PlatformAuthSessionExtension } from "./modules/platform/platform-auth-data-store";
 import { PLATFORM_APPEARANCE_DATA_STORE, type PlatformAppearanceDataStore } from "./modules/platform/platform-appearance-data-store";
 import { TenantAppearanceProfileService } from "./modules/client/tenant-appearance-profile.service";
 import { AccountAppearanceService } from "./modules/client/account-appearance.service";
@@ -70,6 +70,7 @@ import { CommercePublicController, CommerceTenantController, CommerceOperatorCon
 
 const PUBLIC_MESSAGING_APPLICATIONS = Symbol("platform.messaging.public-applications");
 const HOST_APPLICATIONS = Symbol("platform.host-applications");
+const AUTH_SESSION_EXTENSION = Symbol("platform.auth.session-extension");
 
 /** 所选宿主已构造的唯一实例。默认零 Core 不提供此组，仍使用下方公共实现。
  * 这是受控装配接点，不能从清单、请求或任意 provider 列表注册运行代码。 */
@@ -113,7 +114,7 @@ export class PlatformServerModule {
   static register<Dependencies extends unknown[]>(options: { imports?: ModuleMetadata["imports"]; inject?: FactoryProvider["inject"];
     useFactory: (...args: Dependencies) => PlatformDatabase | Promise<PlatformDatabase>;
     /** 受控源码显式装配；自助开关还须经营配置明确启用，默认不开放生产收费。 */
-    commerce?: { allowSelfService: boolean; allowLocalHttp: boolean;
+    commerce?: { allowSelfService: boolean; allowLocalHttp: boolean; events?: boolean;
       usageAuthorities?: readonly CommerceUsageAuthority[]; serviceIdentityAuthorities?: readonly CommerceServiceIdentityAuthority[] };
     coreHttp?: RegisteredCoreHttpAccess;
     /** 受控宿主源码提供的 Core 页面偏好范围；不从请求或任意客户端 scope 建登记。 */
@@ -129,13 +130,15 @@ export class PlatformServerModule {
     integrationRuntimeProviders?: IntegrationRuntimeProviders;
     /** 宿主可包装同一个原Guard以等待完整请求；缺省仍直接使用PlatformAuthGuard。 */
     guardProvider?: FactoryProvider<CanActivate>;
+    /** 可选受信联邦参加者，沿imports/inject只创建一份并加入原认证事务；缺省不查询选装表。 */
+    authSessionExtension?: FactoryProvider<PlatformAuthSessionExtension>;
     /** 完整宿主可提供同实例组合；与单项集成选项互斥，避免重复执行者。 */
     applicationsProvider?: FactoryProvider<PlatformApplicationBindings>;
     openApiDocument?: unknown }): DynamicModule {
     collectPlatformFilterPresetScopes(options.filterPresetContributions);
     if (options.coreHttp && options.coreHttpProvider) throw new Error("Core HTTP只能登记一个实际准入提供者");
     if (options.integrationBusiness && options.integrationBusinessProvider) throw new Error("集成业务依赖只能登记一个实际参加者");
-    if (options.applicationsProvider && (options.integrationBusiness || options.integrationBusinessProvider
+    if (options.applicationsProvider && (options.authSessionExtension || options.integrationBusiness || options.integrationBusinessProvider
       || options.integrationPaymentProbe || options.integrationRuntimeProviders || options.subscriptionCategories))
       throw new Error("完整宿主应用与单项集成/订阅参加者不能重复登记");
     const applications = options.applicationsProvider ? [
@@ -157,7 +160,14 @@ export class PlatformServerModule {
     ] : [
       { provide: INTEGRATION_DATA_STORE, useExisting: PLATFORM_AUTH_DATA_STORE },
       { provide: PlatformOperationLogService, inject: [PLATFORM_AUTH_DATA_STORE], useFactory: (database: PlatformDatabase) => new PlatformOperationLogService(database) },
-      { provide: PlatformAuthenticationRepository, inject: [PLATFORM_AUTH_DATA_STORE], useFactory: (database: PlatformDatabase) => new PlatformAuthenticationRepository(database) },
+      ...(options.authSessionExtension ? [{ ...options.authSessionExtension, provide: AUTH_SESSION_EXTENSION }] : []),
+      { provide: PlatformAuthenticationRepository, inject: [PLATFORM_AUTH_DATA_STORE, ...(options.authSessionExtension ? [AUTH_SESSION_EXTENSION] : [])],
+        useFactory: (database: PlatformDatabase, extension?: PlatformAuthSessionExtension) => {
+          if (options.authSessionExtension && (!extension || [extension.assertPassword, extension.consumeTicket,
+            extension.associate, extension.assertSession, extension.rotate].some(method => typeof method !== "function")))
+            throw new Error("已选装的联邦会话参加者不可用");
+          return new PlatformAuthenticationRepository(database, extension);
+        } },
       TenantAppearanceProfileService, AccountAppearanceService, PlatformAuthService, PlatformAuthGuard, SubscriptionService,
       SecretBox, TenantIntegrationService, TenantIntegrationRuntimeService, TenantEmailRuntimeService, TenantIntegrationConnectivityService,
       ObjectStorageProviderService, OfficialCalendarSourceService,
