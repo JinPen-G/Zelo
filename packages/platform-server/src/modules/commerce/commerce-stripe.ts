@@ -37,7 +37,7 @@ const providerId = (value: unknown, kind: "cs_test" | "pi" | "re" | "evt") => {
 export class CommerceStripeTestTransport implements CommerceStripeTransport {
   private async request(config: CommerceConfigRuntime, method: "GET" | "POST", path: string, form?: URLSearchParams, idempotency?: string): Promise<Json> {
     const key = config.stripeTest?.secretKey;
-    if (!key || !/^(?:sk|rk)_test_[A-Za-z0-9]+$/u.test(key)) throw new ServiceUnavailableException("缺少经营者Stripe官方测试密钥，不能使用租户实款配置");
+    if (!key || !/^(?:sk|rk|rkcs)_test_[A-Za-z0-9]+$/u.test(key)) throw new ServiceUnavailableException("缺少经营者Stripe官方测试密钥，不能使用租户实款配置");
     const headers: Record<string, string> = { Authorization: `Bearer ${key}`, "Stripe-Version": "2024-06-20" };
     if (form) headers["Content-Type"] = "application/x-www-form-urlencoded";
     if (idempotency) headers["Idempotency-Key"] = idempotency;
