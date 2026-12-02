@@ -170,7 +170,7 @@ function ConfigEditor({ current, refresh }: { current: CommerceOperatorConfigVie
       <FormSection title="Stripe TEST" description={text("仅接受官方测试密钥。保存配置不发起付款，实款不可用。", "Official test keys only. Saving does not initiate payment. Live payments are disabled.")}>
         <Form.Item name="stripeAction" label={text("配置动作", "Configuration action")}><Select options={choices} /></Form.Item>
         {stripe === "replace" && <>
-          <Form.Item name={["stripeTest", "secretKey"]} label={text("新测试密钥", "New test secret key")} rules={[{ required: true, pattern: /^(?:sk|rk)_test_[A-Za-z0-9]+$/u }]}><Input.Password autoComplete="new-password" /></Form.Item>
+          <Form.Item name={["stripeTest", "secretKey"]} label={text("新测试密钥", "New test secret key")} rules={[{ required: true, pattern: /^(?:sk|rk|rkcs)_test_[A-Za-z0-9]+$/u }]}><Input.Password autoComplete="new-password" /></Form.Item>
           <Form.Item name={["stripeTest", "webhookSecret"]} label={text("新Webhook签名密钥", "New webhook signing secret")} rules={[{ required: true, pattern: /^whsec_[A-Za-z0-9]+$/u }]}><Input.Password autoComplete="new-password" /></Form.Item>
         </>}
         {current.id && current.publicBaseUrl && <p className={styles.value}>{`${current.publicBaseUrl}/api/public/commerce/stripe/${current.id}`}</p>}

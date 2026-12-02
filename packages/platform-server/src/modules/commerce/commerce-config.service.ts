@@ -71,7 +71,7 @@ export class CommerceConfigService {
       credentials.smtpUsername = parsed.username; credentials.smtpPassword = parsed.password;
     }
     if (input.stripeTest) {
-      if (!/^(?:sk|rk)_test_[A-Za-z0-9]+$/u.test(input.stripeTest.secretKey) || !/^whsec_[A-Za-z0-9]+$/u.test(input.stripeTest.webhookSecret))
+      if (!/^(?:sk|rk|rkcs)_test_[A-Za-z0-9]+$/u.test(input.stripeTest.secretKey) || !/^whsec_[A-Za-z0-9]+$/u.test(input.stripeTest.webhookSecret))
         throw new BadRequestException("仅接受明确Stripe测试密钥及Webhook签名密钥；实款密钥不能进入此入口");
       credentials.stripeSecretKey = input.stripeTest.secretKey; credentials.stripeWebhookSecret = input.stripeTest.webhookSecret;
     }

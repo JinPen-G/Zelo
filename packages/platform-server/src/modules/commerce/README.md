@@ -108,7 +108,7 @@ Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/�
 
 ### 用 Stripe CLI 验收官方测试付款和全额退款
 
-1. 在经营者的 Stripe 测试账户下运行 `stripe listen --print-secret`，取得本地监听器的签名密钥。在 Zelo 后台「经营配置」选择替换 Stripe TEST，填入同一测试账户的 API 密钥及该签名密钥。将密钥留在受控终端和配置表单内。保存后，复制页面显示的回调地址。地址末段为这次保存生成的配置 ID，也可从 `GET /api/platform/commerce-operator/config` 读取 `id`。
+1. 在经营者的 Stripe 测试账户下运行 `stripe listen --print-secret`，取得本地监听器的签名密钥。在 Zelo 后台「经营配置」选择替换 Stripe TEST，填入同一测试账户的 API 密钥及该签名密钥。API 密钥支持 `sk_test_`、`rk_test_` 和 Stripe CLI 免注册沙箱的 `rkcs_test_`。将密钥留在受控终端和配置表单内。保存后，复制页面显示的回调地址。地址末段为这次保存生成的配置 ID，也可从 `GET /api/platform/commerce-operator/config` 读取 `id`。
 2. 在能访问该宿主的终端，用同一 CLI 账户启动转发。把下例中的地址换成该配置对应的实际 API 地址，并核对监听器显示的签名密钥与已保存值一致。任何经营配置更新都会生成新 ID，办理新交易前须核对转发目标。已在途交易按原配置 ID 查账。
 
    ```sh
