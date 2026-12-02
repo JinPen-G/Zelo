@@ -106,6 +106,18 @@ await runtime.usage.serviceIdentity(originalTransaction, {
 
 Stripe webhook 使用原始报文字节验签，固定经营配置和原付款/退款对象；重复通知去重，乱序只触发原查询。首次恢复未知结果也须核对正式渠道查询返回的对象与验签事件一致。同一已绑定渠道对象的旧处理中观察晚到时保留已记录终态，冲突终态或对象不符仍要求原账核对。备份恢复须先停邮件/付款派发与 webhook，核恢复点之后的已知外部结果；旧 `dispatching/unknown` 不得重建操作，不能仅因库快照中缺行就断言未支付。
 
+### 用 Stripe CLI 验收官方测试付款和全额退款
+
+1. 在经营者的 Stripe 测试账户下运行 `stripe listen --print-secret`，取得本地监听器的签名密钥。在 Zelo 后台「经营配置」选择替换 Stripe TEST，填入同一测试账户的 API 密钥及该签名密钥。将密钥留在受控终端和配置表单内。保存后，复制页面显示的回调地址。地址末段为这次保存生成的配置 ID，也可从 `GET /api/platform/commerce-operator/config` 读取 `id`。
+2. 在能访问该宿主的终端，用同一 CLI 账户启动转发。把下例中的地址换成该配置对应的实际 API 地址，并核对监听器显示的签名密钥与已保存值一致。任何经营配置更新都会生成新 ID，办理新交易前须核对转发目标。已在途交易按原配置 ID 查账。
+
+   ```sh
+   stripe listen --events checkout.session.completed,checkout.session.expired,refund.created,refund.updated,refund.failed --forward-to "http://127.0.0.1:<端口>/api/public/commerce/stripe/<配置ID>"
+   ```
+
+3. 在独占验收环境显式发布独立目录版本，价格填 `{"currency":"USD","minorUnit":2,"amountMinor":"50"}`。由测试租户预览并创建应付 **USD 0.50** 的账单，核对原账金额后从账单发起一次 Stripe 测试付款，在 Checkout 使用官方测试卡。回到原账单核对付款状态 `succeeded` 和金额。若应答中断，用付款原键读 `/payment-result`，必要时调用该付款的 `/query`。本次验收总付款上限为 USD 1.00。[Stripe 官方测试卡](https://docs.stripe.com/testing#cards)
+4. 经营者从这笔成功付款发起全额 USD 0.50 退款，保留独立退款操作键。按原键读目标租户的 `/refund-result`，必要时调用原退款的 `/query`。以原付款与退款均为 `succeeded`、原账单已退金额为 50 美分、原订阅权益符合该版本退款政策为核对结果。
+
 ## 经营事件与通知
 
 独立宿主明确设置 `commerce.events:true`，在同一应用根把 `runtime.events.participants()` 交给 `createPlatformAutomation({ …, platform })`，随后只连接一次 `runtime.events.attach(automation.handoff)`。两侧使用原数据库、Auth、订阅与生命周期；未选事件时不要求automation，选装后缺handoff会明确拒绝，避免静默漏记。公共API根已使用这组装配，不创建第二事件或执行台账。
