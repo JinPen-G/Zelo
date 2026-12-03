@@ -23,7 +23,7 @@ npm run build:collaboration -w @rental-os/crm-api
 npm run start:collaboration -w @rental-os/crm-api
 ```
 
-双Core构建消费原 `build-selected-prisma.cjs`，须先按Rental原入口生成宿主专属Client并将 `RENTAL_PRISMA_CLIENT` 指向该目录的绝对 `index.d.ts`。不使用默认 `node_modules/.prisma`。本仓[固定准备器](../../scripts/prepare-workspace.cjs)提供相同脚本与锁；新装迁移材料沿 `apps/rental-api/dist/prepare-deployment.js <公共发行JSON> <Rental完整包> <新迁移目录> --additional-core <CRM完整包>` 生成，公共及各Core SQL仍归各自原账。
+双Core构建消费原 `build-selected-prisma.cjs`，须先按Rental原入口生成宿主专属Client并将 `RENTAL_PRISMA_CLIENT` 指向该目录的绝对 `index.d.ts`。不使用默认 `node_modules/.prisma`。本仓日常开发由[同仓入口](../../scripts/dev-workspace.cjs)准备当前源码与锁；[历史固定准备器](https://github.com/JinPen-G/Zelo-crm-core/blob/ede37ac62c42777b385ed56d94e01d2c47eb8829/scripts/prepare-workspace.cjs)保留独立仓发行材料；新装迁移材料沿 `apps/rental-api/dist/prepare-deployment.js <公共发行JSON> <Rental完整包> <新迁移目录> --additional-core <CRM完整包>` 生成，公共及各Core SQL仍归各自原账。
 
 启动沿 Rental 的 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`RENTAL_DEPLOYMENT_LOCK`、`RENTAL_AI_MODE=disabled` 正式进程配置，不读 `.env`、不迁移或默认授予成员。部署锁必须是同一次公共底座＋Rental＋CRM完整包与原迁移准备的组合。CRM 采用清单声明的完整前进 SQL，公共协作迁移须已按所选公共数据计划正式登记并经原物理观察；类型检查不能替代该前置。
 

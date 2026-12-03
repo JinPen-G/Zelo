@@ -74,7 +74,7 @@ flowchart TD
 
 > **版本与更名说明**：
 > - `0.1.14` 恢复独立后台订单报价总额原主题样式，相对 `0.1.13` 无新增数据库迁移；`0.1.13` 新增六张换货工作流表，已有部署升级前需先应用追加迁移（详见 [prisma/README.md](prisma/README.md#迁移与历史)）。
-> - 本仓库已更名为 **`Zelo-rental-core`**，公开访问、克隆和问题反馈使用新地址。正式包和已安装部署锁保留 `https://github.com/JinPen-G/nativark-rental-core` 这一稳定来源身份。不要手改原锁；发现页因更名无法准备时，可将核过摘要的正式资产作为本地包准备。
+> - 历史发行仓库已更名为 **`Zelo-rental-core`**，公开访问、克隆和问题反馈使用新地址。正式包和已安装部署锁保留 `https://github.com/JinPen-G/nativark-rental-core` 这一稳定来源身份。不要手改原锁；发现页因更名无法准备时，可将核过摘要的正式资产作为本地包准备。
 
 ---
 
@@ -121,7 +121,7 @@ Core 停用后，受控宿主可通过 `originalReceiptRead` 登记已有操作�
 1. 启动兼容版本的 [Zelo 零 Core 底座](https://github.com/JinPen-G/Zelo#3-方式-a启动纯净零-core-公共底座推荐)，使用 SaaS 管理员账号登录。
 2. 进入 **`/platform/core-packages`（Core 包管理）→「发现 Core」**，搜索 `rental` 或直接输入 `JinPen-G/Zelo-rental-core`。
 3. 查看固定提交清单、兼容范围与 Release 资产 SHA-256 摘要，确认「准备候选」。发现页若提示仓库来源不一致，请下载同版标准包、核对摘要并使用本地包入口。
-4. 按 [Rental 独立 API 宿主说明](workspace/apps/rental-api/README.md) 核对部署锁、适用迁移与启动条件。已有混合库须先完成原账桥接。
+4. 按 [Rental 独立 API 宿主说明](../../apps/rental-api/README.md) 核对部署锁、适用迁移与启动条件。已有混合库须先完成原账桥接。
 5. 由 SaaS 管理员在 `/platform/core-access` 为目标租户开通 `rental` Core 授权，再由租户管理员在 `/settings/member-cores` 为成员分配角色即可使用。
 
 ### 方式二：通过 CLI 核验固定发行
@@ -147,7 +147,7 @@ node packages/core-contracts/dist/github-release.js inspect JinPen-G/Zelo-rental
 
 Rental Core 的源码开发与编译依托包含所选 Zelo 底座支持提交与本仓库的组合开发工作区。核心入口与工具链如下：
 
-- **服务端装配**：通过 `@rental-os/rental-core/http` 的 `RentalHttpModule` 与 [完整应用工厂](src/application.ts) 接入独立宿主（详参 [Rental API 宿主导读](workspace/apps/rental-api/README.md)）。
+- **服务端装配**：通过 `@rental-os/rental-core/http` 的 `RentalHttpModule` 与 [完整应用工厂](src/application.ts) 接入独立宿主（详参 [Rental API 宿主导读](../../apps/rental-api/README.md)）。
 - **管理后台装配**：前端宿主调用 [统一页面贡献](admin/index.tsx) 的 `createRentalAdminContribution(version, contexts)` 即可挂载全套租赁业务页面，自动复用 Zelo 外壳与权限上下文。
 - **独立数据与迁移**：通过 [数据发行模块](src/data.ts) 与 [Prisma 数据接入](prisma/README.md) 组合独立模型与原始 SQL 迁移（支持无 AI `rental` 162 模型与含 AI `rental-ai` 248 模型两种组合）。
 
@@ -170,7 +170,7 @@ node tools/prepare-workspace.cjs --framework-repo "<底座目录>" --repository 
 
 开发快照可使用未打 Tag 的已提交源码。正式标准包继续通过底座的 `scripts/verify-rental-distribution.cjs --portable` 核对版本 Tag、发行来源、实际构建字节与归档摘要。旧 Tag 的根目录布局仍可读取，运行部署继续使用正式部署锁。
 
-独立源码路径由 [rental.source.json](rental.source.json) 声明。`domain` 选择领域包，`host` 加入[普通业务 API](workspace/apps/rental-api/README.md)、[后台](workspace/apps/rental-admin)和 [Web 会话](workspace/packages/web-client/src/index.ts)，`full` 再加入[官网](workspace/apps/tenant-website)、[企业门户](workspace/apps/enterprise-portal)、[客户小程序](workspace/apps/miniprogram)和[员工小程序](workspace/apps/staff-miniprogram)。应用在组合工作区构建，原页面与设计规范保持。新装开发在带宿主的范围显式加 `--fresh-ai`，需要 MCP 数据计划时再加 `--mcp`；当前开发数据 `0.1.5` 分别使用完整的 22/27 条迁移，旧发行保留原固定链。使用各自空库与原迁移账，旧库不能换锁直接采用。缺少真实 MCP 授权来源时不发布业务入口。声明缺件会中止，不从 Zelo 的旧业务目录补件。
+独立源码路径由 [rental.source.json](rental.source.json) 声明。`domain` 选择领域包，`host` 加入[普通业务 API](../../apps/rental-api/README.md)、[后台](../../apps/rental-admin)和 [Web 会话](../../packages/web-client/src/index.ts)，`full` 再加入[官网](../../apps/tenant-website)、[企业门户](../../apps/enterprise-portal)、[客户小程序](../../apps/miniprogram)和[员工小程序](../../apps/staff-miniprogram)。应用在组合工作区构建，原页面与设计规范保持。新装开发在带宿主的范围显式加 `--fresh-ai`，需要 MCP 数据计划时再加 `--mcp`；当前开发数据 `0.1.5` 分别使用完整的 22/27 条迁移，旧发行保留原固定链。使用各自空库与原迁移账，旧库不能换锁直接采用。缺少真实 MCP 授权来源时不发布业务入口。声明缺件会中止，不从 Zelo 的旧业务目录补件。
 
 归档内的 `development.workspace.json` 记录两仓提交、文件来源和摘要。组合从固定底座锁及[独立构建依赖锁](workspace.build-lock.json)核外部依赖；官网和企业门户仍使用各自锁定的 TypeScript，重叠固定依赖冲突直接拒绝。此文件供组合工具消费，解包后以生成的 `package-lock.json` 执行 `npm ci` 和 `npm run check:types`。构建不需要旧业务测试、私有资料、环境文件或作者生成物。
 
@@ -182,23 +182,23 @@ node tools/prepare-workspace.cjs --framework-repo "<底座目录>" --repository 
 
 [独立开发 CI](.github/workflows/development-ci.yml) 使用工作流中固定的 Zelo 提交，编译本次 Rental 提交的普通 API、后台和四端。报告记录两仓来源、依赖锁和编译产物摘要，只用于开发验证；正式发行仍须按下节准备固定版本、部署锁和运行产物。
 
-要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](workspace/apps/rental-api/README.md#固定双仓普通开发运行包)。该包可在专用新 MySQL 上初始化并启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
+要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](../../apps/rental-api/README.md#固定双仓普通开发运行包)。该包可在专用新 MySQL 上初始化并启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
 
 #### 运行原 Core 回归
 
 在准备命令中选择 `--profile full --with-tests`，并使用支持该选项的固定 Zelo 提交。此选项只接受开发模式，加入 [test](test) 中七份原材料、固定底座的离线守卫和工单示例；企业门户仍从本仓读取。默认开发组合与正式发行不携带测试。
 
-[源码清单](rental.source.json) 的 `verification` 还登记了 [workspace/tests](workspace/tests) 和 [workspace/scripts](workspace/scripts)。显式开发组合将它们按固定独立提交的原字节投影到根 `tests/`、`scripts/`，每个文件的来源与摘要写入 `development.workspace.json`。材料不能覆盖底座构建脚本或离线守卫，也不会自动加入测试命令。
+[源码清单](rental.source.json) 的 `verification` 还登记了 [workspace/tests](../../tests) 和 [workspace/scripts](../../scripts)。显式开发组合将它们按固定独立提交的原字节投影到根 `tests/`、`scripts/`，每个文件的来源与摘要写入 `development.workspace.json`。材料不能覆盖底座构建脚本或离线守卫，也不会自动加入测试命令。
 
 这些迁入材料包含业务回归、辅助 fixture 和历史运维脚本。运行单项前需核对它实际需要的 helper、宿主与数据库；迁入本身不表示所有入口已经适配完成。仍针对完整旧组合的入口以固定 Zelo `46db0945dee92ac916f7265e95948943fc8b641d` 保留，报价、资金、企业与批准等当前业务回归继续接独立宿主，不以历史版本代替当前验证。
 
-解包后按[宿主构建说明](workspace/apps/rental-api/README.md)准备同版所选 Prisma Client，执行 `npm run build`，然后运行 `npm run test:rental`。该入口先执行四份编译产物用例，再串行运行两份 legacy 用例；也可分别运行 `test:rental:dist`、`test:rental:legacy`。原断言覆盖响应缓冲、页面出口、支付回调、撤权后的原结果及存量授权接管，使用明确的离线行存储，不连接数据库或供应商。
+解包后按[宿主构建说明](../../apps/rental-api/README.md)准备同版所选 Prisma Client，执行 `npm run build`，然后运行 `npm run test:rental`。该入口先执行四份编译产物用例，再串行运行两份 legacy 用例；也可分别运行 `test:rental:dist`、`test:rental:legacy`。原断言覆盖响应缓冲、页面出口、支付回调、撤权后的原结果及存量授权接管，使用明确的离线行存储，不连接数据库或供应商。
 
 两份 legacy 用例共用 `output/.tmp/rental-lead-participants`，各自核对归属并在退出时清理，已有目录会拒绝覆盖。不要并行启动它们。准备命令只带入材料，不自动运行测试，也不安装依赖或迁移数据库；来源与用例清单记录在 `development.workspace.json.verification`。
 
 #### Rental 与工单双 Core 示例
 
-沿上述命令改用 `--profile multi-core`，并选择已支持此范围的固定 Zelo 提交。该工作区从本仓读取[双 Core API](workspace/apps/example-multi-core-api/README.md)和[双 Core 后台](workspace/apps/example-multi-core-admin/README.md)，从 Zelo 读取工单示例包。两端使用同一份含 Rental／工单的固定部署锁及对应标准包。这个范围只用于普通开发，旧双 Core AI 与原宿主测试使用下列固定历史版本。
+沿上述命令改用 `--profile multi-core`，并选择已支持此范围的固定 Zelo 提交。该工作区从本仓读取[双 Core API](../../apps/example-multi-core-api/README.md)和[双 Core 后台](../../apps/example-multi-core-admin/README.md)，从 Zelo 读取工单示例包。两端使用同一份含 Rental／工单的固定部署锁及对应标准包。这个范围只用于普通开发，旧双 Core AI 与原宿主测试使用下列固定历史版本。
 
 #### 原宿主和四端测试
 
