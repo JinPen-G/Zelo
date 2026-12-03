@@ -86,7 +86,7 @@
 | **CRM / 订单 × WMS / ERP** | 赢单或履约确认经受控规则触发 WMS 备货出库，出库后再触发财务/ERP 应收与开票；库存与财务权威留在各自 Core，底座兜底幂等与因果追踪 |
 | **多 Core × AI Agent / MCP** | Agent 按操作人真实多 Core 权限串联读取受权事实（如“筛出本月到期高价值客户 → 核对车辆在途/整备状态 → 起草续租方案待审批”），审批与写入仍归所属 Core |
 
-> **当前进展边界**：上述底座机制（零 Core 运行、两级 Core 授权、独立升级、`CoreObjectReference`、可靠事件/自动化、通用业务构件与 AI/MCP）**均已在主仓落地**；`Example Tickets`、`Example Records` 与独立仓 `Rental Core` 可作现成参考，`CRM Core` 正在独立仓推进跨 Core 协作验证，`TMS / WMS / ERP` 等面向社区共建。
+> **当前进展边界**：上述底座机制（零 Core 运行、两级 Core 授权、独立升级、`CoreObjectReference`、可靠事件/自动化、通用业务构件与 AI/MCP）**均已在主仓落地**；`Example Tickets`、`Example Records`、`Rental Core` 与 `CRM Core` 在本仓 workspace 维护，各自保留独立包、版本、迁移和权限。`TMS / WMS / ERP` 等面向社区共建。
 
 ---
 
@@ -162,7 +162,7 @@ npm run dev:platform
 
 启动后访问公共后台 **`http://127.0.0.1:5176`**（API 默认 `:3091`，可用 `ZELO_PLATFORM_WEB_PORT` / `ZELO_PLATFORM_API_PORT` 覆盖），用 `platform / admin` 登录后即可管理租户、权限、集成与 `/platform/core-packages`。
 
-> **运行含业务 Core 的宿主**：单工单示例见 [example-tickets-api](apps/example-tickets-api/README.md#单工单的五步)；完整租赁业务与四端客户端见独立仓库 [JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core)（含双 Core 并存组合）。完整环境与生产配置见 [apps/platform-api](apps/platform-api/README.md) 与 [config/environment.cjs](config/environment.cjs)。
+> **运行含业务 Core 的宿主**：单工单示例见 [example-tickets-api](apps/example-tickets-api/README.md#单工单的五步)；原租赁宿主见 [Rental API](apps/rental-api/README.md)，Rental＋CRM 显式组合见 [CRM API](apps/crm-api/README.md)。两个 Core 均从本仓源码开发，使用上方同仓命令。完整环境与生产配置见 [apps/platform-api](apps/platform-api/README.md) 与 [config/environment.cjs](config/environment.cjs)。
 
 ---
 
@@ -199,7 +199,8 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zel
 | **可选 AI & MCP** | `packages/ai-native-*` · `mcp-server` · `clients/harness-plugin` | AI 编排/模型网关/预算与 OAuth MCP：[AI 服务端](packages/ai-native-server/README.md) · [AI 数据](packages/ai-native-data/README.md) · [AI 后台](packages/ai-native-admin/README.md) · [MCP](packages/mcp-server/README.md) · [Harness 插件](clients/harness-plugin/README.md) |
 | **轻量工单示例** | `packages/example-tickets-core` · `apps/example-tickets-*` | 最小非租赁 Core 样板（3 表 + 4 页 + 停用重开）：[源码](packages/example-tickets-core/README.md) · [API](apps/example-tickets-api/README.md) · [Web](apps/example-tickets-admin/README.md) |
 | **构件与自动化范本** | `packages/example-records-core` | 通用业务构件 + 可靠事件/自动化完整接手例：[Records Core](packages/example-records-core/README.md) |
-| **官方 Rental Core** | [JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core) | 独立仓维护的首个生产级行业 Core（4 品类全链路 + 官网/企业门户/双小程序 + MCP 宿主 + 双 Core 组合）：[仓库与 Releases](https://github.com/JinPen-G/Zelo-rental-core/releases) |
+| **Rental Core** | `packages/rental-core` · `apps/rental-*` | 在本仓维护的业务包与客户端：[Core](packages/rental-core/README.md) · [API](apps/rental-api/README.md) · [后台](apps/rental-admin/README.md)；[历史仓库与发行](https://github.com/JinPen-G/Zelo-rental-core/releases)保留 |
+| **CRM Core** | `packages/crm-core` · `apps/crm-*` | CRM 业务包及显式单／双 Core 宿主：[Core](packages/crm-core/README.md) · [API](apps/crm-api/README.md) · [后台](apps/crm-admin/README.md) |
 | **官网** | [JinPen-G/Zelo-website](https://github.com/JinPen-G/Zelo-website) | 独立维护的 Zelo 官网仓库（不进入底座依赖） |
 
 <details>
@@ -207,7 +208,7 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zel
 
 - **常用验证**：`npm run lint` / `npm run build`（公共 API 与后台）；`npm run contract:validate` / `npm run dto:validate`（公共接口与权限策略）；`node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>`（内存校验 Prisma 类型）；独立打包与运维脚本见 [scripts/package-platform-host.cjs](scripts/package-platform-host.cjs) 与 [scripts/ops/deployment/README.md](scripts/ops/deployment/README.md)。
 - **兼容命名**：主仓与配套仓已统一为 Zelo 命名体系，GitHub 发现标签为 `zelo-core`；官方底座新发行沿用 `https://github.com/JinPen-G/Nativark` 作为稳定 `source.repository`（见[更名后的稳定发行来源](packages/core-contracts/README.md#stable-release-source)），`@rental-os/*` 包名与部分 `RENTAL_*` 环境变量前缀保留作迁移兼容，不影响零 Core 独立导出。
-- **历史单仓旧版**：旧单仓组合应用与旧工作流（[.github/workflows/nativark-release.yml](.github/workflows/nativark-release.yml)）固定保存在历史提交 [`46db0945…`](https://github.com/JinPen-G/Zelo/tree/46db0945dee92ac916f7265e95948943fc8b641d)；日常开发请直接使用当前零 Core 底座与独立 Core 仓库。
+- **历史单仓旧版**：旧单仓组合应用与旧工作流（[.github/workflows/nativark-release.yml](.github/workflows/nativark-release.yml)）固定保存在历史提交 [`46db0945…`](https://github.com/JinPen-G/Zelo/tree/46db0945dee92ac916f7265e95948943fc8b641d)；当前底座、Rental、CRM 在本仓统一开发，历史仓库与第三方包安装继续保留原固定来源协议。
 
 </details>
 
