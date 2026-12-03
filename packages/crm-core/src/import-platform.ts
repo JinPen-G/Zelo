@@ -9,6 +9,7 @@ import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 export interface CrmImportAccess {
   tenantId: string; userId: string;
   bindingId: string; bindingRevision: number; executionDataAvailable: boolean;
+  revisionDataAvailable?: boolean;
   canRead: { lead: boolean; customer: boolean; contact: boolean };
   canCreate: { lead: boolean; customer: boolean; contact: boolean };
   revalidate(): Promise<void>;
@@ -49,7 +50,8 @@ export function createCrmImportAuthority<Tx extends PlatformCoreTransaction>(inp
       const final = await lease.revalidate();
       if (JSON.stringify([final.id, final.tenantId, final.dataScope, flags(final)]) !== next) throw new CrmError("denied", "导入释放前的当前权限已变化");
       return { tenantId: user.tenantId, userId: user.id, bindingId: binding.bindingId, bindingRevision: binding.revision,
-        executionDataAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.29" }), ...current };
+        executionDataAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.29" }),
+        revisionDataAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.30" }), ...current };
     };
     const access = await verify(); return { ...access, revalidate: async () => { await verify(); } };
   } };

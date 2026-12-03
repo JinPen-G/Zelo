@@ -52,13 +52,14 @@ export function createCrmImportWorkerAuthority<Tx extends PlatformCoreTransactio
       const next = requestFingerprint([user.id, user.tenantId, user.isActive, user.mustChangePassword, user.dataScope, canRead, canCreate, current]);
       if (signature && signature !== next) throw new CrmError("denied", "导入提交前的成员资格已变化");
       signature = next; binding = current;
-      return { tenantId: user.tenantId, userId: user.id, bindingId: current.bindingId, bindingRevision: current.revision, canRead, canCreate };
+      return { tenantId: user.tenantId, userId: user.id, bindingId: current.bindingId, bindingRevision: current.revision, canRead, canCreate,
+        revisionDataAvailable: isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.30" }) };
     };
     return { ...await verify(), revalidate: async () => { await verify(); } };
   };
 }
 
-export function createCrmImportDomainParticipant<Tx extends PlatformCoreTransaction>(tx: Tx, run: CrmImportExecution,
+export function createCrmImportDomainParticipant<Tx extends PlatformCoreTransaction>(tx: Tx, run: Pick<CrmImportExecution, "tenantId" | "ownerId">,
   lease: CrmImportWorkerLease, input: { users: PlatformCoreUsers<Tx> & AutomationIdentityReader<Tx>;
     access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx> }) {
   // 不调用ALS或公共会话权威；该结构只将已核成员写入原领域归属和收据。
@@ -194,6 +195,22 @@ export function createCrmImportDomainParticipant<Tx extends PlatformCoreTransact
       else await contacts.create(principal, action.target.id, action.command);
       const original = await lookup(action); if (!original) throw new CrmError("state_conflict", "领域提交缺少原创建收据");
       return CrmImportStoredResultSchema.parse(original);
+    },
+    async visibleIntent(row: CrmImportStoredRow): Promise<boolean> {
+      if (row.recordType === "invalid" || !lease.canRead[row.recordType]) return false;
+      const intent = row.intent;
+      if (!intent || intent.kind === "lead-create" || intent.kind === "customer-create") return true;
+      const own = (id: string) => customerRepository.customer(id, run.ownerId);
+      if (intent.kind === "customer-reference") return Boolean(await own(intent.customerId));
+      if (intent.target.kind === "existing" && !(await own(intent.target.customerId))) return false;
+      if (intent.identity.kind === "existing") {
+        const source = intent.identity.source, customer = await own(source.customerId);
+        if (!customer) return false;
+        if (source.kind === "personalCustomer") return customer.partyId === intent.identity.personId;
+        const contact = await contactRepository.contact(customer.id, source.contactId);
+        return Boolean(contact && contact.personId === intent.identity.personId);
+      }
+      return true;
     },
     async visible(value: CrmImportRowResult): Promise<boolean> {
       if (!lease.canRead[value.kind]) return false;

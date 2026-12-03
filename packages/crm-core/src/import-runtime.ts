@@ -16,6 +16,7 @@ import { BeginCrmImportUploadSchema, CRM_IMPORT_FIELDS, CRM_IMPORT_MAX_BYTES, CR
   type CrmImportSource, type CrmImportCounts } from "./import-contracts";
 import { CrmImportBatchService } from "./import-service";
 import { CrmImportExecutionService, type CrmImportSourceGuard } from "./import-execution-service";
+import { CrmImportRevisionService } from "./import-revision-service";
 import type { CrmImportExecutionCandidate } from "./import-execution-contracts";
 import { MysqlCrmImportRepository } from "./import-mysql";
 import { mapCrmImportCsv, newCrmImportRows, parseCrmImportCsv } from "./import-csv";
@@ -30,6 +31,8 @@ export type CrmImportFiles<Tx extends FileTx> = Omit<FileStorageApplicationParti
 export function createCrmImportRuntime<Tx extends FileTx>(input: { batches: CrmImportBatchService<Tx>; files?: CrmImportFiles<Tx>;
   execution?: CrmImportExecutionService<Tx>; workerConfigured?: boolean }) {
   const batches = input.batches;
+  const revisions = input.execution && new CrmImportRevisionService(batches, input.execution);
+  const requireRevisions = () => { if (!revisions) throw new ServiceUnavailableException("当前宿主尚未装配原行修订与结果报告"); return revisions; };
   const owner = (principal: CorePrincipal, batchId: string): FileOwner => {
     if (principal.audience !== "operator") throw new CrmError("denied", "CSV 上传需要当前租户后台身份");
     return { businessType: "import-batch", businessId: CrmIdSchema.parse(batchId), uploadScene: CRM_IMPORT_SCENE, principal, actorUserId: principal.subjectId };
@@ -134,11 +137,16 @@ export function createCrmImportRuntime<Tx extends FileTx>(input: { batches: CrmI
     rows: (principal: CorePrincipal, id: string, value: unknown) => batches.rows(principal, id, value, input.execution
       ? (tx, store, access, batch, previewId, rows) => input.execution!.project(tx, principal, store, access, batch, previewId, rows) : undefined),
     receipt: (principal: CorePrincipal, id: string) => batches.receipt(principal, id),
+    report: (principal: CorePrincipal, id: string, value: unknown) => requireRevisions().report(principal, CrmIdSchema.parse(id), value),
+    prepareCorrection: (principal: CorePrincipal, id: string, value: unknown) => requireRevisions().prepare(principal, CrmIdSchema.parse(id), value),
+    correctRow: (principal: CorePrincipal, id: string, value: unknown) => requireRevisions().correct(principal, CrmIdSchema.parse(id), value),
+    correctionHistory: (principal: CorePrincipal, id: string, value: unknown) => requireRevisions().history(principal, CrmIdSchema.parse(id), value),
     async options(principal: CorePrincipal) {
       let available = false;
       if (input.files) { try { available = Boolean(await input.files.runtimeConfig(principal.tenantId)); } catch { /* 配置故障只使文件能力不可用，不伪造成功。 */ } }
       return batches.run(principal, async (tx, _store, access) => CrmImportOptionsSchema.parse({ fileAvailable: available,
         executionAvailable: available && input.workerConfigured === true && Boolean(input.execution) && access.executionDataAvailable,
+        correctionAvailable: Boolean(revisions) && Boolean(access.revisionDataAvailable),
         maxBytes: CRM_IMPORT_MAX_BYTES, maxRows: CRM_IMPORT_MAX_ROWS, templateVersion: 1, mappingVersion: 1, fields: CRM_IMPORT_FIELDS,
         defaultMapping: CRM_IMPORT_FIELDS.map(field => ({ field, column: field })), templateCsv: CRM_IMPORT_FIELDS.join(",") + "\r\n",
         sources: await readCrmImportSources(tx, access.tenantId), canRead: access.canRead, canCreate: access.canCreate }));

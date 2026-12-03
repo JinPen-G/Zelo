@@ -33,16 +33,19 @@ export class MysqlCrmImportExecutionRepository<Tx extends CoreHostSqlTransaction
       throw new CrmError("state_conflict", "原导入委托与索引不一致");
     return value;
   }
-  async create(run: CrmImportExecution, rows: CrmImportStoredRow[]) {
+  async create(run: CrmImportExecution, originals: CrmImportStoredRow[], rows = originals, corrections = new Map<number, string>()) {
     const value = CrmImportExecutionSchema.parse(run);
     if (value.tenantId !== this.tenantId || value.ownerId !== this.ownerId || value.batchId !== this.batchId || value.revision !== 1
-      || value.state !== "active" || value.stopReason || rows.length !== Object.values(value.counts).reduce((n, c) => n + c, 0))
+      || value.state !== "active" || value.stopReason || rows.length !== originals.length
+      || rows.length !== Object.values(value.counts).reduce((n, c) => n + c, 0))
       throw new CrmError("state_conflict", "导入委托缺少原冻结行或当前主体");
     await this.tx.$executeRaw`INSERT INTO crm_import_executions (tenant_id,batch_id,id,preview_id,owner_id,revision,state,value)
       VALUES (${this.tenantId},${this.batchId},${value.id},${value.previewId},${this.ownerId},${value.revision},${value.state},${JSON.stringify(value)})`;
-    for (const row of rows) {
-      const fact = CrmImportExecutionRowSchema.parse({ rowNumber: row.rowNumber, operationId: row.operationId, fingerprint: row.fingerprint,
-        state: row.state, revision: 1, issues: row.issues, updatedAt: value.startedAt });
+    for (const [index, row] of rows.entries()) {
+      const original = originals[index];
+      if (original.rowNumber !== row.rowNumber) throw new CrmError("state_conflict", "修订不能改换原行位置");
+      const fact = CrmImportExecutionRowSchema.parse({ rowNumber: row.rowNumber, operationId: original.operationId, fingerprint: original.fingerprint,
+        correctionId: corrections.get(row.rowNumber), state: row.state, revision: 1, issues: row.issues, updatedAt: value.startedAt });
       if (!["pending", "rejected", "dependency_unmet"].includes(fact.state)) throw new CrmError("state_conflict", "原预览不是未执行的行事实");
       await this.tx.$executeRaw`INSERT INTO crm_import_execution_rows (tenant_id,batch_id,execution_id,\`row_number\`,revision,state,claim_id,value)
         VALUES (${this.tenantId},${this.batchId},${value.id},${fact.rowNumber},${fact.revision},${fact.state},NULL,${JSON.stringify(fact)})`;
@@ -85,12 +88,29 @@ export class MysqlCrmImportExecutionRepository<Tx extends CoreHostSqlTransaction
   async updateRow(executionId: string, previous: CrmImportExecutionRow, value: CrmImportExecutionRow) {
     const next = CrmImportExecutionRowSchema.parse(value);
     if (next.rowNumber !== previous.rowNumber || next.operationId !== previous.operationId || next.fingerprint !== previous.fingerprint
+      || next.correctionId !== previous.correctionId
       || next.revision !== previous.revision + 1 || next.revision > Number.MAX_SAFE_INTEGER)
       throw new CrmError("state_conflict", "原导入行不能更换操作号或内容指纹");
     const changed = await this.tx.$executeRaw`UPDATE crm_import_execution_rows SET revision=${next.revision},state=${next.state},claim_id=${next.claimId ?? null},value=${JSON.stringify(next)}
       WHERE tenant_id=${this.tenantId} AND batch_id=${this.batchId} AND execution_id=${executionId} AND \`row_number\`=${next.rowNumber}
         AND revision=${previous.revision} AND state=${previous.state} AND claim_id <=> ${previous.claimId ?? null}`;
     if (changed !== 1) throw new CrmError("revision_conflict", "原导入行占用已变化");
+  }
+  async reviseRow(executionId: string, previous: CrmImportExecutionRow, correctionId: string, at: string) {
+    if (!["rejected", "dependency_unmet"].includes(previous.state) || previous.claimId || previous.result
+      || previous.action && previous.notCommitted !== "transaction_fenced") throw new CrmError("state_conflict", "只能修订已确定未提交的拒绝行");
+    const claims = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_import_row_attempts
+      WHERE tenant_id=${this.tenantId} AND batch_id=${this.batchId} AND execution_id=${executionId}
+        AND \`row_number\`=${previous.rowNumber} AND state='claimed' FOR UPDATE`;
+    if (claims.length) throw new CrmError("state_conflict", "原行仍有未核定派发占用，不能换修订");
+    const next = CrmImportExecutionRowSchema.parse({ ...previous, correctionId, revision: previous.revision + 1, state: "cancelled",
+      issues: [], action: undefined, claimId: undefined, recoverAfter: undefined, result: undefined, notCommitted: "not_dispatched", updatedAt: at });
+    // 这是唯一可改变修订指针的写口；保留根操作号，修改后持久停止，明确继续才会派发新意图。
+    const changed = await this.tx.$executeRaw`UPDATE crm_import_execution_rows SET revision=${next.revision},state=${next.state},value=${JSON.stringify(next)}
+      WHERE tenant_id=${this.tenantId} AND batch_id=${this.batchId} AND execution_id=${executionId} AND \`row_number\`=${previous.rowNumber}
+        AND revision=${previous.revision} AND state=${previous.state} AND claim_id IS NULL`;
+    if (changed !== 1) throw new CrmError("revision_conflict", "原拒绝行已经变化");
+    return next;
   }
   async counts(executionId: string, expected: number): Promise<CrmImportCounts> {
     const rows = await this.tx.$queryRaw<Array<{ state: string; count: bigint | number }>>`

@@ -43,7 +43,7 @@ export const CrmImportPreviewSchema = z.object({ id: CrmIdSchema, fileAssetId: C
   createdAt: z.string().datetime() }).strict();
 export type CrmImportPreview = z.infer<typeof CrmImportPreviewSchema>;
 export const CRM_IMPORT_EXECUTION_VERSION = 1;
-export const CrmImportStopReasonSchema = z.enum(["cancelled", "authority", "source", "interrupted", "version", "integrity"]);
+export const CrmImportStopReasonSchema = z.enum(["cancelled", "authority", "source", "interrupted", "version", "integrity", "correction"]);
 export const CrmImportExecutionSummarySchema = z.object({ id: CrmIdSchema, previewId: CrmIdSchema,
   revision: CrmRevisionSchema, version: z.number().int().safe().positive(), state: z.enum(["active", "stopped", "complete"]),
   stopReason: CrmImportStopReasonSchema.optional(), counts: CrmImportCountsSchema,
@@ -67,14 +67,18 @@ export const CrmImportRowResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("contact"), id: CrmIdSchema, customerId: CrmIdSchema, revision: CrmRevisionSchema }).strict()
 ]);
 export type CrmImportRowResult = z.infer<typeof CrmImportRowResultSchema>;
+export const CrmImportRowCorrectionSchema = z.object({ id: CrmIdSchema, revision: CrmRevisionSchema, parentId: CrmIdSchema.optional(),
+  operationId: CrmIdSchema, fingerprint: hash, rowKey: CrmImportRowKeySchema, recordType: z.enum(["lead", "customer", "contact"]),
+  at: z.string().datetime(), reason: z.string().min(1).max(240).optional() }).strict();
 export const CrmImportRowSchema = z.object({ rowNumber: z.number().int().min(1).max(CRM_IMPORT_MAX_ROWS), rowKey: CrmImportRowKeySchema.optional(),
   operationId: CrmIdSchema, fingerprint: hash, recordType: z.enum(["lead", "customer", "contact", "invalid"]),
   state: CrmImportRowStateSchema, name: z.string().max(160).optional(), dependencies: z.array(CrmImportRowKeySchema).max(2),
-  issues: z.array(CrmImportIssueSchema).max(12), result: CrmImportRowResultSchema.optional(), redacted: z.boolean().optional() }).strict();
+  issues: z.array(CrmImportIssueSchema).max(12), result: CrmImportRowResultSchema.optional(), redacted: z.boolean().optional(),
+  correction: CrmImportRowCorrectionSchema.optional() }).strict();
 export type CrmImportRow = z.infer<typeof CrmImportRowSchema>;
 export const CrmImportRowPageSchema = z.object({ previewId: CrmIdSchema, rows: z.array(CrmImportRowSchema).max(50), next: count.optional() }).strict();
 export const CrmImportReceiptSchema = z.object({ operationId: CrmIdSchema, batchId: CrmIdSchema,
-  action: z.enum(["created", "previewed", "started", "cancelled", "continued", "reconciled"]), revision: CrmRevisionSchema,
+  action: z.enum(["created", "previewed", "started", "cancelled", "continued", "reconciled", "corrected"]), revision: CrmRevisionSchema,
   previewId: CrmIdSchema.optional(), executionId: CrmIdSchema.optional() }).strict();
 export type CrmImportReceipt = z.infer<typeof CrmImportReceiptSchema>;
 export const CrmImportReceiptLookupSchema = z.discriminatedUnion("status", [
@@ -84,7 +88,7 @@ export const StartCrmImportExecutionSchema = z.object({ operationId: CrmIdSchema
 export const ControlCrmImportExecutionSchema = z.object({ operationId: CrmIdSchema, executionId: CrmIdSchema,
   expectedRevision: CrmRevisionSchema, reason: z.string().trim().min(1).max(240) }).strict();
 export const ReconcileCrmImportExecutionSchema = z.object({ operationId: CrmIdSchema, executionId: CrmIdSchema }).strict();
-export const CrmImportOptionsSchema = z.object({ fileAvailable: z.boolean(), executionAvailable: z.boolean(),
+export const CrmImportOptionsSchema = z.object({ fileAvailable: z.boolean(), executionAvailable: z.boolean(), correctionAvailable: z.boolean().optional(),
   maxBytes: z.literal(CRM_IMPORT_MAX_BYTES), maxRows: z.literal(CRM_IMPORT_MAX_ROWS), templateVersion: z.literal(1), mappingVersion: z.literal(1),
   fields: z.array(CrmImportFieldSchema), defaultMapping: CrmImportMappingSchema, templateCsv: z.string().max(4000),
   sources: z.array(z.object({ id: CrmIdSchema, name: z.string().min(1).max(80) }).strict()).max(100),

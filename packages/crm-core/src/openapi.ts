@@ -60,7 +60,8 @@ export function createCrmOpenApi(): CoreOpenApiContribution {
         403: { description: "当前Core/成员/业务授权不足", content: json("crm.Error") },
         404: { description: "对象不存在或不在当前可读范围", content: json("crm.Error") },
         409: { description: "修订、状态或原操作键冲突；核对原操作，不自动换键重做", content: json("crm.Error") },
-        500: { description: "存储或宿主执行失败；写入结果未明时按原操作键核对，不能自动换键重发" }
+        500: { description: "存储或宿主执行失败；写入结果未明时按原操作键核对，不能自动换键重发" },
+        503: { description: "当前宿主、数据或所需文件/执行能力不可用；已保存的原操作和结果仍按所属读取入口核对" }
       }
     };
     if ("body" in definition) {

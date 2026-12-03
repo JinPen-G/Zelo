@@ -23,7 +23,7 @@ export type CrmImportStoredResult = z.infer<typeof CrmImportStoredResultSchema>;
 export const CrmImportExecutionRowSchema = z.object({ rowNumber: z.number().int().min(1).max(500), operationId: CrmIdSchema,
   fingerprint: hash, revision: CrmRevisionSchema, state: CrmImportRowStateSchema, issues: z.array(CrmImportIssueSchema).max(12),
   claimId: CrmIdSchema.optional(), recoverAfter: z.string().datetime().optional(), action: CrmImportResolvedActionSchema.optional(), result: CrmImportStoredResultSchema.optional(),
-  notCommitted: z.enum(["not_dispatched", "transaction_fenced"]).optional(), updatedAt: z.string().datetime() }).strict();
+  notCommitted: z.enum(["not_dispatched", "transaction_fenced"]).optional(), correctionId: CrmIdSchema.optional(), updatedAt: z.string().datetime() }).strict();
 export type CrmImportExecutionRow = z.infer<typeof CrmImportExecutionRowSchema>;
 export const CrmImportExecutionSchema = CrmImportExecutionSummarySchema.extend({ tenantId: CrmIdSchema, batchId: CrmIdSchema,
   ownerId: CrmMemberIdSchema, contentHash: hash, mappingHash: hash, submittedOperationId: CrmIdSchema,
@@ -34,5 +34,6 @@ export interface CrmImportWorkerLease {
   tenantId: string; userId: string; bindingId: string; bindingRevision: number;
   canRead: { lead: boolean; customer: boolean; contact: boolean };
   canCreate: { lead: boolean; customer: boolean; contact: boolean };
+  revisionDataAvailable?: boolean;
   revalidate(): Promise<void>;
 }

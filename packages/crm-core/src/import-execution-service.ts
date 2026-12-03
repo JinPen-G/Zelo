@@ -16,6 +16,8 @@ import { MysqlCrmImportExecutionRepository, crmImportExecutionSummary, crmImport
 import type { createCrmImportDomainParticipant, CrmImportWorkerAuthorize } from "./import-execution-platform";
 import type { CrmImportBatchService } from "./import-service";
 import { MysqlCrmImportRepository } from "./import-mysql";
+import { MysqlCrmImportRevisionRepository, crmImportCorrectionSummary, crmImportDependenciesMatch } from "./import-revision-mysql";
+import type { CrmImportStoredRowRevision } from "./import-revision-contracts";
 import type { z } from "zod";
 
 type StopReason = z.infer<typeof CrmImportStopReasonSchema>;
@@ -28,7 +30,7 @@ class CrmImportVersionMismatch extends Error {}
 
 export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
   constructor(private readonly input: { database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">; batches: CrmImportBatchService<Tx>;
-    authorize: CrmImportWorkerAuthorize<Tx>; domain(tx: Tx, run: CrmImportExecution, lease: CrmImportWorkerLease): Domain;
+    authorize: CrmImportWorkerAuthorize<Tx>; domain(tx: Tx, run: Pick<CrmImportExecution, "tenantId" | "ownerId">, lease: CrmImportWorkerLease): Domain;
     audit: PlatformCoreBusinessAudit<Tx> }, private readonly clock: () => Date = () => new Date(), private readonly id: () => string = randomUUID) {}
   private async originals(context: Context<Tx>) {
     const { store, batch, run } = context, preview = await store.preview(batch.id, run.previewId);
@@ -52,6 +54,33 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       throw new CrmError("state_conflict", "执行行与原预览操作不一致");
     return values;
   }
+  private async effective(context: Context<Tx>, originals: CrmImportStoredRow[], facts?: CrmImportExecutionRow[]) {
+    const resolved = context.lease.revisionDataAvailable
+      ? await new MysqlCrmImportRevisionRepository(context.tx, context.run.tenantId, context.batch.id, context.run.ownerId).effective(context.run.previewId, originals)
+      : { rows: originals, revisions: new Map<number, CrmImportStoredRowRevision>() };
+    if (facts?.some(row => row.correctionId !== resolved.revisions.get(row.rowNumber)?.id))
+      throw new CrmError("state_conflict", "执行行修订指针与当前原行修订不一致");
+    return resolved;
+  }
+  /** 报告与修正使用同一原行/结果观察；不依赖worker、文件运输或伪造执行实例。 */
+  async snapshot(tx: Tx, store: MysqlCrmImportRepository<Tx>, lease: CrmImportWorkerLease, batch: CrmImportBatch, previewId: string) {
+    const preview = await store.preview(batch.id, previewId), found = await store.rows(batch.id, previewId, 0, 500), originals = found.rows;
+    if (found.next || originals.length !== preview.rowCount || originals.some((row, index) => row.rowNumber !== index + 1
+      || row.intent && row.fingerprint !== requestFingerprint({ batchId: batch.id, sourceHash: preview.contentHash,
+        mappingHash: preview.mappingHash, rowNumber: row.rowNumber, rowKey: row.rowKey ?? null, intent: row.intent })))
+      throw new CrmError("state_conflict", "原预览行或冻结意图不完整");
+    const domain = this.input.domain(tx, { tenantId: batch.tenantId, ownerId: batch.ownerId }, lease);
+    if (!batch.execution || batch.execution.previewId !== previewId) {
+      const resolved = lease.revisionDataAvailable
+        ? await new MysqlCrmImportRevisionRepository(tx, batch.tenantId, batch.id, batch.ownerId).effective(previewId, originals)
+        : { rows: originals, revisions: new Map<number, CrmImportStoredRowRevision>() };
+      return { preview, originals, ...resolved, facts: undefined, run: undefined, domain };
+    }
+    const run = await new MysqlCrmImportExecutionRepository(tx, batch.tenantId, batch.id, lease.userId).run(batch.execution.id);
+    const context = this.context(tx, store, batch, run, lease); await this.originals(context);
+    const facts = await this.facts(context, originals), resolved = await this.effective(context, originals, facts);
+    return { preview, originals, ...resolved, facts, run, domain };
+  }
   private context(tx: Tx, store: MysqlCrmImportRepository<Tx>, batch: CrmImportBatch, run: CrmImportExecution, lease: CrmImportWorkerLease): Context<Tx> {
     if (run.tenantId !== lease.tenantId || run.ownerId !== lease.userId || run.batchId !== batch.id || run.ownerId !== batch.ownerId)
       throw new CrmError("denied", "导入执行与当前委托主体不一致");
@@ -72,7 +101,7 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
   private async rowAudit(context: Context<Tx>, row: CrmImportExecutionRow, operationId: string, state: string) {
     await this.input.audit.recordCoreBusinessReceipt(context.tx, { tenantId: context.run.tenantId, userId: context.run.ownerId,
       coreId: CRM_CORE_ID, targetType: "crm-import-row", targetId: context.run.id, operationId, revision: row.revision,
-      fingerprint: requestFingerprint([context.run.id, row.rowNumber, row.operationId, row.fingerprint, state]), state });
+      fingerprint: requestFingerprint([context.run.id, row.rowNumber, row.operationId, row.fingerprint, row.correctionId ?? null, state]), state });
   }
   private async control(context: Context<Tx>, operationId: string, state: string, reason: string, executor: "operator" | "crm-import-worker") {
     await context.repo.control(context.run.id, operationId, context.run.revision, { executionId: context.run.id, revision: context.run.revision,
@@ -86,16 +115,19 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       if (!access.executionDataAvailable || batch.state !== "validated" || batch.execution || !batch.source || !batch.preview
         || batch.preview.id !== command.previewId || batch.revision !== command.expectedRevision)
         throw new CrmError("revision_conflict", "导入批次尚未就绪或原预览已变化");
-      const now = this.clock().toISOString(), run = CrmImportExecutionSchema.parse({ tenantId: batch.tenantId, batchId, ownerId: batch.ownerId,
+      const now = this.clock().toISOString(); let run = CrmImportExecutionSchema.parse({ tenantId: batch.tenantId, batchId, ownerId: batch.ownerId,
         id: this.id(), previewId: batch.preview.id, revision: 1, version: CRM_IMPORT_EXECUTION_VERSION, state: "active",
         contentHash: batch.source.contentHash, mappingHash: batch.preview.mappingHash, submittedOperationId: command.operationId,
         bindingId: access.bindingId, bindingRevision: access.bindingRevision, counts: batch.preview.counts, startedAt: now, updatedAt: now });
       const pending = { ...batch, execution: crmImportExecutionSummary(run) }, context = this.context(tx, store, pending, run, access);
-      const rows = await this.originals(context);
+      const originals = await this.originals(context), resolved = await this.effective(context, originals), rows = resolved.rows;
+      const counts = { pending: 0, processing: 0, committed: 0, rejected: 0, dependency_unmet: 0, unknown: 0, cancelled: 0 };
+      for (const row of rows) ++counts[row.state];
+      run = CrmImportExecutionSchema.parse({ ...run, counts }); context.run = run;
       if (!rows.some(row => row.state === "pending") || rows.some(row => row.state === "pending" && (row.recordType === "invalid"
         || !access.canRead[row.recordType] || row.intent?.kind !== "customer-reference" && !access.canCreate[row.recordType])))
         throw new CrmError("denied", "原预览没有当前可提交的本人行或领域资格已变化");
-      await context.repo.create(run, rows);
+      await context.repo.create(run, originals, rows, new Map([...resolved.revisions].map(([number, value]) => [number, value.id])));
       const changed = { ...batch, execution: crmImportExecutionSummary(run), state: "running" as const, revision: batch.revision + 1, updatedAt: now };
       await store.update(batch, changed); context.batch = changed;
       await this.control(context, command.operationId, "started", "明确提交原冻结预览", "operator");
@@ -111,6 +143,7 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       if (batch.execution?.id !== run.id || run.state === "complete" || run.revision !== command.expectedRevision)
         throw new CrmError("revision_conflict", "原导入控制已变化或已经完成");
       const context = this.context(tx, store, batch, run, access), originals = await this.originals(context), facts = await this.facts(context, originals);
+      await this.effective(context, originals, facts);
       for (const row of facts) if (row.state === "pending") await repo.updateRow(run.id, row, { ...row, state: "cancelled", revision: row.revision + 1,
         notCommitted: "not_dispatched", updatedAt: this.clock().toISOString() });
       await this.sync(context, { ...run, state: "stopped", stopReason: "cancelled", revision: run.revision + 1 });
@@ -128,23 +161,25 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
         || run.version !== CRM_IMPORT_EXECUTION_VERSION || run.bindingId !== access.bindingId)
         throw new CrmError("revision_conflict", "导入继续需要原停止委托和兼容的当前绑定");
       const context = this.context(tx, store, batch, run, access), originals = await this.originals(context), facts = await this.facts(context, originals);
+      const resolved = await this.effective(context, originals, facts), effective = resolved.rows;
       if (facts.some(row => ["processing", "unknown"].includes(row.state))) throw new CrmError("state_conflict", "先核对原处理中或未知行，不能重新派发");
       const reset = facts.filter(row => row.state === "cancelled" && Boolean(row.notCommitted)
         || row.state === "rejected" && row.notCommitted === "transaction_fenced");
       for (const row of reset) {
-        const source = originals[row.rowNumber - 1];
+        const source = effective[row.rowNumber - 1];
         if (source.state !== "pending") throw new CrmError("state_conflict", "原拒绝预览行不能以继续改写");
         await repo.updateRow(run.id, row, { ...row, state: "pending", revision: row.revision + 1, issues: [], notCommitted: undefined,
           action: undefined, claimId: undefined, recoverAfter: undefined, updatedAt: this.clock().toISOString() });
       }
-      const latest = await repo.rows(run.id), byKey = new Map(originals.filter(row => row.rowKey).map(row => [row.rowKey!, row.rowNumber]));
-      for (const row of latest) if (row.state === "dependency_unmet" && originals[row.rowNumber - 1].state === "pending" && !row.action
-        && originals[row.rowNumber - 1].dependencies.every(key => ["pending", "committed"].includes(latest[(byKey.get(key) ?? 0) - 1]?.state)))
+      const latest = await repo.rows(run.id), byKey = new Map(effective.filter(row => row.rowKey).map(row => [row.rowKey!, row.rowNumber]));
+      for (const row of latest) if (row.state === "dependency_unmet" && effective[row.rowNumber - 1].state === "pending" && !row.action
+        && crmImportDependenciesMatch(effective[row.rowNumber - 1], originals, effective, resolved.revisions.get(row.rowNumber))
+        && effective[row.rowNumber - 1].dependencies.every(key => ["pending", "committed"].includes(latest[(byKey.get(key) ?? 0) - 1]?.state)))
         await repo.updateRow(run.id, row, { ...row, state: "pending", revision: row.revision + 1, issues: [], updatedAt: this.clock().toISOString() });
       const resumed = await repo.rows(run.id);
       if (!resumed.some(row => row.state === "pending")) throw new CrmError("state_conflict", "没有可明确继续的未提交原行");
       for (const row of resumed) if (row.state === "pending") {
-        const source = originals[row.rowNumber - 1];
+        const source = effective[row.rowNumber - 1];
         if (source.recordType === "invalid" || !access.canRead[source.recordType] || source.intent?.kind !== "customer-reference" && !access.canCreate[source.recordType])
           throw new CrmError("denied", "待继续原行的当前领域资格不足");
       }
@@ -179,25 +214,31 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       const batch = await store.batch(batchId), run = await new MysqlCrmImportExecutionRepository(tx, batch.tenantId, batchId, batch.ownerId).run(command.executionId);
       if (batch.execution?.id !== run.id || run.version !== CRM_IMPORT_EXECUTION_VERSION) throw new CrmError("state_conflict", "原执行版本或批次已变化");
       const context = this.context(tx, store, batch, run, access), originals = await this.originals(context);
-      await this.recover(context, await this.facts(context, originals), true);
+      const facts = await this.facts(context, originals); await this.effective(context, originals, facts); await this.recover(context, facts, true);
       return this.input.batches.record(tx, store, { operationId: command.operationId, action: "reconciled", batchId,
         revision: context.batch.revision, previewId: run.previewId, executionId: run.id }, fingerprint);
     }, "original_receipt");
   }
   async project(tx: Tx, principal: CorePrincipal, store: MysqlCrmImportRepository<Tx>, lease: CrmImportWorkerLease,
     batch: CrmImportBatch, previewId: string, rows: CrmImportStoredRow[]): Promise<CrmImportRow[]> {
-    if (!batch.execution || batch.execution.previewId !== previewId) return rows.map(({ intent: _intent, ...row }) =>
-      row.recordType !== "invalid" && lease.canRead[row.recordType] ? row : { ...row, name: undefined, dependencies: [],
-        issues: [{ code: "domain_unavailable" as const, message: "当前领域资格不足，行正文已隐藏" }], redacted: true });
-    const run = await new MysqlCrmImportExecutionRepository(tx, batch.tenantId, batch.id, principal.subjectId).run(batch.execution.id), context = this.context(tx, store, batch, run, lease);
-    const facts = await context.repo.rows(run.id);
+    if (lease.userId !== principal.subjectId || batch.ownerId !== principal.subjectId) throw new CrmError("denied", "报告只属于当前本人批次");
+    const snapshot = await this.snapshot(tx, store, lease, batch, previewId), effective = snapshot.rows;
+    const visible = async (row: CrmImportStoredRow) => {
+      const fact = snapshot.facts?.[row.rowNumber - 1];
+      if (!(await snapshot.domain.visibleIntent(row)) || fact?.result && !(await snapshot.domain.visible(fact.result.value))) return false;
+      for (const key of row.dependencies) {
+        const parent = effective.find(value => value.rowKey === key), result = parent && snapshot.facts?.[parent.rowNumber - 1]?.result;
+        if (parent && (!(await snapshot.domain.visibleIntent(parent)) || result && !(await snapshot.domain.visible(result.value)))) return false;
+      }
+      return true;
+    };
     return Promise.all(rows.map(async row => {
-      const fact = facts.find(value => value.rowNumber === row.rowNumber);
-      if (!fact || fact.operationId !== row.operationId || fact.fingerprint !== row.fingerprint) throw new CrmError("state_conflict", "导入行结果不属于原预览");
-      const visible = row.recordType !== "invalid" && lease.canRead[row.recordType]
-        && (!fact.result || await context.domain.visible(fact.result.value));
+      const fact = snapshot.facts?.[row.rowNumber - 1], sourceRow = effective[row.rowNumber - 1], allowed = await visible(sourceRow);
+      const correction = snapshot.revisions.get(row.rowNumber);
       const { intent: _intent, ...source } = row;
-      return { ...source, state: fact.state, issues: fact.issues, ...(visible ? { result: fact.result?.value } : {
+      return { ...source, name: sourceRow.name, dependencies: sourceRow.dependencies, state: fact?.state ?? sourceRow.state,
+        correction: correction ? crmImportCorrectionSummary(correction, allowed) : undefined,
+        issues: fact?.issues ?? sourceRow.issues, ...(allowed ? { result: fact?.result?.value } : {
         result: undefined, name: undefined, dependencies: [], issues: [{ code: "domain_unavailable" as const, message: "当前对象或领域资格不足，行正文已隐藏" }], redacted: true }) };
     }));
   }
@@ -260,6 +301,7 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
     try {
       await this.worker(candidate, "original_receipt", async context => {
         const originals = await this.originals(context), facts = await this.facts(context, originals);
+        await this.effective(context, originals, facts);
         recovered = await this.recover(context, facts);
         active = context.run.state === "active" && facts.some(row => row.state === "pending");
       });
@@ -267,19 +309,25 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       const source = await prepareSource();
       await this.worker(candidate, "business", async context => {
         if (context.run.state !== "active") return; await source(context.tx, context.batch, context.run);
-        const originals = await this.originals(context), facts = await this.facts(context, originals), byKey = new Map(originals.filter(row => row.rowKey).map(row => [row.rowKey!, row.rowNumber]));
+        const originals = await this.originals(context), facts = await this.facts(context, originals), resolved = await this.effective(context, originals, facts);
+        const effective = resolved.rows, byKey = new Map(effective.filter(row => row.rowKey).map(row => [row.rowKey!, row.rowNumber]));
         for (const row of facts) if (row.state === "pending") {
-          const original = originals[row.rowNumber - 1], parents = original.dependencies.map(key => facts[(byKey.get(key) ?? 0) - 1]);
+          const original = effective[row.rowNumber - 1], parents = original.dependencies.map(key => facts[(byKey.get(key) ?? 0) - 1]);
+          if (!crmImportDependenciesMatch(original, originals, effective, resolved.revisions.get(row.rowNumber))) {
+            await context.repo.updateRow(context.run.id, row, { ...row, revision: row.revision + 1, state: "dependency_unmet", updatedAt: this.clock().toISOString(),
+              issues: [{ code: "dependency_unmet", message: "父行意图已有修订，须明确修正此关联行后再执行" }] }); await this.sync(context); return;
+          }
           if (parents.some(parent => !parent || ["rejected", "dependency_unmet", "cancelled"].includes(parent.state))) {
             await context.repo.updateRow(context.run.id, row, { ...row, revision: row.revision + 1, state: "dependency_unmet", updatedAt: this.clock().toISOString(),
               issues: [{ code: "dependency_unmet", message: "原父行未确认成功，不执行关联行" }] }); await this.sync(context); return;
           }
           if (parents.some(parent => parent.state !== "committed")) continue;
           let action;
-          try { action = await context.domain.prepare(original, originals, facts); }
+          try { action = await context.domain.prepare(original, effective, facts); }
           catch (error) {
             if (error instanceof CrmError && ["state_conflict", "revision_conflict", "not_found"].includes(error.code)) {
               await context.repo.updateRow(context.run.id, row, { ...row, revision: row.revision + 1, state: "rejected", updatedAt: this.clock().toISOString(),
+                notCommitted: "not_dispatched",
                 issues: [{ code: "target_unavailable", message: "原行来源或引用已变化；未派发，须修正为有来源的新行修订" }] }); await this.sync(context); return;
             }
             throw error;
@@ -298,7 +346,10 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
         if (row.state !== "processing" || row.claimId !== originalClaim.id || !row.action) return;
         if (context.run.state !== "active" || context.run.revision !== originalClaim.revision) return;
         await source(context.tx, context.batch, context.run); const originals = await this.originals(context), facts = await this.facts(context, originals);
-        const current = await context.domain.prepare(originals[row.rowNumber - 1], originals, facts);
+        const resolved = await this.effective(context, originals, facts), original = resolved.rows[row.rowNumber - 1];
+        if (!crmImportDependenciesMatch(original, originals, resolved.rows, resolved.revisions.get(row.rowNumber)))
+          throw new CrmError("revision_conflict", "原派发关联的修订已变化");
+        const current = await context.domain.prepare(original, resolved.rows, facts);
         if (requestFingerprint(current) !== requestFingerprint(row.action)) throw new CrmError("revision_conflict", "原派发引用已变化");
         const result = await context.domain.execute(row.action), now = this.clock().toISOString();
         const changed = { ...row, result, state: "committed" as const, claimId: undefined, recoverAfter: undefined, revision: row.revision + 1, issues: [], updatedAt: now };

@@ -6,6 +6,8 @@ import { BeginCrmImportUploadSchema, CreateCrmImportBatchSchema, CrmImportBatchP
   CrmImportOptionsSchema, CrmImportReceiptLookupSchema, CrmImportReceiptSchema, CrmImportRowPageSchema, CrmImportRowQuerySchema,
   CrmImportSourceSchema, CrmImportUploadSessionSchema, PreviewCrmImportSchema, CrmImportColumnsSchema,
   StartCrmImportExecutionSchema, ControlCrmImportExecutionSchema, ReconcileCrmImportExecutionSchema } from "./import-contracts";
+import { CorrectCrmImportRowSchema, PrepareCrmImportCorrectionSchema, CrmImportCorrectionPreparationSchema,
+  CrmImportReportQuerySchema, CrmImportReportSchema, CrmImportRevisionHistoryQuerySchema, CrmImportRevisionHistorySchema } from "./import-revision-contracts";
 const common = { resource: "data", permission: "import", purpose: "business", startsNewBusiness: false } as const;
 const params = z.object({ batchId: CrmIdSchema }).strict(), path = "import-batches";
 export const CRM_IMPORT_HTTP = {
@@ -14,6 +16,14 @@ export const CRM_IMPORT_HTTP = {
   importBatchCreate: { ...common, method: "POST", path, body: CreateCrmImportBatchSchema, response: CrmImportReceiptSchema, summary: "保存本人 CSV 导入草稿批次" },
   importBatchRead: { ...common, method: "GET", path: `${path}/:batchId`, params, response: CrmImportBatchSchema, summary: "读取本人原批次和冻结预览汇总" },
   importBatchRows: { ...common, method: "POST", path: `${path}/:batchId/rows/query`, params, body: CrmImportRowQuerySchema, response: CrmImportRowPageSchema, summary: "按当前领域权限读取原预览行" },
+  importBatchReport: { ...common, method: "POST", path: `${path}/:batchId/report/query`, params, body: CrmImportReportQuerySchema,
+    response: CrmImportReportSchema, summary: "按当前对象权和同批次修订读取完整计数与筛选行报告" },
+  importCorrectionPrepare: { ...common, method: "POST", path: `${path}/:batchId/row-corrections/prepare`, params, body: PrepareCrmImportCorrectionSchema,
+    response: CrmImportCorrectionPreparationSchema, summary: "读取确定拒绝行当前可修正的原意图，不回显隐藏或无效正文" },
+  importCorrectionCommit: { ...common, method: "POST", path: `${path}/:batchId/row-corrections/commit`, params, body: CorrectCrmImportRowSchema,
+    response: CrmImportReceiptSchema, summary: "追加有来源的拒绝行修订，保持停止，不重做成功或未知行" },
+  importCorrectionHistory: { ...common, method: "POST", path: `${path}/:batchId/row-corrections/history/query`, params, body: CrmImportRevisionHistoryQuerySchema,
+    response: CrmImportRevisionHistorySchema, summary: "按当前引用资格读取原行修订链与领域操作编号" },
   importBatchPreview: { ...common, method: "POST", path: `${path}/:batchId/preview`, params, body: PreviewCrmImportSchema, response: CrmImportReceiptSchema, summary: "从原冻结字节保存逐行预览，不创建业务对象" },
   importBatchStart: { ...common, method: "POST", path: `${path}/:batchId/execution/start`, params, startsNewBusiness: true,
     body: StartCrmImportExecutionSchema, response: CrmImportReceiptSchema, summary: "核原CSV后明确提交原预览，逐行执行原领域创建" },

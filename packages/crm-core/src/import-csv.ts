@@ -7,6 +7,18 @@ import { CRM_IMPORT_FIELDS, CRM_IMPORT_MAX_BYTES, CRM_IMPORT_MAX_ROWS, CrmImport
   type CrmImportMapping, type CrmImportStoredRow } from "./import-contracts";
 
 export type CrmImportCells = Partial<Record<typeof CRM_IMPORT_FIELDS[number], string>>;
+/** 只从已核定意图还原表单，不保存/回显未通过合同的原CSV正文。 */
+export function crmImportIntentCells(row: CrmImportStoredRow): CrmImportCells {
+  const intent = row.intent, base = { recordType: row.recordType, rowKey: row.rowKey };
+  if (!intent) return base;
+  if (intent.kind === "lead-create") return { ...base, ...intent.fields, nextContactAt: intent.fields.nextContactAt ?? "" };
+  if (intent.kind === "customer-create") return { ...base, ...intent.fields, tags: JSON.stringify(intent.fields.tags) };
+  if (intent.kind === "customer-reference") return { ...base, customerId: intent.customerId };
+  return { ...base, ...intent.fields,
+    ...(intent.target.kind === "existing" ? { customerId: intent.target.customerId } : { customerKey: intent.target.rowKey }),
+    ...(intent.identity.kind === "existing" ? { personId: intent.identity.personId } : { personKey: intent.identity.personKey,
+      ...(intent.identity.declarationRowKey === row.rowKey ? { personName: intent.fields.displayName } : {}) }) };
+}
 export function parseCrmImportCsv(bytes: Uint8Array): { headers: string[]; rows: string[][] } {
   if (bytes.byteLength < 1 || bytes.byteLength > CRM_IMPORT_MAX_BYTES) throw new CrmError("state_conflict", "CSV 大小须在 1B 到 1MB 之间");
   let value: string;

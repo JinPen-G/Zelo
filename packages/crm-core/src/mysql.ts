@@ -323,7 +323,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     leads: number | bigint; leadVersions: number | bigint; leadOperations: number | bigint;
     leadPoints: number | bigint; leadPreferences: number | bigint; leadPointOperations: number | bigint; leadRecordHandoffs: number | bigint;
     importBatches: number | bigint; importSources: number | bigint; importPreviews: number | bigint; importRows: number | bigint; importOperations: number | bigint;
-    importExecutions: number | bigint; importExecutionRows: number | bigint; importControls: number | bigint; importAttempts: number | bigint;
+    importExecutions: number | bigint; importExecutionRows: number | bigint; importControls: number | bigint; importAttempts: number | bigint; importRevisions: number | bigint;
     unfinishedImports: number | bigint; unknownImportRows: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
@@ -376,6 +376,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_import_execution_rows ${where}) AS importExecutionRows,
       (SELECT COUNT(*) FROM crm_import_execution_controls ${where}) AS importControls,
       (SELECT COUNT(*) FROM crm_import_row_attempts ${where}) AS importAttempts,
+      (SELECT COUNT(*) FROM crm_import_row_revisions ${where}) AS importRevisions,
       (SELECT COUNT(*) FROM crm_import_executions WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state<>'complete') AS unfinishedImports,
       (SELECT COUNT(*) FROM crm_import_execution_rows WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('processing','unknown')) AS unknownImportRows`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");

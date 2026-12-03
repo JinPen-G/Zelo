@@ -99,6 +99,22 @@ export class CrmController {
   importBatchRows(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
     return this.importRequest(response, (runtime, who) => runtime.rows(who, CRM_HTTP.importBatchRows.params.parse(params).batchId, body));
   }
+  @Post(CRM_HTTP.importBatchReport.path) @HttpCode(200)
+  importBatchReport(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.report(who, CRM_HTTP.importBatchReport.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importCorrectionPrepare.path) @HttpCode(200)
+  importCorrectionPrepare(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.prepareCorrection(who, CRM_HTTP.importCorrectionPrepare.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importCorrectionCommit.path) @HttpCode(200)
+  importCorrectionCommit(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.correctRow(who, CRM_HTTP.importCorrectionCommit.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importCorrectionHistory.path) @HttpCode(200)
+  importCorrectionHistory(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.correctionHistory(who, CRM_HTTP.importCorrectionHistory.params.parse(params).batchId, body));
+  }
   @Post(CRM_HTTP.importBatchPreview.path) @HttpCode(200)
   importBatchPreview(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
     return this.importRequest(response, (runtime, who) => runtime.preview(who, CRM_HTTP.importBatchPreview.params.parse(params).batchId, body));

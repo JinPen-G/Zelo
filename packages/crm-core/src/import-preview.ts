@@ -17,7 +17,8 @@ export async function readCrmImportSources(tx: CoreHostSqlTransaction, tenantId:
   return values.map(value => CrmSourceSchema.parse(value)).filter(value => value.active).map(({ id, name }) => ({ id, name }));
 }
 export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(tx: Tx, access: CrmImportAccess,
-  rows: CrmImportStoredRow[], cells: CrmImportCells[]): Promise<CrmImportStoredRow[]> {
+  rows: CrmImportStoredRow[], cells: CrmImportCells[], focus?: ReadonlySet<number>): Promise<CrmImportStoredRow[]> {
+  const included = (row: CrmImportStoredRow) => !focus || focus.has(row.rowNumber);
   const customer = new MysqlCrmCustomerRepository(tx, access.tenantId, async () => { throw new Error("CSV 预览不能写客户收据"); });
   const sourceIds = new Set((await readCrmImportSources(tx, access.tenantId)).map(value => value.id));
   const byKey = new Map(rows.filter(row => row.rowKey && !row.issues.length).map(row => [row.rowKey!, row]));
@@ -62,6 +63,7 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
 
   for (let index = 0; index < rows.length; ++index) {
     const row = rows[index], cell = cells[index];
+    if (!included(row)) continue;
     if (cell.ownerId && (!CrmMemberIdSchema.safeParse(cell.ownerId).success || cell.ownerId !== access.userId))
       add(row, "owner_unavailable", "本版创建沿当前本人负责人，其他负责人须走原受权分配", "ownerId");
     if (row.recordType === "invalid") continue;
@@ -98,6 +100,17 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
   const relationKeys = new Map<string, CrmImportStoredRow[]>();
   for (let index = 0; index < rows.length; ++index) {
     const row = rows[index], cell = cells[index]; if (row.recordType !== "contact" || !access.canCreate.contact || !access.canRead.contact) continue;
+    if (!included(row)) {
+      const intent = row.intent;
+      if (intent?.kind === "contact-create" && !row.issues.length && ["pending", "committed"].includes(row.state)) {
+        const parent = intent.target.kind === "batch" ? byKey.get(intent.target.rowKey)?.intent : undefined;
+        const targetKey = intent.target.kind === "existing" ? `id:${intent.target.customerId}`
+          : parent?.kind === "customer-reference" ? `id:${parent.customerId}` : `key:${intent.target.rowKey}`;
+        const key = JSON.stringify([targetKey, intent.identity.kind === "existing" ? `id:${intent.identity.personId}` : `key:${intent.identity.personKey}`]);
+        relationKeys.set(key, [...relationKeys.get(key) ?? [], row]);
+      }
+      continue;
+    }
     extraFields(row, cell, ["customerId", "customerKey", "personId", "personKey", "personName", "displayName", "title", "role"]);
     let target: Extract<CrmImportIntent, { kind: "contact-create" }>["target"] | undefined, targetKey: string | undefined;
     if (Boolean(cell.customerId) === Boolean(cell.customerKey)) add(row, "field_invalid", "企业正式 ID 和本批次客户键须且只能填一项", "customerId");
@@ -148,13 +161,13 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
     }
     row.dependencies = [...new Set(row.dependencies)];
   }
-  for (const duplicates of relationKeys.values()) if (duplicates.length > 1) for (const row of duplicates)
+  for (const duplicates of relationKeys.values()) if (duplicates.length > 1) for (const row of duplicates) if (included(row))
     add(row, "identity_conflict", "本批次重复声明同一企业与自然人的联系人关系");
-  for (const row of rows) row.state = row.issues.some(issue => issue.code !== "dependency_unmet") ? "rejected" : row.issues.length ? "dependency_unmet" : "pending";
+  for (const row of rows) if (included(row)) row.state = row.issues.some(issue => issue.code !== "dependency_unmet") ? "rejected" : row.issues.length ? "dependency_unmet" : "pending";
   // Person 声明与首个关系是同一行；其客户父行失败时所有引用都停止，不留下孤立人员。
   for (let pass = 0; pass < rows.length; ++pass) {
     let changed = false;
-    for (const row of rows) if (row.state === "pending" && row.dependencies.some(key => byKey.get(key)?.state !== "pending")) {
+    for (const row of rows) if (included(row) && row.state === "pending" && row.dependencies.some(key => !["pending", "committed"].includes(byKey.get(key)?.state ?? ""))) {
       add(row, "dependency_unmet", "依赖行未通过校验，须先修正父行并重新预览"); row.state = "dependency_unmet"; changed = true;
     }
     if (!changed) break;
