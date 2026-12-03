@@ -52,12 +52,13 @@ function relativeLuminance(hex: string) {
   return toLinear(r) * .2126 + toLinear(g) * .7152 + toLinear(b) * .0722;
 }
 
-/** 优先保留白字，按实际 sRGB 亮度保证 4.5:1；深灰仍不足的中间亮度用黑字，不改填充色。 */
+/** 蓝/紫/青/绿/红等饱和品牌色稳定使用白字；仅高明度浅色或亮黄/琥珀色使用深墨字，避免蓝底黑字与悬停闪色。 */
 function contrastInk(hex: string) {
+  const { l, h } = hexToOklch(hex);
   const luminance = relativeLuminance(hex);
-  if (1.05 / (luminance + .05) >= 4.5) return "#FFFFFF";
-  const darkInk = "#18181B";
-  return (luminance + .05) / (relativeLuminance(darkInk) + .05) >= 4.5 ? darkInk : "#000000";
+  const brightYellow = h >= 62 && h <= 118 && l >= .68;
+  if (luminance >= .40 || l >= .76 || brightYellow) return "#18181B";
+  return "#FFFFFF";
 }
 
 /** 从默认品牌色或账户自定义色派生浅/深双模式色阶，避免一套 HEX 硬套两种底色。 */
@@ -105,9 +106,11 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
     const accentC = Math.min(c, .175);
     const accent = oklchToHex(accentL, accentC, h);
     const strong = oklchToHex(clamp(Math.max(l + .22, .8), .79, .86), Math.min(c, .135), h);
-    const solidL = clamp(Math.max(l + .05, .58), .56, .64);
-    const solid = oklchToHex(solidL, Math.min(c, .21), h);
-    const solidHover = oklchToHex(Math.min(.72, solidL + .05), Math.min(c, .2), h);
+    const brightYellow = h >= 62 && h <= 118 && l >= .68;
+    // 深色模式下亮黄/琥珀保留通透金色（配深字），其余饱和色保持饱满中深明度（配白字不漂白）。
+    const solidL = brightYellow ? clamp(l - .02, .72, .80) : clamp(l < .50 ? l + .04 : l, .50, .57);
+    const solid = oklchToHex(solidL, Math.min(c, .22), h);
+    const solidHover = oklchToHex(brightYellow ? Math.min(.84, solidL + .04) : Math.min(.62, solidL + .045), Math.min(c, .21), h);
     const solidInk = contrastInk(solid);
     return {
       accent,
@@ -119,7 +122,7 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
       foreground: contrastInk(accent),
       solidForeground: solidInk,
       controlGlyph: solidInk,
-      controlThumbOn: solidInk,
+      controlThumbOn: "#FFFFFF",
       subtleAlpha: ".18",
       borderMix: "34%",
     };
@@ -144,7 +147,7 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
     foreground: ink,
     solidForeground: ink,
     controlGlyph: controlInk,
-    controlThumbOn: controlInk,
+    controlThumbOn: "#FFFFFF",
     subtleAlpha: ".09",
     borderMix: "26%",
   };
