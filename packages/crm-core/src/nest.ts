@@ -20,6 +20,7 @@ import { CrmLeadContactPointService } from "./lead-contact-point-service";
 import { CrmLeadConversionService } from "./lead-conversion-service";
 import { CrmLeadTaskService } from "./lead-task-service";
 import { CrmLeadRecordHistoryService } from "./lead-record-service";
+import { CrmDuplicateService } from "./duplicate-service";
 import { CrmTimelineService } from "./timeline-service";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { finished } from "node:stream/promises";
@@ -40,6 +41,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   leadConversion?: CrmLeadConversionService;
   leadTasks?: CrmLeadTaskService;
   leadRecordHistory?: Pick<CrmLeadRecordHistoryService<never>, "list">;
+  duplicates?: CrmDuplicateService;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -73,7 +75,16 @@ export class CrmController {
     @Inject(CrmLeadContactPointService) private readonly leadContactPoints: CrmLeadContactPointService | null = null,
     @Inject(CrmLeadConversionService) private readonly leadConversion: CrmLeadConversionService | null = null,
     @Inject(CrmLeadTaskService) private readonly leadTasks: CrmLeadTaskService | null = null,
-    @Inject(CrmLeadRecordHistoryService) private readonly leadRecordHistory: CrmHttpApplication["leadRecordHistory"] | null = null) {}
+    @Inject(CrmLeadRecordHistoryService) private readonly leadRecordHistory: CrmHttpApplication["leadRecordHistory"] | null = null,
+    @Inject(CrmDuplicateService) private readonly duplicates: CrmDuplicateService | null = null) {}
+  @Post(CRM_HTTP.duplicateQuery.path) @HttpCode(200)
+  duplicateQuery(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    response.setHeader("Cache-Control", "private, no-store");
+    return this.invoke(who => {
+      if (!this.duplicates) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 查重");
+      return this.duplicates.query(who, body);
+    });
+  }
   @Post(CRM_HTTP.leadConversionRecords.path) @HttpCode(200)
   leadConversionRecords(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.conversionRuntime().records(who, CRM_HTTP.leadConversionRecords.params.parse(params).leadId, body));
@@ -781,7 +792,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"]): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -795,7 +806,7 @@ export class CrmHttpModule {
       { provide: CrmCustomerHandoffService, useValue: customerHandoff ?? null }, { provide: CrmLeadService, useValue: leads ?? null },
       { provide: CrmLeadContactPointService, useValue: leadContactPoints ?? null },
       { provide: CrmLeadConversionService, useValue: leadConversion ?? null }, { provide: CrmLeadTaskService, useValue: leadTasks ?? null },
-      { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }
+      { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }, { provide: CrmDuplicateService, useValue: duplicates ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -817,6 +828,7 @@ export class CrmHttpModule {
       { provide: CrmLeadConversionService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadConversion ?? null },
       { provide: CrmLeadTaskService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadTasks ?? null },
       { provide: CrmLeadRecordHistoryService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadRecordHistory ?? null },
+      { provide: CrmDuplicateService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.duplicates ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

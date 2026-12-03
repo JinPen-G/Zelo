@@ -17,6 +17,9 @@ import { createMysqlCrmLeadTaskUnit } from "./lead-task-mysql";
 import { CrmLeadConversionResultSchema } from "./lead-conversion-contracts";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
+export function crmLeadReadPredicate(userId: string, readTenant = false) {
+  return readTenant ? sql`TRUE` : sql`(owner_id=${userId} OR state='converted' AND history_owner_id=${userId})`;
+}
 type Row = { id: string; ownerId: string | null; historyOwnerId: string | null; state: string; archived: boolean | number | bigint;
   revision: number | bigint; name: string; kind: string; sourceId: string; demand: string;
   createdAt: Date; updatedAt: Date; value: unknown };
@@ -134,7 +137,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       async list(query: CrmLeadQuery) {
         if (query.scope === "tenant" && !access.readTenant) throw new CrmError("denied", "租户线索范围未获授权");
         const criteria = sql`FROM crm_leads WHERE tenant_id=${tenantId}
-          ${query.scope === "own" ? sql`AND (owner_id=${userId} OR state='converted' AND history_owner_id=${userId})`
+          ${query.scope === "own" ? sql`AND ${crmLeadReadPredicate(userId)}`
             : query.ownerId ? sql`AND owner_id=${query.ownerId}` : empty}
           ${query.includeArchived ? empty : sql`AND archived=FALSE`}
           ${query.state ? sql`AND state=${query.state}` : empty} ${query.sourceId ? sql`AND source_id=${query.sourceId}` : empty}
@@ -160,7 +163,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
         const scope = request.action === "claim" ? sql`owner_id IS NULL AND state='new' AND archived=FALSE`
           : ["correct", "handoff-history"].includes(request.action) ? sql`COALESCE(history_owner_id,owner_id)=${userId}`
           : request.action === "read" && access.readTenant || manage && access.assignTenant ? sql`TRUE`
-          : request.action === "read" ? sql`(owner_id=${userId} OR state='converted' AND history_owner_id=${userId})` : sql`owner_id=${userId}`;
+          : request.action === "read" ? crmLeadReadPredicate(userId) : sql`owner_id=${userId}`;
         const [row] = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM crm_leads WHERE tenant_id=${tenantId} AND id=${id} AND ${scope} FOR UPDATE`);
         return row ? decode(row, tenantId) : undefined;
       },

@@ -13,6 +13,7 @@ import { CRM_CUSTOMER_HANDOFF_PERMISSIONS } from "./customer-handoff-contracts";
 import { CRM_LEAD_PERMISSIONS } from "./lead-contracts";
 import { CRM_LEAD_CONTACT_POINT_PERMISSIONS } from "./lead-contact-point-contracts";
 import { CRM_TIMELINE_PERMISSIONS } from "./timeline-contracts";
+import { CRM_DUPLICATE_PERMISSIONS } from "./duplicate-contracts";
 // 前九项保留原身份；后续尚未安装的候选采用固定宽度序号，保证 Prisma 目录顺序与声明顺序一致。
 export const CRM_MIGRATIONS = [
   { id: "crm.initial", file: "migrations/001-crm.sql", sha256: "907309f837281f087c72f25675ddd129054b66f85edf69b2fd69cf07646f7a28" },
@@ -50,6 +51,7 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "lead-contact-point-contracts", "lead-contact-point-service", "lead-contact-point-mysql", "lead-contact-point-http", "contact-destination-mysql",
   "lead-task-contracts", "lead-task-service", "lead-task-mysql", "lead-task-http",
   "lead-record-contracts", "lead-record-mysql", "lead-record-service", "lead-record-http",
+  "duplicate-contracts", "duplicate-service", "duplicate-mysql", "duplicate-platform", "duplicate-http",
   "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-mysql", "opportunity-service", "opportunity-mysql", "opportunity-http",
   "contact-contracts", "contact-service", "contact-http", "contact-mysql",
   "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-mysql",
@@ -70,11 +72,11 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS,
       ...CRM_CUSTOMER_ACCESS_PERMISSIONS, ...CRM_CONTACT_PERMISSIONS, ...CRM_CONTACT_POINT_PERMISSIONS,
       ...CRM_ATTACHMENT_PERMISSIONS, ...CRM_TIMELINE_PERMISSIONS, ...CRM_MANUAL_ACTIVITY_PERMISSIONS, ...CRM_CUSTOMER_TASK_PERMISSIONS,
-      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS],
+      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS],
     scope: { kind: "tenant" },
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
-    assets: ["package.json", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
+    assets: ["package.json", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
       "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),

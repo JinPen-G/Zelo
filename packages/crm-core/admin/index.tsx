@@ -29,6 +29,7 @@ import { crmLeadConversionPages } from "./lead-conversion";
 import { crmLeadAttachmentPages } from "./lead-attachments";
 import { crmTimelinePages } from "./timeline";
 import { crmLeadRecordHistoryPages } from "./lead-record-history";
+import { crmDuplicatePages } from "./duplicates";
 
 const manage = [{ resource: "settings", action: "manage" }];
 type Reference = { operationId: string };
@@ -266,6 +267,6 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
     { id: "customer-opportunities", path: "/customers/:customerId/opportunities", title: { default: "客户商机", translations: { "en-US": "Customer opportunities" } },
       permissions: crmOpportunityPagePermissions, component: CrmOpportunitiesPage },
     crmContactPage(), ...crmContactPointPages(), ...crmTimelinePages(), ...crmManualActivityPages(), ...crmCustomerTaskPages(), ...crmLeadTaskPages(),
-    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages()
+    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages()
   ] };
 }

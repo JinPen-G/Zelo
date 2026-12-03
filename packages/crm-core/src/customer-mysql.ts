@@ -8,7 +8,7 @@ import { CrmCustomerSchema, CrmPartySchema, CrmCustomerReceiptSchema,
 import type { CrmCustomerAccess, CrmCustomerExecution, CrmCustomerExecutionRequest,
   CrmCustomerProfileRead, CrmCustomerRepository, CrmStoredCustomerReceipt } from "./customer-ports";
 
-function profilePredicate(userId: string, mode?: CrmCustomerProfileRead) {
+export function crmCustomerProfilePredicate(userId: string, mode?: CrmCustomerProfileRead) {
   if (mode === "tenant") return sql`TRUE`;
   if (mode !== "shared") return sql`c.owner_id=${userId}`;
   // 公共主体租约持有租户父锁，CRM 授权写入和客户更新也经过同一父锁。
@@ -32,7 +32,7 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
   }
   async list(query: CrmCustomerQuery, ownerId: string, profileRead?: CrmCustomerProfileRead) {
     const search = query.search ?? "", kind = query.kind ?? null, lifecycle = query.lifecycle ?? null;
-    const authorized = profilePredicate(ownerId, profileRead);
+    const authorized = crmCustomerProfilePredicate(ownerId, profileRead);
     const criteria = sql`FROM crm_customers c WHERE c.tenant_id=${this.tenantId} AND ${authorized} AND c.archived=FALSE
         AND (${kind} IS NULL OR kind=${kind}) AND (${lifecycle} IS NULL OR lifecycle=${lifecycle})
         AND (${search}='' OR LOCATE(${search},name)>0)`;
@@ -43,7 +43,7 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
   }
   async visibleCustomer(id: string, userId: string, profileRead: CrmCustomerProfileRead) {
     const rows = await this.tx.$queryRaw<Array<{ value: unknown; ownerId: string }>>(sql`SELECT value,owner_id AS ownerId FROM crm_customers c
-      WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND ${profilePredicate(userId, profileRead)} FOR UPDATE`);
+      WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND ${crmCustomerProfilePredicate(userId, profileRead)} FOR UPDATE`);
     return rows[0] ? this.customerValue(rows[0].value, rows[0].ownerId) : undefined;
   }
   async customer(id: string, ownerId: string): Promise<CrmCustomer | undefined> {
