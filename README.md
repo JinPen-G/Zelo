@@ -128,6 +128,16 @@ flowchart TD
 
 ## Quick Start
 
+### Develop the platform, Rental and CRM together
+
+The source of all three now lives in this Git repository and npm workspace. Business implementations live in `packages/rental-core` and `packages/crm-core`; `apps/` contains runnable hosts and clients. Keep each Core's versions, migrations and authorization boundaries. Historical independent repositories and published assets remain unchanged.
+
+Configure the local MySQL URL and the existing authentication/integration secrets in the root `.env.development.local`, then run `npm ci`, `npm run dev:prepare`, and `npm run dev`. The admin at **http://127.0.0.1:5175** reads the current platform and Core sources through Vite HMR. The API at **http://127.0.0.1:3000** rebuilds and restarts on backend source changes. `dev:admin` and `dev:api` start each side separately. Startup never migrates, seeds or resets accounts; use `dev:migration-status` and explicitly approved `dev:migrate` after a verified backup. Development receipts are not release artifacts. See the [Chinese development instructions](README.zh-CN.md#同仓开发-rental-与-crm) for details.
+
+Core UI must use the platform shell, components and semantic tokens, including action colors and interaction states. Follow the [UI integration contract](packages/platform-admin/src/core/README.md#ui-与-token-接入). The optional Rental legacy AI packages have separate names and cannot replace the current public AI implementation.
+
+Both development servers bind to loopback. Page TSX/CSS uses HMR; backend/contracts, their package metadata, tsconfig and migrations trigger a verified rebuild. Restart after changing root dependencies or launcher configuration. GitHub-installed third-party Cores remain immutable packages under the configured installation root, in `<Core ID>-<version>-<SHA256>` directories. That root may live inside this project, but is not a source workspace or committed runtime data. Explicitly import licensed source into `packages/` only when taking over its development; installation never overwrites local Core source.
+
 Prerequisites: **Node.js >= 22.12** (22 LTS recommended) · **npm** · **MySQL 8.4** (or Docker Compose).
 
 ### Boot the Zero-Core Base
@@ -139,7 +149,7 @@ git clone https://github.com/JinPen-G/Zelo.git && cd Zelo
 npm ci
 npm run db:generate && npm run build
 npm run db:migrate:deploy && npm run db:initialize
-npm run dev
+npm run dev:platform
 ```
 
 Open **`http://127.0.0.1:5176`** (API `:3091`, override via `ZELO_PLATFORM_WEB_PORT` / `ZELO_PLATFORM_API_PORT`) and sign in as `platform / admin` to manage tenants, RBAC, integrations, and `/platform/core-packages`.

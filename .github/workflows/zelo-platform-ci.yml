@@ -21,6 +21,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  source-workspace:
+    name: 同仓 Rental 与 CRM 源码构建
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+      - name: 安装本提交锁并准备同仓双 Core
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run dev:check
+          npm run dev:prepare
+      - name: 核实际双 Core 后台与正式包构建
+        env:
+          CRM_PROCESS_ENV: '1'
+          API_PROXY_TARGET: http://127.0.0.1:3000
+        run: |
+          export CORE_DEPLOYMENT_LOCK="$GITHUB_WORKSPACE/apps/rental-api/prisma-development/core.deployment.lock.json"
+          node node_modules/typescript/bin/tsc -p apps/crm-admin/tsconfig.rental-collaboration.json --noEmit
+          node node_modules/vite/bin/vite.js build apps/crm-admin --config apps/crm-admin/vite.config.ts --configLoader runner --mode rental-collaboration
+
   platform:
     name: ${{ matrix.profile }}
     runs-on: ubuntu-24.04

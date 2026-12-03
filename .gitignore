@@ -16,6 +16,17 @@ node_modules/
 # Build output
 dist/
 apps/platform-api/generated/
+apps/rental-api/generated/
+apps/*/prisma-development/
+apps/*/prisma-development-schema/
+apps/*/dist-collaboration/
+apps/*/dist-ai/
+apps/*/dist-mcp/
+packages/rental-core/core.manifest.json
+packages/rental-core/CORE_GUIDE.md
+packages/crm-core/core.manifest.json
+packages/crm-core/CORE_GUIDE.md
+packages/crm-core/openapi.json
 apps/admin/dist-ai-offline/
 packages/shared/dist-agent-desktop/
 packages/rental-core/dist-clients/

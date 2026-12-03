@@ -23,7 +23,13 @@ node packages/core-contracts/dist/export-platform.js --repo . --repository https
 
 零 Core 源码包包含上述两份运维说明、doctor/安装/升级、诊断包和备份恢复的具名脚本、公共 schema/迁移、配置模板及原许可；脚本依赖和数据仍按同一次固定来源检查。私有 `docs`、`output`、实际 `.env`、依赖目录与生成产物不入包。未选择的 Core/AI/MCP 与完整仓库发行工具保留同提交的公开链接，按需取得固定源码；源码包不是镜像或已运行的安装。历史归档继续按其原字节、来源和锁核验，不能用新导出结果覆盖已发布同版本资产。
 
-使用独立 Rental Core 源码开发时，按[开发工作区准备](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/README.md#使用与构建)组合两个固定 Git 来源。开发归档保留底座锁定的完整开发工具依赖及 Core 所需依赖，宿主运行包另按生产依赖生成；无需手工补锁或复制维护者的依赖目录。
+Rental 与 CRM 的日常开发已迁入同一个 Zelo workspace，分别位于 `packages/rental-core` 和 `packages/crm-core`；可启动宿主位于 `apps/`。从根目录使用 `npm run dev:prepare` / `npm run dev`，后台直接监听当前源码。第三方独立 Core 和历史固定双仓准备入口仍保留原协议；同仓布局不授权 Core 改写公共外壳、token、身份或其他 Core 的业务表。生产归档继续固定来源和完整包摘要。
+
+### 开发源码与安装目录
+
+`packages/<core>-core` 是本仓维护的源码 workspace，`apps/` 是显式装配它们的宿主与客户端。从 GitHub Release 安装的标准包由 `prepareCoreInstall` 放到管理员配置的安装根，子目录固定为 `<Core ID>-<版本>-<SHA256>`；同一项目内可以保存安装目录，但必须作为忽略的运行材料，与源码隔离。包准备成功仍是 `deployment: pending`，后续须核原部署锁、兼容性、数据库迁移及租户/成员授权，不会仅因解包就加入导航或获得业务权限。
+
+安装和更新不得覆盖已有源码 workspace、已发布包或其他摘要目录；也不自动把第三方 Git 仓库并入本仓。需要自行开发第三方 Core 时，明确迁入固定源码并保留许可、历史来源及独立版本，再按本仓开发/发布流程处理。Core 无论来自哪里，都只贡献业务正文与获权入口，服从下文的底座 UI/token 和 Core/空间导航契约。
 
 <a id="core-quick-start"></a>
 

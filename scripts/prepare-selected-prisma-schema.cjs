@@ -196,7 +196,7 @@ function main(args) {
     dependencies: values.get("--deps") });
 }
 
-module.exports = { prepareSelectedPrismaSchema, main };
+module.exports = { prepareSelectedPrismaSchema, compose, main };
 if (require.main === module) {
   try { process.stdout.write(JSON.stringify(main(process.argv.slice(2))) + "\n"); }
   catch (error) { process.stderr.write((error instanceof Error ? error.message : "schema 准备失败") + "\n"); process.exitCode = 1; }
