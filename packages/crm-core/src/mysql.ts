@@ -325,7 +325,8 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     importBatches: number | bigint; importSources: number | bigint; importPreviews: number | bigint; importRows: number | bigint; importOperations: number | bigint;
     importExecutions: number | bigint; importExecutionRows: number | bigint; importControls: number | bigint; importAttempts: number | bigint; importRevisions: number | bigint;
     unfinishedImports: number | bigint; unknownImportRows: number | bigint;
-    exportJobs: number | bigint; exportOperations: number | bigint; unfinishedExports: number | bigint; unknownExports: number | bigint }>>(sql`
+    exportJobs: number | bigint; exportOperations: number | bigint; unfinishedExports: number | bigint; unknownExports: number | bigint;
+    mergePreviews: number | bigint; mergeOperations: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
       (SELECT COUNT(*) FROM crm_followup_tasks ${where}) AS tasks,
@@ -383,7 +384,9 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_export_jobs ${where}) AS exportJobs,
       (SELECT COUNT(*) FROM crm_export_operations ${where}) AS exportOperations,
       (SELECT COUNT(*) FROM crm_export_jobs WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('prepared','generating','unknown')) AS unfinishedExports,
-      (SELECT COUNT(*) FROM crm_export_jobs WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('generating','unknown') AND JSON_EXTRACT(value,'$.dispatch') IS NOT NULL) AS unknownExports`);
+      (SELECT COUNT(*) FROM crm_export_jobs WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('generating','unknown') AND JSON_EXTRACT(value,'$.dispatch') IS NOT NULL) AS unknownExports,
+      (SELECT COUNT(*) FROM crm_customer_merge_previews ${where}) AS mergePreviews,
+      (SELECT COUNT(*) FROM crm_customer_merge_operations ${where}) AS mergeOperations`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
   if (Object.values(business[0]).some(count => count > 0))
     blockers.push({ kind: "history", code: "crm_business_retained", message: "存在客户、联系人关系或服务跟进的原数据，须保留受权读取实现" });

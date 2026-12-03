@@ -62,6 +62,8 @@ import { createCrmImportDomainParticipant, createCrmImportWorkerAuthority } from
 export { createCrmImportRuntime, type CrmImportFiles, type CrmImportRuntime } from "./import-runtime";
 import { CrmExportService } from "./export-service";
 import { createCrmExportAuthority } from "./export-platform";
+import { CrmCustomerMergeService } from "./customer-merge-service";
+import { createCrmCustomerMergeAuthority } from "./customer-merge-platform";
 export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
@@ -74,6 +76,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   importBatches: CrmImportBatchService<Tx>;
   importExecution: CrmImportExecutionService<Tx>;
   exportJobs: CrmExportService<Tx>;
+  customerMerges: CrmCustomerMergeService<Tx>;
   opportunities: CrmOpportunityService;
   manualActivities: CrmManualActivityService;
   customerTasks: CrmCustomerTaskService;
@@ -220,6 +223,11 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const importBatches = new CrmImportBatchService({ database: input.database, audit: input.audit, authorize: createCrmImportAuthority({ principals, access }).authorize });
   const exportJobs = new CrmExportService({ database: input.database, audit: input.audit,
     authorize: createCrmExportAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize }).authorize });
+  const customerMerges = new CrmCustomerMergeService({ database: input.database,
+    authorize: createCrmCustomerMergeAuthority({ principals, access, customer: customerAuthority.authorize }).authorize,
+    audit: (tx, preview) => input.audit.recordCoreBusinessReceipt(tx, { tenantId: preview.tenantId, userId: preview.actorId,
+      coreId: CRM_CORE_ID, targetType: "crm-customer-merge-preview", targetId: preview.id, operationId: preview.operationId,
+      revision: 1, fingerprint: preview.fingerprint, state: "preview_prepared" }) });
   const importExecution = new CrmImportExecutionService({ database: input.database, batches: importBatches, audit: input.audit,
     authorize: createCrmImportWorkerAuthority({ users: input.users, access }),
     domain: (tx, run, lease) => createCrmImportDomainParticipant(tx, run, lease, { users: input.users, access, audit: input.audit }) });
@@ -324,7 +332,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, opportunities, manualActivities, customerTasks, customerHistory,
+  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

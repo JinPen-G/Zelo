@@ -32,6 +32,9 @@ function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   }
   if (schema instanceof z.ZodDiscriminatedUnion)
     return { oneOf: schema.options.map((option: z.ZodTypeAny) => crmOpenApiSchema(option)), discriminator: { propertyName: schema.discriminator } };
+  // 普通联合使用标准 anyOf，允许重叠备选；每个分支仍完整经过原结构/运行校验转换。
+  if (schema instanceof z.ZodUnion)
+    return { anyOf: schema.options.map((option: z.ZodTypeAny) => crmOpenApiSchema(option)) };
   return coreOpenApiSchema(schema);
 }
 

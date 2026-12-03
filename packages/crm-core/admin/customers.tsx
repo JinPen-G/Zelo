@@ -12,6 +12,7 @@ import { contactPointPermissions } from "./contact-points";
 import { customerAccessPermissions } from "./customer-access";
 import { crmOpportunityPagePermissions } from "./opportunities";
 import { crmCustomerHandoffPermissions } from "./customer-handoff";
+import { crmCustomerMergePermissions } from "./customer-merge";
 import { CRM_CORE_ID, CreateCrmCustomerSchema, CrmCustomerOptionsSchema, CrmCustomerPageSchema,
   CrmCustomerReceiptLookupSchema, CrmCustomerReceiptSchema, CrmCustomerSchema, CrmIdSchema,
   UpdateCrmCustomerSchema, type CrmCustomer, type CrmCustomerReceipt } from "@rental-os/crm-core/contracts";
@@ -178,6 +179,9 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   if (customerId && own && !query.error)
     actions.push({ id: "opportunities", kind: "navigate", label: text("商机", "Opportunities"),
       permissions: crmOpportunityPagePermissions, to: page("customer-opportunities", customerId) });
+  if (customerId && own && !query.error && !query.data?.archived)
+    actions.push({ id: "merge-preview", kind: "navigate", label: text("合并预览", "Merge preview"),
+      permissions: crmCustomerMergePermissions, to: page("customer-merge", customerId) });
   if (customerId && !query.error)
     actions.push({ id: "handoff", kind: "navigate", label: text("交接客户与跟进", "Hand off customer and follow-up"),
       permissions: crmCustomerHandoffPermissions, to: page("customer-handoff", customerId) });

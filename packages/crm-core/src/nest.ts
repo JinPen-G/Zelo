@@ -28,6 +28,7 @@ import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
 import type { CrmAttachmentRuntime } from "./attachment-runtime";
 import type { CrmImportRuntime } from "./import-runtime";
 import type { CrmExportRuntime } from "./export-runtime";
+import type { CrmCustomerMergeApplication } from "./customer-merge-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -46,6 +47,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   duplicates?: CrmDuplicateService;
   imports?: CrmImportRuntime;
   exports?: CrmExportRuntime;
+  customerMerges?: CrmCustomerMergeApplication;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -53,6 +55,7 @@ const customerAccessToken = Symbol("crm.customerAccess");
 const reminderInboxToken = Symbol("crm.reminderInbox");
 const importToken = Symbol("crm.imports");
 const exportToken = Symbol("crm.exports");
+const mergeToken = Symbol("crm.customer-merges");
 @Controller(CRM_HTTP_BASE)
 export class CrmController {
   @Post(CRM_HTTP.publishPipeline.path) @HttpCode(200)
@@ -84,7 +87,17 @@ export class CrmController {
     @Inject(CrmLeadRecordHistoryService) private readonly leadRecordHistory: CrmHttpApplication["leadRecordHistory"] | null = null,
     @Inject(CrmDuplicateService) private readonly duplicates: CrmDuplicateService | null = null,
     @Inject(importToken) private readonly imports: CrmImportRuntime | null = null,
-    @Inject(exportToken) private readonly exports: CrmExportRuntime | null = null) {}
+    @Inject(exportToken) private readonly exports: CrmExportRuntime | null = null,
+    @Inject(mergeToken) private readonly customerMerges: CrmCustomerMergeApplication | null = null) {}
+  private mergeRuntime() {
+    if (!this.customerMerges) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 合并预览"); return this.customerMerges;
+  }
+  @Post(CRM_HTTP.customerMergePrepare.path) @HttpCode(200)
+  customerMergePrepare(@Body() body: unknown) { return this.invoke(who => this.mergeRuntime().prepare(who, body)); }
+  @Get(CRM_HTTP.customerMergeRead.path)
+  customerMergeRead(@Param() params: unknown) { return this.invoke(who => this.mergeRuntime().read(who, CRM_HTTP.customerMergeRead.params.parse(params).previewId)); }
+  @Get(CRM_HTTP.customerMergeReceipt.path)
+  customerMergeReceipt(@Param() params: unknown) { return this.invoke(who => this.mergeRuntime().receipt(who, CRM_HTTP.customerMergeReceipt.params.parse(params).operationId)); }
   private exportRequest<T>(response: ServerResponse, work: (runtime: CrmExportRuntime, principal: CorePrincipal) => Promise<T>) {
     response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff");
     return this.invoke(who => { if (!this.exports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导出运行时"); return work(this.exports, who); });
@@ -925,7 +938,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -940,7 +953,7 @@ export class CrmHttpModule {
       { provide: CrmLeadContactPointService, useValue: leadContactPoints ?? null },
       { provide: CrmLeadConversionService, useValue: leadConversion ?? null }, { provide: CrmLeadTaskService, useValue: leadTasks ?? null },
       { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }, { provide: CrmDuplicateService, useValue: duplicates ?? null },
-      { provide: importToken, useValue: imports ?? null }, { provide: exportToken, useValue: exports ?? null }
+      { provide: importToken, useValue: imports ?? null }, { provide: exportToken, useValue: exports ?? null }, { provide: mergeToken, useValue: customerMerges ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -965,6 +978,7 @@ export class CrmHttpModule {
       { provide: CrmDuplicateService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.duplicates ?? null },
       { provide: importToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.imports ?? null },
       { provide: exportToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.exports ?? null },
+      { provide: mergeToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.customerMerges ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }
