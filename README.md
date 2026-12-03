@@ -86,7 +86,7 @@ Enterprise software has been stuck between **rigid monolithic ERPs** (tangled sc
 | **CRM / Orders × WMS / ERP** | Won deals or confirmed orders trigger WMS picking/outbound and then ERP/Finance invoicing via immutable rules; stock stays in WMS and ledgers stay in Finance with end-to-end idempotency |
 | **Multi-Core × AI Agent / MCP** | Agents compose live authorized facts across Cores (e.g., *"find expiring high-value leases (CRM) → check fleet dispatch & maintenance (Rental + TMS) → draft renewal plan for human approval"*) while each Core enforces auth and writes |
 
-> **Current Scope**: All OS kernel primitives above (zero-Core runtime, two-tier Core grants, independent upgrades, `CoreObjectReference`, reliable events/automation, business components, and AI/MCP) **ship in this repository**. `Example Tickets`, `Example Records`, and standalone `Rental Core` serve as live references; `CRM Core` is evolving cross-Core collaboration in its own repo, and `TMS / WMS / ERP` Cores are open for community co-creation.
+> **Current Scope**: All OS kernel primitives above (zero-Core runtime, two-tier Core grants, independent upgrades, `CoreObjectReference`, reliable events/automation, business components, and AI/MCP) **ship in this repository**. `Example Tickets`, `Example Records`, `Rental Core`, and `CRM Core` are maintained in this workspace. Each Core retains its own package, version, migrations and authorization. `TMS / WMS / ERP` Cores are open for community co-creation.
 
 ---
 
@@ -154,7 +154,7 @@ npm run dev:platform
 
 Open **`http://127.0.0.1:5176`** (API `:3091`, override via `ZELO_PLATFORM_WEB_PORT` / `ZELO_PLATFORM_API_PORT`) and sign in as `platform / admin` to manage tenants, RBAC, integrations, and `/platform/core-packages`.
 
-> **Running Hosts with Business Cores**: See [example-tickets-api](apps/example-tickets-api/README.md#单工单的五步) for the minimal starter host, or [JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core) for the full production Rental host (4 client apps + dual-Core profile). Full environment details live in [apps/platform-api](apps/platform-api/README.md) and [config/environment.cjs](config/environment.cjs).
+> **Running Hosts with Business Cores**: See [example-tickets-api](apps/example-tickets-api/README.md#单工单的五步) for the minimal starter, [Rental API](apps/rental-api/README.md) for the Rental host, and [CRM API](apps/crm-api/README.md) for the explicit Rental + CRM composition. Develop both Cores from this repository with the commands above. Full environment details live in [apps/platform-api](apps/platform-api/README.md) and [config/environment.cjs](config/environment.cjs).
 
 ---
 
@@ -191,7 +191,8 @@ Stack: **TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · 
 | **Optional AI & MCP** | `packages/ai-native-*` · `mcp-server` · `clients/harness-plugin` | AI orchestration/gateway/budget & OAuth MCP: [AI Server](packages/ai-native-server/README.md) · [AI Data](packages/ai-native-data/README.md) · [AI Admin](packages/ai-native-admin/README.md) · [MCP](packages/mcp-server/README.md) · [Harness Plugin](clients/harness-plugin/README.md) |
 | **Starter Core** | `packages/example-tickets-core` · `apps/example-tickets-*` | Minimal non-rental Core (3 tables, 4 pages, disable/re-enable): [Core](packages/example-tickets-core/README.md) · [API](apps/example-tickets-api/README.md) · [Web](apps/example-tickets-admin/README.md) |
 | **Components & Events Ref** | `packages/example-records-core` | Complete reference for shared business components & reliable events/automation: [Records Core](packages/example-records-core/README.md) |
-| **Official Rental Core** | [JinPen-G/Zelo-rental-core](https://github.com/JinPen-G/Zelo-rental-core) | Standalone production vertical Core (4 categories, 4 client apps, MCP host & multi-Core profile): [Repo & Releases](https://github.com/JinPen-G/Zelo-rental-core/releases) |
+| **Rental Core** | `packages/rental-core` · `apps/rental-*` | Business package and clients maintained in this workspace: [Core](packages/rental-core/README.md) · [API](apps/rental-api/README.md) · [Admin](apps/rental-admin/README.md). [Historical repository and releases](https://github.com/JinPen-G/Zelo-rental-core/releases) remain unchanged |
+| **CRM Core** | `packages/crm-core` · `apps/crm-*` | CRM business package and explicit single/dual-Core hosts: [Core](packages/crm-core/README.md) · [API](apps/crm-api/README.md) · [Admin](apps/crm-admin/README.md) |
 | **Marketing Website** | [JinPen-G/Zelo-website](https://github.com/JinPen-G/Zelo-website) | Independently maintained Zelo website (excluded from base dependencies) |
 
 <details>
@@ -199,7 +200,7 @@ Stack: **TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · 
 
 - **Verification**: `npm run lint` / `npm run build` (public API & admin); `npm run contract:validate` / `npm run dto:validate` (OpenAPI & auth policies); `node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>` (in-memory Prisma type check); standalone packaging & ops scripts at [scripts/package-platform-host.cjs](scripts/package-platform-host.cjs) and [scripts/ops/deployment/README.md](scripts/ops/deployment/README.md).
 - **Compatibility Naming**: Brand and companion repos use Zelo (`zelo-core` discovery topic). Official base releases retain `https://github.com/JinPen-G/Nativark` as their stable `source.repository` (see [Stable Release Source](packages/core-contracts/README.md#stable-release-source)), while `@rental-os/*` workspace scopes and legacy `RENTAL_*` env prefixes remain for migration compatibility without affecting zero-Core export.
-- **Historical Monorepo Checkout**: The legacy combined app and workflow ([.github/workflows/nativark-release.yml](.github/workflows/nativark-release.yml)) remain pinned at [`46db0945…`](https://github.com/JinPen-G/Zelo/tree/46db0945dee92ac916f7265e95948943fc8b641d). Active development uses this zero-Core base and standalone Core repositories.
+- **Historical Monorepo Checkout**: The legacy combined app and workflow ([.github/workflows/nativark-release.yml](.github/workflows/nativark-release.yml)) remain pinned at [`46db0945…`](https://github.com/JinPen-G/Zelo/tree/46db0945dee92ac916f7265e95948943fc8b641d). Current platform, Rental and CRM development uses this workspace; historical repositories and third-party package installation retain their fixed-source contracts.
 
 </details>
 
