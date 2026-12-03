@@ -53,6 +53,8 @@ export interface PlatformAdminApplicationOptions {
   };
   /** 宿主复用原菜单呈现 hook，仅重排当前公共/Core 登记项及品类称呼。 */
   useNavigationPresentation?: () => PlatformShellProps["mapNavigation"];
+  /** 各 Core 自己的受权空间和原切换命令；由公共壳呈现 Core → 空间，不创建第二份身份。 */
+  useCoreWorkspaces?: () => PlatformShellProps["coreWorkspaces"];
   /** 当前已验证业务投影；变化时调用同一 session.invalidateBusinessScope，使旧请求和页面失效。 */
   getCoreContainer?: (coreId: string, pageId: string) => CoreScopeReference["container"];
   /** 宿主提供原页面图标，沿公共页头呈现，不改变页面准入。 */
