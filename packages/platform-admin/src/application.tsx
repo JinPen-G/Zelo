@@ -396,7 +396,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
       originalPath: (pathname: string) => canAccess({ path: pathname }) ? pathname : null,
     };
   }
-  return Object.assign(PlatformAdminApplication, { navigation: {
+  return Object.assign(PlatformAdminApplication, { dispose: () => router.dispose(), navigation: {
     ...publicAccess,
     useSections: useApplicationNavigationSections,
     useMenuAccess,

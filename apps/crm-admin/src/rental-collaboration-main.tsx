@@ -25,10 +25,18 @@ import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-ic
 import crm, { rental } from "virtual:crm-core-manifest";
 
 if (!rental) throw new Error("双 Core 后台缺少已核定的 Rental 清单");
-const session = createRentalBrowserAdminSession({ baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
+const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
   loginDevelopment: import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === undefined
-    ? import.meta.env.DEV : import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === "true" });
-if (rental.entries.openapi === "dist/http-openapi-portable.json") {
+    ? import.meta.env.DEV : import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === "true" };
+type HotRuntime = { factory: typeof createRentalBrowserAdminSession; options: string;
+  session: ReturnType<typeof createRentalBrowserAdminSession>; root?: ReturnType<typeof createRoot>;
+  app: ReturnType<typeof createPlatformAdminApplication> };
+const previous = import.meta.hot?.data.runtime as HotRuntime | undefined;
+const optionsKey = JSON.stringify([sessionOptions, rental.entries.openapi]);
+const reuseSession = previous?.factory === createRentalBrowserAdminSession && previous.options === optionsKey;
+if (previous && !reuseSession) previous.session.dispose();
+const session = reuseSession ? previous.session : createRentalBrowserAdminSession(sessionOptions);
+if (!reuseSession && rental.entries.openapi === "dist/http-openapi-portable.json") {
   session.http.interceptors.request.use(config => {
     if (config.url?.startsWith("/rental/v1/")) config.url = "/cores/rental/v1/" + config.url.slice("/rental/v1/".length);
     return config;
@@ -87,6 +95,7 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
     },
   } };
 }
+previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,
   getCorePageIcon: rentalCorePageIcon, useNavigationPresentation, useCoreWorkspaces, Shell,
@@ -96,5 +105,11 @@ applyMotionPreference();
 MotionGlobalConfig.skipAnimations = isMotionReduced();
 const root = document.getElementById("root");
 if (!root) throw new Error("双 Core 后台缺少应用挂载节点");
-createRoot(root).render(<StrictMode><host.Provider><App /></host.Provider></StrictMode>);
-if (import.meta.hot) import.meta.hot.dispose(() => session.dispose());
+// 页面工厂的更新可传到宿主入口；保留唯一会话和 React root，避免重复 root 与并发刷新。
+const reactRoot = previous?.root ?? createRoot(root);
+reactRoot.render(<StrictMode><host.Provider><App /></host.Provider></StrictMode>);
+if (import.meta.hot) {
+  import.meta.hot.data.runtime = { factory: createRentalBrowserAdminSession, options: optionsKey, session, root: reactRoot, app: App } satisfies HotRuntime;
+  import.meta.hot.accept();
+  import.meta.hot.prune(() => { reactRoot.unmount(); App.dispose(); session.dispose(); });
+}

@@ -40,6 +40,7 @@ interface AuthState {
   ready: boolean;
   /** Only original server responses verify the session; storage synchronization never does. */
   sessionVerified: boolean;
+  verificationError?: unknown;
   token?: string;
   tenant?: TenantContext;
   user?: AuthUser;
@@ -84,7 +85,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
       const epoch = currentSessionEpoch();
       if (!token) {
         verification = undefined;
-        set({ ready: true, sessionVerified: false, token: undefined, user: undefined, tenant: undefined, workspaces: [], currentWorkspaceId: undefined });
+        set({ ready: true, sessionVerified: false, verificationError: undefined, token: undefined, user: undefined, tenant: undefined, workspaces: [], currentWorkspaceId: undefined });
         return Promise.resolve();
       }
       if (verification?.epoch === epoch && verification.token === token) return verification.promise;
@@ -104,17 +105,21 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
           set({
             ready: true,
             sessionVerified: true,
+            verificationError: undefined,
             token: window.localStorage.getItem(keys.token) ?? undefined,
             tenant: context.tenant,
             user: context.user,
             workspaces: context.workspaces ?? [],
             currentWorkspaceId: context.currentWorkspaceId
           });
-        } catch {
+        } catch (error) {
           if (verification !== attempt || currentSessionEpoch() !== epoch
             || token !== window.localStorage.getItem(keys.token)) return;
-          void get().logout().catch(() => undefined);
-          set({ ready: true });
+          // Network/server failure is not evidence of revocation. Block business
+          // access until the original context read succeeds; retain credentials for retry.
+          clearSessionQueryCache();
+          set({ ready: true, sessionVerified: false, verificationError: error,
+            user: undefined, tenant: undefined, workspaces: [], currentWorkspaceId: undefined });
         }
       })().finally(() => { if (verification === attempt) verification = undefined; });
       return attempt.promise;
@@ -130,6 +135,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
       set({
         ready: true,
         sessionVerified: true,
+        verificationError: undefined,
         token: result.accessToken,
         tenant: result.tenant,
         user: result.user,
@@ -160,6 +166,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
       persistSession(result.tenant, result.user, result.workspaces ?? get().workspaces, result.currentWorkspaceId);
       set({
         sessionVerified: true,
+        verificationError: undefined,
         token: result.accessToken,
         tenant: result.tenant,
         user: result.user,
@@ -178,6 +185,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
       set({
         ready: true,
         sessionVerified: true,
+        verificationError: undefined,
         token: result.accessToken,
         tenant: result.tenant,
         user: result.user,
@@ -224,7 +232,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
       const pending = refreshToken ? api.logout({ refreshToken }) : Promise.resolve();
       clearSessionQueryCache();
       Object.values(keys).forEach((key) => window.localStorage.removeItem(key));
-      set({ sessionVerified: false, token: undefined, tenant: undefined, user: undefined, workspaces: [], currentWorkspaceId: undefined });
+      set({ sessionVerified: false, verificationError: undefined, token: undefined, tenant: undefined, user: undefined, workspaces: [], currentWorkspaceId: undefined });
       await pending;
     },
     hasPermission(permission) {
@@ -295,6 +303,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
       && JSON.stringify(previous.user?.tenantMembership) === JSON.stringify(user?.tenantMembership);
     store.setState({
       sessionVerified: previous.sessionVerified && unchangedAuthorization,
+      verificationError: undefined,
       token: window.localStorage.getItem(keys.token) ?? undefined,
       tenant: read<TenantContext>(keys.tenant),
       user: read<AuthUser>(keys.user),
@@ -311,7 +320,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
     const previous = useAuthStore.getState();
     if (previous.user?.id !== receipt.user.id || previous.tenant?.tenantId !== receipt.tenant.tenantId
       || previous.currentWorkspaceId !== receipt.currentWorkspaceId) clearSessionQueryCache();
-    useAuthStore.setState({ ready: true, sessionVerified: true, token: receipt.accessToken, user: receipt.user, tenant: receipt.tenant,
+    useAuthStore.setState({ ready: true, sessionVerified: true, verificationError: undefined, token: receipt.accessToken, user: receipt.user, tenant: receipt.tenant,
       workspaces: receipt.workspaces ?? [], currentWorkspaceId: receipt.currentWorkspaceId });
   });
   window.addEventListener("rental-session-updated", syncSessionFromStorage);
