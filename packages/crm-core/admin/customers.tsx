@@ -37,7 +37,8 @@ export function CrmCustomersPage() {
     method: "post", data: { offset, limit, search: search.trim() || undefined, kind }, signal, retryAuthentication: false
   })), retry: false, meta: { liveRefresh: false } });
   return <CorePage summary={text("当前获权的客户", "Customers you can access")} actions={[
-    { id: "create", kind: "navigate", label: text("新建客户", "Create customer"), emphasis: "primary", permissions: permissions("create"), to: page("customer-create") }
+    { id: "create", kind: "navigate", label: text("新建客户", "Create customer"), emphasis: "primary", permissions: permissions("create"), to: page("customer-create") },
+    { id: "imports", kind: "navigate", label: text("导入批次", "Import batches"), permissions: [{ resource: "data", action: "import" }], to: page("imports") }
   ]}>
     <CoreList<CrmCustomer> query={query} queryKey={key} rowKey="id"
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}

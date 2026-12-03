@@ -14,6 +14,7 @@ import { CRM_LEAD_PERMISSIONS } from "./lead-contracts";
 import { CRM_LEAD_CONTACT_POINT_PERMISSIONS } from "./lead-contact-point-contracts";
 import { CRM_TIMELINE_PERMISSIONS } from "./timeline-contracts";
 import { CRM_DUPLICATE_PERMISSIONS } from "./duplicate-contracts";
+import { CRM_IMPORT_PERMISSIONS } from "./import-contracts";
 // 前九项保留原身份；后续尚未安装的候选采用固定宽度序号，保证 Prisma 目录顺序与声明顺序一致。
 export const CRM_MIGRATIONS = [
   { id: "crm.initial", file: "migrations/001-crm.sql", sha256: "907309f837281f087c72f25675ddd129054b66f85edf69b2fd69cf07646f7a28" },
@@ -41,7 +42,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0023-lead-conversions", file: "migrations/023-lead-conversions.sql", sha256: "7c6d337902be90041391b7631b4972846a3564cc14471543447a2fc4496b5fa3" },
   { id: "crm.w0024-lead-tasks", file: "migrations/024-lead-tasks.sql", sha256: "95a5b6dd6508070e777032904b8978ce25e990ae87743cd39627f7eb940fc62f" },
   { id: "crm.w0025-lead-history-owners", file: "migrations/025-lead-history-owners.sql", sha256: "822dafd7f7de7fca91e8568e32ee6de6526312fce024eab8a5bc8926064c10a7" },
-  { id: "crm.w0026-lead-record-handoffs", file: "migrations/026-lead-record-handoffs.sql", sha256: "47f772fb28eb3a4f6004d70e8e02b646d279337c7b8f49327d145e2d67d17897" }
+  { id: "crm.w0026-lead-record-handoffs", file: "migrations/026-lead-record-handoffs.sql", sha256: "47f772fb28eb3a4f6004d70e8e02b646d279337c7b8f49327d145e2d67d17897" },
+  { id: "crm.w0027-import-batches", file: "migrations/027-import-batches.sql", sha256: "446bb170282751b2d146f900e35ec506118c421b74264acd870961401b76db2d" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
@@ -52,6 +54,7 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "lead-task-contracts", "lead-task-service", "lead-task-mysql", "lead-task-http",
   "lead-record-contracts", "lead-record-mysql", "lead-record-service", "lead-record-http",
   "duplicate-contracts", "duplicate-service", "duplicate-mysql", "duplicate-platform", "duplicate-http",
+  "import-contracts", "import-csv", "import-platform", "import-mysql", "import-preview", "import-service", "import-runtime", "import-http",
   "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-mysql", "opportunity-service", "opportunity-mysql", "opportunity-http",
   "contact-contracts", "contact-service", "contact-http", "contact-mysql",
   "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-mysql",
@@ -72,11 +75,11 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS,
       ...CRM_CUSTOMER_ACCESS_PERMISSIONS, ...CRM_CONTACT_PERMISSIONS, ...CRM_CONTACT_POINT_PERMISSIONS,
       ...CRM_ATTACHMENT_PERMISSIONS, ...CRM_TIMELINE_PERMISSIONS, ...CRM_MANUAL_ACTIVITY_PERMISSIONS, ...CRM_CUSTOMER_TASK_PERMISSIONS,
-      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS],
+      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS, ...CRM_IMPORT_PERMISSIONS],
     scope: { kind: "tenant" },
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
-    assets: ["package.json", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
+    assets: ["package.json", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
       "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),

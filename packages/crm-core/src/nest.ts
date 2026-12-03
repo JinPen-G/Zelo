@@ -26,6 +26,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { finished } from "node:stream/promises";
 import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
 import type { CrmAttachmentRuntime } from "./attachment-runtime";
+import type { CrmImportRuntime } from "./import-runtime";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -42,11 +43,13 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   leadTasks?: CrmLeadTaskService;
   leadRecordHistory?: Pick<CrmLeadRecordHistoryService<never>, "list">;
   duplicates?: CrmDuplicateService;
+  imports?: CrmImportRuntime;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
 const customerAccessToken = Symbol("crm.customerAccess");
 const reminderInboxToken = Symbol("crm.reminderInbox");
+const importToken = Symbol("crm.imports");
 @Controller(CRM_HTTP_BASE)
 export class CrmController {
   @Post(CRM_HTTP.publishPipeline.path) @HttpCode(200)
@@ -76,7 +79,54 @@ export class CrmController {
     @Inject(CrmLeadConversionService) private readonly leadConversion: CrmLeadConversionService | null = null,
     @Inject(CrmLeadTaskService) private readonly leadTasks: CrmLeadTaskService | null = null,
     @Inject(CrmLeadRecordHistoryService) private readonly leadRecordHistory: CrmHttpApplication["leadRecordHistory"] | null = null,
-    @Inject(CrmDuplicateService) private readonly duplicates: CrmDuplicateService | null = null) {}
+    @Inject(CrmDuplicateService) private readonly duplicates: CrmDuplicateService | null = null,
+    @Inject(importToken) private readonly imports: CrmImportRuntime | null = null) {}
+  private importRequest<T>(response: ServerResponse, work: (runtime: CrmImportRuntime, principal: CorePrincipal) => Promise<T>) {
+    response.setHeader("Cache-Control", "private, no-store");
+    return this.invoke(who => { if (!this.imports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导入准备"); return work(this.imports, who); });
+  }
+  @Get(CRM_HTTP.importOptions.path)
+  importOptions(@Res({ passthrough: true }) response: ServerResponse) { return this.importRequest(response, (runtime, who) => runtime.options(who)); }
+  @Post(CRM_HTTP.importBatchQuery.path) @HttpCode(200)
+  importBatchQuery(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) { return this.importRequest(response, (runtime, who) => runtime.list(who, body)); }
+  @Post(CRM_HTTP.importBatchCreate.path) @HttpCode(200)
+  importBatchCreate(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) { return this.importRequest(response, (runtime, who) => runtime.create(who, body)); }
+  @Get(CRM_HTTP.importBatchRead.path)
+  importBatchRead(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.read(who, CRM_HTTP.importBatchRead.params.parse(params).batchId));
+  }
+  @Post(CRM_HTTP.importBatchRows.path) @HttpCode(200)
+  importBatchRows(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.rows(who, CRM_HTTP.importBatchRows.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importBatchPreview.path) @HttpCode(200)
+  importBatchPreview(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.preview(who, CRM_HTTP.importBatchPreview.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importColumns.path) @HttpCode(200)
+  importColumns(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.columns(who, CRM_HTTP.importColumns.params.parse(params).batchId));
+  }
+  @Post(CRM_HTTP.importUploadBegin.path) @HttpCode(200)
+  importUploadBegin(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.begin(who, CRM_HTTP.importUploadBegin.params.parse(params).batchId, body));
+  }
+  @Get(CRM_HTTP.importUploadReceipt.path)
+  importUploadReceipt(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => { const { batchId, sessionId } = CRM_HTTP.importUploadReceipt.params.parse(params); return runtime.uploadReceipt(who, batchId, sessionId); });
+  }
+  @Get(CRM_HTTP.importUploadOperation.path)
+  importUploadOperation(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => { const { batchId, operationId } = CRM_HTTP.importUploadOperation.params.parse(params); return runtime.uploadOperation(who, batchId, operationId); });
+  }
+  @Post(CRM_HTTP.importUploadComplete.path) @HttpCode(200)
+  importUploadComplete(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => { const { batchId, sessionId } = CRM_HTTP.importUploadComplete.params.parse(params); return runtime.complete(who, batchId, sessionId, body); });
+  }
+  @Get(CRM_HTTP.importOperation.path)
+  importOperation(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.receipt(who, CRM_HTTP.importOperation.params.parse(params).operationId));
+  }
   @Post(CRM_HTTP.duplicateQuery.path) @HttpCode(200)
   duplicateQuery(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
     response.setHeader("Cache-Control", "private, no-store");
@@ -792,7 +842,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -806,7 +856,8 @@ export class CrmHttpModule {
       { provide: CrmCustomerHandoffService, useValue: customerHandoff ?? null }, { provide: CrmLeadService, useValue: leads ?? null },
       { provide: CrmLeadContactPointService, useValue: leadContactPoints ?? null },
       { provide: CrmLeadConversionService, useValue: leadConversion ?? null }, { provide: CrmLeadTaskService, useValue: leadTasks ?? null },
-      { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }, { provide: CrmDuplicateService, useValue: duplicates ?? null }
+      { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }, { provide: CrmDuplicateService, useValue: duplicates ?? null },
+      { provide: importToken, useValue: imports ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -829,6 +880,7 @@ export class CrmHttpModule {
       { provide: CrmLeadTaskService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadTasks ?? null },
       { provide: CrmLeadRecordHistoryService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadRecordHistory ?? null },
       { provide: CrmDuplicateService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.duplicates ?? null },
+      { provide: importToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.imports ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

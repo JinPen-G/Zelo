@@ -8,7 +8,7 @@
 
 ## 装配入口
 
-- [main.tsx](src/main.tsx)：注册 CRM 页面贡献，并创建唯一公共浏览器会话与后台应用。当前 Core 提供客户、企业联系人、联系偏好、共享、商机、活动、待办、线索、本人线索联系点、活动/附件/待办及转化预览、查重、配置页面；宿主不复制页面或业务实现。查重只提示当前获权的候选，原表格、表单与动作生命周期继续由底座提供。
+- [main.tsx](src/main.tsx)：注册 CRM 页面贡献，并创建唯一公共浏览器会话与后台应用。当前 Core 提供客户、企业联系人、联系偏好、共享、商机、活动、待办、线索、本人线索联系点、活动/附件/待办及转化预览、查重、CSV 批次与预览、配置页面；宿主不复制页面或业务实现。查重只提示当前获权的候选，原表格、表单与动作生命周期继续由底座提供。
 - [vite.config.ts](vite.config.ts)：读取显式部署锁，经 `requireCorePackagePin` 核对实际安装标准包的身份、版本、源码来源及完整摘要，再把清单交给前端。默认只接受单 `crm`；显式 `rental-collaboration` 模式接受固定 Rental＋CRM 双 Core，仍拒绝未接入的数据能力。同时确认 npm 的后台正式出口就是清单声明入口。
 - [CRM 页面](../../packages/crm-core/admin/index.tsx)：登记首次绑定、日常设置与业务页面；各动作沿原操作核对。公共页面接入和会话约束见[平台 SDK](https://github.com/JinPen-G/Zelo/blob/bfaa1bfe752ec2e0f10ad4a0086251dae751d524/packages/platform-admin/src/core/README.md)。
 
@@ -41,6 +41,8 @@ npm run dev -w @rental-os/crm-admin
 从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent 页面、持续执行和对应宿主能力属于后续实现范围。
 
 线索详情可进入活动、附件和待办；转化预览展示完整未完待办去向、原截止和提醒时间，并可逐条交接选定活动版本与附件。未选历史留在原线索，客户详情及时间线可进入[交接记录页](../../packages/crm-core/admin/lead-record-history.tsx)，当前权限由服务端独立核定。标无效、分配、恢复和退公海也逐项处理未完待办，转派须核定接收人的当前权限。转化后新的销售记录在目标对象处理，明确保留的原待办仍可完成或取消。实际页面入口与权限来自当前所选 Core 包，不以源码版本代替已安装版本。Core UI 直接遵循本仓[公共组件规范](../../packages/platform-admin/AGENTS.md)、[UI/token 接入](../../packages/platform-admin/src/core/README.md#ui-与-token-接入)与[后台职责边界](../../packages/core-contracts/README.md#后台接入的职责边界)，本包不另立 UI 规范。
+
+获 `crm:data:import` 的成员可从 `/cores/crm/imports` 保存本人批次、上传冻结 CSV、映射字段和查看逐行预览。详情沿公共记录布局、Form/FileUpload/Table 与 CorePage 动作，不增加独立 UI 规范或样式。原操作号和上传派发标记沿公共存储原引用保留；结果未知时只核原上传，不能再次 PUT 文件。逐行执行尚未开放，服务端 `executionAvailable=false`；实际单/双 Core 文件参加者边界见 [API 说明](../crm-api/README.md)。
 
 ## 验证入口
 

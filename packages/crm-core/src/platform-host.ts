@@ -55,6 +55,9 @@ import { CrmLeadRecordHistoryService } from "./lead-record-service";
 import { CrmDuplicateService } from "./duplicate-service";
 import { createMysqlCrmDuplicateExecution } from "./duplicate-mysql";
 import { createCrmDuplicateAuthority } from "./duplicate-platform";
+import { createCrmImportAuthority } from "./import-platform";
+import { CrmImportBatchService } from "./import-service";
+export { createCrmImportRuntime, type CrmImportFiles, type CrmImportRuntime } from "./import-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   leads: CrmLeadService;
@@ -63,6 +66,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   leadTasks: CrmLeadTaskService;
   leadRecordHistory: CrmLeadRecordHistoryService<Tx>;
   duplicates: CrmDuplicateService;
+  importBatches: CrmImportBatchService<Tx>;
   opportunities: CrmOpportunityService;
   manualActivities: CrmManualActivityService;
   customerTasks: CrmCustomerTaskService;
@@ -206,6 +210,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   }, { isolationLevel: "ReadCommitted" });
   const customerAuthority = createCrmCustomerAuthority({ principals, access, audit: input.audit });
   const leadAuthority = createCrmLeadAuthority({ principals, access });
+  const importBatches = new CrmImportBatchService({ database: input.database, audit: input.audit, authorize: createCrmImportAuthority({ principals, access }).authorize });
   const duplicates = new CrmDuplicateService(createMysqlCrmDuplicateExecution(input.database,
     createCrmDuplicateAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize })));
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
@@ -307,7 +312,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, opportunities, manualActivities, customerTasks, customerHistory,
+  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

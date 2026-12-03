@@ -15,7 +15,7 @@ import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { createCrmHttpContribution } from "@rental-os/crm-core";
-import { composeCrmPlatformHost, createCrmAttachmentRuntime } from "@rental-os/crm-core/platform-host";
+import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { isDeepStrictEqual } from "node:util";
@@ -75,9 +75,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     scope: composePlatformCoreScopeReader({ ...shared, catalogue }), http: catalogue.http,
     authorizeHttp: composePlatformCoreHttpAccess(selected)
   };
-  const attachments = integrations && createCrmAttachmentRuntime<PublicDatabaseTransaction>({
-    authorize: crm.authorizeAttachment, audit: dependencies.audit,
-    files: {
+  const files: CrmImportFiles<PublicDatabaseTransaction> | undefined = integrations ? {
       store: database,
       transaction: work => database.$transaction(work, { isolationLevel: "ReadCommitted" }),
       runtimeConfig: (tenantId, provider, options) => {
@@ -88,9 +86,10 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
       assertEnabled: (tx, tenantId, config) => integrations().assertEnabledInTransaction(tx, tenantId, "file", config.provider,
         { requireLiveTest: false, configRevision: config.revision }),
       isUniqueConflict: error => typeof error === "object" && error !== null && "code" in error && error.code === "P2002"
-    }
-  });
-  return { crm: { ...crm, attachments }, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
+    } : undefined;
+  const attachments = files && createCrmAttachmentRuntime<PublicDatabaseTransaction>({ authorize: crm.authorizeAttachment, audit: dependencies.audit, files });
+  const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files });
+  return { crm: { ...crm, attachments, imports }, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()
   }) };

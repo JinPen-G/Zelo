@@ -51,7 +51,8 @@ function LeadList() {
     CrmLeadPageSchema.parse(await request("/leads/query", { method: "post", data: { scope, state, sourceId, search, offset, limit }, signal })) });
   return <CorePage summary={text("线索保留原始来源；资格确认后再转为客户。", "Leads retain their original source until qualification.")} actions={[
     { id: "create", kind: "navigate", label: text("新建线索", "Create lead"), emphasis: "primary", permissions: permissions("create"), to: page("lead-create") },
-    { id: "pool", kind: "navigate", label: text("线索公海", "Lead pool"), permissions: permissions("pool-read"), to: page("lead-pool") }
+    { id: "pool", kind: "navigate", label: text("线索公海", "Lead pool"), permissions: permissions("pool-read"), to: page("lead-pool") },
+    { id: "imports", kind: "navigate", label: text("导入批次", "Import batches"), permissions: [{ resource: "data", action: "import" }], to: page("imports") }
   ]}>
     <CoreList<CrmLead> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<>
