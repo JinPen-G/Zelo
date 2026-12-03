@@ -13,6 +13,7 @@ import { lockCrmServiceMember } from "./collaboration-services";
 import { createMysqlCrmLeadContactPointUnit } from "./lead-contact-point-mysql";
 import type { CrmLeadAccess, CrmLeadExecution, CrmLeadRequest, CrmLeadUnit } from "./lead-ports";
 import type { CrmLeadConversionParticipant } from "./lead-conversion-service";
+import { createMysqlCrmLeadTaskUnit } from "./lead-task-mysql";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 type Row = { id: string; ownerId: string | null; state: string; archived: boolean | number | bigint;
@@ -32,6 +33,18 @@ function decode(row: Row, tenantId: string) {
   return lead;
 }
 
+/** 与线索写入保持相同配置→线索锁顺序；活动和附件只读取当前本人主关联。 */
+export async function lockCrmLeadParent<Tx extends PlatformCoreTransaction>(tx: Tx, tenantId: string, userId: string,
+  leadId: string, mutation: boolean, includeArchived = true) {
+  await new MysqlCrmRepository(tx, tenantId, async () => { throw Error("Lead parent read cannot write settings"); }).lockSettings();
+  const [row] = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM crm_leads
+    WHERE tenant_id=${tenantId} AND id=${leadId} AND owner_id=${userId} FOR UPDATE`);
+  const lead = row ? decode(row, tenantId) : undefined;
+  if (!lead || lead.archived && (mutation || !includeArchived) || mutation && !["new", "following"].includes(lead.state))
+    throw new CrmError("not_found", "当前线索主关联不可访问或不接受新的销售记录");
+  return lead;
+}
+
 export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>; users: PlatformCoreUsers<Tx> & AutomationIdentityReader<Tx>;
   access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
@@ -44,11 +57,13 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
     // 同租户线索写入共用配置行锁，使列表与总数、来源判断与提交处于同一观察边界。
     const configuration = new MysqlCrmRepository(tx, tenantId, async () => { throw Error("Lead execution cannot write settings"); });
     await configuration.lockSettings();
-    const members = new Map<string, string>();
-    const member = async (id: string) => {
+    const members = new Map<string, { fingerprint: string; receiveTasks: boolean }>();
+    const member = async (id: string, receiveTasks = false) => {
       const user = await lockCrmServiceMember(tx, input.users, { tenantId, userId: CrmMemberIdSchema.parse(id) });
       if (!["own", "all"].includes(user.dataScope) || ["read", "update", "follow"].some(action => !hasEffectivePermission(user.permissions, `crm:lead:${action}`)))
         throw new CrmError("denied", "接收人缺少线索读取、维护或跟进权限");
+      if (receiveTasks && !["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`)))
+        throw new CrmError("denied", "接收人缺少线索待办读取或处理权限");
       await input.access.requireMember(tx, user, CRM_CORE_ID);
       const [assignment] = await tx.$queryRaw<Array<{ revision: number | bigint }>>`SELECT revision FROM platform_member_core_assignments
         WHERE tenant_id=${tenantId} AND core_id=${CRM_CORE_ID} AND user_id=${id} AND state='assigned' FOR UPDATE`;
@@ -57,6 +72,22 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
     };
     const unit: CrmLeadUnit = {
       conversion: request.conversion ? input.conversion?.(tx, request, access) : undefined,
+      tasks(leadId, receiverId) {
+        if (!(request.task || request.taskDisposition) || !access.leadTasksAvailable
+          || receiverId && (!request.taskDisposition || !members.get(receiverId)?.receiveTasks))
+          throw new CrmError("denied", "当前事务未授权线索待办或接收资格");
+        return createMysqlCrmLeadTaskUnit(tx, access, leadId, async () => {
+          const lead = await unit.read(leadId);
+          if (!lead || lead.ownerId !== userId) throw new CrmError("not_found", "待办不在本人线索范围");
+          return lead;
+        }, input.audit, receiverId);
+      },
+      hasPendingTasks: access.leadTasksAvailable ? async leadId => {
+        const [row] = await tx.$queryRaw<Array<{ count: number | bigint }>>`SELECT COUNT(*) AS count FROM crm_lead_tasks
+          WHERE tenant_id=${tenantId} AND lead_id=${leadId} AND state='pending'`;
+        if (!row || !Number.isSafeInteger(Number(row.count)) || Number(row.count) < 0) throw new CrmError("state_conflict", "线索待办计数不完整");
+        return Number(row.count) > 0;
+      } : undefined,
       contactPoints(leadId) {
         if (!request.contactPoint) throw new CrmError("denied", "当前线索事务不允许联系方式操作");
         return createMysqlCrmLeadContactPointUnit(tx, access, leadId, async () => {
@@ -147,7 +178,10 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
           if (version.lead.id !== id || version.lead.tenantId !== tenantId || version.lead.revision !== Number(row.revision))
             throw new CrmError("state_conflict", "线索历史关联不一致"); return version; });
       },
-      async member(id) { const fingerprint = await member(id); members.set(id, fingerprint); },
+      async member(id, receiveTasks = false) {
+        const required = receiveTasks || members.get(id)?.receiveTasks === true;
+        members.set(id, { fingerprint: await member(id, required), receiveTasks: required });
+      },
       async candidates(query) {
         let after = query.after ?? "", scanned = 0;
         const found: Array<{ memberId: string; displayName: string }> = [];
@@ -185,7 +219,8 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       }
     };
     const result = await work(unit, access);
-    for (const [id, fingerprint] of members) if (await member(id) !== fingerprint) throw new CrmError("denied", "线索提交前接收资格已变化");
+    for (const [id, value] of members) if (await member(id, value.receiveTasks) !== value.fingerprint)
+      throw new CrmError("denied", "线索提交前接收资格已变化");
     await unit.conversion?.revalidate();
     await access.revalidate(); return result;
   }, { isolationLevel: "ReadCommitted", ...(request.conversion ? { timeout: 30_000 } : {}) }) };
