@@ -48,10 +48,11 @@ const physical = (visualDuration: number, bounce: number): Transition => {
   return { type: "spring", stiffness: root * root, damping: 2 * (1 - bounce) * root, mass: 1, restDelta: .0005, restSpeed: .005 };
 };
 /** Thumbs chase the pointer on a quick spring with a little life, so a click lands with a soft settle and a drag trails by a hair. */
-const thumbSpring = physical(.26, .22);
+const thumbSpring = physical(spring.snappy.visualDuration, 0);
 /** Under a finger or mouse drag the thumb stays glued to the pointer: a stiff spring with no bounce, so it never trails or wobbles. */
+// motion: a drag follower, not a transition; it stays near-instant so the thumb never trails the pointer.
 const dragSpring = physical(.1, 0);
-const openSpring = physical(spring.morph.visualDuration, .1), closeSpring = physical(.3, 0);
+const openSpring = physical(spring.morph.visualDuration, 0), closeSpring = physical(spring.snappy.visualDuration, 0);
 const instant: Transition = { duration: 0 };
 
 /* Color math. sRGB channels are 0 to 1. */
@@ -130,23 +131,23 @@ export function parseColor(input: string, hue = 0): Hsva | null {
   const text = input.trim().toLowerCase();
   let match = /^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(text);
   if (match) {
-    let digits = match[1];
+    let digits = match[1]!;
     if (digits.length <= 4) digits = digits.split("").map(d => d + d).join("");
     const n = (i: number) => parseInt(digits.slice(i, i + 2), 16) / 255;
     return rgbToHsv({ r: n(0), g: n(2), b: n(4), a: digits.length === 8 ? n(6) : 1 }, hue);
   }
   match = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[/,]\s*([\d.]+%?))?\s*\)$/.exec(text);
-  if (match) return rgbToHsv({ r: clamp(+match[1] / 255), g: clamp(+match[2] / 255), b: clamp(+match[3] / 255), a: readAlpha(match[4]) }, hue);
+  if (match) return rgbToHsv({ r: clamp(+match[1]! / 255), g: clamp(+match[2]! / 255), b: clamp(+match[3]! / 255), a: readAlpha(match[4]) }, hue);
   match = /^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%?[\s,]+([\d.]+)%?(?:\s*[/,]\s*([\d.]+%?))?\s*\)$/.exec(text);
   if (match) {
-    const h = +match[1] % 360;
-    const next = rgbToHsv(hslToRgb(h, clamp(+match[2] / 100), clamp(+match[3] / 100), readAlpha(match[4])), h);
+    const h = +match[1]! % 360;
+    const next = rgbToHsv(hslToRgb(h, clamp(+match[2]! / 100), clamp(+match[3]! / 100), readAlpha(match[4])), h);
     return { ...next, h };
   }
   match = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*([\d.]+%?))?\s*\)$/.exec(text);
   if (match) {
-    const L = match[2] ? +match[1] / 100 : +match[1];
-    return rgbToHsv(oklchToRgb(clamp(L), +match[3], +match[4], readAlpha(match[5])), hue);
+    const L = match[2] ? +match[1]! / 100 : +match[1]!;
+    return rgbToHsv(oklchToRgb(clamp(L), +match[3]!, +match[4]!, readAlpha(match[5])), hue);
   }
   return null;
 }
@@ -212,7 +213,7 @@ function stepFor(event: ReactKeyboardEvent, axis: "x" | "y" | "both") {
   return map[event.key] ?? null;
 }
 
-interface SliderProps { label: string; value: number; valueText: string; max: number; unit: number; onChange: (value: number) => void; className: string; style?: CSSProperties; reduced: boolean; fill: string; onActive: (active: boolean) => void; active: boolean }
+interface SliderProps { label: string; value: number; valueText: string; max: number; unit: number; onChange: (value: number) => void; className?: string; style?: CSSProperties; reduced: boolean; fill: string; onActive: (active: boolean) => void; active: boolean }
 function Slider({ label, value, valueText, max, unit, onChange, className, style, reduced, fill, onActive, active }: SliderProps) {
   const x = useFollow(value / max, reduced, active);
   const left = useTransform(x, v => `${v * 100}%`);
@@ -315,7 +316,7 @@ export function ColorPicker({
     if (!shown) return;
     if (reduced) {
       progress.jump(open ? 1 : progress.get());
-      const controls = animate(fade, open ? 1 : 0, { duration: .14 });
+      const controls = animate(fade, open ? 1 : 0, { duration: duration.fast, ease: [...ease.standard] });
       controls.then(() => { if (!openNow.current) { progress.jump(0); setShown(false); } });
       return () => controls.stop();
     }
@@ -370,7 +371,7 @@ export function ColorPicker({
   }, [morph]);
 
   function cycleFormat() {
-    const next = formats[(formats.indexOf(kind) + 1) % formats.length];
+    const next = formats[(formats.indexOf(kind) + 1) % formats.length]!;
     setKind(next); setDraft(null); setInvalid(false);
     if (!reduced) setMorph({ id: Date.now(), from: text, to: format(hsva, next), phase: 0 });
   }
@@ -380,7 +381,8 @@ export function ColorPicker({
     const next = parseColor(draft, hsva.h);
     if (!next) {
       setInvalid(true);
-      if (!reduced) animate(fieldX, [0, -5, 4, -2, 0], { duration: .32, ease: "easeOut" });
+      // motion: an error shake is a physical keyframe effect with its own length.
+      if (!reduced) animate(fieldX, [0, -5, 4, -2, 0], { duration: .32, ease: [...ease.standard] });
       return false;
     }
     commit(next); setDraft(null); setInvalid(false);
@@ -399,7 +401,7 @@ export function ColorPicker({
     setFocusSwatch(entry.id);
   }
   function onSwatchKey(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
-    const item = swatches[index];
+    const item = swatches[index]!;
     const move = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
@@ -422,8 +424,8 @@ export function ColorPicker({
       return;
     }
     const target = event.key === "Home" ? 0 : event.key === "End" ? swatches.length - 1 : (index + move + swatches.length) % swatches.length;
-    setFocusSwatch(swatches[target].id);
-    swatchRefs.current.get(swatches[target].id)?.focus({ preventScroll: true });
+    setFocusSwatch(swatches[target]!.id);
+    swatchRefs.current.get(swatches[target]!.id)?.focus({ preventScroll: true });
   }
 
   const ratioValue = useFollow(ratio, reduced);
@@ -495,7 +497,7 @@ export function ColorPicker({
             <span className={styles.grade} data-grade={grade === "Fails" ? "fail" : grade === "AA large" ? "large" : "pass"}>
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.span key={grade} initial={hidden} animate={{ opacity: 1, y: "0em", filter: "blur(0px)" }}
-                  exit={{ ...hidden, transition: { duration: duration.instant } }} transition={reduced ? { duration: .12 } : { duration: .2, ease: [...ease.enter] }}>{grade}</motion.span>
+                  exit={{ ...hidden, transition: { duration: duration.instant } }} transition={reduced ? { duration: duration.instant } : { duration: duration.standard, ease: [...ease.enter] }}>{grade}</motion.span>
               </AnimatePresence>
             </span>
             <span className={styles.srOnly}>{`Contrast ${ratio.toFixed(2)} to 1, ${grade === "Fails" ? "fails" : `passes ${grade}`}`}</span>
@@ -528,4 +530,3 @@ export function ColorPicker({
 }
 
 export default ColorPicker;
-

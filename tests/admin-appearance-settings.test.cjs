@@ -215,13 +215,14 @@ test('current radius bounds reject new extremes in both DTOs and services while 
   const { validateSync } = require('class-validator');
   const { SaveTenantAppearanceDto } = require('../apps/api/src/modules/client/tenant-appearance-profile.dto');
   const { SaveClientChannelProfileDto } = require('../apps/api/src/modules/client/client-channel-profile.dto');
-  for (const Dto of [SaveTenantAppearanceDto, SaveClientChannelProfileDto]) {
-    const base = { smsLoginEnabled: true, passwordLoginEnabled: true, publishedWorkspaceIds: [] };
-    assert.equal(validateSync(Object.assign(new Dto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 20, adminInputRadius: null })).length, 0);
-    for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 21], ['adminButtonRadius', 3], ['adminInputRadius', 8.5]]) {
-      assert.ok(validateSync(Object.assign(new Dto(), base, { [key]: value })).some(error => error.property === key));
-    }
+  const base = { smsLoginEnabled: true, passwordLoginEnabled: true, publishedWorkspaceIds: [] };
+  assert.equal(validateSync(Object.assign(new SaveTenantAppearanceDto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 20, adminInputRadius: null })).length, 0);
+  assert.equal(validateSync(Object.assign(new SaveClientChannelProfileDto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 16, adminInputRadius: null })).length, 0);
+  for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 21], ['adminButtonRadius', 3], ['adminInputRadius', 8.5]]) {
+    assert.ok(validateSync(Object.assign(new SaveTenantAppearanceDto(), base, { [key]: value })).some(error => error.property === key));
+    assert.ok(validateSync(Object.assign(new SaveClientChannelProfileDto(), base, { [key]: value })).some(error => error.property === key));
   }
+  assert.ok(validateSync(Object.assign(new SaveClientChannelProfileDto(), base, { adminButtonRadius: 17 })).some(error => error.property === 'adminButtonRadius'));
   for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 21]]) {
     const f = fixture({ ...initial, adminCornerRadius: 40, adminContainerRadius: 24, adminInputRadius: 40 });
     assert.equal((await f.appearance.get(user))[key], f.state.appearance[key]);
@@ -234,9 +235,9 @@ test('current radius bounds reject new extremes in both DTOs and services while 
 
 test('channel radius changes and explicit clearing reach canonical appearance without copying omitted legacy radii', async () => {
   const f = fixture();
-  const saved = await f.channel.save({ adminContainerRadius: 4, adminButtonRadius: 20, adminInputRadius: null, expectedRevision: 1, publishedWorkspaceIds: [] }, user);
+  const saved = await f.channel.save({ adminContainerRadius: 4, adminButtonRadius: 16, adminInputRadius: null, expectedRevision: 1, publishedWorkspaceIds: [] }, user);
   assert.equal(saved.adminContainerRadius, 4);
-  assert.equal(saved.adminButtonRadius, 20);
+  assert.equal(saved.adminButtonRadius, 16);
   assert.equal(saved.adminInputRadius, undefined);
   for (const row of [f.state.channel, f.state.appearance]) {
     assert.equal(row.adminInputRadius, null);

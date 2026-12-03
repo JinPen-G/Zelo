@@ -14,8 +14,8 @@
         },
         {
           "path": "registry/motion-tokens.ts",
-          "sha256": "13af43b57ed38e5b72cfc06ff0ccc39b0593721f04840e73532893593cc61491",
-          "normalizedSha256": "52b6b94bb2590044f54e0ae8650611eed89ad503109e2e2d5f7efd2a9e349ef5",
+          "sha256": "882069888146c8f52435777dd5f147c465df14f24ae5b2226c127fa54808aec3",
+          "normalizedSha256": "154cbaea913e4fd3d83870c6978557483f5b8b6e4bcca4c39693a339a6b7204d",
           "matches": true
         },
         {
@@ -1653,14 +1653,14 @@
       "files": [
         {
           "path": "registry/components/color-picker/color-picker.tsx",
-          "sha256": "ec9b61a9fb2f544a83b26378701ba3d2d057866073e2ee00ae36bb7e7e5b4609",
-          "normalizedSha256": "f585acc62f0e8f809346f7e13acc1f7524f47208908cefa544e0e32c53832e1e",
+          "sha256": "aba81d3b24795cb98bb3f9701cfc1254ce2850e31df69af28b5f85a13e5e373c",
+          "normalizedSha256": "c21a440b53bc276b8dd9168f69ee00038ac0939344145055c633f3dec47a922c",
           "matches": true
         },
         {
           "path": "registry/components/color-picker/color-picker.module.css",
-          "sha256": "ae9afb1a4e3a89902be52b620db7c4fdea881b168c6375c0fd98a5b23a788298",
-          "normalizedSha256": "77e53fd130ce984ad8d0221d5402fef48c0b2a92bca4954a5849dbec1b6fadf2",
+          "sha256": "0c450094582d419972b80afa3b76220875d7145fbccabc033379b7f6b03149d8",
+          "normalizedSha256": "ed3afb0fc44580f6ce65299aaef8b5ccf6052a23bdb9e327eb92c3018de6a862",
           "matches": true
         }
       ]

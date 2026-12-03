@@ -18,7 +18,7 @@ import { useAppearanceApi } from "./client";
 import { AppearanceHeading, AppearanceSection, type AppearancePageProps } from "./appearance-adapter";
 import { useMutation, useQuery, queryOptions, useQueryClient } from "@tanstack/react-query";
 import type { SaveTenantAppearanceRequest } from "@rental-os/platform-contracts";
-import { ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
+import { ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
 import { resolveAdminCornerRadius, resolveAdminRadiusGroup, resolveAdminRadii } from "../../app/designTokens";
 import { LoadingState } from "../../components/LoadingState";
 import { WorkspacePageActions } from "../../components/workspace/WorkspaceHeader";
@@ -28,7 +28,7 @@ import { MotionSettingCard } from "./MotionSettingCard";
 
 /** The slider and preview show the same effective radius, including inherited values. */
 function AdminRadiusSlider({ name, kind, label, tooltip, legacy }: { name: string; kind: "container" | "button" | "input"; label: string; tooltip: string; legacy?: number }) {
-  const sliderMax = kind === "container" ? ADMIN_UI_CORNER_RADIUS_MAX : ADMIN_UI_CORNER_RADIUS_CONTROL_MAX;
+  const sliderMax = ADMIN_UI_CORNER_RADIUS_MAX;
   const marks: Record<number, string> = {
     [ADMIN_UI_CORNER_RADIUS_MIN]: `${ADMIN_UI_CORNER_RADIUS_MIN}px`,
     [ADMIN_UI_CORNER_RADIUS_DEFAULTS[kind]]: `${ADMIN_UI_CORNER_RADIUS_DEFAULTS[kind]}px`,
@@ -183,8 +183,8 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
           <Form<AppearanceForm> form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
             <CopilotSection id="admin-radii" title={t("管理后台圆角（分组）")} fields={[
               { key: 'adminContainerRadius', label: t('容器圆角'), value: watchContainer == null ? 'inherit' : String(watchContainer), max: ADMIN_UI_CORNER_RADIUS_MAX },
-              { key: 'adminButtonRadius', label: t('按钮圆角'), value: watchButton == null ? 'inherit' : String(watchButton), max: ADMIN_UI_CORNER_RADIUS_CONTROL_MAX },
-              { key: 'adminInputRadius', label: t('输入框圆角'), value: watchInput == null ? 'inherit' : String(watchInput), max: ADMIN_UI_CORNER_RADIUS_CONTROL_MAX },
+              { key: 'adminButtonRadius', label: t('按钮圆角'), value: watchButton == null ? 'inherit' : String(watchButton), max: ADMIN_UI_CORNER_RADIUS_MAX },
+              { key: 'adminInputRadius', label: t('输入框圆角'), value: watchInput == null ? 'inherit' : String(watchInput), max: ADMIN_UI_CORNER_RADIUS_MAX },
             ].map(field => ({ ...field, options: [
               { value: 'inherit', label: t('沿用默认') },
               ...Array.from({ length: field.max - ADMIN_UI_CORNER_RADIUS_MIN + 1 }, (_, index) => ({ value: String(index + ADMIN_UI_CORNER_RADIUS_MIN), label: `${index + ADMIN_UI_CORNER_RADIUS_MIN}px` })),
@@ -195,7 +195,7 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
               <Typography.Paragraph type="secondary" className="text-meta" style={{ marginBottom: 12 }}>
                 {t("默认：容器 12px，按钮和输入框 8px。头像、圆形图标和开关保留原形。")}
               </Typography.Paragraph>
-              {[profile.data.adminContainerRadius, profile.data.adminButtonRadius, profile.data.adminInputRadius, profile.data.adminCornerRadius].some((value, index) => value != null && value !== resolveAdminCornerRadius(value, index === 1 || index === 2 ? ADMIN_UI_CORNER_RADIUS_CONTROL_MAX : ADMIN_UI_CORNER_RADIUS_MAX)) && <Typography.Paragraph type="secondary" className="text-meta" style={{ marginBottom: 12 }}>
+              {[profile.data.adminContainerRadius, profile.data.adminButtonRadius, profile.data.adminInputRadius, profile.data.adminCornerRadius].some((value) => value != null && value !== resolveAdminCornerRadius(value, ADMIN_UI_CORNER_RADIUS_MAX)) && <Typography.Paragraph type="secondary" className="text-meta" style={{ marginBottom: 12 }}>
                 {t("旧配置超出当前范围，已按上限预览；点击保存后才更新本页设置。")}
               </Typography.Paragraph>}
               <Row gutter={[16, 0]}>

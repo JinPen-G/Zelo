@@ -1,10 +1,10 @@
 import type { SaveTenantAppearanceRequest } from "@rental-os/platform-contracts";
-import { ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
+import { ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
 import { IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from "class-validator";
 
 /**
  * 品牌与外观（管理后台 UI 身份）保存 DTO（从客户端渠道拆出）。
- * expectedRevision 乐观并发；DTO 与服务层共用普通圆角范围，显式 null 清除覆盖。
+ * expectedRevision 乐观并发；DTO 与服务层共用普通圆角范围（4–20px），显式 null 清除覆盖。
  */
 export class SaveTenantAppearanceDto implements SaveTenantAppearanceRequest {
   @IsOptional() @IsInt() @Min(0)
@@ -30,9 +30,9 @@ export class SaveTenantAppearanceDto implements SaveTenantAppearanceRequest {
   @IsOptional() @IsInt() @Min(ADMIN_UI_CORNER_RADIUS_MIN) @Max(ADMIN_UI_CORNER_RADIUS_MAX)
   adminContainerRadius?: number | null;
 
-  @IsOptional() @IsInt() @Min(ADMIN_UI_CORNER_RADIUS_MIN) @Max(ADMIN_UI_CORNER_RADIUS_CONTROL_MAX)
+  @IsOptional() @IsInt() @Min(ADMIN_UI_CORNER_RADIUS_MIN) @Max(ADMIN_UI_CORNER_RADIUS_MAX)
   adminButtonRadius?: number | null;
 
-  @IsOptional() @IsInt() @Min(ADMIN_UI_CORNER_RADIUS_MIN) @Max(ADMIN_UI_CORNER_RADIUS_CONTROL_MAX)
+  @IsOptional() @IsInt() @Min(ADMIN_UI_CORNER_RADIUS_MIN) @Max(ADMIN_UI_CORNER_RADIUS_MAX)
   adminInputRadius?: number | null;
 }

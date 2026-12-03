@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Optional } from "@nestjs/common";
-import { ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
+import { ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
 import type { SaveTenantAppearanceRequest, SystemUserRow, TenantAppearanceProfile } from "@rental-os/platform-contracts";
 import { PLATFORM_APPEARANCE_DATA_STORE, LEGACY_TENANT_APPEARANCE_READER,
   type PlatformAppearanceDataStore, type LegacyTenantAppearanceReader } from "../platform/platform-appearance-data-store";
@@ -100,8 +100,8 @@ export class TenantAppearanceProfileService {
       ...(input.themeColor !== undefined ? { themeColor: normalizeThemeColor(input.themeColor) } : {}),
       ...(input.adminCornerRadius !== undefined ? { adminCornerRadius: normalizeRadius(input.adminCornerRadius, ADMIN_UI_CORNER_RADIUS_MAX) } : {}),
       ...(input.adminContainerRadius !== undefined ? { adminContainerRadius: normalizeRadius(input.adminContainerRadius, ADMIN_UI_CORNER_RADIUS_MAX) } : {}),
-      ...(input.adminButtonRadius !== undefined ? { adminButtonRadius: normalizeRadius(input.adminButtonRadius, ADMIN_UI_CORNER_RADIUS_CONTROL_MAX) } : {}),
-      ...(input.adminInputRadius !== undefined ? { adminInputRadius: normalizeRadius(input.adminInputRadius, ADMIN_UI_CORNER_RADIUS_CONTROL_MAX) } : {})
+      ...(input.adminButtonRadius !== undefined ? { adminButtonRadius: normalizeRadius(input.adminButtonRadius, ADMIN_UI_CORNER_RADIUS_MAX) } : {}),
+      ...(input.adminInputRadius !== undefined ? { adminInputRadius: normalizeRadius(input.adminInputRadius, ADMIN_UI_CORNER_RADIUS_MAX) } : {})
     };
     try {
       if (existing) {

@@ -4,7 +4,7 @@
  * 页面只使用语义层级，不在组件里重新决定字号和字重。Ant Design 的基础
  * token 由 theme.tsx 消费，自定义 CSS 通过同一份 token 注入 CSS 变量。
  */
-import { ADMIN_UI_CORNER_RADIUS_DEFAULT, ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
+import { ADMIN_UI_CORNER_RADIUS_DEFAULT, ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
 
 export const ADMIN_FONT_FAMILY =
   "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif";
@@ -171,7 +171,8 @@ function legacyContainerRadius(unified: number) {
  * 此处只解析显示，不更新服务端或缓存中的历史配置。
  */
 export function resolveAdminRadiusGroup(value: number | null | undefined, legacy: number | null | undefined, kind: "container" | "button" | "input") {
-  const max = kind === "container" ? ADMIN_UI_CORNER_RADIUS_MAX : ADMIN_UI_CORNER_RADIUS_CONTROL_MAX;
+  // 公共外观三组（容器/按钮/输入框）均支持 4–20px，与平台外观接口上限对齐。
+  const max = ADMIN_UI_CORNER_RADIUS_MAX;
   if (Number.isInteger(value)) return resolveAdminCornerRadius(value, max);
   if (!Number.isInteger(legacy)) return ADMIN_DEFAULT_RADII[kind];
   const base = resolveAdminCornerRadius(legacy, max);
