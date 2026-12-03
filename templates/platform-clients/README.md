@@ -1,6 +1,6 @@
 # 按需选择的客户端模板
 
-客户网站、员工门店 Web、微信客户和微信员工是四个独立入口；选择一个端不启用其他端，零 Core 底座不加载这些模板。公共合同来自 `@rental-os/platform-client-contracts`，Web 外壳来自 `@rental-os/platform-client-web`，微信使用原生 App/Page/WXML/WXSS。租赁页面、API、授权和业务规则继续位于独立 Rental 仓库。
+客户网站、员工门店 Web、微信客户和微信员工是四个独立入口；选择一个端不启用其他端，零 Core 底座不加载这些模板。公共合同来自 `@rental-os/platform-client-contracts`，Web 外壳来自 `@rental-os/platform-client-web`，微信使用原生 App/Page/WXML/WXSS。当前 Rental 开发位于本仓 `packages/rental-core`；下述历史单端组合仍消费其明确固定的独立来源，不随同仓开发版自动替换。
 
 本目录已接入正式 Rental 贡献工厂，提供运输、凭据槽及生命周期适配。普通页面、动作和原收据分别消费原服务当前门禁；缺宿主设置或原权威时保持不可用。客户和员工 Web 已取得下文固定组合的完整代表链及当前 401 注销证据；后继后台寿命修复另列离线边界，微信已完成指定测试号的原生页面及基本交互验证，业务链和真机仍未验，不能据此宣称 A03 完成。
 
@@ -32,6 +32,8 @@ npm run prepare:client -- --surface customer-web --client-commit <客户端完�
 将 `--plan` 改为 `--out D:/clients/customer-web` 才写出源码。父目录须已存在，目标目录须不存在；既有目录或链接明确拒绝覆盖。`--surface` 只接受表中四个入口中的一个，其他三个端不会加入输出 workspace 或锁。原公共主题包声明的依赖仍按其正式锁保留；这不启用管理员登录、其他客户端或服务端。
 
 默认公共底座源码来自同一个 `--client-commit`。显式装配另一固定底座时，同时指定 `--platform-repo <Zelo目录> --platform-commit <底座完整SHA>`；准备器只叠加本客户端拥有的包与锁条目，其他公共包仍来自所选底座。Rental SHA、包版本和贡献出口必须与模板已固定来源一致，不能传入浮动分支或同版本的其他提交。该操作仅准备客户端源码，不核定远端 API 的安装、兼容、权限或业务就绪。
+
+底座采用同仓布局时，准备器先核根锁、同仓 Rental 元数据与链接，再投影不含业务的公共客户端闭包，最后加入本模板已登记的 Rental 固定来源。`client.workspace.json` 记录被排除的同仓 Core 元数据摘要；CRM、其他宿主及未选客户端不会混入。原外部依赖版本、下载地址与完整性摘要保持，公共闭包若隐式要求 Rental 或来源不符仍拒绝。
 
 输出的 `client.workspace.json` 登记底座、客户端、Rental 完整 SHA、所选 workspace 和原锁摘要。然后在**输出目录**显式执行 `npm ci --ignore-scripts --no-audit --no-fund` 与 `npm run build`；后者只构建三个公共合同、核所选外壳/接线/入口类型并构建该端，不执行全仓构建、Prisma 或 Core 服务端脚本。配置本端 `connection.ts` 后重新构建，产物位于本端的 `dist/`。取消准备或写出失败时只清理本次创建且字节未变的文件；清理受阻会明确报告原位置，不覆盖并发改动。
 

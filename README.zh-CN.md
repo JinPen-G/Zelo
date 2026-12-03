@@ -128,6 +128,26 @@ flowchart TD
 
 环境要求：**Node.js >= 22.12**（推荐 22 LTS）· **npm** · **MySQL 8.4**（或 Docker Compose）。
 
+### 同仓开发 Rental 与 CRM
+
+底座与两个 Core 在这个 Git 仓库统一开发。`packages/platform-*` 是底座，`packages/rental-core`、`packages/crm-core` 是业务包；`apps/rental-api` 提供原宿主，`apps/crm-api` / `apps/crm-admin` 显式装配双 Core。独立业务版本、迁移、权限与包协议继续保留。原独立仓保留历史，不需要另建源码副本。
+
+在根目录的本地 `.env.development.local` 配置 `DATABASE_URL`（本机 MySQL）、原 `AUTH_TOKEN_SECRET` 与必要的 `INTEGRATION_SECRET_KEY`。已有数据库必须保留原密钥和数据，不重新 seed：
+
+```bash
+npm ci
+npm run dev:prepare
+npm run dev:migration-status
+# 只有已核备份并明确要前进数据库时，才执行 npm run dev:migrate
+npm run dev
+```
+
+后台默认 **http://127.0.0.1:5175**，API 默认 **http://127.0.0.1:3000**，仅监听本机。`dev` 读取当前仓库源码：底座和 Core 页面由 Vite 热更新；合同、后端源码、对应 tsconfig、包版本或迁移变更通过原编译与完整包校验后重启。合同保留当前树的 CJS 构建次序，不从其他工作树读取产物。`dev:admin`、`dev:api` 可分别启动。根依赖或开发启动配置改变后，重新安装锁定依赖并重启 `dev`。启动不迁移、不初始化、不设置演示密码。开发准备记录位于忽略的 `output/development/workspace.json`，记录实际源码根、基础提交、源码与包摘要和版本；它不是发行证明。生产构建仍使用固定完整包，不采用源码开发模式。
+
+`packages/` 保存纳入本仓开发的源码；从 GitHub 安装第三方 Core 则进入管理员指定的包安装根，安装器按 `<Core ID>-<版本>-<SHA256>` 隔离保存，通过部署锁装配，不覆盖 `packages/` 中的开发源码。安装目录可以位于同一 Zelo 项目目录内，但属于运行材料，不提交到 Git；不能在安装产物中直接改业务源码。需要接管第三方 Core 开发时，另行保留许可和固定来源迁入 workspace，再构建、验收及发布新版本。
+
+原 Rental 兼容 AI 副本位于 `packages/rental-legacy-ai-*`，不会覆盖当前公共 AI 包。普通双 Core 开发默认不启用 AI。第三方 Core 仍可独立发布，通过原接入合同安装；同仓不允许 Core 重建外壳、主题、按钮颜色、Auth 或 Router，参见[后台 UI 与 token 规范](packages/platform-admin/src/core/README.md#ui-与-token-接入)。
+
 ### 启动零 Core 纯净底座
 
 先在本地 MySQL 建一个独占空库（库名需匹配 `zelo_platform_*`），在当前终端设置 `ZELO_PLATFORM_DATABASE_URL`、`AUTH_TOKEN_SECRET`（≥32 字节）与 `SEED_PLATFORM_PASSWORD`（≥8 位含字母和数字）：
@@ -137,7 +157,7 @@ git clone https://github.com/JinPen-G/Zelo.git && cd Zelo
 npm ci
 npm run db:generate && npm run build
 npm run db:migrate:deploy && npm run db:initialize
-npm run dev
+npm run dev:platform
 ```
 
 启动后访问公共后台 **`http://127.0.0.1:5176`**（API 默认 `:3091`，可用 `ZELO_PLATFORM_WEB_PORT` / `ZELO_PLATFORM_API_PORT` 覆盖），用 `platform / admin` 登录后即可管理租户、权限、集成与 `/platform/core-packages`。

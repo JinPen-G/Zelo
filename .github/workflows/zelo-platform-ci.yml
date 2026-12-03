@@ -21,6 +21,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  source-workspace:
+    name: 同仓 Rental 与 CRM 源码构建
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+      - name: 安装本提交锁并准备同仓双 Core
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run dev:check
+          npm run dev:prepare
+      - name: 核实际双 Core 后台与正式包构建
+        env:
+          CRM_PROCESS_ENV: '1'
+          API_PROXY_TARGET: http://127.0.0.1:3000
+        run: |
+          export CORE_DEPLOYMENT_LOCK="$GITHUB_WORKSPACE/apps/rental-api/prisma-development/core.deployment.lock.json"
+          node node_modules/typescript/bin/tsc -p apps/crm-admin/tsconfig.rental-collaboration.json --noEmit
+          node node_modules/vite/bin/vite.js build apps/crm-admin --config apps/crm-admin/vite.config.ts --configLoader runner --mode rental-collaboration
+
   platform:
     name: ${{ matrix.profile }}
     runs-on: ubuntu-24.04
@@ -81,18 +104,14 @@ jobs:
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$CI_DIR"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          # Check the public Git tree as well as the archive; export-ignore alone
-          # does not keep maintainer originals out of a public checkout.
+          # Business workspaces are public source in the monorepo. Maintainer
+          # originals stay private; the zero-Core archive is checked separately.
           tracked_private=$(git ls-tree -r --name-only "$GITHUB_SHA" -- \
             docs assets .impeccable apps/deepseek-harness-clone apps/deepseek-harness-original \
             apps/primefold-clone apps/website apps/website-next \
-            apps/api apps/admin apps/rental-api apps/rental-admin \
-            apps/example-multi-core-api apps/example-multi-core-admin \
-            apps/tenant-website apps/enterprise-portal apps/miniprogram apps/staff-miniprogram \
-            packages/rental-core packages/rental-mcp-host packages/rental-ai-adapters \
-            packages/shared packages/web-client)
+            apps/api apps/admin)
           if [[ -n "$tracked_private" ]]; then
-            echo '公开源码仍追踪维护者原稿、参考镜像或已迁出的业务副本' >&2
+            echo '公开源码仍追踪私有资料、维护者原稿或参考镜像' >&2
             exit 1
           fi
           node --input-type=module <<'NODE'
@@ -122,7 +141,7 @@ jobs:
             const extra = files.filter(file => !declared.has(file) && !/^(?:test|tests)\//u.test(file));
             assert.equal(extra.length, 0, `${name} 仍追踪非公共源码：${extra.slice(0, 12).join(', ')}`);
           }
-          console.log('公开 Git 树的业务退场与三份 AI 源码清单通过');
+          console.log('公开 Git 树的私有材料隔离与三份 AI 源码清单通过');
           NODE
           if [[ "$CI_PROFILE" == platform ]]; then
             npm ci --workspace @rental-os/core-contracts --include-workspace-root --ignore-scripts \
@@ -145,7 +164,7 @@ jobs:
             )
           fi
           tar -tzf "$task/platform.tgz" > "$task/archive.list"
-          if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|website|website-next)|packages/(rental-core|rental-mcp-host|shared))(/|$)' "$task/archive.list"; then
+          if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|shared|web-client))(/|$)' "$task/archive.list"; then
             echo '底座归档含私有资料或业务实现' >&2
             exit 1
           fi
