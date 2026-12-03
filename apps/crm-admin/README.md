@@ -40,7 +40,7 @@ npm run dev -w @rental-os/crm-admin
 
 从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent 页面、持续执行和对应宿主能力属于后续实现范围。
 
-线索详情可进入活动、附件和待办；转化预览展示完整未完待办去向、原截止和提醒时间，并提供原活动/附件入口。转化后新的销售记录在目标对象处理，明确保留的原待办仍可完成或取消。实际页面入口与权限来自当前所选 Core 包，不以源码版本代替已安装版本。Core UI 按[正式接入规范](https://github.com/JinPen-G/Zelo/blob/cc16804f8c167f8cece379c3ea1a1d32a2eed596/packages/platform-admin/src/core/README.md#ui-与-token-接入)消费公共适配，不复制或覆盖 Shell、按钮、主题及全局 token。
+线索详情可进入活动、附件和待办；转化预览展示完整未完待办去向、原截止和提醒时间，并提供原活动/附件入口。标无效、分配、恢复和退公海也逐项处理未完待办，转派须由服务端核定接收人的当前权限。转化后新的销售记录在目标对象处理，明确保留的原待办仍可完成或取消。实际页面入口与权限来自当前所选 Core 包，不以源码版本代替已安装版本。Core UI 直接遵循本仓[公共组件规范](../../packages/platform-admin/AGENTS.md)、[UI/token 接入](../../packages/platform-admin/src/core/README.md#ui-与-token-接入)与[后台职责边界](../../packages/core-contracts/README.md#后台接入的职责边界)，本包不另立 UI 规范。
 
 ## 验证入口
 

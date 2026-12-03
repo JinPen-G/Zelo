@@ -9,7 +9,8 @@ import { ActionButton, Alert, Button, ConfirmAction, DataTableText, Form, FormSe
 import { CRM_CORE_ID, CrmIdSchema, AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema,
   CrmCustomerAccessCandidatesSchema, CrmLeadHistorySchema, CrmLeadOptionsSchema, CrmLeadPageSchema,
   CrmLeadPoolPageSchema, CrmLeadSchema, CrmLeadContactPointPageSchema, FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema,
-  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, type CrmLead, type CrmLeadPoolEntry, type CrmLeadVersion } from "@rental-os/crm-core/contracts";
+  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskPageSchema, CrmLeadTaskDispositionPlanSchema,
+  type CrmLead, type CrmLeadPoolEntry, type CrmLeadVersion, type CrmLeadTask, type CrmLeadTaskDisposition } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 import { LeadOperationNotice, useLeadOperation } from "./lead-operation";
 import type { z } from "zod";
@@ -152,12 +153,45 @@ function LeadEditor() {
 }
 type Mode = "follow" | "invalidate" | "assign" | "return-pool" | "restore";
 type DecisionFields = { reason: string; ownerId: string; engagementKind: "phone" | "email" | "meeting" | "other"; occurredAt: string; summary: string;
-  qualification: "engagement" | "contact"; pointId: string; channel: "email" | "call" | "sms" };
+  qualification: "engagement" | "contact"; pointId: string; channel: "email" | "call" | "sms";
+  tasks?: Record<string, { action: CrmLeadTaskDisposition["action"]; reason: string }> };
 function LeadDecision({ lead, options, mode, operation, onCancel }: { lead: CrmLead; options: Options; mode: Mode;
   operation: ReturnType<typeof useLeadOperation>; onCancel(): void }) {
+  const host = useCorePageHost(), { user } = useAdminSession();
   const { request, queryKey } = useCoreRequest(), text = useText(), [form] = Form.useForm<DecisionFields>();
   const [search, setSearch] = useState(""), [after, setAfter] = useState<string>();
   const [pointOffset, setPointOffset] = useState(0), qualification = Form.useWatch("qualification", form);
+  const ownerId = Form.useWatch("ownerId", form);
+  const can = (action: string) => host.canAccess(CRM_CORE_ID, [{ resource: "task", action }]);
+  const readTasks = mode !== "follow" && lead.ownerId === user?.id && Boolean(options.leadTasksAvailable) && can("read");
+  const pendingTasks = useQuery({ queryKey: [...queryKey, "lead-decision-tasks", lead.id, lead.revision], enabled: readTasks && !operation.locked,
+    retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const rows: CrmLeadTask[] = [], seen = new Set<string>();
+      let after: z.infer<typeof CrmLeadTaskPageSchema>["next"];
+      do {
+        const result = CrmLeadTaskPageSchema.parse(await request(`/leads/${encodeURIComponent(lead.id)}/tasks/query`,
+          { method: "post", data: { state: "pending", after, limit: 50 }, signal }));
+        for (const row of result.rows) {
+          if (row.leadId !== lead.id || row.assigneeId !== user?.id || row.state !== "pending" || seen.has(row.id))
+            throw Error("CRM lead task plan scope or cursor mismatch");
+          seen.add(row.id); rows.push(row);
+        }
+        if (rows.length > CRM_MAX_PENDING_LEAD_TASKS || result.next && (!result.rows.length || rows.length >= CRM_MAX_PENDING_LEAD_TASKS))
+          throw Error("CRM lead task plan is incomplete");
+        after = result.next;
+      } while (after);
+      return rows;
+    } });
+  const tasks = readTasks && !pendingTasks.error ? pendingTasks.data : undefined;
+  const nextOwner = mode === "assign" || mode === "restore" ? ownerId === "pool" ? null : ownerId
+    : mode === "return-pool" ? null : lead.ownerId;
+  const taskChoices = [
+    ...(nextOwner && nextOwner === lead.ownerId ? [{ value: "retain", label: text("保留给当前负责人", "Keep with the current owner") }] : []),
+    ...(nextOwner && nextOwner !== lead.ownerId ? [{ value: "transfer", label: text("转派给新负责人", "Reassign to the new owner") }] : []),
+    { value: "complete", label: text("实际完成", "Completed") }, { value: "cancel", label: text("取消", "Cancel") }
+  ];
+  const taskReadBlocked = readTasks && (pendingTasks.isPending || pendingTasks.isFetching || Boolean(pendingTasks.error));
+  const taskWriteBlocked = Boolean(tasks?.length) && (!options.leadTaskDispositionAvailable || !can("process"));
   const byContact = mode === "follow" && qualification === "contact";
   const selectedPointId = Form.useWatch("pointId", form);
   const points = useQuery({ queryKey: [...queryKey, "lead-follow-points", lead.id, pointOffset], enabled: byContact && Boolean(options.contactPointsAvailable),
@@ -173,20 +207,26 @@ function LeadDecision({ lead, options, mode, operation, onCancel }: { lead: CrmL
   const members = useQuery({ queryKey: [...queryKey, "lead-members", lead.id, search, after], enabled: mode === "assign" || mode === "restore",
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmCustomerAccessCandidatesSchema.parse(
       await request(`/leads/${encodeURIComponent(lead.id)}/candidates`, { method: "post", data: { search, after, limit: 50 }, signal })) });
-  const choices = members.data?.rows.map(row => ({ value: row.memberId, label: row.displayName })) ?? [];
+  const choices = !members.error ? members.data?.rows.map(row => ({ value: row.memberId, label: row.displayName })) ?? [] : [];
   if (mode === "restore" && options.returnPool) choices.unshift({ value: "pool", label: text("线索公海", "Lead pool") });
-  const unavailable = operation.locked || byContact && (!options.contactPointsAvailable || points.isPending || points.isFetching || Boolean(points.error));
-  const editor = useCoreForm({ form, permissions: [...permissions(mode), ...(byContact ? [{ resource: "lead-contact-point", action: "read" }] : [])], disabled: unavailable, onSave: values => {
+  const unavailable = operation.locked || taskReadBlocked || taskWriteBlocked
+    || (mode === "assign" || mode === "restore") && (members.isPending || members.isFetching || Boolean(members.error))
+    || byContact && (!options.contactPointsAvailable || points.isPending || points.isFetching || Boolean(points.error));
+  const editor = useCoreForm({ form, permissions: [...permissions(mode), ...(byContact ? [{ resource: "lead-contact-point", action: "read" }] : []),
+    ...(tasks?.length ? [{ resource: "task", action: "read" }, { resource: "task", action: "process" }] : [])], disabled: unavailable, onSave: values => {
     if (unavailable) throw Error("CRM lead decision unavailable");
+    const taskPlan = CrmLeadTaskDispositionPlanSchema.parse((tasks ?? []).map(row => ({ taskId: row.id, expectedRevision: row.revision,
+      action: values.tasks?.[row.id]?.action, reason: values.tasks?.[row.id]?.reason })));
+    if (taskPlan.some(entry => !taskChoices.some(choice => choice.value === entry.action))) throw Error("CRM lead task destination changed");
     const resultAction = mode === "follow" ? "following" : mode === "invalidate" ? "invalidated" : mode === "assign" ? "assigned" : mode === "restore" ? "restored" : "returned";
     return operation.dispatch(`/leads/${encodeURIComponent(lead.id)}/${mode}`, resultAction, operationId => {
       const base = { operationId, expectedRevision: lead.revision };
       if (mode === "follow") return FollowCrmLeadSchema.parse({ ...base, ...(byContact ? { contactPath: { pointId: values.pointId, channel: values.channel } }
         : { engagement: { kind: values.engagementKind, occurredAt: taskTimeFromZone(values.occurredAt, options.timeZone), summary: values.summary } }) });
-      if (mode === "invalidate") return InvalidateCrmLeadSchema.parse({ ...base, reason: values.reason });
-      if (mode === "assign") return AssignCrmLeadSchema.parse({ ...base, reason: values.reason, ownerId: values.ownerId });
-      if (mode === "restore") return RestoreCrmLeadSchema.parse({ ...base, reason: values.reason, ownerId: values.ownerId === "pool" ? null : values.ownerId });
-      return ReturnCrmLeadToPoolSchema.parse({ ...base, reason: values.reason });
+      if (mode === "invalidate") return InvalidateCrmLeadSchema.parse({ ...base, reason: values.reason, taskPlan });
+      if (mode === "assign") return AssignCrmLeadSchema.parse({ ...base, reason: values.reason, ownerId: values.ownerId, taskPlan });
+      if (mode === "restore") return RestoreCrmLeadSchema.parse({ ...base, reason: values.reason, ownerId: values.ownerId === "pool" ? null : values.ownerId, taskPlan });
+      return ReturnCrmLeadToPoolSchema.parse({ ...base, reason: values.reason, taskPlan });
     });
   } });
   return <Form form={form} layout="vertical" initialValues={{ qualification: "engagement", engagementKind: "meeting", occurredAt: taskWallTime(new Date().toISOString(), options.timeZone) }} {...editor.formProps}>
@@ -214,11 +254,32 @@ function LeadDecision({ lead, options, mode, operation, onCancel }: { lead: CrmL
       {(mode === "assign" || mode === "restore") && <>
         <Input value={search} maxLength={80} disabled={editor.busy} placeholder={text("查找接收人姓名", "Find recipient by name")} aria-label={text("接收人查询", "Recipient search")}
           onChange={event => { setSearch(event.target.value); setAfter(undefined); }} />
-        <Form.Item name="ownerId" label={text("有效接收人", "Eligible recipient")} rules={[{ required: true }]}><Select options={choices} disabled={editor.busy || Boolean(members.error)} /></Form.Item>
+        <Form.Item name="ownerId" label={text("线索接收人", "Lead recipient")} rules={[{ required: true }]}><Select options={choices} disabled={editor.busy || Boolean(members.error)}
+          onChange={() => form.setFieldValue("tasks", {})} /></Form.Item>
         {members.error && <Alert type="error" title={text("接收人暂不可读，请重新查询", "Recipient list is unavailable")} />}
         {members.data?.next && <Button disabled={editor.busy} onClick={() => setAfter(members.data?.next)}>{text("下一批", "Next members")}</Button>}
         {after && <Button disabled={editor.busy} onClick={() => setAfter(undefined)}>{text("首批成员", "First members")}</Button>}
       </>}
+      {readTasks && <FormSection title={text("未完待办方案", "Pending task plan")}>
+        <ActionButton label={text("重新读取待办", "Reload tasks")} disabled={editor.busy || operation.locked} onAction={async () => {
+          const result = await pendingTasks.refetch(); if (result.error) throw result.error; form.setFieldValue("tasks", {});
+        }} />
+        {taskWriteBlocked && <Alert type="warning" title={text("当前不能提交待办方案，请先合法处置待办或核定处理权限。", "Resolve the tasks through an authorized action or confirm task processing access first.")} />}
+        <QueryState loading={pendingTasks.isPending || pendingTasks.isFetching} error={pendingTasks.error}
+          onRetry={async () => { const result = await pendingTasks.refetch(); if (result.error) throw result.error; form.setFieldValue("tasks", {}); }}>
+          {tasks && !pendingTasks.isFetching && (tasks.length ? <>
+            <Alert type="info" title={text("每项须明确去向和依据。转派接收人还须有待办读取与处理权限；截止和提醒时间保持原值。", "Choose a destination and evidence for every task. A recipient must have task read and processing access; deadlines and reminders are preserved.")} />
+            <Table<CrmLeadTask> rowKey="id" pagination={false} dataSource={tasks} columns={[
+              { title: text("原待办与时间", "Original task and schedule"), render: (_, row) => <DataTableText primary={row.title}
+                secondary={`${text("截止", "Due")}: ${taskWallTime(row.dueAt, options.timeZone).replace("T", " ")}${row.remindAt ? ` · ${text("提醒", "Reminder")}: ${taskWallTime(row.remindAt, options.timeZone).replace("T", " ")}` : ""}`} /> },
+              { title: text("明确去向", "Destination"), render: (_, row) => <Form.Item noStyle name={["tasks", row.id, "action"]} rules={[{ required: true }]}>
+                <Select options={taskChoices} disabled={editor.busy || operation.locked || taskWriteBlocked} /></Form.Item> },
+              { title: text("处置依据", "Evidence"), render: (_, row) => <Form.Item noStyle name={["tasks", row.id, "reason"]}
+                rules={[{ required: true, whitespace: true, max: 240 }]}><Input maxLength={240} disabled={editor.busy || operation.locked || taskWriteBlocked} /></Form.Item> }
+            ]} />
+          </> : <Alert type="info" title={text("当前没有未完待办。提交时仍会核对最新集合。", "There are no pending tasks. The current set will be checked again on submission.")} />)}
+        </QueryState>
+      </FormSection>}
       <SaveButton label={text("确认操作", "Confirm decision")} form={form} onSave={editor.submit} disabled={unavailable || editor.busy} />
       <ConfirmAction label={text("取消填写", "Cancel editing")} prompt={text("放弃当前未保存的填写？", "Discard the unsaved decision?")} disabled={editor.busy || operation.busy}
         onConfirm={async () => onCancel()} />

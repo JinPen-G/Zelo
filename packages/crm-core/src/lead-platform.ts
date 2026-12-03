@@ -48,7 +48,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         contactPointsAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.21" })
           && hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")),
         leadTasksAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.23" })),
-        leadTaskDispositionAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.24" })) };
+        leadTaskDispositionAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.24" })),
+        readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read") };
     };
     const permissions = (user: SystemUserRow) => {
       if (!effective(user, "read")) return false;

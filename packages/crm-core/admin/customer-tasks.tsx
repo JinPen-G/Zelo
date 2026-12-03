@@ -55,7 +55,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const isLead = objectType === "lead";
   const actionName = (action: Receipt["action"]) => action === "created" ? text("建立", "Created")
     : action === "rescheduled" ? text("改期", "Rescheduled") : action === "transferred" ? text("交接", "Transferred")
-    : action === "retained" ? text("转化后保留", "Retained after conversion")
+    : action === "reassigned" ? text("转派", "Reassigned") : action === "retained" ? text("保留", "Retained")
     : action === "completed" ? text("完成", "Completed") : text("取消", "Cancelled");
   const inScope = (row: Task | Receipt) => isLead ? "leadId" in row && row.leadId === parentId : "customerId" in row && row.customerId === parentId;
   const receiptSchema = isLead ? CrmLeadTaskReceiptSchema : CrmCustomerTaskReceiptSchema;

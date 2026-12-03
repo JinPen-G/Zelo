@@ -50,8 +50,13 @@ export class CrmLeadService {
   read(principal: CorePrincipal, id: string) { return this.run(principal, "read", unit => this.current(unit, id)); }
   history(principal: CorePrincipal, id: string, input: unknown) {
     const { before, limit } = CrmLeadHistoryQuerySchema.parse(input);
-    return this.run(principal, "read", async unit => {
-      await this.current(unit, id); const found = await unit.history(id, before, limit + 1), entries = found.slice(0, limit);
+    return this.run(principal, "read", async (unit, access) => {
+      const lead = await this.current(unit, id), found = await unit.history(id, before, limit + 1);
+      // 线索租户读权不包含待办方案的处置依据；沿当前主关联负责人和待办读权投影。
+      const entries = found.slice(0, limit).map(version => {
+        if (lead.ownerId === access.userId && access.readTaskHistory) return version;
+        const { taskPlan: _privatePlan, ...visible } = version; return visible;
+      });
       return { entries, next: found.length > limit ? entries.at(-1)?.lead.revision : undefined };
     });
   }
@@ -95,7 +100,10 @@ export class CrmLeadService {
     operation: CrmLeadOperation, action: CrmLeadReceipt["action"], command: C,
     resolve: (unit: CrmLeadUnit, access: CrmLeadAccess, current: CrmLead, now: string) => Promise<{ lead: CrmLead; reason?: string }>,
     contactPath?: CrmLeadRequest["contactPath"]) {
-    CrmIdSchema.parse(id); const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, `lead.${action}`, id, command]);
+    // 空方案不改变升级前请求的指纹，原编号仍可核回已经完成的无待办操作。
+    const { taskPlan, ...legacyCommand } = command;
+    CrmIdSchema.parse(id); const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, `lead.${action}`, id,
+      taskPlan?.length ? command : legacyCommand]);
     return this.run(principal, operation, async (unit, access) => {
       const previous = await this.previous(unit, principal, command.operationId, fingerprint); if (previous) return previous;
       const current = await this.current(unit, id);
@@ -118,8 +126,10 @@ export class CrmLeadService {
     if (!plan.length) throw new CrmError("state_conflict", "请为全部未完待办明确选择保留、转派、完成或取消");
     if (current.ownerId !== principal.subjectId || !unit.tasks)
       throw new CrmError("not_found", "当前待办方案须由原线索负责人按本人范围处理");
-    const receiver = plan.some(entry => entry.action === "transfer") ? next.ownerId : undefined;
-    if (receiver === null) throw new CrmError("state_conflict", "未分配线索不能接收未完待办");
+    const transferring = plan.some(entry => entry.action === "transfer");
+    if (transferring && (!next.ownerId || next.ownerId === current.ownerId))
+      throw new CrmError("state_conflict", "转派待办须选择不同且已获权的新负责人");
+    const receiver = transferring ? next.ownerId! : undefined;
     const tasks = unit.tasks(current.id, receiver), count = await tasks.pendingCount();
     const rows = await tasks.list(CrmLeadTaskQuerySchema.parse({ state: "pending" }), CRM_MAX_PENDING_LEAD_TASKS + 1);
     if (count > CRM_MAX_PENDING_LEAD_TASKS || rows.length !== count || plan.length !== count || new Set(plan.map(entry => entry.taskId)).size !== count)

@@ -272,7 +272,7 @@ function Page({ leadId }: { leadId: string }) {
     const value = CrmLeadSchema.parse(await request(`/leads/${encodeURIComponent(leadId)}`, { signal })); if (value.id !== leadId) throw Error("CRM conversion lead mismatch"); return value;
   } });
   const options = useQuery({ queryKey: [...queryKey, "lead-options"], enabled: enabled && lead.data?.state !== "converted", retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false },
-    queryFn: async ({ signal }) => CrmLeadOptionsSchema.parse(await request("/leads/options", { signal })) });
+    queryFn: async ({ signal }) => CrmLeadOptionsSchema.parse(await request("/lead-options", { signal })) });
   const mapping = useQuery({ queryKey: [...queryKey, "lead-conversion", leadId], enabled: enabled && lead.data?.state === "converted" && !lead.error && !lead.isFetching,
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const result = CrmLeadConversionLookupSchema.parse(await request(`/leads/${encodeURIComponent(leadId)}/conversion`, { signal }));

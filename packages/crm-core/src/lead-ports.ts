@@ -17,7 +17,7 @@ export type CrmLeadRequest = { principal: CorePrincipal; action: CrmLeadOperatio
   attachment?: { action: "read" | "upload" | "download" | "detach" } };
 export type CrmLeadAccess = { tenantId: string; userId: string; readTenant: boolean; assignTenant: boolean;
   assign: boolean; readPool: boolean; claim: boolean; returnPool: boolean; contactPointsAvailable?: boolean; leadTasksAvailable?: boolean;
-  leadTaskDispositionAvailable?: boolean };
+  leadTaskDispositionAvailable?: boolean; readTaskHistory?: boolean };
 export type CrmOriginalLead = { actorId: string; fingerprint: string; receipt: CrmLeadReceipt };
 export interface CrmLeadUnit {
   conversion?: CrmLeadConversionParticipant;

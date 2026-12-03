@@ -223,5 +223,5 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       throw new CrmError("denied", "线索提交前接收资格已变化");
     await unit.conversion?.revalidate();
     await access.revalidate(); return result;
-  }, { isolationLevel: "ReadCommitted", ...(request.conversion ? { timeout: 30_000 } : {}) }) };
+  }, { isolationLevel: "ReadCommitted", ...(request.conversion || request.taskDisposition ? { timeout: 30_000 } : {}) }) };
 }
