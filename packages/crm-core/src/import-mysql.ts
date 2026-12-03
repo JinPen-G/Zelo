@@ -12,7 +12,9 @@ export class MysqlCrmImportRepository<Tx extends CoreHostSqlTransaction> {
   private decode(row: { id: string; ownerId: string; revision: number | bigint; state: string; value: unknown }): CrmImportBatch {
     const batch = CrmImportBatchSchema.parse(json(row.value));
     if (batch.tenantId !== this.tenantId || batch.id !== row.id || batch.ownerId !== row.ownerId || batch.ownerId !== this.userId
-      || batch.revision !== Number(row.revision) || batch.state !== row.state || (batch.state === "validated") !== Boolean(batch.preview)
+      || batch.revision !== Number(row.revision) || batch.state !== row.state || (batch.state === "draft") === Boolean(batch.preview)
+      || ["draft", "validated"].includes(batch.state) === Boolean(batch.execution)
+      || batch.execution && batch.execution.previewId !== batch.preview?.id
       || batch.preview && (batch.preview.fileAssetId !== batch.source?.fileAssetId || batch.preview.contentHash !== batch.source.contentHash))
       throw new CrmError("state_conflict", "导入批次与原索引或冻结源不一致");
     return batch;

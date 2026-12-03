@@ -28,6 +28,11 @@ export interface CrmContactExecution {
   run<T>(request: CrmCustomerExecutionRequest, work: (store: CrmContactRepository, access: CrmCustomerAccess) => Promise<T>): Promise<T>;
 }
 
+/** 原关系命令的规范化指纹，后台核对不能另造算法或更换原操作号。 */
+export function crmContactCommandFingerprint(access: Pick<CrmCustomerAccess, "tenantId" | "userId">, action: string, value: unknown) {
+  return createHash("sha256").update(JSON.stringify([access.tenantId, access.userId, action, value])).digest("hex");
+}
+
 export class CrmContactService {
   constructor(private readonly execution: CrmContactExecution, private readonly clock: () => Date = () => new Date(),
     private readonly id: () => string = randomUUID) {}
@@ -145,7 +150,7 @@ export class CrmContactService {
   }
 
   private fingerprint(access: CrmCustomerAccess, action: string, value: unknown) {
-    return createHash("sha256").update(JSON.stringify([access.tenantId, access.userId, action, value])).digest("hex");
+    return crmContactCommandFingerprint(access, action, value);
   }
 
   private async previous(store: CrmContactRepository, access: CrmCustomerAccess, customerId: string, operationId: string, fingerprint: string) {

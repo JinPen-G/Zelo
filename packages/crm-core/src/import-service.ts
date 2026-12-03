@@ -7,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CRM_CORE_ID, CrmError, CrmIdSchema } from "./contracts";
 import { CreateCrmImportBatchSchema, CrmImportBatchPageSchema, CrmImportBatchQuerySchema, CrmImportBatchSchema, CrmImportReceiptLookupSchema,
   CrmImportReceiptSchema, CrmImportRowPageSchema, CrmImportRowQuerySchema, CrmImportRowSchema,
-  type CrmImportBatch, type CrmImportReceipt } from "./import-contracts";
+  type CrmImportBatch, type CrmImportReceipt, type CrmImportRow, type CrmImportStoredRow } from "./import-contracts";
 import type { CrmImportAccess, CrmImportAuthorize, CrmImportPurpose } from "./import-platform";
 import { MysqlCrmImportRepository } from "./import-mysql";
 
@@ -39,12 +39,14 @@ export class CrmImportBatchService<Tx extends PlatformCoreTransaction> {
   list(principal: CorePrincipal, value: unknown) {
     const query = CrmImportBatchQuerySchema.parse(value); return this.run(principal, async (_tx, store) => CrmImportBatchPageSchema.parse(await store.list(query.after, query.limit)));
   }
-  rows(principal: CorePrincipal, batchId: string, value: unknown) {
+  rows(principal: CorePrincipal, batchId: string, value: unknown,
+    project?: (tx: Tx, store: MysqlCrmImportRepository<Tx>, access: CrmImportAccess, batch: CrmImportBatch,
+      previewId: string, rows: CrmImportStoredRow[]) => Promise<CrmImportRow[]>) {
     CrmIdSchema.parse(batchId); const query = CrmImportRowQuerySchema.parse(value);
-    return this.run(principal, async (_tx, store, access) => {
-      await store.batch(batchId); await store.preview(batchId, query.previewId);
+    return this.run(principal, async (tx, store, access) => {
+      const batch = await store.batch(batchId); await store.preview(batchId, query.previewId);
       const result = await store.rows(batchId, query.previewId, query.after, query.limit);
-      const rows = result.rows.map(({ intent: _intent, ...row }) => access.canRead[row.recordType === "invalid" ? "customer" : row.recordType]
+      const rows = project ? await project(tx, store, access, batch, query.previewId, result.rows) : result.rows.map(({ intent: _intent, ...row }) => access.canRead[row.recordType === "invalid" ? "customer" : row.recordType]
         && row.recordType !== "invalid" ? CrmImportRowSchema.parse(row) : CrmImportRowSchema.parse({ ...row, name: undefined, dependencies: [],
           issues: row.issues.length ? [{ code: "domain_unavailable", message: "当前领域资格不足，行正文已隐藏" }] : [], redacted: true }));
       return CrmImportRowPageSchema.parse({ previewId: query.previewId, ...result, rows });

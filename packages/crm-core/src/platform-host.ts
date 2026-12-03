@@ -57,6 +57,8 @@ import { createMysqlCrmDuplicateExecution } from "./duplicate-mysql";
 import { createCrmDuplicateAuthority } from "./duplicate-platform";
 import { createCrmImportAuthority } from "./import-platform";
 import { CrmImportBatchService } from "./import-service";
+import { CrmImportExecutionService } from "./import-execution-service";
+import { createCrmImportDomainParticipant, createCrmImportWorkerAuthority } from "./import-execution-platform";
 export { createCrmImportRuntime, type CrmImportFiles, type CrmImportRuntime } from "./import-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
@@ -67,6 +69,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   leadRecordHistory: CrmLeadRecordHistoryService<Tx>;
   duplicates: CrmDuplicateService;
   importBatches: CrmImportBatchService<Tx>;
+  importExecution: CrmImportExecutionService<Tx>;
   opportunities: CrmOpportunityService;
   manualActivities: CrmManualActivityService;
   customerTasks: CrmCustomerTaskService;
@@ -211,6 +214,9 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const customerAuthority = createCrmCustomerAuthority({ principals, access, audit: input.audit });
   const leadAuthority = createCrmLeadAuthority({ principals, access });
   const importBatches = new CrmImportBatchService({ database: input.database, audit: input.audit, authorize: createCrmImportAuthority({ principals, access }).authorize });
+  const importExecution = new CrmImportExecutionService({ database: input.database, batches: importBatches, audit: input.audit,
+    authorize: createCrmImportWorkerAuthority({ users: input.users, access }),
+    domain: (tx, run, lease) => createCrmImportDomainParticipant(tx, run, lease, { users: input.users, access, audit: input.audit }) });
   const duplicates = new CrmDuplicateService(createMysqlCrmDuplicateExecution(input.database,
     createCrmDuplicateAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize })));
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
@@ -312,7 +318,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, opportunities, manualActivities, customerTasks, customerHistory,
+  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

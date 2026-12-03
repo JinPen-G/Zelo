@@ -7,6 +7,11 @@ import { CreateCrmCustomerSchema, CrmCustomerQuerySchema, CrmCustomerReceiptSche
   type CrmCustomerReceipt, type CrmCustomerReceiptLookup } from "./customer-contracts";
 import type { CrmCustomerAccess, CrmCustomerExecution, CrmCustomerExecutionRequest, CrmCustomerRepository } from "./customer-ports";
 
+/** 原客户命令指纹；导入核原收据复用同一算法和已解析的原命令。 */
+export function crmCustomerCommandFingerprint(principal: Pick<CorePrincipal, "tenantId" | "subjectId">, action: string, value: unknown): string {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, action, value])).digest("hex");
+}
+
 export class CrmCustomerService {
   constructor(private readonly execution: CrmCustomerExecution, private readonly clock: () => Date = () => new Date(),
     private readonly id: () => string = randomUUID) {}
@@ -95,7 +100,7 @@ export class CrmCustomerService {
     if (new Set(tags).size !== tags.length) throw new CrmError("state_conflict", "客户标签不能重复");
   }
   private fingerprint(principal: CorePrincipal, action: string, value: unknown): string {
-    return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, action, value])).digest("hex");
+    return crmCustomerCommandFingerprint(principal, action, value);
   }
   private publicReceipt(value: CrmCustomerReceipt): CrmCustomerReceipt {
     return CrmCustomerReceiptSchema.parse({ operationId: value.operationId, action: value.action, customerId: value.customerId, revision: value.revision });
