@@ -26,6 +26,7 @@ import { WorkspaceClock } from "./components/WorkspaceClock";
 import { SubscriptionExpiryFloatingCard, hasSubscriptionPermission } from "./features/subscription";
 import { canManagePublicResource } from "./application-access";
 import { publicAdminMenuPath } from "./application-navigation";
+import { PlatformVersion } from "./PlatformVersion";
 
 const shellMessages = {
   "功能导航": "Navigation", "业务 Core": "Business Core", "平台管理面": "Platform administration", "管理后台": "Admin console",
@@ -101,6 +102,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     location.pathname,
   )?.at(-1);
   const registered = matched?.route.handle;
+  const activeCore = registered && cores.canAccess(registered.coreId, registered.definition.permissions)
+    ? cores.data?.cores.find(entry => entry.core.id === registered.coreId)?.core : undefined;
   const publicPathname = publicAdminMenuPath(location.pathname);
   const publicRoute = publicSections.flatMap(section => section.routes)
     .filter(route => route.path === publicPathname || publicPathname.startsWith(`${route.path}/`))
@@ -131,7 +134,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     brand={contextSwitcher ?? <NativeContextSwitcher title={saas ? brandName : session.tenant?.tenantName || brandName}
       fullTitle={saas ? brandName : session.tenant?.tenantName || brandName} subtitle={t(saas ? "平台管理面" : agent ? "Agent工作台" : "管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
-    account={<NativeAccountMenuView name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}
+    account={<><PlatformVersion core={activeCore} /><NativeAccountMenuView name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}
       compact
       billingAction={hasSubscriptionPermission(session.user, billingPermission) ? {
         label: t("版本订阅"), icon: <HugeiconsIcon icon={CreditCardIcon} strokeWidth={2} />,
@@ -139,7 +142,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       } : undefined}
       actions={canSettings ? [{ label: t(saas ? "平台参数" : "外观与音效"),
         icon: <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />, onSelect: () => navigate(settingsPath) }] : []}
-      onSignOut={onSignOut} />}
+      onSignOut={onSignOut} /></>}
     navigation={layout?.navigation ?? (({ query, onNavigate }) => <NativeNavigation sections={sections} selectedKey={current?.path ?? location.pathname}
       query={query} onNavigate={onNavigate} />)}
     sidebarExtra={slots => <>{agentAvailable && !saas && <div className="operator-mode-switch" style={{ padding: "var(--space-2)" }}>
