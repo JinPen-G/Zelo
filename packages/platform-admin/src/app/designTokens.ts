@@ -9,7 +9,7 @@ import { ADMIN_UI_CORNER_RADIUS_DEFAULT, ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_
 export const ADMIN_FONT_FAMILY =
   "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif";
 
-export const ADMIN_DEFAULT_PRIMARY_COLOR = "#2563EB";
+export const ADMIN_DEFAULT_PRIMARY_COLOR = "#353535";
 /** Neutral hierarchy follows UIArc in both themes. Status and tenant accent remain separate roles. */
 export const ADMIN_CONTENT_TONES = {
   primary: "var(--foreground)",

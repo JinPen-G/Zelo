@@ -150,34 +150,71 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
   };
 }
 
+const ACCENT_OVERRIDE_VARS = [
+  "--accent",
+  "--accent-hover",
+  "--accent-strong",
+  "--accent-solid",
+  "--accent-solid-hover",
+  "--accent-solid-foreground",
+  "--accent-solid-hover-foreground",
+  "--accent-subtle",
+  "--accent-subtle-strong",
+  "--accent-border",
+  "--accent-foreground",
+  "--control-on",
+  "--control-glyph",
+  "--control-thumb-on",
+  "--control-fill",
+] as const;
+
 export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
-  const resolved = resolveAdminPrimaryColor(tenantColor);
-  const scale = deriveAccentScale(resolved, dark);
-  return {
-    custom,
-    primary: scale.solid,
-    link: scale.strong,
-    accent: scale.accent,
+  const neutralBase = {
     background: oklchToHex(dark ? .19 : 1), surface: oklchToHex(dark ? .215 : 1),
     raised: oklchToHex(dark ? .24 : 1), muted: oklchToHex(dark ? .26 : .978),
     foreground: oklchToHex(dark ? .96 : .15), secondary: oklchToHex(dark ? .77 : .46),
     border: oklchToHex(dark ? .29 : .935),
     success: oklchToHex(dark ? .78 : .49, dark ? .18 : .19, 150),
     warning: oklchToHex(dark ? .83 : .58, dark ? .17 : .18, dark ? 80 : 75),
-    danger: oklchToHex(dark ? .76 : .54, dark ? .2 : .21, 25)
+    danger: oklchToHex(dark ? .76 : .54, dark ? .2 : .21, 25),
+  };
+  if (!custom) {
+    // 默认态沿用 UIArc foundation.css 原版中性色阶（浅色 oklch(33% 0 0)=#353535，深色 oklch(80% 0 0)=#BEBEBE）。
+    const accent = oklchToHex(dark ? .8 : .33);
+    return {
+      custom: false,
+      primary: accent,
+      link: oklchToHex(dark ? .91 : .24),
+      accent,
+      ...neutralBase,
+    };
+  }
+  const resolved = resolveAdminPrimaryColor(tenantColor);
+  const scale = deriveAccentScale(resolved, dark);
+  return {
+    custom: true,
+    primary: scale.solid,
+    link: scale.strong,
+    accent: scale.accent,
+    ...neutralBase,
   };
 }
 
 export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColor?: string | null) {
-  const resolved = resolveAdminPrimaryColor(tenantColor);
-  const scale = deriveAccentScale(resolved, dark);
+  const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
   root.dataset.theme = dark ? "dark" : "light";
-  root.dataset.tenantAccent = "";
   for (const [tone, [ink, surface]] of Object.entries(ADMIN_STATUS_COLORS[dark ? "dark" : "light"])) {
     root.style.setProperty(`--rental-status-${tone}-ink`, ink);
     root.style.setProperty(`--rental-status-${tone}-surface`, surface);
   }
+  // 每次先清除内联强调色覆盖：未设自定义主题色时完全交还给 UIArc foundation.css 原版中性色。
+  ACCENT_OVERRIDE_VARS.forEach(name => root.style.removeProperty(name));
+  delete root.dataset.tenantAccent;
+  if (!custom) return;
+  const resolved = resolveAdminPrimaryColor(tenantColor);
+  const scale = deriveAccentScale(resolved, dark);
+  root.dataset.tenantAccent = "";
   const accentChannels = hexToChannels(scale.accent);
   const values: Record<string, string> = {
     "--accent": scale.accent,

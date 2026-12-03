@@ -7,14 +7,15 @@ import { Button } from "./Button";
 import { ArcLocale } from "./ArcLocale";
 import { useInputRadiusClip } from "./useInputRadiusClip";
 
+/** 对齐 UIArc 官方 foundation.css 预设色板（默认 neutral 首位，适配 7 格色板宽度）。 */
 const PRESET_THEME_SWATCHES = [
-  { id: "cobalt", color: "#2563EB" },
-  { id: "teal", color: "#0F766E" },
-  { id: "violet", color: "#7C3AED" },
-  { id: "emerald", color: "#059669" },
-  { id: "amber", color: "#D97706" },
-  { id: "rose", color: "#E11D48" },
-  { id: "slate", color: "#334155" },
+  { id: "neutral", color: "#353535" },
+  { id: "blue", color: "#0562EF" },
+  { id: "violet", color: "#7747FF" },
+  { id: "green", color: "#0DB879" },
+  { id: "amber", color: "#F3AD20" },
+  { id: "coral", color: "#F15F55" },
+  { id: "rose", color: "#ED4E9D" },
 ];
 
 export function ColorPicker({ value, onChange, disabled, id, label }: { value?: string; onChange?: (value: string) => void; disabled?: boolean; id?: string; label?: string }) {
