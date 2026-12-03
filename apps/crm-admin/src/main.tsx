@@ -15,12 +15,26 @@ import manifest, { collaboration } from "virtual:crm-core-manifest";
 
 const registered = registerCoreAdminPages([{ manifest, contribution: createCrmAdmin() }]);
 if (!registered.ok) throw new Error(registered.issues.map(issue => `${issue.field} ${issue.message}`).join("\n"));
-const session = createBrowserAdminSession({ baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api", storageKey: "zelo:crm-admin" });
+const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api", storageKey: "zelo:crm-admin" };
+type HotRuntime = { factory: typeof createBrowserAdminSession; options: string;
+  session: ReturnType<typeof createBrowserAdminSession>; root?: ReturnType<typeof createRoot>;
+  app: ReturnType<typeof createPlatformAdminApplication> };
+const previous = import.meta.hot?.data.runtime as HotRuntime | undefined;
+const optionsKey = JSON.stringify(sessionOptions);
+const reuseSession = previous?.factory === createBrowserAdminSession && previous.options === optionsKey;
+if (previous && !reuseSession) previous.session.dispose();
+const session = reuseSession ? previous.session : createBrowserAdminSession(sessionOptions);
+previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages: registered.pages,
   ...(collaboration ? { collaborationPage: CollaborationPage, automationPage: AutomationPage } : {}) });
 applyMotionPreference();
 MotionGlobalConfig.skipAnimations = isMotionReduced();
 const root = document.getElementById("root");
 if (!root) throw new Error("CRM 后台缺少应用挂载节点");
-createRoot(root).render(<StrictMode><App /></StrictMode>);
-if (import.meta.hot) import.meta.hot.dispose(() => session.dispose());
+const reactRoot = previous?.root ?? createRoot(root);
+reactRoot.render(<StrictMode><App /></StrictMode>);
+if (import.meta.hot) {
+  import.meta.hot.data.runtime = { factory: createBrowserAdminSession, options: optionsKey, session, root: reactRoot, app: App } satisfies HotRuntime;
+  import.meta.hot.accept();
+  import.meta.hot.prune(() => { reactRoot.unmount(); App.dispose(); session.dispose(); });
+}

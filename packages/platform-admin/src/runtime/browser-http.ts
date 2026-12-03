@@ -84,8 +84,10 @@ export function createAdminHttpClient<T extends PlatformLoginResponse>({ baseURL
           const accessToken = refreshed?.accessToken ?? session.accessToken();
           if (!accessToken) throw error;
           return retry(accessToken);
-        } catch {
-          // 刷新失败由下方唯一清理点处理，跨标签已轮换者可沿新凭据继续。
+        } catch (refreshError) {
+          // Access-token expiry is not refresh-session revocation. Temporary
+          // transport/server failures retain credentials for an explicit retry.
+          if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 401) throw refreshError;
         }
       }
     }
