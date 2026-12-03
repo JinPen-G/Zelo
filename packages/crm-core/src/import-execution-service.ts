@@ -186,7 +186,9 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
   }
   async project(tx: Tx, principal: CorePrincipal, store: MysqlCrmImportRepository<Tx>, lease: CrmImportWorkerLease,
     batch: CrmImportBatch, previewId: string, rows: CrmImportStoredRow[]): Promise<CrmImportRow[]> {
-    if (!batch.execution || batch.execution.previewId !== previewId) return rows.map(({ intent: _intent, ...row }) => row);
+    if (!batch.execution || batch.execution.previewId !== previewId) return rows.map(({ intent: _intent, ...row }) =>
+      row.recordType !== "invalid" && lease.canRead[row.recordType] ? row : { ...row, name: undefined, dependencies: [],
+        issues: [{ code: "domain_unavailable" as const, message: "当前领域资格不足，行正文已隐藏" }], redacted: true });
     const run = await new MysqlCrmImportExecutionRepository(tx, batch.tenantId, batch.id, principal.subjectId).run(batch.execution.id), context = this.context(tx, store, batch, run, lease);
     const facts = await context.repo.rows(run.id);
     return Promise.all(rows.map(async row => {
@@ -213,7 +215,14 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       WHERE e.tenant_id=${candidate.tenantId} AND e.batch_id=${candidate.batchId} AND e.id=${candidate.executionId} AND e.owner_id=${candidate.ownerId}`;
     if (!row) throw new CrmError("not_found", "原导入执行的冻结文件不可核定"); return row.fileId;
   }
-  private worker(candidate: CrmImportExecutionCandidate, purpose: "business" | "original_receipt", work: (context: Context<Tx>) => Promise<void>) {
+  inspectSource<T>(candidate: CrmImportExecutionCandidate,
+    inspect: (tx: Tx, store: MysqlCrmImportRepository<Tx>, batch: CrmImportBatch, run: CrmImportExecution) => Promise<T>) {
+    return this.worker(candidate, "business", async context => {
+      if (context.run.state !== "active") throw new CrmError("state_conflict", "停止的原导入不能读取源或派发");
+      await this.originals(context); return inspect(context.tx, context.store, context.batch, context.run);
+    });
+  }
+  private worker<T>(candidate: CrmImportExecutionCandidate, purpose: "business" | "original_receipt", work: (context: Context<Tx>) => Promise<T>) {
     return this.input.database.$transaction(async tx => {
       const lease = await this.input.authorize(tx, candidate, purpose);
       const store = new MysqlCrmImportRepository(tx, lease.tenantId, lease.userId), batch = await store.batch(candidate.batchId);
@@ -221,7 +230,7 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       if (run.version !== CRM_IMPORT_EXECUTION_VERSION) throw new CrmImportVersionMismatch("导入执行版本不兼容");
       if (purpose === "business" && (lease.bindingId !== run.bindingId || lease.bindingRevision !== run.bindingRevision))
         throw new CrmError("denied", "导入原委托的绑定已变化，须显式继续");
-      await work(this.context(tx, store, batch, run, lease)); await lease.revalidate();
+      const result = await work(this.context(tx, store, batch, run, lease)); await lease.revalidate(); return result;
     }, { isolationLevel: "ReadCommitted", timeout: 30_000 });
   }
   private async stop(candidate: CrmImportExecutionCandidate, reason: StopReason) {
@@ -247,12 +256,14 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
     }, { isolationLevel: "ReadCommitted", timeout: 30_000 });
   }
   async advance(candidate: CrmImportExecutionCandidate, prepareSource: () => Promise<CrmImportSourceGuard<Tx>>) {
-    let recovered = false, claim: { id: string; rowNumber: number; revision: number } | undefined;
+    let recovered = false, active = false, claim: { id: string; rowNumber: number; revision: number } | undefined;
     try {
       await this.worker(candidate, "original_receipt", async context => {
-        const originals = await this.originals(context); recovered = await this.recover(context, await this.facts(context, originals));
+        const originals = await this.originals(context), facts = await this.facts(context, originals);
+        recovered = await this.recover(context, facts);
+        active = context.run.state === "active" && facts.some(row => row.state === "pending");
       });
-      if (recovered) return;
+      if (recovered || !active) return;
       const source = await prepareSource();
       await this.worker(candidate, "business", async context => {
         if (context.run.state !== "active") return; await source(context.tx, context.batch, context.run);
@@ -299,7 +310,7 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       await this.stop(candidate, authority ? "authority" : error instanceof CrmImportVersionMismatch ? "version"
         : error instanceof HttpException && error.getStatus() === 503 ? "source"
           : error instanceof CrmError && error.code === "state_conflict" ? "integrity" : "interrupted");
-      // 有占用的行仍保留processing；下一次只核原键和原行锁，不由本catch重发。
+      // 旧占用保留为unknown；下一次只核原键和原行锁，不由本catch重发。
       throw error;
     }
   }

@@ -28,7 +28,8 @@ export type CrmCorePackageOptions = Pick<
 >;
 
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
-  packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false) {
+  packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
+  importWorkerConfigured = false) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
   const platformPlan = createPublicPlatformDataPlan();
@@ -88,7 +89,8 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
       isUniqueConflict: error => typeof error === "object" && error !== null && "code" in error && error.code === "P2002"
     } : undefined;
   const attachments = files && createCrmAttachmentRuntime<PublicDatabaseTransaction>({ authorize: crm.authorizeAttachment, audit: dependencies.audit, files });
-  const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files });
+  const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files,
+    execution: crm.importExecution, workerConfigured: importWorkerConfigured });
   return { crm: { ...crm, attachments, imports }, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()

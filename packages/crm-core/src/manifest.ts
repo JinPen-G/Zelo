@@ -43,7 +43,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0024-lead-tasks", file: "migrations/024-lead-tasks.sql", sha256: "95a5b6dd6508070e777032904b8978ce25e990ae87743cd39627f7eb940fc62f" },
   { id: "crm.w0025-lead-history-owners", file: "migrations/025-lead-history-owners.sql", sha256: "822dafd7f7de7fca91e8568e32ee6de6526312fce024eab8a5bc8926064c10a7" },
   { id: "crm.w0026-lead-record-handoffs", file: "migrations/026-lead-record-handoffs.sql", sha256: "47f772fb28eb3a4f6004d70e8e02b646d279337c7b8f49327d145e2d67d17897" },
-  { id: "crm.w0027-import-batches", file: "migrations/027-import-batches.sql", sha256: "446bb170282751b2d146f900e35ec506118c421b74264acd870961401b76db2d" }
+  { id: "crm.w0027-import-batches", file: "migrations/027-import-batches.sql", sha256: "446bb170282751b2d146f900e35ec506118c421b74264acd870961401b76db2d" },
+  { id: "crm.w0028-import-execution", file: "migrations/028-import-execution.sql", sha256: "3d922ff144ed3ec6c61a9881e08c6ba09cd0ff838cd666e31fb479e6aabcab5c" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
@@ -55,6 +56,7 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "lead-record-contracts", "lead-record-mysql", "lead-record-service", "lead-record-http",
   "duplicate-contracts", "duplicate-service", "duplicate-mysql", "duplicate-platform", "duplicate-http",
   "import-contracts", "import-csv", "import-platform", "import-mysql", "import-preview", "import-service", "import-runtime", "import-http",
+  "import-execution-contracts", "import-execution-mysql", "import-execution-platform", "import-execution-service",
   "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-mysql", "opportunity-service", "opportunity-mysql", "opportunity-http",
   "contact-contracts", "contact-service", "contact-http", "contact-mysql",
   "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-mysql",

@@ -83,7 +83,7 @@ export class CrmController {
     @Inject(importToken) private readonly imports: CrmImportRuntime | null = null) {}
   private importRequest<T>(response: ServerResponse, work: (runtime: CrmImportRuntime, principal: CorePrincipal) => Promise<T>) {
     response.setHeader("Cache-Control", "private, no-store");
-    return this.invoke(who => { if (!this.imports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导入准备"); return work(this.imports, who); });
+    return this.invoke(who => { if (!this.imports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导入运行时"); return work(this.imports, who); });
   }
   @Get(CRM_HTTP.importOptions.path)
   importOptions(@Res({ passthrough: true }) response: ServerResponse) { return this.importRequest(response, (runtime, who) => runtime.options(who)); }
@@ -102,6 +102,22 @@ export class CrmController {
   @Post(CRM_HTTP.importBatchPreview.path) @HttpCode(200)
   importBatchPreview(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
     return this.importRequest(response, (runtime, who) => runtime.preview(who, CRM_HTTP.importBatchPreview.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importBatchStart.path) @HttpCode(200)
+  importBatchStart(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.start(who, CRM_HTTP.importBatchStart.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importBatchCancel.path) @HttpCode(200)
+  importBatchCancel(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.cancel(who, CRM_HTTP.importBatchCancel.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importBatchContinue.path) @HttpCode(200)
+  importBatchContinue(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.continue(who, CRM_HTTP.importBatchContinue.params.parse(params).batchId, body));
+  }
+  @Post(CRM_HTTP.importBatchReconcile.path) @HttpCode(200)
+  importBatchReconcile(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.importRequest(response, (runtime, who) => runtime.reconcile(who, CRM_HTTP.importBatchReconcile.params.parse(params).batchId, body));
   }
   @Post(CRM_HTTP.importColumns.path) @HttpCode(200)
   importColumns(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {

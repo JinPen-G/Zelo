@@ -42,7 +42,7 @@ npm run dev -w @rental-os/crm-admin
 
 线索详情可进入活动、附件和待办；转化预览展示完整未完待办去向、原截止和提醒时间，并可逐条交接选定活动版本与附件。未选历史留在原线索，客户详情及时间线可进入[交接记录页](../../packages/crm-core/admin/lead-record-history.tsx)，当前权限由服务端独立核定。标无效、分配、恢复和退公海也逐项处理未完待办，转派须核定接收人的当前权限。转化后新的销售记录在目标对象处理，明确保留的原待办仍可完成或取消。实际页面入口与权限来自当前所选 Core 包，不以源码版本代替已安装版本。Core UI 直接遵循本仓[公共组件规范](../../packages/platform-admin/AGENTS.md)、[UI/token 接入](../../packages/platform-admin/src/core/README.md#ui-与-token-接入)与[后台职责边界](../../packages/core-contracts/README.md#后台接入的职责边界)，本包不另立 UI 规范。
 
-获 `crm:data:import` 的成员可从 `/cores/crm/imports` 保存本人批次、上传冻结 CSV、映射字段和查看逐行预览。详情沿公共记录布局、Form/FileUpload/Table 与 CorePage 动作，不增加独立 UI 规范或样式。原操作号和上传派发标记沿公共存储原引用保留；结果未知时只核原上传，不能再次 PUT 文件。逐行执行尚未开放，服务端 `executionAvailable=false`；实际单/双 Core 文件参加者边界见 [API 说明](../crm-api/README.md)。
+获 `crm:data:import` 的成员可从 `/cores/crm/imports` 保存本人批次、上传冻结 CSV、映射字段和查看逐行预览。详情沿公共记录布局、Form/FileUpload/Table、ConfirmAction 与 CorePage 动作，不增加独立 UI 规范或样式。原操作号和上传派发标记沿公共存储原引用保留；结果未知时只核原上传，不能再次 PUT 文件。服务端返回 `executionAvailable=true` 后可明确提交，页面显示实时行计数、停止原因和当前获权的结果入口；取消、核对及继续分别确认，已提交批次禁止换源或预览。拒绝行修正与结果报告仍待后继切片，实际单/双 Core 参加者边界见 [API 说明](../crm-api/README.md)。
 
 ## 验证入口
 

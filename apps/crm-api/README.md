@@ -12,9 +12,9 @@
 - [lifecycle.ts](src/lifecycle.ts)持有唯一数据库生命周期：停止接收新请求，等权限初始化、Guard 和完整处理器结束，HTTP 关闭后断库。客户端放弃响应不取消已派发的业务操作。
 - [CRM Core](../../packages/crm-core/README.md)提供业务实现，[CRM 管理端](../crm-admin/README.md)提供独立 Web 装配。
 
-默认宿主提供首次绑定、配置、本人客户、联系人及联系偏好、基础资料共享、销售流程与商机、手工活动、各主关联待办、持久提醒、线索状态/原子转化、历史管理与选定记录交接、受权查重、CSV 批次与冻结预览、附件 API、原服务记录/跟进查询及原操作核对。查重只返回各域当前可读的候选，基础共享不扩大联系方式读取范围；不执行合并。跨 Core 服务记录和跟进由下述正式协作参加者提交；缺少来源参加者保持不可用。自动化获客、客户维护和 Agent 继续建设，当前候选与未验范围见 Core 说明。
+默认宿主提供首次绑定、配置、本人客户、联系人及联系偏好、基础资料共享、销售流程与商机、手工活动、各主关联待办、持久提醒、线索状态/原子转化、历史管理与选定记录交接、受权查重、CSV 批次、冻结预览与逐行执行/恢复、附件 API、原服务记录/跟进查询及原操作核对。查重只返回各域当前可读的候选，基础共享不扩大联系方式读取范围；不执行合并。跨 Core 服务记录和跟进由下述正式协作参加者提交；缺少来源参加者保持不可用。自动化获客、客户维护和 Agent 继续建设，当前候选与未验范围见 Core 说明。
 
-[CSV 导入运行](../../packages/crm-core/README.md#csv-批次与冻结预览)由单 CRM 的 assembly 显式装配，复用当前公共文件配置、事务和冻结应用。缺真实文件配置保留批次草稿并返回能力不可用；当前只允许保存和预览，未启动导入执行 worker。以下可选双 Core 宿主尚未接入该运行时，相关导入接口保持 503，不以 HTTP 政策登记代替参加者装配。
+[CSV 导入运行](../../packages/crm-core/README.md#csv-批次与冻结预览)由单 CRM 的 assembly 显式装配，复用当前公共文件配置、事务和冻结应用。兼容数据、真实文件配置及显式启用的[导入worker](src/import-worker.ts)同时可用才开放逐行提交。worker复用当前成员/绑定与原领域命令；停止先排空在途工作，再释放数据库。取消及原行核对不依赖文件可用或worker启用。以下可选双 Core 宿主尚未接入该运行时，相关导入接口保持 503，不以 HTTP 政策登记代替参加者装配。
 
 ## 可选 Rental 服务协作
 
@@ -69,6 +69,8 @@ node apps/crm-api/dist/prepare-deployment.js '<固定底座发行JSON>' '<完整
 环境值由部署方通过进程提供。`DATABASE_URL`、`AUTH_TOKEN_SECRET`、`CORE_DEPLOYMENT_LOCK` 必填；`API_PORT` 默认 `3000`，`TRUST_PROXY_HOPS` 默认 `0`，只接受范围内的十进制整数。`DATABASE_CONNECT_ON_START=true` 可显式提前连接，权限目录初始化本身也会访问数据库。`CORE_PACKAGE_STORAGE_ROOT` 指定公共包管理材料目录。
 
 完成 CRM 数据版本 `0.1.18` 的部署和绑定核定后，可为单 CRM 宿主设置 `CRM_TASK_REMINDERS_ENABLED=true`。执行器默认关闭，只生成持久站内提醒。宿主关停会等待已派发的生成事务结束，再释放数据库连接。多进程使用同一业务排期键去重。
+
+CSV逐行执行要求CRM数据至少 `0.1.29` 与实际文件配置，由部署方显式设置 `CRM_IMPORT_WORKER_ENABLED=true`；默认关闭，不自动迁移或提交预览。原输入及行操作固定，用户取消、失权或源故障后保持停止，恢复条件仍须明确继续；已提交和unknown行不能换键重做。新候选尚未取得安装/重启及真实提供者验收。
 
 ```powershell
 $env:CORE_DEPLOYMENT_LOCK = 'C:\crm-host\prepared\core.deployment.lock.json'

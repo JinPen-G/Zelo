@@ -139,9 +139,10 @@ export function createCrmImportDomainParticipant<Tx extends PlatformCoreTransact
           ...(source.kind === "contact" ? { contactId: source.contactId, contactRevision: intent.identity.contactRevision } : {}) };
         identity = source;
       } else {
-        const declaration = result(intent.identity.declarationRowKey), value = declaration.value;
+        const declarationRowKey = intent.identity.declarationRowKey;
+        const declaration = result(declarationRowKey), value = declaration.value;
         if (value.kind !== "contact" || !declaration.personId) throw new CrmError("state_conflict", "原Person声明关系尚未确认");
-        const parent = originals.find(candidate => candidate.rowKey === intent.identity.declarationRowKey);
+        const parent = originals.find(candidate => candidate.rowKey === declarationRowKey);
         if (parent?.intent?.kind !== "contact-create") throw new CrmError("state_conflict", "原Person声明不属于联系人行");
         const company = await customerRepository.customer(value.customerId, run.ownerId);
         if (!company) throw new CrmError("not_found", "原Person声明企业已不在本人范围");
