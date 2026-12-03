@@ -14,6 +14,7 @@ import { createMysqlCrmLeadContactPointUnit } from "./lead-contact-point-mysql";
 import type { CrmLeadAccess, CrmLeadExecution, CrmLeadRequest, CrmLeadUnit } from "./lead-ports";
 import type { CrmLeadConversionParticipant } from "./lead-conversion-service";
 import { createMysqlCrmLeadTaskUnit } from "./lead-task-mysql";
+import { CrmLeadConversionResultSchema } from "./lead-conversion-contracts";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 type Row = { id: string; ownerId: string | null; state: string; archived: boolean | number | bigint;
@@ -165,8 +166,29 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
             AND revision=${previous.revision} AND archived=FALSE`;
         if (changed !== 1) throw new CrmError("revision_conflict", "线索已被领取、转交或修改");
       },
+      async noteCorrection(input, previous) {
+        const value = CrmLeadSchema.parse(input);
+        if (request.action !== "correct" || previous.ownerId !== userId || previous.tenantId !== tenantId || previous.archived
+          || previous.state !== "converted" || !previous.conversionId || value.updatedBy !== userId || value.revision !== previous.revision + 1
+          || requestFingerprint({ ...value, revision: previous.revision, updatedAt: previous.updatedAt, updatedBy: previous.updatedBy }) !== requestFingerprint(previous))
+          throw new CrmError("state_conflict", "纠错说明不能改写线索事实、归属或原转化结果");
+        const [original] = await tx.$queryRaw<Array<{ id: string; operationId: string; customerId: string; value: unknown }>>`
+          SELECT id,operation_id AS operationId,customer_id AS customerId,value FROM crm_lead_conversions
+          WHERE tenant_id=${tenantId} AND lead_id=${value.id} AND id=${previous.conversionId} FOR UPDATE`;
+        const stored = original && json(original.value);
+        const result = CrmLeadConversionResultSchema.safeParse(stored && typeof stored === "object" && "result" in stored ? stored.result : undefined);
+        if (!original || !result.success || result.data.conversionId !== original.id || result.data.leadId !== value.id
+          || result.data.operationId !== original.operationId || result.data.customerId !== original.customerId || result.data.revision > previous.revision)
+          throw new CrmError("state_conflict", "原转化事实不可核定");
+        const changed = await tx.$executeRaw`UPDATE crm_leads SET revision=${value.revision},updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)}
+          WHERE tenant_id=${tenantId} AND id=${value.id} AND owner_id=${userId} AND state='converted' AND revision=${previous.revision} AND archived=FALSE`;
+        if (changed !== 1) throw new CrmError("revision_conflict", "线索历史在纠错提交前变化");
+      },
       async append(input) {
         const value = CrmLeadVersionSchema.parse(input);
+        if ((value.action === "correction-noted") !== Boolean(value.correction)
+          || value.correction && (request.action !== "correct" || value.lead.state !== "converted" || value.lead.conversionId !== value.correction.conversionId
+            || value.lead.ownerId !== userId || !value.reason)) throw new CrmError("state_conflict", "纠错版本缺少专门动作、原转化或依据");
         const written = await tx.$executeRaw`INSERT INTO crm_lead_versions (tenant_id,lead_id,revision,value)
           VALUES (${tenantId},${value.lead.id},${value.lead.revision},${JSON.stringify(value)})`;
         if (written !== 1) throw new CrmError("state_conflict", "线索原版本未保存");

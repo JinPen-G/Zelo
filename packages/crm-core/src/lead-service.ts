@@ -6,7 +6,7 @@ import { CrmError, CrmIdSchema } from "./contracts";
 import { CrmCustomerAccessCandidateQuerySchema } from "./customer-access-contracts";
 import { AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema, CrmLeadHistoryQuerySchema,
   CrmLeadOptionsSchema, CrmLeadPoolQuerySchema, CrmLeadQuerySchema, CrmLeadReceiptSchema, CrmLeadSchema,
-  FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema, ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema,
+  FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema, ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema,
   type CrmLead, type CrmLeadReceipt, type CrmLeadVersion } from "./lead-contracts";
 import type { CrmLeadAccess, CrmLeadExecution, CrmLeadOperation, CrmLeadRequest, CrmLeadUnit } from "./lead-ports";
 import { CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskQuerySchema, type CrmLeadTask, type CrmLeadTaskDisposition } from "./lead-task-contracts";
@@ -28,7 +28,8 @@ export class CrmLeadService {
     return this.run(principal, "read", async (unit, access) => CrmLeadOptionsSchema.parse({ ...await unit.options(),
       readTenant: access.readTenant, assign: access.assign, assignTenant: access.assignTenant,
       readPool: access.readPool, claim: access.claim, returnPool: access.returnPool, contactPointsAvailable: access.contactPointsAvailable ?? false,
-      leadTasksAvailable: access.leadTasksAvailable ?? false, leadTaskDispositionAvailable: access.leadTaskDispositionAvailable ?? false }));
+      leadTasksAvailable: access.leadTasksAvailable ?? false, leadTaskDispositionAvailable: access.leadTaskDispositionAvailable ?? false,
+      leadCorrectionsAvailable: access.leadCorrectionsAvailable ?? false }));
   }
   list(principal: CorePrincipal, input: unknown) {
     const query = CrmLeadQuerySchema.parse(input);
@@ -73,10 +74,10 @@ export class CrmLeadService {
     return original.receipt;
   }
   private async save(unit: CrmLeadUnit, principal: CorePrincipal, lead: CrmLead, operationId: string,
-    fingerprint: string, action: CrmLeadReceipt["action"], reason?: string, taskPlan?: CrmLeadTaskDisposition[]) {
+    fingerprint: string, action: CrmLeadReceipt["action"], reason?: string, taskPlan?: CrmLeadTaskDisposition[], correction?: CrmLeadVersion["correction"]) {
     const receipt = CrmLeadReceiptSchema.parse({ operationId, leadId: lead.id, revision: lead.revision, action });
     await unit.append({ lead, action, actorId: principal.subjectId, at: lead.updatedAt, ...(reason ? { reason } : {}),
-      ...(taskPlan?.length ? { taskPlan } : {}) });
+      ...(taskPlan?.length ? { taskPlan } : {}), ...(correction ? { correction } : {}) });
     await unit.save({ actorId: principal.subjectId, fingerprint, receipt }); return receipt;
   }
   private instant(value: string) {
@@ -216,6 +217,24 @@ export class CrmLeadService {
       if (command.ownerId === null && !access.returnPool) throw new CrmError("denied", "恢复到公海需要独立退回公海权限");
       if (command.ownerId) await unit.member(command.ownerId, command.taskPlan.some(entry => entry.action === "transfer"));
       return { lead: { ...current, state: "new", invalidReason: null, ownerId: command.ownerId }, reason: command.reason };
+    });
+  }
+  noteCorrection(principal: CorePrincipal, id: string, input: unknown) {
+    const command = AppendCrmLeadCorrectionSchema.parse(input);
+    CrmIdSchema.parse(id);
+    const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, "lead.correction-noted", id, command]);
+    return this.run(principal, "correct", async (unit, access) => {
+      const previous = await this.previous(unit, principal, command.operationId, fingerprint); if (previous) return previous;
+      const current = await this.current(unit, id);
+      if (current.ownerId !== access.userId) throw new CrmError("not_found", "纠错说明只用于当前本人管理的线索历史");
+      if (current.state !== "converted" || !current.conversionId || current.archived || !unit.noteCorrection)
+        throw new CrmError("state_conflict", "仅有效已转化线索可追加纠错说明");
+      if (current.revision !== command.expectedRevision || current.revision >= Number.MAX_SAFE_INTEGER)
+        throw new CrmError("revision_conflict", "线索历史修订已变化，请重新读取");
+      const lead = { ...current, revision: current.revision + 1, updatedAt: this.clock().toISOString(), updatedBy: access.userId };
+      await unit.noteCorrection(lead, current);
+      return this.save(unit, principal, lead, command.operationId, fingerprint, "correction-noted", command.reason, undefined,
+        { conversionId: current.conversionId, note: command.note });
     });
   }
   claim(principal: CorePrincipal, id: string, input: unknown) {

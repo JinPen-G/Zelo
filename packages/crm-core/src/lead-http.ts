@@ -5,7 +5,7 @@ import { CrmCustomerAccessCandidateQuerySchema, CrmCustomerAccessCandidatesSchem
 import { AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema, CrmLeadHistoryQuerySchema, CrmLeadHistorySchema,
   CrmLeadOptionsSchema, CrmLeadPageSchema, CrmLeadPoolPageSchema, CrmLeadPoolQuerySchema, CrmLeadQuerySchema, CrmLeadReceiptLookupSchema,
   CrmLeadReceiptSchema, CrmLeadSchema, FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema,
-  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema } from "./lead-contracts";
+  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema } from "./lead-contracts";
 const params = z.object({ leadId: CrmIdSchema }).strict();
 const read = { resource: "lead", permission: "read", purpose: "business", startsNewBusiness: false } as const;
 const mutation = { ...read, method: "POST", params, response: CrmLeadReceiptSchema } as const;
@@ -21,6 +21,7 @@ export const CRM_LEAD_HTTP = {
   leadUpdate: { ...mutation, permission: "update", path: "leads/:leadId/update", summary: "按修订修改本人线索", body: UpdateCrmLeadSchema },
   leadFollow: { ...mutation, permission: "follow", path: "leads/:leadId/follow", summary: "依据当前可用联系路径或实际接洽开始跟进", body: FollowCrmLeadSchema },
   leadInvalidate: { ...mutation, permission: "invalidate", path: "leads/:leadId/invalidate", summary: "记录线索无效原因", body: InvalidateCrmLeadSchema },
+  leadCorrection: { ...mutation, permission: "correct", path: "leads/:leadId/corrections", summary: "为本人已转化线索追加审计纠错说明", body: AppendCrmLeadCorrectionSchema },
   leadRestore: { ...mutation, permission: "restore", path: "leads/:leadId/restore", summary: "沿原线索编号恢复并核定归属", body: RestoreCrmLeadSchema },
   leadAssign: { ...mutation, permission: "assign", path: "leads/:leadId/assign", summary: "将可管理线索分配给有效成员", body: AssignCrmLeadSchema },
   leadReturnPool: { ...mutation, permission: "return-pool", path: "leads/:leadId/return-pool", summary: "按原因将有效线索退回公海", body: ReturnCrmLeadToPoolSchema },

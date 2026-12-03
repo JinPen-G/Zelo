@@ -9,7 +9,7 @@ import { ActionButton, Alert, Button, ConfirmAction, DataTableText, Form, FormSe
 import { CRM_CORE_ID, CrmIdSchema, AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema,
   CrmCustomerAccessCandidatesSchema, CrmLeadHistorySchema, CrmLeadOptionsSchema, CrmLeadPageSchema,
   CrmLeadPoolPageSchema, CrmLeadSchema, CrmLeadContactPointPageSchema, FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema,
-  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskPageSchema, CrmLeadTaskDispositionPlanSchema,
+  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema, CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskPageSchema, CrmLeadTaskDispositionPlanSchema,
   type CrmLead, type CrmLeadPoolEntry, type CrmLeadVersion, type CrmLeadTask, type CrmLeadTaskDisposition } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 import { LeadOperationNotice, useLeadOperation } from "./lead-operation";
@@ -19,7 +19,8 @@ const permissions = (...actions: string[]) => actions.map(action => ({ resource:
 const page = (pageId: string, leadId?: string) => ({ coreId: CRM_CORE_ID, pageId, ...(leadId ? { params: { leadId } } : {}) });
 const states = { new: ["新建", "New"], following: ["跟进中", "Following"], invalid: ["无效", "Invalid"], converted: ["已转化", "Converted"] } as const;
 const actions = { created: ["建档", "Created"], updated: ["修改资料", "Updated"], following: ["开始跟进", "Following"],
-  invalidated: ["标记无效", "Invalidated"], restored: ["恢复", "Restored"], assigned: ["分配", "Assigned"], returned: ["退回公海", "Returned"], claimed: ["领取", "Claimed"], converted: ["转化", "Converted"] } as const;
+  invalidated: ["标记无效", "Invalidated"], restored: ["恢复", "Restored"], assigned: ["分配", "Assigned"], returned: ["退回公海", "Returned"], claimed: ["领取", "Claimed"], converted: ["转化", "Converted"],
+  "correction-noted": ["追加纠错说明", "Correction noted"] } as const;
 type Options = z.infer<typeof CrmLeadOptionsSchema>;
 const textFor = (locale: string) => (zh: string, en: string) => locale === "en-US" ? en : zh;
 function useText() { const { locale } = useLocale(); return textFor(locale); }
@@ -286,10 +287,29 @@ function LeadDecision({ lead, options, mode, operation, onCancel }: { lead: CrmL
     </FormSection>
   </Form>;
 }
+function LeadCorrection({ lead, operation, onCancel }: { lead: CrmLead; operation: ReturnType<typeof useLeadOperation>; onCancel(): void }) {
+  const text = useText(), [form] = Form.useForm<{ note: string; reason: string }>();
+  const editor = useCoreForm({ form, permissions: permissions("read", "correct"), disabled: operation.locked, onSave: values =>
+    operation.dispatch(`/leads/${encodeURIComponent(lead.id)}/corrections`, "correction-noted", operationId =>
+      AppendCrmLeadCorrectionSchema.parse({ ...values, operationId, expectedRevision: lead.revision })) });
+  return <Form form={form} layout="vertical" {...editor.formProps}>
+    <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
+    <FormSection title={text("追加纠错说明", "Add a correction note")}>
+      <Alert type="info" title={text("说明将保存在原线索历史中，原转化映射继续保留。目标客户资料请从相应记录维护。", "The note is added to the lead history while the conversion mapping is preserved. Maintain customer details on the target record.")} />
+      <Form.Item name="note" label={text("纠错说明", "Correction note")} rules={[{ required: true, whitespace: true, max: 1000 }]}>
+        <Input.TextArea maxLength={1000} disabled={editor.busy || operation.locked} /></Form.Item>
+      <Form.Item name="reason" label={text("核定依据", "Supporting evidence")} rules={[{ required: true, whitespace: true, max: 240 }]}>
+        <Input.TextArea maxLength={240} disabled={editor.busy || operation.locked} /></Form.Item>
+      <SaveButton form={form} label={text("保存说明", "Save note")} onSave={editor.submit} disabled={editor.busy || operation.locked} />
+      <ConfirmAction label={text("取消填写", "Cancel editing")} prompt={text("放弃当前未保存的说明？", "Discard the unsaved note?")}
+        disabled={editor.busy || operation.busy} onConfirm={async () => onCancel()} />
+    </FormSection>
+  </Form>;
+}
 function LeadDetail() {
   const host = useCorePageHost(), { user } = useAdminSession(), text = useText(), navigate = useNavigate(), options = useOptions();
   const id = CrmIdSchema.parse(host.params?.leadId), operation = useLeadOperation("record", id), { request, queryKey } = useCoreRequest();
-  const [mode, setMode] = useState<Mode>(), [before, setBefore] = useState<number>();
+  const [mode, setMode] = useState<Mode>(), [correcting, setCorrecting] = useState(false), [before, setBefore] = useState<number>();
   const enabled = !operation.journal.pending && !operation.journal.blocked && !operation.confirmed && !operation.accessDenied;
   const query = useQuery({ queryKey: [...queryKey, "lead", id], enabled, retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => { const lead = CrmLeadSchema.parse(await request(`/leads/${encodeURIComponent(id)}`, { signal }));
@@ -314,7 +334,7 @@ function LeadDetail() {
         permissions: [{ resource: "lead", action: "read" }, { resource: "attachment", action: "read" }] }
     ]}>{null}</CorePage>}>
     <UnsavedChangesGuard dirty={Boolean(operation.journal.pending)} busy={operation.busy} /><LeadOperationNotice operation={operation} />
-    {operation.confirmed && <ActionButton label={text("重新读取当前线索", "Read current lead")} onAction={async () => { setMode(undefined); operation.resetConfirmed(); const result = await query.refetch(); if (result.error) throw result.error; }} />}
+    {operation.confirmed && <ActionButton label={text("重新读取当前线索", "Read current lead")} onAction={async () => { setMode(undefined); setCorrecting(false); operation.resetConfirmed(); const result = await query.refetch(); if (result.error) throw result.error; }} />}
     {enabled && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={async () => { const result = await query.refetch(); if (result.error) throw result.error; }}>
       {lead && !query.error && !query.isFetching && <>
         <RecordFacts items={[
@@ -329,6 +349,9 @@ function LeadDetail() {
         {lead.contactPath && <RecordFacts items={[{ key: "contact-path", label: text("跟进资格", "Follow-up qualification"),
           value: `${text("销售联系路径已核定于", "Sales contact path verified at")} ${lead.contactPath.verifiedAt}` }]} />}
         {lead.state === "converted" && <Button onClick={() => navigate("lead-conversion", id)}>{text("查看转化映射", "View conversion mapping")}</Button>}
+        {lead.state === "converted" && !lead.archived && own && can("correct") && options.data?.leadCorrectionsAvailable && !options.error && !operation.locked &&
+          (correcting ? <LeadCorrection key={lead.revision} lead={lead} operation={operation} onCancel={() => setCorrecting(false)} />
+            : <Button onClick={() => setCorrecting(true)}>{text("追加纠错说明", "Add a correction note")}</Button>)}
         {active && !mode && !operation.locked && <ListSection title={text("后续操作", "Next action")}>
           {own && ["new", "following"].includes(lead.state) && can("update") && <Button onClick={() => navigate("lead-edit", id)}>{text("修改资料", "Edit details")}</Button>}
           {own && ["new", "following"].includes(lead.state) && can("convert") && <Button onClick={() => navigate("lead-conversion", id)}>{text("转化线索", "Convert lead")}</Button>}
@@ -348,6 +371,7 @@ function LeadDetail() {
                 { title: text("操作", "Action"), render: (_, row) => text(actions[row.action][0], actions[row.action][1]) },
                 { title: text("记录时间", "Recorded at"), render: (_, row) => options.data ? taskWallTime(row.at, options.data.timeZone).replace("T", " ") : row.at },
                 { title: text("当时归属", "Owner at that time"), render: (_, row) => row.lead.ownerId ?? text("未分配", "Unassigned") },
+                { title: text("纠错说明", "Correction note"), render: (_, row) => row.correction?.note ?? "—" },
                 { title: text("原因", "Reason"), dataIndex: "reason" }
               ]} />}
           </QueryState>

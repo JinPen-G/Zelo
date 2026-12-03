@@ -198,6 +198,10 @@ export class CrmController {
   leadRestore(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.leadRuntime().restore(who, CRM_HTTP.leadRestore.params.parse(params).leadId, body));
   }
+  @Post(CRM_HTTP.leadCorrection.path) @HttpCode(200)
+  leadCorrection(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadRuntime().noteCorrection(who, CRM_HTTP.leadCorrection.params.parse(params).leadId, body));
+  }
   @Post(CRM_HTTP.leadAssign.path) @HttpCode(200)
   leadAssign(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.leadRuntime().assign(who, CRM_HTTP.leadAssign.params.parse(params).leadId, body));
