@@ -186,6 +186,10 @@ const readOriginal = () => setup.reconcile();
 
 ## 宿主只装配一次
 
+宿主须完整遵守[Core 后台职责边界](../../../core-contracts/README.md#后台接入的职责边界)。默认 `PlatformShell` 已拥有右侧工作区容器，Core 页面不要另造 `.workspace-main-panel` 或覆盖它的背景、边框和圆角。自定义 `Shell` 应组合公共壳并供给业务范围/通知等正式选项；缺失公共能力时在底座修复，不复制公共实现。
+
+验收必须包含普通成员的个人外观、动效和音效入口，以及管理员的租户圆角权限；两者不能共用一个整页管理权限门槛。底座版本和各 Core 已安装实现版本分别显示。多 Core 模式分别注册各包真实页面及其 Provider，共用原会话和 QueryClient，并核对后端相同部署锁，不能把“第二个 Core 的 API 能启动”当作后台装配完成。
+
 默认宿主使用上面的公共应用工厂，它负责同一注册表、会话、壳和路由。已有完整宿主需保留自己的Router时，才在已认证Routes中展开 `createCoreRouteElements(pages, { brandName, getContainer? })`，沿同一AdminRuntime与WorkspaceHeaderProvider提供当前身份和页头。新Core仍只加自身贡献到组合。路由ID按带Core前缀的登记键生成，组合到Data Router时保持全局唯一。[路由适配](CoreRoutes.tsx)
 
 宿主将所选 Core 的词条通过 `messages` 传给 `createPlatformAdminApplication`，由同一 `AdminUiProvider` 供给语言状态和翻译。公共词典维护壳级文案，Core 资源供给业务文案及原宿主兼容词条，业务录入事实沿原页面展示。[应用组合输入](../application-context.ts) · [公共语言提供器](../AdminUiProvider.tsx)
