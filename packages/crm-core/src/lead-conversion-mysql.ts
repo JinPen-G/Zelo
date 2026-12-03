@@ -33,6 +33,9 @@ import { createMysqlCrmLeadTaskUnit } from "./lead-task-mysql";
 import { CrmLeadTaskQuerySchema, CRM_MAX_PENDING_LEAD_TASKS, type CrmLeadTask, type CrmLeadTaskDestination } from "./lead-task-contracts";
 import { recordCrmLeadTask } from "./lead-task-service";
 import { CRM_MAX_PENDING_OPPORTUNITY_TASKS } from "./opportunity-task-contracts";
+import { readCrmFrozenAttachment, type CrmFileAssetReader } from "./attachment-runtime";
+import { createMysqlCrmLeadRecordSource, saveCrmLeadRecordTransfer } from "./lead-record-mysql";
+import { crmLeadRecordMapping, type CrmLeadRecordPreview, type CrmLeadRecordTransfer } from "./lead-record-contracts";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const resultFrom = (value: unknown) => {
@@ -45,7 +48,8 @@ type PointPlan = { source: CrmStoredLeadContactPoint; target?: CrmContactPoint; 
   held: Set<string> };
 export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreTransaction>(tx: Tx, request: CrmLeadRequest,
   input: { access: CrmLeadAccess; customerAuthority: ReturnType<typeof createCrmCustomerAuthority<Tx>>;
-    leadAuthority: ReturnType<typeof createCrmLeadAuthority<Tx>>; audit: PlatformCoreBusinessAudit<Tx> }): CrmLeadConversionParticipant {
+    leadAuthority: ReturnType<typeof createCrmLeadAuthority<Tx>>; audit: PlatformCoreBusinessAudit<Tx>;
+    attachmentAssets?(transaction: Tx): CrmFileAssetReader }): CrmLeadConversionParticipant {
   const principal = request.principal, { tenantId, userId } = input.access;
   const database: CoreHostSqlClient<Tx> = { $transaction: work => work(tx) };
   const leases = new Map<string, Awaited<ReturnType<typeof input.customerAuthority.authorize>>>();
@@ -105,7 +109,38 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
     return point;
   };
   let plan: { leadId: string; selection: CrmLeadConversionSelection; customer?: CrmCustomer; contact?: CrmContactRecord;
-    points: PointPlan[]; tasks: CrmLeadTask[] } | undefined;
+    points: PointPlan[]; tasks: CrmLeadTask[]; records: CrmLeadRecordPreview[] } | undefined;
+  const recordSource = (leadId: string) => createMysqlCrmLeadRecordSource(tx, tenantId, leadId, input.attachmentAssets
+    ? (scope, fileId) => readCrmFrozenAttachment(tx, input.attachmentAssets!(tx), principal, scope, fileId) : undefined);
+  const authorizeRecords = async (kind: "activity" | "attachment", handoff: boolean) => {
+    if (!(kind === "activity" ? input.access.leadRecordActivities : input.access.leadRecordAttachments) || kind === "attachment" && !input.attachmentAssets)
+      throw new CrmError("denied", "当前绑定或权限尚未提供原记录读取");
+    const lease = await input.leadAuthority.authorize(tx, { principal, action: "read", purpose: "business", activity: { action: "read" },
+      ...(kind === "attachment" ? { attachment: { action: handoff ? "download" as const : "read" as const } } : {}),
+      ...(handoff ? { recordHandoff: true as const } : {}) });
+    sourceLeases.add(lease);
+    if (handoff) await authority(tx, command("update"));
+  };
+  const sourceRecords = async (lead: CrmLead, selection: CrmLeadConversionSelection) => {
+    const result: CrmLeadRecordPreview[] = [], source = recordSource(lead.id);
+    for (const kind of ["activity", "attachment"] as const) {
+      const entries = kind === "activity" ? selection.records.activities : selection.records.attachments;
+      if (!entries.length) continue;
+      await authorizeRecords(kind, entries.some(entry => entry.action === "customer"));
+      const seen = new Set<string>();
+      for (const entry of entries) {
+        const id = "activityId" in entry ? entry.activityId : entry.fileAssetId;
+        if (seen.has(id)) throw new CrmError("state_conflict", "同一原记录不能重复选择");
+        seen.add(id);
+        const record = await (kind === "activity" ? source.activity(id) : source.attachment(id));
+        if ("expectedRevision" in entry ? record.kind !== "activity" || record.sourceRevision !== entry.expectedRevision
+          : record.kind !== "attachment" || record.contentHash !== entry.expectedHash)
+          throw new CrmError("revision_conflict", "所选活动修订或附件冻结依据已变化，请重新选择");
+        result.push({ record, action: entry.action, ...(entry.action === "customer" ? { reason: entry.reason } : {}) });
+      }
+    }
+    return result;
+  };
   const sourceTasks = async (lead: CrmLead, selection: CrmLeadConversionSelection) => {
     if (!input.access.leadTasksAvailable) {
       if (selection.tasks.length) throw new CrmError("denied", "当前绑定尚未提供线索待办转化");
@@ -158,20 +193,28 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
     return result;
   };
   return {
+    async records(lead, query) {
+      await authorizeRecords(query.kind, false);
+      if (lead.tenantId !== tenantId || lead.ownerId !== userId || lead.archived || !["new", "following"].includes(lead.state))
+        throw new CrmError("not_found", "原记录不在当前线索范围");
+      return recordSource(lead.id).list(query);
+    },
     async customers(query) {
       await authority(tx, command("read"));
       return new MysqlCrmCustomerRepository(tx, tenantId, readOnlyAudit).list(query, userId);
     },
     async options() {
+      const records = { activities: input.access.leadRecordActivities === true,
+        attachments: input.access.leadRecordAttachments === true && Boolean(input.attachmentAssets), handoff: input.access.leadRecordHandoff === true };
       try {
         const lease = await authority(tx, command("read"), "opportunity"), settings = await store.settings();
         if (!settings || !lease.opportunityFields) throw new CrmError("state_conflict", "CRM 配置或商机字段范围缺失");
         const pipeline = await store.pipeline(settings.pipelineVersion);
         if (!pipeline) throw new CrmError("state_conflict", "当前销售流程缺失");
-        return CrmLeadConversionOptionsSchema.parse({ opportunity: { pipelineVersion: pipeline.version, stageName: pipeline.stages[0].name,
+        return CrmLeadConversionOptionsSchema.parse({ records, opportunity: { pipelineVersion: pipeline.version, stageName: pipeline.stages[0].name,
           defaultCurrency: settings.defaultCurrency, fields: lease.opportunityFields } });
       } catch (error) {
-        if (error instanceof CrmError && error.code === "denied" || error instanceof HttpException && error.getStatus() === 403) return {};
+        if (error instanceof CrmError && error.code === "denied" || error instanceof HttpException && error.getStatus() === 403) return { records };
         throw error;
       }
     },
@@ -229,9 +272,10 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
         });
       }
       const points = await sourcePoints(lead, selection, customer, existingContact);
-      plan = { leadId: lead.id, selection, customer, contact: existingContact, points, tasks: pending };
+      const records = await sourceRecords(lead, selection);
+      plan = { leadId: lead.id, selection, customer, contact: existingContact, points, tasks: pending, records };
       return { fingerprint: requestFingerprint([lead, selection, settings, customer ?? null, existingContact ?? null, identity ?? null,
-          pipelineSnapshot ?? null, points.map(point => [point.source, point.target ?? null, [...point.held].sort()]), pending]),
+          pipelineSnapshot ?? null, points.map(point => [point.source, point.target ?? null, [...point.held].sort()]), pending, records]),
         projection: { kind: selection.kind, customer: customer ? { kind: "existing", id: customer.id, name: customer.name, revision: customer.revision }
           : { kind: "create", name: selection.customer.kind === "create" ? selection.customer.fields.name : "" },
           contact: existingContact ? { kind: "existing", id: existingContact.relation.id, displayName: existingContact.relation.displayName }
@@ -244,7 +288,7 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
           nextContact: { action: selection.nextContact, dueAt: lead.nextContactAt },
           tasks: selection.tasks.map(entry => { const task = pending.find(row => row.id === entry.taskId)!;
             return { ...entry, title: task.title, dueAt: task.dueAt, ...(task.remindAt === undefined ? {} : { remindAt: task.remindAt }) }; }),
-          history: { leadId: lead.id, policy: "source_permissions" } } };
+          history: { leadId: lead.id, policy: "source_permissions", records } } };
     },
     async execute(lead, selection, operationId, conversionId) {
       if (!plan || plan.leadId !== lead.id || requestFingerprint(plan.selection) !== requestFingerprint(selection))
@@ -319,7 +363,8 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
           ...(destination ? { destination } : {}) });
       }
       return { operationId, action: "converted", leadId: lead.id, conversionId, customerId: customer.id, partyId: customer.partyId,
-        contactId, opportunityId, taskId, points: pointResults, tasks: taskResults };
+        contactId, opportunityId, taskId, points: pointResults, tasks: taskResults,
+        recordHandoffs: plan.records.filter(row => row.action === "customer").map(row => crmLeadRecordMapping(row.record)) };
     },
     async savePreview(preview) {
       const count = await tx.$executeRaw`INSERT INTO crm_lead_conversion_previews(tenant_id,id,lead_id,actor_id,fingerprint,expires_at,consumed,value)
@@ -354,6 +399,14 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
         VALUES(${tenantId},${result.conversionId},${result.leadId},${result.operationId},${userId},${result.customerId},
           ${JSON.stringify({ result, selection, sourcePoints: plan?.points.map(point => point.source.point) ?? [] })})`;
       if (count !== 1) throw new CrmError("state_conflict", "转化原映射未保存");
+      for (const entry of plan?.records ?? []) if (entry.action === "customer") {
+        const transfer: CrmLeadRecordTransfer = { leadId: result.leadId, conversionId: result.conversionId, customerId: result.customerId,
+          transferredAt: new Date().toISOString(), reason: entry.reason!, record: entry.record };
+        await saveCrmLeadRecordTransfer(tx, tenantId, transfer);
+        await input.audit.recordCoreBusinessReceipt(tx, { coreId: "crm", tenantId, userId, targetType: "crm-lead-record",
+          targetId: entry.record.recordId, operationId: requestFingerprint([result.operationId, "record", entry.record.kind, entry.record.recordId]).slice(0, 36),
+          revision: 1, state: "history_transferred", fingerprint: requestFingerprint(transfer) });
+      }
     },
     async revalidate() { for (const lease of [...leases.values(), ...sourceLeases]) await lease.revalidate(); }
   };

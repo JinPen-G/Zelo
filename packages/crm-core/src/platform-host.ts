@@ -51,12 +51,14 @@ import { createCrmLeadContactPointExecution } from "./lead-contact-point-mysql";
 import { CrmLeadConversionService } from "./lead-conversion-service";
 import { createMysqlCrmLeadConversionParticipant } from "./lead-conversion-mysql";
 import { CrmLeadTaskService } from "./lead-task-service";
+import { CrmLeadRecordHistoryService } from "./lead-record-service";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
   leadTasks: CrmLeadTaskService;
+  leadRecordHistory: CrmLeadRecordHistoryService<Tx>;
   opportunities: CrmOpportunityService;
   manualActivities: CrmManualActivityService;
   customerTasks: CrmCustomerTaskService;
@@ -70,6 +72,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   serviceReads: ReturnType<typeof createCrmTimelineAuthority<Tx>>["serviceReads"];
   authorizeAttachment(tx: Tx, principal: CorePrincipal, scope: CrmAttachmentScope, action: CrmAttachmentPermission): Promise<{
     revalidate(): Promise<void>;
+    leadRecordsAvailable?: boolean;
   }>;
 }
 
@@ -202,11 +205,14 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
     access, audit: input.audit, authorize: leadAuthority.authorize,
     conversion: (tx, request, leadAccess) => createMysqlCrmLeadConversionParticipant(tx, request, {
-      access: leadAccess, customerAuthority, leadAuthority, audit: input.audit }) });
+      access: leadAccess, customerAuthority, leadAuthority, audit: input.audit, attachmentAssets: input.attachmentAssets }) });
   const leads = new CrmLeadService(leadExecution);
   const leadContactPoints = new CrmLeadContactPointService(createCrmLeadContactPointExecution(leadExecution));
   const leadConversion = new CrmLeadConversionService(leadExecution);
   const leadTasks = new CrmLeadTaskService(leadExecution);
+  const leadRecordHistory = new CrmLeadRecordHistoryService({ database: input.database,
+    authorize: (tx, principal) => customerAuthority.authorize(tx, { principal, action: "read", purpose: "business", mutation: false,
+      leadRecordHistory: true }, "activity") });
   const customerHandoff = new CrmCustomerHandoffService(createMysqlCrmCustomerHandoffExecution({
     database: input.database, users: input.users, access, audit: input.audit,
     authorize: (tx, request) => customerAuthority.authorize(tx, { ...request, action: "read", mutation: false, customerHandoff: true })
@@ -295,7 +301,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, opportunities, manualActivities, customerTasks, customerHistory,
+  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

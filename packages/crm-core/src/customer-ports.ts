@@ -14,6 +14,7 @@ export interface CrmCustomerAccess extends CrmAccess {
   readonly opportunityProjections?: boolean;
   readonly handoffTenant?: boolean;
   readonly leadContactPoints?: boolean;
+  readonly leadRecordsAvailable?: boolean;
 }
 export interface CrmStoredCustomerReceipt extends CrmCustomerReceipt { tenantId: string; actorId: string; fingerprint: string }
 export interface CrmCustomerRepository {
@@ -38,6 +39,7 @@ export interface CrmCustomerExecutionRequest {
   taskReminderInbox?: boolean;
   activityAttachment?: boolean;
   customerHandoff?: boolean;
+  leadRecordHistory?: boolean;
 }
 export interface CrmCustomerExecution {
   run<T>(request: CrmCustomerExecutionRequest, work: (store: CrmCustomerRepository, access: CrmCustomerAccess) => Promise<T>): Promise<T>;

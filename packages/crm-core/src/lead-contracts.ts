@@ -83,6 +83,7 @@ export const CrmLeadOptionsSchema = z.object({ timeZone: z.string().min(1).max(8
 }).strict();
 
 export const CRM_LEAD_PERMISSIONS = [
+  { resource: "lead", action: "handoff-records", name: "明确交接本人线索的选定活动与附件" },
   { resource: "lead", action: "read", name: "读取获权线索及本人原收据" },
   { resource: "lead", action: "create", name: "创建本人负责的线索" },
   { resource: "lead", action: "update", name: "修改本人线索资料" },

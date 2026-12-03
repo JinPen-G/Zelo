@@ -9,10 +9,12 @@ import { ActionButton, Alert, Button, ConfirmAction, DataTableText, Form, FormSe
 import { CRM_CORE_ID, CommitCrmLeadConversionSchema, CrmContactPageSchema, CrmCurrencySchema, CrmCustomerPageSchema, CrmIdSchema,
   CrmLeadConversionLookupSchema, CrmLeadConversionOptionsSchema, CrmLeadConversionPreviewSchema, CrmLeadConversionSelectionSchema,
   CrmLeadContactPointPageSchema, CrmLeadOptionsSchema, CrmLeadSchema, CrmLeadTaskPageSchema,
-  type CrmLead, type CrmLeadConversionPreview, type CrmLeadConversionResult, type CrmLeadContactPoint, type CrmLeadTask } from "@rental-os/crm-core/contracts";
+  type CrmLead, type CrmLeadConversionPreview, type CrmLeadConversionResult, type CrmLeadContactPoint, type CrmLeadTask,
+  type CrmLeadRecordSelection } from "@rental-os/crm-core/contracts";
 import { LeadOperationNotice, useLeadConversionOperation } from "./lead-operation";
 import { taskWallTime } from "./task-schedule-time";
 import type { z } from "zod";
+import { LeadConversionRecordChoices } from "./lead-record-history";
 
 const readPermissions = [{ resource: "lead", action: "read" }];
 const convertPermissions = [...readPermissions, { resource: "lead", action: "convert" }];
@@ -33,6 +35,7 @@ function Result({ result }: { result: CrmLeadConversionResult }) {
   const host = useCorePageHost(), text = useText();
   const targets: Array<{ pageId: string; params: Readonly<Record<string, string>>; label: string }> = [
     { pageId: "customer-detail", params: { customerId: result.customerId }, label: text("查看客户", "View customer") },
+    ...(result.recordHandoffs.length ? [{ pageId: "customer-lead-records", params: { customerId: result.customerId }, label: text("查看交接记录", "View handed-off records") }] : []),
     ...(result.contactId ? [{ pageId: "customer-contacts", params: { customerId: result.customerId }, label: text("查看企业联系人", "View contacts") }] : []),
     ...(result.opportunityId ? [{ pageId: "customer-opportunity", params: { customerId: result.customerId, opportunityId: result.opportunityId }, label: text("查看商机", "View opportunity") }] : []),
     ...(result.taskId || result.tasks.some(row => row.destination?.objectType === "customer")
@@ -62,12 +65,14 @@ type Options = z.infer<typeof CrmLeadOptionsSchema>;
 function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead; options: Options; operation: ReturnType<typeof useLeadConversionOperation>; parentUnavailable: boolean }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), [form] = Form.useForm<Fields>();
   const [preview, setPreview] = useState<CrmLeadConversionPreview>(), [search, setSearch] = useState(""), [appliedSearch, setAppliedSearch] = useState("");
+  const [recordChoices, setRecordChoices] = useState<CrmLeadRecordSelection>({ activities: [], attachments: [] });
+  const [recordsUnavailable, setRecordsUnavailable] = useState(false);
   const [offset, setOffset] = useState(0), [pointOffset, setPointOffset] = useState(0), [contactOffset, setContactOffset] = useState(0);
   const kind = Form.useWatch("kind", form), customerChoice = Form.useWatch("customerChoice", form), customerId = Form.useWatch("customerId", form);
   const contactChoice = Form.useWatch("contactChoice", form), opportunityChoice = Form.useWatch("opportunityChoice", form), allFields = Form.useWatch([], form);
   const alive = useRef(false);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, [host.lifetimeKey]);
-  useEffect(() => { setPreview(undefined); }, [allFields]);
+  useEffect(() => { setPreview(undefined); }, [allFields, recordChoices]);
   useEffect(() => { form.setFieldsValue({ contactId: undefined }); setContactOffset(0); }, [customerId, form]);
   const can = (resource: string, action: string) => host.canAccess(CRM_CORE_ID, [{ resource, action }]);
   const taskName = (action: string) => text(action === "retain" ? "原线索保留" : action === "customer" ? "转交客户" : action === "opportunity" ? "转交商机"
@@ -108,7 +113,7 @@ function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead
     const currency = conversion.data?.opportunity?.defaultCurrency;
     if (currency && !form.isFieldTouched("currency")) form.setFieldsValue({ currency });
   }, [conversion.data?.opportunity?.defaultCurrency, form]);
-  const disabled = parentUnavailable || operation.locked || conversion.isPending || conversion.isFetching || Boolean(conversion.error)
+  const disabled = parentUnavailable || operation.locked || recordsUnavailable || conversion.isPending || conversion.isFetching || Boolean(conversion.error)
     || customerChoice === "existing" && (candidates.isPending || candidates.isFetching || Boolean(candidates.error))
     || contactChoice === "existing" && (contacts.isPending || contacts.isFetching || Boolean(contacts.error))
     || can("lead-contact-point", "read") && (points.isPending || points.isFetching || Boolean(points.error))
@@ -116,6 +121,8 @@ function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead
       || Boolean(pendingTasks.data?.length) && !can("task", "process"));
   const editor = useCoreForm({ form, permissions: convertPermissions, disabled, onSave: async values => {
     if (disabled) throw Error("CRM conversion unavailable");
+    if ([...recordChoices.activities, ...recordChoices.attachments].some(row => row.action === "customer" && !row.reason.trim()))
+      throw Error(text("请填写每条记录的交接依据", "Enter a reason for each handed-off record"));
     if (alive.current) setPreview(undefined);
     const customer = values.customerChoice === "existing" ? (() => {
       if (!selectedCustomer || selectedCustomer.kind !== values.kind) throw Error("CRM eligible customer must be selected again");
@@ -136,7 +143,7 @@ function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead
     })();
     const selection = CrmLeadConversionSelectionSchema.parse({ expectedRevision: lead.revision, kind: values.kind, customer, contact, opportunity,
       points: Object.entries(values.points ?? {}).filter(([, entry]) => entry.relation !== "none").map(([pointId, entry]) => ({ pointId, relation: entry.relation, confirmedSameContact: entry.confirmed === "yes" })),
-      nextContact: values.nextContact, tasks: (pendingTasks.data ?? []).map(task => ({ taskId: task.id, expectedRevision: task.revision,
+      records: recordChoices, nextContact: values.nextContact, tasks: (pendingTasks.data ?? []).map(task => ({ taskId: task.id, expectedRevision: task.revision,
         action: values.tasks?.[task.id]?.action, note: values.tasks?.[task.id]?.note })) });
     const result = CrmLeadConversionPreviewSchema.parse(await request(`${base}/preview`, { method: "post", data: selection, retryAuthentication: false }));
     if (result.leadId !== lead.id || result.leadRevision !== lead.revision) throw Error("CRM conversion preview mismatch");
@@ -146,7 +153,7 @@ function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead
   return <Form form={form} layout="vertical" initialValues={{ kind: lead.kind === "unknown" ? undefined : lead.kind,
     customerChoice: can("customer", "create") ? "create" : "existing", name: lead.name, sourceId: lead.sourceId, lifecycle: "prospect",
     region: "", industry: "", tags: "", contactChoice: "none", opportunityChoice: "none", nextContact: "retain", currency: "CNY" }} {...editor.formProps}>
-    <UnsavedChangesGuard dirty={editor.dirty || Boolean(preview) || Boolean(operation.journal.pending)} busy={busy} />
+    <UnsavedChangesGuard dirty={editor.dirty || recordChoices.activities.length > 0 || recordChoices.attachments.length > 0 || Boolean(preview) || Boolean(operation.journal.pending)} busy={busy} />
     <FormSection title={text("客户与主体", "Customer and party")}>
       <Form.Item name="kind" label={text("确认主体类型", "Confirm party type")} rules={[{ required: true }]}><Select disabled={busy || operation.locked || lead.kind !== "unknown"}
         options={[{ value: "organization", label: text("企业", "Organization") }, { value: "person", label: text("个人", "Person") }]} /></Form.Item>
@@ -240,6 +247,8 @@ function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead
       {pointOffset > 0 && <Button disabled={busy || disabled} onClick={() => setPointOffset(pointOffset - 100)}>{text("上一批联系方式", "Previous contacts")}</Button>}
       {points.data && pointOffset + 100 < points.data.total && <Button disabled={busy || disabled} onClick={() => setPointOffset(pointOffset + 100)}>{text("下一批联系方式", "Next contacts")}</Button>}
     </FormSection>}
+    {conversion.data?.records && (conversion.data.records.activities || conversion.data.records.attachments) && <LeadConversionRecordChoices leadId={lead.id}
+      capabilities={conversion.data.records} value={recordChoices} onChange={setRecordChoices} onUnavailable={setRecordsUnavailable} disabled={busy || operation.locked} />}
     {conversion.error && <Alert type="error" title={text("转化配置暂不可读，请重新进入线索。", "Conversion configuration is unavailable. Reopen the lead.")} />}
     <SaveButton label={text("生成转化预览", "Prepare conversion preview")} form={form} onSave={editor.submit} disabled={disabled || busy} />
     {preview && !disabled && <ListSection title={text("提交前预览", "Review before committing")}>
@@ -250,6 +259,12 @@ function Editor({ lead, options, operation, parentUnavailable }: { lead: CrmLead
         { key: "history", label: text("历史读取", "History access"), value: text("保留原线索，沿原授权读取", "Keep the lead and original authorization") }
       ]} />
       <LeadHistoryLinks leadId={preview.history.leadId} />
+      {preview.history.records.length > 0 && <Table<CrmLeadConversionPreview["history"]["records"][number]> rowKey={row => `${row.record.kind}:${row.record.recordId}`}
+        pagination={false} dataSource={preview.history.records} columns={[
+          { title: text("原记录", "Original record"), render: (_, row) => row.record.kind === "activity" ? row.record.activity.summary : row.record.attachment.fileName },
+          { title: text("去向", "Destination"), render: (_, row) => row.action === "customer" ? text("明确交接给目标客户", "Handed off to target customer") : text("保留在原线索", "Keep on lead") },
+          { title: text("交接依据", "Handoff reason"), dataIndex: "reason" }
+        ]} />}
       {preview.tasks.length > 0 && <Table<CrmLeadConversionPreview["tasks"][number]> rowKey="taskId" pagination={false} dataSource={preview.tasks} columns={[
         { title: text("原待办", "Original task"), dataIndex: "title" }, { title: text("去向", "Destination"), render: (_, row) => taskName(row.action) },
         { title: text("原截止时间", "Original deadline"), render: (_, row) => taskWallTime(row.dueAt, options.timeZone) },

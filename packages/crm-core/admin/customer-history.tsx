@@ -33,7 +33,7 @@ function History() {
     } catch { setFilterError(true); }
   };
   const target = (row: CrmCustomerHistoryEntry) => ({ coreId: CRM_CORE_ID,
-    pageId: row.subject.type === "opportunity" ? "customer-opportunity" : "customer-detail",
+    pageId: row.leadConversionId ? "customer-lead-records" : row.subject.type === "opportunity" ? "customer-opportunity" : "customer-detail",
     params: { customerId, ...(row.subject.type === "opportunity" ? { opportunityId: row.subject.id } : {}) } });
   const canOpen = (row: CrmCustomerHistoryEntry) => {
     const page = host.pages.get(corePageKey(CRM_CORE_ID, target(row).pageId));
@@ -60,7 +60,7 @@ function History() {
         <ListSection title={text("客户时间线", "Customer history")}>
           <Table<CrmCustomerHistoryEntry> rowKey="key" dataSource={query.data.rows} pagination={false} columns={[
             { title: text("发生时间", "Occurred"), render: (_, row) => <DataTableText primary={time(row.at)}
-              secondary={row.recordedAt !== row.at ? `${text("录入", "Recorded")}: ${time(row.recordedAt)}` : undefined} /> },
+              secondary={row.recordedAt !== row.at ? `${row.leadConversionId ? text("交接", "Handed off") : text("录入", "Recorded")}: ${time(row.recordedAt)}` : undefined} /> },
             { title: text("事件", "Event"), render: (_, row) => <DataTableText primary={`${label(categories[row.category])} · ${label(actions[row.action])}`}
               secondary={row.subject.type === "opportunity" ? text("关联商机", "Linked opportunity") : undefined} /> },
             { title: text("内容", "Details"), render: (_, row) => <DataTableText primary={row.title ?? row.summary ?? label(actions[row.action])}

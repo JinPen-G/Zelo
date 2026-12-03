@@ -14,11 +14,14 @@ import { CrmCustomerHistoryEntrySchema, type CrmCustomerHistoryEntry, type CrmCu
   type CrmHistoryCategory, type CrmHistoryCursor } from "./customer-history-contracts";
 import type { CrmCustomerHistoryExecution } from "./customer-history-service";
 import { CrmCustomerHandoffReceiptSchema } from "./customer-handoff-contracts";
+import { CrmLeadRecordTransferSchema, CrmLeadRecordQuerySchema } from "./lead-record-contracts";
+import { readCrmLeadRecordTransfers } from "./lead-record-mysql";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 
 type Row = { kind: string; eventKey: string; at: string; recordedAt: string; recordId: string; revision: number | bigint;
   subjectType: "customer" | "opportunity"; subjectId: string; value: unknown; context: unknown };
 type Lease = { tenantId: string; userId: string; categories: CrmHistoryCategory[]; serviceHistoryAvailable: boolean;
-  opportunityProjections?: boolean; revalidate(): Promise<void> };
+  opportunityProjections?: boolean; leadRecordsAvailable?: boolean; revalidate(): Promise<void> };
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 
 /** 各分支在排序之前限定租户、当前主关联负责人、动作权限及任务接收人。 */
@@ -42,6 +45,11 @@ function branches(tenantId: string, userId: string, customerId: string, lease: L
     LEFT JOIN crm_opportunities o ON a.object_type='opportunity' AND o.tenant_id=a.tenant_id AND o.id=a.object_id
     WHERE a.tenant_id=${tenantId} AND ((a.object_type='customer' AND a.object_id=${customerId})
       OR (${opportunityReadable} AND a.object_type='opportunity' AND o.customer_id=${customerId} AND o.owner_id=${userId}))`);
+  if (allowed("activity") && lease.leadRecordsAvailable) selections.push(sql`SELECT 'lead_record',
+    CONCAT('lead_record:',h.record_id,':',LPAD(h.source_revision,16,'0')),
+    JSON_UNQUOTE(JSON_EXTRACT(h.value,'$.record.activity.occurredAt')),JSON_UNQUOTE(JSON_EXTRACT(h.value,'$.transferredAt')),
+    h.record_id,h.source_revision,'customer',h.customer_id,h.value,NULL
+    FROM crm_lead_record_handoffs h WHERE h.tenant_id=${tenantId} AND h.customer_id=${customerId} AND h.record_type='activity'`);
   if (allowed("task")) {
     selections.push(sql`SELECT 'customer_task',CONCAT('customer_task:',t.id,':',LPAD(v.revision,16,'0')),
       JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.at')),JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.at')),t.id,v.revision,'customer',t.customer_id,v.value,NULL
@@ -104,6 +112,13 @@ function project(row: Row, customerId: string, tenantId: string): { entry: CrmCu
       throw new CrmError("state_conflict", "活动主关联与时间线不一致");
     fields = { category: "activity", action: version.action,
       summary: version.action === "revoked" ? version.reason : version.activity.summary };
+  } else if (row.kind === "lead_record") {
+    const transfer = CrmLeadRecordTransferSchema.parse(json(row.value)), record = transfer.record;
+    if (record.kind !== "activity" || transfer.customerId !== customerId || row.subjectId !== customerId
+      || record.activity.scope.objectType !== "lead" || record.activity.scope.objectId !== transfer.leadId)
+      throw new CrmError("state_conflict", "交接活动与当前客户主关联不一致");
+    check(record.recordId, record.sourceRevision);
+    fields = { category: "activity", action: "transferred", summary: record.activity.summary, leadConversionId: transfer.conversionId };
   } else if (row.kind === "customer_task") {
     const version = CrmCustomerTaskVersionSchema.parse(json(row.value)); check(version.task.id, version.task.revision);
     if (version.task.customerId !== customerId) throw new CrmError("state_conflict", "待办主关联与时间线不一致");
@@ -169,6 +184,12 @@ export function createMysqlCrmCustomerHistory<Tx extends CoreHostSqlTransaction>
         ORDER BY eventAt DESC,BINARY eventKey DESC LIMIT 100`);
       exhausted = rows.length < 100; examined += rows.length;
       for (const row of rows) {
+        if (row.kind === "lead_record") {
+          const proof = await readCrmLeadRecordTransfers(tx, lease.tenantId, customerId,
+            CrmLeadRecordQuerySchema.parse({ kind: "activity", limit: 1 }), row.recordId);
+          if (requestFingerprint(proof.rows[0]) !== requestFingerprint(json(row.value)))
+            throw new CrmError("state_conflict", "时间线交接记录与原转化证明不一致");
+        }
         const result = project(row, customerId, lease.tenantId);
         before = { at: result.entry.at, key: result.entry.key };
         if (result.source && !await input.observeSource(tx, principal, result.source)) continue;

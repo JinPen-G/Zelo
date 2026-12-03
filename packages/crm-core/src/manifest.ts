@@ -39,7 +39,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0022-lead-contact-points", file: "migrations/022-lead-contact-points.sql", sha256: "1974d42cde046bfb436c09d6087eb6bdeebbc2f78d1cbbc375d1fa2d47241205" },
   { id: "crm.w0023-lead-conversions", file: "migrations/023-lead-conversions.sql", sha256: "7c6d337902be90041391b7631b4972846a3564cc14471543447a2fc4496b5fa3" },
   { id: "crm.w0024-lead-tasks", file: "migrations/024-lead-tasks.sql", sha256: "95a5b6dd6508070e777032904b8978ce25e990ae87743cd39627f7eb940fc62f" },
-  { id: "crm.w0025-lead-history-owners", file: "migrations/025-lead-history-owners.sql", sha256: "822dafd7f7de7fca91e8568e32ee6de6526312fce024eab8a5bc8926064c10a7" }
+  { id: "crm.w0025-lead-history-owners", file: "migrations/025-lead-history-owners.sql", sha256: "822dafd7f7de7fca91e8568e32ee6de6526312fce024eab8a5bc8926064c10a7" },
+  { id: "crm.w0026-lead-record-handoffs", file: "migrations/026-lead-record-handoffs.sql", sha256: "47f772fb28eb3a4f6004d70e8e02b646d279337c7b8f49327d145e2d67d17897" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
@@ -48,6 +49,7 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "lead-contracts", "lead-ports", "lead-service", "lead-platform", "lead-mysql", "lead-http",
   "lead-contact-point-contracts", "lead-contact-point-service", "lead-contact-point-mysql", "lead-contact-point-http", "contact-destination-mysql",
   "lead-task-contracts", "lead-task-service", "lead-task-mysql", "lead-task-http",
+  "lead-record-contracts", "lead-record-mysql", "lead-record-service", "lead-record-http",
   "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-mysql", "opportunity-service", "opportunity-mysql", "opportunity-http",
   "contact-contracts", "contact-service", "contact-http", "contact-mysql",
   "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-mysql",
@@ -73,7 +75,7 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
     assets: ["package.json", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
-      "admin/timeline.tsx", "admin/customer-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
+      "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),
       ...["index", ...modules].map(name => `dist/${name}.d.ts`)]

@@ -15,6 +15,8 @@ import {
   type CrmAttachmentScope, type CrmOpportunityEvidenceScope
 } from "./attachment-contracts";
 import { CRM_CORE_ID, CrmError, CrmIdSchema } from "./contracts";
+import { CrmLeadRecordHistoryPageSchema, CrmLeadRecordQuerySchema } from "./lead-record-contracts";
+import { readCrmLeadRecordTransfers } from "./lead-record-mysql";
 
 export type CrmAttachmentPermission = "read" | "upload" | "download" | "detach";
 type TxWithFiles = PlatformCoreTransaction & FileStorageApplicationTransaction;
@@ -34,6 +36,7 @@ export interface CrmAttachmentRuntimeInput<Tx extends TxWithFiles> {
   files: Omit<FileStorageApplicationParticipants<Tx>, "allowSimulation" | "excludedUploadScene">;
   authorize(tx: Tx, principal: CorePrincipal, scope: CrmAttachmentScope, action: CrmAttachmentPermission): Promise<{
     revalidate(): Promise<void>;
+    leadRecordsAvailable?: boolean;
   }>;
   audit: PlatformCoreBusinessAudit<Tx>;
 }
@@ -159,10 +162,25 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
   const reader = new CrmObjectBytes();
   let reads = 0;
 
+  const transferredAsset = async (tx: Tx, principal: CorePrincipal, customerId: string, fileId: string) => {
+    const { rows } = await readCrmLeadRecordTransfers(tx, principal.tenantId, customerId,
+      CrmLeadRecordQuerySchema.parse({ kind: "attachment", limit: 1 }), fileId);
+    const record = rows[0].record;
+    if (record.kind !== "attachment") throw new CrmError("state_conflict", "交接记录并非原附件");
+    const result = await readAsset(tx, principal, record.source, fileId, record.contentHash);
+    if (requestFingerprint(result.display) !== requestFingerprint(record.attachment) || result.row.attachedAt !== record.attachedAt)
+      throw new CrmError("state_conflict", "交接附件与原冻结元数据不一致");
+    return result;
+  };
+  const requireTransfers = (lease: { leadRecordsAvailable?: boolean }) => {
+    if (!lease.leadRecordsAvailable) throw new CrmError("denied", "当前 CRM 绑定尚未提供记录交接读取");
+  };
+
   async function download(principal: CorePrincipal, scope: CrmAttachmentScope, fileId: string,
-    deliver: (bytes: Buffer, display: ReturnType<typeof project>) => Promise<void>, history?: CrmOpportunityEvidenceScope | "activity") {
+    deliver: (bytes: Buffer, display: ReturnType<typeof project>) => Promise<void>, history?: CrmOpportunityEvidenceScope | "activity" | { customerId: string }) {
     const checkedAsset = async (tx: Tx) => {
       if (!history) return readAsset(tx, principal, scope, fileId);
+      if (typeof history === "object" && "customerId" in history) return transferredAsset(tx, principal, history.customerId, fileId);
       if (history === "activity") {
         const original = await binding(tx, principal.tenantId, scope, fileId);
         if (scope.objectType !== "activity" || !original) throw new CrmError("not_found", "活动附件原关联不可读");
@@ -178,6 +196,7 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
     try {
       const original = await input.files.transaction(async tx => {
         const lease = await input.authorize(tx, principal, scope, "download");
+        if (history && typeof history === "object" && "customerId" in history) requireTransfers(lease);
         const result = await checkedAsset(tx);
         await lease.revalidate();
         return result;
@@ -193,14 +212,16 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
       const display = await input.files.transaction(async tx => {
         await input.files.assertEnabled(tx, principal.tenantId, config);
         const lease = await input.authorize(tx, principal, scope, "download");
+        if (history && typeof history === "object" && "customerId" in history) requireTransfers(lease);
         const current = await checkedAsset(tx);
         if (current.asset.storageKey !== original.asset.storageKey || current.row.contentHash !== original.row.contentHash
           || current.asset.updatedAt.getTime() !== original.asset.updatedAt.getTime()
           || requestFingerprint(current.display) !== requestFingerprint(original.display)
           || frozenFileContentHash(current.asset, config) !== original.row.contentHash)
           throw new CrmError("state_conflict", "读取期间附件依据已变化");
-        await audit(tx, principal, scope, fileId, randomUUID(), history ? "evidence_downloaded" : "downloaded",
-          typeof history === "object" ? history.closeId : undefined);
+        await audit(tx, principal, scope, fileId, randomUUID(), history && typeof history === "object" && "customerId" in history
+          ? "lead_record_downloaded" : history ? "evidence_downloaded" : "downloaded",
+          typeof history === "object" && "closeId" in history ? history.closeId : undefined);
         await lease.revalidate();
         return current.display;
       });
@@ -211,6 +232,22 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
   }
 
   return {
+    async leadRecordHistory(principal: CorePrincipal, customerId: string, value: unknown) {
+      CrmIdSchema.parse(customerId); const query = CrmLeadRecordQuerySchema.parse(value);
+      if (query.kind !== "attachment") throw new CrmError("denied", "交接附件读取用途不一致");
+      return input.files.transaction(async tx => {
+        const lease = await input.authorize(tx, principal, { objectType: "customer", objectId: customerId }, "read");
+        requireTransfers(lease);
+        const result = await readCrmLeadRecordTransfers(tx, principal.tenantId, customerId, query);
+        for (const transfer of result.rows) await transferredAsset(tx, principal, customerId, transfer.record.recordId);
+        await lease.revalidate();
+        return CrmLeadRecordHistoryPageSchema.parse(result);
+      });
+    },
+    downloadLeadRecord(principal: CorePrincipal, customerId: string, fileId: string, deliver: Parameters<typeof download>[3]) {
+      CrmIdSchema.parse(customerId);
+      return download(principal, { objectType: "customer", objectId: customerId }, fileId, deliver, { customerId });
+    },
     async begin(principal: CorePrincipal, target: unknown, value: unknown) {
       const scope = CrmAttachmentScopeSchema.parse(target), { operationId, ...metadata } = BeginCrmAttachmentSchema.parse(value);
       const uploadOwner = owner(principal, scope, true);

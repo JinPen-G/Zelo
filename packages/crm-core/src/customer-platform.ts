@@ -47,6 +47,8 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
         throw new CrmError("denied", "提醒必须使用当前客户和待办读取资格");
       if (request.activityAttachment && (resource !== "activity" || request.action !== "read" || request.purpose !== "business"))
         throw new CrmError("denied", "活动附件必须使用当前活动读取资格");
+      if (request.leadRecordHistory && (resource !== "activity" || request.action !== "read" || request.purpose !== "business"))
+        throw new CrmError("denied", "交接活动必须使用当前客户和活动读取资格");
       const historyCategories = (user: SystemUserRow): CrmHistoryCategory[] | undefined => {
         if (!request.customerHistory && !request.taskReminderInbox && !request.activityAttachment) return;
         const result: CrmHistoryCategory[] = ["customer"];
@@ -108,6 +110,7 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
         }
         const binding = await input.access.binding(transaction, { coreId: CRM_CORE_ID, tenantId: user.tenantId });
         if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, CRM_DATA_READABLE)
+          || request.leadRecordHistory && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" })
           || resource === "contact" && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.4" })
           || resource === "contact-point" && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.5" })
           || resource === "attachment" && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.6" })
@@ -136,16 +139,17 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
         return { user: current, profileRead: profile(current, binding), opportunityFields, historyCategories: historyCategories(current),
           opportunityProjections: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.19" }),
           leadContactPoints: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.21" }),
+          leadRecordsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" }),
           handoffTenant: Boolean(request.customerHandoff && current.dataScope === "all" && current.permissions.includes("crm:customer:read-tenant")
             && current.permissions.includes("crm:opportunity:transfer-tenant")) };
       };
-      const { user, profileRead, opportunityFields, historyCategories: categories, opportunityProjections, handoffTenant, leadContactPoints } = await verify(false);
+      const { user, profileRead, opportunityFields, historyCategories: categories, opportunityProjections, handoffTenant, leadContactPoints, leadRecordsAvailable } = await verify(false);
       return { tenantId: user.tenantId, userId: user.id, scope: "own", profileRead, opportunityFields, historyCategories: categories,
-        opportunityProjections, handoffTenant, leadContactPoints, revalidate: async () => {
+        opportunityProjections, handoffTenant, leadContactPoints, leadRecordsAvailable, revalidate: async () => {
         const current = await verify(true);
         if (current.profileRead !== profileRead || JSON.stringify(current.opportunityFields) !== JSON.stringify(opportunityFields)
           || JSON.stringify(current.historyCategories) !== JSON.stringify(categories) || current.handoffTenant !== handoffTenant
-          || current.opportunityProjections !== opportunityProjections || current.leadContactPoints !== leadContactPoints)
+          || current.opportunityProjections !== opportunityProjections || current.leadContactPoints !== leadContactPoints || current.leadRecordsAvailable !== leadRecordsAvailable)
           throw new CrmError("denied", "CRM 可访问范围已变化");
       } };
     },

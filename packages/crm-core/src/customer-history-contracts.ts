@@ -19,7 +19,7 @@ export const CrmCustomerHistoryEntrySchema = z.object({
   at: instant, recordedAt: instant, recordId: CrmIdSchema, revision: CrmRevisionSchema,
   subject: z.object({ type: z.enum(["customer", "opportunity"]), id: CrmIdSchema }).strict(),
   title: z.string().max(160).optional(), summary: z.string().max(1000).optional(),
-  dueAt: z.string().datetime().optional(), stageName: z.string().max(80).optional()
+  dueAt: z.string().datetime().optional(), stageName: z.string().max(80).optional(), leadConversionId: CrmIdSchema.optional()
 }).strict();
 export type CrmCustomerHistoryEntry = z.infer<typeof CrmCustomerHistoryEntrySchema>;
 export const CrmCustomerHistoryPageSchema = z.object({

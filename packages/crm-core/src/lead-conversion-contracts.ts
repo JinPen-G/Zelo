@@ -6,6 +6,7 @@ import { CreateCrmContactSchema } from "./contact-contracts";
 import { CreateCrmOpportunitySchema, CrmOpportunityAccessFieldsSchema } from "./opportunity-contracts";
 import { CrmContactPointKindSchema } from "./contact-point-contracts";
 import { CrmLeadTaskDestinationSchema } from "./lead-task-contracts";
+import { CrmLeadRecordSelectionSchema, CrmLeadRecordPreviewSchema, CrmLeadRecordMappingSchema } from "./lead-record-contracts";
 
 export const CrmLeadConversionTaskSelectionSchema = z.object({ taskId: CrmIdSchema, expectedRevision: CrmRevisionSchema,
   action: z.enum(["retain", "customer", "opportunity", "complete", "cancel"]), note: z.string().trim().min(1).max(240) }).strict();
@@ -28,7 +29,8 @@ export const CrmLeadConversionSelectionSchema = z.object({
   points: z.array(z.object({ pointId: CrmIdSchema, relation: z.enum(["customer", "contact"]),
     confirmedSameContact: z.boolean() }).strict()).max(50).default([]),
   nextContact: z.enum(["retain", "customer-task"]).default("retain"),
-  tasks: z.array(CrmLeadConversionTaskSelectionSchema).max(100).default([])
+  tasks: z.array(CrmLeadConversionTaskSelectionSchema).max(100).default([]),
+  records: CrmLeadRecordSelectionSchema.default({ activities: [], attachments: [] })
 }).strict();
 export type CrmLeadConversionSelection = z.infer<typeof CrmLeadConversionSelectionSchema>;
 export const CommitCrmLeadConversionSchema = z.object({ operationId: CrmIdSchema, previewId: CrmIdSchema }).strict();
@@ -48,7 +50,8 @@ export const CrmLeadConversionPreviewSchema = z.object({
   nextContact: z.object({ action: z.enum(["retain", "customer-task"]), dueAt: CrmTaskReminderTimeSchema.nullable() }).strict(),
   tasks: z.array(CrmLeadConversionTaskSelectionSchema.extend({ title: z.string().min(1).max(160),
     dueAt: CrmTaskReminderTimeSchema, remindAt: CrmTaskReminderTimeSchema.optional() })).max(100).default([]),
-  history: z.object({ leadId: CrmIdSchema, policy: z.literal("source_permissions") }).strict()
+  history: z.object({ leadId: CrmIdSchema, policy: z.literal("source_permissions"),
+    records: z.array(CrmLeadRecordPreviewSchema).max(100).default([]) }).strict()
 }).strict();
 export type CrmLeadConversionPreview = z.infer<typeof CrmLeadConversionPreviewSchema>;
 export const CrmLeadConversionResultSchema = z.object({
@@ -58,7 +61,8 @@ export const CrmLeadConversionResultSchema = z.object({
   points: z.array(z.object({ sourcePointId: CrmIdSchema, sourceRevision: CrmRevisionSchema,
     targetPointId: CrmIdSchema, targetRevision: CrmRevisionSchema }).strict()).max(50),
   tasks: z.array(z.object({ sourceTaskId: CrmIdSchema, sourceRevision: CrmRevisionSchema, resultRevision: CrmRevisionSchema,
-    action: CrmLeadConversionTaskSelectionSchema.shape.action, destination: CrmLeadTaskDestinationSchema.optional() }).strict()).max(100).default([])
+    action: CrmLeadConversionTaskSelectionSchema.shape.action, destination: CrmLeadTaskDestinationSchema.optional() }).strict()).max(100).default([]),
+  recordHandoffs: z.array(CrmLeadRecordMappingSchema).max(100).default([])
 }).strict();
 export type CrmLeadConversionResult = z.infer<typeof CrmLeadConversionResultSchema>;
 export const CrmLeadConversionLookupSchema = z.discriminatedUnion("status", [
@@ -66,6 +70,7 @@ export const CrmLeadConversionLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export const CrmLeadConversionOptionsSchema = z.object({
+  records: z.object({ activities: z.boolean(), attachments: z.boolean(), handoff: z.boolean() }).strict().optional(),
   opportunity: z.object({ pipelineVersion: CrmRevisionSchema, stageName: z.string().min(1).max(80),
     defaultCurrency: z.string().min(1).max(3), fields: CrmOpportunityAccessFieldsSchema }).strict().optional()
 }).strict();
