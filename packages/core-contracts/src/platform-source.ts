@@ -168,6 +168,10 @@ export function createPlatformSource(
     const meta = json<Package>(files, path + "/package.json");
     packages.set(path, { ...meta, scripts: Object.fromEntries(Object.entries(meta.scripts ?? {}).filter(([key]) => key !== "test")) });
   }
+  // 新版后台显示所选底座版本。元数据随公共包保留，避免独立宿主改根版本后显示成 Core 版本。
+  // 历史源码没有此组件，继续保留原归档字节。
+  if (files.has("packages/platform-admin/src/PlatformVersion.tsx"))
+    packages.get("packages/platform-admin")!.zeloPlatformVersion = root.version;
   const names = new Set([...packages.values()].map(meta => meta.name));
   for (const [path, meta] of packages) {
     for (const name of Object.keys({ ...meta.dependencies, ...meta.devDependencies, ...meta.optionalDependencies, ...meta.peerDependencies }))

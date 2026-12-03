@@ -14,7 +14,7 @@ import { canManagePublicResource } from "./application-access";
 type Target = { id: string; name: string; label: string; status: "active" | "frozen" | "disabled" };
 
 function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
-  audience: "saas" | "tenant"; cores: readonly Pick<CoreSessionContext["assignable"][number], "id" | "name">[];
+  audience: "saas" | "tenant"; cores: readonly Pick<CoreSessionContext["assignable"][number], "id" | "name" | "version">[];
   targets: readonly Target[]; loading: boolean; error: unknown; retry: () => unknown;
 }) {
   const { brandName } = usePlatformApplication(), { locale } = useLocale(), en = locale === "en-US";
@@ -45,7 +45,7 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
                 onChange={value => choose("target", value)} />
             </ListFilterItem>}
             <Select<string> aria-label={en ? "Business Core" : "业务 Core"} placeholder={en ? "Choose a Core" : "选择 Core"}
-              allowClear value={core?.id} options={cores.map(item => ({ value: item.id, label: item.name }))}
+              allowClear value={core?.id} options={cores.map(item => ({ value: item.id, label: `${item.name} v${item.version}` }))}
               onChange={value => choose("core", value)} />
           </ListFilterBar>
           {audience === "saas" && core && <CoreDeploymentAdmissionPanel core={core} />}

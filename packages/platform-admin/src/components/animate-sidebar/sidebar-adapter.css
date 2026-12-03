@@ -245,6 +245,23 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 .rental-sidebar-colors [data-sidebar="menu-button"] > svg:first-child { width: var(--rental-sidebar-icon-size); height: var(--rental-sidebar-icon-size); }
 .rental-sidebar-colors [data-sidebar="menu-button"] > .rental-animated-icon { font-size: var(--rental-sidebar-icon-size); }
 .rental-sidebar-navigation .rental-sidebar-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.platform-version-footer {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--rental-shell-workspace-name-size);
+  line-height: var(--rental-shell-workspace-name-line-height);
+}
+.platform-version-footer > div { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.platform-version-footer .platform-version-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.platform-version-footer > div > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .platform-version-footer { padding-inline: 0; margin-inline: calc(-1 * var(--space-2)); }
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .platform-version-footer .platform-version-core,
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .platform-version-footer .platform-version-name { display: none; }
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .platform-version-base { justify-content: center; }
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .platform-version-base > span:last-child { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* One native controlled surface glides on selection; pointer/focus only gets neutral feedback. */
 .rental-sidebar-route-highlight {
   background: var(--rental-sidebar-selected-bg);
