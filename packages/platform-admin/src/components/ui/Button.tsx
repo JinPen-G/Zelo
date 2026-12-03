@@ -36,7 +36,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     disabled={disabled}
     loading={busy}
     data-rental-arc-button=""
-    data-button-kind={type}
+    data-button-kind={arcVariant === "primary" ? "primary" : type}
     data-rental-control-size={size === "small" ? "small" : size === "large" ? "large" : "default"}
     data-button-danger={danger || color === "danger" || undefined}
     className={[className, rootClassName].filter(Boolean).join(" ")}

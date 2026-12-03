@@ -25,16 +25,82 @@
 .arc-copy-action button { border-radius: var(--rental-ui-radius-button, 18px); }
 [data-rental-arc-button][data-button-kind="link"] { padding-inline: var(--rental-control-padding-small); min-height: var(--rental-control-height-small); }
 [data-rental-arc-button][data-button-kind="link"]:not([data-button-danger]) { color: var(--accent-strong, var(--accent)); }
-:is(:root, .login-stage)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"] {
+:is(:root, .login-stage, .arc-gradient-preview)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"] {
   background: var(--accent-solid, var(--accent)); border-color: var(--accent-solid, var(--accent)); color: var(--accent-solid-foreground, var(--accent-foreground));
 }
 @media (hover: hover) and (pointer: fine) {
-  :is(:root, .login-stage)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"]:hover:not(:disabled) {
+  :is(:root, .login-stage, .arc-gradient-preview)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"]:hover:not(:disabled) {
     background: var(--accent-solid-hover, var(--accent-hover, var(--accent)));
     border-color: var(--accent-solid-hover, var(--accent-hover, var(--accent)));
     color: var(--accent-solid-hover-foreground, var(--accent-solid-foreground, var(--accent-foreground)));
     opacity: 1;
   }
+}
+/* 主题色渐变质感（由「外观与音效 → 主题与配色」开关控制，关闭时不生效）：
+ * 基于当前主题色自动派生顶光渐变、顶部高光描边与柔和阴影，覆盖主按钮、开关、复选框、进度条与滑块。 */
+:is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] [data-rental-arc-button][data-button-kind="primary"],
+:is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] .ant-btn-primary:not(:disabled) {
+  background: var(--accent-gradient-surface);
+  border-color: var(--accent-gradient-border);
+  color: var(--accent-gradient-foreground);
+  box-shadow: var(--accent-gradient-shadow);
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] [data-rental-arc-button][data-button-kind="primary"]:hover:not(:disabled),
+  :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] .ant-btn-primary:hover:not(:disabled) {
+    background: var(--accent-gradient-hover);
+    border-color: var(--accent-gradient-border);
+    color: var(--accent-gradient-hover-foreground);
+    box-shadow: var(--accent-gradient-hover-shadow);
+    opacity: 1;
+  }
+}
+:is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] [data-rental-arc-button][data-button-kind="primary"]:active:not(:disabled),
+:is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] .ant-btn-primary:active:not(:disabled) {
+  background: var(--accent-gradient-active);
+  border-color: var(--accent-gradient-border);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / .22);
+  opacity: 1;
+}
+:is(:root, .arc-gradient-preview)[data-accent-gradient] button[role="switch"][data-state="checked"] > span:first-child::before,
+:is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-switch.ant-switch-checked {
+  background: var(--accent-gradient-control);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(0 0 0 / .14);
+}
+:is(:root, .arc-gradient-preview)[data-accent-gradient] button[role="checkbox"]:is([data-state="checked"], [data-state="indeterminate"]) > span[aria-hidden="true"] > span:first-child,
+:is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-checkbox-checked .ant-checkbox-inner,
+:is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-checkbox-indeterminate .ant-checkbox-inner {
+  background: var(--accent-gradient-control);
+  border-color: var(--accent-gradient-border);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(0 0 0 / .14);
+}
+:is(:root, .arc-gradient-preview)[data-accent-gradient] [role="progressbar"]:not([data-complete]) > div:last-child > span,
+:is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-progress:not(.ant-progress-status-success):not(.ant-progress-status-exception) .ant-progress-bg {
+  background: var(--accent-gradient-progress);
+}
+:is(:root, .arc-gradient-preview)[data-accent-gradient] .arc-slider-field {
+  --control-fill: var(--accent-gradient-progress);
+}
+/* 草稿预览区清空主题色时阻断祖先自定义色继承，确保实时预览准确反映中性默认态。 */
+.arc-gradient-preview:not([data-tenant-accent]) {
+  --accent: oklch(33% 0 0);
+  --control-on: oklch(23% 0 0);
+  --control-glyph: oklch(100% 0 0);
+  --control-thumb-on: oklch(100% 0 0);
+  --control-fill: oklch(23% 0 0);
+}
+:root[data-theme="dark"] .arc-gradient-preview:not([data-tenant-accent]) {
+  --accent: oklch(80% 0 0);
+  --control-on: oklch(93% 0 0);
+  --control-glyph: oklch(19% 0 0);
+  --control-thumb-on: oklch(19% 0 0);
+  --control-fill: oklch(62% 0 0);
+}
+.arc-gradient-preview:not([data-tenant-accent]):not([data-accent-gradient]) [data-rental-arc-button][data-button-kind="primary"] {
+  background: var(--foreground);
+  border-color: var(--foreground);
+  color: var(--background);
+  box-shadow: none;
 }
 .arc-segmented-block > div { width: 100%; }
 /* Block sizing applies to the original inner track and options, not just its frame. */

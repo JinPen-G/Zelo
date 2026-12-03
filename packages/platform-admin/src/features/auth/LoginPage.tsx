@@ -59,7 +59,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const [demoPasswordForm] = Form.useForm<DemoPasswordValues>();
   const { toast } = useFeedback();
   const { locale, t } = useLocale();
-  const { mode } = useAppearance();
+  const { mode, accentGradient } = useAppearance();
   const stageRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   // 只有网址指定的租户才展示其品牌；通用页手输编码只参与原登录。
@@ -104,11 +104,16 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const loginTheme = createThemeConfig(mode, loginThemeColor);
   const loginPalette = getArcPalette(mode === "dark", loginThemeColor);
   // 路由先变化、登录页后退出；主按钮锁定本入口配色，不能被后台账号主题的祖先规则染色。
-  const loginButtonBackground = loginPalette.custom ? loginPalette.primary : "var(--foreground)";
+  const loginButtonBackground = accentGradient
+    ? "var(--accent-gradient-surface)"
+    : loginPalette.custom ? loginPalette.primary : "var(--foreground)";
   const loginButtonStyle = {
     background: loginButtonBackground,
-    borderColor: loginButtonBackground,
-    color: loginPalette.custom ? "var(--accent-foreground)" : "var(--background)",
+    borderColor: accentGradient ? "var(--accent-gradient-border)" : loginButtonBackground,
+    color: accentGradient
+      ? "var(--accent-gradient-foreground)"
+      : loginPalette.custom ? "var(--accent-foreground)" : "var(--background)",
+    boxShadow: accentGradient ? "var(--accent-gradient-shadow)" : undefined,
     // 回车直接触发表单时也保持等待态颜色；禁用和原按钮状态仍由原组件处理。
     opacity: loggingIn ? 1 : undefined
   };

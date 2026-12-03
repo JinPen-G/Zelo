@@ -1,5 +1,6 @@
 /** 公共宿主同版本接口资料；只组合已登记公共HTTP，不加载行业文档或开放业务工具。 */
 import { Controller, Get, Inject } from "@nestjs/common";
+import { ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
 import type { AuthUser, TenantIdentity, TenantAppearanceProfile, SaveTenantAppearanceRequest, PlatformTenantSummary,
   CreatePlatformTenantRequest, SaveSystemUserRequest, SaveSystemRoleRequest, ResetUserPasswordRequest, SaveRolePermissionsRequest,
   SystemRoleRow, SystemUserRow, PlatformFilterPresetContribution } from "@rental-os/platform-contracts";
@@ -25,7 +26,7 @@ const password: Schema = { type: "string", format: "password", writeOnly: true }
 const date: Schema = { type: "string", format: "date-time" };
 const location = object({ mode: { type: "string", enum: ["all", "selected"] }, locationIds: strings }, ["mode", "locationIds"]);
 const storedRadius: Schema = { type: "integer", minimum: 0, description: "历史值保持可读，界面按当前圆角范围显示；读取不会重写配置。" };
-const radius = (maximum: number): Schema => ({ type: "integer", minimum: 4, maximum, nullable: true });
+const radius = (maximum: number): Schema => ({ type: "integer", minimum: ADMIN_UI_CORNER_RADIUS_MIN, maximum, nullable: true });
 const array = (name: string): Schema => ({ type: "array", items: ref(name) });
 const querySchemas: Readonly<Record<string, Schema>> = { ...SUBSCRIPTION_OPENAPI_QUERY_SCHEMAS, ...OFFICIAL_CALENDAR_OPENAPI_QUERY_SCHEMAS,
   ...PLATFORM_SETTINGS_OPENAPI_QUERY_SCHEMAS, ...PLATFORM_FILTER_PRESET_QUERY_SCHEMAS, ...DEMO_REQUEST_QUERY_SCHEMAS };
@@ -70,7 +71,7 @@ export const PLATFORM_OPENAPI_SCHEMAS = {
     revision: integer, updatedAt: date } satisfies Record<keyof TenantAppearanceProfile, Schema>, ["revision"]),
   "Platform.SaveTenantAppearance": object({ expectedRevision: { type: "integer", minimum: 0 }, brandName: { ...string, maxLength: 120 },
     brandLogoUrl: { ...string, maxLength: 512 }, faviconUrl: { ...string, maxLength: 512 }, themeColor: string,
-    adminCornerRadius: radius(20), adminContainerRadius: radius(20), adminButtonRadius: radius(16), adminInputRadius: radius(16)
+    adminCornerRadius: radius(ADMIN_UI_CORNER_RADIUS_MAX), adminContainerRadius: radius(ADMIN_UI_CORNER_RADIUS_MAX), adminButtonRadius: radius(ADMIN_UI_CORNER_RADIUS_CONTROL_MAX), adminInputRadius: radius(ADMIN_UI_CORNER_RADIUS_CONTROL_MAX)
   } satisfies Record<keyof SaveTenantAppearanceRequest, Schema>),
   "Platform.TenantSummary": object({ tenantId: string, tenantCode: string, tenantName: string, operatorShortName: string,
     tenantStatus: { type: "string", enum: ["active", "frozen", "disabled"] }, enabledBusinessLines: strings,

@@ -7,8 +7,9 @@ import { Slider } from "../../components/ui";
 import { App } from "../../components/ui";
 import { Form } from "../../components/ui";
 import { Alert } from "../../components/ui";
-import { Button, ColorPicker, SaveButton } from "../../components/ui";
-import { useContext, type CSSProperties } from "react";
+import { Button, Checkbox, ColorPicker, Progress, SaveButton, Switch } from "../../components/ui";
+import { useContext, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { applyArcThemeTokens } from "../../app/arcTokens";
 import { useServerFormSync } from "../../app/useServerFormSync";
 import { isTransientRefreshError, useAdminSession } from "../../runtime";
 import { PlatformApplicationContext } from "../../application-context";
@@ -33,6 +34,7 @@ function AdminRadiusSlider({ name, kind, label, tooltip, legacy }: { name: strin
     [ADMIN_UI_CORNER_RADIUS_DEFAULTS[kind]]: `${ADMIN_UI_CORNER_RADIUS_DEFAULTS[kind]}px`,
     [sliderMax]: `${sliderMax}px`
   };
+  if (kind !== "container" && sliderMax > 16) marks[16] = "16px";
   return (
     <Form.Item name={name} extra={<span className="text-meta">{tooltip}</span>}
       getValueProps={(value) => ({ value: resolveAdminRadiusGroup(value, legacy, kind) })}
@@ -45,9 +47,10 @@ function AdminRadiusSlider({ name, kind, label, tooltip, legacy }: { name: strin
 
 function RadiusPreview({ kind, radius }: { kind: "container" | "button" | "input"; radius: number }) {
   const { t } = useLocale();
+  const { accentGradient } = useAppearance();
   const shape: CSSProperties = { borderRadius: radius };
   const meta = <span style={{ color: "var(--rental-color-text-description)", fontSize: 12 }}>{radius}px</span>;
-  if (kind === "button") return <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}><span style={{ ...shape, display: "inline-flex", alignItems: "center", height: 32, padding: "0 16px", background: "var(--accent-solid, var(--foreground))", color: "var(--accent-solid-foreground, var(--background))", fontSize: 13, fontWeight: 600 }}>{t("按钮")}</span>{meta}</div>;
+  if (kind === "button") return <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}><span style={{ ...shape, display: "inline-flex", alignItems: "center", height: 32, padding: "0 16px", background: accentGradient ? "var(--accent-gradient-surface)" : "var(--accent-solid, var(--foreground))", border: accentGradient ? "1px solid var(--accent-gradient-border)" : "1px solid transparent", boxShadow: accentGradient ? "var(--accent-gradient-shadow)" : undefined, color: accentGradient ? "var(--accent-gradient-foreground)" : "var(--accent-solid-foreground, var(--background))", fontSize: 13, fontWeight: 600 }}>{t("按钮")}</span>{meta}</div>;
   if (kind === "input") return <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}><span style={{ ...shape, display: "inline-flex", alignItems: "center", height: 32, padding: "0 12px", minWidth: 120, border: "1px solid var(--rental-color-border)", background: "var(--rental-color-bg-container)", color: "var(--rental-color-text-description)", fontSize: 13 }}>{t("输入框示例")}</span>{meta}</div>;
   return <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}><span style={{ ...shape, display: "inline-flex", alignItems: "center", height: 44, padding: "0 18px", border: "1px solid var(--rental-color-border-secondary)", background: "var(--rental-color-bg-container)", color: "var(--rental-color-text)", fontSize: 13, boxShadow: "var(--rental-box-shadow-tertiary)" }}>{t("容器卡片")}</span>{meta}</div>;
 }
@@ -58,11 +61,18 @@ type AppearanceForm = Pick<SaveTenantAppearanceRequest, "adminContainerRadius" |
 function AccountThemeColorCard({ onSaved }: { onSaved?: AppearancePageProps["onAccountThemeSaved"] }) {
   const { accountAppearanceApi } = useAppearanceApi();
   const { t } = useLocale();
+  const { mode, accentGradient, setAccentGradient } = useAppearance();
   const [form] = Form.useForm<{ themeColor?: string }>();
+  const watchThemeColor = Form.useWatch("themeColor", form);
+  const previewRef = useRef<HTMLDivElement>(null);
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const profile = useQuery({ queryKey: ["account-appearance"], queryFn: accountAppearanceApi.getProfile });
   const profileCurrent = useServerFormSync(form, profile.data, () => { if (profile.data) form.setFieldsValue({ themeColor: profile.data.themeColor }); });
+  // 预览区实时映射当前选中的草稿色，方便保存前直观对照纯色与渐变效果。
+  useLayoutEffect(() => {
+    if (previewRef.current) applyArcThemeTokens(previewRef.current, mode === "dark", watchThemeColor);
+  }, [mode, watchThemeColor]);
   const save = useMutation({
     meta: { soundFeedback: true },
     mutationFn: async (values: { themeColor?: string }) => {
@@ -87,6 +97,26 @@ function AccountThemeColorCard({ onSaved }: { onSaved?: AppearancePageProps["onA
         </Form.Item>
         <div className="form-actions"><SaveButton label={t("保存主题色")} form={form} pending={save.isPending} onSave={(values) => save.mutateAsync(values)} /></div>
       </Form>
+      <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border-subtle)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 500, color: "var(--foreground)" }}>{t("主题色渐变质感")}</div>
+            <div className="text-meta" style={{ marginTop: 2 }}>
+              {t("开启后，主按钮、开关、复选框与进度条自动按当前主题色呈现柔和顶光渐变；仅保存在当前浏览器，立即生效。")}
+            </div>
+          </div>
+          <Switch aria-label={t("主题色渐变质感")} checked={accentGradient} onChange={setAccentGradient} />
+        </div>
+        <div ref={previewRef} className="arc-gradient-preview" data-accent-gradient={accentGradient ? "" : undefined} style={{ marginTop: 12, padding: "10px 12px", borderRadius: "var(--rental-ui-radius-container, 12px)", border: "1px solid var(--border-subtle)", background: "var(--surface-muted)", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16 }}>
+          <Button type="primary" size="small" tabIndex={-1} style={{ pointerEvents: "none" }}>{t("主按钮效果")}</Button>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, pointerEvents: "none" }} aria-hidden="true">
+            <Checkbox checked tabIndex={-1}>{t("已勾选")}</Checkbox>
+          </div>
+          <div style={{ flex: "1 1 140px", minWidth: 120, maxWidth: 220, pointerEvents: "none" }} aria-hidden="true">
+            <Progress percent={68} showInfo={false} />
+          </div>
+        </div>
+      </div>
     </Card>
   );
 }

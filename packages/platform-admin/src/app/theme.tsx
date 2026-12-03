@@ -26,14 +26,22 @@ interface AppearanceContextValue {
   mode: AppearanceMode;
   preference: AppearancePreference;
   setMode: (mode: AppearancePreference, origin?: AppearanceOrigin) => void;
+  /** 是否开启主题色渐变质感（当前浏览器偏好，开启后主按钮/开关/复选框/进度条自动派生顶光渐变）。 */
+  accentGradient: boolean;
+  setAccentGradient: (enabled: boolean) => void;
 }
 
 const STORAGE_KEY = "rental_admin_appearance";
+const GRADIENT_STORAGE_KEY = "rental_admin_accent_gradient";
 const AppearanceContext = createContext<AppearanceContextValue | null>(null);
 
 function readInitialMode(): AppearancePreference {
   const stored = window.localStorage.getItem(STORAGE_KEY);
   return stored === "system" || stored === "dark" || stored === "compact" || stored === "default" ? stored : "default";
+}
+
+function readInitialAccentGradient(): boolean {
+  return window.localStorage.getItem(GRADIENT_STORAGE_KEY) === "1";
 }
 
 /**
@@ -139,6 +147,7 @@ function themeTransitionStyle(transition: AppearanceTransition, next: Appearance
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [preference, setModeState] = useState<AppearancePreference>(readInitialMode);
+  const [accentGradient, setAccentGradientState] = useState<boolean>(readInitialAccentGradient);
   const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const mode: AppearanceMode = preference === "system" ? (systemDark ? "dark" : "default") : preference;
   useEffect(() => {
@@ -220,7 +229,20 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     window.localStorage.setItem(STORAGE_KEY, preference);
   }, [mode, preference]);
 
-  const value = useMemo(() => ({ mode, preference, setMode }), [mode, preference, setMode]);
+  const setAccentGradient = useCallback((enabled: boolean) => {
+    setAccentGradientState(Boolean(enabled));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (accentGradient) document.documentElement.dataset.accentGradient = "";
+    else delete document.documentElement.dataset.accentGradient;
+    window.localStorage.setItem(GRADIENT_STORAGE_KEY, accentGradient ? "1" : "0");
+  }, [accentGradient]);
+
+  const value = useMemo(
+    () => ({ mode, preference, setMode, accentGradient, setAccentGradient }),
+    [mode, preference, setMode, accentGradient, setAccentGradient],
+  );
 
   useLayoutEffect(() => {
     applyAdminTypographyTokens(document.documentElement);

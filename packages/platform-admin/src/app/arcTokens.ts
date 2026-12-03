@@ -201,6 +201,46 @@ export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   };
 }
 
+/** 从任意主题基色在 OKLCH 空间派生顶光渐变、边框、投影与可读文字色（供渐变开关开启时使用）。 */
+function deriveGradientTokens(solidHex: string, dark: boolean) {
+  const { l, c, h } = hexToOklch(solidHex);
+  const achromatic = c < .025;
+  const top = oklchToHex(clamp(l + (dark ? .055 : .058), .18, .96), Math.max(0, c * .93), h);
+  const bottom = oklchToHex(clamp(l - (dark ? .055 : .048), .10, .86), Math.min(.28, c * 1.03), h);
+  const border = oklchToHex(clamp(l - (dark ? .075 : .068), .08, .82), Math.min(.28, c * 1.02), h);
+  const hoverBaseL = dark ? clamp(l + .04, .22, .94) : clamp(l - .035, .14, .82);
+  const hoverTop = oklchToHex(clamp(hoverBaseL + .055, .18, .98), Math.max(0, c * .95), h);
+  const hoverBottom = oklchToHex(clamp(hoverBaseL - .048, .08, .86), Math.min(.28, c * 1.04), h);
+  const activeTop = oklchToHex(clamp(l - .02, .10, .86), c, h);
+  const activeBottom = oklchToHex(clamp(l - .065, .08, .80), Math.min(.28, c * 1.04), h);
+  const progressStart = oklchToHex(clamp(l - .03, .14, .84), Math.min(.28, c * 1.03), h);
+  const progressEnd = oklchToHex(clamp(l + .075, .24, .92), Math.max(0, c * .90), h);
+  const foreground = contrastInk(solidHex);
+  const hoverMid = oklchToHex(hoverBaseL, c, h);
+  const hoverForeground = contrastInk(hoverMid);
+  const topSheen = foreground === "#FFFFFF" ? (achromatic ? "rgb(255 255 255 / .18)" : "rgb(255 255 255 / .26)") : "rgb(255 255 255 / .36)";
+  const hoverSheen = foreground === "#FFFFFF" ? (achromatic ? "rgb(255 255 255 / .22)" : "rgb(255 255 255 / .32)") : "rgb(255 255 255 / .42)";
+  const bottomEdge = dark ? "rgb(0 0 0 / .24)" : "rgb(0 0 0 / .14)";
+  const outerShadow = achromatic
+    ? (dark ? "0 1px 3px rgb(0 0 0 / .36)" : "0 1px 2px rgb(0 0 0 / .16)")
+    : `0 1px 2px color-mix(in oklab, ${solidHex} ${dark ? "38%" : "34%"}, rgb(0 0 0 / .12))`;
+  const outerHoverShadow = achromatic
+    ? (dark ? "0 3px 8px -1px rgb(0 0 0 / .44)" : "0 2px 6px -1px rgb(0 0 0 / .20)")
+    : `0 2px 7px -1px color-mix(in oklab, ${solidHex} ${dark ? "44%" : "40%"}, rgb(0 0 0 / .14))`;
+  return {
+    "--accent-gradient-surface": `linear-gradient(180deg, ${top} 0%, ${bottom} 100%)`,
+    "--accent-gradient-hover": `linear-gradient(180deg, ${hoverTop} 0%, ${hoverBottom} 100%)`,
+    "--accent-gradient-active": `linear-gradient(180deg, ${activeTop} 0%, ${activeBottom} 100%)`,
+    "--accent-gradient-border": border,
+    "--accent-gradient-foreground": foreground,
+    "--accent-gradient-hover-foreground": hoverForeground,
+    "--accent-gradient-shadow": `inset 0 1px 0 ${topSheen}, inset 0 -1px 0 ${bottomEdge}, ${outerShadow}`,
+    "--accent-gradient-hover-shadow": `inset 0 1px 0 ${hoverSheen}, inset 0 -1px 0 ${bottomEdge}, ${outerHoverShadow}`,
+    "--accent-gradient-control": `linear-gradient(180deg, ${top} 0%, ${bottom} 100%)`,
+    "--accent-gradient-progress": `linear-gradient(90deg, ${progressStart} 0%, ${progressEnd} 100%)`,
+  };
+}
+
 export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColor?: string | null) {
   const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
   root.dataset.theme = dark ? "dark" : "light";
@@ -211,7 +251,12 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
   // 每次先清除内联强调色覆盖：未设自定义主题色时完全交还给 UIArc foundation.css 原版中性色。
   ACCENT_OVERRIDE_VARS.forEach(name => root.style.removeProperty(name));
   delete root.dataset.tenantAccent;
-  if (!custom) return;
+  if (!custom) {
+    // 仅注入渐变专用变量（关闭渐变开关时零消费，不影响 UIArc 原版纯色；开启后默认中性色也可呈现高级顶光渐变）。
+    const neutralSolid = oklchToHex(dark ? .92 : .24);
+    Object.entries(deriveGradientTokens(neutralSolid, dark)).forEach(([key, value]) => root.style.setProperty(key, value));
+    return;
+  }
   const resolved = resolveAdminPrimaryColor(tenantColor);
   const scale = deriveAccentScale(resolved, dark);
   root.dataset.tenantAccent = "";
@@ -232,6 +277,7 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--control-glyph": scale.controlGlyph,
     "--control-thumb-on": scale.controlThumbOn,
     "--control-fill": scale.controlOn,
+    ...deriveGradientTokens(scale.solid, dark),
   };
   Object.entries(values).forEach(([key, value]) => root.style.setProperty(key, value));
 }

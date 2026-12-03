@@ -54,12 +54,12 @@ export interface TenantIdentity {
   adminInputRadius?: number;
 }
 
-/** 管理后台普通圆角：容器 4–20px，按钮/输入 4–16px；头像、圆形图标与开关保留原形。 */
+/** 管理后台普通圆角：容器 4–20px，按钮/输入 4–20px；头像、圆形图标与开关保留原形。 */
 export const ADMIN_UI_CORNER_RADIUS_MIN = 4;
 
 export const ADMIN_UI_CORNER_RADIUS_MAX = 20;
 
-export const ADMIN_UI_CORNER_RADIUS_CONTROL_MAX = 16;
+export const ADMIN_UI_CORNER_RADIUS_CONTROL_MAX = 20;
 
 export const ADMIN_UI_CORNER_RADIUS_DEFAULT = 12;
 
@@ -477,7 +477,7 @@ export interface SaveTenantAppearanceRequest {
   /** 旧统一基准及容器只接受 4–20px 整数，不接受历史极值重新写入。 */
   adminCornerRadius?: number | null;
   adminContainerRadius?: number | null;
-  /** 按钮与输入只接受 4–16px 整数。 */
+  /** 按钮与输入只接受 4–20px 整数。 */
   adminButtonRadius?: number | null;
   adminInputRadius?: number | null;
 }

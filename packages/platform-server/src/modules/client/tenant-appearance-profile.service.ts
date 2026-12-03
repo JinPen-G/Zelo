@@ -52,7 +52,7 @@ function trimText(value: string | undefined | null, max: number, label: string):
 /**
  * 品牌与外观（管理后台 UI 身份）领域服务（从客户端渠道拆出）。
  * 单一真源 tenant_appearance_profiles；主题色作用于客户端+管理后台，圆角作用于管理后台。
- * 旧统一圆角作回退基准；新写入容器/统一值 4–20，按钮/输入 4–16，不提供极致档。
+ * 旧统一圆角作回退基准；新写入容器/统一值与按钮/输入均为 4–20，不提供极致档。
  */
 @Injectable()
 export class TenantAppearanceProfileService {

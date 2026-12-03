@@ -217,12 +217,12 @@ test('current radius bounds reject new extremes in both DTOs and services while 
   const { SaveClientChannelProfileDto } = require('../apps/api/src/modules/client/client-channel-profile.dto');
   for (const Dto of [SaveTenantAppearanceDto, SaveClientChannelProfileDto]) {
     const base = { smsLoginEnabled: true, passwordLoginEnabled: true, publishedWorkspaceIds: [] };
-    assert.equal(validateSync(Object.assign(new Dto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 16, adminInputRadius: null })).length, 0);
-    for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 17], ['adminButtonRadius', 3], ['adminInputRadius', 8.5]]) {
+    assert.equal(validateSync(Object.assign(new Dto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 20, adminInputRadius: null })).length, 0);
+    for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 21], ['adminButtonRadius', 3], ['adminInputRadius', 8.5]]) {
       assert.ok(validateSync(Object.assign(new Dto(), base, { [key]: value })).some(error => error.property === key));
     }
   }
-  for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 17]]) {
+  for (const [key, value] of [['adminContainerRadius', 24], ['adminCornerRadius', 40], ['adminButtonRadius', 999], ['adminInputRadius', 21]]) {
     const f = fixture({ ...initial, adminCornerRadius: 40, adminContainerRadius: 24, adminInputRadius: 40 });
     assert.equal((await f.appearance.get(user))[key], f.state.appearance[key]);
     assert.equal((await f.channel.get(user))[key], f.state.appearance[key]);
@@ -234,9 +234,9 @@ test('current radius bounds reject new extremes in both DTOs and services while 
 
 test('channel radius changes and explicit clearing reach canonical appearance without copying omitted legacy radii', async () => {
   const f = fixture();
-  const saved = await f.channel.save({ adminContainerRadius: 4, adminButtonRadius: 16, adminInputRadius: null, expectedRevision: 1, publishedWorkspaceIds: [] }, user);
+  const saved = await f.channel.save({ adminContainerRadius: 4, adminButtonRadius: 20, adminInputRadius: null, expectedRevision: 1, publishedWorkspaceIds: [] }, user);
   assert.equal(saved.adminContainerRadius, 4);
-  assert.equal(saved.adminButtonRadius, 16);
+  assert.equal(saved.adminButtonRadius, 20);
   assert.equal(saved.adminInputRadius, undefined);
   for (const row of [f.state.channel, f.state.appearance]) {
     assert.equal(row.adminInputRadius, null);
@@ -281,7 +281,7 @@ test('appearance form maps old radii only into its draft and saves the original 
     exports.AppearancePage();
     assert.deepEqual(saves, [], 'initializing the draft never saves');
     assert.deepEqual(values, stored.revision === 7
-      ? { adminContainerRadius: 20, adminButtonRadius: 16, adminInputRadius: 16, expectedRevision: 7 }
+      ? { adminContainerRadius: 20, adminButtonRadius: 20, adminInputRadius: 20, expectedRevision: 7 }
       : { adminContainerRadius: undefined, adminButtonRadius: undefined, adminInputRadius: undefined, expectedRevision: 8 });
     await save({ ...values, adminInputRadius: null, expectedRevision: 999, brandName: 'unrelated' });
     assert.deepEqual(saves[0], { adminContainerRadius: values.adminContainerRadius, adminButtonRadius: values.adminButtonRadius, adminInputRadius: null, expectedRevision: stored.revision });
