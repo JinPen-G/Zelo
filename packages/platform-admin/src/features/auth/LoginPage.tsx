@@ -114,7 +114,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
       ? "var(--accent-gradient-foreground)"
       : loginPalette.custom ? "var(--accent-foreground)" : "var(--background)",
     boxShadow: accentGradient ? "var(--accent-gradient-shadow)" : undefined,
-    textShadow: accentGradient ? "var(--accent-gradient-text-shadow, none)" : undefined,
+    backgroundOrigin: accentGradient ? "border-box" : undefined,
     // 回车直接触发表单时也保持等待态颜色；禁用和原按钮状态仍由原组件处理。
     opacity: loggingIn ? 1 : undefined
   };

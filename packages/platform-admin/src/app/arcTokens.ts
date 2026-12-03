@@ -129,7 +129,8 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
   }
 
   const warmBrightHue = h >= 65 && h <= 155;
-  const accent = l > .78 ? oklchToHex(.68, c, h) : baseHex;
+  const brightYellow = h >= 62 && h <= 118 && l >= .68;
+  const accent = l > .78 ? oklchToHex(brightYellow ? .76 : .70, c, h) : baseHex;
   const accentL = hexToOklch(accent).l;
   const strongMaxL = warmBrightHue ? .45 : .48;
   const strong = accentL > strongMaxL ? oklchToHex(strongMaxL, Math.min(c, .22), h) : accent;
@@ -204,74 +205,77 @@ export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   };
 }
 
-/** 从任意主题基色在 OKLCH 空间派生左右通透玻璃渐变、轻盈内高光与色晕投影（供渐变开关开启时使用）。 */
+/** 基于逐像素采样校准的 OKLCH 通透渐变派生：
+ * - 彩色主题：90deg 纯水平四段曲线（0-28% 稳住饱满原色，28-100% 平滑拉升明度并收敛饱和度），配半饱和通透描边与轻盈内高光，不叠发雾白斑。
+ * - 中性主题：中心深邃、边缘微光的磨砂玻璃径向质感（深色模式翻转为珠光白微光）。 */
 function deriveGradientTokens(solidHex: string, dark: boolean) {
   const { l, c, h } = hexToOklch(solidHex);
   const achromatic = c < .025;
   const foreground = contrastInk(solidHex);
   const whiteInk = foreground === "#FFFFFF";
 
-  let left: string, mid: string, right: string;
-  let hoverLeft: string, hoverMid: string, hoverRight: string;
-  let activeLeft: string, activeRight: string;
-  let border: string;
-
   if (achromatic) {
-    // 中性色呈现类磨砂黑/珠光白通透玻璃质感（参考右上角深色光感控件）。
-    left = oklchToHex(dark ? .84 : .17, 0, 0);
-    mid = oklchToHex(dark ? .91 : .24, 0, 0);
-    right = oklchToHex(dark ? .98 : .35, 0, 0);
-    hoverLeft = oklchToHex(dark ? .88 : .21, 0, 0);
-    hoverMid = oklchToHex(dark ? .94 : .29, 0, 0);
-    hoverRight = oklchToHex(dark ? 1 : .41, 0, 0);
-    activeLeft = oklchToHex(dark ? .80 : .14, 0, 0);
-    activeRight = oklchToHex(dark ? .92 : .28, 0, 0);
-    border = oklchToHex(dark ? .82 : .20, 0, 0);
-  } else {
-    // 彩色主题从左（饱满纯正主色）平滑过渡到右（高明度、柔饱和的通透亮色），避免暗沉发闷。
-    const baseL = clamp(l, .42, .74);
-    left = oklchToHex(clamp(baseL - .015, .36, .74), Math.min(.27, c * 1.04), h);
-    mid = oklchToHex(clamp(baseL + .055, .44, .82), Math.max(0, c * .91), h);
-    right = oklchToHex(clamp(baseL + .135, .52, .88), Math.max(0, c * .74), h);
-    hoverLeft = oklchToHex(clamp(baseL + .01, .40, .78), Math.min(.27, c * 1.02), h);
-    hoverMid = oklchToHex(clamp(baseL + .08, .48, .85), Math.max(0, c * .89), h);
-    hoverRight = oklchToHex(clamp(baseL + .16, .56, .91), Math.max(0, c * .70), h);
-    activeLeft = oklchToHex(clamp(baseL - .04, .32, .70), Math.min(.27, c * 1.05), h);
-    activeRight = oklchToHex(clamp(baseL + .09, .46, .84), Math.max(0, c * .80), h);
-    border = `color-mix(in oklab, ${left} ${dark ? "66%" : "72%"}, ${right})`;
+    const core = oklchToHex(dark ? .97 : .15, 0, 0);
+    const mid = oklchToHex(dark ? .91 : .22, 0, 0);
+    const rim = oklchToHex(dark ? .82 : .35, 0, 0);
+    const hoverCore = oklchToHex(dark ? 1 : .19, 0, 0);
+    const hoverMid = oklchToHex(dark ? .94 : .27, 0, 0);
+    const hoverRim = oklchToHex(dark ? .86 : .40, 0, 0);
+    const activeCore = oklchToHex(dark ? .90 : .12, 0, 0);
+    const activeRim = oklchToHex(dark ? .80 : .28, 0, 0);
+    const border = oklchToHex(dark ? .78 : .26, 0, 0);
+    const topRim = whiteInk ? "rgb(255 255 255 / .28)" : "rgb(255 255 255 / .56)";
+    const innerRim = whiteInk ? "rgb(255 255 255 / .15)" : "rgb(255 255 255 / .34)";
+    const shadowTint = dark ? "rgb(0 0 0 / .34)" : "rgb(0 0 0 / .14)";
+    return {
+      "--accent-gradient-surface": `radial-gradient(84% 92% at 50% 50%, ${core} 0%, ${mid} 62%, ${rim} 100%)`,
+      "--accent-gradient-hover": `radial-gradient(84% 92% at 50% 50%, ${hoverCore} 0%, ${hoverMid} 62%, ${hoverRim} 100%)`,
+      "--accent-gradient-active": `radial-gradient(84% 92% at 50% 50%, ${activeCore} 0%, ${activeRim} 100%)`,
+      "--accent-gradient-border": border,
+      "--accent-gradient-foreground": foreground,
+      "--accent-gradient-hover-foreground": foreground,
+      "--accent-gradient-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 0 0 1px ${innerRim}, 0 1px 2px ${shadowTint}`,
+      "--accent-gradient-hover-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 0 0 1px ${innerRim}, 0 2px 6px -1px ${shadowTint}`,
+      "--accent-gradient-control": `linear-gradient(90deg, ${core} 0%, ${mid} 55%, ${rim} 100%)`,
+      "--accent-gradient-progress": `linear-gradient(90deg, ${core} 0%, ${mid} 55%, ${rim} 100%)`,
+    };
   }
 
-  const hoverForeground = contrastInk(hoverLeft);
-  const sheen = whiteInk
-    ? (achromatic ? "rgb(255 255 255 / .22)" : "rgb(255 255 255 / .30)")
-    : "rgb(255 255 255 / .40)";
-  const hoverSheen = whiteInk
-    ? (achromatic ? "rgb(255 255 255 / .28)" : "rgb(255 255 255 / .38)")
-    : "rgb(255 255 255 / .48)";
-  const topRim = whiteInk
-    ? (achromatic ? "rgb(255 255 255 / .30)" : "rgb(255 255 255 / .44)")
-    : "rgb(255 255 255 / .62)";
-  const bottomBounce = whiteInk ? "rgb(255 255 255 / .14)" : "rgb(255 255 255 / .28)";
-  const glowColor = achromatic ? (dark ? "rgb(0 0 0 / .36)" : "rgb(0 0 0 / .16)") : left;
-  const outerShadow = achromatic
-    ? `0 1px 2px ${glowColor}, 0 4px 10px -4px ${glowColor}`
-    : `0 1px 2px color-mix(in oklab, ${glowColor} ${dark ? "34%" : "24%"}, transparent), 0 4px 12px -4px color-mix(in oklab, ${glowColor} ${dark ? "40%" : "30%"}, transparent)`;
-  const outerHoverShadow = achromatic
-    ? `0 2px 4px ${glowColor}, 0 6px 14px -4px ${glowColor}`
-    : `0 2px 4px color-mix(in oklab, ${glowColor} ${dark ? "40%" : "28%"}, transparent), 0 6px 16px -4px color-mix(in oklab, ${glowColor} ${dark ? "46%" : "36%"}, transparent)`;
+  // 四段非线性横扫曲线：0–28% 保持纯正饱和基色，50% +0.036L / 0.94C，75% +0.078L / 0.84C，100% +0.118L / 0.74C。
+  const baseL = clamp(l, .42, .74);
+  const s0 = oklchToHex(baseL, c, h);
+  const s50 = oklchToHex(clamp(baseL + .036, .45, .84), c * .94, h);
+  const s75 = oklchToHex(clamp(baseL + .078, .49, .88), c * .84, h);
+  const s100 = oklchToHex(clamp(baseL + .118, .53, .92), c * .74, h);
+
+  const hoverBaseL = clamp(baseL + .024, .44, .77);
+  const h0 = oklchToHex(hoverBaseL, Math.min(.27, c * 1.01), h);
+  const h50 = oklchToHex(clamp(hoverBaseL + .036, .48, .86), c * .93, h);
+  const h75 = oklchToHex(clamp(hoverBaseL + .078, .52, .90), c * .83, h);
+  const h100 = oklchToHex(clamp(hoverBaseL + .118, .56, .94), c * .72, h);
+
+  const a0 = oklchToHex(clamp(baseL - .025, .36, .70), Math.min(.27, c * 1.03), h);
+  const a100 = oklchToHex(clamp(baseL + .085, .48, .86), c * .78, h);
+
+  // 半饱和通透描边（复刻原图 y0 边线：饱和度约 0.54×，明度贴近基色，清晰而不压暗）。
+  const border = oklchToHex(clamp(baseL + (dark ? .06 : .02), .34, .82), c * .54, h);
+  const hoverForeground = contrastInk(h0);
+  const topRim = whiteInk ? "rgb(255 255 255 / .28)" : "rgb(255 255 255 / .52)";
+  const hoverTopRim = whiteInk ? "rgb(255 255 255 / .36)" : "rgb(255 255 255 / .60)";
+  const innerRim = whiteInk ? "rgb(255 255 255 / .15)" : "rgb(255 255 255 / .30)";
+  const hoverInnerRim = whiteInk ? "rgb(255 255 255 / .22)" : "rgb(255 255 255 / .38)";
 
   return {
-    "--accent-gradient-surface": `radial-gradient(96% 150% at 88% 12%, ${sheen} 0%, rgb(255 255 255 / 0) 68%), linear-gradient(102deg, ${left} 0%, ${mid} 52%, ${right} 100%)`,
-    "--accent-gradient-hover": `radial-gradient(96% 150% at 88% 12%, ${hoverSheen} 0%, rgb(255 255 255 / 0) 68%), linear-gradient(102deg, ${hoverLeft} 0%, ${hoverMid} 52%, ${hoverRight} 100%)`,
-    "--accent-gradient-active": `linear-gradient(102deg, ${activeLeft} 0%, ${activeRight} 100%)`,
+    "--accent-gradient-surface": `linear-gradient(90deg, ${s0} 0%, ${s0} 28%, ${s50} 52%, ${s75} 76%, ${s100} 100%)`,
+    "--accent-gradient-hover": `linear-gradient(90deg, ${h0} 0%, ${h0} 26%, ${h50} 50%, ${h75} 75%, ${h100} 100%)`,
+    "--accent-gradient-active": `linear-gradient(90deg, ${a0} 0%, ${a0} 30%, ${a100} 100%)`,
     "--accent-gradient-border": border,
     "--accent-gradient-foreground": foreground,
     "--accent-gradient-hover-foreground": hoverForeground,
-    "--accent-gradient-text-shadow": whiteInk ? "0 1px 1px rgb(0 0 0 / .10)" : "none",
-    "--accent-gradient-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 -1px 0.5px ${bottomBounce}, ${outerShadow}`,
-    "--accent-gradient-hover-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 -1px 0.5px ${bottomBounce}, ${outerHoverShadow}`,
-    "--accent-gradient-control": `radial-gradient(110% 150% at 86% 14%, ${sheen} 0%, rgb(255 255 255 / 0) 70%), linear-gradient(108deg, ${left} 0%, ${mid} 54%, ${right} 100%)`,
-    "--accent-gradient-progress": `linear-gradient(90deg, ${left} 0%, ${mid} 55%, ${right} 100%)`,
+    "--accent-gradient-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 0 0 1px ${innerRim}, 0 1px 2px color-mix(in oklab, ${s0} ${dark ? "28%" : "16%"}, transparent), 0 2px 6px -2px color-mix(in oklab, ${s0} ${dark ? "34%" : "20%"}, transparent)`,
+    "--accent-gradient-hover-shadow": `inset 0 1px 0.5px ${hoverTopRim}, inset 0 0 0 1px ${hoverInnerRim}, 0 2px 4px color-mix(in oklab, ${s0} ${dark ? "34%" : "20%"}, transparent), 0 4px 10px -3px color-mix(in oklab, ${s0} ${dark ? "40%" : "26%"}, transparent)`,
+    "--accent-gradient-control": `linear-gradient(90deg, ${s0} 0%, ${s0} 24%, ${s50} 52%, ${s75} 78%, ${s100} 100%)`,
+    "--accent-gradient-progress": `linear-gradient(90deg, ${s0} 0%, ${s0} 22%, ${s50} 52%, ${s75} 78%, ${s100} 100%)`,
   };
 }
 
