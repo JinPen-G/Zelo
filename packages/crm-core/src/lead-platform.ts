@@ -13,7 +13,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
   return { async authorize(tx: Tx, request: CrmLeadRequest): Promise<CrmLeadAccess & { revalidate(): Promise<void> }> {
     if (request.principal.audience !== "operator" || request.purpose === "original_receipt" && request.action !== "read")
       throw new CrmError("denied", "线索动作与原身份或收据用途不一致");
-    const actions = ["read", "create", "update", "follow", "invalidate", "restore", "assign", "return-pool", "pool-read", "claim", "convert", "correct"];
+    const actions = ["read", "create", "update", "follow", "invalidate", "restore", "assign", "return-pool", "pool-read", "claim", "convert", "correct", "handoff-history"];
     if (!actions.includes(request.action) || !["business", "original_receipt"].includes(request.purpose))
       throw new CrmError("denied", "线索动作未登记");
     if (request.contactPoint && (!["read", "create", "update"].includes(request.contactPoint.action)
@@ -51,6 +51,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         leadTaskDispositionAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.24" })),
         leadCorrectionsAvailable: Boolean(explicit(user, "correct") && binding
           && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.25" })),
+        leadHistoryHandoffAvailable: Boolean(explicit(user, "handoff-history") && binding
+          && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.26" })),
         readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read") };
     };
     const permissions = (user: SystemUserRow) => {
@@ -64,7 +66,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       if (request.taskDisposition && !["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
       if (request.activity && !["read", request.activity.action].every(action => hasEffectivePermission(user.permissions, `crm:activity:${action}`))) return false;
       if (request.attachment && !["read", request.attachment.action].every(action => hasEffectivePermission(user.permissions, `crm:attachment:${action}`))) return false;
-      if (["assign", "claim", "pool-read", "return-pool", "correct"].includes(request.action) && !explicit(user, request.action)) return false;
+      if (["assign", "claim", "pool-read", "return-pool", "correct", "handoff-history"].includes(request.action) && !explicit(user, request.action)) return false;
       if (!effective(user, request.action) || request.action === "restore" && !explicit(user, "assign")) return false;
       return request.action !== "claim" || flags(user).claim;
     };
@@ -86,9 +88,10 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         if (!assignment || assignment.state !== "assigned") throw new CrmError("denied", "当前成员不能核对 CRM 线索原结果");
       }
       const current = await input.access.binding(tx, { coreId: CRM_CORE_ID, tenantId: user.tenantId });
+      // 当前查询使用独立历史管理列；原收据只读旧账，其余线索入口须先完成该前进迁移。
       if (!current || current.container || !isCoreVersionSupported(current.dataVersion,
-        { ...CRM_DATA_READABLE, minInclusive: request.action === "correct" ? "0.1.25" : request.taskDisposition ? "0.1.24" : request.task || request.activity || request.attachment ? "0.1.23"
-          : request.conversion ? "0.1.22" : request.contactPoint || request.contactPath ? "0.1.21" : "0.1.20" })
+        { ...CRM_DATA_READABLE, minInclusive: request.purpose === "business" || request.task || request.activity ? "0.1.26"
+          : request.conversion ? "0.1.22" : request.contactPoint ? "0.1.21" : "0.1.20" })
         || again && (!binding || binding.bindingId !== current.bindingId || binding.revision !== current.revision || binding.dataVersion !== current.dataVersion))
         throw new CrmError("denied", "当前 CRM 绑定尚未提供线索数据或已经变化");
       binding = current;

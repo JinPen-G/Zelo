@@ -17,6 +17,7 @@ export const CrmLeadEngagementInputSchema = z.object({
 }).strict();
 export const CrmLeadSchema = CrmLeadFieldsSchema.extend({
   tenantId: CrmIdSchema, id: CrmIdSchema, ownerId: CrmMemberIdSchema.nullable(), state: CrmLeadStateSchema,
+  historyOwnerId: CrmMemberIdSchema.optional(),
   archived: z.boolean(), invalidReason: z.string().min(1).max(240).nullable(), conversionId: CrmIdSchema.nullable(),
   engagement: CrmLeadEngagementInputSchema.extend({ recordedBy: CrmMemberIdSchema, recordedAt: CrmTaskReminderTimeSchema }).nullable(),
   contactPath: z.object({ pointId: CrmIdSchema, channel: CrmContactChannelSchema, pointRevision: CrmRevisionSchema,
@@ -39,6 +40,7 @@ export const ReturnCrmLeadToPoolSchema = command.extend({ reason, taskPlan });
 export const ClaimCrmLeadSchema = command;
 const correctionNote = z.string().trim().min(1).max(1000);
 export const AppendCrmLeadCorrectionSchema = command.extend({ note: correctionNote, reason });
+export const HandoffCrmLeadHistorySchema = command.extend({ historyOwnerId: CrmMemberIdSchema, reason });
 export const CrmLeadQuerySchema = z.object({
   scope: z.enum(["own", "tenant"]).default("own"), ownerId: CrmMemberIdSchema.optional(),
   state: CrmLeadStateSchema.optional(), sourceId: CrmIdSchema.optional(), search: z.string().trim().max(160).optional(),
@@ -57,7 +59,7 @@ export const CrmLeadPoolEntrySchema = z.object({ id: CrmIdSchema, name: CrmCusto
   revision: CrmRevisionSchema, createdAt: CrmTaskReminderTimeSchema }).strict();
 export type CrmLeadPoolEntry = z.infer<typeof CrmLeadPoolEntrySchema>;
 export const CrmLeadPoolPageSchema = z.object({ rows: z.array(CrmLeadPoolEntrySchema).max(100), total: z.number().int().safe().nonnegative() }).strict();
-export const CrmLeadActionSchema = z.enum(["created", "updated", "following", "invalidated", "restored", "assigned", "returned", "claimed", "converted", "correction-noted"]);
+export const CrmLeadActionSchema = z.enum(["created", "updated", "following", "invalidated", "restored", "assigned", "returned", "claimed", "converted", "correction-noted", "history-handed-over"]);
 export const CrmLeadReceiptSchema = z.object({ operationId: CrmIdSchema, leadId: CrmIdSchema,
   action: CrmLeadActionSchema, revision: CrmRevisionSchema }).strict();
 export type CrmLeadReceipt = z.infer<typeof CrmLeadReceiptSchema>;
@@ -68,7 +70,8 @@ export const CrmLeadReceiptLookupSchema = z.discriminatedUnion("status", [
 export const CrmLeadVersionSchema = z.object({ lead: CrmLeadSchema, action: CrmLeadActionSchema,
   actorId: CrmMemberIdSchema, at: CrmTaskReminderTimeSchema, reason: reason.optional(),
   taskPlan: CrmLeadTaskDispositionPlanSchema.optional(),
-  correction: z.object({ conversionId: CrmIdSchema, note: correctionNote }).strict().optional() }).strict();
+  correction: z.object({ conversionId: CrmIdSchema, note: correctionNote }).strict().optional(),
+  historyHandoff: z.object({ fromId: CrmMemberIdSchema, toId: CrmMemberIdSchema, conversionId: CrmIdSchema }).strict().optional() }).strict();
 export type CrmLeadVersion = z.infer<typeof CrmLeadVersionSchema>;
 export const CrmLeadHistoryQuerySchema = z.object({ before: CrmRevisionSchema.optional(), limit: z.number().int().min(1).max(50).default(30) }).strict();
 export const CrmLeadHistorySchema = z.object({ entries: z.array(CrmLeadVersionSchema).max(50), next: CrmRevisionSchema.optional() }).strict();
@@ -76,7 +79,7 @@ export const CrmLeadOptionsSchema = z.object({ timeZone: z.string().min(1).max(8
   sources: z.array(z.object({ id: CrmIdSchema, name: z.string().min(1).max(80) }).strict()).max(100),
   readTenant: z.boolean(), assign: z.boolean(), assignTenant: z.boolean(), readPool: z.boolean(), claim: z.boolean(), returnPool: z.boolean(),
   contactPointsAvailable: z.boolean().optional(), leadTasksAvailable: z.boolean().optional(), leadTaskDispositionAvailable: z.boolean().optional(),
-  leadCorrectionsAvailable: z.boolean().optional()
+  leadCorrectionsAvailable: z.boolean().optional(), leadHistoryHandoffAvailable: z.boolean().optional()
 }).strict();
 
 export const CRM_LEAD_PERMISSIONS = [
@@ -85,7 +88,8 @@ export const CRM_LEAD_PERMISSIONS = [
   { resource: "lead", action: "update", name: "修改本人线索资料" },
   { resource: "lead", action: "follow", name: "依据可用联系路径或实际接洽开始跟进线索" },
   { resource: "lead", action: "convert", name: "按预览将本人线索原子转为获权客户及后继对象" },
-  { resource: "lead", action: "correct", name: "为本人已转化线索追加有审计的纠错说明" },
+  { resource: "lead", action: "correct", name: "为本人管理的已转化线索追加审计纠错说明" },
+  { resource: "lead", action: "handoff-history", name: "交接本人已转化线索的历史管理归属" },
   { resource: "lead", action: "invalidate", name: "记录本人线索无效原因" },
   { resource: "lead", action: "restore", name: "恢复获权无效线索" },
   { resource: "lead", action: "assign", name: "分配可管理线索给有效 CRM 成员" },

@@ -9,7 +9,7 @@ import { ActionButton, Alert, Button, ConfirmAction, DataTableText, Form, FormSe
 import { CRM_CORE_ID, CrmIdSchema, AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema,
   CrmCustomerAccessCandidatesSchema, CrmLeadHistorySchema, CrmLeadOptionsSchema, CrmLeadPageSchema,
   CrmLeadPoolPageSchema, CrmLeadSchema, CrmLeadContactPointPageSchema, FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema,
-  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema, CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskPageSchema, CrmLeadTaskDispositionPlanSchema,
+  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema, HandoffCrmLeadHistorySchema, CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskPageSchema, CrmLeadTaskDispositionPlanSchema,
   type CrmLead, type CrmLeadPoolEntry, type CrmLeadVersion, type CrmLeadTask, type CrmLeadTaskDisposition } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 import { LeadOperationNotice, useLeadOperation } from "./lead-operation";
@@ -20,7 +20,7 @@ const page = (pageId: string, leadId?: string) => ({ coreId: CRM_CORE_ID, pageId
 const states = { new: ["新建", "New"], following: ["跟进中", "Following"], invalid: ["无效", "Invalid"], converted: ["已转化", "Converted"] } as const;
 const actions = { created: ["建档", "Created"], updated: ["修改资料", "Updated"], following: ["开始跟进", "Following"],
   invalidated: ["标记无效", "Invalidated"], restored: ["恢复", "Restored"], assigned: ["分配", "Assigned"], returned: ["退回公海", "Returned"], claimed: ["领取", "Claimed"], converted: ["转化", "Converted"],
-  "correction-noted": ["追加纠错说明", "Correction noted"] } as const;
+  "correction-noted": ["追加纠错说明", "Correction noted"], "history-handed-over": ["交接历史管理", "History management handed over"] } as const;
 type Options = z.infer<typeof CrmLeadOptionsSchema>;
 const textFor = (locale: string) => (zh: string, en: string) => locale === "en-US" ? en : zh;
 function useText() { const { locale } = useLocale(); return textFor(locale); }
@@ -63,7 +63,7 @@ function LeadList() {
         <Select allowClear value={sourceId} options={options.data?.sources.map(row => ({ value: row.id, label: row.name })) ?? []}
           aria-label={text("线索来源", "Lead source")} placeholder={text("全部来源", "All sources")} onChange={value => { setSource(value); setOffset(0); }} />
         {options.data?.readTenant && !options.error && <Select<"own" | "tenant"> value={scope} aria-label={text("读取范围", "Read scope")}
-          options={[{ value: "own", label: text("本人负责", "My leads") }, { value: "tenant", label: text("本租户获权线索", "Authorized tenant leads") }]}
+          options={[{ value: "own", label: text("本人负责或管理历史", "My leads and managed history") }, { value: "tenant", label: text("本租户获权线索", "Authorized tenant leads") }]}
           onChange={value => { setScope(value); setOffset(0); }} />}
       </>}
       columns={[
@@ -306,10 +306,49 @@ function LeadCorrection({ lead, operation, onCancel }: { lead: CrmLead; operatio
     </FormSection>
   </Form>;
 }
+function LeadHistoryHandoff({ lead, operation, onCancel }: { lead: CrmLead; operation: ReturnType<typeof useLeadOperation>; onCancel(): void }) {
+  const text = useText(), { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ historyOwnerId: string; reason: string }>();
+  const [search, setSearch] = useState(""), [after, setAfter] = useState<string>();
+  const members = useQuery({ queryKey: [...queryKey, "lead-history-candidates", lead.id, lead.revision, search, after], enabled: !operation.locked,
+    retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmCustomerAccessCandidatesSchema.parse(
+      await request(`/leads/${encodeURIComponent(lead.id)}/history/candidates`, { method: "post", data: { search, after, limit: 50 }, signal })) });
+  const unavailable = !members.data || Boolean(members.error) || members.isFetching;
+  const editor = useCoreForm({ form, permissions: permissions("read", "handoff-history"), disabled: operation.locked || unavailable,
+    onSave: values => {
+      if (unavailable || !members.data?.rows.some(row => row.memberId === values.historyOwnerId)) throw Error("CRM history recipient unavailable");
+      return operation.dispatch(`/leads/${encodeURIComponent(lead.id)}/history/handoff`, "history-handed-over", operationId =>
+        HandoffCrmLeadHistorySchema.parse({ ...values, operationId, expectedRevision: lead.revision }));
+    } });
+  const changePage = (next?: string) => { form.setFieldValue("historyOwnerId", undefined); setAfter(next); };
+  return <Form form={form} layout="vertical" {...editor.formProps}>
+    <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
+    <FormSection title={text("交接历史管理", "Hand over history management")}>
+      <Alert type="info" title={text("接收人将管理线索历史与纠错说明。活动、附件、联系方式和待办继续按原权限访问。", "The recipient manages lead history and correction notes. Activities, files, contact details and tasks retain their existing access.")} />
+      <Input value={search} maxLength={80} disabled={editor.busy || operation.locked} aria-label={text("查找历史接收人", "Find history recipient")}
+        placeholder={text("查找接收人姓名", "Find recipient by name")} onChange={event => { setSearch(event.target.value); changePage(); }} />
+      <QueryState loading={members.isPending || members.isFetching} error={members.error} onRetry={async () => {
+        form.setFieldValue("historyOwnerId", undefined); const result = await members.refetch(); if (result.error) throw result.error;
+      }}>
+        {!unavailable && <Form.Item name="historyOwnerId" label={text("历史接收人", "History recipient")} rules={[{ required: true }]}>
+          <Select disabled={editor.busy || operation.locked} options={members.data?.rows.map(row => ({ value: row.memberId, label: row.displayName })) ?? []} />
+        </Form.Item>}
+      </QueryState>
+      {!unavailable && members.data?.next && <Button disabled={editor.busy || operation.locked} onClick={() => changePage(members.data?.next)}>{text("下一批", "Next members")}</Button>}
+      {after && <Button disabled={editor.busy || operation.locked} onClick={() => changePage()}>{text("首批成员", "First members")}</Button>}
+      <Form.Item name="reason" label={text("交接原因", "Handoff reason")} rules={[{ required: true, whitespace: true, max: 240 }]}>
+        <Input.TextArea maxLength={240} disabled={editor.busy || operation.locked} /></Form.Item>
+      <ConfirmAction label={text("确认交接", "Confirm handoff")} disabled={editor.busy || operation.locked || unavailable}
+        prompt={text("确认将此线索的历史管理权交给所选成员？", "Hand over this lead's history management to the selected member?")}
+        onConfirm={async () => editor.submit(await form.validateFields())} />
+      <ConfirmAction label={text("取消填写", "Cancel editing")} prompt={text("放弃当前未保存的交接方案？", "Discard the unsaved handoff?")}
+        disabled={editor.busy || operation.busy} onConfirm={async () => onCancel()} />
+    </FormSection>
+  </Form>;
+}
 function LeadDetail() {
   const host = useCorePageHost(), { user } = useAdminSession(), text = useText(), navigate = useNavigate(), options = useOptions();
   const id = CrmIdSchema.parse(host.params?.leadId), operation = useLeadOperation("record", id), { request, queryKey } = useCoreRequest();
-  const [mode, setMode] = useState<Mode>(), [correcting, setCorrecting] = useState(false), [before, setBefore] = useState<number>();
+  const [mode, setMode] = useState<Mode>(), [historyEditor, setHistoryEditor] = useState<"correct" | "handoff">(), [before, setBefore] = useState<number>();
   const enabled = !operation.journal.pending && !operation.journal.blocked && !operation.confirmed && !operation.accessDenied;
   const query = useQuery({ queryKey: [...queryKey, "lead", id], enabled, retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => { const lead = CrmLeadSchema.parse(await request(`/leads/${encodeURIComponent(id)}`, { signal }));
@@ -318,23 +357,24 @@ function LeadDetail() {
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmLeadHistorySchema.parse(
       await request(`/leads/${encodeURIComponent(id)}/history`, { method: "post", data: { before, limit: 30 }, signal })) });
   const own = query.data?.ownerId === user?.id, active = query.data && !query.data.archived && query.data.state !== "converted";
+  const managesHistory = query.data && (query.data.historyOwnerId ?? query.data.ownerId) === user?.id;
   const manage = own || options.data?.assignTenant;
   const can = (action: string) => host.canAccess(CRM_CORE_ID, permissions(action));
   const lead = query.data;
   return <RecordDetailLayout title={enabled && lead && !query.error && !query.isFetching ? lead.name : text("线索详情", "Lead details")} onBack={() => navigate("leads")}
     header={<CorePage actions={[
       { id: "back", kind: "navigate", label: text("线索列表", "Leads"), to: page("leads") },
-      { id: "contact-points", kind: "navigate", label: text("联系方式与偏好", "Contact details and preferences"),
+      { id: "contact-points", kind: "navigate", label: text("联系方式与偏好", "Contact details and preferences"), disabled: !enabled || !own || Boolean(query.error),
         permissions: [{ resource: "lead", action: "read" }, { resource: "lead-contact-point", action: "read" }], to: page("lead-contact-points", id) },
-      { id: "activities", kind: "navigate", label: text("活动记录", "Activities"), to: page("lead-activities", id),
+      { id: "activities", kind: "navigate", label: text("活动记录", "Activities"), to: page("lead-activities", id), disabled: !enabled || !own || Boolean(query.error),
         permissions: [{ resource: "lead", action: "read" }, { resource: "activity", action: "read" }] },
-      { id: "tasks", kind: "navigate", label: text("待办", "Tasks"), to: page("lead-tasks", id),
+      { id: "tasks", kind: "navigate", label: text("待办", "Tasks"), to: page("lead-tasks", id), disabled: !enabled || !own || Boolean(query.error),
         permissions: [{ resource: "lead", action: "read" }, { resource: "task", action: "read" }] },
-      { id: "attachments", kind: "navigate", label: text("附件", "Attachments"), to: page("lead-attachments", id),
+      { id: "attachments", kind: "navigate", label: text("附件", "Attachments"), to: page("lead-attachments", id), disabled: !enabled || !own || Boolean(query.error),
         permissions: [{ resource: "lead", action: "read" }, { resource: "attachment", action: "read" }] }
     ]}>{null}</CorePage>}>
     <UnsavedChangesGuard dirty={Boolean(operation.journal.pending)} busy={operation.busy} /><LeadOperationNotice operation={operation} />
-    {operation.confirmed && <ActionButton label={text("重新读取当前线索", "Read current lead")} onAction={async () => { setMode(undefined); setCorrecting(false); operation.resetConfirmed(); const result = await query.refetch(); if (result.error) throw result.error; }} />}
+    {operation.confirmed && <ActionButton label={text("重新读取当前线索", "Read current lead")} onAction={async () => { setMode(undefined); setHistoryEditor(undefined); operation.resetConfirmed(); const result = await query.refetch(); if (result.error) throw result.error; }} />}
     {enabled && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={async () => { const result = await query.refetch(); if (result.error) throw result.error; }}>
       {lead && !query.error && !query.isFetching && <>
         <RecordFacts items={[
@@ -344,14 +384,23 @@ function LeadDetail() {
           { key: "demand", label: text("需求摘要", "Demand summary"), value: lead.demand, wide: true },
           { key: "next-contact", label: text("下次联系", "Next contact"), value: lead.nextContactAt && options.data ? `${taskWallTime(lead.nextContactAt, options.data.timeZone).replace("T", " ")} (${options.data.timeZone})` : text("未安排", "Not scheduled") }
         ]} />
+        {lead.state === "converted" && <RecordFacts items={[{ key: "history-owner", label: text("历史管理人", "History manager"),
+          value: managesHistory ? text("本人", "Me") : lead.historyOwnerId ?? lead.ownerId }]} />}
         {lead.invalidReason && <Alert type="info" title={text("无效原因", "Invalid reason")} description={lead.invalidReason} />}
         {lead.engagement && <RecordFacts items={[{ key: "engagement", label: text("已发生接洽依据", "Engagement evidence"), value: lead.engagement.summary, wide: true }]} />}
         {lead.contactPath && <RecordFacts items={[{ key: "contact-path", label: text("跟进资格", "Follow-up qualification"),
           value: `${text("销售联系路径已核定于", "Sales contact path verified at")} ${lead.contactPath.verifiedAt}` }]} />}
         {lead.state === "converted" && <Button onClick={() => navigate("lead-conversion", id)}>{text("查看转化映射", "View conversion mapping")}</Button>}
-        {lead.state === "converted" && !lead.archived && own && can("correct") && options.data?.leadCorrectionsAvailable && !options.error && !operation.locked &&
-          (correcting ? <LeadCorrection key={lead.revision} lead={lead} operation={operation} onCancel={() => setCorrecting(false)} />
-            : <Button onClick={() => setCorrecting(true)}>{text("追加纠错说明", "Add a correction note")}</Button>)}
+        {lead.state === "converted" && !lead.archived && managesHistory && !options.error && !operation.locked && <>
+          {historyEditor === "correct" && can("correct") && options.data?.leadCorrectionsAvailable
+            ? <LeadCorrection key={lead.revision} lead={lead} operation={operation} onCancel={() => setHistoryEditor(undefined)} />
+            : !historyEditor && can("correct") && options.data?.leadCorrectionsAvailable
+              && <Button onClick={() => setHistoryEditor("correct")}>{text("追加纠错说明", "Add a correction note")}</Button>}
+          {historyEditor === "handoff" && options.data?.leadHistoryHandoffAvailable
+            ? <LeadHistoryHandoff key={lead.revision} lead={lead} operation={operation} onCancel={() => setHistoryEditor(undefined)} />
+            : !historyEditor && options.data?.leadHistoryHandoffAvailable
+              && <Button onClick={() => setHistoryEditor("handoff")}>{text("交接历史管理", "Hand over history management")}</Button>}
+        </>}
         {active && !mode && !operation.locked && <ListSection title={text("后续操作", "Next action")}>
           {own && ["new", "following"].includes(lead.state) && can("update") && <Button onClick={() => navigate("lead-edit", id)}>{text("修改资料", "Edit details")}</Button>}
           {own && ["new", "following"].includes(lead.state) && can("convert") && <Button onClick={() => navigate("lead-conversion", id)}>{text("转化线索", "Convert lead")}</Button>}
@@ -371,6 +420,7 @@ function LeadDetail() {
                 { title: text("操作", "Action"), render: (_, row) => text(actions[row.action][0], actions[row.action][1]) },
                 { title: text("记录时间", "Recorded at"), render: (_, row) => options.data ? taskWallTime(row.at, options.data.timeZone).replace("T", " ") : row.at },
                 { title: text("当时归属", "Owner at that time"), render: (_, row) => row.lead.ownerId ?? text("未分配", "Unassigned") },
+                { title: text("历史管理交接", "History handoff"), render: (_, row) => row.historyHandoff ? `${row.historyHandoff.fromId} → ${row.historyHandoff.toId}` : "—" },
                 { title: text("纠错说明", "Correction note"), render: (_, row) => row.correction?.note ?? "—" },
                 { title: text("原因", "Reason"), dataIndex: "reason" }
               ]} />}

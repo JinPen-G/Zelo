@@ -8,7 +8,7 @@ import type { CrmContactPreference } from "./contact-point-contracts";
 import type { CrmLeadConversionParticipant } from "./lead-conversion-service";
 import type { CrmLeadTaskAction, CrmLeadTaskUnit } from "./lead-task-service";
 
-export type CrmLeadOperation = "read" | "create" | "update" | "follow" | "invalidate" | "restore" | "assign" | "return-pool" | "pool-read" | "claim" | "convert" | "correct";
+export type CrmLeadOperation = "read" | "create" | "update" | "follow" | "invalidate" | "restore" | "assign" | "return-pool" | "pool-read" | "claim" | "convert" | "correct" | "handoff-history";
 export type CrmLeadRequest = { principal: CorePrincipal; action: CrmLeadOperation; purpose: "business" | "original_receipt";
   contactPoint?: { action: "read" | "create" | "update"; wideDenial: boolean };
   contactPath?: { pointId: string; channel: CrmContactPreference["channel"] }; conversion?: true;
@@ -17,7 +17,7 @@ export type CrmLeadRequest = { principal: CorePrincipal; action: CrmLeadOperatio
   attachment?: { action: "read" | "upload" | "download" | "detach" } };
 export type CrmLeadAccess = { tenantId: string; userId: string; readTenant: boolean; assignTenant: boolean;
   assign: boolean; readPool: boolean; claim: boolean; returnPool: boolean; contactPointsAvailable?: boolean; leadTasksAvailable?: boolean;
-  leadTaskDispositionAvailable?: boolean; leadCorrectionsAvailable?: boolean; readTaskHistory?: boolean };
+  leadTaskDispositionAvailable?: boolean; leadCorrectionsAvailable?: boolean; leadHistoryHandoffAvailable?: boolean; readTaskHistory?: boolean };
 export type CrmOriginalLead = { actorId: string; fingerprint: string; receipt: CrmLeadReceipt };
 export interface CrmLeadUnit {
   conversion?: CrmLeadConversionParticipant;
@@ -33,6 +33,7 @@ export interface CrmLeadUnit {
   insert(value: CrmLead): Promise<void>;
   update(value: CrmLead, previous: CrmLead): Promise<void>;
   noteCorrection?(value: CrmLead, previous: CrmLead): Promise<void>;
+  handoffHistory?(value: CrmLead, previous: CrmLead): Promise<void>;
   append(version: CrmLeadVersion): Promise<void>;
   history(id: string, before: number | undefined, limit: number): Promise<CrmLeadVersion[]>;
   member(id: string, receiveTasks?: boolean): Promise<void>;

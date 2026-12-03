@@ -38,7 +38,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0021-leads", file: "migrations/021-leads.sql", sha256: "ea8781388735593b5ee4af55c21aab013a4e7021ef9c5e3b9fccda7b1cdab01a" },
   { id: "crm.w0022-lead-contact-points", file: "migrations/022-lead-contact-points.sql", sha256: "1974d42cde046bfb436c09d6087eb6bdeebbc2f78d1cbbc375d1fa2d47241205" },
   { id: "crm.w0023-lead-conversions", file: "migrations/023-lead-conversions.sql", sha256: "7c6d337902be90041391b7631b4972846a3564cc14471543447a2fc4496b5fa3" },
-  { id: "crm.w0024-lead-tasks", file: "migrations/024-lead-tasks.sql", sha256: "95a5b6dd6508070e777032904b8978ce25e990ae87743cd39627f7eb940fc62f" }
+  { id: "crm.w0024-lead-tasks", file: "migrations/024-lead-tasks.sql", sha256: "95a5b6dd6508070e777032904b8978ce25e990ae87743cd39627f7eb940fc62f" },
+  { id: "crm.w0025-lead-history-owners", file: "migrations/025-lead-history-owners.sql", sha256: "822dafd7f7de7fca91e8568e32ee6de6526312fce024eab8a5bc8926064c10a7" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",

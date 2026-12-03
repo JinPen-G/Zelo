@@ -202,6 +202,14 @@ export class CrmController {
   leadCorrection(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.leadRuntime().noteCorrection(who, CRM_HTTP.leadCorrection.params.parse(params).leadId, body));
   }
+  @Post(CRM_HTTP.leadHistoryHandoff.path) @HttpCode(200)
+  leadHistoryHandoff(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadRuntime().handoffHistory(who, CRM_HTTP.leadHistoryHandoff.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadHistoryCandidates.path) @HttpCode(200)
+  leadHistoryCandidates(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadRuntime().historyCandidates(who, CRM_HTTP.leadHistoryCandidates.params.parse(params).leadId, body));
+  }
   @Post(CRM_HTTP.leadAssign.path) @HttpCode(200)
   leadAssign(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.leadRuntime().assign(who, CRM_HTTP.leadAssign.params.parse(params).leadId, body));
