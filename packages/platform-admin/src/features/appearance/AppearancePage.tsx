@@ -12,6 +12,7 @@ import { useContext, type CSSProperties } from "react";
 import { useServerFormSync } from "../../app/useServerFormSync";
 import { isTransientRefreshError, useAdminSession } from "../../runtime";
 import { PlatformApplicationContext } from "../../application-context";
+import { canManagePublicResource } from "../../application-access";
 import { useAppearanceApi } from "./client";
 import { AppearanceHeading, AppearanceSection, type AppearancePageProps } from "./appearance-adapter";
 import { useMutation, useQuery, queryOptions, useQueryClient } from "@tanstack/react-query";
@@ -95,14 +96,15 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
   const { appearanceApi } = useAppearanceApi();
   const application = useContext(PlatformApplicationContext);
   const refreshSession = () => application?.session.bootstrap();
-  const { tenant } = useAdminSession();
+  const { tenant, user, sessionVerified } = useAdminSession();
+  const canManageTenantAppearance = sessionVerified && canManagePublicResource(user, "tenant", "system:integration:manage");
   const { t } = useLocale();
   const [form] = Form.useForm<AppearanceForm>();
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const tenantId = tenant?.tenantId;
   const profileOptions = queryOptions({ queryKey: ["tenant-appearance", tenantId], queryFn: appearanceApi.getProfile });
-  const profile = useQuery({ ...profileOptions, enabled: Boolean(tenantId) });
+  const profile = useQuery({ ...profileOptions, enabled: Boolean(tenantId) && canManageTenantAppearance });
   const watchContainer = Form.useWatch("adminContainerRadius", form);
   const watchButton = Form.useWatch("adminButtonRadius", form);
   const watchInput = Form.useWatch("adminInputRadius", form);
@@ -122,12 +124,15 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
   const save = useMutation({
     meta: { soundFeedback: true },
     // 只发送本页圆角；未提交的品牌/主题字段由服务端保留，不能随表单拆分清空。
-    mutationFn: (values: AppearanceForm) => appearanceApi.saveProfile({
-      adminContainerRadius: values.adminContainerRadius,
-      adminButtonRadius: values.adminButtonRadius,
-      adminInputRadius: values.adminInputRadius,
-      expectedRevision: form.getFieldValue("expectedRevision")
-    }),
+    mutationFn: (values: AppearanceForm) => {
+      if (!canManageTenantAppearance) throw new Error(t("无权修改租户外观"));
+      return appearanceApi.saveProfile({
+        adminContainerRadius: values.adminContainerRadius,
+        adminButtonRadius: values.adminButtonRadius,
+        adminInputRadius: values.adminInputRadius,
+        expectedRevision: form.getFieldValue("expectedRevision")
+      });
+    },
     onSuccess: async (data) => {
       await (onTenantAppearanceSaved ? onTenantAppearanceSaved(data) : refreshSession());
       void queryClient.invalidateQueries({ queryKey: ["tenant-appearance"] });
@@ -142,7 +147,7 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
       <PageHeader title="外观与音效" />
       <SettingsWorkspace sections={[
         {key:"theme",label:t("主题与配色"),description:t("当前账号"),content:<><ThemeModeChoices/><AccountThemeColorCard onSaved={onAccountThemeSaved ?? refreshSession}/></>},
-        {key:"radius",label:t("组件圆角"),description:t("租户共用"),content:(profile.isLoading ? <LoadingState /> : !profile.data || profile.error && !isTransientRefreshError(profile.error) ? (
+        ...(canManageTenantAppearance ? [{key:"radius",label:t("组件圆角"),description:t("租户共用"),content:(profile.isLoading ? <LoadingState /> : !profile.data || profile.error && !isTransientRefreshError(profile.error) ? (
           <Alert showIcon type="error" title={t("无法读取圆角设置")} description={<Button onClick={() => profile.refetch()}>{t("重试")}</Button>} />
         ) : (
           <Form<AppearanceForm> form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
@@ -171,7 +176,7 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
               <WorkspacePageActions><SaveButton label={t("保存圆角设置")} form={form} pending={save.isPending} onSave={(values) => save.mutateAsync(values)} /></WorkspacePageActions>
             </Card></CopilotSection>
           </Form>
-        ))},
+        ))}] : []),
         {key:"motion",label:t("界面动效"),description:t("当前浏览器"),content:<MotionSettingCard/>},
         {key:"sound",label:t("界面音效"),description:t("当前浏览器"),content:<SoundSettingCard/>},
       ]}/>

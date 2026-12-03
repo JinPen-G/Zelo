@@ -199,12 +199,11 @@ function Home() {
     </QueryState>{!user?.isSaasAdmin && <Button onClick={() => navigate("/agent")}>{en ? "Agent workspace" : "Agent 工作台"}</Button>}</>;
 }
 
-function TenantSetting({ appearance = false }: { appearance?: boolean }) {
+function TenantSetting() {
   const { session } = usePlatformApplication();
   const { user } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const permission = appearance ? "system:integration:manage" : "system:tenant:manage";
-  const allowed = canManagePublicResource(user, "tenant", permission);
-  return allowed ? appearance ? <AccountAppearancePage /> : <TenantProfilePage /> : <Result status="403" title="403" />;
+  const allowed = canManagePublicResource(user, "tenant", "system:tenant:manage");
+  return allowed ? <TenantProfilePage /> : <Result status="403" title="403" />;
 }
 
 function AccountSecurity() {
@@ -260,8 +259,8 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     ...(CommerceOperator ? [COMMERCE_OPERATOR_PATH, `${COMMERCE_OPERATOR_PATH}/invoices/:invoiceId`].map(path => ({ path,
       element: <SaasPage permission="system:tenant:manage"><CommerceOperator /></SaasPage> })) : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
-    { path: "/settings/appearance", element: <TenantSetting appearance /> },
-    { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <TenantSetting appearance /> },
+    { path: "/settings/appearance", element: <AccountAppearancePage /> },
+    { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <AccountAppearancePage /> },
     { path: TENANT_INTEGRATIONS_ROUTE.path, element: <TenantIntegrationsPage /> },
     ...(TenantAiPage ? [{ path: TENANT_AI_SETTINGS_PATH, element: <TenantAiSettings><TenantAiPage /></TenantAiSettings> }] : []),
     { path: "/settings/dispatch", element: <TenantDispatchPage {...options.publicPageContent?.dispatch} /> },

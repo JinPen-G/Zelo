@@ -76,7 +76,7 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
       ] : []),
       ...(tenantAiAvailable && tenant(TENANT_AI_SETTINGS_PERMISSION)
         ? [{ path: TENANT_AI_SETTINGS_PATH, label: "AI 服务设置", icon: <SettingOutlined /> }] : []),
-      ...(tenant("system:integration:manage")
+      ...(!user.isSaasAdmin
         ? [{ path: "/settings/appearance", label: "外观与音效", icon: <BgColorsOutlined /> }] : []),
     ] },
     { key: "platform-management", label: "平台管理", icon: <SettingOutlined />, routes: [

@@ -121,8 +121,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     : index === breadcrumbs.length - 1 ? <WorkspaceBreadcrumbCurrent>{crumb.label}</WorkspaceBreadcrumbCurrent> : crumb.label }))]
     : [...(agent ? [] : sectionCrumb), { key: "current", title: <WorkspaceBreadcrumbCurrent>{t(agent ? "Agent工作台" : publicRoute?.label ?? "工作台")}</WorkspaceBreadcrumbCurrent> }];
   const saas = session.user?.isSaasAdmin === true;
-  const settingsPath = saas ? "/platform/system" : "/settings/appearance";
-  const canSettings = canManagePublicResource(session.user, saas ? "saas" : "tenant", saas ? "system:params:manage" : "system:integration:manage");
+  const canPlatformSettings = canManagePublicResource(session.user, "saas", "system:params:manage");
   const billingPermission = saas ? "system:tenant:subscription:manage" : "rental-os:subscription:view";
   const returnToAdmin = () => {
     const path = lastAdmin.current.split(/[?#]/u)[0];
@@ -140,8 +139,12 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
         label: t("版本订阅"), icon: <HugeiconsIcon icon={CreditCardIcon} strokeWidth={2} />,
         onSelect: () => navigate(saas ? "/platform/subscriptions" : "/settings/subscription")
       } : undefined}
-      actions={canSettings ? [{ label: t(saas ? "平台参数" : "外观与音效"),
-        icon: <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />, onSelect: () => navigate(settingsPath) }] : []}
+      actions={[
+        { label: t("外观与音效"), icon: <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />,
+          onSelect: () => navigate("/settings/appearance") },
+        ...(canPlatformSettings ? [{ label: t("平台参数"), icon: <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />,
+          onSelect: () => navigate("/platform/system") }] : []),
+      ]}
       onSignOut={onSignOut} /></>}
     navigation={layout?.navigation ?? (({ query, onNavigate }) => <NativeNavigation sections={sections} selectedKey={current?.path ?? location.pathname}
       query={query} onNavigate={onNavigate} />)}
@@ -162,7 +165,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     headerPanelControl={layout?.headerPanelControl ?? <WorkspacePanelToggle open={panelOpen} onChange={setPanelOpen} controls="platform-workspace-panel"
       label={t(panelOpen ? "收起面板" : "展开面板")} />}
     wrapContent={layout?.wrapContent ?? (column => <WorkspacePanel id="platform-workspace-panel" label={t("业务 Core")} open={panelOpen}
-      onClose={closePanel} panel={workspacePanel}>{column}</WorkspacePanel>)}
+      onClose={closePanel} panel={workspacePanel}><div className="workspace-main-panel">{column}</div></WorkspacePanel>)}
     overlay={<SubscriptionExpiryFloatingCard />}>
     {children}
   </BusinessShell>;
