@@ -116,6 +116,7 @@ function ClientAuthorization() {
 
 function ProtectedLayout() {
   const options = usePlatformApplication();
+  const coreWorkspaces = options.useCoreWorkspaces?.();
   const { session, brandName, brand, pages, Shell = PlatformShell } = options;
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { locale } = useLocale(), en = locale === "en-US";
@@ -127,6 +128,7 @@ function ProtectedLayout() {
   if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
   return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={session.signOut}
+    coreWorkspaces={coreWorkspaces}
     agentAvailable={Boolean(options.agentPage)}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
     <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>

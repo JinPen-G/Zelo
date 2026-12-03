@@ -188,6 +188,8 @@ const readOriginal = () => setup.reconcile();
 
 宿主须完整遵守[Core 后台职责边界](../../../core-contracts/README.md#后台接入的职责边界)。默认 `PlatformShell` 已拥有右侧工作区容器，Core 页面不要另造 `.workspace-main-panel` 或覆盖它的背景、边框和圆角。自定义 `Shell` 应组合公共壳并供给业务范围/通知等正式选项；缺失公共能力时在底座修复，不复制公共实现。
 
+公共壳按当前 Core 过滤业务菜单，共享管理与显式协作另分组。`useCoreWorkspaces` 返回以 Core ID 为键的当前受权空间 `{ label, options, value, onChange }`；`onChange` 必须接所属 Core 原切换命令并在成功时更新原会话／业务范围，不只改本地文字。若需回到业务入口，原命令在 Provider 外层核页面寿命与当前主体后导航，不以迟到回调覆盖新路由。不同 Core 的空间状态由各自适配保存；租户级 Core 不登记空间。底座只记当前用户的 Core 和可用菜单入口偏好，深链接以真实登记的 Core 为准，未获权条目不可由偏好恢复。无需为每个 Core 新建 Shell、Router 或 QueryClient。
+
 验收必须包含普通成员的个人外观、动效和音效入口，以及管理员的租户圆角权限；两者不能共用一个整页管理权限门槛。底座版本和各 Core 已安装实现版本分别显示。多 Core 模式分别注册各包真实页面及其 Provider，共用原会话和 QueryClient，并核对后端相同部署锁，不能把“第二个 Core 的 API 能启动”当作后台装配完成。
 
 默认宿主使用上面的公共应用工厂，它负责同一注册表、会话、壳和路由。已有完整宿主需保留自己的Router时，才在已认证Routes中展开 `createCoreRouteElements(pages, { brandName, getContainer? })`，沿同一AdminRuntime与WorkspaceHeaderProvider提供当前身份和页头。新Core仍只加自身贡献到组合。路由ID按带Core前缀的登记键生成，组合到Data Router时保持全局唯一。[路由适配](CoreRoutes.tsx)
@@ -195,6 +197,25 @@ const readOriginal = () => setup.reconcile();
 宿主将所选 Core 的词条通过 `messages` 传给 `createPlatformAdminApplication`，由同一 `AdminUiProvider` 供给语言状态和翻译。公共词典维护壳级文案，Core 资源供给业务文案及原宿主兼容词条，业务录入事实沿原页面展示。[应用组合输入](../application-context.ts) · [公共语言提供器](../AdminUiProvider.tsx)
 
 公共壳和双Core上下文沿Router的路由优先级与URI解码选择登记页，面包屑参数取该次匹配，菜单选中沿已匹配路径定位当前有权入口。静态页与对象页并列时，壳和正文按相同优先级选择页面。壳级标题和控制文案由壳已有语言字典转换，Core维护自己的业务标题与语言资源。
+
+### UI 与 token 接入
+
+Core 负责业务语义，底座负责统一呈现。先选 `/core` 的 `CorePage`、动作槽、表单和列表，以及 `/ui` 的公共组件；不要直接引入另一套组件库或覆盖公共组件选择器。[按钮适配](../components/ui/Button.tsx)与[主题适配](../app/theme.tsx)在底座内部维护，不是 Core 的深层导入入口。
+
+```tsx
+import { Button } from "@rental-os/platform-admin/ui";
+<Button type="primary" onClick={openCreate}>新建客户</Button>;
+<Button onClick={cancel}>取消</Button>;
+<Button danger onClick={openDeleteConfirmation}>删除</Button>;
+```
+
+颜色使用语义属性，不能给这些按钮写固定背景／文字色或重新定义 hover/focus。主要操作随当前账户主题，危险色、业务状态、禁用和加载由底座适配；不能把固定品牌蓝当作公共主操作规范。原生特殊组件只沿底座明确导出的适配使用。
+
+以上按钮只打开界面。实际保存沿 `SaveButton` 的原表单校验与 `onSave` Promise，其他异步命令沿 `ActionButton.onAction`，危险提交沿 `ConfirmAction`，或使用 `CorePage` 的正式动作声明；不能用 fire-and-forget、吞异常或定时器伪造完成。外壳按钮颜色统一不替代当前业务授权、幂等和原结果核对。
+
+确需业务布局 CSS 时，以 Core 命名空间限定，并消费当前主题的 `--rental-color-bg-container`、`--rental-color-border-secondary`、`--rental-ui-radius-container`、`--rental-ui-radius-button`、`--rental-ui-radius-input` 和 `--space-*` 等既有语义 token。不得在 Core 的 `:root`、`body` 或公共类上重定义 token；业务资产中的真实颜色不因此改写。状态、字体和动效也沿公共组件／正式出口，缺语义在底座补齐，不复制 `designTokens` 文件或硬编码其当前值。
+
+交付同时核浅／深色、账户强调色、普通／危险／禁用／加载／键盘焦点和减少动效；容器与按钮圆角变化须真实生效，600px与收起侧栏不得溢出。源码导入检查、实际计算样式和原交互一起核对；截图像素接近不能代替统一 token 的接入。
 
 ```tsx
 // pages是受控registerCoreAdminPages的成功结果；放在原已认证Routes内部。

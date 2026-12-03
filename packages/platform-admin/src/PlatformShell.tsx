@@ -1,16 +1,16 @@
 /** 公共后台外壳组合。业务路由、菜单和面包屑来自同一受控注册表，当前使用权来自服务端目录。 */
 import { Breadcrumb } from "antd";
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { matchRoutes, useLocation, useNavigate } from "react-router-dom";
 import { coreBreadcrumbEntries, coreNavigationEntries, type CoreRegisteredPage } from "@rental-os/core-contracts";
 import { BusinessShell } from "./components/BusinessShell";
 import { NativeNavigation, type ShellNavigationSection } from "./components/animate-sidebar/NativeNavigation";
 import { NativeAccountMenuView } from "./components/animate-sidebar/NativeAccountMenuView";
-import { NativeContextSwitcher } from "./components/animate-sidebar/NativeContextSwitcher";
+import { NativeContextSwitcher, type ShellContextGroup } from "./components/animate-sidebar/NativeContextSwitcher";
 import { WorkspaceBreadcrumbCurrent } from "./components/workspace/WorkspaceHeader";
 import { WorkspacePanel, WorkspacePanelToggle } from "./components/workspace/WorkspacePanel";
 import { Empty } from "./components/ui/Empty";
-import { Button, Tabs } from "./components/ui";
+import { Button, Tabs, useFeedback } from "./components/ui";
 import { RightOutlined } from "./components/ui/icons";
 import { HeaderNotifications, type ShellNotifications } from "./features/notifications/HeaderNotifications";
 import { RestProvider } from "./features/rest/RestProvider";
@@ -27,12 +27,15 @@ import { SubscriptionExpiryFloatingCard, hasSubscriptionPermission } from "./fea
 import { canManagePublicResource } from "./application-access";
 import { publicAdminMenuPath } from "./application-navigation";
 import { PlatformVersion } from "./PlatformVersion";
+import { partitionCoreNavigation, readCoreNavigationPreference } from "./core/shell-navigation";
 
 const shellMessages = {
   "功能导航": "Navigation", "业务 Core": "Business Core", "平台管理面": "Platform administration", "管理后台": "Admin console",
   "面包屑": "Breadcrumb", "收起面板": "Collapse panel", "展开面板": "Expand panel",
   "当前没有可用的业务工作区": "No business workspace is currently available",
-  "Agent工作台": "Agent", "管理控制台": "Admin", "工作模式": "Workspace mode"
+  "Agent工作台": "Agent", "管理控制台": "Admin", "工作模式": "Workspace mode",
+  "公共管理": "Shared administration", "跨 Core 协作": "Cross-Core collaboration",
+  "整个企业": "Tenant-wide", "切换空间失败": "Workspace switch failed"
 };
 
 const noMessages: ShellNotifications = { messages: [], loading: false, error: false, refresh: () => undefined, update: () => undefined };
@@ -47,6 +50,8 @@ export interface PlatformShellProps {
   brandName: string;
   brand: ReactNode;
   contextSwitcher?: ReactNode;
+  /** 各 Core 独立的当前受权空间与原切换方法；不得复用其他 Core 的空间作为默认值。 */
+  coreWorkspaces?: Readonly<Record<string, ShellContextGroup>>;
   publicSections: ShellNavigationSection[];
   pages?: ReadonlyMap<string, CoreRegisteredPage<CoreRouteComponent>>;
   onSignOut: () => void | Promise<void>;
@@ -69,8 +74,9 @@ export function PlatformShell(props: PlatformShellProps) {
 }
 
 function ShellContents({ children, brandName, brand, publicSections, pages = noPages, onSignOut,
-  notifications = noMessages, notificationDetails, panel, contextSwitcher, mapNavigation, layout, identity, agentAvailable }: PlatformShellProps & { identity: string }) {
+  notifications = noMessages, notificationDetails, panel, contextSwitcher, coreWorkspaces, mapNavigation, layout, identity, agentAvailable }: PlatformShellProps & { identity: string }) {
   const { t: translate, locale } = useLocale(), session = useAdminSession(), cores = useCoreSession();
+  const runtime = useAdminRuntime(), { toast } = useFeedback();
   const t = (value: string) => locale === "en-US" ? shellMessages[value as keyof typeof shellMessages] ?? translate(value) : value;
   const location = useLocation(), navigate = useNavigate();
   const agent = agentAvailable && !session.user?.isSaasAdmin && location.pathname === "/agent";
@@ -82,11 +88,38 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const closePanel = useCallback(() => setPanelOpen(false), []);
   // 收展属于公共外壳；缺业务插槽只显示空态，不因此开放 Agent 或业务操作。
   const workspacePanel = panel ?? <Empty description={t("当前没有可用的业务工作区")} />;
+  const entries = useMemo(() => cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [cores.data, pages, locale]);
+  const permittedCoreIds = [...new Set(entries.map(entry => entry.coreId))];
+  const matched = matchRoutes([...pages.values()].map(page => ({ path: page.path, handle: page })), location.pathname)?.at(-1);
+  const registered = matched?.route.handle;
+  const preferenceKey = JSON.stringify(["platform-core-navigation", session.tenant?.tenantId, session.user?.id]);
+  const [preference, setPreference] = useState(() => {
+    try { return readCoreNavigationPreference(window.sessionStorage, preferenceKey); }
+    catch { return { paths: {} }; }
+  });
+  const selectedCoreId = registered
+    ? cores.canAccess(registered.coreId, registered.definition.permissions) ? registered.coreId : undefined
+    : permittedCoreIds.includes(preference.coreId ?? "") ? preference.coreId : permittedCoreIds[0];
+  const selectedCore = cores.data?.cores.find(entry => entry.core.id === selectedCoreId)?.core;
+  const selectedWorkspace = selectedCoreId ? coreWorkspaces?.[selectedCoreId] : undefined;
+  const corePicker = !session.user?.isSaasAdmin && (coreWorkspaces !== undefined || new Set([...pages.values()].map(page => page.coreId)).size > 1);
+  useEffect(() => {
+    if (!registered || !selectedCoreId) return;
+    const menu = entries.filter(entry => entry.coreId === selectedCoreId &&
+      (location.pathname === entry.path || location.pathname.startsWith(entry.path + "/")))
+      .sort((a, b) => b.path.length - a.path.length)[0];
+    setPreference(previous => {
+      const paths = { ...previous.paths, ...(menu ? { [selectedCoreId]: menu.path } : {}) };
+      if (previous.coreId === selectedCoreId && (!menu || previous.paths[selectedCoreId] === menu.path)) return previous;
+      const next = { coreId: selectedCoreId, paths };
+      try { window.sessionStorage.setItem(preferenceKey, JSON.stringify(next)); } catch { /* 偏好不可写不影响原授权导航。 */ }
+      return next;
+    });
+  }, [entries, registered, selectedCoreId, location.pathname, preferenceKey]);
   const sections = useMemo(() => {
-    const entries = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
     const groups = new Map<string, ShellNavigationSection>(publicSections.map(section => [section.key,
       { ...section, routes: [...section.routes] }]));
-    for (const entry of entries) {
+    for (const entry of entries.filter(entry => entry.coreId === selectedCoreId)) {
       const label = entry.group ?? entry.coreName;
       const shared = publicSections.find(section => translate(section.label) === label || section.label === label);
       const key = shared?.key ?? JSON.stringify([entry.coreId, entry.group]);
@@ -96,14 +129,11 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     }
     const result = [...groups.values()];
     return mapNavigation ? mapNavigation(result) : result;
-  }, [publicSections, cores.data, pages, locale, translate, mapNavigation]);
-  const matched = matchRoutes(
-    [...pages.values()].map(page => ({ path: page.path, handle: page })),
-    location.pathname,
-  )?.at(-1);
-  const registered = matched?.route.handle;
-  const activeCore = registered && cores.canAccess(registered.coreId, registered.definition.permissions)
-    ? cores.data?.cores.find(entry => entry.core.id === registered.coreId)?.core : undefined;
+  }, [publicSections, entries, selectedCoreId, translate, mapNavigation]);
+  const navigation = partitionCoreNavigation(sections, new Map(entries.map(entry => [entry.path, entry.coreId])), selectedCoreId,
+    new Set(publicSections.flatMap(section => section.routes.map(route => route.path))),
+    new Set(publicSections.filter(section => section.key === "collaboration" || section.key === "automation")
+      .flatMap(section => section.routes.map(route => route.path))));
   const publicPathname = publicAdminMenuPath(location.pathname);
   const publicRoute = publicSections.flatMap(section => section.routes)
     .filter(route => route.path === publicPathname || publicPathname.startsWith(`${route.path}/`))
@@ -129,11 +159,30 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     return path === "/" || sections.some(section => section.routes.some(route => path === route.path || path.startsWith(route.path + "/")))
       ? lastAdmin.current : sections[0]?.routes[0]?.path ?? "/";
   };
+  const coreSwitch = (coreId: string) => {
+    const available = entries.filter(entry => entry.coreId === coreId &&
+      cores.canAccess(coreId, pages.get(entry.key)?.definition.permissions ?? []));
+    const target = available.find(entry => entry.path === preference.paths[coreId]) ?? available[0];
+    if (target) navigate(target.path);
+  };
+  const workspaceSwitch = selectedWorkspace && selectedCoreId ? { ...selectedWorkspace, onChange: async (id: string) => {
+    const before = runtime.getSession();
+    if (!before.sessionVerified || !cores.canAccess(selectedCoreId, [])
+      || !selectedWorkspace.options.some(option => option.id === id)) throw new Error("空间选择已失效");
+    // 原空间命令负责会话与页面寿命。它可能重建整个 Shell，公共壳不在成功后补旧导航。
+    await selectedWorkspace.onChange(id);
+  } } : undefined;
   return <BusinessShell fullWidth={!saas} referenceSidebar identity={identity} selectedKey={current?.path ?? location.pathname}
-    brand={contextSwitcher ?? <NativeContextSwitcher title={saas ? brandName : session.tenant?.tenantName || brandName}
+    brand={corePicker ? <NativeContextSwitcher title={session.tenant?.tenantName || brandName}
+      subtitle={[selectedCore?.name, selectedWorkspace?.options.find(option => option.id === selectedWorkspace.value)?.name
+        ?? (selectedCore?.scope.kind === "tenant" ? t("整个企业") : undefined)].filter(Boolean).join(" · ") || t("管理后台")}
+      brand={brand} brandUnframed={brandIcon.isPlatformMark} compact label={t("业务 Core")} value={selectedCoreId ?? ""}
+      options={permittedCoreIds.map(id => ({ id, name: cores.data!.cores.find(entry => entry.core.id === id)!.core.name }))}
+      onChange={coreSwitch} secondary={workspaceSwitch} onError={() => toast({ type: "error", title: t("切换空间失败") })} />
+      : contextSwitcher ?? <NativeContextSwitcher title={saas ? brandName : session.tenant?.tenantName || brandName}
       fullTitle={saas ? brandName : session.tenant?.tenantName || brandName} subtitle={t(saas ? "平台管理面" : agent ? "Agent工作台" : "管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
-    account={<><PlatformVersion core={activeCore} /><NativeAccountMenuView name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}
+    account={<><PlatformVersion core={selectedCore} /><NativeAccountMenuView name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}
       compact
       billingAction={hasSubscriptionPermission(session.user, billingPermission) ? {
         label: t("版本订阅"), icon: <HugeiconsIcon icon={CreditCardIcon} strokeWidth={2} />,
@@ -146,8 +195,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
           onSelect: () => navigate("/platform/system") }] : []),
       ]}
       onSignOut={onSignOut} /></>}
-    navigation={layout?.navigation ?? (({ query, onNavigate }) => <NativeNavigation sections={sections} selectedKey={current?.path ?? location.pathname}
-      query={query} onNavigate={onNavigate} />)}
+    navigation={layout?.navigation ?? (({ query, onNavigate }) => <>
+      <NativeNavigation sections={navigation.business} groupLabel={selectedCore?.name ?? t("业务 Core")}
+        selectedKey={current?.path ?? location.pathname} query={query} onNavigate={onNavigate} />
+      <NativeNavigation sections={navigation.collaboration} groupLabel={t("跨 Core 协作")}
+        selectedKey={current?.path ?? location.pathname} query={query} onNavigate={onNavigate} />
+      <NativeNavigation sections={navigation.public} groupLabel={t("公共管理")}
+        selectedKey={current?.path ?? location.pathname} query={query} onNavigate={onNavigate} />
+    </>)}
     sidebarExtra={slots => <>{agentAvailable && !saas && <div className="operator-mode-switch" style={{ padding: "var(--space-2)" }}>
       <Tabs aria-label={t("工作模式")} className="group-data-[collapsible=icon]:hidden" activeKey={agent ? "agent" : "admin"}
         items={[{ key: "agent", label: t("Agent工作台") }, { key: "admin", label: t("管理控制台") }]}
