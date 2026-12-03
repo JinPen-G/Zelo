@@ -324,7 +324,8 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     leadPoints: number | bigint; leadPreferences: number | bigint; leadPointOperations: number | bigint; leadRecordHandoffs: number | bigint;
     importBatches: number | bigint; importSources: number | bigint; importPreviews: number | bigint; importRows: number | bigint; importOperations: number | bigint;
     importExecutions: number | bigint; importExecutionRows: number | bigint; importControls: number | bigint; importAttempts: number | bigint; importRevisions: number | bigint;
-    unfinishedImports: number | bigint; unknownImportRows: number | bigint }>>(sql`
+    unfinishedImports: number | bigint; unknownImportRows: number | bigint;
+    exportJobs: number | bigint; exportOperations: number | bigint; unfinishedExports: number | bigint; unknownExports: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
       (SELECT COUNT(*) FROM crm_followup_tasks ${where}) AS tasks,
@@ -378,11 +379,17 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_import_row_attempts ${where}) AS importAttempts,
       (SELECT COUNT(*) FROM crm_import_row_revisions ${where}) AS importRevisions,
       (SELECT COUNT(*) FROM crm_import_executions WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state<>'complete') AS unfinishedImports,
-      (SELECT COUNT(*) FROM crm_import_execution_rows WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('processing','unknown')) AS unknownImportRows`);
+      (SELECT COUNT(*) FROM crm_import_execution_rows WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('processing','unknown')) AS unknownImportRows,
+      (SELECT COUNT(*) FROM crm_export_jobs ${where}) AS exportJobs,
+      (SELECT COUNT(*) FROM crm_export_operations ${where}) AS exportOperations,
+      (SELECT COUNT(*) FROM crm_export_jobs WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('prepared','generating','unknown')) AS unfinishedExports,
+      (SELECT COUNT(*) FROM crm_export_jobs WHERE ${tenant === undefined ? empty : sql`tenant_id=${tenant} AND`} state IN ('generating','unknown') AND JSON_EXTRACT(value,'$.dispatch') IS NOT NULL) AS unknownExports`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
   if (Object.values(business[0]).some(count => count > 0))
     blockers.push({ kind: "history", code: "crm_business_retained", message: "存在客户、联系人关系或服务跟进的原数据，须保留受权读取实现" });
   if (business[0].unfinishedImports > 0) blockers.push({ kind: "job", code: "crm_import_unfinished", message: "存在未结束的原导入委托，须保留停止与原行恢复实现" });
   if (business[0].unknownImportRows > 0) blockers.push({ kind: "unknown", code: "crm_import_unresolved", message: "存在处理中或未知导入行，不能证明原领域操作已核定" });
+  if (business[0].unfinishedExports > 0) blockers.push({ kind: "job", code: "crm_export_unfinished", message: "存在未结束的原导出任务，须保留停止与原文件核对实现" });
+  if (business[0].unknownExports > 0) blockers.push({ kind: "unknown", code: "crm_export_unresolved", message: "存在已派发且尚未核定的导出文件，不能据取消或过期判定未上传" });
   return { blockers };
 }

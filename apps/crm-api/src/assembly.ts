@@ -15,7 +15,7 @@ import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { createCrmHttpContribution } from "@rental-os/crm-core";
-import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
+import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, createCrmExportRuntime, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { isDeepStrictEqual } from "node:util";
@@ -91,7 +91,8 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const attachments = files && createCrmAttachmentRuntime<PublicDatabaseTransaction>({ authorize: crm.authorizeAttachment, audit: dependencies.audit, files });
   const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files,
     execution: crm.importExecution, workerConfigured: importWorkerConfigured });
-  return { crm: { ...crm, attachments, imports }, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
+  const exports = createCrmExportRuntime<PublicDatabaseTransaction>({ jobs: crm.exportJobs, files });
+  return { crm: { ...crm, attachments, imports, exports }, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()
   }) };

@@ -27,6 +27,7 @@ import { finished } from "node:stream/promises";
 import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
 import type { CrmAttachmentRuntime } from "./attachment-runtime";
 import type { CrmImportRuntime } from "./import-runtime";
+import type { CrmExportRuntime } from "./export-runtime";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -44,12 +45,14 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   leadRecordHistory?: Pick<CrmLeadRecordHistoryService<never>, "list">;
   duplicates?: CrmDuplicateService;
   imports?: CrmImportRuntime;
+  exports?: CrmExportRuntime;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
 const customerAccessToken = Symbol("crm.customerAccess");
 const reminderInboxToken = Symbol("crm.reminderInbox");
 const importToken = Symbol("crm.imports");
+const exportToken = Symbol("crm.exports");
 @Controller(CRM_HTTP_BASE)
 export class CrmController {
   @Post(CRM_HTTP.publishPipeline.path) @HttpCode(200)
@@ -80,7 +83,55 @@ export class CrmController {
     @Inject(CrmLeadTaskService) private readonly leadTasks: CrmLeadTaskService | null = null,
     @Inject(CrmLeadRecordHistoryService) private readonly leadRecordHistory: CrmHttpApplication["leadRecordHistory"] | null = null,
     @Inject(CrmDuplicateService) private readonly duplicates: CrmDuplicateService | null = null,
-    @Inject(importToken) private readonly imports: CrmImportRuntime | null = null) {}
+    @Inject(importToken) private readonly imports: CrmImportRuntime | null = null,
+    @Inject(exportToken) private readonly exports: CrmExportRuntime | null = null) {}
+  private exportRequest<T>(response: ServerResponse, work: (runtime: CrmExportRuntime, principal: CorePrincipal) => Promise<T>) {
+    response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff");
+    return this.invoke(who => { if (!this.exports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导出运行时"); return work(this.exports, who); });
+  }
+  @Get(CRM_HTTP.exportOptions.path)
+  exportOptions(@Res({ passthrough: true }) response: ServerResponse) { return this.exportRequest(response, (runtime, who) => runtime.options(who)); }
+  @Post(CRM_HTTP.exportPrepare.path) @HttpCode(200)
+  exportPrepare(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) { return this.exportRequest(response, (runtime, who) => runtime.prepare(who, body)); }
+  @Post(CRM_HTTP.exportQuery.path) @HttpCode(200)
+  exportQuery(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) { return this.exportRequest(response, (runtime, who) => runtime.list(who, body)); }
+  @Get(CRM_HTTP.exportRead.path)
+  exportRead(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.exportRequest(response, (runtime, who) => runtime.read(who, CRM_HTTP.exportRead.params.parse(params).jobId));
+  }
+  @Post(CRM_HTTP.exportGenerate.path) @HttpCode(200)
+  exportGenerate(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.exportRequest(response, (runtime, who) => runtime.generate(who, CRM_HTTP.exportGenerate.params.parse(params).jobId, body));
+  }
+  @Post(CRM_HTTP.exportCancel.path) @HttpCode(200)
+  exportCancel(@Param() params: unknown, @Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.exportRequest(response, (runtime, who) => runtime.cancel(who, CRM_HTTP.exportCancel.params.parse(params).jobId, body));
+  }
+  @Post(CRM_HTTP.exportReconcile.path) @HttpCode(200)
+  exportReconcile(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.exportRequest(response, (runtime, who) => runtime.reconcile(who, CRM_HTTP.exportReconcile.params.parse(params).jobId));
+  }
+  @Post(CRM_HTTP.exportContent.path) @HttpCode(200)
+  exportContent(@Param() params: unknown, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.exportRequest(response, async (runtime, who) => {
+      this.requireWholeAttachment(request); let content: z.infer<typeof CRM_HTTP.exportContent.response> | undefined;
+      await runtime.download(who, CRM_HTTP.exportContent.params.parse(params).jobId, async (bytes, file) => {
+        content = CRM_HTTP.exportContent.response.parse({ ...file, base64: bytes.toString("base64") });
+      });
+      if (!content) throw new ServiceUnavailableException("原导出内容不可用"); return content;
+    });
+  }
+  @Post(CRM_HTTP.exportDownload.path) @SetMetadata(RAW_HTTP_RESPONSE, true) @HttpCode(200)
+  exportDownload(@Param() params: unknown, @Req() request: IncomingMessage, @Res() response: ServerResponse) {
+    return this.exportRequest(response, (runtime, who) => {
+      this.requireWholeAttachment(request);
+      return runtime.download(who, CRM_HTTP.exportDownload.params.parse(params).jobId, (bytes, file) => this.sendAttachment(response, bytes, file.fileName));
+    });
+  }
+  @Get(CRM_HTTP.exportReceipt.path)
+  exportReceipt(@Param() params: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    return this.exportRequest(response, (runtime, who) => runtime.receipt(who, CRM_HTTP.exportReceipt.params.parse(params).operationId));
+  }
   private importRequest<T>(response: ServerResponse, work: (runtime: CrmImportRuntime, principal: CorePrincipal) => Promise<T>) {
     response.setHeader("Cache-Control", "private, no-store");
     return this.invoke(who => { if (!this.imports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导入运行时"); return work(this.imports, who); });
@@ -874,7 +925,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -889,7 +940,7 @@ export class CrmHttpModule {
       { provide: CrmLeadContactPointService, useValue: leadContactPoints ?? null },
       { provide: CrmLeadConversionService, useValue: leadConversion ?? null }, { provide: CrmLeadTaskService, useValue: leadTasks ?? null },
       { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }, { provide: CrmDuplicateService, useValue: duplicates ?? null },
-      { provide: importToken, useValue: imports ?? null }
+      { provide: importToken, useValue: imports ?? null }, { provide: exportToken, useValue: exports ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -913,6 +964,7 @@ export class CrmHttpModule {
       { provide: CrmLeadRecordHistoryService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadRecordHistory ?? null },
       { provide: CrmDuplicateService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.duplicates ?? null },
       { provide: importToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.imports ?? null },
+      { provide: exportToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.exports ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

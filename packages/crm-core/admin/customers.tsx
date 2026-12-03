@@ -6,6 +6,7 @@ import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QuerySta
   useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
+import { CrmExportPreparation, crmExportPermissions, useCrmExportAccess } from "./exports";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { contactPointPermissions } from "./contact-points";
 import { customerAccessPermissions } from "./customer-access";
@@ -30,6 +31,7 @@ function useNavigation() {
 
 export function CrmCustomersPage() {
   const { request, queryKey } = useCoreRequest(), text = useText(), navigate = useNavigation();
+  const canExport = useCrmExportAccess(), [exporting, setExporting] = useState(false);
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(30), [search, setSearch] = useState("");
   const [kind, setKind] = useState<"organization" | "person">();
   const key = [...queryKey, "customers", offset, limit, search.trim(), kind];
@@ -38,8 +40,12 @@ export function CrmCustomersPage() {
   })), retry: false, meta: { liveRefresh: false } });
   return <CorePage summary={text("当前获权的客户", "Customers you can access")} actions={[
     { id: "create", kind: "navigate", label: text("新建客户", "Create customer"), emphasis: "primary", permissions: permissions("create"), to: page("customer-create") },
-    { id: "imports", kind: "navigate", label: text("导入批次", "Import batches"), permissions: [{ resource: "data", action: "import" }], to: page("imports") }
+    { id: "imports", kind: "navigate", label: text("导入批次", "Import batches"), permissions: [{ resource: "data", action: "import" }], to: page("imports") },
+    ...(canExport ? [{ id: "export", kind: "open" as const, label: text("导出当前筛选", "Export applied filter"), permissions: crmExportPermissions,
+      disabled: query.isFetching || Boolean(query.error), open: () => setExporting(true) }] : [])
   ]}>
+    {exporting && canExport && query.data && !query.error && !query.isFetching && <CrmExportPreparation recordType="customer"
+      filters={{ search: search.trim() || undefined, kind, includeArchived: false }} close={() => setExporting(false)} />}
     <CoreList<CrmCustomer> query={query} queryKey={key} rowKey="id"
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><Input aria-label={text("客户名称", "Customer name")} placeholder={text("搜索客户名称", "Search customer name")}

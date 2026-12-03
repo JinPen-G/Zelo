@@ -44,6 +44,8 @@ npm run dev -w @rental-os/crm-admin
 
 获 `crm:data:import` 的成员可从 `/cores/crm/imports` 保存本人批次、上传冻结 CSV、映射字段和查看逐行预览。详情沿公共记录布局、Form/FileUpload/Table、ConfirmAction 与 CorePage 动作，不增加独立 UI 规范或样式。原操作号和上传派发标记沿公共存储原引用保留；结果未知时只核原上传，不能再次 PUT 文件。服务端返回 `executionAvailable=true` 后可明确提交，页面显示实时行计数、停止原因和当前获权的结果入口；取消、核对及继续分别确认，已提交批次禁止换源或预览。`correctionAvailable=true` 时可修正确定未提交的拒绝行，保存沿公共SaveButton与原操作核对，保存后不自动派发；结果报告支持状态筛选、同批次修订翻页及行修订历史，无权和无效正文不回填。实际单/双 Core 参加者边界见 [API 说明](../crm-api/README.md)。
 
+显式获 `crm:data:export` 且具原对象读取权的成员，可从 `/cores/crm/exports` 准备四类获权CSV；客户、线索、企业联系人和商机入口支持保存当前完整筛选，超过500行需缩小范围。详情区分生成请求和文件ready，提供停止未派发任务、核原请求/原文件及当前获权下载。金额/联系字段分别核权，源对象不可见时隐藏原查询和文件；操作账只存原请求号，未知生成不新号重传。页面复用公共Form/Table、RecordDetailLayout及原异步按钮，下载沿同一公共请求客户端，核长度和摘要后释放CSV。当前候选未安装，浏览器由负责人自行查看；[导出边界](../../packages/crm-core/README.md#受权-csv-导出)与单/双Core实际参加者仍以API组合为准。
+
 ## 验证入口
 
 离线源码类型检查复用现有入口，不加载 Vite 配置、不读取环境文件、不启动服务或生成磁盘产物：

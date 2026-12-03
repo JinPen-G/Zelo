@@ -13,6 +13,7 @@ import { CRM_CORE_ID, CrmIdSchema, AssignCrmLeadSchema, ClaimCrmLeadSchema, Crea
   type CrmLead, type CrmLeadPoolEntry, type CrmLeadVersion, type CrmLeadTask, type CrmLeadTaskDisposition } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 import { LeadOperationNotice, useLeadOperation } from "./lead-operation";
+import { CrmExportPreparation, crmExportPermissions, useCrmExportAccess } from "./exports";
 import type { z } from "zod";
 
 const permissions = (...actions: string[]) => actions.map(action => ({ resource: "lead", action }));
@@ -44,6 +45,7 @@ function scoped(Component: ComponentType) {
 }
 function LeadList() {
   const { request, queryKey } = useCoreRequest(), text = useText(), navigate = useNavigate(), options = useOptions(), session = useAdminSession();
+  const canExport = useCrmExportAccess(), [exporting, setExporting] = useState(false);
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(30), [search, setSearch] = useState("");
   const [state, setState] = useState<CrmLead["state"]>(), [sourceId, setSource] = useState<string>(), [scope, setScope] = useState<"own" | "tenant">("own");
   const key = [...queryKey, "leads", scope, state, sourceId, search, offset, limit];
@@ -52,8 +54,12 @@ function LeadList() {
   return <CorePage summary={text("线索保留原始来源；资格确认后再转为客户。", "Leads retain their original source until qualification.")} actions={[
     { id: "create", kind: "navigate", label: text("新建线索", "Create lead"), emphasis: "primary", permissions: permissions("create"), to: page("lead-create") },
     { id: "pool", kind: "navigate", label: text("线索公海", "Lead pool"), permissions: permissions("pool-read"), to: page("lead-pool") },
-    { id: "imports", kind: "navigate", label: text("导入批次", "Import batches"), permissions: [{ resource: "data", action: "import" }], to: page("imports") }
+    { id: "imports", kind: "navigate", label: text("导入批次", "Import batches"), permissions: [{ resource: "data", action: "import" }], to: page("imports") },
+    ...(canExport ? [{ id: "export", kind: "open" as const, label: text("导出当前筛选", "Export applied filter"), permissions: crmExportPermissions,
+      disabled: query.isFetching || Boolean(query.error), open: () => setExporting(true) }] : [])
   ]}>
+    {exporting && canExport && query.data && !query.error && !query.isFetching && <CrmExportPreparation recordType="lead"
+      filters={{ scope, state, sourceId, search: search.trim() || undefined, includeArchived: false }} close={() => setExporting(false)} />}
     <CoreList<CrmLead> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<>
         <Input allowClear value={search} maxLength={160} aria-label={text("搜索线索", "Search leads")} placeholder={text("称呼或企业名称", "Name or company")}
