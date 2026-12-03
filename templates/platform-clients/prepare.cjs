@@ -42,7 +42,7 @@ function prepareClientWorkspace(options) {
   const rental = snapshot(options.rentalRepo, options.rentalCommit, ['package.json']);
   const originalLock = metadata(base, 'package-lock.json'), candidate = metadata(client, 'package-lock.json');
   if (originalLock.lockfileVersion !== 3 || candidate.lockfileVersion !== 3) throw Error('客户端准备要求原 npm v3 锁');
-  const lock = { ...originalLock, packages: { ...originalLock.packages } };
+  let lock = { ...originalLock, packages: { ...originalLock.packages } };
   const definitions = new Map();
   // 只叠加客户端拥有的锁条目；其他底座包仍来自所选固定底座，不采用客户端分支的活动副本。
   for (const directory of clientDirectories) {
@@ -66,14 +66,21 @@ function prepareClientWorkspace(options) {
     || !config.includes(`RENTAL_CLIENT_VERSION = "${core.version}"`)
     || core.exports?.['./clients/contribution'] !== './clients/contribution/index.ts')
     throw Error('Rental 固定来源、版本或正式贡献出口与当前模板不符');
-  if (lock.packages[coreDirectory] || lock.packages['node_modules/' + core.name])
-    throw Error('底座锁已经含 Rental，不能覆盖既有业务来源');
-  definitions.set(coreDirectory, core);
-  lock.packages[coreDirectory] = core;
-  lock.packages['node_modules/' + core.name] = { resolved: coreDirectory, link: true };
+  const coreLink = 'node_modules/' + core.name;
+  let excludedCore;
+  if (lock.packages[coreDirectory] || lock.packages[coreLink]) {
+    const source = snapshot(platformRepo, platformCommit, [coreDirectory + '/package.json']);
+    const bundled = metadata(source, coreDirectory + '/package.json');
+    assertMetadata(bundled, lock.packages[coreDirectory], coreDirectory);
+    if (bundled.name !== core.name || !metadata(base, 'package.json').workspaces?.includes(coreDirectory)
+      || !lock.packages[coreLink]?.link || lock.packages[coreLink].resolved !== coreDirectory)
+      throw Error('底座同仓 Rental 来源与声明或链接不一致');
+    excludedCore = { path: coreDirectory, version: bundled.version,
+      packageSha256: hash(source.get(coreDirectory + '/package.json')) };
+  }
 
-  const selected = new Map(), entry = 'templates/platform-clients/' + options.surface, queue = [entry, coreDirectory];
-  while (queue.length) {
+  const selected = new Map(), entry = 'templates/platform-clients/' + options.surface;
+  const collect = queue => { while (queue.length) {
     const directory = queue.shift();
     if (selected.has(directory)) continue;
     if (!/^(?:packages\/[a-z0-9-]+|templates\/platform-clients\/[a-z0-9-]+)$/u.test(directory))
@@ -88,7 +95,24 @@ function prepareClientWorkspace(options) {
       const linked = lock.packages[lockedDependency(lock, directory, name)];
       if (linked?.link) queue.push(linked.resolved);
     }
-  }
+  } };
+  // 先投影公共客户端闭包，明确排除同仓业务来源；不能在完整根锁上覆盖另一个 Core。
+  collect([entry]);
+  if (selected.has(coreDirectory)) throw Error('公共客户端闭包不得隐式依赖 Rental');
+  const publicRoot = { name: 'zelo-client-public', version: '0.1.0', private: true,
+    workspaces: [...selected.keys()].sort(), dependencies: { [selected.get(entry).name]: selected.get(entry).version } };
+  const publicLock = projectWorkspaceLock(lock, selected, publicRoot, { verifySpecifications: true }).lock;
+  const publicWorkspaces = [...selected.keys()].sort();
+  // 外部依赖只保留原固定解析供后续精确选择，所有未选 workspace 及其链接已经退出。
+  const external = Object.fromEntries(Object.entries(lock.packages).filter(([file, value]) => !value.link
+    && (file.startsWith('node_modules/') || publicWorkspaces.some(directory => file.startsWith(directory + '/node_modules/')))));
+  lock = { ...publicLock, packages: { ...external, ...publicLock.packages } };
+  if (lock.packages[coreDirectory] || lock.packages[coreLink])
+    throw Error('公共客户端锁仍含 Rental，不能覆盖既有业务来源');
+  definitions.set(coreDirectory, core);
+  lock.packages[coreDirectory] = core;
+  lock.packages[coreLink] = { resolved: coreDirectory, link: true };
+  collect([coreDirectory]);
   if (surfaces.some(surface => surface !== options.surface && selected.has('templates/platform-clients/' + surface)))
     throw Error('单端准备不得隐式选中其他客户端入口');
   const leaf = selected.get(entry), shared = options.surface.startsWith('wechat-') ? '@rental-os/platform-client-wechat' : '@rental-os/platform-client-web';
@@ -119,6 +143,7 @@ function prepareClientWorkspace(options) {
     platform: { repository: 'https://github.com/JinPen-G/Zelo', commit: platformCommit },
     rental: { repository: 'https://github.com/JinPen-G/Zelo-rental-core', commit: options.rentalCommit, version: core.version },
     workspaces: root.workspaces,
+    ...(excludedCore ? { platformProjection: { workspaces: publicWorkspaces, excludedCore } } : {}),
     sourceLocks: { platform: hash(base.get('package-lock.json')), client: hash(client.get('package-lock.json')) },
     selectedLock: hash(files.get('package-lock.json')), installed: false, built: false, hostChecked: false, a03Accepted: false };
   files.set('client.workspace.json', json(provenance));
