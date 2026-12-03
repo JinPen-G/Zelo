@@ -10,7 +10,7 @@ export const appearanceMessages = {
   "请输入 #RRGGBB 十六进制颜色": "Enter a #RRGGBB hexadecimal color.",
   "保存主题色": "Save theme color",
   "主题色渐变质感": "Accent gradient finish",
-  "开启后，主按钮、开关、复选框与进度条自动按当前主题色呈现柔和顶光渐变；仅保存在当前浏览器，立即生效。": "Applies a soft top-lit gradient to primary buttons, switches, checkboxes and progress bars using the current theme color. Applies instantly in this browser.",
+  "开启后，主按钮、开关、复选框与进度条自动按当前主题色呈现通透光泽渐变；仅保存在当前浏览器，立即生效。": "Applies a translucent luminous gradient to primary buttons, switches, checkboxes and progress bars using the current theme color. Applies instantly in this browser.",
   "主按钮效果": "Primary button",
   "已勾选": "Selected",
   "圆角设置已保存": "Corner radii saved",

@@ -37,10 +37,11 @@
   }
 }
 /* 主题色渐变质感（由「外观与音效 → 主题与配色」开关控制，关闭时不生效）：
- * 基于当前主题色自动派生顶光渐变、顶部高光描边与柔和阴影，覆盖主按钮、开关、复选框、进度条与滑块。 */
+ * 基于当前主题色按四段水平曲线派生通透渐变、半饱和描边与轻盈双层内高光，覆盖主按钮、开关、复选框、进度条与滑块。 */
 :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] [data-rental-arc-button][data-button-kind="primary"],
 :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] .ant-btn-primary:not(:disabled) {
   background: var(--accent-gradient-surface);
+  background-origin: border-box;
   border-color: var(--accent-gradient-border);
   color: var(--accent-gradient-foreground);
   box-shadow: var(--accent-gradient-shadow);
@@ -49,6 +50,7 @@
   :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] [data-rental-arc-button][data-button-kind="primary"]:hover:not(:disabled),
   :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] .ant-btn-primary:hover:not(:disabled) {
     background: var(--accent-gradient-hover);
+    background-origin: border-box;
     border-color: var(--accent-gradient-border);
     color: var(--accent-gradient-hover-foreground);
     box-shadow: var(--accent-gradient-hover-shadow);
@@ -58,21 +60,22 @@
 :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] [data-rental-arc-button][data-button-kind="primary"]:active:not(:disabled),
 :is(:root, .login-stage, .arc-gradient-preview)[data-accent-gradient] .ant-btn-primary:active:not(:disabled) {
   background: var(--accent-gradient-active);
+  background-origin: border-box;
   border-color: var(--accent-gradient-border);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / .22);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / .14);
   opacity: 1;
 }
 :is(:root, .arc-gradient-preview)[data-accent-gradient] button[role="switch"][data-state="checked"] > span:first-child::before,
 :is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-switch.ant-switch-checked {
   background: var(--accent-gradient-control);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(0 0 0 / .14);
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / .28), inset 0 0 0 1px rgb(255 255 255 / .14);
 }
 :is(:root, .arc-gradient-preview)[data-accent-gradient] button[role="checkbox"]:is([data-state="checked"], [data-state="indeterminate"]) > span[aria-hidden="true"] > span:first-child,
 :is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-checkbox-checked .ant-checkbox-inner,
 :is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-checkbox-indeterminate .ant-checkbox-inner {
   background: var(--accent-gradient-control);
   border-color: var(--accent-gradient-border);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(0 0 0 / .14);
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / .28), inset 0 0 0 1px rgb(255 255 255 / .14);
 }
 :is(:root, .arc-gradient-preview)[data-accent-gradient] [role="progressbar"]:not([data-complete]) > div:last-child > span,
 :is(:root, .arc-gradient-preview)[data-accent-gradient] .ant-progress:not(.ant-progress-status-success):not(.ant-progress-status-exception) .ant-progress-bg {

@@ -95,28 +95,28 @@ function AccountThemeColorCard({ onSaved }: { onSaved?: AppearancePageProps["onA
         <Form.Item name="themeColor" rules={[{ pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, message: t("请输入 #RRGGBB 十六进制颜色") }]}>
           <ColorPicker label={t("主题色")} />
         </Form.Item>
-        <div className="form-actions"><SaveButton label={t("保存主题色")} form={form} pending={save.isPending} onSave={(values) => save.mutateAsync(values)} /></div>
-      </Form>
-      <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border-subtle)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 500, color: "var(--foreground)" }}>{t("主题色渐变质感")}</div>
-            <div className="text-meta" style={{ marginTop: 2 }}>
-              {t("开启后，主按钮、开关、复选框与进度条自动按当前主题色呈现柔和顶光渐变；仅保存在当前浏览器，立即生效。")}
+        <div style={{ marginBottom: 16, paddingTop: 14, borderTop: "1px solid var(--border-subtle)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 500, color: "var(--foreground)" }}>{t("主题色渐变质感")}</div>
+              <div className="text-meta" style={{ marginTop: 2 }}>
+                {t("开启后，主按钮、开关、复选框与进度条自动按当前主题色呈现通透光泽渐变；仅保存在当前浏览器，立即生效。")}
+              </div>
+            </div>
+            <Switch aria-label={t("主题色渐变质感")} checked={accentGradient} onChange={setAccentGradient} />
+          </div>
+          <div ref={previewRef} className="arc-gradient-preview" data-accent-gradient={accentGradient ? "" : undefined} style={{ marginTop: 12, padding: "10px 12px", borderRadius: "var(--rental-ui-radius-container, 12px)", border: "1px solid var(--border-subtle)", background: "var(--surface-muted)", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16 }}>
+            <Button type="primary" size="small" tabIndex={-1} style={{ pointerEvents: "none" }}>{t("主按钮效果")}</Button>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, pointerEvents: "none" }} aria-hidden="true">
+              <Checkbox checked tabIndex={-1}>{t("已勾选")}</Checkbox>
+            </div>
+            <div style={{ flex: "1 1 140px", minWidth: 120, maxWidth: 220, pointerEvents: "none" }} aria-hidden="true">
+              <Progress percent={68} showInfo={false} />
             </div>
           </div>
-          <Switch aria-label={t("主题色渐变质感")} checked={accentGradient} onChange={setAccentGradient} />
         </div>
-        <div ref={previewRef} className="arc-gradient-preview" data-accent-gradient={accentGradient ? "" : undefined} style={{ marginTop: 12, padding: "10px 12px", borderRadius: "var(--rental-ui-radius-container, 12px)", border: "1px solid var(--border-subtle)", background: "var(--surface-muted)", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16 }}>
-          <Button type="primary" size="small" tabIndex={-1} style={{ pointerEvents: "none" }}>{t("主按钮效果")}</Button>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, pointerEvents: "none" }} aria-hidden="true">
-            <Checkbox checked tabIndex={-1}>{t("已勾选")}</Checkbox>
-          </div>
-          <div style={{ flex: "1 1 140px", minWidth: 120, maxWidth: 220, pointerEvents: "none" }} aria-hidden="true">
-            <Progress percent={68} showInfo={false} />
-          </div>
-        </div>
-      </div>
+        <div className="form-actions"><SaveButton label={t("保存主题色")} form={form} pending={save.isPending} onSave={(values) => save.mutateAsync(values)} /></div>
+      </Form>
     </Card>
   );
 }
