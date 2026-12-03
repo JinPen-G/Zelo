@@ -204,43 +204,74 @@ export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   };
 }
 
-/** 从任意主题基色在 OKLCH 空间派生顶光渐变、边框、投影与可读文字色（供渐变开关开启时使用）。 */
+/** 从任意主题基色在 OKLCH 空间派生左右通透玻璃渐变、轻盈内高光与色晕投影（供渐变开关开启时使用）。 */
 function deriveGradientTokens(solidHex: string, dark: boolean) {
   const { l, c, h } = hexToOklch(solidHex);
   const achromatic = c < .025;
-  const top = oklchToHex(clamp(l + (dark ? .055 : .058), .18, .96), Math.max(0, c * .93), h);
-  const bottom = oklchToHex(clamp(l - (dark ? .055 : .048), .10, .86), Math.min(.28, c * 1.03), h);
-  const border = oklchToHex(clamp(l - (dark ? .075 : .068), .08, .82), Math.min(.28, c * 1.02), h);
-  const hoverBaseL = dark ? clamp(l + .04, .22, .94) : clamp(l - .035, .14, .82);
-  const hoverTop = oklchToHex(clamp(hoverBaseL + .055, .18, .98), Math.max(0, c * .95), h);
-  const hoverBottom = oklchToHex(clamp(hoverBaseL - .048, .08, .86), Math.min(.28, c * 1.04), h);
-  const activeTop = oklchToHex(clamp(l - .02, .10, .86), c, h);
-  const activeBottom = oklchToHex(clamp(l - .065, .08, .80), Math.min(.28, c * 1.04), h);
-  const progressStart = oklchToHex(clamp(l - .03, .14, .84), Math.min(.28, c * 1.03), h);
-  const progressEnd = oklchToHex(clamp(l + .075, .24, .92), Math.max(0, c * .90), h);
   const foreground = contrastInk(solidHex);
-  const hoverMid = oklchToHex(hoverBaseL, c, h);
-  const hoverForeground = contrastInk(hoverMid);
-  const topSheen = foreground === "#FFFFFF" ? (achromatic ? "rgb(255 255 255 / .18)" : "rgb(255 255 255 / .26)") : "rgb(255 255 255 / .36)";
-  const hoverSheen = foreground === "#FFFFFF" ? (achromatic ? "rgb(255 255 255 / .22)" : "rgb(255 255 255 / .32)") : "rgb(255 255 255 / .42)";
-  const bottomEdge = dark ? "rgb(0 0 0 / .24)" : "rgb(0 0 0 / .14)";
+  const whiteInk = foreground === "#FFFFFF";
+
+  let left: string, mid: string, right: string;
+  let hoverLeft: string, hoverMid: string, hoverRight: string;
+  let activeLeft: string, activeRight: string;
+  let border: string;
+
+  if (achromatic) {
+    // 中性色呈现类磨砂黑/珠光白通透玻璃质感（参考右上角深色光感控件）。
+    left = oklchToHex(dark ? .84 : .17, 0, 0);
+    mid = oklchToHex(dark ? .91 : .24, 0, 0);
+    right = oklchToHex(dark ? .98 : .35, 0, 0);
+    hoverLeft = oklchToHex(dark ? .88 : .21, 0, 0);
+    hoverMid = oklchToHex(dark ? .94 : .29, 0, 0);
+    hoverRight = oklchToHex(dark ? 1 : .41, 0, 0);
+    activeLeft = oklchToHex(dark ? .80 : .14, 0, 0);
+    activeRight = oklchToHex(dark ? .92 : .28, 0, 0);
+    border = oklchToHex(dark ? .82 : .20, 0, 0);
+  } else {
+    // 彩色主题从左（饱满纯正主色）平滑过渡到右（高明度、柔饱和的通透亮色），避免暗沉发闷。
+    const baseL = clamp(l, .42, .74);
+    left = oklchToHex(clamp(baseL - .015, .36, .74), Math.min(.27, c * 1.04), h);
+    mid = oklchToHex(clamp(baseL + .055, .44, .82), Math.max(0, c * .91), h);
+    right = oklchToHex(clamp(baseL + .135, .52, .88), Math.max(0, c * .74), h);
+    hoverLeft = oklchToHex(clamp(baseL + .01, .40, .78), Math.min(.27, c * 1.02), h);
+    hoverMid = oklchToHex(clamp(baseL + .08, .48, .85), Math.max(0, c * .89), h);
+    hoverRight = oklchToHex(clamp(baseL + .16, .56, .91), Math.max(0, c * .70), h);
+    activeLeft = oklchToHex(clamp(baseL - .04, .32, .70), Math.min(.27, c * 1.05), h);
+    activeRight = oklchToHex(clamp(baseL + .09, .46, .84), Math.max(0, c * .80), h);
+    border = `color-mix(in oklab, ${left} ${dark ? "66%" : "72%"}, ${right})`;
+  }
+
+  const hoverForeground = contrastInk(hoverLeft);
+  const sheen = whiteInk
+    ? (achromatic ? "rgb(255 255 255 / .22)" : "rgb(255 255 255 / .30)")
+    : "rgb(255 255 255 / .40)";
+  const hoverSheen = whiteInk
+    ? (achromatic ? "rgb(255 255 255 / .28)" : "rgb(255 255 255 / .38)")
+    : "rgb(255 255 255 / .48)";
+  const topRim = whiteInk
+    ? (achromatic ? "rgb(255 255 255 / .30)" : "rgb(255 255 255 / .44)")
+    : "rgb(255 255 255 / .62)";
+  const bottomBounce = whiteInk ? "rgb(255 255 255 / .14)" : "rgb(255 255 255 / .28)";
+  const glowColor = achromatic ? (dark ? "rgb(0 0 0 / .36)" : "rgb(0 0 0 / .16)") : left;
   const outerShadow = achromatic
-    ? (dark ? "0 1px 3px rgb(0 0 0 / .36)" : "0 1px 2px rgb(0 0 0 / .16)")
-    : `0 1px 2px color-mix(in oklab, ${solidHex} ${dark ? "38%" : "34%"}, rgb(0 0 0 / .12))`;
+    ? `0 1px 2px ${glowColor}, 0 4px 10px -4px ${glowColor}`
+    : `0 1px 2px color-mix(in oklab, ${glowColor} ${dark ? "34%" : "24%"}, transparent), 0 4px 12px -4px color-mix(in oklab, ${glowColor} ${dark ? "40%" : "30%"}, transparent)`;
   const outerHoverShadow = achromatic
-    ? (dark ? "0 3px 8px -1px rgb(0 0 0 / .44)" : "0 2px 6px -1px rgb(0 0 0 / .20)")
-    : `0 2px 7px -1px color-mix(in oklab, ${solidHex} ${dark ? "44%" : "40%"}, rgb(0 0 0 / .14))`;
+    ? `0 2px 4px ${glowColor}, 0 6px 14px -4px ${glowColor}`
+    : `0 2px 4px color-mix(in oklab, ${glowColor} ${dark ? "40%" : "28%"}, transparent), 0 6px 16px -4px color-mix(in oklab, ${glowColor} ${dark ? "46%" : "36%"}, transparent)`;
+
   return {
-    "--accent-gradient-surface": `linear-gradient(180deg, ${top} 0%, ${bottom} 100%)`,
-    "--accent-gradient-hover": `linear-gradient(180deg, ${hoverTop} 0%, ${hoverBottom} 100%)`,
-    "--accent-gradient-active": `linear-gradient(180deg, ${activeTop} 0%, ${activeBottom} 100%)`,
+    "--accent-gradient-surface": `radial-gradient(96% 150% at 88% 12%, ${sheen} 0%, rgb(255 255 255 / 0) 68%), linear-gradient(102deg, ${left} 0%, ${mid} 52%, ${right} 100%)`,
+    "--accent-gradient-hover": `radial-gradient(96% 150% at 88% 12%, ${hoverSheen} 0%, rgb(255 255 255 / 0) 68%), linear-gradient(102deg, ${hoverLeft} 0%, ${hoverMid} 52%, ${hoverRight} 100%)`,
+    "--accent-gradient-active": `linear-gradient(102deg, ${activeLeft} 0%, ${activeRight} 100%)`,
     "--accent-gradient-border": border,
     "--accent-gradient-foreground": foreground,
     "--accent-gradient-hover-foreground": hoverForeground,
-    "--accent-gradient-shadow": `inset 0 1px 0 ${topSheen}, inset 0 -1px 0 ${bottomEdge}, ${outerShadow}`,
-    "--accent-gradient-hover-shadow": `inset 0 1px 0 ${hoverSheen}, inset 0 -1px 0 ${bottomEdge}, ${outerHoverShadow}`,
-    "--accent-gradient-control": `linear-gradient(180deg, ${top} 0%, ${bottom} 100%)`,
-    "--accent-gradient-progress": `linear-gradient(90deg, ${progressStart} 0%, ${progressEnd} 100%)`,
+    "--accent-gradient-text-shadow": whiteInk ? "0 1px 1px rgb(0 0 0 / .10)" : "none",
+    "--accent-gradient-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 -1px 0.5px ${bottomBounce}, ${outerShadow}`,
+    "--accent-gradient-hover-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 -1px 0.5px ${bottomBounce}, ${outerHoverShadow}`,
+    "--accent-gradient-control": `radial-gradient(110% 150% at 86% 14%, ${sheen} 0%, rgb(255 255 255 / 0) 70%), linear-gradient(108deg, ${left} 0%, ${mid} 54%, ${right} 100%)`,
+    "--accent-gradient-progress": `linear-gradient(90deg, ${left} 0%, ${mid} 55%, ${right} 100%)`,
   };
 }
 
