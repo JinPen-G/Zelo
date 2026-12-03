@@ -1176,7 +1176,9 @@ jobs:
           async function driver(path, data, method = data === undefined ? 'GET' : 'POST') {
             const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
               ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: AbortSignal.timeout(30000) });
-            const { value } = await response.json(); assert(response.ok && !value?.error, `浏览器 ${path}: ${redact(value?.message)}`); return value;
+            const { value } = await response.json();
+            if (!response.ok || value?.error) throw Object.assign(Error(`浏览器 ${path}: ${redact(value?.message)}`), { code: value?.error });
+            return value;
           }
           const dom = (script, ...args) => driver(session + '/execute/sync', { script, args });
           async function waitFor(read, label) {
@@ -1189,10 +1191,21 @@ jobs:
             await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text });
           }
           async function click(label) {
-            const element = await waitFor(async () => {
-              const buttons = await dom('return [...document.querySelectorAll("button")].filter(e => e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && !e.disabled && e.getAttribute("aria-disabled") !== "true")');
-              for (const button of buttons) if (await driver(`${session}/element/${button['element-6066-11e4-a52e-4f735466cecf']}/computedlabel`) === label) return button;
-            }, label); await driver(`${session}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
+            await waitFor(async () => {
+              try {
+                const buttons = await dom('return [...document.querySelectorAll("button")].filter(e => !e.closest("[inert],[aria-hidden=true]") && e.checkVisibility({visibilityProperty:true,opacityProperty:true}) && !e.disabled && e.getAttribute("aria-disabled") !== "true")');
+                for (const button of buttons) {
+                  const path = `${session}/element/${button['element-6066-11e4-a52e-4f735466cecf']}`;
+                  if (await driver(path + '/computedlabel') !== label) continue;
+                  // 原确认控件在原位伸缩；滚到实际可见区域并核命中，不能强制点击穿透浮层。
+                  if (!await dom('const e=arguments[0]; e.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"}); const r=e.getBoundingClientRect(), x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2, y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2; return r.width>0 && r.height>0 && e.contains(document.elementFromPoint(x,y))', button)) continue;
+                  await driver(path + '/click', {}); return true;
+                }
+              } catch (error) {
+                // 仅WebDriver明确未派发的失效引用/遮挡可重新定位；运输失应答不重发。
+                if (!['stale element reference', 'element click intercepted'].includes(error.code)) throw error;
+              }
+            }, label);
           }
           const text = label => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', label), label);
           try {

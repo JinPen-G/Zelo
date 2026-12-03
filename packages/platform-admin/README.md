@@ -52,6 +52,8 @@ Rental 的租户网站、企业门户、客户小程序和员工小程序在[独
 
 面板收展始终由公共外壳提供。宿主未提供业务工作区时，打开面板只显示准确空态；无 Core 也可使用收展按钮，不因此开放 Agent 任务。已提供的 Core 工作区和原 Agent/Copilot 插槽继续使用同一外壳。
 
+默认公共面板的正文使用同一 `workspace-main-panel` 容器，继承底座的背景、边界、圆角和窄屏规则；Core 页面只贡献正文，不另造外壳。账号菜单对已登录用户提供“外观与音效”：个人主题、浏览器动效和音效不要求租户管理权限。租户共用圆角仅在当前基础成员具备原 `system:integration:manage` 权限时显示并读取／保存，个人设置不因此获得租户配置权。
+
 公共平台页面继续使用原路由和权限。宿主显式提供 `platformAiPage` 时，原平台 AI 配置页进入同一 SaaS 菜单及 Router；[组合工厂](../ai-native-admin/src/public-platform-application.tsx)复用宿主唯一 `AdminRuntime`，页面选择不启用模型或业务工具。Rental 的原公共页面领域文案由 [Core 文案贡献](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/admin/public-page-content.ts)提供。
 
 所选 Core 的 SaaS 管理页通过 `saasPages` 提供原路径、标题、权限和组件，经过同一 SaaS 身份守卫；这类管理页不借用租户 Core 分配或经营空间。工厂返回的 `App.navigation` 只定位真实 Router 中已登记且当前公共权限允许的页面，供原助手受控跳转；未登记、撤权或 Core 页面不会借此获得公共权限。[导航实现](src/application-navigation.tsx)
