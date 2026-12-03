@@ -35,10 +35,6 @@
     color: var(--accent-solid-hover-foreground, var(--accent-solid-foreground, var(--accent-foreground)));
     opacity: 1;
   }
-  [data-rental-arc-button]:is([data-button-kind="default"], [data-button-kind="secondary"]):not([data-button-danger]):hover:not(:disabled),
-  [data-rental-arc-action][data-button-kind="secondary"]:not([data-button-danger]):hover:not(:disabled) {
-    border-color: var(--accent-border, var(--border-strong));
-  }
 }
 .arc-segmented-block > div { width: 100%; }
 /* Block sizing applies to the original inner track and options, not just its frame. */
@@ -67,16 +63,10 @@
   font-weight: var(--rental-choice-weight);
 }
 @media (hover: hover) and (pointer: fine) {
-  .rental-tabs > [data-overflow] [role="tab"]:not([data-state="active"]):hover:not(:disabled),
-  .arc-segmented [aria-pressed]:not([aria-pressed="true"]):hover:not(:disabled),
-  .rental-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-active):not(.ant-tabs-tab-disabled):hover .ant-tabs-tab-btn,
-  .arc-segmented.ant-segmented:not(.ant-segmented-disabled) .ant-segmented-item:not(.ant-segmented-item-selected):not(.ant-segmented-item-disabled):hover { color: var(--foreground); }
-}
-.rental-tabs > [data-overflow] [role="tab"][data-state="active"] [class*="selection"],
-.arc-segmented [aria-pressed="true"] [class*="selection"],
-.rental-tabs > [data-overflow] [class*="selection"],
-.arc-segmented [class*="selection"] {
-  border-color: var(--accent-border, var(--border));
+  .rental-tabs > [data-overflow] [role="tab"]:hover:not(:disabled),
+  .arc-segmented [aria-pressed]:hover:not(:disabled),
+  .rental-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-disabled):hover .ant-tabs-tab-btn,
+  .arc-segmented.ant-segmented:not(.ant-segmented-disabled) .ant-segmented-item:not(.ant-segmented-item-disabled):hover { color: var(--rental-choice-text-selected); }
 }
 .rental-arc-drawer { z-index: 920; }
 /* Radix tooltip portals must sit above both drawer and existing AntD modal layers. */
@@ -247,12 +237,6 @@
   .arc-animated-order-table th:nth-child(10), .arc-animated-order-table td:nth-child(10) { position: sticky; right: 0; z-index: 2; }
 }
 .arc-pagination { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; align-items: center; margin-top: 16px; }
-.arc-pagination [aria-current="page"] { color: var(--accent-strong, var(--foreground)); font-weight: 600; }
-.arc-pagination [class*="mark"],
-.arc-pagination nav:not([data-mark-ready]) [aria-current="page"] {
-  border-color: var(--accent-border, var(--border));
-  background: var(--accent-subtle, var(--surface));
-}
 .arc-pagination-main { display: flex; flex-direction: row; align-items: center; gap: 12px; }
 .arc-pagination-summary { font-size: var(--text-xs); color: var(--text-muted); }
 /* This size selector shows the selection in its trigger, not with a checkmark.

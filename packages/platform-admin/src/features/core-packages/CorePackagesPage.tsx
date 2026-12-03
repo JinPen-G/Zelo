@@ -2,13 +2,14 @@
  * 未授权租户在挂载查询前拒绝。 */
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Blocks } from "lucide-react";
 import type { CoreRegisteredSummary } from "@rental-os/core-contracts";
 import { GitHubCoreDiscoveryQuerySchema, type GitHubCoreDiscoveryPage } from "@rental-os/core-contracts/github-discovery";
 import type { GitHubRepositoryCore } from "@rental-os/core-contracts/github-repository";
 import type { GitHubCoreReleasePin } from "@rental-os/core-contracts/github";
 import type { CorePackageAvailability, CorePackageCatalogue, CorePackageRepositoryRead } from "@rental-os/platform-core-host/core-package-ports";
 import {
-  ActionButton, Alert, Button, ContentTransition, DataTableStatus, DataTableText, Empty, ListFilterBar, ListFilterItem, ListSection, RecordFacts,
+  ActionButton, Alert, Button, ContentTransition, CopyButton, DataTableStatus, DataTableText, Empty, ListFilterBar, ListFilterItem, ListSection, RecordFacts,
   Result, SearchField, Table, Tabs, type DataTableStatusTone
 } from "../../components/ui";
 import { PageHeading, QueryState } from "../../shell";
@@ -19,6 +20,15 @@ import { createCorePackagesApi } from "./client";
 import { CorePackagePreparationDialog, type CorePackagePreparationTarget, type CorePackageUpdateTarget } from "./CorePackagePreparationDialog";
 import { useCorePackagePreparation } from "./useCorePackagePreparation";
 import { CorePackagePrivateSource } from "./CorePackagePrivateSource";
+import ui from "../../components/platform/PlatformConsole.module.css";
+
+function ShortHash({ value, label }: { value: string; label: string }) {
+  const short = value.length > 14 ? `${value.slice(0, 12)}…` : value;
+  return <span className={ui.monoRow}>
+    <code className={ui.monoCode} title={value}>{short}</code>
+    <CopyButton value={value} label={label} />
+  </span>;
+}
 
 type PackageApi = ReturnType<typeof createCorePackagesApi>;
 type VersionRow = {
@@ -38,24 +48,35 @@ function Availability({ value, en }: { value?: CorePackageAvailability; en: bool
 function Catalogue({ data, busy, refresh }: { data: CorePackageCatalogue; busy: boolean; refresh: () => Promise<unknown> }) {
   const { locale } = useLocale(), en = locale === "en-US";
   const versions = data.versions.status === "observed" ? data.versions.cores : [];
-  return <ListSection>
-    {data.versions.status === "unavailable" && <Alert type="warning" title={data.versions.error.message} />}
-    <Table<CoreRegisteredSummary> rowKey="id" dataSource={data.registered} refreshing={busy} onRefresh={refresh}
-      columns={[
-        { key: "core", title: "Core", render: (_, core) => <DataTableText primary={core.name} secondary={core.id} /> },
-        { dataIndex: "version", title: en ? "Registered version" : "注册版本" },
-        { key: "source", title: en ? "Source" : "来源", render: (_, core) => <DataTableText primary={core.source.repository} secondary={core.source.commit} /> },
-        { dataIndex: "license", title: en ? "License" : "许可" },
-        { key: "installation", title: en ? "Package" : "实际包", render: (_, core) => {
-          const version = versions.find(item => item.locked.manifest.id === core.id);
-          return version?.current ? <DataTableText primary={en ? "Verified" : "已校验"} secondary={version.current.sha256} />
-            : <DataTableStatus tone="warning">{en ? "Unverified" : "待核验"}</DataTableStatus>;
-        } },
-        { key: "availability", title: en ? "Availability" : "可用状态", render: (_, core) =>
-          <Availability value={versions.find(item => item.locked.manifest.id === core.id)?.availability} en={en} /> }
-      ]}
-      locale={{ emptyText: <Empty description={en ? "No Core is registered in this deployment." : "当前部署尚未注册业务 Core。"} /> }} />
-  </ListSection>;
+  return <section className={ui.panelCard}>
+    <div className={ui.panelHeader}>
+      <div className={ui.panelTitleBlock}>
+        <div className={ui.panelTitleGroup}>
+          <h3 className={ui.panelTitle}>{en ? "Registered Cores" : "当前已注册 Core 目录"}</h3>
+          <span className={ui.panelCount}>{data.registered.length}</span>
+        </div>
+        <p className={ui.panelSubtitle}>{en ? "Registered business Cores and their deployment verification evidence." : "展示当前部署实例已注册的业务 Core、源码发行来源与实际包校验状态。"}</p>
+      </div>
+    </div>
+    <div className={ui.panelBody}>
+      {data.versions.status === "unavailable" && <Alert type="warning" showIcon title={data.versions.error.message} />}
+      <Table<CoreRegisteredSummary> rowKey="id" dataSource={data.registered} refreshing={busy} onRefresh={refresh}
+        columns={[
+          { key: "core", title: "Core", render: (_, core) => <DataTableText primary={core.name} secondary={core.id} /> },
+          { dataIndex: "version", title: en ? "Registered version" : "注册版本" },
+          { key: "source", title: en ? "Source" : "来源", render: (_, core) => <DataTableText primary={core.source.repository} secondary={<ShortHash value={core.source.commit} label={en ? "Copy commit SHA" : "复制提交哈希"} />} /> },
+          { dataIndex: "license", title: en ? "License" : "许可" },
+          { key: "installation", title: en ? "Package" : "实际包", render: (_, core) => {
+            const version = versions.find(item => item.locked.manifest.id === core.id);
+            return version?.current ? <DataTableText primary={en ? "Verified" : "已校验"} secondary={<ShortHash value={version.current.sha256} label={en ? "Copy SHA-256" : "复制包摘要"} />} />
+              : <DataTableStatus tone="warning">{en ? "Unverified" : "待核验"}</DataTableStatus>;
+          } },
+          { key: "availability", title: en ? "Availability" : "可用状态", render: (_, core) =>
+            <Availability value={versions.find(item => item.locked.manifest.id === core.id)?.availability} en={en} /> }
+        ]}
+        locale={{ emptyText: <Empty description={en ? "No Core is registered in this deployment." : "当前部署尚未注册业务 Core。"} /> }} />
+    </div>
+  </section>;
 }
 
 function Versions({ data, busy, refresh, blocked, onPrepare }: {
@@ -63,8 +84,22 @@ function Versions({ data, busy, refresh, blocked, onPrepare }: {
   onPrepare: (name: string, target: CorePackageUpdateTarget) => void;
 }) {
   const { locale } = useLocale(), en = locale === "en-US";
-  if (data.versions.status === "unavailable") return <Alert type="warning" title={data.versions.error.message}
-    action={<ActionButton label={en ? "Refresh" : "刷新"} intent="refresh" pending={busy} onAction={refresh} />} />;
+  if (data.versions.status === "unavailable") return <section className={ui.panelCard}>
+    <div className={ui.panelHeader}>
+      <div className={ui.panelTitleGroup}>
+        <h3 className={ui.panelTitle}>{en ? "Independent versions" : "底座与 Core 独立版本"}</h3>
+        <DataTableStatus tone="warning">{en ? "Observation unavailable" : "观察暂不可用"}</DataTableStatus>
+      </div>
+    </div>
+    <div className={ui.stateCard}>
+      <span className={`${ui.stateIcon} ${ui.stateIconWarn}`}><AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" /></span>
+      <h4 className={ui.stateTitle}>{data.versions.error.message}</h4>
+      <p className={ui.stateDesc}>{en
+        ? "Current deployment lock, package archive or data version evidence could not be read. Verify host deployment lock settings and read again."
+        : "当前宿主尚未读取到完整的部署锁发行、实际包摘要或数据版本观察结果。请确认宿主部署锁配置后重新读取。"}</p>
+      <ActionButton label={en ? "Refresh" : "重新读取"} intent="refresh" variant="secondary" pending={busy} onAction={refresh} />
+    </div>
+  </section>;
   const { platform, cores, dataCapabilities = [] } = data.versions;
   const rows: VersionRow[] = [{ id: "platform", name: en ? "Platform" : "底座", current: platform.current?.versions.platform ?? null,
     locked: platform.locked.versions.platform, contract: platform.locked.versions.contract,
@@ -81,18 +116,26 @@ function Versions({ data, busy, refresh, blocked, onPrepare }: {
     data: capability.locked.data.version, availability: capability.availability,
     update: { kind: "platform-capability" as const, capabilityId: capability.locked.id }
   }))];
-  return <ListSection>
-    <Table<VersionRow> rowKey="id" dataSource={rows} refreshing={busy} onRefresh={refresh} columns={[
-      { key: "module", title: en ? "Module" : "模块", render: (_, row) => <DataTableText primary={row.name} secondary={row.id} /> },
-      { key: "current", title: en ? "Actual package version" : "实际包版本", render: (_, row) => row.current ?? (en ? "Unavailable" : "不可用") },
-      { dataIndex: "locked", title: en ? "Locked version" : "锁定版本" },
-      { dataIndex: "contract", title: en ? "Contract version or range" : "合同版本或兼容范围" },
-      { dataIndex: "data", title: en ? "Required data version" : "所需数据版本" },
-      { key: "availability", title: en ? "Availability" : "可用状态", render: (_, row) => <Availability value={row.availability} en={en} /> },
-      { key: "actions", title: en ? "Actions" : "操作", render: (_, row) => <Button disabled={busy || blocked}
-        onClick={() => onPrepare(row.name, row.update)}>{en ? "Prepare update" : "准备更新"}</Button> }
-    ]} />
-  </ListSection>;
+  return <section className={ui.panelCard}>
+    <div className={ui.panelHeader}>
+      <div className={ui.panelTitleGroup}>
+        <h3 className={ui.panelTitle}>{en ? "Independent module versions" : "底座与 Core 独立版本"}</h3>
+        <span className={ui.panelCount}>{rows.length}</span>
+      </div>
+    </div>
+    <div className={ui.panelTableWrap}>
+      <Table<VersionRow> rowKey="id" dataSource={rows} refreshing={busy} onRefresh={refresh} columns={[
+        { key: "module", title: en ? "Module" : "模块", render: (_, row) => <DataTableText primary={row.name} secondary={row.id} /> },
+        { key: "current", title: en ? "Actual package version" : "实际包版本", render: (_, row) => row.current ?? (en ? "Unavailable" : "不可用") },
+        { dataIndex: "locked", title: en ? "Locked version" : "锁定版本" },
+        { dataIndex: "contract", title: en ? "Contract version or range" : "合同版本或兼容范围" },
+        { dataIndex: "data", title: en ? "Required data version" : "所需数据版本" },
+        { key: "availability", title: en ? "Availability" : "可用状态", render: (_, row) => <Availability value={row.availability} en={en} /> },
+        { key: "actions", title: en ? "Actions" : "操作", render: (_, row) => <Button disabled={busy || blocked}
+          onClick={() => onPrepare(row.name, row.update)}>{en ? "Prepare update" : "准备更新"}</Button> }
+      ]} />
+    </div>
+  </section>;
 }
 
 function RepositoryCore({ core, compatibility, en, blocked, onSelect }: {
@@ -271,43 +314,71 @@ function CorePackagesContent({ brandName }: { brandName: string }) {
     if (result.isError) throw result.error;
     return result;
   };
+  const registeredCount = catalogue.data?.registered.length ?? 0;
+  const observedVersions = catalogue.data?.versions.status === "observed" ? catalogue.data.versions : undefined;
+  const observed = Boolean(observedVersions);
+  const readyCoreCount = observedVersions
+    ? observedVersions.cores.filter(core => core.availability.status === "available").length : 0;
+
   return <><PageHeading title={en ? "Core packages" : "Core 包管理"} brandName={brandName}
-    extra={<><Button disabled={blocked} onClick={() => showPreparation({ kind: "reference", name: en ? "Install local Core package" : "准备本地 Core 包" })}>
-      {en ? "Use downloaded package" : "使用已下载包"}</Button>
-      <Button disabled={preparation.busy} onClick={showReceipt}>{en ? "Original result" : "原操作结果"}</Button></>} />
-    <Tabs activeKey={view} onChange={setView} items={[
-      { key: "catalogue", label: en ? "Registered Cores" : "当前目录" },
-      { key: "discover", label: en ? "Discover" : "发现 Core" },
-      { key: "versions", label: en ? "Versions" : "独立版本" },
-      { key: "private", label: en ? "Private source" : "私有来源" }
-    ]} />
-    {preparation.pending && <Alert type="warning" title={en ? "The original operation needs confirmation" : "原操作等待核对"}
-      description={preparation.pending.kind === "release" ? preparation.pending.reference : preparation.pending.sha256}
-      action={<ActionButton label={en ? "Read original result" : "核对原结果"} intent="review" pending={preparation.busy} onAction={preparation.reconcile} />} />}
-    {preparation.storageError && <Alert type="warning" title={preparation.storageError} />}
-    {preparation.error && !dialog?.open && <Alert type="error" title={preparation.error} />}
-    {preparation.prepared && <Alert type="info" title={en ? "Candidate prepared, pending deployment" : "候选已准备，待部署"}
-      description={preparation.prepared.sha256} action={<Button disabled={preparation.busy} onClick={showReceipt}>{en ? "View candidate" : "查看候选"}</Button>} />}
-    {preparation.selected && !preparation.prepared && !dialog?.open && <Alert type="info"
-      title={en ? "Release selection recorded" : "发行选择已保存"} description={preparation.selected.reference}
-      action={<Button disabled={blocked} onClick={() => {
-        const selected = preparation.selected;
-        if (!selected) return;
-        const installed = catalogue.data?.versions.status === "observed"
-          && catalogue.data.versions.cores.some(core => core.locked.manifest.id === selected.release.coreId);
-        showPreparation({ kind: "reference", name: selected.release.coreId, reference: selected.reference,
-          update: installed ? { kind: "core", coreId: selected.release.coreId } : undefined });
-      }}>{en ? "Continue preparation" : "继续准备"}</Button>} />}
-    <ContentTransition value={view}>
-    {view === "private" ? <CorePackagePrivateSource api={api} epoch={epoch} blocked={blocked}
-      onSelect={release => showPreparation({ kind: "release", release })} /> : view === "discover" ? <Discovery api={api} epoch={epoch} blocked={blocked}
-      onSelect={release => showPreparation({ kind: "release", release })} /> : <QueryState loading={catalogue.isPending} error={catalogue.error}
-      onRetry={refresh}>
-      {catalogue.data && (view === "versions" ? <Versions data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} blocked={blocked}
-        onPrepare={(name, update) => showPreparation({ kind: "reference", name, update })} />
-        : <Catalogue data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} />)}
-    </QueryState>}
-    </ContentTransition>
+    extra={<><Button disabled={preparation.busy} onClick={showReceipt}>{en ? "Original result" : "原操作结果"}</Button>
+      <Button type="primary" disabled={blocked} onClick={() => showPreparation({ kind: "reference", name: en ? "Install local Core package" : "准备本地 Core 包" })}>
+        {en ? "Use downloaded package" : "使用已下载包"}</Button></>} />
+    <div className={ui.root}>
+      {catalogue.data && <section className={`${ui.factsStrip} ${ui.factsStripThree} ${ui.factsStripStandalone}`} aria-label={en ? "Core deployment summary" : "Core 部署概览"}>
+        <div className={ui.factCell}>
+          <span className={ui.factLabel}>{en ? "Registered Cores" : "已注册业务 Core"}</span>
+          <span className={`${ui.factValue} ${ui.factValueLarge}`}><Blocks size={16} aria-hidden="true" />{registeredCount}</span>
+          <span className={ui.factSub}>{en ? "Active entries in host registry" : "当前宿主目录登记总数"}</span>
+        </div>
+        <div className={ui.factCell}>
+          <span className={ui.factLabel}>{en ? "Deployment observation" : "部署锁与包观察"}</span>
+          <span className={ui.factValue}>
+            <DataTableStatus tone={observed ? "success" : "warning"}>{observed ? (en ? "Observed" : "已读取") : (en ? "Unavailable" : "缺少部署证据")}</DataTableStatus>
+          </span>
+          <span className={ui.factSub}>{observed ? (en ? "Lock and archive verified" : "锁定发行与实际包字节已观察") : (en ? "Requires host deployment lock evidence" : "等待宿主提供完整部署锁与包摘要")}</span>
+        </div>
+        <div className={ui.factCell}>
+          <span className={ui.factLabel}>{en ? "Ready Cores" : "可用 Core 数"}</span>
+          <span className={`${ui.factValue} ${ui.factValueLarge}`}>{observed ? `${readyCoreCount} / ${registeredCount}` : "—"}</span>
+          <span className={ui.factSub}>{observed ? (en ? "Passed compatibility & availability check" : "通过版本兼容与包完整性核验") : (en ? "Pending observation evidence" : "需先具备部署观察证据")}</span>
+        </div>
+      </section>}
+
+      <Tabs activeKey={view} onChange={setView} items={[
+        { key: "catalogue", label: en ? "Registered Cores" : "当前目录" },
+        { key: "discover", label: en ? "Discover" : "发现 Core" },
+        { key: "versions", label: en ? "Versions" : "独立版本" },
+        { key: "private", label: en ? "Private source" : "私有来源" }
+      ]} />
+      {preparation.pending && <Alert type="warning" title={en ? "The original operation needs confirmation" : "原操作等待核对"}
+        description={preparation.pending.kind === "release" ? preparation.pending.reference : preparation.pending.sha256}
+        action={<ActionButton label={en ? "Read original result" : "核对原结果"} intent="review" pending={preparation.busy} onAction={preparation.reconcile} />} />}
+      {preparation.storageError && <Alert type="warning" title={preparation.storageError} />}
+      {preparation.error && !dialog?.open && <Alert type="error" title={preparation.error} />}
+      {preparation.prepared && <Alert type="info" title={en ? "Candidate prepared, pending deployment" : "候选已准备，待部署"}
+        description={preparation.prepared.sha256} action={<Button disabled={preparation.busy} onClick={showReceipt}>{en ? "View candidate" : "查看候选"}</Button>} />}
+      {preparation.selected && !preparation.prepared && !dialog?.open && <Alert type="info"
+        title={en ? "Release selection recorded" : "发行选择已保存"} description={preparation.selected.reference}
+        action={<Button disabled={blocked} onClick={() => {
+          const selected = preparation.selected;
+          if (!selected) return;
+          const installed = catalogue.data?.versions.status === "observed"
+            && catalogue.data.versions.cores.some(core => core.locked.manifest.id === selected.release.coreId);
+          showPreparation({ kind: "reference", name: selected.release.coreId, reference: selected.reference,
+            update: installed ? { kind: "core", coreId: selected.release.coreId } : undefined });
+        }}>{en ? "Continue preparation" : "继续准备"}</Button>} />}
+      <ContentTransition value={view}>
+        {view === "private" ? <CorePackagePrivateSource api={api} epoch={epoch} blocked={blocked}
+          onSelect={release => showPreparation({ kind: "release", release })} /> : view === "discover" ? <Discovery api={api} epoch={epoch} blocked={blocked}
+          onSelect={release => showPreparation({ kind: "release", release })} /> : <QueryState loading={catalogue.isPending} error={catalogue.error}
+          onRetry={refresh}>
+          {catalogue.data && (view === "versions" ? <Versions data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} blocked={blocked}
+            onPrepare={(name, update) => showPreparation({ kind: "reference", name, update })} />
+            : <Catalogue data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} />)}
+        </QueryState>}
+      </ContentTransition>
+    </div>
     {dialog && <CorePackagePreparationDialog key={JSON.stringify(dialog.target)} target={dialog.target} open={dialog.open}
       catalogue={catalogue.error ? undefined : catalogue.data} controls={preparation}
       onClose={() => {

@@ -1,10 +1,10 @@
 import { ListFilters, useListFilter } from "../../components/ui";
-import { CopyButton, DataTableRowActions, DataTableText, DatePicker, FormSection, ListSection, SaveButton, Select } from "../../components/ui";
+import { CopyButton, DataTableRowActions, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, SaveButton, Select } from "../../components/ui";
 import { SettingsWorkspace } from "../../components/settings/SettingsWorkspace";
 import { useModalDismissal } from "../../components/ui/useModalDismissal";
 import { CalendarPlus, Pencil } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Tag } from "antd";
+import { Col, InputNumber, Row } from "antd";
 import { App, Modal, Result } from "../../components/ui";
 import { Form } from "../../components/ui";
 import { Alert, Table } from "../../components/ui";
@@ -23,6 +23,7 @@ import { PageHeader } from "./PlatformPageHeader";
 import { QueryState } from "../../components/QueryState";
 import { OfficialCalendarDatesField } from "./OfficialCalendarDatesField";
 import { readOfficialCalendarDates } from "./official-calendar-dates";
+import ui from "../../components/platform/PlatformConsole.module.css";
 import styles from "./PlatformSettings.module.css";
 
 type VersionFormValues = { sourceId: string; year: number; publishedAt: Dayjs; daysText: string };
@@ -184,88 +185,128 @@ function OfficialCalendarWorkspace() {
     setVersionOpen(true);
   }
 
+  const totalSources = sources.data?.length ?? 0;
+
   return (
     <>
       <PageHeader
         title={t("公共官方日历来源")}
-        description={t("租户引用官方来源后，仍需自行确认发布日历。")}
         note={{
           title: t("官方数据是公共基础来源，导入不会自动影响任何经营空间"),
           description: t("官方再次调整时请登记新的来源版本；已发布的空间日历、有效报价和订单继续指向它们各自引用的那一版，不会被静默覆盖。")
         }}
-        tools={<Button disabled={!sources.isSuccess} onClick={() => openVersion()}>{t("登记年度版本")}</Button>}
         extra={<div className={styles.controls}>
-          <Button
-            type="primary"
-            onClick={() => openSource()}
-          >
-            {t("登记来源")}
-          </Button>
+          <Button disabled={!sources.isSuccess} onClick={() => openVersion()}>{t("登记年度版本")}</Button>
+          <Button type="primary" onClick={() => openSource()}>{t("登记来源")}</Button>
         </div>}
       />
       <QueryState loading={sources.isLoading} error={sources.error} onRetry={() => sources.refetch({ throwOnError: true })}>
-        <ListSection controls={<ListFilters filter={sourceFilter} placeholder="来源名称或网址" />}>
-          <Table<OfficialCalendarSource>
-            rowKey="id"
-            size="small"
-            onRefresh={() => sources.refetch()} loading={sources.isLoading} refreshing={sources.isFetching} dataSource={sourceFilter.rows}
-            pagination={sourceFilter.pagination}
-            expandable={{
-              expandedRowKeys: expanded ? [expanded] : [],
-              onExpand: (open, row) => setExpanded(open ? row.id : undefined),
-              expandedRowRender: () => (
-                <QueryState loading={versions.isLoading} error={versions.error} onRetry={() => versions.refetch({ throwOnError: true })}>
-                  <Table
-                    rowKey="id"
-                    size="small"
-                    onRefresh={() => versions.refetch()} loading={versions.isLoading} refreshing={versions.isFetching} dataSource={versions.data ?? []}
-                    pagination={false}
-                    locale={{ emptyText: t("该来源尚未登记任何年度版本") }}
-                    columns={[
-                      { title: t("年度"), dataIndex: "year", width: 90 },
-                      { title: t("来源版本"), dataIndex: "version", width: 110, render: (value) => `v${value}` },
-                      {
-                        title: t("官方发布日期"),
-                        dataIndex: "publishedAt",
-                        width: 140,
-                        render: (value) => dayjs(value as string).format("YYYY-MM-DD")
-                      },
-                      { title: t("日期条数"), dataIndex: "dayCount", width: 100 },
-                      {
-                        title: t("入库时间"),
-                        dataIndex: "importedAt",
-                        render: (value) => dayjs(value as string).format("YYYY-MM-DD HH:mm")
-                      },
-                      { title: t("登记人"), dataIndex: "importedBy", render: (value) => value ?? "—" }
-                    ]}
-                  />
-                </QueryState>
-              )
-            }}
-            columns={[
-              { title: t("来源名称"), render: (_, row) => <DataTableText primary={row.name} secondary={row.region === "CN" ? t("中国大陆") : row.region} /> },
-              {
-                title: t("公告地址"),
-                dataIndex: "url",
-                render: (value: string) => <div className={styles.controls}><span className={styles.context}>{value}</span><CopyButton value={value} label={t("复制公告地址")} /></div>,
-              },
-              {
-                title: t("状态"),
-                dataIndex: "isActive",
-                width: 90,
-                render: (value) => <Tag color={value ? "success" : "default"}>{value ? t("启用") : t("停用")}</Tag>
-              },
-              {
-                title: t("操作"),
-                render: (_, row) => {
-                  const edit = () => openSource(row);
-                  return <DataTableRowActions details={edit} detailLabel={t("编辑来源")} menuLabel={`${row.name} · ${t("更多操作")}`}
-                    primary={{ id: "version", label: t("登记年度版本"), icon: CalendarPlus, disabled: !row.isActive, onSelect: () => openVersion(row) }} actions={[{ id: "edit", label: t("编辑来源"), icon: Pencil, onSelect: edit }]} />;
-                }
-              }
-            ]}
-          />
-        </ListSection>
+        <div className={ui.root}>
+          {/* 三步公共日历来源流转说明条 */}
+          <section className={ui.stepRail} aria-label={t("公共官方日历流程")}>
+            <div className={ui.stepRailItem}>
+              <span className={ui.stepIndex}>1</span>
+              <div className={ui.boundaryBody}>
+                <p className={ui.boundaryTitle}>{t("登记官方公告来源")}</p>
+                <p className={ui.boundaryDesc}>{t("维护跨租户共享的 HTTPS 权威公告源及启停状态。")}</p>
+              </div>
+            </div>
+            <div className={ui.stepRailItem}>
+              <span className={ui.stepIndex}>2</span>
+              <div className={ui.boundaryBody}>
+                <p className={ui.boundaryTitle}>{t("追加年度节假日版本")}</p>
+                <p className={ui.boundaryDesc}>{t("版本只追加递增，不覆盖既有年度引用与历史报价依据。")}</p>
+              </div>
+            </div>
+            <div className={ui.stepRailItem}>
+              <span className={ui.stepIndex}>3</span>
+              <div className={ui.boundaryBody}>
+                <p className={ui.boundaryTitle}>{t("租户自行引用发布")}</p>
+                <p className={ui.boundaryDesc}>{t("租户引用官方来源后，仍需自行确认发布日历。")}</p>
+              </div>
+            </div>
+          </section>
+
+          <section className={ui.panelCard}>
+            <div className={ui.panelHeader}>
+              <div className={ui.panelTitleBlock}>
+                <div className={ui.panelTitleGroup}>
+                  <h2 className={ui.panelTitle}>{t("官方来源目录")}</h2>
+                  <span className={ui.panelCount}>{totalSources}</span>
+                  {totalSources > 0 && <DataTableStatus tone="success">{`${t("已启用")} ${activeSources.length}`}</DataTableStatus>}
+                </div>
+                <p className={ui.panelSubtitle}>{t("展开任意来源行即可查看已登记的历年版本明细与日期条数。")}</p>
+              </div>
+              {totalSources === 0 && <Button size="small" onClick={() => openSource()}>{t("登记首个官方来源")}</Button>}
+            </div>
+            <div className={ui.panelTableWrap}>
+              <ListSection controls={<ListFilters filter={sourceFilter} placeholder="来源名称或网址" />}>
+                <Table<OfficialCalendarSource>
+                  rowKey="id"
+                  size="small"
+                  onRefresh={() => sources.refetch()} loading={sources.isLoading} refreshing={sources.isFetching} dataSource={sourceFilter.rows}
+                  pagination={sourceFilter.pagination}
+                  expandable={{
+                    expandedRowKeys: expanded ? [expanded] : [],
+                    onExpand: (open, row) => setExpanded(open ? row.id : undefined),
+                    expandedRowRender: () => (
+                      <div className={ui.nestedTableBox}>
+                        <QueryState loading={versions.isLoading} error={versions.error} onRetry={() => versions.refetch({ throwOnError: true })}>
+                          <Table
+                            rowKey="id"
+                            size="small"
+                            onRefresh={() => versions.refetch()} loading={versions.isLoading} refreshing={versions.isFetching} dataSource={versions.data ?? []}
+                            pagination={false}
+                            locale={{ emptyText: t("该来源尚未登记任何年度版本") }}
+                            columns={[
+                              { title: t("年度"), dataIndex: "year", width: 90 },
+                              { title: t("来源版本"), dataIndex: "version", width: 110, render: (value) => `v${value}` },
+                              {
+                                title: t("官方发布日期"),
+                                dataIndex: "publishedAt",
+                                width: 140,
+                                render: (value) => dayjs(value as string).format("YYYY-MM-DD")
+                              },
+                              { title: t("日期条数"), dataIndex: "dayCount", width: 100 },
+                              {
+                                title: t("入库时间"),
+                                dataIndex: "importedAt",
+                                render: (value) => dayjs(value as string).format("YYYY-MM-DD HH:mm")
+                              },
+                              { title: t("登记人"), dataIndex: "importedBy", render: (value) => value ?? "—" }
+                            ]}
+                          />
+                        </QueryState>
+                      </div>
+                    )
+                  }}
+                  columns={[
+                    { title: t("来源名称"), render: (_, row) => <DataTableText primary={row.name} secondary={row.region === "CN" ? t("中国大陆") : row.region} /> },
+                    {
+                      title: t("公告地址"),
+                      dataIndex: "url",
+                      render: (value: string) => <div className={styles.controls}><span className={styles.context}>{value}</span><CopyButton value={value} label={t("复制公告地址")} /></div>,
+                    },
+                    {
+                      title: t("状态"),
+                      dataIndex: "isActive",
+                      width: 100,
+                      render: (value) => <DataTableStatus tone={value ? "success" : "neutral"}>{value ? t("启用") : t("停用")}</DataTableStatus>
+                    },
+                    {
+                      title: t("操作"),
+                      render: (_, row) => {
+                        const edit = () => openSource(row);
+                        return <DataTableRowActions details={edit} detailLabel={t("编辑来源")} menuLabel={`${row.name} · ${t("更多操作")}`}
+                          primary={{ id: "version", label: t("登记年度版本"), icon: CalendarPlus, disabled: !row.isActive, onSelect: () => openVersion(row) }} actions={[{ id: "edit", label: t("编辑来源"), icon: Pencil, onSelect: edit }]} />;
+                      }
+                    }
+                  ]}
+                />
+              </ListSection>
+            </div>
+          </section>
+        </div>
       </QueryState>
       <Modal
         title={sourceEditor ? `${t("编辑来源")}：${sourceEditor.name}` : t("登记官方来源")}

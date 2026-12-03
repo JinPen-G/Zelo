@@ -1,16 +1,18 @@
 /** 部署准入、租户开通与成员分配共用原管理面；当前状态与原收据分别读取，核对引用按主体和对象保留。 */
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
+import { ChevronDown, ChevronUp, ShieldCheck, ShieldAlert } from "lucide-react";
 import { ChangeCoreDeploymentAdmissionSchema, ChangeMemberCoreAssignmentSchema, ChangeTenantCoreGrantSchema,
   type ChangeMemberCoreAssignment, type ChangeTenantCoreGrant, type CoreDeploymentAdmissionState,
   type CoreSessionContext, type MemberCoreAssignment, type TenantCoreGrant } from "@rental-os/core-contracts";
 import { useAdminSession, useAdminRuntime } from "../runtime";
 import { useLocale } from "../app/locale";
 import { QueryState } from "../components/QueryState";
-import { ActionButton, Alert, ConfirmAction, DataTableStatus, ListSection, Result } from "../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Result } from "../components/ui";
 import { useCoreManagementApi, coreManagementRejectedBeforeCommit } from "./management-client";
 import { UnsavedChangesGuard } from "../components/UnsavedChangesGuard";
 import { canManagePublicResource } from "../application-access";
+import ui from "../components/platform/PlatformConsole.module.css";
 
 type CoreLabel = { id: string; name: string };
 type Target = { id: string; name: string; status?: "active" | "frozen" | "disabled" };
@@ -110,6 +112,7 @@ function CoreAccessEditor(props: Panel) {
   const [busy, setBusy] = useState(false), [failure, setFailure] = useState<"rejected" | "unknown" | "unavailable">();
   const [receipt, setReceipt] = useState<string>();
   const [refreshFailure, setRefreshFailure] = useState(false);
+  const [blockersExpanded, setBlockersExpanded] = useState(false);
   const removal = useQuery({
     queryKey: ["platform-core-removal", epoch, tenant?.tenantId, user?.id, props.core.id, JSON.stringify(query.data)],
     queryFn: async ({ signal }) => {
@@ -247,58 +250,134 @@ function CoreAccessEditor(props: Panel) {
     : failure === "unavailable"
       ? text("尚未读到原操作收据，请保留核对编号并稍后再次核对。", "The original receipt is unavailable. Keep the reference and read it again later.")
       : failure === "unknown" ? text("未能确认本次操作结果，请核对原操作。", "The result is unconfirmed. Read the original operation.") : undefined;
-  return <ListSection title={props.kind === "deployment" ? text(`${props.core.name} · 部署准入`, `${props.core.name} · Deployment admission`)
-    : `${props.core.name} · ${target.name}`}>
+  const formatCheckedAt = (value?: string) => value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString(locale, { hour12: false }) : (value ?? "—");
+  const titleText = props.kind === "deployment"
+    ? text(`${props.core.name} · 部署准入`, `${props.core.name} · Deployment admission`)
+    : `${props.core.name} · ${target.name}`;
+  const subtitleText = props.kind === "deployment"
+    ? text("控制整个部署实例是否接受该 Core 的新业务准入，并核对移除前置依赖。", "Controls new-business admission for this Core across the deployment and checks removal blockers.")
+    : props.kind === "tenant"
+      ? text("管理该租户对此业务 Core 的正式开通与停用授权，停用不会清除历史数据。", "Manage official Core enablement for this tenant. Disabling preserves historical data.")
+      : text("管理该成员对此业务 Core 的访问分配关系。", "Manage Core access assignment for this member.");
+  const targetStatusText = target.status === "frozen"
+    ? text("已冻结", "Frozen") : target.status === "disabled" ? text("已停用", "Disabled") : text("正常", "Active");
+  const primaryAction = !query.isPending && !query.error ? (
+    props.kind === "deployment" ? <>
+      {enabled || !fact ? <ConfirmAction label={text(fact ? "暂停新业务" : "登记停新", fact ? "Pause new business" : "Register paused admission")}
+        prompt={text(`暂停${props.core.name}的新业务准入，保留原数据、配置、绑定及获权善后。`,
+          `Pause new business admission for ${props.core.name}. Existing data, configuration, bindings and authorized recovery are retained.`)}
+        tone="danger" disabled={disabled} onConfirm={() => change(false)} /> : null}
+      {!enabled && <ActionButton label={text(fact ? "恢复新业务" : "登记开放准入", fact ? "Resume new business" : "Register open admission")}
+        intent="confirm" disabled={disabled} onAction={() => change(true)} />}
+    </> : enabled
+      ? <ConfirmAction label={text(props.kind === "tenant" ? "停用 Core" : "撤回分配", props.kind === "tenant" ? "Disable Core" : "Revoke assignment")}
+        prompt={text(props.kind === "tenant" ? "停用后保留数据和配置，关闭该租户的普通业务使用。" : "撤回后该成员不能继续使用此 Core，原数据保留。",
+          props.kind === "tenant" ? "Data and configuration are retained. Ordinary use by this tenant will close." : "This member will lose Core access. Existing data is retained.")}
+        tone="danger" disabled={disabled} onConfirm={() => change(false)} />
+      : <ActionButton label={text(props.kind === "tenant" ? "开通 Core" : "分配 Core", props.kind === "tenant" ? "Enable Core" : "Assign Core")}
+        intent="confirm" disabled={disabled || !targetActive.current} onAction={() => change(true)} />
+  ) : null;
+  const visibleBlockers = removal.data
+    ? (blockersExpanded ? removal.data.blockers : removal.data.blockers.slice(0, 5)) : [];
+  const hiddenBlockerCount = removal.data ? Math.max(0, removal.data.blockers.length - visibleBlockers.length) : 0;
+
+  return <section className={ui.panelCard} aria-label={titleText}>
     <UnsavedChangesGuard busy={busy} dirty={Boolean(original)} />
-    {!targetActive.current && <Alert type="warning" title={props.kind === "tenant"
-      ? text(target.status === "frozen" ? "租户已冻结" : "租户已停用", target.status === "frozen" ? "The tenant is frozen" : "The tenant is disabled")
-      : text("成员账号已停用", "The member account is disabled")}
-      description={props.kind === "tenant"
-        ? text("原 Core 授权记录保留，恢复租户后按当前权限使用。", "Core access records are retained. Restore the tenant to use its current access.")
-        : text("原 Core 分配记录保留，恢复账号后按当前分配与权限使用。", "Core assignment records are retained. Restore the account to use its current assignments and permissions.")} />}
+    <div className={ui.panelHeader}>
+      <div className={ui.panelTitleBlock}>
+        <div className={ui.panelTitleGroup}>
+          <h3 className={ui.panelTitle}>{titleText}</h3>
+          {!query.isPending && !query.error && <DataTableStatus tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus>}
+          {fact && <span className={ui.panelCount}>{text(`修订 v${fact.revision}`, `Rev v${fact.revision}`)}</span>}
+        </div>
+        <p className={ui.panelSubtitle}>{subtitleText}</p>
+      </div>
+      {primaryAction && <div className={ui.panelActions}>{primaryAction}</div>}
+    </div>
+
     <QueryState loading={query.isPending} error={query.error} onRetry={retryRead}>
-      <DataTableStatus tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus>
-      {props.kind === "deployment" && fact && <p>{text("当前修订", "Current revision")}{" "}{fact.revision}</p>}
-      {props.kind === "deployment" ? <>
-        {!fact && query.data && "reason" in query.data && <Alert type="warning" title={query.data.reason} />}
-        {enabled || !fact ? <ConfirmAction label={text(fact ? "暂停新业务" : "登记停新", fact ? "Pause new business" : "Register paused admission")}
-          prompt={text(`暂停${props.core.name}的新业务准入，保留原数据、配置、绑定及获权善后。`,
-            `Pause new business admission for ${props.core.name}. Existing data, configuration, bindings and authorized recovery are retained.`)}
-          tone="danger" disabled={disabled} onConfirm={() => change(false)} /> : null}
-        {!enabled && <ActionButton label={text(fact ? "恢复新业务" : "登记开放准入", fact ? "Resume new business" : "Register open admission")}
-          intent="confirm" disabled={disabled} onAction={() => change(true)} />}
-      </> : enabled
-        ? <ConfirmAction label={text(props.kind === "tenant" ? "停用 Core" : "撤回分配", props.kind === "tenant" ? "Disable Core" : "Revoke assignment")}
-          prompt={text(props.kind === "tenant" ? "停用后保留数据和配置，关闭该租户的普通业务使用。" : "撤回后该成员不能继续使用此 Core，原数据保留。",
-            props.kind === "tenant" ? "Data and configuration are retained. Ordinary use by this tenant will close." : "This member will lose Core access. Existing data is retained.")}
-          tone="danger" disabled={disabled} onConfirm={() => change(false)} />
-        : <ActionButton label={text(props.kind === "tenant" ? "开通 Core" : "分配 Core", props.kind === "tenant" ? "Enable Core" : "Assign Core")}
-          intent="confirm" disabled={disabled || !targetActive.current} onAction={() => change(true)} />}
+      <div className={`${ui.factsStrip} ${ui.factsStripThree}`}>
+        <div className={ui.factCell}>
+          <span className={ui.factLabel}>{props.kind === "deployment" ? text("目标 Core", "Business Core") : props.kind === "tenant" ? text("目标租户", "Tenant") : text("目标成员", "Member")}</span>
+          <span className={ui.factValue}>{props.kind === "deployment" ? props.core.name : target.name}</span>
+          <span className={ui.factSub}>{props.kind === "deployment" ? props.core.id : `${text("状态", "Status")}：${targetStatusText}`}</span>
+        </div>
+        <div className={ui.factCell}>
+          <span className={ui.factLabel}>{props.kind === "deployment" ? text("部署准入状态", "Admission state") : text("当前授权状态", "Access state")}</span>
+          <span className={ui.factValue}><DataTableStatus tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus></span>
+          <span className={ui.factSub}>{props.kind === "deployment" ? text("作用于当前部署实例", "Deployment-wide") : props.core.name}</span>
+        </div>
+        <div className={ui.factCell}>
+          <span className={ui.factLabel}>{text("当前修订", "Current revision")}</span>
+          <span className={ui.factValue}>{fact ? `v${fact.revision}` : "—"}</span>
+          <span className={ui.factSub}>{fact ? text("受 CAS 并发修订保护", "CAS protected") : text("尚未登记操作修订", "No recorded revision")}</span>
+        </div>
+      </div>
+
+      <div className={ui.panelBody}>
+        {!targetActive.current && <Alert type="warning" title={props.kind === "tenant"
+          ? text(target.status === "frozen" ? "租户已冻结" : "租户已停用", target.status === "frozen" ? "The tenant is frozen" : "The tenant is disabled")
+          : text("成员账号已停用", "The member account is disabled")}
+          description={props.kind === "tenant"
+            ? text("原 Core 授权记录保留，恢复租户后按当前权限使用。", "Core access records are retained. Restore the tenant to use its current access.")
+            : text("原 Core 分配记录保留，恢复账号后按当前分配与权限使用。", "Core assignment records are retained. Restore the account to use its current assignments and permissions.")} />}
+        {props.kind === "deployment" && !fact && query.data && "reason" in query.data && <Alert type="warning" title={query.data.reason} />}
+
+        {/* 部署移除依赖预检（结构化可折叠列表） */}
+        {props.kind === "deployment" && query.data && !query.error && !busy && !original && !refreshFailure && <QueryState loading={removal.isPending} error={removal.error}
+          onRetry={removal.refetch}>
+          <div className={ui.preflightBox}>
+            <div className={ui.preflightHead}>
+              <div className={ui.panelTitleGroup}>
+                {removal.data?.status === "blocked"
+                  ? <ShieldAlert size={15} aria-hidden="true" />
+                  : <ShieldCheck size={15} aria-hidden="true" />}
+                <span className={ui.panelTitle}>{text("移除依赖预检", "Removal preflight")}</span>
+                {removal.data && <DataTableStatus tone={removal.data.status === "blocked" ? "warning" : "success"}>
+                  {removal.data.status === "blocked"
+                    ? text(`存在 ${removal.data.blockers.length} 项阻断依赖`, `${removal.data.blockers.length} blockers`)
+                    : text("未发现移除阻碍", "No blockers found")}
+                </DataTableStatus>}
+              </div>
+              <ActionButton label={text("重新核对移除依赖", "Read removal dependencies again")} variant="secondary" intent="review" pending={removal.isFetching}
+                onAction={async () => { const result = await removal.refetch(); controller(); if (result.isError) throw result.error; }} />
+            </div>
+            {removal.data && removal.data.blockers.length > 0 && <ul className={ui.preflightList}>
+              {visibleBlockers.map((blocker, index) => <li key={`${blocker.kind}:${blocker.code}:${index}`} className={ui.preflightItem}>
+                <span className={ui.preflightDot} aria-hidden="true" />
+                <span>{blocker.message}{blocker.operation && <> <code className={ui.monoCode}>{blocker.operation.operationId}</code></>}</span>
+              </li>)}
+            </ul>}
+            <div className={ui.preflightFoot}>
+              <span>{text("最近核对时间", "Checked at")}：{formatCheckedAt(removal.data?.checkedAt)}</span>
+              {removal.data && removal.data.blockers.length > 5 && <Button type="text" size="small"
+                onClick={() => setBlockersExpanded(value => !value)}>
+                {blockersExpanded
+                  ? <><ChevronUp size={14} aria-hidden="true" />{text("收起依赖列表", "Show fewer")}</>
+                  : <><ChevronDown size={14} aria-hidden="true" />{text(`展开全部 ${removal.data.blockers.length} 项（另有 ${hiddenBlockerCount} 项）`, `Show all ${removal.data.blockers.length} blockers`)}</>}
+              </Button>}
+            </div>
+          </div>
+        </QueryState>}
+
+        {refreshFailure && <Alert type="warning" title={receipt
+          ? text("操作已记录，最新状态尚未读到", "The operation is recorded. The latest state is unavailable.")
+          : text("最新状态尚未读到", "The latest state is unavailable.")}
+          action={<ActionButton label={text("重新读取", "Read again")} intent="refresh" pending={busy} onAction={retryRead} />} />}
+        {failureMessage && !original && <Alert type="error" title={failureMessage} />}
+        {original && <div className={ui.boundaryCard}>
+          <div className={ui.boundaryBody} style={{ width: "100%", gap: 8 }}>
+            <Alert type="warning" title={failureMessage ?? text("本次操作等待核对", "This operation needs confirmation")}
+              description={text("请先核对原操作。重新进入本页会保留核对编号。", "Read the original operation first. The reference is retained when you reopen this view.")} />
+            <div className={ui.panelActions} style={{ justifyContent: "space-between", width: "100%" }}>
+              <span className={ui.monoCode}>{text("核对编号", "Reference")}：{original.input.operationId}</span>
+              <ActionButton label={text("核对原操作", "Read original operation")} intent="review" pending={busy} onAction={reconcile} />
+            </div>
+          </div>
+        </div>}
+        {receipt && <p className={ui.panelSubtitle}>{text("原操作已提交，请以当前状态的最新读取为准。", "The original operation is recorded. Use the latest current-state read.")}</p>}
+      </div>
     </QueryState>
-    {props.kind === "deployment" && query.data && !query.error && !busy && !original && !refreshFailure && <QueryState loading={removal.isPending} error={removal.error}
-      onRetry={removal.refetch}>
-      {removal.data && <>
-        <Alert type={removal.data.status === "blocked" ? "warning" : "success"}
-          title={text(removal.data.status === "blocked" ? "移除预检存在阻碍" : "本次移除预检未发现阻碍",
-            removal.data.status === "blocked" ? "Removal preflight found blockers" : "This removal preflight found no blockers")}
-          description={removal.data.blockers.length ? <ul>{removal.data.blockers.map((blocker, index) =>
-            <li key={`${blocker.kind}:${blocker.code}:${index}`}>{blocker.message}{blocker.operation && <> <code>{blocker.operation.operationId}</code></>}</li>)}</ul> : undefined} />
-        <p>{text("检查时间", "Checked at")}{" "}{removal.data.checkedAt}</p>
-      </>}
-      <ActionButton label={text("重新核对移除依赖", "Read removal dependencies again")} intent="review" pending={removal.isFetching}
-        onAction={async () => { const result = await removal.refetch(); controller(); if (result.isError) throw result.error; }} />
-    </QueryState>}
-    {refreshFailure && <Alert type="warning" title={receipt
-      ? text("操作已记录，最新状态尚未读到", "The operation is recorded. The latest state is unavailable.")
-      : text("最新状态尚未读到", "The latest state is unavailable.")}
-      action={<ActionButton label={text("重新读取", "Read again")} intent="refresh" pending={busy} onAction={retryRead} />} />}
-    {failureMessage && !original && <Alert type="error" title={failureMessage} />}
-    {original && <>
-      <Alert type="warning" title={failureMessage ?? text("本次操作等待核对", "This operation needs confirmation")}
-        description={text("请先核对原操作。重新进入本页会保留核对编号。", "Read the original operation first. The reference is retained when you reopen this view.")} />
-      <p>{text("核对编号", "Reference")}{" "}<code>{original.input.operationId}</code></p>
-      <ActionButton label={text("核对原操作", "Read original operation")} intent="review" pending={busy} onAction={reconcile} />
-    </>}
-    {receipt && <p>{text("原操作已提交，请以当前状态的最新读取为准。", "The original operation is recorded. Use the latest current-state read.")}</p>}
-  </ListSection>;
+  </section>;
 }

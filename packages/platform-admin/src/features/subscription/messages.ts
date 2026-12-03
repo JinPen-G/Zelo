@@ -280,5 +280,13 @@ export const subscriptionMessages: AdminMessages = {
   "所有经营空间共用同一订阅。": "One subscription covers all workspaces.",
   "基础租赁经营": "Core rental operations",
   "所有业务 Core 共用同一订阅。": "One subscription covers all business cores.",
-  "基础业务经营": "Core business operations"
+  "基础业务经营": "Core business operations",
+  "服务有效期": "Service period",
+  "含起止时区，到期时刻不含": "In service time zone; end boundary exclusive",
+  "需要订阅管理权限": "Requires subscription management permission",
+  "当前功能权益": "Current feature entitlements",
+  "功能权益待平台确认": "Feature entitlements pending confirmation",
+  "平台确认当前租户套餐与授权目录后，功能权益与交付状态将展示于此。": "Available features and delivery status will appear here once confirmed by the platform.",
+  "提交升级咨询、续费或下期方案调整后，受理状态与平台确认金额将同步展示于此。": "Submitted upgrade inquiries, renewals, and plan changes will appear here with platform processing status.",
+  "套餐开通、续费、升级或降级由平台完成办理后，完整变更历史将留痕于此。": "Plan activations, renewals, upgrades, and downgrades recorded by the platform will appear here."
 };

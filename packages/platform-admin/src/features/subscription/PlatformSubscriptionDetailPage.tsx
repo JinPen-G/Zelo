@@ -1,8 +1,7 @@
 import { Space, Tag } from "antd";
-import { DataTableRowActions, DataTableText, ListSection, App, Empty, Modal, Tabs } from "../../components/ui";
-import { RecordFacts } from "../../components/RecordFacts";
+import { DataTableRowActions, DataTableStatus, DataTableText, App, Empty, Modal, Tabs, type DataTableStatusTone } from "../../components/ui";
 import { useModalDismissal } from "../../components/ui/useModalDismissal";
-import { ClipboardCheck, FileText, XCircle } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, FileText, Info, XCircle } from "lucide-react";
 import styles from "./TenantSubscription.module.css";
 import { Form } from "../../components/ui";
 import { Alert, Table, TableRefreshProvider } from "../../components/ui";
@@ -12,7 +11,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { FeatureEntitlementSource, FeatureReleaseStatus, SubscriptionRequestStatus, type SubscriptionFeatureEntitlement, type SubscriptionRequestRecord, type TenantSubscriptionView } from "@rental-os/platform-contracts/subscription";
+import { FeatureEntitlementSource, FeatureReleaseStatus, SubscriptionRequestStatus, SubscriptionServiceStatus, type SubscriptionFeatureEntitlement, type SubscriptionRequestRecord, type TenantSubscriptionView } from "@rental-os/platform-contracts/subscription";
 import { PageHeader } from "./SubscriptionPageHeader";
 import { QueryState } from "../../components/QueryState";
 import { useLocale } from "../../app/locale";
@@ -28,14 +27,22 @@ const SOURCE_TONE: Partial<Record<FeatureEntitlementSource, string>> = {
   [FeatureEntitlementSource.StandardPublic]: "green", [FeatureEntitlementSource.TenantGrant]: "blue", [FeatureEntitlementSource.Pro]: "gold"
 };
 
+const SERVICE_STATUS_TONE: Record<SubscriptionServiceStatus, DataTableStatusTone> = {
+  [SubscriptionServiceStatus.Active]: "success",
+  [SubscriptionServiceStatus.PendingActivation]: "info",
+  [SubscriptionServiceStatus.Expiring]: "warning",
+  [SubscriptionServiceStatus.Expired]: "error",
+  [SubscriptionServiceStatus.Unconfigured]: "neutral",
+};
+
 export function PlatformSubscriptionDetailPage() {
   const subscriptionApi = useSubscriptionApi();
   const { t } = useLocale();
   const navigate = useNavigate();
   const { id = "" } = useParams();
   const query = useQuery({ queryKey: ["subscription", "platform-detail", id], queryFn: () => subscriptionApi.platformDetail(id), enabled: Boolean(id) });
-  return <PageHeader title="租户订阅详情" description={t("订阅操作不会解除安全冻结。")}
-    navigation={<Button type="text" onClick={() => navigate(SUBSCRIPTION_ROUTES.platformSubscriptions.path)}>{t("返回列表")}</Button>}
+  return <PageHeader title="租户订阅详情"
+    navigation={<Button type="text" onClick={() => navigate(SUBSCRIPTION_ROUTES.platformSubscriptions.path)}><span className={styles.btnInline}><ArrowLeft size={14} aria-hidden="true" />{t("返回列表")}</span></Button>}
     view={<QueryState loading={query.isLoading} error={query.error} onRetry={() => query.refetch()} transitionKey={id}>
       {/* Transient refresh failures retain the editor; QueryState still removes it on denied reads or a different record. */}
       {!query.data ? <Alert type="error" showIcon message={t("租户订阅详情加载失败")} action={<Button onClick={() => query.refetch()}>{t("重试")}</Button>} />
@@ -54,13 +61,17 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
   const [handling, setHandling] = useState<{ request: SubscriptionRequestRecord; status: SubscriptionRequestStatus; revision: number } | null>(null);
   const [details, setDetails] = useState<string | null>(null);
   const selectedStillPending = !selectedRequest || requests.some((r) => r.id === selectedRequest.id && r.status === SubscriptionRequestStatus.Pending);
+  const pendingCount = requests.filter(row => row.status === SubscriptionRequestStatus.Pending).length;
+  const periodText = !overview.startAt && !overview.endAt
+    ? t("待平台确认")
+    : `${formatSubscriptionDate(overview.startAt, overview.timeZone, t)} ~ ${formatSubscriptionDate(overview.endAt, overview.timeZone, t)}`;
 
   const entitlementColumns: ColumnsType<SubscriptionFeatureEntitlement> = [
     { title: t("功能"), dataIndex: "name", key: "name" },
     { title: t("模块"), dataIndex: "module", key: "module" },
     { title: t("上线状态"), dataIndex: "releaseStatus", key: "release", render: (value: SubscriptionFeatureEntitlement["releaseStatus"]) => t(RELEASE_STATUS_LABEL[value]) },
     { title: t("权益来源"), dataIndex: "source", key: "source", render: (value: FeatureEntitlementSource) => <Tag color={SOURCE_TONE[value]}>{t(ENTITLEMENT_SOURCE_LABEL[value])}</Tag> },
-    { title: t("可用状态"), key: "available", render: (_, row) => row.available ? t("已可用") : row.needsConfig ? t("需先配置") : t("未启用") },
+    { title: t("可用状态"), key: "available", render: (_, row) => <DataTableStatus tone={row.available ? "success" : row.needsConfig ? "warning" : "neutral"}>{row.available ? t("已可用") : row.needsConfig ? t("需先配置") : t("未启用")}</DataTableStatus> },
     { title: t("操作"), key: "action", render: (_, row) => {
       if (row.hasTenantGrant) return <Button danger type="link" onClick={() => setGrant({ mode: "revoke", feature: row, revision: overview.revision })}>{t("撤销授权")}</Button>;
       if ((row.source === FeatureEntitlementSource.NeedsUpgrade || row.releaseStatus === FeatureReleaseStatus.Pilot) && [FeatureReleaseStatus.Released, FeatureReleaseStatus.Pilot].includes(row.releaseStatus)) return <Button type="link" onClick={() => setGrant({ mode: "grant", feature: row, revision: overview.revision })}>{t("额外授权")}</Button>;
@@ -83,36 +94,97 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
       ] : []} /> }
   ];
 
-  return <div className={styles.stack}>
-    <section className={styles.summary} aria-label={t("当前套餐与期限")}>
-      <div className={styles.identity}><strong>{overview.tenantName}</strong><Tag>{t(PLAN_LABEL[overview.plan])}</Tag><Tag color={overview.serviceStatus === "active" ? "success" : "default"}>{t(SERVICE_STATUS_LABEL[overview.serviceStatus])}</Tag>
-        <Button type="primary" onClick={() => { setSelectedRequest(undefined); setActionOpen(true); }}>{t("办理订阅")}</Button>
+  return <div className={styles.root}>
+    {/* 顶部租户订阅 Hero 卡片 + 4 列连通核心事实栏（与租户端新版视觉统一） */}
+    <section className={styles.heroCard} aria-label={t("当前套餐与期限")}>
+      <div className={styles.heroTop}>
+        <div className={styles.heroIdentity}>
+          <div className={styles.heroTitleRow}>
+            <h2 className={styles.heroPlanName}>{overview.tenantName}</h2>
+            <Tag color={overview.plan === "pro" ? "gold" : "default"}>{t(PLAN_LABEL[overview.plan])}</Tag>
+            <DataTableStatus tone={SERVICE_STATUS_TONE[overview.serviceStatus] ?? "neutral"}>{t(SERVICE_STATUS_LABEL[overview.serviceStatus])}</DataTableStatus>
+          </div>
+          <p className={styles.heroTenantMeta}>{`${t("租户编码")}：${overview.tenantCode}${overview.timeZone ? ` · ${t("服务时区")}：${overview.timeZone}` : ""}`}</p>
+        </div>
+        <div className={styles.heroActions}>
+          <Button type="primary" onClick={() => { setSelectedRequest(undefined); setActionOpen(true); }}>{t("办理订阅")}</Button>
+        </div>
       </div>
-      <RecordFacts items={[
-        { key: "code", label: "租户编码", value: overview.tenantCode },
-        { key: "period", label: "统一起止 [开始, 截止)", value: !overview.startAt && !overview.endAt ? t("待平台确认") : `${formatSubscriptionDate(overview.startAt, overview.timeZone, t)} ~ ${formatSubscriptionDate(overview.endAt, overview.timeZone, t)}` },
-        { key: "amount", label: "本期确认金额", value: t(formatMoney(overview.currentAmount)) },
-        { key: "next", label: "待生效套餐", value: overview.next ? `${t(PLAN_LABEL[overview.next.plan])} · ${formatSubscriptionDate(overview.next.effectiveAt, overview.timeZone, t)}` : t("无") },
-      ]} />
+      <div className={styles.factsStrip}>
+        <div className={styles.factCell}>
+          <span className={styles.factLabel}>{t("租户编码")}</span>
+          <span className={styles.factValue}>{overview.tenantCode}</span>
+          <span className={styles.factSub}>{`${t("当前修订")} v${overview.revision}`}</span>
+        </div>
+        <div className={styles.factCell}>
+          <span className={styles.factLabel}>{t("统一起止 [开始, 截止)")}</span>
+          <span className={styles.factValue}>{periodText}</span>
+        </div>
+        <div className={styles.factCell}>
+          <span className={styles.factLabel}>{t("本期确认金额")}</span>
+          <span className={styles.factValue}>{t(formatMoney(overview.currentAmount))}</span>
+        </div>
+        <div className={styles.factCell}>
+          <span className={styles.factLabel}>{t("待生效套餐")}</span>
+          <span className={`${styles.factValue} ${!overview.next ? styles.factValueMuted : ""}`}>
+            {overview.next ? `${t(PLAN_LABEL[overview.next.plan])} · ${formatSubscriptionDate(overview.next.effectiveAt, overview.timeZone, t)}` : t("无")}
+          </span>
+        </div>
+      </div>
+      <div className={styles.heroNoticeStrip}>
+        <Info size={14} className={styles.heroNoticeIcon} aria-hidden="true" />
+        <span>{t("订阅操作不会解除安全冻结。")}</span>
+      </div>
     </section>
+
     <Tabs aria-label={t("租户订阅详情")} items={[
-      { key: "requests", label: t("申请与办理"), children: <ListSection>
-        <Table<SubscriptionRequestRecord> rowKey="id" size="small" columns={requestColumns} dataSource={requests} pagination={{ pageSize: 10, hideOnSinglePage: true }} scroll={{ x: 850 }} />
-      </ListSection> },
-      { key: "features", label: t("额外功能授权"), children: <ListSection>
-      <Alert type="info" showIcon  message={t("仅可对已上线 / 受控试点功能向当前租户授权，不要求整体升级，不改变期限。公共下放在功能目录中维护；撤销须记录原因并保护既有业务。")} />
-      <Table<SubscriptionFeatureEntitlement> rowKey="code" size="small" columns={entitlementColumns} dataSource={entitlements} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 700 }} />
-    </ListSection>
-      },
-      { key: "history", label: t("订阅变更记录"), children: <ListSection>
-      {!changeLog.length ? <Empty description={t("暂无变更记录")} /> : <Table rowKey="id" dataSource={changeLog} pagination={{ defaultPageSize: 20 }} columns={[
-        { title: t("变更"), render: (_, entry) => <DataTableText primary={t(entry.action)} secondary={formatSubscriptionDate(entry.effectiveAt, overview.timeZone, t)} /> },
-        { title: t("变更前"), dataIndex: "beforeText", render: value => value || "—" },
-        { title: t("变更后"), dataIndex: "afterText", render: value => value || "—" },
-        { title: t("原因"), dataIndex: "reason", render: value => value || "—" },
-        { title: t("平台内部备注"), dataIndex: "internalNote", render: value => value || "—" },
-      ]} />}
-      </ListSection> },
+      { key: "requests", label: pendingCount > 0 ? `${t("申请与办理")} (${pendingCount})` : t("申请与办理"), children: <div className={styles.tabContent}>
+        <section className={styles.panelCard}>
+          <div className={styles.panelHeader}>
+            <div className={styles.panelTitleGroup}>
+              <h3 className={styles.panelTitle}>{t("订阅申请与办理记录")}</h3>
+              <span className={styles.panelCount}>{requests.length}</span>
+            </div>
+            {pendingCount > 0 && <DataTableStatus tone="info">{`${pendingCount} ${t("条待处理")}`}</DataTableStatus>}
+          </div>
+          <div className={styles.tableWrap}>
+            <Table<SubscriptionRequestRecord> rowKey="id" size="small" columns={requestColumns} dataSource={requests} pagination={{ pageSize: 10, hideOnSinglePage: true }} scroll={{ x: 850 }} />
+          </div>
+        </section>
+      </div> },
+      { key: "features", label: t("额外功能授权"), children: <div className={styles.tabContent}>
+        <section className={styles.panelCard}>
+          <div className={styles.panelHeader}>
+            <div className={styles.panelTitleGroup}>
+              <h3 className={styles.panelTitle}>{t("功能权益与额外授权")}</h3>
+              <span className={styles.panelCount}>{entitlements.length}</span>
+            </div>
+          </div>
+          <div className={styles.panelBody}>
+            <Alert type="info" showIcon message={t("仅可对已上线 / 受控试点功能向当前租户授权，不要求整体升级，不改变期限。公共下放在功能目录中维护；撤销须记录原因并保护既有业务。")} />
+            <Table<SubscriptionFeatureEntitlement> rowKey="code" size="small" columns={entitlementColumns} dataSource={entitlements} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 700 }} />
+          </div>
+        </section>
+      </div> },
+      { key: "history", label: t("订阅变更记录"), children: <div className={styles.tabContent}>
+        <section className={styles.panelCard}>
+          <div className={styles.panelHeader}>
+            <div className={styles.panelTitleGroup}>
+              <h3 className={styles.panelTitle}>{t("订阅变更日志")}</h3>
+              <span className={styles.panelCount}>{changeLog.length}</span>
+            </div>
+          </div>
+          {!changeLog.length ? <div className={styles.emptyWrap}><Empty description={t("暂无变更记录")} /></div> : <div className={styles.tableWrap}>
+            <Table rowKey="id" dataSource={changeLog} pagination={{ defaultPageSize: 20 }} columns={[
+              { title: t("变更"), render: (_, entry) => <DataTableText primary={t(entry.action)} secondary={formatSubscriptionDate(entry.effectiveAt, overview.timeZone, t)} /> },
+              { title: t("变更前"), dataIndex: "beforeText", render: value => value || "—" },
+              { title: t("变更后"), dataIndex: "afterText", render: value => value || "—" },
+              { title: t("原因"), dataIndex: "reason", render: value => value || "—" },
+              { title: t("平台内部备注"), dataIndex: "internalNote", render: value => value || "—" },
+            ]} />
+          </div>}
+        </section>
+      </div> },
     ]} />
     <Modal presentation="side" open={actionDialog.visible} title={t("办理订阅")} width={760} footer={null} destroyOnHidden
       onCancel={actionDialog.dismiss} afterClose={actionDialog.afterClose} closable={!actionBusy} keyboard={!actionBusy} maskClosable={!actionBusy}>
