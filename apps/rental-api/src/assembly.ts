@@ -115,6 +115,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   additionalCores?: readonly RentalHostCoreSetup<Additional>[];
   /** 静态普通协作沿同一原收据事务交接；未选装不加载其他Core或自动化。 */
   receiptCommitted?: Parameters<typeof createRentalApplication>[0]["receiptCommitted"];
+  authSessionExtension?: Parameters<typeof createRentalApplication>[0]["authSessionExtension"];
   extendCoreHttp?(access: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess;
   /** 同一公共请求作用域与选装Guard共同消费的精确服务/签名路由。 */
   externalHttp?: Parameters<typeof createRentalPlatformApplications>[1]["externalHttp"];
@@ -168,6 +169,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const deploymentForTransaction = (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) => catalogueForTransaction(transaction).availability;
   const admissionForTransaction = createMysqlCoreDeploymentAdmission;
   const rental = createRentalApplication({ database, configuration, aiMode: input.aiMode,
+    authSessionExtension: input.authSessionExtension,
     receiptCommitted: input.receiptCommitted,
     fileCleanupAuthority: createRentalFileCleanupAuthority({ deploymentForTransaction,
       ...(input.aiMode === "enabled" ? { knowledge: input.ai.fileCleanupKnowledge } : {}) }),

@@ -184,6 +184,7 @@ function settings() {
     RENTAL_DEPLOYMENT_LOCK: path.join(target, 'core.deployment.lock.json'), RENTAL_AI_MODE: 'disabled',
     API_HOST: '127.0.0.1', API_PORT: String(apiPort), REACT_ADMIN_PORT: String(adminPort), PORT: String(apiPort),
     API_PROXY_TARGET: `http://127.0.0.1:${apiPort}`, CORS_ALLOWED_ORIGINS: `http://127.0.0.1:${adminPort},http://localhost:${adminPort}`,
+    FEDERATION_PUBLIC_ORIGIN: env.FEDERATION_PUBLIC_ORIGIN || `http://127.0.0.1:${adminPort}`,
     CRM_PROCESS_ENV: '1', ZELO_SOURCE_DEVELOPMENT: '1' };
 }
 async function stop(child) {

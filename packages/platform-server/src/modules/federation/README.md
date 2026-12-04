@@ -1,4 +1,21 @@
-# 企业联邦登录
+# 租户第三方与企业联邦登录
+
+## 四种第三方登录
+
+Google、Apple、微信网站登录和 GitHub 复用本模块的配置版本、SecretBox、一次性流程、成员绑定及原 Auth 会话。仅 `/login/<租户编码>`（及既有 `/<租户编码>` 别名）展示并允许开始社交登录；通用 `/login` 手输租户不会开放它。发现、发起及票据交换使用 `/api/auth/federation/tenant/<租户编码>/{discover,start,exchange}`，服务端核同源与对应租户登录页，不能在通用企业入口兑换社交票据。
+
+租户管理员在“第三方与企业登录”创建停用配置，登记保存后返回的回调地址，再启用。最多保留8份社交应用配置用于轮换，每个租户同时最多启用3种、每种1个；计数和启用在原Tenant父锁事务中完成。企业 OIDC/SAML 的5个提供方容量独立。社交配置的复核期限最多180天，是本平台的配置复核要求，不是第三方令牌期限；会话绝对期限仍为60–900秒。停用、绑定撤销和成员失权沿原即时本地撤销规则。
+
+| 提供方 | 管理员参数 | 官方协议与身份 |
+| --- | --- | --- |
+| Google | Web应用 Client ID、Client secret | [OIDC](https://developers.google.com/identity/openid-connect/openid-connect)，Code、S256、nonce，验证签名、issuer、audience及sub；仅请求openid |
+| Apple | Services ID、Team ID、Key ID、P8私钥 | [Sign in with Apple](https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens)，code-only/form_post、nonce；P256私钥签5分钟client_secret，验证官方ID token；回调须公开HTTPS域名，不能用localhost或IP |
+| 微信 | 开放平台已审核的网站应用AppID、AppSecret | [网站登录](https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Wechat_Login.html)，qrconnect/snsapi_login，令牌和userinfo的openid须相同，身份隔离到原AppID；不混公众号授权 |
+| GitHub | OAuth App Client ID、Client secret | [OAuth Web flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)，Code、S256，以官方/user的稳定numeric id绑定；不使用login/email，不申请仓库权限 |
+
+回调固定为 `/api/auth/federation/<提供方ID>/social/callback`；Apple只接POST表单，其余只接GET。请求state与浏览器HttpOnly状态必须吻合；响应中的姓名、邮箱和角色不授予身份。原成员先以本地方式登录，在“登录账号绑定”亲自完成外部认证，再使用社交入口。未绑定明确拒绝，不自动注册。更换Client ID、Apple团队或微信AppID必须新建配置并重新绑定，不能继承旧身份。密钥只写不回显，外部access/refresh token不持久化。
+
+双Core宿主的 `federation` 静态选装复用同一 Rental Auth、数据库及唯一 `FederationSessionAuthority`，明确启用原workspace会话支持；第一次回执列出原可进入空间，由原空间切换入口选择，社交身份不授予空间。正式入口设置 `FEDERATION_PUBLIC_ORIGIN` 为浏览器实际HTTPS origin。`npm run dev` 只给原loopback浏览器启用静态例外，不能改变官方出站端点、DNS/IP检查或TLS规则；Apple仍要求公开HTTPS。缺少应用参数时显示未配置，不用示例按钮冒充已接通。协议受控验证与官方应用真实往返分别记录。
 
 OIDC与SAML是原Auth的显式选装。仅现有tenant成员可登录；外部邮箱、姓名、角色claim不建本地账号、不合号、不赋角色，SaaS与员工/客户分面保持原入口。先通过原密码或原受权邀请取得本地账号，再在当前原会话发起绑定；邀请不直接等于外部身份授权。
 
@@ -10,15 +27,15 @@ OIDC与SAML是原Auth的显式选装。仅现有tenant成员可登录；外部�
 
 同根的自动化、协作和维护诊断读取共享原 `PlatformAuthenticationRepository`，包括其联邦会话参加者；显式MySQL身份读口与登录/刷新一样拒绝缺参加者的 `zf1.` 会话，已装配时每次在原事务核当前绑定。身份一致不扩大权限：租户联邦成员仍须各入口原权限，不能读取要求SaaS及 `system:params:manage` 的维护诊断。旧默认主体读法继续核原会话撤销和绝对期限；自定义宿主须传同一个认证仓储，不能另建缺参加者的仓储读取联邦身份。
 
-生产回调必须是固定HTTPS origin；SAML使用Secure、HttpOnly、SameSite=None浏览器状态cookie。OIDC使用Code＋S256＋state/nonce，SAML为SP发起、签名请求、双签名响应/断言、InResponseTo及持久NameID。回调只303到同源`/login`，短票据放HttpOnly cookie；页面随后同源POST`/api/auth/federation/exchange`，由原Auth创建会话。所有协议网络等待在数据库事务外，最终身份/配置/绑定再次在原事务复验。
+生产回调必须是固定HTTPS origin；SAML与Apple的跨站POST使用Secure、HttpOnly、SameSite=None浏览器状态cookie。企业OIDC使用Code＋S256＋state/nonce，SAML为SP发起、签名请求、双签名响应/断言、InResponseTo及持久NameID。企业回调只303到同源`/login`，短票据放HttpOnly cookie；页面随后同源POST`/api/auth/federation/exchange`，由原Auth创建会话。社交回调固定返回原租户专页，使用该租户的exchange入口。所有协议网络等待在数据库事务外，最终身份/配置/绑定再次在原事务复验。
 
 ## 配置、轮换和管理
 
 管理前缀`/api/platform/federation`要求本租户原operator会话与`system:integration:manage`；本人绑定不要求管理权。`/api/openapi.json`提供同源请求约束。
 
-- 新配置默认停用。管理员固定发行者、回调/客户端、最长900秒会话和最长30天元数据有效期；元数据真实拉取后核发行者、端点与证书，SecretBox加密保存私料。不得用不可信XML或浏览器传来的claims替代协议核验。
+- 新配置默认停用。企业OIDC/SAML由管理员固定发行者、回调/客户端、最长900秒会话和最长30天元数据有效期；元数据真实拉取后核发行者、端点与证书，SecretBox加密保存私料。社交配置保存仅核参数和密钥结构，沿上文180天复核期限；应用是否可用须完成真实授权码交换与绑定验证。不得用不可信XML或浏览器传来的claims替代协议核验。
 - 每次修改发布不可变配置版，要求当前revision；旧流程失效。换发行者须新建提供方和显式绑定，不能把旧subject转到新IdP。列表不返回客户端密钥、SP私钥、断言、外部subject或IdP token。
-- OIDC仅同origin发现/token/JWKS并由成熟库校验签名；IdP轮换JWKS后按真实发布读取。SAML新/旧证书须均在当前受信元数据，最多2张，旧证书重叠最多24小时；证书有效期覆盖各自使用窗口。证书/SP私钥不匹配或过期拒绝。
+- 企业OIDC仅同origin发现/token/JWKS并由成熟库校验签名；Google/Apple只使用代码中精确登记的官方端点，不能由租户改写。IdP轮换JWKS后按真实发布读取。SAML新/旧证书须均在当前受信元数据，最多2张，旧证书重叠最多24小时；证书有效期覆盖各自使用窗口。证书/SP私钥不匹配或过期拒绝。
 - 管理员撤销绑定或停用提供方时，在同一原事务撤销关联`auth_sessions`。恢复只允许明确恢复原绑定、原成员和原稳定subject，不复活旧会话；成员仍须重新完成真实IdP登录。
 - 本地联邦会话的绝对期限涵盖所有refresh，不能续成30天。会话ID的`zf1.`来源标记随刷新保留；关闭选装、关联缺失、当前绑定失效均拒绝，不能按普通密码会话接受。会话ID仍是原Auth的opaque标识，不充当业务授权或幂等键。
 

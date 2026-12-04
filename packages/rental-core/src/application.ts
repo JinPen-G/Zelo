@@ -97,6 +97,8 @@ export function createRentalApplication(input: {
   participants: RentalApplicationParticipants;
   /** 普通业务原收据的可靠交接独立于AI，未装配时不启用跨Core事件。 */
   receiptCommitted?: Parameters<typeof createRentalDomainFoundation<Transaction>>[0]["receiptCommitted"];
+  /** 原Auth事务内的可选会话参加者；由受信宿主同实例注入。 */
+  authSessionExtension?: ConstructorParameters<typeof RentalMysqlAuthenticationRepository>[1];
 }): RentalApplication {
   if (!input.participants || typeof input.participants.readInspectionMedia !== "function"
     || typeof input.fileCleanupAuthority?.assert !== "function"
@@ -121,7 +123,7 @@ export function createRentalApplication(input: {
   const foundation = createRentalDomainFoundation<Transaction>({ database, configuration, events: participants.events,
     receiptCommitted: input.receiptCommitted });
   const workerAuthority = typeof input.workerAuthority === "function" ? input.workerAuthority(foundation) : input.workerAuthority;
-  const authSource = new RentalMysqlAuthenticationRepository(database);
+  const authSource = new RentalMysqlAuthenticationRepository(database, input.authSessionExtension);
   const tenantAppearance = new TenantAppearanceProfileService(database);
   const accountAppearance = new AccountAppearanceService(database);
   const subscriptions = new SubscriptionService(database, {

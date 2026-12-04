@@ -37,14 +37,15 @@ import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, 
 
 const clientAuthorizationPath = "/settings/client-authorization";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
-import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations } from "./features/external-integrations/client";
-import type { FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
+import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations, createExternalIntegrationsApi } from "./features/external-integrations/client";
+import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
 import { COMMERCE_TENANT_PATH, COMMERCE_OPERATOR_PATH, COMMERCE_ONBOARDING_PATH, canReadCommerce } from "./features/commerce/client";
 export interface PlatformAutomationPageContribution { automationPage?: ComponentType }
 export interface PlatformExternalIntegrationPageContribution {
   externalIntegrationsPage?: ComponentType;
   enterpriseAccountPage?: ComponentType;
   federationLoginPage?: ComponentType<FederationLoginPageProps>;
+  federationSettingsPage?: ComponentType;
 }
 import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./features/collaboration/client";
 export interface PlatformCollaborationPageContribution { collaborationPage?: ComponentType }
@@ -66,7 +67,8 @@ function applicationPublicSections(options: ApplicationOptions, user: AuthUser, 
   ] });
   const external = [];
   if (options.externalIntegrationsPage && canManageExternalIntegrations(user)) external.push({ path: EXTERNAL_INTEGRATIONS_PATH, label: "外部系统接入" });
-  if (options.enterpriseAccountPage && !user.isSaasAdmin) external.push({ path: "/settings/enterprise-login", label: "企业登录绑定" });
+  if (options.federationSettingsPage && canManageExternalIntegrations(user)) external.push({ path: "/settings/social-login", label: "第三方与企业登录" });
+  if (options.enterpriseAccountPage && !user.isSaasAdmin) external.push({ path: "/settings/enterprise-login", label: "登录账号绑定" });
   if (external.length) sections.push({ key: "external-integrations", label: "外部接入", routes: external });
   if (options.collaborationPage && canManageCollaboration(user)) sections.push({ key: "collaboration", label: "跨Core协作", routes: [
     { path: COLLABORATION_PAGE_PATH, label: "跨Core协作" }
@@ -164,10 +166,17 @@ function SignIn() {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const sameTenant = !tenantCode || state.tenant?.tenantCode === tenantCode;
   const signedIn = (result: Parameters<FederationLoginPageProps["onSignedIn"]>[0]) => navigate("/", { replace: true, state: { needsTenantOnboarding: result.needsTenantOnboarding === true } });
-  if (FederationLogin && (query.has("federation") || query.get("method") !== "password" && !state.sessionVerified))
+  const federationApi = createExternalIntegrationsApi(session.runtime.request);
+  if (FederationLogin && session.federation && (query.has("federation") || query.get("method") === "enterprise"))
     return <FederationLogin session={session} brandName={brandName} tenantCode={tenantCode} onSignedIn={signedIn} />;
   return state.sessionVerified && sameTenant && !signingIn ? <Navigate to="/" replace />
     : <AdminLoginPage {...loginDisplay} key={tenantCode} brandName={brandName} tenantCode={tenantCode}
+      socialLogin={session.federation ? { discover: federationApi.discoverSocialLogin,
+        start: async (code, providerId, signal) => {
+          const result = await federationApi.startSocialLogin(code, providerId, signal);
+          if (!signal.aborted) continueFederation(result);
+        } } : undefined}
+      onEnterpriseLogin={FederationLogin && session.federation ? () => navigate(`${location.pathname}?method=enterprise`) : undefined}
       onOnboarding={commerce ? () => navigate(COMMERCE_ONBOARDING_PATH) : undefined} onLogin={async input => {
       setSigningIn(true);
       try { return await session.login(input); } catch (error) { setSigningIn(false); throw error; }
@@ -239,6 +248,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
   const TenantAiPage = options.tenantAiPage;
   const AutomationPage = options.automationPage;
   const ExternalIntegrationsPage = options.externalIntegrationsPage, EnterpriseAccountPage = options.enterpriseAccountPage;
+  const FederationSettingsPage = options.federationSettingsPage;
   const CollaborationPage = options.collaborationPage;
   const commerce = options.commerce;
   const CommerceTenant = commerce?.tenantPage, CommerceOperator = commerce?.operatorPage, CommerceOnboarding = commerce?.onboardingPage;
@@ -255,6 +265,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
     ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),
     ...(EnterpriseAccountPage ? [{ path: "/settings/enterprise-login", element: <EnterpriseAccountPage /> }] : []),
+    ...(FederationSettingsPage ? [{ path: "/settings/social-login", element: <FederationSettingsPage /> }] : []),
     ...(CollaborationPage ? [{ path: `${COLLABORATION_PAGE_PATH}/*`, element: <CollaborationPage /> }] : []),
     ...(CommerceTenant ? [COMMERCE_TENANT_PATH, `${COMMERCE_TENANT_PATH}/invoices/:invoiceId`].map(path => ({ path,
       element: <SubscriptionRoute permission="rental-os:subscription:view"><CommerceTenant /></SubscriptionRoute> })) : []),

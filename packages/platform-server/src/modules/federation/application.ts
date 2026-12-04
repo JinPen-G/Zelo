@@ -2,8 +2,8 @@
  * 协议I/O不占数据库锁，提交前重核原provider版本、绑定许可及原会话，失败不降级为密码登录。 */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
-import { FederationIdSchema, FederationProviderDefinitionSchema, FederationStableIdentitySchema,
-  type FederationProviderDefinition, type FederationStableIdentity } from "@rental-os/core-contracts/federation";
+import { FederationIdSchema, FederationProviderDefinitionSchema, FederationStableIdentitySchema, isFederationSocialProvider,
+  type FederationProtocol, type FederationProviderDefinition, type FederationStableIdentity } from "@rental-os/core-contracts/federation";
 import type { FederationProviderSummary, FederationBindingSummary, FederationRevocationBoundary } from "@rental-os/platform-contracts/federation";
 import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import { assertIntegrationManagementUser, type ServiceIdentityManagement } from "../service-identities/authority";
@@ -21,8 +21,10 @@ import { FEDERATION_POLICY, lockFederationTenant, federationProvider, federation
 
 interface PrivateFlow extends FederationProtocolFlow {
   bind: null | { userId: string; sessionId: string; accessExpiresAt: number; workspaceId: string | null };
+  /** 只由原Tenant行派生；不接受客户端returnTo。旧企业流程保持/login。 */
+  tenantLoginCode?: string;
 }
-export interface FederationStartResult { providerId: string; protocol: "oidc" | "saml"; redirect: string;
+export interface FederationStartResult { providerId: string; protocol: FederationProtocol; redirect: string;
   browser: { name: string; value: string; seconds: number; secure: boolean; sameSite: "none" | "lax" } }
 const equalHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const flowId = (state: string) => {
@@ -36,7 +38,8 @@ export class FederationApplication {
     externalRevocation: "next_idp_login_or_absolute_expiry", localRecovery: "registered_maintainer_with_password_and_audit" };
   constructor(private readonly database: FederationDatabase, private readonly management: ServiceIdentityManagement<FederationTransaction>,
     private readonly principals: PlatformPrincipalAuthority<FederationTransaction>, private readonly secrets: SecretBox,
-    private readonly protocols: FederationProtocols) {}
+    private readonly protocols: FederationProtocols,
+    private readonly sessions: FederationSessionAuthority = new FederationSessionAuthority()) {}
   /** 止损可撤销发起者自己的联邦会话。复权在精确撤销提交前，避免末次检查把已授权撤销整体回滚。 */
   private withRevocation<T>(work: (tx: FederationTransaction, user: SystemUserRow, revalidate: () => Promise<void>) => Promise<T>): Promise<T> {
     return this.database.$transaction(async tx => {
@@ -58,8 +61,10 @@ export class FederationApplication {
   }
   async list() {
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
-      const rows = await tx.$queryRaw<StoredFederationProvider[]>`SELECT * FROM federation_providers WHERE tenantId=${user.tenantId} ORDER BY id LIMIT 6`;
-      if (rows.length > FEDERATION_POLICY.maxProviders) throw new Error("federation_provider_capacity");
+      const rows = await tx.$queryRaw<StoredFederationProvider[]>`SELECT * FROM federation_providers WHERE tenantId=${user.tenantId} ORDER BY id LIMIT 14`;
+      if (rows.filter(row => !isFederationSocialProvider(row.protocol)).length > FEDERATION_POLICY.maxProviders
+        || rows.filter(row => isFederationSocialProvider(row.protocol)).length > FEDERATION_POLICY.maxSocialProviders)
+        throw new Error("federation_provider_capacity");
       const items = []; for (const row of rows) items.push(await this.summary(tx, row));
       const policies = await tx.$queryRaw<StoredFederationPolicy[]>`SELECT * FROM federation_policies WHERE tenantId=${user.tenantId}`;
       return { items, policy: policies.length ? { revision: policies[0].revision, password: policies[0].passwordMode,
@@ -76,12 +81,19 @@ export class FederationApplication {
       const now = await serviceClock(tx), old = previous ? await federationProvider(tx, user.tenantId, previous.id, false) : null;
       if (old && (old.revision !== previous!.revision || old.protocol !== definition.protocol)) throw new ConflictException("联邦配置已变化或协议不能原地替换");
       if (!old) {
-        const count = await tx.$queryRaw<Array<{ count: bigint | number }>>`SELECT COUNT(*) AS count FROM federation_providers WHERE tenantId=${user.tenantId}`;
-        if (Number(count[0].count) >= FEDERATION_POLICY.maxProviders) throw new ConflictException("联邦提供方达到容量上限");
+        const rows = await tx.$queryRaw<Array<{ protocol: string }>>`SELECT protocol FROM federation_providers WHERE tenantId=${user.tenantId}`;
+        const social = isFederationSocialProvider(definition.protocol);
+        if (rows.filter(row => isFederationSocialProvider(row.protocol) === social).length
+          >= (social ? FEDERATION_POLICY.maxSocialProviders : FEDERATION_POLICY.maxProviders)) throw new ConflictException("登录提供方达到容量上限");
       } else {
-        const original = await tx.$queryRaw<Array<{ issuer: string }>>`SELECT issuer FROM federation_provider_versions
+        const original = await tx.$queryRaw<Array<{ issuer: string; configuration: unknown }>>`SELECT issuer,configuration FROM federation_provider_versions
           WHERE tenantId=${user.tenantId} AND providerId=${old.id} AND version=${old.version}`;
         if (original[0]?.issuer !== inspected.issuer) throw new ConflictException("更换发行者必须创建新提供方并重新绑定，不能转移原稳定身份");
+        if (definition.protocol !== "oidc" && definition.protocol !== "saml") {
+          const before = jsonValue<{ clientId: string; teamId?: string }>(original[0].configuration);
+          if (before.clientId !== definition.clientId || definition.protocol === "apple" && before.teamId !== definition.teamId)
+            throw new ConflictException("更换第三方应用或开发者团队须新建提供方并重新绑定账号");
+        }
       }
       const id = old?.id ?? randomUUID(), version = (old?.version ?? 0) + 1;
       const configuration = JSON.stringify(inspected.configuration), hash = requestFingerprint(inspected.configuration), expires = new Date(definition.metadataExpiresAt);
@@ -107,6 +119,14 @@ export class FederationApplication {
       const row = await federationProvider(tx, user.tenantId, id, false);
       if (row.revision !== revision) throw new ConflictException("联邦配置已变化");
       if (enabled) await federationVersion(tx, user.tenantId, id, row.version);
+      if (enabled && isFederationSocialProvider(row.protocol)) {
+        // withRevocation已持原Tenant父锁，并发启用也只能在这个计数之后提交。
+        const active = await tx.$queryRaw<Array<{ id: string; protocol: string }>>`SELECT id,protocol FROM federation_providers
+          WHERE tenantId=${user.tenantId} AND enabled=TRUE AND id<>${id}`;
+        const social = active.filter(value => isFederationSocialProvider(value.protocol));
+        if (social.length >= FEDERATION_POLICY.maxEnabledSocialProviders) throw new ConflictException("每个租户最多启用三种第三方登录");
+        if (social.some(value => value.protocol === row.protocol)) throw new ConflictException("同一种第三方登录只能启用一个应用");
+      }
       const now = await serviceClock(tx);
       await revalidate();
       await tx.$executeRaw`UPDATE federation_providers SET enabled=${enabled},revision=revision+1,updatedAt=${now} WHERE tenantId=${user.tenantId} AND id=${id}`;
@@ -130,7 +150,7 @@ export class FederationApplication {
       if (input.password === "maintainers_only") {
         const providers = await tx.$queryRaw<Array<{ id: string }>>`SELECT p.id FROM federation_providers p
           JOIN federation_provider_versions v ON v.tenantId=p.tenantId AND v.providerId=p.id AND v.version=p.version
-          WHERE p.tenantId=${user.tenantId} AND p.enabled=TRUE AND v.metadataExpiresAt>UTC_TIMESTAMP(3) LIMIT 1`;
+          WHERE p.tenantId=${user.tenantId} AND p.enabled=TRUE AND p.protocol IN ('oidc','saml') AND v.metadataExpiresAt>UTC_TIMESTAMP(3) LIMIT 1`;
         if (!providers.length) throw new ConflictException("须先启用有效企业登录，并保留明确维护者恢复入口");
       }
       const maintainers = JSON.stringify(input.recoveryUserIds), now = await serviceClock(tx);
@@ -147,25 +167,28 @@ export class FederationApplication {
       return { revision: input.revision + 1, password: input.password, recoveryUserIds: [...input.recoveryUserIds] };
     });
   }
-  async discover(tenantCode: string) {
+  async discover(tenantCode: string, social = false) {
     return this.database.$transaction(async tx => {
       const tenants = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code=${tenantCode.toLowerCase()} AND status='active'`;
       if (tenants.length !== 1) return { items: [] };
-      const items = await tx.$queryRaw<Array<{ id: string; name: string; protocol: "oidc" | "saml" }>>`
+      const rows = await tx.$queryRaw<Array<{ id: string; name: string; protocol: FederationProtocol }>>`
         SELECT p.id,p.name,p.protocol FROM federation_providers p JOIN federation_provider_versions v
         ON v.tenantId=p.tenantId AND v.providerId=p.id AND v.version=p.version
-        WHERE p.tenantId=${tenants[0].id} AND p.enabled=TRUE AND v.metadataExpiresAt>UTC_TIMESTAMP(3) ORDER BY p.id LIMIT 5`;
+        WHERE p.tenantId=${tenants[0].id} AND p.enabled=TRUE AND v.metadataExpiresAt>UTC_TIMESTAMP(3) ORDER BY p.id LIMIT 14`;
+      const items = rows.filter(row => isFederationSocialProvider(row.protocol) === social);
+      if (items.length > (social ? FEDERATION_POLICY.maxEnabledSocialProviders : FEDERATION_POLICY.maxProviders))
+        throw new Error("federation_discovery_capacity");
       return { items };
     });
   }
-  async startLogin(tenantCode: string, providerId: string): Promise<FederationStartResult> {
+  async startLogin(tenantCode: string, providerId: string, social = false): Promise<FederationStartResult> {
     FederationIdSchema.parse(providerId);
     return this.start(async tx => {
       const tenants = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code=${tenantCode.toLowerCase()} AND status='active'`;
       if (tenants.length !== 1) throw new UnauthorizedException("企业登录入口不可用");
       await lockFederationTenant(tx, tenants[0].id);
       return { tenantId: tenants[0].id, bind: null };
-    }, providerId);
+    }, providerId, social ? "social" : "enterprise");
   }
   async startBinding(providerId: string): Promise<FederationStartResult> {
     FederationIdSchema.parse(providerId);
@@ -179,12 +202,30 @@ export class FederationApplication {
         accessExpiresAt: identity.accessSession.expiresAt, workspaceId: identity.accessSession.workspaceId ?? null } };
     }, providerId);
   }
-  private async start(authorize: (tx: FederationTransaction) => Promise<{ tenantId: string; bind: PrivateFlow["bind"] }>, providerId: string) {
+  async memberProviders() {
+    return this.database.$transaction(async tx => {
+      const principal = this.principals.current(), lease = await this.principals.lock(tx, principal, principal.tenantId);
+      if (lease.user.isSaasAdmin) throw new ForbiddenException("仅租户成员可以绑定外部身份");
+      const items = await tx.$queryRaw<Array<{ id: string; name: string; protocol: FederationProtocol }>>`
+        SELECT p.id,p.name,p.protocol FROM federation_providers p JOIN federation_provider_versions v
+        ON v.tenantId=p.tenantId AND v.providerId=p.id AND v.version=p.version
+        WHERE p.tenantId=${principal.tenantId} AND p.enabled=TRUE AND v.metadataExpiresAt>UTC_TIMESTAMP(3) ORDER BY p.id LIMIT 14`;
+      await lease.revalidate();
+      return { items };
+    });
+  }
+  private async start(authorize: (tx: FederationTransaction) => Promise<{ tenantId: string; bind: PrivateFlow["bind"] }>, providerId: string,
+    loginKind?: "social" | "enterprise") {
     const id = randomUUID(), state = `${id}.${randomBytes(24).toString("base64url")}`, browser = randomBytes(32).toString("base64url");
     const stored = await this.database.$transaction(async tx => {
       const actor = await authorize(tx), provider = await federationProvider(tx, actor.tenantId, providerId), version = await federationVersion(tx, actor.tenantId, providerId, provider.version);
+      const social = isFederationSocialProvider(provider.protocol);
+      if (loginKind && (loginKind === "social") !== social) throw new ForbiddenException("第三方登录必须从对应租户专用入口发起");
+      const tenants = social ? await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM Tenant WHERE id=${actor.tenantId}` : [];
+      if (social && (tenants.length !== 1 || !/^[a-zA-Z0-9_-]{1,100}$/.test(tenants[0].code))) throw new UnauthorizedException("租户登录入口不可用");
       const now = await serviceClock(tx), expires = new Date(now.getTime() + FEDERATION_POLICY.flowSeconds * 1000);
-      const material: PrivateFlow = { state, nonce: randomBytes(32).toString("base64url"), verifier: randomBytes(48).toString("base64url"), bind: actor.bind };
+      const material: PrivateFlow = { state, nonce: randomBytes(32).toString("base64url"), verifier: randomBytes(48).toString("base64url"), bind: actor.bind,
+        ...(social ? { tenantLoginCode: tenants[0].code } : {}) };
       const encrypted = this.secrets.encrypt({ material: JSON.stringify(material) }), stateHash = hashOpaqueToken(state), browserHash = hashOpaqueToken(browser);
       await tx.$executeRaw`INSERT INTO federation_flows
         (id,tenantId,providerId,providerVersion,browserHash,stateHash,privateEncrypted,expiresAt,createdAt)
@@ -193,10 +234,11 @@ export class FederationApplication {
     });
     const redirect = await this.protocols.start(stored.version, stored.material), secure = this.protocols.origin.startsWith("https:");
     return { providerId, protocol: stored.version.protocol, redirect, browser: { name: `${secure ? "__Host-" : ""}zf-${id}`,
-      value: browser, seconds: FEDERATION_POLICY.flowSeconds, secure, sameSite: stored.version.protocol === "saml" ? "none" as const : "lax" as const } };
+      value: browser, seconds: FEDERATION_POLICY.flowSeconds, secure,
+      sameSite: stored.version.protocol === "saml" || stored.version.protocol === "apple" ? "none" as const : "lax" as const } };
   }
   browserCookie(state: string) { return `${this.protocols.origin.startsWith("https:") ? "__Host-" : ""}zf-${flowId(state)}`; }
-  async finish(providerId: string, state: string, browser: string, input: { url?: string; samlResponse?: string }) {
+  async finish(providerId: string, state: string, browser: string, input: { url?: string; samlResponse?: string; form?: Record<string, string | undefined> }) {
     FederationIdSchema.parse(providerId); const id = flowId(state);
     if (!/^[A-Za-z0-9_-]{43}$(?![\s\S])/.test(browser)) throw new UnauthorizedException("联邦浏览器状态无效");
     const loaded = await this.database.$transaction(async tx => {
@@ -222,6 +264,12 @@ export class FederationApplication {
         throw new UnauthorizedException("联邦回调不属于本次受信配置");
       await federationVersion(tx, tenantId, providerId, provider.version);
       const now = await serviceClock(tx);
+      const loginCode = loaded.material.tenantLoginCode;
+      if (isFederationSocialProvider(provider.protocol)) {
+        const tenants = await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM Tenant WHERE id=${tenantId}`;
+        if (!loginCode || tenants[0]?.code !== loginCode) throw new UnauthorizedException("租户登录入口已变化");
+      }
+      const returnPath = loginCode ? `/login/${encodeURIComponent(loginCode)}` : "/login";
       if (loaded.flow.expiresAt <= now) throw new UnauthorizedException("联邦登录流程已到期");
       const subjectHash = this.secrets.fingerprint(JSON.stringify([tenantId, providerId, identity]));
       const bindings = await tx.$queryRaw<StoredFederationBinding[]>`SELECT * FROM federation_bindings
@@ -235,7 +283,7 @@ export class FederationApplication {
         if (bind.accessExpiresAt <= now.getTime() / 1000) throw new UnauthorizedException("原绑定会话已到期");
         const sessions = await tx.authSession.findFirst({ where: { id: bind.sessionId, userId: bind.userId, audience: "operator", revokedAt: null, expiresAt: { gt: now } } });
         if (!sessions || sessions.currentWorkspaceId !== bind.workspaceId) throw new UnauthorizedException("原绑定会话已撤销或切换");
-        await new FederationSessionAuthority().assertSession(tx, sessions);
+        await this.sessions.assertSession(tx, sessions);
         await assertFederationMember(tx, tenantId, bind.userId);
         if (binding && binding.userId !== bind.userId) throw new ConflictException("外部稳定身份已绑定其他成员");
         if (binding && (!binding.enabled || binding.revokedAt)) throw new ForbiddenException("原绑定已撤销，请管理员核实后明确恢复");
@@ -249,7 +297,7 @@ export class FederationApplication {
             userId: bind.userId, revision: 1, enabled: true, createdAt: now, revokedAt: null };
         }
         await tx.$executeRaw`UPDATE federation_flows SET privateEncrypted='',ticketConsumedAt=${now} WHERE tenantId=${tenantId} AND id=${id}`;
-        return { bound: true as const, bindingId: binding.id, ticket: null };
+        return { bound: true as const, bindingId: binding.id, ticket: null, returnPath };
       }
       if (!binding || !binding.enabled || binding.revokedAt) throw new UnauthorizedException("此企业身份尚未由原账号主动绑定，请先完成原身份或邀请流程");
       await assertFederationMember(tx, tenantId, binding.userId);
@@ -257,7 +305,7 @@ export class FederationApplication {
       const written = await tx.$executeRaw`UPDATE federation_flows SET ticketHash=${ticketHash},ticketExpiresAt=${expiresAt},privateEncrypted='',
         bindingId=${binding.id},authenticatedAt=${now} WHERE tenantId=${tenantId} AND id=${id} AND ticketHash IS NULL AND ticketConsumedAt IS NULL`;
       if (written !== 1) throw new UnauthorizedException("联邦流程已完成或撤销");
-      return { bound: false as const, bindingId: binding.id, ticket };
+      return { bound: false as const, bindingId: binding.id, ticket, returnPath };
     });
   }
   async bindings(cursor: string | null = null) {
@@ -270,6 +318,18 @@ export class FederationApplication {
         createdAt: row.createdAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null }));
       return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
     }));
+  }
+  /** 只核入口归属；票据消费和当前绑定复验仍在原Auth事务内完成。 */
+  async assertTicketEntry(ticket: string, tenantCode?: string) {
+    if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("登录票据无效");
+    const hash = hashOpaqueToken(ticket);
+    const rows = await this.database.$transaction(async tx => tx.$queryRaw<Array<{ protocol: string; code: string }>>`
+      SELECT p.protocol,t.code FROM federation_flows f JOIN federation_providers p ON p.id=f.providerId AND p.tenantId=f.tenantId
+      JOIN Tenant t ON t.id=f.tenantId WHERE f.ticketHash=${hash}`);
+    if (rows.length !== 1) throw new UnauthorizedException("登录票据无效");
+    const social = isFederationSocialProvider(rows[0].protocol);
+    if (social ? !tenantCode || rows[0].code !== tenantCode : tenantCode !== undefined)
+      throw new UnauthorizedException("登录票据不属于当前租户登录入口");
   }
   async revokeBinding(id: string, revision: number) {
     FederationIdSchema.parse(id);

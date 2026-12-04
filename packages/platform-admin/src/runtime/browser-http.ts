@@ -45,15 +45,20 @@ export function createAdminHttpClient<T extends PlatformLoginResponse>({ baseURL
   type TrackedRequest = InternalAxiosRequestConfig & {
     _authRetry?: boolean; _sessionEpoch?: number; _sessionAccessToken?: string; _sessionRefreshToken?: string;
   };
+  // 这些固定入口用授权码/一次票据或原密码证明身份。其401不能证明现有会话失效。
+  const federationEntry = (url?: string) => /^\/auth\/federation\/(?:discover|start|exchange|recovery|tenant\/[a-zA-Z0-9_-]{1,100}\/(?:discover|start|exchange))$/.test(url ?? "");
   http.interceptors.request.use(config => {
     const token = session.accessToken(), tenant = session.tenant();
-    if (token) config.headers.Authorization = `Bearer ${token}`;
+    const anonymous = federationEntry(config.url);
+    if (anonymous) {
+      for (const name of ["Authorization", "x-tenant-id", "x-tenant-code", "x-workspace-id"]) config.headers.delete(name);
+    } else if (token) config.headers.Authorization = `Bearer ${token}`;
     if (!config.signal) config.signal = session.currentSessionSignal();
     const tracked = config as TrackedRequest;
     tracked._sessionEpoch = session.currentSessionEpoch();
     tracked._sessionAccessToken = token; tracked._sessionRefreshToken = session.refreshToken();
-    if (tenant?.tenantId) config.headers["x-tenant-id"] = tenant.tenantId;
-    if (tenant?.tenantCode) config.headers["x-tenant-code"] = tenant.tenantCode;
+    if (!anonymous && tenant?.tenantId) config.headers["x-tenant-id"] = tenant.tenantId;
+    if (!anonymous && tenant?.tenantCode) config.headers["x-tenant-code"] = tenant.tenantCode;
     return config;
   });
   http.interceptors.response.use(response => response, async error => {
@@ -62,6 +67,7 @@ export function createAdminHttpClient<T extends PlatformLoginResponse>({ baseURL
     const credentialsChanged = () => original?._sessionAccessToken !== session.accessToken()
       || original?._sessionRefreshToken !== session.refreshToken();
     if (stale()) return Promise.reject(error);
+    if (federationEntry(original?.url)) return Promise.reject(error);
     const authEndpoint = original?.url?.includes("/auth/login") || original?.url?.includes("/auth/refresh");
     if (error?.response?.status === 401 && original && !original._authRetry && !authEndpoint) {
       const retry = (accessToken: string) => {

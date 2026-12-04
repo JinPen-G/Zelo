@@ -13,6 +13,7 @@ import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shel
 import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admin/motion";
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
+import { FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
 import { createCrmAdmin } from "@rental-os/crm-core/admin";
 import { createRentalAdminContribution, createRentalBrowserAdminHost, createRentalNavigation,
   createRentalNavigationPresentation, createRentalShell, rentalPublicManagement,
@@ -26,6 +27,7 @@ import crm, { rental } from "virtual:crm-core-manifest";
 
 if (!rental) throw new Error("双 Core 后台缺少已核定的 Rental 清单");
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
+  federation: import.meta.env.MODE === "monorepo" || import.meta.env.VITE_FEDERATION_ENABLED === "true",
   loginDevelopment: import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === undefined
     ? import.meta.env.DEV : import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === "true" };
 type HotRuntime = { factory: typeof createRentalBrowserAdminSession; options: string;
@@ -97,6 +99,8 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
 }
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
+  ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
+    enterpriseAccountPage: EnterpriseAccountPage } : {}),
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,
   getCorePageIcon: rentalCorePageIcon, useNavigationPresentation, useCoreWorkspaces, Shell,
   loginDisplay: session.loginDisplay, management: rentalPublicManagement, publicPageContent: rentalPublicPageContent,

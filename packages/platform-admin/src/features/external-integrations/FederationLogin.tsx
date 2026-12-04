@@ -35,9 +35,9 @@ export function FederationLoginPage({ session, tenantCode, brandName, onSignedIn
     const result = await work(); if (!attempt.current.signal.aborted) onSignedIn(result); return result;
   });
   return <div className={styles.loginStage}><main className={`${styles.login} ${styles.stack}`}>
-    <h1>{brandName} · {text("企业登录", "Enterprise sign-in")}</h1><CommandError value={command.error} />
+    <h1>{brandName} · {callback ? text("登录确认", "Sign-in confirmation") : text("企业登录", "Enterprise sign-in")}</h1><CommandError value={command.error} />
     {callback === "complete" ? <><p>{text("身份提供方已返回，请完成本地登录。", "Your identity provider returned. Complete your local sign-in.")}</p>
-      <ActionButton label={text("完成登录", "Complete sign-in")} disabled={command.locked} onAction={() => signIn(() => session.federation!.exchange(attempt.current.signal))} /></>
+      <ActionButton label={text("完成登录", "Complete sign-in")} disabled={command.locked} onAction={() => signIn(() => session.federation!.exchange(attempt.current.signal, tenantCode))} /></>
       : callback === "bound" ? <><Alert type="success" title={text("外部身份已绑定到原账号", "External identity bound to your existing account")} />
         <Button onClick={() => navigate("/settings/enterprise-login", { replace: true })}>{text("返回账号", "Return to account")}</Button></>
       : recovery ? <><Alert type="info" title={text("仅限明确登记的维护者", "Registered maintainers only")}
@@ -72,13 +72,13 @@ export function EnterpriseAccountPage() {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), session = useAdminSession(), command = useExternalCommand(false);
   const permitted = session.sessionVerified && session.user && !session.user.isSaasAdmin;
   const providers = useQuery({ queryKey: ["external", runtime.currentSessionEpoch(), "my-federation"], enabled: Boolean(permitted && session.tenant?.tenantCode),
-    queryFn: () => api.discoverFederation(session.tenant!.tenantCode), retry: false, meta: { liveRefresh: false } });
+    queryFn: ({ signal }) => api.memberLoginProviders(signal), retry: false, meta: { liveRefresh: false } });
   if (!permitted) return <Result status="403" title={text("请使用本租户成员账号", "Use your tenant member account")} />;
-  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("企业登录绑定", "Enterprise sign-in binding")} /><CommandError value={command.error} />
+  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录账号绑定", "Sign-in account binding")} /><CommandError value={command.error} />
     <p>{text("绑定当前账号：", "Bind current account: ")}{session.user?.displayName ?? session.user?.id}</p>
     <p className={styles.note}>{text("继续后需在可信提供方验证本人；外部角色不改变本地权限。", "Continue to verify your identity with the trusted provider. External roles do not change your local permissions.")}</p>
     <QueryState loading={providers.isPending} error={providers.error} onRetry={() => providers.refetch()}>
-      {!providers.data?.items.length && <Alert type="info" title={text("管理员尚未启用企业登录", "Your administrator has not enabled enterprise sign-in")} />}
+      {!providers.data?.items.length && <Alert type="info" title={text("管理员尚未启用外部登录方式", "Your administrator has not enabled external sign-in")} />}
       {providers.data?.items.map(provider => <ActionButton key={provider.id} variant="secondary" disabled={command.locked}
         label={text("验证并绑定", "Verify and bind") + ` · ${provider.name} (${provider.protocol.toUpperCase()})`}
         onAction={() => command.run(() => api.startBinding(provider.id), continueFederation)} />)}

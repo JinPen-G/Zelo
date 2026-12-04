@@ -3,18 +3,20 @@
 import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
 import * as oidc from "openid-client";
 import { SAML, ValidateInResponseTo } from "@node-saml/node-saml";
-import { FederationStableIdentitySchema, type FederationStableIdentity, type FederationProviderDefinition } from "@rental-os/core-contracts/federation";
+import { FederationStableIdentitySchema, isFederationSocialProvider, type FederationProtocol,
+  type FederationStableIdentity, type FederationProviderDefinition } from "@rental-os/core-contracts/federation";
 import { IntegrationHttpTransport } from "../integrations/system-outbound";
 import { FederationSamlCache } from "./saml-cache";
 import { FEDERATION_POLICY, jsonValue, type FederationDatabase, type StoredFederationVersion } from "./store";
 import type { SecretBox } from "../../common/secret-box";
+import { FederationSocialProtocols, socialCallback, type SocialConfiguration } from "./social-protocols";
 
 export interface OidcConfiguration { protocol: "oidc"; issuer: string; clientId: string; server: oidc.ServerMetadata }
 export interface SamlConfiguration {
   protocol: "saml"; entityId: string; entryPoint: string; metadataSource: string; metadataHash: string;
   idpCertificates: string[]; spCertificate: string; previousCertificateUntil: string | null;
 }
-export type FederationConfiguration = OidcConfiguration | SamlConfiguration;
+export type FederationConfiguration = OidcConfiguration | SamlConfiguration | SocialConfiguration;
 export interface FederationProtocolFlow { state: string; nonce: string; verifier: string }
 export class FederationProtocolError extends Error {
   constructor(readonly code: "configuration_invalid" | "protocol_rejected" | "unstable_subject") { super(`federation_${code}`); }
@@ -30,12 +32,18 @@ function certificate(pem: string, expires: Date) {
 export class FederationProtocols {
   readonly origin: string;
   constructor(private readonly database: FederationDatabase, private readonly secrets: Pick<SecretBox, "encrypt" | "decrypt">,
-    private readonly transport: IntegrationHttpTransport, publicOrigin: string) {
-    const url = transport.parse(publicOrigin);
+    private readonly transport: IntegrationHttpTransport, publicOrigin: string, localBrowserOrigin?: string) {
+    const local = localBrowserOrigin === publicOrigin ? new URL(publicOrigin) : undefined;
+    if (localBrowserOrigin !== undefined && (!local || local.protocol !== "http:"
+      || !["localhost", "127.0.0.1", "[::1]"].includes(local.hostname) || local.username || local.password
+      || local.origin !== localBrowserOrigin)) throw new FederationProtocolError("configuration_invalid");
+    const url = local ?? transport.parse(publicOrigin);
     if (url.origin !== publicOrigin) throw new FederationProtocolError("configuration_invalid");
     this.origin = publicOrigin;
   }
-  callback(providerId: string, protocol: "oidc" | "saml") { return `${this.origin}/api/auth/federation/${providerId}/${protocol}/callback`; }
+  callback(providerId: string, protocol: FederationProtocol) { return isFederationSocialProvider(protocol)
+    ? socialCallback(this.origin, providerId) : `${this.origin}/api/auth/federation/${providerId}/${protocol}/callback`; }
+  private social() { return new FederationSocialProtocols(this.secrets, this.transport, this.origin); }
   entityId(providerId: string) { return `${this.origin}/api/auth/federation/${providerId}/saml/metadata`; }
   private fetcher(issuer: string): oidc.CustomFetch {
     const allowedOrigins = [new URL(issuer).origin];
@@ -66,7 +74,10 @@ export class FederationProtocols {
     try {
       const expires = new Date(input.metadataExpiresAt);
       if (!Number.isFinite(expires.getTime()) || expires.getTime() <= Date.now()
-        || expires.getTime() > Date.now() + FEDERATION_POLICY.metadataDays * 86400000) throw new Error();
+        || expires.getTime() > Date.now() + (isFederationSocialProvider(input.protocol)
+          ? FEDERATION_POLICY.socialConfigurationDays : FEDERATION_POLICY.metadataDays) * 86400000) throw new Error();
+      if (input.protocol === "google" || input.protocol === "apple" || input.protocol === "github" || input.protocol === "wechat")
+        return this.social().inspect(input);
       if (input.protocol === "oidc") {
         const issuer = await this.transport.validate(input.issuer);
         if (issuer.search || issuer.hash || issuer.href !== input.issuer) throw new Error();
@@ -154,15 +165,18 @@ export class FederationProtocols {
   async start(version: StoredFederationVersion, flow: FederationProtocolFlow): Promise<string> {
     const config = jsonValue<FederationConfiguration>(version.configuration);
     if (config.protocol === "saml") return this.saml(version, flow.state).getAuthorizeUrlAsync(flow.state, {});
+    if (config.protocol !== "oidc") return this.social().start(config, version.credentialsEncrypted, version.providerId, flow);
     const client = this.oidc(config, this.secrets.decrypt(version.credentialsEncrypted).clientSecret);
     return oidc.buildAuthorizationUrl(client, { redirect_uri: this.callback(version.providerId, "oidc"), scope: "openid",
       response_type: "code", state: flow.state, nonce: flow.nonce, code_challenge: await oidc.calculatePKCECodeChallenge(flow.verifier),
       code_challenge_method: "S256", max_age: "0", prompt: "login" }).href;
   }
   async callbackIdentity(version: StoredFederationVersion, flow: FederationProtocolFlow,
-    input: { url?: string; samlResponse?: string }): Promise<FederationStableIdentity> {
+    input: { url?: string; samlResponse?: string; form?: Record<string, string | undefined> }): Promise<FederationStableIdentity> {
     try {
       const config = jsonValue<FederationConfiguration>(version.configuration);
+      if (config.protocol !== "oidc" && config.protocol !== "saml")
+        return await this.social().identity(config, version.credentialsEncrypted, version.providerId, flow, input);
       if (config.protocol === "oidc") {
         if (!input.url || input.url.length > 16384) throw new Error();
         const current = new URL(input.url), callback = new URL(this.callback(version.providerId, "oidc"));

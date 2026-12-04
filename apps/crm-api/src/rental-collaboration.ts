@@ -16,6 +16,8 @@ import { createPlatformServiceIdentities, PlatformServiceIdentitiesModule, PLATF
 import { createPlatformWebhooks, PlatformWebhooksModule, createWebhooksOpenApi, withWebhookGuard, withWebhookHttpAccess,
   WEBHOOK_DIAGNOSTIC_OPERATIONS, type WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 import type { StaticIntegrationNetworkPolicy } from "@rental-os/platform-server/integration-http-transport";
+import { createFederationSessionBridge, createPlatformFederation, PlatformFederationModule, FederationSessionAuthority,
+  federationHttpRoute, withFederationGuard, withFederationHttpAccess, createPlatformFederationOpenApi } from "@rental-os/platform-server/federation";
 import { PlatformCoreAccess } from "@rental-os/platform-core-host";
 import { createPlatformAutomation, PlatformAutomationModule, createPlatformAutomationOpenApi,
   withPlatformAutomationHttpAccess, AUTOMATION_DIAGNOSTIC_OPERATIONS, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
@@ -50,6 +52,8 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   eventRetention?: Parameters<typeof createPlatformAutomation<Tx>>[0]["eventRetention"];
   diagnostics?: PlatformDiagnosticRecorder;
   externalHttp?: Parameters<typeof composeRentalApplication>[0]["externalHttp"];
+  externalIntegrations?: boolean;
+  federation?: { publicOrigin: string; localBrowserOrigin?: string; sessions: FederationSessionAuthority };
 }) {
   const { lock, crm: pin, rental: rentalPin } = selection(input.lock), entry = require.resolve("@rental-os/crm-core");
   const fixed = requireCorePackagePin(resolve(dirname(entry), ".."), pin, coreDeploymentHostVersions(lock));
@@ -73,13 +77,15 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     }
   };
   const host = composeRentalApplication<never, CrmPlatformHost<Tx>>({ ...input, lock, aiMode: "disabled", additionalCores: [setup],
+    authSessionExtension: input.federation?.sessions,
     receiptCommitted: (tx, receipt) => {
       if (!source) throw new Error("原结算事件参加者尚未完成装配");
       return source.committed(tx, receipt);
     },
     extendCoreHttp: current => {
-      const ordinary = withPlatformCollaborationHttpAccess(withPlatformAutomationHttpAccess(current));
-      return input.externalHttp ? withWebhookHttpAccess(withServiceIdentityHttpAccess(ordinary)) : ordinary;
+      const collaborationAccess = withPlatformCollaborationHttpAccess(withPlatformAutomationHttpAccess(current));
+      const ordinary = input.federation ? withFederationHttpAccess(collaborationAccess) : collaborationAccess;
+      return (input.externalIntegrations ?? Boolean(input.externalHttp)) ? withWebhookHttpAccess(withServiceIdentityHttpAccess(ordinary)) : ordinary;
     },
     extendRemoval: original => ({ async read(coreId) {
       const value = await original.read(coreId), blockers = [...value.blockers];
@@ -118,7 +124,9 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     automation, cores: connection.collaboration });
   // 默认worker关闭，用户沿原受权advance推进；不建立第二计时器或后台管理员。
   if (!connection.services) throw new Error("固定双Core组合缺少显式服务事实读口");
-  return { ...host, crm, automation, collaboration, ruleDefinitions: connection.ruleDefinitions,
+  const federation = input.federation ? createPlatformFederation({ database: input.database, authentication: host.rental.authSource,
+    auth: host.rental.auth, secrets: host.rental.secrets, ...input.federation }) : undefined;
+  return { ...host, crm, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
     serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority],
       operations: [...source.services.operations, ...connection.services.operations] },
       connectors: [source.services.connector, connection.services.connector] } };
@@ -130,9 +138,12 @@ export interface RentalCrmExternalIntegrationsOptions {
   diagnostics?: ConstructorParameters<typeof PlatformDiagnosticRecorder>[0]["policy"];
 }
 export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
-  options: { externalIntegrations?: RentalCrmExternalIntegrationsOptions } = {}) {
+  options: { externalIntegrations?: RentalCrmExternalIntegrationsOptions;
+    federation?: { publicOrigin: string; localBrowserOrigin?: string } } = {}) {
   const { lock, crm } = selection(value);
   const external = options.externalIntegrations;
+  const federated = options.federation;
+  const sessions = federated ? createFederationSessionBridge({ allowWorkspaceSessions: true }) : undefined;
   const diagnostics = external ? createPlatformDiagnosticsRuntime({
     operations: [...AUTOMATION_DIAGNOSTIC_OPERATIONS, ...WEBHOOK_DIAGNOSTIC_OPERATIONS], policy: external.diagnostics
   }) : undefined;
@@ -141,29 +152,35 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
   const requireServices = () => { if (!services) throw new Error("双Core服务身份尚未装配"); return services; };
   const requireWebhooks = () => { if (!webhooks) throw new Error("双CoreWebhook尚未装配"); return webhooks; };
   const receiver = new RegExp(`^${WEBHOOK_RECEIVER_PATH}/[0-9a-f-]{36}$`, "u");
-  const externalHttp = external ? { registered: (method: string, path: string) =>
-    requireServices().registered(method, path) || (method === "GET" || method === "POST") && receiver.test(path) } : undefined;
+  const externalHttp = external || federated ? { registered: (method: string, path: string) =>
+    Boolean(federated && federationHttpRoute(method, path)) || Boolean(external && (requireServices().registered(method, path)
+      || (method === "GET" || method === "POST") && receiver.test(path))) } : undefined;
   return createRentalHostModule<Host>({ lock,
-    ...(diagnostics ? { assemblyDependencies: { imports: [diagnostics.runtime], inject: [diagnostics.recorderToken] } } : {}),
-    assemble: (database, configuration, recorder?: PlatformDiagnosticRecorder) => composeRentalCrmCollaboration({ database, configuration, lock,
-      ...(external ? { diagnostics: recorder, externalHttp,
+    assemblyDependencies: { imports: [...diagnostics ? [diagnostics.runtime] : [], ...sessions ? [sessions.runtime] : []],
+      inject: [...diagnostics ? [diagnostics.recorderToken] : [], ...sessions ? [sessions.token] : []] },
+    assemble: (database, configuration, ...participants: Array<PlatformDiagnosticRecorder | FederationSessionAuthority>) =>
+      composeRentalCrmCollaboration({ database, configuration, lock, externalHttp, externalIntegrations: Boolean(external),
+      ...(federated ? { federation: { ...federated, sessions: participants[diagnostics ? 1 : 0] as FederationSessionAuthority } } : {}),
+      ...(external ? { diagnostics: participants[0] as PlatformDiagnosticRecorder,
         outbound: [{ id: "external.webhook", append: (...args) => requireWebhooks().application.outbound.append(...args) }],
         eventRetention: [{ id: "external.webhook", retain: (...args) => requireWebhooks().application.retention.retain(...args) }] } : {}) }),
-    ...(external ? { platform: {
-      commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] },
+    ...(external || federated ? { platform: {
+      ...(external ? { commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] } } : {}),
       guardProvider: { provide: "crm.external-request-guard", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => ({
         canActivate(context: ExecutionContext) {
           const request = context.switchToHttp().getRequest();
           // 与原middleware完全同源；员工路径及未登记方法不能进入服务/签名Guard。
           if (!host.platform.routesToPlatform(request)) return host.platform.guard.canActivate(context);
-          return withServiceIdentityGuard(withWebhookGuard(host.platform.guard), requireServices()).canActivate(context);
+          const guard = external ? withServiceIdentityGuard(withWebhookGuard(host.platform.guard), requireServices()) : host.platform.guard;
+          return (federated ? withFederationGuard(guard) : guard).canActivate(context);
         }
       }) }
     } } : {}),
     createPolicy: createRentalHostHttpPolicy,
     openApi: (current, policy) => {
-      const document = createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
+      const ordinary = createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
         [{ manifest: crm.manifest, contribution: createCrmOpenApi() }], { commerce: Boolean(external) })));
+      const document = federated ? createPlatformFederationOpenApi(ordinary) : ordinary;
       if (!external) return document;
       const result = createWebhooksOpenApi(createServiceIdentitiesOpenApi(document));
       for (const [core, operation, schema] of [["rental", "order.settled", RentalServiceCompletionReadSchema],
@@ -196,6 +213,11 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
               connectors: host.serviceIntegration.connectors, diagnostics: recorder, network: external!.network });
           } } }) : undefined;
       return [CrmHttpModule.registerFactory({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.crm }),
+      ...(federated ? [PlatformFederationModule.register({ imports: [assembly], provider: { provide: "crm.federation",
+        inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
+          if (!host.federation) throw new Error("双Core联邦登录缺少同宿主会话参加者");
+          return host.federation;
+        } } })] : []),
       PlatformAutomationModule.register<Tx>({ imports: [assembly], provider: { provide: "crm.automation", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.automation } }),
       PlatformCollaborationModule.register<Tx>({ imports: [assembly], provider: { provide: "crm.collaboration", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.collaboration } }),
       ...(selected && webhookModule ? [selected, webhookModule] : [])];
