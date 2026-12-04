@@ -60,9 +60,13 @@ export default defineConfig(({ mode, command }) => {
         ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · Rental 与 CRM") : html }
     }, tailwindcss(), react()],
     css: { postcss: { plugins: platform.postcss } },
-    resolve: { alias: [...source?.aliases ?? [], ...Object.entries(platform.alias).map(([find, replacement]) => ({ find, replacement }))], extensions: platform.extensions },
+    resolve: { alias: [...source?.aliases ?? [], ...Object.entries(platform.alias).map(([find, replacement]) => ({ find, replacement }))],
+      extensions: platform.extensions, dedupe: ["react", "react-dom"] },
     // 固定workspace的合同产物为CJS；开发服务器须显式预构建浏览器实际使用的出口。
-    optimizeDeps: { force: true, include: [...source?.compiled ?? [],
+    optimizeDeps: { force: true,
+      // HTML 在 serve 时才改入口；扫描器直接读原文件，须与实际单/双Core入口显式一致。
+      entries: [collaboration ? "src/rental-collaboration-main.tsx" : "src/main.tsx"],
+      include: [...source?.compiled ?? [],
       "@rental-os/core-contracts", "@rental-os/core-contracts/automation", "@rental-os/core-contracts/automation/http",
       "@rental-os/core-contracts/business-components", "@rental-os/core-contracts/business-components-http",
       "@rental-os/core-contracts/collaboration", "@rental-os/core-contracts/collaboration/http", "@rental-os/core-contracts/github-discovery",

@@ -49,8 +49,9 @@ export function coreWorkReader(source: CoreWorkSource, send: AdminRuntime["reque
     if (active.aborted || !current()) throw new DOMException("工作来源已失效", "AbortError");
     if (!source.reads.some(read => read.path === path && read.method === (options.method ?? "get")) || options.headers)
       throw new Error("工作台只能调用登记的原只读接口");
+    // 所有接点都是已登记读取，沿原凭据刷新；不能把读取中的access到期变成强制退出。
     const result = await send<T>(path, { method: options.method ?? "get", data: options.data, params: options.params,
-      signal: active, retryAuthentication: false });
+      signal: active, retryAuthentication: true });
     if (active.aborted || !current()) throw new DOMException("旧工作结果不能进入新范围", "AbortError");
     return result;
   };

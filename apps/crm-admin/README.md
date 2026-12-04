@@ -34,7 +34,9 @@ npm run dev -w @rental-os/crm-admin
 
 `CRM_PROCESS_ENV=1` 仅使用显式进程配置，不读取环境文件，并强制填写 `API_PROXY_TARGET`，适用于独占本地安装与部署。常规环境文件模式仍按上面的公共读取器办理。
 
-构建和开发沿 Vite 的 `runner` 配置加载器消费公共 `@rental-os/platform-admin/vite` TypeScript出口；原CJS环境读取器通过Node `createRequire`加载。开发服务器每次启动重新预构建实际浏览器使用的公共和CRM合同CJS出口，避免链接workspace被当作原生ESM，或同版本合同重建后仍读取旧预构建缓存。两者保持各自模块语义，无须改写公共SDK或补装构建依赖。
+构建和开发沿 Vite 的 `runner` 配置加载器消费公共 `@rental-os/platform-admin/vite` TypeScript出口；原CJS环境读取器通过Node `createRequire`加载。开发服务器每次启动重新预构建实际浏览器使用的公共和CRM合同CJS出口，避免链接workspace被当作原生ESM，或同版本合同重建后仍读取旧预构建缓存。预扫描明确选择与页面相同的单CRM／双Core入口，React及ReactDOM从宿主解析同一副本，避免只扫描原HTML的单Core入口后在浏览器加载中途更换依赖批次。两者保持各自模块语义，无须改写公共SDK或补装构建依赖。
+
+同仓 `npm run dev` 监听后端及合同输入的实际字节；重复保存事件不会重复停服，失败输入也须字节改变才重试。构建期间有后继输入时先完成后继构建，再启动API和Web，前端页面仍沿源码HMR。此入口不迁移数据库、不播种或重置账号。
 
 公共应用会静态读取服务身份、联邦、Webhook与连接器的路径常量，因此这四个正式合同子出口也须预构建；登记它们不选装对应服务或启用外部接入。
 

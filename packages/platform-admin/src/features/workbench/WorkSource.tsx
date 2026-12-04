@@ -58,14 +58,14 @@ function WorkResults({ source, query }: { source: CoreWorkSource; query: string 
         query, offset, limit, locale, canOpen: to => href(to) !== null });
       if (combined.aborted || !current()) throw new DOMException("原工作查询已失效", "AbortError");
       return validateCoreWorkResult(value, limit);
-    }, retry: false, gcTime: 0 });
+    }, retry: false, gcTime: 0, meta: { liveRefresh: false } });
   const busy = result.isPending || result.isFetching;
   // 失败时不保留旧摘要，授权变化也不能由旧页面缓存延长。
   const rows = !result.error && current() ? (result.data?.items ?? []).filter(item => href(item.to)) : [];
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   return <QueryState loading={result.isPending} error={result.error} onRetry={result.refetch}
     transitionKey={JSON.stringify([host.lifetimeKey, offset, Boolean(result.error)])}>
-    <Table rowKey="id" dataSource={rows} loading={busy} pagination={false} sorting={false}
+    <Table rowKey="id" dataSource={rows} loading={result.isPending} refreshing={result.isFetching} onRefresh={result.refetch} pagination={false} sorting={false}
       locale={{ emptyText: text(source.kind === "tasks" ? "当前范围没有待处理事项" : "没有匹配结果", source.kind === "tasks" ? "No pending work in this scope" : "No matching results") }}
       columns={[{ title: text("事项", "Item"), key: "title", render: (_, item) => <DataTableText primary={item.title} secondary={item.description} /> },
         { title: text("操作", "Action"), key: "actions", render: (_, item) => <Button disabled={busy || !href(item.to)}

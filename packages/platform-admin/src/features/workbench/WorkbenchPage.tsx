@@ -64,8 +64,8 @@ function WorkbenchContent() {
           <Select aria-label={text("工作范围", "Work scope")} value={chosen || undefined} disabled={!ids.length}
             options={[...ids.map(id => ({ value: id, label: available.find(entry => entry.coreId === id)!.coreName })),
               ...(ids.length > 1 ? [{ value: "*", label: text("跨 Core 查看", "Across Cores") }] : [])]} onChange={setSelected} />
-          {view === "search" && <><SearchField label={text("搜索关键词", "Search keywords")} maxLength={160}
-            placeholder={text("搜索已接入的业务记录", "Search connected records")} value={input} onValueChange={setInput} />
+          {view === "search" && <><SearchField label={text("搜索关键词", "Search keywords")}
+            placeholder={text("搜索已接入的业务记录", "Search connected records")} value={input} onValueChange={value => setInput(value.slice(0, 160))} />
             <Button htmlType="submit" type="primary" disabled={!input.trim() || !visible.length}>{text("搜索", "Search")}</Button></>}
         </ListFilterBar></form>
         {view === "search" && !query ? <Empty description={text("输入关键词，查询当前获权的业务记录", "Enter keywords to search records you can access")} />
