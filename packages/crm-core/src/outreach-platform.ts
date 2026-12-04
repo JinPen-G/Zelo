@@ -10,7 +10,7 @@ import type { CrmOutreachDeliveryRequest } from "./outreach-delivery-service";
 import type { CrmOutreachTemplateAccess, CrmOutreachTemplateRequest } from "./outreach-template-service";
 const automaticPermissions = ["crm:outreach:approve", "crm:outreach:send", "crm:outreach-template:use"];
 
-export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(input: { principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx> }) {
+export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(input: { principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; access: PlatformCoreAccess<Tx> }) {
   return { async authorize(tx: Tx, request: CrmOutreachRequest): Promise<CrmOutreachAccess> {
     if (request.principal.audience !== "operator" || request.templateAuthorization || !["read", "prepare", "approve", "cancel"].includes(request.action)
       || !["business", "original_receipt"].includes(request.purpose) || request.purpose === "original_receipt" && request.action !== "read")
@@ -39,6 +39,7 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
     const deliveryRecordsAvailable = isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.38" });
     const authorizationsAvailable = isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.39" });
     return { tenantId: initial.user.tenantId, userId: initial.user.id, deliveryRecordsAvailable, authorizationsAvailable,
+      persistentOutreachAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       automaticApprovalAllowed: initial.automaticApprovalAllowed, revalidate: async () => {
       if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "触达释放或提交前的当前授权已变化");
     } };
@@ -73,6 +74,7 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
     const initial = await observe();
     return { tenantId: initial.user.tenantId, userId: initial.user.id, deliveryRecordsAvailable: true,
       authorizationsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.39" }),
+      persistentOutreachAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       automaticApprovalAllowed: initial.automaticApprovalAllowed, revalidate: async () => {
       if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "原外发提交或释放前的当前授权已变化");
     } };
@@ -101,10 +103,11 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
       if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.39" }))
         throw new CrmError("denied", "当前CRM数据未提供有界模板授权");
       const automaticApprovalAllowed = automaticPermissions.every(code => user.permissions.includes(code));
-      return { user, automaticApprovalAllowed, signature: requestFingerprint([user.id, user.tenantId, user.dataScope, required, explicit, binding, automaticApprovalAllowed]) };
+      return { user, binding, automaticApprovalAllowed, signature: requestFingerprint([user.id, user.tenantId, user.dataScope, required, explicit, binding, automaticApprovalAllowed]) };
     };
     const initial = await observe();
     return { tenantId: initial.user.tenantId, userId: initial.user.id, deliveryRecordsAvailable: true, authorizationsAvailable: true,
+      persistentOutreachAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       automaticApprovalAllowed: initial.automaticApprovalAllowed, revalidate: async () => {
         if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "模板提交或释放前的当前授权已变化");
       } };

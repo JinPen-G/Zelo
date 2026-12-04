@@ -21,6 +21,7 @@ import { createPlatformAutomation } from "@rental-os/platform-server/automation"
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { isDeepStrictEqual } from "node:util";
 import { Logger } from "@nestjs/common";
+import { CrmOutreachWorker } from "./outreach-worker";
 import { requireCrmDeploymentPackage } from "./deployment-package";
 import { selectCrmDeployment } from "./configuration";
 import { composeSelectedAutomationParticipants } from "./automation-participants";
@@ -32,7 +33,7 @@ export type CrmCorePackageOptions = Pick<
 
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
-  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false) {
+  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false, outreachWorkerConfigured = false) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
   const platformPlan = createPublicPlatformDataPlan();
@@ -43,6 +44,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   let bindings: ReturnType<typeof composePlatformCoreBindings<PublicDatabaseTransaction>>;
   let automation: ReturnType<typeof createPlatformAutomation<PublicDatabaseTransaction>>;
+  let outreachWorker: CrmOutreachWorker | undefined;
   const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan,
       cores: [{ coreId: manifest.id, data: manifest.data,
@@ -60,6 +62,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
       if (!automation) throw new Error("CRM公共自动化装配尚未完成"); return automation.handoff;
     },
     automationWorkerState: () => automation?.worker.state ?? "disabled",
+    outreachWorkerState: () => outreachWorker?.state ?? "disabled",
     reminderWorkerConfigured,
     attachmentAssets: tx => tx.fileAsset,
     pendingCustomerUploads: async (tx, tenantId, customerIds) => Boolean(customerIds.length && await tx.fileAsset.findFirst({
@@ -90,6 +93,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     cores: composeSelectedAutomationParticipants([manifest], [crm.automation.cores]),
     eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention],
     worker: { enabled: automationWorkerConfigured, intervalMs: 5000, onError: code => automationLog.warn(code) } });
+  outreachWorker = new CrmOutreachWorker(crm.outreachRuns, outreachWorkerConfigured);
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。
   const application: CoreHostHttpApplication = {
     management: {
@@ -116,7 +120,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files,
     execution: crm.importExecution, workerConfigured: importWorkerConfigured });
   const exports = createCrmExportRuntime<PublicDatabaseTransaction>({ jobs: crm.exportJobs, files });
-  return { crm: { ...crm, attachments, imports, exports }, automation, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
+  return { crm: { ...crm, attachments, imports, exports }, automation, outreachWorker, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()
   }) };

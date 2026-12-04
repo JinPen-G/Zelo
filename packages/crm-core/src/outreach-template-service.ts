@@ -69,7 +69,8 @@ export function matchesCrmOutreachTemplate(intent: CrmOutreachIntent, value: Crm
 
 export class CrmOutreachTemplateService {
   constructor(private readonly execution: CrmOutreachTemplateExecution, private readonly clock: () => Date = () => new Date(),
-    private readonly id: () => string = randomUUID) {}
+    private readonly id: () => string = randomUUID,
+    private readonly persistentConsumer: () => "unavailable" | "disabled" | "stopped" | "running" = () => "unavailable") {}
   preview(principal: CorePrincipal, customerId: string, input: unknown) {
     const command = PreviewCrmOutreachTemplateSchema.parse(input);
     return this.run(principal, { customerId, contactId: command.contactId }, "create", async store => {
@@ -91,11 +92,12 @@ export class CrmOutreachTemplateService {
   }
   read(principal: CorePrincipal, customerId: string, authorizationId: string, input: unknown) {
     const scope = this.scope(customerId, input); CrmIdSchema.parse(authorizationId);
-    return this.run(principal, scope, "read", async store => {
+    return this.run(principal, scope, "read", async (store, access) => {
       const context = await store.outreach.context(), authorization = await this.requireAuthorization(store, authorizationId);
       const consumedIntents = await store.consumedIntents(authorization.id);
       return CrmOutreachTemplateDetailSchema.parse({ authorization, message: renderCrmOutreachTemplate(authorization.definition), consumedIntents,
-        eligibility: await this.eligibility(store, context, authorization, consumedIntents), persistentConsumer: "unavailable" });
+        eligibility: await this.eligibility(store, context, authorization, consumedIntents),
+        persistentConsumer: access.persistentOutreachAvailable ? this.persistentConsumer() : "unavailable" });
     }, "original_receipt");
   }
   create(principal: CorePrincipal, customerId: string, input: unknown) {

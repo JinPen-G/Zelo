@@ -12,6 +12,7 @@ import { CrmOutreachControlsSchema, CrmOutreachControlsReceiptSchema, CrmOutreac
 import { crmDefaultOutreachControls, type CrmOutreachDeliveryExecution, type CrmOutreachDeliveryRequest, type CrmOutreachDeliveryStore,
   type CrmStoredOutreachControlsReceipt, type CrmStoredOutreachDeliveryReceipt } from "./outreach-delivery-service";
 import { assertCrmOutreachTemplateDelivery } from "./outreach-template-observation";
+import { assertCrmOutreachRunDispatch } from "./outreach-run-observation";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export interface CrmOutreachDeliveryAudit { actorId: string; targetId: string; operationId: string; revision: number; fingerprint: string; state: string }
@@ -101,6 +102,7 @@ class MysqlCrmOutreachDeliveryStore<Tx extends CoreHostSqlTransaction> implement
       if (!this.access.authorizationsAvailable) throw new CrmError("denied", "当前绑定未提供原模板授权");
       await assertCrmOutreachTemplateDelivery(this.tx, this.access.tenantId, this.access.userId, intent, now);
     }
+    if (this.access.persistentOutreachAvailable) await assertCrmOutreachRunDispatch(this.tx, this.access.tenantId, intent, now);
     // controls/CRM设置行锁由执行器持有；计数与INSERT共用同一观察，规则和负责人不分账。
     // 已确认受理按原发生时间进入滚动窗口；未核定围栏/unknown一直占用，不能靠跨日消失。
     const [count] = await this.tx.$queryRaw<Array<{ tenantCount: bigint | number; destinationCount: bigint | number | null }>>`SELECT COUNT(*) AS tenantCount,

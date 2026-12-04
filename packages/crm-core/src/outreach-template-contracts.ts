@@ -79,8 +79,8 @@ export const CrmOutreachTemplatePreviewSchema = z.object({
 }).strict();
 export const CrmOutreachTemplateDetailSchema = z.object({ authorization: CrmOutreachTemplateSchema, message: CrmOutreachMessageSchema,
   consumedIntents: z.number().int().min(0).max(100), eligibility: z.enum(["eligible", "draft", "revoked", "expired", "relationship_changed", "contact_not_allowed", "quota_exhausted"]),
-  /** 模板准备和批准已实现；持续业务消费必须由实际参加者另行装配，不能据此宣称worker已运行。 */
-  persistentConsumer: z.literal("unavailable")
+  /** 返回宿主实际选装和运行状态，不能把已准备模板当成后台已经运行。 */
+  persistentConsumer: z.enum(["unavailable", "disabled", "stopped", "running"])
 }).strict();
 export const CRM_OUTREACH_TEMPLATE_PERMISSIONS = [
   { resource: "outreach-template", action: "read", name: "读取本人关系的固定触达模板和授权" },

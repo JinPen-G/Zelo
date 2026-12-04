@@ -56,7 +56,7 @@ export function createMysqlCrmCustomerArchiveExecution<Tx extends PlatformCoreTr
         if (value.mergedIntoId) throw new CrmError("state_conflict", "已并入标识不能归档或取消归档，请进入当前获权主客户");
         return value;
       },
-      async dependencies(id, now) { await requireCrmCustomerArchiveDependencies(tx, tenantId, id, now, input.pendingRecordUploads, lease.outreachIntentsAvailable, lease.outreachDeliveryAvailable); observed.add(id); },
+      async dependencies(id, now) { await requireCrmCustomerArchiveDependencies(tx, tenantId, id, now, input.pendingRecordUploads, lease.outreachIntentsAvailable, lease.outreachDeliveryAvailable, lease.outreachRunsAvailable); observed.add(id); },
       async qualifyOwner(id) { owners.set(id, await owner(id)); },
       async setArchived(previous, inputValue, inputEvent) {
         const next = CrmCustomerSchema.parse(inputValue), event = CrmCustomerArchiveEventSchema.parse(inputEvent);

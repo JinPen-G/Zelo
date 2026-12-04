@@ -14,7 +14,7 @@ import type { z } from "zod";
 
 export interface CrmOutreachScope { customerId: string; contactId?: string }
 export interface CrmOutreachAccess { tenantId: string; userId: string; deliveryRecordsAvailable?: boolean;
-  authorizationsAvailable?: boolean; automaticApprovalAllowed?: boolean; revalidate(): Promise<void> }
+  authorizationsAvailable?: boolean; persistentOutreachAvailable?: boolean; automaticApprovalAllowed?: boolean; revalidate(): Promise<void> }
 export interface CrmOutreachRequest {
   principal: CorePrincipal; scope: CrmOutreachScope; action: "read" | "prepare" | "approve" | "cancel";
   purpose: "business" | "original_receipt";

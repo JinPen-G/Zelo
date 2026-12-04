@@ -27,6 +27,8 @@ import { CrmOutreachDeliveryService, type CrmOutreachChannel } from "./outreach-
 import { createMysqlCrmOutreachDelivery } from "./outreach-delivery-mysql";
 import { CrmOutreachTemplateService } from "./outreach-template-service";
 import { createMysqlCrmOutreachTemplates } from "./outreach-template-mysql";
+import { CrmOutreachRunService } from "./outreach-run-service";
+export { CrmOutreachRunService } from "./outreach-run-service";
 export { createCrmSmtpOutreachChannel } from "./outreach-smtp";
 export type { CrmOutreachChannel } from "./outreach-delivery-service";
 import { createMysqlCrmContactExecution } from "./contact-mysql";
@@ -89,6 +91,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   outreach: CrmOutreachService;
   outreachDelivery: CrmOutreachDeliveryService<Tx>;
   outreachTemplates: CrmOutreachTemplateService;
+  outreachRuns: CrmOutreachRunService<Tx>;
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -141,6 +144,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   timelineParticipants?: Parameters<typeof createCrmTimelineAuthority<Tx>>[0]["participants"];
   reminderWorkerConfigured?: boolean;
   outreachChannel?: CrmOutreachChannel<Tx>;
+  outreachWorkerState?: () => "disabled" | "stopped" | "running";
   automationManifest?: CoreManifest;
   automationHandoff?: () => AutomationEventHandoff<Tx>;
   automationWorkerState?: () => "disabled" | "stopped" | "running";
@@ -395,8 +399,9 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     audit: (tx, tenantId, { actorId, fingerprint, result }) => input.audit.recordCoreBusinessReceipt(tx, {
       tenantId, userId: actorId, coreId: CRM_CORE_ID, targetType: "crm-outreach-template", targetId: result.authorizationId,
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
-    }) }));
-  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+    }) }), undefined, undefined, () => input.outreachWorkerState?.() ?? "disabled");
+  const outreachRuns = new CrmOutreachRunService({ ...input, principals, access, channel: input.outreachChannel, workerState: input.outreachWorkerState });
+  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

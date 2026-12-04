@@ -25,13 +25,14 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
   const importWorkerConfigured = process.env.CRM_IMPORT_WORKER_ENABLED === "true";
   const automationWorkerConfigured = process.env.CRM_AUTOMATION_WORKER_ENABLED === "true";
   const outreachSmtpConfigured = process.env.CRM_OUTREACH_SMTP_ENABLED === "true";
+  const outreachWorkerConfigured = process.env.CRM_OUTREACH_WORKER_ENABLED === "true";
   const assembledToken = Symbol("crm.host-assembly");
   type Assembly = ReturnType<typeof composeCrmApplication>;
   @Module({ imports: [PlatformDatabaseModule, ConfigModule], providers: [{
     provide: assembledToken, inject: [PlatformDatabaseClient, ConfigService, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, config: ConfigService, modules: ModuleRef) => composeCrmApplication(database, lock, {
       storageDirectory: config.get<string>("CORE_PACKAGE_STORAGE_ROOT")
-    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured)
+    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured)
   }], exports: [assembledToken] })
   class CrmDependenciesModule {}
   const coreModule = CoreHostModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],
@@ -44,7 +45,7 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
     useFactory: (database: PlatformDatabaseClient, permissions: CoreHostPermissionStartup, assembly: Assembly) =>
       new CrmApplicationLifecycle(database, permissions, reminderWorkerConfigured
         ? new CrmTaskReminderWorker(assembly.crm.reminderGeneration) : undefined,
-        importWorkerConfigured ? new CrmImportWorker(assembly.crm.imports) : undefined, assembly.automation.worker)
+        importWorkerConfigured ? new CrmImportWorker(assembly.crm.imports) : undefined, assembly.automation.worker, assembly.outreachWorker)
   }], exports: [CrmApplicationLifecycle] })
   class CrmLifecycleModule {}
   const businessModule = CrmHttpModule.registerFactory({ imports: [CrmDependenciesModule], inject: [assembledToken],

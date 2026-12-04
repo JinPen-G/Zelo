@@ -4,8 +4,8 @@ import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-va
 export { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 
 export const CRM_CORE_ID = "crm";
-export const CRM_CORE_VERSION = "0.1.44";
-export const CRM_DATA_VERSION = "0.1.39";
+export const CRM_CORE_VERSION = "0.1.45";
+export const CRM_DATA_VERSION = "0.1.40";
 export const CRM_DATA_READABLE = Object.freeze({ minInclusive: "0.1.0", maxExclusive: "0.2.0" });
 export const CrmTimeZoneSchema = z.string().min(1).max(80).refine(value => {
   try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; }
@@ -103,3 +103,4 @@ export * from "./automation-contracts";
 export * from "./outreach-contracts";
 export * from "./outreach-delivery-contracts";
 export * from "./outreach-template-contracts";
+export * from "./outreach-run-contracts";

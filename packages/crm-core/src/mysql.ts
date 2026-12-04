@@ -327,7 +327,8 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     unfinishedImports: number | bigint; unknownImportRows: number | bigint;
     exportJobs: number | bigint; exportOperations: number | bigint; unfinishedExports: number | bigint; unknownExports: number | bigint;
     mergePreviews: number | bigint; mergeOperations: number | bigint; mergeResults: number | bigint; mergePointMappings: number | bigint; customerArchives: number | bigint;
-    outreachTemplates: number | bigint; outreachTemplateVersions: number | bigint; outreachTemplateOperations: number | bigint; outreachTemplateUses: number | bigint }>>(sql`
+    outreachTemplates: number | bigint; outreachTemplateVersions: number | bigint; outreachTemplateOperations: number | bigint; outreachTemplateUses: number | bigint;
+    outreachRuns: number | bigint; outreachRunSteps: number | bigint; outreachRunVersions: number | bigint; outreachRunOperations: number | bigint; unfinishedOutreachRuns: number | bigint; unknownOutreachRuns: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
       (SELECT COUNT(*) FROM crm_followup_tasks ${where}) AS tasks,
@@ -406,7 +407,13 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_outreach_templates ${where}) AS outreachTemplates,
       (SELECT COUNT(*) FROM crm_outreach_template_versions ${where}) AS outreachTemplateVersions,
       (SELECT COUNT(*) FROM crm_outreach_template_operations ${where}) AS outreachTemplateOperations,
-      (SELECT COUNT(*) FROM crm_outreach_template_uses ${where}) AS outreachTemplateUses`);
+      (SELECT COUNT(*) FROM crm_outreach_template_uses ${where}) AS outreachTemplateUses,
+      (SELECT COUNT(*) FROM crm_outreach_runs ${where}) AS outreachRuns,
+      (SELECT COUNT(*) FROM crm_outreach_run_steps ${where}) AS outreachRunSteps,
+      (SELECT COUNT(*) FROM crm_outreach_run_versions ${where}) AS outreachRunVersions,
+      (SELECT COUNT(*) FROM crm_outreach_run_operations ${where}) AS outreachRunOperations,
+      (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state IN ('running','waiting_approval','paused','requires_review')) AS unfinishedOutreachRuns,
+      (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state='requires_review') AS unknownOutreachRuns`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
   if (Object.values(business[0]).some(count => count > 0))
     blockers.push({ kind: "history", code: "crm_business_retained", message: "存在客户、联系人关系或服务跟进的原数据，须保留受权读取实现" });
@@ -414,6 +421,8 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (business[0].unknownImportRows > 0) blockers.push({ kind: "unknown", code: "crm_import_unresolved", message: "存在处理中或未知导入行，不能证明原领域操作已核定" });
   if (business[0].unfinishedExports > 0) blockers.push({ kind: "job", code: "crm_export_unfinished", message: "存在未结束的原导出任务，须保留停止与原文件核对实现" });
   if (business[0].unknownExports > 0) blockers.push({ kind: "unknown", code: "crm_export_unresolved", message: "存在已派发且尚未核定的导出文件，不能据取消或过期判定未上传" });
+  if (business[0].unfinishedOutreachRuns > 0) blockers.push({ kind: "job", code: "crm_outreach_run_unfinished", message: "存在未结束的有限触达委托，须保留持久停止及原步骤核对" });
+  if (business[0].unknownOutreachRuns > 0) blockers.push({ kind: "unknown", code: "crm_outreach_run_unresolved", message: "有限触达仍有原派发待核对，不能按租约或停用推定未发送" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id

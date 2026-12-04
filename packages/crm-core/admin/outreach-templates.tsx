@@ -230,7 +230,12 @@ function TemplateDetail({ scope, authorizationId }: { scope: Scope; authorizatio
   return <RecordDetailLayout title={text("触达模板与授权", "Outreach template and authorization")} header={<></>}
     onBack={() => host.navigate(resolveCorePageLocation(host.pages, { coreId: CRM_CORE_ID, pageId: listId, params }))}>
     <Form form={form} layout="vertical" {...editor.formProps}><CorePage actions={[
-      { id: "back", kind: "navigate", slot: "navigation", label: text("固定触达模板", "Fixed outreach templates"), to: { coreId: CRM_CORE_ID, pageId: listId, params } }
+      { id: "back", kind: "navigate", slot: "navigation", label: text("固定触达模板", "Fixed outreach templates"), to: { coreId: CRM_CORE_ID, pageId: listId, params } },
+      ...(host.canAccess(CRM_CORE_ID, [{ resource: "outreach-run", action: "read" }]) ? [{ id: "runs", kind: "navigate" as const, slot: "navigation" as const,
+        label: text("有限触达委托", "Bounded outreach delegations"), to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-runs" : "customer-outreach-runs", params } }] : []),
+      ...(authorization?.state === "published" && ready && query.data?.persistentConsumer !== "unavailable" && query.data?.eligibility === "eligible"
+        && host.canAccess(CRM_CORE_ID, [{ resource: "outreach-run", action: "schedule" }]) ? [{ id: "schedule", kind: "navigate" as const,
+          label: text("安排有限触达", "Schedule bounded outreach"), to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-schedule" : "customer-outreach-schedule", params: { ...scope, authorizationId } } }] : [])
     ]}>
       <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={operation.busy || editor.busy} />
       <TemplateFeedback operation={operation} />
@@ -251,8 +256,10 @@ function TemplateDetail({ scope, authorizationId }: { scope: Scope; authorizatio
             ...(authorization.publication ? [{ key: "publication", label: text("原发布原因", "Original publication reason"), value: authorization.publication.reason }] : []),
             ...(authorization.revocation ? [{ key: "revocation", label: text("原撤回原因", "Original revocation reason"), value: authorization.revocation.reason }] : [])
           ]} />
-          <Alert type="info" title={text("持续触达计划尚未接入", "Persistent outreach plans are not connected")}
-            description={text("本授权可准备固定触达意图；自动模式按原授权批准。派发仍核当前资格、总停发、安静时段及共享频控。", "This authorization prepares fixed intents and approves automatic mode within its bounds. Dispatch still checks current eligibility and shared controls.")} />
+          <Alert type="info" title={query.data.persistentConsumer === "running" ? text("有限触达消费正在运行", "Bounded outreach consumer is running")
+            : query.data.persistentConsumer === "unavailable" ? text("当前数据未提供有限触达", "Bounded outreach unavailable on current data")
+              : query.data.persistentConsumer === "disabled" ? text("有限触达消费未选装", "Bounded outreach consumer is disabled") : text("有限触达消费已停止", "Bounded outreach consumer is stopped")}
+            description={text("可明确安排原模板的有限次数排期；派发仍核当前资格、总停发、安静时段及共享频控。真实回复、退订和规则/Agent接入仍未完成。", "Explicitly schedule bounded occurrences under this template. Dispatch checks current eligibility and shared controls. Verified replies, unsubscribe and rule/Agent integration remain incomplete.")} />
           {!mode && <RecordDetailStack>
             {authorization.state === "draft" && operation.can("publish") && <Button disabled={operation.busy} onClick={() => { setMode("publish"); form.resetFields(); editor.markClean(); }}>{text("发布固定授权", "Publish fixed authorization")}</Button>}
             {authorization.state !== "revoked" && operation.can("revoke") && <Button danger disabled={operation.busy} onClick={() => { setMode("revoke"); form.resetFields(); editor.markClean(); }}>{text("撤回原授权", "Revoke authorization")}</Button>}
