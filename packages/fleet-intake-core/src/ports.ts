@@ -5,11 +5,12 @@ import type { FleetFrozenFile, QuoteFilePurpose } from "./delivery";
 import type { EquipmentQuery, EquipmentRecord } from "./equipment";
 import type { FleetGroup, FleetGroupKind } from "./groups";
 import type { VehicleCid } from "./cids";
+import type { SimCarrierSnapshot, SimRecord } from "./sims";
 
 export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review" | "quote:deliver"
   | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage"
   | "equipment:read" | "equipment:manage" | "group:read" | "group:import" | "group:reserve" | "cid:read" | "cid:manage"
-  | "intake:read" | "intake:write";
+  | "intake:read" | "intake:write" | "sim:read" | "sim:manage" | "activation:write";
 export interface FleetAccess { tenantId: string; actor: FleetActor; profile: FleetMemberProfile; requireNewBusiness(): Promise<void> }
 export interface FleetExecutionRequest {
   principal: CorePrincipal; permission: FleetPermission; mutation: boolean; purpose: "business" | "original_receipt";
@@ -38,6 +39,12 @@ export interface FleetRepository {
   intakeSimAssignment(number: string): Promise<IntakeSimAssignment | null>;
   syncIntakeSimGroup(assignment: IntakeSimAssignment, groupName: string, actorId: string, at: string): Promise<void>;
   intakeQuotes(query: PageQuery): Promise<{ rows: QuoteRecord[]; total: number }>;
+  sim(number: string): Promise<SimRecord | null>;
+  sims(query: PageQuery): Promise<{ rows: Array<SimRecord & { carrierCheck: import("./sims").CarrierCheck }>; total: number }>;
+  simCarrier(record: SimRecord): Promise<SimCarrierSnapshot | null>;
+  assertSimCidAvailable(number: string, cid: string): Promise<void>;
+  assertSimCardAvailable(number: string, iccid: string, previousCard: string | null): Promise<void>;
+  putSim(record: SimRecord, previous: SimRecord | null, actorId: string, action: string, at: string): Promise<void>;
   customer(id: string): Promise<CustomerRecord | null>;
   customers(query: PageQuery): Promise<{ rows: CustomerRecord[]; total: number }>;
   putCustomer(record: CustomerRecord, expected: number | null): Promise<void>;

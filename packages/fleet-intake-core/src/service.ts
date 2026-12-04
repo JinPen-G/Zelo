@@ -16,12 +16,15 @@ import { fleetGroupIdentity, fleetGroupRecord, importedFleetGroups, ImportFleetG
   ReleaseFleetGroupSchema, ReserveFleetGroupSchema } from "./groups";
 import { ChangeVehicleCidSchema, changeCidAssignment, cidKey, ImportVehicleCidsSchema, vehicleCidRecord } from "./cids";
 import { intakeCaseProjection, intakeDetails, intakeGroup, recordIntake, SaveIntakeSchema } from "./intake";
+import { ChangeSimSchema, RecordActivationSchema, releaseSimRecord, requireReadyCarrier, saveSimRecord, simCarrierCheck, SimRecordSchema } from "./sims";
+import { parseDate } from "./contract-period";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
   save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver",
   save_equipment: "equipment:manage", import_groups: "group:import", reserve_group: "group:reserve", release_group: "group:reserve",
-  import_cids: "cid:manage", change_cid: "cid:manage", record_intake: "intake:write"
+  import_cids: "cid:manage", change_cid: "cid:manage", record_intake: "intake:write", change_sim: "sim:manage",
+  record_activation: "activation:write"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -244,6 +247,86 @@ export class FleetIntakeService {
       if (sim && sim.groupName !== details.groupName) await store.syncIntakeSimGroup(sim, details.groupName, access.actor.memberId, now);
       await store.putQuote(changed, parsed.expected);
       return resultOfQuote(changed);
+    });
+  }
+
+  listSims(principal: CorePrincipal, input: unknown = {}) {
+    const parsed = PageQuerySchema.parse(input);
+    return this.run(principal, "sim:read", false, store => store.sims(parsed));
+  }
+
+  changeSim(principal: CorePrincipal, input: unknown) {
+    const parsed = ChangeSimSchema.parse(input);
+    return this.change(principal, "change_sim", parsed, async (store, access, now) => {
+      if (parsed.action === "reserve" && access.actor.role !== "activation")
+        throw new FleetIntakeError("denied", "請以開通行政帳號為案件預留門號。");
+      const previous = await store.sim(parsed.number);
+      if (!previous && parsed.action !== "save") throw new FleetIntakeError("not_found", "找不到門號。");
+      assertRevision(previous?.revision ?? null, parsed.expected);
+      let result;
+      if (parsed.action === "save") {
+        result = saveSimRecord(parsed, previous);
+        const record = result.record;
+        if (record.iccid) await store.assertSimCardAvailable(record.number, record.iccid, previous?.iccid ?? null);
+        if (record.cid) {
+          record.cid = (await store.cid(cidKey(record.cid)))?.cid ?? record.cid;
+          await store.assertSimCidAvailable(record.number, record.cid);
+        }
+        if (record.state === "available") requireReadyCarrier(simCarrierCheck(record, await store.simCarrier(record)));
+      } else {
+        if (!previous) throw new FleetIntakeError("not_found", "找不到門號。");
+        if (parsed.action === "reserve") {
+          const quote = await store.quote(parsed.caseNumber), order = quote?.delivery?.orderNumbers;
+          if (!quote || !order?.deviceCid || Object.hasOwn(quote.delivery ?? {}, "activation"))
+            throw new FleetIntakeError("conflict", "案件須已由業助交接 CID，且尚未開通。");
+          assertRevision(quote.revision, parsed.caseExpected);
+          if (previous.state !== "available" || !previous.iccid) throw new FleetIntakeError("conflict", "此門號目前無法配發。");
+          requireReadyCarrier(simCarrierCheck(previous, await store.simCarrier(previous)));
+          if (await store.intakeSimAssignment(quote.number)) throw new FleetIntakeError("conflict", "此案件已有預留門號。");
+          await store.assertSimCidAvailable(previous.number, order.deviceCid);
+          result = { record: SimRecordSchema.parse({ ...previous, state: "reserved", caseNumber: quote.number, cid: order.deviceCid,
+            groupName: order.groupName, customer: quote.snapshot.values.customer, revision: nextRevision(previous.revision) }), label: "預留給案件" };
+        } else {
+          result = releaseSimRecord(previous, parsed.action);
+        }
+      }
+      await store.putSim(result.record, previous, access.actor.memberId, result.label, now);
+      return { kind: "sim", simNumber: result.record.number, revision: result.record.revision };
+    });
+  }
+
+  recordActivation(principal: CorePrincipal, input: unknown) {
+    const parsed = RecordActivationSchema.parse(input);
+    return this.change(principal, "record_activation", parsed, async (store, access, now) => {
+      if (access.actor.role !== "activation") throw new FleetIntakeError("denied", "須以開通行政帳號登記。");
+      const current = await store.quote(parsed.number);
+      const order = current?.delivery?.orderNumbers;
+      if (!current || !order) throw new FleetIntakeError("not_found", "找不到已完成業助交接的案件。");
+      assertRevision(current.revision, parsed.expected);
+      parseDate(parsed.contractStart);
+      const previous = current.delivery?.activation;
+      if (previous?.contractStart) throw new FleetIntakeError("conflict", "此案件已登記開通。");
+      if (!previous) {
+        if (!order.groupName?.trim()) throw new FleetIntakeError("conflict", "請由業助先登記客戶群組。");
+        const assignment = await store.intakeSimAssignment(current.number);
+        if (!assignment && (order.caseType === "首購" || order.caseType === "增購"))
+          throw new FleetIntakeError("conflict", "請先從門號管理選擇可用門號。");
+        if (assignment) {
+          const sim = await store.sim(assignment.number);
+          if (!sim || sim.caseNumber !== current.number || sim.number !== parsed.simNumber || sim.revision !== parsed.simExpected
+            || sim.state !== "reserved" || !sim.cid || cidKey(sim.cid) !== cidKey(order.deviceCid))
+            throw new FleetIntakeError("conflict", "門號或 CID 已變更，請重新開啟案件確認。");
+          requireReadyCarrier(simCarrierCheck(sim, await store.simCarrier(sim)));
+          await store.putSim({ ...sim, state: "inUse", revision: nextRevision(sim.revision) }, sim, access.actor.memberId, "開通使用", now);
+        } else if (parsed.simNumber) throw new FleetIntakeError("conflict", "門號預留已取消，請重新確認。");
+      }
+      const activation = { ...(previous ?? { account: order.groupName.trim(), time: now, recordedBy: access.actor.name }),
+        contractStart: parsed.contractStart };
+      const record: QuoteRecord = { ...current, revision: nextRevision(current.revision), updatedAt: now,
+        delivery: { ...current.delivery, activation }, history: [...current.history, { version: current.version, time: now,
+          reviewer: access.actor.name, label: previous ? "已補登合約開始日" : "已開通系統帳號" }] };
+      await store.putQuote(record, parsed.expected);
+      return resultOfQuote(record);
     });
   }
 

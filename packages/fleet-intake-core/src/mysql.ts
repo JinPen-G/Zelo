@@ -11,13 +11,20 @@ import type { QuoteRecord, ReviewerAssignments } from "./quotes";
 import { MysqlFleetRegistry } from "./registry-mysql";
 import { EquipmentIdSchema, EquipmentRecordSchema, equipmentCodeKey, type EquipmentQuery, type EquipmentRecord } from "./equipment";
 import { FleetGroupRecordSchema, fleetGroupIdentity, type FleetGroup, type FleetGroupKind } from "./groups";
-import { vehicleCidRecord, type VehicleCid } from "./cids";
+import { cidKey, vehicleCidRecord, type VehicleCid } from "./cids";
+import { SimRecordSchema, simCarrierCheck, type SimCarrierSnapshot, type SimRecord } from "./sims";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
 type EquipmentRow = { id: string; kind: string; codeKey: string; status: string; revision: number | bigint; data: unknown };
 type GroupRow = Omit<FleetGroup, "revision"> & { revision: bigint | number };
 type CidRow = Omit<VehicleCid, "assignedAt" | "revision"> & { assignedAt: Date | null; revision: bigint | number };
+type SimRow = Omit<SimRecord, "revision"> & { revision: number | bigint };
+const simProjection = sql`s.number,s.iccid,s.state,s.case_number AS caseNumber,s.cid,s.group_name AS groupName,s.customer,
+  s.plate,s.blocked_iccid AS blockedIccid,s.revision`;
+function simRow(row: SimRow) {
+  return SimRecordSchema.parse({ ...row, revision: Number(row.revision) });
+}
 const cidProjection = sql`c.cid_key AS cidKey,c.cid,c.model_id AS modelId,c.group_name AS groupName,
   c.customer,c.assigned_at AS assignedAt,c.case_number AS caseNumber,c.revision`;
 function cidRow(row: CidRow) {
@@ -184,20 +191,80 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
     return rows[0] ? { ...rows[0], revision: RevisionSchema.parse(Number(rows[0].revision)) } : null;
   }
   async syncIntakeSimGroup(assignment: IntakeSimAssignment, groupName: string, actorId: string, at: string) {
-    const rows = await this.tx.$queryRaw<Array<{ data: unknown }>>`SELECT JSON_OBJECT(
-      'number',number,'iccid',iccid,'state',state,'caseNumber',case_number,'cid',cid,'groupName',group_name,
-      'customer',customer,'plate',plate,'blockedIccid',blocked_iccid) AS data FROM core_fleet_intake_sims
-      WHERE tenant_id=${this.tenantId} AND number=${assignment.number} AND revision=${assignment.revision}`;
-    const before = rows.length === 1 ? json(rows[0].data) : null;
-    if (!before || typeof before !== "object" || Array.isArray(before)) return conflict();
-    const revision = nextRevision(assignment.revision);
-    const changed = await this.tx.$executeRaw`UPDATE core_fleet_intake_sims SET group_name=${groupName},revision=${revision}
-      WHERE tenant_id=${this.tenantId} AND number=${assignment.number} AND revision=${assignment.revision}`;
+    const previous = await this.sim(assignment.number);
+    if (!previous || previous.revision !== assignment.revision || previous.cid !== assignment.cid || previous.groupName !== assignment.groupName)
+      return conflict();
+    await this.putSim({ ...previous, groupName, revision: nextRevision(previous.revision) }, previous, actorId, "更新進件群組", at);
+  }
+  async sim(number: string) {
+    const rows = await this.tx.$queryRaw<SimRow[]>(sql`SELECT ${simProjection} FROM core_fleet_intake_sims s
+      WHERE s.tenant_id=${this.tenantId} AND s.number=${number}`);
+    if (rows.length > 1) throw new Error("fleet_sim_not_unique");
+    return rows[0] ? simRow(rows[0]) : null;
+  }
+  async simCarrier(record: SimRecord): Promise<SimCarrierSnapshot | null> {
+    const rows = await this.tx.$queryRaw<Array<Omit<SimCarrierSnapshot, "replacementConfirmed"> & { replacementConfirmed: number | bigint }>>`
+      SELECT m.active_status AS activeStatus,r.iccid AS reportedCard,r.status AS reportedStatus,
+        CASE WHEN b.iccid IS NULL THEN 0 ELSE 1 END AS replacementConfirmed
+      FROM core_fleet_intake_sim_carrier_meta m
+      LEFT JOIN core_fleet_intake_sim_carrier_rows r ON r.tenant_id=m.tenant_id AND r.number=${record.number}
+      LEFT JOIN core_fleet_intake_sim_blank_cards b ON b.tenant_id=m.tenant_id AND b.iccid=${record.iccid}
+        AND b.bound_number=${record.number} AND b.snapshot_id=m.snapshot_id
+      WHERE m.tenant_id=${this.tenantId}`;
+    if (rows.length > 1) throw new Error("fleet_sim_carrier_not_unique");
+    return rows[0] ? { ...rows[0], replacementConfirmed: Number(rows[0].replacementConfirmed) === 1 } : null;
+  }
+  async sims(query: PageQuery) {
+    const where = sql`s.tenant_id=${this.tenantId} AND (LOCATE(${query.search},s.number)>0 OR LOCATE(${query.search},s.iccid)>0
+      OR LOCATE(${query.search},s.customer)>0 OR LOCATE(${query.search},s.group_name)>0 OR LOCATE(${query.search},s.cid)>0)`;
+    const rows = await this.tx.$queryRaw<Array<SimRow & { activeStatus: string | null; reportedCard: string | null;
+      reportedStatus: string | null; replacementConfirmed: number | bigint }>>(sql`
+      SELECT ${simProjection},m.active_status AS activeStatus,r.iccid AS reportedCard,r.status AS reportedStatus,
+        CASE WHEN b.iccid IS NULL THEN 0 ELSE 1 END AS replacementConfirmed
+      FROM core_fleet_intake_sims s
+      LEFT JOIN core_fleet_intake_sim_carrier_meta m ON m.tenant_id=s.tenant_id
+      LEFT JOIN core_fleet_intake_sim_carrier_rows r ON r.tenant_id=m.tenant_id AND r.number=s.number
+      LEFT JOIN core_fleet_intake_sim_blank_cards b ON b.tenant_id=m.tenant_id AND b.iccid=s.iccid
+        AND b.bound_number=s.number AND b.snapshot_id=m.snapshot_id
+      WHERE ${where} ORDER BY s.number LIMIT ${query.limit} OFFSET ${query.offset}`);
+    const result = rows.map(({ activeStatus, reportedCard, reportedStatus, replacementConfirmed, ...row }) => {
+      const record = simRow(row);
+      const carrier = activeStatus === null ? null : { activeStatus, reportedCard, reportedStatus, replacementConfirmed: Number(replacementConfirmed) === 1 };
+      return { ...record, carrierCheck: simCarrierCheck(record, carrier) };
+    });
+    return { rows: result, total: await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_sims s WHERE ${where}`) };
+  }
+  async assertSimCardAvailable(number: string, iccid: string, previousCard: string | null) {
+    const duplicates = await this.tx.$queryRaw<Array<{ number: string }>>`SELECT number FROM core_fleet_intake_sims
+      WHERE tenant_id=${this.tenantId} AND iccid=${iccid} AND number<>${number} LIMIT 1`;
+    if (duplicates.length) throw new FleetIntakeError("conflict", "此 SIM 卡號已綁定其他門號。");
+    if (previousCard === iccid) return;
+    const inventory = await this.tx.$queryRaw<Array<{ iccid: string }>>`SELECT iccid FROM core_fleet_intake_sim_blank_cards
+      WHERE tenant_id=${this.tenantId} AND iccid=${iccid}`;
+    if (inventory.length) throw new FleetIntakeError("conflict", "此卡號已登錄於空卡管理，請由空卡管理確認補卡。");
+  }
+  async assertSimCidAvailable(number: string, cid: string) {
+    const duplicates = await this.tx.$queryRaw<Array<{ number: string }>>`SELECT number FROM core_fleet_intake_sims
+      WHERE tenant_id=${this.tenantId} AND cid_key=${cidKey(cid)} AND number<>${number} LIMIT 1`;
+    if (duplicates.length) throw new FleetIntakeError("conflict", "此 CID 已有使用中或預留的門號。");
+  }
+  async putSim(input: SimRecord, previous: SimRecord | null, actorId: string, action: string, at: string) {
+    const record = SimRecordSchema.parse(input);
+    if (record.revision !== nextRevision(previous?.revision ?? null) || previous && previous.number !== record.number) return conflict();
+    const key = record.cid ? cidKey(record.cid) : null;
+    const changed = previous === null ? await this.tx.$executeRaw`INSERT INTO core_fleet_intake_sims
+      (tenant_id,number,iccid,state,case_number,cid_key,cid,group_name,customer,plate,blocked_iccid,revision)
+      VALUES (${this.tenantId},${record.number},${record.iccid},${record.state},${record.caseNumber},${key},${record.cid},
+        ${record.groupName},${record.customer},${record.plate},${record.blockedIccid},${record.revision})`
+      : await this.tx.$executeRaw`UPDATE core_fleet_intake_sims SET iccid=${record.iccid},state=${record.state},case_number=${record.caseNumber},
+        cid_key=${key},cid=${record.cid},group_name=${record.groupName},customer=${record.customer},plate=${record.plate},
+        blocked_iccid=${record.blockedIccid},revision=${record.revision}
+        WHERE tenant_id=${this.tenantId} AND number=${record.number} AND revision=${previous.revision}`;
     if (changed !== 1) return conflict();
     const inserted = await this.tx.$executeRaw`INSERT INTO core_fleet_intake_sim_events
       (tenant_id,number,revision,actor_id,action,occurred_at,before_data,after_data)
-      VALUES (${this.tenantId},${assignment.number},${revision},${IdSchema.parse(actorId)},${"更新進件群組"},${new Date(at)},
-        ${JSON.stringify({ ...before, revision: assignment.revision })},${JSON.stringify({ ...before, groupName, revision })})`;
+      VALUES (${this.tenantId},${record.number},${record.revision},${IdSchema.parse(actorId)},${action},${new Date(at)},
+        ${previous ? JSON.stringify(previous) : null},${JSON.stringify(record)})`;
     if (inserted !== 1) return conflict();
   }
   async plan(code: string): Promise<PlanRecord | null> {
