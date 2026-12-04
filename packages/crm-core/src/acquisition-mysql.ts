@@ -8,6 +8,7 @@ import { CrmAcquisitionCandidateSchema, CrmAcquisitionPlanSchema, CrmAcquisition
   type CrmAcquisitionPublication, type CrmAcquisitionReceipt, type CrmAcquisitionReport, type CrmAcquisitionReportInput,
   type CrmAcquisitionPlanQuerySchema, type CrmAcquisitionCandidateQuerySchema, type CrmAcquisitionReportQuerySchema } from "./acquisition-contracts";
 import type { z } from "zod";
+import { crmAcquisitionManualOverrides } from "./acquisition-assessment";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export const crmAcquisitionExternalKey = (tenantId: string, serviceId: string, externalId: string) => requestFingerprint([tenantId, serviceId, externalId]);
 export const crmAcquisitionEventKey = (tenantId: string, serviceId: string, sourceEventId: string) => requestFingerprint([tenantId, serviceId, sourceEventId]);
@@ -105,7 +106,11 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       || value.revision !== Number(row.revision) || value.state !== row.state || value.source.serviceId !== row.serviceId
       || value.source.ownerUserId !== value.ownerId || row.externalKey !== crmAcquisitionExternalKey(this.tenantId, row.serviceId, value.externalId)
       || value.reportCount !== Number(row.reportCount) || value.createdAt !== row.createdAt.toISOString() || value.updatedAt !== row.updatedAt.toISOString()
-      || value.review && (value.review.actorId !== value.ownerId || value.state !== (value.review.action === "exclude" ? "excluded" : "requires_review")))
+      || value.review && (value.review.actorId !== value.ownerId || value.state !== (value.review.action === "exclude" ? "excluded" : "requires_review"))
+      || value.verification && (value.verification.verifiedBy !== value.ownerId || value.verification.fieldsHash !== requestFingerprint(value.verification.fields)
+        || value.verification.at > value.updatedAt || new Set(value.verification.overrides).size !== value.verification.overrides.length)
+      || value.sourceConflicts && (new Set(value.sourceConflicts).size !== value.sourceConflicts.length || !value.verification)
+      || value.state === "verified" && (!value.verification || value.sourceConflicts?.length || value.review))
       throw new CrmError("state_conflict", "来源候选与当前获权归属或原字段不一致");
     return value;
   }
@@ -157,6 +162,23 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
     const rows = await this.tx.$queryRaw<ReportRow[]>(sql`SELECT ${reports} FROM crm_acquisition_reports
       WHERE tenant_id=${this.tenantId} AND event_key=${crmAcquisitionEventKey(this.tenantId, serviceId, sourceEventId)} FOR UPDATE`);
     if (rows.length > 1) throw new CrmError("state_conflict", "原来源事件不唯一"); return rows[0] && this.reportValue(rows[0]);
+  }
+  async readReport(planId: string, candidateId: string, reportId: string, ownerId: string) {
+    const rows = await this.tx.$queryRaw<ReportRow[]>(sql`SELECT ${reports} FROM crm_acquisition_reports
+      WHERE tenant_id=${this.tenantId} AND plan_id=${planId} AND candidate_id=${candidateId} AND id=${reportId} AND owner_id=${ownerId} FOR UPDATE`);
+    if (rows.length > 1) throw new CrmError("state_conflict", "原候选报告不唯一");
+    return rows[0] && this.reportValue(rows[0]);
+  }
+  async verificationBasis(candidate: CrmAcquisitionCandidate) {
+    const verification = candidate.verification;
+    if (!verification) throw new CrmError("state_conflict", "候选尚无人工核定依据");
+    const report = await this.readReport(candidate.planId, candidate.id, verification.reportId, candidate.ownerId);
+    if (!report || crmAcquisitionReportFingerprint(this.tenantId, report.source.serviceId, report.input) !== verification.reportHash
+      || report.source.serviceId !== candidate.source.serviceId || verification.at < report.recordedAt
+      || !report.receipt.candidateRevision || report.receipt.candidateRevision > candidate.revision
+      || requestFingerprint(crmAcquisitionManualOverrides(report.input.fields, verification.fields)) !== requestFingerprint(verification.overrides))
+      throw new CrmError("state_conflict", "候选核定未对应原来源报告");
+    return report;
   }
   async insertReport(value: CrmAcquisitionReport) {
     if (await this.tx.$executeRaw`INSERT INTO crm_acquisition_reports (tenant_id,id,plan_id,owner_id,candidate_id,service_id,event_key,fingerprint,recorded_at,value)

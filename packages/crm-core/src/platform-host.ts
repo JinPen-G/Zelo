@@ -286,8 +286,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     authorize: createCrmImportWorkerAuthority({ users: input.users, access }),
     domain: (tx, run, lease) => createCrmImportDomainParticipant(tx, run, lease, { users: input.users, access, audit: input.audit,
       customerCreated: automation?.created }) });
-  const duplicates = new CrmDuplicateService(createMysqlCrmDuplicateExecution(input.database,
-    createCrmDuplicateAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize })));
+  const duplicateAuthority = createCrmDuplicateAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize });
+  const duplicates = new CrmDuplicateService(createMysqlCrmDuplicateExecution(input.database, duplicateAuthority));
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
     access, audit: input.audit, authorize: leadAuthority.authorize, pendingRecordUploads: input.pendingRecordUploads,
     conversion: (tx, request, leadAccess) => createMysqlCrmLeadConversionParticipant(tx, request, {
@@ -417,7 +417,12 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const outreachFeedback = new CrmOutreachFeedbackService({ database: input.database,
     authorization: createCrmOutreachFeedbackAuthority({ principals, access, users: input.users }), configured: () => input.outreachFeedbackConfigured === true });
   const acquisition = new CrmAcquisitionService({ database: input.database, audit: input.audit,
-    authorization: createCrmAcquisitionAuthority({ principals, access, users: input.users }), ingressConfigured: () => input.acquisitionIngressConfigured === true });
+    authorization: createCrmAcquisitionAuthority({ principals, access, users: input.users }), ingressConfigured: () => input.acquisitionIngressConfigured === true,
+    duplicates: (tx, principal, query) => {
+      // 获客当前观察内调用原查重服务；不另开连接、复制权限或扩大客户/线索范围。
+      const current: CoreHostSqlClient<Tx> = { $transaction: work => work(tx) };
+      return new CrmDuplicateService(createMysqlCrmDuplicateExecution(current, duplicateAuthority)).query(principal, query);
+    } });
   const outreachAutomation = input.automationManifest ? createCrmOutreachAutomation({ ...input, principals, access, manifest: input.automationManifest,
     channel: input.outreachChannel, ruleWorkerState: input.automationWorkerState, outreachWorkerState: input.outreachWorkerState }) : undefined;
   return { automation, outreachAutomation, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, outreachFeedback, acquisition, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,

@@ -6,18 +6,21 @@ import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { CoreServiceIdentityAuthority, CoreServiceOperationScope, CoreServiceOperationTarget, ServicePrincipal } from "@rental-os/core-contracts/service-identities";
 import { serviceAudit, type ServiceHttpOperation } from "@rental-os/platform-server/service-identities";
+import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CRM_CORE_ID, CrmError, CrmIdSchema } from "./contracts";
 import { MysqlCrmRepository } from "./mysql";
-import type { CrmAcquisitionAction, createCrmAcquisitionAuthority } from "./acquisition-platform";
+import type { CrmAcquisitionAction, CrmAcquisitionProof, createCrmAcquisitionAuthority } from "./acquisition-platform";
 import { MysqlCrmAcquisition, crmAcquisitionEventKey, crmAcquisitionExternalKey, crmAcquisitionReportFingerprint } from "./acquisition-mysql";
-import { assessCrmAcquisitionCandidate } from "./acquisition-assessment";
+import { assessCrmAcquisitionCandidate, assessCrmAcquisitionValues, crmAcquisitionManualOverrides, crmAcquisitionSourceConflicts } from "./acquisition-assessment";
+import type { CrmDuplicatePage, CrmDuplicateQuery } from "./duplicate-contracts";
 import { CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema, PublishCrmAcquisitionPlanSchema, ControlCrmAcquisitionPlanSchema,
   CrmAcquisitionPlanSchema, CrmAcquisitionPlanQuerySchema, CrmAcquisitionPlanPageSchema, CrmAcquisitionPlanDetailSchema,
   CrmAcquisitionPublicationQuerySchema, CrmAcquisitionPublicationPageSchema, CrmAcquisitionPublicationSchema,
   CrmAcquisitionCandidateQuerySchema, CrmAcquisitionCandidatePageSchema, CrmAcquisitionCandidateSchema,
   CrmAcquisitionReportQuerySchema, CrmAcquisitionReportPageSchema, CrmAcquisitionReportSchema, ReviewCrmAcquisitionCandidateSchema,
   CrmAcquisitionReceiptSchema, CrmAcquisitionReceiptLookupSchema, CrmAcquisitionIngressReceiptSchema, ReceiveCrmAcquisitionCandidateSchema,
+  CrmAcquisitionVerificationSchema, VerifyCrmAcquisitionCandidateSchema, CrmAcquisitionDuplicateQuerySchema, CrmAcquisitionDuplicatePageSchema,
   CRM_ACQUISITION_SERVICE_FIELDS, type CrmAcquisitionPlan, type CrmAcquisitionDefinition, type CrmAcquisitionReportInput,
   type CrmAcquisitionCandidate, type CrmAcquisitionIngressReceipt, type CrmAcquisitionReceipt } from "./acquisition-contracts";
 
@@ -46,7 +49,8 @@ function validScope(scope: Readonly<CoreServiceOperationScope>) {
 export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   readonly services: { authority: CoreServiceIdentityAuthority<Tx>; operations: ServiceHttpOperation<Tx>[] };
   constructor(private readonly input: { database: CoreHostSqlClient<Tx>; authorization: ReturnType<typeof createCrmAcquisitionAuthority<Tx>>;
-    audit: PlatformCoreBusinessAudit<Tx>; ingressConfigured?: () => boolean }, private readonly id: () => string = randomUUID) {
+    audit: PlatformCoreBusinessAudit<Tx>; ingressConfigured?: () => boolean;
+    duplicates?(tx: Tx, principal: CorePrincipal, query: CrmDuplicateQuery): Promise<CrmDuplicatePage> }, private readonly id: () => string = randomUUID) {
     const authority: CoreServiceIdentityAuthority<Tx> = { coreId: CRM_CORE_ID,
       operations: [{ id: "acquisition.candidate", version: 1, fields: CRM_ACQUISITION_SERVICE_FIELDS }],
       assertGrant: (tx, request) => serviceResult(async () => {
@@ -89,7 +93,13 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
     this.services = { authority, operations: [operation] };
   }
   private configured() { return this.input.ingressConfigured?.() === true; }
-  private availability() { return { passiveApi: this.configured() ? "configured" as const : "unavailable" as const, activeDiscovery: "unavailable" as const }; }
+  private availability(proof: CrmAcquisitionProof) {
+    const permitted = (code: string) => hasEffectivePermission(proof.user.permissions, code);
+    return { passiveApi: this.configured() ? "configured" as const : "unavailable" as const, activeDiscovery: "unavailable" as const,
+      candidateVerification: proof.verificationAvailable,
+      duplicateReview: proof.verificationAvailable && Boolean(this.input.duplicates) && permitted("crm:data:deduplicate")
+        && (permitted("crm:customer:read") || permitted("crm:lead:read")) };
+  }
   private lock(tx: Tx, tenantId: string) { return new MysqlCrmRepository(tx, tenantId, async () => { throw Error("Acquisition cannot change settings"); }).lockSettings(); }
   private store(tx: Tx, tenantId: string) {
     return new MysqlCrmAcquisition(tx, tenantId, (actorId, fingerprint, result) => this.input.audit.recordCoreBusinessReceipt(tx, {
@@ -97,7 +107,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       targetId: result.candidateId ?? result.planId, operationId: result.operationId, revision: result.revision, fingerprint, state: result.action }));
   }
   private run<T>(principal: CorePrincipal, action: CrmAcquisitionAction, purpose: "business" | "original_receipt",
-    work: (store: MysqlCrmAcquisition<Tx>, tx: Tx, proof: { delegationHash?: string; revalidate(): Promise<void> }) => Promise<T>) {
+    work: (store: MysqlCrmAcquisition<Tx>, tx: Tx, proof: CrmAcquisitionProof) => Promise<T>) {
     return this.input.database.$transaction(tx => this.input.authorization.human(tx, principal, action, purpose, async proof => {
       await this.lock(tx, principal.tenantId); const result = await work(this.store(tx, principal.tenantId), tx, proof); await proof.revalidate(); return result;
     }), { isolationLevel: "ReadCommitted" });
@@ -111,13 +121,13 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   }
   query(principal: CorePrincipal, input: unknown) {
     const query = CrmAcquisitionPlanQuerySchema.parse(input);
-    return this.run(principal, "read", "original_receipt", async store => {
+    return this.run(principal, "read", "original_receipt", async (store, _tx, proof) => {
       const values = await store.listPlans(principal.subjectId, query), rows = values.slice(0,query.limit), last = rows.at(-1);
-      return CrmAcquisitionPlanPageSchema.parse({ rows, next: values.length > query.limit && last ? { id: last.id, createdAt: last.createdAt } : null, availability: this.availability() });
+      return CrmAcquisitionPlanPageSchema.parse({ rows, next: values.length > query.limit && last ? { id: last.id, createdAt: last.createdAt } : null, availability: this.availability(proof) });
     });
   }
-  read(principal: CorePrincipal, planId: string) { return this.run(principal, "read", "original_receipt", async store =>
-    CrmAcquisitionPlanDetailSchema.parse({ plan: await this.plan(store, planId, principal.subjectId), availability: this.availability() })); }
+  read(principal: CorePrincipal, planId: string) { return this.run(principal, "read", "original_receipt", async (store, _tx, proof) =>
+    CrmAcquisitionPlanDetailSchema.parse({ plan: await this.plan(store, planId, principal.subjectId), availability: this.availability(proof) })); }
   publications(principal: CorePrincipal, planId: string, input: unknown) {
     const query = CrmAcquisitionPublicationQuerySchema.parse(input);
     return this.run(principal, "read", "original_receipt", async store => {
@@ -143,6 +153,36 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       return CrmAcquisitionReportPageSchema.parse({ rows, next: values.length > query.limit && last ? { id: last.id, createdAt: last.recordedAt } : null });
     });
   }
+  readReport(principal: CorePrincipal, planId: string, candidateId: string, reportId: string) {
+    CrmIdSchema.parse(reportId);
+    return this.run(principal, "read", "original_receipt", async store => {
+      await this.candidate(store, planId, candidateId, principal.subjectId);
+      const report = await store.readReport(planId, candidateId, reportId, principal.subjectId);
+      if (!report) throw new CrmError("not_found", "来源报告不在当前本人候选内");
+      return report;
+    });
+  }
+  duplicates(principal: CorePrincipal, planId: string, candidateId: string, input: unknown) {
+    const query = CrmAcquisitionDuplicateQuerySchema.parse(input);
+    return this.run(principal, "read", "business", async (store, tx, proof) => {
+      const plan = await this.plan(store, planId, principal.subjectId), candidate = await this.candidate(store, planId, candidateId, principal.subjectId);
+      this.revision(candidate, query.expectedRevision);
+      const verification = candidate.verification;
+      if (!proof.verificationAvailable || !this.input.duplicates || plan.state === "archived" || candidate.state !== "verified"
+        || !verification || verification.publishedVersion !== plan.publication?.version)
+        throw new CrmError("state_conflict", "须在当前客群版本核定候选，并接入原业务查重");
+      await store.verificationBasis(candidate);
+      const fields = verification.fields, points: CrmDuplicateQuery["points"] = [];
+      if (fields.email) points.push({ kind: "email", value: fields.email });
+      if (fields.phone) points.push({ kind: "phone", value: fields.phone });
+      const page = await this.input.duplicates(tx, principal, { name: fields.name, kind: fields.kind, points,
+        ...(query.after ? { after: query.after } : {}), limit: query.limit });
+      const latest = await this.candidate(store, planId, candidateId, principal.subjectId);
+      if (requestFingerprint(latest) !== requestFingerprint(candidate)) throw new CrmError("revision_conflict", "查重期间原候选已变化");
+      return CrmAcquisitionDuplicatePageSchema.parse({ candidateId, candidateRevision: candidate.revision,
+        verificationHash: requestFingerprint(verification), page });
+    });
+  }
   private definition(value: CrmAcquisitionDefinition, now: Date, current?: CrmAcquisitionPlan) {
     if (new Date(value.expiresAt).toISOString() !== value.expiresAt || Date.parse(value.expiresAt) <= now.getTime()
       || Date.parse(value.expiresAt) > now.getTime() + 366 * 86400000 || value.reportLimit < value.candidateLimit
@@ -161,7 +201,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
     await this.plan(store, original.result.planId, principal.subjectId); return original.result;
   }
   private async write(principal: CorePrincipal, action: CrmAcquisitionAction, operationId: string, fingerprint: string,
-    work: (store: MysqlCrmAcquisition<Tx>, tx: Tx, proof: { delegationHash?: string; revalidate(): Promise<void> }) => Promise<CrmAcquisitionReceipt>) {
+    work: (store: MysqlCrmAcquisition<Tx>, tx: Tx, proof: CrmAcquisitionProof) => Promise<CrmAcquisitionReceipt>) {
     const previous = await this.run(principal, "read", "original_receipt", store => this.previous(store, principal, operationId, fingerprint)); if (previous) return previous;
     return this.run(principal, action, "business", async (store, tx, proof) => {
       const original = await this.previous(store, principal, operationId, fingerprint); if (original) return original;
@@ -231,6 +271,29 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       return { operationId:command.operationId,planId,candidateId,revision:value.revision,action:command.action === "exclude" ? "excluded" : "held" };
     });
   }
+  verify(principal: CorePrincipal, planId: string, candidateId: string, input: unknown) {
+    CrmIdSchema.parse(planId); CrmIdSchema.parse(candidateId);
+    const command = VerifyCrmAcquisitionCandidateSchema.parse(input), fingerprint = requestFingerprint([principal.tenantId, principal.subjectId,
+      "acquisition.verify", planId, candidateId, command]);
+    return this.write(principal, "verify", command.operationId, fingerprint, async (store, tx, proof) => {
+      const plan = await this.plan(store, planId, principal.subjectId), current = await this.candidate(store, planId, candidateId, principal.subjectId);
+      this.revision(current, command.expectedRevision);
+      if (!proof.verificationAvailable || plan.state === "archived" || !plan.publication || command.reportId !== current.latestReportId)
+        throw new CrmError("state_conflict", "核定须使用当前本人候选的最新报告和原客群版本");
+      const report = await store.readReport(planId, candidateId, command.reportId, principal.subjectId);
+      if (!report) throw new CrmError("state_conflict", "原来源报告尚不可核定");
+      const assessment = assessCrmAcquisitionValues(plan.publication.definition, command.fields);
+      if (assessment.match !== "matched") throw new CrmError("state_conflict", "核定资料未满足当前客群或缺少必要字段，不能放行接纳");
+      const now = await databaseClock(tx), verification = CrmAcquisitionVerificationSchema.parse({ reportId: report.id,
+        reportHash: crmAcquisitionReportFingerprint(principal.tenantId, report.source.serviceId, report.input), publishedVersion: plan.publication.version,
+        fields: command.fields, fieldsHash: requestFingerprint(command.fields), overrides: crmAcquisitionManualOverrides(report.input.fields, command.fields),
+        reason: command.reason, verifiedBy: principal.subjectId, at: now.toISOString() });
+      const value = CrmAcquisitionCandidateSchema.parse({ ...current, revision: current.revision + 1, state: "verified", review: null,
+        verification, sourceConflicts: [], updatedAt: now.toISOString() });
+      await store.updateCandidate(current, value); await store.version("candidate", value, "verified", principal.subjectId, now, command.reason);
+      return { operationId: command.operationId, planId, candidateId, revision: value.revision, action: "verified" };
+    });
+  }
   receipt(principal: CorePrincipal, operationId: string) {
     CrmIdSchema.parse(operationId); return this.run(principal,"read","original_receipt",async store => {
       const original = await store.originalOperation(operationId);
@@ -275,8 +338,15 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
           const previous = await this.candidate(store,current.id,external.id,principal.ownerUserId);
           if (previous.reportCount >= 100 || previous.revision >= Number.MAX_SAFE_INTEGER) throw new CrmError("state_conflict", "该来源候选的原报告容量或修订已达上限");
           const assessment = assessCrmAcquisitionCandidate(publication.definition,report.fields);
+          if (previous.verification && !proof.verificationAvailable) throw new CrmError("denied", "当前绑定不可修改已核定候选");
+          const basis = previous.verification ? await store.verificationBasis(previous) : undefined;
+          // 已出现的来源差异须明确重新核定；后续来源改回旧值也不能自动解除待核。
+          const sourceConflicts = basis ? [...new Set([...(previous.sourceConflicts ?? []), ...crmAcquisitionSourceConflicts(basis.input.fields, report.fields)])] : [];
+          const state = previous.review ? previous.state : previous.verification
+            ? sourceConflicts.length || previous.verification.publishedVersion !== publication.version ? "requires_review" : "verified"
+            : assessment.match === "excluded" ? "excluded" : "needs_verification";
           candidate = CrmAcquisitionCandidateSchema.parse({ ...previous,revision:previous.revision+1,latestReportId:reportId,assessment,
-            state:previous.review ? previous.state : assessment.match === "excluded" ? "excluded" : "needs_verification",reportCount:previous.reportCount+1,updatedAt:now.toISOString() });
+            state, ...(basis ? { sourceConflicts } : {}), reportCount:previous.reportCount+1,updatedAt:now.toISOString() });
           await store.updateCandidate(previous,candidate);
         }
         // 其他计划的同源外部ID只返回处理结果，不释放该候选标识、归属或字段，也不自动合并。

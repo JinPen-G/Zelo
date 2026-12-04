@@ -11,6 +11,8 @@ import { CRM_CORE_ID, CrmIdSchema, CrmAcquisitionDefinitionSchema, CrmAcquisitio
   CrmAcquisitionPublicationPageSchema, CrmAcquisitionCandidatePageSchema, CrmAcquisitionCandidateSchema, CrmAcquisitionReportPageSchema,
   CrmAcquisitionReceiptSchema, CrmAcquisitionReceiptLookupSchema, CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema,
   PublishCrmAcquisitionPlanSchema, ControlCrmAcquisitionPlanSchema, ReviewCrmAcquisitionCandidateSchema,
+  VerifyCrmAcquisitionCandidateSchema, CrmAcquisitionReportSchema, CrmAcquisitionVerifiedFieldsSchema, CrmAcquisitionDuplicatePageSchema,
+  CRM_ACQUISITION_VALUE_FIELDS, type CrmAcquisitionVerifiedFields, type CrmDuplicateCursorSchema,
   type CrmAcquisitionDefinition, type CrmAcquisitionPlan, type CrmAcquisitionCandidate, type CrmAcquisitionReceipt,
   type CrmAcquisitionPlanQuerySchema, type CrmAcquisitionCandidateQuerySchema, type CrmAcquisitionReportQuerySchema,
   type CrmAcquisitionFields } from "@rental-os/crm-core/contracts";
@@ -82,7 +84,7 @@ function OperationNotice({operation:o}:{operation:Operation}) {
       {planId:o.confirmed!.planId,...(o.confirmed!.candidateId?{candidateId:o.confirmed!.candidateId}:{})})}>{o.text("查看原记录","View original record")}</Button>}/>}</>;
 }
 const states={draft:["草稿","Draft"],published:["已发布，等待来源","Published, waiting for source"],running:["正在接纳来源","Receiving source reports"],paused:["已暂停","Paused"],completed:["已完成接入","Intake completed"],archived:["已归档","Archived"]} as const;
-const candidateStates={needs_verification:["待核实","Needs verification"],excluded:["已排除","Excluded"],requires_review:["待人工处理","Requires review"]} as const;
+const candidateStates={needs_verification:["待核实","Needs verification"],excluded:["已排除","Excluded"],requires_review:["待人工处理","Requires review"],verified:["已人工核定","Human verified"]} as const;
 const planState=(o:Operation,value:keyof typeof states)=>o.text(states[value][0],states[value][1]);
 const candidateState=(o:Operation,value:keyof typeof candidateStates)=>o.text(candidateStates[value][0],candidateStates[value][1]);
 const time=(o:Operation,value:string)=>new Date(value).toLocaleString(o.locale,{hour12:false});
@@ -210,11 +212,89 @@ function SourceFields({operation:o,fields}:{operation:Operation;fields:CrmAcquis
     {key:"evidence",title:o.text("取得时间及依据","Obtained / evidence"),render:(_,row)=><DataTableText primary={time(o,row.obtainedAt)} secondary={row.evidenceRef}/>}
   ]}/>;
 }
+type VerificationDraft = Omit<CrmAcquisitionVerifiedFields,"kind"> & {kind?:"organization"|"person";reason:string};
+const nullable=(value:string|null|undefined)=>value?.trim()||null;
+function VerificationPanel({operation:o,plan,candidate,available,duplicatesAvailable,onDirtyChange}:{operation:Operation;plan:CrmAcquisitionPlan;
+  candidate:CrmAcquisitionCandidate;available:boolean;duplicatesAvailable:boolean;onDirtyChange:(dirty:boolean)=>void}) {
+  const [editing,setEditing]=useState(false),[showDuplicates,setShowDuplicates]=useState(false),[cursor,setCursor]=useState<z.infer<typeof CrmDuplicateCursorSchema>>();
+  const [form]=Form.useForm<VerificationDraft>(),hydrated=useRef<string|undefined>(undefined);
+  const recordPath=`${base(plan.id)}/candidates/${encodeURIComponent(candidate.id)}`;
+  const source=useQuery({queryKey:[...o.queryKey,"acquisition-verification-report",plan.id,candidate.id,candidate.latestReportId],
+    enabled:editing&&o.enabled&&available,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>{const report=CrmAcquisitionReportSchema.parse(await o.request(`${recordPath}/reports/${encodeURIComponent(candidate.latestReportId)}`,{signal,retryAuthentication:false}));
+      if(report.id!==candidate.latestReportId||report.input.planId!==plan.id||report.receipt.candidateId!==candidate.id||report.source.ownerUserId!==o.session.user?.id)
+        throw Error("CRM acquisition verification source mismatch");return report;}});
+  const basis=source.isSuccess&&!source.isFetching&&!source.error?source.data:undefined;
+  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"verify"}],disabled:!editing||!basis||!available||!o.can("verify")||plan.state==="archived"||o.locked,
+    onSave:values=>o.dispatch(`${recordPath}/verify`,()=>{if(!basis)throw Error("CRM original verification report unavailable");
+      const {reason,...entered}=values,fields=CrmAcquisitionVerifiedFieldsSchema.parse({...entered,
+        industry:nullable(values.industry),region:nullable(values.region),size:nullable(values.size),contactName:nullable(values.contactName),
+        contactRole:nullable(values.contactRole),email:nullable(values.email),phone:nullable(values.phone)});
+      return VerifyCrmAcquisitionCandidateSchema.parse({operationId:crypto.randomUUID(),expectedRevision:candidate.revision,reportId:basis.id,fields,reason});},"verified")});
+  useEffect(()=>{onDirtyChange(editor.dirty||editor.busy);return()=>onDirtyChange(false);},[editor.dirty,editor.busy,onDirtyChange]);
+  useEffect(()=>{const key=JSON.stringify([basis?.id,candidate.revision]);if(!editing||!basis||editor.dirty||editor.busy||hydrated.current===key)return;
+    // 来源变化只供核对，重新打开表单保留人工值，避免再次保存时无意覆盖既有修正。
+    const fields=basis.input.fields;form.resetFields();form.setFieldsValue(candidate.verification?{...candidate.verification.fields,reason:""}:{name:fields.name.value,kind:fields.kind?.value==="unknown"?undefined:fields.kind?.value,
+      demand:fields.demand?.value??"",industry:fields.industry?.value??null,region:fields.region?.value??null,size:fields.size?.value??null,
+      contactName:fields.contactName?.value??null,contactRole:fields.contactRole?.value??null,email:fields.email?.value??null,phone:fields.phone?.value??null,reason:""});
+    editor.markClean();hydrated.current=key;},[editing,basis,candidate.revision,editor.dirty,editor.busy]);
+  const verification=candidate.verification,current=available&&candidate.state==="verified"&&verification?.publishedVersion===plan.publication?.version;
+  const duplicates=useQuery({queryKey:[...o.queryKey,"acquisition-duplicates",plan.id,candidate.id,candidate.revision,cursor],
+    enabled:showDuplicates&&o.enabled&&duplicatesAvailable&&current,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>{const result=CrmAcquisitionDuplicatePageSchema.parse(await o.request(`${recordPath}/duplicates/query`,{method:"post",
+      data:{expectedRevision:candidate.revision,after:cursor,limit:20},signal,retryAuthentication:false}));
+      if(result.candidateId!==candidate.id||result.candidateRevision!==candidate.revision)throw Error("CRM acquisition duplicate basis changed");return result;}});
+  const duplicatePage=duplicates.isSuccess&&!duplicates.isFetching&&!duplicates.error&&current?duplicates.data.page:undefined;
+  const verifiedRows=verification?CRM_ACQUISITION_VALUE_FIELDS.filter(key=>verification.fields[key]!==null||verification.overrides.includes(key))
+    .map(key=>({key,value:verification.fields[key]??o.text("人工清空，原来源值保留","Cleared by human; source retained"),corrected:verification.overrides.includes(key)})):[];
+  return <>
+    <UnsavedChangesGuard dirty={editor.dirty||Boolean(o.journal.pending)} busy={editor.busy||o.busy}/>
+    {candidate.sourceConflicts?.length? <Alert type="warning" title={o.text("来源出现新差异，人工核定值已保留","New source differences; human values retained")}
+      description={candidate.sourceConflicts.map(key=>o.text(fieldLabels[key][0],fieldLabels[key][1])).join("、")}/>:null}
+    {verification&&<ListSection title={o.text("人工核定快照","Human verification snapshot")}><Table rowKey="key" dataSource={verifiedRows} pagination={false} columns={[
+      {key:"field",title:o.text("字段","Field"),render:(_,row)=>o.text(fieldLabels[row.key][0],fieldLabels[row.key][1])},
+      {key:"value",title:o.text("核定值","Verified value"),render:(_,row)=><DataTableText primary={row.value} secondary={row.corrected?o.text("人工修正","Human correction"):o.text("按原报告确认","Confirmed from original report")}/>}
+    ]}/><RecordFacts items={[{key:"reason",label:o.text("核定依据","Verification reason"),value:verification.reason},
+      {key:"at",label:o.text("核定时间","Verified at"),value:time(o,verification.at)},
+      {key:"version",label:o.text("原客群版本","Target version"),value:verification.publishedVersion}]}/></ListSection>}
+    {!editing&&available&&o.can("verify")&&plan.state!=="archived"&&<Button disabled={o.locked} onClick={()=>{hydrated.current=undefined;setEditing(true);setShowDuplicates(false);}}>
+      {o.text("核定候选资料","Verify candidate details")}</Button>}
+    {editing&&<QueryState loading={source.isPending||source.isFetching} error={source.error} onRetry={async()=>{const result=await source.refetch();if(result.error||!result.data)throw result.error??Error("CRM verification source unavailable");return result.data;}}>
+      {basis&&<Form form={form} layout="vertical" {...editor.formProps}><FormSection title={o.text("核定最新来源资料","Verify latest source details")}
+        description={o.text("核对来源并填写实际确认值；保存不会创建线索或授予联系许可。","Confirm actual values against the source. Saving does not create a lead or grant contact permission.")}>
+        <SourceFields operation={o} fields={basis.input.fields}/>
+        <Form.Item name="name" label={o.text("核定名称","Verified name")} rules={[{required:true},{max:160}]}><Input maxLength={160}/></Form.Item>
+        <Form.Item name="kind" label={o.text("核定主体类型","Verified kind")} rules={[{required:true}]}><Select options={[
+          {value:"organization",label:o.text("企业","Organization")},{value:"person",label:o.text("个人","Person")} ]}/></Form.Item>
+        <Form.Item name="demand" label={o.text("已核实需求","Verified demand")} rules={[{required:true},{max:1000}]}><Input.TextArea maxLength={1000}/></Form.Item>
+        {(["industry","region","size","contactName","contactRole","email","phone"] as const).map(name=><Form.Item key={name} name={name}
+          label={o.text(fieldLabels[name][0],fieldLabels[name][1])} rules={[{max:name==="email"?254:name==="contactName"?160:80}]}><Input/></Form.Item>)}
+        <Form.Item name="reason" label={o.text("核实或修正依据","Verification / correction reason")} rules={[{required:true},{max:240}]}><Input.TextArea maxLength={240}/></Form.Item>
+        <RecordDetailStack><SaveButton form={form} onSave={editor.submit} disabled={editor.busy||o.locked||!basis} label={o.text("保存核定快照","Save verification snapshot")}/>
+          <ConfirmAction label={o.text("取消核定","Cancel verification")} prompt={o.text("放弃未保存的核定值？","Discard unsaved verification values?")} disabled={editor.busy||o.busy}
+            onConfirm={async()=>{setEditing(false);form.resetFields();editor.markClean();}}/></RecordDetailStack>
+      </FormSection></Form>}
+    </QueryState>}
+    {!editing&&duplicatesAvailable&&<Button disabled={!current||o.locked} onClick={()=>{setCursor(undefined);setShowDuplicates(value=>!value);}}>{o.text("核对业务重复候选","Review business duplicates")}</Button>}
+    {showDuplicates&&current&&<QueryState loading={duplicates.isPending||duplicates.isFetching} error={duplicates.error} onRetry={async()=>{const result=await duplicates.refetch();if(result.error||!result.data)throw result.error??Error("CRM acquisition duplicates unavailable");return result.data;}}>
+      {duplicatePage&&<ListSection title={o.text("当前获权重复候选","Currently authorized duplicate candidates")}>
+        <Alert type="info" title={o.text("相同字段只提示候选，不证明同一主体","Matching fields suggest candidates; they do not prove identity")}
+          description={o.text("仅查询当前客户、线索及联系字段范围；无匹配不表示其他范围没有重复。尚未接纳正式线索。","Only current customer, lead and contact-field scopes are searched. No match says nothing about other scopes. A formal lead has not been admitted.")}/>
+        <Table rowKey={row=>`${row.recordType}:${row.id}`} dataSource={duplicatePage.rows} pagination={false} columns={[
+          {key:"name",title:o.text("记录","Record"),render:(_,row)=><DataTableText primary={row.name} secondary={row.recordType==="customer"?o.text("客户","Customer"):o.text("线索","Lead")}/>},
+          {key:"matches",title:o.text("匹配依据","Matched fields"),render:(_,row)=>row.matches.map(key=>o.text(fieldLabels[key][0],fieldLabels[key][1])).join("、")},
+          {key:"revision",title:o.text("当前修订","Current revision"),dataIndex:"revision"}
+        ]}/><RecordDetailStack>{cursor&&<Button onClick={()=>setCursor(undefined)}>{o.text("第一页","First page")}</Button>}
+          {duplicatePage.next&&<Button onClick={()=>setCursor(duplicatePage.next)}>{o.text("下一页","Next page")}</Button>}</RecordDetailStack>
+      </ListSection>}
+    </QueryState>}
+  </>;
+}
 function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
   const o=useAcquisitionOperation(planId,candidateId),[filter,setFilter]=useState<z.infer<typeof CrmAcquisitionCandidateQuerySchema>>({limit:20}),[reportFilter,setReportFilter]=useState<z.infer<typeof CrmAcquisitionReportQuerySchema>>({limit:20}),[reviewing,setReviewing]=useState(false);
-  const [form]=Form.useForm<{action:"exclude"|"hold";reason:string}>();
+  const [form]=Form.useForm<{action:"exclude"|"hold";reason:string}>(),[verificationDirty,setVerificationDirty]=useState(false);
   const planQuery=useQuery({queryKey:[...o.queryKey,"acquisition-candidate-plan",planId],enabled:o.enabled,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
-    queryFn:async({signal})=>{const result=CrmAcquisitionPlanDetailSchema.parse(await o.request(base(planId),{signal,retryAuthentication:false}));if(result.plan.id!==planId||result.plan.ownerId!==o.session.user?.id)throw Error("CRM candidate plan scope mismatch");return result.plan;}});
+    queryFn:async({signal})=>{const result=CrmAcquisitionPlanDetailSchema.parse(await o.request(base(planId),{signal,retryAuthentication:false}));if(result.plan.id!==planId||result.plan.ownerId!==o.session.user?.id)throw Error("CRM candidate plan scope mismatch");return result;}});
   const query=useQuery({queryKey:[...o.queryKey,"acquisition-candidates",planId,candidateId,filter],enabled:o.enabled&&planQuery.isSuccess&&!planQuery.isFetching&&!planQuery.error,
     retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},queryFn:async({signal})=>{
       if(candidateId){const detail=CrmAcquisitionCandidateSchema.parse(await o.request(`${base(planId)}/candidates/${encodeURIComponent(candidateId)}`,{signal,retryAuthentication:false}));
@@ -225,7 +305,7 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
   const reports=useQuery({queryKey:[...o.queryKey,"acquisition-candidate-reports",planId,candidateId,reportFilter],enabled:Boolean(detail),retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
     queryFn:async({signal})=>{const result=CrmAcquisitionReportPageSchema.parse(await o.request(`${base(planId)}/candidates/${encodeURIComponent(candidateId!)}/reports/query`,{method:"post",data:reportFilter,signal,retryAuthentication:false}));
       if(result.rows.some(row=>row.input.planId!==planId||row.receipt.candidateId!==candidateId||row.source.ownerUserId!==o.session.user?.id))throw Error("CRM candidate reports scope mismatch");return result;}});
-  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"review"}],disabled:!detail||!reviewing||!o.can("review")||planQuery.data?.state==="archived"||o.locked,
+  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"review"}],disabled:!detail||!reviewing||!o.can("review")||planQuery.data?.plan.state==="archived"||o.locked,
     onSave:values=>o.dispatch(`${base(planId)}/candidates/${encodeURIComponent(candidateId!)}/review`,()=>{if(!detail)throw Error("CRM candidate current revision unavailable");
       return ReviewCrmAcquisitionCandidateSchema.parse({...values,operationId:crypto.randomUUID(),expectedRevision:detail.revision});},values.action==="exclude"?"excluded":"held")});
   const reload=async()=>{if(o.journal.pending||o.journal.blocked)throw Error("CRM candidate original operation unresolved");setReviewing(false);form.resetFields();editor.markClean();
@@ -234,7 +314,7 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
   const reportPage=detail&&reports.isSuccess&&!reports.isFetching&&!reports.error?reports.data:undefined;
   const content=<CorePage actions={[{id:"back",kind:"navigate",slot:"navigation",label:o.text(candidateId?"候选池":"获客计划",candidateId?"Candidates":"Acquisition plan"),
     to:{coreId:CRM_CORE_ID,pageId:candidateId?"acquisition-candidates":"acquisition-plan-detail",params:{planId}}},
-    {id:"refresh",kind:"command",slot:"tools",label:o.text("读取当前状态","Read current state"),disabled:o.busy||editor.dirty||Boolean(o.journal.pending||o.journal.blocked),execute:reload}]}>
+    {id:"refresh",kind:"command",slot:"tools",label:o.text("读取当前状态","Read current state"),disabled:o.busy||editor.dirty||verificationDirty||Boolean(o.journal.pending||o.journal.blocked),execute:reload}]}>
     <UnsavedChangesGuard dirty={editor.dirty||Boolean(o.journal.pending)} busy={o.busy||editor.busy}/><OperationNotice operation={o}/>
     {o.current&&<QueryState loading={planQuery.isPending||planQuery.isFetching||query.isPending||query.isFetching} error={planQuery.error??query.error} onRetry={reload}>
       {page&&<><ListSection title={o.text("来源候选池","Source candidates")}><Table<CrmAcquisitionCandidate> rowKey="id" dataSource={page.rows} pagination={false} columns={[
@@ -248,13 +328,15 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
         {key:"review",label:o.text("人工处理依据","Human review reason"),value:detail.review?.reason??o.text("尚未核定","Not reviewed")}]}/>
         <Alert type="info" title={o.text("来源资料不等于联系许可","Source data does not establish contact permission")} description={o.text("追加报告单独保留；当前只可排除或交人工核实，不会自动创建线索、客户或联系点。","Additional reports are retained separately. Review may exclude or hold this candidate; it does not create leads, customers or contact points.")}/>
         <ListSection title={o.text("首次来源字段","Initial source fields")}><SourceFields operation={o} fields={detail.initialFields}/></ListSection>
-        {!reviewing&&o.can("review")&&planQuery.data?.state!=="archived"&&<Button onClick={()=>{setReviewing(true);form.setFieldsValue({action:"hold",reason:""});editor.markClean();}}>{o.text("处理候选","Review candidate")}</Button>}
+        {!reviewing&&o.can("review")&&planQuery.data?.plan.state!=="archived"&&<Button disabled={verificationDirty} onClick={()=>{setReviewing(true);form.setFieldsValue({action:"hold",reason:""});editor.markClean();}}>{o.text("处理候选","Review candidate")}</Button>}
         {reviewing&&<Form form={form} layout="vertical" {...editor.formProps}><FormSection title={o.text("候选人工处理","Human candidate review")}>
           <Form.Item name="action" label={o.text("处理方式","Decision")} rules={[{required:true}]}><Select options={[{value:"hold",label:o.text("交人工核实","Hold for review")},{value:"exclude",label:o.text("排除","Exclude")} ]}/></Form.Item>
           <Form.Item name="reason" label={o.text("依据","Reason")} rules={[{required:true},{max:240}]}><Input.TextArea maxLength={240}/></Form.Item>
           <RecordDetailStack><SaveButton form={form} onSave={editor.submit} disabled={editor.busy||o.locked} label={o.text("保存处理结果","Save review")}/>
             <ConfirmAction label={o.text("取消填写","Cancel editing")} prompt={o.text("放弃未保存的处理依据？","Discard the unsaved review?")} disabled={editor.busy||o.busy} onConfirm={async()=>{setReviewing(false);form.resetFields();editor.markClean();}}/></RecordDetailStack>
         </FormSection></Form>}
+        {!reviewing&&planQuery.data&&<VerificationPanel operation={o} plan={planQuery.data.plan} candidate={detail}
+          available={planQuery.data.availability.candidateVerification} duplicatesAvailable={planQuery.data.availability.duplicateReview} onDirtyChange={setVerificationDirty}/>}
         <QueryState loading={reports.isPending||reports.isFetching} error={reports.error} onRetry={async()=>{const result=await reports.refetch();if(result.error||!result.data)throw result.error??Error("CRM candidate reports unavailable");return result.data;}}>
           {reportPage&&<ListSection title={o.text("追加来源报告","Source report history")}><Table rowKey="id" dataSource={reportPage.rows} pagination={false} expandable={{expandedRowRender:row=><SourceFields operation={o} fields={row.input.fields}/>}} columns={[
             {key:"time",title:o.text("时间","Time"),render:(_,row)=><DataTableText primary={time(o,row.recordedAt)} secondary={o.text("按原报告展开查看字段","Expand to view original fields")}/>},

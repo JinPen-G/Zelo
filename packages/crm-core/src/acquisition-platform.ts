@@ -9,7 +9,8 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 
-export type CrmAcquisitionAction = "read" | "manage" | "publish" | "receive" | "review" | "control";
+export type CrmAcquisitionAction = "read" | "manage" | "publish" | "receive" | "review" | "control" | "verify";
+export type CrmAcquisitionProof = { user: SystemUserRow; delegationHash?: string; verificationAvailable: boolean; revalidate(): Promise<void> };
 export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: PlatformPrincipalAuthority<Tx>; users: AutomationIdentityReader<Tx>; access: PlatformCoreAccess<Tx>;
 }) {
@@ -28,7 +29,7 @@ export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction
       tenantId: user.tenantId, coreId: CRM_CORE_ID, userId: user.id });
     const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
     if (assignments.length !== 1 || assignment?.state !== "assigned" || !binding || binding.container
-      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.44" }))
+      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: action === "verify" ? "0.1.45" : "0.1.44" }))
       throw new CrmError("denied", "当前CRM成员或数据未提供获客原账");
     let business;
     if (purpose === "business") {
@@ -41,21 +42,22 @@ export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction
       business = { grant, admission };
     }
     const base = [user.id, user.tenantId, user.dataScope, user.isActive, user.mustChangePassword, assignment, binding, business];
-    return { signature: requestFingerprint([...base, [...new Set(required)].sort().map(code => [code, user.permissions.includes(`crm:acquisition:${code}`)])]),
+    return { verificationAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.45" }),
+      signature: requestFingerprint([...base, [...new Set(required)].sort().map(code => [code, user.permissions.includes(`crm:acquisition:${code}`)])]),
       delegationHash: purpose === "business" && (action === "publish" || action === "receive")
         ? requestFingerprint([...base, ["publish", "read", "receive"].map(code => [code, user.permissions.includes(`crm:acquisition:${code}`)])]) : undefined };
   }
   async function member<T>(tx: Tx, tenantId: string, userId: string, action: CrmAcquisitionAction, purpose: "business" | "original_receipt",
-    work: (proof: { user: SystemUserRow; delegationHash?: string; revalidate(): Promise<void> }) => Promise<T>) {
+    work: (proof: CrmAcquisitionProof) => Promise<T>) {
     const read = () => lockCrmServiceMember(tx, input.users, { tenantId, userId });
     const user = await read(), initial = await observe(tx, user, action, purpose);
     const revalidate = async () => { if ((await observe(tx, await read(), action, purpose)).signature !== initial.signature)
       throw new CrmError("denied", "获客释放或提交前的原成员、准入或权限已变化"); };
-    const result = await work({ user, delegationHash: initial.delegationHash, revalidate }); await revalidate(); return result;
+    const result = await work({ user, delegationHash: initial.delegationHash, verificationAvailable: initial.verificationAvailable, revalidate }); await revalidate(); return result;
   }
   return { member,
     async human<T>(tx: Tx, principal: CorePrincipal, action: CrmAcquisitionAction, purpose: "business" | "original_receipt",
-      work: (proof: { user: SystemUserRow; delegationHash?: string; revalidate(): Promise<void> }) => Promise<T>) {
+      work: (proof: CrmAcquisitionProof) => Promise<T>) {
       if (principal.audience !== "operator" || purpose === "original_receipt" && action !== "read")
         throw new CrmError("denied", "获客管理仅使用原运营会话及明确的原结果用途");
       const signed = await input.principals.lock(tx, principal, principal.tenantId);

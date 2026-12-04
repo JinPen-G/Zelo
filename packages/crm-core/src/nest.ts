@@ -67,7 +67,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
   outreachRules?: Pick<CrmOutreachAutomationService<never>, "publish" | "query" | "read" | "stop" | "receipt">;
   outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read" | "queryPending" | "readPending">;
-  acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "reports" | "receipt">;
+  acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "verify" | "duplicates" | "reports" | "readReport" | "receipt">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -142,8 +142,14 @@ export class CrmController {
   acquisitionCandidateRead(@Param() params: unknown) { const p = CRM_HTTP.acquisitionCandidateRead.params.parse(params); return this.invoke(who => this.acquisitionRuntime().readCandidate(who,p.planId,p.candidateId)); }
   @Post(CRM_HTTP.acquisitionCandidateReview.path) @HttpCode(200)
   acquisitionCandidateReview(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateReview.params.parse(params); return this.invoke(who => this.acquisitionRuntime().review(who,p.planId,p.candidateId,body)); }
+  @Post(CRM_HTTP.acquisitionCandidateVerify.path) @HttpCode(200)
+  acquisitionCandidateVerify(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateVerify.params.parse(params); return this.invoke(who => this.acquisitionRuntime().verify(who,p.planId,p.candidateId,body)); }
+  @Post(CRM_HTTP.acquisitionCandidateDuplicates.path) @HttpCode(200)
+  acquisitionCandidateDuplicates(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateDuplicates.params.parse(params); return this.invoke(who => this.acquisitionRuntime().duplicates(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateReports.path) @HttpCode(200)
   acquisitionCandidateReports(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateReports.params.parse(params); return this.invoke(who => this.acquisitionRuntime().reports(who,p.planId,p.candidateId,body)); }
+  @Get(CRM_HTTP.acquisitionCandidateReportRead.path)
+  acquisitionCandidateReportRead(@Param() params: unknown) { const p = CRM_HTTP.acquisitionCandidateReportRead.params.parse(params); return this.invoke(who => this.acquisitionRuntime().readReport(who,p.planId,p.candidateId,p.reportId)); }
   @Get(CRM_HTTP.acquisitionReceipt.path)
   acquisitionReceipt(@Param() params: unknown) { return this.invoke(who => this.acquisitionRuntime().receipt(who,CRM_HTTP.acquisitionReceipt.params.parse(params).operationId)); }
   private outreachFeedbackRuntime() {

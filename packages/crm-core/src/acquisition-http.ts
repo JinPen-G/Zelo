@@ -5,7 +5,8 @@ import { CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema, PublishCr
   ReviewCrmAcquisitionCandidateSchema, CrmAcquisitionPlanQuerySchema, CrmAcquisitionPlanPageSchema, CrmAcquisitionPlanDetailSchema,
   CrmAcquisitionPublicationQuerySchema, CrmAcquisitionPublicationPageSchema, CrmAcquisitionCandidateQuerySchema,
   CrmAcquisitionCandidatePageSchema, CrmAcquisitionCandidateSchema, CrmAcquisitionReportQuerySchema, CrmAcquisitionReportPageSchema,
-  CrmAcquisitionReceiptSchema, CrmAcquisitionReceiptLookupSchema } from "./acquisition-contracts";
+  CrmAcquisitionReceiptSchema, CrmAcquisitionReceiptLookupSchema, VerifyCrmAcquisitionCandidateSchema,
+  CrmAcquisitionReportSchema, CrmAcquisitionDuplicateQuerySchema, CrmAcquisitionDuplicatePageSchema } from "./acquisition-contracts";
 const plan = z.object({ planId: CrmIdSchema }).strict();
 const candidate = plan.extend({ candidateId: CrmIdSchema }).strict();
 const read = { resource: "acquisition", permission: "read", purpose: "original_receipt", startsNewBusiness: false } as const;
@@ -31,8 +32,14 @@ export const CRM_ACQUISITION_HTTP = {
     response: CrmAcquisitionCandidateSchema, summary: "读取候选原字段、出处及人工核实状态" },
   acquisitionCandidateReview: { ...write, permission: "review", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/review", params: candidate,
     body: ReviewCrmAcquisitionCandidateSchema, summary: "按修订将原候选排除或交人工核实" },
+  acquisitionCandidateVerify: { ...write, permission: "verify", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/verify", params: candidate,
+    body: VerifyCrmAcquisitionCandidateSchema, summary: "按最新原报告核定本人候选资料，独立保留人工修正" },
+  acquisitionCandidateDuplicates: { ...read, purpose: "business", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/duplicates/query", params: candidate,
+    body: CrmAcquisitionDuplicateQuerySchema, response: CrmAcquisitionDuplicatePageSchema, summary: "按人工核定值复用原业务查重，范围与字段仍由原权限裁定" },
   acquisitionCandidateReports: { ...read, method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/reports/query", params: candidate,
     body: CrmAcquisitionReportQuerySchema, response: CrmAcquisitionReportPageSchema, summary: "读取追加的来源报告，不覆盖原候选字段" },
+  acquisitionCandidateReportRead: { ...read, method: "GET", path: "acquisition/plans/:planId/candidates/:candidateId/reports/:reportId",
+    params: candidate.extend({ reportId: CrmIdSchema }).strict(), response: CrmAcquisitionReportSchema, summary: "按当前本人候选读取指定原来源报告" },
   acquisitionReceipt: { ...read, method: "GET", path: "acquisition/operations/:operationId", params: z.object({ operationId: CrmIdSchema }).strict(),
     response: CrmAcquisitionReceiptLookupSchema, summary: "按本人原键核对最小获客操作收据" }
 } as const;
