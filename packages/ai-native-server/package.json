@@ -7,6 +7,7 @@
   "description": "Zelo 公共 AI 配置、Task、Gateway 单账、审批、知识、正文保留与原结果观察",
   "files": ["dist", "README.md", "LICENSE"],
   "exports": {
+    "./collaboration-plan": { "types": "./dist/collaboration-plan.d.ts", "default": "./dist/collaboration-plan.js" },
     "./task-errors": { "types": "./dist/task-errors.d.ts", "default": "./dist/task-errors.js" },
     "./request-binding": { "types": "./dist/request-binding.d.ts", "default": "./dist/request-binding.js" },
     "./task-transactions": { "types": "./dist/task-transactions.d.ts", "default": "./dist/task-transactions.js" },
@@ -40,6 +41,7 @@
     "./runtime/platform-retention-http": { "types": "./dist/runtime/platform-retention-http.d.ts", "default": "./dist/runtime/platform-retention-http.js" }
   },
   "typesVersions": { "*": {
+    "collaboration-plan": ["dist/collaboration-plan.d.ts"],
     "task-errors": ["dist/task-errors.d.ts"],
     "request-binding": ["dist/request-binding.d.ts"],
     "task-transactions": ["dist/task-transactions.d.ts"],

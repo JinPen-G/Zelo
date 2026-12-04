@@ -38,6 +38,8 @@ import { TenantStatus, type PlatformSessionContextResponse } from "@rental-os/pl
 
 选装公共工作中心从 `@rental-os/platform-contracts/ai-work-center` 读取操作、原定位和封闭结果 schema。`AI_PUBLIC_WORK_CENTER_ORIGINAL_READS` 给 HTTP 与受控 MCP 共用的 Task／会话摘要及原结果返回组件。租户身份、当前角色与源对象权限仍由实际宿主复验。[同源合同](src/ai-work-center.ts)
 
+协作计划消费者从 `@rental-os/platform-contracts/ai-collaboration` 读取计划版本、角色及节点字段。模型提议和服务端计划使用不同类型，任务、派发键及计划修订由服务端建立。[协作合同](src/ai-collaboration.ts)
+
 同一入口提供原 Step 事件、结果错误及 `createAiStepDraftSchemas`。公共宿主按自己的已发布工具和版本核验；原 Rental OpenAPI 沿原工具枚举生成同一组件，shared 的状态类型保留该枚举。来源引用仍受本端对象与字段授权。[原 Step schema](src/ai-step-draft-schemas.ts) · [持久化消费](../ai-native-server/src/task-steps.ts)
 
 业务 Core 的事实引用使用 `resourceType: "core:<coreId>:<resourceKind>"`，例如 `core:example-tickets:ticket`；两个标识各为 1–64 位小写字母、数字和单连字符，且以字母开头。`resourceId` 保留原业务对象 ID，`scope` 与 `basis` 保留真实范围及原结果依据。原六类引用兼容不变；公共 Step 和知识入口共同校验新增格式。格式通过不证明 Core 已安装、对象可读或业务已提交，宿主必须按静态登记的 Core 读取原收据并核当前权限，不把类型名转换成 URL 或任意工具调用。

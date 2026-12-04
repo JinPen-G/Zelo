@@ -4,7 +4,7 @@
 
 使用 `public-package.cjs` 的 `publicAiClientPaths(ts, client, expectedSchema, readFile)` 核宿主已选择的公共 AI Prisma Client，并将返回值传给编译 `tsconfig.public.json` 的 `compilerOptions.paths`。`expectedSchema` 来自同一宿主底座及固定公共 AI 数据贡献。该检查只读已生成声明，不生成 Client。
 
-用 `assemblePublicAiPackage('server', sources, emitted, ts)` 从同一固定源码、包相对材料和本次 `dist-public` 相对输出组装安装文件，可交现有确定性归档入口。服务端构建仅使用公共依赖。[package.json](package.json) 和 [package.public.json](package.public.json) 使用同一公共身份和31个显式出口；[tsconfig.json](tsconfig.json) 与 [tsconfig.public.json](tsconfig.public.json) 编译相同入口，输出目录分别是 `dist` 和 `dist-public`。旧兼容 `0.1.0` 由独立 Rental 仓库的固定快照提供，既有安装继续使用原包、原锁和原收据。
+用 `assemblePublicAiPackage('server', sources, emitted, ts)` 从同一固定源码、包相对材料和本次 `dist-public` 相对输出组装安装文件，可交现有确定性归档入口。服务端构建仅使用公共依赖。[package.json](package.json) 和 [package.public.json](package.public.json) 使用同一公共身份和显式出口；[tsconfig.json](tsconfig.json) 与 [tsconfig.public.json](tsconfig.public.json) 编译相同入口，输出目录分别是 `dist` 和 `dist-public`。旧兼容 `0.1.0` 由独立 Rental 仓库的固定快照提供，既有安装继续使用原包、原锁和原收据。
 
 - `public-platform-model-settings` 以原 Auth、Guard、主体锁和同一数据库观察安装数据。可读旧操作收据，保存不取得模型调用或业务授权。
 - `public-tenant-model-settings` 提供原租户设置读写、旧配置审阅、原键收据、模型目录和协议识别。将 `PublicTenantModelSettingsModule.register` 接到同一公共服务模块及 Client，工厂返回 `{ db, assertDataAvailable }`。用 `withPublicTenantModelSettingsHttpAccess(existingHttpAccess)` 注册原租户权限；在公共 SaaS 模型及财务文档后调用 `createPublicTenantModelSettingsOpenApi(document)`。租户管理员须同时具有已有 `system:params:manage` 和完整租户数据范围，保存须带 `operationKey`。目录读取只提供元数据，模型能力与额度继续按原准入检查。
@@ -63,6 +63,14 @@
 
 ## Core 宿主的 Task 状态提交
 
+### 协作计划与原 Task 核验
+
+`collaboration-plan` 发布固定续租模板、计划提议校验以及协作创建、节点派发和原待办意图的稳定键。服务端先选模板和单／多模式，再校验闭合的模型提议；同一计划内只有一个汇总负责人，专业节点最多三个角色，每角色最多一个补充节点。已知派发和结果待核的节点在修订时都保留原节点及依赖。
+
+原租户 Task 权威提供两个服务端同事务参加者。`prepareCollaborationPlanOn` 要求拥有该 Native 的原主体授权，核对负责人 Task 及已关联的专业 Task 是否属于同一真实 tenant AI scope、同一原发起成员、固定场景及预期创建键。持久化消费者须在同一事务以当前修订与领取竞争，并从原存储读取既有计划与所有可能派发记录。`observeCollaborationGrantSourceOn` 提供原会话引用和受限期限候选，供后续单次委托存储使用。候选期限取已确认任务期限、访问授权、数据库会话和原动作政策中最早的一项。
+
+本节接口目前用于服务端装配。开启执行前还需要部署协作数据、接入真实 Core 来源和模板政策、持久化委托并实现后台复权，以及接通原预算准入。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
+
 从正式出口导入安全提交工厂，并复用同一请求的绑定和 Task／Step／Gateway 事务边界。
 
 ```ts
@@ -100,7 +108,7 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 ## 源码与构建边界
 
-[公共保留清单](public-source-files.json) 列出本包的189个 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
+[公共保留清单](public-source-files.json) 列出本包的 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
 
 直接宿主见 [公共 API 选装入口](../../apps/platform-api/src/ai-main.ts)及[公共数据准入](../ai-native-data/README.md)。服务端依赖公共 `platform-contracts`、`platform-server`、NestJS Common、Ajv、Ajv Formats、Zod 和宿主的 Prisma 5.22 Client。包本身不提供依赖默认混合 Client 的构建钩子，固定宿主构建沿 [prepare-platform-public-ai](../../scripts/prepare-platform-public-ai.cjs)。
 

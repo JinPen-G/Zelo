@@ -565,6 +565,7 @@ export type { AsyncJobSummary, CreateAsyncJobRequest, PrintJobSummary, CreatePri
 
 export * from "./tenant-messaging";
 export * from "./ai-task";
+export * from "./ai-collaboration";
 export * from "./ai-task-metadata";
 export * from "./ai-proposal";
 export * from "./ai-knowledge";

@@ -77,6 +77,10 @@
       "types": "./dist/ai-task.d.ts",
       "default": "./dist/ai-task.js"
     },
+    "./ai-collaboration": {
+      "types": "./dist/ai-collaboration.d.ts",
+      "default": "./dist/ai-collaboration.js"
+    },
     "./ai-gateway": {
       "types": "./dist/ai-gateway.d.ts",
       "default": "./dist/ai-gateway.js"
@@ -165,6 +169,9 @@
       ],
       "ai-task": [
         "dist/ai-task.d.ts"
+      ],
+      "ai-collaboration": [
+        "dist/ai-collaboration.d.ts"
       ],
       "ai-gateway": [
         "dist/ai-gateway.d.ts"
