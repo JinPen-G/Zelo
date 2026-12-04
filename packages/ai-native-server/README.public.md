@@ -70,6 +70,8 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 ## 审批、知识与保留
 
+`attachEffect` 的 `recoverOn` / `replayOn` 可在调用方已持有的原 Task Native 中核对消费与 Core 收据，避免 Core 持锁时另开恢复连接。此接点要求同一严格事务参加者，使用 `task_control` 原结果目的；宿主仍须明确核原读取动作，不能授予新执行、续期或重置消费。`replayOn` 同时调用原 Core 的 `assertCommitted` 并末次复权；缺失/冲突/未结清消费保持拒绝。`authorizeOn` 在 Core 获取业务锁之前核原 Task/Run/批准，但不预占消费，后续 `prepare` / `commit` 继续完整重验。原独立 `recover` / `replay` 的15秒只读边界保持。
+
 - [approval-persistence](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/approval-persistence.ts) 和 [runtime/public-approval-persistence](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/runtime/public-approval-persistence.ts) 复用原提案版本、批准、单次消费、CAS 与原收据。宿主提供原对象权限和同事务业务参加者。
 - [knowledge-persistence](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/knowledge-persistence.ts) 保留原知识版本、索引、来源 ACL、记忆与撤回规则。源文件及读取权威由宿主显式注入。
 - [platform-retention](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/platform-retention.ts) 和 [runtime/platform-retention-http](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/runtime/platform-retention-http.ts) 使用原删除账、正文保护与恢复屏障。观察保持只读，维护在原 Native 事务中末次核权；提交未知按原键读取。

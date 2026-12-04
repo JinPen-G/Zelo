@@ -26,6 +26,7 @@ import { createCrmCollaborationServices } from "./collaboration-services";
 export { CrmServiceRecordedReadSchema } from "./collaboration-services";
 export { createCrmMemberCustomerReader, CRM_MEMBER_CUSTOMER_PROJECTION_V1 } from "./customer-collaboration";
 export { createCrmRenewalMappingReader } from "./renewal-reads";
+export { createCrmRenewalTaskParticipant, type CrmRenewalTaskApproval } from "./renewal-task";
 
 export interface CrmServiceSourceParticipant<Tx extends PlatformCoreTransaction> {
   manifest: CoreManifest; events: CoreEventRegistry; authority: AutomationEventCommitAuthority<Tx>;

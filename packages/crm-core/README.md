@@ -221,6 +221,8 @@ HTTP 路由为 `GET /api/cores/crm/settings`、`POST /api/cores/crm/settings`、
 
 ## 验证与发行
 
+续租协作可从 `/collaboration` 使用 [createCrmRenewalTaskParticipant](src/renewal-task.ts) 加入原 Native；不另开连接、不生成批准。原 `creationReceipt` 按创建输入的原指纹回读，只需当前原结果资格，Core 停用后不重新进入创建路径。回调结束后待办句柄失效，遗落的异步调用导致原事务失败。选装的 [CRM AI 适配](../crm-ai-adapters/README.md) 连接原批准消费与该参加者；普通 HTTP 继续使用原自开事务执行器。
+
 源码工作区可使用已有依赖执行，不启动服务、生成 Client 或连接业务库：
 
 ```sh
