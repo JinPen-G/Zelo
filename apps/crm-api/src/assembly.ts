@@ -86,12 +86,12 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const shared = { ...dependencies, deployment: catalogue.availability, deploymentForTransaction };
   const selected = { ...dependencies, catalogue, deploymentForTransaction };
   bindings = composePlatformCoreBindings({ ...shared, registrations: catalogue.registrations });
-  if (!crm.automation) throw new Error("CRM自动化参加者尚未完成装配");
+  if (!crm.automation || !crm.outreachAutomation) throw new Error("CRM自动化参加者尚未完成装配");
   // 同一部署锁的全部参加者只登记一次；Worker由宿主生命周期显式选装，不提供全租户HTTP推进入口。
   const automationLog = new Logger("CrmAutomationWorker");
   automation = createPlatformAutomation({ database, identities: dependencies.users, principals: crm.principals,
-    cores: composeSelectedAutomationParticipants([manifest], [crm.automation.cores]),
-    eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention],
+    cores: composeSelectedAutomationParticipants([manifest], [crm.automation.cores, crm.outreachAutomation.cores]),
+    eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention, crm.outreachAutomation.executionRetention],
     worker: { enabled: automationWorkerConfigured, intervalMs: 5000, onError: code => automationLog.warn(code) } });
   outreachWorker = new CrmOutreachWorker(crm.outreachRuns, outreachWorkerConfigured);
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。

@@ -1,7 +1,7 @@
 /** 模板与授权只贡献CRM正文和动作，沿底座会话、表单、详情与原操作引用；不复制外壳或样式。 */
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
+import { isCoreVersionSupported, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { CorePage, useCoreForm, useCorePageHost, useCoreRequest, useLocale, UnsavedChangesGuard } from "@rental-os/platform-admin/core";
 import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, QueryState, RecordDetailLayout,
   RecordDetailStack, RecordFacts, SaveButton, Select, Table } from "@rental-os/platform-admin/ui";
@@ -235,7 +235,16 @@ function TemplateDetail({ scope, authorizationId }: { scope: Scope; authorizatio
         label: text("有限触达委托", "Bounded outreach delegations"), to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-runs" : "customer-outreach-runs", params } }] : []),
       ...(authorization?.state === "published" && ready && query.data?.persistentConsumer !== "unavailable" && query.data?.eligibility === "eligible"
         && host.canAccess(CRM_CORE_ID, [{ resource: "outreach-run", action: "schedule" }]) ? [{ id: "schedule", kind: "navigate" as const,
-          label: text("安排有限触达", "Schedule bounded outreach"), to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-schedule" : "customer-outreach-schedule", params: { ...scope, authorizationId } } }] : [])
+          label: text("安排有限触达", "Schedule bounded outreach"), to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-schedule" : "customer-outreach-schedule", params: { ...scope, authorizationId } } }] : []),
+      ...(host.binding && isCoreVersionSupported(host.binding.dataVersion, { minInclusive: "0.1.41", maxExclusive: "0.2.0" })
+        && host.canAccess(CRM_CORE_ID, [{ resource: "automation", action: "read" }, { resource: "outreach-run", action: "read" }])
+        ? [{ id: "rules", kind: "navigate" as const, slot: "navigation" as const, label: text("公共触达规则", "Public outreach rules"),
+          to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-rules" : "customer-outreach-rules", params } },
+          ...(authorization?.state === "published" && ready && query.data?.eligibility === "eligible" && host.canAccess(CRM_CORE_ID, [
+            { resource: "automation", action: "publish" }, { resource: "automation", action: "run" }, { resource: "outreach-run", action: "schedule" },
+            { resource: "outreach-template", action: "use" }, { resource: "outreach", action: "prepare" }, { resource: "outreach", action: "send" }])
+            ? [{ id: "publish-rule", kind: "navigate" as const, label: text("发布公共触达规则", "Publish public outreach rule"),
+              to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-rule-publish" : "customer-outreach-rule-publish", params: { ...scope, authorizationId } } }] : [])] : [])
     ]}>
       <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={operation.busy || editor.busy} />
       <TemplateFeedback operation={operation} />
@@ -259,7 +268,7 @@ function TemplateDetail({ scope, authorizationId }: { scope: Scope; authorizatio
           <Alert type="info" title={query.data.persistentConsumer === "running" ? text("有限触达消费正在运行", "Bounded outreach consumer is running")
             : query.data.persistentConsumer === "unavailable" ? text("当前数据未提供有限触达", "Bounded outreach unavailable on current data")
               : query.data.persistentConsumer === "disabled" ? text("有限触达消费未选装", "Bounded outreach consumer is disabled") : text("有限触达消费已停止", "Bounded outreach consumer is stopped")}
-            description={text("可明确安排原模板的有限次数排期；派发仍核当前资格、总停发、安静时段及共享频控。真实回复、退订和规则/Agent接入仍未完成。", "Explicitly schedule bounded occurrences under this template. Dispatch checks current eligibility and shared controls. Verified replies, unsubscribe and rule/Agent integration remain incomplete.")} />
+            description={text("可明确安排有限排期，或由公共规则建立同一原委托。派发仍核当前资格、总停发、安静时段及共享频控。真实回复、退订和Agent接入仍未完成。", "Schedule bounded occurrences directly or create the same original delegation through a public rule. Dispatch checks current eligibility and shared controls. Verified replies, unsubscribe and Agent integration remain incomplete.")} />
           {!mode && <RecordDetailStack>
             {authorization.state === "draft" && operation.can("publish") && <Button disabled={operation.busy} onClick={() => { setMode("publish"); form.resetFields(); editor.markClean(); }}>{text("发布固定授权", "Publish fixed authorization")}</Button>}
             {authorization.state !== "revoked" && operation.can("revoke") && <Button danger disabled={operation.busy} onClick={() => { setMode("revoke"); form.resetFields(); editor.markClean(); }}>{text("撤回原授权", "Revoke authorization")}</Button>}

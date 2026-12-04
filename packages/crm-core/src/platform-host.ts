@@ -44,6 +44,7 @@ import type { AutomationIdentityReader } from "@rental-os/platform-server/automa
 import type { CoreServerContribution, CoreManifest } from "@rental-os/core-contracts";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 import { createCrmAutomation } from "./automation";
+import { createCrmOutreachAutomation } from "./outreach-automation";
 export { createCrmAutomation } from "./automation";
 import { CrmManualActivityService } from "./manual-activity-service";
 import { createMysqlCrmManualActivityExecution, lockCrmManualActivityAttachment } from "./manual-activity-mysql";
@@ -86,6 +87,8 @@ export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime"
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   automation?: ReturnType<typeof createCrmAutomation<Tx>>;
+  outreachAutomation?: ReturnType<typeof createCrmOutreachAutomation<Tx>>;
+  outreachRules?: ReturnType<typeof createCrmOutreachAutomation<Tx>>["rules"];
   automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
   automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
   outreach: CrmOutreachService;
@@ -401,7 +404,9 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     }) }), undefined, undefined, () => input.outreachWorkerState?.() ?? "disabled");
   const outreachRuns = new CrmOutreachRunService({ ...input, principals, access, channel: input.outreachChannel, workerState: input.outreachWorkerState });
-  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  const outreachAutomation = input.automationManifest ? createCrmOutreachAutomation({ ...input, principals, access, manifest: input.automationManifest,
+    channel: input.outreachChannel, ruleWorkerState: input.automationWorkerState, outreachWorkerState: input.outreachWorkerState }) : undefined;
+  return { automation, outreachAutomation, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

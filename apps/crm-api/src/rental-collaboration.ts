@@ -108,7 +108,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     } })
   });
   const crm = host.additionalCores.get("crm");
-  if (!crm?.automation) throw new Error("CRM缺少同宿主唯一绑定或自动化参加者");
+  if (!crm?.automation || !crm.outreachAutomation) throw new Error("CRM缺少同宿主唯一绑定或自动化参加者");
   const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
   source = createRentalServiceCompletion({ manifest: rentalPin.manifest, identities: host.rental.authSource,
     workspacePrincipals: host.rental.authSource, access: new PlatformCoreAccess(host.coreReadSources.term, host.catalogue.availability,
@@ -119,9 +119,9 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   const retention = createCollaborationRetention<Tx>();
   automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
     principals: source.principals,
-    cores: composeSelectedAutomationParticipants([rentalPin.manifest, fixed.manifest], [connection.cores, crm.automation.cores]),
+    cores: composeSelectedAutomationParticipants([rentalPin.manifest, fixed.manifest], [connection.cores, crm.automation.cores, crm.outreachAutomation.cores]),
     diagnostics: input.diagnostics, worker: input.automationWorker,
-    outbound: input.outbound, executionRetention: [retention.execution, crm.automation.executionRetention],
+    outbound: input.outbound, executionRetention: [retention.execution, crm.automation.executionRetention, crm.outreachAutomation.executionRetention],
     eventRetention: [retention.event, crm.automation.eventRetention, ...input.eventRetention ?? []] });
   collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
     automation, cores: connection.collaboration });

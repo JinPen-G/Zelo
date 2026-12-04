@@ -43,9 +43,9 @@ async function requireNoUploads<Tx extends CoreHostSqlTransaction>(tx: Tx, tenan
 }
 
 export async function requireCrmCustomerArchiveDependencies<Tx extends CoreHostSqlTransaction>(tx: Tx, tenantId: string,
-  customerId: string, now: Date, uploads?: CrmPendingRecordUploads<Tx>, outreachIntentsAvailable = false, outreachDeliveryAvailable = false, outreachRunsAvailable = false) {
+  customerId: string, now: Date, uploads?: CrmPendingRecordUploads<Tx>, outreachIntentsAvailable = false, outreachDeliveryAvailable = false, outreachRunsAvailable = false, outreachRulesAvailable = false) {
   const origins = await crmCustomerOriginIds(tx, tenantId, customerId);
-  if (outreachIntentsAvailable && await hasCrmPendingOutreach(tx, tenantId, customerId, outreachDeliveryAvailable, outreachRunsAvailable))
+  if (outreachIntentsAvailable && await hasCrmPendingOutreach(tx, tenantId, customerId, outreachDeliveryAvailable, outreachRunsAvailable, outreachRulesAvailable))
     throw new CrmError("state_conflict", "客户仍有待审核、待派发或待核对的触达事实，请先处理原意图及派发结果");
   const [row] = await tx.$queryRaw<Array<{ openOpportunity: unknown; pendingTask: unknown; conversion: unknown; merge: unknown; pendingWrite: unknown }>>(sql`SELECT
     EXISTS(SELECT 1 FROM crm_opportunities WHERE tenant_id=${tenantId} AND customer_id=${customerId}

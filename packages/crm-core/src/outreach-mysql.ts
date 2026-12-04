@@ -199,14 +199,19 @@ export function createMysqlCrmOutreachExecution<Tx extends CoreHostSqlTransactio
   }, { isolationLevel: "ReadCommitted" }) };
 }
 /** 不释放联系资料的依赖观察；原客户锁由调用者持有，未取消意图不能随合并/归档丢失。 */
-export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string, deliveryRecordsAvailable = false, runsAvailable = false) {
+export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string, deliveryRecordsAvailable = false, runsAvailable = false, rulesAvailable = false) {
   const rows = await tx.$queryRaw<Array<{ pending: unknown }>>(sql`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
     ${deliveryRecordsAvailable ? sql`LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id` : empty}
     WHERE i.tenant_id=${tenantId} AND i.customer_id=${customerId} AND
       ${deliveryRecordsAvailable ? sql`(i.state='pending_approval' OR i.state='approved' AND (d.intent_id IS NULL OR d.state NOT IN ('accepted','not_accepted')))`
         : sql`i.state IN ('pending_approval','approved')`})
     ${runsAvailable ? sql`OR EXISTS(SELECT 1 FROM crm_outreach_runs WHERE tenant_id=${tenantId} AND customer_id=${customerId}
-      AND state IN ('running','waiting_approval','paused','requires_review'))` : empty} AS pending`);
+      AND state IN ('running','waiting_approval','paused','requires_review'))` : empty}
+    ${rulesAvailable ? sql`OR EXISTS(SELECT 1 FROM crm_outreach_rule_requests r
+      LEFT JOIN automation_executions e ON r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin
+      LEFT JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id AND j.jobType='automation.execute'
+      WHERE r.tenant_id=${tenantId} AND r.customer_id=${customerId}
+        AND (r.enabled=TRUE OR j.status NOT IN ('success','failed','denied','cancelled','skipped')))` : empty} AS pending`);
   if (rows.length !== 1) throw new CrmError("state_conflict", "触达依赖观察不完整");
   return flag(rows[0].pending);
 }

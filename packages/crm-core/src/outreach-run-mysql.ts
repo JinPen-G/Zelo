@@ -3,9 +3,10 @@ import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmError, CrmMemberIdSchema } from "./contracts";
-import { CrmOutreachRunSchema, CrmOutreachRunStepSchema, CrmOutreachRunReceiptSchema,
+import { CrmOutreachRunSchema, CrmOutreachRunStepSchema, CrmOutreachRunReceiptSchema, CrmOutreachRunViewSchema,
   type CrmOutreachRun, type CrmOutreachRunStep, type CrmOutreachRunReceipt, type CrmOutreachRunQuerySchema } from "./outreach-run-contracts";
 import type { z } from "zod";
+import { CrmOutreachDeliverySchema } from "./outreach-delivery-contracts";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 type RunRow = { id: string; tenantId: string; customerId: string; contactId: string | null; ownerId: string; authorizationId: string;
   revision: number | bigint; state: string; createdAt: Date; nextAt: Date | null; expiresAt: Date; leaseToken: string | null; leaseUntil: Date | null; value: unknown };
@@ -37,20 +38,58 @@ export class MysqlCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
       ORDER BY created_at DESC,BINARY id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decode(row).value);
   }
-  async insert(value: CrmOutreachRun) {
+  async view(run: CrmOutreachRun, worker: "disabled" | "stopped" | "running") {
+    const { delegationHash: _private, ...value } = run, step = await this.step(run.id, Math.min(run.confirmed + 1, run.occurrences));
+    const [intent] = step ? await this.tx.$queryRaw<Array<{ state: string }>>`SELECT state FROM crm_outreach_intents
+      WHERE tenant_id=${this.tenantId} AND id=${step.intentId}` : [];
+    const [row] = step ? await this.tx.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM crm_outreach_deliveries
+      WHERE tenant_id=${this.tenantId} AND intent_id=${step.intentId} FOR UPDATE` : [];
+    const delivery = row && CrmOutreachDeliverySchema.parse(json(row.value));
+    if (delivery && (!step || delivery.intentId !== step.intentId || delivery.tenantId !== this.tenantId || delivery.ownerId !== run.ownerId
+      || delivery.customerId !== run.customerId || delivery.contactId !== run.contactId || delivery.contentHash !== step.contentHash
+      || delivery.dispatchKey !== requestFingerprint([this.tenantId, "crm.outreach", step.intentId])))
+      throw new CrmError("state_conflict", "原持续委托的派发结果不一致");
+    return CrmOutreachRunViewSchema.parse({ ...value, ...(step ? { currentIntentId: step.intentId } : {}),
+      ...(intent ? { currentIntentState: intent.state } : {}), ...(delivery ? { currentDeliveryState: delivery.state } : {}), worker });
+  }
+  async production(key: string) {
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_runs
+      WHERE tenant_id=${this.tenantId} AND production_key=${key} FOR UPDATE`;
+    if (rows.length > 1) throw new CrmError("state_conflict", "原触达期间的处理归属不唯一");
+    return rows[0] && (await this.read(rows[0].id))?.value;
+  }
+  async assertProductionOwner(key: string, ownerId: string, ruleId?: string) {
+    const rows = await this.tx.$queryRaw<Array<{ ruleId: string; ownerId: string }>>`SELECT rule_id AS ruleId,owner_id AS ownerId
+      FROM crm_outreach_rule_requests WHERE tenant_id=${this.tenantId} AND production_key=${key} FOR UPDATE`;
+    if (rows.length > 1 || rows.length && (rows[0].ownerId !== ownerId || rows[0].ruleId !== ruleId))
+      throw new CrmError("state_conflict", "同一关系、目的和原期间已交由原规则处理，不能另起触达");
+  }
+  async hasLegacyProduction(scope: { customerId: string; contactId?: string }, purpose: string, at: string) {
+    return Boolean((await this.tx.$queryRaw<Array<{ id: string }>>`SELECT r.id FROM crm_outreach_runs r JOIN crm_outreach_templates a
+      ON a.tenant_id=r.tenant_id AND a.id=r.authorization_id WHERE r.tenant_id=${this.tenantId} AND r.customer_id=${scope.customerId}
+      AND r.contact_id <=> ${scope.contactId ?? null} AND r.production_key IS NULL
+      AND JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.firstAt'))=${at}
+      AND JSON_UNQUOTE(JSON_EXTRACT(a.value,'$.definition.purpose'))=${purpose} LIMIT 1 FOR UPDATE`).length);
+  }
+  async insert(value: CrmOutreachRun, productionKey?: string) {
     const existing = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_runs WHERE tenant_id=${this.tenantId}
       AND authorization_id=${value.authorizationId} AND state IN ('running','waiting_approval','paused','requires_review') LIMIT 1 FOR UPDATE`;
     if (existing.length) throw new CrmError("state_conflict", "原模板已有未结束委托，请先处理原结果");
     if (value.revision !== 1 || value.state !== "running" || value.confirmed !== 0) throw new CrmError("state_conflict", "持续委托初始状态不符");
-    if (await this.tx.$executeRaw`INSERT INTO crm_outreach_runs (tenant_id,id,customer_id,contact_id,authorization_id,owner_id,revision,state,created_at,next_at,expires_at,value)
+    const written = productionKey ? await this.tx.$executeRaw`INSERT INTO crm_outreach_runs
+      (tenant_id,id,customer_id,contact_id,authorization_id,owner_id,revision,state,created_at,next_at,expires_at,value,production_key)
       VALUES (${this.tenantId},${value.id},${value.customerId},${value.contactId ?? null},${value.authorizationId},${value.ownerId},${value.revision},${value.state},
-        ${new Date(value.createdAt)},${value.nextAt ? new Date(value.nextAt) : null},${new Date(value.expiresAt)},${JSON.stringify(value)})` !== 1)
+        ${new Date(value.createdAt)},${value.nextAt ? new Date(value.nextAt) : null},${new Date(value.expiresAt)},${JSON.stringify(value)},${productionKey})`
+      : await this.tx.$executeRaw`INSERT INTO crm_outreach_runs (tenant_id,id,customer_id,contact_id,authorization_id,owner_id,revision,state,created_at,next_at,expires_at,value)
+      VALUES (${this.tenantId},${value.id},${value.customerId},${value.contactId ?? null},${value.authorizationId},${value.ownerId},${value.revision},${value.state},
+        ${new Date(value.createdAt)},${value.nextAt ? new Date(value.nextAt) : null},${new Date(value.expiresAt)},${JSON.stringify(value)})`;
+    if (written !== 1)
       throw new CrmError("state_conflict", "持续触达委托未保存");
     await this.version(value);
   }
   async update(previous: CrmOutreachRun, value: CrmOutreachRun) {
     const immutable = (run: CrmOutreachRun) => [run.id,run.customerId,run.contactId,run.ownerId,run.authorizationId,run.publishedRevision,
-      run.definitionHash,run.mode,run.firstAt,run.intervalHours,run.occurrences,run.expiresAt,run.createdAt,run.reason];
+      run.definitionHash,run.mode,run.firstAt,run.intervalHours,run.occurrences,run.expiresAt,run.createdAt,run.reason,run.source ?? null];
     if (value.revision !== previous.revision + 1 || requestFingerprint(immutable(value)) !== requestFingerprint(immutable(previous)))
       throw new CrmError("revision_conflict", "持续委托的原范围或修订不能改写");
     if (await this.tx.$executeRaw`UPDATE crm_outreach_runs SET revision=${value.revision},state=${value.state},next_at=${value.nextAt ? new Date(value.nextAt) : null},value=${JSON.stringify(value)}

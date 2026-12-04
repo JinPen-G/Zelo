@@ -23,7 +23,10 @@ export const CrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
   revision: CrmRevisionSchema, state: CrmOutreachRunStateSchema, notice: CrmOutreachRunNoticeSchema,
   firstAt: time, intervalHours: z.number().int().min(24).max(720), occurrences: z.number().int().min(1).max(20),
   confirmed: z.number().int().min(0).max(20), nextAt: time.nullable(), expiresAt: time,
-  createdAt: time, updatedAt: time, delegationHash: hash, reason
+  createdAt: time, updatedAt: time, delegationHash: hash, reason,
+  source: z.object({ kind: z.literal("automation"), ruleId: z.string().min(1).max(191),
+    executionId: z.string().min(1).max(191), actionKey: z.string().regex(/^automation:[a-f0-9]{64}$(?![\s\S])/),
+    ruleVersion: CrmRevisionSchema, ruleHash: hash, scheduledFor: time }).strict().optional()
 }).strict();
 export type CrmOutreachRun = z.infer<typeof CrmOutreachRunSchema>;
 export const CrmOutreachRunViewSchema = CrmOutreachRunSchema.omit({ delegationHash: true }).extend({

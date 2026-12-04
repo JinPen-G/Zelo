@@ -147,8 +147,8 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
     if (source.mergedIntoId || target.mergedIntoId) blockers.push("merged_record");
     // 原客户上传会话的冻结 businessId 不迁移。先完成或沿原文件流程终结在途上传，再提交合并。
     if (!postMerge && this.pendingCustomerUploads && await this.pendingCustomerUploads(this.tx, tenant, sourceOrigins)) blockers.push("pending_upload");
-    if (!postMerge && access.outreachIntentsAvailable && (await hasCrmPendingOutreach(this.tx, tenant, sourceId, access.outreachDeliveryAvailable, access.outreachRunsAvailable)
-      || await hasCrmPendingOutreach(this.tx, tenant, targetId, access.outreachDeliveryAvailable, access.outreachRunsAvailable))) blockers.push("pending_outreach");
+    if (!postMerge && access.outreachIntentsAvailable && (await hasCrmPendingOutreach(this.tx, tenant, sourceId, access.outreachDeliveryAvailable, access.outreachRunsAvailable, access.outreachRulesAvailable)
+      || await hasCrmPendingOutreach(this.tx, tenant, targetId, access.outreachDeliveryAvailable, access.outreachRunsAvailable, access.outreachRulesAvailable))) blockers.push("pending_outreach");
     if (references.some(ref => ref.customerId === sourceId && (
       ref.recordType === "contact" && !access.writeContacts || ref.recordType === "contact-point" && !access.writePoints
       || ref.recordType === "opportunity" && !access.writeOpportunities || ref.recordType === "activity" && !ref.parentId && !access.writeActivities

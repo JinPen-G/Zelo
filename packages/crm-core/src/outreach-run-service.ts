@@ -24,6 +24,7 @@ import { ScheduleCrmOutreachSchema, ControlCrmOutreachRunSchema, CrmOutreachRunS
   CrmOutreachRunQuerySchema, CrmOutreachRunReceiptSchema, CrmOutreachRunReceiptLookupSchema, CrmOutreachRunStepSchema,
   type CrmOutreachRun, type CrmOutreachRunStep, type CrmOutreachRunReceipt, type CrmOutreachRunNoticeSchema } from "./outreach-run-contracts";
 import type { z } from "zod";
+import { commitCrmOutreachSchedule } from "./outreach-run-schedule";
 type Scope = { customerId: string; contactId?: string };
 type Notice = z.infer<typeof CrmOutreachRunNoticeSchema>;
 const sameScope = (left: Scope, right: Scope) => left.customerId === right.customerId && left.contactId === right.contactId;
@@ -86,19 +87,8 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
     // 此处尚未保存委托；已核定的缺通道按明确拒绝返回，未知依赖故障仍保留原键核对。
     if(!this.input.channel||await this.input.channel.status(principal.tenantId)!=="configured") throw new CrmError("state_conflict","当前没有可用的实际触达通道，持续委托不可启动");
     return this.human(principal,scope,"schedule",async(tx,store,lease)=>{
-      const previous=await this.original(store,principal,scope,command.operationId,fingerprint);if(previous)return previous;
-      const detail=await this.templates(tx).read(principal,customerId,authorizationId,{contactId:command.contactId}),authorization=detail.authorization;
-      if(detail.eligibility!=="eligible"||authorization.revision!==command.expectedAuthorizationRevision||authorization.definitionHash!==command.definitionHash
-        ||!authorization.publication||command.occurrences>authorization.definition.totalIntentLimit-detail.consumedIntents)
-        throw new CrmError("state_conflict","原模板、当前关系或剩余额度不允许该有限委托");
-      this.future(command.firstAt,authorization.definition.expiresAt);
-      if(Date.parse(command.firstAt)+(command.occurrences-1)*command.intervalHours*3600000>=Date.parse(authorization.definition.expiresAt))
-        throw new CrmError("state_conflict","有限排期不能越过原授权有效期");
-      const at=this.now().toISOString(),run=CrmOutreachRunSchema.parse({...scope,id:randomUUID(),ownerId:principal.subjectId,authorizationId,
-        publishedRevision:authorization.publication.revision,definitionHash:authorization.definitionHash,mode:authorization.definition.mode,
-        revision:1,state:"running",notice:"none",firstAt:command.firstAt,nextAt:command.firstAt,intervalHours:command.intervalHours,
-        occurrences:command.occurrences,confirmed:0,expiresAt:authorization.definition.expiresAt,createdAt:at,updatedAt:at,delegationHash:lease.hash,reason:command.reason});
-      await store.insert(run);return this.record(store,run,command.operationId,"scheduled",fingerprint,command.reason);
+      return commitCrmOutreachSchedule({ store, templates: this.templates(tx), principal, scope, authorizationId, command, fingerprint,
+        delegationHash: lease.hash!, productionAvailable: lease.productionAvailable, at: this.now() });
     });
   }
   query(principal:CorePrincipal,customerId:string,input:unknown) {
@@ -166,11 +156,7 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
       this.own((await store.read(value.result.runId))?.value,principal,scope);return CrmOutreachRunReceiptLookupSchema.parse({status:"recorded",receipt:value.result});});
   }
   private async view(tx:Tx,store:MysqlCrmOutreachRuns<Tx>,run:CrmOutreachRun) {
-    const {delegationHash: _private,...value}=run,step=await store.step(run.id,Math.min(run.confirmed+1,run.occurrences));
-    const [intent]=step?await tx.$queryRaw<Array<{state:"pending_approval"|"approved"|"cancelled"}>>`SELECT state FROM crm_outreach_intents WHERE tenant_id=${store.tenantId} AND id=${step.intentId}`:[];
-    const delivery=step&&await this.delivery(tx,run,step);
-    return CrmOutreachRunViewSchema.parse({...value,...(step?{currentIntentId:step.intentId}:{}),...(intent?{currentIntentState:intent.state}:{}),
-      ...(delivery?{currentDeliveryState:delivery.state}:{}),worker:this.input.workerState?.()??"disabled"});
+    return store.view(run,this.input.workerState?.()??"disabled");
   }
   private async delivery(tx:Tx,run:CrmOutreachRun,step:CrmOutreachRunStep) {
     const [row]=await tx.$queryRaw<Array<{value:unknown}>>`SELECT value FROM crm_outreach_deliveries WHERE tenant_id=${this.currentTenant(tx,run)} AND intent_id=${step.intentId} FOR UPDATE`;

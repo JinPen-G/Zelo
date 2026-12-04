@@ -13,6 +13,7 @@ import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 import { createCrmOutreachAuthority } from "./outreach-platform";
 import type { CrmOutreachRun } from "./outreach-run-contracts";
+import { assertCrmOutreachRuleDispatch } from "./outreach-automation-observation";
 const explicitRun = ["crm:outreach-run:read", "crm:outreach-run:schedule", "crm:automation:read", "crm:automation:run",
   "crm:outreach:read", "crm:outreach:prepare", "crm:outreach:send", "crm:outreach-template:read", "crm:outreach-template:use"];
 
@@ -50,24 +51,35 @@ export function createCrmOutreachRunAuthority<Tx extends PlatformCoreTransaction
       Number(controls?.revision??0),explicitRun.map(code=>[code,user.permissions.includes(code)]),effective.map(code=>[code,hasEffectivePermission(user.permissions,code)]),
       user.permissions.includes("crm:outreach:approve")]);
   }
-  type Proof = { principal: CorePrincipal; run: CrmOutreachRun; user: SystemUserRow; revalidate(): Promise<SystemUserRow> };
+  type Scope = { customerId: string; contactId?: string };
+  type Proof = { principal: CorePrincipal; ownerId: string; scope: Scope; user: SystemUserRow; revalidate(): Promise<SystemUserRow> };
   const proofs = new WeakMap<Tx,Proof>();
-  const delegated = createCrmOutreachAuthority<Tx>({access:input.access,principals:{async lock(tx,actor,tenantId) {
+  const underlying = createCrmOutreachAuthority<Tx>({access:input.access,principals:{async lock(tx,actor,tenantId) {
     const proof=proofs.get(tx);
     if (!proof || proof.principal!==actor || tenantId!==proof.principal.tenantId
-      || actor.tenantId!==proof.principal.tenantId || actor.subjectId!==proof.run.ownerId || actor.audience!=="operator")
+      || actor.tenantId!==proof.principal.tenantId || actor.subjectId!==proof.ownerId || actor.audience!=="operator")
       throw new CrmError("denied", "触达后台必须持有当前原事务委托，不能构造会话或跨范围");
     return { principal:{tenantId:actor.tenantId,subjectId:actor.subjectId,audience:"operator"},user:proof.user,revalidate:proof.revalidate };
   }}});
+  const scopeProof = (tx: Tx, scope: Scope | undefined) => {
+    const proof = proofs.get(tx);
+    if (!proof || !scope || proof.scope.customerId !== scope.customerId || proof.scope.contactId !== scope.contactId)
+      throw new CrmError("denied", "后台触达仅限原委托的一个联系关系");
+  };
+  const delegated = {
+    authorize(tx: Tx, request: Parameters<typeof underlying.authorize>[1]) { scopeProof(tx, request.scope); return underlying.authorize(tx, request); },
+    authorizeTemplate(tx: Tx, request: Parameters<typeof underlying.authorizeTemplate>[1]) { scopeProof(tx, request.scope); return underlying.authorizeTemplate(tx, request); },
+    authorizeDelivery(tx: Tx, request: Parameters<typeof underlying.authorizeDelivery>[1]) { scopeProof(tx, request.scope!); return underlying.authorizeDelivery(tx, request); }
+  };
   return { delegated,
     async human(tx:Tx,principal:CorePrincipal,action:"read"|"schedule"|"control"|"resume",contactId?:string) {
       if(principal.audience!=="operator") throw new CrmError("denied","有限触达仅接受原运营会话");
       const signed=await input.principals.lock(tx,principal,principal.tenantId),user=await signed.revalidate();
       const code=`crm:outreach-run:${action==="resume"?"control":action}`;
       if(user.isSaasAdmin||!["own","all"].includes(user.dataScope)||!user.permissions.includes(code)) throw new CrmError("denied","缺少本人持续触达动作权");
-      await member(tx,user);await binding(tx,user);
+      await member(tx,user);const currentBinding = await binding(tx,user);
       const hash=action==="schedule"||action==="resume"?await delegation(tx,user,contactId):undefined;
-      return { user,hash,revalidate:async()=>{
+      return { user,hash,productionAvailable: isCoreVersionSupported(currentBinding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }),revalidate:async()=>{
         const current=await signed.revalidate();await member(tx,current);await binding(tx,current);
         if(!current.permissions.includes(code)||current.dataScope!==user.dataScope||hash&&await delegation(tx,current,contactId)!==hash)
           throw new CrmError("denied","持续触达释放或提交前的当前资格已变化");
@@ -83,13 +95,56 @@ export function createCrmOutreachRunAuthority<Tx extends PlatformCoreTransaction
           throw new CrmError("denied","后台执行缺少原已提交委托，不接受自造运行事实");
         const user=await lockCrmServiceMember(tx,input.users,{tenantId,userId:run.ownerId});
         if(await delegation(tx,user,run.contactId)!==run.delegationHash) throw new CrmError("denied","原持续触达委托修订已变化，必须显式重新预览继续");
+        const source = async () => {
+          if (!run.source) return;
+          if (!isCoreVersionSupported((await binding(tx,user)).dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }))
+            throw new CrmError("denied", "当前绑定未提供原公共规则触达来源");
+          try { await assertCrmOutreachRuleDispatch(tx, tenantId, run); }
+          catch (error) {
+            if (error instanceof CrmError && ["denied", "not_found", "state_conflict"].includes(error.code))
+              throw new CrmError("denied", "原公共规则或执行已停止，不能派发后继");
+            throw error;
+          }
+        };
+        await source();
         const revalidate=async()=>{
           const current=await lockCrmServiceMember(tx,input.users,{tenantId,userId:run.ownerId});
           if(await delegation(tx,current,run.contactId)!==run.delegationHash) throw new CrmError("denied","派发或提交前的原持续触达资格已变化");
+          await source();
           return current;
         };
-        proofs.set(tx,{principal:actor,run,user,revalidate});
+        proofs.set(tx,{principal:actor,ownerId:run.ownerId,scope:run,user,revalidate});
         try { const result=await work(actor);await revalidate();return result; } finally { proofs.delete(tx); }
+      });
+    },
+    /** 仅由实际公共动作参加者在原执行事务内消费；来源/原执行由该参加者另核，不把actor输入当委托。 */
+    async withProduction<T>(tx: Tx, actor: CorePrincipal, scope: Scope, purpose: "business" | "original_receipt",
+      work: (lease: { principal: CorePrincipal; hash: string; revalidate(): Promise<void> }) => Promise<T>) {
+      if (actor.audience !== "operator") throw new CrmError("denied", "公共规则触达仅接受原运营委托");
+      return withAutomationDelegate(tx, input.users, { tenantId: actor.tenantId, userId: actor.subjectId, audience: actor.audience }, async () => {
+        const observe = async () => {
+          const user = await lockCrmServiceMember(tx, input.users, { tenantId: actor.tenantId, userId: actor.subjectId });
+          const currentBinding = await binding(tx, user);
+          if (!isCoreVersionSupported(currentBinding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }))
+            throw new CrmError("denied", "当前CRM数据未提供公共规则触达生产");
+          if (purpose === "business") return { user, hash: await delegation(tx, user, scope.contactId) };
+          const explicit = ["crm:outreach-run:read", "crm:outreach:read", "crm:outreach-template:read"];
+          const effective = ["crm:customer:read", "crm:contact-point:read", ...(scope.contactId ? ["crm:contact:read"] : [])];
+          if (!user.isActive || user.mustChangePassword || user.isSaasAdmin || !["own", "all"].includes(user.dataScope)
+            || explicit.some(code => !user.permissions.includes(code)) || effective.some(code => !hasEffectivePermission(user.permissions, code)))
+            throw new CrmError("denied", "当前原触达结果读取资格已撤回");
+          const assignment = await member(tx, user);
+          return { user, hash: requestFingerprint([user.id, user.tenantId, user.dataScope, assignment, currentBinding,
+            explicit.map(code => user.permissions.includes(code)), effective.map(code => hasEffectivePermission(user.permissions, code))]) };
+        };
+        const initial = await observe(), revalidate = async () => {
+          const current = await observe();
+          if (current.hash !== initial.hash) throw new CrmError("denied", "公共规则触达的当前资格已变化");
+          return current.user;
+        };
+        proofs.set(tx, { principal: actor, ownerId: actor.subjectId, scope, user: initial.user, revalidate });
+        try { const result = await work({ principal: actor, hash: initial.hash, revalidate: async () => { await revalidate(); } }); await revalidate(); return result; }
+        finally { proofs.delete(tx); }
       });
     }
   };

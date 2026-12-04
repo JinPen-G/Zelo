@@ -63,7 +63,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0036-outreach-intents", file: "migrations/036-outreach-intents.sql", sha256: "57f134b3ba6749e365025a40579ec6488a660f500fbeaa8e7ea26273b453df10" },
   { id: "crm.w0037-outreach-delivery-controls", file: "migrations/037-outreach-delivery-controls.sql", sha256: "7cc18599e7845322c2c03c7f45ff8c85939bf9f80dec94e4d0a59d6b4fc139eb" },
   { id: "crm.w0038-outreach-templates", file: "migrations/038-outreach-templates.sql", sha256: "fa621d8f343a68a346f58d0aa583817982ba3aa8f3f849d433b21d59da71494b" },
-  { id: "crm.w0039-outreach-runs", file: "migrations/039-outreach-runs.sql", sha256: "4ccfe82f2f11563648146a4e85f0c3ef0863309f769f95b2f10f938ccfe1b6e9" }
+  { id: "crm.w0039-outreach-runs", file: "migrations/039-outreach-runs.sql", sha256: "4ccfe82f2f11563648146a4e85f0c3ef0863309f769f95b2f10f938ccfe1b6e9" },
+  { id: "crm.w0040-outreach-rule-production", file: "migrations/040-outreach-rule-production.sql", sha256: "992be17b16de01bbefd56799a83fae5b1d4674d052ac496433f25bc86b185dde" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-execution-service", "automation-http",
@@ -71,6 +72,8 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "outreach-delivery-contracts", "outreach-delivery-service", "outreach-delivery-mysql", "outreach-delivery-http", "outreach-smtp",
   "outreach-template-contracts", "outreach-template-service", "outreach-template-observation", "outreach-template-mysql", "outreach-template-http",
   "outreach-run-contracts", "outreach-run-service", "outreach-run-platform", "outreach-run-mysql", "outreach-run-observation", "outreach-run-http",
+  "outreach-run-schedule", "outreach-automation", "outreach-automation-contracts", "outreach-automation-definition", "outreach-automation-mysql",
+  "outreach-automation-service", "outreach-automation-observation", "outreach-automation-http",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
   "customer-access-contracts", "customer-access-service", "customer-access-http",
   "customer-handoff-contracts", "customer-handoff-service", "customer-handoff-mysql", "customer-handoff-http", "opportunity-customer-access",
@@ -109,7 +112,7 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     scope: { kind: "tenant" },
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
-    assets: ["package.json", "admin/outreach-runs.tsx", "admin/outreach-templates.tsx", "admin/outreach-controls.tsx", "admin/outreach.tsx", "admin/automation.tsx", "admin/automation-executions.tsx", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
+    assets: ["package.json", "admin/outreach-rules.tsx", "admin/outreach-runs.tsx", "admin/outreach-templates.tsx", "admin/outreach-controls.tsx", "admin/outreach.tsx", "admin/automation.tsx", "admin/automation-executions.tsx", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
       "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),

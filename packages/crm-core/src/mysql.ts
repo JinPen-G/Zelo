@@ -328,7 +328,9 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     exportJobs: number | bigint; exportOperations: number | bigint; unfinishedExports: number | bigint; unknownExports: number | bigint;
     mergePreviews: number | bigint; mergeOperations: number | bigint; mergeResults: number | bigint; mergePointMappings: number | bigint; customerArchives: number | bigint;
     outreachTemplates: number | bigint; outreachTemplateVersions: number | bigint; outreachTemplateOperations: number | bigint; outreachTemplateUses: number | bigint;
-    outreachRuns: number | bigint; outreachRunSteps: number | bigint; outreachRunVersions: number | bigint; outreachRunOperations: number | bigint; unfinishedOutreachRuns: number | bigint; unknownOutreachRuns: number | bigint }>>(sql`
+    outreachRuns: number | bigint; outreachRunSteps: number | bigint; outreachRunVersions: number | bigint; outreachRunOperations: number | bigint;
+    outreachRules: number | bigint; outreachRuleOperations: number | bigint; enabledOutreachRules: number | bigint;
+    unfinishedOutreachRuns: number | bigint; unknownOutreachRuns: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
       (SELECT COUNT(*) FROM crm_followup_tasks ${where}) AS tasks,
@@ -412,6 +414,9 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_outreach_run_steps ${where}) AS outreachRunSteps,
       (SELECT COUNT(*) FROM crm_outreach_run_versions ${where}) AS outreachRunVersions,
       (SELECT COUNT(*) FROM crm_outreach_run_operations ${where}) AS outreachRunOperations,
+      (SELECT COUNT(*) FROM crm_outreach_rule_requests ${where}) AS outreachRules,
+      (SELECT COUNT(*) FROM crm_outreach_rule_operations ${where}) AS outreachRuleOperations,
+      (SELECT COUNT(*) FROM crm_outreach_rule_requests ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} enabled=TRUE) AS enabledOutreachRules,
       (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state IN ('running','waiting_approval','paused','requires_review')) AS unfinishedOutreachRuns,
       (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state='requires_review') AS unknownOutreachRuns`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
@@ -422,12 +427,14 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (business[0].unfinishedExports > 0) blockers.push({ kind: "job", code: "crm_export_unfinished", message: "存在未结束的原导出任务，须保留停止与原文件核对实现" });
   if (business[0].unknownExports > 0) blockers.push({ kind: "unknown", code: "crm_export_unresolved", message: "存在已派发且尚未核定的导出文件，不能据取消或过期判定未上传" });
   if (business[0].unfinishedOutreachRuns > 0) blockers.push({ kind: "job", code: "crm_outreach_run_unfinished", message: "存在未结束的有限触达委托，须保留持久停止及原步骤核对" });
+  if (business[0].enabledOutreachRules > 0) blockers.push({ kind: "job", code: "crm_outreach_rule_enabled", message: "存在原公共触达规则的期间委托，须先停用并保留原结果" });
   if (business[0].unknownOutreachRuns > 0) blockers.push({ kind: "unknown", code: "crm_outreach_run_unresolved", message: "有限触达仍有原派发待核对，不能按租约或停用推定未发送" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
-    JOIN crm_first_followup_rules r ON r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin
     WHERE ${tenant === undefined ? empty : sql`e.tenantId=${tenant} AND`} j.jobType='automation.execute'
+      AND (EXISTS(SELECT 1 FROM crm_first_followup_rules r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin)
+        OR EXISTS(SELECT 1 FROM crm_outreach_rule_requests r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin))
       AND j.status NOT IN ('success','failed','denied','cancelled','skipped')`);
   if (automated.length !== 1 || [automated[0].total, automated[0].unresolved].some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
     throw new Error("CRM自动化依赖读取不完整");

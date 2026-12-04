@@ -175,6 +175,8 @@ function Runs({scope,runId}:{scope:Scope;runId?:string}) {
           {key:"delivery",label:text("当前步骤派发状态","Current step dispatch state"),value:detail.currentDeliveryState?label(deliveryStates[detail.currentDeliveryState]):"—"}]} />
         {detail.currentIntentId&&<Button onClick={()=>operation.host.navigate(resolveCorePageLocation(operation.host.pages,{coreId:CRM_CORE_ID,
           pageId:scope.contactId?"contact-outreach-detail":"customer-outreach-detail",params:{...scope,intentId:detail.currentIntentId!}}))}>{text("查看当前原意图","View current original intent")}</Button>}
+        {detail.source&&<Button onClick={()=>operation.host.navigate(resolveCorePageLocation(operation.host.pages,{coreId:CRM_CORE_ID,
+          pageId:scope.contactId?"contact-outreach-rule-detail":"customer-outreach-rule-detail",params:{...scope,ruleId:detail.source!.ruleId}}))}>{text("查看原公共规则","View original public rule")}</Button>}
         {!mode&&operation.can("control")&&!operation.confirmed&&<RecordDetailStack>{([
           ...(["running","waiting_approval"].includes(detail.state)?["pause" as const]:[]),...(detail.state==="paused"?["resume" as const]:[]),
           ...(["requires_review","paused"].includes(detail.state)&&detail.currentDeliveryState?["reconcile" as const]:[]),

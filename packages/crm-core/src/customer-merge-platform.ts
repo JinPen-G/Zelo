@@ -16,6 +16,7 @@ export interface CrmCustomerMergeAccess {
   outreachIntentsAvailable?: boolean;
   outreachDeliveryAvailable?: boolean;
   outreachRunsAvailable?: boolean;
+  outreachRulesAvailable?: boolean;
   revalidate(): Promise<void>;
 }
 export type CrmCustomerMergeAuthorize<Tx> = (tx: Tx, principal: CorePrincipal, purpose: CrmCustomerMergePurpose) => Promise<CrmCustomerMergeAccess>;
@@ -65,6 +66,7 @@ export function createCrmCustomerMergeAuthority<Tx extends PlatformCoreTransacti
       outreachIntentsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.37" }),
       outreachDeliveryAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.38" }),
       outreachRunsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
+      outreachRulesAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }),
       resultsAvailable: isCoreVersionSupported(binding.dataVersion, { minInclusive: "0.1.33", maxExclusive: "0.2.0" }),
       canCommit: current.customerUpdate && isCoreVersionSupported(binding.dataVersion, { minInclusive: "0.1.33", maxExclusive: "0.2.0" }) };
   } };

@@ -3,6 +3,7 @@ import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { CrmError } from "./contracts";
 import { CrmOutreachRunSchema, CrmOutreachRunStepSchema } from "./outreach-run-contracts";
 import type { CrmOutreachIntent } from "./outreach-contracts";
+import { assertCrmOutreachRuleDispatch } from "./outreach-automation-observation";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export async function assertCrmOutreachRunDispatch(tx: CoreHostSqlTransaction, tenantId: string, intent: CrmOutreachIntent, at: Date) {
   const rows = await tx.$queryRaw<Array<{ runId: string; sequence: number; value: unknown }>>`SELECT run_id AS runId,sequence,value
@@ -21,4 +22,5 @@ export async function assertCrmOutreachRunDispatch(tx: CoreHostSqlTransaction, t
     || intent.snapshot.template.authorizationId !== run.authorizationId || intent.snapshot.template.publishedRevision !== run.publishedRevision
     || intent.snapshot.template.definitionHash !== run.definitionHash)
     throw new CrmError("state_conflict", "原持续委托已暂停、停止、过期或不再允许当前步骤派发");
+  await assertCrmOutreachRuleDispatch(tx, tenantId, run);
 }
