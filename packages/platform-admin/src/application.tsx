@@ -42,7 +42,7 @@ import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation
 import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations, createExternalIntegrationsApi } from "./features/external-integrations/client";
 import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
 import { COMMERCE_TENANT_PATH, COMMERCE_OPERATOR_PATH, COMMERCE_ONBOARDING_PATH, canReadCommerce } from "./features/commerce/client";
-export interface PlatformAutomationPageContribution { automationPage?: ComponentType }
+export type PlatformAutomationPageContribution = Pick<PlatformAdminApplicationOptions, "automationPage">;
 export interface PlatformExternalIntegrationPageContribution {
   externalIntegrationsPage?: ComponentType;
   enterpriseAccountPage?: ComponentType;

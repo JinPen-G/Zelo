@@ -3,26 +3,46 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { corePageText, isCoreVersionSupported, type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
-import { useAdminRuntime } from "../../runtime";
+import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
 import { useCoreScope } from "../../core/useCoreScope";
 import { coreWorkLocation } from "../../core/work-sources";
 import { useLocale } from "../../app/locale";
 import { Button, Empty, ListSection } from "../../components/ui";
+import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
 
 export function WorkEntries({ chosen }: { chosen: string }) {
-  const { pages = new Map() } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
+  const { pages = new Map(), automationPage } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
+  const session = useAdminSession();
+  const platformNotifications = Boolean(automationPage && session.sessionVerified && canManageAutomation(session.user));
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const entries = [...pages.values()].filter(page => page.definition.workEntry && (chosen === "*" || chosen === page.coreId)
     && cores.canAccess(page.coreId, page.definition.permissions));
   return <>{(["notifications", "approvals"] as const).map(kind => {
     const selected = entries.filter(page => page.definition.workEntry?.kind === kind);
     return <ListSection key={kind} title={kind === "notifications" ? text("通知入口", "Notifications") : text("审批入口", "Reviews & approvals")}>
-      {selected.length ? <ul className="workbench-links">{selected.map(page => <WorkEntry key={page.key} page={page} />)}</ul>
+      {selected.length || kind === "notifications" && platformNotifications ? <ul className="workbench-links">
+        {kind === "notifications" && platformNotifications && <PlatformNotificationEntry />}
+        {selected.map(page => <WorkEntry key={page.key} page={page} />)}</ul>
         : <Empty description={kind === "notifications" ? text("当前范围没有已接入且获权的通知入口", "No connected notification page is available in this scope")
           : text("当前范围没有已接入且获权的审批入口", "No connected review page is available in this scope")} />}
     </ListSection>;
   })}</>;
+}
+
+function PlatformNotificationEntry() {
+  const { automationPage } = usePlatformApplication(), runtime = useAdminRuntime(), session = useAdminSession();
+  const { locale } = useLocale(), navigate = useNavigate(), epoch = runtime.currentSessionEpoch();
+  const active = useRef(true);
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  return <li><span>{locale === "en-US" ? "Platform · My automation notifications" : "平台 · 我的自动化通知"}</span>
+    <Button onClick={() => {
+      const current = runtime.getSession();
+      if (!active.current || !automationPage || runtime.currentSessionEpoch() !== epoch || current !== session
+        || !current.sessionVerified || !canManageAutomation(current.user)) return;
+      navigate(`${AUTOMATION_PAGE_PATH}?view=inbox`);
+    }}>{locale === "en-US" ? "Open" : "打开"}</Button>
+  </li>;
 }
 
 function WorkEntry({ page }: { page: CoreRegisteredPage<unknown> }) {
