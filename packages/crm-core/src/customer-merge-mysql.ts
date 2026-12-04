@@ -3,10 +3,11 @@ import { sqltag as sql, join, type Sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmError } from "./contracts";
+import { readCrmMergeMaintenanceDates } from "./maintenance-date-merge";
 import { CrmCustomerSchema, CrmPartySchema, type CrmCustomer } from "./customer-contracts";
 import { CRM_CUSTOMER_MERGE_MAX_REFERENCES, CRM_CUSTOMER_MERGE_PREVIEW_AGE_MS, CrmCustomerMergeReferenceSchema,
   CrmCustomerMergeReceiptSchema, CrmStoredCustomerMergePreviewSchema, type CrmCustomerMergeBlocker, type CrmCustomerMergeSnapshot,
-  type CrmStoredCustomerMergePreview, type CrmCustomerMergeReceipt } from "./customer-merge-contracts";
+  type CrmStoredCustomerMergePreview, type CrmCustomerMergeReceipt, type CrmCustomerMergeReference } from "./customer-merge-contracts";
 import type { CrmCustomerMergeAccess } from "./customer-merge-platform";
 import { crmCustomerOriginIds, resolveCrmCustomerId } from "./customer-merge-location";
 import { readCrmMergePointConflicts } from "./customer-merge-commit-mysql";
@@ -150,14 +151,26 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
     if (!postMerge && access.outreachIntentsAvailable && (await hasCrmPendingOutreach(this.tx, tenant, sourceId, access.outreachDeliveryAvailable, access.outreachRunsAvailable, access.outreachRulesAvailable, access.outreachPendingFeedbackAvailable)
       || await hasCrmPendingOutreach(this.tx, tenant, targetId, access.outreachDeliveryAvailable, access.outreachRunsAvailable, access.outreachRulesAvailable, access.outreachPendingFeedbackAvailable))) blockers.push("pending_outreach");
     if (!postMerge && access.maintenanceAvailable) {
-      const [maintenance] = await this.tx.$queryRaw<Array<{ retained: number | bigint | boolean }>>(sql`SELECT
-        (EXISTS(SELECT 1 FROM crm_maintenance_due_dates WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})
-          OR EXISTS(SELECT 1 FROM crm_maintenance_triggers WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})) AS retained`);
+      const [maintenance] = await this.tx.$queryRaw<Array<{ dates: number | bigint | boolean; triggers: number | bigint | boolean; unmappedDates: number | bigint | boolean }>>(sql`SELECT
+        EXISTS(SELECT 1 FROM crm_maintenance_due_dates WHERE tenant_id=${tenant} AND customer_id IN ${originalIds}) AS dates,
+        EXISTS(SELECT 1 FROM crm_maintenance_triggers WHERE tenant_id=${tenant} AND customer_id IN ${originalIds}) AS triggers,
+        EXISTS(SELECT 1 FROM crm_maintenance_due_dates WHERE tenant_id=${tenant} AND customer_id IN ${originalIds}
+          AND customer_id NOT IN ${ids} AND revoked=FALSE) AS unmappedDates`);
       if (!maintenance) throw new CrmError("state_conflict", "维护合并引用观察缺失");
-      // 原触发与日期冻结在来源对象；未提供明确交接前不静默迁移或丢弃这些依据。
-      if (yes(maintenance.retained)) blockers.push("maintenance_reference");
+      // 触发仍保持原执行屏障；0.10日期用明确方案关闭源依据并保留原证明。
+      if (yes(maintenance.triggers) || yes(maintenance.unmappedDates) || yes(maintenance.dates) && !access.maintenanceDateMergeAvailable)
+        blockers.push("maintenance_reference");
     }
-    if (references.some(ref => ref.customerId === sourceId && (
+    if (access.maintenanceDateMergeAvailable) {
+      const dates = await readCrmMergeMaintenanceDates(this.tx, tenant, sourceId, targetId, access, postMerge);
+      if (dates.restricted && !blockers.includes("reference_access")) blockers.push("reference_access");
+      if (dates.writeRestricted && !blockers.includes("write_access")) blockers.push("write_access");
+      references.push(...dates.references);
+      if (references.length > CRM_CUSTOMER_MERGE_MAX_REFERENCES) throw new CrmError("state_conflict", "当前获权引用超过完整合并核定范围");
+      const key = (ref: CrmCustomerMergeReference) => `${ref.recordType}\0${ref.customerId}\0${ref.id}\0${ref.parentId ?? ""}`;
+      references.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+    }
+    if (!blockers.includes("write_access") && references.some(ref => ref.customerId === sourceId && (
       ref.recordType === "contact" && !access.writeContacts || ref.recordType === "contact-point" && !access.writePoints
       || ref.recordType === "opportunity" && !access.writeOpportunities || ref.recordType === "activity" && !ref.parentId && !access.writeActivities
       || ["customer-task", "opportunity-task"].includes(ref.recordType) && !access.writeTasks))) blockers.push("write_access");

@@ -14,6 +14,7 @@ import { CrmOpportunityTaskSchema } from "./opportunity-task-contracts";
 import { CrmManualActivitySchema, CrmManualActivityVersionSchema } from "./manual-activity-contracts";
 import { CrmStoredCustomerMergeResultSchema, type CommitCrmCustomerMerge, type CrmStoredCustomerMergePreview,
   type CrmCustomerMergePreferenceConflict, type CrmStoredCustomerMergeResult } from "./customer-merge-contracts";
+import { commitCrmMergeMaintenanceDates, verifyCrmMergeMaintenanceDates } from "./maintenance-date-merge";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 type ValueRow = { id: string; revision: number | bigint; value: unknown; hash: string };
@@ -62,6 +63,7 @@ export async function readCrmMergePointConflicts(tx: CoreHostSqlTransaction, ten
 
 /** 当前列表不再覆盖旧联系人锚点和被合并点，提交前仍逐项核这些保留事实及原参与关系。 */
 export async function verifyCrmMergeRetainedFacts(tx: CoreHostSqlTransaction, result: CrmStoredCustomerMergeResult) {
+  await verifyCrmMergeMaintenanceDates(tx, result);
   const tenant = result.tenantId;
   for (const change of result.changes) {
     const after = change.after as Record<string, unknown>;
@@ -254,6 +256,7 @@ export async function commitCrmCustomerReferences(tx: CoreHostSqlTransaction, in
       changes.push({ recordType: "opportunity-task", id: current.id, before: json(row.value), after: current });
     }
   }
+  changes.push(...await commitCrmMergeMaintenanceDates(tx, { tenantId, userId, preview, command, mergeId, at }));
   ensure(await tx.$executeRaw`UPDATE crm_customers SET name=${mergedTarget.name},lifecycle=${mergedTarget.lifecycle},revision=${mergedTarget.revision},value=${JSON.stringify(mergedTarget)}
     WHERE tenant_id=${tenantId} AND id=${target.id} AND owner_id=${userId} AND revision=${target.revision} AND archived=FALSE AND JSON_EXTRACT(value,'$.mergedIntoId') IS NULL`);
   ensure(await tx.$executeRaw`UPDATE crm_customers SET revision=${mergedSource.revision},value=${JSON.stringify(mergedSource)}

@@ -41,6 +41,8 @@ function Dates({ customerId, id }: { customerId: string; id?: string }) {
   const queryKey = [...operation.queryKey, "maintenance-dates", customerId], query = useQuery({ queryKey, enabled: operation.can("read"), retry: false, gcTime: 0,
     refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmMaintenanceDueDateListSchema.parse(await operation.request(`/customers/${encodeURIComponent(customerId)}/maintenance-dates/query`, { method: "post", data: {}, signal })) });
   const rows = !query.error && !query.isFetching ? query.data?.rows : undefined, selected = id ? rows?.find(date => date.id === id) : undefined;
+  const historyOnly = Boolean(query.data?.historyOnly);
+  useEffect(() => { if (historyOnly) setEditing(false); }, [historyOnly]);
   const historyKey = [...operation.queryKey, "maintenance-date-history", customerId, id, selected?.revision, offset, limit];
   const history = useQuery({ queryKey: historyKey, enabled: Boolean(selected) && operation.can("read"), retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => CrmMaintenanceDueDateHistorySchema.parse(await operation.request(`/customers/${encodeURIComponent(customerId)}/maintenance-dates/${encodeURIComponent(id!)}/history/query`, { method: "post", data: { offset, limit }, signal })) });
@@ -54,18 +56,23 @@ function Dates({ customerId, id }: { customerId: string; id?: string }) {
     { key: "revision", label: text("修订", "Revision"), value: selected.revision }, { key: "state", label: text("状态", "State"), value: selected.revoked ? text("已撤销", "Revoked") : text("有效依据", "Active basis") }] : [];
   return <CorePage actions={[{ id: "back", kind: "navigate", label: id ? text("返回到期依据", "Back to expiry bases") : text("返回客户", "Back to customer"), to: { coreId: CRM_CORE_ID,
     pageId: id ? "customer-maintenance-dates" : "customer-detail", params: { customerId } } },
-    ...(!editing && rows && operation.can("manage") && (!id || selected && !selected.revoked) ? [{ id: "edit", kind: "open" as const, emphasis: "primary" as const,
+    ...(!historyOnly && !editing && rows && operation.can("manage") && (!id || selected && !selected.revoked) ? [{ id: "edit", kind: "open" as const, emphasis: "primary" as const,
       label: id ? text("纠正依据", "Correct basis") : text("新增到期依据", "New expiry basis"), disabled: operation.blocked, open: () => setEditing(true) }] : []),
-    ...(selected && !selected.revoked && operation.can("manage") ? [{ id: "revoke", kind: "command" as const, danger: true, label: text("撤销依据", "Revoke basis"), disabled: operation.blocked,
+    ...(historyOnly && query.data?.currentCustomerId ? [{ id: "master", kind: "navigate" as const, label: text("查看主客户", "View master customer"),
+      to: { coreId: CRM_CORE_ID, pageId: "customer-detail", params: { customerId: query.data.currentCustomerId } } }] : []),
+    ...(selected?.mergeOrigin ? [{ id: "origin", kind: "navigate" as const, label: text("核对原到期依据", "Review original expiry basis"),
+      to: { coreId: CRM_CORE_ID, pageId: "customer-maintenance-date-detail", params: { customerId: selected.mergeOrigin.customerId, dueDateId: selected.mergeOrigin.dateId } } }] : []),
+    ...(!historyOnly && selected && !selected.revoked && operation.can("manage") ? [{ id: "revoke", kind: "command" as const, danger: true, label: text("撤销依据", "Revoke basis"), disabled: operation.blocked,
       confirmation: text("撤销后不再形成新的续约触发，原日期和历史保留。", "Stop new renewal triggers while retaining the original date and history."),
       execute: () => operation.dispatch("manage", `/customers/${encodeURIComponent(customerId)}/maintenance-dates/${encodeURIComponent(selected.id)}/revoke`, () => RevokeCrmMaintenanceDueDateSchema.parse({ operationId: crypto.randomUUID(),
         expectedRevision: selected.revision, reason: text("本人明确撤销原到期依据", "Owner explicitly revoked expiry basis") })) }] : [])]}>
     <MaintenanceFeedback operation={operation} />{operation.can("read") && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch()}>
       {rows && <RecordDetailStack><Alert type="info" title={text("续约仅使用明确的原到期依据", "Renewal requires an explicit sourced expiry")}
         description={text("保存依据不会改变合同或商机状态，也不表示已建立待办或发出联系。纠正后原日期修订仍可核对。", "Saving a basis changes neither contract nor opportunity state and does not create a task or send a message. Original date revisions remain readable.")} />
+        {historyOnly && <Alert type="info" title={text("原客户已合并，此处只核对原日期与修订", "The original customer was merged; this view retains dates and revisions for review")} />}
         {id && !selected && <Alert type="info" title={text("当前范围中没有该到期依据", "Expiry basis unavailable in current scope")} />}
         {selected && <RecordFacts items={facts} />}
-        {editing && (!id || selected) && <Editor key={selected?.revision ?? "new"} customerId={customerId} date={selected} operation={operation} close={() => setEditing(false)} />}
+        {!historyOnly && editing && (!id || selected) && <Editor key={selected?.revision ?? "new"} customerId={customerId} date={selected} operation={operation} close={() => setEditing(false)} />}
         {!id && !editing && <Table dataSource={rows} rowKey="id" pagination={false} sorting={false} onRefresh={() => query.refetch()} columns={[
           { title: text("事项", "Item"), render: (_, row: CrmMaintenanceDueDate) => <DataTableText primary={row.title} secondary={row.source} /> }, { title: text("到期时间", "Expiry"), dataIndex: "expiresAt" },
           { title: text("状态", "State"), render: (_, row: CrmMaintenanceDueDate) => row.revoked ? text("已撤销", "Revoked") : text("有效依据", "Active basis") },

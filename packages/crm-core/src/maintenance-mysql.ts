@@ -1,6 +1,7 @@
 /** 配方、冻结触发依据和到期纠正沿同事务保存；公共队列、租约和销售事实不在这里复制。 */
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { assertCrmMaintenanceDateMergeOrigin } from "./maintenance-merge-origin";
 import { CrmError } from "./contracts";
 import { CrmMaintenanceRecipeSchema, CrmMaintenancePublicationSchema, CrmMaintenanceReceiptSchema, CrmMaintenanceTriggerSchema,
   CrmMaintenanceEvaluationSchema, CrmMaintenanceDueDateSchema, CrmMaintenanceDueDateReceiptSchema,
@@ -134,17 +135,20 @@ export class MysqlCrmMaintenance {
       SELECT id,revision,revoked,expires_at AS expiresAt,value FROM crm_maintenance_due_dates
       WHERE tenant_id=${this.tenantId} AND customer_id=${customerId} AND owner_id=${this.ownerId} ORDER BY expires_at,id LIMIT 21 FOR UPDATE`;
     if (rows.length > 20) throw new CrmError("state_conflict", "本人客户到期依据数量超限");
-    return rows.map(row => {
+    const dates = rows.map(row => {
       const value = CrmMaintenanceDueDateSchema.parse(json(row.value));
       if (value.id !== row.id || value.customerId !== customerId || value.ownerId !== this.ownerId || value.revision !== Number(row.revision)
         || value.revoked !== Boolean(row.revoked) || value.expiresAt !== row.expiresAt.toISOString()) throw new CrmError("state_conflict", "原到期依据不一致");
       return value;
     });
+    for (const date of dates) await assertCrmMaintenanceDateMergeOrigin(this.tx, this.tenantId, date);
+    return dates;
   }
   async saveDueDate(previous: CrmMaintenanceDueDate | undefined, value: CrmMaintenanceDueDate, reason: string) {
     CrmMaintenanceDueDateSchema.parse(value);
     if (value.ownerId !== this.ownerId || value.revision !== (previous?.revision ?? 0) + 1
-      || previous && (previous.id !== value.id || previous.customerId !== value.customerId || previous.revoked)) throw new CrmError("revision_conflict", "到期纠正不沿原依据修订");
+      || previous && (previous.id !== value.id || previous.customerId !== value.customerId || previous.revoked
+        || requestFingerprint(previous.mergeOrigin ?? null) !== requestFingerprint(value.mergeOrigin ?? null))) throw new CrmError("revision_conflict", "到期纠正不沿原依据修订");
     const changed = previous ? await this.tx.$executeRaw`UPDATE crm_maintenance_due_dates SET revision=${value.revision},revoked=${value.revoked},expires_at=${new Date(value.expiresAt)},value=${JSON.stringify(value)}
       WHERE tenant_id=${this.tenantId} AND owner_id=${this.ownerId} AND customer_id=${value.customerId} AND id=${value.id} AND revision=${previous.revision} AND revoked=FALSE`
       : await this.tx.$executeRaw`INSERT INTO crm_maintenance_due_dates (tenant_id,id,customer_id,owner_id,revision,revoked,expires_at,value)

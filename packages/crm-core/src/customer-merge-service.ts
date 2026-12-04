@@ -9,6 +9,7 @@ import { CRM_CUSTOMER_MERGE_PREVIEW_AGE_MS, PrepareCrmCustomerMergeSchema, CrmCu
   type CrmCustomerMergePreview, type CrmCustomerMergeReceipt, type CrmCustomerMergeReceiptLookup, type CrmStoredCustomerMergePreview } from "./customer-merge-contracts";
 import { MysqlCrmCustomerMergeRepository } from "./customer-merge-mysql";
 import { commitCrmCustomerReferences, readCrmCustomerMergeResult, verifyCrmMergeRetainedFacts } from "./customer-merge-commit-mysql";
+import { validateCrmMergeDatePlan } from "./maintenance-date-merge";
 import type { CrmCustomerMergeAuthorize, CrmCustomerMergePurpose } from "./customer-merge-platform";
 export interface CrmCustomerMergeApplication {
   prepare(principal: CorePrincipal, value: unknown): Promise<CrmCustomerMergeReceipt>;
@@ -100,7 +101,9 @@ export class CrmCustomerMergeService<Tx extends CoreHostSqlTransaction> implemen
     });
   }
   commit(principal: CorePrincipal, previewId: string, input: unknown): Promise<CrmCustomerMergeCommitReceipt> {
-    CrmIdSchema.parse(previewId); const command = CommitCrmCustomerMergeSchema.parse(input);
+    CrmIdSchema.parse(previewId); const parsed = CommitCrmCustomerMergeSchema.parse(input), { maintenancePlan, ...values } = parsed;
+    // 无日期方案时维持旧请求指纹；重试原键不能因客户端补空数组而改变含义。
+    const command = { ...values, ...(maintenancePlan?.dates.length ? { maintenancePlan } : {}) };
     const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, "customer.merge", previewId, command]);
     return this.run(principal, "business", async (tx, store, access) => {
       if (!access.resultsAvailable) throw new CrmError("denied", "当前 CRM 数据尚未提供合并提交");
@@ -118,6 +121,8 @@ export class CrmCustomerMergeService<Tx extends CoreHostSqlTransaction> implemen
       const current = await store.observe(preview.snapshot.source.id, preview.snapshot.target.id, access);
       if (current.observationHash !== preview.snapshot.observationHash || current.blockers.length)
         throw new CrmError("revision_conflict", "客户、引用或权限与原合并预览不一致");
+      if (command.maintenancePlan && !access.maintenanceDateMergeAvailable) throw new CrmError("denied", "当前绑定尚未提供日期合并去向");
+      validateCrmMergeDatePlan(preview, command);
       await access.revalidate();
       const result = await commitCrmCustomerReferences(tx, { tenantId: access.tenantId, userId: access.userId, preview, command, fingerprint,
         mergeId: CrmIdSchema.parse(this.id()), at: this.clock().toISOString() });

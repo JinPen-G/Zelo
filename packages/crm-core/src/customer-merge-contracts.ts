@@ -17,8 +17,10 @@ export const CrmCustomerMergeFieldChoicesSchema = z.object({
   name: z.enum(["source", "target"]), sourceId: z.enum(["source", "target"]), lifecycle: z.enum(["source", "target"]),
   region: z.enum(["source", "target"]), industry: z.enum(["source", "target"]), tags: z.enum(["source", "target", "union"])
 }).strict();
+export const CrmCustomerMergeDatePlanSchema = z.object({ dates: z.array(z.object({ id: CrmIdSchema, expectedRevision: CrmRevisionSchema,
+  disposition: z.enum(["retain", "revoke"]) }).strict()).max(20) }).strict();
 export const CommitCrmCustomerMergeSchema = z.object({ operationId: CrmIdSchema, identityConfirmed: z.literal(true),
-  fieldChoices: CrmCustomerMergeFieldChoicesSchema }).strict();
+  fieldChoices: CrmCustomerMergeFieldChoicesSchema, maintenancePlan: CrmCustomerMergeDatePlanSchema.optional() }).strict();
 export type CommitCrmCustomerMerge = z.infer<typeof CommitCrmCustomerMergeSchema>;
 export const CrmCustomerMergePreferenceConflictSchema = z.object({ sourcePointId: CrmIdSchema, targetPointId: CrmIdSchema,
   channel: CrmContactChannelSchema, purpose: CrmContactPurposeSchema, sourceDecision: CrmContactDecisionSchema,
@@ -26,11 +28,13 @@ export const CrmCustomerMergePreferenceConflictSchema = z.object({ sourcePointId
 }).strict();
 export type CrmCustomerMergePreferenceConflict = z.infer<typeof CrmCustomerMergePreferenceConflictSchema>;
 export const CrmCustomerMergeReferenceTypeSchema = z.enum([
-  "contact", "contact-point", "opportunity", "activity", "customer-task", "opportunity-task", "attachment", "lead-conversion", "lead-record"
+  "contact", "contact-point", "opportunity", "activity", "customer-task", "opportunity-task", "attachment", "lead-conversion", "lead-record", "maintenance-date"
 ]);
 export const CrmCustomerMergeReferenceSchema = z.object({
   recordType: CrmCustomerMergeReferenceTypeSchema, id: z.union([CrmIdSchema, CrmFileIdSchema]), customerId: CrmIdSchema,
-  revision: CrmRevisionSchema, parentId: CrmIdSchema.optional(), contentHash: hash
+  revision: CrmRevisionSchema, parentId: CrmIdSchema.optional(), contentHash: hash,
+  maintenanceDate: z.object({ title: z.string().min(1).max(160), expiresAt: z.string().datetime({ precision: 3 }),
+    source: z.string().min(1).max(120) }).strict().optional()
 }).strict();
 export type CrmCustomerMergeReference = z.infer<typeof CrmCustomerMergeReferenceSchema>;
 export const CrmCustomerMergeBlockerSchema = z.enum([

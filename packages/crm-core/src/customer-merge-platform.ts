@@ -19,6 +19,9 @@ export interface CrmCustomerMergeAccess {
   outreachRulesAvailable?: boolean;
   outreachPendingFeedbackAvailable?: boolean;
   maintenanceAvailable?: boolean;
+  maintenanceDateMergeAvailable?: boolean;
+  readMaintenanceDates?: boolean;
+  writeMaintenanceDates?: boolean;
   revalidate(): Promise<void>;
 }
 export type CrmCustomerMergeAuthorize<Tx> = (tx: Tx, principal: CorePrincipal, purpose: CrmCustomerMergePurpose) => Promise<CrmCustomerMergeAccess>;
@@ -39,7 +42,9 @@ export function createCrmCustomerMergeAuthority<Tx extends PlatformCoreTransacti
         writeContacts: hasEffectivePermission(user.permissions, "crm:contact:update"), writePoints: hasEffectivePermission(user.permissions, "crm:contact-point:update"),
         writeOpportunities: hasEffectivePermission(user.permissions, "crm:opportunity:update"), writeActivities: hasEffectivePermission(user.permissions, "crm:activity:update"),
         writeTasks: hasEffectivePermission(user.permissions, "crm:task:process"),
-        customerUpdate: hasEffectivePermission(user.permissions, "crm:customer:update") };
+        customerUpdate: hasEffectivePermission(user.permissions, "crm:customer:update"),
+        readMaintenanceDates: user.permissions.includes("crm:maintenance-date:read"),
+        writeMaintenanceDates: user.permissions.includes("crm:maintenance-date:manage") };
     };
     const user = await lease.revalidate(), current = flags(user);
     const member = async (who: SystemUserRow) => {
@@ -71,6 +76,7 @@ export function createCrmCustomerMergeAuthority<Tx extends PlatformCoreTransacti
       outreachRulesAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }),
       outreachPendingFeedbackAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" }),
       maintenanceAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.8.0" }),
+      maintenanceDateMergeAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.10.0" }),
       resultsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.33" }),
       canCommit: current.customerUpdate && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.33" }) };
   } };

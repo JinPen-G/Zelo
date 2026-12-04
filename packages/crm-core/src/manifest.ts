@@ -86,6 +86,7 @@ export const CRM_MIGRATIONS = [
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-mysql", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
   "maintenance-actions", "maintenance-effect-mysql", "maintenance-action-observation",
+  "maintenance-date-merge", "maintenance-merge-origin",
   "segment-contracts", "segment-platform", "segment-evaluation", "segment-mysql", "segment-service", "segment-http", "segment-automation", "segment-automation-definition",
   "acquisition-discovery-contracts", "acquisition-discovery-source", "acquisition-discovery-mysql", "acquisition-discovery-service", "acquisition-discovery-http",
   "acquisition-admission-contracts", "acquisition-admission-mysql", "acquisition-lead-participant", "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-scoring", "acquisition-service", "acquisition-mysql", "acquisition-http",

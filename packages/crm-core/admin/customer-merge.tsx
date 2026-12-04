@@ -27,11 +27,11 @@ const blockerText: Record<CrmCustomerMergeBlocker, [string, string]> = {
   merged_record: ["已并入记录不能再次作为合并输入", "An already merged record cannot be a merge input"],
   pending_upload: ["并入客户还有未完成上传，请先核对原文件会话", "Reconcile pending uploads on the source customer first"],
   pending_outreach: ["客户还有待审核或已批准的触达意图，请先取消原意图", "Cancel pending or approved outreach intents before merging"],
-  maintenance_reference: ["存在原维护触发或到期依据，尚不能随客户合并交接", "Original maintenance triggers or expiry bases cannot yet be handed off by a customer merge"]
+  maintenance_reference: ["存在原维护触发或当前版本尚不能交接的到期依据，须先核定原执行", "Original maintenance triggers or unsupported expiry bases require their original execution review"]
 };
 const fields = { name: ["名称", "Name"], sourceId: ["来源", "Source"], lifecycle: ["经营阶段", "Lifecycle"], region: ["地区", "Region"],
   industry: ["行业", "Industry"], tags: ["标签", "Tags"] } as const;
-const references = { contact: ["联系人关系", "Contact relationship"], "contact-point": ["联系点与偏好", "Contact points and preferences"],
+const references = { "maintenance-date": ["到期依据", "Expiry basis"], contact: ["联系人关系", "Contact relationship"], "contact-point": ["联系点与偏好", "Contact points and preferences"],
   opportunity: ["商机", "Opportunity"], activity: ["手工活动", "Manual activity"], "customer-task": ["客户待办", "Customer task"],
   "opportunity-task": ["商机待办", "Opportunity task"], attachment: ["附件关联", "Attachment binding"], "lead-conversion": ["原线索转化", "Original lead conversion"],
   "lead-record": ["原线索交接记录", "Original lead record handoff"] } as const;
@@ -157,6 +157,9 @@ function MergeCommit({ previewId, preview, onConfirmed, onRestricted }: { previe
   onConfirmed(): Promise<void>; onRestricted(): void }) {
   const host = useCorePageHost(), text = useText(), session = useAdminSession(), { request, queryKey } = useCoreRequest(), client = useQueryClient();
   const [form] = Form.useForm<CommitValues>(), active = useRef(false), controller = useRef<AbortController | undefined>(undefined);
+  const sourceDates = preview?.references?.filter(ref => ref.recordType === "maintenance-date" && ref.customerId === preview.source?.id) ?? [];
+  const dateChoicesKey = JSON.stringify(sourceDates.map(ref => [ref.id, ref.revision]));
+  useEffect(() => { form.setFieldValue("maintenancePlan", undefined); }, [previewId, dateChoicesKey, form]);
   const journalKey = JSON.stringify(["core-operation", session.tenant?.tenantId, session.user?.id, CRM_CORE_ID, "customer-merge-commit", previewId]);
   const readJournal = () => readSettingsReference(storage(), journalKey, parseReference), [journal, setJournal] = useState(readJournal);
   const [reconciling, setReconciling] = useState(false), [failure, setFailure] = useState(false), [receipt, setReceipt] = useState<CrmCustomerMergeCommitReceipt>();
@@ -187,7 +190,9 @@ function MergeCommit({ previewId, preview, onConfirmed, onRestricted }: { previe
       const current = readJournal();
       if (!lock || controller.current || current.pending || current.blocked || !active.current || !host.canAccess(CRM_CORE_ID, commitPermissions))
         throw Error("CRM original merge operation unresolved");
-      const command = CommitCrmCustomerMergeSchema.parse({ ...values, operationId: crypto.randomUUID() }), original = { operationId: command.operationId };
+      const command = CommitCrmCustomerMergeSchema.parse({ ...values, operationId: crypto.randomUUID(),
+        ...(sourceDates.length ? { maintenancePlan: { dates: sourceDates.map((ref, index) => ({ id: ref.id, expectedRevision: ref.revision,
+          disposition: values.maintenancePlan?.dates[index]?.disposition })) } } : { maintenancePlan: undefined }) }), original = { operationId: command.operationId };
       retainSettingsReference(storage(), journalKey, original); const saved = readJournal(); setJournal(saved);
       if (saved.blocked || saved.pending?.operationId !== original.operationId) throw Error("CRM merge operation storage unavailable");
       const abort = new AbortController(); controller.current = abort; setFailure(false);
@@ -241,6 +246,15 @@ function MergeCommit({ previewId, preview, onConfirmed, onRestricted }: { previe
         <Select disabled={blocked || editor.busy} options={[{ value: "target", label: text("保留主记录值", "Keep retained value") },
           { value: "source", label: text("采用并入记录值", "Use merged value") }, ...(field === "tags" ? [{ value: "union", label: text("合并两边标签", "Combine tags") }] : [])]} />
       </Form.Item>)}
+      {Boolean(sourceDates.length) && <FormSection title={text("到期依据去向", "Expiry basis disposition")}>
+        <Alert type="info" title={text("逐项保留到主客户或撤销", "Retain each basis on the master customer or revoke it")}
+          description={text("保留会关闭原依据，并在主客户建立带原合并来源的新依据。原日期、修订和收据保留；联系许可另行核定。", "Retaining closes the original basis and creates a linked basis on the master customer. Original dates, revisions and receipts remain; contact eligibility is checked separately.")} />
+        {sourceDates.map((ref, index) => <Form.Item key={ref.id} name={["maintenancePlan", "dates", index, "disposition"]}
+          label={`${ref.maintenanceDate?.title ?? ref.id} · ${ref.maintenanceDate?.expiresAt ?? ""}`} rules={[{ required: true }]}>
+          <Select disabled={blocked || editor.busy} options={[{ value: "retain", label: text("保留到主客户", "Retain on master customer") },
+            { value: "revoke", label: text("撤销原依据", "Revoke original basis") }]} />
+        </Form.Item>)}
+      </FormSection>}
       <Form.Item name="identityConfirmed" valuePropName="checked" rules={[{ validator: (_, value) => value === true ? Promise.resolve()
         : Promise.reject(Error(text("请确认两条记录属于同一主体", "Confirm both records identify the same party"))) }]}>
         <Checkbox disabled={blocked || editor.busy}>{text("已核明两条客户属于同一主体", "Both customers have been verified as the same party")}</Checkbox>

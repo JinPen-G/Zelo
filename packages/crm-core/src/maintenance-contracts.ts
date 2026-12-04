@@ -110,7 +110,8 @@ export const SaveCrmMaintenanceDueDateSchema = CrmMaintenanceDueDateFieldsSchema
   expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), reason });
 export const RevokeCrmMaintenanceDueDateSchema = command;
 export const CrmMaintenanceDueDateSchema = CrmMaintenanceDueDateFieldsSchema.extend({ id: CrmIdSchema, customerId: CrmIdSchema,
-  ownerId: CrmMemberIdSchema, revision: CrmRevisionSchema, revoked: z.boolean(), createdAt: at, updatedAt: at }).strict();
+  ownerId: CrmMemberIdSchema, revision: CrmRevisionSchema, revoked: z.boolean(), createdAt: at, updatedAt: at,
+  mergeOrigin: z.object({ mergeId: CrmIdSchema, customerId: CrmIdSchema, dateId: CrmIdSchema }).strict().optional() }).strict();
 export type CrmMaintenanceDueDate = z.infer<typeof CrmMaintenanceDueDateSchema>;
 export const CrmMaintenanceDueDateReceiptSchema = z.object({ operationId: CrmIdSchema, customerId: CrmIdSchema,
   dueDateId: CrmIdSchema, revision: CrmRevisionSchema, action: z.enum(["saved", "revoked"]) }).strict();
@@ -118,7 +119,8 @@ export type CrmMaintenanceDueDateReceipt = z.infer<typeof CrmMaintenanceDueDateR
 export const CrmMaintenanceDueDateReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmMaintenanceDueDateReceiptSchema }).strict(), z.object({ status: z.literal("unavailable") }).strict()
 ]);
-export const CrmMaintenanceDueDateListSchema = z.object({ rows: z.array(CrmMaintenanceDueDateSchema).max(20) }).strict();
+export const CrmMaintenanceDueDateListSchema = z.object({ rows: z.array(CrmMaintenanceDueDateSchema).max(20),
+  historyOnly: z.literal(true).optional(), currentCustomerId: CrmIdSchema.optional() }).strict();
 export const CrmMaintenanceDueDateVersionSchema = z.object({ date: CrmMaintenanceDueDateSchema,
   actorId: CrmMemberIdSchema, at, reason }).strict();
 export const CrmMaintenanceDueDateHistorySchema = z.object({ rows: z.array(CrmMaintenanceDueDateVersionSchema).max(30), total: z.number().int().min(1).max(1000) }).strict();

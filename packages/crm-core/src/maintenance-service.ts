@@ -12,6 +12,7 @@ import { CrmError, CrmIdSchema } from "./contracts";
 import { createCrmEvents } from "./events";
 import { MysqlCrmRepository } from "./mysql";
 import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { resolveCrmCustomerId } from "./customer-merge-location";
 import { createCrmMaintenanceAuthority } from "./maintenance-platform";
 import { MysqlCrmMaintenance } from "./maintenance-mysql";
 import { crmMaintenanceBasisReadable, readCrmMaintenanceMatches } from "./maintenance-evaluation";
@@ -237,15 +238,21 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
     if (!value || value.mergedIntoId) throw new CrmError("not_found", "到期依据的客户不在当前本人范围");
     if (editable && value.archived) throw new CrmError("state_conflict", "已归档客户不能新增或纠正到期依据"); return value;
   }
+  private async originalCustomer(tx: Tx, principal: CorePrincipal, id: string) {
+    const currentId = await resolveCrmCustomerId(tx, principal.tenantId, id);
+    if (!currentId) throw new CrmError("not_found", "原到期依据的最终客户不可读");
+    return this.customer(tx, principal, currentId);
+  }
   dueDates(principal: CorePrincipal, customerId: string, input: unknown) {
     CrmMaintenanceQuerySchema.pick({}).strict().parse(input);
-    return this.run(principal, "date-read", "business", async (tx, store) => { await this.customer(tx, principal, customerId);
-      return CrmMaintenanceDueDateListSchema.parse({ rows: await store.dueDates(customerId) }); });
+    return this.run(principal, "date-read", "business", async (tx, store) => { const customer = await this.originalCustomer(tx, principal, customerId);
+      return CrmMaintenanceDueDateListSchema.parse({ rows: await store.dueDates(customerId),
+        ...(customer.id !== customerId ? { historyOnly: true, currentCustomerId: customer.id } : {}) }); });
   }
   saveDueDate(principal: CorePrincipal, customerId: string, id: string | null, input: unknown) {
     const command = SaveCrmMaintenanceDueDateSchema.parse(input), fingerprint = this.fingerprint(principal, "due-date-save", id, { customerId, command });
     return this.run(principal, "date-manage", "business", async (tx, store) => {
-      const original = await store.dueDateOriginal(command.operationId, fingerprint); if (original) { await this.customer(tx, principal, original.customerId); return original; }
+      const original = await store.dueDateOriginal(command.operationId, fingerprint); if (original) { await this.originalCustomer(tx, principal, original.customerId); return original; }
       await this.customer(tx, principal, customerId, true); if (id) CrmIdSchema.parse(id);
       const dates = await store.dueDates(customerId), previous = id ? dates.find(date => date.id === id) : undefined;
       if (id && !previous) throw new CrmError("not_found", "到期依据不在当前本人范围");
@@ -254,7 +261,8 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
       if (new Date(command.expiresAt).toISOString() !== command.expiresAt) throw new CrmError("state_conflict", "到期日期必须实际有效");
       const { operationId: _operation, expectedRevision: _revision, reason: _reason, ...values } = command, at = this.now().toISOString();
       const next = CrmMaintenanceDueDateSchema.parse({ ...values, id: previous?.id ?? randomUUID(), customerId, ownerId: principal.subjectId,
-        revision: command.expectedRevision + 1, revoked: false, createdAt: previous?.createdAt ?? at, updatedAt: at });
+        revision: command.expectedRevision + 1, revoked: false, createdAt: previous?.createdAt ?? at, updatedAt: at,
+        ...(previous?.mergeOrigin ? { mergeOrigin: previous.mergeOrigin } : {}) });
       await store.saveDueDate(previous, next, command.reason);
       const result = CrmMaintenanceDueDateReceiptSchema.parse({ operationId: command.operationId, customerId, dueDateId: next.id, revision: next.revision, action: "saved" });
       return this.dateReceipt(tx, store, result, fingerprint);
@@ -263,7 +271,7 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
   revokeDueDate(principal: CorePrincipal, customerId: string, id: string, input: unknown) {
     CrmIdSchema.parse(id); const command = RevokeCrmMaintenanceDueDateSchema.parse(input), fingerprint = this.fingerprint(principal, "due-date-revoke", id, { customerId, command });
     return this.run(principal, "date-manage", "original_receipt", async (tx, store) => {
-      const original = await store.dueDateOriginal(command.operationId, fingerprint); if (original) { await this.customer(tx, principal, original.customerId); return original; }
+      const original = await store.dueDateOriginal(command.operationId, fingerprint); if (original) { await this.originalCustomer(tx, principal, original.customerId); return original; }
       await this.customer(tx, principal, customerId); const previous = (await store.dueDates(customerId)).find(date => date.id === id);
       if (!previous) throw new CrmError("not_found", "到期依据不在当前本人范围");
       if (previous.revision !== command.expectedRevision || previous.revision >= 1000) throw new CrmError("revision_conflict", "到期依据已变化，请重读");
@@ -279,13 +287,13 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
   dueDateReceipt(principal: CorePrincipal, id: string, input: unknown) {
     CrmIdSchema.parse(id); CrmMaintenanceQuerySchema.pick({}).strict().parse(input);
     return this.run(principal, "date-read", "original_receipt", async (tx, store) => { const receipt = await store.dueDateOriginal(id);
-      if (receipt) await this.customer(tx, principal, receipt.customerId);
+      if (receipt) await this.originalCustomer(tx, principal, receipt.customerId);
       return CrmMaintenanceDueDateReceiptLookupSchema.parse(receipt ? { status: "recorded", receipt } : { status: "unavailable" }); });
   }
   dueDateHistory(principal: CorePrincipal, customerId: string, id: string, input: unknown) {
     CrmIdSchema.parse(id); const query = CrmMaintenanceQuerySchema.parse(input);
     return this.run(principal, "date-read", "business", async (tx, store) => {
-      await this.customer(tx, principal, customerId); if (!(await store.dueDates(customerId)).some(date => date.id === id)) throw new CrmError("not_found", "到期依据历史不在当前范围");
+      await this.originalCustomer(tx, principal, customerId); if (!(await store.dueDates(customerId)).some(date => date.id === id)) throw new CrmError("not_found", "到期依据历史不在当前范围");
       const rows = await tx.$queryRaw<Array<{ revision: number | bigint; value: unknown }>>`SELECT revision,value FROM crm_maintenance_due_date_versions
         WHERE tenant_id=${principal.tenantId} AND due_date_id=${id} ORDER BY revision DESC LIMIT ${query.limit} OFFSET ${query.offset}`;
       const [count] = await tx.$queryRaw<Array<{ total: number | bigint }>>`SELECT COUNT(*) AS total FROM crm_maintenance_due_date_versions WHERE tenant_id=${principal.tenantId} AND due_date_id=${id}`;
