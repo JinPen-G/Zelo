@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/fleet-intake-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "车队报价审批、合约进件、出货安装与门号管理",
   "main": "dist/index.js",
@@ -37,6 +37,18 @@
     "./platform-host": {
       "types": "./dist/platform-host.d.ts",
       "default": "./dist/platform-host.js"
+    },
+    "./delivery": {
+      "types": "./dist/delivery.d.ts",
+      "default": "./dist/delivery.js"
+    },
+    "./file-host": {
+      "types": "./dist/file-host.d.ts",
+      "default": "./dist/file-host.js"
+    },
+    "./file-runtime": {
+      "types": "./dist/file-runtime.d.ts",
+      "default": "./dist/file-runtime.js"
     }
   },
   "scripts": {
@@ -53,6 +65,7 @@
     "@rental-os/core-host": "0.1.0",
     "@rental-os/platform-core-host": "0.1.0",
     "@rental-os/platform-server": "0.1.0",
-    "@prisma/client": "5.22.0"
+    "@prisma/client": "5.22.0",
+    "@rental-os/platform-contracts": "0.1.0"
   }
 }

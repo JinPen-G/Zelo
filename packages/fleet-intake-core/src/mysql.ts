@@ -13,9 +13,11 @@ import { MysqlFleetRegistry } from "./registry-mysql";
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
 export interface FleetMysqlParticipants<Tx extends CoreHostSqlTransaction> {
+  readQuoteFile(tx: Tx, tenantId: string, number: string, purpose: import("./delivery").QuoteFilePurpose,
+    fileId: string, actorId: string, version: number): Promise<import("./delivery").FleetFrozenFile>;
   authorize(tx: Tx, request: FleetExecutionRequest): Promise<FleetAccess & { revalidate(): Promise<void> }>;
   reviewerAllowed(tx: Tx, tenantId: string, memberId: string): Promise<boolean>;
-  assertTemplateFile(tx: Tx, tenantId: string, fileId: string, actorId: string): Promise<void>;
+  assertTemplateFile(tx: Tx, tenantId: string, fileId: string, actorId: string, planCode: string): Promise<void>;
   audit(tx: Tx, tenantId: string, receipt: FleetStoredReceipt): Promise<void>;
   assertMember(tx: Tx, tenantId: string, memberId: string): Promise<{ id: string; name: string; phone: string }>;
 }
@@ -157,7 +159,12 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
       if (changed !== 1) return conflict();
     }
   }
-  assertTemplateFile(fileId: string, actorId: string) { return this.participants.assertTemplateFile(this.tx, this.tenantId, IdSchema.parse(fileId), IdSchema.parse(actorId)); }
+  assertTemplateFile(fileId: string, actorId: string, planCode: string) {
+    return this.participants.assertTemplateFile(this.tx, this.tenantId, IdSchema.parse(fileId), IdSchema.parse(actorId), PlanCodeSchema.parse(planCode));
+  }
+  readQuoteFile(number: string, purpose: import("./delivery").QuoteFilePurpose, fileId: string, actorId: string, version: number) {
+    return this.participants.readQuoteFile(this.tx, this.tenantId, QuoteNumberSchema.parse(number), purpose, fileId, IdSchema.parse(actorId), version);
+  }
   private planRow(row: { code: string; revision: bigint | number; data: unknown }): PlanRecord {
     const data = PlanInputSchema.parse(json(row.data)), revision = RevisionSchema.parse(Number(row.revision));
     if (data.code !== row.code) throw new Error("fleet_plan_projection_mismatch");

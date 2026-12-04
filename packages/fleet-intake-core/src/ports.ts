@@ -1,8 +1,9 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CustomerRecord, FleetMemberProfile, FleetOperationResult, PageQuery, PlanRecord, RegionRecord, SalesTargets } from "./contracts";
 import type { FleetActor, QuoteRecord, ReviewerAssignments } from "./quotes";
+import type { FleetFrozenFile, QuoteFilePurpose } from "./delivery";
 
-export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review"
+export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review" | "quote:deliver"
   | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage";
 export interface FleetAccess { tenantId: string; actor: FleetActor; profile: FleetMemberProfile; requireNewBusiness(): Promise<void> }
 export interface FleetExecutionRequest {
@@ -45,7 +46,8 @@ export interface FleetRepository {
   saveReceipt(receipt: FleetStoredReceipt): Promise<void>;
   /** 写同事务出站事实，不在业务事务内发送邮件，不将未配置/失败运输标记成功。 */
   notify(notice: FleetNotice): Promise<void>;
-  assertTemplateFile(fileId: string, actorId: string): Promise<void>;
+  assertTemplateFile(fileId: string, actorId: string, planCode: string): Promise<void>;
+  readQuoteFile(number: string, purpose: QuoteFilePurpose, fileId: string, actorId: string, version: number): Promise<FleetFrozenFile>;
 }
 export interface FleetExecution {
   /** 锁当前平台主体/准入/成员/绑定后取得业务锁；退出前复权，业务/回执/审计/通知同事务。 */

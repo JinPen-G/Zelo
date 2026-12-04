@@ -6,6 +6,7 @@ import { assertRevision, FleetIntakeError, invalid, nextRevision } from "./error
 import { parseDate } from "./contract-period";
 import { moneyCents, wholePrice } from "./money";
 import { calculateQuote, calculateQuoteValue, type ApprovalStage, type PlanPricing, type QuoteInput } from "./pricing";
+import type { QuoteDelivery } from "./delivery";
 
 export type FleetRole = "admin" | "sales" | "pm" | "approver" | "operations" | "assistant" | "activation" | "shipping" | "installer";
 export interface FleetActor { memberId: string; name: string; role: FleetRole; email?: string; phone?: string }
@@ -28,7 +29,7 @@ export interface QuoteRecord {
   stages: ApprovalStage[]; reviewerIds: string[]; history: QuoteHistory[]; reason: string;
   createdAt: string; updatedAt: string;
   sourceNumber?: string; followupType?: "增購" | "續約"; directContract?: boolean;
-  delivery?: { signedVersion?: number; contractVersion?: number };
+  delivery?: QuoteDelivery;
 }
 export type ReviewerAssignments = Partial<Record<ApprovalStage, { memberId: string; active: boolean; role: FleetRole }>>;
 

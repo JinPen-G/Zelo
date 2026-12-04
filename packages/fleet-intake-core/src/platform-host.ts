@@ -9,9 +9,13 @@ import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import { MemberProfileSchema, type FleetMemberProfile } from "./contracts";
 import { FleetIntakeError } from "./errors";
-import { createMysqlFleetExecution } from "./mysql";
+import { createMysqlFleetExecution, MysqlFleetRepository, type FleetMysqlParticipants } from "./mysql";
 import type { FleetPermission } from "./ports";
-import { FleetIntakeService } from "./service";
+import { canReadQuote, FleetIntakeService } from "./service";
+import { assertQuoteDelivery } from "./delivery";
+import { FleetFileScopeSchema, type FleetFileScope } from "./file-contracts";
+import type { FleetFileAction } from "./file-runtime";
+import type { CorePrincipal } from "@rental-os/core-contracts";
 import { FLEET_INTAKE_CORE_ID as CORE_ID, FLEET_INTAKE_DATA_READABLE as readable } from "./identity";
 import { createFleetIntakeServer } from "./server";
 import { MysqlFleetInitialization } from "./lifecycle-mysql";
@@ -19,7 +23,7 @@ import { MysqlFleetInitialization } from "./lifecycle-mysql";
 const roles: Record<FleetPermission, readonly FleetMemberProfile["role"][]> = {
   "plan:read": ["admin", "pm", "sales"], "plan:manage": ["admin", "pm"],
   "quote:read": ["admin", "sales", "approver", "operations", "pm", "assistant", "activation"],
-  "quote:write": ["sales"], "quote:review": ["admin", "approver"],
+  "quote:write": ["sales"], "quote:review": ["admin", "approver"], "quote:deliver": ["sales"],
   "customer:read": ["admin", "sales"], "customer:manage": ["admin", "sales"],
   "region:manage": ["admin"], "member:manage": ["admin"], "targets:manage": ["admin", "operations"]
 };
@@ -44,14 +48,15 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
   /** 必须为公共Core绑定工厂原句柄解析器；失效、跨Core/租户句柄不能另开事务或回退。 */
   resolveTransaction: (handle: CoreTransaction, scope: CoreScopeReference) => Tx;
   /** 必须沿底座当前文件主体/所属租户、用途及.docx类型读取，不返回任意地址或吞掉缺文件。 */
-  assertTemplateFile: (tx: Tx, tenantId: string, fileId: string, actorId: string) => Promise<void>;
+  assertTemplateFile: FleetMysqlParticipants<Tx>["assertTemplateFile"];
+  readQuoteFile: FleetMysqlParticipants<Tx>["readQuoteFile"];
 }) {
   if (typeof input.assertTemplateFile !== "function" || typeof input.deploymentForTransaction !== "function"
-    || typeof input.resolveTransaction !== "function")
+    || typeof input.resolveTransaction !== "function" || typeof input.readQuoteFile !== "function")
     throw new Error("fleet_intake_host_participant_unavailable");
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
-  const execution = createMysqlFleetExecution(input.database, {
+  const participants: FleetMysqlParticipants<Tx> = {
     async authorize(tx, request) {
       if (!Object.hasOwn(roles, request.permission) || !["business", "original_receipt"].includes(request.purpose)
         || request.purpose === "original_receipt" && request.mutation) return deny();
@@ -115,6 +120,7 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
       }
     },
     assertTemplateFile: input.assertTemplateFile,
+    readQuoteFile: input.readQuoteFile,
     audit: (tx, tenantId, receipt) => input.audit.recordCoreBusinessReceipt(tx, {
       tenantId, userId: receipt.actorId, coreId: CORE_ID, targetType: `${CORE_ID}.${receipt.result.kind}`,
       targetId: receipt.result.kind === "plan" ? receipt.result.code
@@ -123,7 +129,38 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
       operationId: receipt.operationId, revision: "revision" in receipt.result ? receipt.result.revision : 1,
       fingerprint: receipt.fingerprint, state: receipt.result.kind === "quote" ? receipt.result.status : "recorded"
     })
-  });
+  };
+  const execution = createMysqlFleetExecution(input.database, participants);
+  const authorizeFile = async (tx: Tx, principal: CorePrincipal, target: FleetFileScope, action: FleetFileAction) => {
+    const scope = FleetFileScopeSchema.parse(target);
+    if (!["upload", "receipt", "download"].includes(action)) return deny();
+    const permission = scope.kind === "template" ? action === "download" ? "plan:read" : "plan:manage"
+      : action === "download" ? "quote:read" : "quote:deliver";
+    const lease = await participants.authorize(tx, { principal, permission, mutation: action === "upload", purpose: "business" });
+    const repository = new MysqlFleetRepository(tx, principal.tenantId, participants);
+    // 文件激活与案件推进使用同一租户业务锁，冻结版本不能与并发状态变化交错。
+    if (action === "upload") await repository.lock();
+    let first: string | undefined;
+    const current = async () => {
+      await lease.revalidate();
+      if (scope.kind === "template") {
+        const plan = await repository.plan(scope.id);
+        if (action === "download" && !plan && !["admin", "pm"].includes(lease.actor.role)) return deny();
+        const fingerprint = JSON.stringify(plan);
+        if (first !== undefined && first !== fingerprint) return deny(); first = fingerprint;
+        return 0;
+      }
+      const quote = await repository.quote(scope.id);
+      if (!quote || !canReadQuote(quote, lease)) return deny();
+      if (action === "upload") assertQuoteDelivery(lease.actor, quote, scope.kind);
+      else if (action === "receipt" && quote.salesId !== lease.actor.memberId) return deny();
+      const fingerprint = JSON.stringify(quote);
+      if (first !== undefined && first !== fingerprint) return deny(); first = fingerprint;
+      return quote.version;
+    };
+    const version = await current();
+    return { version, revalidate: async () => { await current(); await lease.revalidate(); } };
+  };
   const withBinding = <T>(request: CoreScopeRequest, work: (tx: Tx, binding: CoreBinding | undefined) => Promise<T>) =>
     input.database.$transaction(async tx => {
       if (request.scope.coreId !== CORE_ID || request.scope.container || request.scope.tenantId !== request.principal.tenantId
@@ -143,7 +180,7 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
       if (binding ? !final || !sameBinding(binding, final) : final !== undefined) return deny();
       return result;
     }, { isolationLevel: "ReadCommitted", timeout: 5000 });
-  return { service: new FleetIntakeService(execution), principals,
+  return { service: new FleetIntakeService(execution), principals, authorizeFile,
     server: createFleetIntakeServer({
       resolveAuthorizedBinding: request => withBinding(request, async (_tx, binding) => binding),
       readConfiguration: binding => withBinding({ principal: principals.current(), scope: { tenantId: binding.tenantId, coreId: CORE_ID } },

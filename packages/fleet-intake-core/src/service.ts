@@ -9,10 +9,11 @@ import type { FleetAccess, FleetExecution, FleetPermission, FleetRepository, Fle
 import { savePlan } from "./plans";
 import { cloneQuoteDraft, quotePlanSnapshot, reviewQuote, saveQuoteDraft, signedQuoteSnapshot, type QuoteRecord } from "./quotes";
 import { customerRecord, regionRecord, targetsRecord } from "./registry";
+import { DeliverQuoteSchema, assertQuoteDelivery, assertQuoteDeliveryOwner, deliverQuote } from "./delivery";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
-  save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage"
+  save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -143,7 +144,7 @@ export class FleetIntakeService {
     return this.change(principal, "save_plan", parsed, async (store, access) => {
       if (!["admin", "pm"].includes(access.actor.role)) throw new FleetIntakeError("denied", "需要方案管理權限。");
       const plan = savePlan(parsed.record, await store.plan(parsed.record.code), parsed.expected);
-      if (plan.contractTemplateFileId) await store.assertTemplateFile(plan.contractTemplateFileId, access.actor.memberId);
+      if (plan.contractTemplateFileId) await store.assertTemplateFile(plan.contractTemplateFileId, access.actor.memberId, plan.code);
       await store.putPlan(plan, parsed.expected);
       return { kind: "plan", code: plan.code, revision: plan.revision };
     });
@@ -208,6 +209,23 @@ export class FleetIntakeService {
       const record = cloneQuoteDraft({ ...parsed, actor: access.actor, source,
         reservationOwner: await store.reservationOwner(parsed.number), currentPlan, localDate: localDate(new Date(now)), now });
       await store.putQuote(record, null);
+      return resultOfQuote(record);
+    });
+  }
+  deliverQuote(principal: CorePrincipal, input: unknown) {
+    const parsed = DeliverQuoteSchema.parse(input);
+    return this.change(principal, "deliver_quote", parsed, async (store, access, now) => {
+      const current = await store.quote(parsed.number);
+      if (!current) throw new FleetIntakeError("not_found", "找不到報價單。");
+      assertQuoteDeliveryOwner(access.actor, current);
+      assertRevision(current.revision, parsed.expected);
+      assertQuoteDelivery(access.actor, current, parsed.action);
+      const file = parsed.action === "sent" ? undefined
+        : await store.readQuoteFile(parsed.number, parsed.action, parsed.fileAssetId, access.actor.memberId, current.version);
+      if (file && "fileAssetId" in parsed && file.fileAssetId !== parsed.fileAssetId)
+        throw new FleetIntakeError("conflict", "附件原引用不一致。");
+      const record = deliverQuote({ ...parsed, current, actor: access.actor, file, now });
+      await store.putQuote(record, parsed.expected);
       return resultOfQuote(record);
     });
   }
