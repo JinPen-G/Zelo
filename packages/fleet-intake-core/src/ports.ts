@@ -1,21 +1,36 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { FleetMemberProfile, PageQuery, PlanRecord } from "./contracts";
+import type { CustomerRecord, FleetMemberProfile, FleetOperationResult, PageQuery, PlanRecord, RegionRecord, SalesTargets } from "./contracts";
 import type { FleetActor, QuoteRecord, ReviewerAssignments } from "./quotes";
 
-export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review";
-export interface FleetAccess { tenantId: string; actor: FleetActor; profile: FleetMemberProfile }
+export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review"
+  | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage";
+export interface FleetAccess { tenantId: string; actor: FleetActor; profile: FleetMemberProfile; requireNewBusiness(): Promise<void> }
 export interface FleetExecutionRequest {
   principal: CorePrincipal; permission: FleetPermission; mutation: boolean; purpose: "business" | "original_receipt";
 }
-export type FleetResult = { kind: "plan"; code: string; revision: number }
-  | { kind: "quote"; number: string; revision: number; version: number; status: QuoteRecord["status"] }
-  | { kind: "reservation"; number: string };
+export type FleetResult = FleetOperationResult;
 export interface FleetStoredReceipt { operationId: string; actorId: string; fingerprint: string; action: string; result: FleetResult; at: string }
 export interface FleetNotice {
   key: string; number: string; version: number; stage: string; recipientId: string;
   kind: "review_request" | "review_result"; approved?: boolean; comment?: string; nextStage?: string;
 }
 export interface FleetRepository {
+  customer(id: string): Promise<CustomerRecord | null>;
+  customers(query: PageQuery): Promise<{ rows: CustomerRecord[]; total: number }>;
+  putCustomer(record: CustomerRecord, expected: number | null): Promise<void>;
+  region(id: string): Promise<RegionRecord | null>;
+  regionByKey(key: string): Promise<RegionRecord | null>;
+  regions(query: PageQuery): Promise<{ rows: RegionRecord[]; total: number }>;
+  putRegion(record: RegionRecord, previous: RegionRecord | null): Promise<void>;
+  member(id: string): Promise<FleetMemberProfile | null>;
+  members(query: PageQuery): Promise<{ rows: FleetMemberProfile[]; total: number }>;
+  putMember(record: FleetMemberProfile, expected: number | null): Promise<void>;
+  memberHasOpenWork(previous: FleetMemberProfile): Promise<boolean>;
+  /** 只核底座的既有当前成员与Core成员资格；不创建账号、重置密码或自动授予平台权限。 */
+  assertMember(id: string): Promise<{ id: string; name: string; phone: string }>;
+  targets(year: number, salesId: string): Promise<SalesTargets | null>;
+  targetsForYear(year: number): Promise<SalesTargets[]>;
+  putTargets(record: SalesTargets, expected: number | null): Promise<void>;
   plan(code: string): Promise<PlanRecord | null>;
   plans(query: PageQuery): Promise<{ rows: PlanRecord[]; total: number }>;
   putPlan(plan: PlanRecord, expected: number | null): Promise<void>;

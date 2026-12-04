@@ -17,7 +17,9 @@ const readable = { minInclusive: "0.1.0", maxExclusive: "0.2.0" };
 const roles: Record<FleetPermission, readonly FleetMemberProfile["role"][]> = {
   "plan:read": ["admin", "pm", "sales"], "plan:manage": ["admin", "pm"],
   "quote:read": ["admin", "sales", "approver", "operations", "pm", "assistant", "activation"],
-  "quote:write": ["sales"], "quote:review": ["admin", "approver"]
+  "quote:write": ["sales"], "quote:review": ["admin", "approver"],
+  "customer:read": ["admin", "sales"], "customer:manage": ["admin", "sales"],
+  "region:manage": ["admin"], "member:manage": ["admin"], "targets:manage": ["admin", "operations"]
 };
 const deny = (): never => { throw new FleetIntakeError("denied", "目前帳號沒有此車隊進件操作權限。"); };
 function sameBinding(left: CoreBinding, right: CoreBinding): boolean {
@@ -56,13 +58,13 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
         if (request.purpose === "business") {
           await access.requireMember(tx, user, CORE_ID);
           await access.requireBusinessAdmission(tx, CORE_ID);
-          if (request.mutation && request.permission === "quote:write") await access.requireNewBusiness(tx, user.tenantId);
         }
         const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: CORE_ID });
         if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, readable)
           || firstBinding && !sameBinding(firstBinding, binding)) return deny();
         const member = await profile(tx, user.tenantId, user.id);
         if (!roles[request.permission].includes(member.role) || firstProfile && JSON.stringify(firstProfile) !== JSON.stringify(member)) return deny();
+        if (request.permission === "targets:manage" && member.role === "operations" && !member.canViewAllQuotes) return deny();
         firstBinding ??= binding; firstProfile ??= member;
         const finalUser = await lease.revalidate();
         if (finalUser.isSaasAdmin || !hasEffectivePermission(finalUser.permissions, `${CORE_ID}:${request.permission}`)) return deny();
@@ -70,7 +72,23 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
           actor: { memberId: finalUser.id, name: finalUser.displayName, role: member.role, phone: finalUser.phone ?? "", email: member.email } };
       };
       const authorized = await current();
-      return { ...authorized, revalidate: async () => { await current(); } };
+      return { ...authorized, revalidate: async () => { await current(); },
+        requireNewBusiness: async () => {
+          if (!request.mutation || request.purpose !== "business") return deny();
+          await current();
+          await access.requireNewBusiness(tx, authorized.tenantId);
+          await current();
+        } };
+    },
+    async assertMember(tx, tenantId, memberId) {
+      const principal = principals.current();
+      if (principal.tenantId !== tenantId) return deny();
+      const lease = await principals.lock(tx, principal, tenantId, memberId);
+      const user = await input.users.findUserById(memberId, tx);
+      if (!user || user.tenantId !== tenantId || user.isSaasAdmin || !user.isActive) return deny();
+      await access.requireMember(tx, user, CORE_ID);
+      await lease.revalidate();
+      return { id: user.id, name: user.displayName, phone: user.phone ?? "" };
     },
     async reviewerAllowed(tx, tenantId, memberId) {
       const current = principals.current();
@@ -94,7 +112,9 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
     assertTemplateFile: input.assertTemplateFile,
     audit: (tx, tenantId, receipt) => input.audit.recordCoreBusinessReceipt(tx, {
       tenantId, userId: receipt.actorId, coreId: CORE_ID, targetType: `${CORE_ID}.${receipt.result.kind}`,
-      targetId: receipt.result.kind === "plan" ? receipt.result.code : receipt.result.number,
+      targetId: receipt.result.kind === "plan" ? receipt.result.code
+        : receipt.result.kind === "targets" ? `${receipt.result.year}:${receipt.result.salesId}`
+        : "number" in receipt.result ? receipt.result.number : receipt.result.id,
       operationId: receipt.operationId, revision: "revision" in receipt.result ? receipt.result.revision : 1,
       fingerprint: receipt.fingerprint, state: receipt.result.kind === "quote" ? receipt.result.status : "recorded"
     })

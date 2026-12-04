@@ -1,15 +1,19 @@
 /** 方案、报价和原操作回执。请求不携带授权；同一execution负责当前平台权威、事务复权与提交。 */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { CloneQuoteSchema, IdSchema, OperationIdSchema, PageQuerySchema, PlanCodeSchema, QuoteNumberSchema,
-  ReserveQuoteSchema, ReviewQuoteSchema, SavePlanSchema, SaveQuoteSchema } from "./contracts";
-import { FleetIntakeError } from "./errors";
+  ReserveQuoteSchema, ReviewQuoteSchema, SaveCustomerSchema, SaveMemberSchema, SavePlanSchema, SaveQuoteSchema,
+  SaveRegionSchema, SaveTargetsSchema, TargetYearSchema } from "./contracts";
+import { assertRevision, FleetIntakeError, nextRevision, normalizeKey } from "./errors";
 import type { FleetAccess, FleetExecution, FleetPermission, FleetRepository, FleetResult, FleetStoredReceipt } from "./ports";
 import { savePlan } from "./plans";
 import { cloneQuoteDraft, quotePlanSnapshot, reviewQuote, saveQuoteDraft, signedQuoteSnapshot, type QuoteRecord } from "./quotes";
+import { customerRecord, regionRecord, targetsRecord } from "./registry";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
-  clone_quote: "quote:write", review_quote: "quote:review" } as const satisfies Record<string, FleetPermission>;
+  clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
+  save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage"
+} as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
   // 已签回/开通对象的业助与开通角色由各自履约读口供给；不能因有Core菜单就可读所有报价。
@@ -31,6 +35,92 @@ function localDate(date: Date): string {
 export class FleetIntakeService {
   constructor(private readonly execution: FleetExecution, private readonly clock: () => Date = () => new Date()) {
     if (typeof execution?.run !== "function") throw new Error("fleet_intake_execution_unavailable");
+  }
+
+  listCustomers(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "customer:read", false, store => store.customers(query));
+  }
+  saveCustomer(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveCustomerSchema.parse(input);
+    return this.change(principal, "save_customer", parsed, async store => {
+      const current = parsed.id ? await store.customer(parsed.id) : null;
+      if (parsed.id && !current) throw new FleetIntakeError("not_found", "找不到這筆客戶。");
+      const record = customerRecord(parsed.record, parsed.id ?? randomUUID(), current, parsed.expected);
+      await store.putCustomer(record, parsed.expected);
+      return { kind: "customer", id: record.id, revision: record.revision };
+    });
+  }
+  listRegions(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "region:manage", false, store => store.regions(query));
+  }
+  saveRegion(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveRegionSchema.parse(input);
+    return this.change(principal, "save_region", parsed, async store => {
+      const previous = parsed.id ? await store.region(parsed.id) : null;
+      if (parsed.id && !previous) throw new FleetIntakeError("not_found", "找不到這個區域。");
+      const record = regionRecord(parsed.record, parsed.id ?? randomUUID(), previous, parsed.expected);
+      await store.putRegion(record, previous);
+      return { kind: "region", id: record.id, revision: record.revision };
+    });
+  }
+  listMembers(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "member:manage", false, store => store.members(query));
+  }
+  saveMember(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveMemberSchema.parse(input);
+    return this.change(principal, "save_member", parsed, async (store, access) => {
+      const candidate = parsed.record, previous = await store.member(candidate.memberId);
+      // 首次业务管理员由绑定初始化指定；厂商从安装管理登记。普通人员配置不能提权成这两类。
+      if (candidate.role === "admin" || candidate.role === "installer" || previous?.role === "admin" || previous?.role === "installer"
+        || candidate.memberId === access.actor.memberId) throw new FleetIntakeError("denied", "請從對應管理入口調整此成員。");
+      assertRevision(previous?.revision ?? null, parsed.expected);
+      const person = await store.assertMember(candidate.memberId);
+      if (!candidate.email || !person.name || candidate.role === "sales" && !person.phone)
+        throw new FleetIntakeError("invalid", "請先完善底座成員姓名、業務電話及有效 Email。");
+      if (previous && (candidate.role !== previous.role || !candidate.active && previous.active) && await store.memberHasOpenWork(previous))
+        throw new FleetIntakeError("conflict", "此人員仍有待交接案件、簽核或主管關係，請先完成交接。");
+      let region = "";
+      if (candidate.role === "sales") {
+        if (candidate.region.trim()) {
+          const selected = await store.regionByKey(normalizeKey(candidate.region));
+          if (!selected || !selected.active && previous?.region !== selected.name)
+            throw new FleetIntakeError("invalid", "請選擇已設定且可用的區域。");
+          region = selected.name;
+        }
+        for (const id of new Set([candidate.directorId, candidate.executiveId, candidate.directSupervisorId].filter((value): value is string => !!value))) {
+          if (id === candidate.memberId) throw new FleetIntakeError("invalid", "不能指定自己為主管。");
+          const supervisor = await store.member(id);
+          await store.assertMember(id);
+          if (!supervisor?.active || ["admin", "installer"].includes(supervisor.role)
+            || (id === candidate.directorId || id === candidate.executiveId) && supervisor.role !== "approver")
+            throw new FleetIntakeError("invalid", "請選擇有效且符合職責的主管。");
+        }
+      } else if (candidate.directorId || candidate.executiveId || candidate.directSupervisorId || candidate.region.trim()) {
+        throw new FleetIntakeError("invalid", "只有業務人員可設定業務區域及簽核主管。");
+      }
+      const record = { ...candidate, region, revision: nextRevision(previous?.revision ?? null) };
+      await store.putMember(record, parsed.expected);
+      return { kind: "member", id: record.memberId, revision: record.revision };
+    });
+  }
+  getTargets(principal: CorePrincipal, year: number) {
+    const key = TargetYearSchema.parse(year);
+    // 这里只返回已设目标；实际业绩由出货事实独立汇总，不把未完成的履约数据伪装成零。
+    return this.run(principal, "targets:manage", false, async store => ({ year: key, rows: await store.targetsForYear(key) }));
+  }
+  saveTargets(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveTargetsSchema.parse(input);
+    return this.change(principal, "save_targets", parsed, async store => {
+      const member = await store.member(parsed.salesId);
+      if (!member?.active || member.role !== "sales") throw new FleetIntakeError("invalid", "請選擇業務人員。");
+      await store.assertMember(parsed.salesId);
+      const record = targetsRecord(parsed, await store.targets(parsed.year, parsed.salesId));
+      await store.putTargets(record, parsed.expected);
+      return { kind: "targets", salesId: record.salesId, year: record.year, revision: record.revision };
+    });
   }
 
   listPlans(principal: CorePrincipal, input: unknown = {}) {
@@ -73,6 +163,7 @@ export class FleetIntakeService {
     const parsed = ReserveQuoteSchema.parse(input);
     return this.change(principal, "reserve_quote", parsed, async (store, access) => {
       if (access.actor.role !== "sales") throw new FleetIntakeError("denied", "請以業務帳號預留案件單號。");
+      await access.requireNewBusiness();
       return { kind: "reservation", number: await store.reserve(localDate(this.clock()), access.actor.memberId) };
     });
   }
@@ -80,6 +171,7 @@ export class FleetIntakeService {
     const parsed = SaveQuoteSchema.parse(input);
     return this.change(principal, "save_quote", parsed, async (store, access, now) => {
       const current = await store.quote(parsed.number), plan = parsed.planCode ? await store.plan(parsed.planCode) : null;
+      if (!current) await access.requireNewBusiness();
       if (parsed.planCode && !plan) throw new FleetIntakeError("invalid", "找不到此報價的方案。");
       const record = saveQuoteDraft({ actor: access.actor, number: parsed.number, expected: parsed.expected,
         reservationOwner: await store.reservationOwner(parsed.number), current, currentPlan: plan, action: parsed.action,
@@ -109,6 +201,7 @@ export class FleetIntakeService {
     return this.change(principal, "clone_quote", parsed, async (store, access, now) => {
       const source = visible(await store.quote(parsed.sourceNumber), access);
       if (await store.quote(parsed.number)) throw new FleetIntakeError("conflict", "新案件單號已使用。");
+      await access.requireNewBusiness();
       const code = signedQuoteSnapshot(source).plan?.code;
       const currentPlan = code ? await store.plan(code) : null;
       if (code && !currentPlan) throw new FleetIntakeError("invalid", "原方案目前不可用。");

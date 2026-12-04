@@ -8,6 +8,7 @@ import { FleetIntakeError } from "./errors";
 import { canReadQuote } from "./service";
 import type { FleetAccess, FleetExecution, FleetExecutionRequest, FleetNotice, FleetRepository, FleetStoredReceipt } from "./ports";
 import type { QuoteRecord, ReviewerAssignments } from "./quotes";
+import { MysqlFleetRegistry } from "./registry-mysql";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
@@ -16,12 +17,12 @@ export interface FleetMysqlParticipants<Tx extends CoreHostSqlTransaction> {
   reviewerAllowed(tx: Tx, tenantId: string, memberId: string): Promise<boolean>;
   assertTemplateFile(tx: Tx, tenantId: string, fileId: string, actorId: string): Promise<void>;
   audit(tx: Tx, tenantId: string, receipt: FleetStoredReceipt): Promise<void>;
+  assertMember(tx: Tx, tenantId: string, memberId: string): Promise<{ id: string; name: string; phone: string }>;
 }
 
-export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> implements FleetRepository {
-  private readonly tenantId: string;
-  constructor(private readonly tx: Tx, tenantId: string, private readonly participants: FleetMysqlParticipants<Tx>) {
-    this.tenantId = IdSchema.parse(tenantId);
+export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends MysqlFleetRegistry<Tx> implements FleetRepository {
+  constructor(tx: Tx, tenantId: string, private readonly participants: FleetMysqlParticipants<Tx>) {
+    super(tx, IdSchema.parse(tenantId), participants.assertMember);
   }
   async lock(): Promise<void> {
     const rows = await this.tx.$queryRaw<Array<{ tenantId: string }>>`

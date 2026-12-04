@@ -58,9 +58,29 @@ export type FleetMemberProfile = z.infer<typeof MemberProfileSchema>;
 export const PageQuerySchema = z.object({ search: text(200).default(""), offset: z.number().int().min(0).max(100_000).default(0),
   limit: z.number().int().min(1).max(100).default(30) }).strict();
 export type PageQuery = z.infer<typeof PageQuerySchema>;
+export const CustomerInputSchema = z.object({ customer: text(500).trim().min(1), taxId: text(100).default(""),
+  contact: text(200).default(""), phone: text(100).default(""), fax: text(100).default(""), address: text(1000).default("") }).strict();
+export type CustomerRecord = z.infer<typeof CustomerInputSchema> & { id: string; lookupKey: string; revision: number };
+export const SaveCustomerSchema = z.object({ operationId: OperationIdSchema, id: z.string().uuid().nullable(),
+  expected: ExpectedSchema, record: CustomerInputSchema }).strict();
+export const RegionInputSchema = z.object({ name: text(80).trim().min(1), active: z.boolean() }).strict();
+export type RegionRecord = z.infer<typeof RegionInputSchema> & { id: string; key: string; revision: number };
+export const SaveRegionSchema = z.object({ operationId: OperationIdSchema, id: z.string().uuid().nullable(),
+  expected: ExpectedSchema, record: RegionInputSchema }).strict();
+export const SaveMemberSchema = z.object({ operationId: OperationIdSchema, expected: ExpectedSchema,
+  record: MemberProfileSchema.omit({ revision: true }) }).strict();
+export const TargetYearSchema = z.number().int().min(1900).max(9999);
+export const SaveTargetsSchema = z.object({ operationId: OperationIdSchema, expected: ExpectedSchema,
+  year: TargetYearSchema, salesId: IdSchema, targets: z.array(amount).length(12) }).strict();
+export interface SalesTargets { year: number; salesId: string; targets: (number | null)[]; revision: number }
 export const StoredResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("plan"), code: PlanCodeSchema, revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("quote"), number: QuoteNumberSchema, revision: RevisionSchema, version: RevisionSchema,
     status: z.enum(["draft", "pending", "approved", "returned"]) }).strict(),
-  z.object({ kind: z.literal("reservation"), number: QuoteNumberSchema }).strict()
+  z.object({ kind: z.literal("reservation"), number: QuoteNumberSchema }).strict(),
+  z.object({ kind: z.literal("customer"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
+  z.object({ kind: z.literal("region"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
+  z.object({ kind: z.literal("member"), id: IdSchema, revision: RevisionSchema }).strict(),
+  z.object({ kind: z.literal("targets"), salesId: IdSchema, year: TargetYearSchema, revision: RevisionSchema }).strict()
 ]);
+export type FleetOperationResult = z.infer<typeof StoredResultSchema>;
