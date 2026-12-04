@@ -19,6 +19,7 @@ export interface CrmLeadOutreachPoint { point: CrmLeadContactPoint; normalized: 
 export interface CrmStoredLeadOutreachReceipt { actorId: string; fingerprint: string; result: CrmLeadOutreachReceipt }
 export interface CrmLeadOutreachStore {
   readonly deliveryRecordsAvailable?: boolean;
+  readonly feedbackRecordsAvailable?: boolean;
   lead(): Promise<CrmLead>;
   points(): Promise<CrmLeadOutreachPoint[]>;
   point(id: string): Promise<CrmLeadOutreachPoint | undefined>;
@@ -30,6 +31,8 @@ export interface CrmLeadOutreachStore {
   receipt(id: string): Promise<CrmStoredLeadOutreachReceipt | undefined>;
   saveReceipt(value: CrmStoredLeadOutreachReceipt): Promise<void>;
   deliveryState(id: string): Promise<"not_dispatched" | "dispatch_fenced" | "accepted" | "not_accepted" | "unknown">;
+  feedbackStop(intent: CrmLeadOutreachIntent): Promise<boolean>;
+  feedbackPending(intent: CrmLeadOutreachIntent): Promise<boolean>;
 }
 export interface CrmLeadOutreachExecution {
   run<T>(request: CrmLeadOutreachRequest, work: (store: CrmLeadOutreachStore, access: CrmLeadOutreachAccess) => Promise<T>): Promise<T>;
@@ -37,6 +40,8 @@ export interface CrmLeadOutreachExecution {
 export async function crmLeadOutreachEligibility(store: CrmLeadOutreachStore, lead: CrmLead, intent: CrmLeadOutreachIntent, now: Date) {
   if (intent.state === "cancelled") return "cancelled" as const;
   if (Date.parse(intent.snapshot.expiresAt) <= now.getTime()) return "expired" as const;
+  if (await store.feedbackPending(intent)) return "feedback_pending" as const;
+  if (await store.feedbackStop(intent)) return "feedback_received" as const;
   if (lead.archived || !["new", "following"].includes(lead.state) || lead.revision !== intent.snapshot.leadRevision) return "lead_changed" as const;
   if (lead.kind === "unknown") return "identity_unverified" as const;
   const target = await store.point(intent.snapshot.pointId);
@@ -56,7 +61,8 @@ export class CrmLeadOutreachService {
       return CrmLeadOutreachOptionsSchema.parse({ leadName: lead.name, leadRevision: lead.revision,
         preparation: lead.archived || !["new", "following"].includes(lead.state) ? "lead_inactive" : lead.kind === "unknown" ? "identity_unverified" : "available",
         points: (await store.points()).filter(value => !value.point.retiredAt).map(({ point }) => ({ id: point.id, revision: point.revision, value: point.value })),
-        channel: "email", mode: "per_message_review", delivery: this.delivery(store), dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable) });
+        channel: "email", mode: "per_message_review", delivery: this.delivery(store), dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable),
+        feedbackRecordsAvailable: Boolean(store.feedbackRecordsAvailable) });
     });
   }
   query(principal: CorePrincipal, leadId: string, input: unknown) {
@@ -74,7 +80,8 @@ export class CrmLeadOutreachService {
       const lead = await store.lead(), intent = await this.requireIntent(store, id);
       return CrmLeadOutreachDetailSchema.parse({ leadName: lead.name, intent,
         eligibility: await crmLeadOutreachEligibility(store, lead, intent, this.now()), delivery: this.delivery(store),
-        dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable), dispatch: await store.deliveryState(id) });
+        dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable), feedbackRecordsAvailable: Boolean(store.feedbackRecordsAvailable),
+        dispatch: await store.deliveryState(id) });
     }, "original_receipt");
   }
   prepare(principal: CorePrincipal, leadId: string, input: unknown) {

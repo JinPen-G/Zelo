@@ -47,6 +47,8 @@ export function createMysqlCrmLeadOutreachDelivery<Tx extends PlatformCoreTransa
             || !intent || intent.state !== "approved" || intent.revision < 2 || !intent.approval || value.contentHash !== intent.contentHash
             || requestFingerprint(snapshot) !== requestFingerprint(intent.snapshot) || await store.delivery(value.intentId))
             throw new CrmError("state_conflict", "当前线索派发不符合原意图、本人归属或唯一键");
+          if (await outreach.feedbackStop(intent) || await outreach.feedbackPending(intent))
+            throw new CrmError("state_conflict", "原线索回复或待核报告已阻断旧内容，不能派发");
           await reserveCrmOutreachDispatch(tx, tenantId, value, snapshot, controls);
         },
         async receipt(id) {

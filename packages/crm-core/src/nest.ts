@@ -71,7 +71,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   outreachTemplates?: CrmOutreachTemplateService;
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
   outreachRules?: Pick<CrmOutreachAutomationService<never>, "publish" | "query" | "read" | "stop" | "receipt">;
-  outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read" | "queryPending" | "readPending">;
+  outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read" | "queryPending" | "readPending" | "queryLead" | "readLead" | "queryLeadPending" | "readLeadPending">;
   acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "verify" | "score" | "duplicates" | "reports" | "readReport" | "receipt"
     | "admission" | "admissionOptions" | "assignmentCandidates" | "assignments" | "admit" | "cancelAdmission">;
   acquisitionDiscovery?: Pick<CrmAcquisitionDiscoveryService<never>, "read" | "options" | "schedule" | "control" | "reconcile">;
@@ -250,6 +250,24 @@ export class CrmController {
   acquisitionReceipt(@Param() params: unknown) { return this.invoke(who => this.acquisitionRuntime().receipt(who,CRM_HTTP.acquisitionReceipt.params.parse(params).operationId)); }
   private outreachFeedbackRuntime() {
     if (!this.outreachFeedback) throw new ServiceUnavailableException("当前宿主尚未接入原邮件反馈账"); return this.outreachFeedback;
+  }
+  @Post(CRM_HTTP.leadOutreachFeedbackQuery.path) @HttpCode(200)
+  leadOutreachFeedbackQuery(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachFeedbackRuntime().queryLead(who, CRM_HTTP.leadOutreachFeedbackQuery.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadOutreachFeedbackRead.path) @HttpCode(200)
+  leadOutreachFeedbackRead(@Param() params: unknown, @Body() body: unknown) {
+    const p = CRM_HTTP.leadOutreachFeedbackRead.params.parse(params); CRM_HTTP.leadOutreachFeedbackRead.body.parse(body);
+    return this.invoke(who => this.outreachFeedbackRuntime().readLead(who, p.leadId, p.eventId));
+  }
+  @Post(CRM_HTTP.leadOutreachPendingQuery.path) @HttpCode(200)
+  leadOutreachPendingQuery(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachFeedbackRuntime().queryLeadPending(who, CRM_HTTP.leadOutreachPendingQuery.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadOutreachPendingRead.path) @HttpCode(200)
+  leadOutreachPendingRead(@Param() params: unknown, @Body() body: unknown) {
+    const p = CRM_HTTP.leadOutreachPendingRead.params.parse(params); CRM_HTTP.leadOutreachPendingRead.body.parse(body);
+    return this.invoke(who => this.outreachFeedbackRuntime().readLeadPending(who, p.leadId, p.eventId));
   }
   @Post(CRM_HTTP.outreachPendingQuery.path) @HttpCode(200)
   outreachPendingQuery(@Param() params: unknown, @Body() body: unknown) {

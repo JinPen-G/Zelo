@@ -21,18 +21,20 @@ export const PrepareCrmLeadOutreachSchema = PrepareCrmOutreachSchema.omit({ cont
 export const DecideCrmLeadOutreachSchema = DecideCrmOutreachSchema.omit({ contactId: true }).strict();
 export const CrmLeadOutreachQuerySchema = CrmOutreachQuerySchema.omit({ contactId: true }).strict();
 export type CrmLeadOutreachQuery = z.infer<typeof CrmLeadOutreachQuerySchema>;
-export const CrmLeadOutreachReasonSchema = z.enum(["eligible", "expired", "lead_changed", "identity_unverified", "point_changed", "contact_not_allowed", "cancelled"]);
+export const CrmLeadOutreachReasonSchema = z.enum(["eligible", "expired", "lead_changed", "identity_unverified", "point_changed", "contact_not_allowed", "cancelled", "feedback_received", "feedback_pending"]);
 export const CrmLeadOutreachOptionsSchema = z.object({
   leadName: CrmLeadSchema.shape.name, leadRevision: CrmRevisionSchema,
   preparation: z.enum(["available", "lead_inactive", "identity_unverified"]),
   points: z.array(z.object({ id: CrmIdSchema, revision: CrmRevisionSchema, value: z.string().min(1).max(254) }).strict()).max(100),
-  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional()
+  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional(),
+  feedbackRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmLeadOutreachPageSchema = CrmOutreachPageSchema;
 export const CrmLeadOutreachDetailSchema = CrmOutreachDetailSchema.omit({ intent: true, customerName: true,
   dispatchRecordsAvailable: true, feedbackRecordsAvailable: true, pendingFeedbackRecordsAvailable: true }).extend({
   intent: CrmLeadOutreachIntentSchema, leadName: CrmLeadSchema.shape.name,
-  eligibility: CrmLeadOutreachReasonSchema, delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional()
+  eligibility: CrmLeadOutreachReasonSchema, delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional(),
+  feedbackRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmLeadOutreachReceiptSchema = CrmOutreachReceiptSchema.omit({ customerId: true, contactId: true })
   .extend({ leadId: CrmIdSchema }).strict();

@@ -10,6 +10,7 @@ import { crmContactDestinationKey } from "./contact-destination-mysql";
 import { CrmOutreachReceiptSchema } from "./outreach-contracts";
 import { CrmLeadOutreachIntentSchema, CrmLeadOutreachReceiptSchema, type CrmLeadOutreachIntent } from "./lead-outreach-contracts";
 import { crmLeadOutreachDeliveryColumns, decodeCrmLeadOutreachDelivery, type CrmLeadOutreachDeliveryRow } from "./outreach-dispatch-mysql";
+import { hasCrmOutreachFeedbackStop, hasCrmOutreachPendingFeedback } from "./outreach-feedback-observation";
 import type { CrmLeadOutreachRequest, CrmLeadOutreachExecution, CrmLeadOutreachStore, CrmLeadOutreachPoint } from "./lead-outreach-service";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
@@ -33,6 +34,7 @@ function decode(row: Row, leadId: string, ownerId: string) {
     throw new CrmError("state_conflict", "线索触达与原主关联、固定内容或审核索引不一致");
   return value;
 }
+export { columns as crmLeadOutreachIntentColumns, decode as decodeCrmLeadOutreachIntent };
 
 export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransaction>(tx: Tx, access: CrmLeadAccess,
   request: CrmLeadOutreachRequest, lead: () => Promise<CrmLead>, points: CrmLeadContactPointUnit, audit: PlatformCoreBusinessAudit<Tx>): CrmLeadOutreachStore {
@@ -49,6 +51,7 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
   };
   const store: CrmLeadOutreachStore = {
     deliveryRecordsAvailable: Boolean(access.leadOutreachDeliveryAvailable),
+    feedbackRecordsAvailable: Boolean(access.leadOutreachFeedbackAvailable),
     lead: currentLead,
     async points() {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_lead_contact_points
@@ -59,6 +62,8 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
       return values;
     },
     point,
+    feedbackStop: intent => access.leadOutreachFeedbackAvailable ? hasCrmOutreachFeedbackStop(tx, tenantId, intent.snapshot, intent.snapshot.purpose, intent.createdAt) : Promise.resolve(false),
+    feedbackPending: intent => access.leadOutreachFeedbackAvailable ? hasCrmOutreachPendingFeedback(tx, tenantId, intent.snapshot, intent.snapshot.destinationKey) : Promise.resolve(false),
     async decision(target, purpose) {
       const preference = target.point.preferences.find(value => value.channel === "email" && value.purpose === purpose);
       const held = await points.hasHold(target, "email", purpose);
@@ -87,6 +92,7 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
         || preference.revision !== original.snapshot.preferenceRevision || target.normalized !== original.snapshot.recipient
         || target.destinationKey !== original.snapshot.destinationKey || await store.decision(target, original.snapshot.purpose) !== "allowed")
         throw new CrmError("denied", "线索触达必须来自当前原关系、联系依据和逐次审核用途");
+      if (await store.feedbackPending(original) || await store.feedbackStop(original)) throw new CrmError("state_conflict", "原反馈或待核报告阻止准备这次线索触达");
       const count = await tx.$executeRaw`INSERT INTO crm_outreach_intents
         (tenant_id,id,customer_id,contact_id,point_id,lead_id,lead_point_id,owner_id,source_key,content_hash,state,revision,created_at,expires_at,value)
         VALUES (${tenantId},${original.id},NULL,NULL,NULL,${leadId},${original.snapshot.pointId},${userId},${original.sourceKey},${original.contentHash},
@@ -164,7 +170,8 @@ export function createCrmLeadOutreachExecution(leads: CrmLeadExecution): CrmLead
 }
 
 /** 原父行锁由调用方持有；按实际绑定读取原线索派发终态，未处理意图或未决围栏阻止丢失主关联。 */
-export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction, tenantId: string, leadId: string, deliveryAvailable = false) {
+export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction, tenantId: string, leadId: string,
+  deliveryAvailable = false, feedbackAvailable = false) {
   const [row] = deliveryAvailable ? await tx.$queryRaw<Array<{ pending: boolean | number | bigint }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
     LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id
     WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (
@@ -182,4 +189,9 @@ export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction,
     WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (i.state IN ('pending_approval','approved') OR d.intent_id IS NOT NULL)) AS pending`;
   if (!row || ![true, false, 0, 1, 0n, 1n].includes(row.pending)) throw new CrmError("state_conflict", "线索触达依赖观察不完整");
   if (Boolean(row.pending)) throw new CrmError("state_conflict", "线索仍有待审核、待派发或待核对的触达，请先处理原意图与结果");
+  if (feedbackAvailable) {
+    const pending = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_feedback_pending
+      WHERE tenant_id=${tenantId} AND lead_id=${leadId} AND state='pending' AND kind IN ('reply','unsubscribe','permanent_failure') LIMIT 1`;
+    if (pending.length) throw new CrmError("state_conflict", "线索仍有待核回复或拒绝报告，须先由原受信来源核定，不能转移处理归属");
+  }
 }

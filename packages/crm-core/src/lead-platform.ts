@@ -61,6 +61,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         leadArchivesAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" })),
         leadOutreachAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.2.0" })),
         leadOutreachDeliveryAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.3.0" })),
+        leadOutreachFeedbackAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.4.0" })),
         archiveTenant: readTenant && explicit(user, "archive-tenant"),
         readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read"),
         leadRecordActivities: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" })

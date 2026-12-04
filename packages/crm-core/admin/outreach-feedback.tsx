@@ -7,12 +7,13 @@ import { ActionButton, Alert, Button, DataTableText, ListFilterBar, ListFilterIt
   RecordDetailStack, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { CRM_CORE_ID, CrmIdSchema, CrmOutreachFeedbackKindSchema, CrmOutreachFeedbackPageSchema, CrmOutreachFeedbackSchema,
-  type CrmOutreachFeedback, type CrmOutreachFeedbackQuerySchema } from "@rental-os/crm-core/contracts";
+  CrmLeadOutreachFeedbackPageSchema, CrmLeadOutreachFeedbackSchema,
+  type CrmAnyOutreachFeedback, type CrmOutreachFeedbackScope as Scope, type CrmOutreachFeedbackQuerySchema } from "@rental-os/crm-core/contracts";
 import type { z } from "zod";
 
-type Scope = { customerId: string; contactId?: string };
-const permissions = (contact = false) => [{ resource: "outreach-feedback", action: "read" }, { resource: "outreach", action: "read" },
-  { resource: "customer", action: "read" }, { resource: "contact-point", action: "read" }, ...(contact ? [{ resource: "contact", action: "read" }] : [])];
+const permissions = (contact = false, lead = false) => [{ resource: "outreach-feedback", action: "read" }, { resource: "outreach", action: "read" },
+  ...(lead ? [{ resource: "lead", action: "read" }, { resource: "lead-contact-point", action: "read" }]
+    : [{ resource: "customer", action: "read" }, { resource: "contact-point", action: "read" }, ...(contact ? [{ resource: "contact", action: "read" }] : [])])];
 const kinds = { reply: ["客户回复", "Customer reply"], unsubscribe: ["关系退订", "Relationship unsubscribe"],
   delivered: ["通道报告送达", "Reported delivery"], permanent_failure: ["永久退信", "Permanent bounce"] } as const;
 const purposes = { sales_follow_up: ["销售跟进", "Sales follow-up"], service: ["服务联系", "Service contact"], marketing: ["营销", "Marketing"] } as const;
@@ -24,38 +25,41 @@ function Feedback({ scope, eventId }: { scope: Scope; eventId?: string }) {
   const label = (value: readonly [string, string]) => text(value[0], value[1]);
   const [kind, setKind] = useState<z.infer<typeof CrmOutreachFeedbackKindSchema>>();
   const [queryInput, setQueryInput] = useState<z.infer<typeof CrmOutreachFeedbackQuerySchema>>({ limit: 20 });
-  const current = host.canAccess(CRM_CORE_ID, permissions(Boolean(scope.contactId)))
+  const lead = "leadId" in scope, contactId = "customerId" in scope ? scope.contactId : undefined;
+  const current = host.canAccess(CRM_CORE_ID, permissions(Boolean(contactId), lead))
     && session.user?.permissions?.includes("crm:outreach-feedback:read") === true && session.user.permissions.includes("crm:outreach:read");
-  const base = `/customers/${encodeURIComponent(scope.customerId)}/outreach-feedback`;
+  const base = `/${"leadId" in scope ? `leads/${encodeURIComponent(scope.leadId)}` : `customers/${encodeURIComponent(scope.customerId)}`}/outreach-feedback`;
+  const relation = lead ? {} : { contactId };
+  const belongs = (value: CrmAnyOutreachFeedback) => "leadId" in scope ? "leadId" in value.report && value.report.leadId === scope.leadId
+    : "customerId" in value.report && value.report.customerId === scope.customerId && value.report.contactId === scope.contactId;
   const query = useQuery({ queryKey: [...queryKey, "outreach-feedback", scope, eventId, queryInput], enabled: current,
     retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const options = { method: "post" as const, signal, retryAuthentication: false };
       if (eventId) {
-        const detail = CrmOutreachFeedbackSchema.parse(await request(`${base}/${encodeURIComponent(eventId)}/read`, { ...options, data: { contactId: scope.contactId } }));
-        if (detail.id !== eventId || detail.report.customerId !== scope.customerId || detail.report.contactId !== scope.contactId) throw Error("CRM original feedback relation mismatch");
+        const detail = (lead ? CrmLeadOutreachFeedbackSchema : CrmOutreachFeedbackSchema).parse(await request(`${base}/${encodeURIComponent(eventId)}/read`, { ...options, data: relation }));
+        if (detail.id !== eventId || !belongs(detail)) throw Error("CRM original feedback relation mismatch");
         return { detail };
       }
-      const page = CrmOutreachFeedbackPageSchema.parse(await request(`${base}/query`, { ...options, data: { ...queryInput, contactId: scope.contactId } }));
-      if (page.rows.some(row => row.report.customerId !== scope.customerId || row.report.contactId !== scope.contactId)) throw Error("CRM feedback page relation mismatch");
+      const page = (lead ? CrmLeadOutreachFeedbackPageSchema : CrmOutreachFeedbackPageSchema).parse(await request(`${base}/query`, { ...options, data: { ...queryInput, ...relation } }));
+      if (page.rows.some(row => !belongs(row))) throw Error("CRM feedback page relation mismatch");
       return { page };
     } });
   const ready = current && query.isSuccess && !query.isFetching && !query.error;
   const detail = ready ? query.data?.detail : undefined, page = ready ? query.data?.page : undefined;
-  const listId = scope.contactId ? "contact-outreach-feedback" : "customer-outreach-feedback";
-  const detailId = scope.contactId ? "contact-outreach-feedback-detail" : "customer-outreach-feedback-detail";
-  const intentId = scope.contactId ? "contact-outreach-detail" : "customer-outreach-detail";
+  const listId = lead ? "lead-outreach-feedback" : contactId ? "contact-outreach-feedback" : "customer-outreach-feedback";
+  const detailId = lead ? "lead-outreach-feedback-detail" : contactId ? "contact-outreach-feedback-detail" : "customer-outreach-feedback-detail";
+  const intentId = lead ? "lead-outreach-detail" : contactId ? "contact-outreach-detail" : "customer-outreach-detail";
   const time = (at: string) => new Date(at).toLocaleString(locale, { hour12: false });
-  const belongs = (value: CrmOutreachFeedback) => value.report.customerId === scope.customerId && value.report.contactId === scope.contactId;
   const open = (id: string) => host.navigate(resolveCorePageLocation(host.pages, { coreId: CRM_CORE_ID, pageId: detailId, params: { ...scope, eventId: id } }));
-  const openIntent = (value: CrmOutreachFeedback) => host.navigate(resolveCorePageLocation(host.pages,
+  const openIntent = (value: CrmAnyOutreachFeedback) => host.navigate(resolveCorePageLocation(host.pages,
     { coreId: CRM_CORE_ID, pageId: intentId, params: { ...scope, intentId: value.report.intentId } }));
   const reload = async () => { const result = await query.refetch(); if (result.error || !result.data) throw result.error ?? Error("CRM feedback read failed"); return result.data; };
   const content = <CorePage actions={[
     ...(!eventId && page?.pendingRecordsAvailable ? [{ id: "pending", kind: "navigate" as const, slot: "navigation" as const,
       label: text("待核邮件报告", "Pending mail reports"), to: { coreId: CRM_CORE_ID,
-        pageId: scope.contactId ? "contact-outreach-pending" : "customer-outreach-pending", params: scope } }] : []),
+        pageId: lead ? "lead-outreach-pending" : contactId ? "contact-outreach-pending" : "customer-outreach-pending", params: scope } }] : []),
     { id: "back", kind: "navigate", slot: "navigation", label: eventId ? text("邮件反馈", "Mail feedback") : text("触达意图", "Outreach intents"),
-      to: { coreId: CRM_CORE_ID, pageId: eventId ? listId : scope.contactId ? "contact-outreach" : "customer-outreach", params: scope } },
+      to: { coreId: CRM_CORE_ID, pageId: eventId ? listId : lead ? "lead-outreach" : contactId ? "contact-outreach" : "customer-outreach", params: scope } },
     { id: "refresh", kind: "command", slot: "tools", label: text("重新读取", "Read again"), execute: reload, disabled: !current || query.isFetching }
   ]}>
     {!current && <Alert type="warning" title={text("当前本人反馈范围不可读", "Current owned feedback scope unavailable")} />}
@@ -86,7 +90,7 @@ function Feedback({ scope, eventId }: { scope: Scope; eventId?: string }) {
           options={[{ value: "", label: text("全部", "All") }, ...Object.entries(kinds).map(([value, name]) => ({ value, label: label(name) }))]}
           onChange={value => setKind(value ? CrmOutreachFeedbackKindSchema.parse(value) : undefined)} /></ListFilterItem>
           <Button type="primary" disabled={query.isFetching} onClick={() => setQueryInput({ kind, limit: 20 })}>{text("查询", "Query")}</Button></ListFilterBar>
-        <ListSection title={text("邮件反馈", "Mail feedback")}><Table<CrmOutreachFeedback> rowKey="id" dataSource={page.rows} pagination={false} columns={[
+        <ListSection title={text("邮件反馈", "Mail feedback")}><Table<CrmAnyOutreachFeedback> rowKey="id" dataSource={page.rows} pagination={false} columns={[
           { key: "at", title: text("时间", "Time"), render: (_, row) => <DataTableText primary={time(row.report.occurredAt)} secondary={`${text("接纳", "Recorded")}: ${time(row.recordedAt)}`} /> },
           { key: "kind", title: text("反馈", "Feedback"), render: (_, row) => <DataTableText primary={label(kinds[row.report.kind])} secondary={label(purposes[row.purpose])} /> },
           { key: "result", title: text("处理", "Handling"), render: (_, row) => <DataTableText primary={row.report.kind === "reply" ? row.report.text.slice(0,100)
@@ -111,9 +115,17 @@ function CrmOutreachFeedbackPage() {
   const scope = { customerId: customer.data, ...(contact.data ? { contactId: contact.data } : {}) };
   return <Feedback key={JSON.stringify([host.lifetimeKey, scope, event.data])} scope={scope} eventId={event.data} />;
 }
+function CrmLeadOutreachFeedbackPage() {
+  const host = useCorePageHost(), lead = CrmIdSchema.safeParse(host.params?.leadId), event = CrmIdSchema.optional().safeParse(host.params?.eventId);
+  if (!lead.success || !event.success) return <CorePage><Alert type="error" title="当前线索反馈关系不可用" /></CorePage>;
+  const scope = { leadId: lead.data };
+  return <Feedback key={JSON.stringify([host.lifetimeKey, scope, event.data])} scope={scope} eventId={event.data} />;
+}
 export function crmOutreachFeedbackPages(): CoreAdminContribution<ComponentType>["pages"] {
   const title = { default: "邮件反馈", translations: { "en-US": "Mail feedback" } }, detail = { default: "邮件反馈详情", translations: { "en-US": "Mail feedback detail" } };
   return [
+    { id: "lead-outreach-feedback", path: "/leads/:leadId/outreach-feedback", title, parent: "lead-outreach", permissions: permissions(false, true), component: CrmLeadOutreachFeedbackPage },
+    { id: "lead-outreach-feedback-detail", path: "/leads/:leadId/outreach-feedback/:eventId", title: detail, parent: "lead-outreach-feedback", permissions: permissions(false, true), component: CrmLeadOutreachFeedbackPage },
     { id: "customer-outreach-feedback", path: "/customers/:customerId/outreach-feedback", title, permissions: permissions(), component: CrmOutreachFeedbackPage },
     { id: "customer-outreach-feedback-detail", path: "/customers/:customerId/outreach-feedback/:eventId", title: detail, parent: "customer-outreach-feedback", permissions: permissions(), component: CrmOutreachFeedbackPage },
     { id: "contact-outreach-feedback", path: "/customers/:customerId/contacts/:contactId/outreach-feedback", title, permissions: permissions(true), component: CrmOutreachFeedbackPage },

@@ -13,7 +13,7 @@ import type { CrmLeadContactPointExecution, CrmLeadContactPointUnit, CrmStoredLe
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 type Row = { id: string; kind: string; normalized: string; destinationKey: string; active: number | bigint | boolean;
   revision: number | bigint; value: unknown };
-export function createMysqlCrmLeadContactPointUnit<Tx extends PlatformCoreTransaction>(tx: Tx, access: CrmLeadAccess, leadId: string,
+export function createMysqlCrmLeadContactPointUnit<Tx extends PlatformCoreTransaction>(tx: Tx, access: Pick<CrmLeadAccess, "tenantId" | "userId">, leadId: string,
   lead: () => Promise<CrmLead>, audit: PlatformCoreBusinessAudit<Tx>): CrmLeadContactPointUnit {
   const tenantId = access.tenantId;
   const decode = (row: Row): CrmStoredLeadContactPoint => {

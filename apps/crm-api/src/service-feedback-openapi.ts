@@ -1,12 +1,12 @@
 /** 宿主显式公布已装配服务操作；请求/最小结果仍消费CRM的同源schema。 */
 import { coreOpenApiSchema } from "@rental-os/core-contracts";
-import { CRM_OUTREACH_FEEDBACK_SERVICE_HTTP, CRM_OUTREACH_PENDING_SERVICE_HTTP, CRM_ACQUISITION_SERVICE_HTTP } from "@rental-os/crm-core/contracts";
+import { CRM_OUTREACH_FEEDBACK_SERVICE_HTTP, CRM_OUTREACH_PENDING_SERVICE_HTTP, CRM_LEAD_OUTREACH_FEEDBACK_SERVICE_HTTP, CRM_ACQUISITION_SERVICE_HTTP } from "@rental-os/crm-core/contracts";
 
 export function createCrmServiceFeedbackOpenApi<T extends { paths: Record<string, unknown> }>(document: T,
   selected: { outreachFeedback: boolean; acquisition: boolean } = { outreachFeedback: true, acquisition: false }): T {
   const paths = { ...document.paths };
   const operations = [
-    ...(selected.outreachFeedback ? [...CRM_OUTREACH_FEEDBACK_SERVICE_HTTP, ...CRM_OUTREACH_PENDING_SERVICE_HTTP] : []),
+    ...(selected.outreachFeedback ? [...CRM_OUTREACH_FEEDBACK_SERVICE_HTTP, ...CRM_OUTREACH_PENDING_SERVICE_HTTP, ...CRM_LEAD_OUTREACH_FEEDBACK_SERVICE_HTTP] : []),
     ...(selected.acquisition ? CRM_ACQUISITION_SERVICE_HTTP : [])
   ];
   for (const operation of operations) {

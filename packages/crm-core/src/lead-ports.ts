@@ -22,7 +22,7 @@ export type CrmLeadAccess = { tenantId: string; userId: string; readTenant: bool
   assign: boolean; readPool: boolean; claim: boolean; returnPool: boolean; contactPointsAvailable?: boolean; leadTasksAvailable?: boolean;
   leadTaskDispositionAvailable?: boolean; leadCorrectionsAvailable?: boolean; leadHistoryHandoffAvailable?: boolean; readTaskHistory?: boolean;
   leadArchivesAvailable?: boolean; archiveTenant?: boolean;
-  leadOutreachAvailable?: boolean; leadOutreachDeliveryAvailable?: boolean;
+  leadOutreachAvailable?: boolean; leadOutreachDeliveryAvailable?: boolean; leadOutreachFeedbackAvailable?: boolean;
   leadRecordActivities?: boolean; leadRecordAttachments?: boolean; leadRecordHandoff?: boolean };
 export type CrmOriginalLead = { actorId: string; fingerprint: string; receipt: CrmLeadReceipt };
 export interface CrmLeadUnit {

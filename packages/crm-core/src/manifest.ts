@@ -73,7 +73,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0044-acquisition-admissions", file: "migrations/044-acquisition-admissions.sql", sha256: "424cac79f17978849efee47b6b869103041576460f04c2764553fce406c455fd" },
   { id: "crm.w0045-acquisition-discovery", file: "migrations/045-acquisition-discovery.sql", sha256: "afe4487f2be5e2c16233b9b133fa42561e683b14c8666dc27527938a979ca7d9" },
   { id: "crm.w0046-lead-outreach-intents", file: "migrations/046-lead-outreach-intents.sql", sha256: "49efbb70424732e2525ee4fa0900189d5df0c5f2d1d9e78e99f06a444bc60d60" },
-  { id: "crm.w0047-lead-outreach-delivery", file: "migrations/047-lead-outreach-delivery.sql", sha256: "7fdaa3d10141642e276f13d21b93a07dd389bcd36aac9d585e2ec5bfaf42241d" }
+  { id: "crm.w0047-lead-outreach-delivery", file: "migrations/047-lead-outreach-delivery.sql", sha256: "7fdaa3d10141642e276f13d21b93a07dd389bcd36aac9d585e2ec5bfaf42241d" },
+  { id: "crm.w0048-lead-outreach-feedback", file: "migrations/048-lead-outreach-feedback.sql", sha256: "20787a4ed3604dbd64ffd6f691a11ab4165c3882af6c9b600eeeb9e2f7ab1789" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "acquisition-discovery-contracts", "acquisition-discovery-source", "acquisition-discovery-mysql", "acquisition-discovery-service", "acquisition-discovery-http",
@@ -87,6 +88,7 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "outreach-run-contracts", "outreach-run-service", "outreach-run-platform", "outreach-run-mysql", "outreach-run-observation", "outreach-run-http",
   "outreach-feedback-pending-contracts", "outreach-feedback-pending-mysql",
   "outreach-feedback-contracts", "outreach-feedback-service", "outreach-feedback-platform", "outreach-feedback-mysql", "outreach-feedback-observation", "outreach-feedback-http",
+  "lead-outreach-feedback-contracts", "lead-outreach-feedback-http",
   "outreach-run-schedule", "outreach-automation", "outreach-automation-contracts", "outreach-automation-definition", "outreach-automation-mysql",
   "outreach-automation-service", "outreach-automation-observation", "outreach-automation-http",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",

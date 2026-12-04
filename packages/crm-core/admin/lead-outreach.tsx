@@ -19,16 +19,23 @@ const deliveryStates = { dispatch_fenced: ["派发围栏已提交，结果待核
 const reasons = { eligible: ["当前联系资格有效", "Current contact eligibility is valid"], expired: ["原意图已过期", "The original intent expired"],
   lead_changed: ["线索状态或修订已变化", "Lead state or revision changed"], identity_unverified: ["线索身份尚未核定", "Lead identity is unresolved"],
   point_changed: ["联系方式已变化", "Contact point changed"], contact_not_allowed: ["当前联系依据不允许触达", "Current contact basis does not allow outreach"],
-  cancelled: ["原意图已取消", "The original intent was cancelled"] } as const;
+  cancelled: ["原意图已取消", "The original intent was cancelled"],
+  feedback_received: ["原准备后已有回复或退订，旧内容已停止", "A reply or unsubscribe after preparation stopped the old content"],
+  feedback_pending: ["原邮件报告待核定，后续派发已暂停", "An original mail report is pending; further dispatch is held"] } as const;
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 function useAccess() {
   const host = useCorePageHost(), { user } = useAdminSession();
   return (action: string) => user?.permissions?.includes(`crm:outreach:${action}`) === true
     && host.canAccess(CRM_CORE_ID, [...required, { resource: "outreach", action }]);
 }
+function useFeedbackAccess() {
+  const host = useCorePageHost(), { user } = useAdminSession();
+  return user?.permissions?.includes("crm:outreach-feedback:read") === true
+    && host.canAccess(CRM_CORE_ID, [...required, { resource: "outreach-feedback", action: "read" }]);
+}
 type Draft = { pointId: string; purpose: "sales_follow_up" | "service" | "marketing"; message: { subject: string; text: string }; validForHours: number };
 function LeadOutreachList({ leadId }: { leadId: string }) {
-  const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), { locale } = useLocale(), can = useAccess();
+  const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), { locale } = useLocale(), can = useAccess(), feedbackRead = useFeedbackAccess();
   const operation = useLeadOutreachOperation(leadId), [editing, setEditing] = useState(false), [form] = Form.useForm<Draft>();
   const [before, setBefore] = useState<CrmLeadOutreachQuery["before"]>(), [state, setState] = useState<CrmLeadOutreachQuery["state"]>();
   const base = `/leads/${encodeURIComponent(leadId)}/outreach`, enabled = !operation.locked && can("read");
@@ -54,6 +61,8 @@ function LeadOutreachList({ leadId }: { leadId: string }) {
   };
   const navigate = (intentId: string) => host.navigate(resolveCorePageLocation(host.pages, { coreId: CRM_CORE_ID, pageId: "lead-outreach-detail", params: { leadId, intentId } }));
   return <Form form={form} layout="vertical" disabled={!ready || operation.busy} {...editor.formProps}><CorePage actions={[
+    ...(ready && query.data?.options.feedbackRecordsAvailable && feedbackRead ? [{ id: "feedback", kind: "navigate" as const, slot: "navigation" as const,
+      label: text("线索邮件反馈", "Lead mail feedback"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-feedback", params: { leadId } } }] : []),
     { id: "back", kind: "navigate", slot: "navigation", label: text("线索详情", "Lead details"), to: { coreId: CRM_CORE_ID, pageId: "lead-detail", params: { leadId } } },
     { id: "points", kind: "navigate", slot: "tools", label: text("联系方式与偏好", "Contact details and preferences"),
       to: { coreId: CRM_CORE_ID, pageId: "lead-contact-points", params: { leadId } } }
@@ -105,7 +114,7 @@ function LeadOutreachList({ leadId }: { leadId: string }) {
   </CorePage></Form>;
 }
 function LeadOutreachDetail({ leadId, intentId }: { leadId: string; intentId: string }) {
-  const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), { locale } = useLocale(), can = useAccess();
+  const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), { locale } = useLocale(), can = useAccess(), feedbackRead = useFeedbackAccess();
   const operation = useLeadOutreachOperation(leadId, intentId), [form] = Form.useForm<{ reason: string }>();
   const deliveryOperation = useLeadOutreachDeliveryOperation(leadId, intentId);
   const busy = operation.busy || deliveryOperation.busy;
@@ -145,7 +154,9 @@ function LeadOutreachDetail({ leadId, intentId }: { leadId: string; intentId: st
   const back = { coreId: CRM_CORE_ID, pageId: "lead-outreach", params: { leadId } };
   return <RecordDetailLayout title={text("线索触达意图", "Lead outreach intent")} header={<></>} onBack={() => host.navigate(resolveCorePageLocation(host.pages, back))}>
     <Form form={form} layout="vertical" disabled={!ready || busy} {...editor.formProps}><CorePage actions={[
-      { id: "back", kind: "navigate", slot: "navigation", label: text("线索触达", "Lead outreach"), to: back }
+      { id: "back", kind: "navigate", slot: "navigation", label: text("线索触达", "Lead outreach"), to: back },
+      ...(ready && query.data?.feedbackRecordsAvailable && feedbackRead ? [{ id: "feedback", kind: "navigate" as const, slot: "navigation" as const,
+        label: text("线索邮件反馈", "Lead mail feedback"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-feedback", params: { leadId } } }] : [])
     ]}>
       <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending || deliveryOperation.journal.pending)} busy={editor.busy || busy} />
       <LeadOperationNotice operation={operation} />
