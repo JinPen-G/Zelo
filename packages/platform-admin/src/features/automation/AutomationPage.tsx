@@ -1,5 +1,5 @@
 /** 受权自动化管理：草稿/不可变发布/原实例与通知分开。刷新只读，推进和恢复均为显式单次请求。 */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Tag } from "antd";
@@ -11,22 +11,33 @@ import { AutomationRuleForm } from "./RuleForm";
 import { executionLabels, reasonLabels, useAutomationText } from "./labels";
 import type { AutomationExecutionSummary, AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
+import { AUTOMATION_REQUEST_SCHEMAS, AutomationExecutionIdSchema } from "@rental-os/core-contracts/automation/http";
 import styles from "./Automation.module.css";
 
 function useAutomationCommand() {
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch(), text = useAutomationText();
   const pending = useRef<Promise<unknown> | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const current = () => runtime.currentSessionEpoch() === epoch && runtime.getSession().sessionVerified && canManageAutomation(runtime.getSession().user);
-  const run = <T,>(work: () => Promise<T>, accept?: (result: T) => Promise<void> | void): Promise<unknown> => {
+  const lifetime = useRef(0), mounted = useRef(true), session = runtime.getSession();
+  const subject = JSON.stringify([session.tenant?.tenantId, session.user?.tenantId, session.user?.id]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; lifetime.current += 1; }; }, []);
+  const isCurrent = useCallback(() => {
+    const value = runtime.getSession();
+    return mounted.current && runtime.currentSessionEpoch() === epoch && value.sessionVerified && canManageAutomation(value.user)
+      && JSON.stringify([value.tenant?.tenantId, value.user?.tenantId, value.user?.id]) === subject;
+  }, [epoch, runtime, subject]);
+  const run = <T,>(work: (assertCurrent: () => void) => Promise<T>, accept?: (result: T) => Promise<void> | void): Promise<unknown> => {
+    if (!isCurrent()) return Promise.reject(new Error(text("会话已变化，请重新打开", "Session changed. Reopen this page.")));
     if (pending.current) return pending.current;
-    if (!current()) return Promise.reject(new Error(text("会话已变化，请重新打开", "Session changed. Reopen this page.")));
+    const started = lifetime.current, active = () => isCurrent() && lifetime.current === started;
+    const assertCurrent = () => { if (!active()) throw new Error("session_changed"); };
     setBusy(true); setError(undefined);
-    const request = Promise.resolve().then(work).then(async result => { if (current()) await accept?.(result); return result; })
-      .catch(error => { if (current()) setError(text("操作结果未确认，请刷新原记录核对。", "The outcome is unconfirmed. Refresh the original record.")); throw error; })
-      .finally(() => { pending.current = null; if (current()) setBusy(false); });
+    const request = Promise.resolve().then(() => { assertCurrent(); return work(assertCurrent); })
+      .then(async result => { assertCurrent(); await accept?.(result); return result; })
+      .catch(error => { if (active()) setError(text("操作结果未确认，请刷新原记录核对。", "The outcome is unconfirmed. Refresh the original record.")); throw error; })
+      .finally(() => { pending.current = null; if (active()) setBusy(false); });
     pending.current = request; return request;
   };
-  return { run, busy, error };
+  return { run, busy, error, isCurrent };
 }
 
 function ExecutionBadge({ state }: { state: ExecutionRow["state"] }) {
@@ -37,35 +48,63 @@ function ExecutionBadge({ state }: { state: ExecutionRow["state"] }) {
 const executionPath = (id: string) => `${AUTOMATION_PAGE_PATH}/executions/${encodeURIComponent(id)}`;
 const rulePath = (id: string) => `${AUTOMATION_PAGE_PATH}/rules/${encodeURIComponent(id)}`;
 
+function readReprocessOperation(key: string): string | null | undefined {
+  try {
+    const value = localStorage.getItem(key);
+    if (value !== null) AUTOMATION_REQUEST_SCHEMAS.Reprocess.parse(JSON.parse(value));
+    return value;
+  } catch { return undefined; }
+}
 function Reprocess({ execution }: { execution: AutomationExecutionSummary }) {
   const api = useAutomationApi(), runtime = useAdminRuntime(), text = useAutomationText(), navigate = useNavigate();
   const command = useAutomationCommand(), [candidate, setCandidate] = useState<Rule>();
-  const [uncertain, setUncertain] = useState(false);
   const key = JSON.stringify(["automation-reprocess", runtime.getSession().user?.tenantId, runtime.getSession().user?.id, execution.id]);
-  useEffect(() => { setUncertain(Boolean(localStorage.getItem(key))); }, [key]);
+  const [operation, setOperation] = useState(() => readReprocessOperation(key));
+  const currentCandidate = useRef(candidate); currentCandidate.current = candidate;
+  useEffect(() => {
+    const refresh = () => { if (command.isCurrent()) setOperation(readReprocessOperation(key)); };
+    const onStorage = (event: StorageEvent) => { if (event.key === key || event.key === null) refresh(); };
+    window.addEventListener("storage", onStorage); refresh();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [command.isCurrent, key]);
   const terminal = ["success", "failed", "denied", "cancelled", "skipped"].includes(execution.state);
   if (!execution.eventId || !terminal) return null;
   return <ListSection title={text("按新版本处理", "Process with a new version")}>
     <p className={styles.note}>{text("仅在原结果已明确且七天重放期内，明确创建新版本实例。历史实例保留。", "Create a new-version run only after the original outcome is known and within seven days. The original run remains.")}</p>
     {command.error && <Alert type="warning" title={command.error} />}
-    {uncertain && <Alert type="warning" title={text("请求定位已保留；只读原请求结果。", "The request reference is retained. Read its original result.")}
+    {operation === undefined && <Alert type="warning" title={text("原请求记录不可读，暂不能创建新版本实例。", "The original request record is unreadable. Creating a new-version run is disabled.")} />}
+    {!navigator.locks && <Alert type="warning" title={text("当前浏览器无法安全协调多个页面，暂不能创建新版本实例。", "This browser cannot safely coordinate multiple pages. Creating a new-version run is disabled.")} />}
+    {operation != null && <Alert type="warning" title={text("请求定位已保留；只读原请求结果。", "The request reference is retained. Read its original result.")}
       description={<ActionButton variant="secondary" label={text("核对新版本请求", "Check original request")} disabled={command.busy}
-        onAction={() => command.run(async () => { const prior = localStorage.getItem(key); if (!prior) throw new Error("original_request_missing");
-          const result = await api.reprocessResult(execution.id, JSON.parse(prior));
-          if (result.state !== "recorded" || !result.id) throw new Error("original_result_unknown"); return result;
-        }, result => { localStorage.removeItem(key); setUncertain(false); navigate(executionPath(result.id!)); })} />} />}
+        onAction={() => command.run(async () => {
+          const prior = readReprocessOperation(key); setOperation(prior);
+          if (prior == null) throw new Error("original_request_missing");
+          const result = await api.reprocessResult(execution.id, AUTOMATION_REQUEST_SCHEMAS.Reprocess.parse(JSON.parse(prior)));
+          if (result.state !== "recorded") throw new Error("original_result_unknown");
+          return AutomationExecutionIdSchema.parse(result.id);
+        }, id => { navigate(executionPath(id)); })} />} />}
     <ActionButton variant="secondary" label={text("读取当前发布版", "Read current publication")} disabled={command.busy}
       onAction={() => command.run(() => api.rule(execution.ruleId), value => { setCandidate(value); })} />
     {candidate && (candidate.enabled && candidate.publishedVersion! > execution.ruleVersion && candidate.publishedHash ? <div className={styles.actions}>
-      <span>{candidate.name} · v{candidate.publishedVersion}</span><ConfirmAction tone="neutral" disabled={command.busy || uncertain}
-        label={text("确认按新版本处理", "Confirm new-version run")} onConfirm={() => command.run(async () => {
-          const prior = localStorage.getItem(key), saved: { requestId: string; version: number; definitionHash: string } = prior ? JSON.parse(prior)
-            : { requestId: crypto.randomUUID(), version: candidate.publishedVersion!, definitionHash: candidate.publishedHash! };
-          if (prior) throw new Error("original_request_requires_read");
-          if (saved.version !== candidate.publishedVersion || saved.definitionHash !== candidate.publishedHash) throw new Error("original_request_requires_review");
-          localStorage.setItem(key, JSON.stringify(saved)); setUncertain(true);
-          return api.reprocess(execution.id, saved);
-        }, result => { localStorage.removeItem(key); setUncertain(false); navigate(executionPath(result.id)); })} /></div>
+      <span>{candidate.name} · v{candidate.publishedVersion}</span>{operation === null && <ConfirmAction tone="neutral" disabled={command.busy || !navigator.locks}
+        label={text("确认按新版本处理", "Confirm new-version run")} onConfirm={() => command.run(async assertCurrent => {
+          if (!navigator.locks) throw new Error("original_request_lock_unavailable");
+          return navigator.locks.request(key, { mode: "exclusive" }, async () => {
+            assertCurrent();
+            if (currentCandidate.current !== candidate) throw new Error("original_request_requires_review");
+            const prior = readReprocessOperation(key); setOperation(prior);
+            if (prior !== null) throw new Error("original_request_requires_read");
+            const saved = AUTOMATION_REQUEST_SCHEMAS.Reprocess.parse({ requestId: crypto.randomUUID(),
+              version: candidate.publishedVersion, definitionHash: candidate.publishedHash });
+            const reference = JSON.stringify(saved);
+            localStorage.setItem(key, reference); setOperation(reference);
+            if (readReprocessOperation(key) !== reference) throw new Error("original_request_storage_unavailable");
+            const result = await api.reprocess(execution.id, saved);
+            // 成功后仍保留最小原请求定位，阻止另一已等待的页面为同次确认生成新键。
+            // 后续版本从本次创建的实例继续；本地引用不代替服务端原结果与权限。
+            return AutomationExecutionIdSchema.parse(result.id);
+          });
+        }, id => { navigate(executionPath(id)); })} />}</div>
       : <p>{text("当前没有可用的新发布版本。", "No eligible newer publication is available.")}</p>)}
   </ListSection>;
 }
