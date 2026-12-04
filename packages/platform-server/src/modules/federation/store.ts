@@ -1,6 +1,7 @@
 /** 联邦配置/一次性流程/协议重放与原会话关联存储。只用宿主原数据库，密钥和流程私料沿SecretBox。
  * 不保存IdP access/refresh token，不从邮箱或任意claim建立User/Role。 */
 import { UnauthorizedException } from "@nestjs/common";
+import type { FederationProtocol } from "@rental-os/core-contracts/federation";
 import type { PlatformAuthTransaction } from "../platform/platform-auth-data-store";
 import type { AutomationDatabase, AutomationTransaction } from "../automation/store";
 import { serviceClock } from "../service-identities/store";
@@ -8,16 +9,16 @@ import { serviceClock } from "../service-identities/store";
 export type FederationTransaction = AutomationTransaction & PlatformAuthTransaction;
 export type FederationDatabase = AutomationDatabase<FederationTransaction>;
 export interface StoredFederationProvider {
-  id: string; tenantId: string; name: string; protocol: "oidc" | "saml"; enabled: number | boolean;
+  id: string; tenantId: string; name: string; protocol: FederationProtocol; enabled: number | boolean;
   revision: number; version: number; createdAt: Date; updatedAt: Date;
 }
 export interface StoredFederationVersion {
-  tenantId: string; providerId: string; version: number; protocol: "oidc" | "saml"; issuer: string;
+  tenantId: string; providerId: string; version: number; protocol: FederationProtocol; issuer: string;
   configuration: unknown; configurationHash: string; credentialsEncrypted: string;
   sessionSeconds: number; metadataExpiresAt: Date; createdAt: Date;
 }
 export interface StoredFederationBinding {
-  id: string; tenantId: string; providerId: string; protocol: "oidc" | "saml"; subjectHash: string;
+  id: string; tenantId: string; providerId: string; protocol: FederationProtocol; subjectHash: string;
   identityEncrypted: string; userId: string; revision: number; enabled: number | boolean;
   createdAt: Date; revokedAt: Date | null;
 }
@@ -32,6 +33,7 @@ export interface StoredFederationSession {
 }
 export interface StoredFederationPolicy { tenantId: string; revision: number; passwordMode: "allowed" | "maintainers_only"; maintainers: unknown }
 export const FEDERATION_POLICY = Object.freeze({ flowSeconds: 300, ticketSeconds: 60, maxProviders: 5,
+  maxSocialProviders: 8, maxEnabledSocialProviders: 3, socialConfigurationDays: 180,
   maxSessionSeconds: 900, replayRetentionSeconds: 3600, metadataDays: 30 });
 export const jsonValue = <T>(value: unknown): T => (typeof value === "string" ? JSON.parse(value) : structuredClone(value)) as T;
 export function federationTransaction(tx: PlatformAuthTransaction): FederationTransaction {
