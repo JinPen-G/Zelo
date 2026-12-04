@@ -394,6 +394,8 @@ Core 只声明本域页面、导航描述、业务权限与动作。独立宿主
 
 `purpose: "configuration"`仅用于Core自己的配置页面，获权且范围读取成功后可在未绑定/未就绪时进入；默认页面要求真实ready。`coreNavigationEntries`从当前本人Core/页面权限过滤菜单，`coreBreadcrumbEntries`沿同一父级链生成名称与允许的链接，无权父级不带可访问链接。[导航生成](src/navigation.ts) · [React路由适配](../platform-admin/src/core/README.md#宿主只装配一次)
 
+原通知或审核列表可在同一页面描述中声明 `workEntry: { kind: "notifications" | "approvals", data? }`，由公共工作台汇集入口。`data` 是该页所需的可读数据版本范围（`minInclusive`/`maxExclusive`）；不声明时仍须原 Core 绑定及就绪。入口不能指向配置页或带对象参数的详情页，缺省不参与聚合。平台沿原成员/页面权限、当前范围和声明版本判断可达性，点击再次核验；登记不授予额外权限、不创建通知或审批副本，也不能用平台管理通知日志代替普通成员收件箱。[接入与处理边界](../platform-admin/src/core/README.md#通知与审批入口)
+
 例如，工单的路由元数据可以写成下面这样；这里只演示已实现schema的描述，不是完整可运行页面。
 
 ```ts

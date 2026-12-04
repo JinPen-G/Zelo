@@ -43,7 +43,8 @@ export function WorkSource({ source, query }: { source: CoreWorkSource; query: s
 function WorkResults({ source, query }: { source: CoreWorkSource; query: string }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), runtime = useAdminRuntime(), { locale } = useLocale();
   const { getCoreContainer } = usePlatformApplication();
-  const [offset, setOffset] = useState(0), limit = 10, live = useRef(host); live.current = host;
+  const [position, setPosition] = useState<{ page: number; cursors: Array<string | undefined> }>({ page: 0, cursors: [undefined] });
+  const limit = 10, offset = position.page * limit, cursor = position.cursors[position.page], live = useRef(host); live.current = host;
   const active = useRef(true);
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const current = () => active.current && host.lifetimeKey === live.current.lifetimeKey
@@ -51,13 +52,16 @@ function WorkResults({ source, query }: { source: CoreWorkSource; query: string 
   const href = (to: Parameters<typeof coreWorkLocation>[1]) => current()
     ? coreWorkLocation(source, to, host.pages, page => live.current.canAccess(page.coreId, page.definition.permissions)
       && JSON.stringify(getCoreContainer?.(page.coreId, page.definition.id)) === JSON.stringify(host.binding?.container)) : null;
-  const result = useQuery({ queryKey: [...queryKey, "work-source", source.id, query, offset, locale],
+  const result = useQuery({ queryKey: [...queryKey, "work-source", source.id, query, offset, cursor, locale],
     queryFn: async ({ signal }) => {
       const combined = AbortSignal.any([signal, runtime.currentSessionSignal()]);
       const value = await source.load({ request: coreWorkReader(source, request, combined, current), signal: combined,
-        query, offset, limit, locale, canOpen: to => href(to) !== null });
+        query, offset, cursor, limit, locale, canOpen: to => href(to) !== null });
       if (combined.aborted || !current()) throw new DOMException("原工作查询已失效", "AbortError");
-      return validateCoreWorkResult(value, limit);
+      const checked = validateCoreWorkResult(value, limit);
+      if (source.pagination === "cursor" && checked.hasMore && (!checked.nextCursor || checked.nextCursor === cursor))
+        throw new Error("工作来源没有提供后续游标");
+      return checked;
     }, retry: false, gcTime: 0, meta: { liveRefresh: false } });
   const busy = result.isPending || result.isFetching;
   // 失败时不保留旧摘要，授权变化也不能由旧页面缓存延长。
@@ -71,9 +75,13 @@ function WorkResults({ source, query }: { source: CoreWorkSource; query: string 
         { title: text("操作", "Action"), key: "actions", render: (_, item) => <Button disabled={busy || !href(item.to)}
           onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("打开", "Open")}</Button> }]} />
     <div className="workbench-pager" aria-label={text("来源分页", "Source pagination")}>
-      <Button disabled={busy || !!result.error || offset === 0} onClick={() => setOffset(value => Math.max(0, value - limit))}>{text("上一页", "Previous")}</Button>
+      <Button disabled={busy || !!result.error || offset === 0} onClick={() => setPosition(value => ({ ...value, page: Math.max(0, value.page - 1) }))}>{text("上一页", "Previous")}</Button>
       <span>{text(`第 ${offset / limit + 1} 页`, `Page ${offset / limit + 1}`)}</span>
-      <Button disabled={busy || !!result.error || !result.data?.hasMore} onClick={() => setOffset(value => value + limit)}>{text("下一页", "Next")}</Button>
+      <Button disabled={busy || !!result.error || !result.data?.hasMore} onClick={() => {
+        if (!current() || !result.data?.hasMore) return;
+        const next = result.data.nextCursor;
+        setPosition(value => ({ page: value.page + 1, cursors: [...value.cursors.slice(0, value.page + 1), next] }));
+      }}>{text("下一页", "Next")}</Button>
     </div>
   </QueryState>;
 }
