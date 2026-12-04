@@ -18,7 +18,7 @@
 
 ## 可选 Rental 服务协作
 
-[rental-collaboration.ts](src/rental-collaboration.ts)消费两个独立包的正式出口，沿 Rental 唯一 Auth/Guard/Client 和绑定事务实例装配 CRM、公共自动化与协作。默认单 CRM 不导入 Rental；显式安装同源 `@rental-os/rental-api`、`@rental-os/rental-core` 后使用：
+[rental-collaboration.ts](src/rental-collaboration.ts)消费同仓两个Core包的正式出口，沿 Rental 唯一 Auth/Guard/Client 和绑定事务实例装配 CRM、公共自动化与协作。默认单 CRM 不导入 Rental；本仓宿主显式选择 `@rental-os/rental-api`、`@rental-os/rental-core` 后使用（第三方独立安装仍须提供同源标准包）：
 
 ```powershell
 npm run build:collaboration -w @rental-os/crm-api
@@ -30,6 +30,8 @@ npm run start:collaboration -w @rental-os/crm-api
 启动沿 Rental 的 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`RENTAL_DEPLOYMENT_LOCK`、`RENTAL_AI_MODE=disabled` 正式进程配置，不读 `.env`、不迁移或默认授予成员。部署锁必须是同一次公共底座＋Rental＋CRM完整包与原迁移准备的组合。CRM 采用清单声明的完整前进 SQL，公共协作迁移须已按所选公共数据计划正式登记并经原物理观察；类型检查不能替代该前置。
 
 先给操作者当前双方 Core 成员资格、客户主关联及原动作/字段权限，再沿原绑定入口初始化 CRM。后台明确建立原 Rental 订单与已有 CRM Customer 的关系；无关联/多关联进入待人工。通过原自动化页保存并发布 `ruleDefinitions()` 给出的两条规则，委托为发布人。普通 `order.settle` 的同事务原成功收据触发 `order.settled`，随后原 Activity 与 Task 分别提交。默认 worker 关闭，沿受权 `/api/platform/automation/advance` 有界推进，不在启动时自动发布规则。
+
+双Core宿主把这两条原定义登记为配置建议：在自动化“新建规则”依次选择“租赁完成登记服务记录”和“服务记录登记后创建跟进”，各自填入草稿、保存、校验并发布。第一步仍等待人工显式关联已有CRM客户；第二步默认3天后由原委托人跟进，标题和天数可在原字段内修改。两条均为原`not_required`业务动作，规则发布及对象关联不被解释为业务批准；未配置两条或没有当前两侧权限时不能声称完整流程已启用。选择建议不写规则、不补跑历史事件，也不自动启worker。
 
 目标暂不可用时，原事件和执行先留下同一协作定位；实际业务事务仍核当前双方权限。后继失败只接续后继原步骤；已派发只查询原键/收据。修正关系不改已采用版本，停用 Core 保留当前仍获权原结果读取，撤回成员或对象权后拒绝读取。删除预检保留协作引用，不把缺表或观察失败判作没有历史依赖。
 
