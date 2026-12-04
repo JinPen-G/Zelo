@@ -910,7 +910,7 @@ jobs:
             assert.equal(listed.items.length, 1); assert.equal(listed.items[0].conversationId, selected);
             const otherList = await api('/ai-native/conversations/list', other.token, { draftVersion: version, status: 'active', limit: 20 }); assert.equal(otherList.items.length, 0);
             await api('/ai-native/conversations/list', saas.token, { draftVersion: version, status: 'active', limit: 20 }, 403);
-            stage = 'mode-and-settings'; await click('管理控制台'); await waitFor(() => dom('return location.pathname === "/"'), '管理模式');
+            stage = 'mode-and-settings'; await click('管理控制台'); await waitFor(() => dom('return location.pathname === "/work"'), '管理模式'); await text('我的工作');
             await click('Agent工作台'); await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '恢复原会话');
             await click('AI 服务设置'); await waitFor(() => dom('return location.pathname === "/settings/ai"'), '真实模型设置');
             stage = 'saved-capabilities-and-unsaved-model-change';
@@ -1002,7 +1002,7 @@ jobs:
             await waitFor(() => dom('return location.pathname === "/login"'), '退出');
             assert.equal(await dom('return document.querySelector("[data-public-agent]")'), null);
             await fill('#tenantCode', 'other-agent'); await fill('#account', 'admin'); await fill('#password', other.password); await click('进入工作台');
-            await waitFor(() => dom('return location.pathname === "/"'), '第二身份'); await click('Agent工作台'); await text('还没有对话');
+            await waitFor(() => dom('return location.pathname === "/work"'), '第二身份'); await text('我的工作'); await click('Agent工作台'); await text('还没有对话');
             assert.equal(await dom('return new URL(location.href).searchParams.has("conversation")'), false);
             assert.equal(await dom('return document.body.innerText.includes("原操作结果待核对")'), false);
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
