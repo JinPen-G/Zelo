@@ -25,19 +25,27 @@ import { ScheduleCrmOutreachSchema, ControlCrmOutreachRunSchema, CrmOutreachRunS
   type CrmOutreachRun, type CrmOutreachRunStep, type CrmOutreachRunReceipt, type CrmOutreachRunNoticeSchema } from "./outreach-run-contracts";
 import type { z } from "zod";
 import { commitCrmOutreachSchedule } from "./outreach-run-schedule";
+import { createMysqlCrmLeadOutreachTemplates } from "./lead-outreach-template-mysql";
+import { CrmLeadOutreachTemplateService } from "./lead-outreach-template-service";
+import { createMysqlCrmLeadOutreachDelivery } from "./lead-outreach-delivery-mysql";
+import { CrmLeadOutreachDeliveryService } from "./lead-outreach-delivery-service";
+import { CrmLeadOutreachDeliverySchema } from "./lead-outreach-delivery-contracts";
+import { CrmAnyOutreachRunSchema, sameCrmOutreachRunScope, type CrmAnyOutreachRun } from "./lead-outreach-run-contracts";
+import { controlCrmOutreachRun, type CrmOutreachRunChanges } from "./outreach-run-control";
 type Scope = { customerId: string; contactId?: string };
 type Notice = z.infer<typeof CrmOutreachRunNoticeSchema>;
 const sameScope = (left: Scope, right: Scope) => left.customerId === right.customerId && left.contactId === right.contactId;
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export const crmOutreachRunOperationId = (tenantId: string, runId: string, sequence: number, action: "prepare" | "dispatch") =>
   `or${requestFingerprint([tenantId,"crm.outreach.run",runId,sequence,action]).slice(0,32)}`;
+export type CrmOutreachRunInput<Tx extends PlatformCoreTransaction> = { database: CoreHostSqlClient<Tx>; users: AutomationIdentityReader<Tx>;
+  principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
+  channel?: CrmOutreachChannel<Tx>; workerState?: () => "disabled" | "stopped" | "running" };
 
 export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
   private readonly authority;
   private readonly humanOutreach;
-  constructor(private readonly input: { database: CoreHostSqlClient<Tx>; users: AutomationIdentityReader<Tx>; principals: PlatformPrincipalAuthority<Tx>;
-    access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>; channel?: CrmOutreachChannel<Tx>;
-    workerState?: () => "disabled" | "stopped" | "running" }, private readonly clock: () => Date = () => new Date()) {
+  constructor(private readonly input: CrmOutreachRunInput<Tx>, private readonly clock: () => Date = () => new Date()) {
     this.authority = createCrmOutreachRunAuthority(input); this.humanOutreach = createCrmOutreachAuthority(input);
   }
   private audit = (tx: Tx, value: CrmOutreachRunAudit) => this.input.audit.recordCoreBusinessReceipt(tx,{tenantId:value.tenantId,userId:value.actorId,
@@ -50,6 +58,23 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
       audit:(same,tenantId,{actorId,fingerprint,result})=>this.input.audit.recordCoreBusinessReceipt(same,{tenantId,userId:actorId,coreId:CRM_CORE_ID,
         targetType:"crm-outreach-template",targetId:result.authorizationId,operationId:result.operationId,revision:result.revision,fingerprint,state:result.action})
     }),this.clock);
+  }
+  private leadTemplateExecution(tx: Tx) {
+    return createMysqlCrmLeadOutreachTemplates({ database: this.sameTransaction(tx), audit: this.input.audit,
+      authorize: async (same, request) => {
+        const access = await this.authority.authorizeLead(same, request.leadId, { principal: request.principal, action: "read", purpose: request.purpose,
+          outreachTemplate: { action: request.action } });
+        return { ...access, automaticApprovalAllowed: access.automaticApprovalAllowed === true };
+      } });
+  }
+  private leadTemplates(tx: Tx) { return new CrmLeadOutreachTemplateService(this.leadTemplateExecution(tx), this.clock); }
+  private async intent(tx: Tx, actor: CorePrincipal, run: CrmAnyOutreachRun, id: string, delegated = true) {
+    if ("leadId" in run) return this.leadTemplateExecution(tx).run({ principal: actor, leadId: run.leadId, action: "read", purpose: "original_receipt" },
+      store => store.outreach.intent(id));
+    const access = await (delegated ? this.authority.delegated : this.humanOutreach).authorize(tx, { principal: actor, scope: run, action: "read", purpose: "original_receipt" });
+    const intent = await new MysqlCrmOutreachStore(tx, { principal: actor, scope: run, action: "read", purpose: "original_receipt" }, access,
+      async () => { throw Error("Read only"); }).intent(id);
+    await access.revalidate(); return intent;
   }
   private async context(tx: Tx, principal: CorePrincipal, scope: Scope) {
     const access=await this.humanOutreach.authorize(tx,{principal,scope,action:"read",purpose:"original_receipt"});
@@ -110,43 +135,10 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
       const original=await this.original(store,principal,scope,command.operationId,fingerprint);if(original)return original;
       const run=this.own((await store.read(id))?.value,principal,scope);
       if(run.revision!==command.expectedRevision) throw new CrmError("revision_conflict","原持续委托已变化，请重读");
-      let change:Partial<CrmOutreachRun>;
-      if(action==="resume") {
-        if(run.state!=="paused"||run.confirmed>=run.occurrences||!command.firstAt) throw new CrmError("state_conflict","仅未结束、已暂停且明确给出新时间的委托可继续，unknown不能重派");
-        const step=await store.step(run.id,run.confirmed+1);
-        const detail=await this.templates(tx).read(principal,customerId,run.authorizationId,{contactId:scope.contactId});
-        if(detail.eligibility!=="eligible"&&!(step&&detail.eligibility==="quota_exhausted")||detail.authorization.revision!==run.publishedRevision||detail.authorization.definitionHash!==run.definitionHash)
-          throw new CrmError("state_conflict","原授权或关系已失效，不能续跑");
-        this.future(command.firstAt,run.expiresAt);
-        if(Date.parse(command.firstAt)+(run.occurrences-run.confirmed-1)*run.intervalHours*3600000>=Date.parse(run.expiresAt))
-          throw new CrmError("state_conflict","新的剩余排期不能越过原授权期限");
-        if(step) {
-          const delivery=await this.delivery(tx,run,step);if(delivery) throw new CrmError("state_conflict","当前步骤已跨派发围栏，先核原结果");
-          const access=await this.humanOutreach.authorize(tx,{principal,scope,action:"read",purpose:"original_receipt"});
-          const intent=await new MysqlCrmOutreachStore(tx,{principal,scope,action:"read",purpose:"original_receipt"},access,async()=>{throw Error("Read only");}).intent(step.intentId);
-          if(!intent||intent.state==="cancelled"||Date.parse(intent.snapshot.expiresAt)<=Date.parse(command.firstAt))
-            throw new CrmError("state_conflict","原已准备内容已取消或过期，不能换键补发");
-          await access.revalidate();
-        }
-        change={state:"running",notice:"none",nextAt:command.firstAt,delegationHash:lease.hash};
-      } else if(action==="reconcile") {
-        if(!["requires_review","paused","stopped"].includes(run.state)) throw new CrmError("state_conflict","仅原待核对、暂停或停止委托可办理结果核定");
-        const stopped=run.state==="stopped";
-        const step=await store.step(run.id,run.confirmed+1),delivery=step&&await this.delivery(tx,run,step);
-        if(!step||!delivery) throw new CrmError("state_conflict","没有可核对的原派发围栏");
-        if(delivery.state==="accepted"||delivery.state==="not_accepted") {
-          await store.saveStep({...step,finishedAt:delivery.finishedAt,outcome:delivery.state});
-          const confirmed=run.confirmed+(delivery.state==="accepted"?1:0);
-          change=stopped?{confirmed,state:"stopped",notice:run.notice,nextAt:null}
-            :delivery.state==="accepted"?{confirmed,state:confirmed===run.occurrences?"completed":"paused",notice:confirmed===run.occurrences?"none":"manually_paused",nextAt:null}
-              :{state:"failed",notice:"not_accepted",nextAt:null};
-        } else change={state:stopped?"stopped":"requires_review",notice:stopped?run.notice:"original_result_unknown",nextAt:null};
-      } else {
-        if(["completed","stopped","failed"].includes(run.state)) throw new CrmError("state_conflict","原委托已经终止");
-        if(action==="pause"&&run.state==="requires_review") throw new CrmError("state_conflict","待核对不能通过暂停再继续变成可重派");
-        change={state:action==="pause"?"paused":"stopped",notice:action==="pause"?"manually_paused":"manually_stopped",nextAt:null};
-      }
-      const next=this.changed(run,change);await store.update(run,next);
+      const change=await controlCrmOutreachRun({run,action,firstAt:command.firstAt,now:this.now(),delegationHash:lease.hash,
+        step:()=>store.step(run.id,run.confirmed+1),template:()=>this.templates(tx).read(principal,customerId,run.authorizationId,{contactId:scope.contactId}),
+        intent:step=>this.intent(tx,principal,run,step.intentId,false),delivery:step=>this.delivery(tx,run,step),saveStep:step=>store.saveStep(step)});
+      const next=this.changed(run,change);await store.updateAny(run,next);
       await tx.$executeRaw`UPDATE crm_outreach_runs SET lease_token=NULL,lease_until=NULL WHERE tenant_id=${principal.tenantId} AND id=${run.id}`;
       return this.record(store,next,command.operationId,({pause:"paused",resume:"resumed",stop:"stopped",reconcile:"reconciled"} as const)[action],fingerprint,command.reason);
     });
@@ -160,23 +152,23 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
   private async view(tx:Tx,store:MysqlCrmOutreachRuns<Tx>,run:CrmOutreachRun) {
     return store.view(run,this.input.workerState?.()??"disabled");
   }
-  private async delivery(tx:Tx,run:CrmOutreachRun,step:CrmOutreachRunStep) {
+  private async delivery(tx:Tx,run:CrmAnyOutreachRun,step:CrmOutreachRunStep) {
     const [row]=await tx.$queryRaw<Array<{value:unknown}>>`SELECT value FROM crm_outreach_deliveries WHERE tenant_id=${this.currentTenant(tx,run)} AND intent_id=${step.intentId} FOR UPDATE`;
-    if(!row)return;const value=CrmOutreachDeliverySchema.parse(json(row.value));
-    if(value.intentId!==step.intentId||value.ownerId!==run.ownerId||!sameScope(value,run)||value.contentHash!==step.contentHash
+    if(!row)return;const value=("leadId" in run?CrmLeadOutreachDeliverySchema:CrmOutreachDeliverySchema).parse(json(row.value));
+    if(value.tenantId!==this.currentTenant(tx,run)||value.intentId!==step.intentId||value.ownerId!==run.ownerId||!sameCrmOutreachRunScope(value,run)||value.contentHash!==step.contentHash
       ||value.dispatchKey!==requestFingerprint([value.tenantId,"crm.outreach",value.intentId])) throw new CrmError("state_conflict","原步骤运输结果关联无法核定");
     return value;
   }
   private readonly transactionTenants=new WeakMap<Tx,string>();
-  private currentTenant(tx:Tx,_run:CrmOutreachRun) { const tenantId=this.transactionTenants.get(tx);if(!tenantId) throw new CrmError("denied","原触达事务缺少可信租户范围");return tenantId; }
-  private async withClaim<T>(claim:CrmOutreachRunClaim,work:(tx:Tx,run:CrmOutreachRun,actor:CorePrincipal)=>Promise<T>) {
+  private currentTenant(tx:Tx,_run:CrmAnyOutreachRun) { const tenantId=this.transactionTenants.get(tx);if(!tenantId) throw new CrmError("denied","原触达事务缺少可信租户范围");return tenantId; }
+  private async withClaim<T>(claim:CrmOutreachRunClaim,work:(tx:Tx,run:CrmAnyOutreachRun,actor:CorePrincipal)=>Promise<T>) {
     if(this.input.workerState&&this.input.workerState()!=="running")throw new CrmError("state_conflict","当前触达消费已停止，不能开始新派发");
     return this.input.database.$transaction(async tx=>{
       this.transactionTenants.set(tx,claim.tenantId);
       // 与人类入口保持Tenant/成员→CRM设置→委托的锁序；元数据领取不先持委托锁等待身份锁。
       await lockCrmServiceMember(tx,this.input.users,{tenantId:claim.tenantId,userId:claim.ownerId});
       await new MysqlCrmRepository(tx,claim.tenantId,async()=>{throw Error("Outreach cannot change settings");}).lockSettings();
-      const row=await this.store(tx,claim.tenantId,true).read(claim.id);
+      const row=await this.store(tx,claim.tenantId,true).readClaim(claim);
       if(!row||row.leaseToken!==claim.token||!row.leaseUntil||row.leaseUntil.getTime()<=this.now().getTime()||!["running","waiting_approval"].includes(row.value.state))
         throw new CrmError("state_conflict","原持续触达租约或停止状态已变化");
       if(row.value.ownerId!==claim.ownerId)throw new CrmError("denied","原持续触达委托负责人不一致");
@@ -195,59 +187,78 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
     try {
       const ready=await this.withClaim(claim,async(tx,run,actor)=>{
         const store=this.store(tx,claim.tenantId,true),now=this.now();
-        if(Date.parse(run.expiresAt)<=now.getTime()) {await store.update(run,this.changed(run,{state:"stopped",notice:"expired",nextAt:null}));return;}
+        if(Date.parse(run.expiresAt)<=now.getTime()) {await store.updateAny(run,this.changed(run,{state:"stopped",notice:"expired",nextAt:null}));return;}
+        const objectType="leadId" in run?"lead":"customer",objectId="leadId" in run?run.leadId:run.customerId;
         const [interaction]=await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM crm_manual_activities WHERE tenant_id=${claim.tenantId}
-          AND object_type='customer' AND object_id=${run.customerId} AND revoked=FALSE
+          AND object_type=${objectType} AND object_id=${objectId} AND revoked=FALSE
           AND JSON_UNQUOTE(JSON_EXTRACT(value,'$.recordedAt'))>${run.createdAt} LIMIT 1`;
-        if(interaction){await store.update(run,this.changed(run,{state:"stopped",notice:"interaction_recorded",nextAt:null}));return;}
+        if(interaction){await store.updateAny(run,this.changed(run,{state:"stopped",notice:"interaction_recorded",nextAt:null}));return;}
         let step=await store.step(run.id,run.confirmed+1);
         if(step&&await this.delivery(tx,run,step)) return {settle:true as const};
-        const detail=await this.templates(tx,true).read(actor,run.customerId,run.authorizationId,{contactId:run.contactId});
+        const detail="leadId" in run?await this.leadTemplates(tx).read(actor,run.leadId,run.authorizationId,{})
+          :await this.templates(tx,true).read(actor,run.customerId,run.authorizationId,{contactId:run.contactId});
         if(detail.authorization.revision!==run.publishedRevision||detail.authorization.definitionHash!==run.definitionHash
           ||detail.eligibility!=="eligible"&&!(step&&detail.eligibility==="quota_exhausted")) {
-          await store.update(run,this.changed(run,{state:"stopped",notice:detail.eligibility==="expired"?"expired":"authorization_changed",nextAt:null}));return;
+          await store.updateAny(run,this.changed(run,{state:"stopped",notice:detail.eligibility==="expired"?"expired":"authorization_changed",nextAt:null}));return;
         }
         if(!step) {
           const operationId=crmOutreachRunOperationId(claim.tenantId,run.id,run.confirmed+1,"prepare");
-          const receipt=await this.templates(tx,true).prepare(actor,run.customerId,run.authorizationId,{operationId,contactId:run.contactId,
-            expectedRevision:run.publishedRevision,definitionHash:run.definitionHash});
+          const command={operationId,expectedRevision:run.publishedRevision,definitionHash:run.definitionHash};
+          const receipt="leadId" in run?await this.leadTemplates(tx).prepare(actor,run.leadId,run.authorizationId,command)
+            :await this.templates(tx,true).prepare(actor,run.customerId,run.authorizationId,{...command,contactId:run.contactId});
           if(!receipt.intentId)throw new CrmError("state_conflict","原持续准备缺少意图收据");
-          const access=await this.authority.delegated.authorize(tx,{principal:actor,scope:run,action:"read",purpose:"original_receipt"});
-          const intent=await new MysqlCrmOutreachStore(tx,{principal:actor,scope:run,action:"read",purpose:"original_receipt"},access,async()=>{throw Error("Read only");}).intent(receipt.intentId);
+          const intent=await this.intent(tx,actor,run,receipt.intentId);
           if(!intent)throw new CrmError("state_conflict","原持续意图不可核定");
           step=CrmOutreachRunStepSchema.parse({runId:run.id,sequence:run.confirmed+1,prepareOperationId:operationId,
             dispatchOperationId:crmOutreachRunOperationId(claim.tenantId,run.id,run.confirmed+1,"dispatch"),intentId:intent.id,contentHash:intent.contentHash,
-            preparedAt:intent.createdAt,finishedAt:null,outcome:null});await store.saveStep(step);await access.revalidate();
+            preparedAt:intent.createdAt,finishedAt:null,outcome:null});await store.saveStep(step);
         }
-        const access=await this.authority.delegated.authorize(tx,{principal:actor,scope:run,action:"read",purpose:"original_receipt"});
-        const intent=await new MysqlCrmOutreachStore(tx,{principal:actor,scope:run,action:"read",purpose:"original_receipt"},access,async()=>{throw Error("Read only");}).intent(step.intentId);
+        const intent=await this.intent(tx,actor,run,step.intentId);
         if(!intent||intent.state==="cancelled"||Date.parse(intent.snapshot.expiresAt)<=now.getTime()) {
-          await store.update(run,this.changed(run,{state:"stopped",notice:"eligibility_changed",nextAt:null}));return;
+          await store.updateAny(run,this.changed(run,{state:"stopped",notice:"eligibility_changed",nextAt:null}));return;
         }
-        if(intent.state==="pending_approval") {await store.update(run,this.changed(run,{state:"waiting_approval",notice:"awaiting_approval",nextAt:new Date(now.getTime()+60_000).toISOString()}));return;}
-        const delivery=createMysqlCrmOutreachDelivery({database:this.sameTransaction(tx),authorize:this.authority.delegated.authorizeDelivery,audit:async()=>{throw Error("Read only");}});
-        const controls=await delivery.run({principal:actor,scope:run,action:"delivery_read",purpose:"original_receipt"},async store=>({value:await store.controls(),timeZone:await store.timeZone()}));
-        if(controls.value.settings.paused) {await store.update(run,this.changed(run,{state:"paused",notice:"tenant_paused",nextAt:null}));return;}
+        if(intent.state==="pending_approval") {await store.updateAny(run,this.changed(run,{state:"waiting_approval",notice:"awaiting_approval",nextAt:new Date(now.getTime()+60_000).toISOString()}));return;}
+        const controls="leadId" in run?await createMysqlCrmLeadOutreachDelivery({database:this.sameTransaction(tx),audit:this.input.audit,
+          authorize:(same,request)=>this.authority.authorizeLead(same,request.leadId,{principal:request.principal,action:"read",purpose:request.purpose,
+            outreach:{action:request.action}})}).run({principal:actor,leadId:run.leadId,action:"delivery_read",purpose:"original_receipt"},
+              async store=>({value:await store.controls(),timeZone:await store.timeZone()}))
+          :await createMysqlCrmOutreachDelivery({database:this.sameTransaction(tx),authorize:this.authority.delegated.authorizeDelivery,audit:async()=>{throw Error("Read only");}})
+            .run({principal:actor,scope:run,action:"delivery_read",purpose:"original_receipt"},async store=>({value:await store.controls(),timeZone:await store.timeZone()}));
+        if(controls.value.settings.paused) {await store.updateAny(run,this.changed(run,{state:"paused",notice:"tenant_paused",nextAt:null}));return;}
         if(crmOutreachQuietTime(now,controls.timeZone,controls.value.settings.quietHours)) {
-          await store.update(run,this.changed(run,{state:"running",notice:"quiet_or_limited",nextAt:new Date(now.getTime()+300_000).toISOString()}));return;
+          await store.updateAny(run,this.changed(run,{state:"running",notice:"quiet_or_limited",nextAt:new Date(now.getTime()+300_000).toISOString()}));return;
         }
-        await access.revalidate();
-        return {step,run,command:{operationId:step.dispatchOperationId,contactId:run.contactId,expectedRevision:intent.revision,contentHash:intent.contentHash,
+        return {step,run,command:{operationId:step.dispatchOperationId,...("leadId" in run?{}:{contactId:run.contactId}),expectedRevision:intent.revision,contentHash:intent.contentHash,
           expectedControlsRevision:controls.value.revision,reason:"按本人原有限触达委托派发"} satisfies z.infer<typeof DispatchCrmOutreachSchema>};
       });
       if(ready&&"settle" in ready) await this.settle(claim);
       else if(ready) {
+        const database:CoreHostSqlClient<Tx>={$transaction:work=>this.withClaim(claim,(tx,_run,actor)=>{
+          this.activeActor.set(tx,actor);return work(tx).finally(()=>this.activeActor.delete(tx));})};
+        const dispatchActor:CorePrincipal={tenantId:claim.tenantId,subjectId:ready.run.ownerId,audience:"operator"};
+        if("leadId" in ready.run) {
+          const leadId=ready.run.leadId;
+          const underlying=createMysqlCrmLeadOutreachDelivery({database:this.input.database,audit:this.input.audit,
+            authorize:()=>{throw new CrmError("denied","原结果回写不授权新线索业务");}});
+          const delegated=createMysqlCrmLeadOutreachDelivery({database,audit:this.input.audit,authorize:async(tx,request)=>{
+            const actor=this.activeActor.get(tx);
+            if(!actor||request.principal!==dispatchActor||request.leadId!==leadId||!["send","delivery_read"].includes(request.action))
+              throw new CrmError("denied","原委托只能派发本线索步骤");
+            return this.authority.authorizeLead(tx,leadId,{principal:actor,action:"read",purpose:request.purpose,outreach:{action:request.action}});
+          }});
+          await new CrmLeadOutreachDeliveryService({...delegated,complete:underlying.complete},this.input.channel,this.clock)
+            .dispatch(dispatchActor,leadId,ready.step.intentId,ready.command);
+        } else {
         const underlying=createMysqlCrmOutreachDelivery({database:this.input.database,authorize:this.authority.delegated.authorizeDelivery,audit:this.deliveryAudit});
-        const delegated=createMysqlCrmOutreachDelivery({database:{$transaction:work=>this.withClaim(claim,(tx,_run,actor)=>{
-          this.activeActor.set(tx,actor);return work(tx).finally(()=>this.activeActor.delete(tx));})},
+        const delegated=createMysqlCrmOutreachDelivery({database,
           authorize:async(tx,request)=>{
-            const actor=this.activeActor.get(tx);if(!actor||request.principal!==dispatchActor||!request.scope||!sameScope(request.scope,ready.run)
+            const actor=this.activeActor.get(tx);if(!actor||request.principal!==dispatchActor||!request.scope||!sameCrmOutreachRunScope(request.scope,ready.run)
               ||!["send","delivery_read"].includes(request.action)) throw new CrmError("denied","原委托只能派发本步骤");
             return this.authority.delegated.authorizeDelivery(tx,{...request,principal:actor});
           },audit:this.deliveryAudit});
-        const dispatchActor:CorePrincipal={tenantId:claim.tenantId,subjectId:ready.run.ownerId,audience:"operator"};
         await new CrmOutreachDeliveryService({...delegated,complete:underlying.complete},this.input.channel,this.clock)
           .dispatch(dispatchActor,ready.run.customerId,ready.step.intentId,ready.command);
+        }
         await this.settle(claim);
       }
     } catch(error) {
@@ -266,7 +277,7 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
       operationId:value.operationId,revision:value.revision,fingerprint:requestFingerprint([value.fingerprint,"outreach_worker"]),state:value.state});
   private async settle(claim:CrmOutreachRunClaim) {
     return this.input.database.$transaction(async tx=>{
-      this.transactionTenants.set(tx,claim.tenantId);const store=this.store(tx,claim.tenantId,true),row=await store.read(claim.id);
+      this.transactionTenants.set(tx,claim.tenantId);const store=this.store(tx,claim.tenantId,true),row=await store.readClaim(claim);
       if(!row)return false;const run=row.value,step=await store.step(run.id,run.confirmed+1),delivery=step&&await this.delivery(tx,run,step);
       if(!step||!delivery)return false;
       if(delivery.state==="accepted"||delivery.state==="not_accepted") await store.saveStep({...step,finishedAt:delivery.finishedAt,outcome:delivery.state});
@@ -274,7 +285,7 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
         // 停止只禁止后继，不抹除运输已经受理的事实。租约已易主时也不能借结果核对续跑。
         if(delivery.state==="accepted") {
           const confirmed=run.confirmed+1,terminal=["stopped","failed","completed"].includes(run.state);
-          await store.update(run,this.changed(run,{confirmed,nextAt:null,
+          await store.updateAny(run,this.changed(run,{confirmed,nextAt:null,
             state:terminal?run.state:confirmed===run.occurrences?"completed":"paused",
             notice:terminal?run.notice:confirmed===run.occurrences?"none":"manually_paused"}));
         }
@@ -282,10 +293,10 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
       }
       const confirmed=run.confirmed+(delivery.state==="accepted"?1:0);
       const nextAt=delivery.state==="accepted"&&confirmed<run.occurrences?new Date(this.now().getTime()+run.intervalHours*3600000).toISOString():null;
-      const change:Partial<CrmOutreachRun>=delivery.state==="accepted"?{confirmed,state:confirmed===run.occurrences?"completed":"running",notice:"none",nextAt}
+      const change:CrmOutreachRunChanges=delivery.state==="accepted"?{confirmed,state:confirmed===run.occurrences?"completed":"running",notice:"none",nextAt}
         :delivery.state==="not_accepted"?{state:"failed",notice:"not_accepted",nextAt:null}:{state:"requires_review",notice:"original_result_unknown",nextAt:null};
       if(nextAt&&Date.parse(nextAt)>=Date.parse(run.expiresAt))Object.assign(change,{state:"stopped",notice:"expired",nextAt:null});
-      await store.update(run,this.changed(run,change));return true;
+      await store.updateAny(run,this.changed(run,change));return true;
     },{isolationLevel:"ReadCommitted"});
   }
   private async finish(claim:CrmOutreachRunClaim,notice:Notice) {
@@ -293,16 +304,14 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
     await this.progress(claim,{state:"stopped",notice,nextAt:null});
   }
   private defer(claim:CrmOutreachRunClaim,notice:Notice) {return this.progress(claim,{notice,nextAt:new Date(this.now().getTime()+300_000).toISOString()});}
-  private progress(claim:CrmOutreachRunClaim,change:Partial<CrmOutreachRun>) {
-    return this.input.database.$transaction(async tx=>{const store=this.store(tx,claim.tenantId,true),row=await store.read(claim.id);
-      if(row?.leaseToken===claim.token&&["running","waiting_approval"].includes(row.value.state))await store.update(row.value,this.changed(row.value,change));
+  private progress(claim:CrmOutreachRunClaim,change:CrmOutreachRunChanges) {
+    return this.input.database.$transaction(async tx=>{const store=this.store(tx,claim.tenantId,true),row=await store.readClaim(claim);
+      if(row?.leaseToken===claim.token&&["running","waiting_approval"].includes(row.value.state))await store.updateAny(row.value,this.changed(row.value,change));
     },{isolationLevel:"ReadCommitted"});
   }
-  private changed(run:CrmOutreachRun,changes:Partial<CrmOutreachRun>) {
+  private changed<Run extends CrmAnyOutreachRun>(run:Run,changes:CrmOutreachRunChanges):Run {
     if(run.revision===Number.MAX_SAFE_INTEGER)throw new CrmError("revision_conflict","持续触达修订已达上限");
-    return CrmOutreachRunSchema.parse({...run,...changes,revision:run.revision+1,updatedAt:this.now().toISOString()});
+    return CrmAnyOutreachRunSchema.parse({...run,...changes,revision:run.revision+1,updatedAt:this.now().toISOString()}) as Run;
   }
   private now() {const value=this.clock();if(!Number.isFinite(value.getTime()))throw new CrmError("state_conflict","持续触达时钟不可核定");return value;}
-  private future(at:string,expiresAt:string) {if(Date.parse(at)<this.now().getTime()||Date.parse(at)>=Date.parse(expiresAt))
-    throw new CrmError("state_conflict","新排期须从当前时刻开始且在原授权期限内，不能补发过期积压");}
 }

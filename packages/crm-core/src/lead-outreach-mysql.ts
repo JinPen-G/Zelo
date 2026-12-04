@@ -196,7 +196,7 @@ export function createCrmLeadOutreachExecution(leads: CrmLeadExecution): CrmLead
 
 /** 原父行锁由调用方持有；按实际绑定读取原线索派发终态，未处理意图或未决围栏阻止丢失主关联。 */
 export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction, tenantId: string, leadId: string,
-  deliveryAvailable = false, feedbackAvailable = false, templatesAvailable = false) {
+  deliveryAvailable = false, feedbackAvailable = false, templatesAvailable = false, runsAvailable = false) {
   const [row] = deliveryAvailable ? await tx.$queryRaw<Array<{ pending: boolean | number | bigint }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
     LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id
     WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (
@@ -218,6 +218,11 @@ export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction,
     const values = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_templates
       WHERE tenant_id=${tenantId} AND lead_id=${leadId} AND state='published' LIMIT 1`;
     if (values.length) throw new CrmError("state_conflict", "线索仍有已发布触达授权，须先撤回原模板再变更归属或销售状态");
+  }
+  if (runsAvailable) {
+    const runs = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_runs
+      WHERE tenant_id=${tenantId} AND lead_id=${leadId} AND state IN ('running','waiting_approval','paused','requires_review') LIMIT 1`;
+    if (runs.length) throw new CrmError("state_conflict", "线索仍有未结束有限序列，须先停止并核定原派发结果再变更归属或销售状态");
   }
   if (feedbackAvailable) {
     const pending = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_feedback_pending

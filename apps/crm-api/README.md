@@ -4,7 +4,7 @@
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。
 
-Core/API/Admin `0.5.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)及[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)，共用原线索事务、客户触达/额度账、公共服务权威及共享频控。有限线索Worker尚未接入，客户Worker不自动发送线索；SMTP仍须原开关显式选装，真实外发未验。数据0.5.0需049前进迁移，旧0.4及更早读者不能直接回退；本候选未安装，不改变当前运行宿主。
+Core/API/Admin `0.6.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。数据0.6.0需050前进迁移，当前读范围0.1.0≤version<0.7.0，旧0.5及更早读者不能直接回退；本候选未安装，不改变当前运行宿主。
 
 ## 入口与事务
 

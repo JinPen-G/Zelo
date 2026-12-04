@@ -102,7 +102,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       async archiveDependencies(id, now) {
         if (!["archive", "unarchive"].includes(request.action)) throw new CrmError("denied", "当前动作没有归档依赖观察用途");
         await requireCrmLeadArchiveDependencies(tx, tenantId, id, now, input.pendingRecordUploads);
-        if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable));
+        if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable), Boolean(access.leadOutreachRunsAvailable));
         archiveObservations.add(id);
       },
       outreach(target) {
@@ -214,7 +214,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
           throw new CrmError("state_conflict", "线索变更不符合原对象及修订");
         if (access.leadOutreachAvailable && (value.ownerId !== previous.ownerId
           || value.state !== previous.state && ["invalid", "converted"].includes(value.state)))
-          await requireCrmLeadOutreachSettled(tx, tenantId, previous.id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable));
+          await requireCrmLeadOutreachSettled(tx, tenantId, previous.id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable), Boolean(access.leadOutreachRunsAvailable));
         const changed = await tx.$executeRaw`UPDATE crm_leads SET owner_id=${value.ownerId},state=${value.state},revision=${value.revision},
           name=${value.name},kind=${value.kind},source_id=${value.sourceId},demand=${value.demand},updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)}
           WHERE tenant_id=${tenantId} AND id=${value.id} AND owner_id <=> ${previous.ownerId} AND state=${previous.state}
@@ -258,7 +258,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
           || requestFingerprint({ ...after, revision: before.revision, updatedAt: before.updatedAt, updatedBy: before.updatedBy }) !== requestFingerprint(before))
           throw new CrmError("state_conflict", "历史管理交接不能改销售归属、原事实或转化映射");
         await lockOriginalConversion(tx, tenantId, previous);
-        if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, previous.id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable));
+        if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, previous.id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable), Boolean(access.leadOutreachRunsAvailable));
         const changed = await tx.$executeRaw`UPDATE crm_leads SET history_owner_id=${value.historyOwnerId},revision=${value.revision},
           updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)} WHERE tenant_id=${tenantId} AND id=${value.id}
           AND COALESCE(history_owner_id,owner_id)=${userId} AND state='converted' AND archived=FALSE AND revision=${previous.revision}`;

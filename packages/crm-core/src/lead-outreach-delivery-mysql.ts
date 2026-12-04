@@ -14,6 +14,7 @@ import { crmLeadOutreachDeliveryColumns, decodeCrmLeadOutreachDelivery, reserveC
   readCrmOutreachControls, readCrmOutreachTimeZone, type CrmLeadOutreachDeliveryRow } from "./outreach-dispatch-mysql";
 import type { CrmLeadOutreachDeliveryRequest, CrmLeadOutreachDeliveryExecution, CrmLeadOutreachDeliveryStore } from "./lead-outreach-delivery-service";
 import { assertCrmLeadOutreachTemplateDelivery } from "./outreach-template-observation";
+import { assertCrmOutreachRunDispatch } from "./outreach-run-observation";
 
 export function createMysqlCrmLeadOutreachDelivery<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
@@ -57,6 +58,7 @@ export function createMysqlCrmLeadOutreachDelivery<Tx extends PlatformCoreTransa
               throw new CrmError("denied", "当前绑定或显式批准/发送资格不允许原模板派发");
             await assertCrmLeadOutreachTemplateDelivery(tx, tenantId, userId, intent, new Date(value.fencedAt), Boolean(access.leadOutreachFeedbackAvailable));
           }
+          if (access.leadOutreachRunsAvailable) await assertCrmOutreachRunDispatch(tx, tenantId, intent, new Date(value.fencedAt));
           await reserveCrmOutreachDispatch(tx, tenantId, value, snapshot, controls);
         },
         async receipt(id) {

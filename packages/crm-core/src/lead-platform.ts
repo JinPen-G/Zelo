@@ -8,7 +8,7 @@ import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import type { CrmLeadAccess, CrmLeadRequest } from "./lead-ports";
 
 export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input: {
-  principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>;
+  principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; access: PlatformCoreAccess<Tx>;
 }) {
   return { async authorize(tx: Tx, request: CrmLeadRequest): Promise<CrmLeadAccess & { revalidate(): Promise<void> }> {
     if (request.principal.audience !== "operator" || request.purpose === "original_receipt" && request.action !== "read")
@@ -67,6 +67,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         leadOutreachDeliveryAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.3.0" })),
         leadOutreachFeedbackAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.4.0" })),
         leadOutreachTemplatesAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.5.0" })),
+        leadOutreachRunsAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.6.0" })),
         outreachTemplateUseAllowed: user.permissions.includes("crm:outreach-template:use"),
         automaticApprovalAllowed: ["crm:outreach:approve", "crm:outreach:send", "crm:outreach-template:use"].every(code => user.permissions.includes(code)),
         archiveTenant: readTenant && explicit(user, "archive-tenant"),

@@ -13,6 +13,8 @@ import { CrmAnyOutreachPendingSchema, crmOutreachFeedbackScope,
   type CrmAnyOutreachFeedbackReport, type CrmAnyOutreachPending } from "./lead-outreach-feedback-contracts";
 import type { CrmOutreachFeedbackScope } from "./outreach-feedback-platform";
 import type { z } from "zod";
+import { MysqlCrmOutreachRuns } from "./outreach-run-mysql";
+import { CrmAnyOutreachRunSchema } from "./lead-outreach-run-contracts";
 
 type Row = { id: string; customerId: string | null; contactId: string | null; leadId?: string | null; ownerId: string; serviceId: string; sourceKey: string;
   fingerprint: string; destinationKey: string; kind: string; state: string; revision: number; recordedAt: Date; feedbackId: string | null; value: unknown };
@@ -22,7 +24,8 @@ const columns = (leads: boolean) => sql`id,customer_id AS customerId,contact_id 
 const source = (principal: ServicePrincipal) => ({ kind: "service" as const, serviceId: principal.serviceId,
   ownerUserId: principal.ownerUserId, authentication: principal.authentication });
 export class MysqlCrmOutreachPending<Tx extends PlatformCoreTransaction> {
-  constructor(private readonly tx: Tx, private readonly tenantId: string, private readonly leadRecordsAvailable = false) {}
+  constructor(private readonly tx: Tx, private readonly tenantId: string, private readonly leadRecordsAvailable = false,
+    private readonly runsAvailable = false) {}
   private decode(row: Row) {
     const value = CrmAnyOutreachPendingSchema.parse(typeof row.value === "string" ? JSON.parse(row.value) : row.value), report = value.report;
     const association = "leadId" in report ? this.leadRecordsAvailable && row.customerId === null && row.contactId === null && report.leadId === row.leadId
@@ -59,7 +62,8 @@ export class MysqlCrmOutreachPending<Tx extends PlatformCoreTransaction> {
     return value;
   }
   async enqueue(principal: ServicePrincipal, report: CrmAnyOutreachFeedbackReport, at: Date) {
-    const previous = await this.assertOriginal(principal, report); if (previous) return this.receipt(previous);
+    const previous = await this.assertOriginal(principal, report);
+    if (previous) { if (previous.state === "pending") await this.stopRuns(principal, previous, at); return this.receipt(previous); }
     const sourceKey = crmOutreachFeedbackSourceKey(this.tenantId, report), fingerprint = crmOutreachFeedbackFingerprint(this.tenantId, report);
     const recorded = await new MysqlCrmOutreachFeedback(this.tx, this.tenantId, this.leadRecordsAvailable).source(sourceKey);
     if (recorded && (recorded.fingerprint !== fingerprint || recorded.value.source.serviceId !== principal.serviceId
@@ -83,7 +87,23 @@ export class MysqlCrmOutreachPending<Tx extends PlatformCoreTransaction> {
         ${this.leadRecordsAvailable ? sql`,${"leadId" in report ? report.leadId : null}` : empty})`) !== 1) throw new CrmError("state_conflict", "原待核报告未提交");
     await serviceAudit(this.tx, this.tenantId, null, "crm.outreach.feedback-pending", principal.serviceId,
       { pendingId: value.id, kind: report.kind, ownerUserId: principal.ownerUserId, fingerprint, state: value.state });
+    if (value.state === "pending") await this.stopRuns(principal, value, at);
     return this.receipt(value);
+  }
+  private async stopRuns(principal: ServicePrincipal, pending: CrmAnyOutreachPending, at: Date) {
+    // 新停止语义只写入0.6绑定；待核不是确认回复，按同一地址冻结后继而不改偏好。
+    if (!this.runsAvailable || pending.report.kind === "delivered") return;
+    const runs = new MysqlCrmOutreachRuns(this.tx, this.tenantId, value => serviceAudit(this.tx, this.tenantId, null,
+      "crm.outreach-run.feedback-pending", principal.serviceId, { pendingId: pending.id, runId: value.runId,
+        revision: value.revision, fingerprint: value.fingerprint, ownerUserId: principal.ownerUserId }), "service_feedback");
+    const destination = crmContactDestinationKey("email", normalizeCrmContactPoint("email", pending.report.recipient));
+    for (const run of await runs.feedbackRuns(principal.ownerUserId, crmOutreachFeedbackScope(pending.report), "", destination)) {
+      if (run.revision === Number.MAX_SAFE_INTEGER) throw new CrmError("revision_conflict", "原序列修订已达上限");
+      const next = CrmAnyOutreachRunSchema.parse({ ...run, revision: run.revision + 1, state: "stopped", notice: "feedback_pending",
+        nextAt: null, updatedAt: at.toISOString() });
+      await runs.updateAny(run, next);
+      await this.tx.$executeRaw`UPDATE crm_outreach_runs SET lease_token=NULL,lease_until=NULL WHERE tenant_id=${this.tenantId} AND id=${run.id}`;
+    }
   }
   async resolve(principal: ServicePrincipal, report: CrmAnyOutreachFeedbackReport, receipt: CrmOutreachFeedbackReceipt, at: Date) {
     const previous = await this.assertOriginal(principal, report); if (!previous) return;

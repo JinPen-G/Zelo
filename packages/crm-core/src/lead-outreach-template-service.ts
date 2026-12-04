@@ -55,7 +55,7 @@ export class CrmLeadOutreachTemplateService {
   }
   query(principal: CorePrincipal, leadId: string, input: unknown) {
     const query = CrmLeadOutreachTemplateQuerySchema.parse(input);
-    return this.run(principal, leadId, "read", async store => {
+    return this.run(principal, leadId, "read", async (store, access) => {
       await store.outreach.lead(); const values = await store.list(query), rows = values.slice(0, query.limit), last = rows.at(-1);
       return CrmLeadOutreachTemplatePageSchema.parse({ rows: rows.map(value => CrmOutreachTemplateSummarySchema.parse({ id: value.id,
         revision: value.revision, name: value.definition.name, mode: value.definition.mode, state: value.state, createdAt: value.createdAt,
@@ -65,11 +65,12 @@ export class CrmLeadOutreachTemplateService {
   }
   read(principal: CorePrincipal, leadId: string, authorizationId: string, input: unknown) {
     CrmLeadOutreachTemplateQuerySchema.pick({}).strict().parse(input); CrmIdSchema.parse(authorizationId);
-    return this.run(principal, leadId, "read", async store => {
+    return this.run(principal, leadId, "read", async (store, access) => {
       const lead = await store.outreach.lead(), authorization = await this.requireAuthorization(store, authorizationId);
       const consumedIntents = await store.consumedIntents(authorization.id);
       return CrmLeadOutreachTemplateDetailSchema.parse({ authorization, message: renderCrmOutreachTemplate(authorization.definition), consumedIntents,
-        eligibility: await this.eligibility(store, lead, authorization, consumedIntents), persistentConsumer: this.persistentConsumer() });
+        eligibility: await this.eligibility(store, lead, authorization, consumedIntents),
+        persistentConsumer: access.leadOutreachRunsAvailable ? this.persistentConsumer() : "unavailable" });
     }, "original_receipt");
   }
   create(principal: CorePrincipal, leadId: string, input: unknown) {
@@ -184,8 +185,10 @@ export class CrmLeadOutreachTemplateService {
     if (Date.parse(value.definition.expiresAt) <= this.now().getTime()) return "expired" as const;
     if (await store.feedbackStop(value)) return "feedback_received" as const;
     if (await store.feedbackPending(value)) return "feedback_pending" as const;
+    const relation = await this.currentRelation(store, lead, value.definition);
+    if (relation !== "eligible") return relation;
     if (consumed >= value.definition.totalIntentLimit) return "quota_exhausted" as const;
-    return this.currentRelation(store, lead, value.definition);
+    return "eligible" as const;
   }
   private async previous(store: CrmLeadOutreachTemplateStore, access: CrmLeadOutreachTemplateAccess, operationId: string, fingerprint: string) {
     const value = await store.receipt(operationId); if (!value) return;

@@ -223,8 +223,10 @@ export class CrmOutreachTemplateService {
     if (Date.parse(authorization.definition.expiresAt) <= this.now().getTime()) return "expired" as const;
     if (await store.feedbackStop?.(authorization)) return "feedback_received" as const;
     if (await store.feedbackPending?.(authorization)) return "feedback_pending" as const;
+    const relation = await this.currentRelation(store, context, authorization.definition);
+    if (relation !== "eligible") return relation;
     if (consumed >= authorization.definition.totalIntentLimit) return "quota_exhausted" as const;
-    return this.currentRelation(store, context, authorization.definition);
+    return "eligible" as const;
   }
   private async previous(store: CrmOutreachTemplateStore, access: CrmOutreachTemplateAccess, operationId: string, fingerprint: string) {
     const value = await store.receipt(operationId); if (!value) return;

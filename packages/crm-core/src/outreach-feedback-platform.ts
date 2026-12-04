@@ -57,11 +57,12 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
     await new MysqlCrmRepository(tx, user.tenantId, async () => { throw Error("Feedback cannot change settings"); }).lockSettings();
     const pendingAvailable = isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" });
     const leadAvailable = isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.4.0" });
+    const runsAvailable = isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.6.0" });
     if (lead) {
       const current = await lockCrmLeadParent(tx, user.tenantId, user.id, scope.leadId, false);
       if (grant && (current.archived || !["new", "following"].includes(current.state))) throw new CrmError("not_found", "新反馈委托须指向当前本人有效线索");
       return { signature: requestFingerprint([user.id, user.tenantId, user.isActive, user.mustChangePassword, user.dataScope,
-        member, binding, current.revision, current.ownerId, required, explicit]), pendingAvailable, leadAvailable };
+        member, binding, current.revision, current.ownerId, required, explicit]), pendingAvailable, leadAvailable, runsAvailable };
     }
     const repository = new MysqlCrmContactRepository(tx, user.tenantId, async () => { throw Error("Feedback cannot change contacts"); });
     const customer = await repository.customer(scope.customerId, user.id);
@@ -72,10 +73,10 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
     if (scope.contactId && !contact) throw new CrmError("not_found", "原联系关系不可读");
     return { signature: requestFingerprint([user.id, user.tenantId, user.isActive, user.mustChangePassword, user.dataScope,
       member, binding, customer.revision, customer.ownerId, contact?.revision ?? null, required, explicit]),
-      pendingAvailable, leadAvailable };
+      pendingAvailable, leadAvailable, runsAvailable };
   }
   async function withService<T>(tx: Tx, principal: ServicePrincipal, scope: CrmOutreachFeedbackScope, operation: CrmOutreachFeedbackOperation,
-    work: (revalidate: () => Promise<void>, pendingAvailable: boolean, leadAvailable: boolean) => Promise<T>, grant = false) {
+    work: (revalidate: () => Promise<void>, pendingAvailable: boolean, leadAvailable: boolean, runsAvailable: boolean) => Promise<T>, grant = false) {
     if (principal.kind !== "service" || principal.audience !== "service" || !(CRM_OUTREACH_FEEDBACK_OPERATIONS as readonly string[]).includes(operation))
       throw new CrmError("denied", "反馈必须由正式服务主体接纳");
     if (operation.startsWith("lead.") !== ("leadId" in scope)) throw new CrmError("denied", "服务反馈操作不能改派其他主关联");
@@ -85,7 +86,7 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
     const revalidate = async () => {
       if ((await observe(tx, await read(), action, scope, grant, pendingRequired)).signature !== observed.signature) throw new CrmError("denied", "反馈提交前的当前委托或关系已变化");
     };
-    const result = await work(revalidate, observed.pendingAvailable, observed.leadAvailable); await revalidate(); return result;
+    const result = await work(revalidate, observed.pendingAvailable, observed.leadAvailable, observed.runsAvailable); await revalidate(); return result;
   }
   return { withService,
     async grant(tx: Tx, member: { tenantId: string; userId: string }, scope: Readonly<CoreServiceOperationScope>) {
@@ -97,11 +98,11 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
           scope.operation.startsWith("lead.") ? { leadId: id } : { customerId: id }, true, scope.operation.endsWith(".pending"));
     },
     async human<T>(tx: Tx, principal: CorePrincipal, scope: CrmOutreachFeedbackScope,
-      work: (pendingAvailable: boolean, leadAvailable: boolean) => Promise<T>, pendingRequired = false) {
+      work: (pendingAvailable: boolean, leadAvailable: boolean, runsAvailable: boolean) => Promise<T>, pendingRequired = false) {
       if (principal.audience !== "operator") throw new CrmError("denied", "原反馈读取仅开放原运营会话");
       const identity = await input.principals.lock(tx, principal, principal.tenantId);
       const observed = await observe(tx, await identity.revalidate(), "read", scope, false, pendingRequired);
-      const result = await work(observed.pendingAvailable, observed.leadAvailable);
+      const result = await work(observed.pendingAvailable, observed.leadAvailable, observed.runsAvailable);
       if ((await observe(tx, await identity.revalidate(), "read", scope, false, pendingRequired)).signature !== observed.signature) throw new CrmError("denied", "反馈释放前的当前关系已变化");
       return result;
     }

@@ -16,7 +16,7 @@ import { crmLeadOutreachIntentColumns, decodeCrmLeadOutreachIntent } from "./lea
 import { createMysqlCrmLeadContactPointUnit } from "./lead-contact-point-mysql";
 import { lockCrmLeadParent } from "./lead-mysql";
 import { MysqlCrmOutreachRuns } from "./outreach-run-mysql";
-import { CrmOutreachRunSchema } from "./outreach-run-contracts";
+import { CrmAnyOutreachRunSchema } from "./lead-outreach-run-contracts";
 import { CrmOutreachFeedbackReceiptSchema, type CrmOutreachFeedbackQuerySchema } from "./outreach-feedback-contracts";
 import { CrmAnyOutreachFeedbackSchema, crmOutreachFeedbackScope, type CrmAnyOutreachFeedbackReport } from "./lead-outreach-feedback-contracts";
 import type { CrmOutreachFeedbackScope } from "./outreach-feedback-platform";
@@ -35,7 +35,8 @@ export const crmOutreachFeedbackFingerprint = (tenantId: string, report: CrmAnyO
   requestFingerprint([tenantId, "crm.outreach.feedback.report", report]);
 
 export class MysqlCrmOutreachFeedback<Tx extends PlatformCoreTransaction> {
-  constructor(private readonly tx: Tx, private readonly tenantId: string, private readonly leadRecordsAvailable = false) {}
+  constructor(private readonly tx: Tx, private readonly tenantId: string, private readonly leadRecordsAvailable = false,
+    private readonly runsAvailable = false) {}
   private decode(row: FeedbackRow) {
     const value = CrmAnyOutreachFeedbackSchema.parse(json(row.value)), report = value.report;
     const association = "leadId" in report ? this.leadRecordsAvailable && report.leadId === row.leadId
@@ -150,17 +151,17 @@ export class MysqlCrmOutreachFeedback<Tx extends PlatformCoreTransaction> {
       preferenceRevision = point.revision;
     }
     let stoppedRuns = 0;
-    if (report.kind !== "delivered" && "customerId" in scope) {
+    if (report.kind !== "delivered" && ("customerId" in scope || this.runsAvailable)) {
       const runs = new MysqlCrmOutreachRuns(this.tx, this.tenantId, value => serviceAudit(this.tx, this.tenantId, null,
         "crm.outreach-run.feedback-stopped", principal.serviceId, { eventId: id, runId: value.runId, revision: value.revision,
           fingerprint: value.fingerprint, ownerUserId: principal.ownerUserId }), "service_feedback");
       for (const run of await runs.feedbackRuns(principal.ownerUserId, scope, intent.snapshot.purpose,
-        report.kind === "permanent_failure" ? intent.snapshot.destinationKey : undefined)) {
+        report.kind === "permanent_failure" ? intent.snapshot.destinationKey : undefined, this.runsAvailable)) {
         if (run.revision === Number.MAX_SAFE_INTEGER) throw new CrmError("revision_conflict", "原触达修订已达上限");
         const notice = report.kind === "reply" ? "reply_received" : report.kind === "unsubscribe" ? "contact_unsubscribed" : "destination_rejected";
-        const changed = CrmOutreachRunSchema.parse({ ...run, revision: run.revision + 1, state: "stopped", notice,
+        const changed = CrmAnyOutreachRunSchema.parse({ ...run, revision: run.revision + 1, state: "stopped", notice,
           nextAt: null, updatedAt: now, feedbackEventId: id });
-        await runs.update(run, changed);
+        await runs.updateAny(run, changed);
         await this.tx.$executeRaw`UPDATE crm_outreach_runs SET lease_token=NULL,lease_until=NULL WHERE tenant_id=${this.tenantId} AND id=${run.id}`;
         stoppedRuns++;
       }

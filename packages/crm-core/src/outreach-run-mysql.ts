@@ -246,14 +246,14 @@ export class MysqlCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
   }
 }
 export async function claimCrmOutreachRun(tx: CoreHostSqlTransaction, now: Date, token: string): Promise<CrmOutreachRunClaim | undefined> {
-  const [row] = await tx.$queryRaw<Array<{ tenantId: string; id: string; ownerId: string; lead: boolean | number | bigint; dataVersion: string }>>`
-    SELECT r.tenant_id AS tenantId,r.id,r.owner_id AS ownerId,JSON_CONTAINS_PATH(r.value,'one','$.leadId') AS lead,b.data_version AS dataVersion
+  const [row] = await tx.$queryRaw<Array<{ tenantId: string; id: string; ownerId: string; leadRun: boolean | number | bigint; dataVersion: string }>>`
+    SELECT r.tenant_id AS tenantId,r.id,r.owner_id AS ownerId,JSON_CONTAINS_PATH(r.value,'one','$.leadId') AS leadRun,b.data_version AS dataVersion
     FROM crm_outreach_runs r JOIN platform_core_bindings b ON b.tenant_id=r.tenant_id AND b.core_id='crm' AND b.container_type IS NULL
     WHERE r.state IN ('running','waiting_approval') AND r.next_at<=${now} AND (r.lease_until IS NULL OR r.lease_until<=${now})
     ORDER BY r.next_at,r.tenant_id,r.id LIMIT 1 FOR UPDATE SKIP LOCKED`;
   if (!row) return;
-  if (![true,false,0,1,0n,1n].includes(row.lead)) throw new CrmError("state_conflict", "原序列主关联类型不可核定");
-  const lead = Boolean(row.lead);
+  if (![true,false,0,1,0n,1n].includes(row.leadRun)) throw new CrmError("state_conflict", "原序列主关联类型不可核定");
+  const lead = Boolean(row.leadRun);
   if (lead && !isCoreVersionSupported(row.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.6.0" }))
     throw new CrmError("denied", "原绑定尚未提供线索有限序列，不读取新增列");
   if (await tx.$executeRaw`UPDATE crm_outreach_runs SET lease_token=${token},lease_until=${new Date(now.getTime()+90_000)}

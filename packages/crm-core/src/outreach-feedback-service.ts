@@ -69,15 +69,15 @@ export class CrmOutreachFeedbackService<Tx extends PlatformCoreTransaction> {
         if (!("coreId" in lease.scope)) throw new CrmError("denied", "不是CRM反馈服务范围");
         await lease.revalidate();
         await authority.assertCurrent(tx, lease.principal, lease.scope, crmOutreachFeedbackTarget(report, operation, report.kind === "reply"));
-        return input.authorization.withService(tx, lease.principal, report, operation, async (revalidate, pendingAvailable, leadAvailable) => {
-          const at = await serviceClock(tx), pending = pendingAvailable ? new MysqlCrmOutreachPending(tx, lease.principal.tenantId, leadAvailable) : undefined;
+        return input.authorization.withService(tx, lease.principal, report, operation, async (revalidate, pendingAvailable, leadAvailable, runsAvailable) => {
+          const at = await serviceClock(tx), pending = pendingAvailable ? new MysqlCrmOutreachPending(tx, lease.principal.tenantId, leadAvailable, runsAvailable) : undefined;
           if (operation.endsWith(".pending")) {
             if (!pending) throw new CrmError("denied", "当前绑定尚未提供待核报告账");
             const result = await pending.enqueue(lease.principal, report, at);
             await revalidate(); await lease.revalidate(); return result;
           }
           await pending?.assertOriginal(lease.principal, report);
-          const result = await new MysqlCrmOutreachFeedback(tx, lease.principal.tenantId, leadAvailable).receive(lease.principal, report, at);
+          const result = await new MysqlCrmOutreachFeedback(tx, lease.principal.tenantId, leadAvailable, runsAvailable).receive(lease.principal, report, at);
           await pending?.resolve(lease.principal, report, result, at);
           await revalidate(); await lease.revalidate(); return result;
         });

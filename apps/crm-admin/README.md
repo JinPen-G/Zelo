@@ -6,7 +6,7 @@
 
 显式 `build:collaboration` / `dev:collaboration` 选择 `rental-collaboration` 模式，核同一次 Rental＋CRM 完整包和部署锁，挂载原自动化页与跨Core关联/步骤页。此模式只读进程配置、不读取环境文件；必须显式提供 `API_PROXY_TARGET` 指向[原双Core宿主](../crm-api/README.md#可选-rental-服务协作)，缺失即拒绝启动，不回落默认API端口。它不安装模型、不自动启用规则，也不把单CRM页面证据当作双Core业务通过。
 
-[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)从本人线索详情进入，提供固定正文、逐次审核、[明确派发与原运输结果](../../packages/crm-core/README.md#线索派发与共享频控)及原键核对。Core/API/Admin `0.5.0` 候选增加[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)，与客户复用原模板正文、发布/撤回和额度展示；[线索原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)保留原待核及停止依据。所有页面沿底座正式组件和保存/确认生命周期，不另建会话或UI规范。线索有限排期尚未实现，页面贡献不表示运行包已经更新。数据升级需049迁移，旧0.4及更早读者不能直接回退；SMTP受理仍与送达分开。
+[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)从本人线索详情进入，提供固定正文、逐次审核、[明确派发与原运输结果](../../packages/crm-core/README.md#线索派发与共享频控)及原键核对。Core/API/Admin `0.6.0` 候选增加[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)，与客户复用原排期、列表/详情、暂停、明确继续、停止及核对正文；[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)和[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)保留原额度、待核及停止依据。所有页面沿底座正式组件和保存/确认生命周期，不另建会话或UI规范，页面贡献不表示运行包已经更新。数据升级需050迁移，旧0.5及更早读者不能直接回退；SMTP受理仍与送达分开，当前通道及Worker未配置时不能启动排期。
 
 ## 装配入口
 

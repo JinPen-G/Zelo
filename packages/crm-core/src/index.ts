@@ -24,3 +24,4 @@ export * from "./lead-service";
 export * from "./lead-outreach-service";
 export * from "./lead-outreach-delivery-service";
 export * from "./lead-outreach-template-service";
+export * from "./lead-outreach-run-service";

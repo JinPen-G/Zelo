@@ -1,12 +1,12 @@
 /** 线索触达正文消费公共表单、列表、动作和原会话；原键由既有线索journal管理，不储存正文。 */
 import { useState, type ChangeEvent, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
+import { resolveCorePageLocation, isCoreVersionSupported, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { CorePage, useCorePageHost, useCoreRequest, useCoreForm, useLocale, UnsavedChangesGuard } from "@rental-os/platform-admin/core";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, ListFilterBar, ListFilterItem, QueryState,
   RecordDetailLayout, RecordDetailStack, RecordFacts, SaveButton, Select, Table } from "@rental-os/platform-admin/ui";
-import { CRM_CORE_ID, CrmIdSchema, CrmLeadOutreachOptionsSchema, CrmLeadOutreachPageSchema, CrmLeadOutreachDetailSchema,
+import { CRM_CORE_ID, CRM_DATA_READABLE, CrmIdSchema, CrmLeadOutreachOptionsSchema, CrmLeadOutreachPageSchema, CrmLeadOutreachDetailSchema,
   PrepareCrmLeadOutreachSchema, DecideCrmLeadOutreachSchema, type CrmLeadOutreachQuery } from "@rental-os/crm-core/contracts";
 import { CrmOutreachDispatchOptionsSchema, CrmOutreachDeliveryLookupSchema, DispatchCrmLeadOutreachSchema } from "@rental-os/crm-core/contracts";
 import type { z } from "zod";
@@ -69,6 +69,9 @@ function LeadOutreachList({ leadId }: { leadId: string }) {
   return <Form form={form} layout="vertical" disabled={!ready || operation.busy} {...editor.formProps}><CorePage actions={[
     ...(ready && query.data?.options.templateAuthorizationsAvailable && templateRead ? [{ id: "templates", kind: "navigate" as const, slot: "navigation" as const,
       label: text("固定触达模板", "Fixed outreach templates"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-templates", params: { leadId } } }] : []),
+    ...(ready && templateRead && host.binding && isCoreVersionSupported(host.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.6.0" })
+      && host.canAccess(CRM_CORE_ID, [{ resource: "outreach-run", action: "read" }]) ? [{ id: "runs", kind: "navigate" as const, slot: "navigation" as const,
+        label: text("有限触达委托", "Bounded outreach delegations"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-runs", params: { leadId } } }] : []),
     ...(ready && query.data?.options.feedbackRecordsAvailable && feedbackRead ? [{ id: "feedback", kind: "navigate" as const, slot: "navigation" as const,
       label: text("线索邮件反馈", "Lead mail feedback"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-feedback", params: { leadId } } }] : []),
     { id: "back", kind: "navigate", slot: "navigation", label: text("线索详情", "Lead details"), to: { coreId: CRM_CORE_ID, pageId: "lead-detail", params: { leadId } } },
