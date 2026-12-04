@@ -4,7 +4,7 @@ import { FLEET_INTAKE_CORE_ID, FLEET_INTAKE_CORE_VERSION } from "./identity";
 import { FLEET_INTAKE_DATA } from "./data-plan";
 const modules = ["index", "identity", "contracts", "errors", "money", "pricing", "contract-period", "installations", "sim-reconciliation",
   "quotes", "plans", "ports", "service", "mysql", "registry", "registry-mysql", "platform-host", "server", "lifecycle-mysql", "data-plan", "manifest",
-  "delivery", "file-contracts", "file-runtime", "file-host"];
+  "delivery", "file-contracts", "file-runtime", "file-host", "word-contracts", "word-archive", "word-template"];
 export function createFleetIntakeManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: FLEET_INTAKE_CORE_ID, name: "車隊進件",
     description: "車隊方案報價、簽核、客戶及人員業務關聯", author: "Zelo contributors",

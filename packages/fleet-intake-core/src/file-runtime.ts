@@ -44,7 +44,7 @@ export async function readFleetFrozenFile(tx: CoreHostSqlTransaction, assets: Fl
 }
 export function createFleetFileRuntime<Tx extends TxWithFiles>(input: {
   files: Omit<FileStorageApplicationParticipants<Tx>, "allowSimulation" | "excludedUploadScene">;
-  authorize(tx: Tx, principal: CorePrincipal, scope: FleetFileScope, action: FleetFileAction): Promise<{
+  authorize(tx: Tx, principal: CorePrincipal, scope: FleetFileScope, action: FleetFileAction, fileId?: string): Promise<{
     version: number; revalidate(): Promise<void> }>;
   audit: PlatformCoreBusinessAudit<Tx>;
 }) {
@@ -137,7 +137,7 @@ export function createFleetFileRuntime<Tx extends TxWithFiles>(input: {
       ++reads;
       try {
         const original = await input.files.transaction(async tx => {
-          const lease = await input.authorize(tx, principal, scope, "download");
+          const lease = await input.authorize(tx, principal, scope, "download", fileId);
           const value = await readFleetFrozenFile(tx, tx.fileAsset, principal.tenantId, scope, fileId);
           await lease.revalidate(); return value;
         });
@@ -149,7 +149,7 @@ export function createFleetFileRuntime<Tx extends TxWithFiles>(input: {
           throw new FleetIntakeError("conflict", "原附件位元組或摘要不一致。");
         const display = await input.files.transaction(async tx => {
           await input.files.assertEnabled(tx, principal.tenantId, config);
-          const lease = await input.authorize(tx, principal, scope, "download");
+          const lease = await input.authorize(tx, principal, scope, "download", fileId);
           const current = await readFleetFrozenFile(tx, tx.fileAsset, principal.tenantId, scope, fileId);
           if (current.asset.storageKey !== original.asset.storageKey || current.asset.updatedAt.getTime() !== original.asset.updatedAt.getTime()
             || requestFingerprint(current.display) !== requestFingerprint(original.display)

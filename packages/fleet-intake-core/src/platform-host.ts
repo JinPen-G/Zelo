@@ -131,7 +131,7 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
     })
   };
   const execution = createMysqlFleetExecution(input.database, participants);
-  const authorizeFile = async (tx: Tx, principal: CorePrincipal, target: FleetFileScope, action: FleetFileAction) => {
+  const authorizeFile = async (tx: Tx, principal: CorePrincipal, target: FleetFileScope, action: FleetFileAction, fileId?: string) => {
     const scope = FleetFileScopeSchema.parse(target);
     if (!["upload", "receipt", "download"].includes(action)) return deny();
     const permission = scope.kind === "template" ? action === "download" ? "plan:read" : "plan:manage"
@@ -145,7 +145,8 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
       await lease.revalidate();
       if (scope.kind === "template") {
         const plan = await repository.plan(scope.id);
-        if (action === "download" && !plan && !["admin", "pm"].includes(lease.actor.role)) return deny();
+        if (action === "download" && !["admin", "pm"].includes(lease.actor.role)
+          && (!plan?.contractTemplateFileId || plan.contractTemplateFileId !== fileId)) return deny();
         const fingerprint = JSON.stringify(plan);
         if (first !== undefined && first !== fingerprint) return deny(); first = fingerprint;
         return 0;

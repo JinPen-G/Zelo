@@ -3,6 +3,7 @@ import { z } from "zod";
 import { OperationIdSchema, QuoteNumberSchema, RevisionSchema } from "./contracts";
 import { assertRevision, FleetIntakeError, nextRevision } from "./errors";
 import type { FleetActor, QuoteRecord } from "./quotes";
+import { ContractPreparationSchema, contractWordSnapshot, validateStoredContractDetails, type ContractPreparation, type WordDetails } from "./word-contracts";
 
 export const FleetFileIdSchema = z.string().regex(/^file_[a-f0-9]{32}$(?![\s\S])/);
 export const FleetFileNameSchema = z.string().trim().min(1).max(180).regex(/^[^"\\/\u0000-\u001f\u007f]+$(?![\s\S])/);
@@ -18,12 +19,13 @@ const base = { operationId: OperationIdSchema, number: QuoteNumberSchema, expect
 export const DeliverQuoteSchema = z.discriminatedUnion("action", [
   z.object({ ...base, action: z.literal("sent") }).strict(),
   z.object({ ...base, action: z.literal("signed"), fileAssetId: FleetFileIdSchema }).strict(),
-  z.object({ ...base, action: z.literal("contract"), fileAssetId: FleetFileIdSchema }).strict(),
+  z.object({ ...base, action: z.literal("contract"), fileAssetId: FleetFileIdSchema, preparation: ContractPreparationSchema }).strict(),
   z.object({ ...base, action: z.literal("signedContract"), fileAssetId: FleetFileIdSchema }).strict()
 ]);
 export interface QuoteDelivery {
   sentAt?: string; signedAt?: string; signedVersion?: number; signedFile?: FleetFrozenFile;
-  contractVersion?: number; contract?: FleetFrozenFile & { generatedAt: string };
+  contractVersion?: number; contract?: FleetFrozenFile & { generatedAt: string; details?: WordDetails;
+    template?: Omit<ContractPreparation, "details"> };
   signedContractAt?: string; signedContract?: FleetFrozenFile;
 }
 export function assertQuoteDeliveryOwner(actor: FleetActor, current: QuoteRecord) {
@@ -49,7 +51,7 @@ export function assertFleetFileType(file: { fileName: string; mimeType: string }
   if (!valid) throw new FleetIntakeError("invalid", "請附上正確格式的檔案。");
 }
 export function deliverQuote(input: { actor: FleetActor; current: QuoteRecord; expected: number;
-  action: QuoteDeliveryAction; now: string; file?: FleetFrozenFile }): QuoteRecord {
+  action: QuoteDeliveryAction; now: string; file?: FleetFrozenFile; preparation?: ContractPreparation }): QuoteRecord {
   const { actor, current, expected, action, now } = input;
   assertQuoteDeliveryOwner(actor, current);
   assertRevision(current.revision, expected);
@@ -59,7 +61,11 @@ export function deliverQuote(input: { actor: FleetActor; current: QuoteRecord; e
     const file = FleetFrozenFileSchema.parse(input.file);
     assertFleetFileType(file, action === "contract");
     if (action === "signed") { delivery.signedFile = file; delivery.signedAt = now; delivery.signedVersion = current.version; }
-    if (action === "contract") { delivery.contract = { ...file, generatedAt: now };
+    if (action === "contract") {
+      const prepared = ContractPreparationSchema.parse(input.preparation), { details: rawDetails, ...template } = prepared;
+      const snapshot = contractWordSnapshot(current);
+      if (template.planCode !== snapshot.plan.code) throw new FleetIntakeError("conflict", "合約範本的方案來源不一致。");
+      delivery.contract = { ...file, generatedAt: now, template, details: validateStoredContractDetails(snapshot, rawDetails) };
       if (current.directContract) delivery.contractVersion = current.version; }
     if (action === "signedContract") { delivery.signedContract = file; delivery.signedContractAt = now; }
   } else {

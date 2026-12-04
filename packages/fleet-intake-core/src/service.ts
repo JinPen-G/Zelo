@@ -10,6 +10,7 @@ import { savePlan } from "./plans";
 import { cloneQuoteDraft, quotePlanSnapshot, reviewQuote, saveQuoteDraft, signedQuoteSnapshot, type QuoteRecord } from "./quotes";
 import { customerRecord, regionRecord, targetsRecord } from "./registry";
 import { DeliverQuoteSchema, assertQuoteDelivery, assertQuoteDeliveryOwner, deliverQuote } from "./delivery";
+import { ContractSourceQuerySchema, contractWordSnapshot } from "./word-contracts";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
@@ -212,6 +213,21 @@ export class FleetIntakeService {
       return resultOfQuote(record);
     });
   }
+  contractSource(principal: CorePrincipal, input: unknown) {
+    const parsed = ContractSourceQuerySchema.parse(input);
+    return this.run(principal, "quote:deliver", false, async (store, access) => {
+      const current = await store.quote(parsed.number);
+      if (!current) throw new FleetIntakeError("not_found", "找不到報價單。");
+      assertQuoteDeliveryOwner(access.actor, current);
+      assertRevision(current.revision, parsed.expected);
+      assertQuoteDelivery(access.actor, current, "contract");
+      const snapshot = contractWordSnapshot(current), plan = await store.plan(snapshot.plan.code);
+      if (!plan?.contractTemplateFileId) throw new FleetIntakeError("conflict", "請先在方案管理匯入 Word 合約範本。");
+      // 文件正文另走当前受权下载；这里只交最小模板来源，不能把当前方案替换核价历史。
+      return { number: current.number, revision: current.revision, snapshot,
+        template: { planCode: plan.code, planRevision: plan.revision, fileAssetId: plan.contractTemplateFileId, device: plan.contractDevice } };
+    });
+  }
   deliverQuote(principal: CorePrincipal, input: unknown) {
     const parsed = DeliverQuoteSchema.parse(input);
     return this.change(principal, "deliver_quote", parsed, async (store, access, now) => {
@@ -220,6 +236,12 @@ export class FleetIntakeService {
       assertQuoteDeliveryOwner(access.actor, current);
       assertRevision(current.revision, parsed.expected);
       assertQuoteDelivery(access.actor, current, parsed.action);
+      if (parsed.action === "contract") {
+        const snapshot = contractWordSnapshot(current), plan = await store.plan(snapshot.plan.code), prepared = parsed.preparation;
+        if (!plan || plan.code !== prepared.planCode || plan.revision !== prepared.planRevision
+          || plan.contractTemplateFileId !== prepared.templateFileId)
+          throw new FleetIntakeError("conflict", "方案範本已更新，請重新開啟產生合約書。");
+      }
       const file = parsed.action === "sent" ? undefined
         : await store.readQuoteFile(parsed.number, parsed.action, parsed.fileAssetId, access.actor.memberId, current.version);
       if (file && "fileAssetId" in parsed && file.fileAssetId !== parsed.fileAssetId)
