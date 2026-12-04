@@ -67,7 +67,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
   outreachRules?: Pick<CrmOutreachAutomationService<never>, "publish" | "query" | "read" | "stop" | "receipt">;
   outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read" | "queryPending" | "readPending">;
-  acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "verify" | "duplicates" | "reports" | "readReport" | "receipt">;
+  acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "verify" | "score" | "duplicates" | "reports" | "readReport" | "receipt">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -144,6 +144,8 @@ export class CrmController {
   acquisitionCandidateReview(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateReview.params.parse(params); return this.invoke(who => this.acquisitionRuntime().review(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateVerify.path) @HttpCode(200)
   acquisitionCandidateVerify(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateVerify.params.parse(params); return this.invoke(who => this.acquisitionRuntime().verify(who,p.planId,p.candidateId,body)); }
+  @Post(CRM_HTTP.acquisitionCandidateScore.path) @HttpCode(200)
+  acquisitionCandidateScore(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateScore.params.parse(params); return this.invoke(who => this.acquisitionRuntime().score(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateDuplicates.path) @HttpCode(200)
   acquisitionCandidateDuplicates(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateDuplicates.params.parse(params); return this.invoke(who => this.acquisitionRuntime().duplicates(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateReports.path) @HttpCode(200)

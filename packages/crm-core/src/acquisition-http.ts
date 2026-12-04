@@ -6,7 +6,7 @@ import { CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema, PublishCr
   CrmAcquisitionPublicationQuerySchema, CrmAcquisitionPublicationPageSchema, CrmAcquisitionCandidateQuerySchema,
   CrmAcquisitionCandidatePageSchema, CrmAcquisitionCandidateSchema, CrmAcquisitionReportQuerySchema, CrmAcquisitionReportPageSchema,
   CrmAcquisitionReceiptSchema, CrmAcquisitionReceiptLookupSchema, VerifyCrmAcquisitionCandidateSchema,
-  CrmAcquisitionReportSchema, CrmAcquisitionDuplicateQuerySchema, CrmAcquisitionDuplicatePageSchema } from "./acquisition-contracts";
+  CrmAcquisitionReportSchema, CrmAcquisitionDuplicateQuerySchema, CrmAcquisitionDuplicatePageSchema, ScoreCrmAcquisitionCandidateSchema } from "./acquisition-contracts";
 const plan = z.object({ planId: CrmIdSchema }).strict();
 const candidate = plan.extend({ candidateId: CrmIdSchema }).strict();
 const read = { resource: "acquisition", permission: "read", purpose: "original_receipt", startsNewBusiness: false } as const;
@@ -34,6 +34,8 @@ export const CRM_ACQUISITION_HTTP = {
     body: ReviewCrmAcquisitionCandidateSchema, summary: "按修订将原候选排除或交人工核实" },
   acquisitionCandidateVerify: { ...write, permission: "verify", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/verify", params: candidate,
     body: VerifyCrmAcquisitionCandidateSchema, summary: "按最新原报告核定本人候选资料，独立保留人工修正" },
+  acquisitionCandidateScore: { ...write, permission: "score", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/score", params: candidate,
+    body: ScoreCrmAcquisitionCandidateSchema, summary: "按当前冻结规则计算已核定候选，分数不表示概率或联系许可" },
   acquisitionCandidateDuplicates: { ...read, purpose: "business", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/duplicates/query", params: candidate,
     body: CrmAcquisitionDuplicateQuerySchema, response: CrmAcquisitionDuplicatePageSchema, summary: "按人工核定值复用原业务查重，范围与字段仍由原权限裁定" },
   acquisitionCandidateReports: { ...read, method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/reports/query", params: candidate,

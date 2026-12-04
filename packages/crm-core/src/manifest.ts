@@ -72,7 +72,7 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0043-acquisition-candidates", file: "migrations/043-acquisition-candidates.sql", sha256: "c7913f7c22347a260e9a4152ba837fd9f2d95989ec5d47358e16496cc0644b65" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
-  "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-service", "acquisition-mysql", "acquisition-http",
+  "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-scoring", "acquisition-service", "acquisition-mysql", "acquisition-http",
   "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-execution-service", "automation-http",
   "outreach-contracts", "outreach-service", "outreach-platform", "outreach-mysql", "outreach-http",
   "outreach-delivery-contracts", "outreach-delivery-service", "outreach-delivery-mysql", "outreach-delivery-http", "outreach-smtp",

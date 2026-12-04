@@ -9,6 +9,7 @@ import { CrmAcquisitionCandidateSchema, CrmAcquisitionPlanSchema, CrmAcquisition
   type CrmAcquisitionPlanQuerySchema, type CrmAcquisitionCandidateQuerySchema, type CrmAcquisitionReportQuerySchema } from "./acquisition-contracts";
 import type { z } from "zod";
 import { crmAcquisitionManualOverrides } from "./acquisition-assessment";
+import { requireCrmAcquisitionScoring, scoreCrmAcquisitionFields } from "./acquisition-scoring";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export const crmAcquisitionExternalKey = (tenantId: string, serviceId: string, externalId: string) => requestFingerprint([tenantId, serviceId, externalId]);
 export const crmAcquisitionEventKey = (tenantId: string, serviceId: string, sourceEventId: string) => requestFingerprint([tenantId, serviceId, sourceEventId]);
@@ -30,6 +31,8 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
     private readonly audit: (actorId: string, fingerprint: string, result: CrmAcquisitionReceipt) => Promise<void>) {}
   private planValue(row: PlanRow) {
     const value = CrmAcquisitionPlanSchema.parse(json(row.value)), publication = value.publication;
+    if (value.draft.scoring) requireCrmAcquisitionScoring(value.draft.scoring);
+    if (publication?.definition.scoring) requireCrmAcquisitionScoring(publication.definition.scoring);
     if (row.id !== value.id || row.ownerId !== value.ownerId || Number(row.revision) !== value.revision || row.state !== value.state
       || (row.publishedVersion === null ? null : Number(row.publishedVersion)) !== (publication?.version ?? null)
       || Number(row.candidateCount) !== value.candidateCount || Number(row.reportCount) !== value.reportCount
@@ -81,6 +84,7 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
   }
   private publicationValue(planId: string, row: { version: bigint | number; definitionHash: string; delegationHash: string; value: unknown }) {
     const value = CrmAcquisitionPublicationSchema.parse(json(row.value));
+    if (value.definition.scoring) requireCrmAcquisitionScoring(value.definition.scoring);
     if (value.planId !== planId || value.version !== Number(row.version) || value.definitionHash !== row.definitionHash
       || value.definitionHash !== requestFingerprint(value.definition) || value.delegationHash !== row.delegationHash)
       throw new CrmError("state_conflict", "原获客发布内容不一致");
@@ -110,21 +114,34 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       || value.verification && (value.verification.verifiedBy !== value.ownerId || value.verification.fieldsHash !== requestFingerprint(value.verification.fields)
         || value.verification.at > value.updatedAt || new Set(value.verification.overrides).size !== value.verification.overrides.length)
       || value.sourceConflicts && (new Set(value.sourceConflicts).size !== value.sourceConflicts.length || !value.verification)
-      || value.state === "verified" && (!value.verification || value.sourceConflicts?.length || value.review))
+      || ["verified", "ready"].includes(value.state) && (!value.verification || value.sourceConflicts?.length || value.review)
+      || value.score && (!value.verification || value.score.verificationHash !== requestFingerprint(value.verification)
+        || value.score.publishedVersion !== value.verification.publishedVersion || value.score.calculatedBy !== value.ownerId || value.score.at > value.updatedAt
+        || value.score.maximum !== value.score.reasons.reduce((sum, item) => sum + item.weight, 0)
+        || value.score.points !== value.score.reasons.reduce((sum, item) => sum + item.awarded, 0)
+        || value.score.threshold > value.score.maximum || value.score.eligible !== (value.score.points >= value.score.threshold)
+        || new Set(value.score.reasons.map(item => item.criterion)).size !== value.score.reasons.length
+        || value.score.reasons.some(item => item.awarded !== (item.reason === "matched" ? item.weight : 0)))
+      || value.state === "ready" && !value.score?.eligible || value.state === "verified" && value.score?.eligible)
       throw new CrmError("state_conflict", "来源候选与当前获权归属或原字段不一致");
     return value;
   }
   async readCandidate(planId: string, id: string, ownerId: string) {
     const rows = await this.tx.$queryRaw<CandidateRow[]>(sql`SELECT ${candidates} FROM crm_acquisition_candidates
       WHERE tenant_id=${this.tenantId} AND plan_id=${planId} AND id=${id} AND owner_id=${ownerId} FOR UPDATE`);
-    if (rows.length > 1) throw new CrmError("state_conflict", "来源候选不唯一"); return rows[0] && this.candidateValue(rows[0]);
+    if (rows.length > 1) throw new CrmError("state_conflict", "来源候选不唯一");
+    const value = rows[0] && this.candidateValue(rows[0]);
+    if (value?.score) await this.scoringBasis(value);
+    return value;
   }
   async listCandidates(planId: string, ownerId: string, query: z.infer<typeof CrmAcquisitionCandidateQuerySchema>) {
     const rows = await this.tx.$queryRaw<CandidateRow[]>(sql`SELECT ${candidates} FROM crm_acquisition_candidates
       WHERE tenant_id=${this.tenantId} AND plan_id=${planId} AND owner_id=${ownerId} ${query.state ? sql`AND state=${query.state}` : empty}
       ${query.before ? sql`AND (created_at<${new Date(query.before.createdAt)} OR created_at=${new Date(query.before.createdAt)} AND BINARY id<BINARY ${query.before.id})` : empty}
       ORDER BY created_at DESC,BINARY id DESC LIMIT ${query.limit + 1}`);
-    return rows.map(row => this.candidateValue(row));
+    const values = rows.map(row => this.candidateValue(row));
+    for (const value of values) if (value.score) await this.scoringBasis(value);
+    return values;
   }
   async external(serviceId: string, externalId: string) {
     const rows = await this.tx.$queryRaw<Array<{ id: string; planId: string; ownerId: string }>>`SELECT id,plan_id AS planId,owner_id AS ownerId
@@ -179,6 +196,21 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       || requestFingerprint(crmAcquisitionManualOverrides(report.input.fields, verification.fields)) !== requestFingerprint(verification.overrides))
       throw new CrmError("state_conflict", "候选核定未对应原来源报告");
     return report;
+  }
+  private async scoringBasis(candidate: CrmAcquisitionCandidate) {
+    const score = candidate.score, verification = candidate.verification;
+    if (!score || !verification) throw new CrmError("state_conflict", "评分缺少原核定依据");
+    await this.verificationBasis(candidate);
+    const rows = await this.tx.$queryRaw<Array<{ version: bigint | number; definitionHash: string; delegationHash: string; value: unknown }>>`
+      SELECT version,definition_hash AS definitionHash,delegation_hash AS delegationHash,value FROM crm_acquisition_publications
+      WHERE tenant_id=${this.tenantId} AND plan_id=${candidate.planId} AND version=${score.publishedVersion} FOR UPDATE`;
+    const publication = rows.length === 1 && this.publicationValue(candidate.planId, rows[0]);
+    const rule = publication && publication.definition.scoring;
+    if (!publication || publication.publishedBy !== candidate.ownerId || !rule || rule.version !== score.ruleVersion
+      || requestFingerprint(rule) !== score.ruleHash || score.at < publication.at || score.at < verification.at
+      || requestFingerprint(scoreCrmAcquisitionFields(rule, publication.definition.target, verification.fields)) !== requestFingerprint({
+        points: score.points, maximum: score.maximum, threshold: score.threshold, eligible: score.eligible, reasons: score.reasons }))
+      throw new CrmError("state_conflict", "原评分未对应冻结规则与已核定字段");
   }
   async insertReport(value: CrmAcquisitionReport) {
     if (await this.tx.$executeRaw`INSERT INTO crm_acquisition_reports (tenant_id,id,plan_id,owner_id,candidate_id,service_id,event_key,fingerprint,recorded_at,value)

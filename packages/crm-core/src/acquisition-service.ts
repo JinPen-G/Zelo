@@ -13,6 +13,7 @@ import { MysqlCrmRepository } from "./mysql";
 import type { CrmAcquisitionAction, CrmAcquisitionProof, createCrmAcquisitionAuthority } from "./acquisition-platform";
 import { MysqlCrmAcquisition, crmAcquisitionEventKey, crmAcquisitionExternalKey, crmAcquisitionReportFingerprint } from "./acquisition-mysql";
 import { assessCrmAcquisitionCandidate, assessCrmAcquisitionValues, crmAcquisitionManualOverrides, crmAcquisitionSourceConflicts } from "./acquisition-assessment";
+import { requireCrmAcquisitionScoring, scoreCrmAcquisitionFields } from "./acquisition-scoring";
 import type { CrmDuplicatePage, CrmDuplicateQuery } from "./duplicate-contracts";
 import { CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema, PublishCrmAcquisitionPlanSchema, ControlCrmAcquisitionPlanSchema,
   CrmAcquisitionPlanSchema, CrmAcquisitionPlanQuerySchema, CrmAcquisitionPlanPageSchema, CrmAcquisitionPlanDetailSchema,
@@ -21,6 +22,7 @@ import { CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema, PublishCr
   CrmAcquisitionReportQuerySchema, CrmAcquisitionReportPageSchema, CrmAcquisitionReportSchema, ReviewCrmAcquisitionCandidateSchema,
   CrmAcquisitionReceiptSchema, CrmAcquisitionReceiptLookupSchema, CrmAcquisitionIngressReceiptSchema, ReceiveCrmAcquisitionCandidateSchema,
   CrmAcquisitionVerificationSchema, VerifyCrmAcquisitionCandidateSchema, CrmAcquisitionDuplicateQuerySchema, CrmAcquisitionDuplicatePageSchema,
+  ScoreCrmAcquisitionCandidateSchema, CrmAcquisitionScoreSchema,
   CRM_ACQUISITION_SERVICE_FIELDS, type CrmAcquisitionPlan, type CrmAcquisitionDefinition, type CrmAcquisitionReportInput,
   type CrmAcquisitionCandidate, type CrmAcquisitionIngressReceipt, type CrmAcquisitionReceipt } from "./acquisition-contracts";
 
@@ -97,6 +99,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
     const permitted = (code: string) => hasEffectivePermission(proof.user.permissions, code);
     return { passiveApi: this.configured() ? "configured" as const : "unavailable" as const, activeDiscovery: "unavailable" as const,
       candidateVerification: proof.verificationAvailable,
+      candidateScoring: proof.scoringAvailable,
       duplicateReview: proof.verificationAvailable && Boolean(this.input.duplicates) && permitted("crm:data:deduplicate")
         && (permitted("crm:customer:read") || permitted("crm:lead:read")) };
   }
@@ -168,7 +171,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       const plan = await this.plan(store, planId, principal.subjectId), candidate = await this.candidate(store, planId, candidateId, principal.subjectId);
       this.revision(candidate, query.expectedRevision);
       const verification = candidate.verification;
-      if (!proof.verificationAvailable || !this.input.duplicates || plan.state === "archived" || candidate.state !== "verified"
+      if (!proof.verificationAvailable || !this.input.duplicates || plan.state === "archived" || !["verified", "ready"].includes(candidate.state)
         || !verification || verification.publishedVersion !== plan.publication?.version)
         throw new CrmError("state_conflict", "须在当前客群版本核定候选，并接入原业务查重");
       await store.verificationBasis(candidate);
@@ -191,6 +194,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
     for (const list of Object.values(value.target).filter(Array.isArray))
       if (new Set(list.map(item => item.normalize("NFKC").trim().toLocaleLowerCase("en-US"))).size !== list.length)
         throw new CrmError("state_conflict", "客群条件不能重复");
+    if (value.scoring) requireCrmAcquisitionScoring(value.scoring);
   }
   private revision(current: { revision: number }, expected: number) {
     if (current.revision !== expected || current.revision >= Number.MAX_SAFE_INTEGER) throw new CrmError("revision_conflict", "原获客修订已变化，请重新读取");
@@ -210,8 +214,9 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   }
   create(principal: CorePrincipal, input: unknown) {
     const command = CreateCrmAcquisitionPlanSchema.parse(input), fingerprint = requestFingerprint([principal.tenantId,principal.subjectId,"acquisition.create",command]);
-    return this.write(principal,"manage",command.operationId,fingerprint,async (store,tx) => {
+    return this.write(principal,"manage",command.operationId,fingerprint,async (store,tx,proof) => {
       const now = await databaseClock(tx); this.definition(command.definition, now);
+      if (command.definition.scoring && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定尚未提供规则评分");
       const value = CrmAcquisitionPlanSchema.parse({ id: this.id(), ownerId: principal.subjectId, revision: 1, state: "draft", draft: command.definition,
         draftHash: requestFingerprint(command.definition), publication: null, candidateCount: 0, reportCount: 0, createdAt: now.toISOString(), updatedAt: now.toISOString() });
       await store.insertPlan(value); await store.version("plan",value,"created",principal.subjectId,now);
@@ -220,10 +225,11 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   }
   save(principal: CorePrincipal, planId: string, input: unknown) {
     CrmIdSchema.parse(planId); const command = SaveCrmAcquisitionPlanSchema.parse(input), fingerprint = requestFingerprint([principal.tenantId,principal.subjectId,"acquisition.save",planId,command]);
-    return this.write(principal,"manage",command.operationId,fingerprint,async (store,tx) => {
+    return this.write(principal,"manage",command.operationId,fingerprint,async (store,tx,proof) => {
       const current = await this.plan(store,planId,principal.subjectId), now = await databaseClock(tx); this.revision(current,command.expectedRevision);
       if (!["draft","paused"].includes(current.state)) throw new CrmError("state_conflict", "已发布获客范围须先暂停，不能修改历史版本");
       this.definition(command.definition,now,current);
+      if (command.definition.scoring && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定尚未提供规则评分");
       const value = CrmAcquisitionPlanSchema.parse({ ...current, revision: current.revision + 1, draft: command.definition, draftHash: requestFingerprint(command.definition), updatedAt: now.toISOString() });
       await store.updatePlan(current,value); await store.version("plan",value,"saved",principal.subjectId,now,command.reason);
       return { operationId: command.operationId, planId, candidateId: null, revision: value.revision, action: "saved" };
@@ -236,6 +242,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       if (!this.configured() || !proof.delegationHash || !["draft","paused"].includes(current.state) || current.draftHash !== command.draftHash
         || current.publication && current.publication.version >= Number.MAX_SAFE_INTEGER) throw new CrmError("state_conflict", "当前来源、草稿或发布范围不可用");
       this.definition(current.draft,now,current);
+      if (current.draft.scoring && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定不可发布规则评分");
       if (current.candidateCount >= current.draft.candidateLimit || current.reportCount >= current.draft.reportLimit)
         throw new CrmError("state_conflict", "原累计获客额度已用完，须明确修订上限而不能重置计数");
       const publication = CrmAcquisitionPublicationSchema.parse({ planId, version: (current.publication?.version ?? 0) + 1, definition: current.draft,
@@ -261,10 +268,11 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   review(principal: CorePrincipal, planId: string, candidateId: string, input: unknown) {
     CrmIdSchema.parse(planId); CrmIdSchema.parse(candidateId);
     const command = ReviewCrmAcquisitionCandidateSchema.parse(input), fingerprint = requestFingerprint([principal.tenantId,principal.subjectId,"acquisition.review",planId,candidateId,command]);
-    return this.write(principal,"review",command.operationId,fingerprint,async (store,tx) => {
+    return this.write(principal,"review",command.operationId,fingerprint,async (store,tx,proof) => {
       const plan = await this.plan(store,planId,principal.subjectId), current = await this.candidate(store,planId,candidateId,principal.subjectId);
       this.revision(current,command.expectedRevision);
       if (plan.state === "archived") throw new CrmError("state_conflict", "归档计划的原候选只读");
+      if (current.score && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定不可修改已评分候选");
       const now = await databaseClock(tx), value = CrmAcquisitionCandidateSchema.parse({ ...current, revision: current.revision + 1,
         state: command.action === "exclude" ? "excluded" : "requires_review", review: { action: command.action, reason: command.reason, actorId: principal.subjectId, at: now.toISOString() }, updatedAt: now.toISOString() });
       await store.updateCandidate(current,value); await store.version("candidate",value,command.action,principal.subjectId,now,command.reason);
@@ -280,6 +288,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       this.revision(current, command.expectedRevision);
       if (!proof.verificationAvailable || plan.state === "archived" || !plan.publication || command.reportId !== current.latestReportId)
         throw new CrmError("state_conflict", "核定须使用当前本人候选的最新报告和原客群版本");
+      if (current.score && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定不可修改已评分候选");
       const report = await store.readReport(planId, candidateId, command.reportId, principal.subjectId);
       if (!report) throw new CrmError("state_conflict", "原来源报告尚不可核定");
       const assessment = assessCrmAcquisitionValues(plan.publication.definition, command.fields);
@@ -288,10 +297,32 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
         reportHash: crmAcquisitionReportFingerprint(principal.tenantId, report.source.serviceId, report.input), publishedVersion: plan.publication.version,
         fields: command.fields, fieldsHash: requestFingerprint(command.fields), overrides: crmAcquisitionManualOverrides(report.input.fields, command.fields),
         reason: command.reason, verifiedBy: principal.subjectId, at: now.toISOString() });
-      const value = CrmAcquisitionCandidateSchema.parse({ ...current, revision: current.revision + 1, state: "verified", review: null,
+      const { score: _oldScore, ...retained } = current;
+      const value = CrmAcquisitionCandidateSchema.parse({ ...retained, revision: current.revision + 1, state: "verified", review: null,
         verification, sourceConflicts: [], updatedAt: now.toISOString() });
       await store.updateCandidate(current, value); await store.version("candidate", value, "verified", principal.subjectId, now, command.reason);
       return { operationId: command.operationId, planId, candidateId, revision: value.revision, action: "verified" };
+    });
+  }
+  score(principal: CorePrincipal, planId: string, candidateId: string, input: unknown) {
+    CrmIdSchema.parse(planId); CrmIdSchema.parse(candidateId);
+    const command = ScoreCrmAcquisitionCandidateSchema.parse(input), fingerprint = requestFingerprint([principal.tenantId, principal.subjectId,
+      "acquisition.score", planId, candidateId, command]);
+    return this.write(principal, "score", command.operationId, fingerprint, async (store, tx, proof) => {
+      const plan = await this.plan(store, planId, principal.subjectId), current = await this.candidate(store, planId, candidateId, principal.subjectId);
+      this.revision(current, command.expectedRevision);
+      const verification = current.verification, publication = plan.publication, rule = publication?.definition.scoring;
+      if (!proof.scoringAvailable || plan.state === "archived" || !["verified", "ready"].includes(current.state)
+        || !verification || !publication || !rule || verification.publishedVersion !== publication.version)
+        throw new CrmError("state_conflict", "须按当前已发布规则和已核定字段计算评分");
+      await store.verificationBasis(current);
+      const now = await databaseClock(tx), score = CrmAcquisitionScoreSchema.parse({ ...scoreCrmAcquisitionFields(rule, publication.definition.target, verification.fields),
+        publishedVersion: publication.version, ruleVersion: rule.version, ruleHash: requestFingerprint(rule), verificationHash: requestFingerprint(verification),
+        calculatedBy: principal.subjectId, at: now.toISOString() });
+      const value = CrmAcquisitionCandidateSchema.parse({ ...current, revision: current.revision + 1, score,
+        state: score.eligible ? "ready" : "verified", updatedAt: now.toISOString() });
+      await store.updateCandidate(current, value); await store.version("candidate", value, "scored", principal.subjectId, now);
+      return { operationId: command.operationId, planId, candidateId, revision: value.revision, action: "scored" };
     });
   }
   receipt(principal: CorePrincipal, operationId: string) {
@@ -319,6 +350,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
           || publication.delegationHash !== proof.delegationHash || Date.parse(publication.definition.expiresAt) <= now.getTime()
           || current.reportCount >= publication.definition.reportLimit || current.revision >= Number.MAX_SAFE_INTEGER)
           throw new CrmError("state_conflict", "原获客版本、委托、期限或额度已停止，须明确重新发布未来接入");
+        if (publication.definition.scoring && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定不可接纳带规则评分的版本");
         if (new Date(report.observedAt).toISOString() !== report.observedAt || Date.parse(report.observedAt) > now.getTime()
           || Date.parse(report.observedAt) < Date.parse(publication.at) || Object.values(report.fields).some(field => field
             && (new Date(field.obtainedAt).toISOString() !== field.obtainedAt || Date.parse(field.obtainedAt) > Date.parse(report.observedAt))))
@@ -339,11 +371,15 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
           if (previous.reportCount >= 100 || previous.revision >= Number.MAX_SAFE_INTEGER) throw new CrmError("state_conflict", "该来源候选的原报告容量或修订已达上限");
           const assessment = assessCrmAcquisitionCandidate(publication.definition,report.fields);
           if (previous.verification && !proof.verificationAvailable) throw new CrmError("denied", "当前绑定不可修改已核定候选");
+          if (previous.score && !proof.scoringAvailable) throw new CrmError("denied", "当前绑定不可修改已评分候选");
           const basis = previous.verification ? await store.verificationBasis(previous) : undefined;
           // 已出现的来源差异须明确重新核定；后续来源改回旧值也不能自动解除待核。
           const sourceConflicts = basis ? [...new Set([...(previous.sourceConflicts ?? []), ...crmAcquisitionSourceConflicts(basis.input.fields, report.fields)])] : [];
           const state = previous.review ? previous.state : previous.verification
-            ? sourceConflicts.length || previous.verification.publishedVersion !== publication.version ? "requires_review" : "verified"
+            ? sourceConflicts.length || previous.verification.publishedVersion !== publication.version ? "requires_review"
+              : previous.score?.eligible && previous.score.publishedVersion === publication.version
+                && previous.score.verificationHash === requestFingerprint(previous.verification)
+                && publication.definition.scoring && previous.score.ruleHash === requestFingerprint(publication.definition.scoring) ? "ready" : "verified"
             : assessment.match === "excluded" ? "excluded" : "needs_verification";
           candidate = CrmAcquisitionCandidateSchema.parse({ ...previous,revision:previous.revision+1,latestReportId:reportId,assessment,
             state, ...(basis ? { sourceConflicts } : {}), reportCount:previous.reportCount+1,updatedAt:now.toISOString() });

@@ -12,9 +12,16 @@ export const CrmAcquisitionTargetSchema = z.object({
   kind: z.enum(["organization", "person", "either"]), industries: terms, regions: terms, sizes: terms,
   needTerms: terms, contactRoles: terms, excludeTerms: terms
 }).strict();
+export const CRM_ACQUISITION_SCORE_CRITERIA = ["verified_identity", "verified_need", "contact_point", "named_contact", "industry_match",
+  "region_match", "size_match", "need_match", "role_match"] as const;
+export const CrmAcquisitionScoringSchema = z.object({ version: z.literal(1), threshold: z.number().int().min(1).max(100),
+  rules: z.array(z.object({ criterion: z.enum(CRM_ACQUISITION_SCORE_CRITERIA), weight: z.number().int().min(1).max(100) }).strict()).min(1).max(9)
+}).strict();
+export type CrmAcquisitionScoring = z.infer<typeof CrmAcquisitionScoringSchema>;
 export const CrmAcquisitionDefinitionSchema = z.object({
   name: plain(100), source: z.literal("service_api"), target: CrmAcquisitionTargetSchema,
-  candidateLimit: z.number().int().min(1).max(1000), reportLimit: z.number().int().min(1).max(5000), expiresAt: at
+  candidateLimit: z.number().int().min(1).max(1000), reportLimit: z.number().int().min(1).max(5000), expiresAt: at,
+  scoring: CrmAcquisitionScoringSchema.optional()
 }).strict();
 export type CrmAcquisitionDefinition = z.infer<typeof CrmAcquisitionDefinitionSchema>;
 export const CrmAcquisitionPlanStateSchema = z.enum(["draft", "published", "running", "paused", "completed", "archived"]);
@@ -39,7 +46,8 @@ export const CrmAcquisitionCursorSchema = z.object({ id: CrmIdSchema, createdAt:
 export const CrmAcquisitionPlanQuerySchema = z.object({ state: CrmAcquisitionPlanStateSchema.optional(),
   before: CrmAcquisitionCursorSchema.optional(), limit: z.number().int().min(1).max(30).default(20) }).strict();
 export const CrmAcquisitionAvailabilitySchema = z.object({ passiveApi: z.enum(["configured", "unavailable"]),
-  activeDiscovery: z.literal("unavailable"), candidateVerification: z.boolean().default(false), duplicateReview: z.boolean().default(false) }).strict();
+  activeDiscovery: z.literal("unavailable"), candidateVerification: z.boolean().default(false), duplicateReview: z.boolean().default(false),
+  candidateScoring: z.boolean().default(false) }).strict();
 export const CrmAcquisitionPlanPageSchema = z.object({ rows: z.array(CrmAcquisitionPlanSchema).max(30),
   next: CrmAcquisitionCursorSchema.nullable(), availability: CrmAcquisitionAvailabilitySchema }).strict();
 export const CrmAcquisitionPlanDetailSchema = z.object({ plan: CrmAcquisitionPlanSchema, availability: CrmAcquisitionAvailabilitySchema }).strict();
@@ -69,6 +77,14 @@ export const CrmAcquisitionVerificationSchema = z.object({ reportId: CrmIdSchema
   overrides: z.array(fieldName).max(CRM_ACQUISITION_VALUE_FIELDS.length), reason: plain(240), verifiedBy: CrmMemberIdSchema, at }).strict();
 export type CrmAcquisitionVerification = z.infer<typeof CrmAcquisitionVerificationSchema>;
 export const VerifyCrmAcquisitionCandidateSchema = command.extend({ reportId: CrmIdSchema, fields: CrmAcquisitionVerifiedFieldsSchema }).strict();
+export const ScoreCrmAcquisitionCandidateSchema = original.extend({ expectedRevision: CrmRevisionSchema }).strict();
+export const CrmAcquisitionScoreSchema = z.object({ publishedVersion: CrmRevisionSchema, ruleVersion: z.literal(1), ruleHash: hash,
+  verificationHash: hash, points: z.number().int().min(0).max(100), maximum: z.number().int().min(1).max(100),
+  threshold: z.number().int().min(1).max(100), eligible: z.boolean(),
+  reasons: z.array(z.object({ criterion: z.enum(CRM_ACQUISITION_SCORE_CRITERIA), weight: z.number().int().min(1).max(100),
+    awarded: z.number().int().min(0).max(100), reason: z.enum(["matched", "missing", "no_target_terms", "outside_target"]) }).strict()).min(1).max(9),
+  calculatedBy: CrmMemberIdSchema, at }).strict();
+export type CrmAcquisitionScore = z.infer<typeof CrmAcquisitionScoreSchema>;
 export const ReceiveCrmAcquisitionCandidateSchema = z.object({
   planId: CrmIdSchema, publishedVersion: CrmRevisionSchema, sourceEventId: plain(191), externalId: plain(191), observedAt: at,
   fields: CrmAcquisitionFieldsSchema
@@ -78,7 +94,7 @@ export const CrmAcquisitionAssessmentSchema = z.object({ match: z.enum(["matched
   reasons: z.array(z.object({ field: z.enum(["kind", "industry", "region", "size", "demand", "contactRole", "exclusion"]),
     reason: z.enum(["missing", "outside_target", "excluded_term"]) }).strict()).max(8) }).strict();
 export type CrmAcquisitionAssessment = z.infer<typeof CrmAcquisitionAssessmentSchema>;
-export const CrmAcquisitionCandidateStateSchema = z.enum(["needs_verification", "excluded", "requires_review", "verified"]);
+export const CrmAcquisitionCandidateStateSchema = z.enum(["needs_verification", "excluded", "requires_review", "verified", "ready"]);
 export const CrmAcquisitionCandidateSchema = z.object({
   id: CrmIdSchema, ownerId: CrmMemberIdSchema, planId: CrmIdSchema, publishedVersion: CrmRevisionSchema,
   revision: CrmRevisionSchema, state: CrmAcquisitionCandidateStateSchema, externalId: plain(191),
@@ -87,6 +103,7 @@ export const CrmAcquisitionCandidateSchema = z.object({
   assessment: CrmAcquisitionAssessmentSchema, reportCount: z.number().int().min(1).max(100),
   review: z.object({ action: z.enum(["exclude", "hold"]), reason: plain(240), actorId: CrmMemberIdSchema, at }).strict().nullable(),
   verification: CrmAcquisitionVerificationSchema.optional(), sourceConflicts: z.array(fieldName).max(CRM_ACQUISITION_VALUE_FIELDS.length).optional(),
+  score: CrmAcquisitionScoreSchema.optional(),
   createdAt: at, updatedAt: at
 }).strict();
 export type CrmAcquisitionCandidate = z.infer<typeof CrmAcquisitionCandidateSchema>;
@@ -112,7 +129,7 @@ export const CrmAcquisitionDuplicatePageSchema = z.object({ candidateId: CrmIdSc
   verificationHash: hash, page: CrmDuplicatePageSchema }).strict();
 export const CrmAcquisitionReceiptSchema = z.object({ operationId: CrmIdSchema, planId: CrmIdSchema,
   candidateId: CrmIdSchema.nullable(), revision: CrmRevisionSchema,
-  action: z.enum(["created", "saved", "published", "paused", "completed", "archived", "excluded", "held", "verified"]) }).strict();
+  action: z.enum(["created", "saved", "published", "paused", "completed", "archived", "excluded", "held", "verified", "scored"]) }).strict();
 export type CrmAcquisitionReceipt = z.infer<typeof CrmAcquisitionReceiptSchema>;
 export const CrmAcquisitionReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmAcquisitionReceiptSchema }).strict(),
@@ -125,6 +142,7 @@ export const CRM_ACQUISITION_PERMISSIONS = [
   { resource: "acquisition", action: "receive", name: "委托原服务在选定计划内接纳来源候选" },
   { resource: "acquisition", action: "review", name: "将本人来源候选排除或交人工核实" },
   { resource: "acquisition", action: "verify", name: "按原报告核定本人候选资料，保留人工修正依据" },
+  { resource: "acquisition", action: "score", name: "按已发布规则计算本人已核定候选，评分不授联系许可" },
   { resource: "acquisition", action: "control", name: "暂停、完成或归档本人获客计划" }
 ] as const;
 export const CRM_ACQUISITION_SERVICE_FIELDS = ["publishedVersion", "sourceEventId", "externalId", "observedAt",
