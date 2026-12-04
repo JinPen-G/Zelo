@@ -899,7 +899,7 @@ jobs:
             session = '/session/' + browser.sessionId;
             stage = 'tenant-login'; await driver(session + '/url', { url: origin + '/login' });
             await fill('#tenantCode', 'public-agent'); await fill('#account', 'admin'); await fill('#password', admin.password); await click('进入工作台');
-            await waitFor(() => dom('return location.pathname === "/"'), '登录完成'); await click('Agent工作台');
+            await waitFor(() => dom('return location.pathname === "/work"'), '登录完成'); await text('我的工作'); await click('Agent工作台');
             await text('公共能力：文本能力校验');
             stage = 'lost-response-same-key'; await click('新对话'); await text('原操作结果待核对');
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
