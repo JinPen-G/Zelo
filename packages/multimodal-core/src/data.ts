@@ -6,18 +6,20 @@ import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import { mysqlStructureFromMigrations, readMysqlPhysicalData } from "@rental-os/platform-core-host";
 import type { CoreRemovalAssessment } from "@rental-os/core-contracts";
 import type { MultimodalSqlTransaction } from "./mysql";
-import { Id, MULTIMODAL_DATA_VERSION } from "./contracts";
-import { MULTIMODAL_MIGRATION } from "./manifest";
+import { PlatformId, MULTIMODAL_DATA_VERSION } from "./contracts";
+import { MULTIMODAL_MIGRATIONS } from "./manifest";
 export function multimodalStructure() {
-  const bytes = readFileSync(resolve(__dirname, "..", MULTIMODAL_MIGRATION.file));
-  if (createHash("sha256").update(bytes).digest("hex") !== MULTIMODAL_MIGRATION.sha256) throw new Error("多式联运迁移原文摘要不符");
-  return mysqlStructureFromMigrations([bytes.toString("utf8")]);
+  return mysqlStructureFromMigrations(MULTIMODAL_MIGRATIONS.map(migration => {
+    const bytes = readFileSync(resolve(__dirname, "..", migration.file));
+    if (createHash("sha256").update(bytes).digest("hex") !== migration.sha256) throw new Error("多式联运迁移原文摘要不符");
+    return bytes.toString("utf8");
+  }));
 }
 export function readMultimodalPhysicalData(database: Pick<MultimodalSqlTransaction, "$queryRaw">) {
   return readMysqlPhysicalData(database, multimodalStructure(), MULTIMODAL_DATA_VERSION);
 }
 export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransaction, "$queryRaw">, tenantId?: string): Promise<CoreRemovalAssessment> {
-  if (tenantId !== undefined) Id.parse(tenantId);
+  if (tenantId !== undefined) PlatformId.parse(tenantId);
   if (!await readMultimodalPhysicalData(database)) return { blockers: [{ kind: "unknown", code: "multimodal_data_unavailable", message: "实际企业数据结构尚未核定" }] };
   const rows = await database.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT COUNT(*) AS total FROM multimodal_enterprises
     ${tenantId === undefined ? empty : sql`WHERE tenant_id=${tenantId}`}`);

@@ -1,6 +1,6 @@
 /** MySQL私有仓储只访问multimodal表；原宿主先锁主体与授权，再锁本Core租户，提交前复权。 */
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
-import { EnterpriseSchema, MultimodalError, type Enterprise, type EnterpriseQuery } from "./contracts";
+import { EnterpriseSchema, EnterpriseMemberSchema, MultimodalError, type Enterprise, type EnterpriseMember, type EnterpriseQuery } from "./contracts";
 import type { EnterpriseAccess, EnterpriseExecution, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "./service";
 
 export interface MultimodalSqlTransaction {
@@ -56,6 +56,26 @@ class MysqlEnterpriseRepository implements EnterpriseRepository {
       WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND user_id=${userId} AND active=TRUE`;
     return rows.length === 1;
   }
+  async members(enterpriseId: string) {
+    const rows = await this.tx.$queryRaw<Array<Omit<EnterpriseMember, "active" | "revision" | "updatedAt"> & {
+      active: boolean | number; revision: number | bigint; updatedAt: Date | null }>>`
+      SELECT enterprise_id AS enterpriseId,user_id AS userId,role,active,evidence,revision,updated_at AS updatedAt
+      FROM multimodal_enterprise_members WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ORDER BY user_id`;
+    return rows.map(row => EnterpriseMemberSchema.parse({ ...row, active: row.active === true || row.active === 1,
+      revision: Number(row.revision), updatedAt: row.updatedAt?.toISOString() ?? null }));
+  }
+  async setMember(value: EnterpriseMember, expectedRevision: number) {
+    this.write();
+    if (!expectedRevision) {
+      await this.tx.$executeRaw`INSERT INTO multimodal_enterprise_members (tenant_id,enterprise_id,user_id,role,active,evidence,revision,updated_at)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.userId},${value.role},${value.active},${value.evidence},${value.revision},${new Date(value.updatedAt!)})`;
+    } else {
+      const changed = await this.tx.$executeRaw`UPDATE multimodal_enterprise_members SET role=${value.role},active=${value.active},evidence=${value.evidence},
+        revision=${value.revision},updated_at=${new Date(value.updatedAt!)} WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId}
+        AND user_id=${value.userId} AND revision=${expectedRevision}`;
+      if (changed !== 1) throw new MultimodalError("revision_conflict", "成员关系已变化");
+    }
+  }
   async insert(value: Enterprise) {
     this.write(); this.own(value);
     await this.tx.$executeRaw`INSERT INTO multimodal_enterprises
@@ -80,17 +100,19 @@ class MysqlEnterpriseRepository implements EnterpriseRepository {
       VALUES (${this.tenantId},${enterpriseId},${userId},'administrator',TRUE,${evidence})`;
   }
   async receipt(operationId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown }>>`
-      SELECT actor_id AS actorId,fingerprint,result FROM multimodal_operations
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown; memberResult: unknown }>>`
+      SELECT actor_id AS actorId,fingerprint,result,member_result AS memberResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
     const enterprise = EnterpriseSchema.parse(rows[0].result); this.own(enterprise);
-    return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, enterprise };
+    return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, enterprise,
+      ...(rows[0].memberResult !== null ? { member: EnterpriseMemberSchema.parse(rows[0].memberResult) } : {}) };
   }
   async saveReceipt(receipt: StoredReceipt) {
     this.write(); this.own(receipt.enterprise);
-    await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
-      VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterprise.id},${JSON.stringify(receipt.enterprise)})`;
+    await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,member_result)
+      VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterprise.id},${JSON.stringify(receipt.enterprise)},
+        ${receipt.member ? JSON.stringify(receipt.member) : null})`;
     await this.audit(receipt);
   }
 }

@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { CoreHttpContributionSchema } from "@rental-os/core-contracts";
 import { ActivateEnterprise, EnterprisePage, EnterpriseQuery, EnterpriseSchema, Id, MULTIMODAL_CORE_ID,
-  MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise } from "./contracts";
+  MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise,
+  EnterpriseMembers, SetEnterpriseMember } from "./contracts";
 const params = z.object({ enterpriseId: Id }).strict();
 const business = { purpose: "business", startsNewBusiness: false } as const;
 export const MULTIMODAL_HTTP = {
@@ -19,7 +20,11 @@ export const MULTIMODAL_HTTP = {
   activate: { ...business, method: "POST", path: "enterprises/:enterpriseId/activate", permission: "onboarding:activate", startsNewBusiness: true,
     summary: "核原账号授权后开通企业成员关系", params, body: ActivateEnterprise, response: ReceiptSchema },
   availability: { ...business, method: "POST", path: "enterprises/:enterpriseId/availability", permission: "onboarding:suspend",
-    summary: "停用或恢复企业新增业务，保留原责任与记录", params, body: SetEnterpriseAvailability, response: ReceiptSchema }
+    summary: "停用或恢复企业新增业务，保留原责任与记录", params, body: SetEnterpriseAvailability, response: ReceiptSchema },
+  members: { ...business, method: "GET", path: "enterprises/:enterpriseId/members", permission: "members:read",
+    summary: "读取获权企业成员及原委托依据", params, response: EnterpriseMembers },
+  setMember: { ...business, method: "POST", path: "enterprises/:enterpriseId/members", permission: "members:manage",
+    summary: "按当前公共授权办理企业成员角色及撤销，保留历史", params, body: SetEnterpriseMember, response: ReceiptSchema }
 } as const;
 export function createMultimodalHttpContribution() {
   return CoreHttpContributionSchema.parse({ coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,

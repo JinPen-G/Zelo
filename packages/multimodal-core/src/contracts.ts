@@ -3,9 +3,11 @@ import { z } from "zod";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.0";
+export const MULTIMODAL_DATA_VERSION = "0.1.1";
 export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.0", maxExclusive: "0.2.0" } as const;
 export const Id = z.string().uuid();
+/** 公共主体标识为不透明字符串；组织等原标识不保证是UUID。 */
+export const PlatformId = z.string().min(1).max(191);
 export const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const EnterpriseState = z.enum(["submitted", "approved", "rejected", "active", "suspended"]);
 export const EnterpriseFields = z.object({
@@ -16,10 +18,10 @@ export const EnterpriseFields = z.object({
   evidence: z.string().trim().min(1).max(2000)
 }).strict();
 export const EnterpriseSchema = EnterpriseFields.extend({
-  id: Id, tenantId: Id, createdBy: Id, organizationId: Id.nullable(),
+  id: Id, tenantId: PlatformId, createdBy: PlatformId, organizationId: PlatformId.nullable(),
   state: EnterpriseState, revision: Revision, reviewNote: z.string().max(2000).nullable(),
-  reviewedBy: Id.nullable(), reviewedAt: z.string().datetime().nullable(),
-  administratorId: Id.nullable(), createdAt: z.string().datetime(), updatedAt: z.string().datetime()
+  reviewedBy: PlatformId.nullable(), reviewedAt: z.string().datetime().nullable(),
+  administratorId: PlatformId.nullable(), createdAt: z.string().datetime(), updatedAt: z.string().datetime()
 }).strict();
 export type Enterprise = z.infer<typeof EnterpriseSchema>;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
@@ -27,7 +29,7 @@ export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Re
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
   decision: z.enum(["approve", "reject"]), note: z.string().trim().min(1).max(2000) }).strict();
 export const ActivateEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
-  administratorId: Id, evidence: z.string().trim().min(1).max(2000) }).strict();
+  administratorId: PlatformId, evidence: z.string().trim().min(1).max(2000) }).strict();
 export const SetEnterpriseAvailability = z.object({ operationId: Id, expectedRevision: Revision,
   enabled: z.boolean(), reason: z.string().trim().min(1).max(2000) }).strict();
 export const EnterpriseQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0),
@@ -35,13 +37,22 @@ export const EnterpriseQuery = z.object({ offset: z.number().int().min(0).max(10
   search: z.string().trim().max(160).optional() }).strict();
 export type EnterpriseQuery = z.infer<typeof EnterpriseQuery>;
 export const EnterprisePage = z.object({ rows: z.array(EnterpriseSchema), total: z.number().int().min(0) }).strict();
-export const ReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema }).strict();
+export const MemberRole = z.enum(["administrator", "business", "dispatch", "operations", "finance"]);
+export const EnterpriseMemberSchema = z.object({ enterpriseId: Id, userId: PlatformId, role: MemberRole,
+  active: z.boolean(), evidence: z.string().min(1).max(2000), revision: Revision,
+  updatedAt: z.string().datetime().nullable() }).strict();
+export type EnterpriseMember = z.infer<typeof EnterpriseMemberSchema>;
+export const SetEnterpriseMember = z.object({ operationId: Id, userId: PlatformId, role: MemberRole, active: z.boolean(),
+  evidence: z.string().trim().min(1).max(2000), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
+export const EnterpriseMembers = z.array(EnterpriseMemberSchema);
+export const ReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, member: EnterpriseMemberSchema.optional() }).strict();
 export type Receipt = z.infer<typeof ReceiptSchema>;
 export const ReceiptLookup = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: ReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
-export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend";
+export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
+  | "members:read" | "members:manage";
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }
 }

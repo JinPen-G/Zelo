@@ -8,6 +8,7 @@ import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { useEnterpriseOperation } from "./operations";
+import { EnterpriseMembersPage } from "./members";
 const states = { submitted: "待审核", approved: "审核通过，待账号开通", rejected: "审核未通过", active: "已开通", suspended: "已停用新增业务" };
 const page = (pageId: string, enterpriseId?: string) => ({ coreId: MULTIMODAL_CORE_ID, pageId, ...(enterpriseId ? { params: { enterpriseId } } : {}) });
 const permissions = (value: string) => { const [resource, action] = value.split(":"); return [{ resource, action }]; };
@@ -50,6 +51,7 @@ function EnterpriseDetailPage() {
   const value = query.data;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回企业列表", slot: "navigation", to: page("enterprises") }];
   if (value && !query.error && !query.isFetching) {
+    if (["active", "suspended"].includes(value.state)) actions.push({ id: "members", kind: "navigate", label: "企业成员", permissions: permissions("members:read"), to: page("members", id) });
     if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "审核企业资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
     if (value.state === "rejected" && value.createdBy === session.data?.subjectId) actions.push({ id: "resubmit", kind: "navigate", label: "补充资料并重提", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("resubmit", id) });
     if (value.state === "approved") actions.push({ id: "activate", kind: "navigate", label: "核对账号并开通", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });
@@ -148,6 +150,7 @@ export function createMultimodalAdmin(): CoreAdminContribution<ComponentType> {
     { id: "enterprises", path: "/enterprises", title: "企业入驻", menu: {}, permissions: permissions("enterprise:read"), component: EnterprisesPage },
     { id: "setup", path: "/setup", title: "多式联运设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: SetupPage },
     { id: "detail", path: "/enterprises/:enterpriseId", title: "企业资料", parent: "enterprises", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },
+    { id: "members", path: "/enterprises/:enterpriseId/members", title: "企业成员", parent: "enterprises", permissions: [...permissions("enterprise:read"), ...permissions("members:read")], component: EnterpriseMembersPage },
     ...(["submit", "resubmit", "review", "activate", "availability"] as const).map(kind => ({ id: kind,
       path: kind === "submit" ? "/enterprises/new" : `/enterprises/:enterpriseId/${kind}`,
       title: { submit: "登记企业申请", resubmit: "补充企业申请", review: "审核企业资料", activate: "开通企业", availability: "企业新增业务管理" }[kind], parent: "enterprises",
