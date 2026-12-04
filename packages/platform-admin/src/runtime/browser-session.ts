@@ -86,17 +86,17 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
   }
   /** 仅固定同源联邦入口可交原Auth回执；不接受页面提供的token或任意登录URL。
    * 原request在epoch变化时先丢响应，此处保留成功回执以撤销迟到孤儿，绝不写入新身份。 */
-  function federationLogin(path: "/auth/federation/exchange" | "/auth/federation/recovery", input: unknown, signal?: AbortSignal) {
+  function federationLogin(path: string, input: unknown, signal?: AbortSignal, tenantCode?: string) {
     if (disposed || !federation) return Promise.reject(new Error("federation_not_enabled"));
     if (signal?.aborted) return Promise.reject(new DOMException("联邦操作已取消", "AbortError"));
     const api = new URL(baseURL, window.location.href);
     if (api.origin !== window.location.origin || api.username || api.password || api.search || api.hash
       || api.pathname.replace(/\/$/u, "") !== "/api") return Promise.reject(new Error("federation_requires_same_origin_api"));
-    if (federatedAttempt) return federatedAttempt;
+    if (federatedAttempt) return Promise.reject(new Error("federation_already_pending"));
     const epoch = queries.currentSessionEpoch(), access = token(), refresh = refreshToken();
     const pending = (async () => {
       // 不绑定会话AbortSignal：退出仍须接收可得的原响应并撤销它；网络失应答保持unknown。
-      const response = await transport.http.request<{ data: PlatformLoginResponse }>({ url: `${api.href.replace(/\/$/u, "")}${path}`,
+      const response = await transport.http.request<{ data: PlatformLoginResponse }>({ url: path,
         method: "post", data: input, withCredentials: true, signal: new AbortController().signal,
         ...({ _authRetry: true } as object) });
       const result = response.data.data;
@@ -104,7 +104,8 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
         if (typeof result?.refreshToken === "string" && result.refreshToken) await transport.revokeSession(result.refreshToken);
         throw new DOMException("联邦响应已失效，原会话未采用此身份", "AbortError");
       }
-      if (!result?.accessToken || !result.refreshToken || !result.user || !result.tenant) {
+      if (!result?.accessToken || !result.refreshToken || !result.user || !result.tenant
+        || tenantCode && result.tenant.tenantCode !== tenantCode) {
         if (typeof result?.refreshToken === "string" && result.refreshToken) await transport.revokeSession(result.refreshToken);
         throw new Error("federation_session_response_invalid");
       }
@@ -128,7 +129,11 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
   return { apiBaseURL: baseURL, runtime, ...queries, getSnapshot: () => state, subscribe: runtime.subscribe,
     bootstrap, login, changePassword, signOut, invalidateBusinessScope,
     federation: federation ? {
-      exchange: (signal?: AbortSignal) => federationLogin("/auth/federation/exchange", {}, signal),
+      exchange: (signal?: AbortSignal, tenantCode?: string) => {
+        if (tenantCode !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(tenantCode)) return Promise.reject(new Error("federation_tenant_invalid"));
+        const code = tenantCode?.toLowerCase();
+        return federationLogin(code ? `/auth/federation/tenant/${encodeURIComponent(code)}/exchange` : "/auth/federation/exchange", {}, signal, code);
+      },
       recover: (input: LoginRequest, signal?: AbortSignal) => federationLogin("/auth/federation/recovery", input, signal)
     } : undefined,
     dispose() { disposed = true; window.removeEventListener("storage", stored); queries.clearSessionQueryCache(); listeners.clear(); } };

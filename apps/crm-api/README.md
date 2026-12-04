@@ -1,5 +1,7 @@
 # CRM API 宿主
 
+同仓双Core入口可通过 `FEDERATION_PUBLIC_ORIGIN` 静态选装[租户第三方与企业登录](../../packages/platform-server/src/modules/federation/README.md)。同一个Rental认证仓储安装唯一联邦会话参加者，协议入口沿原精确路由、Guard和请求生命周期。浏览器使用同源 `/api`，生产须配置实际HTTPS origin；开发入口只允许其原loopback Web origin。未提供该选项时维持原关闭行为；它不自动选装服务身份或Webhook。
+
 源码已与底座及两个 Core 纳入同一个 Zelo workspace。日常使用根 `dev:prepare` / `dev:api`，沿本树生成 Client、完整包校验和原 Auth/Guard/请求生命周期；不再依赖其他仓或 output 中的源码快照。生产入口及固定包校验保持。
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。

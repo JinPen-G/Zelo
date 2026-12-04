@@ -38,7 +38,8 @@ export class FederationApplication {
     externalRevocation: "next_idp_login_or_absolute_expiry", localRecovery: "registered_maintainer_with_password_and_audit" };
   constructor(private readonly database: FederationDatabase, private readonly management: ServiceIdentityManagement<FederationTransaction>,
     private readonly principals: PlatformPrincipalAuthority<FederationTransaction>, private readonly secrets: SecretBox,
-    private readonly protocols: FederationProtocols) {}
+    private readonly protocols: FederationProtocols,
+    private readonly sessions: FederationSessionAuthority = new FederationSessionAuthority()) {}
   /** 止损可撤销发起者自己的联邦会话。复权在精确撤销提交前，避免末次检查把已授权撤销整体回滚。 */
   private withRevocation<T>(work: (tx: FederationTransaction, user: SystemUserRow, revalidate: () => Promise<void>) => Promise<T>): Promise<T> {
     return this.database.$transaction(async tx => {
@@ -201,6 +202,18 @@ export class FederationApplication {
         accessExpiresAt: identity.accessSession.expiresAt, workspaceId: identity.accessSession.workspaceId ?? null } };
     }, providerId);
   }
+  async memberProviders() {
+    return this.database.$transaction(async tx => {
+      const principal = this.principals.current(), lease = await this.principals.lock(tx, principal, principal.tenantId);
+      if (lease.user.isSaasAdmin) throw new ForbiddenException("仅租户成员可以绑定外部身份");
+      const items = await tx.$queryRaw<Array<{ id: string; name: string; protocol: FederationProtocol }>>`
+        SELECT p.id,p.name,p.protocol FROM federation_providers p JOIN federation_provider_versions v
+        ON v.tenantId=p.tenantId AND v.providerId=p.id AND v.version=p.version
+        WHERE p.tenantId=${principal.tenantId} AND p.enabled=TRUE AND v.metadataExpiresAt>UTC_TIMESTAMP(3) ORDER BY p.id LIMIT 14`;
+      await lease.revalidate();
+      return { items };
+    });
+  }
   private async start(authorize: (tx: FederationTransaction) => Promise<{ tenantId: string; bind: PrivateFlow["bind"] }>, providerId: string,
     loginKind?: "social" | "enterprise") {
     const id = randomUUID(), state = `${id}.${randomBytes(24).toString("base64url")}`, browser = randomBytes(32).toString("base64url");
@@ -270,7 +283,7 @@ export class FederationApplication {
         if (bind.accessExpiresAt <= now.getTime() / 1000) throw new UnauthorizedException("原绑定会话已到期");
         const sessions = await tx.authSession.findFirst({ where: { id: bind.sessionId, userId: bind.userId, audience: "operator", revokedAt: null, expiresAt: { gt: now } } });
         if (!sessions || sessions.currentWorkspaceId !== bind.workspaceId) throw new UnauthorizedException("原绑定会话已撤销或切换");
-        await new FederationSessionAuthority().assertSession(tx, sessions);
+        await this.sessions.assertSession(tx, sessions);
         await assertFederationMember(tx, tenantId, bind.userId);
         if (binding && binding.userId !== bind.userId) throw new ConflictException("外部稳定身份已绑定其他成员");
         if (binding && (!binding.enabled || binding.revokedAt)) throw new ForbiddenException("原绑定已撤销，请管理员核实后明确恢复");

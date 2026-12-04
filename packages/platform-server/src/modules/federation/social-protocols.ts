@@ -1,6 +1,7 @@
 /** 四种固定社交提供方的协议适配。仅交换授权码并投影稳定身份；不保存外部token、邮箱或角色。
  * OIDC校验沿openid-client，OAuth仅访问下列固定官方端点；不接受租户自定义主机。 */
 import { createPrivateKey, sign } from "node:crypto";
+import { isIP } from "node:net";
 import * as oidc from "openid-client";
 import { FederationStableIdentitySchema, type FederationProviderDefinition, type FederationSocialProvider } from "@rental-os/core-contracts/federation";
 import type { SecretBox } from "../../common/secret-box";
@@ -34,6 +35,9 @@ export class FederationSocialProtocols {
       issuer: input.protocol === "wechat" ? `${endpoints.wechat.authorization}?appid=${encodeURIComponent(input.clientId)}` : endpoints[input.protocol].issuer };
     let credentials: Record<string, string>;
     if (input.protocol === "apple") {
+      const callbackOrigin = new URL(this.origin);
+      if (callbackOrigin.protocol !== "https:" || isIP(callbackOrigin.hostname.replace(/^\[|\]$/g, ""))
+        || callbackOrigin.hostname === "localhost") throw new Error("apple_requires_public_https_callback");
       const key = createPrivateKey(input.privateKey);
       if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") throw new Error("apple_key_invalid");
       configuration.teamId = input.teamId; configuration.keyId = input.keyId;

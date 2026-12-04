@@ -4,7 +4,7 @@ import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformAuthenticationRepository } from "@rental-os/platform-server/authentication";
-import type { PlatformAuthDataStore } from "@rental-os/platform-server/auth-store";
+import type { PlatformAuthDataStore, PlatformAuthSessionExtension } from "@rental-os/platform-server/auth-store";
 import { hashPassword } from "@rental-os/platform-server/password";
 import type { RentalAuthenticationSource } from "./auth-source";
 import type { TenantSummary } from "./auth-contracts";
@@ -35,8 +35,8 @@ export type RentalMysqlAuthenticationDatabase = PlatformAuthDataStore & RentalWo
 export class RentalMysqlAuthenticationRepository extends PlatformAuthenticationRepository implements RentalAuthenticationSource {
   private readonly workspacePrincipals: RentalWorkspacePrincipalRepository<RentalWorkspaceAccessTransaction>;
 
-  constructor(private readonly database: RentalMysqlAuthenticationDatabase) {
-    super(database);
+  constructor(private readonly database: RentalMysqlAuthenticationDatabase, sessionExtension?: PlatformAuthSessionExtension) {
+    super(database, sessionExtension);
     this.workspacePrincipals = new RentalWorkspacePrincipalRepository<RentalWorkspaceAccessTransaction>(database, {
       findUserById: (userId, transaction) => this.findUserById(userId, transaction),
       projectWorkspace: row => this.toWorkspace(row),

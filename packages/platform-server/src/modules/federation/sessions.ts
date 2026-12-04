@@ -11,6 +11,11 @@ import { federationTransaction, lockFederationTenant, federationProvider, federa
   type StoredFederationSession, type FederationTransaction } from "./store";
 
 export class FederationSessionAuthority implements PlatformAuthSessionExtension {
+  /** 仅宿主静态选择；空间准入仍由其原Auth/空间仓储逐次核定，不从登录请求接受空间授权。 */
+  constructor(private readonly options: { allowWorkspaceSessions?: boolean } = {}) {}
+  private workspaceAllowed(workspaceId: string | null | undefined) {
+    return workspaceId == null || this.options.allowWorkspaceSessions === true;
+  }
   async assertPassword(input: PlatformAuthTransaction, userId: string, audience: "operator" | "staff", mode: "login" | "recovery") {
     const tx = federationTransaction(input);
     const rows = await tx.$queryRaw<Array<{ tenantId: string; isSaasAdmin: number | boolean }>>`SELECT tenantId,isSaasAdmin FROM User WHERE id=${userId}`;
@@ -62,7 +67,7 @@ export class FederationSessionAuthority implements PlatformAuthSessionExtension 
   }
   async associate(input: PlatformAuthTransaction, grant: PlatformFederatedSessionGrant, session: PlatformAuthenticationSession) {
     const tx = federationTransaction(input);
-    if (!isFederatedAuthSession(session.id) || session.userId !== grant.userId || session.audience !== "operator" || session.currentWorkspaceId != null
+    if (!isFederatedAuthSession(session.id) || session.userId !== grant.userId || session.audience !== "operator" || !this.workspaceAllowed(session.currentWorkspaceId)
       || session.expiresAt > grant.expiresAt) throw new UnauthorizedException("联邦会话关联不匹配");
     await tx.$executeRaw`INSERT INTO federation_sessions (sessionId,tenantId,providerId,providerVersion,bindingId,bindingRevision,expiresAt)
       VALUES (${session.id},${grant.tenantId},${grant.providerId},${grant.providerVersion},${grant.bindingId},${grant.bindingRevision},${grant.expiresAt})`;
@@ -80,7 +85,7 @@ export class FederationSessionAuthority implements PlatformAuthSessionExtension 
     if (!isFederatedAuthSession(session.id)) throw new UnauthorizedException("原联邦会话来源标记不一致");
     await lockFederationTenant(tx, link.tenantId);
     const now = await serviceClock(tx);
-    if (session.audience !== "operator" || session.currentWorkspaceId != null || session.revokedAt
+    if (session.audience !== "operator" || !this.workspaceAllowed(session.currentWorkspaceId) || session.revokedAt
       || link.expiresAt <= now || session.expiresAt > link.expiresAt) throw new UnauthorizedException("联邦会话已失效");
     await federationProvider(tx, link.tenantId, link.providerId);
     await federationVersion(tx, link.tenantId, link.providerId, link.providerVersion);
@@ -98,7 +103,7 @@ export class FederationSessionAuthority implements PlatformAuthSessionExtension 
       return { input: next, associate: async () => undefined };
     }
     await this.assertSession(tx, previous);
-    if (next.userId !== previous.userId || next.audience !== "operator" || next.currentWorkspaceId != null)
+    if (next.userId !== previous.userId || next.audience !== "operator" || !this.workspaceAllowed(next.currentWorkspaceId))
       throw new UnauthorizedException("联邦刷新不能切换主体或分面");
     return { input: { ...next, expiresAt: new Date(Math.min(next.expiresAt.getTime(), link.expiresAt.getTime())) },
       associate: (session: PlatformAuthenticationSession) => this.associate(tx, { ...link, userId: previous.userId }, session) };

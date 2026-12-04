@@ -1,4 +1,4 @@
-import { AppleFilled, WechatOutlined } from "@ant-design/icons";
+import { AppleFilled, GithubOutlined, WechatOutlined } from "@ant-design/icons";
 import { ConfigProvider, Typography } from "antd";
 import { Modal } from "../../components/ui";
 import { Form } from "../../components/ui";
@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import type { AdminLoginBranding, LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
+import type { FederationDiscovery } from "@rental-os/platform-contracts/federation";
 import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon, defaultAdminBrandLogo } from "../../app/branding";
 import { useLocale } from "../../app/locale";
 import { createThemeConfig, useAppearance } from "../../app/theme";
@@ -49,9 +50,14 @@ export interface AdminLoginPageProps extends AdminLoginDisplay {
   onLoginSuccess?: (result: PlatformLoginResponse) => void;
   /** 宿主显式提供的公开开通/原申请恢复入口，不修改登录或自动创建账号。 */
   onOnboarding?: () => void;
+  socialLogin?: {
+    discover(tenantCode: string, signal: AbortSignal): Promise<FederationDiscovery>;
+    start(tenantCode: string, providerId: string, signal: AbortSignal): Promise<void>;
+  };
+  onEnterpriseLogin?: () => void;
 }
 export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, onLoginSuccess, onOnboarding,
-  brandLogo = ADMIN_DEFAULT_LOGO, apiAssetOrigin = "", loadTenantBrand, development }: AdminLoginPageProps) {
+  brandLogo = ADMIN_DEFAULT_LOGO, apiAssetOrigin = "", loadTenantBrand, development, socialLogin, onEnterpriseLogin }: AdminLoginPageProps) {
   const LOCAL_DEMO_ACCOUNTS = development?.accounts ?? [];
   const SHOW_ACCOUNT_SHORTCUTS = Boolean(development);
   const pendingLogin = useRef<Promise<void> | null>(null);
@@ -72,7 +78,27 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const [loginMode, setLoginMode] = useState<"password" | "code" | "reset">("password");
   const [loggingIn, setLoggingIn] = useState(false);
   const submittedBrand = useRef<{ tenantCode: string; brand?: AdminLoginBrand } | undefined>(undefined);
-  const [providerPreview, setProviderPreview] = useState<string>();
+  const [startingProvider, setStartingProvider] = useState<string>();
+  const socialPending = useRef(false);
+  const socialAttempt = useRef<AbortController | null>(null);
+  useEffect(() => {
+    socialPending.current = false; setStartingProvider(undefined);
+    return () => { socialAttempt.current?.abort(); socialAttempt.current = null; socialPending.current = false; };
+  }, [lockedTenantCode]);
+  const socialProviders = useQuery({ queryKey: ["public-social-login", lockedTenantCode],
+    queryFn: ({ signal }) => socialLogin!.discover(lockedTenantCode!, signal), enabled: Boolean(lockedTenantCode && socialLogin),
+    retry: false, refetchOnWindowFocus: false });
+  const startSocial = async (providerId: string) => {
+    if (!lockedTenantCode || !socialLogin || socialPending.current || loggingIn || pendingLogin.current) return;
+    socialPending.current = true;
+    const attempt = new AbortController(); socialAttempt.current = attempt;
+    setStartingProvider(providerId); setLoginError(undefined);
+    try { await socialLogin.start(lockedTenantCode, providerId, attempt.signal); }
+    catch {
+      if (attempt.signal.aborted || socialAttempt.current !== attempt) return;
+      socialPending.current = false; setLoginError(t("第三方登录未能开始，请核对租户配置后重试。")); setStartingProvider(undefined);
+    }
+  };
   const watchedTenantCode = Form.useWatch("tenantCode", form)?.trim().toLowerCase();
   const effectiveTenantCode = isTenantLocked ? lockedTenantCode : watchedTenantCode;
   const publicBootstrap = useQuery({
@@ -161,10 +187,10 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
     // CSS keeps every login method within the current viewport, including resize.
     form.setFieldValue("password", "");
     setLoginError(undefined);
-    setProviderPreview(undefined);
     setLoginMode(mode);
   };
   const submitPasswordLogin = (values: LoginValues) => {
+    if (socialPending.current) return Promise.resolve();
     if (pendingLogin.current) return pendingLogin.current;
     const request = Promise.resolve().then(async () => {
     submittedBrand.current = lockedTenantCode ? { tenantCode: lockedTenantCode, brand: tenantBrand } : undefined;
@@ -244,13 +270,18 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
                   <SaveButton className="login-submit" label={t("进入工作台")} pendingLabel={t("登录中")} successLabel={t("登录成功")} form={form} onSave={submitPasswordLogin} style={loginButtonStyle} />
                 </Form>
                 {loginMode !== "password" && <AuthCodePreview key={loginMode} mode={loginMode} tenantCode={effectiveTenantCode} tenantLocked={isTenantLocked} onTenantChange={value => form.setFieldValue("tenantCode", value)} onBack={() => switchLoginMode("password")} />}
-                {loginMode !== "reset" && <div className="login-provider-preview">
-                  <div className={loginStyles.divider}>{t("其他登录方式（预览）")}</div>
+                {loginMode !== "reset" && lockedTenantCode && socialLogin && Boolean(socialProviders.data?.items.length) && <div className="login-provider-preview">
+                  <div className={loginStyles.divider}>{t("其他登录方式")}</div>
                   <div className={loginStyles.sso}>
-                    {[{ name: "Google", icon: <GoogleBrandIcon /> }, { name: "Apple", icon: <AppleFilled className="login-provider-apple" /> }, { name: t("微信"), icon: <WechatOutlined className="login-provider-wechat" /> }].map(provider => <Button key={provider.name} aria-label={provider.name} className={loginStyles.ssoButton} disabled={loggingIn} icon={provider.icon} onClick={() => setProviderPreview(provider.name)}>{provider.name}</Button>)}
+                    {socialProviders.data!.items.map(provider => <Button key={provider.id} aria-label={provider.name} className={loginStyles.ssoButton}
+                      disabled={loggingIn || Boolean(startingProvider)} loading={startingProvider === provider.id}
+                      icon={provider.protocol === "google" ? <GoogleBrandIcon /> : provider.protocol === "apple" ? <AppleFilled className="login-provider-apple" />
+                        : provider.protocol === "github" ? <GithubOutlined /> : <WechatOutlined className="login-provider-wechat" />}
+                      onClick={() => { void startSocial(provider.id); }}>{provider.name}</Button>)}
                   </div>
-                  {providerPreview && <Alert type="info" title={`${providerPreview} · ${t("登录方式预览")}`} description={t("暂未接入第三方授权，不会打开授权页面或建立登录会话。")} />}
                 </div>}
+                {lockedTenantCode && socialLogin && socialProviders.isError && <Button type="link" onClick={() => { void socialProviders.refetch(); }}>{t("重试读取登录方式")}</Button>}
+                {onEnterpriseLogin && <Button type="link" disabled={loggingIn || Boolean(startingProvider)} onClick={onEnterpriseLogin}>{t("企业账号登录")}</Button>}
                 {isTenantLocked ? (
                   <Typography.Paragraph className="login-switch-tenant">
                     <a onClick={() => navigate("/login", { replace: true })}>{t("不是这家租户？切换到通用登录入口")}</a>

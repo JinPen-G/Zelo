@@ -32,8 +32,12 @@ function certificate(pem: string, expires: Date) {
 export class FederationProtocols {
   readonly origin: string;
   constructor(private readonly database: FederationDatabase, private readonly secrets: Pick<SecretBox, "encrypt" | "decrypt">,
-    private readonly transport: IntegrationHttpTransport, publicOrigin: string) {
-    const url = transport.parse(publicOrigin);
+    private readonly transport: IntegrationHttpTransport, publicOrigin: string, localBrowserOrigin?: string) {
+    const local = localBrowserOrigin === publicOrigin ? new URL(publicOrigin) : undefined;
+    if (localBrowserOrigin !== undefined && (!local || local.protocol !== "http:"
+      || !["localhost", "127.0.0.1", "[::1]"].includes(local.hostname) || local.username || local.password
+      || local.origin !== localBrowserOrigin)) throw new FederationProtocolError("configuration_invalid");
+    const url = local ?? transport.parse(publicOrigin);
     if (url.origin !== publicOrigin) throw new FederationProtocolError("configuration_invalid");
     this.origin = publicOrigin;
   }
@@ -172,7 +176,7 @@ export class FederationProtocols {
     try {
       const config = jsonValue<FederationConfiguration>(version.configuration);
       if (config.protocol !== "oidc" && config.protocol !== "saml")
-        return this.social().identity(config, version.credentialsEncrypted, version.providerId, flow, input);
+        return await this.social().identity(config, version.credentialsEncrypted, version.providerId, flow, input);
       if (config.protocol === "oidc") {
         if (!input.url || input.url.length > 16384) throw new Error();
         const current = new URL(input.url), callback = new URL(this.callback(version.providerId, "oidc"));

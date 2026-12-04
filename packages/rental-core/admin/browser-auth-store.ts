@@ -1,6 +1,6 @@
 /** Rental 原浏览器会话单源，保留 storage 键、原权限投影与刷新回执验证。
  * 本地缓存只定位待核会话。切换身份/空间先清公共缓存，销毁时释放本工厂监听。 */
-import type { AuthUser } from "@rental-os/platform-contracts";
+import type { AuthUser, LoginRequest } from "@rental-os/platform-contracts";
 import type { BusinessWorkspace, RentalCapability } from "@rental-os/rental-core";
 import type { LoginResponse, TenantContext } from "@rental-os/rental-core/auth-contracts";
 import { create } from "zustand";
@@ -65,11 +65,16 @@ interface RentalAdminAuthStoreOptions {
   api: ReturnType<typeof createRentalAdminSessionApi>;
   queries: ReturnType<typeof createAdminSessionQueries>;
   onSessionRefreshed: ReturnType<typeof createRentalAdminHttpClient>["onSessionRefreshed"];
+  federation?: {
+    exchange(tenantCode?: string): Promise<LoginResponse>;
+    recover(input: LoginRequest): Promise<LoginResponse>;
+  };
 }
 
-export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }: RentalAdminAuthStoreOptions) {
+export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, federation }: RentalAdminAuthStoreOptions) {
   const { clearSessionQueryCache, currentSessionEpoch } = queries;
   let verification: { epoch: number; token: string; promise: Promise<void> } | undefined;
+  let disposed = false, federatedAttempt: Promise<LoginResponse> | undefined;
 
   const useAuthStore = create<AuthState>((set, get) => {
     return {
@@ -328,9 +333,37 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed }:
     if (event.key === null || Object.values(keys).includes(event.key)) syncSessionFromStorage();
   };
   window.addEventListener("storage", onStorage);
+  // 只消费工厂绑定的两条正式Auth回执；不提供任意token或外部URL接纳接口。
+  function federatedLogin(kind: "exchange" | "recovery", input: LoginRequest | undefined, signal?: AbortSignal, tenantCode?: string) {
+    if (!federation || disposed || signal?.aborted || federatedAttempt) return Promise.reject(new Error("登录尚未就绪或已有请求正在进行"));
+    const epoch = currentSessionEpoch(), access = window.localStorage.getItem(keys.token), refresh = window.localStorage.getItem(keys.refreshToken);
+    const pending = (async () => {
+      const result = await (kind === "exchange" ? federation.exchange(tenantCode) : federation.recover(input!));
+      if (disposed || signal?.aborted || epoch !== currentSessionEpoch() || access !== window.localStorage.getItem(keys.token)
+        || refresh !== window.localStorage.getItem(keys.refreshToken) || !result?.accessToken || !result.refreshToken
+        || !result.user || !result.tenant || tenantCode && result.tenant.tenantCode !== tenantCode) {
+        if (typeof result?.refreshToken === "string" && result.refreshToken) await api.logout({ refreshToken: result.refreshToken });
+        throw new Error("登录回执已失效，请重新从当前租户入口登录");
+      }
+      verification = undefined; clearSessionQueryCache();
+      window.localStorage.setItem(keys.token, result.accessToken);
+      window.localStorage.setItem(keys.refreshToken, result.refreshToken);
+      persistSession(result.tenant, result.user, result.workspaces, result.currentWorkspaceId);
+      useAuthStore.setState({ ready: true, sessionVerified: true, verificationError: undefined, token: result.accessToken,
+        tenant: result.tenant, user: result.user, workspaces: result.workspaces ?? [], currentWorkspaceId: result.currentWorkspaceId });
+      return result;
+    })();
+    const attempt = pending.finally(() => { if (federatedAttempt === attempt) federatedAttempt = undefined; });
+    federatedAttempt = attempt; return attempt;
+  }
   return {
     useAuthStore,
+    federation: federation ? {
+      exchange: (signal?: AbortSignal, tenantCode?: string) => federatedLogin("exchange", undefined, signal, tenantCode),
+      recover: (input: LoginRequest, signal?: AbortSignal) => federatedLogin("recovery", input, signal, input.tenantCode.toLowerCase())
+    } : undefined,
     dispose() {
+      disposed = true;
       verification = undefined;
       unsubscribeRefresh();
       window.removeEventListener("rental-session-updated", syncSessionFromStorage);

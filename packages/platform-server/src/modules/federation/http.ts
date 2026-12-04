@@ -44,9 +44,12 @@ function tenantEntry(request: Request, expected: string, code: string) {
   if (typeof referer !== "string") throw new BadRequestException("请从租户专用登录链接进入");
   let url: URL;
   try { url = new URL(referer); } catch { throw new BadRequestException("租户登录链接无效"); }
-  const tenant = encodeURIComponent(code.toLowerCase());
+  const tenant = code.toLowerCase();
+  let pathname: string;
+  try { pathname = decodeURIComponent(url.pathname).replace(/\/$/, "").toLowerCase(); }
+  catch { throw new BadRequestException("租户登录链接无效"); }
   if (url.origin !== expected || url.username || url.password
-    || ![`/login/${tenant}`, `/${tenant}`].includes(url.pathname.replace(/\/$/, "")))
+    || ![`/login/${tenant}`, `/${tenant}`].includes(pathname))
     throw new BadRequestException("第三方登录仅允许从当前租户专用登录页发起");
 }
 const safe = (response: Response) => { response.setHeader("Cache-Control", "no-store"); response.setHeader("Referrer-Policy", "no-referrer"); };
@@ -80,6 +83,7 @@ export class FederationManagementController {
 @Controller(FEDERATION_PATH)
 export class FederationController {
   constructor(@Inject(PLATFORM_FEDERATION) private readonly runtime: FederationHttpRuntime) {}
+  @Get("providers") memberProviders() { return this.runtime.application.memberProviders(); }
   private returnStart(response: Response, result: FederationStartResult) {
     safe(response);
     const browser = result.browser;
@@ -195,6 +199,7 @@ export const FEDERATION_HTTP_OPERATIONS: readonly { id: string; method: "GET" | 
   { id: "social_start", method: "POST", path: `${FEDERATION_PATH}/tenant/:tenantCode/start`, access: "anonymous", request: "SocialStart", raw: "start" },
   { id: "social_exchange", method: "POST", path: `${FEDERATION_PATH}/tenant/:tenantCode/exchange`, access: "anonymous", raw: "exchange" },
   { id: "bind", method: "POST", path: `${FEDERATION_PATH}/bind`, access: "member", request: "Bind", raw: "start" },
+  { id: "member_providers", method: "GET", path: `${FEDERATION_PATH}/providers`, access: "member" },
   { id: "oidc_callback", method: "GET", path: `${FEDERATION_PATH}/:id/oidc/callback`, access: "anonymous", raw: "redirect" },
   { id: "saml_callback", method: "POST", path: `${FEDERATION_PATH}/:id/saml/callback`, access: "anonymous", request: "SamlCallback", raw: "redirect" },
   { id: "social_callback", method: "GET", path: `${FEDERATION_PATH}/:id/social/callback`, access: "anonymous", raw: "redirect" },
@@ -205,6 +210,8 @@ export const FEDERATION_HTTP_OPERATIONS: readonly { id: string; method: "GET" | 
 ];
 const policy = (method: string, path: string) => FEDERATION_HTTP_OPERATIONS.find(operation => operation.method === method
   && new RegExp(`^${operation.path.replace(":id", "[0-9a-f-]{36}").replace(":tenantCode", "[a-zA-Z0-9_-]{1,100}")}$`, "u").test(path));
+/** 宿主请求生命周期与Guard共用精确登记；不识别任意前缀或员工分面。 */
+export const federationHttpRoute = (method: string, path: string) => Boolean(policy(method.toUpperCase(), path));
 export function withFederationGuard(previous: CanActivate): { canActivate(context: ExecutionContext): Promise<boolean> } {
   return { async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<{ method: string; url: string }>();
