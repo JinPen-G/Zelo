@@ -1,7 +1,6 @@
-/** 浏览器内读取原DOCX；只替换指定XML，保留其余压缩成员的原字节。不执行宏或请求外部关系。 */
+/** 受限 Office ZIP 读取，保留原 DOCX 非目标成员字节。不执行宏或请求外部关系。 */
 const MAX_FILE = 10 * 1024 * 1024, MAX_XML = 8 * 1024 * 1024, MAX_TOTAL = 64 * 1024 * 1024;
 const MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const invalid = (): never => { throw new Error("Word 檔案結構、大小或壓縮內容不完整，請重新匯入有效的 .docx。"); };
 interface Entry { name: string; flags: number; method: number; compressedSize: number; size: number; checksum: number;
   offset: number; dataStart: number; centralOffset: number; centralEnd: number }
 
@@ -11,8 +10,11 @@ export function zipCrc32(bytes: Uint8Array): number {
   return (crc ^ -1) >>> 0;
 }
 
-export function readDocxArchive(input: ArrayBuffer) {
-  if (input.byteLength < 22 || input.byteLength > MAX_FILE) return invalid();
+function readOfficeArchive(input: ArrayBuffer, kind: "docx" | "xlsx") {
+  const word = kind === "docx", xmlLimit = word ? MAX_XML : 16 * 1024 * 1024;
+  const invalid = (): never => { throw new Error(word ? "Word 檔案結構、大小或壓縮內容不完整，請重新匯入有效的 .docx。"
+    : "Excel 檔案結構、大小或壓縮內容不完整，請重新匯入有效的 .xlsx。"); };
+  if (input.byteLength < 22 || input.byteLength > (word ? MAX_FILE : 6 * 1024 * 1024)) return invalid();
   const buffer = input.slice(0), view = new DataView(buffer), decoder = new TextDecoder("utf-8", { fatal: true });
   const span = (start: number, size: number, end = buffer.byteLength) => {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(size) || start < 0 || size < 0 || start + size > end) invalid();
@@ -61,7 +63,7 @@ export function readDocxArchive(input: ArrayBuffer) {
     files.set(name, { name, flags, method, compressedSize, size, checksum, offset: local, dataStart, centralOffset: offset, centralEnd: next });
     offset = next;
   }
-  if (offset !== end || !files.has("word/document.xml") || !files.has("[Content_Types].xml")) return invalid();
+  if (offset !== end || !files.has(word ? "word/document.xml" : "xl/workbook.xml") || !files.has("[Content_Types].xml")) return invalid();
   const parts = [...files.values()].sort((a, b) => a.offset - b.offset);
   for (const [index, entry] of parts.entries()) {
     const finish = entry.dataStart + entry.compressedSize, next = parts[index + 1]?.offset ?? centralStart;
@@ -76,7 +78,7 @@ export function readDocxArchive(input: ArrayBuffer) {
   }
   async function readXml(name: string): Promise<Element | null> {
     const entry = files.get(name); if (!entry) return null;
-    if (entry.size > MAX_XML) return invalid();
+    if (entry.size > xmlLimit) return invalid();
     const bytes = new Uint8Array(buffer.slice(entry.dataStart, entry.dataStart + entry.compressedSize));
     let unpacked: Uint8Array<ArrayBuffer> = bytes;
     if (entry.method === 8) {
@@ -84,7 +86,7 @@ export function readDocxArchive(input: ArrayBuffer) {
       const chunks: Uint8Array[] = []; let length = 0;
       try {
         for (;;) { const chunk = await reader.read(); if (chunk.done) break;
-          length += chunk.value.length; if (length > entry.size || length > MAX_XML) { await reader.cancel(); return invalid(); }
+          length += chunk.value.length; if (length > entry.size || length > xmlLimit) { await reader.cancel(); return invalid(); }
           chunks.push(chunk.value);
         }
       } finally { reader.releaseLock(); }
@@ -99,7 +101,7 @@ export function readDocxArchive(input: ArrayBuffer) {
     const pending: { node: Element; depth: number }[] = [{ node: xml.documentElement, depth: 0 }]; let nodes = 0;
     while (pending.length) {
       const { node, depth } = pending.pop()!;
-      if (++nodes > 100_000 || depth > 256) return invalid();
+      if (++nodes > (word ? 100_000 : 500_000) || depth > 256) return invalid();
       for (const child of Array.from(node.children)) pending.push({ node: child, depth: depth + 1 });
     }
     return xml.documentElement;
@@ -147,3 +149,9 @@ export function readDocxArchive(input: ArrayBuffer) {
   }
   return { readXml, replaceFile, assertWordDocument };
 }
+
+export const readDocxArchive = (input: ArrayBuffer) => readOfficeArchive(input, "docx");
+export const readXlsxArchive = (input: ArrayBuffer) => {
+  const { readXml } = readOfficeArchive(input, "xlsx");
+  return { readXml };
+};
