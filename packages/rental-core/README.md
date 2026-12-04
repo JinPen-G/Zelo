@@ -149,7 +149,10 @@ Rental Core 的源码开发与编译依托包含所选 Zelo 底座支持提交�
 
 - **服务端装配**：通过 `@rental-os/rental-core/http` 的 `RentalHttpModule` 与 [完整应用工厂](src/application.ts) 接入独立宿主（详参 [Rental API 宿主导读](../../apps/rental-api/README.md)）。
 - **管理后台装配**：前端宿主调用 [统一页面贡献](admin/index.tsx) 的 `createRentalAdminContribution(version, contexts)` 即可挂载全套租赁业务页面，自动复用 Zelo 外壳与权限上下文。
+
 - **独立数据与迁移**：通过 [数据发行模块](src/data.ts) 与 [Prisma 数据接入](prisma/README.md) 组合独立模型与原始 SQL 迁移（支持无 AI `rental` 162 模型与含 AI `rental-ai` 248 模型两种组合）。
+
+标准宿主的 [范围解析](src/platform-host.ts) 在独立只读事务内使用公共主体和 Core 授权共享锁，核对原空间成员、完整部署观察及绑定后再次复核当前会话和空间。该路径不写入、不跨外部调用持锁；空间首次绑定、配置更新、业务提交与原收据仍沿各自原事务和权限，不因工作台读取变更。会话权限投影同样通过原认证仓储的显式共享模式完成。
 
 在已准备好的开发工作区根目录中，显式指向宿主生成的 Prisma Client 声明即可单独编译与检查本包：
 
