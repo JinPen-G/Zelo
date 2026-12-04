@@ -8,8 +8,10 @@ import { ActionButton, Alert, Button, Checkbox, DataTableText, Form, FormSection
 import { CRM_CORE_ID, CrmMaintenanceInputSchema, CreateCrmMaintenanceSchema, UpdateCrmMaintenanceSchema, PublishCrmMaintenanceSchema, DisableCrmMaintenanceSchema,
   CrmMaintenancePageSchema, CrmMaintenanceReadSchema, CrmMaintenancePreviewSchema, CrmMaintenanceTriggerPageSchema, CrmMaintenanceOptionsSchema,
   CrmMaintenanceReceiptSchema, CrmMaintenanceReceiptLookupSchema, CrmMaintenanceOutreachOptionsSchema, CRM_DATA_READABLE,
+  PreviewCrmMaintenanceResumeSchema, ResumeCrmMaintenanceSchema, CrmMaintenanceResumePreviewSchema,
   type CrmMaintenanceRecipe, type CrmMaintenanceInput, type CrmMaintenanceBasis } from "@rental-os/crm-core/contracts";
 import { useMaintenanceOperation, MaintenanceFeedback } from "./maintenance-operation";
+import { MaintenanceTakeoverEditor, MaintenanceTakeoverHistory } from "./maintenance-takeover";
 import type { z } from "zod";
 const permissions = [{ resource: "maintenance", action: "read" }, { resource: "customer", action: "read" }];
 const scenarios = { welcome: ["新客户欢迎", "New customer welcome"], "follow-up-due": ["待办到期跟进", "Due follow-up"],
@@ -122,23 +124,48 @@ function Editor({ recipe, operation, close }: { recipe?: CrmMaintenanceRecipe; o
 }
 function Publish({ recipe, operation, worker, outreachWorker }: { recipe: CrmMaintenanceRecipe; operation: Operation; worker: keyof typeof workers; outreachWorker: keyof typeof workers }) {
   const { locale } = useLocale(), text = (zh: string, en: string) => locale === "en-US" ? en : zh, [form] = Form.useForm<{ localTime: string; startsAt: string; endsAt: string; reason: string }>();
+  const resuming = recipe.takeover?.state === "held", action = resuming ? "resume" : "publish";
+  const [preview, setPreview] = useState<z.infer<typeof CrmMaintenanceResumePreviewSchema>>(), [previewBusy, setPreviewBusy] = useState(false);
   const session = useAdminSession(), actionAllowed = !recipe.definition.action || session.user?.permissions?.includes("crm:maintenance:act") === true
     && operation.host.canAccess(CRM_CORE_ID, [{ resource: "maintenance", action: "act" }]);
   const actionReady = actionAllowed && (recipe.definition.action?.kind !== "outreach" || outreachWorker === "running");
-  const editor = useCoreForm({ form, permissions: [...permissions, { resource: "maintenance", action: "publish" }], disabled: operation.blocked || !operation.can("publish") || worker !== "running" || !actionReady,
-    onSave: values => operation.dispatch("publish", `/maintenance/${encodeURIComponent(recipe.id)}/publish`, () => PublishCrmMaintenanceSchema.parse({ operationId: crypto.randomUUID(),
-      expectedRevision: recipe.revision, draftHash: recipe.definitionHash, localTime: values.localTime || "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6],
-      startsAt: new Date(values.startsAt).toISOString(), endsAt: new Date(values.endsAt).toISOString(), reason: values.reason })) });
-  const disabled = operation.blocked || editor.busy || !operation.can("publish") || worker !== "running" || !actionReady;
+  const editor = useCoreForm({ form, permissions: [...permissions, { resource: "maintenance", action: "publish" }, ...(resuming ? [{ resource: "automation", action: "takeover" }] : [])],
+    disabled: operation.blocked || previewBusy || !operation.can(action) || worker !== "running" || !actionReady,
+    onSave: values => operation.dispatch(action, `/maintenance/${encodeURIComponent(recipe.id)}/${action}`, () => {
+      const command = { operationId: crypto.randomUUID(), expectedRevision: recipe.revision, draftHash: recipe.definitionHash, localTime: values.localTime || "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6],
+        startsAt: new Date(values.startsAt).toISOString(), endsAt: new Date(values.endsAt).toISOString(), reason: values.reason };
+      if (!resuming) return PublishCrmMaintenanceSchema.parse(command);
+      if (!preview || Date.parse(preview.expiresAt) <= Date.now()) throw Error(text("请重新预览当前恢复候选", "Preview the current resumption candidates again"));
+      return ResumeCrmMaintenanceSchema.parse({ ...command, takeoverId: recipe.takeover!.id, expectedTakeoverRevision: recipe.takeover!.revision, previewId: preview.previewId });
+    }) });
+  const disabled = operation.blocked || editor.busy || previewBusy || !operation.can(action) || worker !== "running" || !actionReady;
+  const readResumePreview = async () => {
+    if (disabled || !resuming) throw Error("CRM maintenance resume preview unavailable"); setPreviewBusy(true); setPreview(undefined);
+    try {
+      const value = CrmMaintenanceResumePreviewSchema.parse(await operation.request(`/maintenance/${encodeURIComponent(recipe.id)}/resume-preview`, { method: "post",
+        data: PreviewCrmMaintenanceResumeSchema.parse({ expectedRevision: recipe.revision, takeoverId: recipe.takeover!.id, expectedTakeoverRevision: recipe.takeover!.revision }) }));
+      if (operation.isActive() && operation.can("resume") && value.recipeRevision === recipe.revision && value.takeoverId === recipe.takeover!.id
+        && value.takeoverRevision === recipe.takeover!.revision && value.definitionHash === recipe.definitionHash) setPreview(value);
+    } finally { setPreviewBusy(false); }
+  };
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
-    <FormSection title={text("发布维护触发委托", "Publish maintenance trigger delegation")}>
+    <FormSection title={resuming ? text("重新预览并恢复维护", "Preview and resume maintenance") : text("发布维护触发委托", "Publish maintenance trigger delegation")}>
+      {resuming && <Alert type="info" title={text("恢复建立新的未来委托", "Resumption creates a new future delegation")}
+        description={text("原触发、消息及待核结果继续保留原记录；恢复不会重新派发旧步骤或补发全部过期消息。", "Original triggers, messages and unresolved results retain their records. Resumption does not redispatch old steps or backfill expired messages.")} />}
       {!actionReady && <Alert type="warning" title={text("当前维护动作尚不能发布", "Maintenance action cannot be published")}
         description={text("须具有维护动作委托权；对外联系还须原触达Worker就绪及逐客户有效授权。", "Action delegation permission is required. Outreach additionally needs the original worker and valid authorization for each customer.")} />}
       {recipe.definition.scenario.kind !== "welcome" && <Form.Item name="localTime" label={text("每日时间（CRM业务时区）", "Daily time in CRM time zone")} rules={[{ required: true }]}><Input type="time" disabled={disabled} /></Form.Item>}
       <Form.Item name="startsAt" label={text("生效时间（本机时区）", "Starts at in device time zone")} rules={[{ required: true }]}><Input type="datetime-local" disabled={disabled} /></Form.Item>
       <Form.Item name="endsAt" label={text("结束时间（本机时区）", "Ends at in device time zone")} rules={[{ required: true }]}><Input type="datetime-local" disabled={disabled} /></Form.Item>
       <Form.Item name="reason" label={text("发布原因", "Reason for publishing")} rules={[{ required: true }]}><Input maxLength={240} disabled={disabled} /></Form.Item>
-      <SaveButton form={form} onSave={editor.submit} disabled={disabled} label={text("发布维护委托", "Publish maintenance delegation")} />
+      {resuming && <ActionButton onAction={readResumePreview} disabled={disabled} label={text("预览当前恢复候选", "Preview resumption candidates")} />}
+      {preview && <><RecordFacts items={[{ key: "observed", label: text("候选观察时间", "Candidates observed at"), value: preview.observedAt },
+        { key: "expires", label: text("预览有效至", "Preview valid until"), value: preview.expiresAt }]} />
+        {preview.futureEventsOnly ? <Alert type="info" title={text("欢迎只处理恢复后的新客户事件", "Welcome only handles new customer events after resumption")} />
+          : <Table rowKey={row => `${row.customerId}:${row.basisHash}`} pagination={false} dataSource={preview.rows} columns={[
+            { title: text("客户", "Customer"), dataIndex: "name" }, { title: text("依据时间", "Basis time"), render: (_, row: z.infer<typeof CrmMaintenanceResumePreviewSchema>["rows"][number]) => basisText(row.basis) }
+          ]} />}</>}
+      <SaveButton form={form} onSave={editor.submit} disabled={disabled || resuming && !preview} label={resuming ? text("恢复并发布新委托", "Resume with a new delegation") : text("发布维护委托", "Publish maintenance delegation")} />
     </FormSection>
   </Form>;
 }
@@ -152,7 +179,7 @@ function List() {
     <MaintenanceFeedback operation={operation} />{operation.can("read") && <CoreList query={query} queryKey={queryKey} rowKey="id"
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
         { title: text("配方", "Recipe"), render: (_, row: CrmMaintenanceRecipe) => <DataTableText primary={row.definition.name} secondary={text(scenarios[row.definition.scenario.kind][0], scenarios[row.definition.scenario.kind][1])} /> },
-        { title: text("状态", "State"), render: (_, row: CrmMaintenanceRecipe) => text(states[row.state][0], states[row.state][1]) },
+        { title: text("状态", "State"), render: (_, row: CrmMaintenanceRecipe) => row.takeover?.state === "held" ? text("人工接管中", "Human takeover") : text(states[row.state][0], states[row.state][1]) },
         { title: text("发布版本", "Published version"), render: (_, row: CrmMaintenanceRecipe) => row.publication?.version ?? "—" },
         { title: text("操作", "Actions"), render: (_, row: CrmMaintenanceRecipe) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => operation.host.navigate(resolveCorePageLocation(operation.host.pages,
           { coreId: CRM_CORE_ID, pageId: "maintenance-detail", params: { recipeId: row.id } }))}>{text("查看", "View")}</Button> }
@@ -160,22 +187,24 @@ function List() {
 }
 function Detail({ id }: { id: string }) {
   const operation = useOperation(id), { locale } = useLocale(), text = (zh: string, en: string) => locale === "en-US" ? en : zh;
-  const [editing, setEditing] = useState(false), [includeExited, setIncludeExited] = useState(false), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const [editing, setEditing] = useState(false), [takingOver, setTakingOver] = useState(false), [includeExited, setIncludeExited] = useState(false), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const query = useQuery({ queryKey: [...operation.queryKey, "maintenance", id], enabled: operation.can("read"), retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => CrmMaintenanceReadSchema.parse(await operation.request(`/maintenance/${encodeURIComponent(id)}/read`, { method: "post", data: {}, signal })) });
   const current = !query.error && !query.isFetching ? query.data?.recipe : undefined, triggerKey = [...operation.queryKey, "maintenance-triggers", id, current?.publication?.version, offset, limit, includeExited];
   const triggers = useQuery({ queryKey: triggerKey, enabled: Boolean(current?.publication) && operation.can("read"), retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => CrmMaintenanceTriggerPageSchema.parse(await operation.request(`/maintenance/${encodeURIComponent(id)}/triggers/query`, { method: "post", data: { offset, limit, includeExited }, signal })) });
-  useEffect(() => { if (!operation.confirmed) return; setEditing(false); setOffset(0); operation.reset(); void query.refetch(); }, [operation.confirmed?.operationId]);
+  useEffect(() => { if (!operation.confirmed) return; setEditing(false); setTakingOver(false); setOffset(0); operation.reset(); void query.refetch(); }, [operation.confirmed?.operationId]);
   return <CorePage actions={[{ id: "back", kind: "navigate", label: text("返回维护配方", "Back to maintenance"), to: { coreId: CRM_CORE_ID, pageId: "maintenance" } },
-    ...(current && !editing && current.state !== "active" && operation.can("manage") ? [{ id: "edit", kind: "open" as const, label: text("编辑条件", "Edit criteria"), open: () => setEditing(true) }] : []),
-    ...(current?.state === "active" && operation.can("publish") ? [{ id: "disable", kind: "command" as const, label: text("停用配方", "Disable recipe"), disabled: operation.blocked,
+    ...(current && !editing && !takingOver && current.state !== "active" && operation.can("manage") ? [{ id: "edit", kind: "open" as const, label: text("编辑条件", "Edit criteria"), open: () => setEditing(true) }] : []),
+    ...(current?.publication && !editing && !takingOver && current.takeover?.state !== "held" && operation.can("takeover") && query.data?.takeoverAvailable
+      ? [{ id: "takeover", kind: "open" as const, label: text("人工接管", "Human takeover"), open: () => setTakingOver(true) }] : []),
+    ...(current?.state === "active" && !takingOver && operation.can("publish") ? [{ id: "disable", kind: "command" as const, label: text("停用配方", "Disable recipe"), disabled: operation.blocked,
       confirmation: text("停止新的维护触发，保留原执行和依据。", "Stop new triggers while retaining original execution and evidence."),
       execute: () => operation.dispatch("publish", `/maintenance/${encodeURIComponent(id)}/disable`, () => DisableCrmMaintenanceSchema.parse({ operationId: crypto.randomUUID(), expectedRevision: current.revision,
         reason: text("本人明确停用维护配方", "Owner explicitly disabled maintenance recipe") })) }] : [])]}>
     <MaintenanceFeedback operation={operation} />{operation.can("read") && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch()}>
       {current && <RecordDetailStack><RecordFacts items={[{ key: "name", label: text("名称", "Name"), value: current.definition.name },
-        { key: "scenario", label: text("场景", "Scenario"), value: text(scenarios[current.definition.scenario.kind][0], scenarios[current.definition.scenario.kind][1]) }, { key: "state", label: text("状态", "State"), value: text(states[current.state][0], states[current.state][1]) },
+        { key: "scenario", label: text("场景", "Scenario"), value: text(scenarios[current.definition.scenario.kind][0], scenarios[current.definition.scenario.kind][1]) }, { key: "state", label: text("状态", "State"), value: current.takeover?.state === "held" ? text("人工接管中", "Human takeover") : text(states[current.state][0], states[current.state][1]) },
         { key: "version", label: text("发布版本", "Published version"), value: current.publication?.version ?? "—" }, { key: "worker", label: text("执行者", "Worker"), value: text(workers[query.data!.worker][0], workers[query.data!.worker][1]) },
         { key: "time-zone", label: text("业务时区", "Business time zone"), value: current.publication?.schedule?.timeZone ?? "—" },
         { key: "action", label: text("触发后动作", "Action after triggering"), value: current.definition.action?.kind === "task" ? text("负责人待办", "Owner task")
@@ -183,6 +212,14 @@ function Detail({ id }: { id: string }) {
         { key: "days", label: text("天数", "Days"), value: "days" in current.definition.scenario ? current.definition.scenario.days : current.definition.scenario.kind === "renewal" ? current.definition.scenario.advanceDays : "—" }]} />
         <Alert type="info" title={text("动作结果沿原业务记录", "Actions retain original business records")}
           description={text("待办完成不等于客户已联系，触达排期不等于已发送。抑制和未知结果保留原键，不自动重做。", "Task completion does not prove contact and scheduling does not prove sending. Suppressed and unknown results keep their original keys.")} />
+        {current.takeover?.state === "held" && <Alert type="warning" title={text("本配方的后续维护由本人接管", "Owner has taken over subsequent maintenance from this recipe")}
+          description={text("计划期限到达后仍保持暂停；恢复前重新预览当前候选。", "The recipe remains paused after the planned end. Preview the current candidates before resuming.")} />}
+        {query.data?.takeover && <RecordFacts items={[{ key: "handler", label: text("接管人", "Handler"), value: text("原维护负责人本人", "Original maintenance owner") },
+          { key: "scope", label: text("接管范围", "Takeover scope"), value: text(`本配方原第${query.data.takeover.scope.version}版及其触达后继`, `Original version ${query.data.takeover.scope.version} and its subsequent outreach`) },
+          { key: "taken-at", label: text("接管时间", "Taken over at"), value: query.data.takeover.takenAt },
+          { key: "until", label: text("计划接管至", "Planned takeover end"), value: query.data.takeover.until },
+          { key: "reason", label: text("接管原因", "Takeover reason"), value: query.data.takeover.reason }]} />}
+        {takingOver && <MaintenanceTakeoverEditor key={current.revision} recipe={current} operation={operation} close={() => setTakingOver(false)} />}
         {editing && <Editor key={current.revision} recipe={current} operation={operation} close={() => setEditing(false)} />}
         {!editing && <RecordFacts items={[{ key: "kind", label: text("客户类型", "Customer type"), value: current.definition.criteria.kind === "person" ? text("个人", "Person") : current.definition.criteria.kind === "organization" ? text("企业", "Organization") : text("所有类型", "All types") },
           { key: "lifecycle", label: text("生命周期", "Lifecycle"), value: current.definition.criteria.lifecycle ?? "—" },
@@ -194,7 +231,9 @@ function Detail({ id }: { id: string }) {
           { key: "limit", label: text("单次候选人数", "Candidate limit"), value: current.definition.maxCustomers },
           { key: "ends", label: text("原委托结束时间", "Original delegation end"), value: current.publication?.endsAt ?? "—" }]} />}
         {current.publication && current.publication.definitionHash !== current.definitionHash && <Alert type="info" title={text("下方触发仍属于原发布版本", "Triggers below retain their original publication")} />}
-        {!editing && current.state !== "active" && operation.can("publish") && <Publish key={current.revision} recipe={current} operation={operation} worker={query.data!.worker} outreachWorker={query.data!.outreachWorker ?? "unavailable"} />}
+        {!editing && !takingOver && current.state !== "active" && (current.takeover?.state === "held" ? operation.can("resume") : operation.can("publish"))
+          && <Publish key={current.revision} recipe={current} operation={operation} worker={query.data!.worker} outreachWorker={query.data!.outreachWorker ?? "unavailable"} />}
+        <MaintenanceTakeoverHistory key={current.revision} id={id} revision={current.revision} operation={operation} />
         {current.publication && <><Checkbox checked={includeExited} onChange={event => { setIncludeExited(event.target.checked); setOffset(0); }}>{text("包含历史退出依据", "Include exited evidence")}</Checkbox>
           <CoreList query={triggers} queryKey={triggerKey} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
             { title: text("客户", "Customer"), dataIndex: "name" }, { title: text("当前条件", "Current criteria"), render: (_, row: z.infer<typeof CrmMaintenanceTriggerPageSchema>["rows"][number]) => row.currentlyMatches ? text("符合", "Matches") : text("不符合", "Does not match") },

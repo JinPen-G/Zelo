@@ -82,5 +82,6 @@ export const CRM_AUTOMATION_PERMISSIONS = [
   { resource: "automation", action: "manage", name: "维护本人CRM自动化草稿" },
   { resource: "automation", action: "publish", name: "发布或停用本人CRM自动化版本" },
   { resource: "automation", action: "run", name: "委托CRM自动化执行本人首次跟进" },
-  { resource: "automation", action: "control", name: "停止本人CRM自动执行或请求原键核对" }
+  { resource: "automation", action: "control", name: "停止本人CRM自动执行或请求原键核对" },
+  { resource: "automation", action: "takeover", name: "人工接管本人维护范围；恢复另核当前发布与执行资格" }
 ] as const;

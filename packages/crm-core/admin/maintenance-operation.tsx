@@ -8,6 +8,7 @@ import { readSettingsReference, retainSettingsReference, clearSettingsReference 
 import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmIdSchema } from "@rental-os/crm-core/contracts";
 type Reference = { operationId: string };
+type Action = "read" | "manage" | "publish" | "takeover" | "resume" | "control-read";
 const parseReference = (value: unknown): Reference | null => {
   if (!value || typeof value !== "object" || Object.keys(value).length !== 1 || !("operationId" in value)) return null;
   const result = CrmIdSchema.safeParse(value.operationId); return result.success ? { operationId: result.data } : null;
@@ -19,16 +20,26 @@ export function useMaintenanceOperation<T extends { operationId: string }>(confi
 }) {
   const host = useCorePageHost(), session = useAdminSession(), { request, queryKey } = useCoreRequest(), client = useQueryClient();
   const available = Boolean(host.binding && isCoreVersionSupported(host.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.8.0" }));
+  const takeoverAvailable = Boolean(host.binding && isCoreVersionSupported(host.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.11.0" }));
   const key = JSON.stringify(["core-operation", session.tenant?.tenantId, session.user?.id, CRM_CORE_ID, config.resource, ...config.scope]);
   const read = () => readSettingsReference(storage(), key, parseReference);
   const [journal, setJournal] = useState(read), [busy, setBusy] = useState(false), [confirmed, setConfirmed] = useState<T>(), alive = useRef(false);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { const changed = (event: StorageEvent) => { if (event.key === null || event.key === key) setJournal(read()); };
     window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, [key]);
-  const can = (action: "read" | "manage" | "publish") => available && session.user?.permissions?.includes(`crm:${config.resource}:${action}`) === true
-    && (action !== "publish" || ["crm:maintenance:run", "crm:automation:read", "crm:automation:publish", "crm:automation:run"].every(code => session.user?.permissions?.includes(code)))
-    && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: config.resource, action: "read" }, { resource: config.resource, action },
-      ...(config.resource === "maintenance-date" && action === "manage" ? [{ resource: "customer", action: "update" }] : [])]);
+  const can = (action: Action) => {
+    const control = ["takeover", "resume", "control-read"].includes(action), publishing = ["publish", "resume"].includes(action);
+    if (!available || control && (config.resource !== "maintenance" || !takeoverAvailable)) return false;
+    const permissions = [{ resource: "customer", action: "read" }, { resource: config.resource, action: "read" },
+      ...(control ? [{ resource: "automation", action: "read" }, ...(action === "control-read" ? [] : [{ resource: "automation", action: "takeover" }])]
+        : [{ resource: config.resource, action }]),
+      ...(publishing ? [{ resource: "maintenance", action: "publish" }, { resource: "maintenance", action: "run" },
+        { resource: "automation", action: "read" }, { resource: "automation", action: "publish" }, { resource: "automation", action: "run" }] : []),
+      ...(action === "resume" ? [{ resource: "maintenance", action: "manage" }] : []),
+      ...(config.resource === "maintenance-date" && action === "manage" ? [{ resource: "customer", action: "update" }] : [])];
+    return permissions.filter(permission => permission.resource !== "customer").every(permission => session.user?.permissions?.includes(`crm:${permission.resource}:${permission.action}`))
+      && host.canAccess(CRM_CORE_ID, permissions);
+  };
   const accept = async (reference: Reference, value: T) => {
     if (value.operationId !== reference.operationId || !config.matches(value)) throw Error("CRM original maintenance receipt mismatch");
     if (!alive.current) return; clearSettingsReference(storage(), key, reference); setJournal(read()); setConfirmed(value);
@@ -39,7 +50,7 @@ export function useMaintenanceOperation<T extends { operationId: string }>(confi
     try { return await navigator.locks.request(key, { ifAvailable: true }, async lock => { if (!lock || !alive.current) throw Error("CRM original maintenance operation unavailable"); return work(); }); }
     finally { if (alive.current) setBusy(false); }
   };
-  const dispatch = (action: "manage" | "publish", path: string, make: () => { operationId: string }) => run(async () => {
+  const dispatch = (action: "manage" | "publish" | "takeover" | "resume", path: string, make: () => { operationId: string }) => run(async () => {
     const current = read(); if (current.pending || current.blocked || !can(action)) throw Error("CRM maintenance requires current access and original reconciliation");
     const command = make(), reference = { operationId: command.operationId }; retainSettingsReference(storage(), key, reference); const saved = read(); setJournal(saved);
     if (saved.blocked || saved.pending?.operationId !== reference.operationId) throw Error("CRM original maintenance journal unavailable");
@@ -61,7 +72,7 @@ export function useMaintenanceOperation<T extends { operationId: string }>(confi
     const value = config.lookup.parse(await request(`/${route}/${encodeURIComponent(current.pending.operationId)}/read`, { method: "post", data: {}, retryAuthentication: false }));
     if (value.status !== "recorded") throw Error("CRM original maintenance result remains unresolved"); await accept(current.pending, value.receipt); return value;
   });
-  return { host, request, queryKey, journal, busy, confirmed, dispatch, reconcile, can, available, isActive: () => alive.current,
+  return { host, request, queryKey, journal, busy, confirmed, dispatch, reconcile, can, available, takeoverAvailable, isActive: () => alive.current,
     blocked: busy || Boolean(journal.pending) || journal.blocked, reset: () => setConfirmed(undefined) };
 }
 export function MaintenanceFeedback({ operation }: { operation: {

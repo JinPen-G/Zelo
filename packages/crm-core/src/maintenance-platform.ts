@@ -11,16 +11,19 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 import type { CrmMaintenanceInput } from "./maintenance-contracts";
-type Action = "read" | "manage" | "publish" | "run" | "date-read" | "date-manage";
+type Action = "read" | "manage" | "publish" | "run" | "date-read" | "date-manage" | "takeover" | "resume" | "control-read";
 async function observeCurrent<Tx extends PlatformCoreTransaction>(tx: Tx, access: PlatformCoreAccess<Tx>, actor: AutomationActor,
   user: SystemUserRow, action: Action, purpose: AutomationObservationPurpose, definition?: CrmMaintenanceInput) {
     const dates = action.startsWith("date-"), scenario = definition?.scenario.kind;
     const contacts = Boolean(definition?.criteria.sinceContactDays || scenario && scenario !== "renewal");
-    const actionKind = definition?.action?.kind, executing = ["publish", "run"].includes(action);
+    const control = ["takeover", "resume", "control-read"].includes(action);
+    const actionKind = definition?.action?.kind, executing = ["publish", "run", "resume"].includes(action);
     const explicit = dates ? ["crm:maintenance-date:read", ...(action === "date-manage" ? ["crm:maintenance-date:manage"] : [])]
-      : ["crm:maintenance:read", ...(action === "read" ? [] : [`crm:maintenance:${action}`]),
-        ...(["publish", "run"].includes(action) ? ["crm:automation:read", "crm:automation:run"] : []),
-        ...(action === "publish" ? ["crm:maintenance:run", "crm:automation:publish"] : []),
+      : ["crm:maintenance:read", ...(action === "read" || control ? [] : [`crm:maintenance:${action}`]),
+        ...(control ? ["crm:automation:read", ...(action === "control-read" ? [] : ["crm:automation:takeover"])] : []),
+        ...(executing ? ["crm:automation:read", "crm:automation:run"] : []),
+        ...(["publish", "resume"].includes(action) ? ["crm:maintenance:publish", "crm:maintenance:run", "crm:automation:publish"] : []),
+        ...(action === "resume" ? ["crm:maintenance:manage"] : []),
         ...(contacts ? ["crm:outreach-feedback:read"] : []), ...(scenario === "renewal" ? ["crm:maintenance-date:read"] : []),
         ...(actionKind && executing ? ["crm:maintenance:act"] : []),
         ...(actionKind === "outreach" ? ["crm:outreach-run:read", "crm:outreach:read", "crm:outreach-template:read",
@@ -31,7 +34,8 @@ async function observeCurrent<Tx extends PlatformCoreTransaction>(tx: Tx, access
       ...(scenario === "follow-up-due" ? ["crm:task:read"] : []),
       ...(actionKind === "task" ? ["crm:task:read"] : []),
       ...(actionKind === "outreach" ? ["crm:contact-point:read", ...(definition!.action!.kind === "outreach" && definition!.action!.targets.some(target => target.contactId) ? ["crm:contact:read"] : [])] : []),
-      ...(["publish", "run"].includes(action) ? [PLATFORM_AUTOMATION_PERMISSION, "crm:task:read", "crm:task:create", "crm:task:process"] : [])];
+      ...(executing ? [PLATFORM_AUTOMATION_PERMISSION, "crm:task:read", "crm:task:create", "crm:task:process"] : []),
+      ...(action === "takeover" ? [PLATFORM_AUTOMATION_PERMISSION] : [])];
     if (actor.audience !== "operator" || user.id !== actor.userId || user.tenantId !== actor.tenantId || user.isSaasAdmin || !user.isActive || user.mustChangePassword || !["own", "all"].includes(user.dataScope)
       || explicit.some(code => !user.permissions.includes(code)) || effective.some(code => !hasEffectivePermission(user.permissions, code)))
       throw new CrmError("denied", "当前账号缺少本人维护配方、原事实或发布执行资格");
@@ -43,9 +47,10 @@ async function observeCurrent<Tx extends PlatformCoreTransaction>(tx: Tx, access
       coreId: CRM_CORE_ID, userId: actor.userId });
     if (!assignment || assignment.state !== "assigned") throw new CrmError("denied", "当前CRM维护成员资格已撤回");
     const binding = await access.binding(tx, { tenantId: actor.tenantId, coreId: CRM_CORE_ID });
-    if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: actionKind ? "0.9.0" : "0.8.0" }))
+    if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: control ? "0.11.0" : actionKind ? "0.9.0" : "0.8.0" }))
       throw new CrmError("denied", "当前CRM绑定未提供事件与时间维护数据");
-    return { user, signature: requestFingerprint([user.id, user.tenantId, user.dataScope, assignment, binding,
+    return { user, takeoverAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.11.0" }),
+      signature: requestFingerprint([user.id, user.tenantId, user.dataScope, assignment, binding,
       explicit.map(code => [code, user.permissions.includes(code)]), effective.map(code => [code, hasEffectivePermission(user.permissions, code)])]) };
 }
 /** 只消费原Auth/后台委托刚锁定的当前user；手工派发与后台复用同一维护委托指纹。 */

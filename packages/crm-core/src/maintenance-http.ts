@@ -7,6 +7,8 @@ import { CreateCrmMaintenanceSchema, UpdateCrmMaintenanceSchema, PublishCrmMaint
   RevokeCrmMaintenanceDueDateSchema, CrmMaintenanceDueDateListSchema, CrmMaintenanceDueDateReceiptSchema, CrmMaintenanceDueDateReceiptLookupSchema,
   CrmMaintenanceDueDateHistorySchema } from "./maintenance-contracts";
 import { CrmMaintenanceOptionsSchema, CrmMaintenanceOutreachOptionsSchema } from "./maintenance-contracts";
+import { TakeoverCrmMaintenanceSchema, PreviewCrmMaintenanceResumeSchema, ResumeCrmMaintenanceSchema,
+  CrmMaintenanceResumePreviewSchema, CrmMaintenanceTakeoverHistorySchema } from "./maintenance-contracts";
 const base = { method: "POST", resource: "maintenance", purpose: "business", startsNewBusiness: false } as const;
 const params = z.object({ recipeId: CrmIdSchema }).strict(), empty = z.object({}).strict();
 const date = { ...base, resource: "maintenance-date" }, customer = z.object({ customerId: CrmIdSchema }).strict();
@@ -22,6 +24,14 @@ export const CRM_MAINTENANCE_HTTP = {
   maintenancePublish: { ...base, path: "maintenance/:recipeId/publish", permission: "publish", params, body: PublishCrmMaintenanceSchema, response: CrmMaintenanceReceiptSchema, summary: "发布原事件或每日维护触发委托" },
   maintenanceDisable: { ...base, path: "maintenance/:recipeId/disable", permission: "publish", purpose: "original_receipt", params, body: DisableCrmMaintenanceSchema,
     response: CrmMaintenanceReceiptSchema, summary: "停用原维护配方，保留原触发与执行结果" },
+  maintenanceTakeover: { ...base, resource: "automation", path: "maintenance/:recipeId/takeover", permission: "takeover", purpose: "original_receipt", params,
+    body: TakeoverCrmMaintenanceSchema, response: CrmMaintenanceReceiptSchema, summary: "本人接管原维护发布范围并持久暂停其后继" },
+  maintenanceResumePreview: { ...base, resource: "automation", path: "maintenance/:recipeId/resume-preview", permission: "takeover", params,
+    body: PreviewCrmMaintenanceResumeSchema, response: CrmMaintenanceResumePreviewSchema, summary: "恢复前核当前授权、候选及规则并保存短期预览摘要" },
+  maintenanceResume: { ...base, resource: "automation", path: "maintenance/:recipeId/resume", permission: "takeover", params,
+    body: ResumeCrmMaintenanceSchema, response: CrmMaintenanceReceiptSchema, summary: "按原恢复预览和当前发布资格建立新的未来维护委托" },
+  maintenanceTakeovers: { ...base, resource: "automation", path: "maintenance/:recipeId/takeovers/query", permission: "read", purpose: "original_receipt", params,
+    body: CrmMaintenanceQuerySchema, response: CrmMaintenanceTakeoverHistorySchema, summary: "按原范围及当前字段权读取本人接管与明确恢复历史" },
   maintenanceTriggers: { ...base, path: "maintenance/:recipeId/triggers/query", permission: "read", params, body: CrmMaintenanceTriggerQuerySchema,
     response: CrmMaintenanceTriggerPageSchema, summary: "核当前客户与来源权限后读取维护触发" },
   maintenanceReceipt: { ...base, path: "maintenance-operations/:operationId/read", permission: "read", purpose: "original_receipt", params: z.object({ operationId: CrmIdSchema }).strict(),

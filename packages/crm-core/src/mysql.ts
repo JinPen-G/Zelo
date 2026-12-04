@@ -475,10 +475,15 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     (SELECT COUNT(*) FROM crm_maintenance_due_dates ${where}) AS dates,
     (SELECT COUNT(*) FROM crm_maintenance_due_date_versions ${where}) AS dateVersions,
     (SELECT COUNT(*) FROM crm_maintenance_due_date_operations ${where}) AS dateReceipts,
+    (SELECT COUNT(*) FROM crm_maintenance_takeovers ${where}) AS takeovers,
+    (SELECT COUNT(*) FROM crm_maintenance_takeover_versions ${where}) AS takeoverVersions,
+    (SELECT COUNT(*) FROM crm_maintenance_resume_previews ${where}) AS resumePreviews,
+    (SELECT COUNT(*) FROM crm_maintenance_takeovers ${tenant === undefined ? sql`WHERE state='held'` : sql`WHERE tenant_id=${tenant} AND state='held'`}) AS held,
     (SELECT COUNT(*) FROM crm_maintenance_recipes ${tenant === undefined ? sql`WHERE state='active'` : sql`WHERE tenant_id=${tenant} AND state='active'`}) AS enabled`);
   if (maintenance.length !== 1 || Object.values(maintenance[0]).some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0)) throw new Error("CRM维护依赖读取不完整");
   if (Object.values(maintenance[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_maintenance_retained", message: "存在原维护配方、触发、到期依据或收据，须保留受权读取实现" });
   if (Number(maintenance[0].enabled) > 0) blockers.push({ kind: "job", code: "crm_maintenance_enabled", message: "存在活动维护触发委托，须先停用并保留原结果" });
+  if (Number(maintenance[0].held) > 0) blockers.push({ kind: "job", code: "crm_maintenance_taken_over", message: "存在持久人工接管范围，须保留停止事实、受权恢复和原控制历史" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id

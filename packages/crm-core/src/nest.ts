@@ -83,7 +83,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   acquisitionDiscovery?: Pick<CrmAcquisitionDiscoveryService<never>, "read" | "options" | "schedule" | "control" | "reconcile">;
   segments?: Pick<CrmSegmentService<never>, "query" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "members" | "receipt">;
   maintenance?: Pick<CrmMaintenanceService<never>, "query" | "options" | "outreachOptions" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "triggers" | "receipt"
-    | "dueDates" | "saveDueDate" | "revokeDueDate" | "dueDateReceipt" | "dueDateHistory">;
+    | "takeover" | "resumePreview" | "resume" | "takeoverHistory" | "dueDates" | "saveDueDate" | "revokeDueDate" | "dueDateReceipt" | "dueDateHistory">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -163,6 +163,14 @@ export class CrmController {
   maintenancePublish(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().publish(who, CRM_HTTP.maintenancePublish.params.parse(params).recipeId, body)); }
   @Post(CRM_HTTP.maintenanceDisable.path) @HttpCode(200)
   maintenanceDisable(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().disable(who, CRM_HTTP.maintenanceDisable.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceTakeover.path) @HttpCode(200)
+  maintenanceTakeover(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().takeover(who, CRM_HTTP.maintenanceTakeover.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceResumePreview.path) @HttpCode(200)
+  maintenanceResumePreview(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().resumePreview(who, CRM_HTTP.maintenanceResumePreview.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceResume.path) @HttpCode(200)
+  maintenanceResume(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().resume(who, CRM_HTTP.maintenanceResume.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceTakeovers.path) @HttpCode(200)
+  maintenanceTakeovers(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().takeoverHistory(who, CRM_HTTP.maintenanceTakeovers.params.parse(params).recipeId, body)); }
   @Post(CRM_HTTP.maintenanceTriggers.path) @HttpCode(200)
   maintenanceTriggers(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().triggers(who, CRM_HTTP.maintenanceTriggers.params.parse(params).recipeId, body)); }
   @Post(CRM_HTTP.maintenanceReceipt.path) @HttpCode(200)

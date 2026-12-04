@@ -39,6 +39,20 @@ export const PublishCrmMaintenanceSchema = command.extend({ draftHash: hash,
   localTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$(?![\s\S])/),
   weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7), startsAt: at, endsAt: at });
 export const DisableCrmMaintenanceSchema = command;
+export const TakeoverCrmMaintenanceSchema = command.extend({ until: at });
+const takeoverReference = z.object({ id: CrmIdSchema, revision: CrmRevisionSchema, state: z.enum(["held", "resumed"]) }).strict();
+export const CrmMaintenanceTakeoverSchema = z.object({ id: CrmIdSchema, recipeId: CrmIdSchema, ownerId: CrmMemberIdSchema,
+  revision: z.number().int().min(1).max(2), state: z.enum(["held", "resumed"]), takenBy: CrmMemberIdSchema, takenAt: at, until: at, reason,
+  scope: z.object({ version: CrmRevisionSchema, definitionHash: hash, ruleId: z.string().regex(/^rule_[a-f0-9-]{36}$(?![\s\S])/),
+    ruleVersion: CrmRevisionSchema, ruleHash: hash }).strict(),
+  resumedAt: at.optional(), resumedBy: CrmMemberIdSchema.optional(), resumedVersion: CrmRevisionSchema.optional(),
+  resumedPublicationHash: hash.optional(), resumeReason: reason.optional()
+}).strict();
+export type CrmMaintenanceTakeover = z.infer<typeof CrmMaintenanceTakeoverSchema>;
+export const PreviewCrmMaintenanceResumeSchema = z.object({ expectedRevision: CrmRevisionSchema,
+  takeoverId: CrmIdSchema, expectedTakeoverRevision: CrmRevisionSchema }).strict();
+export const ResumeCrmMaintenanceSchema = PublishCrmMaintenanceSchema.extend({ takeoverId: CrmIdSchema,
+  expectedTakeoverRevision: CrmRevisionSchema, previewId: CrmIdSchema });
 export const CrmMaintenancePublicationSchema = z.object({ recipeId: CrmIdSchema, version: CrmRevisionSchema,
   definition: CrmMaintenanceInputSchema, definitionHash: hash, schedule: AutomationScheduleSchema.nullable(), startsAt: at, endsAt: at,
   ruleId: z.string().regex(/^rule_[a-f0-9-]{36}$(?![\s\S])/), ruleVersion: CrmRevisionSchema, ruleHash: hash,
@@ -46,10 +60,12 @@ export const CrmMaintenancePublicationSchema = z.object({ recipeId: CrmIdSchema,
 export type CrmMaintenancePublication = z.infer<typeof CrmMaintenancePublicationSchema>;
 export const CrmMaintenanceRecipeSchema = z.object({ id: CrmIdSchema, ownerId: CrmMemberIdSchema, revision: CrmRevisionSchema,
   state: z.enum(["draft", "active", "paused"]), definition: CrmMaintenanceInputSchema, definitionHash: hash,
-  publication: CrmMaintenancePublicationSchema.nullable(), ruleRevision: CrmRevisionSchema.nullable(), createdAt: at, updatedAt: at }).strict();
+  publication: CrmMaintenancePublicationSchema.nullable(), ruleRevision: CrmRevisionSchema.nullable(), createdAt: at, updatedAt: at,
+  // 缺省保持旧配方及原请求指纹；期限到达不清除接管屏障。
+  takeover: takeoverReference.optional() }).strict();
 export type CrmMaintenanceRecipe = z.infer<typeof CrmMaintenanceRecipeSchema>;
 export const CrmMaintenanceReceiptSchema = z.object({ operationId: CrmIdSchema, recipeId: CrmIdSchema,
-  revision: CrmRevisionSchema, action: z.enum(["created", "updated", "published", "disabled"]), version: CrmRevisionSchema.nullable() }).strict();
+  revision: CrmRevisionSchema, action: z.enum(["created", "updated", "published", "disabled", "taken-over", "resumed"]), version: CrmRevisionSchema.nullable() }).strict();
 export type CrmMaintenanceReceipt = z.infer<typeof CrmMaintenanceReceiptSchema>;
 export const CrmMaintenanceReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmMaintenanceReceiptSchema }).strict(), z.object({ status: z.literal("unavailable") }).strict()
@@ -60,7 +76,8 @@ const worker = z.enum(["disabled", "stopped", "running", "unavailable"]);
 export const CrmMaintenancePageSchema = z.object({ rows: z.array(CrmMaintenanceRecipeSchema).max(30),
   total: z.number().int().safe().nonnegative(), worker, outreachWorker: worker.optional(), eventHandoff: z.enum(["configured", "unavailable"]) }).strict();
 export const CrmMaintenanceReadSchema = z.object({ recipe: CrmMaintenanceRecipeSchema, worker, outreachWorker: worker.optional(),
-  eventHandoff: z.enum(["configured", "unavailable"]) }).strict();
+  eventHandoff: z.enum(["configured", "unavailable"]), takeoverAvailable: z.boolean().optional(),
+  takeover: CrmMaintenanceTakeoverSchema.nullable().optional() }).strict();
 export const CrmMaintenanceOptionsSchema = z.object({ sources: z.array(z.object({ id: CrmIdSchema, name }).strict()).max(100),
   pipelineVersion: CrmRevisionSchema, stages: z.array(z.object({ id: CrmIdSchema, name: z.string().min(1).max(80) }).strict()).max(30) }).strict();
 export const CrmMaintenanceOutreachOptionsSchema = z.object({ rows: z.array(CrmMaintenanceOutreachTargetSchema.extend({
@@ -82,6 +99,14 @@ export const CrmMaintenanceMatchSchema = z.object({ customerId: CrmIdSchema, cus
 export type CrmMaintenanceMatch = z.infer<typeof CrmMaintenanceMatchSchema>;
 export const CrmMaintenancePreviewSchema = z.object({ rows: z.array(CrmMaintenanceMatchSchema).max(100),
   observedAt: at, definitionHash: hash, total: z.number().int().min(0).max(100), futureEventsOnly: z.boolean() }).strict();
+export const CrmMaintenanceResumePreviewSchema = CrmMaintenancePreviewSchema.extend({ previewId: CrmIdSchema,
+  recipeRevision: CrmRevisionSchema, takeoverId: CrmIdSchema, takeoverRevision: CrmRevisionSchema, expiresAt: at });
+export const CrmMaintenanceResumeObservationSchema = z.object({ id: CrmIdSchema, recipeId: CrmIdSchema, ownerId: CrmMemberIdSchema,
+  recipeRevision: CrmRevisionSchema, takeoverId: CrmIdSchema, takeoverRevision: CrmRevisionSchema,
+  definitionHash: hash, matchesHash: hash, ruleRevision: CrmRevisionSchema, observedAt: at, expiresAt: at }).strict();
+export type CrmMaintenanceResumeObservation = z.infer<typeof CrmMaintenanceResumeObservationSchema>;
+export const CrmMaintenanceTakeoverHistorySchema = z.object({ rows: z.array(CrmMaintenanceTakeoverSchema).max(30),
+  total: z.number().int().min(0).max(1000) }).strict();
 export const CrmMaintenanceTriggerSchema = z.object({ id: CrmIdSchema, recipeId: CrmIdSchema, version: CrmRevisionSchema,
   ownerId: CrmMemberIdSchema, customerId: CrmIdSchema, customerRevision: CrmRevisionSchema, revision: CrmRevisionSchema,
   basis: CrmMaintenanceBasisSchema, basisHash: hash, state: z.enum(["pending", "exited"]),

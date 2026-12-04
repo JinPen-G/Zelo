@@ -2,6 +2,7 @@
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertCrmMaintenanceDateMergeOrigin } from "./maintenance-merge-origin";
+import { MysqlCrmMaintenanceControls } from "./maintenance-control-mysql";
 import { CrmError } from "./contracts";
 import { CrmMaintenanceRecipeSchema, CrmMaintenancePublicationSchema, CrmMaintenanceReceiptSchema, CrmMaintenanceTriggerSchema,
   CrmMaintenanceEvaluationSchema, CrmMaintenanceDueDateSchema, CrmMaintenanceDueDateReceiptSchema,
@@ -24,6 +25,7 @@ export class MysqlCrmMaintenance {
       SELECT id,revision,state,value FROM crm_maintenance_recipes WHERE tenant_id=${this.tenantId} AND owner_id=${this.ownerId} AND id=${id} FOR UPDATE`;
     if (!row) return; const value = this.checked(row.value);
     if (value.id !== row.id || value.revision !== Number(row.revision) || value.state !== row.state) throw new CrmError("state_conflict", "维护持久修订不一致");
+    await new MysqlCrmMaintenanceControls(this.tx, this.tenantId, this.ownerId).assertRecipe(value);
     return value;
   }
   async list(offset: number, limit: number) {
@@ -31,10 +33,13 @@ export class MysqlCrmMaintenance {
       WHERE tenant_id=${this.tenantId} AND owner_id=${this.ownerId} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`;
     const [count] = await this.tx.$queryRaw<Array<{ total: number | bigint }>>`SELECT COUNT(*) AS total FROM crm_maintenance_recipes
       WHERE tenant_id=${this.tenantId} AND owner_id=${this.ownerId}`;
-    return { rows: rows.map(row => this.checked(row.value)), total: Number(count?.total ?? 0) };
+    const values = [];
+    for (const row of rows) { const value = this.checked(row.value); await new MysqlCrmMaintenanceControls(this.tx, this.tenantId, this.ownerId).assertRecipe(value); values.push(value); }
+    return { rows: values, total: Number(count?.total ?? 0) };
   }
   async save(previous: CrmMaintenanceRecipe | undefined, input: CrmMaintenanceRecipe) {
     const value = this.checked(input);
+    await new MysqlCrmMaintenanceControls(this.tx, this.tenantId, this.ownerId).assertRecipe(value);
     if (value.revision !== (previous?.revision ?? 0) + 1 || previous && (previous.id !== value.id || previous.ownerId !== value.ownerId))
       throw new CrmError("revision_conflict", "维护变更不沿原修订");
     if (!previous) {
