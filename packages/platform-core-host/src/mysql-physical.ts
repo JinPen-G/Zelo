@@ -7,6 +7,17 @@ import type { CorePhysicalDataObservation } from "@rental-os/core-contracts";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { mysqlCheckShape, mysqlColumnDefault, mysqlColumnType, mysqlDefaultExpression, type MysqlTableShape } from "./mysql-structure";
 
+/** 仅索引本次实际读取的行，保持数据库返回顺序、重复行及原摘要输入。 */
+function byTable<Row extends { tableName: string }>(rows: readonly Row[]): Map<string, Row[]> {
+  const result = new Map<string, Row[]>();
+  for (const row of rows) {
+    const group = result.get(row.tableName);
+    if (group) group.push(row);
+    else result.set(row.tableName, [row]);
+  }
+  return result;
+}
+
 export async function readMysqlPhysicalData(database: Pick<CoreHostSqlTransaction, "$queryRaw">,
   expected: readonly MysqlTableShape[], version: string): Promise<CorePhysicalDataObservation | undefined> {
   const tableNames = expected.map(table => table.name);
@@ -40,10 +51,12 @@ export async function readMysqlPhysicalData(database: Pick<CoreHostSqlTransactio
       ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION`)
   ]);
   if (tables.length !== expected.length) return;
+  const tablesByName = byTable(tables), columnsByTable = byTable(columns), indexesByTable = byTable(indexes),
+    checksByTable = byTable(checks), foreignKeysByTable = byTable(foreignKeys);
   for (const table of expected) {
-    const actual = tables.find(row => row.tableName === table.name);
+    const actual = tablesByName.get(table.name)?.[0];
     if (!actual || actual.engine !== "InnoDB" || actual.collation !== table.collation) return;
-    const fields = columns.filter(row => row.tableName === table.name);
+    const fields = columnsByTable.get(table.name) ?? [];
     if (fields.length !== table.columns.length || fields.some((row, index) => {
       const field = table.columns[index];
       return row.name !== field.name || mysqlColumnType(row.type) !== field.type || row.nullable !== (field.nullable ? "YES" : "NO")
@@ -52,20 +65,20 @@ export async function readMysqlPhysicalData(database: Pick<CoreHostSqlTransactio
           ? row.defaultValue === null ? null : mysqlDefaultExpression(row.defaultValue) : row.defaultValue) !== field.defaultValue
         || !["", "DEFAULT_GENERATED"].includes(row.extra.toUpperCase());
     })) return;
-    const tableIndexes = indexes.filter(row => row.tableName === table.name);
+    const tableIndexes = indexesByTable.get(table.name) ?? [];
     for (const index of table.indexes) {
       const rows = tableIndexes.filter(row => row.name === index.name);
       if (rows.length !== index.columns.length || rows.some((row, at) => Number(row.position) !== at + 1
         || row.columnName !== index.columns[at] || Number(row.nonUnique) !== (index.unique ? 0 : 1) || row.prefix !== null)) return;
     }
     if (tableIndexes.some(row => Number(row.nonUnique) === 0 && !table.indexes.some(index => index.name === row.name && index.unique))) return;
-    const tableChecks = checks.filter(row => row.tableName === table.name);
+    const tableChecks = checksByTable.get(table.name) ?? [];
     if (tableChecks.length !== table.checks.length || table.checks.some(check => {
       const expectedShape = mysqlCheckShape(check.clause);
       return !expectedShape || !tableChecks.some(row => row.name === check.name && row.enforced === "YES"
         && mysqlCheckShape(row.clause) === expectedShape);
     })) return;
-    const keys = foreignKeys.filter(row => row.tableName === table.name);
+    const keys = foreignKeysByTable.get(table.name) ?? [];
     if (keys.length !== table.foreignKeys.reduce((count, key) => count + key.columns.length, 0)) return;
     for (const key of table.foreignKeys) {
       const rows = keys.filter(row => row.name === key.name);

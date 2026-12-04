@@ -6,7 +6,7 @@ import type { ConfigService } from "@nestjs/config";
 import { isDeepStrictEqual } from "node:util";
 import * as shared from "@rental-os/shared";
 import { CoreDeploymentLockSchema, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
-import { createCoreDeployedCatalogue, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
+import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
 import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
@@ -160,12 +160,11 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       capabilities: input.aiMode === "enabled" ? [{ id: "ai-native", plan: input.ai.dataPlan }] : [] }) }
     : { observations: observation(reader) };
   let catalogue: CoreDeployedCatalogue;
+  let bindCatalogue: ReturnType<typeof createCoreDeployedCatalogueFactory>;
   let bindings: ReturnType<typeof composePlatformCoreBindings<RentalDatabaseTransaction>>;
   // 所有回调只在同步组合完成后才会消费；缺观察时原 catalogue 明确拒绝，不提供准备态放行。
-  const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) => createCoreDeployedCatalogue({
-    lock, registrations: [...catalogue.registrations.values()], http: additional.map(item => item.http),
-    ...source(transaction)
-  }));
+  const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
+    bindCatalogue(source(transaction)));
   const deploymentForTransaction = (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) => catalogueForTransaction(transaction).availability;
   const admissionForTransaction = createMysqlCoreDeploymentAdmission;
   const rental = createRentalApplication({ database, configuration, aiMode: input.aiMode,
@@ -196,10 +195,11 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
     } }) }));
   const additionalBindings = new Map(bound.map(({ item, value }) => [item.coreId, value.binding]));
-  catalogue = createCoreDeployedCatalogue({ lock,
+  bindCatalogue = createCoreDeployedCatalogueFactory({ lock,
     registrations: [{ manifest: rentalPackage.manifest, server: platformHost.server },
       ...bound.map(({ item, value }) => ({ manifest: item.manifest, server: value.server }))],
-    http: additional.map(item => item.http), ...source(database) });
+    http: additional.map(item => item.http) });
+  catalogue = bindCatalogue(source(database));
   const permissionStartup = new CoreHostPermissionStartup({ database,
     manifests: [...catalogue.registrations.values()].map(registration => registration.manifest),
     participants: [createRentalPermissionRegistrationParticipant()] });
