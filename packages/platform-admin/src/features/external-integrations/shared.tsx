@@ -30,7 +30,7 @@ export function useExternalCommand(management = true) {
         // 同步阻止旧回调再提交；不能等待React重渲染才锁住unknown。
         uncertainNow.current = unknown;
         setUncertain(unknown);
-        setError(unknown ? text("操作结果待核。请关闭编辑并刷新原记录，勿重复提交。", "Outcome unconfirmed. Close the editor and refresh the original record before another change.")
+        setError(unknown ? text("操作结果待核。请先刷新原记录并核对，勿重复提交。", "Outcome unconfirmed. Refresh and reconcile the original record; do not submit again.")
           : status === 409 ? text("配置或可用额度已变化，请刷新记录后核对。", "The configuration or available allowance changed. Refresh the record.")
           : status === 429 ? text("操作过于频繁，请稍后再试。", "Too many requests. Try again later.")
           : status === 401 || status === 403 ? text("当前身份无权完成操作，请重新核对授权。", "Your current identity is not authorized for this operation.")

@@ -61,6 +61,8 @@ export function createExternalIntegrationsApi(request: AdminRuntime["request"]) 
     importWebhookKey: (row: WebhookRow, overlapSeconds: number, key: { id: string; secret: string }) => write(`${wid(row.id)}/import-key`, { revision: row.revision, overlapSeconds, key }),
     deliveries: (signal?: AbortSignal, cursor?: string) => read<WebhookPage<WebhookDeliverySummary>>(`${WEBHOOK_MANAGEMENT_PATH}/deliveries`, signal, cursor),
     receipts: (signal?: AbortSignal, cursor?: string) => read<WebhookPage<WebhookReceiptSummary>>(`${WEBHOOK_MANAGEMENT_PATH}/receipts`, signal, cursor),
+    delivery: (id: string, signal?: AbortSignal) => read<WebhookDeliverySummary>(`${WEBHOOK_MANAGEMENT_PATH}/deliveries/${encodeURIComponent(id)}`, signal),
+    receipt: (id: string, signal?: AbortSignal) => read<WebhookReceiptSummary>(`${WEBHOOK_MANAGEMENT_PATH}/receipts/${encodeURIComponent(id)}`, signal),
     advanceWebhooks: () => write<{ claimed: number }>(`${WEBHOOK_MANAGEMENT_PATH}/advance`, { limit: 10 }),
     reconcileWebhook: (id: string) => write(`${WEBHOOK_MANAGEMENT_PATH}/deliveries/${encodeURIComponent(id)}/reconcile`),
     processWebhook: (id: string) => write(`${WEBHOOK_MANAGEMENT_PATH}/receipts/${encodeURIComponent(id)}/process`),
