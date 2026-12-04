@@ -12,6 +12,7 @@ import { useExternalText } from "./shared";
 import { ServiceIdentities } from "./ServiceIdentities";
 import { FederationManagement } from "./Federation";
 import { Webhooks } from "./Webhooks";
+import { ApiDocumentation } from "./ApiDocumentation";
 import styles from "./ExternalIntegrations.module.css";
 
 function Connectors() {
@@ -36,16 +37,16 @@ function Connectors() {
     ]} />
   </QueryState>;
 }
-export function ExternalIntegrationsPage({ sections = ["services", "webhooks", "connectors", "federation"] }:
-  { sections?: readonly ("services" | "webhooks" | "connectors" | "federation")[] } = {}) {
+export function ExternalIntegrationsPage({ sections = ["services", "webhooks", "connectors", "api", "federation"] }:
+  { sections?: readonly ("services" | "webhooks" | "connectors" | "api" | "federation")[] } = {}) {
   const session = useAdminSession(), runtime = useAdminRuntime(), text = useExternalText(), [search, setSearch] = useSearchParams();
   if (!session.sessionVerified || !canManageExternalIntegrations(session.user)) return <Result status="403" title={text("需要本租户集成管理权限", "Tenant integration management permission required")} />;
   const tabs = [{ key: "services", label: text("服务身份", "Service identities") }, { key: "webhooks", label: "Webhook" },
-    { key: "connectors", label: text("连接器", "Connectors") }, { key: "federation", label: text("企业登录", "Enterprise sign-in") }]
+    { key: "connectors", label: text("连接器", "Connectors") }, { key: "api", label: text("接口文档", "API documentation") }, { key: "federation", label: text("企业登录", "Enterprise sign-in") }]
     .filter(tab => sections.some(section => section === tab.key));
   const view = tabs.some(tab => tab.key === search.get("view")) ? search.get("view")! : tabs[0]?.key;
   return <div className={styles.stack} key={runtime.currentSessionEpoch()}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("外部系统接入", "External integrations")} />
     {tabs.length > 1 && <Tabs activeKey={view} items={tabs} onChange={key => setSearch({ view: key })} />}
-    {view === "services" ? <ServiceIdentities /> : view === "webhooks" ? <Webhooks /> : view === "connectors" ? <Connectors /> : view === "federation" ? <FederationManagement /> : null}
+    {view === "services" ? <ServiceIdentities /> : view === "webhooks" ? <Webhooks /> : view === "connectors" ? <Connectors /> : view === "api" ? <ApiDocumentation /> : view === "federation" ? <FederationManagement /> : null}
   </div>;
 }

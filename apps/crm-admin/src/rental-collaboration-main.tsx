@@ -98,7 +98,7 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
   } };
 }
 // 与当前API的静态装配一致；未启用的服务身份/Webhook不能出现可操作页面。
-function ConnectionsPage() { return <ExternalIntegrationsPage sections={["connectors"]} />; }
+function ConnectionsPage() { return <ExternalIntegrationsPage sections={["connectors", "api"]} />; }
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
   workSources: [...createRentalWorkSources(), ...createCrmWorkSources()],
