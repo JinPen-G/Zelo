@@ -43,6 +43,7 @@ import { crmOutreachRunPages } from "./outreach-runs";
 import { crmOutreachRulePages } from "./outreach-rules";
 import { crmOutreachFeedbackPages } from "./outreach-feedback";
 import { crmOutreachPendingPages } from "./outreach-feedback-pending";
+import { crmAcquisitionPages } from "./acquisition";
 
 const manage = [{ resource: "settings", action: "manage" }];
 type Reference = { operationId: string };
@@ -280,6 +281,6 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
     { id: "customer-opportunities", path: "/customers/:customerId/opportunities", title: { default: "客户商机", translations: { "en-US": "Customer opportunities" } },
       permissions: crmOpportunityPagePermissions, component: CrmOpportunitiesPage },
     crmContactPage(), ...crmContactPointPages(), ...crmTimelinePages(), ...crmManualActivityPages(), ...crmCustomerTaskPages(), ...crmLeadTaskPages(),
-    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages(), ...crmOutreachControlsPages(), ...crmOutreachTemplatePages(), ...crmOutreachRunPages(), ...crmOutreachRulePages(), ...crmOutreachFeedbackPages(), ...crmOutreachPendingPages()
+    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages(), ...crmOutreachControlsPages(), ...crmOutreachTemplatePages(), ...crmOutreachRunPages(), ...crmOutreachRulePages(), ...crmOutreachFeedbackPages(), ...crmOutreachPendingPages(), ...crmAcquisitionPages()
   ] };
 }

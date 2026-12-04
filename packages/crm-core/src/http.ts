@@ -32,9 +32,11 @@ import { CRM_OUTREACH_TEMPLATE_HTTP } from "./outreach-template-http";
 import { CRM_OUTREACH_RUN_HTTP } from "./outreach-run-http";
 import { CRM_OUTREACH_AUTOMATION_HTTP } from "./outreach-automation-http";
 import { CRM_OUTREACH_FEEDBACK_HTTP } from "./outreach-feedback-http";
+import { CRM_ACQUISITION_HTTP } from "./acquisition-http";
 export const CRM_HTTP_BASE = "cores/crm";
 export const CrmErrorBodySchema = z.object({ code: z.string(), message: z.string() }).strict();
 export const CRM_HTTP = {
+  ...CRM_ACQUISITION_HTTP,
   settings: { method: "GET", path: "settings", resource: "settings", permission: "manage", purpose: "business", startsNewBusiness: false,
     summary: "读取 CRM 配置和当前销售流程版本", response: CrmConfigurationSchema },
   updateSettings: { method: "POST", path: "settings", resource: "settings", permission: "manage", purpose: "business", startsNewBusiness: false,

@@ -33,7 +33,7 @@ export type CrmCorePackageOptions = Pick<
 
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
-  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false, outreachWorkerConfigured = false, outreachFeedbackConfigured = false) {
+  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false, outreachWorkerConfigured = false, outreachFeedbackConfigured = false, acquisitionIngressConfigured = false) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
   const platformPlan = createPublicPlatformDataPlan();
@@ -57,7 +57,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     transactionCatalogues(transaction).availability;
   const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
     outreachChannel: integrations && outreachSmtpConfigured ? createCrmSmtpOutreachChannel<PublicDatabaseTransaction>({ integrations }) : undefined,
-    outreachFeedbackConfigured,
+    outreachFeedbackConfigured, acquisitionIngressConfigured,
     automationManifest: manifest,
     automationHandoff: () => {
       if (!automation) throw new Error("CRM公共自动化装配尚未完成"); return automation.handoff;

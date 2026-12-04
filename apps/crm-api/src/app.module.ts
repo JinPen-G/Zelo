@@ -1,3 +1,4 @@
+import { composeCrmServiceAuthority } from "./service-participants";
 /** 单 CRM Nest 装配：公共 Guard/ALS、数据库与权限目录复用原实例，CRM 提供业务入口。 */
 import { Module, type ExecutionContext } from "@nestjs/common";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
@@ -32,6 +33,8 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
   const outreachSmtpConfigured = process.env.CRM_OUTREACH_SMTP_ENABLED === "true";
   const outreachWorkerConfigured = process.env.CRM_OUTREACH_WORKER_ENABLED === "true";
   const outreachFeedbackConfigured = process.env.CRM_OUTREACH_FEEDBACK_ENABLED === "true";
+  const acquisitionIngressConfigured = process.env.CRM_ACQUISITION_INGRESS_ENABLED === "true";
+  const serviceIdentityConfigured = outreachFeedbackConfigured || acquisitionIngressConfigured;
   let feedbackServices: ServiceIdentityHttpApplication<PublicDatabaseTransaction> | undefined;
   const requireFeedbackServices = () => {
     if (!feedbackServices) throw new Error("CRM反馈服务身份尚未完成装配"); return feedbackServices;
@@ -42,7 +45,7 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
     provide: assembledToken, inject: [PlatformDatabaseClient, ConfigService, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, config: ConfigService, modules: ModuleRef) => composeCrmApplication(database, lock, {
       storageDirectory: config.get<string>("CORE_PACKAGE_STORAGE_ROOT")
-    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured, outreachFeedbackConfigured)
+    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured, outreachFeedbackConfigured, acquisitionIngressConfigured)
   }], exports: [assembledToken] })
   class CrmDependenciesModule {}
   const coreModule = CoreHostModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],
@@ -62,7 +65,7 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
     useFactory: (assembly: Assembly) => assembly.crm });
   const packagesModule = CorePackageAssemblyModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],
     useFactory: (assembly: Assembly) => assembly.packages });
-  const openApi = createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: outreachFeedbackConfigured }), [
+  const openApi = createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: serviceIdentityConfigured }), [
     { manifest: pin.manifest, contribution: createCrmOpenApi() }
   ]));
   const platformModule = PlatformServerModule.register({
@@ -70,25 +73,32 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
     inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => database,
     guardProvider: { provide: "crm.request-guard", inject: [PlatformAuthGuard, CrmApplicationLifecycle],
       useFactory: (guard: PlatformAuthGuard, lifecycle: CrmApplicationLifecycle) => ({
-        canActivate: (context: ExecutionContext) => lifecycle.runRequest(() => outreachFeedbackConfigured
+        canActivate: (context: ExecutionContext) => lifecycle.runRequest(() => serviceIdentityConfigured
           ? withServiceIdentityGuard(guard, requireFeedbackServices()).canActivate(context) : guard.canActivate(context))
       }) },
     coreHttpProvider: { provide: "crm.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
       useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) => {
         const ordinary = createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application));
-        return outreachFeedbackConfigured ? withServiceIdentityHttpAccess(ordinary) : ordinary;
+        return serviceIdentityConfigured ? withServiceIdentityHttpAccess(ordinary) : ordinary;
       } },
-    ...(outreachFeedbackConfigured ? { commerce: { allowSelfService: false, allowLocalHttp: false,
+    ...(serviceIdentityConfigured ? { commerce: { allowSelfService: false, allowLocalHttp: false,
       serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] } } : {}),
-    openApiDocument: outreachFeedbackConfigured ? createCrmServiceFeedbackOpenApi(createServiceIdentitiesOpenApi(openApi)) : openApi
+    openApiDocument: serviceIdentityConfigured ? createCrmServiceFeedbackOpenApi(createServiceIdentitiesOpenApi(openApi), {
+      outreachFeedback: outreachFeedbackConfigured, acquisition: acquisitionIngressConfigured
+    }) : openApi
   });
-  const feedbackModule = outreachFeedbackConfigured ? PlatformServiceIdentitiesModule.register<PublicDatabaseTransaction>({
+  const feedbackModule = serviceIdentityConfigured ? PlatformServiceIdentitiesModule.register<PublicDatabaseTransaction>({
     imports: [CrmDependenciesModule, PlatformDatabaseModule, platformModule], provider: {
       provide: "crm.feedback-service-identities", inject: [assembledToken, PlatformDatabaseClient, PlatformAuthenticationRepository, PLATFORM_COMMERCE],
       useFactory: (assembly: Assembly, database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository, commerce: PlatformCommerceRuntime) => {
         if (feedbackServices) throw new Error("CRM反馈须使用唯一原服务身份运行时");
+        const selected = [
+          ...(outreachFeedbackConfigured ? [assembly.crm.outreachFeedback.services] : []),
+          ...(acquisitionIngressConfigured ? [assembly.crm.acquisition.services] : [])
+        ];
         return feedbackServices = createPlatformServiceIdentities({ database, authentication, commerce,
-          participants: { cores: [assembly.crm.outreachFeedback.services.authority], operations: assembly.crm.outreachFeedback.services.operations } });
+          participants: { cores: [composeCrmServiceAuthority(selected.map(source => source.authority))],
+            operations: selected.flatMap(source => [...source.operations]) } });
       }
     }
   }) : undefined;
