@@ -68,6 +68,7 @@ class MysqlEnterpriseRepository implements EnterpriseRepository {
   async update(value: Enterprise, expectedRevision: number) {
     this.write(); this.own(value);
     const changed = await this.tx.$executeRaw`UPDATE multimodal_enterprises SET state=${value.state},revision=${value.revision},
+      legal_name=${value.legalName},credit_code=${value.creditCode},contact_name=${value.contactName},contact_phone=${value.contactPhone},evidence=${value.evidence},
       review_note=${value.reviewNote},reviewed_by=${value.reviewedBy},reviewed_at=${value.reviewedAt ? new Date(value.reviewedAt) : null},
       administrator_id=${value.administratorId},updated_at=${new Date(value.updatedAt)}
       WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision}`;

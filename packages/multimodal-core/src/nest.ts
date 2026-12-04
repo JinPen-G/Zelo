@@ -26,6 +26,8 @@ export class MultimodalController {
   submit(@Body() body: unknown) { return this.invoke(who => this.service.submit(who, body)); }
   @Post(HTTP.review.path) @HttpCode(200)
   review(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.review(who, HTTP.review.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.resubmit.path) @HttpCode(200)
+  resubmit(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.resubmit(who, HTTP.resubmit.params.parse(params).enterpriseId, body)); }
   @Post(HTTP.activate.path) @HttpCode(200)
   activate(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.activate(who, HTTP.activate.params.parse(params).enterpriseId, body)); }
   @Post(HTTP.availability.path) @HttpCode(200)

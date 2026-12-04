@@ -1,7 +1,7 @@
 /** 主体申请、审核与分步开通。复用宿主事务及当前身份；业务、原收据、平台审计一起提交。 */
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ActivateEnterprise, EnterpriseQuery, Id, MultimodalError, ReviewEnterprise, SetEnterpriseAvailability,
+import { ActivateEnterprise, EnterpriseQuery, Id, MultimodalError, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability,
   SubmitEnterprise, type Enterprise, type Permission, type Receipt } from "./contracts";
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
@@ -11,6 +11,7 @@ export interface EnterpriseAccess {
   /** 政府跨企业读取须有独立权限且原数据范围为all；企业成员关系仍由仓储逐对象核对。 */
   globalRead: boolean;
   authorizedAdministratorId?: string;
+  administratorScope?: { dataScope: "all" | "organization" | "own"; organizationId: string | null };
 }
 export interface EnterpriseRepository {
   page(query: EnterpriseQuery, access: EnterpriseAccess): Promise<{ rows: Enterprise[]; total: number }>;
@@ -72,6 +73,21 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     });
   }
+  resubmit(principal: CorePrincipal, id: string, input: unknown) {
+    Id.parse(id); const parsed = ResubmitEnterprise.parse(input);
+    return this.change(principal, "enterprise:submit", parsed, id, async (store, access) => {
+      const enterprise = await this.visible(store, await store.find(id), access);
+      this.expected(enterprise, parsed.expectedRevision);
+      if (enterprise.createdBy !== access.userId) throw new MultimodalError("denied", "只有原申请办理人可以补充并重提申请");
+      if (enterprise.state !== "rejected") throw new MultimodalError("state_conflict", "只有审核未通过的申请可以补充并重提");
+      const duplicate = await store.findByCreditCode(parsed.creditCode);
+      if (duplicate && duplicate.id !== id) throw new MultimodalError("state_conflict", "该主体已有其他申请，请核对原记录");
+      const { operationId: _operationId, expectedRevision: _revision, ...fields } = parsed;
+      // 上次审核意见保留在不可变原收据；当前申请重新进入审核，不能继承旧批准。
+      const updated = this.next(enterprise, { ...fields, state: "submitted", reviewNote: null, reviewedBy: null, reviewedAt: null });
+      await store.update(updated, parsed.expectedRevision); return updated;
+    });
+  }
   activate(principal: CorePrincipal, id: string, input: unknown) {
     Id.parse(id); const parsed = ActivateEnterprise.parse(input);
     return this.change(principal, "onboarding:activate", parsed, id, async (store, access) => {
@@ -79,6 +95,10 @@ export class MultimodalService {
       this.expected(enterprise, parsed.expectedRevision);
       if (enterprise.state !== "approved") throw new MultimodalError("state_conflict", "企业须先通过资料审核");
       if (access.authorizedAdministratorId !== parsed.administratorId) throw new MultimodalError("denied", "尚未核定原账号及Core成员授权");
+      const target = access.administratorScope;
+      if (!target || !(target.dataScope === "all" || target.dataScope === "own" && enterprise.createdBy === parsed.administratorId
+        || target.dataScope === "organization" && target.organizationId !== null && enterprise.organizationId === target.organizationId))
+        throw new MultimodalError("denied", "原账号的数据范围不能读取本企业，请由原账号管理人员核对授权");
       await store.activateAdministrator(id, parsed.administratorId, parsed.evidence);
       const updated = this.next(enterprise, { state: "active", administratorId: parsed.administratorId });
       await store.update(updated, parsed.expectedRevision); return updated;

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { CoreHttpContributionSchema } from "@rental-os/core-contracts";
 import { ActivateEnterprise, EnterprisePage, EnterpriseQuery, EnterpriseSchema, Id, MULTIMODAL_CORE_ID,
-  MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise } from "./contracts";
+  MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise } from "./contracts";
 const params = z.object({ enterpriseId: Id }).strict();
 const business = { purpose: "business", startsNewBusiness: false } as const;
 export const MULTIMODAL_HTTP = {
@@ -14,6 +14,8 @@ export const MULTIMODAL_HTTP = {
     summary: "登记企业申请及材料来源", body: SubmitEnterprise, response: ReceiptSchema },
   review: { ...business, method: "POST", path: "enterprises/:enterpriseId/review", permission: "onboarding:review",
     summary: "政府审核企业资料", params, body: ReviewEnterprise, response: ReceiptSchema },
+  resubmit: { ...business, method: "POST", path: "enterprises/:enterpriseId/resubmit", permission: "enterprise:submit", startsNewBusiness: true,
+    summary: "原申请人补充审核未通过资料并重新提交", params, body: ResubmitEnterprise, response: ReceiptSchema },
   activate: { ...business, method: "POST", path: "enterprises/:enterpriseId/activate", permission: "onboarding:activate", startsNewBusiness: true,
     summary: "核原账号授权后开通企业成员关系", params, body: ActivateEnterprise, response: ReceiptSchema },
   availability: { ...business, method: "POST", path: "enterprises/:enterpriseId/availability", permission: "onboarding:suspend",

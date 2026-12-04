@@ -23,6 +23,7 @@ export const EnterpriseSchema = EnterpriseFields.extend({
 }).strict();
 export type Enterprise = z.infer<typeof EnterpriseSchema>;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
+export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
   decision: z.enum(["approve", "reject"]), note: z.string().trim().min(1).max(2000) }).strict();
 export const ActivateEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

@@ -33,6 +33,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const execution = createMysqlMultimodalExecution<Tx>(input.database, {
     async authorize(tx, request) {
       const lease = await principals.lock(tx, request.principal, request.principal.tenantId, request.administratorId);
+      let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
         if (!permitted(user, request.permission) || !permitted(user, "enterprise:read"))
@@ -51,6 +52,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           const target = await input.users.findUserById(request.administratorId, tx);
           if (!target || !target.isActive || target.isSaasAdmin || target.tenantId !== user.tenantId || target.mustChangePassword)
             throw new MultimodalError("denied", "原账号尚未完成启用、改密及租户归属核对");
+          if (!permitted(target, "enterprise:read") || target.dataScope === "store" || target.locationScope?.mode === "selected"
+            || target.dataScope === "organization" && !target.organizationId)
+            throw new MultimodalError("denied", "原账号尚未具有可用的企业读取权限及数据范围");
+          const currentScope = { dataScope: target.dataScope, organizationId: target.organizationId ?? null };
+          if (administratorScope && JSON.stringify(administratorScope) !== JSON.stringify(currentScope))
+            throw new MultimodalError("denied", "目标账号的数据范围已变化，请重新核对");
+          administratorScope = currentScope;
           await access.requireMember(tx, target, MULTIMODAL_CORE_ID);
         }
         await lease.revalidate(); return user;
@@ -60,7 +68,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         dataScope: user.dataScope as "all" | "organization" | "own",
         globalRead: user.dataScope === "all" && (permitted(user, "supervision:read")
           || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
-        authorizedAdministratorId: request.administratorId, revalidate: async () => { await authorize(); } };
+        authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
     },
     audit: (tx, receipt) => input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
       tenantId: receipt.enterprise.tenantId, userId: receipt.actorId, targetType: "multimodal-enterprise",
