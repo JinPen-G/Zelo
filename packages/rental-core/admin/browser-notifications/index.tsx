@@ -14,6 +14,7 @@ export function createRentalBrowserNotifications(options: RentalBrowserNotificat
   const MessageCenterPage = createRentalMessageCenterPage(bindings, provider.useNotifications, NoticeActions);
   const page: CoreAdminPage<CoreRouteComponent> = {
     id: "notifications", path: "/notifications", title: { default: "消息中心", translations: { "en-US": "Messages" } },
+    workEntry: { kind: "notifications" },
     permissions: [], menu: { group: { default: "概览", translations: { "en-US": "Overview" } }, order: 30 },
     component: MessageCenterPage,
   };
