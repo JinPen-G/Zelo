@@ -4,6 +4,7 @@ import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CRM_CORE_ID, CrmError, CrmIdSchema, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { isCrmCustomerOrigin, resolveCrmCustomerId } from "./customer-merge-location";
 import { lockCrmOpportunityParent } from "./opportunity-mysql";
 import { lockCrmLeadParent } from "./lead-mysql";
 import { CrmManualActivitySchema, CrmManualActivityScopeSchema, CrmManualActivityReceiptSchema, CrmManualActivityVersionSchema,
@@ -54,12 +55,15 @@ class MysqlCrmManualActivities implements CrmManualActivityUnit {
     const rows = await this.tx.$queryRaw<Array<{ revision: number | bigint; value: unknown }>>(sql`
       SELECT revision,value FROM crm_manual_activity_versions WHERE tenant_id=${this.tenantId} AND activity_id=${id}
       ${before === undefined ? empty : sql`AND revision<${before}`} ORDER BY revision DESC LIMIT ${limit}`);
-    return rows.map(row => {
-      const version = CrmManualActivityVersionSchema.parse(json(row.value)), record = this.checked(version.activity);
+    return Promise.all(rows.map(async row => {
+      const version = CrmManualActivityVersionSchema.parse(json(row.value)), record = version.activity;
+      const same = record.scope.objectType === this.scope.objectType && (record.scope.objectId === this.scope.objectId
+        || this.scope.objectType === "customer" && await isCrmCustomerOrigin(this.tx, this.tenantId, record.scope.objectId, this.scope.objectId));
+      if (!same) throw new CrmError("state_conflict", "活动历史主关联与原合并映射不一致");
       if (record.id !== id || record.revision !== Number(row.revision))
         throw new CrmError("state_conflict", "活动历史修订不一致");
       return version;
-    });
+    }));
   }
 
   async insert(input: CrmManualActivity) {
@@ -94,6 +98,10 @@ class MysqlCrmManualActivities implements CrmManualActivityUnit {
     if (receipt.operationId !== operationId || receipt.id !== activityId)
       throw new CrmError("state_conflict", "原活动操作记录不一致");
     return { actorId: CrmMemberIdSchema.parse(actorId), fingerprint, receipt };
+  }
+  async acceptsReceiptScope(scope: CrmManualActivityScope) {
+    return scope.objectType === this.scope.objectType && (scope.objectId === this.scope.objectId
+      || this.scope.objectType === "customer" && await isCrmCustomerOrigin(this.tx, this.tenantId, scope.objectId, this.scope.objectId));
   }
 
   async save(value: CrmOriginalActivity) {
@@ -144,7 +152,12 @@ export function createMysqlCrmManualActivityExecution<Tx extends PlatformCoreTra
   authorize(tx: Tx, request: CrmManualActivityRequest): Promise<{ tenantId: string; userId: string; opportunityProjections?: boolean; revalidate(): Promise<void> }>;
 }): CrmManualActivityExecution {
   return { run: (request, work) => input.database.$transaction(async tx => {
-    const lease = await input.authorize(tx, request), { scope, principal } = request;
+    const lease = await input.authorize(tx, request), { principal } = request;
+    let scope = request.scope;
+    if (request.purpose === "original_receipt" && scope.objectType === "customer") {
+      const currentId = await resolveCrmCustomerId(tx, lease.tenantId, scope.objectId);
+      if (!currentId) throw new CrmError("not_found", "原活动关联的最终客户不可读"); scope = { ...scope, objectId: currentId };
+    }
     if (lease.userId !== principal.subjectId || lease.tenantId !== principal.tenantId)
       throw new CrmError("denied", "活动当前主体不一致");
     await lockActivityScope(tx, lease.tenantId, lease.userId, scope, request.action !== "read", request.includeArchived === true, lease.opportunityProjections === true);

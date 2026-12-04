@@ -1,8 +1,9 @@
-/** 合并预览只冻结当前获权观察，不改变客户、自然人或业务引用；实际提交另核原预览。 */
+/** 合并预览冻结获权观察；提交明确字段去向并沿原预览、当前授权及全部引用再次核定。 */
 import { z } from "zod";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
-import { CrmCustomerSchema } from "./customer-contracts";
+import { CrmCustomerSchema, CrmPartySchema } from "./customer-contracts";
 import { CrmFileIdSchema } from "./attachment-contracts";
+import { CrmContactChannelSchema, CrmContactPurposeSchema, CrmContactDecisionSchema } from "./contact-point-contracts";
 
 export const CRM_CUSTOMER_MERGE_MAX_REFERENCES = 500;
 export const CRM_CUSTOMER_MERGE_PREVIEW_AGE_MS = 30 * 60 * 1000;
@@ -12,6 +13,18 @@ export const PrepareCrmCustomerMergeSchema = z.object({
   reason: z.string().trim().min(1).max(240)
 }).strict();
 const hash = z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/);
+export const CrmCustomerMergeFieldChoicesSchema = z.object({
+  name: z.enum(["source", "target"]), sourceId: z.enum(["source", "target"]), lifecycle: z.enum(["source", "target"]),
+  region: z.enum(["source", "target"]), industry: z.enum(["source", "target"]), tags: z.enum(["source", "target", "union"])
+}).strict();
+export const CommitCrmCustomerMergeSchema = z.object({ operationId: CrmIdSchema, identityConfirmed: z.literal(true),
+  fieldChoices: CrmCustomerMergeFieldChoicesSchema }).strict();
+export type CommitCrmCustomerMerge = z.infer<typeof CommitCrmCustomerMergeSchema>;
+export const CrmCustomerMergePreferenceConflictSchema = z.object({ sourcePointId: CrmIdSchema, targetPointId: CrmIdSchema,
+  channel: CrmContactChannelSchema, purpose: CrmContactPurposeSchema, sourceDecision: CrmContactDecisionSchema,
+  targetDecision: CrmContactDecisionSchema, effectiveDecision: CrmContactDecisionSchema, retireTarget: z.boolean()
+}).strict();
+export type CrmCustomerMergePreferenceConflict = z.infer<typeof CrmCustomerMergePreferenceConflictSchema>;
 export const CrmCustomerMergeReferenceTypeSchema = z.enum([
   "contact", "contact-point", "opportunity", "activity", "customer-task", "opportunity-task", "attachment", "lead-conversion", "lead-record"
 ]);
@@ -21,7 +34,7 @@ export const CrmCustomerMergeReferenceSchema = z.object({
 }).strict();
 export type CrmCustomerMergeReference = z.infer<typeof CrmCustomerMergeReferenceSchema>;
 export const CrmCustomerMergeBlockerSchema = z.enum([
-  "archived", "different_kind", "reference_access", "person_scope", "contact_collision", "visibility_expansion", "service_reference", "retained_reference"
+  "archived", "different_kind", "reference_access", "person_scope", "contact_collision", "visibility_expansion", "service_reference", "retained_reference", "write_access", "merged_record", "pending_upload"
 ]);
 export type CrmCustomerMergeBlocker = z.infer<typeof CrmCustomerMergeBlockerSchema>;
 export const CrmCustomerMergeConflictSchema = z.object({
@@ -31,17 +44,19 @@ export const CrmCustomerMergeConflictSchema = z.object({
 export const CrmCustomerMergeSnapshotSchema = z.object({
   source: CrmCustomerSchema, target: CrmCustomerSchema,
   references: z.array(CrmCustomerMergeReferenceSchema).max(CRM_CUSTOMER_MERGE_MAX_REFERENCES),
-  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6), blockers: z.array(CrmCustomerMergeBlockerSchema).max(8),
+  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6), blockers: z.array(CrmCustomerMergeBlockerSchema).max(11),
   partyObservation: hash, observationHash: hash, authorization: hash
 }).strict();
 export type CrmCustomerMergeSnapshot = z.infer<typeof CrmCustomerMergeSnapshotSchema>;
 export const CrmCustomerMergePreviewSchema = z.object({
   id: CrmIdSchema, createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
-  status: z.enum(["current", "blocked", "stale", "expired", "restricted"]), commitAvailable: z.literal(false),
+  status: z.enum(["current", "blocked", "stale", "expired", "restricted", "merged"]), commitAvailable: z.boolean(),
+  mergeId: CrmIdSchema.optional(), targetId: CrmIdSchema.optional(),
   source: CrmCustomerSchema.optional(), target: CrmCustomerSchema.optional(),
   reason: z.string().trim().min(1).max(240).optional(),
   references: z.array(CrmCustomerMergeReferenceSchema.omit({ contentHash: true })).max(CRM_CUSTOMER_MERGE_MAX_REFERENCES).optional(),
-  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6).optional(), blockers: z.array(CrmCustomerMergeBlockerSchema).max(8).optional()
+  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6).optional(), blockers: z.array(CrmCustomerMergeBlockerSchema).max(11).optional(),
+  preferenceConflicts: z.array(CrmCustomerMergePreferenceConflictSchema).max(3000).optional()
 }).strict();
 export type CrmCustomerMergePreview = z.infer<typeof CrmCustomerMergePreviewSchema>;
 export const CrmStoredCustomerMergePreviewSchema = z.object({
@@ -57,4 +72,21 @@ export const CrmCustomerMergeReceiptLookupSchema = z.discriminatedUnion("status"
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type CrmCustomerMergeReceiptLookup = z.infer<typeof CrmCustomerMergeReceiptLookupSchema>;
+export const CrmCustomerMergeCommitReceiptSchema = z.object({ operationId: CrmIdSchema, previewId: CrmIdSchema, mergeId: CrmIdSchema,
+  sourceId: CrmIdSchema, targetId: CrmIdSchema, sourceRevision: CrmRevisionSchema, targetRevision: CrmRevisionSchema,
+  action: z.literal("merged"), at: z.string().datetime({ precision: 3 }) }).strict();
+export type CrmCustomerMergeCommitReceipt = z.infer<typeof CrmCustomerMergeCommitReceiptSchema>;
+export const CrmCustomerMergeCommitLookupSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("recorded"), receipt: CrmCustomerMergeCommitReceiptSchema }).strict(),
+  z.object({ status: z.literal("unavailable") }).strict()
+]);
+export type CrmCustomerMergeCommitLookup = z.infer<typeof CrmCustomerMergeCommitLookupSchema>;
+export const CrmStoredCustomerMergeResultSchema = z.object({ tenantId: CrmIdSchema, actorId: CrmMemberIdSchema, fingerprint: hash,
+  receipt: CrmCustomerMergeCommitReceiptSchema, preview: CrmStoredCustomerMergePreviewSchema, command: CommitCrmCustomerMergeSchema,
+  parties: z.array(CrmPartySchema).length(2), target: CrmCustomerSchema, source: CrmCustomerSchema,
+  changes: z.array(z.object({ recordType: CrmCustomerMergeReferenceTypeSchema, id: z.union([CrmIdSchema, CrmFileIdSchema]),
+    before: z.unknown(), after: z.unknown() }).strict()).max(1000),
+  pointMappings: z.array(z.object({ sourcePointId: CrmIdSchema, targetPointId: CrmIdSchema }).strict()).max(500)
+}).strict();
+export type CrmStoredCustomerMergeResult = z.infer<typeof CrmStoredCustomerMergeResultSchema>;
 export const CRM_CUSTOMER_MERGE_PERMISSIONS = [{ resource: "data", action: "merge", name: "明确核对本人客户的合并及全部引用" }] as const;

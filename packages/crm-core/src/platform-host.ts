@@ -64,6 +64,7 @@ import { CrmExportService } from "./export-service";
 import { createCrmExportAuthority } from "./export-platform";
 import { CrmCustomerMergeService } from "./customer-merge-service";
 import { createCrmCustomerMergeAuthority } from "./customer-merge-platform";
+import { resolveCrmCustomerId } from "./customer-merge-location";
 export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
@@ -111,6 +112,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   /** 已持原主体/成员锁时复用当前事务观察部署，避免另申请根连接。 */
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
   attachmentAssets?: (transaction: Tx) => CrmFileAssetReader;
+  /** 宿主通过公共文件模型观察原客户在途上传；不迁移或重建文件会话。缺参加者禁止合并提交。 */
+  pendingCustomerUploads?: (transaction: Tx, tenantId: string, customerIds: string[]) => Promise<boolean>;
   timelineParticipants?: Parameters<typeof createCrmTimelineAuthority<Tx>>[0]["participants"];
   reminderWorkerConfigured?: boolean;
 }): CrmPlatformHost<Tx> {
@@ -225,9 +228,13 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     authorize: createCrmExportAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize }).authorize });
   const customerMerges = new CrmCustomerMergeService({ database: input.database,
     authorize: createCrmCustomerMergeAuthority({ principals, access, customer: customerAuthority.authorize }).authorize,
+    pendingCustomerUploads: input.pendingCustomerUploads,
     audit: (tx, preview) => input.audit.recordCoreBusinessReceipt(tx, { tenantId: preview.tenantId, userId: preview.actorId,
       coreId: CRM_CORE_ID, targetType: "crm-customer-merge-preview", targetId: preview.id, operationId: preview.operationId,
-      revision: 1, fingerprint: preview.fingerprint, state: "preview_prepared" }) });
+      revision: 1, fingerprint: preview.fingerprint, state: "preview_prepared" }),
+    auditMerged: (tx, result) => input.audit.recordCoreBusinessReceipt(tx, { tenantId: result.tenantId, userId: result.actorId,
+      coreId: CRM_CORE_ID, targetType: "crm-customer-merge", targetId: result.receipt.mergeId, operationId: result.receipt.operationId,
+      revision: result.receipt.targetRevision, fingerprint: result.fingerprint, state: "merged" }) });
   const importExecution = new CrmImportExecutionService({ database: input.database, batches: importBatches, audit: input.audit,
     authorize: createCrmImportWorkerAuthority({ users: input.users, access }),
     domain: (tx, run, lease) => createCrmImportDomainParticipant(tx, run, lease, { users: input.users, access, audit: input.audit }) });
@@ -367,10 +374,12 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       if (scope.objectType !== "customer") throw new CrmError("denied", "该业务对象尚未接入附件");
       const lease = await customerAuthority.authorize(tx, { principal, action: "read", purpose: "business", mutation: false },
         "attachment", [`crm:attachment:${action}`]);
+      const currentId = action === "upload" ? scope.objectId : await resolveCrmCustomerId(tx, lease.tenantId, scope.objectId);
+      if (!currentId) throw new CrmError("not_found", "附件的最终客户不可访问");
       const customer = await new MysqlCrmCustomerRepository(tx, lease.tenantId, async () => {
         throw new Error("Attachment authorization cannot write customers");
-      }).customer(scope.objectId, lease.userId);
-      if (!customer || customer.id !== scope.objectId || customer.tenantId !== lease.tenantId || customer.ownerId !== lease.userId
+      }).customer(currentId, lease.userId);
+      if (!customer || customer.id !== currentId || customer.tenantId !== lease.tenantId || customer.ownerId !== lease.userId
         || customer.archived && (action === "upload" || action === "detach"))
         throw new CrmError("not_found", "客户不可访问或当前状态不允许此附件操作");
       return lease;

@@ -58,7 +58,7 @@ export function createMysqlCrmCustomerHandoffExecution<Tx extends PlatformCoreTr
       const customer = CrmCustomerSchema.parse(json(row.value));
       if (customer.id !== customerId || customer.tenantId !== tenantId || customer.ownerId !== row.ownerId || customer.revision !== Number(row.revision))
         throw new CrmError("state_conflict", "客户交接观察不一致");
-      if (customer.archived) throw new CrmError("state_conflict", "已归档客户须先恢复后交接");
+      if (customer.archived || customer.mergedIntoId) throw new CrmError("state_conflict", "归档或已并入客户不能交接");
       const rows = await tx.$queryRaw<Array<ValueRow & { ownerId: string; pipelineVersion: bigint | number }>>`
         SELECT id,revision,owner_id AS ownerId,pipeline_version AS pipelineVersion,value FROM crm_opportunities
         WHERE tenant_id=${tenantId} AND customer_id=${customerId} ORDER BY id LIMIT ${CRM_HANDOFF_MAX_OPPORTUNITIES + 1} FOR UPDATE`;
@@ -221,6 +221,7 @@ export function createMysqlCrmCustomerHandoffExecution<Tx extends PlatformCoreTr
           const transferred = choice.decision === "transfer";
           const next = CrmCustomerTaskSchema.parse({ ...task, assigneeId: transferred ? plan.customerOwnerId : task.assigneeId,
             revision: increment(task.revision), updatedAt: receipt.at, state: transferred ? "pending" : choice.decision,
+            ...(transferred && task.scheduleRevision !== undefined ? { scheduleRevision: increment(task.revision) } : {}),
             resolution: transferred ? undefined : { by: actorId, at: receipt.at, note: choice.note } });
           const changed = await tx.$executeRaw`UPDATE crm_customer_tasks SET assignee_id=${next.assigneeId},state=${next.state},revision=${next.revision},value=${JSON.stringify(next)}
             WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND id=${task.id} AND assignee_id=${task.assigneeId} AND revision=${task.revision} AND state='pending'`;
@@ -238,6 +239,7 @@ export function createMysqlCrmCustomerHandoffExecution<Tx extends PlatformCoreTr
           const transferred = choice.decision === "transfer", ownerId = plan.opportunities.find(row => row.opportunityId === task.opportunityId)!.ownerId;
           const next = CrmOpportunityTaskSchema.parse({ ...task, assigneeId: transferred ? ownerId : task.assigneeId,
             revision: increment(task.revision), updatedAt: receipt.at, state: transferred ? "pending" : choice.decision,
+            ...(transferred && task.scheduleRevision !== undefined ? { scheduleRevision: increment(task.revision) } : {}),
             resolution: transferred ? undefined : { by: actorId, at: receipt.at, note: choice.note } });
           const changed = await tx.$executeRaw`UPDATE crm_opportunity_tasks SET state=${next.state},revision=${next.revision},value=${JSON.stringify(next)}
             WHERE tenant_id=${tenantId} AND opportunity_id=${task.opportunityId} AND id=${task.id} AND revision=${task.revision} AND state='pending'`;

@@ -101,9 +101,10 @@ export async function readCrmExportSource<Tx extends PlatformCoreTransaction>(tx
           });
         }
       }
+      const { customerMerge: _merge, ...exportValues } = value;
       result.push({ reference: { id: value.id, ownerId: row.ownerId, revision: value.revision,
         parent: { id: value.customerId, ownerId: userId, revision: Number(row.customerRevision) },
-        ...(contactValues ? { points: points.map(({ id, revision }) => ({ id, revision })) } : {}) }, values: { ...value,
+        ...(contactValues ? { points: points.map(({ id, revision }) => ({ id, revision })) } : {}) }, values: { ...exportValues,
           email: contactValues ? JSON.stringify(points.filter(point => point.kind === "email").map(point => point.value)) : undefined,
           phone: contactValues ? JSON.stringify(points.filter(point => point.kind === "phone").map(point => point.value)) : undefined } });
     }
@@ -130,7 +131,7 @@ export async function readCrmExportSource<Tx extends PlatformCoreTransaction>(tx
         throw new CrmError("state_conflict", "导出商机客户索引不一致");
       if (selection.fields.some(field => field === "expectedAmount" || field === "expectedCurrency") && !access.customer!.opportunityFields!.readAmount
         || selection.fields.includes("probability") && !access.customer!.opportunityFields!.readProbability) throw new CrmError("denied", "导出不能推断当前无权的金额或概率");
-      const { expectedAmount, probability, ...fields } = value;
+      const { expectedAmount, probability, customerMerge: _merge, ...fields } = value;
       return { reference: { id: value.id, ownerId: userId, revision: value.revision,
         parent: { id: value.customerId, ownerId: row.customerOwnerId, revision: Number(row.customerRevision) } },
         values: { ...fields, expectedAmount: expectedAmount?.value ?? null, expectedCurrency: expectedAmount?.currency ?? null, probability: probability.value } };

@@ -27,9 +27,11 @@ export class CrmCustomerService {
   read(principal: CorePrincipal, id: string): Promise<CrmCustomer> {
     CrmIdSchema.parse(id);
     return this.run(principal, "read", false, async (store, access) => {
+      const currentId = store.resolveId ? await store.resolveId(id) : id;
+      if (!currentId) throw new CrmError("not_found", "客户不存在或不在当前可读范围");
       const visible = access.profileRead && store.visibleCustomer
-        ? await store.visibleCustomer(id, access.userId, access.profileRead) : await store.customer(id, access.userId);
-      if (!visible || visible.id !== id || visible.tenantId !== access.tenantId)
+        ? await store.visibleCustomer(currentId, access.userId, access.profileRead) : await store.customer(currentId, access.userId);
+      if (!visible || visible.id !== currentId || visible.tenantId !== access.tenantId || visible.mergedIntoId)
         throw new CrmError("not_found", "客户不存在或不在当前可读范围");
       return access.profileRead && store.visibleCustomer ? CrmCustomerSchema.parse(visible) : this.own(visible, access);
     });
@@ -75,7 +77,8 @@ export class CrmCustomerService {
     return this.run(principal, "read", false, async (store, access) => {
       const receipt = await store.receipt(operationId);
       if (!receipt || receipt.actorId !== access.userId || receipt.tenantId !== access.tenantId) return { status: "unavailable" };
-      if (!await store.customer(receipt.customerId, access.userId)) return { status: "unavailable" };
+      const currentId = store.resolveId ? await store.resolveId(receipt.customerId) : receipt.customerId;
+      if (!currentId || !await store.customer(currentId, access.userId)) return { status: "unavailable" };
       return { status: "recorded", receipt: this.publicReceipt(receipt) };
     }, "original_receipt");
   }
@@ -110,7 +113,8 @@ export class CrmCustomerService {
     if (!previous) return;
     if (previous.tenantId !== access.tenantId || previous.actorId !== access.userId || previous.fingerprint !== fingerprint)
       throw new CrmError("operation_conflict", "原操作键已用于其他请求，请核对原操作");
-    this.own(await store.customer(previous.customerId, access.userId), access);
+    const currentId = store.resolveId ? await store.resolveId(previous.customerId) : previous.customerId;
+    this.own(currentId ? await store.customer(currentId, access.userId) : undefined, access);
     return this.publicReceipt(previous);
   }
   private async record(store: CrmCustomerRepository, access: CrmCustomerAccess, receipt: CrmCustomerReceipt, fingerprint: string) {

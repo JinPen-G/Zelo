@@ -8,7 +8,7 @@
 
 ## 装配入口
 
-- [main.tsx](src/main.tsx)：注册 CRM 页面贡献，并创建唯一公共浏览器会话与后台应用。当前 Core 提供客户、企业联系人、联系偏好、共享、商机、活动、待办、线索、本人线索联系点、活动/附件/待办及转化预览、查重、CSV 批次与预览、配置页面；宿主不复制页面或业务实现。查重只提示当前获权的候选，本人客户详情可进入[合并引用预览](../../packages/crm-core/README.md#本人客户合并预览)，只核对字段、引用和阻断，不执行合并。原表格、表单与动作生命周期继续由底座提供；候选页面贡献不代表运行包已经更新。
+- [main.tsx](src/main.tsx)：注册 CRM 页面贡献，并创建唯一公共浏览器会话与后台应用。当前 Core 提供客户、企业联系人、联系偏好、共享、商机、活动、待办、线索、本人线索联系点、活动/附件/待办及转化预览、查重、CSV 批次与预览、配置页面；宿主不复制页面或业务实现。查重只提示当前获权的候选，本人客户详情可进入[客户合并](../../packages/crm-core/README.md#本人客户合并预览)，核对字段、引用与严格联系限制，再通过原确认动作提交。旧ID定位最终客户后重核当前权限，unknown继续核原操作号。原表格、表单与动作生命周期由底座提供；候选页面贡献不代表运行包已经更新。
 - [vite.config.ts](vite.config.ts)：读取显式部署锁，经 `requireCorePackagePin` 核对实际安装标准包的身份、版本、源码来源及完整摘要，再把清单交给前端。默认只接受单 `crm`；显式 `rental-collaboration` 模式接受固定 Rental＋CRM 双 Core，仍拒绝未接入的数据能力。同时确认 npm 的后台正式出口就是清单声明入口。
 - [CRM 页面](../../packages/crm-core/admin/index.tsx)：登记首次绑定、日常设置与业务页面；各动作沿原操作核对。公共页面接入和会话约束见[平台 SDK](https://github.com/JinPen-G/Zelo/blob/bfaa1bfe752ec2e0f10ad4a0086251dae751d524/packages/platform-admin/src/core/README.md)。
 

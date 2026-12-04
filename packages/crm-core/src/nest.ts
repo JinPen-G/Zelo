@@ -98,6 +98,10 @@ export class CrmController {
   customerMergeRead(@Param() params: unknown) { return this.invoke(who => this.mergeRuntime().read(who, CRM_HTTP.customerMergeRead.params.parse(params).previewId)); }
   @Get(CRM_HTTP.customerMergeReceipt.path)
   customerMergeReceipt(@Param() params: unknown) { return this.invoke(who => this.mergeRuntime().receipt(who, CRM_HTTP.customerMergeReceipt.params.parse(params).operationId)); }
+  @Post(CRM_HTTP.customerMergeCommit.path) @HttpCode(200)
+  customerMergeCommit(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.mergeRuntime().commit(who, CRM_HTTP.customerMergeCommit.params.parse(params).previewId, body)); }
+  @Get(CRM_HTTP.customerMergeCommitReceipt.path)
+  customerMergeCommitReceipt(@Param() params: unknown) { return this.invoke(who => this.mergeRuntime().commitReceipt(who, CRM_HTTP.customerMergeCommitReceipt.params.parse(params).operationId)); }
   private exportRequest<T>(response: ServerResponse, work: (runtime: CrmExportRuntime, principal: CorePrincipal) => Promise<T>) {
     response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff");
     return this.invoke(who => { if (!this.exports) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 导出运行时"); return work(this.exports, who); });

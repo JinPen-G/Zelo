@@ -61,8 +61,8 @@ function ManualActivities({ scope, customerId, tenantId, userId }: {
   const at = (value: string) => new Date(value).toLocaleString(locale);
   const kindName = (value: CrmManualActivity["kind"]) => value === "call" ? text("电话", "Call")
     : value === "meeting" ? text("会议", "Meeting") : text("沟通", "Communication");
-  const actionName = (value: CrmManualActivityReceipt["action"]) => value === "created" ? text("登记", "Recorded")
-    : value === "corrected" ? text("修正", "Corrected") : text("撤销", "Revoked");
+  const actionName = (value: CrmManualActivityVersion["action"]) => value === "created" ? text("登记", "Recorded")
+    : value === "corrected" ? text("修正", "Corrected") : value === "merged" ? text("客户合并", "Customer merge") : text("撤销", "Revoked");
   const base = `/activities/manual/${scope.objectType}/${encodeURIComponent(scope.objectId)}`;
   const pageKey = [...queryKey, "manual-activities", scope.objectType, scope.objectId, customerId];
   const journalKey = JSON.stringify(["core-operation", tenantId, userId, CRM_CORE_ID, "manual-activity", scope]);
@@ -109,7 +109,9 @@ function ManualActivities({ scope, customerId, tenantId, userId }: {
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const page = CrmManualActivityHistorySchema.parse(await request(`${base}/records/${encodeURIComponent(selected!)}/history`, {
         method: "post", data: { before: historyBefore, limit: 30 }, signal }));
-      if (page.entries.some(row => row.activity.id !== selected || !sameScope(row.activity.scope, scope))) throw Error("CRM activity history mismatch");
+      // 客户旧版本保留原ID；服务端已经核定不可变合并来源，浏览器不改写历史主关联。
+      if (page.entries.some(row => row.activity.id !== selected || (scope.objectType === "customer"
+        ? row.activity.scope.objectType !== "customer" : !sameScope(row.activity.scope, scope)))) throw Error("CRM activity history mismatch");
       return page;
     } });
   const clear = (reference: Reference) => { clearSettingsReference(storage(), journalKey, reference); if (active.current) setJournal(readJournal()); };

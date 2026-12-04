@@ -17,26 +17,34 @@ import { CrmCustomerHandoffReceiptSchema } from "./customer-handoff-contracts";
 import { CrmLeadRecordTransferSchema, CrmLeadRecordQuerySchema } from "./lead-record-contracts";
 import { readCrmLeadRecordTransfers } from "./lead-record-mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { crmCustomerOriginIds } from "./customer-merge-location";
+import { CrmCustomerMergeCommitReceiptSchema } from "./customer-merge-contracts";
 
 type Row = { kind: string; eventKey: string; at: string; recordedAt: string; recordId: string; revision: number | bigint;
   subjectType: "customer" | "opportunity"; subjectId: string; value: unknown; context: unknown };
 type Lease = { tenantId: string; userId: string; categories: CrmHistoryCategory[]; serviceHistoryAvailable: boolean;
-  opportunityProjections?: boolean; leadRecordsAvailable?: boolean; revalidate(): Promise<void> };
+  opportunityProjections?: boolean; leadRecordsAvailable?: boolean; customerMergesAvailable?: boolean; revalidate(): Promise<void> };
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 
 /** 各分支在排序之前限定租户、当前主关联负责人、动作权限及任务接收人。 */
-function branches(tenantId: string, userId: string, customerId: string, lease: Lease, query: CrmCustomerHistoryQuery): Sql[] {
+function branches(tenantId: string, userId: string, customerId: string, origins: string[], lease: Lease, query: CrmCustomerHistoryQuery): Sql[] {
   const allowed = (category: CrmHistoryCategory) => lease.categories.includes(category) && (!query.category || query.category === category);
   const opportunityReadable = lease.categories.includes("opportunity"), selections: Sql[] = [];
+  const mergedBefore = (value: Sql) => sql`(JSON_EXTRACT(${value},'$.customerMerge.at') IS NULL
+    OR JSON_UNQUOTE(JSON_EXTRACT(${value},'$.customerMerge.at'))<=${query.asOf})`;
   if (allowed("customer")) selections.push(sql`SELECT 'customer',CONCAT('customer:',c.id,':0000000000000001'),
     JSON_UNQUOTE(JSON_EXTRACT(c.value,'$.createdAt')),JSON_UNQUOTE(JSON_EXTRACT(c.value,'$.createdAt')),
-    c.id,1,'customer',c.id,c.value,NULL
-    FROM crm_customers c WHERE c.tenant_id=${tenantId} AND c.id=${customerId} AND c.owner_id=${userId}`);
+    c.id,1,'customer',${customerId},c.value,NULL
+    FROM crm_customers c WHERE c.tenant_id=${tenantId} AND c.id IN (${join(origins)})`);
   if (allowed("customer") && lease.opportunityProjections) selections.push(sql`SELECT 'customer_handoff',
     CONCAT('customer_handoff:',h.operation_id,':',LPAD(JSON_UNQUOTE(JSON_EXTRACT(h.result,'$.revision')),16,'0')),
     JSON_UNQUOTE(JSON_EXTRACT(h.result,'$.at')),JSON_UNQUOTE(JSON_EXTRACT(h.result,'$.at')),
-    h.customer_id,JSON_UNQUOTE(JSON_EXTRACT(h.result,'$.revision')),'customer',h.customer_id,h.result,NULL
-    FROM crm_customer_handoff_operations h WHERE h.tenant_id=${tenantId} AND h.customer_id=${customerId}`);
+    h.customer_id,JSON_UNQUOTE(JSON_EXTRACT(h.result,'$.revision')),'customer',${customerId},h.result,NULL
+    FROM crm_customer_handoff_operations h WHERE h.tenant_id=${tenantId} AND h.customer_id IN (${join(origins)})`);
+  if (allowed("customer") && lease.customerMergesAvailable) selections.push(sql`SELECT 'customer_merge',CONCAT('customer_merge:',m.id),
+    JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.receipt.at')),JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.receipt.at')),
+    m.id,m.target_revision,'customer',${customerId},JSON_EXTRACT(m.value,'$.receipt'),NULL
+    FROM crm_customer_merge_results m WHERE m.tenant_id=${tenantId} AND m.source_id IN (${join(origins)}) AND m.target_id IN (${join(origins)})`);
   if (allowed("activity")) selections.push(sql`SELECT 'manual',CONCAT('manual:',a.id,':',LPAD(v.revision,16,'0')),
     CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.action'))='created'
       THEN JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.activity.occurredAt')) ELSE JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.at')) END,
@@ -44,28 +52,30 @@ function branches(tenantId: string, userId: string, customerId: string, lease: L
     FROM crm_manual_activity_versions v JOIN crm_manual_activities a ON a.tenant_id=v.tenant_id AND a.id=v.activity_id
     LEFT JOIN crm_opportunities o ON a.object_type='opportunity' AND o.tenant_id=a.tenant_id AND o.id=a.object_id
     WHERE a.tenant_id=${tenantId} AND ((a.object_type='customer' AND a.object_id=${customerId})
-      OR (${opportunityReadable} AND a.object_type='opportunity' AND o.customer_id=${customerId} AND o.owner_id=${userId}))`);
+      OR (${opportunityReadable} AND a.object_type='opportunity' AND o.customer_id=${customerId} AND o.owner_id=${userId}))
+      AND ${mergedBefore(sql`a.value`)} AND ${mergedBefore(sql`o.value`)}`);
   if (allowed("activity") && lease.leadRecordsAvailable) selections.push(sql`SELECT 'lead_record',
     CONCAT('lead_record:',h.record_id,':',LPAD(h.source_revision,16,'0')),
     JSON_UNQUOTE(JSON_EXTRACT(h.value,'$.record.activity.occurredAt')),JSON_UNQUOTE(JSON_EXTRACT(h.value,'$.transferredAt')),
-    h.record_id,h.source_revision,'customer',h.customer_id,h.value,NULL
-    FROM crm_lead_record_handoffs h WHERE h.tenant_id=${tenantId} AND h.customer_id=${customerId} AND h.record_type='activity'`);
+    h.record_id,h.source_revision,'customer',${customerId},h.value,NULL
+    FROM crm_lead_record_handoffs h WHERE h.tenant_id=${tenantId} AND h.customer_id IN (${join(origins)}) AND h.record_type='activity'`);
   if (allowed("task")) {
     selections.push(sql`SELECT 'customer_task',CONCAT('customer_task:',t.id,':',LPAD(v.revision,16,'0')),
       JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.at')),JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.at')),t.id,v.revision,'customer',t.customer_id,v.value,NULL
       FROM crm_customer_task_versions v JOIN crm_customer_tasks t ON t.tenant_id=v.tenant_id AND t.id=v.task_id
-      WHERE t.tenant_id=${tenantId} AND t.customer_id=${customerId} AND t.assignee_id=${userId}`);
+      WHERE t.tenant_id=${tenantId} AND t.customer_id=${customerId} AND t.assignee_id=${userId} AND ${mergedBefore(sql`t.value`)}`);
     if (opportunityReadable) {
       selections.push(sql`SELECT 'opportunity_task_created',CONCAT('opportunity_task:',o.id,':',t.id,':0000000000000001'),
         JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.createdAt')),JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.createdAt')),t.id,1,'opportunity',o.id,t.value,NULL
         FROM crm_opportunity_tasks t JOIN crm_opportunities o ON o.tenant_id=t.tenant_id AND o.id=t.opportunity_id
         WHERE o.tenant_id=${tenantId} AND o.customer_id=${customerId} AND o.owner_id=${userId}
-          AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${userId}`);
-      selections.push(sql`SELECT 'opportunity_task_resolved',CONCAT('opportunity_task:',o.id,':',t.id,':',LPAD(t.revision,16,'0')),
-        JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.resolution.at')),JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.resolution.at')),t.id,t.revision,'opportunity',o.id,t.value,NULL
+          AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${userId} AND ${mergedBefore(sql`o.value`)} AND ${mergedBefore(sql`t.value`)}`);
+      const resolvedRevision = sql`COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.resolutionRevision')),t.revision)`;
+      selections.push(sql`SELECT 'opportunity_task_resolved',CONCAT('opportunity_task:',o.id,':',t.id,':',LPAD(${resolvedRevision},16,'0')),
+        JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.resolution.at')),JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.resolution.at')),t.id,${resolvedRevision},'opportunity',o.id,t.value,NULL
         FROM crm_opportunity_tasks t JOIN crm_opportunities o ON o.tenant_id=t.tenant_id AND o.id=t.opportunity_id
         WHERE o.tenant_id=${tenantId} AND o.customer_id=${customerId} AND o.owner_id=${userId} AND t.state IN ('completed','cancelled')
-          AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${userId}`);
+          AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${userId} AND ${mergedBefore(sql`o.value`)} AND ${mergedBefore(sql`t.value`)}`);
     }
   }
   if (allowed("opportunity")) {
@@ -73,12 +83,12 @@ function branches(tenantId: string, userId: string, customerId: string, lease: L
       JSON_UNQUOTE(JSON_EXTRACT(e.value,'$.at')),JSON_UNQUOTE(JSON_EXTRACT(e.value,'$.at')),o.id,e.revision,'opportunity',o.id,e.value,
       JSON_OBJECT('title',JSON_UNQUOTE(JSON_EXTRACT(o.value,'$.title')))
       FROM crm_opportunity_stage_events e JOIN crm_opportunities o ON o.tenant_id=e.tenant_id AND o.id=e.opportunity_id
-      WHERE o.tenant_id=${tenantId} AND o.customer_id=${customerId} AND o.owner_id=${userId}`);
+      WHERE o.tenant_id=${tenantId} AND o.customer_id=${customerId} AND o.owner_id=${userId} AND ${mergedBefore(sql`o.value`)}`);
     selections.push(sql`SELECT 'close',CONCAT('close:',o.id,':',r.id,':',LPAD(r.revision,16,'0')),
       JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.recordedAt')),JSON_UNQUOTE(JSON_EXTRACT(r.value,'$.recordedAt')),r.id,r.revision,'opportunity',o.id,r.value,
       JSON_OBJECT('title',JSON_UNQUOTE(JSON_EXTRACT(o.value,'$.title')))
       FROM crm_opportunity_close_results r JOIN crm_opportunities o ON o.tenant_id=r.tenant_id AND o.id=r.opportunity_id
-      WHERE o.tenant_id=${tenantId} AND o.customer_id=${customerId} AND o.owner_id=${userId}`);
+      WHERE o.tenant_id=${tenantId} AND o.customer_id=${customerId} AND o.owner_id=${userId} AND ${mergedBefore(sql`o.value`)}`);
   }
   if (allowed("service") && lease.serviceHistoryAvailable) {
     selections.push(sql`SELECT 'service',CONCAT('service:',a.id,':',LPAD(a.revision,16,'0')),
@@ -92,7 +102,7 @@ function branches(tenantId: string, userId: string, customerId: string, lease: L
   return selections;
 }
 
-function project(row: Row, customerId: string, tenantId: string): { entry: CrmCustomerHistoryEntry; source?: CrmServiceSource } {
+function project(row: Row, customerId: string, origins: string[], tenantId: string): { entry: CrmCustomerHistoryEntry; source?: CrmServiceSource } {
   const base = { key: row.eventKey, at: row.at, recordedAt: row.recordedAt, recordId: row.recordId,
     revision: Number(row.revision), subject: { type: row.subjectType, id: row.subjectId } };
   const check = (id: string, revision: number) => {
@@ -101,31 +111,39 @@ function project(row: Row, customerId: string, tenantId: string): { entry: CrmCu
   let fields: Partial<CrmCustomerHistoryEntry>, source: CrmServiceSource | undefined;
   if (row.kind === "customer") {
     const customer = CrmCustomerSchema.parse(json(row.value)); check(customer.id, 1);
+    if (!origins.includes(customer.id) || customer.tenantId !== tenantId || row.subjectId !== customerId)
+      throw new CrmError("state_conflict", "客户创建事实不属于当前合并来源");
     fields = { category: "customer", action: "created" };
   } else if (row.kind === "customer_handoff") {
     const receipt = CrmCustomerHandoffReceiptSchema.parse(json(row.value)); check(receipt.customerId, receipt.revision);
-    if (receipt.customerId !== customerId || receipt.at !== row.at) throw new CrmError("state_conflict", "客户交接事实不一致");
+    if (!origins.includes(receipt.customerId) || row.subjectId !== customerId || receipt.at !== row.at) throw new CrmError("state_conflict", "客户交接事实不一致");
     fields = { category: "customer", action: "transferred" };
+  } else if (row.kind === "customer_merge") {
+    const receipt = CrmCustomerMergeCommitReceiptSchema.parse(json(row.value)); check(receipt.mergeId, receipt.targetRevision);
+    if (!origins.includes(receipt.sourceId) || !origins.includes(receipt.targetId) || receipt.at !== row.at || row.subjectId !== customerId)
+      throw new CrmError("state_conflict", "客户合并事实不属于当前已核来源");
+    fields = { category: "customer", action: "merged" };
   } else if (row.kind === "manual") {
     const version = CrmManualActivityVersionSchema.parse(json(row.value)); check(version.activity.id, version.activity.revision);
-    if (version.activity.scope.objectType !== row.subjectType || version.activity.scope.objectId !== row.subjectId)
+    if (version.activity.scope.objectType !== row.subjectType || (row.subjectType === "customer"
+      ? row.subjectId !== customerId || !origins.includes(version.activity.scope.objectId) : version.activity.scope.objectId !== row.subjectId))
       throw new CrmError("state_conflict", "活动主关联与时间线不一致");
     fields = { category: "activity", action: version.action,
       summary: version.action === "revoked" ? version.reason : version.activity.summary };
   } else if (row.kind === "lead_record") {
     const transfer = CrmLeadRecordTransferSchema.parse(json(row.value)), record = transfer.record;
-    if (record.kind !== "activity" || transfer.customerId !== customerId || row.subjectId !== customerId
+    if (record.kind !== "activity" || !origins.includes(transfer.customerId) || row.subjectId !== customerId
       || record.activity.scope.objectType !== "lead" || record.activity.scope.objectId !== transfer.leadId)
       throw new CrmError("state_conflict", "交接活动与当前客户主关联不一致");
     check(record.recordId, record.sourceRevision);
     fields = { category: "activity", action: "transferred", summary: record.activity.summary, leadConversionId: transfer.conversionId };
   } else if (row.kind === "customer_task") {
     const version = CrmCustomerTaskVersionSchema.parse(json(row.value)); check(version.task.id, version.task.revision);
-    if (version.task.customerId !== customerId) throw new CrmError("state_conflict", "待办主关联与时间线不一致");
+    if (!origins.includes(version.task.customerId) || row.subjectId !== customerId) throw new CrmError("state_conflict", "待办主关联与时间线不一致");
     fields = { category: "task", action: version.action, title: version.task.title, dueAt: version.task.dueAt, summary: version.reason };
   } else if (row.kind === "opportunity_task_created" || row.kind === "opportunity_task_resolved") {
     const task = CrmOpportunityTaskSchema.parse(json(row.value)), created = row.kind === "opportunity_task_created";
-    check(task.id, created ? 1 : task.revision);
+    check(task.id, created ? 1 : task.resolutionRevision ?? task.revision);
     if (task.customerId !== customerId || task.opportunityId !== row.subjectId || !created && (!task.resolution || task.state === "pending"))
       throw new CrmError("state_conflict", "商机待办事实与时间线不一致");
     fields = { category: "task", action: created ? "created" : task.state === "completed" ? "completed" : "cancelled",
@@ -136,7 +154,7 @@ function project(row: Row, customerId: string, tenantId: string): { entry: CrmCu
       : event.previousStageId ? "moved" : "created", title: (json(row.context) as { title: string }).title, stageName: event.stageName, summary: event.reason };
   } else if (row.kind === "close") {
     const event = CrmOpportunityCloseRecordSchema.parse(json(row.value)); check(event.id, event.revision);
-    if (event.customerId !== customerId || event.opportunityId !== row.subjectId) throw new CrmError("state_conflict", "商机关闭事实不一致");
+    if (!origins.includes(event.customerId) || event.opportunityId !== row.subjectId) throw new CrmError("state_conflict", "商机关闭事实不一致");
     // 金额与附件正文不进入时间线；详情继续使用其原字段/文件权威。
     fields = { category: "opportunity", action: event.outcome, title: (json(row.context) as { title: string }).title };
   } else if (row.kind === "service" || row.kind === "followup") {
@@ -167,7 +185,9 @@ export function createMysqlCrmCustomerHistory<Tx extends CoreHostSqlTransaction>
       throw new CrmError("denied", "时间线主体不一致");
     const customer = await new MysqlCrmCustomerRepository(tx, lease.tenantId, async () => { throw Error("History is read-only"); }).customer(customerId, lease.userId);
     if (!customer || customer.archived && !query.includeArchived) throw new CrmError("not_found", "客户不在当前时间线范围");
-    const selections = branches(lease.tenantId, lease.userId, customerId, lease, query), entries: CrmCustomerHistoryEntry[] = [], sources: CrmServiceSource[] = [];
+    // 原游标只读取在原观察时间前已并入的来源；后来合并的 mutable 引用也在 SQL 分页前剔除。
+    const origins = lease.customerMergesAvailable ? await crmCustomerOriginIds(tx, lease.tenantId, customerId, query.asOf) : [customerId];
+    const selections = branches(lease.tenantId, lease.userId, customerId, origins, lease, query), entries: CrmCustomerHistoryEntry[] = [], sources: CrmServiceSource[] = [];
     let before: CrmHistoryCursor | undefined = query.before, exhausted = !selections.length, examined = 0;
     while (!exhausted && entries.length <= query.limit) {
       // 来源关系须逐项复权；工作量超限则整次失败，绝不把未扫描的记录当成空结果。
@@ -190,7 +210,7 @@ export function createMysqlCrmCustomerHistory<Tx extends CoreHostSqlTransaction>
           if (requestFingerprint(proof.rows[0]) !== requestFingerprint(json(row.value)))
             throw new CrmError("state_conflict", "时间线交接记录与原转化证明不一致");
         }
-        const result = project(row, customerId, lease.tenantId);
+        const result = project(row, customerId, origins, lease.tenantId);
         before = { at: result.entry.at, key: result.entry.key };
         if (result.source && !await input.observeSource(tx, principal, result.source)) continue;
         entries.push(result.entry); if (result.source) sources.push(result.source);
@@ -199,6 +219,8 @@ export function createMysqlCrmCustomerHistory<Tx extends CoreHostSqlTransaction>
     }
     for (const source of sources) if (!await input.observeSource(tx, principal, source))
       throw new CrmError("denied", "时间线读取期间原服务范围已变化");
+    if (lease.customerMergesAvailable && requestFingerprint(await crmCustomerOriginIds(tx, lease.tenantId, customerId, query.asOf)) !== requestFingerprint(origins))
+      throw new CrmError("denied", "时间线释放前的合并来源已变化");
     await lease.revalidate();
     return { entries, categories: lease.categories, serviceHistoryAvailable: lease.serviceHistoryAvailable };
   }, { isolationLevel: "ReadCommitted" }) };

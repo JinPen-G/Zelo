@@ -1,14 +1,16 @@
-/** 本人客户合并预览贡献；表单、原请求账、查询缓存和动作生命周期全部沿底座公开接点。 */
+/** 本人客户合并贡献；表单、确认、原操作账与缓存生命周期消费底座公开接点。 */
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution, type CorePageLocation } from "@rental-os/core-contracts";
 import { CorePage, UnsavedChangesGuard, useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Alert, ActionButton, Form, FormSection, Input, ListSection, QueryState, RecordDetailLayout, RecordFacts, SaveButton,
+import { Alert, ActionButton, Checkbox, ConfirmAction, Form, FormSection, Input, ListSection, QueryState, RecordDetailLayout, RecordFacts, SaveButton,
   Select, Table } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { CRM_CORE_ID, CrmIdSchema, CrmCustomerSchema, CrmCustomerPageSchema, PrepareCrmCustomerMergeSchema,
   CrmCustomerMergePreviewSchema, CrmCustomerMergeReceiptSchema, CrmCustomerMergeReceiptLookupSchema,
+  CommitCrmCustomerMergeSchema, CrmCustomerMergeCommitReceiptSchema, CrmCustomerMergeCommitLookupSchema,
+  type CommitCrmCustomerMerge, type CrmCustomerMergeCommitReceipt,
   type CrmCustomerMergeBlocker, type CrmCustomerMergePreview, type CrmCustomerMergeReceipt } from "@rental-os/crm-core/contracts";
 
 export const crmCustomerMergePermissions = [{ resource: "customer", action: "read" }, { resource: "data", action: "merge" }];
@@ -20,7 +22,10 @@ const blockerText: Record<CrmCustomerMergeBlocker, [string, string]> = {
   contact_collision: ["两客户存在相同自然人的有效联系人关系，须明确去向", "Active relationships refer to the same person; resolve them explicitly"],
   visibility_expansion: ["共享或商机投影范围可能扩大，须先调整明确授权", "Sharing or opportunity projections may expand; adjust explicit grants first"],
   service_reference: ["跨 Core 服务引用须由原来源参与核定", "Cross-Core service references require their original source authority"],
-  retained_reference: ["原转化或交接记录须保留不可变依据和映射", "Original conversions or handoffs require immutable evidence and mappings"]
+  retained_reference: ["当前版本尚未提供原转化或交接记录的合并读取", "This version cannot read original conversions or handoffs after a merge"],
+  write_access: ["缺少迁移当前业务引用的操作权", "Permission to move current business references is missing"],
+  merged_record: ["已并入记录不能再次作为合并输入", "An already merged record cannot be a merge input"],
+  pending_upload: ["并入客户还有未完成上传，请先核对原文件会话", "Reconcile pending uploads on the source customer first"]
 };
 const fields = { name: ["名称", "Name"], sourceId: ["来源", "Source"], lifecycle: ["经营阶段", "Lifecycle"], region: ["地区", "Region"],
   industry: ["行业", "Industry"], tags: ["标签", "Tags"] } as const;
@@ -29,7 +34,8 @@ const references = { contact: ["联系人关系", "Contact relationship"], "cont
   "opportunity-task": ["商机待办", "Opportunity task"], attachment: ["附件关联", "Attachment binding"], "lead-conversion": ["原线索转化", "Original lead conversion"],
   "lead-record": ["原线索交接记录", "Original lead record handoff"] } as const;
 const states = { current: ["观察仍有效", "Observation is current"], blocked: ["存在待处理引用", "References require review"],
-  stale: ["资料或引用已变化", "Data or references changed"], expired: ["预览已过期", "Preview expired"], restricted: ["当前范围不可读", "Current scope is restricted"] } as const;
+  stale: ["资料或引用已变化", "Data or references changed"], expired: ["预览已过期", "Preview expired"], restricted: ["当前范围不可读", "Current scope is restricted"],
+  merged: ["合并已记录", "Merge recorded"] } as const;
 type Reference = { operationId: string };
 const storage = () => { try { return window.localStorage; } catch { return undefined; } };
 const parseReference = (input: unknown): Reference | null => {
@@ -109,7 +115,7 @@ function Prepare({ customerId }: { customerId: string }) {
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={editor.busy || reconciling} />
     <CorePage<Values> actions={actions}>
       <Alert type="info" title={text("先核明两条记录属于同一主体，再保存引用预览", "Verify that both records identify the same party before preparing a preview")}
-        description={text("预览不会改变客户、联系人或历史。合并提交尚未启用。", "A preview changes no customer, relationship or history. Merge submission is not enabled yet.")} />
+        description={text("预览不会改变客户或引用。核对字段、联系限制及全部引用后，在下一页确认合并。", "A preview changes no customer or reference. Review fields, contact restrictions and all references before confirming on the next page.")} />
       {journal.blocked && <Alert type="error" title={text("原请求存储不可用，准备已暂停", "Original request storage unavailable; preparation paused")} />}
       {journal.pending && <Alert type="warning" title={text("先核对原预览请求", "Reconcile the original preview request")} description={<>
         <p>{journal.pending.operationId}</p><ActionButton label={text("核对原请求", "Reconcile original request")} onAction={reconcile} disabled={editor.busy || reconciling || denied} />
@@ -143,16 +149,119 @@ function Prepare({ customerId }: { customerId: string }) {
     </CorePage>
   </Form>;
 }
+type CommitValues = Omit<CommitCrmCustomerMerge, "operationId" | "identityConfirmed"> & { identityConfirmed: boolean };
+const commitPermissions = [...crmCustomerMergePermissions, { resource: "customer", action: "update" }];
+function MergeCommit({ previewId, preview, onConfirmed, onRestricted }: { previewId: string; preview?: CrmCustomerMergePreview;
+  onConfirmed(): Promise<void>; onRestricted(): void }) {
+  const host = useCorePageHost(), text = useText(), session = useAdminSession(), { request, queryKey } = useCoreRequest(), client = useQueryClient();
+  const [form] = Form.useForm<CommitValues>(), active = useRef(false), controller = useRef<AbortController | undefined>(undefined);
+  const journalKey = JSON.stringify(["core-operation", session.tenant?.tenantId, session.user?.id, CRM_CORE_ID, "customer-merge-commit", previewId]);
+  const readJournal = () => readSettingsReference(storage(), journalKey, parseReference), [journal, setJournal] = useState(readJournal);
+  const [reconciling, setReconciling] = useState(false), [failure, setFailure] = useState(false), [receipt, setReceipt] = useState<CrmCustomerMergeCommitReceipt>();
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; controller.current?.abort(); }; }, []);
+  useEffect(() => { const changed = (event: StorageEvent) => { if (event.key === journalKey || event.key === null) setJournal(readJournal()); };
+    window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, [journalKey]);
+  const blocked = !preview?.commitAvailable || preview.status !== "current" || !preview.source || !preview.target || receipt !== undefined
+    || journal.blocked || Boolean(journal.pending) || reconciling || !navigator.locks
+    || !session.user?.permissions?.includes("crm:data:merge") || !host.canAccess(CRM_CORE_ID, commitPermissions);
+  const validateReceipt = (original: Reference, input: unknown) => {
+    const result = CrmCustomerMergeCommitReceiptSchema.parse(input);
+    if (result.operationId !== original.operationId || result.previewId !== previewId
+      || preview?.source && result.sourceId !== preview.source.id || preview?.target && result.targetId !== preview.target.id)
+      throw Error("CRM original merge receipt mismatch");
+    return result;
+  };
+  const finish = async (original: Reference, result: CrmCustomerMergeCommitReceipt) => {
+    if (active.current) {
+      clearSettingsReference(storage(), journalKey, original); setJournal(readJournal()); setReceipt(result); setFailure(false); editor.markClean();
+      await client.invalidateQueries({ queryKey, refetchType: "none" });
+      await onConfirmed();
+    }
+    return result;
+  };
+  const save = async (values: CommitValues) => {
+    if (!active.current || blocked || !navigator.locks) throw Error("CRM merge commit unavailable");
+    return navigator.locks.request(journalKey, { ifAvailable: true }, async lock => {
+      const current = readJournal();
+      if (!lock || controller.current || current.pending || current.blocked || !active.current || !host.canAccess(CRM_CORE_ID, commitPermissions))
+        throw Error("CRM original merge operation unresolved");
+      const command = CommitCrmCustomerMergeSchema.parse({ ...values, operationId: crypto.randomUUID() }), original = { operationId: command.operationId };
+      retainSettingsReference(storage(), journalKey, original); const saved = readJournal(); setJournal(saved);
+      if (saved.blocked || saved.pending?.operationId !== original.operationId) throw Error("CRM merge operation storage unavailable");
+      const abort = new AbortController(); controller.current = abort; setFailure(false);
+      let result: CrmCustomerMergeCommitReceipt;
+      try { result = validateReceipt(original, await request(`/customer-merge-previews/${encodeURIComponent(previewId)}/commit`, {
+        method: "post", data: command, signal: abort.signal, retryAuthentication: false })); }
+      catch (error) {
+        if (active.current) {
+          setFailure(true); const response = (error as { response?: { status?: number; data?: { code?: string } } })?.response;
+          if (response?.status === 403 || response?.status === 404) { onRestricted(); client.removeQueries({ queryKey }); }
+          if (response?.status === 400 && response.data?.code === "input_invalid" || response?.status === 403 && response.data?.code === "denied"
+            || response?.status === 404 && response.data?.code === "not_found"
+            || response?.status === 409 && ["revision_conflict", "state_conflict", "not_initialized"].includes(response.data?.code ?? "")) {
+            clearSettingsReference(storage(), journalKey, original); setJournal(readJournal());
+          }
+        }
+        throw error;
+      } finally { controller.current = undefined; }
+      return finish(original, result);
+    });
+  };
+  const editor = useCoreForm({ form, onSave: save, permissions: commitPermissions, disabled: blocked });
+  const observation = JSON.stringify([preview?.status, preview?.source?.id, preview?.source?.revision, preview?.target?.id, preview?.target?.revision]);
+  useEffect(() => { form.resetFields(); editor.markClean(); }, [observation]);
+  const reconcile = async () => {
+    if (!active.current || !navigator.locks || controller.current || !host.canAccess(CRM_CORE_ID, crmCustomerMergePermissions))
+      throw Error("CRM original merge receipt unavailable");
+    setReconciling(true); const abort = new AbortController(); controller.current = abort;
+    try { return await navigator.locks.request(journalKey, { ifAvailable: true }, async lock => {
+      const original = readJournal().pending; if (!lock || !original) throw Error("CRM original merge operation missing");
+      const result = CrmCustomerMergeCommitLookupSchema.parse(await request(`/customer-merge-commit-operations/${encodeURIComponent(original.operationId)}`,
+        { signal: abort.signal, retryAuthentication: false }));
+      if (result.status !== "recorded") throw Error("CRM original merge result remains unknown");
+      return finish(original, validateReceipt(original, result.receipt));
+    }); } catch (error) { if (active.current) setFailure(true); throw error; }
+    finally { controller.current = undefined; if (active.current) setReconciling(false); }
+  };
+  const initialValues = { identityConfirmed: false, fieldChoices: { name: "target", sourceId: "target", lifecycle: "target", region: "target", industry: "target", tags: "target" } };
+  return <Form form={form} layout="vertical" clearOnDestroy initialValues={initialValues} {...editor.formProps} onFinish={undefined}>
+    <UnsavedChangesGuard dirty={!receipt && editor.dirty || Boolean(journal.pending)} busy={editor.busy || reconciling} />
+    {journal.blocked && <Alert type="error" title={text("原操作存储不可用，合并已暂停", "Original operation storage unavailable; merging paused")} />}
+    {journal.pending && <Alert type="warning" title={text("先核对原合并操作，不要再次提交", "Reconcile the original merge before submitting again")} description={<>
+      <p>{journal.pending.operationId}</p><ActionButton label={text("核对原合并", "Reconcile original merge")} onAction={reconcile} disabled={reconciling || editor.busy} />
+    </>} />}
+    {failure && <Alert type="warning" title={text("合并尚未确认，请检查当前预览或核对原操作", "Merge is unconfirmed; check the current preview or original operation")} />}
+    {receipt && <Alert type="success" title={text("原合并已确认", "Original merge confirmed")} description={receipt.operationId} />}
+    {preview?.status === "current" && preview.source && preview.target && <FormSection title={text("字段去向与合并确认", "Field choices and confirmation")}>
+      <Alert type="warning" title={text("联系偏好保留更严格限制，历史原文与文件身份不改", "Stricter contact restrictions remain; original history and file identities are preserved")}
+        description={text("合并后旧客户不能再写入业务；首期不提供一键拆分。", "The old customer cannot receive new business. One-click splitting is not available.")} />
+      {Object.entries(fields).map(([field, names]) => <Form.Item key={field} name={["fieldChoices", field]} label={text(names[0], names[1])} rules={[{ required: true }]}>
+        <Select disabled={blocked || editor.busy} options={[{ value: "target", label: text("保留主记录值", "Keep retained value") },
+          { value: "source", label: text("采用并入记录值", "Use merged value") }, ...(field === "tags" ? [{ value: "union", label: text("合并两边标签", "Combine tags") }] : [])]} />
+      </Form.Item>)}
+      <Form.Item name="identityConfirmed" valuePropName="checked" rules={[{ validator: (_, value) => value === true ? Promise.resolve()
+        : Promise.reject(Error(text("请确认两条记录属于同一主体", "Confirm both records identify the same party"))) }]}>
+        <Checkbox disabled={blocked || editor.busy}>{text("已核明两条客户属于同一主体", "Both customers have been verified as the same party")}</Checkbox>
+      </Form.Item>
+      <ConfirmAction label={text("合并客户", "Merge customers")} disabled={blocked || editor.busy}
+        prompt={text(`将「${preview.source.name}」及其当前引用并入「${preview.target.name}」？`, `Merge “${preview.source.name}” and its current references into “${preview.target.name}”?`)}
+        onConfirm={async () => editor.submit(await form.validateFields())} />
+    </FormSection>}
+  </Form>;
+}
 function Preview({ previewId }: { previewId: string }) {
   const host = useCorePageHost(), text = useText(), { request, queryKey } = useCoreRequest(), open = useNavigation();
   const query = useQuery({ queryKey: [...queryKey, "customer-merge-preview", previewId], retry: false, gcTime: 0, refetchOnWindowFocus: false,
     meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmCustomerMergePreviewSchema.parse(await request(`/customer-merge-previews/${encodeURIComponent(previewId)}`, { signal, retryAuthentication: false })) });
-  const preview = !query.error && !query.isFetching ? query.data : undefined;
+  const [restricted, setRestricted] = useState(false);
+  const preview = !restricted && !query.error && !query.isFetching ? query.data : undefined;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "list", kind: "navigate", label: text("客户列表", "Customers"), to: { coreId: CRM_CORE_ID, pageId: "customers" } },
     { id: "reload", kind: "command", label: text("重新核对", "Recheck"), permissions: crmCustomerMergePermissions, disabled: query.isFetching,
-      execute: async () => { const result = await query.refetch(); if (result.isError) throw result.error; } }];
+      execute: async () => { const result = await query.refetch(); if (result.isError) throw result.error; setRestricted(false); } }];
   if (preview?.source) actions.push({ id: "prepare", kind: "navigate", label: text("重新准备", "Prepare again"), permissions: crmCustomerMergePermissions,
     to: { coreId: CRM_CORE_ID, pageId: "customer-merge", params: { customerId: preview.source.id } } });
+  if (preview?.status === "merged" && preview.targetId) actions.push({ id: "retained", kind: "navigate", label: text("查看主客户", "View retained customer"),
+    to: { coreId: CRM_CORE_ID, pageId: "customer-detail", params: { customerId: preview.targetId } } });
   const render = (value: string | string[]) => Array.isArray(value) ? value.join("、") : value;
   return <CorePage actions={actions}>
     <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={async () => { const result = await query.refetch(); if (result.isError) throw result.error; }}>
@@ -161,7 +270,7 @@ function Preview({ previewId }: { previewId: string }) {
         <RecordFacts items={[{ key: "state", label: text("状态", "State"), value: text(states[preview.status][0], states[preview.status][1]) },
           { key: "created", label: text("准备时间", "Prepared at"), value: new Date(preview.createdAt).toLocaleString() },
           { key: "expires", label: text("有效期至", "Valid until"), value: new Date(preview.expiresAt).toLocaleString() }]} />
-        <Alert type="info" title={text("当前仅提供预览，客户尚未合并", "This is a preview; customers have not been merged")} />
+        {preview.status !== "merged" && <Alert type="info" title={text("预览尚未改变客户，需明确确认才提交合并", "The preview changes no customer; merging requires explicit confirmation")} />}
         {preview.source && preview.target && <RecordFacts items={[{ key: "source", label: text("并入记录", "Merged record"), value: preview.source.name },
           { key: "target", label: text("保留主记录", "Retained record"), value: preview.target.name },
           { key: "reason", label: text("核明依据", "Verification evidence"), value: preview.reason }]} />}
@@ -172,6 +281,21 @@ function Preview({ previewId }: { previewId: string }) {
             { key: "source", title: text("并入记录", "Merged record"), render: (_, row) => render(row.source) },
             { key: "target", title: text("保留记录", "Retained record"), render: (_, row) => render(row.target) }
           ]} /></ListSection>}
+        {Boolean(preview.preferenceConflicts?.length) && <ListSection title={text("联系偏好冲突", "Contact preference conflicts")}>
+          <Table<NonNullable<CrmCustomerMergePreview["preferenceConflicts"]>[number]> pagination={false}
+            rowKey={row => JSON.stringify([row.sourcePointId, row.targetPointId, row.channel, row.purpose])} dataSource={preview.preferenceConflicts} columns={[
+              { key: "channel", title: text("渠道", "Channel"), render: (_, row) => row.channel === "email" ? text("邮件", "Email")
+                : row.channel === "call" ? text("电话", "Call") : text("短信", "SMS") },
+              { key: "purpose", title: text("用途", "Purpose"), render: (_, row) => row.purpose === "sales_follow_up" ? text("销售跟进", "Sales follow-up")
+                : row.purpose === "service" ? text("服务通知", "Service") : text("营销", "Marketing") },
+              { key: "source", title: text("并入记录", "Merged record"), render: (_, row) => row.sourceDecision === "allowed" ? text("允许", "Allowed")
+                : row.sourceDecision === "denied" ? text("拒绝", "Denied") : text("未核明", "Unknown") },
+              { key: "target", title: text("主记录", "Retained record"), render: (_, row) => row.targetDecision === "allowed" ? text("允许", "Allowed")
+                : row.targetDecision === "denied" ? text("拒绝", "Denied") : text("未核明", "Unknown") },
+              { key: "effective", title: text("合并后限制", "Merged restriction"), render: (_, row) => row.retireTarget ? text("停用联系点", "Retire contact point")
+                : row.effectiveDecision === "denied" ? text("拒绝联系", "Denied") : row.effectiveDecision === "unknown" ? text("依据未核明", "Unknown") : text("保留原允许依据", "Keep original permission evidence") }
+            ]} />
+        </ListSection>}
         {preview.references && <ListSection title={text("当前获权引用", "Currently authorized references")}><Table<NonNullable<CrmCustomerMergePreview["references"]>[number]>
           rowKey={row => JSON.stringify([row.recordType, row.customerId, row.parentId, row.id])} dataSource={preview.references} pagination={false} columns={[
             { key: "type", title: text("记录类型", "Record type"), render: (_, row) => text(references[row.recordType][0], references[row.recordType][1]) },
@@ -182,6 +306,9 @@ function Preview({ previewId }: { previewId: string }) {
           title={text("旧预览正文已隐藏，请从当前获权客户重新准备", "Previous preview details are hidden; prepare from currently authorized customers")} /> : null}
       </RecordDetailLayout>}
     </QueryState>
+    {restricted && <Alert type="warning" title={text("当前权限已变化，旧资料已隐藏", "Access changed; previous details are hidden")} />}
+    <MergeCommit previewId={previewId} preview={preview} onRestricted={() => setRestricted(true)}
+      onConfirmed={async () => { await query.refetch(); }} />
   </CorePage>;
 }
 export function CrmCustomerMergePage() { const host = useCorePageHost(), id = CrmIdSchema.safeParse(host.params?.customerId), text = useText();

@@ -42,6 +42,8 @@ export interface CrmOpportunityUnit {
   configuration(): Promise<{ pipeline: CrmPipeline; defaultCurrency: import("./contracts").CrmSettings["defaultCurrency"]; timeZone: string }>;
   pipeline(version: number): Promise<CrmPipeline>;
   read(id: string): Promise<CrmOpportunityRecord | undefined>;
+  /** 原冻结快照和收据可保留旧客户ID；只能经不可变合并证明核定为当前主客户。 */
+  acceptsOriginalCustomer?(id: string): Promise<boolean>;
   list(after: string | undefined, limit: number): Promise<CrmOpportunityRecord[]>;
   timeline(id: string, before: number | undefined, limit: number): Promise<CrmOpportunityStageEvent[]>;
   insert(value: CrmOpportunityRecord): Promise<void>;
@@ -136,7 +138,8 @@ function resolveTask(task: CrmOpportunityTask, decision: "completed" | "cancelle
   actorId: string, now: string, closeId?: string): CrmOpportunityTask {
   if (task.state !== "pending" || task.revision >= Number.MAX_SAFE_INTEGER)
     throw new CrmError("revision_conflict", "该待办已变化，请重新读取");
-  return { ...task, state: decision, revision: task.revision + 1, updatedAt: now, resolution: { by: actorId, at: now, note, closeId } };
+  return { ...task, state: decision, revision: task.revision + 1, resolutionRevision: task.revision + 1,
+    updatedAt: now, resolution: { by: actorId, at: now, note, closeId } };
 }
 function planCurrentTasks(tasks: CrmOpportunityTask[], plan: CrmOpportunityTaskPlanItem[]) {
   const choices = new Map(plan.map(choice => [choice.taskId, choice]));
@@ -465,7 +468,7 @@ export class CrmOpportunityService {
       if (value.status === "open" || value.currentCloseId !== command.closeId)
         throw new CrmError("state_conflict", "商机当前关闭结果已变化");
       const closure = await unit.readClose(id, command.closeId);
-      if (!closure || closure.id !== command.closeId || closure.customerId !== customerId
+      if (!closure || closure.id !== command.closeId || !(closure.customerId === customerId || await unit.acceptsOriginalCustomer?.(closure.customerId))
         || closure.opportunityId !== id || closure.revision > value.revision || closure.outcome !== value.status)
         throw new CrmError("state_conflict", "商机原关闭快照不可用");
       this.checkWrites(unit, undefined, command.probabilityOverride);
@@ -497,7 +500,8 @@ export class CrmOpportunityService {
     CrmIdSchema.parse(operationId);
     return this.run(principal, customerId, "read", async unit => {
       const original = await unit.original(operationId);
-      if (!original || original.actorId !== principal.subjectId || original.receipt.customerId !== customerId
+      if (!original || original.actorId !== principal.subjectId
+        || !(original.receipt.customerId === customerId || await unit.acceptsOriginalCustomer?.(original.receipt.customerId))
         || !await unit.read(original.receipt.opportunityId)) return { status: "unavailable" as const };
       return { status: "recorded" as const, receipt: original.receipt };
     }, "original_receipt");

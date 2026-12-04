@@ -1,11 +1,12 @@
 /** 记录交接保留原主关联。这里只核冻结记录与原转化证明，调用方须持有当前源或目标授权。 */
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmError } from "./contracts";
 import { CrmManualActivitySchema, CrmManualActivityVersionSchema } from "./manual-activity-contracts";
 import type { CrmAttachmentScope } from "./attachment-contracts";
 import { CrmLeadConversionResultSchema } from "./lead-conversion-contracts";
+import { crmCustomerOriginIds } from "./customer-merge-location";
 import { CrmLeadRecordCandidateSchema, CrmLeadRecordTransferSchema, crmLeadRecordMapping,
   type CrmLeadRecordCandidate, type CrmLeadRecordQuery, type CrmLeadRecordTransfer } from "./lead-record-contracts";
 
@@ -101,14 +102,18 @@ function checked(row: TransferRow, customerId: string) {
 /** 目标读权由调用方独立核定。只有原转化结果明确列出的记录才能出现在这里。 */
 export async function readCrmLeadRecordTransfers(tx: CoreHostSqlTransaction, tenantId: string, customerId: string,
   query: CrmLeadRecordQuery, onlyRecordId?: string) {
+  const origins = await crmCustomerOriginIds(tx, tenantId, customerId);
   const rows = await tx.$queryRaw<TransferRow[]>(sql`SELECT ${columns} FROM crm_lead_record_handoffs h
     JOIN crm_lead_conversions c ON c.tenant_id=h.tenant_id AND c.id=h.conversion_id AND c.lead_id=h.lead_id AND c.customer_id=h.customer_id
     JOIN crm_leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id AND l.state='converted'
       AND JSON_UNQUOTE(JSON_EXTRACT(l.value,'$.conversionId'))=c.id
-    WHERE h.tenant_id=${tenantId} AND h.customer_id=${customerId} AND h.record_type=${query.kind}
+    WHERE h.tenant_id=${tenantId} AND h.customer_id IN (${join(origins)}) AND h.record_type=${query.kind}
       AND h.record_id>${query.after ?? ""} AND (${onlyRecordId ?? null} IS NULL OR h.record_id=${onlyRecordId ?? null})
     ORDER BY h.record_id LIMIT ${onlyRecordId ? 2 : query.limit + 1}`);
   if (onlyRecordId && rows.length !== 1) throw new CrmError("not_found", "该记录没有当前客户的明确交接引用");
-  const selected = rows.slice(0, query.limit).map(row => checked(row, customerId));
+  const selected = rows.slice(0, query.limit).map(row => {
+    if (!origins.includes(row.customerId)) throw new CrmError("state_conflict", "原记录交接不属于当前客户的合并来源");
+    return checked(row, row.customerId);
+  });
   return { rows: selected, ...(rows.length > query.limit ? { next: selected.at(-1)!.record.recordId } : {}) };
 }

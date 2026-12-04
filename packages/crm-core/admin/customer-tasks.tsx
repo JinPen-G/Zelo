@@ -53,10 +53,10 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const at = (value: string) => new Date(value).toLocaleString(locale, { timeZone: schedule.data?.timeZone });
   const isLead = objectType === "lead";
-  const actionName = (action: Receipt["action"]) => action === "created" ? text("建立", "Created")
+  const actionName = (action: Version["action"]) => action === "created" ? text("建立", "Created")
     : action === "rescheduled" ? text("改期", "Rescheduled") : action === "transferred" ? text("交接", "Transferred")
     : action === "reassigned" ? text("转派", "Reassigned") : action === "retained" ? text("保留", "Retained")
-    : action === "completed" ? text("完成", "Completed") : text("取消", "Cancelled");
+    : action === "merged" ? text("客户合并", "Customer merge") : action === "completed" ? text("完成", "Completed") : text("取消", "Cancelled");
   const inScope = (row: Task | Receipt) => isLead ? "leadId" in row && row.leadId === parentId : "customerId" in row && row.customerId === parentId;
   const receiptSchema = isLead ? CrmLeadTaskReceiptSchema : CrmCustomerTaskReceiptSchema;
   const base = `/${isLead ? "leads" : "customers"}/${encodeURIComponent(parentId)}/tasks`, pageKey = [...queryKey, `${objectType}-tasks`, parentId];
@@ -93,7 +93,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const value = await request(`${base}/records/${encodeURIComponent(selected!)}/history`, { method: "post", data: { before: historyBefore }, signal });
       const result = isLead ? CrmLeadTaskHistorySchema.parse(value) : CrmCustomerTaskHistorySchema.parse(value);
-      if (result.entries.some(row => !inScope(row.task) || row.task.id !== selected)) throw Error("CRM task history mismatch");
+      if (result.entries.some(row => (isLead ? !inScope(row.task) : !("customerId" in row.task)) || row.task.id !== selected)) throw Error("CRM task history mismatch");
       return result;
     } });
   const clear = (reference: Reference) => { clearSettingsReference(storage(), journalKey, reference); if (active.current) setJournal(readJournal()); };

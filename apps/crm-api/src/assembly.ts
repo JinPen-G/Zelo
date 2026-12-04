@@ -52,6 +52,9 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
     reminderWorkerConfigured,
     attachmentAssets: tx => tx.fileAsset,
+    pendingCustomerUploads: async (tx, tenantId, customerIds) => Boolean(customerIds.length && await tx.fileAsset.findFirst({
+      where: { tenantId, businessModule: "crm", businessType: "customer", businessId: { in: customerIds }, status: "pending_upload" }, select: { id: true }
+    })),
     deployment: {
       requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
       requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)

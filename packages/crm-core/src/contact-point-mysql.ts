@@ -7,6 +7,7 @@ import { CrmContactPointReceiptSchema, CrmContactPointSchema, type CrmContactPoi
 import { normalizeCrmContactPoint, sameContactPointRelation, type CrmContactPointExecution, type CrmContactPointRelation,
   type CrmContactPointRequest, type CrmContactPointStore, type CrmStoredContactPoint, type CrmStoredContactPointReceipt } from "./contact-point-service";
 import type { CrmCustomerAccess } from "./customer-ports";
+import { resolveCrmCustomerId, resolveCrmMergedPointId } from "./customer-merge-location";
 import { crmContactDestinationKey as destinationKey, readCrmContactDestinationHold } from "./contact-destination-mysql";
 
 type PointRow = { id: string; contactId: string | null; normalized: string; revision: bigint | number;
@@ -22,6 +23,8 @@ class MysqlCrmContactPointStore<Tx extends CoreHostSqlTransaction> implements Cr
   }
 
   customer(customerId: string, ownerId: string) { return this.contacts.customer(customerId, ownerId); }
+  resolveCustomerId(id: string) { return resolveCrmCustomerId(this.tx, this.tenantId, id); }
+  resolvePointId(id: string) { return resolveCrmMergedPointId(this.tx, this.tenantId, id); }
   async contact(customerId: string, contactId: string) { return (await this.contacts.contact(customerId, contactId))?.relation; }
 
   async list(relation: CrmContactPointRelation, query: CrmContactPointQuery) {

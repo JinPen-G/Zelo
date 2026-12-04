@@ -1,6 +1,6 @@
 /** 商机的正向金额使用十进制字符串，未填值与零值分开。 */
 import { z } from "zod";
-import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
+import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 import { CrmOpportunityTaskPlanSchema } from "./opportunity-task-contracts";
 export * from "./opportunity-task-contracts";
 import { CrmFileIdSchema } from "./attachment-contracts";
@@ -23,6 +23,7 @@ const probability = z.discriminatedUnion("source", [
 ]);
 const card = z.object({
   id: CrmIdSchema, customerId: CrmIdSchema, ownerId: CrmMemberIdSchema, title,
+  customerMerge: CrmCustomerMergeOriginSchema.optional(),
   pipelineVersion: CrmRevisionSchema, stageId: CrmIdSchema, stageEnteredAt: z.string().datetime(),
   expectedCloseDate: CrmOpportunityDateSchema.nullable(), revision: CrmRevisionSchema,
   status: z.enum(["open", "won", "lost"]).default("open"), currentCloseId: CrmIdSchema.optional(),

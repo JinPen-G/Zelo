@@ -12,6 +12,7 @@ export type CrmCustomerMergePurpose = "business" | "original_receipt";
 export interface CrmCustomerMergeAccess {
   tenantId: string; userId: string; authorization: string;
   contacts: boolean; points: boolean; opportunities: boolean; activities: boolean; tasks: boolean; attachments: boolean; leads: boolean;
+  resultsAvailable: boolean; canCommit: boolean; writeContacts: boolean; writePoints: boolean; writeOpportunities: boolean; writeActivities: boolean; writeTasks: boolean;
   revalidate(): Promise<void>;
 }
 export type CrmCustomerMergeAuthorize<Tx> = (tx: Tx, principal: CorePrincipal, purpose: CrmCustomerMergePurpose) => Promise<CrmCustomerMergeAccess>;
@@ -28,7 +29,11 @@ export function createCrmCustomerMergeAuthority<Tx extends PlatformCoreTransacti
       if (user.isSaasAdmin || !["own", "all"].includes(user.dataScope) || !user.permissions.includes("crm:data:merge") || !has("customer"))
         throw new CrmError("denied", "当前账号缺少显式合并资格及客户读权");
       return { contacts: has("contact"), points: has("contact-point"), opportunities: has("opportunity"), activities: has("activity"),
-        tasks: has("task"), attachments: has("attachment"), leads: has("lead") };
+        tasks: has("task"), attachments: has("attachment"), leads: has("lead"),
+        writeContacts: hasEffectivePermission(user.permissions, "crm:contact:update"), writePoints: hasEffectivePermission(user.permissions, "crm:contact-point:update"),
+        writeOpportunities: hasEffectivePermission(user.permissions, "crm:opportunity:update"), writeActivities: hasEffectivePermission(user.permissions, "crm:activity:update"),
+        writeTasks: hasEffectivePermission(user.permissions, "crm:task:process"),
+        customerUpdate: hasEffectivePermission(user.permissions, "crm:customer:update") };
     };
     const user = await lease.revalidate(), current = flags(user);
     const member = async (who: SystemUserRow) => {
@@ -53,6 +58,8 @@ export function createCrmCustomerMergeAuthority<Tx extends PlatformCoreTransacti
         || !nextBinding || nextBinding.bindingId !== binding.bindingId || nextBinding.revision !== binding.revision || nextBinding.dataVersion !== binding.dataVersion)
         throw new CrmError("denied", "合并预览释放前的成员、对象字段或绑定资格已变化");
     };
-    await revalidate(); return { tenantId: user.tenantId, userId: user.id, authorization, ...current, revalidate };
+    await revalidate(); return { tenantId: user.tenantId, userId: user.id, authorization, ...current, revalidate,
+      resultsAvailable: isCoreVersionSupported(binding.dataVersion, { minInclusive: "0.1.33", maxExclusive: "0.2.0" }),
+      canCommit: current.customerUpdate && isCoreVersionSupported(binding.dataVersion, { minInclusive: "0.1.33", maxExclusive: "0.2.0" }) };
   } };
 }

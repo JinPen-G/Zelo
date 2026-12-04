@@ -39,6 +39,7 @@ export async function lockCrmOpportunityCustomer(tx: CoreHostSqlTransaction, ten
     SELECT owner_id AS ownerId,value FROM crm_customers WHERE tenant_id=${tenantId} AND id=${customerId} FOR UPDATE`;
   if (!row) throw new CrmError("not_found", "商机客户不可访问");
   const customer = CrmCustomerSchema.parse(typeof row.value === "string" ? JSON.parse(row.value) : row.value);
+  if (customer.mergedIntoId) throw new CrmError("not_found", "已并入客户不能作为新的商机主关联");
   if (customer.id !== customerId || customer.tenantId !== tenantId || customer.ownerId !== row.ownerId)
     throw new CrmError("state_conflict", "商机客户观察不一致");
   if (customer.ownerId !== userId) {

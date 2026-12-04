@@ -89,7 +89,8 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
   const store = new MysqlCrmRepository(tx, tenantId, readOnlyAudit);
   const ownedCustomer = async (id: string) => {
     const customer = await customers.read(principal, id);
-    if (customer.ownerId !== userId || customer.archived) throw new CrmError("not_found", "转化目标不在当前本人有效客户范围");
+    if (customer.id !== id || customer.ownerId !== userId || customer.archived || customer.mergedIntoId)
+      throw new CrmError("not_found", "转化目标不在当前本人有效客户范围，请重新选择最终客户");
     return customer;
   };
   const contact = async (customerId: string, contactId: string) => {

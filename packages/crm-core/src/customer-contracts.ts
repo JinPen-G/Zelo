@@ -15,11 +15,13 @@ export const CrmCustomerFieldsSchema = z.object({
 export const CrmCustomerSchema = CrmCustomerFieldsSchema.extend({
   tenantId: CrmIdSchema, id: CrmIdSchema, partyId: CrmIdSchema, kind: CrmPartyKindSchema,
   ownerId: CrmMemberIdSchema, archived: z.boolean(), revision: CrmRevisionSchema,
+  mergedIntoId: CrmIdSchema.optional(), mergedAt: z.string().datetime({ precision: 3 }).optional(),
   createdBy: CrmMemberIdSchema, updatedBy: CrmMemberIdSchema, createdAt: z.string().datetime(), updatedAt: z.string().datetime()
 }).strict();
 export type CrmCustomer = z.infer<typeof CrmCustomerSchema>;
 export const CrmPartySchema = z.object({ tenantId: CrmIdSchema, id: CrmIdSchema,
   kind: CrmPartyKindSchema, name: CrmCustomerNameSchema, revision: CrmRevisionSchema,
+  mergedIntoId: CrmIdSchema.optional(), mergedAt: z.string().datetime({ precision: 3 }).optional(),
   createdBy: CrmMemberIdSchema, updatedBy: CrmMemberIdSchema, createdAt: z.string().datetime(), updatedAt: z.string().datetime() }).strict();
 export type CrmParty = z.infer<typeof CrmPartySchema>;
 // 创建负责人由当前有效CRM成员身份产生；不能通过客户端ownerId/tenantId绕过分派资格。

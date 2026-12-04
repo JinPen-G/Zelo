@@ -7,12 +7,14 @@ import { CrmCustomerSchema, CrmPartySchema, CrmCustomerReceiptSchema,
   type CrmCustomer, type CrmParty, type CrmCustomerQuery } from "./customer-contracts";
 import type { CrmCustomerAccess, CrmCustomerExecution, CrmCustomerExecutionRequest,
   CrmCustomerProfileRead, CrmCustomerRepository, CrmStoredCustomerReceipt } from "./customer-ports";
+import { resolveCrmCustomerId } from "./customer-merge-location";
 
 export function crmCustomerProfilePredicate(userId: string, mode?: CrmCustomerProfileRead) {
-  if (mode === "tenant") return sql`TRUE`;
-  if (mode !== "shared") return sql`c.owner_id=${userId}`;
+  const current = sql`JSON_EXTRACT(c.value,'$.mergedIntoId') IS NULL`;
+  if (mode === "tenant") return current;
+  if (mode !== "shared") return sql`${current} AND c.owner_id=${userId}`;
   // 公共主体租约持有租户父锁，CRM 授权写入和客户更新也经过同一父锁。
-  return sql`(c.owner_id=${userId} OR (c.archived=FALSE AND EXISTS (
+  return sql`${current} AND (c.owner_id=${userId} OR (c.archived=FALSE AND EXISTS (
     SELECT 1 FROM crm_customer_shares share
     INNER JOIN platform_member_core_assignments m ON m.tenant_id=share.tenant_id AND m.user_id=share.member_id
       AND m.core_id='crm' AND m.state='assigned' AND m.revision=share.assignment_revision
@@ -49,8 +51,10 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
   async customer(id: string, ownerId: string): Promise<CrmCustomer | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM crm_customers
       WHERE tenant_id=${this.tenantId} AND id=${id} AND owner_id=${ownerId} FOR UPDATE`;
-    return rows[0] ? this.customerValue(rows[0].value, ownerId) : undefined;
+    const value = rows[0] ? this.customerValue(rows[0].value, ownerId) : undefined;
+    return value?.mergedIntoId ? undefined : value;
   }
+  resolveId(id: string) { return resolveCrmCustomerId(this.tx, this.tenantId, id); }
   async sourceChoices() {
     const rows = await this.tx.$queryRaw<Array<{ sources: unknown }>>`SELECT sources FROM crm_settings WHERE tenant_id=${this.tenantId}`;
     if (!rows[0]) throw new CrmError("not_initialized", "CRM 尚未完成配置");
@@ -70,9 +74,10 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
   }
   async update(customer: CrmCustomer, expectedRevision: number) {
     const value = this.customerValue(customer, customer.ownerId);
+    if (value.mergedIntoId) throw new CrmError("state_conflict", "已并入客户不能在旧标识上修改");
     const changed = await this.tx.$executeRaw`UPDATE crm_customers SET name=${value.name},lifecycle=${value.lifecycle},
       revision=${value.revision},value=${JSON.stringify(value)} WHERE tenant_id=${this.tenantId} AND id=${value.id}
-        AND owner_id=${value.ownerId} AND revision=${expectedRevision} AND archived=FALSE`;
+        AND owner_id=${value.ownerId} AND revision=${expectedRevision} AND archived=FALSE AND JSON_EXTRACT(value,'$.mergedIntoId') IS NULL`;
     if (changed !== 1) throw new CrmError("revision_conflict", "客户归属或资料已经变化");
   }
   async receipt(operationId: string): Promise<CrmStoredCustomerReceipt | undefined> {

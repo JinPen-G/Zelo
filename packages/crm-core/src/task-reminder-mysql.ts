@@ -38,7 +38,9 @@ export function createMysqlCrmTaskReminderGeneration<Tx extends PlatformCoreTran
         : kind === "lead" ? { table: sql`crm_lead_tasks`, parent: sql`t.lead_id`, recipient: sql`t.assignee_id` }
         : { table: sql`crm_opportunity_tasks`, parent: sql`t.opportunity_id`,
           recipient: sql`JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))` };
-      const scheduleRevision = kind === "lead" ? sql`CAST(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.scheduleRevision')) AS UNSIGNED)` : sql`t.revision`;
+      const scheduleRevision = kind === "lead" ? sql`CAST(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.scheduleRevision')) AS UNSIGNED)`
+        : sql`COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.scheduleRevision')) AS UNSIGNED),t.revision)`;
+      const reminderParent = kind === "customer" ? sql`COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.reminderParentId')),t.customer_id)` : shape.parent;
       // 先按秒筛入候选，生成事务再以 UTC 毫秒检查，兼容旧商机的整秒截止时间。
       const rows = await input.database.$queryRaw<ScanRow[]>(sql`
         SELECT t.tenant_id AS tenantId,${shape.parent} AS parentId,t.id AS taskId,
@@ -46,7 +48,7 @@ export function createMysqlCrmTaskReminderGeneration<Tx extends PlatformCoreTran
         WHERE t.state='pending' AND LEFT(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.remindAt')),
           JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.dueAt'))),19)<=${asOf.toISOString().slice(0, 19)}
         AND NOT EXISTS (SELECT 1 FROM crm_task_reminders r WHERE r.tenant_id=t.tenant_id AND r.task_kind=${kind}
-          AND r.parent_id=${shape.parent} AND r.task_id=t.id AND r.schedule_revision=${scheduleRevision} AND r.recipient_id=${shape.recipient})
+          AND r.parent_id=${reminderParent} AND r.task_id=t.id AND r.schedule_revision=${scheduleRevision} AND r.recipient_id=${shape.recipient})
         ${after ? sql`AND (t.tenant_id>${after.tenantId} OR (t.tenant_id=${after.tenantId} AND
           (${shape.parent}>${after.parentId} OR (${shape.parent}=${after.parentId} AND t.id>${after.taskId}))))` : empty}
         ORDER BY t.tenant_id,${shape.parent},t.id LIMIT 25`);
@@ -64,15 +66,16 @@ export function createMysqlCrmTaskReminderGeneration<Tx extends PlatformCoreTran
         const scheduledAt = new Date(resolveCrmTaskReminderTime(task.dueAt, task.remindAt));
         // 转化只保留原待办时，业务修订变化不产生新的排期或重复提醒。
         const scheduleRevision = "scheduleRevision" in task ? task.scheduleRevision : revision;
+        const reminderParent = "reminderParentId" in task ? task.reminderParentId ?? parentId : parentId;
         if (scheduledAt > asOf) return false;
         const original = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM crm_task_reminders WHERE tenant_id=${tenantId} AND task_kind=${kind}
-            AND parent_id=${parentId} AND task_id=${taskId} AND schedule_revision=${scheduleRevision} AND recipient_id=${recipientId}
+            AND parent_id=${reminderParent} AND task_id=${taskId} AND schedule_revision=${scheduleRevision ?? revision} AND recipient_id=${recipientId}
           FOR UPDATE`;
         if (original.length) return false;
         const inserted = await tx.$executeRaw`
           INSERT INTO crm_task_reminders (tenant_id,id,task_kind,parent_id,task_id,schedule_revision,recipient_id,scheduled_at,generated_at,generated_by)
-          VALUES (${tenantId},${randomUUID()},${kind},${parentId},${taskId},${scheduleRevision},${recipientId},${scheduledAt},${asOf},'crm-reminder-worker')`;
+          VALUES (${tenantId},${randomUUID()},${kind},${reminderParent},${taskId},${scheduleRevision ?? revision},${recipientId},${scheduledAt},${asOf},'crm-reminder-worker')`;
         if (inserted !== 1) throw new CrmError("state_conflict", "待办提醒未持久化");
         await lease.revalidate();
         return true;
@@ -143,14 +146,15 @@ export function createMysqlCrmTaskReminderInbox<Tx extends CoreHostSqlTransactio
   const query = async (tx: Tx, lease: InboxLease, options: { before?: { generatedAt: string; id: string }; id?: string; limit: number }) => {
     const { before, id, limit } = options;
     const state = sql`COALESCE(ct.state,ot.state)`, revision = sql`COALESCE(ct.revision,ot.revision)`;
+    const explicitSchedule = sql`CAST(JSON_UNQUOTE(JSON_EXTRACT(COALESCE(ct.value,ot.value),'$.scheduleRevision')) AS UNSIGNED)`;
     const customerRows = sql`
-      SELECT r.id,r.task_kind AS kind,c.id AS customerId,r.parent_id AS parentId,r.task_id AS taskId,
+      SELECT r.id,r.task_kind AS kind,c.id AS customerId,IF(r.task_kind='customer',ct.customer_id,r.parent_id) AS parentId,r.task_id AS taskId,
         JSON_UNQUOTE(JSON_EXTRACT(COALESCE(ct.value,ot.value),'$.title')) AS title,
         r.scheduled_at AS scheduledAt,r.generated_at AS generatedAt,r.read_at AS readAt,
         CASE WHEN ${state}='pending' THEN 'pending' ELSE 'processed' END AS state
       FROM crm_task_reminders r
       LEFT JOIN crm_customer_tasks ct ON r.task_kind='customer' AND r.tenant_id=ct.tenant_id AND r.task_id=ct.id
-        AND r.parent_id=ct.customer_id AND r.recipient_id=ct.assignee_id
+        AND r.parent_id=COALESCE(JSON_UNQUOTE(JSON_EXTRACT(ct.value,'$.reminderParentId')),ct.customer_id) AND r.recipient_id=ct.assignee_id
       LEFT JOIN crm_opportunity_tasks ot ON ${lease.opportunity} AND r.task_kind='opportunity'
         AND r.tenant_id=ot.tenant_id AND r.task_id=ot.id AND r.parent_id=ot.opportunity_id
         AND r.recipient_id=JSON_UNQUOTE(JSON_EXTRACT(ot.value,'$.assigneeId'))
@@ -159,8 +163,8 @@ export function createMysqlCrmTaskReminderInbox<Tx extends CoreHostSqlTransactio
       WHERE ${lease.customer !== false} AND r.tenant_id=${lease.tenantId} AND r.recipient_id=${lease.userId} AND c.archived=FALSE
         AND ((r.task_kind='customer' AND c.owner_id=${lease.userId}) OR (r.task_kind='opportunity'
           AND ${crmOpportunityCustomerPredicate(lease.userId, lease.opportunityProjections === true)}))
-        AND ((${state}='pending' AND ${revision}=r.schedule_revision)
-          OR (${state} IN ('completed','cancelled') AND ${revision}=r.schedule_revision+1))
+        AND ((${state}='pending' AND COALESCE(${explicitSchedule},${revision})=r.schedule_revision)
+          OR (${state} IN ('completed','cancelled') AND (${explicitSchedule}=r.schedule_revision OR ${explicitSchedule} IS NULL AND ${revision}=r.schedule_revision+1)))
       `;
     const leadRows = sql`SELECT r.id,r.task_kind AS kind,NULL AS customerId,r.parent_id AS parentId,r.task_id AS taskId,
       JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.title')) AS title,r.scheduled_at AS scheduledAt,r.generated_at AS generatedAt,r.read_at AS readAt,

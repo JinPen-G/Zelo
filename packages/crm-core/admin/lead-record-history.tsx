@@ -92,7 +92,8 @@ function History() {
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const result = CrmLeadRecordHistoryPageSchema.parse(await request(`${base}/${kind === "activity" ? "activities" : "attachments"}/query`,
         { method: "post", data: { kind, after, limit: 30 }, signal, retryAuthentication: false }));
-      if (result.rows.some(row => row.customerId !== customerId || row.record.kind !== kind)) throw Error("CRM transferred record mismatch");
+      // 原交接保持转化时的客户ID；当前查询和文件释放已由服务端核最终客户及合并来源。
+      if (result.rows.some(row => row.record.kind !== kind)) throw Error("CRM transferred record mismatch");
       return result;
     } });
   const alive = useRef(false), downloadRequest = useRef<AbortController | undefined>(undefined);

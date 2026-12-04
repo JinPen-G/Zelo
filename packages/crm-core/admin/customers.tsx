@@ -99,12 +99,13 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
     window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, [journalKey]);
   const query = useQuery({ queryKey: [...queryKey, "customer", customerId], enabled: Boolean(customerId), queryFn: async ({ signal }) => {
     const value = CrmCustomerSchema.parse(await request(`/customers/${encodeURIComponent(customerId!)}`, { signal }));
-    if (value.id !== customerId || value.tenantId !== tenantId) throw new Error("CRM customer scope mismatch");
+    if (value.tenantId !== tenantId || value.mergedIntoId) throw new Error("CRM customer scope mismatch");
     return value;
   }, retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false } });
   const options = useQuery({ queryKey: [...queryKey, "customer-options"], queryFn: async ({ signal }) =>
     CrmCustomerOptionsSchema.parse(await request("/customer-options", { signal })), retry: false, meta: { liveRefresh: false } });
-  const own = query.data?.ownerId === userId;
+  const redirected = Boolean(customerId && query.data && query.data.id !== customerId);
+  const own = !redirected && query.data?.ownerId === userId;
   const canSave = (!customerId || own) && host.canAccess(CRM_CORE_ID, permissions(customerId ? "update" : "create"));
   const blocked = !canSave || journal.blocked || Boolean(journal.pending) || reconciling || Boolean(receipt && !customerId)
     || options.isPending || options.isFetching || Boolean(options.error) || Boolean(customerId && (query.isPending || query.isFetching || query.error || !query.data || query.data.archived));
@@ -140,7 +141,11 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   };
   const editor = useCoreForm({ form, onSave: save, permissions: permissions(customerId ? "update" : "create"), disabled: blocked });
   useEffect(() => {
-    if (!query.data || query.error || editor.busy || editor.dirty || journal.pending || revision.current === query.data.revision) return;
+    if (!redirected || !query.data || query.error || query.isFetching || editor.busy || reconciling || journal.pending || journal.blocked || !active.current) return;
+    revision.current = undefined; form.resetFields(); editor.markClean(); navigate(query.data.id);
+  }, [redirected, query.data, query.error, query.isFetching, editor.busy, reconciling, journal.pending, journal.blocked]);
+  useEffect(() => {
+    if (!query.data || redirected || query.error || editor.busy || editor.dirty || journal.pending || revision.current === query.data.revision) return;
     revision.current = query.data.revision;
     form.setFieldsValue({ ...query.data, tagsText: query.data.tags.join("、") }); editor.markClean();
   }, [query.data, query.error, editor.busy, editor.dirty, journal.pending]);
@@ -173,7 +178,7 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   if (customerId && own && query.data && !query.error)
     actions.push({ id: "contact-points", kind: "navigate", label: text("联系方式与偏好", "Contact points and preferences"),
       permissions: contactPointPermissions(false), to: page("customer-contact-points", customerId) });
-  if (customerId && query.data && !query.error)
+  if (customerId && !redirected && query.data && !query.error)
     actions.push({ id: "sharing", kind: "navigate", label: text("客户共享", "Customer sharing"),
       permissions: customerAccessPermissions, to: page("customer-access", customerId) });
   if (customerId && own && !query.error)
@@ -182,7 +187,7 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   if (customerId && own && !query.error && !query.data?.archived)
     actions.push({ id: "merge-preview", kind: "navigate", label: text("合并预览", "Merge preview"),
       permissions: crmCustomerMergePermissions, to: page("customer-merge", customerId) });
-  if (customerId && !query.error)
+  if (customerId && !redirected && !query.error)
     actions.push({ id: "handoff", kind: "navigate", label: text("交接客户与跟进", "Hand off customer and follow-up"),
       permissions: crmCustomerHandoffPermissions, to: page("customer-handoff", customerId) });
   if (journal.pending) actions.push({ id: "reconcile", kind: "command", intent: "review", emphasis: "primary", label: text("核对原操作", "Read original operation"), execute: reconcile, disabled: reconciling });
@@ -197,9 +202,12 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
       {journal.pending && <Alert type="warning" title={text("保存结果待核对", "Save result needs confirmation")} description={journal.pending.operationId} />}
       {failure && <Alert type="warning" title={text("操作未完成，请核对输入、权限或原结果", "Check the input, access or original result")} />}
       {receipt && <Alert type="success" title={text("保存已确认", "Save confirmed")} />}
+      {redirected && <Alert type="info" title={text("客户已并入主记录", "This customer has been merged")}
+        description={journal.pending ? text("先核对旧客户的原操作，再进入当前主记录。", "Reconcile the original operation before opening the retained customer.")
+          : text("正在打开当前获权的主客户。", "Opening the currently authorized retained customer.")} />}
       <QueryState loading={Boolean(customerId && query.isPending) || options.isPending} error={query.error || options.error}
         onRetry={async () => { await options.refetch(); if (customerId) await query.refetch(); }}>
-        <FormSection title={text("客户资料", "Customer details")} description={text("新客户由你负责；企业联系人和联系偏好将在对应入口维护。", "You own new customers. Contacts and contact preferences use their dedicated workflows.")}>
+        {!redirected && <FormSection title={text("客户资料", "Customer details")} description={text("新客户由你负责；企业联系人和联系偏好将在对应入口维护。", "You own new customers. Contacts and contact preferences use their dedicated workflows.")}>
           <Form.Item name="kind" label={text("客户类型", "Customer type")} rules={[{ required: true }]}>
             <Select disabled={Boolean(customerId) || blocked || editor.busy} options={[{ value: "organization", label: text("企业", "Organization") }, { value: "person", label: text("个人", "Person") }]} />
           </Form.Item>
@@ -210,7 +218,7 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
           <Form.Item name="region" label={text("地区", "Region")}><Input maxLength={120} disabled={blocked || editor.busy} /></Form.Item>
           <Form.Item name="industry" label={text("行业", "Industry")}><Input maxLength={120} disabled={blocked || editor.busy} /></Form.Item>
           <Form.Item name="tagsText" label={text("标签", "Tags")} extra={text("使用逗号分隔，最多 20 个", "Separate with commas; up to 20 tags")}><Input maxLength={820} disabled={blocked || editor.busy} /></Form.Item>
-        </FormSection>
+        </FormSection>}
       </QueryState>
     </CorePage>
   </Form>;

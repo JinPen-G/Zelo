@@ -8,13 +8,16 @@ import { CRM_CUSTOMER_MERGE_MAX_REFERENCES, CRM_CUSTOMER_MERGE_PREVIEW_AGE_MS, C
   CrmCustomerMergeReceiptSchema, CrmStoredCustomerMergePreviewSchema, type CrmCustomerMergeBlocker, type CrmCustomerMergeSnapshot,
   type CrmStoredCustomerMergePreview, type CrmCustomerMergeReceipt } from "./customer-merge-contracts";
 import type { CrmCustomerMergeAccess } from "./customer-merge-platform";
+import { crmCustomerOriginIds, resolveCrmCustomerId } from "./customer-merge-location";
+import { readCrmMergePointConflicts } from "./customer-merge-commit-mysql";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const yes = (value: boolean | number | bigint) => value === true || value === 1 || value === 1n;
 type PreviewRow = { id: string; sourceId: string; targetId: string; actorId: string; expiresAt: Date; value: unknown };
 export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> {
-  constructor(readonly tx: Tx, readonly tenantId: string, readonly userId: string) {}
-  async customers(sourceId: string, targetId: string): Promise<{ source: CrmCustomer; target: CrmCustomer }> {
+  constructor(readonly tx: Tx, readonly tenantId: string, readonly userId: string,
+    private readonly pendingCustomerUploads?: (tx: Tx, tenantId: string, customerIds: string[]) => Promise<boolean>) {}
+  async customers(sourceId: string, targetId: string, allowMerged = false): Promise<{ source: CrmCustomer; target: CrmCustomer }> {
     const rows = await this.tx.$queryRaw<Array<{ id: string; partyId: string; ownerId: string; kind: string; name: string; lifecycle: string;
       archived: boolean | number | bigint; revision: number | bigint; value: unknown }>>`
       SELECT id,party_id AS partyId,owner_id AS ownerId,kind,name,lifecycle,archived,revision,value FROM crm_customers
@@ -27,19 +30,33 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
         || customer.archived !== yes(row.archived) || customer.revision !== Number(row.revision))
         throw new CrmError("state_conflict", "客户原资料与当前索引不一致"); return customer;
     });
+    if (!allowMerged && decoded.some(value => value.mergedIntoId)) throw new CrmError("state_conflict", "已并入客户须先定位最终主记录，不能再次作为合并输入");
     return { source: decoded.find(value => value.id === sourceId)!, target: decoded.find(value => value.id === targetId)! };
   }
-  async observe(sourceId: string, targetId: string, access: CrmCustomerMergeAccess): Promise<CrmCustomerMergeSnapshot> {
-    const { source, target } = await this.customers(sourceId, targetId), tenant = this.tenantId, user = this.userId;
+  async canReadPair(sourceId: string, targetId: string) {
+    const ids = [...new Set([await resolveCrmCustomerId(this.tx, this.tenantId, sourceId), await resolveCrmCustomerId(this.tx, this.tenantId, targetId)])];
+    if (ids.some(id => !id)) throw new CrmError("not_found", "原合并关联的最终客户不可读");
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM crm_customers
+      WHERE tenant_id=${this.tenantId} AND id IN (${join(ids)}) AND owner_id=${this.userId} AND JSON_EXTRACT(value,'$.mergedIntoId') IS NULL ORDER BY BINARY id FOR UPDATE`);
+    if (rows.length !== ids.length) throw new CrmError("not_found", "原合并关联的最终客户不在当前本人范围");
+  }
+  pointConflicts(sourceId: string, targetId: string) { return readCrmMergePointConflicts(this.tx, this.tenantId, sourceId, targetId); }
+  async observe(sourceId: string, targetId: string, access: CrmCustomerMergeAccess, postMerge = false): Promise<CrmCustomerMergeSnapshot> {
+    const { source, target } = await this.customers(sourceId, targetId, postMerge), tenant = this.tenantId, user = this.userId;
+    const sourceOrigins = postMerge ? [] : await crmCustomerOriginIds(this.tx, tenant, sourceId);
+    const targetOrigins = await crmCustomerOriginIds(this.tx, tenant, targetId);
+    const origins = [...new Set([...sourceOrigins, ...targetOrigins])], originalIds = sql`(${join(origins)})`;
+    const sourceOriginIds = sourceOrigins.length ? sql`(${join(sourceOrigins)})` : sql`(NULL)`;
+    const currentCustomer = (column: Sql) => sql`IF(${column} IN ${sourceOriginIds},${sourceId},${targetId})`;
     const parties = await this.tx.$queryRaw<Array<{ id: string; kind: string; value: unknown }>>`SELECT id,kind,value FROM crm_parties
       WHERE tenant_id=${tenant} AND id IN (${source.partyId},${target.partyId}) ORDER BY BINARY id FOR UPDATE`;
     if (parties.length !== 2 || source.partyId === target.partyId) throw new CrmError("state_conflict", "合并的客户主体关系不完整或不唯一");
     const partyObservation = requestFingerprint(parties.map(row => {
       const value = CrmPartySchema.parse(json(row.value)), customer = source.partyId === row.id ? source : target;
-      if (value.id !== row.id || value.tenantId !== tenant || value.kind !== row.kind || value.kind !== customer.kind)
+      if (value.id !== row.id || value.tenantId !== tenant || value.kind !== row.kind || value.kind !== customer.kind || !postMerge && value.mergedIntoId)
         throw new CrmError("state_conflict", "客户主体类型与原身份不一致"); return value;
     }));
-    const ids = sql`(${sourceId},${targetId})`, branches: Sql[] = [];
+    const ids = postMerge ? sql`(${targetId})` : sql`(${sourceId},${targetId})`, branches: Sql[] = [];
     const opportunities = sql`o.tenant_id=${tenant} AND o.customer_id IN ${ids}`;
     const activityScope = sql`a.tenant_id=${tenant} AND (a.object_type='customer' AND a.object_id IN ${ids}
       OR a.object_type='opportunity' AND o.customer_id IN ${ids})`;
@@ -49,7 +66,7 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
       LEFT JOIN crm_opportunities o ON o.tenant_id=b.tenant_id AND b.object_type='opportunity' AND o.id=b.object_id
       LEFT JOIN crm_manual_activities a ON a.tenant_id=b.tenant_id AND b.object_type='activity' AND a.id=b.object_id
       LEFT JOIN crm_opportunities ao ON ao.tenant_id=a.tenant_id AND a.object_type='opportunity' AND ao.id=a.object_id`;
-    const attachmentScope = sql`b.tenant_id=${tenant} AND (b.object_type='customer' AND b.object_id IN ${ids}
+    const attachmentScope = sql`b.tenant_id=${tenant} AND (b.object_type='customer' AND b.object_id IN ${originalIds}
       OR b.object_type='opportunity' AND o.customer_id IN ${ids}
       OR b.object_type='activity' AND (a.object_type='customer' AND a.object_id IN ${ids} OR a.object_type='opportunity' AND ao.customer_id IN ${ids}))`;
     const attachmentOwner = sql`(b.object_type='customer' OR b.object_type='opportunity' AND ${access.opportunities} AND o.owner_id=${user}
@@ -71,18 +88,18 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
         WHERE ${opportunities} AND o.owner_id=${user} AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${user}`);
     }
     if (access.attachments) branches.push(sql`SELECT 'attachment' AS recordType,b.file_asset_id AS id,
-      CASE WHEN b.object_type='customer' THEN b.object_id WHEN b.object_type='opportunity' THEN o.customer_id
+      CASE WHEN b.object_type='customer' THEN ${currentCustomer(sql`b.object_id`)} WHEN b.object_type='opportunity' THEN o.customer_id
         WHEN a.object_type='customer' THEN a.object_id ELSE ao.customer_id END AS customerId,1 AS revision,
       IF(b.object_type='customer',NULL,b.object_id) AS parentId,SHA2(CONCAT(b.content_hash,b.attached_at,COALESCE(b.detached_at,'')),256) AS contentHash
       ${attachmentJoin} WHERE ${attachmentScope} AND ${attachmentOwner}`);
     if (access.leads) {
-      branches.push(sql`SELECT 'lead-conversion' AS recordType,c.id,c.customer_id AS customerId,l.revision,l.id AS parentId,SHA2(CAST(c.value AS CHAR),256) AS contentHash
+      branches.push(sql`SELECT 'lead-conversion' AS recordType,c.id,${currentCustomer(sql`c.customer_id`)} AS customerId,l.revision,l.id AS parentId,SHA2(CAST(c.value AS CHAR),256) AS contentHash
         FROM crm_lead_conversions c INNER JOIN crm_leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
-        WHERE c.tenant_id=${tenant} AND c.customer_id IN ${ids} AND l.owner_id=${user} AND COALESCE(l.history_owner_id,l.owner_id)=${user}`);
-      branches.push(sql`SELECT 'lead-record' AS recordType,h.record_id AS id,h.customer_id AS customerId,COALESCE(h.source_revision,1) AS revision,
+        WHERE c.tenant_id=${tenant} AND c.customer_id IN ${originalIds} AND l.owner_id=${user} AND COALESCE(l.history_owner_id,l.owner_id)=${user}`);
+      branches.push(sql`SELECT 'lead-record' AS recordType,h.record_id AS id,${currentCustomer(sql`h.customer_id`)} AS customerId,COALESCE(h.source_revision,1) AS revision,
         h.conversion_id AS parentId,SHA2(CAST(h.value AS CHAR),256) AS contentHash
         FROM crm_lead_record_handoffs h INNER JOIN crm_leads l ON l.tenant_id=h.tenant_id AND l.id=h.lead_id
-        WHERE h.tenant_id=${tenant} AND h.customer_id IN ${ids} AND l.owner_id=${user} AND COALESCE(l.history_owner_id,l.owner_id)=${user}
+        WHERE h.tenant_id=${tenant} AND h.customer_id IN ${originalIds} AND l.owner_id=${user} AND COALESCE(l.history_owner_id,l.owner_id)=${user}
           AND (h.record_type='activity' AND ${access.activities} OR h.record_type='attachment' AND ${access.attachments})`);
     }
     const rows = branches.length ? await this.tx.$queryRaw<Array<{ recordType: string; id: string; customerId: string; revision: number | bigint; parentId: string | null; contentHash: string }>>(sql`
@@ -101,20 +118,21 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
           WHERE ${opportunities} AND (NOT ${access.tasks} OR NOT ${access.opportunities} OR o.owner_id<>${user} OR NOT (JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))<=>${user})))
         OR EXISTS(SELECT 1 ${attachmentJoin} WHERE ${attachmentScope} AND (NOT ${access.attachments} OR NOT ${attachmentOwner}))
         OR EXISTS(SELECT 1 FROM crm_lead_conversions c INNER JOIN crm_leads l ON l.tenant_id=c.tenant_id AND l.id=c.lead_id
-          WHERE c.tenant_id=${tenant} AND c.customer_id IN ${ids} AND (NOT ${access.leads} OR NOT (l.owner_id<=>${user}) OR NOT (COALESCE(l.history_owner_id,l.owner_id)<=>${user})))) AS inaccessible,
+          WHERE c.tenant_id=${tenant} AND c.customer_id IN ${originalIds} AND (NOT ${access.leads} OR NOT (l.owner_id<=>${user}) OR NOT (COALESCE(l.history_owner_id,l.owner_id)<=>${user})))) AS inaccessible,
       (${source.kind === "person" || target.kind === "person"} AND EXISTS(SELECT 1 FROM crm_contact_relations
         WHERE tenant_id=${tenant} AND person_id IN (${source.partyId},${target.partyId}) AND customer_id NOT IN ${ids})) AS personScope,
-      EXISTS(SELECT 1 FROM crm_contact_relations a INNER JOIN crm_contact_relations b ON b.tenant_id=a.tenant_id AND b.person_id=a.person_id
-        WHERE a.tenant_id=${tenant} AND a.customer_id=${sourceId} AND b.customer_id=${targetId} AND a.active=TRUE AND b.active=TRUE) AS contactCollision,
+      EXISTS(SELECT 1 FROM crm_contact_relations a INNER JOIN crm_contact_relations b ON b.tenant_id=a.tenant_id
+        WHERE a.tenant_id=${tenant} AND a.customer_id=${sourceId} AND b.customer_id=${targetId}
+          AND (a.id=b.id OR a.person_id=b.person_id AND a.active=TRUE AND b.active=TRUE)) AS contactCollision,
       (EXISTS(SELECT 1 FROM crm_customer_shares a WHERE a.tenant_id=${tenant} AND a.customer_id IN ${ids} AND a.enabled=TRUE AND a.owner_id=${user}
         AND NOT EXISTS(SELECT 1 FROM crm_customer_shares b WHERE b.tenant_id=a.tenant_id AND b.customer_id=IF(a.customer_id=${sourceId},${targetId},${sourceId})
           AND b.member_id=a.member_id AND b.assignment_revision=a.assignment_revision AND b.enabled=TRUE AND b.owner_id=${user}))
         OR EXISTS(SELECT 1 FROM crm_opportunity_customer_access WHERE tenant_id=${tenant} AND customer_id IN ${ids})) AS visibilityExpansion,
-      (EXISTS(SELECT 1 FROM crm_activities WHERE tenant_id=${tenant} AND customer_id IN ${ids})
-        OR EXISTS(SELECT 1 FROM crm_followup_tasks WHERE tenant_id=${tenant} AND customer_id IN ${ids})) AS serviceReference,
-      (EXISTS(SELECT 1 FROM crm_lead_conversions WHERE tenant_id=${tenant} AND customer_id IN ${ids})
-        OR EXISTS(SELECT 1 FROM crm_lead_record_handoffs WHERE tenant_id=${tenant} AND customer_id IN ${ids})
-        OR EXISTS(SELECT 1 FROM crm_customer_handoff_operations WHERE tenant_id=${tenant} AND customer_id IN ${ids})) AS retainedReference`);
+      (EXISTS(SELECT 1 FROM crm_activities WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})
+        OR EXISTS(SELECT 1 FROM crm_followup_tasks WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})) AS serviceReference,
+      (EXISTS(SELECT 1 FROM crm_lead_conversions WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})
+        OR EXISTS(SELECT 1 FROM crm_lead_record_handoffs WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})
+        OR EXISTS(SELECT 1 FROM crm_customer_handoff_operations WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})) AS retainedReference`);
     if (!checks) throw new CrmError("state_conflict", "合并引用观察不完整");
     const blockers: CrmCustomerMergeBlocker[] = [];
     if (source.archived || target.archived) blockers.push("archived");
@@ -124,7 +142,14 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
     if (yes(checks.contactCollision)) blockers.push("contact_collision");
     if (yes(checks.visibilityExpansion)) blockers.push("visibility_expansion");
     if (yes(checks.serviceReference)) blockers.push("service_reference");
-    if (yes(checks.retainedReference)) blockers.push("retained_reference");
+    if (!access.canCommit && yes(checks.retainedReference)) blockers.push("retained_reference");
+    if (source.mergedIntoId || target.mergedIntoId) blockers.push("merged_record");
+    // 原客户上传会话的冻结 businessId 不迁移。先完成或沿原文件流程终结在途上传，再提交合并。
+    if (!postMerge && this.pendingCustomerUploads && await this.pendingCustomerUploads(this.tx, tenant, sourceOrigins)) blockers.push("pending_upload");
+    if (references.some(ref => ref.customerId === sourceId && (
+      ref.recordType === "contact" && !access.writeContacts || ref.recordType === "contact-point" && !access.writePoints
+      || ref.recordType === "opportunity" && !access.writeOpportunities || ref.recordType === "activity" && !ref.parentId && !access.writeActivities
+      || ["customer-task", "opportunity-task"].includes(ref.recordType) && !access.writeTasks))) blockers.push("write_access");
     const fields = ["name", "sourceId", "lifecycle", "region", "industry", "tags"] as const;
     const conflicts = fields.filter(field => requestFingerprint(source[field]) !== requestFingerprint(target[field]))
       .map(field => ({ field, source: source[field], target: target[field] }));

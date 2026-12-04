@@ -4,6 +4,7 @@ import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CRM_CORE_ID, CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { isCrmCustomerOrigin, resolveCrmCustomerId } from "./customer-merge-location";
 import { CrmCustomerTaskSchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskVersionSchema,
   type CrmCustomerTask, type CrmCustomerTaskVersion, type CrmCustomerTaskQuery } from "./customer-task-contracts";
 import type { CrmCustomerTaskExecution, CrmCustomerTaskRequest, CrmCustomerTaskUnit, CrmOriginalCustomerTask } from "./customer-task-service";
@@ -55,12 +56,12 @@ class MysqlCrmCustomerTasks implements CrmCustomerTaskUnit {
     const rows = await this.tx.$queryRaw<Array<{ revision: number | bigint; value: unknown }>>(sql`SELECT revision,value
       FROM crm_customer_task_versions WHERE tenant_id=${this.tenantId} AND task_id=${id}
       ${before === undefined ? empty : sql`AND revision<${before}`} ORDER BY revision DESC LIMIT ${limit}`);
-    return rows.map(row => {
+    return Promise.all(rows.map(async row => {
       const version = CrmCustomerTaskVersionSchema.parse(json(row.value));
-      if (version.task.id !== id || version.task.customerId !== this.customerId || version.task.revision !== Number(row.revision))
+      if (version.task.id !== id || !await isCrmCustomerOrigin(this.tx, this.tenantId, version.task.customerId, this.customerId) || version.task.revision !== Number(row.revision))
         throw new CrmError("state_conflict", "待办历史修订不一致");
       return version;
-    });
+    }));
   }
   async insert(input: CrmCustomerTask) {
     const task = this.checked(input);
@@ -92,6 +93,7 @@ class MysqlCrmCustomerTasks implements CrmCustomerTaskUnit {
     if (receipt.operationId !== operationId || receipt.taskId !== taskId) throw new CrmError("state_conflict", "原待办收据不一致");
     return { actorId: CrmMemberIdSchema.parse(actorId), fingerprint, receipt };
   }
+  acceptsReceiptCustomer(customerId: string) { return isCrmCustomerOrigin(this.tx, this.tenantId, customerId, this.customerId); }
   async save(value: CrmOriginalCustomerTask) {
     const { receipt, actorId, fingerprint } = value;
     const changed = await this.tx.$executeRaw`INSERT INTO crm_customer_task_operations (tenant_id,operation_id,task_id,actor_id,fingerprint,result)
@@ -106,13 +108,15 @@ export function createMysqlCrmCustomerTaskExecution<Tx extends PlatformCoreTrans
 }): CrmCustomerTaskExecution {
   return { run: (request, work) => input.database.$transaction(async tx => {
     const lease = await input.authorize(tx, request), mutation = request.action !== "read";
+    const currentId = request.purpose === "original_receipt" ? await resolveCrmCustomerId(tx, lease.tenantId, request.customerId) : request.customerId;
+    if (!currentId) throw new CrmError("not_found", "原待办关联的最终客户不可读");
     if (lease.userId !== request.principal.subjectId || lease.tenantId !== request.principal.tenantId)
       throw new CrmError("denied", "待办当前主体不一致");
     const customer = await new MysqlCrmCustomerRepository(tx, lease.tenantId, async () => { throw Error("Task cannot write customer"); })
-      .customer(request.customerId, lease.userId);
-    if (!customer || customer.id !== request.customerId || (customer.archived && (mutation || !request.includeArchived)))
+      .customer(currentId, lease.userId);
+    if (!customer || customer.id !== currentId || (customer.archived && (mutation || !request.includeArchived)))
       throw new CrmError("not_found", "当前客户不可访问或不允许写入待办");
-    const store = new MysqlCrmCustomerTasks(tx, lease.tenantId, request.customerId, lease.userId, ({ actorId, fingerprint, receipt }) =>
+    const store = new MysqlCrmCustomerTasks(tx, lease.tenantId, currentId, lease.userId, ({ actorId, fingerprint, receipt }) =>
       input.audit.recordCoreBusinessReceipt(tx, { tenantId: lease.tenantId, userId: actorId, coreId: CRM_CORE_ID,
         targetType: "crm-customer-task", targetId: receipt.taskId, operationId: receipt.operationId,
         revision: receipt.revision, fingerprint, state: receipt.action }));

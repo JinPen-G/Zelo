@@ -1,6 +1,6 @@
 /** 联系点属于 CRM 关系。联系依据按联系点、渠道和用途分别记录。 */
 import { z } from "zod";
-import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
+import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 
 export const CrmContactPointKindSchema = z.enum(["email", "phone"]);
 export const CrmContactChannelSchema = z.enum(["email", "call", "sms"]);
@@ -23,6 +23,7 @@ export type CrmContactPreference = z.infer<typeof CrmContactPreferenceSchema>;
 
 export const CrmContactPointSchema = CrmContactPointRelationSchema.extend({
   id: CrmIdSchema, customerId: CrmIdSchema, kind: CrmContactPointKindSchema, value, source,
+  mergedIntoId: CrmIdSchema.optional(), customerMerge: CrmCustomerMergeOriginSchema.optional(),
   revision: CrmRevisionSchema, createdBy: CrmMemberIdSchema, createdAt: z.string().datetime(),
   retiredAt: z.string().datetime().optional(), preferences: z.array(CrmContactPreferenceSchema).max(6)
 }).strict();

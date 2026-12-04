@@ -49,7 +49,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0028-import-execution", file: "migrations/028-import-execution.sql", sha256: "3d922ff144ed3ec6c61a9881e08c6ba09cd0ff838cd666e31fb479e6aabcab5c" },
   { id: "crm.w0029-import-row-revisions", file: "migrations/029-import-row-revisions.sql", sha256: "1395aeff9345ffde3cd93137cd7453ab7686594b97bff4f8e123497bfdd66a87" },
   { id: "crm.w0030-export-jobs", file: "migrations/030-export-jobs.sql", sha256: "3e20de0a8b2524fbd0fbd8c092a11e28a75c5526e082ad0901bb4743e6c74e03" },
-  { id: "crm.w0031-customer-merge-previews", file: "migrations/031-customer-merge-previews.sql", sha256: "6be3937ad4c3ef21fe42aa51d106402ef2f1dc1998c0f5b873d525aa8734fde0" }
+  { id: "crm.w0031-customer-merge-previews", file: "migrations/031-customer-merge-previews.sql", sha256: "6be3937ad4c3ef21fe42aa51d106402ef2f1dc1998c0f5b873d525aa8734fde0" },
+  { id: "crm.w0032-customer-merge-results", file: "migrations/032-customer-merge-results.sql", sha256: "3010eb4daae4252e8ef618e97974f0593f1070760a4c6113cc2eae3150b6afe6" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
@@ -64,7 +65,7 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "import-execution-contracts", "import-execution-mysql", "import-execution-platform", "import-execution-service",
   "import-revision-contracts", "import-revision-mysql", "import-revision-service",
   "export-contracts", "export-csv", "export-platform", "export-source-mysql", "export-mysql", "export-service", "export-runtime", "export-http",
-  "customer-merge-contracts", "customer-merge-platform", "customer-merge-mysql", "customer-merge-service", "customer-merge-http",
+  "customer-merge-contracts", "customer-merge-platform", "customer-merge-mysql", "customer-merge-commit-mysql", "customer-merge-location", "customer-merge-service", "customer-merge-http",
   "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-mysql", "opportunity-service", "opportunity-mysql", "opportunity-http",
   "contact-contracts", "contact-service", "contact-http", "contact-mysql",
   "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-mysql",

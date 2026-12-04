@@ -1,0 +1,40 @@
+-- The original operation, preview, immutable before/after evidence and customer/Party mapping commit together.
+CREATE TABLE `crm_customer_merge_results` (
+  `tenant_id` VARCHAR(36) NOT NULL,
+  `id` VARCHAR(36) NOT NULL,
+  `preview_id` VARCHAR(36) NOT NULL,
+  `operation_id` VARCHAR(36) NOT NULL,
+  `actor_id` VARCHAR(200) NOT NULL,
+  `source_id` VARCHAR(36) NOT NULL,
+  `target_id` VARCHAR(36) NOT NULL,
+  `source_party_id` VARCHAR(36) NOT NULL,
+  `target_party_id` VARCHAR(36) NOT NULL,
+  `source_revision` BIGINT UNSIGNED NOT NULL,
+  `target_revision` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `fingerprint` CHAR(64) NOT NULL,
+  `value` JSON NOT NULL,
+  PRIMARY KEY (`tenant_id`, `id`),
+  UNIQUE INDEX `crm_merge_original_operation` (`tenant_id`, `operation_id`),
+  UNIQUE INDEX `crm_merge_original_preview` (`tenant_id`, `preview_id`),
+  UNIQUE INDEX `crm_merge_original_customer` (`tenant_id`, `source_id`),
+  UNIQUE INDEX `crm_merge_original_party` (`tenant_id`, `source_party_id`),
+  INDEX `crm_merge_target` (`tenant_id`, `target_id`, `source_id`),
+  CONSTRAINT `crm_merge_result_source_fk` FOREIGN KEY (`tenant_id`, `source_id`) REFERENCES `crm_customers` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_result_target_fk` FOREIGN KEY (`tenant_id`, `target_id`) REFERENCES `crm_customers` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_result_preview_fk` FOREIGN KEY (`tenant_id`, `preview_id`) REFERENCES `crm_customer_merge_previews` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_result_source_party_fk` FOREIGN KEY (`tenant_id`, `source_party_id`) REFERENCES `crm_parties` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_result_target_party_fk` FOREIGN KEY (`tenant_id`, `target_party_id`) REFERENCES `crm_parties` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_result_distinct` CHECK (`source_id` <> `target_id` AND `source_party_id` <> `target_party_id`)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE TABLE `crm_customer_merge_point_mappings` (
+  `tenant_id` VARCHAR(36) NOT NULL,
+  `source_point_id` VARCHAR(36) NOT NULL,
+  `target_point_id` VARCHAR(36) NOT NULL,
+  `merge_id` VARCHAR(36) NOT NULL,
+  PRIMARY KEY (`tenant_id`, `source_point_id`),
+  CONSTRAINT `crm_merge_point_result_fk` FOREIGN KEY (`tenant_id`, `merge_id`) REFERENCES `crm_customer_merge_results` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_point_source_fk` FOREIGN KEY (`tenant_id`, `source_point_id`) REFERENCES `crm_contact_points` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_point_target_fk` FOREIGN KEY (`tenant_id`, `target_point_id`) REFERENCES `crm_contact_points` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_merge_point_distinct` CHECK (`source_point_id` <> `target_point_id`)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;

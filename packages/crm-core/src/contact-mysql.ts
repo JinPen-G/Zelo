@@ -21,6 +21,7 @@ export class MysqlCrmContactRepository<Tx extends CoreHostSqlTransaction> implem
   customer(id: string, ownerId: string) {
     return this.customers.customer(id, ownerId);
   }
+  resolveCustomerId(id: string) { return this.customers.resolveId(id); }
 
   async contact(customerId: string, contactId: string) {
     const rows = await this.tx.$queryRaw<RelationRow[]>`SELECT id, person_id AS personId, active, revision, value
@@ -62,7 +63,7 @@ export class MysqlCrmContactRepository<Tx extends CoreHostSqlTransaction> implem
     const inserted = await this.tx.$executeRaw`INSERT INTO crm_contact_relations
       (tenant_id,customer_id,id,person_id,active,revision,value)
       SELECT tenant_id,${relation.customerId},${relation.id},id,TRUE,${relation.revision},${JSON.stringify(relation)}
-      FROM crm_parties WHERE tenant_id=${this.tenantId} AND id=${personId} AND kind='person'`;
+      FROM crm_parties WHERE tenant_id=${this.tenantId} AND id=${personId} AND kind='person' AND JSON_EXTRACT(value,'$.mergedIntoId') IS NULL`;
     if (inserted !== 1) throw new CrmError("not_found", "当前关系无法核定自然人主体");
   }
 

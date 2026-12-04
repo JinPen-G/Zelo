@@ -1,6 +1,6 @@
 /** 手工销售活动按单一主关联核权。协作活动的来源及收据保持在原合同。 */
 import { z } from "zod";
-import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
+import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 
 export const CrmManualActivityScopeSchema = z.object({ objectType: z.enum(["customer", "opportunity", "lead"]), objectId: CrmIdSchema }).strict();
 export type CrmManualActivityScope = z.infer<typeof CrmManualActivityScopeSchema>;
@@ -12,6 +12,7 @@ const fields = z.object({ kind: z.enum(["call", "meeting", "communication"]), oc
 
 export const CrmManualActivitySchema = fields.extend({
   scope: CrmManualActivityScopeSchema, id: CrmIdSchema, createdBy: CrmMemberIdSchema, recordedAt: time,
+  customerMerge: CrmCustomerMergeOriginSchema.optional(),
   revision: CrmRevisionSchema, revoked: z.boolean()
 });
 export type CrmManualActivity = z.infer<typeof CrmManualActivitySchema>;
@@ -22,7 +23,7 @@ export const ChangeCrmManualActivitySchema = z.discriminatedUnion("action", [
   change.extend({ action: z.literal("correct"), summary }),
   change.extend({ action: z.literal("revoke") })
 ]);
-const outcome = z.enum(["created", "corrected", "revoked"]);
+const outcome = z.enum(["created", "corrected", "revoked", "merged"]);
 export const CrmManualActivityVersionSchema = z.object({
   activity: CrmManualActivitySchema, action: outcome, actorId: CrmMemberIdSchema, at: time, reason: reason.optional()
 }).strict();

@@ -9,6 +9,7 @@ import { CrmContactSchema } from "./contact-contracts";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { readCrmFrozenAttachment, type CrmFileAssetReader } from "./attachment-runtime";
 import { CrmContactPointSchema } from "./contact-point-contracts";
+import { isCrmCustomerOrigin, resolveCrmCustomerId } from "./customer-merge-location";
 import { MysqlCrmOpportunityTasks } from "./opportunity-task-mysql";
 import { crmOpportunityCustomerPredicate, lockCrmOpportunityCustomer, readCrmOpportunityCustomerProjection,
   type CrmOpportunityCustomerProjection } from "./opportunity-customer-access";
@@ -40,6 +41,7 @@ class MysqlOpportunityUnit implements CrmOpportunityUnit {
   private get customerId() { return this.customer.id; }
   get canCreate() { return this.customer.ownerId === this.ownerId; }
   get relationshipScope(): "customer" | "opportunity" { return this.canCreate ? "customer" : "opportunity"; }
+  acceptsOriginalCustomer(id: string) { return isCrmCustomerOrigin(this.tx, this.tenantId, id, this.customerId); }
 
   private settingsStore() {
     return createMysqlCrmRepository(this.tx, this.tenantId, async () => { throw Error("Opportunity cannot write settings"); });
@@ -122,9 +124,10 @@ class MysqlOpportunityUnit implements CrmOpportunityUnit {
       VALUES (${this.tenantId},${value.opportunityId},${value.id},${value.revision},${JSON.stringify(value)})`;
     if (inserted !== 1) throw new CrmError("state_conflict", "未能保存商机关闭快照");
   }
-  private closeValue(opportunityId: string, row: { id: string; revision: number | bigint; value: unknown }) {
+  private async closeValue(opportunityId: string, row: { id: string; revision: number | bigint; value: unknown }) {
     const value = CrmOpportunityCloseRecordSchema.parse(json(row.value));
-    if (value.id !== row.id || value.revision !== Number(row.revision) || value.opportunityId !== opportunityId || value.customerId !== this.customerId)
+    if (value.id !== row.id || value.revision !== Number(row.revision) || value.opportunityId !== opportunityId
+      || !await this.acceptsOriginalCustomer(value.customerId))
       throw new CrmError("state_conflict", "商机关闭快照与原记录不一致");
     return value;
   }
@@ -138,7 +141,7 @@ class MysqlOpportunityUnit implements CrmOpportunityUnit {
     const rows = await this.tx.$queryRaw<Array<{ id: string; revision: number | bigint; value: unknown }>>(sql`
       SELECT id,revision,value FROM crm_opportunity_close_results WHERE tenant_id=${this.tenantId} AND opportunity_id=${opportunityId}
       ${before !== undefined ? sql`AND revision<${before}` : empty} ORDER BY revision DESC LIMIT ${limit}`);
-    return rows.map(row => this.closeValue(opportunityId, row));
+    return Promise.all(rows.map(row => this.closeValue(opportunityId, row)));
   }
   async stakeholders(id: string) {
     this.projection = await readCrmOpportunityCustomerProjection(this.tx, this.tenantId, this.ownerId, this.customer, id);
@@ -286,12 +289,14 @@ export function createMysqlCrmOpportunityExecution<Tx extends PlatformCoreTransa
   }, { isolationLevel: "ReadCommitted" }),
   run: (request, customerId, work) => input.database.$transaction(async tx => {
     const { lease, fields } = await authorize(tx, request);
+    const currentCustomerId = request.purpose === "original_receipt" ? await resolveCrmCustomerId(tx, lease.tenantId, customerId) : customerId;
+    if (!currentCustomerId) throw new CrmError("not_found", "原商机关联的当前客户不可读");
     // 与发布事务使用同一配置行锁，提交期间当前流程版本不能变化。
     if (request.opportunityLifecycle === "migrate") {
       await createMysqlCrmRepository(tx, lease.tenantId, async () => { throw Error("Opportunity cannot write settings"); }).lockSettings();
     }
-    const customer = await lockCrmOpportunityCustomer(tx, lease.tenantId, lease.userId, customerId, lease.opportunityProjections === true);
-    if (!customer || customer.id !== customerId)
+    const customer = await lockCrmOpportunityCustomer(tx, lease.tenantId, lease.userId, currentCustomerId, lease.opportunityProjections === true);
+    if (!customer || customer.id !== currentCustomerId)
       throw new CrmError("not_found", "客户不在当前可操作的商机范围");
     if (customer.archived && (request.mutation || request.opportunityLifecycle === "migration-preview")) throw new CrmError("state_conflict", "已归档客户不能修改商机");
     if (customer.ownerId !== lease.userId && request.action === "create" && request.opportunityLifecycle !== "task-create")
@@ -313,7 +318,7 @@ export function createMysqlCrmOpportunityExecution<Tx extends PlatformCoreTransa
         }
       }
       : undefined;
-    const tasks = new MysqlCrmOpportunityTasks(tx, lease.tenantId, customerId, lease.userId);
+    const tasks = new MysqlCrmOpportunityTasks(tx, lease.tenantId, currentCustomerId, lease.userId);
     const result = await work(Object.assign(unit, { retainCloseFiles, tasks }));
     await lease.revalidate();
     return result;
