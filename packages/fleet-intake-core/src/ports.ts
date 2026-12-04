@@ -2,9 +2,11 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CustomerRecord, FleetMemberProfile, FleetOperationResult, PageQuery, PlanRecord, RegionRecord, SalesTargets } from "./contracts";
 import type { FleetActor, QuoteRecord, ReviewerAssignments } from "./quotes";
 import type { FleetFrozenFile, QuoteFilePurpose } from "./delivery";
+import type { EquipmentQuery, EquipmentRecord } from "./equipment";
 
 export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review" | "quote:deliver"
-  | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage";
+  | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage"
+  | "equipment:read" | "equipment:manage";
 export interface FleetAccess { tenantId: string; actor: FleetActor; profile: FleetMemberProfile; requireNewBusiness(): Promise<void> }
 export interface FleetExecutionRequest {
   principal: CorePrincipal; permission: FleetPermission; mutation: boolean; purpose: "business" | "original_receipt";
@@ -16,6 +18,9 @@ export interface FleetNotice {
   kind: "review_request" | "review_result"; approved?: boolean; comment?: string; nextStage?: string;
 }
 export interface FleetRepository {
+  equipmentItem(id: string): Promise<EquipmentRecord | null>;
+  equipment(query: EquipmentQuery, availableOnly: boolean): Promise<{ rows: EquipmentRecord[]; total: number }>;
+  putEquipment(record: EquipmentRecord, expected: number | null): Promise<void>;
   customer(id: string): Promise<CustomerRecord | null>;
   customers(query: PageQuery): Promise<{ rows: CustomerRecord[]; total: number }>;
   putCustomer(record: CustomerRecord, expected: number | null): Promise<void>;

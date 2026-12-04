@@ -11,10 +11,12 @@ import { cloneQuoteDraft, quotePlanSnapshot, reviewQuote, saveQuoteDraft, signed
 import { customerRecord, regionRecord, targetsRecord } from "./registry";
 import { DeliverQuoteSchema, assertQuoteDelivery, assertQuoteDeliveryOwner, deliverQuote } from "./delivery";
 import { ContractSourceQuerySchema, contractWordSnapshot } from "./word-contracts";
+import { EquipmentQuerySchema, SaveEquipmentSchema, saveEquipmentRecord } from "./equipment";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
-  save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver"
+  save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver",
+  save_equipment: "equipment:manage"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -37,6 +39,31 @@ function localDate(date: Date): string {
 export class FleetIntakeService {
   constructor(private readonly execution: FleetExecution, private readonly clock: () => Date = () => new Date()) {
     if (typeof execution?.run !== "function") throw new Error("fleet_intake_execution_unavailable");
+  }
+
+  listEquipment(principal: CorePrincipal, input: unknown = {}) {
+    const query = EquipmentQuerySchema.parse(input);
+    return this.run(principal, "equipment:read", false, async (store, access) => {
+      const availableOnly = access.actor.role === "assistant";
+      if (!availableOnly && !["admin", "pm"].includes(access.actor.role))
+        throw new FleetIntakeError("denied", "此帳號無法查看品項管理。");
+      const page = await store.equipment(query, availableOnly);
+      if (!availableOnly) return page;
+      if (page.rows.some(item => item.status !== "銷售中")) throw new Error("fleet_equipment_projection_mismatch");
+      return { total: page.total, rows: page.rows.map(({ id, kind, code, name }) => ({ id, kind, code, name })) };
+    });
+  }
+
+  saveEquipment(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveEquipmentSchema.parse(input);
+    return this.change(principal, "save_equipment", parsed, async (store, access, now) => {
+      if (!["admin", "pm"].includes(access.actor.role)) throw new FleetIntakeError("denied", "需要品項管理權限。");
+      const previous = parsed.id ? await store.equipmentItem(parsed.id) : null;
+      if (parsed.id && !previous) throw new FleetIntakeError("not_found", "找不到品項。");
+      const record = saveEquipmentRecord(parsed.record, parsed.id ?? randomUUID(), previous, parsed.expected, now);
+      await store.putEquipment(record, parsed.expected);
+      return { kind: "equipment", id: record.id, revision: record.revision };
+    });
   }
 
   listCustomers(principal: CorePrincipal, input: unknown = {}) {

@@ -12,7 +12,8 @@ export const FLEET_INTAKE_DATA = CoreDataContractSchema.parse({ version: FLEET_I
   readable: FLEET_INTAKE_DATA_READABLE, migrations: [
     { id: "fleet-intake.w0001-quotes", file: "migrations/001-quotes.sql", sha256: "21bea3d6a0fe9f699cb82428b718f19a23e83875d8c5303b5617bcdf14fc4326" },
     { id: "fleet-intake.w0002-registry", file: "migrations/002-registry.sql", sha256: "a161b55614cb04be28049030c7157bc101ce339df30dc8b3a1c8dea1b5139a57" },
-    { id: "fleet-intake.w0003-files", file: "migrations/003-files.sql", sha256: "63f0ffe4041891fb34035c87542f84cf9fe3f98256b5b5f6dada463aa3f76730" }
+    { id: "fleet-intake.w0003-files", file: "migrations/003-files.sql", sha256: "63f0ffe4041891fb34035c87542f84cf9fe3f98256b5b5f6dada463aa3f76730" },
+    { id: "fleet-intake.w0004-equipment", file: "migrations/004-equipment.sql", sha256: "37bb16179482f5026e139c050cb0ec58eac1dc6e50b1251b7e0498534ea52ac7" }
   ] });
 export function readFleetIntakeMigrations() {
   return FLEET_INTAKE_DATA.migrations.map(migration => {

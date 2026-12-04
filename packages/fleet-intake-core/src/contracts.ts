@@ -80,6 +80,7 @@ export const StoredResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("reservation"), number: QuoteNumberSchema }).strict(),
   z.object({ kind: z.literal("customer"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("region"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
+  z.object({ kind: z.literal("equipment"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("member"), id: IdSchema, revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("targets"), salesId: IdSchema, year: TargetYearSchema, revision: RevisionSchema }).strict()
 ]);

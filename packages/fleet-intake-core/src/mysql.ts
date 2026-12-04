@@ -4,14 +4,23 @@ import { isDeepStrictEqual } from "node:util";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { IdSchema, MemberProfileSchema, OperationIdSchema, PlanCodeSchema, PlanInputSchema, QuoteNumberSchema,
   RevisionSchema, StoredResultSchema, type PageQuery, type PlanRecord } from "./contracts";
-import { FleetIntakeError } from "./errors";
+import { FleetIntakeError, normalizeKey } from "./errors";
 import { canReadQuote } from "./service";
 import type { FleetAccess, FleetExecution, FleetExecutionRequest, FleetNotice, FleetRepository, FleetStoredReceipt } from "./ports";
 import type { QuoteRecord, ReviewerAssignments } from "./quotes";
 import { MysqlFleetRegistry } from "./registry-mysql";
+import { EquipmentIdSchema, EquipmentRecordSchema, equipmentCodeKey, type EquipmentQuery, type EquipmentRecord } from "./equipment";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
+type EquipmentRow = { id: string; kind: string; codeKey: string; status: string; revision: number | bigint; data: unknown };
+function equipmentRow(row: EquipmentRow): EquipmentRecord {
+  const record = EquipmentRecordSchema.parse(json(row.data));
+  if (record.id !== row.id || record.kind !== row.kind || record.status !== row.status
+    || equipmentCodeKey(record.code) !== row.codeKey || record.revision !== Number(row.revision))
+    throw new Error("fleet_equipment_projection_mismatch");
+  return record;
+}
 export interface FleetMysqlParticipants<Tx extends CoreHostSqlTransaction> {
   readQuoteFile(tx: Tx, tenantId: string, number: string, purpose: import("./delivery").QuoteFilePurpose,
     fileId: string, actorId: string, version: number): Promise<import("./delivery").FleetFrozenFile>;
@@ -30,6 +39,41 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
     const rows = await this.tx.$queryRaw<Array<{ tenantId: string }>>`
       SELECT tenant_id AS tenantId FROM core_fleet_intake_settings WHERE tenant_id=${this.tenantId} FOR UPDATE`;
     if (rows.length !== 1 || rows[0].tenantId !== this.tenantId) throw new FleetIntakeError("unavailable", "車隊進件尚未完成首次設定。");
+  }
+  async equipmentItem(id: string) {
+    const rows = await this.tx.$queryRaw<EquipmentRow[]>`
+      SELECT id,kind,code_key AS codeKey,status,revision,data FROM core_fleet_intake_equipment
+      WHERE tenant_id=${this.tenantId} AND id=${EquipmentIdSchema.parse(id)}`;
+    if (rows.length > 1) throw new Error("fleet_equipment_not_unique");
+    return rows[0] ? equipmentRow(rows[0]) : null;
+  }
+  async equipment(query: EquipmentQuery, availableOnly: boolean) {
+    const matchKind = query.kind === undefined ? sql`1=1` : sql`kind=${query.kind}`;
+    const matchStatus = availableOnly ? sql`status='銷售中'` : sql`1=1`;
+    const where = sql`tenant_id=${this.tenantId} AND ${matchKind} AND ${matchStatus}
+      AND (LOCATE(${normalizeKey(query.search)},code_key)>0 OR LOCATE(${query.search},JSON_UNQUOTE(JSON_EXTRACT(data,'$.name')))>0)`;
+    const rows = await this.tx.$queryRaw<EquipmentRow[]>(sql`
+      SELECT id,kind,code_key AS codeKey,status,revision,data FROM core_fleet_intake_equipment
+      WHERE ${where} ORDER BY kind,code_key,id LIMIT ${query.limit} OFFSET ${query.offset}`);
+    const total = await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_equipment WHERE ${where}`);
+    return { rows: rows.map(equipmentRow), total };
+  }
+  async putEquipment(input: EquipmentRecord, expected: number | null) {
+    const record = EquipmentRecordSchema.parse(input);
+    const { id, kind, status, revision } = record, codeKey = equipmentCodeKey(record.code);
+    if (revision !== (expected ?? 0) + 1) return conflict();
+    const duplicates = await this.tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM core_fleet_intake_equipment
+      WHERE tenant_id=${this.tenantId} AND kind=${kind} AND code_key=${codeKey} AND id<>${id} LIMIT 1`;
+    if (duplicates.length) throw new FleetIntakeError("conflict", "此類別已有相同料號。");
+    const data = JSON.stringify(record);
+    const changed = expected === null ? await this.tx.$executeRaw`
+      INSERT INTO core_fleet_intake_equipment (tenant_id,id,kind,code_key,status,revision,data)
+      VALUES (${this.tenantId},${id},${kind},${codeKey},${status},${revision},${data})`
+      : await this.tx.$executeRaw`UPDATE core_fleet_intake_equipment
+        SET code_key=${codeKey},status=${status},revision=${revision},data=${data}
+        WHERE tenant_id=${this.tenantId} AND id=${id} AND kind=${kind} AND revision=${expected}`;
+    if (changed !== 1) return conflict();
   }
   async plan(code: string): Promise<PlanRecord | null> {
     const key = PlanCodeSchema.parse(code);
