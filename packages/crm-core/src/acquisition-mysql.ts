@@ -72,7 +72,8 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
   }
   async updatePlan(previous: CrmAcquisitionPlan, value: CrmAcquisitionPlan) {
     if (previous.id !== value.id || previous.ownerId !== value.ownerId || previous.createdAt !== value.createdAt || value.revision !== previous.revision + 1
-      || value.candidateCount < previous.candidateCount || value.reportCount < previous.reportCount || previous.admissionsStarted && !value.admissionsStarted)
+      || value.candidateCount < previous.candidateCount || value.reportCount < previous.reportCount || previous.admissionsStarted && !value.admissionsStarted
+      || previous.discoveryStarted && !value.discoveryStarted)
       throw new CrmError("state_conflict", "获客修订不能改归属、历史或重置累计额度");
     if (await this.tx.$executeRaw`UPDATE crm_acquisition_plans SET revision=${value.revision},state=${value.state},
       published_version=${value.publication?.version ?? null},candidate_count=${value.candidateCount},report_count=${value.reportCount},

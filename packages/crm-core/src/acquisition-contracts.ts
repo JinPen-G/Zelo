@@ -34,7 +34,7 @@ export const CrmAcquisitionPlanSchema = z.object({
   id: CrmIdSchema, ownerId: CrmMemberIdSchema, revision: CrmRevisionSchema, state: CrmAcquisitionPlanStateSchema,
   draft: CrmAcquisitionDefinitionSchema, draftHash: hash, publication: CrmAcquisitionPublicationSchema.nullable(),
   candidateCount: z.number().int().min(0).max(1000), reportCount: z.number().int().min(0).max(5000), createdAt: at, updatedAt: at,
-  admissionsStarted: z.literal(true).optional()
+  admissionsStarted: z.literal(true).optional(), discoveryStarted: z.literal(true).optional()
 }).strict();
 export type CrmAcquisitionPlan = z.infer<typeof CrmAcquisitionPlanSchema>;
 const original = z.object({ operationId: CrmIdSchema }).strict();
@@ -47,7 +47,7 @@ export const CrmAcquisitionCursorSchema = z.object({ id: CrmIdSchema, createdAt:
 export const CrmAcquisitionPlanQuerySchema = z.object({ state: CrmAcquisitionPlanStateSchema.optional(),
   before: CrmAcquisitionCursorSchema.optional(), limit: z.number().int().min(1).max(30).default(20) }).strict();
 export const CrmAcquisitionAvailabilitySchema = z.object({ passiveApi: z.enum(["configured", "unavailable"]),
-  activeDiscovery: z.literal("unavailable"), candidateVerification: z.boolean().default(false), duplicateReview: z.boolean().default(false),
+  activeDiscovery: z.enum(["configured", "unavailable"]), candidateVerification: z.boolean().default(false), duplicateReview: z.boolean().default(false),
   candidateScoring: z.boolean().default(false), candidateAdmission: z.boolean().default(false) }).strict();
 export const CrmAcquisitionPlanPageSchema = z.object({ rows: z.array(CrmAcquisitionPlanSchema).max(30),
   next: CrmAcquisitionCursorSchema.nullable(), availability: CrmAcquisitionAvailabilitySchema }).strict();
@@ -131,8 +131,9 @@ export const CrmAcquisitionDuplicatePageSchema = z.object({ candidateId: CrmIdSc
   verificationHash: hash, page: CrmDuplicatePageSchema }).strict();
 export const CrmAcquisitionReceiptSchema = z.object({ operationId: CrmIdSchema, planId: CrmIdSchema,
   candidateId: CrmIdSchema.nullable(), revision: CrmRevisionSchema,
-  action: z.enum(["created", "saved", "published", "paused", "completed", "archived", "excluded", "held", "verified", "scored", "assignment_queued", "admitted", "admission_cancelled"]),
-  leadId: CrmIdSchema.optional(), taskId: CrmIdSchema.optional() }).strict();
+  action: z.enum(["created", "saved", "published", "paused", "completed", "archived", "excluded", "held", "verified", "scored", "assignment_queued", "admitted", "admission_cancelled",
+    "discovery_scheduled", "discovery_paused", "discovery_resumed", "discovery_stopped", "discovery_discarded"]),
+  leadId: CrmIdSchema.optional(), taskId: CrmIdSchema.optional(), discoveryId: CrmIdSchema.optional() }).strict();
 export type CrmAcquisitionReceipt = z.infer<typeof CrmAcquisitionReceiptSchema>;
 export const CrmAcquisitionReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmAcquisitionReceiptSchema }).strict(),
@@ -147,6 +148,7 @@ export const CRM_ACQUISITION_PERMISSIONS = [
   { resource: "acquisition", action: "verify", name: "按原报告核定本人候选资料，保留人工修正依据" },
   { resource: "acquisition", action: "score", name: "按已发布规则计算本人已核定候选，评分不授联系许可" },
   { resource: "acquisition", action: "admit", name: "沿原线索/联系点/待办命令接纳本人合格候选或保留待分配" },
+  { resource: "acquisition", action: "discover", name: "明确排期并委托登记来源发现本人获客计划的候选" },
   { resource: "acquisition", action: "control", name: "暂停、完成或归档本人获客计划" }
 ] as const;
 export const CRM_ACQUISITION_SERVICE_FIELDS = ["publishedVersion", "sourceEventId", "externalId", "observedAt",

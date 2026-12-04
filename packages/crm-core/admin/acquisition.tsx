@@ -15,6 +15,7 @@ import { CRM_CORE_ID, CrmIdSchema, CrmAcquisitionDefinitionSchema, CrmAcquisitio
   ScoreCrmAcquisitionCandidateSchema, CRM_ACQUISITION_SCORE_CRITERIA, type CrmAcquisitionScoring,
   AdmitCrmAcquisitionCandidateSchema, CancelCrmAcquisitionAdmissionSchema, CrmAcquisitionAdmissionLookupSchema,
   CrmAcquisitionAdmissionOptionsSchema, CrmAcquisitionAssignmentCandidatesSchema, CrmAcquisitionAssignmentPageSchema,
+  CrmDiscoveryViewSchema, CrmDiscoveryOptionsSchema, ScheduleCrmDiscoverySchema, ControlCrmDiscoverySchema,
   type CrmAcquisitionAssignmentQuerySchema,
   CRM_ACQUISITION_VALUE_FIELDS, type CrmAcquisitionVerifiedFields, type CrmDuplicateCursorSchema,
   type CrmAcquisitionDefinition, type CrmAcquisitionPlan, type CrmAcquisitionCandidate, type CrmAcquisitionReceipt,
@@ -210,6 +211,7 @@ function PlanDetail({planId}:{planId:string}) {
   return <RecordDetailLayout title={plan?.draft.name??o.text("获客计划","Acquisition plan")} header={<></>} onBack={()=>o.open("acquisition-plans")}>
     <CorePage actions={[{id:"back",kind:"navigate",slot:"navigation",label:o.text("获客计划","Acquisition plans"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-plans"}},
       {id:"candidates",kind:"navigate",label:o.text("候选池","Candidates"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-candidates",params:{planId}}},
+      {id:"discovery",kind:"navigate",label:o.text("主动发现排期","Discovery schedule"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-discovery",params:{planId}}},
       {id:"refresh",kind:"command",slot:"tools",label:o.text("读取当前状态","Read current state"),disabled:o.busy||Boolean(o.journal.pending||o.journal.blocked)||editor.dirty||control.dirty,execute:reload}]}>
       <UnsavedChangesGuard dirty={editor.dirty||control.dirty||Boolean(o.journal.pending)} busy={o.busy||editor.busy||control.busy}/><OperationNotice operation={o}/>
       {o.current&&<QueryState loading={query.isPending||query.isFetching} error={query.error} onRetry={reload}>{plan&&<>
@@ -537,12 +539,116 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
   </CorePage>;
   return candidateId?<RecordDetailLayout title={detail?.initialFields.name.value??o.text("来源候选","Source candidate")} header={<></>} onBack={()=>o.open("acquisition-candidates",{planId})}>{content}</RecordDetailLayout>:content;
 }
+type DiscoveryDraft={sourceId?:string;fields:string[];firstAt:string;intervalMinutes:string;pageSize:string;queryLimit:string;reason:string};
+type DiscoveryDecision={firstAt?:string;reason:string};
+function Discovery({planId}:{planId:string}) {
+  const o=useAcquisitionOperation(planId),[editing,setEditing]=useState(false),[decision,setDecision]=useState<"pause"|"resume"|"stop"|"discard">(),[draftZone,setDraftZone]=useState<string>(),[reconciling,setReconciling]=useState(false);
+  const [form]=Form.useForm<DiscoveryDraft>(),[decisionForm]=Form.useForm<DiscoveryDecision>(),sourceId=Form.useWatch("sourceId",form);
+  const query=useQuery({queryKey:[...o.queryKey,"acquisition-discovery",planId],enabled:o.enabled,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>CrmDiscoveryViewSchema.parse(await o.request(`/acquisition/plans/${encodeURIComponent(planId)}/discovery`,{signal,retryAuthentication:false}))});
+  const planQuery=useQuery({queryKey:[...o.queryKey,"acquisition-discovery-plan",planId],enabled:o.enabled,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>CrmAcquisitionPlanDetailSchema.parse(await o.request(`/acquisition/plans/${encodeURIComponent(planId)}`,{signal,retryAuthentication:false}))});
+  const options=useQuery({queryKey:[...o.queryKey,"acquisition-discovery-options",planId],enabled:o.enabled,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>CrmDiscoveryOptionsSchema.parse(await o.request(`/acquisition/plans/${encodeURIComponent(planId)}/discovery-options`,{signal,retryAuthentication:false}))});
+  const view=o.current&&query.isSuccess&&!query.isFetching&&!query.error?query.data:undefined;
+  const plan=o.current&&planQuery.isSuccess&&!planQuery.isFetching&&!planQuery.error?planQuery.data.plan:undefined;
+  const choices=o.current&&options.isSuccess&&!options.isFetching&&!options.error?options.data:undefined,run=view?.run;
+  const selected=choices?.sources.find(source=>source.id===sourceId);
+  const blocked=o.locked||reconciling||!view||!plan;
+  const active=Boolean(run&&(["running","paused","requires_review"].includes(run.state)||view?.pending));
+  const canSchedule=Boolean(view?.available&&choices?.sources.length&&choices.worker==="running"&&plan?.publication&&["published","running"].includes(plan.state)&&!active);
+  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"discover"}],disabled:blocked||!canSchedule||!o.can("discover"),onSave:values=>
+    o.dispatch(`/acquisition/plans/${encodeURIComponent(planId)}/discovery`,()=>{
+      if(!plan||!selected||!draftZone)throw Error("CRM discovery source or plan needs a current read");
+      return ScheduleCrmDiscoverySchema.parse({operationId:crypto.randomUUID(),expectedRevision:plan.revision,sourceId:selected.id,sourceVersion:selected.version,fields:values.fields,
+        firstAt:taskTimeFromZone(values.firstAt,draftZone),intervalMinutes:Number(values.intervalMinutes),pageSize:Number(values.pageSize),queryLimit:Number(values.queryLimit),reason:values.reason});
+    },"discovery_scheduled")});
+  const control=useCoreForm({form:decisionForm,permissions:[...read,{resource:"acquisition",action:"control"},...(decision==="resume"?[{resource:"acquisition",action:"discover"}]:[])],
+    disabled:blocked||!run||!decision||!o.can("control")||decision==="resume"&&!o.can("discover"),onSave:values=>
+      o.dispatch(`/acquisition/plans/${encodeURIComponent(planId)}/discoveries/${encodeURIComponent(run!.id)}/control`,()=>{
+        if(!run||!decision||decision==="resume"&&!draftZone)throw Error("CRM discovery control needs a current run");
+        return ControlCrmDiscoverySchema.parse({operationId:crypto.randomUUID(),expectedRevision:run.revision,action:decision,reason:values.reason,
+          ...(decision==="resume"?{firstAt:taskTimeFromZone(values.firstAt??"",draftZone!)}:{})});
+      },({pause:"discovery_paused",resume:"discovery_resumed",stop:"discovery_stopped",discard:"discovery_discarded"} as const)[decision!])});
+  const close=async()=>{setEditing(false);setDecision(undefined);setDraftZone(undefined);form.resetFields();decisionForm.resetFields();editor.markClean();control.markClean();};
+  const reload=async()=>{
+    if(o.journal.pending||o.journal.blocked||o.busy||reconciling)throw Error("CRM discovery original result is unresolved");
+    const result=await Promise.all([query.refetch(),planQuery.refetch(),options.refetch()]);
+    if(result[0].error||!result[0].data||result[1].error||!result[1].data)throw result[0].error??result[1].error??Error("CRM discovery read failed");
+    if(editing||decision==="resume")if(result[2].error||!result[2].data)throw result[2].error??Error("CRM discovery options unavailable");
+    await close();o.reset();return result[0].data;
+  };
+  const start=()=>{form.setFieldsValue({sourceId:undefined,fields:["name"],firstAt:"",intervalMinutes:"60",pageSize:"10",queryLimit:"10",reason:""});
+    editor.markClean();setDraftZone(choices?.timeZone);setEditing(true);setDecision(undefined);};
+  const decide=(action:typeof decision)=>{decisionForm.setFieldsValue({firstAt:"",reason:""});control.markClean();setDraftZone(choices?.timeZone);setDecision(action);setEditing(false);};
+  const reconcileSource=async()=>{
+    if(!o.current||o.locked||!run||!view?.pending||reconciling)throw Error("CRM discovery original query unavailable");
+    setReconciling(true);
+    try{const result=CrmDiscoveryViewSchema.parse(await o.request(`/acquisition/plans/${encodeURIComponent(planId)}/discoveries/${encodeURIComponent(run.id)}/reconcile`,
+      {method:"post",data:{queryId:view.pending.id},retryAuthentication:false}));
+      const current=await query.refetch();if(current.error||!current.data)throw current.error??Error("CRM discovery result read failed");return result;
+    }finally{setReconciling(false);}
+  };
+  const state=(value:string)=>o.text(({running:"排期中",paused:"已暂停",stopped:"已停止",completed:"已完成",requires_review:"待核对"} as Record<string,string>)[value]??value,value);
+  const notices:Record<string,[string,string]>={none:["无待处理事项","No pending notice"],source_unavailable:["来源不可用，需重新核定","Source unavailable; review required"],authority_changed:["原资格已变化","Original authority changed"],
+    plan_stopped:["原计划已停止","Original plan stopped"],original_result_unknown:["只核原查询，不重新搜索","Reconcile the original query; do not search again"],page_pending:["已取得原页，尚未接纳","Original page received; admission pending"],
+    page_discarded:["原页已明确放弃，新查询须另建排期","Original page discarded; new queries require a new schedule"],query_limit:["累计查询已达上限","Cumulative query limit reached"],cursor_conflict:["来源游标重复，已停止","Repeated source cursor; stopped"],query_not_started:["来源明确未开始，继续须指定未来时间","Source confirmed not started; resuming needs a future time"]};
+  return <RecordDetailLayout title={plan?.draft.name??o.text("主动发现排期","Discovery schedule")} header={<></>} onBack={()=>o.open("acquisition-plan-detail",{planId})}>
+    <CorePage actions={[{id:"back",kind:"navigate",slot:"navigation",label:o.text("获客计划","Acquisition plan"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-plan-detail",params:{planId}}},
+      {id:"refresh",kind:"command",slot:"tools",label:o.text("读取当前状态","Read current state"),disabled:o.locked||reconciling||editor.dirty||control.dirty,execute:reload}]}>
+      <UnsavedChangesGuard dirty={editor.dirty||control.dirty||Boolean(o.journal.pending)} busy={o.busy||editor.busy||control.busy||reconciling}/><OperationNotice operation={o}/>
+      {o.current&&<QueryState loading={query.isPending||query.isFetching||planQuery.isPending||planQuery.isFetching} error={query.error??planQuery.error} onRetry={reload}>{view&&plan&&<>
+        {!view.available&&<Alert type="warning" title={o.text("当前数据版本尚未提供发现排期","Discovery schedules are unavailable in this data version")}/>}
+        {view.worker!=="running"&&<Alert type="warning" title={o.text("当前宿主未运行主动发现消费","Discovery processing is not running in this host")}/>}
+        {choices&&!choices.sources.length&&<Alert type="warning" title={o.text("未配置当前获权的真实发现来源","No currently authorized discovery source is configured")}/>}
+        <RecordFacts items={[{key:"count",label:o.text("计划累计查询（含待核）","Cumulative plan queries, including unresolved queries"),value:`${view.cumulativeQueriesReserved} / ${run?.queryLimit??100}`},
+          ...(run?[{key:"state",label:o.text("发现排期","Discovery schedule"),value:state(run.state)},{key:"source",label:o.text("原来源版本","Source version"),value:`${run.source.id} v${run.source.version}`},
+            {key:"at",label:o.text("下一次处理","Next processing time"),value:run.nextAt?time(o,run.nextAt):o.text("无新排期","No new schedule")},
+            {key:"notice",label:o.text("待处理原因","Pending reason"),value:o.text(...(notices[run.notice]??[run.notice,run.notice]))}]:[])]}/>
+        {view.pending&&<ListSection title={o.text("原查询结果","Original query result")}><RecordFacts items={[{key:"id",label:o.text("原查询编号","Original query ID"),value:view.pending.id},
+          {key:"state",label:o.text("查询状态","Query state"),value:view.pending.state},{key:"at",label:o.text("原派发时间","Original dispatch time"),value:time(o,view.pending.issuedAt)},
+          {key:"rows",label:o.text("原页行数","Original page rows"),value:view.pending.receivedRows??o.text("未知","Unknown")} ]}/>
+          <Alert type="info" title={o.text("超时、停止或租约过期不证明查询未消耗","Timeout, stopping or lease expiry does not prove a query was unused")}/>
+          {["issued","unknown"].includes(view.pending.state)&&<ActionButton disabled={blocked||editor.dirty||control.dirty} label={o.text("核对原来源结果","Reconcile original source result")} onAction={reconcileSource}/>}
+        </ListSection>}
+        {!editing&&!decision&&<RecordDetailStack>{canSchedule&&o.can("discover")&&<Button type="primary" disabled={blocked} onClick={start}>{o.text("安排主动发现","Schedule discovery")}</Button>}
+          {run&&o.can("control")&&<>{run.state==="running"&&<Button disabled={blocked} onClick={()=>decide("pause")}>{o.text("暂停","Pause")}</Button>}
+            {["paused","requires_review","stopped"].includes(run.state)&&run.notice!=="page_discarded"&&(!view.pending||view.pending.state==="received")&&o.can("discover")&&choices?.worker==="running"&&<Button disabled={blocked} onClick={()=>decide("resume")}>{o.text(view.pending?"接纳原页后继续":"明确继续",view.pending?"Admit original page and resume":"Resume explicitly")}</Button>}
+            {!["stopped","completed"].includes(run.state)&&<Button danger disabled={blocked} onClick={()=>decide("stop")}>{o.text("停止发现","Stop discovery")}</Button>}
+            {view.pending?.state==="received"&&<Button danger disabled={blocked} onClick={()=>decide("discard")}>{o.text("放弃未接纳原页","Discard unadmitted page")}</Button>}</>}</RecordDetailStack>}
+        {editing&&<QueryState loading={options.isPending||options.isFetching} error={options.error} onRetry={async()=>{const result=await options.refetch();if(result.error||!result.data)throw result.error??Error("CRM discovery options unavailable");return result.data;}}>
+          {choices&&<Form form={form} layout="vertical" {...editor.formProps}><FormSection title={o.text("有限发现排期","Bounded discovery schedule")}>
+            <Form.Item name="sourceId" label={o.text("当前发现来源","Current discovery source")} rules={[{required:true}]}><Select disabled={blocked||editor.busy} options={choices.sources.map(source=>({value:source.id,label:source.name}))} onChange={()=>form.setFieldValue("fields",["name"])}/></Form.Item>
+            <Form.Item name="fields" label={o.text("允许发现字段","Allowed discovery fields")} rules={[{required:true}]}><Select mode="multiple" disabled={blocked||editor.busy||!selected} options={selected?.fields.map(field=>({value:field,label:o.text(fieldLabels[field][0],fieldLabels[field][1])}))??[]}/></Form.Item>
+            <Form.Item name="firstAt" label={`${o.text("首次查询时间","First query time")} (${draftZone??choices.timeZone})`} rules={[{required:true}]}><Input type="datetime-local" step="0.001" disabled={blocked||editor.busy}/></Form.Item>
+            <Form.Item name="intervalMinutes" label={o.text("新一轮间隔（分钟，5～1440）","New cycle interval (minutes, 5–1440)")} rules={[{required:true},{pattern:/^[1-9][0-9]*$/}]}><Input inputMode="numeric" maxLength={4} disabled={blocked||editor.busy}/></Form.Item>
+            <Form.Item name="pageSize" label={o.text("每页上限（1～30）","Page limit (1–30)")} rules={[{required:true},{pattern:/^[1-9][0-9]*$/}]}><Input inputMode="numeric" maxLength={2} disabled={blocked||editor.busy}/></Form.Item>
+            <Form.Item name="queryLimit" label={o.text("计划累计查询上限（1～100，不清零）","Cumulative plan query limit (1–100; never reset)")} rules={[{required:true},{pattern:/^[1-9][0-9]*$/}]}><Input inputMode="numeric" maxLength={3} disabled={blocked||editor.busy}/></Form.Item>
+            <Form.Item name="reason" label={o.text("排期依据","Scheduling reason")} rules={[{required:true,whitespace:true,max:240}]}><Input.TextArea maxLength={240} disabled={blocked||editor.busy}/></Form.Item>
+            <RecordDetailStack><SaveButton form={form} onSave={editor.submit} disabled={blocked||editor.busy||!canSchedule||!selected||!draftZone} label={o.text("提交有限排期","Submit bounded schedule")}/>
+              <ConfirmAction disabled={o.busy||editor.busy||reconciling} label={o.text("取消填写","Cancel editing")} prompt={o.text("放弃未保存排期？","Discard the unsaved schedule?")} onConfirm={close}/></RecordDetailStack>
+          </FormSection></Form>}
+        </QueryState>}
+        {decision&&run&&<Form form={decisionForm} layout="vertical" {...control.formProps}><FormSection title={o.text("处理原发现委托","Control original discovery schedule")}>
+          {decision==="resume"&&<Form.Item name="firstAt" label={`${o.text("新的未来时间","New future time")} (${draftZone??choices?.timeZone??""})`} rules={[{required:true}]}><Input type="datetime-local" step="0.001" disabled={blocked||control.busy}/></Form.Item>}
+          <Form.Item name="reason" label={o.text("处理依据","Control reason")} rules={[{required:true,whitespace:true,max:240}]}><Input.TextArea maxLength={240} disabled={blocked||control.busy}/></Form.Item>
+          {decision==="resume"&&run.notice==="query_not_started"&&<Alert type="info" title={o.text("原来源明确未开始；本次明确安排新一轮，保留累计额度","The original source confirmed it did not start. This explicitly schedules a new cycle and retains cumulative usage.")}/>}
+          <RecordDetailStack>{decision==="stop"||decision==="discard"?<ConfirmAction tone="danger" disabled={blocked||control.busy} label={o.text("确认处理","Confirm action")}
+            prompt={decision==="stop"?o.text("停止新查询并保留原未决结果？","Stop new queries and retain unresolved results?"):o.text("保留原查询和消耗记录，放弃此已取得但未接纳的原页？","Retain the original query and usage record, and discard this received but unadmitted page?")}
+            onConfirm={async()=>control.submit(await decisionForm.validateFields())}/>:<SaveButton form={decisionForm} onSave={control.submit} disabled={blocked||control.busy||decision==="resume"&&!draftZone} label={o.text("确认处理","Confirm action")}/>}
+            <ConfirmAction disabled={o.busy||control.busy||reconciling} label={o.text("取消填写","Cancel editing")} prompt={o.text("放弃未保存依据？","Discard the unsaved reason?")} onConfirm={close}/></RecordDetailStack>
+        </FormSection></Form>}
+      </>}</QueryState>}
+    </CorePage>
+  </RecordDetailLayout>;
+}
 function AcquisitionPage() {
   const host=useCorePageHost(),plan=CrmIdSchema.optional().safeParse(host.params?.planId),candidate=CrmIdSchema.optional().safeParse(host.params?.candidateId);
   if(!plan.success||!candidate.success)return <CorePage><Alert type="error" title="当前获客记录范围不可用"/></CorePage>;
   const key=JSON.stringify([host.lifetimeKey,host.page.definition.id,plan.data,candidate.data]);
   if(host.page.definition.id==="acquisition-assignments")return <Assignments key={key}/>;
   if(host.page.definition.id==="acquisition-plan-new")return <NewPlan key={key}/>;
+  if(host.page.definition.id==="acquisition-discovery"&&plan.data)return <Discovery key={key} planId={plan.data}/>;
   if(candidate.data&&plan.data)return <Candidates key={key} planId={plan.data} candidateId={candidate.data}/>;
   if(host.page.definition.id==="acquisition-candidates"&&plan.data)return <Candidates key={key} planId={plan.data}/>;
   if(plan.data)return <PlanDetail key={key} planId={plan.data}/>;
@@ -554,6 +660,7 @@ export function crmAcquisitionPages():CoreAdminContribution<ComponentType>["page
     {id:"acquisition-assignments",path:"/acquisition/assignments",title:{default:"获客待分配与待核",translations:{"en-US":"Pending acquisition assignments"}},parent:"acquisition-plans",menu:{order:1},permissions:read,component:AcquisitionPage},
     {id:"acquisition-plan-new",path:"/acquisition/new",title:{default:"新建获客计划",translations:{"en-US":"New acquisition plan"}},parent:"acquisition-plans",permissions:[...read,{resource:"acquisition",action:"manage"}],component:AcquisitionPage},
     {id:"acquisition-plan-detail",path:"/acquisition/:planId",title:{default:"获客计划",translations:{"en-US":"Acquisition plan"}},parent:"acquisition-plans",permissions:read,component:AcquisitionPage},
+    {id:"acquisition-discovery",path:"/acquisition/:planId/discovery",title:{default:"主动发现排期",translations:{"en-US":"Discovery schedule"}},parent:"acquisition-plan-detail",permissions:read,component:AcquisitionPage},
     {id:"acquisition-candidates",path:"/acquisition/:planId/candidates",title:{default:"来源候选池",translations:{"en-US":"Source candidates"}},parent:"acquisition-plan-detail",permissions:read,component:AcquisitionPage},
     {id:"acquisition-candidate-detail",path:"/acquisition/:planId/candidates/:candidateId",title:{default:"来源候选",translations:{"en-US":"Source candidate"}},parent:"acquisition-candidates",permissions:read,component:AcquisitionPage}
   ];

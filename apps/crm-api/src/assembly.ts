@@ -22,6 +22,8 @@ import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { isDeepStrictEqual } from "node:util";
 import { Logger } from "@nestjs/common";
 import { CrmOutreachWorker } from "./outreach-worker";
+import { CrmAcquisitionDiscoveryWorker } from "./acquisition-discovery-worker";
+import type { CrmAcquisitionDiscoverySource } from "@rental-os/crm-core/platform-host";
 import { requireCrmDeploymentPackage } from "./deployment-package";
 import { selectCrmDeployment } from "./configuration";
 import { composeSelectedAutomationParticipants } from "./automation-participants";
@@ -33,7 +35,8 @@ export type CrmCorePackageOptions = Pick<
 
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
-  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false, outreachWorkerConfigured = false, outreachFeedbackConfigured = false, acquisitionIngressConfigured = false) {
+  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false, outreachWorkerConfigured = false, outreachFeedbackConfigured = false, acquisitionIngressConfigured = false,
+  discovery: { sources?: readonly CrmAcquisitionDiscoverySource<PublicDatabaseTransaction>[]; workerEnabled?: boolean } = {}) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
   const platformPlan = createPublicPlatformDataPlan();
@@ -45,6 +48,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   let bindings: ReturnType<typeof composePlatformCoreBindings<PublicDatabaseTransaction>>;
   let automation: ReturnType<typeof createPlatformAutomation<PublicDatabaseTransaction>>;
   let outreachWorker: CrmOutreachWorker | undefined;
+  let acquisitionDiscoveryWorker: CrmAcquisitionDiscoveryWorker | undefined;
   const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan,
       cores: [{ coreId: manifest.id, data: manifest.data,
@@ -58,6 +62,8 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
     outreachChannel: integrations && outreachSmtpConfigured ? createCrmSmtpOutreachChannel<PublicDatabaseTransaction>({ integrations }) : undefined,
     outreachFeedbackConfigured, acquisitionIngressConfigured,
+    acquisitionDiscoverySources: discovery.sources,
+    acquisitionDiscoveryWorkerState: () => acquisitionDiscoveryWorker?.state ?? "disabled",
     automationManifest: manifest,
     automationHandoff: () => {
       if (!automation) throw new Error("CRM公共自动化装配尚未完成"); return automation.handoff;
@@ -95,6 +101,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention, crm.outreachAutomation.executionRetention],
     worker: { enabled: automationWorkerConfigured, intervalMs: 5000, onError: code => automationLog.warn(code) } });
   outreachWorker = new CrmOutreachWorker(crm.outreachRuns, outreachWorkerConfigured);
+  acquisitionDiscoveryWorker = new CrmAcquisitionDiscoveryWorker(crm.acquisitionDiscovery, discovery.workerEnabled === true);
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。
   const application: CoreHostHttpApplication = {
     management: {
@@ -121,7 +128,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files,
     execution: crm.importExecution, workerConfigured: importWorkerConfigured });
   const exports = createCrmExportRuntime<PublicDatabaseTransaction>({ jobs: crm.exportJobs, files });
-  return { crm: { ...crm, attachments, imports, exports }, automation, outreachWorker, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
+  return { crm: { ...crm, attachments, imports, exports }, automation, outreachWorker, acquisitionDiscoveryWorker, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()
   }) };

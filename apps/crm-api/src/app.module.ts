@@ -24,8 +24,10 @@ import { CrmApplicationLifecycle } from "./lifecycle";
 import { CrmTaskReminderWorker } from "./task-reminder-worker";
 import { CrmImportWorker } from "./import-worker";
 import { createCrmServiceFeedbackOpenApi } from "./service-feedback-openapi";
+import type { CrmAcquisitionDiscoverySource } from "@rental-os/crm-core/platform-host";
 
-export function crmApplicationModule(input: CoreDeploymentLock) {
+export function crmApplicationModule(input: CoreDeploymentLock,
+  discoverySourceFactory?: (identities: () => ServiceIdentityHttpApplication<PublicDatabaseTransaction>["management"]) => readonly CrmAcquisitionDiscoverySource<PublicDatabaseTransaction>[]) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const reminderWorkerConfigured = process.env.CRM_TASK_REMINDERS_ENABLED === "true";
   const importWorkerConfigured = process.env.CRM_IMPORT_WORKER_ENABLED === "true";
@@ -34,18 +36,21 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
   const outreachWorkerConfigured = process.env.CRM_OUTREACH_WORKER_ENABLED === "true";
   const outreachFeedbackConfigured = process.env.CRM_OUTREACH_FEEDBACK_ENABLED === "true";
   const acquisitionIngressConfigured = process.env.CRM_ACQUISITION_INGRESS_ENABLED === "true";
-  const serviceIdentityConfigured = outreachFeedbackConfigured || acquisitionIngressConfigured;
+  const discoveryWorkerConfigured = process.env.CRM_ACQUISITION_DISCOVERY_WORKER_ENABLED === "true";
   let feedbackServices: ServiceIdentityHttpApplication<PublicDatabaseTransaction> | undefined;
   const requireFeedbackServices = () => {
     if (!feedbackServices) throw new Error("CRM反馈服务身份尚未完成装配"); return feedbackServices;
   };
+  const discoverySources = discoverySourceFactory?.(() => requireFeedbackServices().management) ?? [];
+  const serviceIdentityConfigured = outreachFeedbackConfigured || acquisitionIngressConfigured || discoverySources.length > 0;
   const assembledToken = Symbol("crm.host-assembly");
   type Assembly = ReturnType<typeof composeCrmApplication>;
   @Module({ imports: [PlatformDatabaseModule, ConfigModule], providers: [{
     provide: assembledToken, inject: [PlatformDatabaseClient, ConfigService, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, config: ConfigService, modules: ModuleRef) => composeCrmApplication(database, lock, {
       storageDirectory: config.get<string>("CORE_PACKAGE_STORAGE_ROOT")
-    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured, outreachFeedbackConfigured, acquisitionIngressConfigured)
+    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured, outreachFeedbackConfigured, acquisitionIngressConfigured,
+      { sources: discoverySources, workerEnabled: discoveryWorkerConfigured })
   }], exports: [assembledToken] })
   class CrmDependenciesModule {}
   const coreModule = CoreHostModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],
@@ -58,7 +63,7 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
     useFactory: (database: PlatformDatabaseClient, permissions: CoreHostPermissionStartup, assembly: Assembly) =>
       new CrmApplicationLifecycle(database, permissions, reminderWorkerConfigured
         ? new CrmTaskReminderWorker(assembly.crm.reminderGeneration) : undefined,
-        importWorkerConfigured ? new CrmImportWorker(assembly.crm.imports) : undefined, assembly.automation.worker, assembly.outreachWorker)
+        importWorkerConfigured ? new CrmImportWorker(assembly.crm.imports) : undefined, assembly.automation.worker, assembly.outreachWorker, assembly.acquisitionDiscoveryWorker)
   }], exports: [CrmApplicationLifecycle] })
   class CrmLifecycleModule {}
   const businessModule = CrmHttpModule.registerFactory({ imports: [CrmDependenciesModule], inject: [assembledToken],
@@ -94,11 +99,12 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
         if (feedbackServices) throw new Error("CRM反馈须使用唯一原服务身份运行时");
         const selected = [
           ...(outreachFeedbackConfigured ? [assembly.crm.outreachFeedback.services] : []),
-          ...(acquisitionIngressConfigured ? [assembly.crm.acquisition.services] : [])
+          ...(acquisitionIngressConfigured || discoverySources.length > 0 ? [assembly.crm.acquisition.services] : [])
         ];
         return feedbackServices = createPlatformServiceIdentities({ database, authentication, commerce,
           participants: { cores: [composeCrmServiceAuthority(selected.map(source => source.authority))],
-            operations: selected.flatMap(source => [...source.operations]) } });
+            operations: [...(outreachFeedbackConfigured ? assembly.crm.outreachFeedback.services.operations : []),
+              ...(acquisitionIngressConfigured ? assembly.crm.acquisition.services.operations : [])] } });
       }
     }
   }) : undefined;

@@ -4,7 +4,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
-import type { CoreServiceIdentityAuthority, CoreServiceOperationScope, CoreServiceOperationTarget, ServicePrincipal } from "@rental-os/core-contracts/service-identities";
+import type { CoreServiceIdentityAuthority, CoreServiceOperationScope, CoreServiceOperationTarget, ServicePrincipal, ServiceIdentityLease } from "@rental-os/core-contracts/service-identities";
 import { serviceAudit, type ServiceHttpOperation } from "@rental-os/platform-server/service-identities";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -15,6 +15,7 @@ import { MysqlCrmAcquisition, crmAcquisitionEventKey, crmAcquisitionExternalKey,
 import { assessCrmAcquisitionCandidate, assessCrmAcquisitionValues, crmAcquisitionManualOverrides, crmAcquisitionSourceConflicts } from "./acquisition-assessment";
 import { requireCrmAcquisitionScoring, scoreCrmAcquisitionFields } from "./acquisition-scoring";
 import { MysqlCrmAcquisitionAdmissions } from "./acquisition-admission-mysql";
+import { MysqlCrmAcquisitionDiscovery } from "./acquisition-discovery-mysql";
 import type { CrmAcquisitionLeadParticipant } from "./acquisition-lead-participant";
 import { AdmitCrmAcquisitionCandidateSchema, CancelCrmAcquisitionAdmissionSchema, CrmAcquisitionAdmissionIntentSchema,
   CrmAcquisitionAdmissionSchema, CrmAcquisitionAdmissionLookupSchema, CrmAcquisitionAssignmentQuerySchema,
@@ -57,14 +58,14 @@ function validScope(scope: Readonly<CoreServiceOperationScope>) {
 export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   readonly services: { authority: CoreServiceIdentityAuthority<Tx>; operations: ServiceHttpOperation<Tx>[] };
   constructor(private readonly input: { database: CoreHostSqlClient<Tx>; authorization: ReturnType<typeof createCrmAcquisitionAuthority<Tx>>;
-    audit: PlatformCoreBusinessAudit<Tx>; ingressConfigured?: () => boolean;
+    audit: PlatformCoreBusinessAudit<Tx>; ingressConfigured?: () => boolean; discoveryConfigured?: () => boolean;
     leadParticipant?(tx: Tx, at: Date, principal: CorePrincipal): CrmAcquisitionLeadParticipant;
     duplicates?(tx: Tx, principal: CorePrincipal, query: CrmDuplicateQuery): Promise<CrmDuplicatePage> }, private readonly id: () => string = randomUUID) {
     const authority: CoreServiceIdentityAuthority<Tx> = { coreId: CRM_CORE_ID,
       operations: [{ id: "acquisition.candidate", version: 1, fields: CRM_ACQUISITION_SERVICE_FIELDS }],
       assertGrant: (tx, request) => serviceResult(async () => {
         validScope(request.scope);
-        if (!this.configured() || request.scope.objects.mode !== "selected") throw new CrmError("denied", "当前宿主尚未装配被动获客服务");
+        if ((!this.configured() && !this.input.discoveryConfigured?.()) || request.scope.objects.mode !== "selected") throw new CrmError("denied", "当前宿主尚未装配获客来源服务");
         const planIds = [...request.scope.objects.ids].sort();
         for (const userId of [...new Set([request.managerUserId, request.ownerUserId])].sort())
           await input.authorization.member(tx, request.tenantId, userId, "publish", "business", async () => {
@@ -78,10 +79,11 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       assertCurrent: (tx, principal, scope, current) => serviceResult(async () => {
         validScope(scope);
         if (principal.kind !== "service" || principal.audience !== "service" || current.coreId !== CRM_CORE_ID
-          || current.operation !== scope.operation || current.version !== 1 || current.purpose !== "original_receipt"
+          || current.operation !== scope.operation || current.version !== 1 || !["business", "original_receipt"].includes(current.purpose)
+          || current.purpose === "business" && !this.input.discoveryConfigured?.()
           || !current.objectId || scope.objects.mode !== "selected" || !scope.objects.ids.includes(current.objectId)
           || current.fields.some(field => !scope.fields.includes(field))) throw new CrmError("denied", "原获客来源或计划范围不符");
-        await input.authorization.member(tx, principal.tenantId, principal.ownerUserId, "receive", "original_receipt", async () => {
+        await input.authorization.member(tx, principal.tenantId, principal.ownerUserId, "receive", current.purpose, async () => {
           await this.lock(tx, principal.tenantId); await this.plan(this.store(tx, principal.tenantId), current.objectId!, principal.ownerUserId);
         });
       })
@@ -104,7 +106,8 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   private configured() { return this.input.ingressConfigured?.() === true; }
   private availability(proof: CrmAcquisitionProof) {
     const permitted = (code: string) => hasEffectivePermission(proof.user.permissions, code);
-    return { passiveApi: this.configured() ? "configured" as const : "unavailable" as const, activeDiscovery: "unavailable" as const,
+    return { passiveApi: this.configured() ? "configured" as const : "unavailable" as const,
+      activeDiscovery: proof.discoveryAvailable && this.input.discoveryConfigured?.() ? "configured" as const : "unavailable" as const,
       candidateVerification: proof.verificationAvailable,
       candidateScoring: proof.scoringAvailable,
       candidateAdmission: proof.admissionAvailable && Boolean(this.input.leadParticipant),
@@ -214,6 +217,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
   }
   private admissionData(plan: CrmAcquisitionPlan, proof: CrmAcquisitionProof) {
     if (plan.admissionsStarted && !proof.admissionAvailable) throw new CrmError("denied", "当前绑定不可修改已有接纳原账的计划");
+    if (plan.discoveryStarted && !proof.discoveryAvailable) throw new CrmError("denied", "当前绑定不可修改已有发现原账的计划");
   }
   private async mutableCandidate(tx: Tx, proof: CrmAcquisitionProof, candidate: CrmAcquisitionCandidate) {
     if (!candidate.admissionRevision) return;
@@ -289,6 +293,9 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       if (state === "archived" && current.admissionsStarted
         && await new MysqlCrmAcquisitionAdmissions(tx, principal.tenantId).pending(planId, principal.subjectId))
         throw new CrmError("state_conflict", "请先处理或明确取消原待分配/待核候选，不能用归档丢弃接纳意图");
+      if (state === "archived" && current.discoveryStarted
+        && (await new MysqlCrmAcquisitionDiscovery(tx, principal.tenantId).blockers(planId)).active)
+        throw new CrmError("state_conflict", "请先停止原发现委托并核定原未决查询，不能用归档丢弃围栏");
       const value = CrmAcquisitionPlanSchema.parse({ ...current,revision:current.revision+1,state,updatedAt:now.toISOString() });
       await store.updatePlan(current,value); await store.version("plan",value,state,principal.subjectId,now,command.reason);
       return { operationId:command.operationId,planId,candidateId:null,revision:value.revision,action:state };
@@ -480,7 +487,15 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
       await this.plan(store,original.result.planId,principal.subjectId); return CrmAcquisitionReceiptLookupSchema.parse({ status:"recorded",receipt:original.result });
     });
   }
-  private async receive(tx: Tx, principal: ServicePrincipal, report: CrmAcquisitionReportInput): Promise<CrmAcquisitionIngressReceipt> {
+  async receiveDiscovery(tx: Tx, lease: ServiceIdentityLease, input: CrmAcquisitionReportInput): Promise<CrmAcquisitionIngressReceipt> {
+    const report = ReceiveCrmAcquisitionCandidateSchema.parse(input);
+    if (!this.input.discoveryConfigured?.() || !("coreId" in lease.scope)) throw new CrmError("denied", "主动发现来源未实际装配");
+    validScope(lease.scope); await lease.revalidate(); await this.services.authority.assertCurrent(tx,lease.principal,lease.scope,target(report));
+    const result = await this.receive(tx,lease.principal,report,()=>this.input.discoveryConfigured?.()===true);
+    await lease.revalidate(); return result;
+  }
+  private async receive(tx: Tx, principal: ServicePrincipal, report: CrmAcquisitionReportInput,
+    configured: () => boolean = () => this.configured()): Promise<CrmAcquisitionIngressReceipt> {
     return this.input.authorization.member(tx,principal.tenantId,principal.ownerUserId,"receive","original_receipt",async () => {
       await this.lock(tx,principal.tenantId); const store = this.store(tx,principal.tenantId);
       const original = await store.originalReport(principal.serviceId,report.sourceEventId);
@@ -491,7 +506,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
         return original.receipt;
       }
       return this.input.authorization.member(tx,principal.tenantId,principal.ownerUserId,"receive","business",async proof => {
-        if (!this.configured()) throw new CrmError("denied", "当前被动来源已停用");
+        if (!configured()) throw new CrmError("denied", "当前获客来源已停用");
         await this.input.authorization.requireNewBusiness(tx,principal.tenantId);
         const current = await this.plan(store,report.planId,principal.ownerUserId), publication = current.publication, now = await databaseClock(tx);
         this.admissionData(current, proof);
@@ -550,7 +565,7 @@ export class CrmAcquisitionService<Tx extends PlatformCoreTransaction> {
           { planId:current.id,reportId,candidateId:receipt.candidateId,ownerUserId:principal.ownerUserId,publishedVersion:publication.version,
             fingerprint:crmAcquisitionReportFingerprint(principal.tenantId,principal.serviceId,report),status:receipt.status });
         const latest = await this.plan(store,current.id,principal.ownerUserId);
-        if (!this.configured() || requestFingerprint(latest) !== requestFingerprint(next)
+        if (!configured() || requestFingerprint(latest) !== requestFingerprint(next)
           || Date.parse(publication.definition.expiresAt) <= (await databaseClock(tx)).getTime()) throw new CrmError("denied", "来源提交前的计划或期限已变化");
         await proof.revalidate(); return receipt;
       });

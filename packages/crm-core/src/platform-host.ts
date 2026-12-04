@@ -39,6 +39,11 @@ import { createCrmAcquisitionAuthority } from "./acquisition-platform";
 import { createCrmAcquisitionLeadParticipant } from "./acquisition-lead-participant";
 import { readCrmAcquisitionDuplicateSuspect } from "./duplicate-mysql";
 export { CrmAcquisitionService } from "./acquisition-service";
+import { CrmAcquisitionDiscoveryService } from "./acquisition-discovery-service";
+import type { CrmAcquisitionDiscoverySource } from "./acquisition-discovery-source";
+export { CrmAcquisitionDiscoveryService } from "./acquisition-discovery-service";
+export { createCrmAcquisitionDiscoverySource } from "./acquisition-discovery-source";
+export type { CrmAcquisitionDiscoverySource, CrmDiscoveryConnection, CrmDiscoveryContext } from "./acquisition-discovery-source";
 import { createMysqlCrmContactExecution } from "./contact-mysql";
 import { createCrmCustomerAuthority } from "./customer-platform";
 import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
@@ -105,6 +110,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   outreachRuns: CrmOutreachRunService<Tx>;
   outreachFeedback: CrmOutreachFeedbackService<Tx>;
   acquisition: CrmAcquisitionService<Tx>;
+  acquisitionDiscovery: CrmAcquisitionDiscoveryService<Tx>;
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -160,6 +166,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   outreachWorkerState?: () => "disabled" | "stopped" | "running";
   outreachFeedbackConfigured?: boolean;
   acquisitionIngressConfigured?: boolean;
+  acquisitionDiscoverySources?: readonly CrmAcquisitionDiscoverySource<Tx>[];
+  acquisitionDiscoveryWorkerState?: () => "disabled" | "stopped" | "running";
   automationManifest?: CoreManifest;
   automationHandoff?: () => AutomationEventHandoff<Tx>;
   automationWorkerState?: () => "disabled" | "stopped" | "running";
@@ -418,8 +426,11 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const outreachRuns = new CrmOutreachRunService({ ...input, principals, access, channel: input.outreachChannel, workerState: input.outreachWorkerState });
   const outreachFeedback = new CrmOutreachFeedbackService({ database: input.database,
     authorization: createCrmOutreachFeedbackAuthority({ principals, access, users: input.users }), configured: () => input.outreachFeedbackConfigured === true });
+  const acquisitionAuthority = createCrmAcquisitionAuthority({ principals, access, users: input.users });
+  let acquisitionDiscovery: CrmAcquisitionDiscoveryService<Tx>;
   const acquisition = new CrmAcquisitionService({ database: input.database, audit: input.audit,
-    authorization: createCrmAcquisitionAuthority({ principals, access, users: input.users }), ingressConfigured: () => input.acquisitionIngressConfigured === true,
+    authorization: acquisitionAuthority, ingressConfigured: () => input.acquisitionIngressConfigured === true,
+    discoveryConfigured: () => acquisitionDiscovery?.configured === true,
     leadParticipant: (tx, at, principal) => {
       const current: CoreHostSqlClient<Tx> = { $transaction: work => work(tx) }, observations: Array<() => Promise<void>> = [];
       const execution = createMysqlCrmLeadExecution({ database: current, users: input.users, access, audit: input.audit,
@@ -439,7 +450,9 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     } });
   const outreachAutomation = input.automationManifest ? createCrmOutreachAutomation({ ...input, principals, access, manifest: input.automationManifest,
     channel: input.outreachChannel, ruleWorkerState: input.automationWorkerState, outreachWorkerState: input.outreachWorkerState }) : undefined;
-  return { automation, outreachAutomation, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, outreachFeedback, acquisition, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  acquisitionDiscovery = new CrmAcquisitionDiscoveryService({ database: input.database, authorization: acquisitionAuthority, acquisition,
+    audit: input.audit, sources: input.acquisitionDiscoverySources, workerState: input.acquisitionDiscoveryWorkerState });
+  return { automation, outreachAutomation, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

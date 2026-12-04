@@ -9,14 +9,14 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 
-export type CrmAcquisitionAction = "read" | "manage" | "publish" | "receive" | "review" | "control" | "verify" | "score" | "admit";
+export type CrmAcquisitionAction = "read" | "manage" | "publish" | "receive" | "review" | "control" | "verify" | "score" | "admit" | "discover";
 export type CrmAcquisitionProof = { user: SystemUserRow; delegationHash?: string; verificationAvailable: boolean; scoringAvailable: boolean;
-  admissionAvailable: boolean; revalidate(): Promise<void> };
+  admissionAvailable: boolean; discoveryAvailable: boolean; revalidate(): Promise<void> };
 export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: PlatformPrincipalAuthority<Tx>; users: AutomationIdentityReader<Tx>; access: PlatformCoreAccess<Tx>;
 }) {
   async function observe(tx: Tx, user: SystemUserRow, action: CrmAcquisitionAction, purpose: "business" | "original_receipt") {
-    const required = ["read", ...(action === "read" ? [] : [action]), ...(action === "publish" || action === "receive" && purpose === "business" ? ["publish", "receive"] : [])];
+    const required = ["read", ...(action === "read" ? [] : [action]), ...(action === "publish" || (action === "receive" || action === "discover") && purpose === "business" ? ["publish", "receive"] : [])];
     if (!user.isActive || user.isSaasAdmin || user.mustChangePassword || !["own", "all"].includes(user.dataScope)
       || required.some(code => !user.permissions.includes(`crm:acquisition:${code}`)))
       throw new CrmError("denied", "当前成员缺少本人获客动作的显式权限");
@@ -30,7 +30,7 @@ export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction
       tenantId: user.tenantId, coreId: CRM_CORE_ID, userId: user.id });
     const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
     if (assignments.length !== 1 || assignment?.state !== "assigned" || !binding || binding.container
-      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: action === "admit" ? "0.1.47" : action === "score" ? "0.1.46" : action === "verify" ? "0.1.45" : "0.1.44" }))
+      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: action === "discover" ? "0.1.48" : action === "admit" ? "0.1.47" : action === "score" ? "0.1.46" : action === "verify" ? "0.1.45" : "0.1.44" }))
       throw new CrmError("denied", "当前CRM成员或数据未提供获客原账");
     let business;
     if (purpose === "business") {
@@ -46,8 +46,9 @@ export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction
     return { verificationAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.45" }),
       scoringAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.46" }),
       admissionAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.47" }),
+      discoveryAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.48" }),
       signature: requestFingerprint([...base, [...new Set(required)].sort().map(code => [code, user.permissions.includes(`crm:acquisition:${code}`)])]),
-      delegationHash: purpose === "business" && (action === "publish" || action === "receive")
+      delegationHash: purpose === "business" && (action === "publish" || action === "receive" || action === "discover")
         ? requestFingerprint([...base, ["publish", "read", "receive"].map(code => [code, user.permissions.includes(`crm:acquisition:${code}`)])]) : undefined };
   }
   async function member<T>(tx: Tx, tenantId: string, userId: string, action: CrmAcquisitionAction, purpose: "business" | "original_receipt",
@@ -57,7 +58,7 @@ export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction
     const revalidate = async () => { if ((await observe(tx, await read(), action, purpose)).signature !== initial.signature)
       throw new CrmError("denied", "获客释放或提交前的原成员、准入或权限已变化"); };
     const result = await work({ user, delegationHash: initial.delegationHash, verificationAvailable: initial.verificationAvailable,
-      scoringAvailable: initial.scoringAvailable, admissionAvailable: initial.admissionAvailable, revalidate }); await revalidate(); return result;
+      scoringAvailable: initial.scoringAvailable, admissionAvailable: initial.admissionAvailable, discoveryAvailable: initial.discoveryAvailable, revalidate }); await revalidate(); return result;
   }
   return { member,
     async human<T>(tx: Tx, principal: CorePrincipal, action: CrmAcquisitionAction, purpose: "business" | "original_receipt",
