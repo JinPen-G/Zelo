@@ -70,6 +70,8 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 ## 审批、知识与保留
 
+`createPublicAiTaskPersistence({ resultSources })` 的原 `readResult/readRunResults` 对 `crm-customer-renewal@1` 正文强制执行完整来源门禁。参加者必须读取服务器保存的输入依赖、父成果和版本，并按当前Core/知识权复核，不能以模型删减后的引用列表降低权限。缺参加者、错版本或撤权拒绝正文；unknown仅返回原无正文状态。批量结果在最后一项读取后再次核全批来源，当前所有者检查仍保留。此门禁不产生来源清单，持久清单与真实来源消费者须另外接通，不能配置恒真回调启用。
+
 `attachEffect` 的 `recoverOn` / `replayOn` 可在调用方已持有的原 Task Native 中核对消费与 Core 收据，避免 Core 持锁时另开恢复连接。此接点要求同一严格事务参加者，使用 `task_control` 原结果目的；宿主仍须明确核原读取动作，不能授予新执行、续期或重置消费。`replayOn` 同时调用原 Core 的 `assertCommitted` 并末次复权；缺失/冲突/未结清消费保持拒绝。`authorizeOn` 在 Core 获取业务锁之前核原 Task/Run/批准，但不预占消费，后续 `prepare` / `commit` 继续完整重验。原独立 `recover` / `replay` 的15秒只读边界保持。
 
 - [approval-persistence](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/approval-persistence.ts) 和 [runtime/public-approval-persistence](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/runtime/public-approval-persistence.ts) 复用原提案版本、批准、单次消费、CAS 与原收据。宿主提供原对象权限和同事务业务参加者。
