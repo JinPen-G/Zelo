@@ -46,7 +46,11 @@
     "packages/rental-legacy-ai-server",
     "packages/rental-mcp-host",
     "packages/shared",
-    "packages/web-client"
+    "packages/web-client",
+    "packages/multimodal-core",
+    "apps/multimodal-api",
+    "apps/multimodal-admin",
+    "apps/multimodal-web"
   ],
   "scripts": {
     "prepare:client": "node templates/platform-clients/prepare.cjs",

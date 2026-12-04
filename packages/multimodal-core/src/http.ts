@@ -1,0 +1,27 @@
+/** API、原Guard登记和OpenAPI的唯一请求映射；不注册未实现的客户或Agent接口。 */
+import { z } from "zod";
+import { CoreHttpContributionSchema } from "@rental-os/core-contracts";
+import { ActivateEnterprise, EnterprisePage, EnterpriseQuery, EnterpriseSchema, Id, MULTIMODAL_CORE_ID,
+  MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise } from "./contracts";
+const params = z.object({ enterpriseId: Id }).strict();
+const business = { purpose: "business", startsNewBusiness: false } as const;
+export const MULTIMODAL_HTTP = {
+  page: { ...business, method: "GET", path: "enterprise-pages", permission: "enterprise:read", summary: "读取当前获权企业申请", query: EnterpriseQuery, response: EnterprisePage },
+  get: { ...business, method: "GET", path: "enterprises/:enterpriseId", permission: "enterprise:read", summary: "读取企业资料与开通状态", params, response: EnterpriseSchema },
+  receipt: { method: "GET", path: "operations/:operationId", permission: "enterprise:read", purpose: "original_receipt", startsNewBusiness: false,
+    summary: "核对本人原操作结果", params: z.object({ operationId: Id }).strict(), response: ReceiptLookup },
+  submit: { ...business, method: "POST", path: "enterprises", permission: "enterprise:submit", startsNewBusiness: true,
+    summary: "登记企业申请及材料来源", body: SubmitEnterprise, response: ReceiptSchema },
+  review: { ...business, method: "POST", path: "enterprises/:enterpriseId/review", permission: "onboarding:review",
+    summary: "政府审核企业资料", params, body: ReviewEnterprise, response: ReceiptSchema },
+  activate: { ...business, method: "POST", path: "enterprises/:enterpriseId/activate", permission: "onboarding:activate", startsNewBusiness: true,
+    summary: "核原账号授权后开通企业成员关系", params, body: ActivateEnterprise, response: ReceiptSchema },
+  availability: { ...business, method: "POST", path: "enterprises/:enterpriseId/availability", permission: "onboarding:suspend",
+    summary: "停用或恢复企业新增业务，保留原责任与记录", params, body: SetEnterpriseAvailability, response: ReceiptSchema }
+} as const;
+export function createMultimodalHttpContribution() {
+  return CoreHttpContributionSchema.parse({ coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
+    routes: Object.entries(MULTIMODAL_HTTP).map(([id, route]) => { const [resource, action] = route.permission.split(":");
+      return { id, method: route.method, path: `/${route.path}`, audiences: ["operator"], permissions: [{ resource, action }],
+        purpose: route.purpose, startsNewBusiness: route.startsNewBusiness }; }) });
+}

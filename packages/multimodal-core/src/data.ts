@@ -1,0 +1,26 @@
+/** 沿公共结构解释器核本Core不可变迁移和真实物理表；不执行DDL、不建另一迁移账。 */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { mysqlStructureFromMigrations, readMysqlPhysicalData } from "@rental-os/platform-core-host";
+import type { CoreRemovalAssessment } from "@rental-os/core-contracts";
+import type { MultimodalSqlTransaction } from "./mysql";
+import { Id, MULTIMODAL_DATA_VERSION } from "./contracts";
+import { MULTIMODAL_MIGRATION } from "./manifest";
+export function multimodalStructure() {
+  const bytes = readFileSync(resolve(__dirname, "..", MULTIMODAL_MIGRATION.file));
+  if (createHash("sha256").update(bytes).digest("hex") !== MULTIMODAL_MIGRATION.sha256) throw new Error("多式联运迁移原文摘要不符");
+  return mysqlStructureFromMigrations([bytes.toString("utf8")]);
+}
+export function readMultimodalPhysicalData(database: Pick<MultimodalSqlTransaction, "$queryRaw">) {
+  return readMysqlPhysicalData(database, multimodalStructure(), MULTIMODAL_DATA_VERSION);
+}
+export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransaction, "$queryRaw">, tenantId?: string): Promise<CoreRemovalAssessment> {
+  if (tenantId !== undefined) Id.parse(tenantId);
+  if (!await readMultimodalPhysicalData(database)) return { blockers: [{ kind: "unknown", code: "multimodal_data_unavailable", message: "实际企业数据结构尚未核定" }] };
+  const rows = await database.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT COUNT(*) AS total FROM multimodal_enterprises
+    ${tenantId === undefined ? empty : sql`WHERE tenant_id=${tenantId}`}`);
+  if (rows.length !== 1 || Number(rows[0].total) < 0 || !Number.isSafeInteger(Number(rows[0].total))) throw new Error("企业历史观察不完整");
+  return { blockers: Number(rows[0].total) ? [{ kind: "history", code: "multimodal_enterprise_history", message: "存在企业入驻与原操作历史，须保留受权读取" }] : [] };
+}

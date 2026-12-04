@@ -1,0 +1,112 @@
+/** MySQL私有仓储只访问multimodal表；原宿主先锁主体与授权，再锁本Core租户，提交前复权。 */
+import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { EnterpriseSchema, MultimodalError, type Enterprise, type EnterpriseQuery } from "./contracts";
+import type { EnterpriseAccess, EnterpriseExecution, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "./service";
+
+export interface MultimodalSqlTransaction {
+  $queryRaw<T>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T>;
+  $executeRaw(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<number>;
+}
+export interface MultimodalSqlClient<Tx extends MultimodalSqlTransaction> {
+  $transaction<T>(work: (tx: Tx) => Promise<T>, options: { isolationLevel: "ReadCommitted" }): Promise<T>;
+}
+type EnterpriseRow = Omit<Enterprise, "revision" | "createdAt" | "updatedAt" | "reviewedAt"> & {
+  revision: number | bigint; createdAt: Date; updatedAt: Date; reviewedAt: Date | null };
+const columns = sql`e.id,e.tenant_id AS tenantId,e.legal_name AS legalName,e.credit_code AS creditCode,
+  e.contact_name AS contactName,e.contact_phone AS contactPhone,e.evidence,e.created_by AS createdBy,
+  e.organization_id AS organizationId,e.state,e.revision,e.review_note AS reviewNote,e.reviewed_by AS reviewedBy,
+  e.reviewed_at AS reviewedAt,e.administrator_id AS administratorId,e.created_at AS createdAt,e.updated_at AS updatedAt`;
+const decode = (row: EnterpriseRow): Enterprise => EnterpriseSchema.parse({ ...row, revision: Number(row.revision),
+  createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), reviewedAt: row.reviewedAt?.toISOString() ?? null });
+
+class MysqlEnterpriseRepository implements EnterpriseRepository {
+  constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
+    private readonly audit: (receipt: StoredReceipt) => Promise<void>, private readonly writable: boolean) {}
+  private write() { if (!this.writable) throw new MultimodalError("denied", "只读事务不能办理业务"); }
+  private own(value: Enterprise) { if (value.tenantId !== this.tenantId) throw new MultimodalError("denied", "对象不属于当前租户"); }
+  async page(query: EnterpriseQuery, access: EnterpriseAccess) {
+    const member = sql`(e.created_by=${access.userId} OR EXISTS (SELECT 1 FROM multimodal_enterprise_members m
+      WHERE m.tenant_id=e.tenant_id AND m.enterprise_id=e.id AND m.user_id=${access.userId} AND m.active=TRUE))`;
+    const scope = access.dataScope === "own" ? sql`AND e.created_by=${access.userId}`
+      : access.dataScope === "organization" ? sql`AND e.organization_id=${access.organizationId}` : empty;
+    // ACL先于筛选与分页；正文和总数来自同一语句，空末页仍返回正确total。
+    const rows = await this.tx.$queryRaw<Array<EnterpriseRow & { total: number | bigint }>>(sql`
+      WITH visible AS (SELECT ${columns} FROM multimodal_enterprises e WHERE e.tenant_id=${this.tenantId}
+        ${access.globalRead ? empty : sql`AND ${member} ${scope}`}
+        ${query.state ? sql`AND e.state=${query.state}` : empty}
+        ${query.search ? sql`AND (LOCATE(${query.search},e.legal_name)>0 OR LOCATE(${query.search},e.credit_code)>0)` : empty})
+      SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals
+      LEFT JOIN (SELECT * FROM visible ORDER BY createdAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
+      ORDER BY page.createdAt DESC,page.id DESC`);
+    if (!rows.length) throw new Error("企业分页缺少总数观察");
+    return { total: Number(rows[0].total), rows: rows.flatMap(({ total: _total, ...row }) => row.id ? [decode(row)] : []) };
+  }
+  async find(id: string) {
+    const rows = await this.tx.$queryRaw<EnterpriseRow[]>(sql`SELECT ${columns} FROM multimodal_enterprises e
+      WHERE e.tenant_id=${this.tenantId} AND e.id=${id}`);
+    return rows[0] && decode(rows[0]);
+  }
+  async findByCreditCode(code: string) {
+    const rows = await this.tx.$queryRaw<EnterpriseRow[]>(sql`SELECT ${columns} FROM multimodal_enterprises e
+      WHERE e.tenant_id=${this.tenantId} AND e.credit_code=${code}`);
+    return rows[0] && decode(rows[0]);
+  }
+  async hasMembership(enterpriseId: string, userId: string) {
+    const rows = await this.tx.$queryRaw<Array<{ user_id: string }>>`SELECT user_id FROM multimodal_enterprise_members
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND user_id=${userId} AND active=TRUE`;
+    return rows.length === 1;
+  }
+  async insert(value: Enterprise) {
+    this.write(); this.own(value);
+    await this.tx.$executeRaw`INSERT INTO multimodal_enterprises
+      (tenant_id,id,legal_name,credit_code,contact_name,contact_phone,evidence,created_by,organization_id,state,revision,
+       review_note,reviewed_by,reviewed_at,administrator_id,created_at,updated_at)
+      VALUES (${this.tenantId},${value.id},${value.legalName},${value.creditCode},${value.contactName},${value.contactPhone},
+        ${value.evidence},${value.createdBy},${value.organizationId},${value.state},${value.revision},NULL,NULL,NULL,NULL,
+        ${new Date(value.createdAt)},${new Date(value.updatedAt)})`;
+  }
+  async update(value: Enterprise, expectedRevision: number) {
+    this.write(); this.own(value);
+    const changed = await this.tx.$executeRaw`UPDATE multimodal_enterprises SET state=${value.state},revision=${value.revision},
+      review_note=${value.reviewNote},reviewed_by=${value.reviewedBy},reviewed_at=${value.reviewedAt ? new Date(value.reviewedAt) : null},
+      administrator_id=${value.administratorId},updated_at=${new Date(value.updatedAt)}
+      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision}`;
+    if (changed !== 1) throw new MultimodalError("revision_conflict", "企业资料已变化");
+  }
+  async activateAdministrator(enterpriseId: string, userId: string, evidence: string) {
+    this.write();
+    await this.tx.$executeRaw`INSERT INTO multimodal_enterprise_members (tenant_id,enterprise_id,user_id,role,active,evidence)
+      VALUES (${this.tenantId},${enterpriseId},${userId},'administrator',TRUE,${evidence})`;
+  }
+  async receipt(operationId: string) {
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown }>>`
+      SELECT actor_id AS actorId,fingerprint,result FROM multimodal_operations
+      WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    if (!rows[0]) return;
+    const enterprise = EnterpriseSchema.parse(rows[0].result); this.own(enterprise);
+    return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, enterprise };
+  }
+  async saveReceipt(receipt: StoredReceipt) {
+    this.write(); this.own(receipt.enterprise);
+    await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
+      VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterprise.id},${JSON.stringify(receipt.enterprise)})`;
+    await this.audit(receipt);
+  }
+}
+export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransaction>(database: MultimodalSqlClient<Tx>, authority: {
+  authorize(tx: Tx, request: ExecutionRequest): Promise<EnterpriseAccess & { revalidate(): Promise<void> }>;
+  audit(tx: Tx, receipt: StoredReceipt): Promise<void>;
+}): EnterpriseExecution {
+  return { run: (request, work) => database.$transaction(async tx => {
+    const access = await authority.authorize(tx, request);
+    if (request.write) {
+      await tx.$executeRaw`INSERT INTO multimodal_tenant_locks (tenant_id) VALUES (${access.tenantId}) ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id)`;
+      await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${access.tenantId} FOR UPDATE`;
+    } else {
+      // 已有企业必有锁行。无数据时读取空集合；读取不制造初始化数据。
+      await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${access.tenantId} FOR SHARE`;
+    }
+    const result = await work(new MysqlEnterpriseRepository(tx, access.tenantId, receipt => authority.audit(tx, receipt), Boolean(request.write)), access);
+    await access.revalidate(); return result;
+  }, { isolationLevel: "ReadCommitted" }) };
+}

@@ -1,0 +1,129 @@
+/** 主体申请、审核与分步开通。复用宿主事务及当前身份；业务、原收据、平台审计一起提交。 */
+import { createHash, randomUUID } from "node:crypto";
+import type { CorePrincipal } from "@rental-os/core-contracts";
+import { ActivateEnterprise, EnterpriseQuery, Id, MultimodalError, ReviewEnterprise, SetEnterpriseAvailability,
+  SubmitEnterprise, type Enterprise, type Permission, type Receipt } from "./contracts";
+
+export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
+export interface EnterpriseAccess {
+  tenantId: string; userId: string; organizationId: string | null;
+  dataScope: "all" | "organization" | "own";
+  /** 政府跨企业读取须有独立权限且原数据范围为all；企业成员关系仍由仓储逐对象核对。 */
+  globalRead: boolean;
+  authorizedAdministratorId?: string;
+}
+export interface EnterpriseRepository {
+  page(query: EnterpriseQuery, access: EnterpriseAccess): Promise<{ rows: Enterprise[]; total: number }>;
+  find(id: string): Promise<Enterprise | undefined>;
+  findByCreditCode(code: string): Promise<Enterprise | undefined>;
+  hasMembership(enterpriseId: string, userId: string): Promise<boolean>;
+  insert(value: Enterprise): Promise<void>;
+  update(value: Enterprise, expectedRevision: number): Promise<void>;
+  activateAdministrator(enterpriseId: string, userId: string, evidence: string): Promise<void>;
+  receipt(operationId: string): Promise<StoredReceipt | undefined>;
+  saveReceipt(receipt: StoredReceipt): Promise<void>;
+}
+export interface ExecutionRequest { principal: CorePrincipal; permission: Permission;
+  purpose: "business" | "original_receipt"; write?: boolean; startsNewBusiness?: boolean; administratorId?: string }
+export interface EnterpriseExecution {
+  run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
+}
+
+export class MultimodalService {
+  constructor(private readonly execution: EnterpriseExecution, private readonly clock: () => Date = () => new Date()) {}
+  page(principal: CorePrincipal, input: unknown) {
+    const query = EnterpriseQuery.parse(input);
+    return this.execution.run({ principal, permission: "enterprise:read", purpose: "business" }, (store, access) => store.page(query, access));
+  }
+  get(principal: CorePrincipal, id: string) {
+    Id.parse(id);
+    return this.execution.run({ principal, permission: "enterprise:read", purpose: "business" },
+      async (store, access) => this.visible(store, await store.find(id), access));
+  }
+  receipt(principal: CorePrincipal, operationId: string) {
+    Id.parse(operationId);
+    return this.execution.run({ principal, permission: "enterprise:read", purpose: "original_receipt" }, async (store, access) => {
+      const previous = await store.receipt(operationId);
+      if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      await this.visible(store, await store.find(previous.enterprise.id), access);
+      if (previous.enterprise.tenantId !== access.tenantId) throw new MultimodalError("denied", "原收据范围不符");
+      return { status: "recorded", receipt: { operationId, enterprise: previous.enterprise } } as const;
+    });
+  }
+  submit(principal: CorePrincipal, input: unknown) {
+    const parsed = SubmitEnterprise.parse(input);
+    return this.change(principal, "enterprise:submit", parsed, undefined, async (store, access) => {
+      if (await store.findByCreditCode(parsed.creditCode)) throw new MultimodalError("state_conflict", "该主体已登记，请联系开通人员核对原申请");
+      const now = this.clock().toISOString(), { operationId: _operationId, ...fields } = parsed;
+      const enterprise: Enterprise = { ...fields, id: randomUUID(), tenantId: access.tenantId, createdBy: access.userId,
+        organizationId: access.organizationId, state: "submitted", revision: 1, reviewNote: null, reviewedBy: null,
+        reviewedAt: null, administratorId: null, createdAt: now, updatedAt: now };
+      await store.insert(enterprise); return enterprise;
+    });
+  }
+  review(principal: CorePrincipal, id: string, input: unknown) {
+    Id.parse(id); const parsed = ReviewEnterprise.parse(input);
+    return this.change(principal, "onboarding:review", parsed, id, async (store, access) => {
+      const enterprise = await this.visible(store, await store.find(id), access);
+      this.expected(enterprise, parsed.expectedRevision);
+      if (enterprise.state !== "submitted") throw new MultimodalError("state_conflict", "只有待审核申请可以审核");
+      const updated = this.next(enterprise, { state: parsed.decision === "approve" ? "approved" : "rejected",
+        reviewNote: parsed.note, reviewedBy: access.userId, reviewedAt: this.clock().toISOString() });
+      await store.update(updated, parsed.expectedRevision); return updated;
+    });
+  }
+  activate(principal: CorePrincipal, id: string, input: unknown) {
+    Id.parse(id); const parsed = ActivateEnterprise.parse(input);
+    return this.change(principal, "onboarding:activate", parsed, id, async (store, access) => {
+      const enterprise = await this.visible(store, await store.find(id), access);
+      this.expected(enterprise, parsed.expectedRevision);
+      if (enterprise.state !== "approved") throw new MultimodalError("state_conflict", "企业须先通过资料审核");
+      if (access.authorizedAdministratorId !== parsed.administratorId) throw new MultimodalError("denied", "尚未核定原账号及Core成员授权");
+      await store.activateAdministrator(id, parsed.administratorId, parsed.evidence);
+      const updated = this.next(enterprise, { state: "active", administratorId: parsed.administratorId });
+      await store.update(updated, parsed.expectedRevision); return updated;
+    }, parsed.administratorId);
+  }
+  setAvailability(principal: CorePrincipal, id: string, input: unknown) {
+    Id.parse(id); const parsed = SetEnterpriseAvailability.parse(input);
+    return this.change(principal, "onboarding:suspend", parsed, id, async (store, access) => {
+      const enterprise = await this.visible(store, await store.find(id), access);
+      this.expected(enterprise, parsed.expectedRevision);
+      if (enterprise.state !== (parsed.enabled ? "suspended" : "active")) throw new MultimodalError("state_conflict", "企业当前状态不能执行此操作");
+      const updated = this.next(enterprise, { state: parsed.enabled ? "active" : "suspended", reviewNote: parsed.reason });
+      await store.update(updated, parsed.expectedRevision); return updated;
+    });
+  }
+  private change<T extends { operationId: string }>(principal: CorePrincipal, permission: Permission, input: T,
+    id: string | undefined, work: (store: EnterpriseRepository, access: EnterpriseAccess) => Promise<Enterprise>, administratorId?: string): Promise<Receipt> {
+    const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, permission, id ?? null, input])).digest("hex");
+    return this.execution.run({ principal, permission, purpose: "business", write: true,
+      startsNewBusiness: permission === "enterprise:submit" || permission === "onboarding:activate", administratorId }, async (store, access) => {
+      const previous = await store.receipt(input.operationId);
+      if (previous) {
+        if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint)
+          throw new MultimodalError("operation_conflict", "操作号已用于其他请求，请核对原结果");
+        await this.visible(store, await store.find(previous.enterprise.id), access);
+        return { operationId: input.operationId, enterprise: previous.enterprise };
+      }
+      const enterprise = await work(store, access);
+      await store.saveReceipt({ operationId: input.operationId, actorId: access.userId, fingerprint, enterprise });
+      return { operationId: input.operationId, enterprise };
+    });
+  }
+  private async visible(store: EnterpriseRepository, value: Enterprise | undefined, access: EnterpriseAccess): Promise<Enterprise> {
+    if (!value || value.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
+    const withinScope = access.dataScope === "all" || access.dataScope === "own" && value.createdBy === access.userId
+      || access.dataScope === "organization" && access.organizationId !== null && value.organizationId === access.organizationId;
+    if (!access.globalRead && (!withinScope || value.createdBy !== access.userId && !await store.hasMembership(value.id, access.userId)))
+      throw new MultimodalError("not_found", "企业不存在或不可见");
+    return value;
+  }
+  private expected(value: Enterprise, expectedRevision: number) {
+    if (value.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "资料已变化，请重新读取后处理");
+    if (value.revision === Number.MAX_SAFE_INTEGER) throw new MultimodalError("state_conflict", "资料修订已达上限");
+  }
+  private next(value: Enterprise, patch: Partial<Enterprise>): Enterprise {
+    return { ...value, ...patch, revision: value.revision + 1, updatedAt: this.clock().toISOString() };
+  }
+}
