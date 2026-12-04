@@ -9,7 +9,7 @@
 - [main.ts](src/main.ts)读取进程指定的部署锁，检查 Node 与合同版本后启动 Nest；API 前缀为 `/api`。入口不读取环境文件，不执行迁移。
 - [assembly.ts](src/assembly.ts)核对实际安装的完整标准包与公共数据基线，组合公共 Core 服务和 CRM。HTTP 绑定与 CRM 初始化使用同一个 `composePlatformCoreBindings` 实例，原 opaque 事务句柄经该实例解析；事务中的部署观察复用原连接。
 - [app.module.ts](src/app.module.ts)连接公共 Auth/Guard、CRM HTTP、同源 OpenAPI 和权限目录。宿主仅登记清单中的权限元数据，不自动授予任何角色、租户或成员。
-- [lifecycle.ts](src/lifecycle.ts)持有唯一数据库生命周期：停止接收新请求，等权限初始化、Guard 和完整处理器结束，HTTP 关闭后断库。客户端放弃响应不取消已派发的业务操作。
+- [lifecycle.ts](src/lifecycle.ts)持有唯一数据库生命周期：权限初始化后启动显式选装的Worker；停止接收新请求，等Worker、Guard 和完整处理器结束，HTTP 关闭后断库。客户端放弃响应不取消已派发的业务操作。
 - [CRM Core](../../packages/crm-core/README.md)提供业务实现，[CRM 管理端](../crm-admin/README.md)提供独立 Web 装配。
 
 默认宿主提供首次绑定、配置、本人客户、联系人及联系偏好、基础资料共享、销售流程与商机、手工活动、各主关联待办、持久提醒、线索状态/原子转化、历史管理与选定记录交接、受权查重、CSV 批次、冻结预览与逐行执行/恢复、受权CSV导出、客户合并预览/确认、附件 API、原服务记录/跟进查询及原操作核对。查重只返回各域当前可读的候选，基础共享不扩大联系方式读取范围。合并由同一CRM实例显式装配，预览至少要求数据0.1.32；提交至少要求0.1.33、两客户本人归属、显式合并权及引用写权。自己的assembly用公共文件表提供原在途上传观察，不改冻结文件身份；缺该参加者禁止提交。接口及未验范围见[客户合并](../../packages/crm-core/README.md#本人客户合并预览)。跨 Core 服务记录和跟进由下述正式协作参加者提交；缺少来源参加者保持不可用。自动化获客、客户维护和 Agent 继续建设，当前候选与未验范围见 Core 说明。
@@ -22,7 +22,7 @@
 
 [首次自动跟进](../../packages/crm-core/README.md#新客户首次自动跟进)由单CRM `assembly` 显式连接同一个公共Automation实例和CRM参加者。手工、导入及转化创建客户的原收据与最小事件同事务交接，模板配置与原键沿CRM门面复用公共规则；数据至少 `0.1.35`。后台只核原发布委托的当前成员、绑定和本人对象，内部动作调用原待办，不制造会话或授予角色。
 
-该实例仅交接事件，worker默认关闭；公共worker没有Core领取过滤，本宿主未暴露全租户推进或控制路由。多Core宿主须合并全部所选动作/来源参加者后使用唯一公共Runtime。以下原双Core协作仍按原装配，本次未把首次跟进追加到其队列消费者。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。本候选未更新运行包，常驻worker和真实触达仍待验证。
+API `0.1.41` 通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。Core/Admin仍为 `0.1.40`，数据仍为 `0.1.36`，本候选未更新运行包。
 
 [本人执行视图与控制](../../packages/crm-core/README.md#本人自动化执行记录与控制)沿同一个公共规则和执行账，在CRM客户归属、模板映射及发布委托范围内查询、停止和请求核原结果。控制另需显式 `crm:automation:control`，公共状态、CRM控制收据及审计同事务提交；至少需要数据 `0.1.36` 和035迁移。已派发停止保留原结果，不重发动作，也不开放全租户队列控制。原控制收据只返回最小定位和当时状态，worker关闭不阻断原收据核对。
 
@@ -39,7 +39,7 @@ npm run start:collaboration -w @rental-os/crm-api
 
 启动沿 Rental 的 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`RENTAL_DEPLOYMENT_LOCK`、`RENTAL_AI_MODE=disabled` 正式进程配置，不读 `.env`、不迁移或默认授予成员。部署锁必须是同一次公共底座＋Rental＋CRM完整包与原迁移准备的组合。CRM 采用清单声明的完整前进 SQL，公共协作迁移须已按所选公共数据计划正式登记并经原物理观察；类型检查不能替代该前置。
 
-先给操作者当前双方 Core 成员资格、客户主关联及原动作/字段权限，再沿原绑定入口初始化 CRM。后台明确建立原 Rental 订单与已有 CRM Customer 的关系；无关联/多关联进入待人工。通过原自动化页保存并发布 `ruleDefinitions()` 给出的两条规则，委托为发布人。普通 `order.settle` 的同事务原成功收据触发 `order.settled`，随后原 Activity 与 Task 分别提交。默认 worker 关闭，沿受权 `/api/platform/automation/advance` 有界推进，不在启动时自动发布规则。
+先给操作者当前双方 Core 成员资格、客户主关联及原动作/字段权限，再沿原绑定入口初始化 CRM。后台明确建立原 Rental 订单与已有 CRM Customer 的关系；无关联/多关联进入待人工。通过原自动化页保存并发布 `ruleDefinitions()` 给出的两条规则，委托为发布人。普通 `order.settle` 的同事务原成功收据触发 `order.settled`，随后原 Activity 与 Task 分别提交。默认 worker 关闭，可沿受权 `/api/platform/automation/advance` 有界推进；受控组合显式选装唯一 `automationWorker` 后持续推进已登记的服务协作和CRM首次跟进，不在启动时自动发布规则。
 
 目标暂不可用时，原事件和执行先留下同一协作定位；实际业务事务仍核当前双方权限。后继失败只接续后继原步骤；已派发只查询原键/收据。修正关系不改已采用版本，停用 Core 保留当前仍获权原结果读取，撤回成员或对象权后拒绝读取。删除预检保留协作引用，不把缺表或观察失败判作没有历史依赖。
 
@@ -81,6 +81,8 @@ node apps/crm-api/dist/prepare-deployment.js '<固定底座发行JSON>' '<完整
 完成 CRM 数据版本 `0.1.18` 的部署和绑定核定后，可为单 CRM 宿主设置 `CRM_TASK_REMINDERS_ENABLED=true`。执行器默认关闭，只生成持久站内提醒。宿主关停会等待已派发的生成事务结束，再释放数据库连接。多进程使用同一业务排期键去重。
 
 CSV逐行执行要求CRM数据至少 `0.1.29` 与实际文件配置，由部署方显式设置 `CRM_IMPORT_WORKER_ENABLED=true`；默认关闭，不自动迁移或提交预览。原输入及行操作固定，用户取消、失权或源故障后保持停止，恢复条件仍须明确继续；已提交和unknown行不能换键重做。新候选尚未取得安装/重启及真实提供者验收。
+
+单CRM的持续自动化由 `CRM_AUTOMATION_WORKER_ENABLED=true` 显式选装，至少要求首次跟进数据 `0.1.35`；本人执行视图和控制还要求 `0.1.36`。Worker每5秒有界推进原公共队列，复用原发布委托、当前成员与对象权；停止先等在途运行结束，再一次断库。该配置不启用任何真实外发通道，也不创建或发布规则。
 
 ```powershell
 $env:CORE_DEPLOYMENT_LOCK = 'C:\crm-host\prepared\core.deployment.lock.json'

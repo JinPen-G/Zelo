@@ -44,7 +44,7 @@ npm run dev -w @rental-os/crm-admin
 
 完成服务端准备后，依次由 SaaS 管理者登记部署准入并开通租户 CRM，由租户管理者分配 CRM 成员和业务角色。首次绑定要求租户管理者本人也有 CRM 成员分配；日常维护要求 `crm:settings:manage`。未分配时菜单与直接地址均受公共会话目录限制，服务端对每个操作重新核权。未知结果保留原操作键，仅通过原收据核对。
 
-从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent 页面、持续执行和对应宿主能力属于后续实现范围。
+从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent页面及真实触达仍待后续实现；持续执行的实际选装和验证范围见[API宿主](../crm-api/README.md)。
 
 线索详情可进入活动、附件和待办；转化预览展示完整未完待办去向、原截止和提醒时间，并可逐条交接选定活动版本与附件。未选历史留在原线索，客户详情及时间线可进入[交接记录页](../../packages/crm-core/admin/lead-record-history.tsx)，当前权限由服务端独立核定。标无效、分配、恢复和退公海也逐项处理未完待办，转派须核定接收人的当前权限。转化后新的销售记录在目标对象处理，明确保留的原待办仍可完成或取消。实际页面入口与权限来自当前所选 Core 包，不以源码版本代替已安装版本。Core UI 直接遵循本仓[公共组件规范](../../packages/platform-admin/AGENTS.md)、[UI/token 接入](../../packages/platform-admin/src/core/README.md#ui-与-token-接入)与[后台职责边界](../../packages/core-contracts/README.md#后台接入的职责边界)，本包不另立 UI 规范。
 

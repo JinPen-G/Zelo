@@ -32,6 +32,7 @@ import { composeCrmPlatformHost, type CrmPlatformHost } from "@rental-os/crm-cor
 import { createCrmServiceCollaboration, CrmServiceRecordedReadSchema } from "@rental-os/crm-core/collaboration";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { CrmHttpModule } from "@rental-os/crm-core/nest";
+import { composeSelectedAutomationParticipants } from "./automation-participants";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 type Participants = NonNullable<Parameters<typeof composeCrmPlatformHost<Tx>>[0]["timelineParticipants"]>;
@@ -50,6 +51,8 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   eventRetention?: Parameters<typeof createPlatformAutomation<Tx>>[0]["eventRetention"];
   diagnostics?: PlatformDiagnosticRecorder;
   externalHttp?: Parameters<typeof composeRentalApplication>[0]["externalHttp"];
+  /** 仅宿主明确选装；该Worker负责同一锁内全部已登记参加者，不能与第二Worker拆分队列。 */
+  automationWorker?: Parameters<typeof createPlatformAutomation<Tx>>[0]["worker"];
 }) {
   const { lock, crm: pin, rental: rentalPin } = selection(input.lock), entry = require.resolve("@rental-os/crm-core");
   const fixed = requireCorePackagePin(resolve(dirname(entry), ".."), pin, coreDeploymentHostVersions(lock));
@@ -65,7 +68,10 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     dataPlan: { data: fixed.manifest.data, migrationNames: fixed.manifest.data.migrations.map(m => corePrismaMigrationName("crm", m.id)),
       readPhysical: readCrmPhysicalData }, http: createCrmHttpContribution(),
     bind(context) {
-      const crm = composeCrmPlatformHost<Tx>({ ...context, timelineParticipants: {
+      const crm = composeCrmPlatformHost<Tx>({ ...context, automationManifest: fixed.manifest,
+        automationHandoff: () => {
+          if (!automation) throw new Error("双Core公共自动化尚未装配"); return automation.handoff;
+        }, automationWorkerState: () => automation?.worker.state ?? "disabled", timelineParticipants: {
         confirmSource: (...args) => participants().confirmSource(...args), confirmFollowUp: (...args) => participants().confirmFollowUp(...args),
         observeSource: (...args) => participants().observeSource(...args), committed: (...args) => participants().committed(...args)
       } });
@@ -102,7 +108,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     } })
   });
   const crm = host.additionalCores.get("crm");
-  if (!crm) throw new Error("CRM缺少同宿主唯一绑定");
+  if (!crm?.automation) throw new Error("CRM缺少同宿主唯一绑定或自动化参加者");
   const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
   source = createRentalServiceCompletion({ manifest: rentalPin.manifest, identities: host.rental.authSource,
     workspacePrincipals: host.rental.authSource, access: new PlatformCoreAccess(host.coreReadSources.term, host.catalogue.availability,
@@ -112,11 +118,14 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     serviceReads: crm.serviceReads });
   const retention = createCollaborationRetention<Tx>();
   automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
-    principals: source.principals, cores: connection.cores, diagnostics: input.diagnostics,
-    outbound: input.outbound, executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? []] });
+    principals: source.principals,
+    cores: composeSelectedAutomationParticipants([rentalPin.manifest, fixed.manifest], [connection.cores, crm.automation.cores]),
+    diagnostics: input.diagnostics, worker: input.automationWorker,
+    outbound: input.outbound, executionRetention: [retention.execution, crm.automation.executionRetention],
+    eventRetention: [retention.event, crm.automation.eventRetention, ...input.eventRetention ?? []] });
   collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
     automation, cores: connection.collaboration });
-  // 默认worker关闭，用户沿原受权advance推进；不建立第二计时器或后台管理员。
+  // 原Module只持有这一个Worker；缺省关闭，所选事件/动作已合并后才允许显式选装。
   if (!connection.services) throw new Error("固定双Core组合缺少显式服务事实读口");
   return { ...host, crm, automation, collaboration, ruleDefinitions: connection.ruleDefinitions,
     serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority],
@@ -130,7 +139,8 @@ export interface RentalCrmExternalIntegrationsOptions {
   diagnostics?: ConstructorParameters<typeof PlatformDiagnosticRecorder>[0]["policy"];
 }
 export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
-  options: { externalIntegrations?: RentalCrmExternalIntegrationsOptions } = {}) {
+  options: { externalIntegrations?: RentalCrmExternalIntegrationsOptions;
+    automationWorker?: Parameters<typeof createPlatformAutomation<Tx>>[0]["worker"] } = {}) {
   const { lock, crm } = selection(value);
   const external = options.externalIntegrations;
   const diagnostics = external ? createPlatformDiagnosticsRuntime({
@@ -146,6 +156,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
   return createRentalHostModule<Host>({ lock,
     ...(diagnostics ? { assemblyDependencies: { imports: [diagnostics.runtime], inject: [diagnostics.recorderToken] } } : {}),
     assemble: (database, configuration, recorder?: PlatformDiagnosticRecorder) => composeRentalCrmCollaboration({ database, configuration, lock,
+      automationWorker: options.automationWorker,
       ...(external ? { diagnostics: recorder, externalHttp,
         outbound: [{ id: "external.webhook", append: (...args) => requireWebhooks().application.outbound.append(...args) }],
         eventRetention: [{ id: "external.webhook", retain: (...args) => requireWebhooks().application.retention.retain(...args) }] } : {}) }),

@@ -20,8 +20,10 @@ import type { TenantIntegrationService } from "@rental-os/platform-server/tenant
 import { createPlatformAutomation } from "@rental-os/platform-server/automation";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { isDeepStrictEqual } from "node:util";
+import { Logger } from "@nestjs/common";
 import { requireCrmDeploymentPackage } from "./deployment-package";
 import { selectCrmDeployment } from "./configuration";
+import { composeSelectedAutomationParticipants } from "./automation-participants";
 
 export type CrmCorePackageOptions = Pick<
   Parameters<typeof composePlatformCorePackageAssembly<PublicDatabaseTransaction>>[0],
@@ -30,7 +32,7 @@ export type CrmCorePackageOptions = Pick<
 
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
-  importWorkerConfigured = false) {
+  importWorkerConfigured = false, automationWorkerConfigured = false) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
   const platformPlan = createPublicPlatformDataPlan();
@@ -81,9 +83,12 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const selected = { ...dependencies, catalogue, deploymentForTransaction };
   bindings = composePlatformCoreBindings({ ...shared, registrations: catalogue.registrations });
   if (!crm.automation) throw new Error("CRM自动化参加者尚未完成装配");
-  // 单Core只交接已发布CRM事件；公共worker无Core领取过滤，不在此启动或暴露全租户推进/控制入口。
+  // 同一部署锁的全部参加者只登记一次；Worker由宿主生命周期显式选装，不提供全租户HTTP推进入口。
+  const automationLog = new Logger("CrmAutomationWorker");
   automation = createPlatformAutomation({ database, identities: dependencies.users, principals: crm.principals,
-    cores: crm.automation.cores, eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention] });
+    cores: composeSelectedAutomationParticipants([manifest], [crm.automation.cores]),
+    eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention],
+    worker: { enabled: automationWorkerConfigured, intervalMs: 5000, onError: code => automationLog.warn(code) } });
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。
   const application: CoreHostHttpApplication = {
     management: {
