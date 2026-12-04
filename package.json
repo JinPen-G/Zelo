@@ -15,6 +15,7 @@
     "packages/core-host",
     "packages/example-records-core",
     "packages/example-tickets-core",
+    "packages/fleet-intake-core",
     "packages/mcp-server",
     "packages/platform-admin",
     "packages/platform-client-contracts",
