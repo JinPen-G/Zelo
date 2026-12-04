@@ -6,6 +6,7 @@ export type { RentalCoreRuntimeTransaction, RentalCoreMemberships, RentalCoreCor
 import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException, ServiceUnavailableException, type OnApplicationBootstrap, type OnModuleInit } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE } from "./exchange-inspection-preparation";
+import { allocationPickupReceiptSchema, stampAllocationPickup } from "./allocation-pickup-evidence";
 import { sqltag as sql, join } from "@prisma/client/runtime/library";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
@@ -20,6 +21,8 @@ import { inspectionClosureError } from "./inspection-customer-response";
 import { readFrozenInspectionTemplates, snapshotInspectionTemplate } from "./inspection-template-snapshot";
 import { hasRentalBusinessTenantFence } from "./mysql-business-fence";
 import type { SaveRentalAssetOperatingProfile } from "./asset-operating-profile";
+import type { RentalStockReceivingSourcesQuery } from "./asset-receiving-sources";
+import type { AcquisitionAction } from "./asset-acquisitions";
 import type { DispatchRentalAssetTransferRequest, RentalAssetTransferCommand } from "./asset-transfers";
 import type { CreateRentalAssetControlRequest, EmergencyRentalAssetControlRequest, ExtendRentalAssetControlRequest,
   RentalAssetControlCommand, SaveRentalAssetControlTypeRequest } from "./asset-controls";
@@ -1922,6 +1925,237 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     if (requestFingerprint(getRequestIdentity()) !== identity) throw new ForbiddenException("经营档案读取期间身份变化");
     return { ...view, timeZone };
   }
+  assetOperatingProfileReceiptRevision(tenantId: string, assetId: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.assetOperatingProfileReceiptRevision) throw new ServiceUnavailableException("经营档案原操作依据未装配");
+    return this.factStore.assetOperatingProfileReceiptRevision(tenantId, assetId);
+  }
+  assetRentalLineage(tenantId: string, assetId: string, query: import("./asset-rental-lineage").RentalAssetRentalLineageQuery) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.assetRentalLineage) throw new ServiceUnavailableException("资产租赁追溯原事实未装配");
+    return this.factStore.assetRentalLineage(tenantId, assetId, query);
+  }
+  private async acquisitionRead<T extends object | null>(tenantId: string, read: () => Promise<T>) {
+    const workspaceId = this.workspaceOf(tenantId), identity = requestFingerprint(getRequestIdentity());
+    if (!this.configStore.readReadinessConfiguration) throw new ServiceUnavailableException("取得凭证营业配置未装配");
+    const value = await read(), config = await this.configStore.readReadinessConfiguration(tenantId, workspaceId), timeZone = config.businessSettings?.calendar.timeZone;
+    if (!timeZone || !isValidTimeZone(timeZone) || config.tenantId !== tenantId || config.workspaceId !== workspaceId) throw new ConflictException("取得凭证营业时区不可用");
+    if (requestFingerprint(getRequestIdentity()) !== identity) throw new ForbiddenException("取得凭证读取期间身份变化");
+    return value === null ? null : { ...value, timeZone };
+  }
+  assetAcquisition(tenantId: string, id: string, allowMissing = false) {
+    if (!this.factStore.assetAcquisition) throw new ServiceUnavailableException("取得凭证事实未装配");
+    return this.acquisitionRead(tenantId, () => this.factStore.assetAcquisition!(tenantId, id, allowMissing));
+  }
+  operatingLot(tenantId: string, id: string, allowMissing = false) {
+    if (!this.factStore.operatingLot) throw new ServiceUnavailableException("经营批次事实未装配");
+    return this.acquisitionRead(tenantId, () => this.factStore.operatingLot!(tenantId, id, allowMissing));
+  }
+  fixedComposition(tenantId: string, id: string, allowMissing = false) {
+    if (!this.factStore.fixedComposition) throw new ServiceUnavailableException("固定组合事实未装配");
+    return this.acquisitionRead(tenantId, () => this.factStore.fixedComposition!(tenantId, id, allowMissing));
+  }
+  fixedCompositionReceiptRevision(tenantId: string, id: string, allowMissing: boolean) {
+    this.workspaceOf(tenantId); if (!this.factStore.fixedCompositionReceiptRevision) throw new ServiceUnavailableException("固定组合原操作未装配");
+    return this.factStore.fixedCompositionReceiptRevision(tenantId, id, allowMissing);
+  }
+  async fixedCompositions(tenantId: string, after?: string) {
+    if (!this.factStore.fixedCompositions) throw new ServiceUnavailableException("固定组合事实未装配");
+    return (await this.acquisitionRead(tenantId, () => this.factStore.fixedCompositions!(tenantId, after)))!;
+  }
+  fixedCompositionMember(tenantId: string, kind: import("./fixed-compositions").CompositionMemberRef["kind"], id: string) {
+    this.workspaceOf(tenantId); if (!this.factStore.fixedCompositionMember) throw new ServiceUnavailableException("固定组合成员读取未装配");
+    return this.factStore.fixedCompositionMember(tenantId, kind, id);
+  }
+  commandFixedComposition(tenantId: string, id: string, action: import("./fixed-compositions").CompositionAction, input: unknown, tx: TTransaction) {
+    this.workspaceOf(tenantId); if (!this.factStore.commandFixedComposition || !tx) throw new ServiceUnavailableException("固定组合原事务未装配");
+    return this.factStore.commandFixedComposition(tenantId, id, action, input, tx);
+  }
+  operatingLotReceiptRevision(tenantId: string, id: string, allowMissing: boolean) {
+    this.workspaceOf(tenantId); if (!this.factStore.operatingLotReceiptRevision) throw new ServiceUnavailableException("经营批次原操作未装配");
+    return this.factStore.operatingLotReceiptRevision(tenantId, id, allowMissing);
+  }
+  async operatingLots(tenantId: string, after?: string, acquisitionId?: string) {
+    if (!this.factStore.operatingLots) throw new ServiceUnavailableException("经营批次事实未装配");
+    return (await this.acquisitionRead(tenantId, () => this.factStore.operatingLots!(tenantId, after, acquisitionId)))!;
+  }
+  commandOperatingLot(tenantId: string, id: string, action: import("./operating-lots").LotAction, input: unknown, tx: TTransaction) {
+    this.workspaceOf(tenantId); if (!this.factStore.commandOperatingLot || !tx) throw new ServiceUnavailableException("经营批次原事务未装配");
+    return this.factStore.commandOperatingLot(tenantId, id, action, input, tx);
+  }
+  assetAcquisitionReceiptRevision(tenantId: string, id: string, allowMissing: boolean) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.assetAcquisitionReceiptRevision) throw new ServiceUnavailableException("取得凭证原操作依据未装配");
+    return this.factStore.assetAcquisitionReceiptRevision(tenantId, id, allowMissing);
+  }
+  async assetAcquisitions(tenantId: string, offset = 0, sourceType?: string, sourceId?: string) {
+    if (!this.factStore.assetAcquisitions) throw new ServiceUnavailableException("取得凭证事实未装配");
+    return (await this.acquisitionRead(tenantId, () => this.factStore.assetAcquisitions!(tenantId, offset, sourceType, sourceId)))!;
+  }
+  serializedAcquisitionCost(tenantId: string, assetId: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.serializedAcquisitionCost) throw new ServiceUnavailableException("单件取得成本暂不可读");
+    return this.factStore.serializedAcquisitionCost(tenantId, assetId);
+  }
+  operatingLotCosts(tenantId: string, id: string, revision: number) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.operatingLotCosts) throw new ServiceUnavailableException("批次取得成本暂不可读");
+    return this.factStore.operatingLotCosts(tenantId, id, revision);
+  }
+  receiptCostAt(tenantId: string, id: string, knownAt: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.receiptCostAt) throw new ServiceUnavailableException("历史成本暂不可读");
+    return this.factStore.receiptCostAt(tenantId, id, knownAt);
+  }
+  receiptCost(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.receiptCost) throw new ServiceUnavailableException("实收成本暂不可读");
+    return this.factStore.receiptCost(tenantId, id);
+  }
+  receiptCostRevision(tenantId: string, id: string, original: boolean) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.receiptCostRevision) throw new ServiceUnavailableException("实收成本修订暂不可读");
+    return this.factStore.receiptCostRevision(tenantId, id, original);
+  }
+  commandReceiptCost(tenantId: string, id: string, action: import("./receipt-costs").ReceiptCostAction, input: unknown, tx: TTransaction) {
+    this.workspaceOf(tenantId);
+    if (!tx || !this.factStore.commandReceiptCost) throw new ServiceUnavailableException("实收成本事务未装配");
+    return this.factStore.commandReceiptCost(tenantId, id, action, input, tx);
+  }
+  orderRentBasis(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.orderRentBasis) throw new ServiceUnavailableException("原始租金依据暂不可读");
+    return this.factStore.orderRentBasis(tenantId, id);
+  }
+  confirmedOriginalRent(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.confirmedOriginalRent) throw new ServiceUnavailableException("原确认租金分摊暂不可读");
+    return this.factStore.confirmedOriginalRent(tenantId, id);
+  }
+  confirmedOriginalRentCash(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    const funding = this.funding;
+    if (!this.factStore.confirmedOriginalRentCash || !funding) throw new ServiceUnavailableException("原租金实收退款暂不可核对");
+    return this.factStore.confirmedOriginalRentCash(tenantId, id,
+      (tenant, workspace, order, tx) => funding.readOrderExplanationFacts(tenant, workspace, order, tx));
+  }
+  originalExtensionRentSources(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.originalExtensionRentSources) throw new ServiceUnavailableException("原续租费用暂不可读");
+    return this.factStore.originalExtensionRentSources(tenantId, id);
+  }
+  confirmedExtensionRentAttributions(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.confirmedExtensionRentAttributions) throw new ServiceUnavailableException("原续租归属暂不可读");
+    return this.factStore.confirmedExtensionRentAttributions(tenantId, id);
+  }
+  previewExtensionRentAttribution(tenantId: string, id: string, extensionId: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.previewExtensionRentAttribution) throw new ServiceUnavailableException("原续租归属暂不可准备");
+    return this.factStore.previewExtensionRentAttribution(tenantId, id, extensionId);
+  }
+  confirmExtensionRentAttribution(tenantId: string, id: string, extensionId: string,
+    input: import("./extension-rent-attribution").ConfirmExtensionRentInput, tx: TTransaction) {
+    this.workspaceOf(tenantId);
+    if (!tx || !this.factStore.confirmExtensionRentAttribution) throw new ServiceUnavailableException("原续租归属事务未装配");
+    return this.factStore.confirmExtensionRentAttribution(tenantId, id, extensionId, input, tx);
+  }
+  verifyExtensionRentReceipt(tenantId: string, id: string, receipt?: Exclude<import("./extension-rent-attribution").ExtensionRentReceipt, { status: "unknown" }>) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.verifyExtensionRentReceipt) throw new ServiceUnavailableException("原续租归属收据暂不可读");
+    return this.factStore.verifyExtensionRentReceipt(tenantId, id, receipt);
+  }
+  originalExchangeRentAdjustments(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.originalExchangeRentAdjustments) throw new ServiceUnavailableException("原换货租金调整暂不可读");
+    return this.factStore.originalExchangeRentAdjustments(tenantId, id);
+  }
+  confirmedExchangeRentAttributions(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.confirmedExchangeRentAttributions) throw new ServiceUnavailableException("原换货归属暂不可读");
+    return this.factStore.confirmedExchangeRentAttributions(tenantId, id);
+  }
+  previewExchangeRentAttribution(tenantId: string, id: string, exchangeId: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.previewExchangeRentAttribution) throw new ServiceUnavailableException("原换货归属暂不可准备");
+    return this.factStore.previewExchangeRentAttribution(tenantId, id, exchangeId);
+  }
+  confirmExchangeRentAttribution(tenantId: string, id: string, exchangeId: string,
+    input: import("./exchange-rent-attribution").ConfirmExchangeRentInput, tx: TTransaction) {
+    this.workspaceOf(tenantId);
+    if (!tx || !this.factStore.confirmExchangeRentAttribution) throw new ServiceUnavailableException("原换货归属事务未装配");
+    return this.factStore.confirmExchangeRentAttribution(tenantId, id, exchangeId, input, tx);
+  }
+  verifyExchangeRentReceipt(tenantId: string, id: string, receipt?: Exclude<import("./exchange-rent-attribution").ExchangeRentReceipt, { status: "unknown" }>) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.verifyExchangeRentReceipt) throw new ServiceUnavailableException("原换货归属收据暂不可读");
+    return this.factStore.verifyExchangeRentReceipt(tenantId, id, receipt);
+  }
+  reconcileOriginalRentCash(tenantId: string, id: string, input: import("./rent-cash-reconciliation").RentCashCommand, tx: TTransaction) {
+    this.workspaceOf(tenantId);
+    const funding = this.funding;
+    if (!tx || !this.factStore.reconcileOriginalRentCash || !funding) throw new ServiceUnavailableException("原资金归属事务未装配");
+    return this.factStore.reconcileOriginalRentCash(tenantId, id, input, tx,
+      (tenant, workspace, order, sourceTx) => funding.readOrderExplanationFacts(tenant, workspace, order, sourceTx));
+  }
+  verifyRentCashReceipt(tenantId: string, id: string, receipt?: Extract<import("./rent-cash-reconciliation").RentCashReceipt, { status: "committed" }>) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.verifyRentCashReceipt) throw new ServiceUnavailableException("原资金归属操作暂不可读");
+    return this.factStore.verifyRentCashReceipt(tenantId, id, receipt);
+  }
+  confirmOriginalRent(tenantId: string, id: string, input: import("./order-rent-confirmation").ConfirmRentInput, tx: TTransaction) {
+    this.workspaceOf(tenantId);
+    if (!tx || !this.factStore.confirmOriginalRent) throw new ServiceUnavailableException("原租金分摊确认事务未装配");
+    return this.factStore.confirmOriginalRent(tenantId, id, input, tx);
+  }
+  verifyRentConfirmationReceipt(tenantId: string, id: string, key?: { quoteLine: number; previewToken: string }) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.verifyRentConfirmationReceipt) throw new ServiceUnavailableException("原归集操作暂不可读");
+    return this.factStore.verifyRentConfirmationReceipt(tenantId, id, key);
+  }
+  workOrderCostAt(tenantId: string, id: string, knownAt: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.workOrderCostAt) throw new ServiceUnavailableException("历史成本暂不可读");
+    return this.factStore.workOrderCostAt(tenantId, id, knownAt);
+  }
+  async workOrderCost(tenantId: string, id: string) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.workOrderCost) throw new ServiceUnavailableException("工单成本暂不可读");
+    return (await this.acquisitionRead(tenantId, () => this.factStore.workOrderCost!(tenantId, id)))!;
+  }
+  workOrderCostRevision(tenantId: string, id: string, original: boolean, receiptRevision?: number) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.workOrderCostRevision) throw new ServiceUnavailableException("工单成本修订暂不可读");
+    return this.factStore.workOrderCostRevision(tenantId, id, original, receiptRevision);
+  }
+  commandWorkOrderCost(tenantId: string, id: string, action: import("./receipt-costs").ReceiptCostAction, input: unknown, tx: TTransaction) {
+    this.workspaceOf(tenantId);
+    if (!tx || !this.factStore.commandWorkOrderCost) throw new ServiceUnavailableException("工单成本事务未装配");
+    return this.factStore.commandWorkOrderCost(tenantId, id, action, input, tx);
+  }
+  acquisitionCostBasis(tenantId: string, id: string, revision: number) {
+    this.workspaceOf(tenantId);
+    if (!this.factStore.acquisitionCostBasis) throw new ServiceUnavailableException("取得成本依据暂不可读");
+    return this.factStore.acquisitionCostBasis(tenantId, id, revision);
+  }
+  async assetAcquisitionOptions(tenantId: string, itemGroupId?: string, locationId?: string, sourceOffset = 0) {
+    if (!this.factStore.assetAcquisitionOptions) throw new ServiceUnavailableException("取得凭证引用未装配");
+    return (await this.acquisitionRead(tenantId, () => this.factStore.assetAcquisitionOptions!(tenantId, itemGroupId, locationId, sourceOffset)))!;
+  }
+  commandAssetAcquisition(tenantId: string, id: string, action: AcquisitionAction, input: unknown, tx: TTransaction) {
+    this.workspaceOf(tenantId); if (!this.factStore.commandAssetAcquisition || !tx) throw new ServiceUnavailableException("取得凭证原事务未装配");
+    return this.factStore.commandAssetAcquisition(tenantId, id, action, input, tx);
+  }
+  async stockReceivingSources(tenantId: string, query: RentalStockReceivingSourcesQuery) {
+    const workspaceId = this.workspaceOf(tenantId), identity = requestFingerprint(getRequestIdentity());
+    if (!this.factStore.stockReceivingSources || !this.configStore.readReadinessConfiguration) throw new ServiceUnavailableException("入库来源读取未装配");
+    const view = await this.factStore.stockReceivingSources(tenantId, query);
+    const config = await this.configStore.readReadinessConfiguration(tenantId, workspaceId), timeZone = config.businessSettings?.calendar.timeZone;
+    if (!timeZone || !isValidTimeZone(timeZone) || config.tenantId !== tenantId || config.workspaceId !== workspaceId)
+      throw new ConflictException("入库来源营业时区缺失或无效");
+    if (requestFingerprint(getRequestIdentity()) !== identity) throw new ForbiddenException("入库来源读取期间身份变化");
+    return { ...view, timeZone };
+  }
   saveAssetOperatingProfile(tenantId: string, assetId: string, input: SaveRentalAssetOperatingProfile, tx: TTransaction) {
     this.workspaceOf(tenantId);
     if (!this.factStore.saveAssetOperatingProfile || !tx) throw new ServiceUnavailableException("资产经营档案原事务未装配");
@@ -2991,6 +3225,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const timestamp = now();
     const orderId = id("order");
     const unmatchedQuoteLines = new Set(quote.request.lines.map((_, index) => index));
+    const originalOrderLineIds = new Map<number, string>();
     const orderLines = input.lines.map((line) => {
       const group = this.group(inventoryState, line.itemGroupId);
       const pricingGroup = line.pricingGroupId
@@ -3008,9 +3243,11 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
         throw new BadRequestException("订单行的产品型号不属于报价定价分组");
       }
       const amount = rentalCharge.amount;
+      const orderLineId = id("line");
+      originalOrderLineIds.set(quoteIndex, orderLineId);
       const reservationPrecision: "group" | "exact_model" = quotedLine.reservationPrecision === "exact_model" || !pricingGroup ? "exact_model" : "group";
       return {
-        id: id("line"),
+        id: orderLineId,
         pricingGroupId: pricingGroup?.id,
         pricingGroupCode: quotedLine.pricingGroupCode ?? pricingGroup?.code,
         pricingGroupName: quotedLine.pricingGroupName ?? pricingGroup?.name,
@@ -3029,6 +3266,14 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
         note: line.note
       };
     });
+    let rentalChargeIndex = 0;
+    const originalCharges = structuredClone(quote.chargeLines);
+    for (const charge of originalCharges) {
+      if (charge.type !== "rental") continue;
+      const orderLineId = originalOrderLineIds.get(rentalChargeIndex++);
+      if (!orderLineId) throw new ConflictException("原报价租金行缺少对应订单行");
+      charge.originalOrderLineId = orderLineId;
+    }
     const reservations: RentalReservation[] = [];
     for (const line of orderLines) {
       const group = this.group(inventoryState, line.itemGroupId);
@@ -3061,7 +3306,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       // PRICE-03：价格版本引用随订单固化，与 ruleSnapshot/calendarSnapshot 同理。
       priceVersionId: quote.priceVersionId, priceVersion: quote.priceVersion,
       inspectionTemplateSnapshots: structuredClone(quote.inspectionTemplateSnapshots),
-      ruleVersion: quote.ruleVersion, ruleSnapshot: structuredClone(quote.ruleSnapshot), calendarVersion: quote.calendarVersion, calendarSnapshot: structuredClone(quote.calendarSnapshot), chargeLines: structuredClone(quote.chargeLines),
+      ruleVersion: quote.ruleVersion, ruleSnapshot: structuredClone(quote.ruleSnapshot), calendarVersion: quote.calendarVersion, calendarSnapshot: structuredClone(quote.calendarSnapshot), chargeLines: originalCharges,
       // CORE-EXT-02D：能力版本快照随订单固化。在途环节的 Hook 判定都用它，
       // 因此升级或暂停能力都不改写这张已存在订单的履约规则。
       capabilitySnapshot: quote.capabilitySnapshot ? structuredClone(quote.capabilitySnapshot) : undefined,
@@ -4039,7 +4284,11 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       (order.allocations ?? []).filter((allocation) => allocation.status === "returned" || allocation.status === "released").map((allocation) => allocation.id)
     );
     if (template.stage === "pickup") {
-      await this.markPickedUp(tenantId, order, assetChanges, tx, input.operator || userName);
+      await this.markPickedUp(tenantId, order, assetChanges, tx, input.operator || userName, {
+        batchId: record.id, recordedAt: record.createdAt,
+        pickedUpAt: order.fulfillmentMode === "carrier_shipping" ? order.actualRentalStartAt! : record.createdAt,
+        basis: order.fulfillmentMode === "carrier_shipping" ? "carrier_signature" : "inspection"
+      });
     } else {
       if (partialReturnItems) {
         const returnedIds = await this.applyPartialReturnItems(tenantId, state, order, partialReturnItems, tx, assetChanges);
@@ -4597,6 +4846,13 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       || Date.parse(exchangeAt) >= Date.parse(dueAt) || Date.parse(exchangeAt) > Date.now()) {
       throw new ConflictException("换货生效时点不属于原租期，须重新核价");
     }
+    if (allocation.metadata?.pickupReceipt) {
+      const originalPickup = allocationPickupReceiptSchema.safeParse(allocation.metadata.pickupReceipt);
+      if (!originalPickup.success || originalPickup.data.orderLineId !== allocation.orderLineId
+        || Date.parse(exchangeAt) < Date.parse(originalPickup.data.pickedUpAt)) {
+        throw new ConflictException("换货生效时点早于原实际领取或领取依据无效，须核对原交付");
+      }
+    }
     // 价格与实物资源共同使用锁内重报价的确认时点，不再另取时间造成两段事实错位。
     const period = bufferedRentalPeriod(exchangeAt, dueAt, order.ruleSnapshot);
     const periodStart = period.startAt;
@@ -4775,7 +5031,9 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       assignedAt: allocation.metadata?.assignedAt ?? at,
       ...allocation.metadata,
       exchangeId,
-      exchangeDisposition: input.originalDisposition
+      exchangeDisposition: input.originalDisposition,
+      returnReceipt: { batchId: `exchange:${exchangeId}`, returnedAt: at,
+        sourceAllocationId: allocation.id, orderLineId: allocation.orderLineId, quantity: allocation.quantity }
     };
     const newReservation: RentalReservation = {
       id: `reservation_${randomUUID().replace(/-/g, "")}`,
@@ -4802,6 +5060,9 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       // reserved. Retain the lock receipt and allow a later formal exchange.
       status: "picked_up",
       metadata: { source: "manual", protected: true, assignedAt: at, lockedAt: at, reservationId: newReservation.id, itemGroupName: replacement.name, locationId, exchangeId, exchangeDisposition: input.originalDisposition }
+    });
+    stampAllocationPickup(order.allocations[order.allocations.length - 1], {
+      batchId: exchangeId, basis: "exchange", pickedUpAt: at, recordedAt: now()
     });
     if (replacementAsset) assetChanges.push({ assetId: replacementAsset.id, status: RentalAssetStatus.Rented, reason: "取货后换货立即锁定新资产", operator });
     line.itemGroupId = replacement.id;
@@ -5614,7 +5875,8 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     order: RentalOrder,
     assetChanges: AssetStatusChange[],
     tx: TTransaction | undefined,
-    operator = "系统"
+    operator = "系统",
+    pickupEvidence?: Parameters<typeof stampAllocationPickup>[1]
   ) {
     if (order.assignment) order.assignment.operationLock = undefined;
     const state = this.state(tenantId);
@@ -5645,11 +5907,14 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
         row.status = RentalReservationStatus.Fulfilled;
       }
     });
+    const recordedAt = now();
+    const evidence = pickupEvidence ?? { batchId: id("pickup"), basis: "direct_handover" as const, pickedUpAt: recordedAt, recordedAt };
     order.allocations.forEach((row) => {
       if (!["locked", "allocated"].includes(row.status)) return;
       const group = state.itemGroups.find((item) => item.id === row.itemGroupId);
       if (group?.inventoryMode === RentalInventoryMode.Consumable) row.status = "consumed";
       else {
+        stampAllocationPickup(row, evidence);
         row.status = "picked_up";
         if (row.assetId) assetChanges.push({ assetId: row.assetId, status: RentalAssetStatus.Rented });
       }

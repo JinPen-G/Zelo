@@ -26,7 +26,7 @@ node scripts/package-rental-host.cjs --development --repo <Zelo目录> --reposit
 
 ## 新装 Rental 与公共 AI
 
-在包含 v2 构建工具的固定 Zelo 检出，执行上面的命令，在 `--development` 后追加 `--fresh-ai`。用同一组 Git SHA 和 `--fresh-ai --profile host` 准备后台源码。API 运行包保存两个来源、编译证明、公共 AI 数据包和四阶段原 SQL。迁移组成由同次正式准备材料和完整部署锁确定；公共数据 `0.1.14` 与 Rental 数据 `0.1.6` 的声明为公共 19、Rental 7、公共 AI 1、Rental 扩展 1。旧发行按各自原锁核对。
+在包含 v2 构建工具的固定 Zelo 检出，执行上面的命令，在 `--development` 后追加 `--fresh-ai`。用同一组 Git SHA 和 `--fresh-ai --profile host` 准备后台源码。API 运行包保存两个来源、编译证明、公共 AI 数据包和四阶段原 SQL。迁移组成由同次正式准备材料和完整部署锁确定；公共数据 `0.1.14` 与 Rental 数据 `0.1.16` 的声明为公共 19、Rental 16、公共 AI 1、Rental 扩展 1。旧发行按各自原锁核对。 Rental 资产经营扩展沿原订阅权益开通，默认关闭；普通页面和命令重核当前权益，本人原操作收据沿当前权限独立恢复。数据就绪不代表已向租户开通。
 
 ### 历史 AI 快照的固定兼容覆盖
 
@@ -36,7 +36,7 @@ node scripts/package-rental-host.cjs --development --repo <Zelo目录> --reposit
 
 使用专用空库，按包内说明生成两份 Client、应用完整锁声明的迁移并初始化 SaaS。设置 `RENTAL_AI_MODE=enabled`，`RENTAL_DEPLOYMENT_LOCK` 指向完整 v2 锁，`RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR` 指向同包的 `public-ai-data`。先执行 [品类初始化](src/ai-fresh-initialize.ts)，再运行 [新装入口](src/ai-fresh-main.ts)。后台使用同一部署锁、数据包及已核标准 Rental 包，执行 `build:fresh`。旧库继续使用原 SQL、原锁与原账，不能直接重跑新装材料。
 
-AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保持原范围，`0.1.4` 保留独立的 `>=0.1.4 <0.1.5` 声明，追加调拨的 `0.1.5` 使用 `>=0.1.5 <0.1.6`，追加经营档案的 `0.1.6` 使用 `>=0.1.6 <0.1.7`；其他版本拒绝。准备、运行选择及数据观察使用同一版本，仍核完整迁移摘要与实际物理计划，不改旧 SQL、来源或已发行锁。
+AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保持原范围，`0.1.4` 保留独立的 `>=0.1.4 <0.1.5` 声明，追加调拨的 `0.1.5` 使用 `>=0.1.5 <0.1.6`，追加经营档案的 `0.1.6` 使用 `>=0.1.6 <0.1.7`，取得凭证的 `0.1.7` 使用 `>=0.1.7 <0.1.8`，经营批次的 `0.1.8` 使用 `>=0.1.8 <0.1.9`。后继明确登记 `0.1.9/0.1.10/0.1.11/0.1.13/0.1.14/0.1.15/0.1.16` 各自精确补丁区间；未登记版本拒绝。准备、运行选择及数据观察使用同一版本，仍核完整迁移摘要与实际物理计划，不改旧 SQL、来源或已发行锁。
 
 当前新装扩展为 [20261127000000](prisma/ai-extension/20261127000000-initial.sql)。它只修正 MySQL 对中间 `CHECK` 布尔类型的要求，末态约束与原方案相同；前版 [原 SQL](prisma/ai-extension/20261126000000-initial.sql) 及其 [来源](prisma/ai-extension/provenance.json)保留，不作为可执行的新装文件。
 
@@ -58,7 +58,7 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 
 ## 显式选装 MCP（仅新装开发）
 
-在同一打包命令上使用 `--development --fresh-ai --mcp`。配套源码也要使用同一组 SHA 和 `--fresh-ai --mcp --profile host`。只对 `utf8mb4_unicode_ci` 的专用空库应用 **14 公共 → 6 Rental → 1 公共 AI → 5 MCP → 1 Rental 扩展**，以本次完整锁为准。沿包内步骤设置 `RENTAL_MCP_DATA_PACKAGE_DIR`，指向实际随包的 `packages/mcp-server` 绝对目录；再用 `dist-mcp/mcp-fresh-initialize.js` 初始化，启动 `dist-mcp/mcp-fresh-main.js`。AI-only、普通库、旧混合库及旧发行的 23 条 MCP 链不能换锁直接采用这条新链。
+在同一打包命令上使用 `--development --fresh-ai --mcp`。配套源码也要使用同一组 SHA 和 `--fresh-ai --mcp --profile host`。只对 `utf8mb4_unicode_ci` 的专用空库应用 **14 公共 → 8 Rental → 1 公共 AI → 5 MCP → 1 Rental 扩展**，以本次完整锁为准。沿包内步骤设置 `RENTAL_MCP_DATA_PACKAGE_DIR`，指向实际随包的 `packages/mcp-server` 绝对目录；再用 `dist-mcp/mcp-fresh-initialize.js` 初始化，启动 `dist-mcp/mcp-fresh-main.js`。AI-only、普通库、旧混合库及旧发行的 23 条 MCP 链不能换锁直接采用这条新链。
 
 该开发启动叶只核验 MCP 原账与物理结构，默认不挂 MCP HTTP。需对外接入时，第一方源码显式调用 [bootstrapFreshRentalMcp(sources)](src/mcp-bootstrap.ts)。`SelectedRentalMcpSources` 由原权威供给：AS 当前元数据，目录真实发布、输出字段投影和分类计量，及需启用的原验证来源。可选报价只在取得原对象 Guard、同事务历史读者、原键目标和外发策略后登记。Web 登录、通用目录与数据库表存在本身都不会开放这些能力。[同实例装配](src/mcp-host.ts)
 
@@ -92,3 +92,11 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 `confirmed`由最近一次准备结果取 `tenantId/sourceFingerprint/coreFingerprint`。按租户授权→重新准备→逐成员分配→重新准备→逐范围绑定处理；每次调用均使用原expectedRevision和独立稳定operationId。原disabled/revoked记录保留，原角色、组织、地点和空间数据不重建，现有行业initializer不运行。失应答只查原operationId；不存在收据不证明可换键重做。
 
 上线审批须固定双SHA/包摘要/完整锁、当次一致备份及恢复证明，再依次批准原三DDL、七表追加、只读桥接观察、单项授权映射及同锁API/Web切换。本工具不授权这些线上动作。旧镜像回退必须先核它能读取升级后的库且停止所有新旧写方；不删除新表或新收据来伪装回退，数据库恢复另走经验证的备份恢复。未完成的原unknown继续按原键调查，不因切换重发。
+
+当前同仓资产经营组合使用 Rental 数据 `0.1.16` 和十六份 Rental 原迁移。公共 `0.1.14` 的 AI 组合为公共19、Rental16、公共AI1、Rental扩展1，共37条；MCP等选装项由完整锁另计，旧发行继续使用其原迁移账。数据观察不能仅凭开发版本号宣布就绪。
+
+- [固定组合与成员区间](../../packages/rental-core/admin/catalog/README.md#固定组合与成员区间)核当前成员范围、原来源修订与有效区间，不改变库存。
+- [实收取得成本](../../packages/rental-core/admin/catalog/README.md#实收取得成本)从实际接收份额办理确认、更正和当时已知口径；[工单成本](../../packages/rental-core/admin/work-orders/README.md#已验收工单成本)另核原验收及独立成本权限。
+- [原租金归集](../../packages/rental-core/admin/orders/README.md#原始净租金)先核原费用与交接区间，随后确认冻结权重；[续租归属](../../packages/rental-core/admin/orders/README.md#续租费用与逐件归属)沿原五条业务路由消费独立或全期差额，原现金归属另行办理。
+
+上述入口同时核当前业务权限和默认关闭的资产生命周期 Pro。本人原操作收据按当前范围独立恢复，unknown不换键重发，原Core停用恢复集合仍为90个处理器。本次迁入不改旧发行清单、旧SQL或历史Tag，也不构成发布、业务库迁移或租户开通。

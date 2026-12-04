@@ -1,6 +1,6 @@
 # Zelo Rental Core
 
-同仓迁入基线为原 `Zelo-rental-core` 已合提交 `0dc7ec61e7f3bd758f873c6eb75ad14a89f25853`，业务包、数据版本与七份迁移保持。原独立仓尚未合入的界面分支继续保全，不能用其旧业务快照覆盖本包；后继开发在本仓 `packages/rental-core` 提交。
+同仓初始来源为原 `Zelo-rental-core` 已合提交 `0dc7ec61e7f3bd758f873c6eb75ad14a89f25853`。本包继续纳入原行业扩展固定 `f732e8d301bdc718b423d1c4c4fa4a2d13d294c9` 的资产来源、成本及原租金/现金归属成果，保留当前跨 Core 收据交接、会话装配和三行业模板。开发数据为 `0.1.16`、十六份原 Rental 迁移；旧发行、七份既有 SQL 与新增九份 SQL 的原字节和身份保持。新开发在本仓 `packages/rental-core` 提交。
 
 本包源码已迁入 Zelo 同仓 `packages/rental-core`，宿主与客户端在根 `apps/`；日常从[根开发入口](../../README.zh-CN.md#同仓开发-rental-与-crm)启动并提交。下文独立仓链接用于历史发行与旧固定组合，不是新的开发目录。原 SQL、发行包和未合分支保持。
 
@@ -89,6 +89,8 @@ flowchart TD
 ### 本批接入变化
 
 Core 停用后，受控宿主可通过 `originalReceiptRead` 登记已有操作、回答和模型结果的只读核对入口。登记须来自实际 Controller/handler 的封闭集合，仅限已审定的 POST 缓冲或审计读取；请求字段不能选择此模式。入口绑定原请求正文摘要，原读取器继续核对 Task/Run、原操作键、对象归属和当前权限，返回前复验成员分配、业务绑定及物理可用性。新任务、批准、输入提交和模型派发仍拒绝；缺省不登记时不开放停用后的读取。[请求准入](src/application-access.ts)
+
+**行业扩展默认未开通。** 单件资产经营档案和原始入库来源浏览使用订阅功能码 `rental.industry.asset-lifecycle`，由原版本与订阅的目录和租户权益控制；代码部署不会登记功能或授予租户权限。功能未登记、未生效或不适用于当前空间品类时，普通读取与修订均拒绝。开通后仍核原业务角色和数据范围。查询原收据继续校验原人、原资产与原操作键，不开放档案详情或新修订。原资产、库存作业、车辆运营和单规则营销沿原入口。[同事务权益读取](src/industry-entitlements.ts)
 
 新报价的[配置组合依据](src/quote-configuration.ts)由报价服务捕获，在原事实事务内复核经营设置、商品与履约配置、价格计划、优惠、服务、日历、规则及不可变价格版本。[仓储组合](src/application-repositories.ts)通过 `mysql-business-facts` 正式出口的 `createRentalQuoteConfigurationReader` 复用同一配置仓储和调用方事务；自行装配事实仓储的宿主也须提供此读口。缺依据或读口时新报价不可保存，已有报价和原操作收据沿原历史事实读取，不重新采用当前配置。
 

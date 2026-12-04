@@ -69,6 +69,24 @@ export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabili
     rental: { ...prerequisites.rental, minInclusive: "0.1.5", maxExclusive: "0.1.6" } } as const;
   if (rentalDataVersion === "0.1.6") return { ...prerequisites,
     rental: { ...prerequisites.rental, minInclusive: "0.1.6", maxExclusive: "0.1.7" } } as const;
+  if (rentalDataVersion === "0.1.7") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.7", maxExclusive: "0.1.8" } } as const;
+  if (rentalDataVersion === "0.1.8") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.8", maxExclusive: "0.1.9" } } as const;
+  if (rentalDataVersion === "0.1.9") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.9", maxExclusive: "0.1.10" } } as const;
+  if (rentalDataVersion === "0.1.10") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.10", maxExclusive: "0.1.11" } } as const;
+  if (rentalDataVersion === "0.1.11") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.11", maxExclusive: "0.1.12" } } as const;
+  if (rentalDataVersion === "0.1.16") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.16", maxExclusive: "0.1.17" } } as const;
+  if (rentalDataVersion === "0.1.15") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.15", maxExclusive: "0.1.16" } } as const;
+  if (rentalDataVersion === "0.1.14") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.14", maxExclusive: "0.1.15" } } as const;
+  if (rentalDataVersion === "0.1.13") return { ...prerequisites,
+    rental: { ...prerequisites.rental, minInclusive: "0.1.13", maxExclusive: "0.1.14" } } as const;
   throw new Error("Rental AI 扩展不支持该 Rental 数据版本");
 }
 

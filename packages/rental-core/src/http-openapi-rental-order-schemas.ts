@@ -90,6 +90,10 @@ export const RENTAL_ORDER_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
       locationId: stringSchema,
       exchangeId: stringSchema,
       exchangeDisposition: { type: "string", enum: ["return_to_warehouse", "off_shelf"] },
+      pickupReceipt: objectOf({
+        batchId: stringSchema, basis: { type: "string", enum: ["direct_handover", "inspection", "carrier_signature", "exchange"] },
+        pickedUpAt: stringSchema, recordedAt: stringSchema, sourceAllocationId: stringSchema, orderLineId: stringSchema, quantity: numberSchema
+      }, ["batchId", "basis", "pickedUpAt", "recordedAt", "sourceAllocationId", "orderLineId", "quantity"]),
       returnReceipt: objectOf({
         batchId: stringSchema,
         returnedAt: stringSchema,
@@ -169,7 +173,8 @@ export const RENTAL_ORDER_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
       amount: numberSchema,
       sourceId: stringSchema,
       sourceVersion: stringSchema,
-      detail: stringSchema
+      detail: stringSchema,
+      originalOrderLineId: stringSchema
     } satisfies Record<keyof RentalQuoteChargeLine, SchemaObject>, ["code", "name", "type", "amount"]),
     description: "原追加费用事实。提前归还退款和订单变更差额按原记录保留金额正负号。"
   },

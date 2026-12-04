@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { CoreDataContractSchema, type CoreDataContract } from "@rental-os/core-contracts";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 
-export const RENTAL_DATA_VERSION = "0.1.6";
+export const RENTAL_DATA_VERSION = "0.1.16";
 // 原绑定仍记录 0.1.0；新表就绪由物理版本和完整迁移链核定。
 export const RENTAL_DATA_READABLE = { minInclusive: "0.1.0", maxExclusive: "0.2.0" } as const;
 /** 与本版数据计划一起发行；宿主从同一固定包取模型，不回读作者工作区。 */
@@ -49,6 +49,51 @@ export const RENTAL_DATA_MIGRATIONS = [{
   file: "prisma/migrations/20261129020000_rental_asset_operating_profiles/migration.sql",
   name: "20261129020000_rental_asset_operating_profiles",
   sha256: "2a3b12e21ed5341f32a4576a0c421896a18a0d02ed790737a0ac2a578c0ae3a6"
+}, {
+  id: "rental.20261129030000-asset-acquisitions",
+  file: "prisma/migrations/20261129030000_rental_asset_acquisitions/migration.sql",
+  name: "20261129030000_rental_asset_acquisitions",
+  sha256: "5ff20949dcca5dde22c14604b3416e3d2a3fe3213bec8611f649032e6449179c"
+}, {
+  id: "rental.20261201010000-operating-lots",
+  file: "prisma/migrations/20261201010000_rental_operating_lots/migration.sql",
+  name: "20261201010000_rental_operating_lots",
+  sha256: "b22bc9b52841a69302e64b9ce16efce2f313fc0bad5a7e463ff05af26063a7c1"
+}, {
+  id: "rental.20261201020000-fixed-compositions",
+  file: "prisma/migrations/20261201020000_rental_fixed_compositions/migration.sql",
+  name: "20261201020000_rental_fixed_compositions",
+  sha256: "ba9af6540bd2afc4d07f2b5bbf436d75a3a02d174e940b01e45daf7071cfc3c5"
+}, {
+  id: "rental.20261202010000-receipt-costs",
+  file: "prisma/migrations/20261202010000_rental_receipt_costs/migration.sql",
+  name: "20261202010000_rental_receipt_costs",
+  sha256: "81ce6a15c6b7d0a874205c015d9c73dac55732f0e9db9e77301d3c7859c9df49"
+}, {
+  id: "rental.20261202020000-work-order-costs",
+  file: "prisma/migrations/20261202020000_rental_work_order_costs/migration.sql",
+  name: "20261202020000_rental_work_order_costs",
+  sha256: "44fce7124a29ac4bf8b818a26aa397d56a3ae53bc3e84d57fb95df129416b962"
+}, {
+  id: "rental.20261203010000-confirmed-rent",
+  file: "prisma/migrations/20261203010000_rental_confirmed_rent/migration.sql",
+  name: "20261203010000_rental_confirmed_rent",
+  sha256: "b8695354b47b357d438f09029b2d78cede242104db6606d4a6d618507eedd951"
+}, {
+  id: "rental.20261203020000-rent-cash-reconciliation",
+  file: "prisma/migrations/20261203020000_rental_rent_cash_reconciliation/migration.sql",
+  name: "20261203020000_rental_rent_cash_reconciliation",
+  sha256: "e26bd701bb091b906df8117c714c991876ba5e453872825db8ec63cb9ee10f5b"
+}, {
+  id: "rental.20261203030000-exchange-rent-attributions",
+  file: "prisma/migrations/20261203030000_rental_exchange_rent_attributions/migration.sql",
+  name: "20261203030000_rental_exchange_rent_attributions",
+  sha256: "efac5f60dfa1dc6537aa62e6a161c62002b9e92285c331c4435bb815d3ff7e90"
+}, {
+  id: "rental.20261203040000-extension-rent-attributions",
+  file: "prisma/migrations/20261203040000_rental_extension_rent_attributions/migration.sql",
+  name: "20261203040000_rental_extension_rent_attributions",
+  sha256: "bed03c5fdfd013025f4d00dd093ad54d1b7a4ea55811d0570266641fe3364972"
 }] as const;
 
 export interface RentalMigrationArtifact {
