@@ -29,6 +29,6 @@ export const MULTIMODAL_HTTP = {
 export function createMultimodalHttpContribution() {
   return CoreHttpContributionSchema.parse({ coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
     routes: Object.entries(MULTIMODAL_HTTP).map(([id, route]) => { const [resource, action] = route.permission.split(":");
-      return { id, method: route.method, path: `/${route.path}`, audiences: ["operator"], permissions: [{ resource, action }],
+      return { id: id.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`), method: route.method, path: `/${route.path}`, audiences: ["operator"], permissions: [{ resource, action }],
         purpose: route.purpose, startsNewBusiness: route.startsNewBusiness }; }) });
 }
