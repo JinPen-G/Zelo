@@ -11,11 +11,18 @@ import type { QuoteRecord, ReviewerAssignments } from "./quotes";
 import { MysqlFleetRegistry } from "./registry-mysql";
 import { EquipmentIdSchema, EquipmentRecordSchema, equipmentCodeKey, type EquipmentQuery, type EquipmentRecord } from "./equipment";
 import { FleetGroupRecordSchema, fleetGroupIdentity, type FleetGroup, type FleetGroupKind } from "./groups";
+import { vehicleCidRecord, type VehicleCid } from "./cids";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
 type EquipmentRow = { id: string; kind: string; codeKey: string; status: string; revision: number | bigint; data: unknown };
 type GroupRow = Omit<FleetGroup, "revision"> & { revision: bigint | number };
+type CidRow = Omit<VehicleCid, "assignedAt" | "revision"> & { assignedAt: Date | null; revision: bigint | number };
+const cidProjection = sql`c.cid_key AS cidKey,c.cid,c.model_id AS modelId,c.group_name AS groupName,
+  c.customer,c.assigned_at AS assignedAt,c.case_number AS caseNumber,c.revision`;
+function cidRow(row: CidRow) {
+  return vehicleCidRecord({ ...row, assignedAt: row.assignedAt?.toISOString() ?? null, revision: Number(row.revision) });
+}
 const groupProjection = sql`group_key AS groupKey, group_type AS groupType, group_value AS groupValue,
   group_name AS groupName, group_position AS groupPosition, customer, sales, reserved_for AS reservedFor, reservation_id AS reservationId, revision`;
 function groupRow(row: GroupRow) {
@@ -133,6 +140,34 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
     const changed = await this.tx.$executeRaw`DELETE FROM core_fleet_intake_groups WHERE tenant_id=${this.tenantId}
       AND group_key=${group.groupKey} AND reserved_for=${group.reservedFor}
       AND reservation_id=${group.reservationId} AND revision=${group.revision}`;
+    if (changed !== 1) return conflict();
+  }
+  async cids(query: PageQuery) {
+    const where = sql`c.tenant_id=${this.tenantId} AND (LOCATE(${normalizeKey(query.search)},c.cid_key)>0
+      OR LOCATE(${query.search},c.group_name)>0 OR LOCATE(${query.search},c.customer)>0)`;
+    const rows = await this.tx.$queryRaw<CidRow[]>(sql`SELECT ${cidProjection},JSON_UNQUOTE(JSON_EXTRACT(e.data,'$.name')) AS model
+      FROM core_fleet_intake_cids c JOIN core_fleet_intake_equipment e ON e.tenant_id=c.tenant_id AND e.id=c.model_id AND e.kind='device'
+      WHERE ${where} ORDER BY c.cid_key LIMIT ${query.limit} OFFSET ${query.offset}`);
+    const total = await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_cids c WHERE ${where}`);
+    return { rows: rows.map(cidRow), total };
+  }
+  async cid(key: string) {
+    const rows = await this.tx.$queryRaw<CidRow[]>(sql`SELECT ${cidProjection},c.model FROM core_fleet_intake_cids c
+      WHERE c.tenant_id=${this.tenantId} AND c.cid_key=${key}`);
+    if (rows.length > 1) throw new Error("fleet_cid_not_unique");
+    return rows[0] ? cidRow(rows[0]) : null;
+  }
+  async putCid(input: VehicleCid, expected: number | null) {
+    const record = vehicleCidRecord(input);
+    if (record.revision !== (expected ?? 0) + 1) return conflict();
+    const at = record.assignedAt === null ? null : new Date(record.assignedAt);
+    const changed = expected === null ? await this.tx.$executeRaw`
+      INSERT INTO core_fleet_intake_cids (tenant_id,cid_key,cid,model_id,model,group_name,customer,assigned_at,case_number,revision)
+      VALUES (${this.tenantId},${record.cidKey},${record.cid},${record.modelId},${record.model},${record.groupName},
+        ${record.customer},${at},${record.caseNumber},${record.revision})`
+      : await this.tx.$executeRaw`UPDATE core_fleet_intake_cids
+        SET group_name=${record.groupName},customer=${record.customer},assigned_at=${at},case_number=${record.caseNumber},revision=${record.revision}
+        WHERE tenant_id=${this.tenantId} AND cid_key=${record.cidKey} AND model_id=${record.modelId} AND revision=${expected}`;
     if (changed !== 1) return conflict();
   }
   async plan(code: string): Promise<PlanRecord | null> {

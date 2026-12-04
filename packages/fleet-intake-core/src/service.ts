@@ -14,11 +14,13 @@ import { ContractSourceQuerySchema, contractWordSnapshot } from "./word-contract
 import { EquipmentQuerySchema, SaveEquipmentSchema, saveEquipmentRecord } from "./equipment";
 import { fleetGroupRecord, importedFleetGroups, ImportFleetGroupsSchema, nextFleetGroupValue,
   ReleaseFleetGroupSchema, ReserveFleetGroupSchema } from "./groups";
+import { ChangeVehicleCidSchema, changeCidAssignment, cidKey, ImportVehicleCidsSchema, vehicleCidRecord } from "./cids";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
   save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver",
-  save_equipment: "equipment:manage", import_groups: "group:import", reserve_group: "group:reserve", release_group: "group:reserve"
+  save_equipment: "equipment:manage", import_groups: "group:import", reserve_group: "group:reserve", release_group: "group:reserve",
+  import_cids: "cid:manage", change_cid: "cid:manage"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -143,6 +145,53 @@ export class FleetIntakeService {
       assertRevision(group.revision, parsed.groupRevision);
       await store.deleteGroupReservation(group);
       return { kind: "group", number: quote.number, groupKey: group.groupKey, revision: group.revision, released: true };
+    });
+  }
+
+  listCids(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "cid:read", false, store => store.cids(query));
+  }
+
+  listCidModels(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "cid:read", false, async store => {
+      const page = await store.equipment({ ...query, kind: "device" }, false);
+      return { total: page.total, rows: page.rows.map(({ id, name, code }) => ({ id, name, code })) };
+    });
+  }
+
+  importCids(principal: CorePrincipal, input: unknown) {
+    const parsed = ImportVehicleCidsSchema.parse(input);
+    return this.change(principal, "import_cids", parsed, async store => {
+      const model = await store.equipmentItem(parsed.modelId);
+      if (!model || model.kind !== "device") throw new FleetIntakeError("invalid", "請先選擇車機型號，再匯入 CID。");
+      const keys = new Set<string>();
+      const rows = parsed.rows.map(row => {
+        const key = cidKey(row.cid);
+        if (keys.has(key)) throw new FleetIntakeError("conflict", `Excel 第 ${row.line} 列的 CID「${row.cid}」重複。`);
+        keys.add(key);
+        return vehicleCidRecord({ cidKey: key, cid: row.cid, modelId: model.id, model: model.name,
+          groupName: null, customer: null, assignedAt: null, caseNumber: null, revision: 1 });
+      });
+      for (const [i, cid] of rows.entries()) {
+        if (await store.cid(cid.cidKey)) throw new FleetIntakeError("conflict", `Excel 第 ${parsed.rows[i].line} 列的 CID「${cid.cid}」已存在。`);
+      }
+      for (const cid of rows) await store.putCid(cid, null);
+      return { kind: "cid_import", count: rows.length };
+    });
+  }
+
+  changeCid(principal: CorePrincipal, input: unknown) {
+    const parsed = ChangeVehicleCidSchema.parse(input);
+    return this.change(principal, "change_cid", parsed, async (store, _access, now) => {
+      const previous = await store.cid(cidKey(parsed.cid));
+      if (!previous) throw new FleetIntakeError("not_found", "找不到 CID。");
+      assertRevision(previous.revision, parsed.expected);
+      const assignment = parsed.action === "assign" ? { groupName: parsed.groupName, customer: parsed.customer, caseNumber: null } : null;
+      const changed = changeCidAssignment(previous, assignment, now);
+      await store.putCid(changed, previous.revision);
+      return { kind: "cid", cid: changed.cid, revision: changed.revision };
     });
   }
 
