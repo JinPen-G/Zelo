@@ -1,0 +1,153 @@
+/** CRM触达账与原收据/版本/审计同事务。只读取原关系，不投递邮件、不修改联系同意。 */
+import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { CrmError, CrmMemberIdSchema } from "./contracts";
+import { MysqlCrmContactRepository } from "./contact-mysql";
+import { CrmContactPointSchema } from "./contact-point-contracts";
+import { normalizeCrmContactPoint, sameContactPointRelation } from "./contact-point-service";
+import { crmContactDestinationKey, readCrmContactDestinationHold } from "./contact-destination-mysql";
+import { CrmOutreachIntentSchema, CrmOutreachReceiptSchema, type CrmOutreachIntent, type CrmOutreachQuery } from "./outreach-contracts";
+import type { CrmOutreachAccess, CrmOutreachRequest, CrmOutreachExecution, CrmOutreachStore, CrmOutreachPoint, CrmStoredOutreachReceipt } from "./outreach-service";
+const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
+const flag = (value: unknown) => {
+  if (![true, false, 0, 1, 0n, 1n].includes(value as boolean | number | bigint)) throw new CrmError("state_conflict", "触达索引观察不完整");
+  return value === true || value === 1 || value === 1n;
+};
+type IntentRow = { id: string; customerId: string; contactId: string | null; pointId: string; ownerId: string; sourceKey: string;
+  contentHash: string; state: string; revision: bigint | number; createdAt: Date; expiresAt: Date; value: unknown };
+const columns = sql`id,customer_id AS customerId,contact_id AS contactId,point_id AS pointId,owner_id AS ownerId,source_key AS sourceKey,
+  content_hash AS contentHash,state,revision,created_at AS createdAt,expires_at AS expiresAt,value`;
+
+class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements CrmOutreachStore {
+  private readonly contacts: MysqlCrmContactRepository<Tx>;
+  constructor(private readonly tx: Tx, private readonly request: CrmOutreachRequest, private readonly access: CrmOutreachAccess,
+    private readonly audit: (value: CrmStoredOutreachReceipt) => Promise<void>) {
+    this.contacts = new MysqlCrmContactRepository(tx, access.tenantId, async () => { throw Error("Outreach cannot change contacts"); });
+  }
+  async context() {
+    const { customerId, contactId } = this.request.scope;
+    // 取消后合并仍保留原意图。旧ID只定位最终客户，当前本人/关系读权仍在最终对象重核。
+    const currentId = this.request.purpose === "original_receipt" ? await this.contacts.resolveCustomerId(customerId) : customerId;
+    const customer = currentId ? await this.contacts.customer(currentId, this.access.userId) : undefined;
+    if (!customer || customer.id !== currentId || customer.tenantId !== this.access.tenantId || customer.ownerId !== this.access.userId)
+      throw new CrmError("not_found", "客户不存在或不在当前本人触达范围");
+    const contact = contactId && customer.kind === "organization" ? (await this.contacts.contact(customer.id, contactId))?.relation : undefined;
+    if (contactId && !contact) throw new CrmError("not_found", "原企业联系人关系不可读");
+    return { customer, contact };
+  }
+  private relationKey() { return this.request.scope.contactId ? `contact:${this.request.scope.contactId}` : "customer"; }
+  private async readPoints(id?: string) {
+    const rows = await this.tx.$queryRaw<Array<{ id: string; contactId: string | null; normalized: string; destinationKey: string; active: unknown; revision: number | bigint; value: unknown }>>(sql`
+      SELECT id,contact_id AS contactId,normalized,destination_key AS destinationKey,active,revision,value FROM crm_contact_points
+      WHERE tenant_id=${this.access.tenantId} AND customer_id=${this.request.scope.customerId} AND relation_key=${this.relationKey()}
+        AND kind='email' ${id ? sql`AND id=${id}` : sql`AND active=TRUE`} ORDER BY BINARY id LIMIT ${id ? 1 : 101}`);
+    if (rows.length > 100) throw new CrmError("state_conflict", "邮箱联系点超过本次可核定范围，请先整理原关系");
+    return rows.map(row => {
+      const point = CrmContactPointSchema.parse(json(row.value));
+      if (!sameContactPointRelation(point, this.request.scope) || point.id !== row.id || point.kind !== "email" || point.contactId !== (row.contactId ?? undefined)
+        || point.revision !== Number(row.revision) || Boolean(point.retiredAt) === flag(row.active)
+        || normalizeCrmContactPoint(point.kind, point.value) !== row.normalized || crmContactDestinationKey(point.kind, row.normalized) !== row.destinationKey)
+        throw new CrmError("state_conflict", "联系点索引与原触达关系不一致");
+      return { point, normalized: row.normalized, destinationKey: row.destinationKey };
+    });
+  }
+  points() { return this.readPoints(); }
+  async point(id: string) { return (await this.readPoints(id))[0]; }
+  async decision(target: CrmOutreachPoint, purpose: CrmOutreachIntent["snapshot"]["purpose"]) {
+    const preference = target.point.preferences.find(value => value.channel === "email" && value.purpose === purpose);
+    const blocked = await readCrmContactDestinationHold(this.tx, { tenantId: this.access.tenantId, ...this.request.scope,
+      kind: "email", normalized: target.normalized, channel: "email", purpose, includeLeads: true });
+    return blocked || preference?.decision === "denied" ? "denied" as const
+      : preference?.decision === "allowed" && preference.scope === "relationship" ? "allowed" as const : "unknown" as const;
+  }
+  private decode(row: IntentRow) {
+    const value = CrmOutreachIntentSchema.parse(json(row.value)), snapshot = value.snapshot;
+    if (value.id !== row.id || value.ownerId !== this.access.userId || value.ownerId !== row.ownerId || value.sourceKey !== row.sourceKey
+      || !sameContactPointRelation(snapshot, this.request.scope) || snapshot.customerId !== row.customerId || snapshot.contactId !== (row.contactId ?? undefined)
+      || snapshot.pointId !== row.pointId || value.contentHash !== row.contentHash || value.contentHash !== requestFingerprint(snapshot)
+      || value.state !== row.state || value.revision !== Number(row.revision) || value.createdAt !== row.createdAt.toISOString() || snapshot.expiresAt !== row.expiresAt.toISOString()
+      || value.state === "pending_approval" && Boolean(value.approval || value.cancellation)
+      || value.state === "approved" && (!value.approval || value.cancellation || value.approval.at !== value.updatedAt)
+      || value.approval && (value.approval.contentHash !== value.contentHash || value.approval.actorId !== value.ownerId)
+      || value.state === "cancelled" && (!value.cancellation || value.cancellation.at !== value.updatedAt || value.cancellation.actorId !== value.ownerId)
+      || Date.parse(value.createdAt) > Date.parse(value.updatedAt) || Date.parse(value.snapshot.expiresAt) <= Date.parse(value.createdAt))
+      throw new CrmError("state_conflict", "原触达意图与固定内容索引不一致");
+    return value;
+  }
+  async list(query: CrmOutreachQuery) {
+    const rows = await this.tx.$queryRaw<IntentRow[]>(sql`SELECT ${columns} FROM crm_outreach_intents
+      WHERE tenant_id=${this.access.tenantId} AND customer_id=${this.request.scope.customerId} AND owner_id=${this.access.userId}
+        AND contact_id <=> ${this.request.scope.contactId ?? null} ${query.state ? sql`AND state=${query.state}` : empty}
+        ${query.before ? sql`AND (created_at<${new Date(query.before.createdAt)} OR created_at=${new Date(query.before.createdAt)} AND BINARY id<BINARY ${query.before.id})` : empty}
+      ORDER BY created_at DESC,BINARY id DESC LIMIT ${query.limit + 1}`);
+    return rows.map(row => this.decode(row));
+  }
+  async intent(id: string) {
+    const rows = await this.tx.$queryRaw<IntentRow[]>(sql`SELECT ${columns} FROM crm_outreach_intents
+      WHERE tenant_id=${this.access.tenantId} AND id=${id} AND customer_id=${this.request.scope.customerId}
+        AND owner_id=${this.access.userId} AND contact_id <=> ${this.request.scope.contactId ?? null} FOR UPDATE`);
+    return rows[0] && this.decode(rows[0]);
+  }
+  async insert(value: CrmOutreachIntent) {
+    if (this.request.action !== "prepare" || value.ownerId !== this.access.userId || !sameContactPointRelation(value.snapshot, this.request.scope)
+      || value.state !== "pending_approval" || value.revision !== 1 || value.approval || value.cancellation || value.contentHash !== requestFingerprint(value.snapshot))
+      throw new CrmError("denied", "触达创建不符合当前固定关系与动作");
+    const changed = await this.tx.$executeRaw`INSERT INTO crm_outreach_intents
+      (tenant_id,id,customer_id,contact_id,point_id,owner_id,source_key,content_hash,state,revision,created_at,expires_at,value)
+      VALUES (${this.access.tenantId},${value.id},${value.snapshot.customerId},${value.snapshot.contactId ?? null},${value.snapshot.pointId},${value.ownerId},${value.sourceKey},
+        ${value.contentHash},${value.state},${value.revision},${new Date(value.createdAt)},${new Date(value.snapshot.expiresAt)},${JSON.stringify(value)})`;
+    if (changed !== 1) throw new CrmError("state_conflict", "触达原意图未写入");
+    await this.version(value);
+  }
+  async update(previous: CrmOutreachIntent, value: CrmOutreachIntent) {
+    const expected = this.request.action === "approve" ? "approved" : "cancelled";
+    if (!["approve", "cancel"].includes(this.request.action) || previous.state === "cancelled" || this.request.action === "approve" && previous.state !== "pending_approval"
+      || value.id !== previous.id || value.ownerId !== this.access.userId || value.state !== expected || value.revision !== previous.revision + 1
+      || requestFingerprint([value.snapshot, value.contentHash, value.sourceKey, value.createdAt]) !== requestFingerprint([previous.snapshot, previous.contentHash, previous.sourceKey, previous.createdAt])
+      || this.request.action === "approve" && (value.approval?.actorId !== this.access.userId || value.approval.contentHash !== value.contentHash || value.cancellation)
+      || this.request.action === "cancel" && (value.cancellation?.actorId !== this.access.userId || requestFingerprint(value.approval ?? null) !== requestFingerprint(previous.approval ?? null)))
+      throw new CrmError("denied", "批准或取消不能改变原收件人、正文、来源和有效期");
+    const changed = await this.tx.$executeRaw`UPDATE crm_outreach_intents SET state=${value.state},revision=${value.revision},value=${JSON.stringify(value)}
+      WHERE tenant_id=${this.access.tenantId} AND id=${previous.id} AND customer_id=${this.request.scope.customerId} AND owner_id=${this.access.userId}
+        AND contact_id <=> ${this.request.scope.contactId ?? null} AND revision=${previous.revision} AND state=${previous.state} AND content_hash=${previous.contentHash}`;
+    if (changed !== 1) throw new CrmError("revision_conflict", "原触达意图已变化");
+    await this.version(value);
+  }
+  private async version(value: CrmOutreachIntent) {
+    const inserted = await this.tx.$executeRaw`INSERT INTO crm_outreach_versions (tenant_id,intent_id,revision,actor_id,at,value)
+      VALUES (${this.access.tenantId},${value.id},${value.revision},${this.access.userId},${new Date(value.updatedAt)},${JSON.stringify(value)})`;
+    if (inserted !== 1) throw new CrmError("state_conflict", "原触达版本未写入");
+  }
+  async receipt(id: string) {
+    const [row] = await this.tx.$queryRaw<Array<{ intentId: string; actorId: string; fingerprint: string; result: unknown }>>`SELECT intent_id AS intentId,
+      actor_id AS actorId,fingerprint,result FROM crm_outreach_operations WHERE tenant_id=${this.access.tenantId} AND operation_id=${id}`;
+    if (!row) return;
+    const result = CrmOutreachReceiptSchema.parse(json(row.result));
+    if (result.operationId !== id || result.intentId !== row.intentId) throw new CrmError("state_conflict", "原触达收据与原键不一致");
+    return { actorId: CrmMemberIdSchema.parse(row.actorId), fingerprint: row.fingerprint, result };
+  }
+  async saveReceipt(value: CrmStoredOutreachReceipt) {
+    const inserted = await this.tx.$executeRaw`INSERT INTO crm_outreach_operations (tenant_id,operation_id,intent_id,actor_id,fingerprint,result)
+      VALUES (${this.access.tenantId},${value.result.operationId},${value.result.intentId},${value.actorId},${value.fingerprint},${JSON.stringify(value.result)})`;
+    if (inserted !== 1) throw new CrmError("state_conflict", "触达原操作未写入");
+    await this.audit(value);
+  }
+}
+export function createMysqlCrmOutreachExecution<Tx extends CoreHostSqlTransaction>(input: {
+  database: CoreHostSqlClient<Tx>; authorize(tx: Tx, request: CrmOutreachRequest): Promise<CrmOutreachAccess>;
+  audit(tx: Tx, tenantId: string, value: CrmStoredOutreachReceipt): Promise<void>;
+}): CrmOutreachExecution {
+  return { run: (request, work) => input.database.$transaction(async tx => {
+    const access = await input.authorize(tx, request);
+    const result = await work(new MysqlCrmOutreachStore(tx, request, access, value => input.audit(tx, access.tenantId, value)), access);
+    await access.revalidate(); return result;
+  }, { isolationLevel: "ReadCommitted" }) };
+}
+/** 不释放联系资料的依赖观察；原客户锁由调用者持有，未取消意图不能随合并/归档丢失。 */
+export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string) {
+  const rows = await tx.$queryRaw<Array<{ pending: unknown }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents
+    WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND state IN ('pending_approval','approved')) AS pending`;
+  if (rows.length !== 1) throw new CrmError("state_conflict", "触达依赖观察不完整");
+  return flag(rows[0].pending);
+}

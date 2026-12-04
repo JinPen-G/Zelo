@@ -34,7 +34,7 @@ export const CrmCustomerMergeReferenceSchema = z.object({
 }).strict();
 export type CrmCustomerMergeReference = z.infer<typeof CrmCustomerMergeReferenceSchema>;
 export const CrmCustomerMergeBlockerSchema = z.enum([
-  "archived", "different_kind", "reference_access", "person_scope", "contact_collision", "visibility_expansion", "service_reference", "retained_reference", "write_access", "merged_record", "pending_upload"
+  "archived", "different_kind", "reference_access", "person_scope", "contact_collision", "visibility_expansion", "service_reference", "retained_reference", "write_access", "merged_record", "pending_upload", "pending_outreach"
 ]);
 export type CrmCustomerMergeBlocker = z.infer<typeof CrmCustomerMergeBlockerSchema>;
 export const CrmCustomerMergeConflictSchema = z.object({
@@ -44,7 +44,7 @@ export const CrmCustomerMergeConflictSchema = z.object({
 export const CrmCustomerMergeSnapshotSchema = z.object({
   source: CrmCustomerSchema, target: CrmCustomerSchema,
   references: z.array(CrmCustomerMergeReferenceSchema).max(CRM_CUSTOMER_MERGE_MAX_REFERENCES),
-  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6), blockers: z.array(CrmCustomerMergeBlockerSchema).max(11),
+  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6), blockers: z.array(CrmCustomerMergeBlockerSchema).max(12),
   partyObservation: hash, observationHash: hash, authorization: hash
 }).strict();
 export type CrmCustomerMergeSnapshot = z.infer<typeof CrmCustomerMergeSnapshotSchema>;
@@ -55,7 +55,7 @@ export const CrmCustomerMergePreviewSchema = z.object({
   source: CrmCustomerSchema.optional(), target: CrmCustomerSchema.optional(),
   reason: z.string().trim().min(1).max(240).optional(),
   references: z.array(CrmCustomerMergeReferenceSchema.omit({ contentHash: true })).max(CRM_CUSTOMER_MERGE_MAX_REFERENCES).optional(),
-  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6).optional(), blockers: z.array(CrmCustomerMergeBlockerSchema).max(11).optional(),
+  conflicts: z.array(CrmCustomerMergeConflictSchema).max(6).optional(), blockers: z.array(CrmCustomerMergeBlockerSchema).max(12).optional(),
   preferenceConflicts: z.array(CrmCustomerMergePreferenceConflictSchema).max(3000).optional()
 }).strict();
 export type CrmCustomerMergePreview = z.infer<typeof CrmCustomerMergePreviewSchema>;

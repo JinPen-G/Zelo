@@ -10,6 +10,7 @@ import { CRM_CUSTOMER_MERGE_MAX_REFERENCES, CRM_CUSTOMER_MERGE_PREVIEW_AGE_MS, C
 import type { CrmCustomerMergeAccess } from "./customer-merge-platform";
 import { crmCustomerOriginIds, resolveCrmCustomerId } from "./customer-merge-location";
 import { readCrmMergePointConflicts } from "./customer-merge-commit-mysql";
+import { hasCrmPendingOutreach } from "./outreach-mysql";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const yes = (value: boolean | number | bigint) => value === true || value === 1 || value === 1n;
@@ -146,6 +147,8 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
     if (source.mergedIntoId || target.mergedIntoId) blockers.push("merged_record");
     // 原客户上传会话的冻结 businessId 不迁移。先完成或沿原文件流程终结在途上传，再提交合并。
     if (!postMerge && this.pendingCustomerUploads && await this.pendingCustomerUploads(this.tx, tenant, sourceOrigins)) blockers.push("pending_upload");
+    if (!postMerge && access.outreachIntentsAvailable && (await hasCrmPendingOutreach(this.tx, tenant, sourceId)
+      || await hasCrmPendingOutreach(this.tx, tenant, targetId))) blockers.push("pending_outreach");
     if (references.some(ref => ref.customerId === sourceId && (
       ref.recordType === "contact" && !access.writeContacts || ref.recordType === "contact-point" && !access.writePoints
       || ref.recordType === "opportunity" && !access.writeOpportunities || ref.recordType === "activity" && !ref.parentId && !access.writeActivities

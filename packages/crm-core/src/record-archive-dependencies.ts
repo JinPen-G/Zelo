@@ -4,6 +4,7 @@ import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { CrmError, CrmIdSchema } from "./contracts";
 import { crmCustomerOriginIds } from "./customer-merge-location";
+import { hasCrmPendingOutreach } from "./outreach-mysql";
 
 export type CrmPendingRecordUpload = { objectType: string; objectId: string | null };
 export type CrmPendingRecordUploads<Tx> = (tx: Tx, tenantId: string) => Promise<CrmPendingRecordUpload[]>;
@@ -42,8 +43,10 @@ async function requireNoUploads<Tx extends CoreHostSqlTransaction>(tx: Tx, tenan
 }
 
 export async function requireCrmCustomerArchiveDependencies<Tx extends CoreHostSqlTransaction>(tx: Tx, tenantId: string,
-  customerId: string, now: Date, uploads?: CrmPendingRecordUploads<Tx>) {
+  customerId: string, now: Date, uploads?: CrmPendingRecordUploads<Tx>, outreachIntentsAvailable = false) {
   const origins = await crmCustomerOriginIds(tx, tenantId, customerId);
+  if (outreachIntentsAvailable && await hasCrmPendingOutreach(tx, tenantId, customerId))
+    throw new CrmError("state_conflict", "客户还有待审核或已批准的触达意图，请先取消原意图再归档");
   const [row] = await tx.$queryRaw<Array<{ openOpportunity: unknown; pendingTask: unknown; conversion: unknown; merge: unknown; pendingWrite: unknown }>>(sql`SELECT
     EXISTS(SELECT 1 FROM crm_opportunities WHERE tenant_id=${tenantId} AND customer_id=${customerId}
       AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(value,'$.status')),'') NOT IN ('won','lost')) AS openOpportunity,

@@ -20,6 +20,9 @@ import { createCrmCustomerAccessService, type CrmCustomerAccessService } from ".
 import { CrmContactService } from "./contact-service";
 import { CrmContactPointService } from "./contact-point-service";
 import { createMysqlCrmContactPointExecution } from "./contact-point-mysql";
+import { CrmOutreachService } from "./outreach-service";
+import { createMysqlCrmOutreachExecution } from "./outreach-mysql";
+import { createCrmOutreachAuthority } from "./outreach-platform";
 import { createMysqlCrmContactExecution } from "./contact-mysql";
 import { createCrmCustomerAuthority } from "./customer-platform";
 import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
@@ -77,6 +80,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   automation?: ReturnType<typeof createCrmAutomation<Tx>>;
   automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
   automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
+  outreach: CrmOutreachService;
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -364,7 +368,13 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  const outreach = new CrmOutreachService(createMysqlCrmOutreachExecution({ database: input.database,
+    ...createCrmOutreachAuthority({ principals, access }),
+    audit: (tx, tenantId, { actorId, fingerprint, result }) => input.audit.recordCoreBusinessReceipt(tx, {
+      tenantId, userId: actorId, coreId: CRM_CORE_ID, targetType: "crm-outreach", targetId: result.intentId,
+      operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
+    }) }));
+  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

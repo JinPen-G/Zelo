@@ -32,6 +32,7 @@ import type { CrmCustomerMergeApplication } from "./customer-merge-service";
 import { CrmCustomerArchiveService } from "./customer-archive-service";
 import { CrmAutomationRulesService } from "./automation-rule-service";
 import { CrmAutomationExecutionService } from "./automation-execution-service";
+import { CrmOutreachService } from "./outreach-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -54,6 +55,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   customerArchives?: CrmCustomerArchiveService;
   automationRules?: Pick<CrmAutomationRulesService<never>, "read" | "preview" | "save" | "publish" | "disable" | "receipt">;
   automationExecutions?: Pick<CrmAutomationExecutionService<never>, "query" | "read" | "control" | "receipt">;
+  outreach?: CrmOutreachService;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -97,7 +99,43 @@ export class CrmController {
     @Inject(mergeToken) private readonly customerMerges: CrmCustomerMergeApplication | null = null,
     @Inject(CrmCustomerArchiveService) private readonly customerArchives: CrmCustomerArchiveService | null = null,
     @Inject(CrmAutomationRulesService) private readonly automationRules: CrmHttpApplication["automationRules"] | null = null,
-    @Inject(CrmAutomationExecutionService) private readonly automationExecutions: CrmHttpApplication["automationExecutions"] | null = null) {}
+    @Inject(CrmAutomationExecutionService) private readonly automationExecutions: CrmHttpApplication["automationExecutions"] | null = null,
+    @Inject(CrmOutreachService) private readonly outreach: CrmOutreachService | null = null) {}
+  private outreachRuntime() {
+    if (!this.outreach) throw new ServiceUnavailableException("当前宿主尚未接入CRM触达意图"); return this.outreach;
+  }
+  @Post(CRM_HTTP.outreachOptions.path) @HttpCode(200)
+  outreachOptions(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachRuntime().options(who, CRM_HTTP.outreachOptions.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.outreachQuery.path) @HttpCode(200)
+  outreachQuery(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachRuntime().query(who, CRM_HTTP.outreachQuery.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.outreachPrepare.path) @HttpCode(200)
+  outreachPrepare(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachRuntime().prepare(who, CRM_HTTP.outreachPrepare.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.outreachRead.path) @HttpCode(200)
+  outreachRead(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.outreachRead.params.parse(params);
+    return this.invoke(who => this.outreachRuntime().read(who, value.customerId, value.intentId, body));
+  }
+  @Post(CRM_HTTP.outreachApprove.path) @HttpCode(200)
+  outreachApprove(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.outreachApprove.params.parse(params);
+    return this.invoke(who => this.outreachRuntime().decide(who, value.customerId, value.intentId, "approve", body));
+  }
+  @Post(CRM_HTTP.outreachCancel.path) @HttpCode(200)
+  outreachCancel(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.outreachCancel.params.parse(params);
+    return this.invoke(who => this.outreachRuntime().decide(who, value.customerId, value.intentId, "cancel", body));
+  }
+  @Post(CRM_HTTP.outreachReceipt.path) @HttpCode(200)
+  outreachReceipt(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.outreachReceipt.params.parse(params);
+    return this.invoke(who => this.outreachRuntime().receipt(who, value.customerId, value.operationId, body));
+  }
   private automationExecutionRuntime() {
     if (!this.automationExecutions) throw new ServiceUnavailableException("当前宿主尚未接入CRM原执行视图"); return this.automationExecutions;
   }
@@ -1020,7 +1058,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"]): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -1038,7 +1076,8 @@ export class CrmHttpModule {
       { provide: importToken, useValue: imports ?? null }, { provide: exportToken, useValue: exports ?? null }, { provide: mergeToken, useValue: customerMerges ?? null },
       { provide: CrmCustomerArchiveService, useValue: customerArchives ?? null },
       { provide: CrmAutomationRulesService, useValue: automationRules ?? null },
-      { provide: CrmAutomationExecutionService, useValue: automationExecutions ?? null }
+      { provide: CrmAutomationExecutionService, useValue: automationExecutions ?? null },
+      { provide: CrmOutreachService, useValue: outreach ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -1067,6 +1106,7 @@ export class CrmHttpModule {
       { provide: CrmCustomerArchiveService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.customerArchives ?? null },
       { provide: CrmAutomationRulesService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.automationRules ?? null },
       { provide: CrmAutomationExecutionService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.automationExecutions ?? null },
+      { provide: CrmOutreachService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreach ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

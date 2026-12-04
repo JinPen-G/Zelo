@@ -25,7 +25,8 @@ const blockerText: Record<CrmCustomerMergeBlocker, [string, string]> = {
   retained_reference: ["当前版本尚未提供原转化或交接记录的合并读取", "This version cannot read original conversions or handoffs after a merge"],
   write_access: ["缺少迁移当前业务引用的操作权", "Permission to move current business references is missing"],
   merged_record: ["已并入记录不能再次作为合并输入", "An already merged record cannot be a merge input"],
-  pending_upload: ["并入客户还有未完成上传，请先核对原文件会话", "Reconcile pending uploads on the source customer first"]
+  pending_upload: ["并入客户还有未完成上传，请先核对原文件会话", "Reconcile pending uploads on the source customer first"],
+  pending_outreach: ["客户还有待审核或已批准的触达意图，请先取消原意图", "Cancel pending or approved outreach intents before merging"]
 };
 const fields = { name: ["名称", "Name"], sourceId: ["来源", "Source"], lifecycle: ["经营阶段", "Lifecycle"], region: ["地区", "Region"],
   industry: ["行业", "Industry"], tags: ["标签", "Tags"] } as const;

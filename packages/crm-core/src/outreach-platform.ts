@@ -1,0 +1,39 @@
+/** 触达的每次准备/批准核原会话、显式动作权、CRM成员及绑定；读原收据不恢复外发资格。 */
+import { isCoreVersionSupported, MemberCoreAssignmentSchema } from "@rental-os/core-contracts";
+import type { PlatformCoreAccess, PlatformCoreTransaction } from "@rental-os/platform-core-host";
+import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
+import type { CrmOutreachAccess, CrmOutreachRequest } from "./outreach-service";
+
+export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(input: { principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx> }) {
+  return { async authorize(tx: Tx, request: CrmOutreachRequest): Promise<CrmOutreachAccess> {
+    if (request.principal.audience !== "operator" || !["read", "prepare", "approve", "cancel"].includes(request.action)
+      || !["business", "original_receipt"].includes(request.purpose) || request.purpose === "original_receipt" && request.action !== "read")
+      throw new CrmError("denied", "触达用途与当前正式动作不符");
+    const identity = await input.principals.lock(tx, request.principal, request.principal.tenantId);
+    const observe = async () => {
+      const user = await identity.revalidate(), required = ["crm:customer:read", "crm:contact-point:read", ...(request.scope.contactId ? ["crm:contact:read"] : [])];
+      const explicit = ["crm:outreach:read", ...(request.action === "read" ? [] : [`crm:outreach:${request.action}`])];
+      if (user.isSaasAdmin || !["own", "all"].includes(user.dataScope) || required.some(code => !hasEffectivePermission(user.permissions, code))
+        || explicit.some(code => !user.permissions.includes(code))) throw new CrmError("denied", "当前账号缺少显式触达权限或本人联系关系读取权");
+      if (request.purpose === "business") {
+        await input.access.requireMember(tx, user, CRM_CORE_ID); await input.access.requireBusinessAdmission(tx, CRM_CORE_ID);
+      } else {
+        const rows = await tx.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`SELECT state,revision,operation_id AS operationId
+          FROM platform_member_core_assignments WHERE tenant_id=${user.tenantId} AND core_id=${CRM_CORE_ID} AND user_id=${user.id} FOR UPDATE`;
+        const member = rows[0] && MemberCoreAssignmentSchema.parse({ ...rows[0], revision: Number(rows[0].revision), tenantId: user.tenantId, coreId: CRM_CORE_ID, userId: user.id });
+        if (rows.length !== 1 || member?.state !== "assigned") throw new CrmError("denied", "当前CRM成员无法核对原触达记录");
+      }
+      const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
+      if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.37" }))
+        throw new CrmError("denied", "当前CRM数据未提供触达意图与批准记录");
+      return { user, signature: requestFingerprint([user.id, user.tenantId, user.dataScope, required, explicit, binding]) };
+    };
+    const initial = await observe();
+    return { tenantId: initial.user.tenantId, userId: initial.user.id, revalidate: async () => {
+      if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "触达释放或提交前的当前授权已变化");
+    } };
+  } };
+}
