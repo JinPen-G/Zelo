@@ -1,4 +1,4 @@
-/** 扫描产生候选键。写入前重新锁原接收人、主关联及待办，不从扫描结果获得执行资格。 */
+/** 本人任务及提醒沿当前主体读取；生成前重锁原接收人、主关联及待办，扫描结果不授予执行资格。 */
 import { randomUUID } from "node:crypto";
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";

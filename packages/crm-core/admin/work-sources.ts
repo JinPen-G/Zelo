@@ -1,4 +1,4 @@
-/** 共享搜索调用CRM原客户查询，不扩大成员/负责人范围，也不根据名字连接其他Core对象。 */
+/** 工作台只读CRM原本人待办和客户查询，不扩大成员/负责人范围，不按名字连接其他Core对象。 */
 import type { CoreWorkSource, CoreWorkItem } from "@rental-os/platform-admin/core";
 import { CRM_CORE_ID, CrmCustomerPageSchema, CrmPendingTaskPageSchema, CrmPendingTaskQuerySchema } from "@rental-os/crm-core/contracts";
 

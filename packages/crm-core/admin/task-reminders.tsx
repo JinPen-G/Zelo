@@ -1,4 +1,4 @@
-/** 本人已生成的站内提醒。已读按原提醒编号提交，由服务端核准后刷新。 */
+/** 本人未完待办与已生成提醒分别读取；处理进入原业务页，已读按原提醒编号保存。 */
 import { useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { resolveCorePageLocation, type CoreAdminContribution, type CorePageLocation } from "@rental-os/core-contracts";
