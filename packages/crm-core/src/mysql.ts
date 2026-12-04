@@ -326,7 +326,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     importExecutions: number | bigint; importExecutionRows: number | bigint; importControls: number | bigint; importAttempts: number | bigint; importRevisions: number | bigint;
     unfinishedImports: number | bigint; unknownImportRows: number | bigint;
     exportJobs: number | bigint; exportOperations: number | bigint; unfinishedExports: number | bigint; unknownExports: number | bigint;
-    mergePreviews: number | bigint; mergeOperations: number | bigint; mergeResults: number | bigint; mergePointMappings: number | bigint }>>(sql`
+    mergePreviews: number | bigint; mergeOperations: number | bigint; mergeResults: number | bigint; mergePointMappings: number | bigint; customerArchives: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
       (SELECT COUNT(*) FROM crm_followup_tasks ${where}) AS tasks,
@@ -388,7 +388,8 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_customer_merge_previews ${where}) AS mergePreviews,
       (SELECT COUNT(*) FROM crm_customer_merge_operations ${where}) AS mergeOperations,
       (SELECT COUNT(*) FROM crm_customer_merge_results ${where}) AS mergeResults,
-      (SELECT COUNT(*) FROM crm_customer_merge_point_mappings ${where}) AS mergePointMappings`);
+      (SELECT COUNT(*) FROM crm_customer_merge_point_mappings ${where}) AS mergePointMappings,
+      (SELECT COUNT(*) FROM crm_customer_archive_events ${where}) AS customerArchives`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
   if (Object.values(business[0]).some(count => count > 0))
     blockers.push({ kind: "history", code: "crm_business_retained", message: "存在客户、联系人关系或服务跟进的原数据，须保留受权读取实现" });

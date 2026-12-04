@@ -55,6 +55,10 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     pendingCustomerUploads: async (tx, tenantId, customerIds) => Boolean(customerIds.length && await tx.fileAsset.findFirst({
       where: { tenantId, businessModule: "crm", businessType: "customer", businessId: { in: customerIds }, status: "pending_upload" }, select: { id: true }
     })),
+    pendingRecordUploads: async (tx, tenantId) => (await tx.fileAsset.findMany({
+      where: { tenantId, businessModule: "crm", status: "pending_upload" },
+      select: { businessType: true, businessId: true }, orderBy: { id: "asc" }, take: 501
+    })).map(asset => ({ objectType: asset.businessType, objectId: asset.businessId })),
     deployment: {
       requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
       requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)

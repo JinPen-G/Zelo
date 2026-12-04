@@ -65,6 +65,9 @@ import { createCrmExportAuthority } from "./export-platform";
 import { CrmCustomerMergeService } from "./customer-merge-service";
 import { createCrmCustomerMergeAuthority } from "./customer-merge-platform";
 import { resolveCrmCustomerId } from "./customer-merge-location";
+import { CrmCustomerArchiveService } from "./customer-archive-service";
+import { createMysqlCrmCustomerArchiveExecution } from "./customer-archive-mysql";
+import type { CrmPendingRecordUploads } from "./record-archive-dependencies";
 export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
@@ -78,6 +81,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   importExecution: CrmImportExecutionService<Tx>;
   exportJobs: CrmExportService<Tx>;
   customerMerges: CrmCustomerMergeService<Tx>;
+  customerArchives: CrmCustomerArchiveService;
   opportunities: CrmOpportunityService;
   manualActivities: CrmManualActivityService;
   customerTasks: CrmCustomerTaskService;
@@ -114,6 +118,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   attachmentAssets?: (transaction: Tx) => CrmFileAssetReader;
   /** 宿主通过公共文件模型观察原客户在途上传；不迁移或重建文件会话。缺参加者禁止合并提交。 */
   pendingCustomerUploads?: (transaction: Tx, tenantId: string, customerIds: string[]) => Promise<boolean>;
+  /** 公共文件模型提供最多501条原在途主关联；归档沿CRM真实关系检查，不读签名或提供者。 */
+  pendingRecordUploads?: CrmPendingRecordUploads<Tx>;
   timelineParticipants?: Parameters<typeof createCrmTimelineAuthority<Tx>>[0]["participants"];
   reminderWorkerConfigured?: boolean;
 }): CrmPlatformHost<Tx> {
@@ -241,7 +247,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const duplicates = new CrmDuplicateService(createMysqlCrmDuplicateExecution(input.database,
     createCrmDuplicateAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize })));
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
-    access, audit: input.audit, authorize: leadAuthority.authorize,
+    access, audit: input.audit, authorize: leadAuthority.authorize, pendingRecordUploads: input.pendingRecordUploads,
     conversion: (tx, request, leadAccess) => createMysqlCrmLeadConversionParticipant(tx, request, {
       access: leadAccess, customerAuthority, leadAuthority, audit: input.audit, attachmentAssets: input.attachmentAssets }) });
   const leads = new CrmLeadService(leadExecution);
@@ -262,6 +268,12 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       principal: request.principal, action: request.action, purpose: request.purpose, mutation: request.action !== "read"
     }, "activity", request.scope.objectType === "opportunity" ? ["crm:opportunity:read"] : []) }));
   const customers = new CrmCustomerService(createMysqlCrmCustomerExecution(input.database, customerAuthority));
+  const customerArchives = new CrmCustomerArchiveService(createMysqlCrmCustomerArchiveExecution({
+    database: input.database, users: input.users, access, pendingRecordUploads: input.pendingRecordUploads,
+    authorize: (tx, request) => customerAuthority.authorize(tx, { principal: request.principal,
+      action: request.action === "history" ? "read" : "update", mutation: request.action !== "history", purpose: request.purpose, customerArchive: request.action }),
+    audit: customerAuthority.audit
+  }));
   const customerTasks = new CrmCustomerTaskService(createMysqlCrmCustomerTaskExecution({ database: input.database, audit: input.audit,
     authorize: (tx, request) => customerAuthority.authorize(tx, {
       principal: request.principal, action: request.action === "process" ? "update" : request.action,
@@ -339,7 +351,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, opportunities, manualActivities, customerTasks, customerHistory,
+  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

@@ -16,6 +16,8 @@ export interface CrmCustomerAccess extends CrmAccess {
   readonly leadContactPoints?: boolean;
   readonly leadRecordsAvailable?: boolean;
   readonly customerMergesAvailable?: boolean;
+  readonly customerArchivesAvailable?: boolean;
+  readonly archiveTenant?: boolean;
 }
 export interface CrmStoredCustomerReceipt extends CrmCustomerReceipt { tenantId: string; actorId: string; fingerprint: string }
 export interface CrmCustomerRepository {
@@ -42,6 +44,7 @@ export interface CrmCustomerExecutionRequest {
   taskReminderInbox?: boolean;
   activityAttachment?: boolean;
   customerHandoff?: boolean;
+  customerArchive?: "archive" | "unarchive" | "history";
   leadRecordHistory?: boolean;
 }
 export interface CrmCustomerExecution {

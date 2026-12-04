@@ -13,7 +13,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
   return { async authorize(tx: Tx, request: CrmLeadRequest): Promise<CrmLeadAccess & { revalidate(): Promise<void> }> {
     if (request.principal.audience !== "operator" || request.purpose === "original_receipt" && request.action !== "read")
       throw new CrmError("denied", "线索动作与原身份或收据用途不一致");
-    const actions = ["read", "create", "update", "follow", "invalidate", "restore", "assign", "return-pool", "pool-read", "claim", "convert", "correct", "handoff-history"];
+    const actions = ["read", "create", "update", "follow", "invalidate", "restore", "assign", "return-pool", "pool-read", "claim", "convert", "correct", "handoff-history", "archive", "unarchive"];
     if (!actions.includes(request.action) || !["business", "original_receipt"].includes(request.purpose))
       throw new CrmError("denied", "线索动作未登记");
     if (request.contactPoint && (!["read", "create", "update"].includes(request.contactPoint.action)
@@ -55,6 +55,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
           && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.25" })),
         leadHistoryHandoffAvailable: Boolean(explicit(user, "handoff-history") && binding
           && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.26" })),
+        leadArchivesAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" })),
+        archiveTenant: readTenant && explicit(user, "archive-tenant"),
         readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read"),
         leadRecordActivities: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" })
           && hasEffectivePermission(user.permissions, "crm:activity:read")),
@@ -75,7 +77,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       if (request.activity && !["read", request.activity.action].every(action => hasEffectivePermission(user.permissions, `crm:activity:${action}`))) return false;
       if (request.attachment && !["read", request.attachment.action].every(action => hasEffectivePermission(user.permissions, `crm:attachment:${action}`))) return false;
       if (request.recordHandoff && !explicit(user, "handoff-records")) return false;
-      if (["assign", "claim", "pool-read", "return-pool", "correct", "handoff-history"].includes(request.action) && !explicit(user, request.action)) return false;
+      if (["assign", "claim", "pool-read", "return-pool", "correct", "handoff-history", "archive", "unarchive"].includes(request.action) && !explicit(user, request.action)) return false;
       if (!effective(user, request.action) || request.action === "restore" && !explicit(user, "assign")) return false;
       return request.action !== "claim" || flags(user).claim;
     };
@@ -106,6 +108,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       binding = current;
       if (request.recordHandoff && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" }))
         throw new CrmError("denied", "当前绑定尚未提供记录交接");
+      if (["archive", "unarchive"].includes(request.action) && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" }))
+        throw new CrmError("denied", "当前绑定尚未提供原记录归档与恢复");
       const final = await lease.revalidate();
       if (final.isSaasAdmin || final.dataScope !== user.dataScope || !permissions(final)) throw new CrmError("denied", "线索授权已变化");
       return flags(final);

@@ -39,8 +39,9 @@ class MysqlOpportunityUnit implements CrmOpportunityUnit {
     private readonly audit: (receipt: CrmStoredOpportunityReceipt) => Promise<void>) {}
 
   private get customerId() { return this.customer.id; }
-  get canCreate() { return this.customer.ownerId === this.ownerId; }
-  get relationshipScope(): "customer" | "opportunity" { return this.canCreate ? "customer" : "opportunity"; }
+  get canCreate() { return this.customer.ownerId === this.ownerId && !this.customer.archived; }
+  get customerArchived() { return this.customer.archived; }
+  get relationshipScope(): "customer" | "opportunity" { return this.customer.ownerId === this.ownerId ? "customer" : "opportunity"; }
   acceptsOriginalCustomer(id: string) { return isCrmCustomerOrigin(this.tx, this.tenantId, id, this.customerId); }
 
   private settingsStore() {
@@ -74,11 +75,12 @@ class MysqlOpportunityUnit implements CrmOpportunityUnit {
     this.projection = await readCrmOpportunityCustomerProjection(this.tx, this.tenantId, this.ownerId, this.customer, id);
     return this.decode(rows[0]);
   }
-  async list(after: string | undefined, limit: number) {
+  async list(after: string | undefined, limit: number, includeArchived = false) {
     const rows = await this.tx.$queryRaw<ValueRow[]>(sql`
       SELECT o.id,o.revision,o.pipeline_version AS pipelineVersion,o.value FROM crm_opportunities o
       JOIN crm_customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
       WHERE o.tenant_id=${this.tenantId} AND o.customer_id=${this.customerId} AND o.owner_id=${this.ownerId}
+      ${includeArchived ? empty : sql`AND c.archived=FALSE`}
       AND ${crmOpportunityCustomerPredicate(this.ownerId, this.customer.ownerId !== this.ownerId)}
       ${after !== undefined ? sql`AND o.id>${after}` : empty} ORDER BY o.id LIMIT ${limit}`);
     return rows.map(row => this.decode(row));

@@ -12,6 +12,8 @@
 - [vite.config.ts](vite.config.ts)：读取显式部署锁，经 `requireCorePackagePin` 核对实际安装标准包的身份、版本、源码来源及完整摘要，再把清单交给前端。默认只接受单 `crm`；显式 `rental-collaboration` 模式接受固定 Rental＋CRM 双 Core，仍拒绝未接入的数据能力。同时确认 npm 的后台正式出口就是清单声明入口。
 - [CRM 页面](../../packages/crm-core/admin/index.tsx)：登记首次绑定、日常设置与业务页面；各动作沿原操作核对。公共页面接入和会话约束见[平台 SDK](https://github.com/JinPen-G/Zelo/blob/bfaa1bfe752ec2e0f10ad4a0086251dae751d524/packages/platform-admin/src/core/README.md)。
 
+客户详情和线索详情提供[归档与恢复](../../packages/crm-core/README.md#客户与线索归档恢复)。列表可显式包含归档记录，恢复核原状态及当前负责人资格；专门动作、在途依赖和数据版本由服务端决定。确认与原操作核对继续使用底座组件及同一会话，候选页面不代表已安装版本。
+
 ## 构建与运行
 
 先按 [CRM API](../crm-api/README.md) 准备同一标准包、部署锁及实际数据库和授权。npm 解析的 `@rental-os/crm-core` 必须是该固定完整包，含 `core.manifest.json`、编译产物、后台入口、资料及迁移；只构建源码或仅有相同版本号不满足完整包校验。不要覆盖正在使用的源码目录来补齐包材料。

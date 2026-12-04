@@ -29,6 +29,7 @@ import type { CrmAttachmentRuntime } from "./attachment-runtime";
 import type { CrmImportRuntime } from "./import-runtime";
 import type { CrmExportRuntime } from "./export-runtime";
 import type { CrmCustomerMergeApplication } from "./customer-merge-service";
+import { CrmCustomerArchiveService } from "./customer-archive-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -48,6 +49,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   imports?: CrmImportRuntime;
   exports?: CrmExportRuntime;
   customerMerges?: CrmCustomerMergeApplication;
+  customerArchives?: CrmCustomerArchiveService;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -88,7 +90,27 @@ export class CrmController {
     @Inject(CrmDuplicateService) private readonly duplicates: CrmDuplicateService | null = null,
     @Inject(importToken) private readonly imports: CrmImportRuntime | null = null,
     @Inject(exportToken) private readonly exports: CrmExportRuntime | null = null,
-    @Inject(mergeToken) private readonly customerMerges: CrmCustomerMergeApplication | null = null) {}
+    @Inject(mergeToken) private readonly customerMerges: CrmCustomerMergeApplication | null = null,
+    @Inject(CrmCustomerArchiveService) private readonly customerArchives: CrmCustomerArchiveService | null = null) {}
+  private archiveRuntime() {
+    if (!this.customerArchives) throw new ServiceUnavailableException("当前宿主尚未装配客户归档与恢复"); return this.customerArchives;
+  }
+  @Post(CRM_HTTP.customerArchive.path) @HttpCode(200)
+  customerArchive(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.archiveRuntime().archive(who, CRM_HTTP.customerArchive.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.customerUnarchive.path) @HttpCode(200)
+  customerUnarchive(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.archiveRuntime().unarchive(who, CRM_HTTP.customerUnarchive.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.customerArchiveHistory.path) @HttpCode(200)
+  customerArchiveHistory(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.archiveRuntime().history(who, CRM_HTTP.customerArchiveHistory.params.parse(params).customerId, body));
+  }
+  @Get(CRM_HTTP.customerArchiveReceipt.path)
+  customerArchiveReceipt(@Param() params: unknown) {
+    return this.invoke(who => this.archiveRuntime().receipt(who, CRM_HTTP.customerArchiveReceipt.params.parse(params).operationId));
+  }
   private mergeRuntime() {
     if (!this.customerMerges) throw new ServiceUnavailableException("当前宿主尚未装配 CRM 合并预览"); return this.customerMerges;
   }
@@ -395,6 +417,18 @@ export class CrmController {
   @Post(CRM_HTTP.leadRestore.path) @HttpCode(200)
   leadRestore(@Param() params: unknown, @Body() body: unknown) {
     return this.invoke(who => this.leadRuntime().restore(who, CRM_HTTP.leadRestore.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadArchive.path) @HttpCode(200)
+  leadArchive(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadRuntime().archive(who, CRM_HTTP.leadArchive.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadUnarchive.path) @HttpCode(200)
+  leadUnarchive(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadRuntime().unarchive(who, CRM_HTTP.leadUnarchive.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadArchiveCandidates.path) @HttpCode(200)
+  leadArchiveCandidates(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadRuntime().archiveCandidates(who, CRM_HTTP.leadArchiveCandidates.params.parse(params).leadId, body));
   }
   @Post(CRM_HTTP.leadCorrection.path) @HttpCode(200)
   leadCorrection(@Param() params: unknown, @Body() body: unknown) {
@@ -942,7 +976,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -957,7 +991,8 @@ export class CrmHttpModule {
       { provide: CrmLeadContactPointService, useValue: leadContactPoints ?? null },
       { provide: CrmLeadConversionService, useValue: leadConversion ?? null }, { provide: CrmLeadTaskService, useValue: leadTasks ?? null },
       { provide: CrmLeadRecordHistoryService, useValue: leadRecordHistory ?? null }, { provide: CrmDuplicateService, useValue: duplicates ?? null },
-      { provide: importToken, useValue: imports ?? null }, { provide: exportToken, useValue: exports ?? null }, { provide: mergeToken, useValue: customerMerges ?? null }
+      { provide: importToken, useValue: imports ?? null }, { provide: exportToken, useValue: exports ?? null }, { provide: mergeToken, useValue: customerMerges ?? null },
+      { provide: CrmCustomerArchiveService, useValue: customerArchives ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -983,6 +1018,7 @@ export class CrmHttpModule {
       { provide: importToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.imports ?? null },
       { provide: exportToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.exports ?? null },
       { provide: mergeToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.customerMerges ?? null },
+      { provide: CrmCustomerArchiveService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.customerArchives ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

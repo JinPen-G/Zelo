@@ -19,11 +19,12 @@ import { readCrmLeadRecordTransfers } from "./lead-record-mysql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { crmCustomerOriginIds } from "./customer-merge-location";
 import { CrmCustomerMergeCommitReceiptSchema } from "./customer-merge-contracts";
+import { CrmCustomerArchiveEventSchema } from "./customer-archive-contracts";
 
 type Row = { kind: string; eventKey: string; at: string; recordedAt: string; recordId: string; revision: number | bigint;
   subjectType: "customer" | "opportunity"; subjectId: string; value: unknown; context: unknown };
 type Lease = { tenantId: string; userId: string; categories: CrmHistoryCategory[]; serviceHistoryAvailable: boolean;
-  opportunityProjections?: boolean; leadRecordsAvailable?: boolean; customerMergesAvailable?: boolean; revalidate(): Promise<void> };
+  opportunityProjections?: boolean; leadRecordsAvailable?: boolean; customerMergesAvailable?: boolean; customerArchivesAvailable?: boolean; revalidate(): Promise<void> };
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 
 /** 各分支在排序之前限定租户、当前主关联负责人、动作权限及任务接收人。 */
@@ -45,6 +46,11 @@ function branches(tenantId: string, userId: string, customerId: string, origins:
     JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.receipt.at')),JSON_UNQUOTE(JSON_EXTRACT(m.value,'$.receipt.at')),
     m.id,m.target_revision,'customer',${customerId},JSON_EXTRACT(m.value,'$.receipt'),NULL
     FROM crm_customer_merge_results m WHERE m.tenant_id=${tenantId} AND m.source_id IN (${join(origins)}) AND m.target_id IN (${join(origins)})`);
+  if (allowed("customer") && lease.customerArchivesAvailable) selections.push(sql`SELECT 'customer_archive',
+    CONCAT('customer_archive:',e.customer_id,':',LPAD(e.revision,16,'0')),
+    JSON_UNQUOTE(JSON_EXTRACT(e.value,'$.at')),JSON_UNQUOTE(JSON_EXTRACT(e.value,'$.at')),
+    e.customer_id,e.revision,'customer',${customerId},e.value,NULL
+    FROM crm_customer_archive_events e WHERE e.tenant_id=${tenantId} AND e.customer_id IN (${join(origins)})`);
   if (allowed("activity")) selections.push(sql`SELECT 'manual',CONCAT('manual:',a.id,':',LPAD(v.revision,16,'0')),
     CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.action'))='created'
       THEN JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.activity.occurredAt')) ELSE JSON_UNQUOTE(JSON_EXTRACT(v.value,'$.at')) END,
@@ -123,6 +129,11 @@ function project(row: Row, customerId: string, origins: string[], tenantId: stri
     if (!origins.includes(receipt.sourceId) || !origins.includes(receipt.targetId) || receipt.at !== row.at || row.subjectId !== customerId)
       throw new CrmError("state_conflict", "客户合并事实不属于当前已核来源");
     fields = { category: "customer", action: "merged" };
+  } else if (row.kind === "customer_archive") {
+    const event = CrmCustomerArchiveEventSchema.parse(json(row.value)); check(event.customerId, event.revision);
+    if (!origins.includes(event.customerId) || row.subjectId !== customerId || event.at !== row.at)
+      throw new CrmError("state_conflict", "客户归档事件与当前原关系不一致");
+    fields = { category: "customer", action: event.action, summary: event.reason };
   } else if (row.kind === "manual") {
     const version = CrmManualActivityVersionSchema.parse(json(row.value)); check(version.activity.id, version.activity.revision);
     if (version.activity.scope.objectType !== row.subjectType || (row.subjectType === "customer"

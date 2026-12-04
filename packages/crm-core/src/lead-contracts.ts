@@ -41,6 +41,8 @@ export const ClaimCrmLeadSchema = command;
 const correctionNote = z.string().trim().min(1).max(1000);
 export const AppendCrmLeadCorrectionSchema = command.extend({ note: correctionNote, reason });
 export const HandoffCrmLeadHistorySchema = command.extend({ historyOwnerId: CrmMemberIdSchema, reason });
+export const ArchiveCrmLeadSchema = command.extend({ reason });
+export const UnarchiveCrmLeadSchema = command.extend({ reason, ownerId: CrmMemberIdSchema.optional() });
 export const CrmLeadQuerySchema = z.object({
   scope: z.enum(["own", "tenant"]).default("own"), ownerId: CrmMemberIdSchema.optional(),
   state: CrmLeadStateSchema.optional(), sourceId: CrmIdSchema.optional(), search: z.string().trim().max(160).optional(),
@@ -59,7 +61,7 @@ export const CrmLeadPoolEntrySchema = z.object({ id: CrmIdSchema, name: CrmCusto
   revision: CrmRevisionSchema, createdAt: CrmTaskReminderTimeSchema }).strict();
 export type CrmLeadPoolEntry = z.infer<typeof CrmLeadPoolEntrySchema>;
 export const CrmLeadPoolPageSchema = z.object({ rows: z.array(CrmLeadPoolEntrySchema).max(100), total: z.number().int().safe().nonnegative() }).strict();
-export const CrmLeadActionSchema = z.enum(["created", "updated", "following", "invalidated", "restored", "assigned", "returned", "claimed", "converted", "correction-noted", "history-handed-over"]);
+export const CrmLeadActionSchema = z.enum(["created", "updated", "following", "invalidated", "restored", "assigned", "returned", "claimed", "converted", "correction-noted", "history-handed-over", "archived", "unarchived"]);
 export const CrmLeadReceiptSchema = z.object({ operationId: CrmIdSchema, leadId: CrmIdSchema,
   action: CrmLeadActionSchema, revision: CrmRevisionSchema }).strict();
 export type CrmLeadReceipt = z.infer<typeof CrmLeadReceiptSchema>;
@@ -79,7 +81,8 @@ export const CrmLeadOptionsSchema = z.object({ timeZone: z.string().min(1).max(8
   sources: z.array(z.object({ id: CrmIdSchema, name: z.string().min(1).max(80) }).strict()).max(100),
   readTenant: z.boolean(), assign: z.boolean(), assignTenant: z.boolean(), readPool: z.boolean(), claim: z.boolean(), returnPool: z.boolean(),
   contactPointsAvailable: z.boolean().optional(), leadTasksAvailable: z.boolean().optional(), leadTaskDispositionAvailable: z.boolean().optional(),
-  leadCorrectionsAvailable: z.boolean().optional(), leadHistoryHandoffAvailable: z.boolean().optional()
+  leadCorrectionsAvailable: z.boolean().optional(), leadHistoryHandoffAvailable: z.boolean().optional(),
+  leadArchivesAvailable: z.boolean().optional(), archiveTenant: z.boolean().optional()
 }).strict();
 
 export const CRM_LEAD_PERMISSIONS = [
@@ -93,6 +96,9 @@ export const CRM_LEAD_PERMISSIONS = [
   { resource: "lead", action: "handoff-history", name: "交接本人已转化线索的历史管理归属" },
   { resource: "lead", action: "invalidate", name: "记录本人线索无效原因" },
   { resource: "lead", action: "restore", name: "恢复获权无效线索" },
+  { resource: "lead", action: "archive", name: "按原任务与在途依赖归档获权线索" },
+  { resource: "lead", action: "unarchive", name: "核定当前负责人后取消线索归档" },
+  { resource: "lead", action: "archive-tenant", name: "在显式租户线索读权内管理归档与取消归档" },
   { resource: "lead", action: "assign", name: "分配可管理线索给有效 CRM 成员" },
   { resource: "lead", action: "assign-tenant", name: "管理本租户线索的分配与恢复" },
   { resource: "lead", action: "read-tenant", name: "读取本租户线索资料" },

@@ -35,9 +35,10 @@ export function CrmCustomersPage() {
   const canExport = useCrmExportAccess(), [exporting, setExporting] = useState(false);
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(30), [search, setSearch] = useState("");
   const [kind, setKind] = useState<"organization" | "person">();
-  const key = [...queryKey, "customers", offset, limit, search.trim(), kind];
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const key = [...queryKey, "customers", offset, limit, search.trim(), kind, includeArchived];
   const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => CrmCustomerPageSchema.parse(await request("/customers/query", {
-    method: "post", data: { offset, limit, search: search.trim() || undefined, kind }, signal, retryAuthentication: false
+    method: "post", data: { offset, limit, search: search.trim() || undefined, kind, ...(includeArchived ? { includeArchived: true } : {}) }, signal, retryAuthentication: false
   })), retry: false, meta: { liveRefresh: false } });
   return <CorePage summary={text("当前获权的客户", "Customers you can access")} actions={[
     { id: "create", kind: "navigate", label: text("新建客户", "Create customer"), emphasis: "primary", permissions: permissions("create"), to: page("customer-create") },
@@ -46,16 +47,19 @@ export function CrmCustomersPage() {
       disabled: query.isFetching || Boolean(query.error), open: () => setExporting(true) }] : [])
   ]}>
     {exporting && canExport && query.data && !query.error && !query.isFetching && <CrmExportPreparation recordType="customer"
-      filters={{ search: search.trim() || undefined, kind, includeArchived: false }} close={() => setExporting(false)} />}
+      filters={{ search: search.trim() || undefined, kind, includeArchived }} close={() => setExporting(false)} />}
     <CoreList<CrmCustomer> query={query} queryKey={key} rowKey="id"
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><Input aria-label={text("客户名称", "Customer name")} placeholder={text("搜索客户名称", "Search customer name")}
         allowClear maxLength={160} value={search} onChange={event => { setSearch(event.target.value); setOffset(0); }} />
         <Select aria-label={text("客户类型", "Customer type")} placeholder={text("全部类型", "All types")} allowClear value={kind}
           options={[{ value: "organization", label: text("企业", "Organization") }, { value: "person", label: text("个人", "Person") }]}
-          onChange={value => { setKind(value); setOffset(0); }} /></>}
+          onChange={value => { setKind(value); setOffset(0); }} />
+        <Select<"current" | "history"> value={includeArchived ? "history" : "current"} aria-label={text("归档范围", "Archive scope")}
+          options={[{ value: "current", label: text("经营中客户", "Active customers") }, { value: "history", label: text("包含归档客户", "Include archived customers") }]}
+          onChange={value => { setIncludeArchived(value === "history"); setOffset(0); }} /></>}
       columns={[
-        { title: text("客户", "Customer"), key: "name", render: (_, row) => <DataTableText primary={row.name} secondary={row.region || undefined} /> },
+        { title: text("客户", "Customer"), key: "name", render: (_, row) => <DataTableText primary={row.name} secondary={row.archived ? text("已归档", "Archived") : row.region || undefined} /> },
         { title: text("类型", "Type"), dataIndex: "kind", render: value => value === "person" ? text("个人", "Person") : text("企业", "Organization") },
         { title: text("经营阶段", "Lifecycle"), dataIndex: "lifecycle", render: (value: CrmCustomer["lifecycle"]) => text(lifecycleNames[value][0], lifecycleNames[value][1]) },
         { title: text("行业", "Industry"), dataIndex: "industry" },
@@ -190,6 +194,10 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   if (customerId && !redirected && !query.error)
     actions.push({ id: "handoff", kind: "navigate", label: text("交接客户与跟进", "Hand off customer and follow-up"),
       permissions: crmCustomerHandoffPermissions, to: page("customer-handoff", customerId) });
+  if (customerId && !redirected && query.data && !query.error)
+    actions.push({ id: "archive", kind: "navigate", label: text("归档与恢复", "Archive and restore"),
+      permissions: permissions("read"), disabled: Boolean(journal.pending) || journal.blocked || editor.busy || reconciling,
+      to: page("customer-archive", customerId) });
   if (journal.pending) actions.push({ id: "reconcile", kind: "command", intent: "review", emphasis: "primary", label: text("核对原操作", "Read original operation"), execute: reconcile, disabled: reconciling });
   else if (receipt && !customerId) actions.push({ id: "created", kind: "open", label: text("查看已创建客户", "View created customer"), emphasis: "primary", open: () => navigate(receipt.customerId) });
   else if (canSave) actions.push({ id: "save", kind: "save", emphasis: "primary", label: text("保存客户", "Save customer"), form, onSave: editor.submit, disabled: blocked || editor.busy });
@@ -202,6 +210,7 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
       {journal.pending && <Alert type="warning" title={text("保存结果待核对", "Save result needs confirmation")} description={journal.pending.operationId} />}
       {failure && <Alert type="warning" title={text("操作未完成，请核对输入、权限或原结果", "Check the input, access or original result")} />}
       {receipt && <Alert type="success" title={text("保存已确认", "Save confirmed")} />}
+      {query.data?.archived && !query.error && <Alert type="info" title={text("客户已归档，恢复后才能继续经营", "This customer is archived; restore it before resuming business")} />}
       {redirected && <Alert type="info" title={text("客户已并入主记录", "This customer has been merged")}
         description={journal.pending ? text("先核对旧客户的原操作，再进入当前主记录。", "Reconcile the original operation before opening the retained customer.")
           : text("正在打开当前获权的主客户。", "Opening the currently authorized retained customer.")} />}

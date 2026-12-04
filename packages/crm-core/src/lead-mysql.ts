@@ -15,6 +15,7 @@ import type { CrmLeadAccess, CrmLeadExecution, CrmLeadRequest, CrmLeadUnit } fro
 import type { CrmLeadConversionParticipant } from "./lead-conversion-service";
 import { createMysqlCrmLeadTaskUnit } from "./lead-task-mysql";
 import { CrmLeadConversionResultSchema } from "./lead-conversion-contracts";
+import { requireCrmLeadArchiveDependencies, type CrmPendingRecordUploads } from "./record-archive-dependencies";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export function crmLeadReadPredicate(userId: string, readTenant = false) {
@@ -66,6 +67,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
   access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
   authorize(tx: Tx, request: CrmLeadRequest): Promise<CrmLeadAccess & { revalidate(): Promise<void> }>;
   conversion?(tx: Tx, request: CrmLeadRequest, access: CrmLeadAccess): CrmLeadConversionParticipant;
+  pendingRecordUploads?: CrmPendingRecordUploads<Tx>;
 }): CrmLeadExecution {
   return { run: (request, work) => input.database.$transaction(async tx => {
     const access = await input.authorize(tx, request), { tenantId, userId } = access;
@@ -74,12 +76,15 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
     const configuration = new MysqlCrmRepository(tx, tenantId, async () => { throw Error("Lead execution cannot write settings"); });
     await configuration.lockSettings();
     const members = new Map<string, { fingerprint: string; receiveTasks: boolean }>();
+    const archiveObservations = new Set<string>();
     const canReceive = (permissions: string[]) => request.action === "handoff-history"
       ? hasEffectivePermission(permissions, "crm:lead:read") && permissions.includes("crm:lead:correct")
       : ["read", "update", "follow"].every(action => hasEffectivePermission(permissions, `crm:lead:${action}`));
+    let restoredHistoryOwner: string | undefined;
     const member = async (id: string, receiveTasks = false) => {
       const user = await lockCrmServiceMember(tx, input.users, { tenantId, userId: CrmMemberIdSchema.parse(id) });
-      if (!["own", "all"].includes(user.dataScope) || !canReceive(user.permissions))
+      const eligible = id === restoredHistoryOwner ? hasEffectivePermission(user.permissions, "crm:lead:read") && user.permissions.includes("crm:lead:correct") : canReceive(user.permissions);
+      if (!["own", "all"].includes(user.dataScope) || !eligible)
         throw new CrmError("denied", "接收人缺少本次线索管理所需权限");
       if (receiveTasks && !["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`)))
         throw new CrmError("denied", "接收人缺少线索待办读取或处理权限");
@@ -90,6 +95,11 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       return requestFingerprint([id, user.isActive, user.mustChangePassword, user.dataScope, [...user.permissions].sort(), String(assignment.revision)]);
     };
     const unit: CrmLeadUnit = {
+      archivesAvailable: Boolean(input.pendingRecordUploads && access.leadArchivesAvailable),
+      async archiveDependencies(id, now) {
+        if (!["archive", "unarchive"].includes(request.action)) throw new CrmError("denied", "当前动作没有归档依赖观察用途");
+        await requireCrmLeadArchiveDependencies(tx, tenantId, id, now, input.pendingRecordUploads); archiveObservations.add(id);
+      },
       conversion: request.conversion ? input.conversion?.(tx, request, access) : undefined,
       tasks(leadId, receiverId) {
         if (!(request.task || request.taskDisposition) || !access.leadTasksAvailable
@@ -161,11 +171,15 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       async read(id) {
         const manage = ["assign", "return-pool", "restore"].includes(request.action);
         const scope = request.action === "claim" ? sql`owner_id IS NULL AND state='new' AND archived=FALSE`
+          : ["archive", "unarchive"].includes(request.action) ? access.archiveTenant ? sql`TRUE`
+            : sql`(CASE WHEN state='converted' THEN COALESCE(history_owner_id,owner_id) ELSE owner_id END)=${userId}`
           : ["correct", "handoff-history"].includes(request.action) ? sql`COALESCE(history_owner_id,owner_id)=${userId}`
           : request.action === "read" && access.readTenant || manage && access.assignTenant ? sql`TRUE`
           : request.action === "read" ? crmLeadReadPredicate(userId) : sql`owner_id=${userId}`;
         const [row] = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM crm_leads WHERE tenant_id=${tenantId} AND id=${id} AND ${scope} FOR UPDATE`);
-        return row ? decode(row, tenantId) : undefined;
+        const lead = row ? decode(row, tenantId) : undefined;
+        if (request.action === "unarchive" && lead?.state === "converted") restoredHistoryOwner = lead.historyOwnerId ?? lead.ownerId ?? undefined;
+        return lead;
       },
       async insert(input) {
         const value = CrmLeadSchema.parse(input);
@@ -199,6 +213,22 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
             AND state='converted' AND revision=${previous.revision} AND archived=FALSE`;
         if (changed !== 1) throw new CrmError("revision_conflict", "线索历史在纠错提交前变化");
       },
+      async setArchived(inputValue, previous) {
+        const value = CrmLeadSchema.parse(inputValue), managerId = previous.state === "converted" ? previous.historyOwnerId ?? previous.ownerId : previous.ownerId;
+        if (!["archive", "unarchive"].includes(request.action) || previous.tenantId !== tenantId || value.updatedBy !== userId
+          || !archiveObservations.has(previous.id) || previous.archived === value.archived || value.archived !== (request.action === "archive") || value.revision !== previous.revision + 1
+          || managerId !== userId && !access.archiveTenant
+          || value.ownerId !== previous.ownerId && (request.action !== "unarchive" || !access.assign || previous.state === "converted")
+          || requestFingerprint({ ...value, ownerId: previous.ownerId, archived: previous.archived, revision: previous.revision, updatedAt: previous.updatedAt, updatedBy: previous.updatedBy }) !== requestFingerprint(previous)
+          || request.action === "unarchive" && (!members.has(previous.state === "converted" ? managerId ?? "" : value.ownerId ?? "")))
+          throw new CrmError("state_conflict", "归档不能改写原线索状态、转化映射或未经核定的归属");
+        if (previous.state === "converted") await lockOriginalConversion(tx, tenantId, previous);
+        const changed = await tx.$executeRaw`UPDATE crm_leads SET archived=${value.archived},owner_id=${value.ownerId},revision=${value.revision},
+          updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)} WHERE tenant_id=${tenantId} AND id=${previous.id}
+          AND owner_id <=> ${previous.ownerId} AND history_owner_id <=> ${previous.historyOwnerId ?? null} AND state=${previous.state}
+          AND archived=${previous.archived} AND revision=${previous.revision}`;
+        if (changed !== 1) throw new CrmError("revision_conflict", "线索归档状态或当前归属在提交前变化");
+      },
       async handoffHistory(input, previous) {
         const value = CrmLeadSchema.parse(input), { historyOwnerId: _old, ...before } = previous,
           { historyOwnerId: _new, ...after } = value;
@@ -215,6 +245,9 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       },
       async append(input) {
         const value = CrmLeadVersionSchema.parse(input);
+        if (["archived", "unarchived"].includes(value.action) && (!value.reason || value.actorId !== userId
+          || request.action !== (value.action === "archived" ? "archive" : "unarchive") || value.lead.archived !== (value.action === "archived")))
+          throw new CrmError("state_conflict", "归档版本缺少原状态、专门动作或原因");
         if ((value.action === "correction-noted") !== Boolean(value.correction)
           || value.correction && (request.action !== "correct" || value.lead.state !== "converted" || value.lead.conversionId !== value.correction.conversionId
             || (value.lead.historyOwnerId ?? value.lead.ownerId) !== userId || !value.reason)) throw new CrmError("state_conflict", "纠错版本缺少专门动作、原转化或依据");

@@ -1,6 +1,6 @@
 /** 客户自有持久化：当前授权、本人范围、Party/Customer、原操作和审计使用同一事务。 */
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import { z } from "zod";
 import { CrmError, CrmIdSchema, CrmSourceSchema } from "./contracts";
 import { CrmCustomerSchema, CrmPartySchema, CrmCustomerReceiptSchema,
@@ -35,7 +35,7 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
   async list(query: CrmCustomerQuery, ownerId: string, profileRead?: CrmCustomerProfileRead) {
     const search = query.search ?? "", kind = query.kind ?? null, lifecycle = query.lifecycle ?? null;
     const authorized = crmCustomerProfilePredicate(ownerId, profileRead);
-    const criteria = sql`FROM crm_customers c WHERE c.tenant_id=${this.tenantId} AND ${authorized} AND c.archived=FALSE
+    const criteria = sql`FROM crm_customers c WHERE c.tenant_id=${this.tenantId} AND ${authorized} ${query.includeArchived ? empty : sql`AND c.archived=FALSE`}
         AND (${kind} IS NULL OR kind=${kind}) AND (${lifecycle} IS NULL OR lifecycle=${lifecycle})
         AND (${search}='' OR LOCATE(${search},name)>0)`;
     const rows = await this.tx.$queryRaw<Array<{ value: unknown; ownerId: string }>>(sql`SELECT value,owner_id AS ownerId

@@ -36,6 +36,7 @@ export interface CrmOpportunityTasksUnit {
 }
 export interface CrmOpportunityUnit {
   canCreate?: boolean;
+  customerArchived?: boolean;
   relationshipScope?: "customer" | "opportunity";
   tasks?: CrmOpportunityTasksUnit;
   fields: CrmOpportunityFieldAccess;
@@ -44,7 +45,7 @@ export interface CrmOpportunityUnit {
   read(id: string): Promise<CrmOpportunityRecord | undefined>;
   /** 原冻结快照和收据可保留旧客户ID；只能经不可变合并证明核定为当前主客户。 */
   acceptsOriginalCustomer?(id: string): Promise<boolean>;
-  list(after: string | undefined, limit: number): Promise<CrmOpportunityRecord[]>;
+  list(after: string | undefined, limit: number, includeArchived?: boolean): Promise<CrmOpportunityRecord[]>;
   timeline(id: string, before: number | undefined, limit: number): Promise<CrmOpportunityStageEvent[]>;
   insert(value: CrmOpportunityRecord): Promise<void>;
   update(value: CrmOpportunityRecord, expectedRevision: number, oldPipelineVersion?: number): Promise<void>;
@@ -188,10 +189,10 @@ export class CrmOpportunityService {
     });
   }
   list(principal: CorePrincipal, customerId: string, input: unknown) {
-    const { after, limit } = CrmOpportunityListQuerySchema.parse(input);
+    const { after, limit, includeArchived } = CrmOpportunityListQuerySchema.parse(input);
     return this.run(principal, customerId, "read", async unit => {
-      const found = await unit.list(after, limit + 1), rows = found.slice(0, limit).map(value => projected(value, unit.fields));
-      return { rows, next: found.length > limit ? rows.at(-1)?.id : undefined };
+      const found = await unit.list(after, limit + 1, includeArchived), rows = found.slice(0, limit).map(value => projected(value, unit.fields));
+      return { rows, next: found.length > limit ? rows.at(-1)?.id : undefined, customerArchived: unit.customerArchived ?? false };
     });
   }
   detail(principal: CorePrincipal, customerId: string, id: string) {

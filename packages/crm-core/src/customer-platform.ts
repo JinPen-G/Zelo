@@ -41,6 +41,11 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
       const lease = await input.principals.lock(transaction, request.principal, request.principal.tenantId);
       if (request.customerHandoff && (resource !== "customer" || request.action === "create"))
         throw new CrmError("denied", "客户交接必须使用原交接授权入口");
+      if (request.customerArchive && (resource !== "customer" || !["archive", "unarchive", "history"].includes(request.customerArchive)
+        || request.action !== (request.customerArchive === "history" ? "read" : "update")
+        || request.purpose === "original_receipt" && request.customerArchive !== "history"
+        || request.customerHandoff || request.customerHistory || request.opportunityLifecycle || request.taskProcess))
+        throw new CrmError("denied", "客户归档必须使用对应的专门动作与范围");
       if (request.customerHistory && (resource !== "customer" || request.action !== "read" || request.purpose !== "business"))
         throw new CrmError("denied", "时间线必须使用当前客户业务读取资格");
       if (request.taskReminderInbox && (resource !== "customer" || request.action !== "read" || request.purpose !== "business"))
@@ -66,7 +71,8 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
         throw new CrmError("denied", "关单待办计划与当前操作不匹配");
       if (request.taskProcess && (resource !== "task" || request.action !== "update" || request.purpose !== "business"))
         throw new CrmError("denied", "客户待办处置与当前操作不匹配");
-      const action = request.customerHandoff ? "transfer" : request.taskProcess ? "process" : operation?.permission ?? request.action, permissionCode = `crm:${resource}:${action}`;
+      const action = request.customerArchive && request.customerArchive !== "history" ? request.customerArchive
+        : request.customerHandoff ? "transfer" : request.taskProcess ? "process" : operation?.permission ?? request.action, permissionCode = `crm:${resource}:${action}`;
       const permissions = ["crm:customer:read", ...(resource === "access" ? ["crm:access:manage"] :
         [permissionCode, `crm:${resource}:read`]), ...additionalPermissions,
         ...(request.taskReminderInbox ? ["crm:task:read"] : []),
@@ -78,7 +84,8 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
         ...(request.customerHandoff ? ["crm:opportunity:transfer", ...(request.purpose === "business"
           ? ["crm:opportunity:read", "crm:contact:read", "crm:contact-point:read", "crm:task:read", "crm:task:process"] : [])] : [])];
       const hasPermissions = (user: SystemUserRow) => permissions.every(permission =>
-        (operation?.explicit && permission === permissionCode || request.customerHandoff && ["crm:customer:transfer", "crm:opportunity:transfer"].includes(permission)) ? user.permissions.includes(permission)
+        (operation?.explicit && permission === permissionCode || request.customerArchive && request.customerArchive !== "history" && permission === permissionCode
+          || request.customerHandoff && ["crm:customer:transfer", "crm:opportunity:transfer"].includes(permission)) ? user.permissions.includes(permission)
           : hasEffectivePermission(user.permissions, permission));
       const canManageGrants = (user: SystemUserRow) => resource !== "access" || (user.permissions.includes("crm:access:manage")
         && (user.isPlatformAdmin || user.dataScope === "all" && hasEffectivePermission(user.permissions, "system:user:manage")));
@@ -120,6 +127,7 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
           || request.customerHistory && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.17" })
           || request.taskReminderInbox && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.18" })
           || request.customerHandoff && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.19" })
+          || request.customerArchive && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" })
           || resource === "opportunity" && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.9" })
           || operation && !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: request.opportunityTaskPlan ? "0.1.15" : operation.dataVersion })
           || again && (!original || original.bindingId !== binding.bindingId || original.revision !== binding.revision || original.dataVersion !== binding.dataVersion))
@@ -141,17 +149,20 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
           leadContactPoints: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.21" }),
           leadRecordsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" }),
           customerMergesAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.33" }),
+          customerArchivesAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" }),
+          archiveTenant: Boolean(request.customerArchive && current.dataScope === "all" && current.permissions.includes("crm:customer:read-tenant")
+            && current.permissions.includes("crm:customer:archive-tenant")),
           handoffTenant: Boolean(request.customerHandoff && current.dataScope === "all" && current.permissions.includes("crm:customer:read-tenant")
             && current.permissions.includes("crm:opportunity:transfer-tenant")) };
       };
-      const { user, profileRead, opportunityFields, historyCategories: categories, opportunityProjections, handoffTenant, leadContactPoints, leadRecordsAvailable, customerMergesAvailable } = await verify(false);
+      const { user, profileRead, opportunityFields, historyCategories: categories, opportunityProjections, handoffTenant, leadContactPoints, leadRecordsAvailable, customerMergesAvailable, customerArchivesAvailable, archiveTenant } = await verify(false);
       return { tenantId: user.tenantId, userId: user.id, scope: "own", profileRead, opportunityFields, historyCategories: categories,
-        opportunityProjections, handoffTenant, leadContactPoints, leadRecordsAvailable, customerMergesAvailable, revalidate: async () => {
+        opportunityProjections, handoffTenant, leadContactPoints, leadRecordsAvailable, customerMergesAvailable, customerArchivesAvailable, archiveTenant, revalidate: async () => {
         const current = await verify(true);
         if (current.profileRead !== profileRead || JSON.stringify(current.opportunityFields) !== JSON.stringify(opportunityFields)
           || JSON.stringify(current.historyCategories) !== JSON.stringify(categories) || current.handoffTenant !== handoffTenant
           || current.opportunityProjections !== opportunityProjections || current.leadContactPoints !== leadContactPoints || current.leadRecordsAvailable !== leadRecordsAvailable
-          || current.customerMergesAvailable !== customerMergesAvailable)
+          || current.customerMergesAvailable !== customerMergesAvailable || current.customerArchivesAvailable !== customerArchivesAvailable || current.archiveTenant !== archiveTenant)
           throw new CrmError("denied", "CRM 可访问范围已变化");
       } };
     },

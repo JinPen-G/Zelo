@@ -12,6 +12,7 @@ import { CRM_CORE_ID, CRM_CORE_VERSION, CrmConfigurationSchema, CrmCurrencySchem
   CrmReceiptLookupSchema, CrmSettingsInputSchema, CrmSettingsReceiptSchema, CrmTimeZoneSchema,
   UpdateCrmSettingsSchema, initialCrmPipeline, type CrmSettingsInput } from "@rental-os/crm-core/contracts";
 import { crmCustomerPages } from "./customers";
+import { crmCustomerArchivePages } from "./customer-archive";
 import { crmContactPage } from "./contacts";
 import { crmContactPointPages } from "./contact-points";
 import { CrmCustomerAccessPage, customerAccessPermissions } from "./customer-access";
@@ -257,7 +258,7 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
       purpose: "configuration", menu: { order: 10 }, permissions: [], component: CrmSetupPage },
     { id: "pipeline-settings", path: "/settings/pipeline", title: { default: "销售流程", translations: { "en-US": "Sales pipeline" } },
       permissions: manage, component: CrmPipelineSettingsPage },
-    ...crmCustomerPages(),
+    ...crmCustomerPages(), ...crmCustomerArchivePages(),
     { id: "customer-access", path: "/customers/:customerId/access", title: { default: "客户共享", translations: { "en-US": "Customer sharing" } },
       permissions: customerAccessPermissions, component: CrmCustomerAccessPage },
     { id: "opportunity-board", path: "/opportunities", title: { default: "商机", translations: { "en-US": "Opportunities" } },

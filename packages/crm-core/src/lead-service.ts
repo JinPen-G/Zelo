@@ -6,7 +6,7 @@ import { CrmError, CrmIdSchema } from "./contracts";
 import { CrmCustomerAccessCandidateQuerySchema } from "./customer-access-contracts";
 import { AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema, CrmLeadHistoryQuerySchema,
   CrmLeadOptionsSchema, CrmLeadPoolQuerySchema, CrmLeadQuerySchema, CrmLeadReceiptSchema, CrmLeadSchema,
-  FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema, ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema, HandoffCrmLeadHistorySchema,
+  FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema, ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema, HandoffCrmLeadHistorySchema, ArchiveCrmLeadSchema, UnarchiveCrmLeadSchema,
   type CrmLead, type CrmLeadReceipt, type CrmLeadVersion } from "./lead-contracts";
 import type { CrmLeadAccess, CrmLeadExecution, CrmLeadOperation, CrmLeadRequest, CrmLeadUnit } from "./lead-ports";
 import { CRM_MAX_PENDING_LEAD_TASKS, CrmLeadTaskQuerySchema, type CrmLeadTask, type CrmLeadTaskDisposition } from "./lead-task-contracts";
@@ -29,7 +29,8 @@ export class CrmLeadService {
       readTenant: access.readTenant, assign: access.assign, assignTenant: access.assignTenant,
       readPool: access.readPool, claim: access.claim, returnPool: access.returnPool, contactPointsAvailable: access.contactPointsAvailable ?? false,
       leadTasksAvailable: access.leadTasksAvailable ?? false, leadTaskDispositionAvailable: access.leadTaskDispositionAvailable ?? false,
-      leadCorrectionsAvailable: access.leadCorrectionsAvailable ?? false, leadHistoryHandoffAvailable: access.leadHistoryHandoffAvailable ?? false }));
+      leadCorrectionsAvailable: access.leadCorrectionsAvailable ?? false, leadHistoryHandoffAvailable: access.leadHistoryHandoffAvailable ?? false,
+      leadArchivesAvailable: Boolean(access.leadArchivesAvailable && unit.archivesAvailable), archiveTenant: access.archiveTenant ?? false }));
   }
   list(principal: CorePrincipal, input: unknown) {
     const query = CrmLeadQuerySchema.parse(input);
@@ -49,6 +50,49 @@ export class CrmLeadService {
     return CrmLeadSchema.parse(lead);
   }
   read(principal: CorePrincipal, id: string) { return this.run(principal, "read", unit => this.current(unit, id)); }
+  archive(principal: CorePrincipal, id: string, input: unknown) { return this.changeArchive(principal, id, "archive", input); }
+  unarchive(principal: CorePrincipal, id: string, input: unknown) { return this.changeArchive(principal, id, "unarchive", input); }
+  private changeArchive(principal: CorePrincipal, id: string, action: "archive" | "unarchive", input: unknown) {
+    CrmIdSchema.parse(id); const command = action === "archive" ? ArchiveCrmLeadSchema.parse(input) : UnarchiveCrmLeadSchema.parse(input);
+    const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, `lead.${action}`, id, command]);
+    return this.run(principal, action, async (unit, access) => {
+      const original = await this.previous(unit, principal, command.operationId, fingerprint);
+      if (original) { await this.current(unit, id); return original; }
+      const current = await this.current(unit, id), managerId = current.state === "converted" ? current.historyOwnerId ?? current.ownerId : current.ownerId;
+      if (managerId !== access.userId && !access.archiveTenant) throw new CrmError("not_found", "线索不在当前归档管理范围");
+      if (current.archived === (action === "archive") || !unit.setArchived || !unit.archiveDependencies || !access.leadArchivesAvailable)
+        throw new CrmError("state_conflict", "当前线索状态或版本不接受本次归档操作");
+      if (current.revision !== command.expectedRevision || current.revision >= Number.MAX_SAFE_INTEGER)
+        throw new CrmError("revision_conflict", "线索状态或归属已变化，请重新读取");
+      const now = this.clock(); await unit.archiveDependencies(id, now);
+      let ownerId = current.ownerId;
+      if (action === "unarchive") {
+        const requested = "ownerId" in command && typeof command.ownerId === "string" ? command.ownerId : undefined;
+        if (current.state === "converted") {
+          if (requested && requested !== current.ownerId) throw new CrmError("state_conflict", "取消归档不能改写已转化线索原销售归属");
+          if (!managerId) throw new CrmError("state_conflict", "原线索缺少可核定的历史管理人");
+          await unit.member(managerId);
+        } else {
+          ownerId = requested ?? ownerId;
+          if (!ownerId) throw new CrmError("state_conflict", "取消归档须核定有效负责人");
+          if (ownerId !== current.ownerId && !access.assign) throw new CrmError("denied", "取消归档时变更负责人还须显式线索分配权限");
+          await unit.member(ownerId);
+        }
+      }
+      const next = CrmLeadSchema.parse({ ...current, ownerId, archived: action === "archive", revision: current.revision + 1,
+        updatedBy: principal.subjectId, updatedAt: now.toISOString() });
+      await unit.setArchived(next, current);
+      return this.save(unit, principal, next, command.operationId, fingerprint, action === "archive" ? "archived" : "unarchived", { reason: command.reason });
+    });
+  }
+  archiveCandidates(principal: CorePrincipal, id: string, input: unknown) {
+    const query = CrmCustomerAccessCandidateQuerySchema.parse(input);
+    return this.run(principal, "unarchive", async (unit, access) => {
+      const lead = await this.current(unit, id);
+      if (!lead.archived || lead.state === "converted" || !access.assign) throw new CrmError("denied", "当前线索不允许通过取消归档变更负责人");
+      return unit.candidates(query);
+    });
+  }
   history(principal: CorePrincipal, id: string, input: unknown) {
     const { before, limit } = CrmLeadHistoryQuerySchema.parse(input);
     return this.run(principal, "read", async (unit, access) => {

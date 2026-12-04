@@ -126,10 +126,10 @@ export const CrmOpportunityCloseHistorySchema = z.object({
   entries: z.array(CrmOpportunityCloseViewSchema).max(50), next: CrmRevisionSchema.optional()
 }).strict();
 export const CrmOpportunityListQuerySchema = z.object({
-  after: CrmIdSchema.optional(), limit: z.number().int().min(1).max(50).default(20)
+  after: CrmIdSchema.optional(), includeArchived: z.boolean().optional(), limit: z.number().int().min(1).max(50).default(20)
 }).strict();
 export const CrmOpportunityListSchema = z.object({
-  rows: z.array(CrmOpportunitySchema).max(50), next: CrmIdSchema.optional()
+  rows: z.array(CrmOpportunitySchema).max(50), next: CrmIdSchema.optional(), customerArchived: z.boolean().optional()
 }).strict();
 export const CrmOpportunityStageEventSchema = z.object({
   revision: CrmRevisionSchema, actorId: CrmMemberIdSchema, at: z.string().datetime(), pipelineVersion: CrmRevisionSchema,

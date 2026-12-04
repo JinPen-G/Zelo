@@ -31,6 +31,7 @@ export const CrmCustomerQuerySchema = z.object({
   search: z.string().trim().max(160).optional(),
   kind: CrmPartyKindSchema.optional(),
   lifecycle: z.enum(["prospect", "customer", "inactive"]).optional(),
+  includeArchived: z.boolean().optional(),
   offset: z.number().int().min(0).max(1000000).default(0),
   limit: z.number().int().min(1).max(100).default(30)
 }).strict();
@@ -40,7 +41,7 @@ export const CrmCustomerPageSchema = z.object({ rows: z.array(CrmCustomerSchema)
   total: z.number().int().safe().nonnegative() }).strict();
 export type CrmCustomerPage = z.infer<typeof CrmCustomerPageSchema>;
 export const CrmCustomerReceiptSchema = z.object({ operationId: CrmIdSchema,
-  action: z.enum(["created", "updated"]), customerId: CrmIdSchema, revision: CrmRevisionSchema }).strict();
+  action: z.enum(["created", "updated", "archived", "unarchived"]), customerId: CrmIdSchema, revision: CrmRevisionSchema }).strict();
 export type CrmCustomerReceipt = z.infer<typeof CrmCustomerReceiptSchema>;
 export const CrmCustomerReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmCustomerReceiptSchema }).strict(),
