@@ -13,6 +13,7 @@ import { CrmLeadOutreachDeliverySchema, CrmLeadOutreachDeliveryReceiptSchema } f
 import { crmLeadOutreachDeliveryColumns, decodeCrmLeadOutreachDelivery, reserveCrmOutreachDispatch, completeCrmOutreachDispatch,
   readCrmOutreachControls, readCrmOutreachTimeZone, type CrmLeadOutreachDeliveryRow } from "./outreach-dispatch-mysql";
 import type { CrmLeadOutreachDeliveryRequest, CrmLeadOutreachDeliveryExecution, CrmLeadOutreachDeliveryStore } from "./lead-outreach-delivery-service";
+import { assertCrmLeadOutreachTemplateDelivery } from "./outreach-template-observation";
 
 export function createMysqlCrmLeadOutreachDelivery<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
@@ -44,11 +45,18 @@ export function createMysqlCrmLeadOutreachDelivery<Tx extends PlatformCoreTransa
         async reserve(value, snapshot, controls) {
           const intent = await outreach.intent(value.intentId);
           if (request.action !== "send" || value.tenantId !== tenantId || value.leadId !== request.leadId || value.ownerId !== userId
-            || !intent || intent.state !== "approved" || intent.revision < 2 || !intent.approval || value.contentHash !== intent.contentHash
+            || !intent || intent.state !== "approved" || !intent.approval
+            || intent.revision < 2 && !(intent.snapshot.template.kind === "published" && intent.snapshot.template.mode === "bounded_automatic" && intent.approval.basis)
+            || value.contentHash !== intent.contentHash
             || requestFingerprint(snapshot) !== requestFingerprint(intent.snapshot) || await store.delivery(value.intentId))
             throw new CrmError("state_conflict", "当前线索派发不符合原意图、本人归属或唯一键");
           if (await outreach.feedbackStop(intent) || await outreach.feedbackPending(intent))
             throw new CrmError("state_conflict", "原线索回复或待核报告已阻断旧内容，不能派发");
+          if (intent.snapshot.template.kind === "published") {
+            if (!access.leadOutreachTemplatesAvailable || intent.snapshot.template.mode === "bounded_automatic" && !access.automaticApprovalAllowed)
+              throw new CrmError("denied", "当前绑定或显式批准/发送资格不允许原模板派发");
+            await assertCrmLeadOutreachTemplateDelivery(tx, tenantId, userId, intent, new Date(value.fencedAt), Boolean(access.leadOutreachFeedbackAvailable));
+          }
           await reserveCrmOutreachDispatch(tx, tenantId, value, snapshot, controls);
         },
         async receipt(id) {

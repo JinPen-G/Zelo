@@ -6,7 +6,7 @@ import { CrmLeadOutreachOptionsSchema, CrmLeadOutreachQuerySchema, CrmLeadOutrea
 const base = { resource: "outreach", purpose: "business", startsNewBusiness: false } as const;
 const lead = z.object({ leadId: CrmIdSchema }).strict(), intent = lead.extend({ intentId: CrmIdSchema }).strict();
 export const CRM_LEAD_OUTREACH_HTTP = {
-  leadOutreachOptions: { ...base, method: "GET", path: "leads/:leadId/outreach/options", permission: "read", params: lead,
+  leadOutreachOptions: { ...base, method: "GET", path: "leads/:leadId/outreach-options", permission: "read", params: lead,
     summary: "读取本人线索的邮箱选择与触达资格", response: CrmLeadOutreachOptionsSchema },
   leadOutreachQuery: { ...base, method: "POST", path: "leads/:leadId/outreach/query", permission: "read", params: lead,
     summary: "分页读取本人线索的原触达意图", body: CrmLeadOutreachQuerySchema, response: CrmLeadOutreachPageSchema },

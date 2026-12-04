@@ -33,6 +33,10 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
     if (request.outreach && (request.action !== "read" || !["read", "prepare", "approve", "cancel", "delivery_read", "send"].includes(request.outreach.action)
       || request.purpose === "original_receipt" && !["read", "delivery_read"].includes(request.outreach.action)))
       throw new CrmError("denied", "线索触达未使用明确的原动作与读取用途");
+    if (request.outreachTemplate && (request.action !== "read" || !["read", "create", "publish", "revoke", "use"].includes(request.outreachTemplate.action)
+      || request.purpose === "original_receipt" && !["read", "revoke"].includes(request.outreachTemplate.action)
+      || request.outreach || request.contactPoint || request.contactPath || request.conversion || request.task || request.activity || request.attachment
+      || request.taskDisposition || request.recordHandoff)) throw new CrmError("denied", "线索模板未使用明确的原动作与独立用途");
     if (request.task && (!["read", "create", "update", "process"].includes(request.task.action) || request.action !== "read"
       || request.purpose === "original_receipt" && request.task.action !== "read")
       || request.activity && (!["read", "create", "update"].includes(request.activity.action) || request.action !== "read"
@@ -62,6 +66,9 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         leadOutreachAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.2.0" })),
         leadOutreachDeliveryAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.3.0" })),
         leadOutreachFeedbackAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.4.0" })),
+        leadOutreachTemplatesAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.5.0" })),
+        outreachTemplateUseAllowed: user.permissions.includes("crm:outreach-template:use"),
+        automaticApprovalAllowed: ["crm:outreach:approve", "crm:outreach:send", "crm:outreach-template:use"].every(code => user.permissions.includes(code)),
         archiveTenant: readTenant && explicit(user, "archive-tenant"),
         readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read"),
         leadRecordActivities: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" })
@@ -79,6 +86,14 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       if (request.contactPath && !hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")) return false;
       if (request.outreach && (!hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")
         || !["read", request.outreach.action === "delivery_read" ? "read" : request.outreach.action].every(action => user.permissions.includes(`crm:outreach:${action}`)))) return false;
+      if (request.outreachTemplate) {
+        const action = request.outreachTemplate.action;
+        if (!user.permissions.includes(`crm:outreach-template:${action}`) || action !== "revoke" && (
+          !user.permissions.includes("crm:outreach-template:read") || !user.permissions.includes("crm:outreach:read")
+          || !hasEffectivePermission(user.permissions, "crm:lead-contact-point:read"))
+          || action === "publish" && !hasEffectivePermission(user.permissions, "system:integration:manage")
+          || action === "use" && !user.permissions.includes("crm:outreach:prepare")) return false;
+      }
       if (request.task && !["read", request.task.action, ...(request.task.action === "create" ? ["process"] : [])]
         .every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
       if (request.taskDisposition && !["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
@@ -117,6 +132,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       if (request.outreach && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE,
         minInclusive: ["delivery_read", "send"].includes(request.outreach.action) ? "0.3.0" : "0.2.0" }))
         throw new CrmError("denied", "当前绑定尚未提供线索触达主关联");
+      if (request.outreachTemplate && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.5.0" }))
+        throw new CrmError("denied", "当前绑定尚未提供线索模板及有界授权");
       if (request.recordHandoff && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" }))
         throw new CrmError("denied", "当前绑定尚未提供记录交接");
       if (["archive", "unarchive"].includes(request.action) && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" }))

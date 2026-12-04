@@ -9,6 +9,8 @@ import { sameContactPointRelation } from "./contact-point-service";
 import { matchesCrmOutreachTemplate } from "./outreach-template-service";
 import type { CrmOutreachIntent } from "./outreach-contracts";
 import { hasCrmOutreachFeedbackStop } from "./outreach-feedback-observation";
+import { CrmLeadOutreachTemplateSchema, type CrmLeadOutreachTemplate, type CrmAnyOutreachTemplate } from "./lead-outreach-template-contracts";
+import type { CrmLeadOutreachIntent } from "./lead-outreach-contracts";
 
 export type CrmOutreachTemplateRow = { id: string; customerId: string; contactId: string | null; pointId: string; ownerId: string;
   state: string; revision: bigint | number; definitionHash: string; createdAt: Date; expiresAt: Date; value: unknown };
@@ -16,8 +18,16 @@ export const crmOutreachTemplateColumns = sql`id,customer_id AS customerId,conta
   state,revision,definition_hash AS definitionHash,created_at AS createdAt,expires_at AS expiresAt,value`;
 export function decodeCrmOutreachTemplate(row: CrmOutreachTemplateRow, ownerId: string, scope: CrmOutreachScope) {
   const value = CrmOutreachTemplateSchema.parse(typeof row.value === "string" ? JSON.parse(row.value) : row.value), { definition } = value;
-  if (value.id !== row.id || value.ownerId !== ownerId || value.ownerId !== row.ownerId || !sameContactPointRelation(definition, scope)
-    || definition.customerId !== row.customerId || definition.contactId !== (row.contactId ?? undefined) || definition.pointId !== row.pointId
+  validateCrmOutreachTemplateState(value, row, ownerId);
+  if (!sameContactPointRelation(definition, scope) || definition.customerId !== row.customerId
+    || definition.contactId !== (row.contactId ?? undefined) || definition.pointId !== row.pointId)
+    throw new CrmError("state_conflict", "原触达模板与客户主关联不一致");
+  return value;
+}
+function validateCrmOutreachTemplateState(value: CrmAnyOutreachTemplate,
+  row: Pick<CrmOutreachTemplateRow, "id" | "ownerId" | "state" | "revision" | "definitionHash" | "createdAt" | "expiresAt">, ownerId: string) {
+  const { definition } = value;
+  if (value.id !== row.id || value.ownerId !== ownerId || value.ownerId !== row.ownerId
     || value.state !== row.state || value.revision !== Number(row.revision) || value.definitionHash !== row.definitionHash
     || value.definitionHash !== requestFingerprint(definition) || value.createdAt !== row.createdAt.toISOString()
     || definition.startsAt !== value.createdAt || definition.expiresAt !== row.expiresAt.toISOString()
@@ -30,7 +40,24 @@ export function decodeCrmOutreachTemplate(row: CrmOutreachTemplateRow, ownerId: 
     || value.state === "revoked" && (!value.revocation || value.revocation.actorId !== ownerId || value.revocation.at !== value.updatedAt
       || value.revision !== (value.publication ? 3 : 2) || value.publication && Date.parse(value.revocation.at) < Date.parse(value.publication.at)))
     throw new CrmError("state_conflict", "原触达模板、授权与索引不一致");
+}
+export type CrmLeadOutreachTemplateRow = Omit<CrmOutreachTemplateRow, "customerId" | "pointId"> & {
+  customerId: string | null; pointId: string | null; leadId: string | null; leadPointId: string | null
+};
+export const crmLeadOutreachTemplateColumns = sql`${crmOutreachTemplateColumns},lead_id AS leadId,lead_point_id AS leadPointId`;
+export function decodeCrmLeadOutreachTemplate(row: CrmLeadOutreachTemplateRow, ownerId: string, leadId: string): CrmLeadOutreachTemplate {
+  const value = CrmLeadOutreachTemplateSchema.parse(typeof row.value === "string" ? JSON.parse(row.value) : row.value);
+  validateCrmOutreachTemplateState(value, row, ownerId);
+  if (row.customerId !== null || row.contactId !== null || row.pointId !== null || row.leadId !== leadId
+    || value.definition.leadId !== leadId || row.leadPointId !== value.definition.pointId)
+    throw new CrmError("state_conflict", "原模板与线索主关联不一致");
   return value;
+}
+export async function readCrmLeadOutreachTemplate(tx: CoreHostSqlTransaction, tenantId: string, ownerId: string, leadId: string, id: string) {
+  const rows = await tx.$queryRaw<CrmLeadOutreachTemplateRow[]>(sql`SELECT ${crmLeadOutreachTemplateColumns} FROM crm_outreach_templates
+    WHERE tenant_id=${tenantId} AND id=${id} AND owner_id=${ownerId} AND lead_id=${leadId} FOR UPDATE`);
+  if (rows.length > 1) throw new CrmError("state_conflict", "原线索模板授权观察不唯一");
+  return rows[0] && decodeCrmLeadOutreachTemplate(rows[0], ownerId, leadId);
 }
 export async function readCrmOutreachTemplate(tx: CoreHostSqlTransaction, tenantId: string, ownerId: string, scope: CrmOutreachScope, id: string) {
   const rows = await tx.$queryRaw<CrmOutreachTemplateRow[]>(sql`SELECT ${crmOutreachTemplateColumns} FROM crm_outreach_templates
@@ -47,6 +74,20 @@ export async function assertCrmOutreachTemplateDelivery(tx: CoreHostSqlTransacti
     || !matchesCrmOutreachTemplate(intent, authorization)) throw new CrmError("state_conflict", "原模板授权已撤回、过期或不再匹配");
   if (feedbackRecordsAvailable && await hasCrmOutreachFeedbackStop(tx, tenantId, authorization.definition,
     authorization.definition.purpose, authorization.createdAt)) throw new CrmError("state_conflict", "原模板准备后已有回复或退订，不能继续旧序列");
+  await assertCrmOutreachTemplateUsage(tx, tenantId, authorization, intent, at);
+}
+export async function assertCrmLeadOutreachTemplateDelivery(tx: CoreHostSqlTransaction, tenantId: string, ownerId: string,
+  intent: CrmLeadOutreachIntent, at: Date, feedbackRecordsAvailable = false) {
+  if (intent.snapshot.template.kind !== "published") return;
+  const authorization = await readCrmLeadOutreachTemplate(tx, tenantId, ownerId, intent.snapshot.leadId, intent.snapshot.template.authorizationId);
+  if (!authorization || authorization.state !== "published" || Date.parse(authorization.definition.expiresAt) <= at.getTime()
+    || !matchesCrmOutreachTemplate(intent, authorization)) throw new CrmError("state_conflict", "原线索模板授权已撤回、过期或不再匹配");
+  if (feedbackRecordsAvailable && await hasCrmOutreachFeedbackStop(tx, tenantId, authorization.definition,
+    authorization.definition.purpose, authorization.createdAt)) throw new CrmError("state_conflict", "原模板之后已有回复或退订，不能继续旧线索序列");
+  await assertCrmOutreachTemplateUsage(tx, tenantId, authorization, intent, at);
+}
+async function assertCrmOutreachTemplateUsage(tx: CoreHostSqlTransaction, tenantId: string, authorization: CrmAnyOutreachTemplate,
+  intent: CrmOutreachIntent | CrmLeadOutreachIntent, at: Date) {
   const uses = await tx.$queryRaw<Array<{ intentId: string; sourceKey: string; publishedRevision: bigint | number; definitionHash: string }>>`
     SELECT intent_id AS intentId,source_key AS sourceKey,published_revision AS publishedRevision,definition_hash AS definitionHash
     FROM crm_outreach_template_uses WHERE tenant_id=${tenantId} AND authorization_id=${authorization.id} AND intent_id=${intent.id}`;

@@ -69,7 +69,7 @@ export function createCrmCustomerMergeAuthority<Tx extends PlatformCoreTransacti
       outreachRunsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       outreachRulesAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }),
       outreachPendingFeedbackAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" }),
-      resultsAvailable: isCoreVersionSupported(binding.dataVersion, { minInclusive: "0.1.33", maxExclusive: "0.2.0" }),
-      canCommit: current.customerUpdate && isCoreVersionSupported(binding.dataVersion, { minInclusive: "0.1.33", maxExclusive: "0.2.0" }) };
+      resultsAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.33" }),
+      canCommit: current.customerUpdate && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.33" }) };
   } };
 }

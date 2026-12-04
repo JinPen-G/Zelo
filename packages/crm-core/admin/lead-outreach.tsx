@@ -21,7 +21,11 @@ const reasons = { eligible: ["当前联系资格有效", "Current contact eligib
   point_changed: ["联系方式已变化", "Contact point changed"], contact_not_allowed: ["当前联系依据不允许触达", "Current contact basis does not allow outreach"],
   cancelled: ["原意图已取消", "The original intent was cancelled"],
   feedback_received: ["原准备后已有回复或退订，旧内容已停止", "A reply or unsubscribe after preparation stopped the old content"],
-  feedback_pending: ["原邮件报告待核定，后续派发已暂停", "An original mail report is pending; further dispatch is held"] } as const;
+  feedback_pending: ["原邮件报告待核定，后续派发已暂停", "An original mail report is pending; further dispatch is held"],
+  authorization_unavailable: ["当前绑定未提供原模板授权", "Original template authorization is unavailable"],
+  authorization_revoked: ["原模板授权已撤回", "Original template authorization revoked"],
+  authorization_expired: ["原模板授权已过期", "Original template authorization expired"],
+  authorization_changed: ["原模板或授权依据已变化", "Original template or authorization changed"] } as const;
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 function useAccess() {
   const host = useCorePageHost(), { user } = useAdminSession();
@@ -36,12 +40,14 @@ function useFeedbackAccess() {
 type Draft = { pointId: string; purpose: "sales_follow_up" | "service" | "marketing"; message: { subject: string; text: string }; validForHours: number };
 function LeadOutreachList({ leadId }: { leadId: string }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), { locale } = useLocale(), can = useAccess(), feedbackRead = useFeedbackAccess();
+  const { user } = useAdminSession(), templateRead = user?.permissions?.includes("crm:outreach-template:read") === true
+    && host.canAccess(CRM_CORE_ID, [...required, { resource: "outreach-template", action: "read" }]);
   const operation = useLeadOutreachOperation(leadId), [editing, setEditing] = useState(false), [form] = Form.useForm<Draft>();
   const [before, setBefore] = useState<CrmLeadOutreachQuery["before"]>(), [state, setState] = useState<CrmLeadOutreachQuery["state"]>();
   const base = `/leads/${encodeURIComponent(leadId)}/outreach`, enabled = !operation.locked && can("read");
   const query = useQuery({ queryKey: [...queryKey, "lead-outreach", leadId, before, state], enabled, retry: false, gcTime: 0,
     refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-      const [options, page] = await Promise.all([request(`${base}/options`, { signal }),
+      const [options, page] = await Promise.all([request(`/leads/${encodeURIComponent(leadId)}/outreach-options`, { signal }),
         request(`${base}/query`, { method: "post", data: { before, state, limit: 20 }, signal, retryAuthentication: false })]);
       return { options: CrmLeadOutreachOptionsSchema.parse(options), page: CrmLeadOutreachPageSchema.parse(page) };
     } });
@@ -61,6 +67,8 @@ function LeadOutreachList({ leadId }: { leadId: string }) {
   };
   const navigate = (intentId: string) => host.navigate(resolveCorePageLocation(host.pages, { coreId: CRM_CORE_ID, pageId: "lead-outreach-detail", params: { leadId, intentId } }));
   return <Form form={form} layout="vertical" disabled={!ready || operation.busy} {...editor.formProps}><CorePage actions={[
+    ...(ready && query.data?.options.templateAuthorizationsAvailable && templateRead ? [{ id: "templates", kind: "navigate" as const, slot: "navigation" as const,
+      label: text("固定触达模板", "Fixed outreach templates"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-templates", params: { leadId } } }] : []),
     ...(ready && query.data?.options.feedbackRecordsAvailable && feedbackRead ? [{ id: "feedback", kind: "navigate" as const, slot: "navigation" as const,
       label: text("线索邮件反馈", "Lead mail feedback"), to: { coreId: CRM_CORE_ID, pageId: "lead-outreach-feedback", params: { leadId } } }] : []),
     { id: "back", kind: "navigate", slot: "navigation", label: text("线索详情", "Lead details"), to: { coreId: CRM_CORE_ID, pageId: "lead-detail", params: { leadId } } },

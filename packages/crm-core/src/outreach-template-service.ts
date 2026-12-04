@@ -14,6 +14,8 @@ import { CreateCrmOutreachTemplateSchema, PreviewCrmOutreachTemplateSchema, Deci
   type CrmOutreachTemplateDefinition, type CrmOutreachTemplate, type CrmOutreachTemplateReceipt,
   type CrmOutreachTemplateQuery, type CrmOutreachTemplateUse } from "./outreach-template-contracts";
 import type { z } from "zod";
+import type { CrmLeadOutreachTemplateDefinition, CrmAnyOutreachTemplate } from "./lead-outreach-template-contracts";
+import type { CrmLeadOutreachIntent } from "./lead-outreach-contracts";
 
 export interface CrmOutreachTemplateAccess extends CrmOutreachAccess { automaticApprovalAllowed: boolean }
 export interface CrmOutreachTemplateRequest { principal: CorePrincipal; scope: CrmOutreachScope;
@@ -36,13 +38,14 @@ export interface CrmOutreachTemplateStore {
 export interface CrmOutreachTemplateExecution { run<T>(request: CrmOutreachTemplateRequest,
   work: (store: CrmOutreachTemplateStore, access: CrmOutreachTemplateAccess) => Promise<T>): Promise<T> }
 
-export function renderCrmOutreachTemplate(definition: Pick<CrmOutreachTemplateDefinition, "template">) {
+export function renderCrmOutreachTemplate(definition: Pick<CrmOutreachTemplateDefinition, "template"> | Pick<CrmLeadOutreachTemplateDefinition, "template">) {
   const { message, variables } = definition.template;
   const render = (text: string) => {
     const value = text.replace(/\{\{([^{}]*)\}\}/gu, (_match, key: string) => {
-      if (key !== "customerName" && key !== "contactName" || !variables[key])
-        throw new CrmError("state_conflict", "模板仅支持当前获权客户名称和联系人姓名，缺失变量不能派发");
-      return variables[key]!;
+      const variable = Object.hasOwn(variables, key) ? (variables as Record<string, string | undefined>)[key] : undefined;
+      if (!["customerName", "contactName", "leadName"].includes(key) || !variable)
+        throw new CrmError("state_conflict", "模板仅支持当前获权对象的已登记名称变量，缺失变量不能派发");
+      return variable;
     });
     if (value.includes("{{") || value.includes("}}")) throw new CrmError("state_conflict", "模板变量格式不可核定");
     return value;
@@ -50,11 +53,14 @@ export function renderCrmOutreachTemplate(definition: Pick<CrmOutreachTemplateDe
   // 插值之后重新核正文长度与邮件标题规则，姓名不能引入邮件头或越界内容。
   return CrmOutreachMessageSchema.parse({ subject: render(message.subject), text: render(message.text) });
 }
-export function matchesCrmOutreachTemplate(intent: CrmOutreachIntent, value: CrmOutreachTemplate) {
+export function matchesCrmOutreachTemplate(intent: CrmOutreachIntent | CrmLeadOutreachIntent, value: CrmAnyOutreachTemplate) {
   const { snapshot } = intent, reference = snapshot.template, definition = value.definition;
   if (reference.kind !== "published" || !value.publication) return false;
-  const expected = { customerId: definition.customerId, ...(definition.contactId ? { contactId: definition.contactId } : {}),
-    customerRevision: definition.customerRevision, ...(definition.contactRevision ? { contactRevision: definition.contactRevision } : {}),
+  if (("leadId" in definition) !== ("leadId" in snapshot)) return false;
+  const target = "leadId" in definition ? { leadId: definition.leadId, leadRevision: definition.leadRevision }
+    : { customerId: definition.customerId, ...(definition.contactId ? { contactId: definition.contactId } : {}),
+      customerRevision: definition.customerRevision, ...(definition.contactRevision ? { contactRevision: definition.contactRevision } : {}) };
+  const expected = { ...target,
     pointId: definition.pointId, pointRevision: definition.pointRevision, preferenceRevision: definition.preferenceRevision,
     recipient: definition.recipient, destinationKey: definition.destinationKey, channel: definition.channel, purpose: definition.purpose,
     message: renderCrmOutreachTemplate(definition), template: { kind: "published", version: 1, authorizationId: value.id,

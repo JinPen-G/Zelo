@@ -13,6 +13,7 @@ import { PrepareCrmLeadOutreachSchema, DecideCrmLeadOutreachSchema, CrmLeadOutre
 
 export interface CrmLeadOutreachRequest {
   principal: CorePrincipal; leadId: string; action: "read" | "prepare" | "approve" | "cancel"; purpose: "business" | "original_receipt";
+  templateAuthorization?: { authorizationId: string; publishedRevision: number; definitionHash: string };
 }
 export interface CrmLeadOutreachAccess { tenantId: string; userId: string }
 export interface CrmLeadOutreachPoint { point: CrmLeadContactPoint; normalized: string; destinationKey: string }
@@ -20,6 +21,7 @@ export interface CrmStoredLeadOutreachReceipt { actorId: string; fingerprint: st
 export interface CrmLeadOutreachStore {
   readonly deliveryRecordsAvailable?: boolean;
   readonly feedbackRecordsAvailable?: boolean;
+  readonly templateAuthorizationsAvailable?: boolean;
   lead(): Promise<CrmLead>;
   points(): Promise<CrmLeadOutreachPoint[]>;
   point(id: string): Promise<CrmLeadOutreachPoint | undefined>;
@@ -33,6 +35,7 @@ export interface CrmLeadOutreachStore {
   deliveryState(id: string): Promise<"not_dispatched" | "dispatch_fenced" | "accepted" | "not_accepted" | "unknown">;
   feedbackStop(intent: CrmLeadOutreachIntent): Promise<boolean>;
   feedbackPending(intent: CrmLeadOutreachIntent): Promise<boolean>;
+  authorizationEligibility?(intent: CrmLeadOutreachIntent, now: Date): Promise<"eligible" | "authorization_unavailable" | "authorization_revoked" | "authorization_expired" | "authorization_changed">;
 }
 export interface CrmLeadOutreachExecution {
   run<T>(request: CrmLeadOutreachRequest, work: (store: CrmLeadOutreachStore, access: CrmLeadOutreachAccess) => Promise<T>): Promise<T>;
@@ -42,6 +45,8 @@ export async function crmLeadOutreachEligibility(store: CrmLeadOutreachStore, le
   if (Date.parse(intent.snapshot.expiresAt) <= now.getTime()) return "expired" as const;
   if (await store.feedbackPending(intent)) return "feedback_pending" as const;
   if (await store.feedbackStop(intent)) return "feedback_received" as const;
+  const authorization = await store.authorizationEligibility?.(intent, now);
+  if (authorization && authorization !== "eligible") return authorization;
   if (lead.archived || !["new", "following"].includes(lead.state) || lead.revision !== intent.snapshot.leadRevision) return "lead_changed" as const;
   if (lead.kind === "unknown") return "identity_unverified" as const;
   const target = await store.point(intent.snapshot.pointId);
@@ -62,7 +67,7 @@ export class CrmLeadOutreachService {
         preparation: lead.archived || !["new", "following"].includes(lead.state) ? "lead_inactive" : lead.kind === "unknown" ? "identity_unverified" : "available",
         points: (await store.points()).filter(value => !value.point.retiredAt).map(({ point }) => ({ id: point.id, revision: point.revision, value: point.value })),
         channel: "email", mode: "per_message_review", delivery: this.delivery(store), dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable),
-        feedbackRecordsAvailable: Boolean(store.feedbackRecordsAvailable) });
+        feedbackRecordsAvailable: Boolean(store.feedbackRecordsAvailable), templateAuthorizationsAvailable: Boolean(store.templateAuthorizationsAvailable) });
     });
   }
   query(principal: CorePrincipal, leadId: string, input: unknown) {

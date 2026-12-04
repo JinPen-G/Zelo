@@ -7,7 +7,7 @@ import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, Q
   RecordDetailStack, RecordFacts, SaveButton, Table } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
-import { CRM_CORE_ID, CrmIdSchema, CrmOutreachPublicRuleIdSchema, PublishCrmOutreachRuleSchema, StopCrmOutreachRuleSchema,
+import { CRM_CORE_ID, CRM_DATA_READABLE, CrmIdSchema, CrmOutreachPublicRuleIdSchema, PublishCrmOutreachRuleSchema, StopCrmOutreachRuleSchema,
   CrmOutreachTemplateDetailSchema, CrmOutreachRulePageSchema, CrmOutreachRuleViewSchema, CrmOutreachRuleReceiptSchema,
   CrmOutreachRuleReceiptLookupSchema, type CrmOutreachRuleReceipt, type CrmOutreachRuleQuerySchema } from "@rental-os/crm-core/contracts";
 import type { z } from "zod";
@@ -38,7 +38,7 @@ function useRuleOperation(scope: Scope, objectKey: string, ruleId?: string) {
     window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); }, [journalKey]);
   const can = (action: "read" | "publish") => session.user?.permissions?.includes(`crm:automation:${action}`) === true
     && host.canAccess(CRM_CORE_ID, [{ resource: "automation", action }]);
-  const available = Boolean(host.binding && isCoreVersionSupported(host.binding.dataVersion, { minInclusive: "0.1.41", maxExclusive: "0.2.0" }));
+  const available = Boolean(host.binding && isCoreVersionSupported(host.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }));
   const enabled = available && !denied && host.canAccess(CRM_CORE_ID, required(Boolean(scope.contactId)));
   const base = `/customers/${encodeURIComponent(scope.customerId)}`, relation = { contactId: scope.contactId };
   const accept = async (original: Reference, receipt: CrmOutreachRuleReceipt) => {

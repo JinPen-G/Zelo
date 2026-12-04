@@ -11,6 +11,8 @@ import { CrmOutreachReceiptSchema } from "./outreach-contracts";
 import { CrmLeadOutreachIntentSchema, CrmLeadOutreachReceiptSchema, type CrmLeadOutreachIntent } from "./lead-outreach-contracts";
 import { crmLeadOutreachDeliveryColumns, decodeCrmLeadOutreachDelivery, type CrmLeadOutreachDeliveryRow } from "./outreach-dispatch-mysql";
 import { hasCrmOutreachFeedbackStop, hasCrmOutreachPendingFeedback } from "./outreach-feedback-observation";
+import { readCrmLeadOutreachTemplate } from "./outreach-template-observation";
+import { matchesCrmOutreachTemplate } from "./outreach-template-service";
 import type { CrmLeadOutreachRequest, CrmLeadOutreachExecution, CrmLeadOutreachStore, CrmLeadOutreachPoint } from "./lead-outreach-service";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
@@ -52,6 +54,7 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
   const store: CrmLeadOutreachStore = {
     deliveryRecordsAvailable: Boolean(access.leadOutreachDeliveryAvailable),
     feedbackRecordsAvailable: Boolean(access.leadOutreachFeedbackAvailable),
+    templateAuthorizationsAvailable: Boolean(access.leadOutreachTemplatesAvailable),
     lead: currentLead,
     async points() {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_lead_contact_points
@@ -64,6 +67,15 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
     point,
     feedbackStop: intent => access.leadOutreachFeedbackAvailable ? hasCrmOutreachFeedbackStop(tx, tenantId, intent.snapshot, intent.snapshot.purpose, intent.createdAt) : Promise.resolve(false),
     feedbackPending: intent => access.leadOutreachFeedbackAvailable ? hasCrmOutreachPendingFeedback(tx, tenantId, intent.snapshot, intent.snapshot.destinationKey) : Promise.resolve(false),
+    async authorizationEligibility(intent, now) {
+      const reference = intent.snapshot.template;
+      if (reference.kind !== "published") return "eligible" as const;
+      if (!access.leadOutreachTemplatesAvailable) return "authorization_unavailable" as const;
+      const value = await readCrmLeadOutreachTemplate(tx, tenantId, userId, leadId, reference.authorizationId);
+      if (!value || value.state !== "published") return "authorization_revoked" as const;
+      if (Date.parse(value.definition.expiresAt) <= now.getTime()) return "authorization_expired" as const;
+      return matchesCrmOutreachTemplate(intent, value) ? "eligible" as const : "authorization_changed" as const;
+    },
     async decision(target, purpose) {
       const preference = target.point.preferences.find(value => value.channel === "email" && value.purpose === purpose);
       const held = await points.hasHold(target, "email", purpose);
@@ -85,13 +97,26 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
     async insert(value) {
       const original = CrmLeadOutreachIntentSchema.parse(value), current = await currentLead(), target = await point(original.snapshot.pointId);
       const preference = target?.point.preferences.find(p => p.channel === "email" && p.purpose === original.snapshot.purpose);
+      const template = original.snapshot.template, automatic = template.kind === "published" && template.mode === "bounded_automatic";
       if (request.action !== "prepare" || original.ownerId !== userId || original.snapshot.leadId !== leadId || original.snapshot.leadRevision !== current.revision
         || current.archived || !["new", "following"].includes(current.state) || current.kind === "unknown" || original.revision !== 1
-        || original.state !== "pending_approval" || original.approval || original.cancellation || original.contentHash !== requestFingerprint(original.snapshot)
+        || original.state !== (automatic ? "approved" : "pending_approval") || (automatic ? !original.approval : Boolean(original.approval))
+        || original.cancellation || original.contentHash !== requestFingerprint(original.snapshot)
         || !target || target.point.retiredAt || target.point.revision !== original.snapshot.pointRevision || !preference
         || preference.revision !== original.snapshot.preferenceRevision || target.normalized !== original.snapshot.recipient
         || target.destinationKey !== original.snapshot.destinationKey || await store.decision(target, original.snapshot.purpose) !== "allowed")
-        throw new CrmError("denied", "线索触达必须来自当前原关系、联系依据和逐次审核用途");
+        throw new CrmError("denied", "线索触达必须来自当前原关系、联系依据和原审核用途");
+      if (template.kind === "manual" && request.templateAuthorization)
+        throw new CrmError("denied", "手工线索意图不能借用模板授权");
+      if (template.kind === "published") {
+        const reference = request.templateAuthorization, authorization = access.leadOutreachTemplatesAvailable
+          && await readCrmLeadOutreachTemplate(tx, tenantId, userId, leadId, template.authorizationId);
+        if (!access.outreachTemplateUseAllowed || !reference || reference.authorizationId !== template.authorizationId
+          || reference.publishedRevision !== template.publishedRevision || reference.definitionHash !== template.definitionHash
+          || !authorization || authorization.state !== "published" || !matchesCrmOutreachTemplate(original, authorization)
+          || Date.parse(authorization.definition.expiresAt) <= Date.parse(original.createdAt) || automatic && !access.automaticApprovalAllowed)
+          throw new CrmError("denied", "模板线索意图须来自当前原有界授权，不能从普通准备入口绕过审核");
+      }
       if (await store.feedbackPending(original) || await store.feedbackStop(original)) throw new CrmError("state_conflict", "原反馈或待核报告阻止准备这次线索触达");
       const count = await tx.$executeRaw`INSERT INTO crm_outreach_intents
         (tenant_id,id,customer_id,contact_id,point_id,lead_id,lead_point_id,owner_id,source_key,content_hash,state,revision,created_at,expires_at,value)
@@ -105,7 +130,7 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
         || value.id !== previous.id || value.ownerId !== userId || value.snapshot.leadId !== leadId || value.revision !== previous.revision + 1
         || value.state !== (request.action === "approve" ? "approved" : "cancelled")
         || requestFingerprint([value.snapshot, value.sourceKey, value.contentHash, value.createdAt]) !== requestFingerprint([previous.snapshot, previous.sourceKey, previous.contentHash, previous.createdAt])
-        || request.action === "approve" && (value.approval?.actorId !== userId || value.approval.contentHash !== value.contentHash || value.cancellation)
+        || request.action === "approve" && (value.approval?.actorId !== userId || value.approval.contentHash !== value.contentHash || value.approval.basis || value.cancellation)
         || request.action === "cancel" && (value.cancellation?.actorId !== userId || requestFingerprint(value.approval ?? null) !== requestFingerprint(previous.approval ?? null)))
         throw new CrmError("denied", "批准或取消不能改写原线索、收件人、内容及来源");
       const count = await tx.$executeRaw`UPDATE crm_outreach_intents SET state=${value.state},revision=${value.revision},value=${JSON.stringify(value)}
@@ -171,7 +196,7 @@ export function createCrmLeadOutreachExecution(leads: CrmLeadExecution): CrmLead
 
 /** 原父行锁由调用方持有；按实际绑定读取原线索派发终态，未处理意图或未决围栏阻止丢失主关联。 */
 export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction, tenantId: string, leadId: string,
-  deliveryAvailable = false, feedbackAvailable = false) {
+  deliveryAvailable = false, feedbackAvailable = false, templatesAvailable = false) {
   const [row] = deliveryAvailable ? await tx.$queryRaw<Array<{ pending: boolean | number | bigint }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
     LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id
     WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (
@@ -189,6 +214,11 @@ export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction,
     WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (i.state IN ('pending_approval','approved') OR d.intent_id IS NOT NULL)) AS pending`;
   if (!row || ![true, false, 0, 1, 0n, 1n].includes(row.pending)) throw new CrmError("state_conflict", "线索触达依赖观察不完整");
   if (Boolean(row.pending)) throw new CrmError("state_conflict", "线索仍有待审核、待派发或待核对的触达，请先处理原意图与结果");
+  if (templatesAvailable) {
+    const values = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_templates
+      WHERE tenant_id=${tenantId} AND lead_id=${leadId} AND state='published' LIMIT 1`;
+    if (values.length) throw new CrmError("state_conflict", "线索仍有已发布触达授权，须先撤回原模板再变更归属或销售状态");
+  }
   if (feedbackAvailable) {
     const pending = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_feedback_pending
       WHERE tenant_id=${tenantId} AND lead_id=${leadId} AND state='pending' AND kind IN ('reply','unsubscribe','permanent_failure') LIMIT 1`;

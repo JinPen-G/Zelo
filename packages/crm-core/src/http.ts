@@ -31,6 +31,7 @@ import { CRM_LEAD_OUTREACH_HTTP } from "./lead-outreach-http";
 import { CRM_LEAD_OUTREACH_DELIVERY_HTTP } from "./lead-outreach-delivery-http";
 import { CRM_OUTREACH_DELIVERY_HTTP } from "./outreach-delivery-http";
 import { CRM_OUTREACH_TEMPLATE_HTTP } from "./outreach-template-http";
+import { CRM_LEAD_OUTREACH_TEMPLATE_HTTP } from "./lead-outreach-template-http";
 import { CRM_OUTREACH_RUN_HTTP } from "./outreach-run-http";
 import { CRM_OUTREACH_AUTOMATION_HTTP } from "./outreach-automation-http";
 import { CRM_OUTREACH_FEEDBACK_HTTP } from "./outreach-feedback-http";
@@ -40,6 +41,7 @@ import { CRM_ACQUISITION_DISCOVERY_HTTP } from "./acquisition-discovery-http";
 export const CRM_HTTP_BASE = "cores/crm";
 export const CrmErrorBodySchema = z.object({ code: z.string(), message: z.string() }).strict();
 export const CRM_HTTP = {
+  ...CRM_LEAD_OUTREACH_TEMPLATE_HTTP,
   ...CRM_LEAD_OUTREACH_FEEDBACK_HTTP,
   ...CRM_ACQUISITION_HTTP,
   ...CRM_ACQUISITION_DISCOVERY_HTTP,

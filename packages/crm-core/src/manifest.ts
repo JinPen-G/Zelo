@@ -74,7 +74,8 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0045-acquisition-discovery", file: "migrations/045-acquisition-discovery.sql", sha256: "afe4487f2be5e2c16233b9b133fa42561e683b14c8666dc27527938a979ca7d9" },
   { id: "crm.w0046-lead-outreach-intents", file: "migrations/046-lead-outreach-intents.sql", sha256: "49efbb70424732e2525ee4fa0900189d5df0c5f2d1d9e78e99f06a444bc60d60" },
   { id: "crm.w0047-lead-outreach-delivery", file: "migrations/047-lead-outreach-delivery.sql", sha256: "7fdaa3d10141642e276f13d21b93a07dd389bcd36aac9d585e2ec5bfaf42241d" },
-  { id: "crm.w0048-lead-outreach-feedback", file: "migrations/048-lead-outreach-feedback.sql", sha256: "20787a4ed3604dbd64ffd6f691a11ab4165c3882af6c9b600eeeb9e2f7ab1789" }
+  { id: "crm.w0048-lead-outreach-feedback", file: "migrations/048-lead-outreach-feedback.sql", sha256: "20787a4ed3604dbd64ffd6f691a11ab4165c3882af6c9b600eeeb9e2f7ab1789" },
+  { id: "crm.w0049-lead-outreach-templates", file: "migrations/049-lead-outreach-templates.sql", sha256: "2fda16a79eeef80f4e87d7fb477d2b7339333c498534bb5420e1284233e1c83e" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "acquisition-discovery-contracts", "acquisition-discovery-source", "acquisition-discovery-mysql", "acquisition-discovery-service", "acquisition-discovery-http",
@@ -84,7 +85,8 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "lead-outreach-contracts", "lead-outreach-service", "lead-outreach-mysql", "lead-outreach-http",
   "lead-outreach-delivery-contracts", "lead-outreach-delivery-service", "lead-outreach-delivery-mysql", "lead-outreach-delivery-http", "outreach-dispatch", "outreach-dispatch-mysql",
   "outreach-delivery-contracts", "outreach-delivery-service", "outreach-delivery-mysql", "outreach-delivery-http", "outreach-smtp",
-  "outreach-template-contracts", "outreach-template-service", "outreach-template-observation", "outreach-template-mysql", "outreach-template-http",
+  "outreach-template-contracts", "outreach-template-service", "outreach-template-observation", "outreach-template-mysql", "outreach-template-http", "outreach-template-ledger",
+  "lead-outreach-template-contracts", "lead-outreach-template-service", "lead-outreach-template-mysql", "lead-outreach-template-http",
   "outreach-run-contracts", "outreach-run-service", "outreach-run-platform", "outreach-run-mysql", "outreach-run-observation", "outreach-run-http",
   "outreach-feedback-pending-contracts", "outreach-feedback-pending-mysql",
   "outreach-feedback-contracts", "outreach-feedback-service", "outreach-feedback-platform", "outreach-feedback-mysql", "outreach-feedback-observation", "outreach-feedback-http",
