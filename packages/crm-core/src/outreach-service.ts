@@ -13,10 +13,13 @@ import { PrepareCrmOutreachSchema, DecideCrmOutreachSchema, CrmOutreachRelationS
 import type { z } from "zod";
 
 export interface CrmOutreachScope { customerId: string; contactId?: string }
-export interface CrmOutreachAccess { tenantId: string; userId: string; deliveryRecordsAvailable?: boolean; revalidate(): Promise<void> }
+export interface CrmOutreachAccess { tenantId: string; userId: string; deliveryRecordsAvailable?: boolean;
+  authorizationsAvailable?: boolean; automaticApprovalAllowed?: boolean; revalidate(): Promise<void> }
 export interface CrmOutreachRequest {
   principal: CorePrincipal; scope: CrmOutreachScope; action: "read" | "prepare" | "approve" | "cancel";
   purpose: "business" | "original_receipt";
+  /** 仅同事务模板服务提供；普通HTTP准备不能声明此依据，也不因此取得后台身份。 */
+  templateAuthorization?: { authorizationId: string; publishedRevision: number; definitionHash: string };
 }
 export interface CrmOutreachContext { customer: CrmCustomer; contact?: CrmContact }
 export interface CrmOutreachPoint { point: CrmContactPoint; normalized: string; destinationKey: string }
@@ -34,6 +37,7 @@ export interface CrmOutreachStore {
   saveReceipt(value: CrmStoredOutreachReceipt): Promise<void>;
   assertUndispatched?(id: string): Promise<void>;
   deliveryState?(id: string): Promise<"not_dispatched" | "dispatch_fenced" | "accepted" | "not_accepted" | "unknown">;
+  authorizationEligibility?(intent: CrmOutreachIntent, now: Date): Promise<"eligible" | "authorization_unavailable" | "authorization_changed" | "authorization_revoked">;
 }
 export interface CrmOutreachExecution { run<T>(request: CrmOutreachRequest, work: (store: CrmOutreachStore, access: CrmOutreachAccess) => Promise<T>): Promise<T> }
 const sameRelation = (left: CrmOutreachScope, right: CrmOutreachScope) => left.customerId === right.customerId && left.contactId === right.contactId;
@@ -46,6 +50,10 @@ export async function crmOutreachEligibility(store: CrmOutreachStore, context: C
   const target = await store.point(intent.snapshot.pointId);
   if (!target || target.point.retiredAt || target.point.mergedIntoId || target.point.revision !== intent.snapshot.pointRevision
     || target.normalized !== intent.snapshot.recipient || target.destinationKey !== intent.snapshot.destinationKey) return "point_changed" as const;
+  if (intent.snapshot.template.kind === "published") {
+    const authorization = await store.authorizationEligibility?.(intent, now) ?? "authorization_unavailable";
+    if (authorization !== "eligible") return authorization;
+  }
   return await store.decision(target, intent.snapshot.purpose) === "allowed" ? "eligible" as const : "contact_not_allowed" as const;
 }
 

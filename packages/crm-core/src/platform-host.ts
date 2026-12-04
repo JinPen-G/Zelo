@@ -25,6 +25,8 @@ import { createMysqlCrmOutreachExecution } from "./outreach-mysql";
 import { createCrmOutreachAuthority } from "./outreach-platform";
 import { CrmOutreachDeliveryService, type CrmOutreachChannel } from "./outreach-delivery-service";
 import { createMysqlCrmOutreachDelivery } from "./outreach-delivery-mysql";
+import { CrmOutreachTemplateService } from "./outreach-template-service";
+import { createMysqlCrmOutreachTemplates } from "./outreach-template-mysql";
 export { createCrmSmtpOutreachChannel } from "./outreach-smtp";
 export type { CrmOutreachChannel } from "./outreach-delivery-service";
 import { createMysqlCrmContactExecution } from "./contact-mysql";
@@ -86,6 +88,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
   outreach: CrmOutreachService;
   outreachDelivery: CrmOutreachDeliveryService<Tx>;
+  outreachTemplates: CrmOutreachTemplateService;
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -387,7 +390,13 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       tenantId, userId: actorId, coreId: CRM_CORE_ID, targetType: "crm-outreach", targetId: result.intentId,
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     }) }), undefined, undefined, () => outreachDelivery.configured());
-  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  const outreachTemplates = new CrmOutreachTemplateService(createMysqlCrmOutreachTemplates({ database: input.database,
+    authorize: outreachAuthority.authorizeTemplate,
+    audit: (tx, tenantId, { actorId, fingerprint, result }) => input.audit.recordCoreBusinessReceipt(tx, {
+      tenantId, userId: actorId, coreId: CRM_CORE_ID, targetType: "crm-outreach-template", targetId: result.authorizationId,
+      operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
+    }) }));
+  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

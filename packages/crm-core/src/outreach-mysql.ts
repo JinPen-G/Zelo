@@ -10,6 +10,9 @@ import { normalizeCrmContactPoint, sameContactPointRelation } from "./contact-po
 import { crmContactDestinationKey, readCrmContactDestinationHold } from "./contact-destination-mysql";
 import { CrmOutreachIntentSchema, CrmOutreachReceiptSchema, type CrmOutreachIntent, type CrmOutreachQuery } from "./outreach-contracts";
 import type { CrmOutreachAccess, CrmOutreachRequest, CrmOutreachExecution, CrmOutreachStore, CrmOutreachPoint, CrmStoredOutreachReceipt } from "./outreach-service";
+import { readCrmOutreachTemplate } from "./outreach-template-observation";
+import { matchesCrmOutreachTemplate } from "./outreach-template-service";
+import { CrmOutreachTemplateUseSchema } from "./outreach-template-contracts";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const flag = (value: unknown) => {
   if (![true, false, 0, 1, 0n, 1n].includes(value as boolean | number | bigint)) throw new CrmError("state_conflict", "触达索引观察不完整");
@@ -71,6 +74,12 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
       || value.state === "pending_approval" && Boolean(value.approval || value.cancellation)
       || value.state === "approved" && (!value.approval || value.cancellation || value.approval.at !== value.updatedAt)
       || value.approval && (value.approval.contentHash !== value.contentHash || value.approval.actorId !== value.ownerId)
+      || snapshot.template.kind === "manual" && Boolean(value.approval?.basis)
+      || snapshot.template.kind === "published" && (!this.access.authorizationsAvailable
+        || snapshot.template.mode === "bounded_automatic" && (value.state === "pending_approval" || !value.approval?.basis
+          || value.approval.basis.authorizationId !== snapshot.template.authorizationId
+          || value.approval.basis.publishedRevision !== snapshot.template.publishedRevision || value.approval.basis.definitionHash !== snapshot.template.definitionHash)
+        || snapshot.template.mode === "per_message_review" && Boolean(value.approval?.basis))
       || value.state === "cancelled" && (!value.cancellation || value.cancellation.at !== value.updatedAt || value.cancellation.actorId !== value.ownerId)
       || Date.parse(value.createdAt) > Date.parse(value.updatedAt) || Date.parse(value.snapshot.expiresAt) <= Date.parse(value.createdAt))
       throw new CrmError("state_conflict", "原触达意图与固定内容索引不一致");
@@ -91,9 +100,20 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     return rows[0] && this.decode(rows[0]);
   }
   async insert(value: CrmOutreachIntent) {
+    const template = value.snapshot.template, automatic = template.kind === "published" && template.mode === "bounded_automatic";
     if (this.request.action !== "prepare" || value.ownerId !== this.access.userId || !sameContactPointRelation(value.snapshot, this.request.scope)
-      || value.state !== "pending_approval" || value.revision !== 1 || value.approval || value.cancellation || value.contentHash !== requestFingerprint(value.snapshot))
+      || value.state !== (automatic ? "approved" : "pending_approval") || value.revision !== 1 || !automatic && value.approval
+      || value.cancellation || value.contentHash !== requestFingerprint(value.snapshot)
+      || template.kind === "manual" && this.request.templateAuthorization)
       throw new CrmError("denied", "触达创建不符合当前固定关系与动作");
+    if (template.kind === "published") {
+      const reference = this.request.templateAuthorization;
+      const authorization = this.access.authorizationsAvailable && await readCrmOutreachTemplate(this.tx, this.access.tenantId, this.access.userId, this.request.scope, template.authorizationId);
+      if (!reference || reference.authorizationId !== template.authorizationId || reference.publishedRevision !== template.publishedRevision
+        || reference.definitionHash !== template.definitionHash || !authorization || authorization.state !== "published"
+        || !matchesCrmOutreachTemplate(value, authorization) || automatic && !this.access.automaticApprovalAllowed)
+        throw new CrmError("denied", "模板意图必须来自当前原有界授权，不能从普通准备入口绕过审核");
+    }
     const changed = await this.tx.$executeRaw`INSERT INTO crm_outreach_intents
       (tenant_id,id,customer_id,contact_id,point_id,owner_id,source_key,content_hash,state,revision,created_at,expires_at,value)
       VALUES (${this.access.tenantId},${value.id},${value.snapshot.customerId},${value.snapshot.contactId ?? null},${value.snapshot.pointId},${value.ownerId},${value.sourceKey},
@@ -145,6 +165,26 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
   async assertUndispatched(id: string) {
     const state = await this.deliveryState(id);
     if (state !== "not_dispatched" && state !== "not_accepted") throw new CrmError("state_conflict", "原意图已跨派发围栏，取消不能证明邮件撤回");
+  }
+  async authorizationEligibility(intent: CrmOutreachIntent, now: Date) {
+    const reference = intent.snapshot.template;
+    if (reference.kind !== "published") return "eligible" as const;
+    if (!this.access.authorizationsAvailable) return "authorization_unavailable" as const;
+    const authorization = await readCrmOutreachTemplate(this.tx, this.access.tenantId, this.access.userId, this.request.scope, reference.authorizationId);
+    if (!authorization || !authorization.publication || !matchesCrmOutreachTemplate(intent, authorization)) return "authorization_changed" as const;
+    if (authorization.state === "revoked") return "authorization_revoked" as const;
+    if (authorization.state !== "published" || Date.parse(authorization.definition.expiresAt) <= now.getTime()
+      || reference.mode === "bounded_automatic" && !this.access.automaticApprovalAllowed) return "authorization_changed" as const;
+    const [row] = await this.tx.$queryRaw<Array<{ sourceKey: string; operationId: string; publishedRevision: number | bigint; definitionHash: string; at: Date; value: unknown }>>`
+      SELECT source_key AS sourceKey,operation_id AS operationId,published_revision AS publishedRevision,definition_hash AS definitionHash,at,value
+      FROM crm_outreach_template_uses WHERE tenant_id=${this.access.tenantId} AND authorization_id=${authorization.id} AND intent_id=${intent.id}`;
+    if (!row) return "authorization_changed" as const;
+    const use = CrmOutreachTemplateUseSchema.parse(json(row.value));
+    if (use.authorizationId !== authorization.id || use.intentId !== intent.id || use.sourceKey !== row.sourceKey || use.sourceKey !== intent.sourceKey
+      || use.operationId !== row.operationId || use.publishedRevision !== Number(row.publishedRevision) || use.publishedRevision !== reference.publishedRevision
+      || use.definitionHash !== row.definitionHash || use.definitionHash !== reference.definitionHash || use.at !== row.at.toISOString() || use.at !== intent.createdAt)
+      throw new CrmError("state_conflict", "原模板意图缺少一致的授权占用依据");
+    return "eligible" as const;
   }
 }
 export function createMysqlCrmOutreachExecution<Tx extends CoreHostSqlTransaction>(input: {

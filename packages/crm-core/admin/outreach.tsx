@@ -25,11 +25,13 @@ const beforeCommit = (error: unknown) => {
     || response?.status === 403 && response.data?.code === "denied"
     || response?.status === 409 && ["revision_conflict", "state_conflict"].includes(response.data?.code ?? "");
 };
-const states = { pending_approval: ["待审核", "Awaiting review"], approved: ["已批准，未派发", "Approved, not dispatched"], cancelled: ["已取消", "Cancelled"] } as const;
+const states = { pending_approval: ["待审核", "Awaiting review"], approved: ["已批准", "Approved"], cancelled: ["已取消", "Cancelled"] } as const;
 const reasons = { eligible: ["当前联系资格有效", "Current contact eligibility is valid"], expired: ["原意图已过期", "The original intent expired"],
   customer_changed: ["客户或归属修订已变化", "The customer or ownership revision changed"], relationship_changed: ["联系人关系已变化", "The contact relationship changed"],
   point_changed: ["联系方式修订已变化", "The contact point revision changed"], contact_not_allowed: ["当前联系依据不允许触达", "Current contact evidence does not allow outreach"],
-  cancelled: ["原意图已取消", "The original intent was cancelled"] } as const;
+  cancelled: ["原意图已取消", "The original intent was cancelled"], authorization_unavailable: ["当前绑定未提供原模板授权", "Original template authorization is unavailable"],
+  authorization_changed: ["原模板授权或当前执行资格已变化", "Original template authorization or current execution eligibility changed"],
+  authorization_revoked: ["原模板授权已撤回", "Original template authorization was revoked"] } as const;
 const required = (contact = false) => [{ resource: "outreach", action: "read" }, { resource: "customer", action: "read" },
   { resource: "contact-point", action: "read" }, ...(contact ? [{ resource: "contact", action: "read" }] : [])];
 function useOutreachOperation(scope: Scope, intentId?: string) {
@@ -131,17 +133,22 @@ function OutreachList({ scope }: { scope: Scope }) {
   const params = { ...scope }, detailId = scope.contactId ? "contact-outreach-detail" : "customer-outreach-detail";
   return <Form form={form} layout="vertical" disabled={blocked} {...editor.formProps}><CorePage actions={[
     { id: "back", kind: "navigate", slot: "navigation", label: text("联系方式与偏好", "Contact points"),
-      to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-contact-points" : "customer-contact-points", params } }
+      to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-contact-points" : "customer-contact-points", params } },
+    { id: "templates", kind: "navigate", slot: "tools", label: text("固定触达模板", "Fixed outreach templates"),
+      permissions: [{ resource: "outreach-template", action: "read" }],
+      to: { coreId: CRM_CORE_ID, pageId: scope.contactId ? "contact-outreach-templates" : "customer-outreach-templates", params } }
   ]}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={operation.busy || editor.busy} />
     <OperationFeedback operation={operation} />
-    <Alert type="info" title={text("逐次审核；当前通道尚未装配，不能发送", "Per-message review; the delivery channel is unavailable")} />
     {operation.confirmed && <RecordDetailStack>
       <Button onClick={() => host.navigate(resolveCorePageLocation(host.pages, { coreId: CRM_CORE_ID, pageId: detailId, params: { ...scope, intentId: operation.confirmed!.intentId } }))}>
         {text("查看原意图", "View original intent")}</Button><ActionButton label={text("重新读取", "Reload")} onAction={reload} disabled={operation.busy} />
     </RecordDetailStack>}
     {operation.enabled && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={reload}>
       {ready && query.data && <>
+        <Alert type="info" title={query.data.options.delivery === "configured"
+          ? text("手工内容逐次审核；派发另核当前通道与触达限制", "Manual content uses individual review; dispatch checks the channel and controls")
+          : text("当前触达通道未装配，不能派发", "The current outreach channel is unavailable")} />
         <RecordFacts items={[{ key: "customer", label: text("当前客户", "Current customer"), value: query.data.options.customerName }]} />
         {editing ? <FormSection title={text("准备固定触达内容", "Prepare fixed outreach content")}>
           <Form.Item name="pointId" label={text("邮箱", "Email")} rules={[{ required: true }]}><Select options={query.data.options.points.map(value => ({ value: value.id, label: value.value }))} /></Form.Item>
@@ -220,6 +227,7 @@ function OutreachDetail({ scope, intentId }: { scope: Scope; intentId: string })
             { key: "text", label: text("固定正文", "Fixed text"), value: query.data.intent.snapshot.message.text },
             { key: "expires", label: text("有效至", "Valid until"), value: new Date(query.data.intent.snapshot.expiresAt).toLocaleString(locale, { hour12: false }) },
             ...(query.data.intent.approval ? [{ key: "approval", label: text("原批准原因", "Original approval reason"), value: query.data.intent.approval.reason }] : []),
+            ...(query.data.intent.approval?.basis ? [{ key: "approval-basis", label: text("批准依据", "Approval basis"), value: text("原有界授权自动批准", "Automatic approval under the original bounded authorization") }] : []),
             ...(query.data.intent.cancellation ? [{ key: "cancellation", label: text("取消原因", "Cancellation reason"), value: query.data.intent.cancellation.reason }] : [])
           ]} />
           {query.data.intent.state !== "cancelled" && (operation.can("approve") || operation.can("cancel")) && <FormSection title={text("原意图处理", "Review original intent")}>
