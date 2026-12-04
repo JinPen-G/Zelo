@@ -53,7 +53,7 @@ import { RentalOrderRentConfirmationRepository } from "./mysql-order-rent-confir
 import { RentalExchangeRentAttributionRepository } from "./mysql-exchange-rent-attribution";
 import { RentalExtensionRentAttributionRepository } from "./mysql-extension-rent-attribution";
 import type { ConfirmRentInput } from "./order-rent-confirmation";
-import type { ReadOrderFunding } from "./mysql-order-rent-confirmation";
+import type { ReadOrderFunding, ReadCorporateRentCash } from "./mysql-order-rent-confirmation";
 import type { RentCashCommand, RentCashReceipt } from "./rent-cash-reconciliation";
 import { readAllocationPickupInput } from "./mysql-order-allocation-pickup";
 import { RentalOperatingLotRepository } from "./mysql-operating-lots";
@@ -728,8 +728,8 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
   reconcileOriginalRentCash(tenantId: string, id: string, input: RentCashCommand, tx: TTransaction, funding: ReadOrderFunding<TTransaction>) {
     return this.rentConfirmation(tenantId).reconcileCash(tenantId, id, input, tx, funding, (tenant, order, sourceTx) => this.findOrder(tenant, order, sourceTx));
   }
-  verifyRentCashReceipt(tenantId: string, id: string, receipt?: Extract<RentCashReceipt, { status: "committed" }>) {
-    return this.rentConfirmation(tenantId).verifyCashReceipt(tenantId, id, receipt);
+  verifyRentCashReceipt(tenantId: string, id: string, receipt?: Extract<RentCashReceipt, { status: "committed" }>, corporate?: ReadCorporateRentCash<TTransaction>) {
+    return this.rentConfirmation(tenantId).verifyCashReceipt(tenantId, id, receipt, corporate, (tenant, order, tx) => this.findOrder(tenant, order, tx));
   }
   confirmOriginalRent(tenantId: string, id: string, input: ConfirmRentInput, tx: TTransaction) {
     return this.rentConfirmation(tenantId).confirm(tenantId, id, input, tx);
