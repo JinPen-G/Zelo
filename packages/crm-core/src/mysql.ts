@@ -452,12 +452,26 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (business[0].unresolvedAcquisitionQueries > 0) blockers.push({ kind: "unknown", code: "crm_acquisition_discovery_unresolved", message: "原发现查询尚未核定或接纳，不能按租约、停用或超时推定没有消耗" });
   if (business[0].enabledOutreachRules > 0) blockers.push({ kind: "job", code: "crm_outreach_rule_enabled", message: "存在原公共触达规则的期间委托，须先停用并保留原结果" });
   if (business[0].unknownOutreachRuns > 0) blockers.push({ kind: "unknown", code: "crm_outreach_run_unresolved", message: "有限触达仍有原派发待核对，不能按租约或停用推定未发送" });
+  const segments = await reader.$queryRaw<Array<{ segments: number | bigint; versions: number | bigint; members: number | bigint;
+    evaluations: number | bigint; receipts: number | bigint; enabled: number | bigint }>>(sql`SELECT
+    (SELECT COUNT(*) FROM crm_customer_segments ${where}) AS segments,
+    (SELECT COUNT(*) FROM crm_customer_segment_versions ${where}) AS versions,
+    (SELECT COUNT(*) FROM crm_customer_segment_members ${where}) AS members,
+    (SELECT COUNT(*) FROM crm_customer_segment_evaluations ${where}) AS evaluations,
+    (SELECT COUNT(*) FROM crm_customer_segment_operations ${where}) AS receipts,
+    (SELECT COUNT(*) FROM crm_customer_segments ${tenant === undefined ? sql`WHERE state='active'` : sql`WHERE tenant_id=${tenant} AND state='active'`}) AS enabled`);
+  if (segments.length !== 1 || Object.values(segments[0]).some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
+    throw new Error("CRM分群依赖读取不完整");
+  if (Object.values(segments[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_segment_retained",
+    message: "存在原分群发布、入退组或计算收据，须保留受权读取实现" });
+  if (Number(segments[0].enabled) > 0) blockers.push({ kind: "job", code: "crm_segment_enabled", message: "存在活动维护分群委托，须先停用并保留原结果" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
     WHERE ${tenant === undefined ? empty : sql`e.tenantId=${tenant} AND`} j.jobType='automation.execute'
       AND (EXISTS(SELECT 1 FROM crm_first_followup_rules r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin)
-        OR EXISTS(SELECT 1 FROM crm_outreach_rule_requests r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin))
+        OR EXISTS(SELECT 1 FROM crm_outreach_rule_requests r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin)
+        OR EXISTS(SELECT 1 FROM crm_customer_segment_versions r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin))
       AND j.status NOT IN ('success','failed','denied','cancelled','skipped')`);
   if (automated.length !== 1 || [automated[0].total, automated[0].unresolved].some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
     throw new Error("CRM自动化依赖读取不完整");

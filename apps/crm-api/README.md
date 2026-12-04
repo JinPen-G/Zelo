@@ -4,7 +4,9 @@
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。
 
-Core/API/Admin `0.6.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。数据0.6.0需050前进迁移，当前读范围0.1.0≤version<0.7.0，旧0.5及更早读者不能直接回退；本候选未安装，不改变当前运行宿主。
+Core/API/Admin `0.7.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。数据0.7.0需051前进迁移，当前读范围0.1.0≤version<0.8.0，旧0.6及更早读者不能直接回退；本候选未安装，不改变当前运行宿主。
+
+[客户维护分群](../../packages/crm-core/README.md#客户维护分群)由同一个CRM实例提供，`segmentAutomation` 的实际动作与执行保留器加入同一公共Automation实例，不新增队列或Worker。每日计算沿原规则/当前委托及同事务围栏，只保存入退组和原计算依据；名单不授触达许可。单CRM和显式双Core组合均登记该真实参加者，缺配套时拒绝组合。实际Worker未运行时页面禁止发布，现有运行包未更新。
 
 ## 入口与事务
 
@@ -24,7 +26,7 @@ Core/API/Admin `0.6.0` 候选装配[线索触达与审核](../../packages/crm-co
 
 [首次自动跟进](../../packages/crm-core/README.md#新客户首次自动跟进)由单CRM `assembly` 显式连接同一个公共Automation实例和CRM参加者。手工、导入及转化创建客户的原收据与最小事件同事务交接，模板配置与原键沿CRM门面复用公共规则；数据至少 `0.1.35`。后台只核原发布委托的当前成员、绑定和本人对象，内部动作调用原待办，不制造会话或授予角色。
 
-API通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。当前Core/API/Admin为 `0.1.53`，数据为 `0.1.48`，本候选未更新运行包。
+API通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。当前Core/API/Admin及数据为 `0.7.0`，本候选未更新运行包。
 
 [本人执行视图与控制](../../packages/crm-core/README.md#本人自动化执行记录与控制)沿同一个公共规则和执行账，在CRM客户归属、模板映射及发布委托范围内查询、停止和请求核原结果。控制另需显式 `crm:automation:control`，公共状态、CRM控制收据及审计同事务提交；至少需要数据 `0.1.36` 和035迁移。已派发停止保留原结果，不重发动作，也不开放全租户队列控制。原控制收据只返回最小定位和当时状态，worker关闭不阻断原收据核对。
 

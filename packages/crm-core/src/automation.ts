@@ -32,6 +32,8 @@ export { createCrmAutomationActions, crmFirstFollowUpDefinition } from "./automa
 export { createCrmOutreachAutomation } from "./outreach-automation";
 export { createCrmOutreachAutomationActions, crmOutreachAutomationDefinition } from "./outreach-automation-definition";
 export { CrmOutreachAutomationService } from "./outreach-automation-service";
+export { createCrmSegmentAutomation } from "./segment-automation";
+export { createCrmSegmentAutomationActions, crmSegmentAutomationDefinition } from "./segment-automation-definition";
 export const crmFirstFollowUpOperationId = (key: string) => {
   if (!/^automation:[a-f0-9]{64}$/u.test(key)) throw new ForbiddenException("自动化动作必须使用原公共actionKey");
   return `auto${createHash("sha256").update(`crm-first-follow-up:${key}`).digest("hex").slice(0, 32)}`;
