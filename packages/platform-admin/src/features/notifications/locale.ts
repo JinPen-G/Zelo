@@ -26,6 +26,7 @@ const labels: Record<string, string> = {
   'Open record': '查看业务', 'Message center': '消息中心', 'Refresh messages': '刷新消息',
   'Reading messages…': '正在读取消息…', 'Messages could not be refreshed.': '消息刷新失败，原有消息仍保留。',
   'Messages could not be loaded.': '暂时无法读取消息，请重试。', Retry: '重试',
+  'No notification source is connected.': '尚未接入通知来源。',
   'Saved on this device': '个人消息状态保存在本机', 'Session only': '本机存储不可用，状态仅本次会话有效',
   'Local AI demo': 'AI 本地演示', 'Pending': '待处理',
   'Pending notifications': '待处理消息', 'No pending tasks': '暂无待处理事项', 'Tasks that need action appear here.': '需要处理的事项会显示在这里。',

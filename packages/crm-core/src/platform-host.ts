@@ -257,8 +257,10 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   }));
   const reminderInbox = createMysqlCrmTaskReminderInbox({ database: input.database,
     workerConfigured: input.reminderWorkerConfigured === true,
-    authorize: async (tx, principal) => {
-      const lease = await customerAuthority.authorize(tx, { principal, action: "read", purpose: "business", mutation: false, taskReminderInbox: true });
+    authorize: async (tx, principal, kind) => {
+      // 原任务读取只需要0.1.17；持久提醒仍要求0.1.18，不能借待办入口放宽。
+      const lease = await customerAuthority.authorize(tx, { principal, action: "read", purpose: "business", mutation: false,
+        ...(kind === "pending" ? { pendingTaskInbox: true } : { taskReminderInbox: true }) });
       return { ...lease, opportunity: lease.historyCategories?.includes("opportunity") === true };
     }
   });

@@ -3,9 +3,10 @@ import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shel
 import { createPlatformAdminApplication, type PlatformAgentPageProps } from "@rental-os/platform-admin/application";
 import type { ComponentType } from "react";
 import { CommerceTenantPage, CommerceOperatorPage, CommerceOnboardingPage } from "@rental-os/platform-admin/commerce";
+import { AutomationPage } from "@rental-os/platform-admin/automation";
 import { session } from "./session";
 
 export function createPublicAdminApp(platformAiPage?: ComponentType, tenantAiPage?: ComponentType, agentPage?: ComponentType<PlatformAgentPageProps>) {
-  return createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, platformAiPage, tenantAiPage, agentPage,
+  return createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, platformAiPage, tenantAiPage, agentPage, automationPage: AutomationPage,
     commerce: { tenantPage: CommerceTenantPage, operatorPage: CommerceOperatorPage, onboardingPage: CommerceOnboardingPage } });
 }

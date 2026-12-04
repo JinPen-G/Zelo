@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { corePermissionCode, type CoreManifest } from "./manifest";
+import { CoreVersionRangeSchema } from "./version";
 
 const localId = z.string().min(1).max(80).regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$(?![\s\S])/);
 const label = z.string().min(1).max(200);
@@ -27,6 +28,8 @@ export const CorePageDescriptorSchema = z.object({
   parent: localId.optional(),
   /** 配置页面在Core已获权但尚未绑定/就绪时仍可进入，自己的动作权限照常核验。 */
   purpose: z.literal("configuration").optional(),
+  /** 工作台导航到原通知/审核页，不登记计数、处理命令或授予新权限。 */
+  workEntry: z.object({ kind: z.enum(["notifications", "approvals"]), data: CoreVersionRangeSchema.optional() }).strict().optional(),
   /** 空集合仍须租户Core授权与成员分配；这里仅声明附加业务权限。 */
   permissions: z.array(z.object({ resource: localId, action: localId }).strict()),
   menu: z.object({ group: CorePageTextSchema.optional(), order: z.number().int().optional() }).strict().optional()
@@ -78,6 +81,8 @@ export function registerCoreAdminPages<TComponent>(sources: readonly {
         continue;
       }
       if (component === undefined || component === null) add(`pages.${index}.component`, "页面缺少受控组件引用");
+      if (page.workEntry && (page.purpose === "configuration" || page.path.includes(":")))
+        add(`pages.${index}.workEntry`, "工作入口必须指向无对象参数的原业务页面");
       const key = corePageKey(manifest.id, page.id), normalized = page.path.replace(/:[a-z][a-zA-Z0-9]*/g, ":parameter");
       if (pages.has(key)) add(`pages.${index}.id`, "页面标识重复");
       if (paths.has(normalized)) add(`pages.${index}.path`, "页面路径与已有页面同形");

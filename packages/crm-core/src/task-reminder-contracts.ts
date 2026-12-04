@@ -14,3 +14,14 @@ export const CrmTaskReminderPageSchema = z.object({
 }).strict();
 export type CrmTaskReminder = z.infer<typeof CrmTaskReminderSchema>;
 export const CrmTaskScheduleContextSchema = z.object({ timeZone: z.string().min(1).max(80), workerConfigured: z.boolean() }).strict();
+
+/** 本人未完客户/商机待办直接读原任务，不依赖提醒执行器或提醒是否到期。 */
+const pendingCursor = z.object({ dueAt: instant, kind: z.enum(["customer", "opportunity"]),
+  parentId: CrmIdSchema, taskId: CrmIdSchema }).strict();
+export const CrmPendingTaskQuerySchema = z.object({ after: pendingCursor.optional(),
+  limit: z.number().int().min(1).max(50).default(30) }).strict();
+export const CrmPendingTaskSchema = pendingCursor.extend({ customerId: CrmIdSchema,
+  title: z.string().min(1).max(160) });
+export const CrmPendingTaskPageSchema = z.object({ rows: z.array(CrmPendingTaskSchema).max(50),
+  asOf: instant, next: pendingCursor.optional() }).strict();
+export type CrmPendingTask = z.infer<typeof CrmPendingTaskSchema>;

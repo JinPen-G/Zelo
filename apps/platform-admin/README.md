@@ -15,6 +15,12 @@
 
 默认公共 App 同时显式选择[商业运营页面](../../packages/platform-admin/src/features/commerce/index.ts)。SaaS“商业运营”维护不可变沙箱目录、经营者专用配置及目标租户原账；租户“套餐与账单”展示原套餐、席位、用量、预览和原付款结果，路径 `/platform/commerce`。原年费“版本与订阅”仍保持独立。登录页的“申请开通或恢复原申请”进入匿名 `/onboarding`；自助是否开放还须由服务端部署开关和经营配置共同决定。办理步骤、角色权限与付款边界见[经营服务说明](../../packages/platform-server/src/modules/commerce/README.md)。这些入口不依赖 AI 选装。
 
+## 工作台与平台通知
+
+默认公共 App 同时登记原[自动化页面](../../packages/platform-admin/src/features/automation/README.md)，匹配公共 API 已装配的同一模块。具有 `system:integration:manage` 的已验证租户成员可从 `/work` 的“通知与审批”进入“平台 · 我的自动化通知”，读取原本人 inbox，再沿原执行详情核对来源。入口不依赖 Core 或 AI；普通成员、SaaS 和撤权会话不获得自动化管理权限。规则编辑、发布和推进仍是原独立明确操作，打开页面不会启动 worker 或派发任务。
+
+未开通 Core 的成员仍从“常用与最近”访问本人资料、外观和安全设置，工作来源显示真实未接入状态。页头铃铛未供给通知时显示“尚未接入通知来源”，不等同原自动化 inbox 为空，也不制造第二份消息账。
+
 ## 选装公共 AI 管理
 
 如果 API 已在同一部署选择[公共 AI 管理](../platform-api/README.md#选装公共-ai-管理)，在 Web 组合安装同源的公共 AI 后台源码包 `0.3.0`，执行 `npm run build:ai -w @rental-os/platform-admin-app`。产物在 `dist-ai`。原应用、会话、路由及视觉规范保持，通过已有 `/platform/ai` 权限入口提供原模型、费率、预算和额度页面；页面启用不会授予权限。默认 `build` 不需要安装 AI 源码包。[选装接点](src/start-ai.tsx)

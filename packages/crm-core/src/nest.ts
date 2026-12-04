@@ -210,6 +210,13 @@ export class CrmController {
       return this.handoffRuntime().receipt(who, customerId, operationId);
     });
   }
+  @Post(CRM_HTTP.pendingTaskList.path) @HttpCode(200)
+  pendingTaskList(@Body() body: unknown) {
+    return this.invoke(who => {
+      if (!this.reminderInbox) throw new ServiceUnavailableException("当前宿主未装配本人待办读取");
+      return this.reminderInbox.pending(who, body);
+    });
+  }
   @Post(CRM_HTTP.taskReminderList.path) @HttpCode(200)
   taskReminderList(@Body() body: unknown) {
     return this.invoke(who => {
