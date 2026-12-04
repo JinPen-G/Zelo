@@ -68,6 +68,8 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
   authorize(tx: Tx, request: CrmLeadRequest): Promise<CrmLeadAccess & { revalidate(): Promise<void> }>;
   conversion?(tx: Tx, request: CrmLeadRequest, access: CrmLeadAccess): CrmLeadConversionParticipant;
   pendingRecordUploads?: CrmPendingRecordUploads<Tx>;
+  /** 外层复用此事务时保留原观察，须在外层收据/审计之后再次核验。 */
+  retainObservation?(revalidate: () => Promise<void>): void;
 }): CrmLeadExecution {
   return { run: (request, work) => input.database.$transaction(async tx => {
     const access = await input.authorize(tx, request), { tenantId, userId } = access;
@@ -283,6 +285,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
             scanned++; after = row.id; const user = await input.users.findUserById(row.id, tx);
             if (user && user.id === row.id && user.tenantId === tenantId && user.isActive && !user.isSaasAdmin && !user.mustChangePassword
               && ["own", "all"].includes(user.dataScope) && canReceive(user.permissions)
+              && (!request.taskDisposition || ["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`)))
               && (request.action !== "handoff-history" || user.id !== userId))
               found.push({ memberId: user.id, displayName: user.displayName });
             if (found.length > query.limit) break;
@@ -309,9 +312,11 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       }
     };
     const result = await work(unit, access);
-    for (const [id, value] of members) if (await member(id, value.receiveTasks) !== value.fingerprint)
-      throw new CrmError("denied", "线索提交前接收资格已变化");
-    await unit.conversion?.revalidate();
-    await access.revalidate(); return result;
+    const revalidate = async () => {
+      for (const [id, value] of members) if (await member(id, value.receiveTasks) !== value.fingerprint)
+        throw new CrmError("denied", "线索提交前接收资格已变化");
+      await unit.conversion?.revalidate(); await access.revalidate();
+    };
+    input.retainObservation?.(revalidate); await revalidate(); return result;
   }, { isolationLevel: "ReadCommitted", ...(request.conversion || request.taskDisposition ? { timeout: 30_000 } : {}) }) };
 }

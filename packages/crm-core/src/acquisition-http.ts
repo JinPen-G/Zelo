@@ -1,6 +1,9 @@
 /** 获客管理沿原运营会话；被动来源另由公共ServiceIdentity执行，不接受客户端自造服务或租户。 */
 import { z } from "zod";
 import { CrmIdSchema } from "./contract-values";
+import { AdmitCrmAcquisitionCandidateSchema, CancelCrmAcquisitionAdmissionSchema, CrmAcquisitionAdmissionLookupSchema,
+  CrmAcquisitionAdmissionOptionsSchema, CrmAcquisitionAssignmentCandidateQuerySchema, CrmAcquisitionAssignmentCandidatesSchema,
+  CrmAcquisitionAssignmentQuerySchema, CrmAcquisitionAssignmentPageSchema } from "./acquisition-admission-contracts";
 import { CreateCrmAcquisitionPlanSchema, SaveCrmAcquisitionPlanSchema, PublishCrmAcquisitionPlanSchema, ControlCrmAcquisitionPlanSchema,
   ReviewCrmAcquisitionCandidateSchema, CrmAcquisitionPlanQuerySchema, CrmAcquisitionPlanPageSchema, CrmAcquisitionPlanDetailSchema,
   CrmAcquisitionPublicationQuerySchema, CrmAcquisitionPublicationPageSchema, CrmAcquisitionCandidateQuerySchema,
@@ -36,6 +39,18 @@ export const CRM_ACQUISITION_HTTP = {
     body: VerifyCrmAcquisitionCandidateSchema, summary: "按最新原报告核定本人候选资料，独立保留人工修正" },
   acquisitionCandidateScore: { ...write, permission: "score", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/score", params: candidate,
     body: ScoreCrmAcquisitionCandidateSchema, summary: "按当前冻结规则计算已核定候选，分数不表示概率或联系许可" },
+  acquisitionCandidateAdmission: { ...read, method: "GET", path: "acquisition/plans/:planId/candidates/:candidateId/admission", params: candidate,
+    response: CrmAcquisitionAdmissionLookupSchema, summary: "读取本人候选的唯一原接纳与待分配结果" },
+  acquisitionAdmissionOptions: { ...read, permission: "admit", purpose: "business", method: "GET", path: "acquisition/plans/:planId/admission-options", params: plan,
+    response: CrmAcquisitionAdmissionOptionsSchema, summary: "复用原线索有效来源及当前分配资格" },
+  acquisitionAssignmentCandidates: { ...read, permission: "admit", purpose: "business", method: "POST", path: "acquisition/plans/:planId/assignment-candidates/query", params: plan,
+    body: CrmAcquisitionAssignmentCandidateQuerySchema, response: CrmAcquisitionAssignmentCandidatesSchema, summary: "复用原线索分配中的当前受权销售候选" },
+  acquisitionAssignments: { ...read, method: "POST", path: "acquisition/assignments/query", body: CrmAcquisitionAssignmentQuerySchema,
+    response: CrmAcquisitionAssignmentPageSchema, summary: "分页读取本人待分配和待核候选，隐藏对象不返回资料" },
+  acquisitionCandidateAdmit: { ...write, permission: "admit", startsNewBusiness: true, method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/admit", params: candidate,
+    body: AdmitCrmAcquisitionCandidateSchema, summary: "核定原评分/查重和销售资格，同事务调用原线索、联系点及待办用例" },
+  acquisitionAdmissionCancel: { ...write, permission: "admit", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/admission/cancel", params: candidate,
+    body: CancelCrmAcquisitionAdmissionSchema, summary: "明确取消待分配/待核意图，不撤销已接纳的销售事实" },
   acquisitionCandidateDuplicates: { ...read, purpose: "business", method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/duplicates/query", params: candidate,
     body: CrmAcquisitionDuplicateQuerySchema, response: CrmAcquisitionDuplicatePageSchema, summary: "按人工核定值复用原业务查重，范围与字段仍由原权限裁定" },
   acquisitionCandidateReports: { ...read, method: "POST", path: "acquisition/plans/:planId/candidates/:candidateId/reports/query", params: candidate,

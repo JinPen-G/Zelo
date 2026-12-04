@@ -69,10 +69,11 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0040-outreach-rule-production", file: "migrations/040-outreach-rule-production.sql", sha256: "992be17b16de01bbefd56799a83fae5b1d4674d052ac496433f25bc86b185dde" },
   { id: "crm.w0041-outreach-feedback", file: "migrations/041-outreach-feedback.sql", sha256: "6f15cf47110c747ab9a1978ed38079140144051e401e7a509fdbd95deaccc6d9" },
   { id: "crm.w0042-outreach-feedback-pending", file: "migrations/042-outreach-feedback-pending.sql", sha256: "8b00d863c956c993c7190a5e51ba9f9ac008f916b1a3d38a410d404662b3db01" },
-  { id: "crm.w0043-acquisition-candidates", file: "migrations/043-acquisition-candidates.sql", sha256: "c7913f7c22347a260e9a4152ba837fd9f2d95989ec5d47358e16496cc0644b65" }
+  { id: "crm.w0043-acquisition-candidates", file: "migrations/043-acquisition-candidates.sql", sha256: "c7913f7c22347a260e9a4152ba837fd9f2d95989ec5d47358e16496cc0644b65" },
+  { id: "crm.w0044-acquisition-admissions", file: "migrations/044-acquisition-admissions.sql", sha256: "424cac79f17978849efee47b6b869103041576460f04c2764553fce406c455fd" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
-  "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-scoring", "acquisition-service", "acquisition-mysql", "acquisition-http",
+  "acquisition-admission-contracts", "acquisition-admission-mysql", "acquisition-lead-participant", "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-scoring", "acquisition-service", "acquisition-mysql", "acquisition-http",
   "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-execution-service", "automation-http",
   "outreach-contracts", "outreach-service", "outreach-platform", "outreach-mysql", "outreach-http",
   "outreach-delivery-contracts", "outreach-delivery-service", "outreach-delivery-mysql", "outreach-delivery-http", "outreach-smtp",

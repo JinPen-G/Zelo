@@ -10,6 +10,8 @@ import { CrmAcquisitionCandidateSchema, CrmAcquisitionPlanSchema, CrmAcquisition
 import type { z } from "zod";
 import { crmAcquisitionManualOverrides } from "./acquisition-assessment";
 import { requireCrmAcquisitionScoring, scoreCrmAcquisitionFields } from "./acquisition-scoring";
+import { MysqlCrmAcquisitionAdmissions } from "./acquisition-admission-mysql";
+import type { CrmAcquisitionAdmission } from "./acquisition-admission-contracts";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export const crmAcquisitionExternalKey = (tenantId: string, serviceId: string, externalId: string) => requestFingerprint([tenantId, serviceId, externalId]);
 export const crmAcquisitionEventKey = (tenantId: string, serviceId: string, sourceEventId: string) => requestFingerprint([tenantId, serviceId, sourceEventId]);
@@ -70,7 +72,7 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
   }
   async updatePlan(previous: CrmAcquisitionPlan, value: CrmAcquisitionPlan) {
     if (previous.id !== value.id || previous.ownerId !== value.ownerId || previous.createdAt !== value.createdAt || value.revision !== previous.revision + 1
-      || value.candidateCount < previous.candidateCount || value.reportCount < previous.reportCount)
+      || value.candidateCount < previous.candidateCount || value.reportCount < previous.reportCount || previous.admissionsStarted && !value.admissionsStarted)
       throw new CrmError("state_conflict", "获客修订不能改归属、历史或重置累计额度");
     if (await this.tx.$executeRaw`UPDATE crm_acquisition_plans SET revision=${value.revision},state=${value.state},
       published_version=${value.publication?.version ?? null},candidate_count=${value.candidateCount},report_count=${value.reportCount},
@@ -122,7 +124,9 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
         || value.score.threshold > value.score.maximum || value.score.eligible !== (value.score.points >= value.score.threshold)
         || new Set(value.score.reasons.map(item => item.criterion)).size !== value.score.reasons.length
         || value.score.reasons.some(item => item.awarded !== (item.reason === "matched" ? item.weight : 0)))
-      || value.state === "ready" && !value.score?.eligible || value.state === "verified" && value.score?.eligible)
+      || ["ready", "pending_assignment", "admitted"].includes(value.state) && !value.score?.eligible
+      || ["pending_assignment", "admitted"].includes(value.state) && !value.admissionRevision
+      || value.state === "verified" && value.score?.eligible)
       throw new CrmError("state_conflict", "来源候选与当前获权归属或原字段不一致");
     return value;
   }
@@ -132,6 +136,7 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
     if (rows.length > 1) throw new CrmError("state_conflict", "来源候选不唯一");
     const value = rows[0] && this.candidateValue(rows[0]);
     if (value?.score) await this.scoringBasis(value);
+    if (value?.admissionRevision) await this.admissionBasis(value);
     return value;
   }
   async listCandidates(planId: string, ownerId: string, query: z.infer<typeof CrmAcquisitionCandidateQuerySchema>) {
@@ -140,7 +145,7 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       ${query.before ? sql`AND (created_at<${new Date(query.before.createdAt)} OR created_at=${new Date(query.before.createdAt)} AND BINARY id<BINARY ${query.before.id})` : empty}
       ORDER BY created_at DESC,BINARY id DESC LIMIT ${query.limit + 1}`);
     const values = rows.map(row => this.candidateValue(row));
-    for (const value of values) if (value.score) await this.scoringBasis(value);
+    for (const value of values) { if (value.score) await this.scoringBasis(value); if (value.admissionRevision) await this.admissionBasis(value); }
     return values;
   }
   async external(serviceId: string, externalId: string) {
@@ -158,7 +163,9 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
   async updateCandidate(previous: CrmAcquisitionCandidate, value: CrmAcquisitionCandidate) {
     if (value.revision !== previous.revision + 1 || requestFingerprint([value.id,value.planId,value.ownerId,value.publishedVersion,value.externalId,
       value.source,value.initialReportId,value.initialFields,value.createdAt]) !== requestFingerprint([previous.id,previous.planId,previous.ownerId,previous.publishedVersion,
-      previous.externalId,previous.source,previous.initialReportId,previous.initialFields,previous.createdAt]) || value.reportCount < previous.reportCount)
+      previous.externalId,previous.source,previous.initialReportId,previous.initialFields,previous.createdAt]) || value.reportCount < previous.reportCount
+      || previous.state === "admitted" && value.state !== "admitted"
+      || previous.admissionRevision && (!value.admissionRevision || value.admissionRevision < previous.admissionRevision))
       throw new CrmError("state_conflict", "补全报告不能覆盖原字段、来源或归属");
     if (await this.tx.$executeRaw`UPDATE crm_acquisition_candidates SET revision=${value.revision},state=${value.state},report_count=${value.reportCount},
       updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)} WHERE tenant_id=${this.tenantId} AND plan_id=${previous.planId}
@@ -212,6 +219,14 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
         points: score.points, maximum: score.maximum, threshold: score.threshold, eligible: score.eligible, reasons: score.reasons }))
       throw new CrmError("state_conflict", "原评分未对应冻结规则与已核定字段");
   }
+  private async admissionBasis(candidate: CrmAcquisitionCandidate) {
+    const admission = await new MysqlCrmAcquisitionAdmissions(this.tx, this.tenantId).read(candidate.planId, candidate.id, candidate.ownerId);
+    if (!admission || admission.revision !== candidate.admissionRevision || admission.candidateRevision > candidate.revision
+      || (candidate.state === "admitted") !== (admission.state === "admitted")
+      || candidate.state === "pending_assignment" && admission.state !== "pending")
+      throw new CrmError("state_conflict", "候选未对应原接纳或待分配映射");
+    return admission;
+  }
   async insertReport(value: CrmAcquisitionReport) {
     if (await this.tx.$executeRaw`INSERT INTO crm_acquisition_reports (tenant_id,id,plan_id,owner_id,candidate_id,service_id,event_key,fingerprint,recorded_at,value)
       VALUES (${this.tenantId},${value.id},${value.input.planId},${value.source.ownerUserId},${value.receipt.candidateId},${value.source.serviceId},
@@ -225,9 +240,10 @@ export class MysqlCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       ORDER BY recorded_at DESC,BINARY id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.reportValue(row));
   }
-  async version(kind: "plan" | "candidate", value: CrmAcquisitionPlan | CrmAcquisitionCandidate, action: string, actorId: string | null, at: Date, reason?: string) {
+  async version(kind: "plan" | "candidate", value: CrmAcquisitionPlan | CrmAcquisitionCandidate, action: string, actorId: string | null, at: Date,
+    reason?: string, admission?: CrmAcquisitionAdmission) {
     if (await this.tx.$executeRaw`INSERT INTO crm_acquisition_versions (tenant_id,target_kind,target_id,revision,actor_id,action,value)
-      VALUES (${this.tenantId},${kind},${value.id},${value.revision},${actorId},${action},${JSON.stringify({ value, at: at.toISOString(), ...(reason ? { reason } : {}) })})` !== 1)
+      VALUES (${this.tenantId},${kind},${value.id},${value.revision},${actorId},${action},${JSON.stringify({ value, at: at.toISOString(), ...(reason ? { reason } : {}), ...(admission ? { admission } : {}) })})` !== 1)
       throw new CrmError("state_conflict", "获客原版本未保存");
   }
   async originalOperation(operationId: string) {

@@ -36,6 +36,8 @@ import { createCrmOutreachFeedbackAuthority } from "./outreach-feedback-platform
 export { CrmOutreachFeedbackService } from "./outreach-feedback-service";
 import { CrmAcquisitionService } from "./acquisition-service";
 import { createCrmAcquisitionAuthority } from "./acquisition-platform";
+import { createCrmAcquisitionLeadParticipant } from "./acquisition-lead-participant";
+import { readCrmAcquisitionDuplicateSuspect } from "./duplicate-mysql";
 export { CrmAcquisitionService } from "./acquisition-service";
 import { createMysqlCrmContactExecution } from "./contact-mysql";
 import { createCrmCustomerAuthority } from "./customer-platform";
@@ -418,6 +420,18 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     authorization: createCrmOutreachFeedbackAuthority({ principals, access, users: input.users }), configured: () => input.outreachFeedbackConfigured === true });
   const acquisition = new CrmAcquisitionService({ database: input.database, audit: input.audit,
     authorization: createCrmAcquisitionAuthority({ principals, access, users: input.users }), ingressConfigured: () => input.acquisitionIngressConfigured === true,
+    leadParticipant: (tx, at, principal) => {
+      const current: CoreHostSqlClient<Tx> = { $transaction: work => work(tx) }, observations: Array<() => Promise<void>> = [];
+      const execution = createMysqlCrmLeadExecution({ database: current, users: input.users, access, audit: input.audit,
+        authorize: leadAuthority.authorize, retainObservation: check => observations.push(check) });
+      const query = new CrmDuplicateService(createMysqlCrmDuplicateExecution(current, { async authorize(transaction, principal) {
+        const lease = await duplicateAuthority.authorize(transaction, principal); observations.push(lease.revalidate); return lease;
+      } }));
+      return createCrmAcquisitionLeadParticipant({ execution, clock: () => at,
+        duplicates: (principal, criteria) => query.query(principal, criteria),
+        suspect: criteria => readCrmAcquisitionDuplicateSuspect(tx, principal.tenantId, criteria),
+        revalidate: async () => { for (const check of observations) await check(); } });
+    },
     duplicates: (tx, principal, query) => {
       // 获客当前观察内调用原查重服务；不另开连接、复制权限或扩大客户/线索范围。
       const current: CoreHostSqlClient<Tx> = { $transaction: work => work(tx) };

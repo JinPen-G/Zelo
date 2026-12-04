@@ -67,7 +67,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
   outreachRules?: Pick<CrmOutreachAutomationService<never>, "publish" | "query" | "read" | "stop" | "receipt">;
   outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read" | "queryPending" | "readPending">;
-  acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "verify" | "score" | "duplicates" | "reports" | "readReport" | "receipt">;
+  acquisition?: Pick<CrmAcquisitionService<never>, "query" | "read" | "create" | "save" | "publish" | "control" | "publications" | "queryCandidates" | "readCandidate" | "review" | "verify" | "score" | "duplicates" | "reports" | "readReport" | "receipt"
+    | "admission" | "admissionOptions" | "assignmentCandidates" | "assignments" | "admit" | "cancelAdmission">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -146,6 +147,18 @@ export class CrmController {
   acquisitionCandidateVerify(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateVerify.params.parse(params); return this.invoke(who => this.acquisitionRuntime().verify(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateScore.path) @HttpCode(200)
   acquisitionCandidateScore(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateScore.params.parse(params); return this.invoke(who => this.acquisitionRuntime().score(who,p.planId,p.candidateId,body)); }
+  @Get(CRM_HTTP.acquisitionCandidateAdmission.path)
+  acquisitionCandidateAdmission(@Param() params: unknown) { const p = CRM_HTTP.acquisitionCandidateAdmission.params.parse(params); return this.invoke(who => this.acquisitionRuntime().admission(who,p.planId,p.candidateId)); }
+  @Get(CRM_HTTP.acquisitionAdmissionOptions.path)
+  acquisitionAdmissionOptions(@Param() params: unknown) { return this.invoke(who => this.acquisitionRuntime().admissionOptions(who,CRM_HTTP.acquisitionAdmissionOptions.params.parse(params).planId)); }
+  @Post(CRM_HTTP.acquisitionAssignmentCandidates.path) @HttpCode(200)
+  acquisitionAssignmentCandidates(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.acquisitionRuntime().assignmentCandidates(who,CRM_HTTP.acquisitionAssignmentCandidates.params.parse(params).planId,body)); }
+  @Post(CRM_HTTP.acquisitionAssignments.path) @HttpCode(200)
+  acquisitionAssignments(@Body() body: unknown) { return this.invoke(who => this.acquisitionRuntime().assignments(who,body)); }
+  @Post(CRM_HTTP.acquisitionCandidateAdmit.path) @HttpCode(200)
+  acquisitionCandidateAdmit(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateAdmit.params.parse(params); return this.invoke(who => this.acquisitionRuntime().admit(who,p.planId,p.candidateId,body)); }
+  @Post(CRM_HTTP.acquisitionAdmissionCancel.path) @HttpCode(200)
+  acquisitionAdmissionCancel(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionAdmissionCancel.params.parse(params); return this.invoke(who => this.acquisitionRuntime().cancelAdmission(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateDuplicates.path) @HttpCode(200)
   acquisitionCandidateDuplicates(@Param() params: unknown, @Body() body: unknown) { const p = CRM_HTTP.acquisitionCandidateDuplicates.params.parse(params); return this.invoke(who => this.acquisitionRuntime().duplicates(who,p.planId,p.candidateId,body)); }
   @Post(CRM_HTTP.acquisitionCandidateReports.path) @HttpCode(200)

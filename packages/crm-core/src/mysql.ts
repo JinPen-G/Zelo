@@ -333,7 +333,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     unfinishedOutreachRuns: number | bigint; unknownOutreachRuns: number | bigint;
     acquisitionPlans: number | bigint; acquisitionPublications: number | bigint; acquisitionCandidates: number | bigint;
     acquisitionReports: number | bigint; acquisitionVersions: number | bigint; acquisitionOperations: number | bigint;
-    unfinishedAcquisitionPlans: number | bigint }>>(sql`
+    acquisitionAdmissions: number | bigint; pendingAcquisitionAdmissions: number | bigint; unfinishedAcquisitionPlans: number | bigint }>>(sql`
     SELECT (SELECT COUNT(*) FROM crm_customers ${where}) AS customers,
       (SELECT COUNT(*) FROM crm_activities ${where}) AS activities,
       (SELECT COUNT(*) FROM crm_followup_tasks ${where}) AS tasks,
@@ -427,6 +427,8 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_acquisition_reports ${where}) AS acquisitionReports,
       (SELECT COUNT(*) FROM crm_acquisition_versions ${where}) AS acquisitionVersions,
       (SELECT COUNT(*) FROM crm_acquisition_operations ${where}) AS acquisitionOperations,
+      (SELECT COUNT(*) FROM crm_acquisition_admissions ${where}) AS acquisitionAdmissions,
+      (SELECT COUNT(*) FROM crm_acquisition_admissions ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state='pending') AS pendingAcquisitionAdmissions,
       (SELECT COUNT(*) FROM crm_acquisition_plans ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state IN ('draft','published','running','paused')) AS unfinishedAcquisitionPlans,
       (SELECT COUNT(*) FROM crm_outreach_rule_requests ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} enabled=TRUE) AS enabledOutreachRules,
       (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state IN ('running','waiting_approval','paused','requires_review')) AS unfinishedOutreachRuns,
@@ -440,6 +442,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (business[0].unknownExports > 0) blockers.push({ kind: "unknown", code: "crm_export_unresolved", message: "存在已派发且尚未核定的导出文件，不能据取消或过期判定未上传" });
   if (business[0].unfinishedOutreachRuns > 0) blockers.push({ kind: "job", code: "crm_outreach_run_unfinished", message: "存在未结束的有限触达委托，须保留持久停止及原步骤核对" });
   if (business[0].unfinishedAcquisitionPlans > 0) blockers.push({ kind: "job", code: "crm_acquisition_plan_unfinished", message: "存在未结束的获客计划，须保留停止及原来源结果核对" });
+  if (business[0].pendingAcquisitionAdmissions > 0) blockers.push({ kind: "job", code: "crm_acquisition_admission_pending", message: "存在原待分配或待核候选，须先处理或明确取消接纳意图" });
   if (business[0].enabledOutreachRules > 0) blockers.push({ kind: "job", code: "crm_outreach_rule_enabled", message: "存在原公共触达规则的期间委托，须先停用并保留原结果" });
   if (business[0].unknownOutreachRuns > 0) blockers.push({ kind: "unknown", code: "crm_outreach_run_unresolved", message: "有限触达仍有原派发待核对，不能按租约或停用推定未发送" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,

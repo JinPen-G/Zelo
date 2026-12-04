@@ -26,6 +26,26 @@ type Row = { recordType: "customer" | "lead"; id: string; ownerId: string | null
 type PointRow = { recordId: string; id: string; contactId: string | null; kind: "email" | "phone"; normalized: string;
   destinationKey: string; active: boolean | number | bigint; revision: number | bigint; value: unknown; relation: unknown };
 const normalizedName = (name: Sql) => sql`LOWER(TRIM(REGEXP_REPLACE(${name}, '[[:space:]]+', ' ')))`;
+/** 获客内部阻断疑似重复，仅回需人工处理的布尔值。调用者须已核原查重授权；不扩大公开候选投影。 */
+export async function readCrmAcquisitionDuplicateSuspect<Tx extends PlatformCoreTransaction>(tx: Tx, tenantId: string, query: CrmDuplicateQuery) {
+  const name = query.name ? normalizedName(sql`${query.name}`) : undefined, keys = pointKeys(query);
+  const rows = await tx.$queryRaw<Array<{ suspect: number | bigint }>>(sql`SELECT (
+    EXISTS(SELECT 1 FROM crm_customers c WHERE c.tenant_id=${tenantId}
+      ${query.kind === "unknown" ? empty : sql`AND c.kind=${query.kind}`}
+      AND (${name ? sql`${normalizedName(sql`c.name`)}=${name}` : sql`FALSE`}
+        ${keys.length ? sql`OR EXISTS(SELECT 1 FROM crm_contact_points p LEFT JOIN crm_contact_relations r
+          ON r.tenant_id=p.tenant_id AND r.customer_id=p.customer_id AND r.id=p.contact_id
+          WHERE p.tenant_id=c.tenant_id AND p.customer_id=c.id AND p.active=TRUE AND p.destination_key IN (${join(keys)})
+            AND ((c.kind='person' AND p.contact_id IS NULL AND p.relation_key='customer') OR
+              (c.kind='organization' AND p.contact_id IS NOT NULL AND p.relation_key=CONCAT('contact:',p.contact_id) AND r.active=TRUE)))` : empty}))
+    OR EXISTS(SELECT 1 FROM crm_leads l WHERE l.tenant_id=${tenantId}
+      ${query.kind === "unknown" ? empty : sql`AND (l.kind=${query.kind} OR l.kind='unknown')`}
+      AND (${name ? sql`${normalizedName(sql`l.name`)}=${name}` : sql`FALSE`}
+        ${keys.length ? sql`OR EXISTS(SELECT 1 FROM crm_lead_contact_points p WHERE p.tenant_id=l.tenant_id AND p.lead_id=l.id
+          AND p.active=TRUE AND p.destination_key IN (${join(keys)}))` : empty}))) AS suspect`);
+  if (rows.length !== 1 || ![0,1].includes(Number(rows[0].suspect))) throw new CrmError("state_conflict", "获客重复处理结果不可核定");
+  return Number(rows[0].suspect) === 1;
+}
 function pointKeys(query: CrmDuplicateQuery, kind?: "email" | "phone") {
   return query.points.filter(point => !kind || point.kind === kind)
     .map(point => crmContactDestinationKey(point.kind, normalizeCrmContactPoint(point.kind, point.value)));

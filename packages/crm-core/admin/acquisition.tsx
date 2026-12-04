@@ -13,11 +13,15 @@ import { CRM_CORE_ID, CrmIdSchema, CrmAcquisitionDefinitionSchema, CrmAcquisitio
   PublishCrmAcquisitionPlanSchema, ControlCrmAcquisitionPlanSchema, ReviewCrmAcquisitionCandidateSchema,
   VerifyCrmAcquisitionCandidateSchema, CrmAcquisitionReportSchema, CrmAcquisitionVerifiedFieldsSchema, CrmAcquisitionDuplicatePageSchema,
   ScoreCrmAcquisitionCandidateSchema, CRM_ACQUISITION_SCORE_CRITERIA, type CrmAcquisitionScoring,
+  AdmitCrmAcquisitionCandidateSchema, CancelCrmAcquisitionAdmissionSchema, CrmAcquisitionAdmissionLookupSchema,
+  CrmAcquisitionAdmissionOptionsSchema, CrmAcquisitionAssignmentCandidatesSchema, CrmAcquisitionAssignmentPageSchema,
+  type CrmAcquisitionAssignmentQuerySchema,
   CRM_ACQUISITION_VALUE_FIELDS, type CrmAcquisitionVerifiedFields, type CrmDuplicateCursorSchema,
   type CrmAcquisitionDefinition, type CrmAcquisitionPlan, type CrmAcquisitionCandidate, type CrmAcquisitionReceipt,
   type CrmAcquisitionPlanQuerySchema, type CrmAcquisitionCandidateQuerySchema, type CrmAcquisitionReportQuerySchema,
   type CrmAcquisitionFields } from "@rental-os/crm-core/contracts";
 import type { z } from "zod";
+import { taskTimeFromZone } from "./task-schedule-time";
 
 const read = [{ resource:"acquisition",action:"read" }];
 type Reference = { operationId:string };
@@ -49,7 +53,7 @@ function useAcquisitionOperation(planId?:string,candidateId?:string) {
     if(!active.current)return;clearSettingsReference(storage(),key,original);setJournal(readJournal());setConfirmed(result);
     await client.invalidateQueries({queryKey,refetchType:"none"});
   };
-  const dispatch=(path:string,build:()=>{operationId:string},action:CrmAcquisitionReceipt["action"])=>run(async()=>{
+  const dispatch=(path:string,build:()=>{operationId:string},action:CrmAcquisitionReceipt["action"]|readonly CrmAcquisitionReceipt["action"][])=>run(async()=>{
     const old=readJournal();if(!current||locked||old.pending||old.blocked)throw Error("CRM acquisition needs current authority and original reconciliation");
     const command=build(),original={operationId:command.operationId};retainSettingsReference(storage(),key,original);const saved=readJournal();setJournal(saved);
     if(saved.blocked||saved.pending?.operationId!==original.operationId)throw Error("CRM acquisition journal unavailable");
@@ -64,7 +68,7 @@ function useAcquisitionOperation(planId?:string,candidateId?:string) {
         if(response?.status===403){setDenied(true);client.removeQueries({queryKey});}
       }throw error;
     }
-    if(result.action!==action)throw Error("CRM acquisition original action mismatch");await confirm(original,result);return result;
+    if(!(typeof action==="string"?[action]:action).includes(result.action))throw Error("CRM acquisition original action mismatch");await confirm(original,result);return result;
   });
   const reconcile=()=>run(async()=>{const original=readJournal().pending;if(!original)throw Error("CRM acquisition original operation missing");
     const result=CrmAcquisitionReceiptLookupSchema.parse(await request(`/acquisition/operations/${encodeURIComponent(original.operationId)}`,{retryAuthentication:false}));
@@ -81,11 +85,14 @@ function OperationNotice({operation:o}:{operation:Operation}) {
     {o.journal.pending&&<Alert type="warning" title={o.text("获客操作结果待核对","Acquisition result needs reconciliation")} description={<RecordDetailStack>
       <span>{o.journal.pending.operationId}</span><ActionButton label={o.text("核对原操作","Read original operation")} disabled={o.busy} onAction={o.reconcile}/></RecordDetailStack>}/>}
     {o.failed&&<Alert type="warning" title={o.text("操作未确认，请检查输入、权限或原操作","Check input, authority or the original operation")}/>}
+    {o.confirmed?.action==="assignment_queued"&&<Alert type="warning" title={o.text("接纳意图已保存，待分配或人工核对","Admission intent retained; assignment or review is pending")}
+      description={o.text("尚未创建线索或首次待办，请读取候选原记录继续处理。","No lead or first task was created. Read the original candidate to continue.")}/>}
     {o.confirmed&&<Alert type="success" title={o.text("原获客操作已确认","Original acquisition operation confirmed")} description={<Button onClick={()=>o.open(o.confirmed!.candidateId?"acquisition-candidate-detail":"acquisition-plan-detail",
       {planId:o.confirmed!.planId,...(o.confirmed!.candidateId?{candidateId:o.confirmed!.candidateId}:{})})}>{o.text("查看原记录","View original record")}</Button>}/>}</>;
 }
 const states={draft:["草稿","Draft"],published:["已发布，等待来源","Published, waiting for source"],running:["正在接纳来源","Receiving source reports"],paused:["已暂停","Paused"],completed:["已完成接入","Intake completed"],archived:["已归档","Archived"]} as const;
-const candidateStates={needs_verification:["待核实","Needs verification"],excluded:["已排除","Excluded"],requires_review:["待人工处理","Requires review"],verified:["已人工核定","Human verified"],ready:["评分达门槛，待接纳","Score qualified; admission pending"]} as const;
+const candidateStates={needs_verification:["待核实","Needs verification"],excluded:["已排除","Excluded"],requires_review:["待人工处理","Requires review"],verified:["已人工核定","Human verified"],ready:["评分达门槛，待接纳","Score qualified; admission pending"],
+  pending_assignment:["待分配负责人","Assignment pending"],admitted:["已接纳为线索","Admitted as lead"]} as const;
 const planState=(o:Operation,value:keyof typeof states)=>o.text(states[value][0],states[value][1]);
 const candidateState=(o:Operation,value:keyof typeof candidateStates)=>o.text(candidateStates[value][0],candidateStates[value][1]);
 const time=(o:Operation,value:string)=>new Date(value).toLocaleString(o.locale,{hour12:false});
@@ -143,6 +150,7 @@ function PlanList() {
   const ready=o.enabled&&query.isSuccess&&!query.isFetching&&!query.error,page=ready?query.data:undefined;
   const reload=async()=>{if(o.journal.pending||o.journal.blocked)throw Error("CRM acquisition original operation unresolved");const result=await query.refetch();if(result.error||!result.data)throw result.error??Error("CRM acquisition read failed");o.reset();return result.data;};
   return <CorePage actions={[{id:"new",kind:"navigate",label:o.text("新建获客计划","New acquisition plan"),emphasis:"primary",permissions:[{resource:"acquisition",action:"manage"}],to:{coreId:CRM_CORE_ID,pageId:"acquisition-plan-new"}},
+    {id:"assignments",kind:"navigate",label:o.text("待分配与待核","Pending assignments and reviews"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-assignments"}},
     {id:"refresh",kind:"command",slot:"tools",label:o.text("重新读取","Read again"),disabled:o.locked,execute:reload}]}><OperationNotice operation={o}/>
     {o.current&&<ListFilterBar><ListFilterItem label={o.text("计划状态","Plan state")}><Select value={state} allowClear disabled={query.isFetching}
       options={Object.keys(states).map(value=>({value,label:planState(o,value as keyof typeof states)}))} onChange={value=>setState(value as typeof state)}/></ListFilterItem>
@@ -209,7 +217,9 @@ function PlanDetail({planId}:{planId:string}) {
           {key:"candidateCount",label:o.text("累计候选","Cumulative candidates"),value:`${plan.candidateCount} / ${plan.draft.candidateLimit}`},{key:"reportCount",label:o.text("累计报告","Cumulative reports"),value:`${plan.reportCount} / ${plan.draft.reportLimit}`},
           {key:"expires",label:o.text("草稿截止时间","Draft deadline"),value:time(o,plan.draft.expiresAt)},
           {key:"source",label:o.text("被动接入","Passive intake"),value:detail!.availability.passiveApi==="configured"?o.text("服务API已装配","Service API configured"):o.text("当前未启用","Currently disabled")} ]}/>
-        <Alert type="info" title={o.text("候选仍须核实、查重与接纳","Candidates still need verification, duplicate checks and admission")} description={o.text("可显式配置并冻结规则评分；主动发现、负责人分配和线索接纳尚未接通。分数不等于成交概率或联系许可。","Rule scoring can be explicitly configured and frozen. Active discovery, assignment and lead admission are unavailable. A score is neither a probability nor contact permission.")}/>
+        <Alert type="info" title={o.text("候选仍须核实、查重与接纳","Candidates still need verification, duplicate checks and admission")} description={detail!.availability.candidateAdmission?
+          o.text("合格候选可明确接纳为线索及首次待办；负责人失效或疑似重复时保留待分配/待核意图。分数不授联系许可，主动发现仍未接通。","Qualified candidates can be admitted with a first task. Unavailable receivers and suspected duplicates retain a pending intent. Scores grant no contact permission; active discovery remains unavailable."):
+          o.text("当前宿主或数据版本尚未提供线索接纳。分数不等于成交概率或联系许可，主动发现仍未接通。","Lead admission is unavailable in this host or data version. Scores imply neither conversion probability nor contact permission; active discovery remains unavailable.")}/>
         {!editing&&plan.draft.scoring&&<ScoringRule operation={o} rule={plan.draft.scoring}/>}
         {!editing&&!decision&&<RecordDetailStack>
           {["draft","paused"].includes(plan.state)&&o.can("manage")&&<Button onClick={()=>{setEditing(true);hydrated.current=undefined;editor.markClean();}}>{o.text("修改草稿","Edit draft")}</Button>}
@@ -251,18 +261,18 @@ function SourceFields({operation:o,fields}:{operation:Operation;fields:CrmAcquis
 }
 type VerificationDraft = Omit<CrmAcquisitionVerifiedFields,"kind"> & {kind?:"organization"|"person";reason:string};
 const nullable=(value:string|null|undefined)=>value?.trim()||null;
-function VerificationPanel({operation:o,plan,candidate,available,duplicatesAvailable,scoringAvailable,onDirtyChange}:{operation:Operation;plan:CrmAcquisitionPlan;
-  candidate:CrmAcquisitionCandidate;available:boolean;duplicatesAvailable:boolean;scoringAvailable:boolean;onDirtyChange:(dirty:boolean)=>void}) {
+function VerificationPanel({operation:o,plan,candidate,available,duplicatesAvailable,scoringAvailable,mutable,pending,onDirtyChange}:{operation:Operation;plan:CrmAcquisitionPlan;
+  candidate:CrmAcquisitionCandidate;available:boolean;duplicatesAvailable:boolean;scoringAvailable:boolean;mutable:boolean;pending:boolean;onDirtyChange:(dirty:boolean)=>void}) {
   const [editing,setEditing]=useState(false),[showDuplicates,setShowDuplicates]=useState(false),[cursor,setCursor]=useState<z.infer<typeof CrmDuplicateCursorSchema>>();
   const [form]=Form.useForm<VerificationDraft>(),hydrated=useRef<string|undefined>(undefined);
   const recordPath=`${base(plan.id)}/candidates/${encodeURIComponent(candidate.id)}`;
   const source=useQuery({queryKey:[...o.queryKey,"acquisition-verification-report",plan.id,candidate.id,candidate.latestReportId],
-    enabled:editing&&o.enabled&&available,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    enabled:editing&&o.enabled&&available,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
     queryFn:async({signal})=>{const report=CrmAcquisitionReportSchema.parse(await o.request(`${recordPath}/reports/${encodeURIComponent(candidate.latestReportId)}`,{signal,retryAuthentication:false}));
       if(report.id!==candidate.latestReportId||report.input.planId!==plan.id||report.receipt.candidateId!==candidate.id||report.source.ownerUserId!==o.session.user?.id)
         throw Error("CRM acquisition verification source mismatch");return report;}});
   const basis=source.isSuccess&&!source.isFetching&&!source.error?source.data:undefined;
-  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"verify"}],disabled:!editing||!basis||!available||!o.can("verify")||plan.state==="archived"||o.locked,
+  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"verify"}],disabled:!editing||!basis||!available||!mutable||!o.can("verify")||plan.state==="archived"||o.locked,
     onSave:values=>o.dispatch(`${recordPath}/verify`,()=>{if(!basis)throw Error("CRM original verification report unavailable");
       const {reason,...entered}=values,fields=CrmAcquisitionVerifiedFieldsSchema.parse({...entered,
         industry:nullable(values.industry),region:nullable(values.region),size:nullable(values.size),contactName:nullable(values.contactName),
@@ -275,9 +285,11 @@ function VerificationPanel({operation:o,plan,candidate,available,duplicatesAvail
       demand:fields.demand?.value??"",industry:fields.industry?.value??null,region:fields.region?.value??null,size:fields.size?.value??null,
       contactName:fields.contactName?.value??null,contactRole:fields.contactRole?.value??null,email:fields.email?.value??null,phone:fields.phone?.value??null,reason:""});
     editor.markClean();hydrated.current=key;},[editing,basis,candidate.revision,editor.dirty,editor.busy]);
-  const verification=candidate.verification,current=available&&["verified","ready"].includes(candidate.state)&&verification?.publishedVersion===plan.publication?.version;
+  const verification=candidate.verification,current=available&&!candidate.sourceConflicts?.length&&!candidate.review
+    &&(["verified","ready","pending_assignment","admitted"].includes(candidate.state)||pending&&candidate.state==="requires_review")
+    &&verification?.publishedVersion===plan.publication?.version;
   const duplicates=useQuery({queryKey:[...o.queryKey,"acquisition-duplicates",plan.id,candidate.id,candidate.revision,cursor],
-    enabled:showDuplicates&&o.enabled&&duplicatesAvailable&&current,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    enabled:showDuplicates&&o.enabled&&duplicatesAvailable&&current,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
     queryFn:async({signal})=>{const result=CrmAcquisitionDuplicatePageSchema.parse(await o.request(`${recordPath}/duplicates/query`,{method:"post",
       data:{expectedRevision:candidate.revision,after:cursor,limit:20},signal,retryAuthentication:false}));
       if(result.candidateId!==candidate.id||result.candidateRevision!==candidate.revision)throw Error("CRM acquisition duplicate basis changed");return result;}});
@@ -308,10 +320,10 @@ function VerificationPanel({operation:o,plan,candidate,available,duplicatesAvail
           row.reason==="missing"?o.text("资料缺失","Missing value"):row.reason==="no_target_terms"?o.text("画像未配置该条件","No corresponding profile terms"):o.text("未符合画像","Outside profile")}
       ]}/></ListSection>}
     {!editing&&plan.publication?.definition.scoring&&<ScoringRule operation={o} rule={plan.publication.definition.scoring}/>}
-    {!editing&&scoringAvailable&&o.can("score")&&plan.state!=="archived"&&<ActionButton label={o.text("按已发布规则评分","Score with published rules")}
+    {!editing&&mutable&&scoringAvailable&&o.can("score")&&plan.state!=="archived"&&<ActionButton label={o.text("按已发布规则评分","Score with published rules")}
       disabled={!current||o.locked||!plan.publication?.definition.scoring} onAction={()=>o.dispatch(`${recordPath}/score`,()=>
         ScoreCrmAcquisitionCandidateSchema.parse({operationId:crypto.randomUUID(),expectedRevision:candidate.revision}),"scored")}/>}
-    {!editing&&available&&o.can("verify")&&plan.state!=="archived"&&<Button disabled={o.locked} onClick={()=>{hydrated.current=undefined;setEditing(true);setShowDuplicates(false);}}>
+    {!editing&&mutable&&available&&o.can("verify")&&plan.state!=="archived"&&<Button disabled={o.locked} onClick={()=>{hydrated.current=undefined;setEditing(true);setShowDuplicates(false);}}>
       {o.text("核定候选资料","Verify candidate details")}</Button>}
     {editing&&<QueryState loading={source.isPending||source.isFetching} error={source.error} onRetry={async()=>{const result=await source.refetch();if(result.error||!result.data)throw result.error??Error("CRM verification source unavailable");return result.data;}}>
       {basis&&<Form form={form} layout="vertical" {...editor.formProps}><FormSection title={o.text("核定最新来源资料","Verify latest source details")}
@@ -337,29 +349,146 @@ function VerificationPanel({operation:o,plan,candidate,available,duplicatesAvail
         <Table rowKey={row=>`${row.recordType}:${row.id}`} dataSource={duplicatePage.rows} pagination={false} columns={[
           {key:"name",title:o.text("记录","Record"),render:(_,row)=><DataTableText primary={row.name} secondary={row.recordType==="customer"?o.text("客户","Customer"):o.text("线索","Lead")}/>},
           {key:"matches",title:o.text("匹配依据","Matched fields"),render:(_,row)=>row.matches.map(key=>o.text(fieldLabels[key][0],fieldLabels[key][1])).join("、")},
-          {key:"revision",title:o.text("当前修订","Current revision"),dataIndex:"revision"}
+          {key:"revision",title:o.text("当前修订","Current revision"),dataIndex:"revision"},
+          {key:"actions",title:o.text("操作","Actions"),render:(_,row)=><Button onClick={()=>o.open(row.recordType==="customer"?"customer-detail":"lead-detail",
+            row.recordType==="customer"?{customerId:row.id}:{leadId:row.id})}>{o.text("查看获权记录","View authorized record")}</Button>}
         ]}/><RecordDetailStack>{cursor&&<Button onClick={()=>setCursor(undefined)}>{o.text("第一页","First page")}</Button>}
           {duplicatePage.next&&<Button onClick={()=>setCursor(duplicatePage.next)}>{o.text("下一页","Next page")}</Button>}</RecordDetailStack>
       </ListSection>}
     </QueryState>}
   </>;
 }
+type AdmissionDraft={sourceId?:string;ownerMode:"own"|"assign";ownerId?:string;title:string;dueAt:string;remindAt?:string;reason:string};
+function AdmissionPanel({operation:o,plan,candidate,lookup,blocked,onDirtyChange}:{operation:Operation;plan:CrmAcquisitionPlan;candidate:CrmAcquisitionCandidate;
+  lookup:z.infer<typeof CrmAcquisitionAdmissionLookupSchema>;blocked:boolean;onDirtyChange:(dirty:boolean)=>void}) {
+  const row=lookup.admission,[editing,setEditing]=useState(false),[cancelling,setCancelling]=useState(false),[search,setSearch]=useState(""),[after,setAfter]=useState<string>();
+  const [form]=Form.useForm<AdmissionDraft>(),[cancelForm]=Form.useForm<{reason:string}>(),[draftZone,setDraftZone]=useState<string>(),hydrated=useRef<string|undefined>(undefined);
+  const path=`${base(plan.id)}/candidates/${encodeURIComponent(candidate.id)}`,ownerMode=Form.useWatch("ownerMode",form);
+  const options=useQuery({queryKey:[...o.queryKey,"acquisition-admission-options",plan.id,candidate.id,candidate.revision],enabled:editing&&o.enabled&&lookup.available,
+    retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},queryFn:async({signal})=>CrmAcquisitionAdmissionOptionsSchema.parse(
+      await o.request(`${base(plan.id)}/admission-options`,{signal,retryAuthentication:false}))});
+  const choices=options.isSuccess&&!options.isFetching&&!options.error?options.data:undefined;
+  const members=useQuery({queryKey:[...o.queryKey,"acquisition-assignment-candidates",plan.id,candidate.id,candidate.revision,search,after],
+    enabled:editing&&ownerMode==="assign"&&Boolean(choices?.canAssign)&&o.enabled,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>CrmAcquisitionAssignmentCandidatesSchema.parse(await o.request(`${base(plan.id)}/assignment-candidates/query`,
+      {method:"post",data:{search,after,limit:30},signal,retryAuthentication:false}))});
+  const receivers=members.isSuccess&&!members.isFetching&&!members.error?members.data:undefined;
+  const eligible=lookup.available&&lookup.basisCurrent&&["published","running","completed"].includes(plan.state)
+    &&["ready","pending_assignment"].includes(candidate.state)&&row?.state!=="admitted";
+  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"admit"}],disabled:!editing||!choices||!draftZone||!eligible||o.locked||blocked
+    ||ownerMode==="assign"&&(!choices.canAssign||!receivers),onSave:values=>o.dispatch(`${path}/admit`,()=>{
+      if(!choices||!draftZone||choices.timeZone!==draftZone||!choices.sources.some(source=>source.id===values.sourceId))throw Error("CRM admission source or time zone unavailable");
+      const ownerId=values.ownerMode==="assign"?values.ownerId:o.session.user?.id;
+      if(!ownerId||values.ownerMode==="assign"&&(!choices.canAssign||!receivers?.rows.some(member=>member.memberId===ownerId)))throw Error("CRM admission receiver unavailable");
+      return AdmitCrmAcquisitionCandidateSchema.parse({operationId:crypto.randomUUID(),expectedRevision:candidate.revision,ownerId,sourceId:values.sourceId,
+        task:{title:values.title,dueAt:taskTimeFromZone(values.dueAt,draftZone),...(values.remindAt?{remindAt:taskTimeFromZone(values.remindAt,draftZone)}:{})},reason:values.reason});
+    },["admitted","assignment_queued"])});
+  const cancellation=useCoreForm({form:cancelForm,permissions:[...read,{resource:"acquisition",action:"admit"}],disabled:!cancelling||row?.state!=="pending"||!lookup.available||o.locked||blocked,
+    onSave:values=>o.dispatch(`${path}/admission/cancel`,()=>CancelCrmAcquisitionAdmissionSchema.parse({...values,operationId:crypto.randomUUID(),expectedRevision:candidate.revision}),"admission_cancelled")});
+  useEffect(()=>{onDirtyChange(editor.dirty||editor.busy||cancellation.dirty||cancellation.busy);return()=>onDirtyChange(false);},[editor.dirty,editor.busy,cancellation.dirty,cancellation.busy,onDirtyChange]);
+  useEffect(()=>{const key=JSON.stringify([candidate.revision,row?.revision,choices?.timeZone]);if(!editing||!choices||editor.dirty||editor.busy||hydrated.current===key)return;
+    form.resetFields();form.setFieldsValue({sourceId:choices.sources.some(source=>source.id===row?.intent.sourceId)?row?.intent.sourceId:undefined,
+      ownerMode:"own",title:row?.intent.task.title??"",dueAt:"",remindAt:"",reason:""});setDraftZone(choices.timeZone);editor.markClean();hydrated.current=key;
+  },[editing,choices,candidate.revision,row?.revision,editor.dirty,editor.busy]);
+  const changeMembers=(next?:string)=>{form.setFieldValue("ownerId",undefined);setAfter(next);};
+  const close=async()=>{setEditing(false);setCancelling(false);setDraftZone(undefined);form.resetFields();cancelForm.resetFields();editor.markClean();cancellation.markClean();};
+  const result=row?.result;
+  return <ListSection title={o.text("候选接纳与负责人","Candidate admission and owner")}>
+    <UnsavedChangesGuard dirty={editor.dirty||cancellation.dirty||Boolean(o.journal.pending)} busy={editor.busy||cancellation.busy||o.busy}/>
+    {!lookup.available&&<Alert type="warning" title={o.text("当前宿主或数据版本未提供线索接纳","Lead admission unavailable in this host or data version")}/>}
+    {row&&<RecordFacts items={[{key:"state",label:o.text("原接纳状态","Admission state"),value:row.state==="admitted"?o.text("已接纳","Admitted"):
+      row.state==="cancelled"?o.text("原意图已取消","Intent cancelled"):row.pendingReason==="receiver_unavailable"?o.text("待分配有效销售","Waiting for an eligible sales owner"):o.text("待人工核对","Waiting for human review")},
+      {key:"receiver",label:o.text("意图接收人","Intended receiver"),value:row.intent.ownerId},{key:"task",label:o.text("原首次任务","Original first task"),value:row.intent.task.title},
+      {key:"due",label:o.text("原计划时间","Original scheduled time"),value:time(o,row.intent.task.dueAt)},
+      {key:"reason",label:o.text("接纳依据","Admission reason"),value:row.intent.reason},
+      ...(row.cancellation?[{key:"cancelled",label:o.text("取消依据","Cancellation reason"),value:row.cancellation.reason}]:[])]}/>}
+    {row?.state==="pending"&&<Alert type="warning" title={row.pendingReason==="receiver_unavailable"?o.text("原意图尚未创建销售记录","The intent has not created sales records"):
+      o.text("疑似重复须人工核对，尚未创建销售记录","Suspected duplicates require review; no sales records were created")}
+      description={o.text("可核对当前获权关联建议；修正资料前先取消原意图。重新分配须明确选择未来任务时间，不能重发未知操作。","Review currently authorized matches. Cancel this intent before correcting details. Reassignment needs an explicit future task time; unknown operations must be reconciled.")}/>}
+    {result&&<><RecordFacts items={[{key:"lead",label:o.text("原线索编号","Original lead ID"),value:result.lead.leadId},
+      {key:"task",label:o.text("原待办编号","Original task ID"),value:result.task.taskId},{key:"at",label:o.text("接纳时间","Admitted at"),value:time(o,result.admittedAt)}]}/>
+      <Alert type="info" title={o.text("原接纳结果保留，当前记录仍核对象权限","Admission is retained; current records require object authority")}
+        description={o.text("联系方式仅按核定值建档，联系依据保持未知。原创建与分配收据不表示待办当前状态。","Contact points use verified values and retain unknown permission. Creation and assignment receipts do not represent current task state.")}/>
+      <RecordDetailStack>{o.host.canAccess(CRM_CORE_ID,[{resource:"lead",action:"read"}])&&<Button onClick={()=>o.open("lead-detail",{leadId:result.lead.leadId})}>{o.text("查看线索","View lead")}</Button>}
+        {o.host.canAccess(CRM_CORE_ID,[{resource:"lead",action:"read"},{resource:"task",action:"read"}])&&<Button onClick={()=>o.open("lead-tasks",{leadId:result.lead.leadId})}>{o.text("查看当前待办","View current tasks")}</Button>}</RecordDetailStack></>}
+    {!editing&&!cancelling&&o.can("admit")&&<RecordDetailStack>
+      {eligible&&<Button type="primary" disabled={o.locked||blocked} onClick={()=>{hydrated.current=undefined;setEditing(true);}}>{o.text(row?.state==="pending"?"重新选择接纳方案":"接纳为线索",row?.state==="pending"?"Choose a new admission plan":"Admit as lead")}</Button>}
+      {row?.state==="pending"&&lookup.available&&<Button danger disabled={o.locked||blocked} onClick={()=>{cancelForm.resetFields();cancellation.markClean();setCancelling(true);}}>{o.text("取消原接纳意图","Cancel admission intent")}</Button>}
+    </RecordDetailStack>}
+    {editing&&<QueryState loading={options.isPending||options.isFetching} error={options.error} onRetry={async()=>{const value=await options.refetch();if(value.error||!value.data)throw value.error??Error("CRM admission options unavailable");return value.data;}}>
+      {choices&&<Form form={form} layout="vertical" {...editor.formProps}><FormSection title={o.text("明确接纳方案","Specify admission plan")}>
+        <Form.Item name="sourceId" label={o.text("正式线索来源","Lead source")} rules={[{required:true}]}><Select disabled={editor.busy||o.locked} options={choices.sources.map(source=>({value:source.id,label:source.name}))}/></Form.Item>
+        <Form.Item name="ownerMode" label={o.text("负责人选择","Owner selection")} rules={[{required:true}]}><Select disabled={editor.busy||o.locked} options={[
+          {value:"own",label:o.text("本人负责","Assign to me")},...(choices.canAssign?[{value:"assign",label:o.text("选择当前有效销售","Choose an eligible sales owner")}]:[])]} onChange={()=>changeMembers()}/></Form.Item>
+        {ownerMode==="assign"&&<><Input maxLength={80} value={search} disabled={editor.busy||o.locked} aria-label={o.text("查找销售","Find sales owner")}
+          placeholder={o.text("按姓名查找销售","Find sales owner by name")} onChange={event=>{setSearch(event.target.value);changeMembers();}}/>
+          <QueryState loading={members.isPending||members.isFetching} error={members.error} onRetry={async()=>{changeMembers(after);const value=await members.refetch();if(value.error||!value.data)throw value.error??Error("CRM assignment candidates unavailable");return value.data;}}>
+            {receivers&&<Form.Item name="ownerId" label={o.text("接收销售","Receiving sales owner")} rules={[{required:true}]}><Select disabled={editor.busy||o.locked}
+              options={receivers.rows.map(member=>({value:member.memberId,label:member.displayName}))}/></Form.Item>}
+          </QueryState><RecordDetailStack>{after&&<Button disabled={editor.busy||o.locked} onClick={()=>changeMembers()}>{o.text("首批销售","First sales owners")}</Button>}
+            {receivers?.next&&<Button disabled={editor.busy||o.locked} onClick={()=>changeMembers(receivers.next)}>{o.text("下一批销售","Next sales owners")}</Button>}</RecordDetailStack></>}
+        <Form.Item name="title" label={o.text("首次跟进任务","First follow-up task")} rules={[{required:true,whitespace:true,max:160}]}><Input maxLength={160} disabled={editor.busy||o.locked}/></Form.Item>
+        <Form.Item name="dueAt" label={`${o.text("未来截止时间","Future deadline")} (${draftZone??choices.timeZone})`} rules={[{required:true}]}><Input type="datetime-local" step="0.001" disabled={editor.busy||o.locked}/></Form.Item>
+        <Form.Item name="remindAt" label={`${o.text("未来提醒时间（可选，不晚于截止）","Future reminder (optional; at or before deadline)")} (${draftZone??choices.timeZone})`}><Input type="datetime-local" step="0.001" disabled={editor.busy||o.locked}/></Form.Item>
+        <Form.Item name="reason" label={o.text("接纳与分配依据","Admission and assignment reason")} rules={[{required:true,whitespace:true,max:240}]}><Input.TextArea maxLength={240} disabled={editor.busy||o.locked}/></Form.Item>
+        <RecordDetailStack><SaveButton form={form} onSave={editor.submit} disabled={editor.busy||o.locked||blocked||!eligible||!draftZone||ownerMode==="assign"&&!receivers}
+          label={o.text("提交接纳方案","Submit admission plan")}/><ConfirmAction label={o.text("取消填写","Cancel editing")} prompt={o.text("放弃未保存的接纳方案？","Discard the unsaved admission plan?")}
+          disabled={editor.busy||o.busy} onConfirm={close}/></RecordDetailStack>
+      </FormSection></Form>}
+    </QueryState>}
+    {cancelling&&<Form form={cancelForm} layout="vertical" {...cancellation.formProps}><FormSection title={o.text("取消原意图","Cancel original intent")}>
+      <Form.Item name="reason" label={o.text("取消依据","Cancellation reason")} rules={[{required:true,whitespace:true,max:240}]}><Input.TextArea maxLength={240} disabled={cancellation.busy||o.locked}/></Form.Item>
+      <RecordDetailStack><ConfirmAction tone="danger" label={o.text("确认取消意图","Confirm cancellation")} prompt={o.text("取消此待分配/待核意图并保留原记录？","Cancel this pending intent and retain its history?")}
+        disabled={cancellation.busy||o.locked||blocked} onConfirm={async()=>cancellation.submit(await cancelForm.validateFields())}/>
+        <ConfirmAction label={o.text("取消填写","Cancel editing")} prompt={o.text("放弃未保存的取消依据？","Discard the unsaved cancellation reason?")} disabled={cancellation.busy||o.busy} onConfirm={close}/></RecordDetailStack>
+    </FormSection></Form>}
+  </ListSection>;
+}
+function Assignments() {
+  const o=useAcquisitionOperation(),[filter,setFilter]=useState<z.infer<typeof CrmAcquisitionAssignmentQuerySchema>>({limit:20});
+  const query=useQuery({queryKey:[...o.queryKey,"acquisition-assignments",filter],enabled:o.enabled,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+    queryFn:async({signal})=>CrmAcquisitionAssignmentPageSchema.parse(await o.request("/acquisition/assignments/query",{method:"post",data:filter,signal,retryAuthentication:false}))});
+  const page=o.enabled&&query.isSuccess&&!query.isFetching&&!query.error?query.data:undefined;
+  const reload=async()=>{const value=await query.refetch();if(value.error||!value.data)throw value.error??Error("CRM pending assignments unavailable");return value.data;};
+  return <CorePage actions={[{id:"back",kind:"navigate",slot:"navigation",label:o.text("获客计划","Acquisition plans"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-plans"}},
+    {id:"refresh",kind:"command",slot:"tools",label:o.text("重新读取","Read again"),disabled:o.locked,execute:reload}]}><OperationNotice operation={o}/>
+    {o.current&&<QueryState loading={query.isPending||query.isFetching} error={query.error} onRetry={reload}>{page&&<>
+      {!page.available&&<Alert type="warning" title={o.text("当前宿主或数据版本尚未提供分配能力","Assignment unavailable in this host or data version")}/>}
+      <ListSection title={o.text("本人待分配与待核候选","My pending assignments and reviews")}><Table rowKey="candidateId" dataSource={page.rows} pagination={false} columns={[
+        {key:"name",title:o.text("候选","Candidate"),render:(_,row)=><DataTableText primary={row.name} secondary={row.pendingReason==="receiver_unavailable"?o.text("等待有效销售","Waiting for an eligible owner"):o.text("待人工核对","Requires human review")}/>},
+        {key:"owner",title:o.text("原意图负责人","Intended owner"),dataIndex:"requestedOwnerId"},
+        {key:"basis",title:o.text("原接纳依据","Admission basis"),render:(_,row)=>row.basisCurrent?o.text("当前版本可用，须重验资格","Current version; eligibility will be rechecked"):o.text("须先核对原意图与资料","Review the original intent and details")},
+        {key:"at",title:o.text("更新时间","Updated at"),render:(_,row)=>time(o,row.updatedAt)},
+        {key:"actions",title:o.text("操作","Actions"),render:(_,row)=><Button onClick={()=>o.open("acquisition-candidate-detail",{planId:row.planId,candidateId:row.candidateId})}>{o.text("核对与处理","Review and process")}</Button>}
+      ]}/></ListSection><RecordDetailStack>{filter.before&&<Button onClick={()=>setFilter({limit:20})}>{o.text("第一页","First page")}</Button>}
+        {page.next&&<Button onClick={()=>setFilter({limit:20,before:page.next!})}>{o.text("下一页","Next page")}</Button>}</RecordDetailStack>
+    </>}</QueryState>}
+  </CorePage>;
+}
 function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
   const o=useAcquisitionOperation(planId,candidateId),[filter,setFilter]=useState<z.infer<typeof CrmAcquisitionCandidateQuerySchema>>({limit:20}),[reportFilter,setReportFilter]=useState<z.infer<typeof CrmAcquisitionReportQuerySchema>>({limit:20}),[reviewing,setReviewing]=useState(false);
-  const [form]=Form.useForm<{action:"exclude"|"hold";reason:string}>(),[verificationDirty,setVerificationDirty]=useState(false);
-  const planQuery=useQuery({queryKey:[...o.queryKey,"acquisition-candidate-plan",planId],enabled:o.enabled,retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+  const [form]=Form.useForm<{action:"exclude"|"hold";reason:string}>(),[verificationDirty,setVerificationDirty]=useState(false),[admissionDirty,setAdmissionDirty]=useState(false);
+  const planQuery=useQuery({queryKey:[...o.queryKey,"acquisition-candidate-plan",planId],enabled:o.enabled,retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
     queryFn:async({signal})=>{const result=CrmAcquisitionPlanDetailSchema.parse(await o.request(base(planId),{signal,retryAuthentication:false}));if(result.plan.id!==planId||result.plan.ownerId!==o.session.user?.id)throw Error("CRM candidate plan scope mismatch");return result;}});
   const query=useQuery({queryKey:[...o.queryKey,"acquisition-candidates",planId,candidateId,filter],enabled:o.enabled&&planQuery.isSuccess&&!planQuery.isFetching&&!planQuery.error,
-    retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},queryFn:async({signal})=>{
+    retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},queryFn:async({signal})=>{
       if(candidateId){const detail=CrmAcquisitionCandidateSchema.parse(await o.request(`${base(planId)}/candidates/${encodeURIComponent(candidateId)}`,{signal,retryAuthentication:false}));
         if(detail.id!==candidateId||detail.planId!==planId||detail.ownerId!==o.session.user?.id)throw Error("CRM candidate scope mismatch");return {detail};}
       const page=CrmAcquisitionCandidatePageSchema.parse(await o.request(`${base(planId)}/candidates/query`,{method:"post",data:filter,signal,retryAuthentication:false}));
       if(page.rows.some(row=>row.planId!==planId||row.ownerId!==o.session.user?.id))throw Error("CRM candidate page scope mismatch");return {page};}});
-  const ready=o.enabled&&planQuery.isSuccess&&!planQuery.isFetching&&!planQuery.error&&query.isSuccess&&!query.isFetching&&!query.error,detail=ready?query.data?.detail:undefined,page=ready?query.data?.page:undefined;
-  const reports=useQuery({queryKey:[...o.queryKey,"acquisition-candidate-reports",planId,candidateId,reportFilter],enabled:Boolean(detail),retry:false,gcTime:0,refetchOnWindowFocus:false,meta:{liveRefresh:false},
+  // 等待提交和原键核对时保留原表单实例；当前失权或读取失败才释放旧正文，避免事务拒绝清掉输入。
+  const ready=o.current&&planQuery.isSuccess&&!planQuery.isFetching&&!planQuery.error&&query.isSuccess&&!query.isFetching&&!query.error,detail=ready?query.data?.detail:undefined,page=ready?query.data?.page:undefined;
+  const admissionQuery=useQuery({queryKey:[...o.queryKey,"acquisition-admission",planId,candidateId,detail?.revision],enabled:o.enabled&&Boolean(detail),
+    retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},queryFn:async({signal})=>{
+      const lookup=CrmAcquisitionAdmissionLookupSchema.parse(await o.request(`${base(planId)}/candidates/${encodeURIComponent(candidateId!)}/admission`,{signal,retryAuthentication:false}));
+      const row=lookup.admission;if(row&&(!detail||row.planId!==planId||row.candidateId!==candidateId||row.ownerId!==o.session.user?.id
+        ||row.revision!==detail.admissionRevision||row.candidateRevision>detail.revision))throw Error("CRM candidate admission scope changed");return lookup;}});
+  const admission=detail&&admissionQuery.isSuccess&&!admissionQuery.isFetching&&!admissionQuery.error?admissionQuery.data:undefined;
+  const mutable=Boolean(detail&&(!detail.admissionRevision||admission?.admission?.state==="cancelled"));
+  const reports=useQuery({queryKey:[...o.queryKey,"acquisition-candidate-reports",planId,candidateId,reportFilter],enabled:o.enabled&&Boolean(detail),retry:false,gcTime:0,staleTime:Infinity,refetchOnWindowFocus:false,meta:{liveRefresh:false},
     queryFn:async({signal})=>{const result=CrmAcquisitionReportPageSchema.parse(await o.request(`${base(planId)}/candidates/${encodeURIComponent(candidateId!)}/reports/query`,{method:"post",data:reportFilter,signal,retryAuthentication:false}));
       if(result.rows.some(row=>row.input.planId!==planId||row.receipt.candidateId!==candidateId||row.source.ownerUserId!==o.session.user?.id))throw Error("CRM candidate reports scope mismatch");return result;}});
-  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"review"}],disabled:!detail||!reviewing||!o.can("review")||planQuery.data?.plan.state==="archived"||o.locked,
+  const editor=useCoreForm({form,permissions:[...read,{resource:"acquisition",action:"review"}],disabled:!detail||!mutable||admissionDirty||!reviewing||!o.can("review")||planQuery.data?.plan.state==="archived"||o.locked,
     onSave:values=>o.dispatch(`${base(planId)}/candidates/${encodeURIComponent(candidateId!)}/review`,()=>{if(!detail)throw Error("CRM candidate current revision unavailable");
       return ReviewCrmAcquisitionCandidateSchema.parse({...values,operationId:crypto.randomUUID(),expectedRevision:detail.revision});},values.action==="exclude"?"excluded":"held")});
   const reload=async()=>{if(o.journal.pending||o.journal.blocked)throw Error("CRM candidate original operation unresolved");setReviewing(false);form.resetFields();editor.markClean();
@@ -368,8 +497,9 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
   const reportPage=detail&&reports.isSuccess&&!reports.isFetching&&!reports.error?reports.data:undefined;
   const content=<CorePage actions={[{id:"back",kind:"navigate",slot:"navigation",label:o.text(candidateId?"候选池":"获客计划",candidateId?"Candidates":"Acquisition plan"),
     to:{coreId:CRM_CORE_ID,pageId:candidateId?"acquisition-candidates":"acquisition-plan-detail",params:{planId}}},
-    {id:"refresh",kind:"command",slot:"tools",label:o.text("读取当前状态","Read current state"),disabled:o.busy||editor.dirty||verificationDirty||Boolean(o.journal.pending||o.journal.blocked),execute:reload}]}>
-    <UnsavedChangesGuard dirty={editor.dirty||Boolean(o.journal.pending)} busy={o.busy||editor.busy}/><OperationNotice operation={o}/>
+    {id:"assignments",kind:"navigate",label:o.text("待分配与待核","Pending assignments and reviews"),to:{coreId:CRM_CORE_ID,pageId:"acquisition-assignments"}},
+    {id:"refresh",kind:"command",slot:"tools",label:o.text("读取当前状态","Read current state"),disabled:o.busy||editor.dirty||verificationDirty||admissionDirty||Boolean(o.journal.pending||o.journal.blocked),execute:reload}]}>
+    <UnsavedChangesGuard dirty={editor.dirty||verificationDirty||admissionDirty||Boolean(o.journal.pending)} busy={o.busy||editor.busy}/><OperationNotice operation={o}/>
     {o.current&&<QueryState loading={planQuery.isPending||planQuery.isFetching||query.isPending||query.isFetching} error={planQuery.error??query.error} onRetry={reload}>
       {page&&<><ListSection title={o.text("来源候选池","Source candidates")}><Table<CrmAcquisitionCandidate> rowKey="id" dataSource={page.rows} pagination={false} columns={[
         {key:"name",title:o.text("候选","Candidate"),render:(_,row)=><DataTableText primary={row.initialFields.name.value} secondary={candidateState(o,row.state)}/>},
@@ -382,7 +512,7 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
         {key:"review",label:o.text("人工处理依据","Human review reason"),value:detail.review?.reason??o.text("尚未核定","Not reviewed")}]}/>
         <Alert type="info" title={o.text("来源资料不等于联系许可","Source data does not establish contact permission")} description={o.text("追加报告单独保留；核定与规则评分不会自动创建线索、客户或联系点。","Additional reports are retained separately. Verification and rule scoring do not automatically create leads, customers or contact points.")}/>
         <ListSection title={o.text("首次来源字段","Initial source fields")}><SourceFields operation={o} fields={detail.initialFields}/></ListSection>
-        {!reviewing&&o.can("review")&&planQuery.data?.plan.state!=="archived"&&<Button disabled={verificationDirty} onClick={()=>{setReviewing(true);form.setFieldsValue({action:"hold",reason:""});editor.markClean();}}>{o.text("处理候选","Review candidate")}</Button>}
+        {!reviewing&&mutable&&o.can("review")&&planQuery.data?.plan.state!=="archived"&&<Button disabled={o.locked||verificationDirty||admissionDirty} onClick={()=>{setReviewing(true);form.setFieldsValue({action:"hold",reason:""});editor.markClean();}}>{o.text("处理候选","Review candidate")}</Button>}
         {reviewing&&<Form form={form} layout="vertical" {...editor.formProps}><FormSection title={o.text("候选人工处理","Human candidate review")}>
           <Form.Item name="action" label={o.text("处理方式","Decision")} rules={[{required:true}]}><Select options={[{value:"hold",label:o.text("交人工核实","Hold for review")},{value:"exclude",label:o.text("排除","Exclude")} ]}/></Form.Item>
           <Form.Item name="reason" label={o.text("依据","Reason")} rules={[{required:true},{max:240}]}><Input.TextArea maxLength={240}/></Form.Item>
@@ -391,7 +521,10 @@ function Candidates({planId,candidateId}:{planId:string;candidateId?:string}) {
         </FormSection></Form>}
         {!reviewing&&planQuery.data&&<VerificationPanel operation={o} plan={planQuery.data.plan} candidate={detail}
           available={planQuery.data.availability.candidateVerification} duplicatesAvailable={planQuery.data.availability.duplicateReview}
-          scoringAvailable={planQuery.data.availability.candidateScoring} onDirtyChange={setVerificationDirty}/>}
+          scoringAvailable={planQuery.data.availability.candidateScoring} mutable={mutable&&!admissionDirty} pending={admission?.admission?.state==="pending"} onDirtyChange={setVerificationDirty}/>}
+        <QueryState loading={admissionQuery.isPending||admissionQuery.isFetching} error={admissionQuery.error} onRetry={async()=>{const value=await admissionQuery.refetch();if(value.error||!value.data)throw value.error??Error("CRM admission read unavailable");return value.data;}}>
+          {admission&&planQuery.data&&<AdmissionPanel operation={o} plan={planQuery.data.plan} candidate={detail} lookup={admission} blocked={verificationDirty||reviewing} onDirtyChange={setAdmissionDirty}/>}
+        </QueryState>
         <QueryState loading={reports.isPending||reports.isFetching} error={reports.error} onRetry={async()=>{const result=await reports.refetch();if(result.error||!result.data)throw result.error??Error("CRM candidate reports unavailable");return result.data;}}>
           {reportPage&&<ListSection title={o.text("追加来源报告","Source report history")}><Table rowKey="id" dataSource={reportPage.rows} pagination={false} expandable={{expandedRowRender:row=><SourceFields operation={o} fields={row.input.fields}/>}} columns={[
             {key:"time",title:o.text("时间","Time"),render:(_,row)=><DataTableText primary={time(o,row.recordedAt)} secondary={o.text("按原报告展开查看字段","Expand to view original fields")}/>},
@@ -408,6 +541,7 @@ function AcquisitionPage() {
   const host=useCorePageHost(),plan=CrmIdSchema.optional().safeParse(host.params?.planId),candidate=CrmIdSchema.optional().safeParse(host.params?.candidateId);
   if(!plan.success||!candidate.success)return <CorePage><Alert type="error" title="当前获客记录范围不可用"/></CorePage>;
   const key=JSON.stringify([host.lifetimeKey,host.page.definition.id,plan.data,candidate.data]);
+  if(host.page.definition.id==="acquisition-assignments")return <Assignments key={key}/>;
   if(host.page.definition.id==="acquisition-plan-new")return <NewPlan key={key}/>;
   if(candidate.data&&plan.data)return <Candidates key={key} planId={plan.data} candidateId={candidate.data}/>;
   if(host.page.definition.id==="acquisition-candidates"&&plan.data)return <Candidates key={key} planId={plan.data}/>;
@@ -417,6 +551,7 @@ function AcquisitionPage() {
 export function crmAcquisitionPages():CoreAdminContribution<ComponentType>["pages"] {
   return [
     {id:"acquisition-plans",path:"/acquisition",title:{default:"获客计划",translations:{"en-US":"Acquisition plans"}},menu:{order:60},permissions:read,component:AcquisitionPage},
+    {id:"acquisition-assignments",path:"/acquisition/assignments",title:{default:"获客待分配与待核",translations:{"en-US":"Pending acquisition assignments"}},parent:"acquisition-plans",menu:{order:1},permissions:read,component:AcquisitionPage},
     {id:"acquisition-plan-new",path:"/acquisition/new",title:{default:"新建获客计划",translations:{"en-US":"New acquisition plan"}},parent:"acquisition-plans",permissions:[...read,{resource:"acquisition",action:"manage"}],component:AcquisitionPage},
     {id:"acquisition-plan-detail",path:"/acquisition/:planId",title:{default:"获客计划",translations:{"en-US":"Acquisition plan"}},parent:"acquisition-plans",permissions:read,component:AcquisitionPage},
     {id:"acquisition-candidates",path:"/acquisition/:planId/candidates",title:{default:"来源候选池",translations:{"en-US":"Source candidates"}},parent:"acquisition-plan-detail",permissions:read,component:AcquisitionPage},
