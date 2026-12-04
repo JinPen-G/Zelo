@@ -119,6 +119,12 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   const retention = createCollaborationRetention<Tx>();
   automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
     principals: source.principals, cores: connection.cores, diagnostics: input.diagnostics,
+    suggestions: connection.ruleDefinitions({ title: "服务完成后回访", delayDays: 3,
+      limits: { maxAttempts: 1, backoffSeconds: 30, maxBackoffSeconds: 3600, concurrency: 1, backlog: 100, maxDepth: 4, perMinute: 10 }
+    }).map((definition, index) => ({ id: index === 0 ? "rental-crm.service-record" : "rental-crm.follow-up", version: 1, definition,
+      description: index === 0
+        ? "第1步：租赁完成后等待人工关联已有CRM客户，再登记服务记录。请同时配置第2步；选择建议不会自动启用规则。"
+        : "第2步：服务记录完成后为原委托人创建跟进任务。先配置第1步，可修改回访标题和间隔天数。" })),
     outbound: input.outbound, executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? []] });
   collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
     automation, cores: connection.collaboration });
