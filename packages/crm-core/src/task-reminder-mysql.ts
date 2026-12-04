@@ -7,13 +7,15 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { CrmError, CrmTimeZoneSchema } from "./contracts";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 import { CrmCustomerTaskSchema } from "./customer-task-contracts";
+import { CrmOpportunityTaskSchema } from "./opportunity-task-contracts";
 import { MysqlCrmCustomerRepository } from "./customer-mysql";
 import { lockCrmOpportunityParent } from "./opportunity-mysql";
 import { crmOpportunityCustomerPredicate } from "./opportunity-customer-access";
 import { MysqlCrmOpportunityTasks } from "./opportunity-task-mysql";
 import { resolveCrmTaskReminderTime } from "./task-reminder-schedule";
 import { CrmTaskReminderQuerySchema, CrmTaskReminderSchema, CrmTaskReminderPageSchema, CrmTaskScheduleContextSchema,
-  type CrmTaskReminder } from "./task-reminder-contracts";
+  CrmPendingTaskQuerySchema, CrmPendingTaskPageSchema, CrmPendingTaskSchema,
+  type CrmPendingTask, type CrmTaskReminder } from "./task-reminder-contracts";
 
 export type CrmReminderTaskKind = "customer" | "opportunity";
 export type CrmReminderTaskKey = { tenantId: string; parentId: string; taskId: string };
@@ -149,6 +151,49 @@ export function createMysqlCrmTaskReminderInbox<Tx extends CoreHostSqlTransactio
       generatedAt: row.generatedAt.toISOString(), readAt: row.readAt?.toISOString() }));
   };
   return {
+    pending(principal: CorePrincipal, body: unknown) {
+      const { after, limit } = CrmPendingTaskQuerySchema.parse(body);
+      return run(principal, async (tx, lease) => {
+        type Row = Omit<CrmPendingTask, "title" | "dueAt"> & { dueAt: Date; revision: number | bigint; value: unknown };
+        // 两类来源在筛选当前归属后一起分页。共享客户资料不授予待办，商机仍核原保留关系投影。
+        const found = await tx.$queryRaw<Row[]>(sql`
+          SELECT * FROM (
+            SELECT 'customer' AS kind,c.id AS customerId,t.customer_id AS parentId,t.id AS taskId,t.due_at AS dueAt,t.revision,t.value
+            FROM crm_customer_tasks t JOIN crm_customers c ON c.tenant_id=t.tenant_id AND c.id=t.customer_id
+            WHERE t.tenant_id=${lease.tenantId} AND t.assignee_id=${lease.userId} AND t.state='pending'
+              AND c.owner_id=${lease.userId} AND c.archived=FALSE
+            UNION ALL
+            SELECT 'opportunity' AS kind,c.id AS customerId,t.opportunity_id AS parentId,t.id AS taskId,
+              CAST(LEFT(TRIM(TRAILING 'Z' FROM REPLACE(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.dueAt')),'T',' ')),23) AS DATETIME(3)) AS dueAt,
+              t.revision,t.value
+            FROM crm_opportunity_tasks t JOIN crm_opportunities o ON o.tenant_id=t.tenant_id AND o.id=t.opportunity_id
+            JOIN crm_customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
+            WHERE ${lease.opportunity} AND t.tenant_id=${lease.tenantId} AND t.state='pending'
+              AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${lease.userId}
+              AND o.owner_id=${lease.userId} AND c.archived=FALSE
+              AND ${crmOpportunityCustomerPredicate(lease.userId, lease.opportunityProjections === true)}
+          ) pending
+          ${after ? sql`WHERE (dueAt>${new Date(after.dueAt)} OR (dueAt=${new Date(after.dueAt)} AND
+            (kind>${after.kind} OR (kind=${after.kind} AND (parentId>${after.parentId} OR
+              (parentId=${after.parentId} AND taskId>${after.taskId}))))))` : empty}
+          ORDER BY dueAt,kind,parentId,taskId LIMIT ${limit + 1}`);
+        const checked = found.map(row => {
+          const raw = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
+          const task = row.kind === "customer" ? CrmCustomerTaskSchema.parse(raw) : CrmOpportunityTaskSchema.parse(raw);
+          if (task.id !== row.taskId || task.customerId !== row.customerId || task.assigneeId !== lease.userId
+            || task.state !== "pending" || task.resolution || task.revision !== Number(row.revision)
+            || !(row.dueAt instanceof Date) || new Date(task.dueAt).getTime() !== row.dueAt.getTime()
+            || (row.kind === "customer" ? task.customerId !== row.parentId
+              : !("opportunityId" in task) || task.opportunityId !== row.parentId))
+            throw new CrmError("state_conflict", "本人待办的原任务观察不一致");
+          return CrmPendingTaskSchema.parse({ kind: row.kind, customerId: row.customerId, parentId: row.parentId,
+            taskId: row.taskId, dueAt: row.dueAt.toISOString(), title: task.title });
+        });
+        const rows = checked.slice(0, limit), last = rows.at(-1);
+        return CrmPendingTaskPageSchema.parse({ rows, asOf: new Date().toISOString(),
+          next: checked.length > limit && last ? { dueAt: last.dueAt, kind: last.kind, parentId: last.parentId, taskId: last.taskId } : undefined });
+      });
+    },
     scheduleContext(principal: CorePrincipal) {
       return run(principal, async (tx, lease) => {
         const [row] = await tx.$queryRaw<Array<{ timeZone: string }>>`

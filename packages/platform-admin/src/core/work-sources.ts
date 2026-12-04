@@ -15,6 +15,8 @@ export interface CoreWorkSource {
   pageId: string;
   label: CorePageText;
   kind: "tasks" | "search";
+  /** 有稳定原游标的来源不转成无界扫描或客户端逐页补读。 */
+  pagination?: "cursor";
   /** 本 Core 内的固定只读接点；POST 仅用于原查询协议，不能登记业务命令。 */
   reads: readonly { path: string; method: "get" | "post" }[];
   load(input: {
@@ -22,10 +24,11 @@ export interface CoreWorkSource {
     signal: AbortSignal;
     query: string;
     offset: number;
+    cursor?: string;
     limit: number;
     locale: string;
     canOpen(to: CorePageLocation): boolean;
-  }): Promise<{ items: CoreWorkItem[]; hasMore: boolean }>;
+  }): Promise<{ items: CoreWorkItem[]; hasMore: boolean; nextCursor?: string }>;
 }
 
 export function validateCoreWorkSources(sources: readonly CoreWorkSource[], pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>) {
@@ -36,6 +39,7 @@ export function validateCoreWorkSources(sources: readonly CoreWorkSource[], page
     if (ids.has(key) || !CorePageDescriptorSchema.shape.id.safeParse(source.id).success
       || !CorePageTextSchema.safeParse(source.label).success || typeof source.load !== "function" || !page || page.definition.purpose === "configuration"
       || !["tasks", "search"].includes(source.kind) || !source.reads.length || source.reads.length > 8
+      || source.pagination !== undefined && source.pagination !== "cursor"
       || source.reads.some(read => !/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/.test(read.path) || !["get", "post"].includes(read.method)))
       throw new Error("工作来源必须唯一登记原Core页面及有限只读接点");
     ids.add(key);
@@ -67,6 +71,7 @@ export function coreWorkLocation(source: Pick<CoreWorkSource, "coreId">, to: Cor
 
 export function validateCoreWorkResult(result: Awaited<ReturnType<CoreWorkSource["load"]>>, limit: number) {
   if (!result || !Array.isArray(result.items) || result.items.length > limit || typeof result.hasMore !== "boolean"
+    || result.nextCursor !== undefined && (typeof result.nextCursor !== "string" || !result.nextCursor || result.nextCursor.length > 2048 || !result.hasMore)
     || result.items.some(item => !item || typeof item.id !== "string" || !item.id || item.id.length > 240
       || typeof item.title !== "string" || !item.title.trim() || item.title.length > 240
       || item.description !== undefined && (typeof item.description !== "string" || item.description.length > 500)
