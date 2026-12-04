@@ -70,6 +70,8 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 ## 审批、知识与保留
 
+`knowledge-persistence.createPublicAiKnowledgeSourceReader` 只在当前Native读取同租户原成员选定的workspace知识。宿主必须提供原权威的空间上下文及当前ACL参加者，不能直接修改tenant Task的scope。内部复用原知识仓储、SourceService及正文证据，核已发布/有效期/版本/ACL/定位和hash；当前文档行锁与原快照修订不一致时拒绝。无跨调用正文缓存、不另开事务、不导出发布/删除接口。每次最多6片段、每片沿原2000字符上限，整批64KiB；末尾复核全批，读回仍标`untrusted_data`。文件、知识Auth和物理准入仍由宿主的原参加者提供。
+
 `createPublicAiTaskPersistence({ resultSources })` 的原 `readResult/readRunResults` 对 `crm-customer-renewal@1` 正文强制执行完整来源门禁。参加者必须读取服务器保存的输入依赖、父成果和版本，并按当前Core/知识权复核，不能以模型删减后的引用列表降低权限。缺参加者、错版本或撤权拒绝正文；unknown仅返回原无正文状态。批量结果在最后一项读取后再次核全批来源，当前所有者检查仍保留。此门禁不产生来源清单，持久清单与真实来源消费者须另外接通，不能配置恒真回调启用。
 
 `attachEffect` 的 `recoverOn` / `replayOn` 可在调用方已持有的原 Task Native 中核对消费与 Core 收据，避免 Core 持锁时另开恢复连接。此接点要求同一严格事务参加者，使用 `task_control` 原结果目的；宿主仍须明确核原读取动作，不能授予新执行、续期或重置消费。`replayOn` 同时调用原 Core 的 `assertCommitted` 并末次复权；缺失/冲突/未结清消费保持拒绝。`authorizeOn` 在 Core 获取业务锁之前核原 Task/Run/批准，但不预占消费，后续 `prepare` / `commit` 继续完整重验。原独立 `recover` / `replay` 的15秒只读边界保持。

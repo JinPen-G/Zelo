@@ -30,6 +30,7 @@
     "src/execution-context-validation.ts",
     "src/gateway-admission.ts",
     "src/knowledge-persistence.ts",
+    "src/runtime/knowledge/knowledge-native-sources.ts",
     "src/model-adapters.ts",
     "src/model-configuration.ts",
     "src/platform-retention.ts",

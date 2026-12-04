@@ -11,3 +11,5 @@
 `recoverOn` 只核原 actor 当前读权、原批准消费和匹配输入的 CRM 收据。外层和嵌套观察采用原 `task_control`，宿主必须核具体原结果读取资格；首次业务执行再进入原 `task` 执行检查，不能以读权写入。关闭新业务、取消或计划已更新不自动抹去历史结果；缺消费、不同指纹、RESERVED/unknown 均阻断重复创建。`unavailable` 不证明未提交，不能换键重发。已存在结果走只读收据，不再调用 create 或 prepare。请求或 Native 绑定对象不能持久化给 worker。
 
 宿主装配尚未启用。本片离线验证沿仓库 `scripts/check-rental-package-build.cjs` 与公共 AI 原装包函数在内存编译，以 `tests/fixtures/ai-native/prisma-offline-preload.cjs` 保护 stdin 原方法检查。合成事务运输不证明真实数据库原子性、并发、Auth、模型、HTTP 或批准页面通过；真实验收须固定同源宿主、原批准及数据库版本。无新增迁移，不修改历史 SQL。
+
+`createCrmRenewalSources` 使用[原映射读口](../crm-core/src/renewal-reads.ts)和公共知识同Native读口合成服务器来源快照。客户/映射订单与选定知识均在同一原短事务读取，输出保留各原版本、字段/片段、完整摘要及覆盖状态；当前最多10条显式订单、6份知识片段，整体64KiB，超限拒绝。空知识选择只表示`no_selection`；不会推断无相关知识。`revalidateOn`重读完整快照，不能仅重算调用方摘要。它还不是成果库；持久输入/依赖、模型交接、批准与成果门禁的实际快照定位必须由宿主接入。
