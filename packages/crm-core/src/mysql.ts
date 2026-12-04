@@ -389,7 +389,10 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_customer_merge_operations ${where}) AS mergeOperations,
       (SELECT COUNT(*) FROM crm_customer_merge_results ${where}) AS mergeResults,
       (SELECT COUNT(*) FROM crm_customer_merge_point_mappings ${where}) AS mergePointMappings,
-      (SELECT COUNT(*) FROM crm_customer_archive_events ${where}) AS customerArchives`);
+      (SELECT COUNT(*) FROM crm_customer_archive_events ${where}) AS customerArchives,
+      (SELECT COUNT(*) FROM crm_first_followup_rules ${where}) AS automationRules,
+      (SELECT COUNT(*) FROM crm_automation_operations ${where}) AS automationReceipts,
+      (SELECT COUNT(*) FROM crm_first_followup_effects ${where}) AS firstFollowupEffects`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
   if (Object.values(business[0]).some(count => count > 0))
     blockers.push({ kind: "history", code: "crm_business_retained", message: "存在客户、联系人关系或服务跟进的原数据，须保留受权读取实现" });
@@ -397,5 +400,15 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (business[0].unknownImportRows > 0) blockers.push({ kind: "unknown", code: "crm_import_unresolved", message: "存在处理中或未知导入行，不能证明原领域操作已核定" });
   if (business[0].unfinishedExports > 0) blockers.push({ kind: "job", code: "crm_export_unfinished", message: "存在未结束的原导出任务，须保留停止与原文件核对实现" });
   if (business[0].unknownExports > 0) blockers.push({ kind: "unknown", code: "crm_export_unresolved", message: "存在已派发且尚未核定的导出文件，不能据取消或过期判定未上传" });
+  const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
+    COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
+    JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
+    JOIN crm_first_followup_rules r ON r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin
+    WHERE ${tenant === undefined ? empty : sql`e.tenantId=${tenant} AND`} j.jobType='automation.execute'
+      AND j.status NOT IN ('success','failed','denied','cancelled','skipped')`);
+  if (automated.length !== 1 || [automated[0].total, automated[0].unresolved].some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
+    throw new Error("CRM自动化依赖读取不完整");
+  if (Number(automated[0].total)) blockers.push({ kind: "job", code: "crm_automation_unfinished", message: "存在未结束的原CRM自动跟进，须保留原执行与恢复实现" });
+  if (Number(automated[0].unresolved)) blockers.push({ kind: "unknown", code: "crm_automation_unresolved", message: "存在已派发且尚未核定的CRM动作，不能根据停用或租约过期判定未执行" });
   return { blockers };
 }

@@ -18,6 +18,7 @@ import { CRM_DUPLICATE_PERMISSIONS } from "./duplicate-contracts";
 import { CRM_IMPORT_PERMISSIONS } from "./import-contracts";
 import { CRM_EXPORT_PERMISSIONS } from "./export-contracts";
 import { CRM_CUSTOMER_MERGE_PERMISSIONS } from "./customer-merge-contracts";
+import { CRM_AUTOMATION_PERMISSIONS } from "./automation-contracts";
 // 前九项保留原身份；后续尚未安装的候选采用固定宽度序号，保证 Prisma 目录顺序与声明顺序一致。
 export const CRM_MIGRATIONS = [
   { id: "crm.initial", file: "migrations/001-crm.sql", sha256: "907309f837281f087c72f25675ddd129054b66f85edf69b2fd69cf07646f7a28" },
@@ -52,9 +53,11 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0030-export-jobs", file: "migrations/030-export-jobs.sql", sha256: "3e20de0a8b2524fbd0fbd8c092a11e28a75c5526e082ad0901bb4743e6c74e03" },
   { id: "crm.w0031-customer-merge-previews", file: "migrations/031-customer-merge-previews.sql", sha256: "6be3937ad4c3ef21fe42aa51d106402ef2f1dc1998c0f5b873d525aa8734fde0" },
   { id: "crm.w0032-customer-merge-results", file: "migrations/032-customer-merge-results.sql", sha256: "3010eb4daae4252e8ef618e97974f0593f1070760a4c6113cc2eae3150b6afe6" },
-  { id: "crm.w0033-record-archives", file: "migrations/033-record-archives.sql", sha256: "29973e2265b98c67d689ce91c0c65bc5f5b6d47744a262705b677f93bd5592e8" }
+  { id: "crm.w0033-record-archives", file: "migrations/033-record-archives.sql", sha256: "29973e2265b98c67d689ce91c0c65bc5f5b6d47744a262705b677f93bd5592e8" },
+  { id: "crm.w0034-first-followup-automation", file: "migrations/034-first-followup-automation.sql", sha256: "7a1d4bcda381ead0a535f0f5d8232ed77fb50ddbd5c56eded4160a5e3b16e1b7" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
+  "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-http",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
   "customer-access-contracts", "customer-access-service", "customer-access-http",
   "customer-handoff-contracts", "customer-handoff-service", "customer-handoff-mysql", "customer-handoff-http", "opportunity-customer-access",
@@ -85,15 +88,15 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     compatibility: { platform: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
       contract: { minInclusive: "0.1.1", maxExclusive: "0.2.0" } },
     runtime: { node: { minInclusive: "22.12.0", maxExclusive: "25.0.0" } },
-    entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json" },
+    entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json", events: "dist/events.js", jobs: "dist/automation.js" },
     permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS,
       ...CRM_CUSTOMER_ACCESS_PERMISSIONS, ...CRM_CUSTOMER_ARCHIVE_PERMISSIONS, ...CRM_CONTACT_PERMISSIONS, ...CRM_CONTACT_POINT_PERMISSIONS,
       ...CRM_ATTACHMENT_PERMISSIONS, ...CRM_TIMELINE_PERMISSIONS, ...CRM_MANUAL_ACTIVITY_PERMISSIONS, ...CRM_CUSTOMER_TASK_PERMISSIONS,
-      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS, ...CRM_IMPORT_PERMISSIONS, ...CRM_EXPORT_PERMISSIONS, ...CRM_CUSTOMER_MERGE_PERMISSIONS],
+      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS, ...CRM_IMPORT_PERMISSIONS, ...CRM_EXPORT_PERMISSIONS, ...CRM_CUSTOMER_MERGE_PERMISSIONS, ...CRM_AUTOMATION_PERMISSIONS],
     scope: { kind: "tenant" },
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
-    assets: ["package.json", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
+    assets: ["package.json", "admin/automation.tsx", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
       "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),

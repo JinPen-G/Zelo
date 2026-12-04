@@ -4,7 +4,7 @@ import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import { z } from "zod";
 import { CrmError, CrmIdSchema, CrmSourceSchema } from "./contracts";
 import { CrmCustomerSchema, CrmPartySchema, CrmCustomerReceiptSchema,
-  type CrmCustomer, type CrmParty, type CrmCustomerQuery } from "./customer-contracts";
+  type CrmCustomer, type CrmParty, type CrmCustomerQuery, type CrmCustomerReceipt } from "./customer-contracts";
 import type { CrmCustomerAccess, CrmCustomerExecution, CrmCustomerExecutionRequest,
   CrmCustomerProfileRead, CrmCustomerRepository, CrmStoredCustomerReceipt } from "./customer-ports";
 import { resolveCrmCustomerId } from "./customer-merge-location";
@@ -27,9 +27,11 @@ const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse
 export interface CrmCustomerMysqlAuthority<Tx extends CoreHostSqlTransaction> {
   authorize(tx: Tx, request: CrmCustomerExecutionRequest): Promise<CrmCustomerAccess & { revalidate(): Promise<void> }>;
   audit(tx: Tx, receipt: CrmStoredCustomerReceipt): Promise<void>;
+  created?(tx: Tx, customer: CrmCustomer, receipt: CrmStoredCustomerReceipt): Promise<void>;
 }
 export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> implements CrmCustomerRepository {
-  constructor(readonly tx: Tx, readonly tenantId: string, private readonly audit: (receipt: CrmStoredCustomerReceipt) => Promise<void>) {
+  constructor(readonly tx: Tx, readonly tenantId: string, private readonly audit: (receipt: CrmStoredCustomerReceipt) => Promise<void>,
+    private readonly created?: CrmCustomerMysqlAuthority<Tx>["created"]) {
     CrmIdSchema.parse(tenantId);
   }
   async list(query: CrmCustomerQuery, ownerId: string, profileRead?: CrmCustomerProfileRead) {
@@ -96,6 +98,13 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
       VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${JSON.stringify(result)})`;
     await this.audit(receipt);
   }
+  async handoffCreated(customer: CrmCustomer, receipt: CrmCustomerReceipt) {
+    if (!this.created) return;
+    const original = await this.receipt(receipt.operationId);
+    if (!original || original.action !== "created" || original.customerId !== customer.id || original.revision !== 1)
+      throw new CrmError("state_conflict", "客户事件交接缺少同事务的原创建收据");
+    await this.created(this.tx, customer, original);
+  }
   private customerValue(input: unknown, ownerId: string): CrmCustomer {
     const value = CrmCustomerSchema.parse(json(input));
     if (value.tenantId !== this.tenantId || value.ownerId !== ownerId) throw new CrmError("denied", "客户当前归属不匹配");
@@ -108,7 +117,7 @@ export function createMysqlCrmCustomerExecution<Tx extends CoreHostSqlTransactio
     const access = await authority.authorize(tx, request);
     if (access.tenantId !== request.principal.tenantId || access.userId !== request.principal.subjectId)
       throw new CrmError("denied", "客户事务主体不一致");
-    const result = await work(new MysqlCrmCustomerRepository(tx, access.tenantId, receipt => authority.audit(tx, receipt)), access);
+    const result = await work(new MysqlCrmCustomerRepository(tx, access.tenantId, receipt => authority.audit(tx, receipt), authority.created), access);
     await access.revalidate();
     return result;
   }, { isolationLevel: "ReadCommitted" }); } };

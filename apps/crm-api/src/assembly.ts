@@ -17,6 +17,7 @@ import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan"
 import { createCrmHttpContribution } from "@rental-os/crm-core";
 import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, createCrmExportRuntime, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
+import { createPlatformAutomation } from "@rental-os/platform-server/automation";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { isDeepStrictEqual } from "node:util";
 import { requireCrmDeploymentPackage } from "./deployment-package";
@@ -39,6 +40,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const http = createCrmHttpContribution();
   let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   let bindings: ReturnType<typeof composePlatformCoreBindings<PublicDatabaseTransaction>>;
+  let automation: ReturnType<typeof createPlatformAutomation<PublicDatabaseTransaction>>;
   const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan,
       cores: [{ coreId: manifest.id, data: manifest.data,
@@ -50,6 +52,11 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const deploymentForTransaction = (transaction: PublicDatabaseTransaction): CoreDeploymentAvailability =>
     transactionCatalogues(transaction).availability;
   const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
+    automationManifest: manifest,
+    automationHandoff: () => {
+      if (!automation) throw new Error("CRM公共自动化装配尚未完成"); return automation.handoff;
+    },
+    automationWorkerState: () => automation?.worker.state ?? "disabled",
     reminderWorkerConfigured,
     attachmentAssets: tx => tx.fileAsset,
     pendingCustomerUploads: async (tx, tenantId, customerIds) => Boolean(customerIds.length && await tx.fileAsset.findFirst({
@@ -73,6 +80,10 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const shared = { ...dependencies, deployment: catalogue.availability, deploymentForTransaction };
   const selected = { ...dependencies, catalogue, deploymentForTransaction };
   bindings = composePlatformCoreBindings({ ...shared, registrations: catalogue.registrations });
+  if (!crm.automation) throw new Error("CRM自动化参加者尚未完成装配");
+  // 单Core只交接已发布CRM事件；公共worker无Core领取过滤，不在此启动或暴露全租户推进/控制入口。
+  automation = createPlatformAutomation({ database, identities: dependencies.users, principals: crm.principals,
+    cores: crm.automation.cores, eventRetention: [crm.automation.eventRetention], executionRetention: [crm.automation.executionRetention] });
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。
   const application: CoreHostHttpApplication = {
     management: {
@@ -99,7 +110,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files,
     execution: crm.importExecution, workerConfigured: importWorkerConfigured });
   const exports = createCrmExportRuntime<PublicDatabaseTransaction>({ jobs: crm.exportJobs, files });
-  return { crm: { ...crm, attachments, imports, exports }, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
+  return { crm: { ...crm, attachments, imports, exports }, automation, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()
   }) };

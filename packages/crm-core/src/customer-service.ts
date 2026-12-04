@@ -49,7 +49,9 @@ export class CrmCustomerService {
       const customer = CrmCustomerSchema.parse({ ...fields, ...metadata, id: customerId, partyId, ownerId: access.userId, archived: false });
       const party = CrmPartySchema.parse({ ...metadata, id: partyId, kind: command.kind, name: command.name });
       await store.create(party, customer);
-      return this.record(store, access, { operationId, action: "created", customerId, revision: 1 }, fingerprint);
+      const receipt = await this.record(store, access, { operationId, action: "created", customerId, revision: 1 }, fingerprint);
+      await store.handoffCreated?.(customer, receipt);
+      return receipt;
     });
   }
   update(principal: CorePrincipal, id: string, input: unknown): Promise<CrmCustomerReceipt> {

@@ -30,7 +30,10 @@ import { createCrmTimelineAuthority } from "./timeline-platform";
 import { createMysqlCrmTimelineExecution } from "./timeline-mysql";
 import { CrmTimelineService } from "./timeline-service";
 import type { AutomationIdentityReader } from "@rental-os/platform-server/automation";
-import type { CoreServerContribution } from "@rental-os/core-contracts";
+import type { CoreServerContribution, CoreManifest } from "@rental-os/core-contracts";
+import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
+import { createCrmAutomation } from "./automation";
+export { createCrmAutomation } from "./automation";
 import { CrmManualActivityService } from "./manual-activity-service";
 import { createMysqlCrmManualActivityExecution, lockCrmManualActivityAttachment } from "./manual-activity-mysql";
 import { CrmCustomerTaskService } from "./customer-task-service";
@@ -71,6 +74,8 @@ import type { CrmPendingRecordUploads } from "./record-archive-dependencies";
 export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
+  automation?: ReturnType<typeof createCrmAutomation<Tx>>;
+  automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -122,9 +127,14 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   pendingRecordUploads?: CrmPendingRecordUploads<Tx>;
   timelineParticipants?: Parameters<typeof createCrmTimelineAuthority<Tx>>[0]["participants"];
   reminderWorkerConfigured?: boolean;
+  automationManifest?: CoreManifest;
+  automationHandoff?: () => AutomationEventHandoff<Tx>;
+  automationWorkerState?: () => "disabled" | "stopped" | "running";
 }): CrmPlatformHost<Tx> {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
+  const automation = input.automationManifest ? createCrmAutomation({ ...input, principals, access,
+    manifest: input.automationManifest, handoff: input.automationHandoff, workerState: input.automationWorkerState }) : undefined;
   const reminderGeneration = createMysqlCrmTaskReminderGeneration({ database: input.database,
     authorize: async (tx, member, kind) => {
       const validate = async () => {
@@ -243,13 +253,15 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       revision: result.receipt.targetRevision, fingerprint: result.fingerprint, state: "merged" }) });
   const importExecution = new CrmImportExecutionService({ database: input.database, batches: importBatches, audit: input.audit,
     authorize: createCrmImportWorkerAuthority({ users: input.users, access }),
-    domain: (tx, run, lease) => createCrmImportDomainParticipant(tx, run, lease, { users: input.users, access, audit: input.audit }) });
+    domain: (tx, run, lease) => createCrmImportDomainParticipant(tx, run, lease, { users: input.users, access, audit: input.audit,
+      customerCreated: automation?.created }) });
   const duplicates = new CrmDuplicateService(createMysqlCrmDuplicateExecution(input.database,
     createCrmDuplicateAuthority({ principals, access, customer: customerAuthority.authorize, lead: leadAuthority.authorize })));
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
     access, audit: input.audit, authorize: leadAuthority.authorize, pendingRecordUploads: input.pendingRecordUploads,
     conversion: (tx, request, leadAccess) => createMysqlCrmLeadConversionParticipant(tx, request, {
-      access: leadAccess, customerAuthority, leadAuthority, audit: input.audit, attachmentAssets: input.attachmentAssets }) });
+      access: leadAccess, customerAuthority, leadAuthority, audit: input.audit, attachmentAssets: input.attachmentAssets,
+      customerCreated: automation?.created }) });
   const leads = new CrmLeadService(leadExecution);
   const leadContactPoints = new CrmLeadContactPointService(createCrmLeadContactPointExecution(leadExecution));
   const leadConversion = new CrmLeadConversionService(leadExecution);
@@ -267,7 +279,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     }) : customerAuthority.authorize(tx, {
       principal: request.principal, action: request.action, purpose: request.purpose, mutation: request.action !== "read"
     }, "activity", request.scope.objectType === "opportunity" ? ["crm:opportunity:read"] : []) }));
-  const customers = new CrmCustomerService(createMysqlCrmCustomerExecution(input.database, customerAuthority));
+  const customers = new CrmCustomerService(createMysqlCrmCustomerExecution(input.database, { ...customerAuthority, created: automation?.created }));
   const customerArchives = new CrmCustomerArchiveService(createMysqlCrmCustomerArchiveExecution({
     database: input.database, users: input.users, access, pendingRecordUploads: input.pendingRecordUploads,
     authorize: (tx, request) => customerAuthority.authorize(tx, { principal: request.principal,
@@ -351,7 +363,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  return { automation, automationRules: automation?.rules, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

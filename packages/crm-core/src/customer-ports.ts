@@ -33,6 +33,7 @@ export interface CrmCustomerRepository {
   update(customer: CrmCustomer, expectedRevision: number): Promise<void>;
   receipt(operationId: string): Promise<CrmStoredCustomerReceipt | undefined>;
   saveReceipt(receipt: CrmStoredCustomerReceipt): Promise<void>;
+  handoffCreated?(customer: CrmCustomer, receipt: CrmCustomerReceipt): Promise<void>;
 }
 export interface CrmCustomerExecutionRequest {
   principal: CorePrincipal; action: "read" | "create" | "update";

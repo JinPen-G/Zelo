@@ -9,7 +9,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 import { CrmCustomerService, crmCustomerCommandFingerprint } from "./customer-service";
-import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
+import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository, type CrmCustomerMysqlAuthority } from "./customer-mysql";
 import { CrmContactService, crmContactCommandFingerprint } from "./contact-service";
 import { createMysqlCrmContactExecution, MysqlCrmContactRepository } from "./contact-mysql";
 import { CrmLeadService } from "./lead-service";
@@ -61,7 +61,7 @@ export function createCrmImportWorkerAuthority<Tx extends PlatformCoreTransactio
 
 export function createCrmImportDomainParticipant<Tx extends PlatformCoreTransaction>(tx: Tx, run: Pick<CrmImportExecution, "tenantId" | "ownerId">,
   lease: CrmImportWorkerLease, input: { users: PlatformCoreUsers<Tx> & AutomationIdentityReader<Tx>;
-    access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx> }) {
+    access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>; customerCreated?: CrmCustomerMysqlAuthority<Tx>["created"] }) {
   // 不调用ALS或公共会话权威；该结构只将已核成员写入原领域归属和收据。
   const principal: CorePrincipal = { tenantId: run.tenantId, subjectId: run.ownerId, audience: "operator" };
   const database = { $transaction: <T>(work: (transaction: Tx) => Promise<T>) => work(tx) };
@@ -74,6 +74,7 @@ export function createCrmImportDomainParticipant<Tx extends PlatformCoreTransact
     await verify(); return { tenantId: run.tenantId, userId: run.ownerId, scope: "own" as const, revalidate: verify };
   };
   const customerExecution = createMysqlCrmCustomerExecution(database, {
+    created: input.customerCreated,
     authorize: async (_tx, request) => { if (_tx !== tx) throw new CrmError("denied", "导入不能更换领域事务"); return assertActor(request, "customer"); },
     audit: (same, receipt) => input.audit.recordCoreBusinessReceipt(same, { tenantId: run.tenantId, userId: run.ownerId,
       coreId: CRM_CORE_ID, targetType: "crm-customer", targetId: receipt.customerId, operationId: receipt.operationId,

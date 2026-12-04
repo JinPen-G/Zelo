@@ -6,7 +6,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmRepository } from "./mysql";
 import { CrmCustomerService } from "./customer-service";
-import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
+import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository, type CrmCustomerMysqlAuthority } from "./customer-mysql";
 import { CrmContactService } from "./contact-service";
 import { createMysqlCrmContactExecution, MysqlCrmContactRepository } from "./contact-mysql";
 import { CrmContactPointService, normalizeCrmContactPoint } from "./contact-point-service";
@@ -49,7 +49,7 @@ type PointPlan = { source: CrmStoredLeadContactPoint; target?: CrmContactPoint; 
 export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreTransaction>(tx: Tx, request: CrmLeadRequest,
   input: { access: CrmLeadAccess; customerAuthority: ReturnType<typeof createCrmCustomerAuthority<Tx>>;
     leadAuthority: ReturnType<typeof createCrmLeadAuthority<Tx>>; audit: PlatformCoreBusinessAudit<Tx>;
-    attachmentAssets?(transaction: Tx): CrmFileAssetReader }): CrmLeadConversionParticipant {
+    attachmentAssets?(transaction: Tx): CrmFileAssetReader; customerCreated?: CrmCustomerMysqlAuthority<Tx>["created"] }): CrmLeadConversionParticipant {
   const principal = request.principal, { tenantId, userId } = input.access;
   const database: CoreHostSqlClient<Tx> = { $transaction: work => work(tx) };
   const leases = new Map<string, Awaited<ReturnType<typeof input.customerAuthority.authorize>>>();
@@ -65,6 +65,7 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
   };
   const command = (action: "read" | "create" | "update"): CrmCustomerExecutionRequest => ({ principal, action, purpose: "business", mutation: action !== "read" });
   const customers = new CrmCustomerService(createMysqlCrmCustomerExecution(database, { authorize: authority,
+    created: input.customerCreated,
     audit: (transaction, receipt) => input.customerAuthority.audit(transaction, receipt) }));
   const contacts = new CrmContactService(createMysqlCrmContactExecution(database, {
     authorize: (transaction, value) => authority(transaction, value, "contact"),
