@@ -65,7 +65,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   outreachTemplates?: CrmOutreachTemplateService;
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
   outreachRules?: Pick<CrmOutreachAutomationService<never>, "publish" | "query" | "read" | "stop" | "receipt">;
-  outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read">;
+  outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read" | "queryPending" | "readPending">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -118,6 +118,15 @@ export class CrmController {
     @Inject(CrmOutreachFeedbackService) private readonly outreachFeedback: CrmHttpApplication["outreachFeedback"] | null = null) {}
   private outreachFeedbackRuntime() {
     if (!this.outreachFeedback) throw new ServiceUnavailableException("当前宿主尚未接入原邮件反馈账"); return this.outreachFeedback;
+  }
+  @Post(CRM_HTTP.outreachPendingQuery.path) @HttpCode(200)
+  outreachPendingQuery(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachFeedbackRuntime().queryPending(who, CRM_HTTP.outreachPendingQuery.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.outreachPendingRead.path) @HttpCode(200)
+  outreachPendingRead(@Param() params: unknown, @Body() body: unknown) {
+    const p = CRM_HTTP.outreachPendingRead.params.parse(params);
+    return this.invoke(who => this.outreachFeedbackRuntime().readPending(who, p.customerId, p.eventId, body));
   }
   @Post(CRM_HTTP.outreachFeedbackQuery.path) @HttpCode(200)
   outreachFeedbackQuery(@Param() params: unknown, @Body() body: unknown) {

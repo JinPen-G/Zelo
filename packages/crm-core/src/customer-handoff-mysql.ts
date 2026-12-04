@@ -59,6 +59,11 @@ export function createMysqlCrmCustomerHandoffExecution<Tx extends PlatformCoreTr
       if (customer.id !== customerId || customer.tenantId !== tenantId || customer.ownerId !== row.ownerId || customer.revision !== Number(row.revision))
         throw new CrmError("state_conflict", "客户交接观察不一致");
       if (customer.archived || customer.mergedIntoId) throw new CrmError("state_conflict", "归档或已并入客户不能交接");
+      if (purpose === "business" && lease.outreachPendingFeedbackAvailable) {
+        const pending = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_outreach_feedback_pending
+          WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND state='pending' LIMIT 1`;
+        if (pending.length) throw new CrmError("state_conflict", "客户仍有待核邮件报告，须先由原受信来源核定后再交接");
+      }
       const rows = await tx.$queryRaw<Array<ValueRow & { ownerId: string; pipelineVersion: bigint | number }>>`
         SELECT id,revision,owner_id AS ownerId,pipeline_version AS pipelineVersion,value FROM crm_opportunities
         WHERE tenant_id=${tenantId} AND customer_id=${customerId} ORDER BY id LIMIT ${CRM_HANDOFF_MAX_OPPORTUNITIES + 1} FOR UPDATE`;

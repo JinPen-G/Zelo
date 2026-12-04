@@ -51,6 +51,9 @@ function Feedback({ scope, eventId }: { scope: Scope; eventId?: string }) {
     { coreId: CRM_CORE_ID, pageId: intentId, params: { ...scope, intentId: value.report.intentId } }));
   const reload = async () => { const result = await query.refetch(); if (result.error || !result.data) throw result.error ?? Error("CRM feedback read failed"); return result.data; };
   const content = <CorePage actions={[
+    ...(!eventId && page?.pendingRecordsAvailable ? [{ id: "pending", kind: "navigate" as const, slot: "navigation" as const,
+      label: text("待核邮件报告", "Pending mail reports"), to: { coreId: CRM_CORE_ID,
+        pageId: scope.contactId ? "contact-outreach-pending" : "customer-outreach-pending", params: scope } }] : []),
     { id: "back", kind: "navigate", slot: "navigation", label: eventId ? text("邮件反馈", "Mail feedback") : text("触达意图", "Outreach intents"),
       to: { coreId: CRM_CORE_ID, pageId: eventId ? listId : scope.contactId ? "contact-outreach" : "customer-outreach", params: scope } },
     { id: "refresh", kind: "command", slot: "tools", label: text("重新读取", "Read again"), execute: reload, disabled: !current || query.isFetching }

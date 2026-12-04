@@ -417,6 +417,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_outreach_rule_requests ${where}) AS outreachRules,
       (SELECT COUNT(*) FROM crm_outreach_rule_operations ${where}) AS outreachRuleOperations,
       (SELECT COUNT(*) FROM crm_outreach_feedback ${where}) AS outreachFeedback,
+      (SELECT COUNT(*) FROM crm_outreach_feedback_pending ${where}) AS pendingOutreachFeedback,
       (SELECT COUNT(*) FROM crm_outreach_rule_requests ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} enabled=TRUE) AS enabledOutreachRules,
       (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state IN ('running','waiting_approval','paused','requires_review')) AS unfinishedOutreachRuns,
       (SELECT COUNT(*) FROM crm_outreach_runs ${where} ${tenant === undefined ? sql`WHERE` : sql`AND`} state='requires_review') AS unknownOutreachRuns`);

@@ -1,0 +1,25 @@
+-- Preserve original trusted reports until the same service can verify their original mail reference.
+CREATE TABLE `crm_outreach_feedback_pending` (
+  `tenant_id` VARCHAR(36) NOT NULL,
+  `id` VARCHAR(36) NOT NULL,
+  `customer_id` VARCHAR(36) NOT NULL,
+  `contact_id` VARCHAR(36) NULL,
+  `owner_id` VARCHAR(191) NOT NULL,
+  `service_id` VARCHAR(36) NOT NULL,
+  `source_key` CHAR(64) NOT NULL,
+  `fingerprint` CHAR(64) NOT NULL,
+  `destination_key` CHAR(64) NOT NULL,
+  `kind` VARCHAR(24) NOT NULL,
+  `state` VARCHAR(16) NOT NULL,
+  `revision` INT NOT NULL,
+  `recorded_at` DATETIME(3) NOT NULL,
+  `linked_feedback_id` VARCHAR(36) NULL,
+  `value` JSON NOT NULL,
+  PRIMARY KEY (`tenant_id`, `id`),
+  UNIQUE KEY `crm_feedback_pending_source` (`tenant_id`, `source_key`),
+  INDEX `crm_feedback_pending_relation` (`tenant_id`, `customer_id`, `owner_id`, `contact_id`, `recorded_at`, `id`),
+  INDEX `crm_feedback_pending_hold` (`tenant_id`, `customer_id`, `contact_id`, `destination_key`, `state`, `kind`),
+  INDEX `crm_feedback_pending_result` (`tenant_id`, `linked_feedback_id`),
+  CONSTRAINT `crm_feedback_pending_customer_fk` FOREIGN KEY (`tenant_id`, `customer_id`) REFERENCES `crm_customers` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_feedback_pending_result_fk` FOREIGN KEY (`tenant_id`, `linked_feedback_id`) REFERENCES `crm_outreach_feedback` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;

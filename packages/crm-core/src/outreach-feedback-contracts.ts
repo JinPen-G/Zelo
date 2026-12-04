@@ -49,7 +49,7 @@ export const CrmOutreachFeedbackQuerySchema = CrmOutreachRelationSchema.extend({
 }).strict();
 export const CrmOutreachFeedbackPageSchema = z.object({
   rows: z.array(CrmOutreachFeedbackSchema).max(30), next: CrmOutreachCursorSchema.nullable(),
-  ingress: z.enum(["configured", "unavailable"])
+  ingress: z.enum(["configured", "unavailable"]), pendingRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CRM_OUTREACH_FEEDBACK_PERMISSIONS = [
   { resource: "outreach-feedback", action: "read", name: "读取本人原邮件的受信反馈及停发依据" },

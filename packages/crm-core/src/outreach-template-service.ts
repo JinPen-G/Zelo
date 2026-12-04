@@ -24,6 +24,7 @@ export interface CrmOutreachTemplateStore {
   list(query: CrmOutreachTemplateQuery): Promise<CrmOutreachTemplate[]>;
   authorization(id: string): Promise<CrmOutreachTemplate | undefined>;
   feedbackStop?(authorization: CrmOutreachTemplate): Promise<boolean>;
+  feedbackPending?(authorization: CrmOutreachTemplate): Promise<boolean>;
   insert(value: CrmOutreachTemplate): Promise<void>;
   update(previous: CrmOutreachTemplate, value: CrmOutreachTemplate): Promise<void>;
   consumedIntents(id: string): Promise<number>;
@@ -127,7 +128,7 @@ export class CrmOutreachTemplateService {
       if (authorization.state === "revoked" || action === "publish" && authorization.state !== "draft")
         throw new CrmError("state_conflict", "已发布模板不能修改、重发版本或恢复撤回的授权");
       if (action === "publish" && (await this.currentRelation(store, context!, authorization.definition) !== "eligible"
-        || Date.parse(authorization.definition.expiresAt) <= this.now().getTime() || await store.feedbackStop?.(authorization)))
+        || Date.parse(authorization.definition.expiresAt) <= this.now().getTime() || await store.feedbackStop?.(authorization) || await store.feedbackPending?.(authorization)))
         throw new CrmError("state_conflict", "原关系、联系许可或有效期已变化，不能发布旧模板");
       if (action === "publish" && authorization.definition.mode === "bounded_automatic" && !access.automaticApprovalAllowed)
         throw new CrmError("denied", "自动模式发布必须具备当前显式批准和发送权限");
@@ -215,6 +216,7 @@ export class CrmOutreachTemplateService {
     if (authorization.state !== "published") return authorization.state === "draft" ? "draft" as const : "revoked" as const;
     if (Date.parse(authorization.definition.expiresAt) <= this.now().getTime()) return "expired" as const;
     if (await store.feedbackStop?.(authorization)) return "feedback_received" as const;
+    if (await store.feedbackPending?.(authorization)) return "feedback_pending" as const;
     if (consumed >= authorization.definition.totalIntentLimit) return "quota_exhausted" as const;
     return this.currentRelation(store, context, authorization.definition);
   }

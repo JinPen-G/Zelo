@@ -11,7 +11,7 @@ export const CrmOutreachMessageSchema = z.object({
 }).strict();
 export const CrmOutreachStateSchema = z.enum(["pending_approval", "approved", "cancelled"]);
 export const CrmOutreachReasonSchema = z.enum(["eligible", "expired", "customer_changed", "relationship_changed", "point_changed", "contact_not_allowed", "cancelled",
-  "authorization_unavailable", "authorization_changed", "authorization_revoked", "feedback_received"]);
+  "authorization_unavailable", "authorization_changed", "authorization_revoked", "feedback_received", "feedback_pending"]);
 const hash = z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/);
 const time = z.string().datetime({ precision: 3 });
 export const CrmOutreachSnapshotSchema = CrmOutreachRelationSchema.extend({
@@ -51,7 +51,7 @@ export const DecideCrmOutreachSchema = CrmOutreachRelationSchema.extend({
 export const CrmOutreachOptionsSchema = z.object({
   customerName: CrmCustomerNameSchema, customerRevision: CrmRevisionSchema,
   points: z.array(z.object({ id: CrmIdSchema, revision: CrmRevisionSchema, value: z.string().min(1).max(254) }).strict()).max(100),
-  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional(), feedbackRecordsAvailable: z.boolean().optional()
+  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional(), feedbackRecordsAvailable: z.boolean().optional(), pendingFeedbackRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmOutreachCursorSchema = z.object({ createdAt: time, id: CrmIdSchema }).strict();
 export const CrmOutreachQuerySchema = CrmOutreachRelationSchema.extend({
@@ -66,7 +66,7 @@ export const CrmOutreachPageSchema = z.object({ rows: z.array(CrmOutreachSummary
 export const CrmOutreachDetailSchema = z.object({
   intent: CrmOutreachIntentSchema, customerName: CrmCustomerNameSchema,
   eligibility: CrmOutreachReasonSchema, delivery: z.enum(["unavailable", "configured"]),
-  dispatch: z.enum(["not_dispatched", "dispatch_fenced", "accepted", "not_accepted", "unknown"]), dispatchRecordsAvailable: z.boolean().optional(), feedbackRecordsAvailable: z.boolean().optional()
+  dispatch: z.enum(["not_dispatched", "dispatch_fenced", "accepted", "not_accepted", "unknown"]), dispatchRecordsAvailable: z.boolean().optional(), feedbackRecordsAvailable: z.boolean().optional(), pendingFeedbackRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmOutreachReceiptSchema = CrmOutreachRelationSchema.extend({
   operationId: CrmIdSchema, customerId: CrmIdSchema, intentId: CrmIdSchema, revision: CrmRevisionSchema,

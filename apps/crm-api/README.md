@@ -22,7 +22,7 @@
 
 [首次自动跟进](../../packages/crm-core/README.md#新客户首次自动跟进)由单CRM `assembly` 显式连接同一个公共Automation实例和CRM参加者。手工、导入及转化创建客户的原收据与最小事件同事务交接，模板配置与原键沿CRM门面复用公共规则；数据至少 `0.1.35`。后台只核原发布委托的当前成员、绑定和本人对象，内部动作调用原待办，不制造会话或授予角色。
 
-API通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。当前Core/API/Admin为 `0.1.47`，数据为 `0.1.42`，本候选未更新运行包。
+API通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。当前Core/API/Admin为 `0.1.48`，数据为 `0.1.43`，本候选未更新运行包。
 
 [本人执行视图与控制](../../packages/crm-core/README.md#本人自动化执行记录与控制)沿同一个公共规则和执行账，在CRM客户归属、模板映射及发布委托范围内查询、停止和请求核原结果。控制另需显式 `crm:automation:control`，公共状态、CRM控制收据及审计同事务提交；至少需要数据 `0.1.36` 和035迁移。已派发停止保留原结果，不重发动作，也不开放全租户队列控制。原控制收据只返回最小定位和当时状态，worker关闭不阻断原收据核对。
 
@@ -67,7 +67,7 @@ npm run start:collaboration -w @rental-os/crm-api
 
 单CRM通过 `CRM_OUTREACH_FEEDBACK_ENABLED=true` 显式选装原公共服务身份与 Commerce 权益权威，复用本宿主唯一数据库、认证、Guard和CRM实例。`outreach.feedback/v1` 接关联回复/退订/送达报告，`outreach.bounce/v1` 接永久退信；请求和最小结果沿[Core同源合同](../../packages/crm-core/src/outreach-feedback-contracts.ts)，宿主只登记[服务OpenAPI](src/service-feedback-openapi.ts)。默认关闭，缺实际服务权益不可调用；该开关不连接邮箱、不启用外发或解除CRM总停发。
 
-双Core的[CRM服务组合](src/service-participants.ts)将原 `service.recorded` 与反馈登记到一个CRM权威，每个操作仍回原参加者复权。原Rental服务参加者保持，CRM反馈不借Rental对象/空间。当前只有已关联原邮件的受信报告入口，邮箱扫描、提供者验签连接器与未关联待处理队列尚未实现。停止/拒绝与原事件同事务，原SMTP unknown仍需核原结果，不自动重发。
+双Core的[CRM服务组合](src/service-participants.ts)将原 `service.recorded` 与反馈登记到一个CRM权威，每个操作仍回原参加者复权。原Rental服务参加者保持，CRM反馈不借Rental对象/空间。同一服务权威另登记outreach.feedback.pending/v1与outreach.bounce.pending/v1，至少需数据0.1.43；[待核报告](../../packages/crm-core/README.md#待核邮件报告)保存原内容和来源，原服务用原正式反馈入口完成关联。当前仅支持选定客户及完整运输引用，邮箱扫描、提供者验签、未知客户及缺引用的入站处理尚未实现。停止/拒绝与原事件同事务，原SMTP unknown仍需核原结果，不自动重发。
 
 ## 固定材料与准备
 

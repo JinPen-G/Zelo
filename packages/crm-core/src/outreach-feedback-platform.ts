@@ -13,10 +13,12 @@ import { MysqlCrmRepository } from "./mysql";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 
 export type CrmOutreachFeedbackScope = { customerId: string; contactId?: string };
-export type CrmOutreachFeedbackOperation = "outreach.feedback" | "outreach.bounce";
+export const CRM_OUTREACH_FEEDBACK_OPERATIONS = ["outreach.feedback", "outreach.bounce", "outreach.feedback.pending", "outreach.bounce.pending"] as const;
+export type CrmOutreachFeedbackOperation = typeof CRM_OUTREACH_FEEDBACK_OPERATIONS[number];
+const suppression = (operation: string) => operation === "outreach.bounce" || operation === "outreach.bounce.pending";
 export const CRM_OUTREACH_FEEDBACK_FIELDS = ["intentId", "sourceEventId", "dispatchKey", "messageId", "channel", "recipient", "occurredAt", "kind", "text"] as const;
 export function assertCrmOutreachFeedbackScope(scope: Readonly<CoreServiceOperationScope>) {
-  if (scope.coreId !== CRM_CORE_ID || !["outreach.feedback", "outreach.bounce"].includes(scope.operation) || scope.version !== 1
+  if (scope.coreId !== CRM_CORE_ID || !(CRM_OUTREACH_FEEDBACK_OPERATIONS as readonly string[]).includes(scope.operation) || scope.version !== 1
     || scope.objects.mode !== "selected" || !scope.objects.ids.length
     || scope.fields.some(field => !CRM_OUTREACH_FEEDBACK_FIELDS.includes(field as typeof CRM_OUTREACH_FEEDBACK_FIELDS[number]))
     || CRM_OUTREACH_FEEDBACK_FIELDS.filter(field => field !== "text").some(field => !scope.fields.includes(field)))
@@ -29,7 +31,7 @@ export function crmOutreachFeedbackTarget(scope: CrmOutreachFeedbackScope, opera
 export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; users: AutomationIdentityReader<Tx>; access: PlatformCoreAccess<Tx>;
 }) {
-  async function observe(tx: Tx, user: SystemUserRow, action: "read" | "receive" | "suppress", scope: CrmOutreachFeedbackScope, grant = false) {
+  async function observe(tx: Tx, user: SystemUserRow, action: "read" | "receive" | "suppress", scope: CrmOutreachFeedbackScope, grant = false, pendingRequired = false) {
     const required = ["crm:customer:read", "crm:contact-point:read", ...(scope.contactId || action !== "read" ? ["crm:contact:read"] : []),
       ...(action === "read" ? [] : ["crm:contact-point:update"])];
     const explicit = ["crm:outreach:read", `crm:outreach-feedback:${action}`, ...(action === "suppress" ? ["crm:contact-point:scope-denial"] : [])];
@@ -43,7 +45,7 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
       tenantId: user.tenantId, coreId: CRM_CORE_ID, userId: user.id });
     const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
     if (assignments.length !== 1 || member?.state !== "assigned" || !binding || binding.container
-      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.42" }))
+      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: pendingRequired ? "0.1.43" : "0.1.42" }))
       throw new CrmError("denied", "当前CRM成员或绑定未提供原反馈账");
     await new MysqlCrmRepository(tx, user.tenantId, async () => { throw Error("Feedback cannot change settings"); }).lockSettings();
     const repository = new MysqlCrmContactRepository(tx, user.tenantId, async () => { throw Error("Feedback cannot change contacts"); });
@@ -53,20 +55,21 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
       throw new CrmError("not_found", "反馈目标不在当前本人客户范围");
     const contact = scope.contactId ? (await repository.contact(customer.id, scope.contactId))?.relation : undefined;
     if (scope.contactId && !contact) throw new CrmError("not_found", "原联系关系不可读");
-    return requestFingerprint([user.id, user.tenantId, user.isActive, user.mustChangePassword, user.dataScope,
-      member, binding, customer.revision, customer.ownerId, contact?.revision ?? null, required, explicit]);
+    return { signature: requestFingerprint([user.id, user.tenantId, user.isActive, user.mustChangePassword, user.dataScope,
+      member, binding, customer.revision, customer.ownerId, contact?.revision ?? null, required, explicit]),
+      pendingAvailable: isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" }) };
   }
   async function withService<T>(tx: Tx, principal: ServicePrincipal, scope: CrmOutreachFeedbackScope, operation: CrmOutreachFeedbackOperation,
-    work: (revalidate: () => Promise<void>) => Promise<T>, grant = false) {
-    if (principal.kind !== "service" || principal.audience !== "service" || !["outreach.feedback", "outreach.bounce"].includes(operation))
+    work: (revalidate: () => Promise<void>, pendingAvailable: boolean) => Promise<T>, grant = false) {
+    if (principal.kind !== "service" || principal.audience !== "service" || !(CRM_OUTREACH_FEEDBACK_OPERATIONS as readonly string[]).includes(operation))
       throw new CrmError("denied", "反馈必须由正式服务主体接纳");
-    const action = operation === "outreach.bounce" ? "suppress" : "receive";
+    const action = suppression(operation) ? "suppress" : "receive", pendingRequired = operation.endsWith(".pending");
     const read = () => lockCrmServiceMember(tx, input.users, { tenantId: principal.tenantId, userId: principal.ownerUserId });
-    const signature = await observe(tx, await read(), action, scope, grant);
+    const observed = await observe(tx, await read(), action, scope, grant, pendingRequired);
     const revalidate = async () => {
-      if (await observe(tx, await read(), action, scope, grant) !== signature) throw new CrmError("denied", "反馈提交前的当前委托或关系已变化");
+      if ((await observe(tx, await read(), action, scope, grant, pendingRequired)).signature !== observed.signature) throw new CrmError("denied", "反馈提交前的当前委托或关系已变化");
     };
-    const result = await work(revalidate); await revalidate(); return result;
+    const result = await work(revalidate, observed.pendingAvailable); await revalidate(); return result;
   }
   return { withService,
     async grant(tx: Tx, member: { tenantId: string; userId: string }, scope: Readonly<CoreServiceOperationScope>) {
@@ -74,14 +77,14 @@ export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransa
       if (scope.objects.mode !== "selected") throw new CrmError("denied", "缺少反馈对象范围");
       const user = await lockCrmServiceMember(tx, input.users, member);
       for (const customerId of [...scope.objects.ids].sort())
-        await observe(tx, user, scope.operation === "outreach.bounce" ? "suppress" : "receive", { customerId }, true);
+        await observe(tx, user, suppression(scope.operation) ? "suppress" : "receive", { customerId }, true, scope.operation.endsWith(".pending"));
     },
-    async human<T>(tx: Tx, principal: CorePrincipal, scope: CrmOutreachFeedbackScope, work: () => Promise<T>) {
+    async human<T>(tx: Tx, principal: CorePrincipal, scope: CrmOutreachFeedbackScope, work: (pendingAvailable: boolean) => Promise<T>, pendingRequired = false) {
       if (principal.audience !== "operator") throw new CrmError("denied", "原反馈读取仅开放原运营会话");
       const identity = await input.principals.lock(tx, principal, principal.tenantId);
-      const signature = await observe(tx, await identity.revalidate(), "read", scope);
-      const result = await work();
-      if (await observe(tx, await identity.revalidate(), "read", scope) !== signature) throw new CrmError("denied", "反馈释放前的当前关系已变化");
+      const observed = await observe(tx, await identity.revalidate(), "read", scope, false, pendingRequired);
+      const result = await work(observed.pendingAvailable);
+      if ((await observe(tx, await identity.revalidate(), "read", scope, false, pendingRequired)).signature !== observed.signature) throw new CrmError("denied", "反馈释放前的当前关系已变化");
       return result;
     }
   };

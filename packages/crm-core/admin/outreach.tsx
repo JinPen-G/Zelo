@@ -32,7 +32,7 @@ const reasons = { eligible: ["当前联系资格有效", "Current contact eligib
   cancelled: ["原意图已取消", "The original intent was cancelled"], authorization_unavailable: ["当前绑定未提供原模板授权", "Original template authorization is unavailable"],
   authorization_changed: ["原模板授权或当前执行资格已变化", "Original template authorization or current execution eligibility changed"],
   authorization_revoked: ["原模板授权已撤回", "Original template authorization was revoked"],
-  feedback_received: ["已收到回复或退订，旧内容已停发", "Reply or unsubscribe received; old content blocked"] } as const;
+  feedback_pending: ["反馈关联待核", "Feedback association pending"], feedback_received: ["已收到回复或退订，旧内容已停发", "Reply or unsubscribe received; old content blocked"] } as const;
 const required = (contact = false) => [{ resource: "outreach", action: "read" }, { resource: "customer", action: "read" },
   { resource: "contact-point", action: "read" }, ...(contact ? [{ resource: "contact", action: "read" }] : [])];
 function useOutreachOperation(scope: Scope, intentId?: string) {

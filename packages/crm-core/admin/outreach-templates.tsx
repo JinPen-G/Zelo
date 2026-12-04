@@ -35,7 +35,7 @@ const eligibility = { eligible: ["当前授权与关系有效", "Authorization a
   relationship_changed: ["客户、关系或联系点已变化", "Customer, relationship or contact point changed"],
   contact_not_allowed: ["当前联系依据不允许触达", "Current contact evidence does not allow outreach"],
   quota_exhausted: ["已达到固定总额度", "Fixed total quota exhausted"],
-  feedback_received: ["原模板之后已有回复或退订", "Reply or unsubscribe received after the original template"] } as const;
+  feedback_pending: ["反馈关联待核", "Feedback association pending"], feedback_received: ["原模板之后已有回复或退订", "Reply or unsubscribe received after the original template"] } as const;
 function useTemplateOperation(scope: Scope, authorizationId?: string) {
   const host = useCorePageHost(), session = useAdminSession(), { request, queryKey } = useCoreRequest(), client = useQueryClient();
   const journalKey = JSON.stringify(["core-operation", session.tenant?.tenantId, session.user?.id, CRM_CORE_ID, "outreach-template", scope, authorizationId ?? "create"]);

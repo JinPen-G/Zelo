@@ -13,7 +13,7 @@ import type { CrmOutreachAccess, CrmOutreachRequest, CrmOutreachExecution, CrmOu
 import { readCrmOutreachTemplate } from "./outreach-template-observation";
 import { matchesCrmOutreachTemplate } from "./outreach-template-service";
 import { CrmOutreachTemplateUseSchema } from "./outreach-template-contracts";
-import { hasCrmOutreachFeedbackStop } from "./outreach-feedback-observation";
+import { hasCrmOutreachFeedbackStop, hasCrmOutreachPendingFeedback } from "./outreach-feedback-observation";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const flag = (value: unknown) => {
   if (![true, false, 0, 1, 0n, 1n].includes(value as boolean | number | bigint)) throw new CrmError("state_conflict", "触达索引观察不完整");
@@ -169,6 +169,10 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     return this.access.feedbackRecordsAvailable ? hasCrmOutreachFeedbackStop(this.tx, this.access.tenantId,
       intent.snapshot, intent.snapshot.purpose, intent.createdAt) : Promise.resolve(false);
   }
+  feedbackPending(intent: CrmOutreachIntent) {
+    return this.access.pendingFeedbackRecordsAvailable ? hasCrmOutreachPendingFeedback(this.tx, this.access.tenantId,
+      intent.snapshot, intent.snapshot.destinationKey) : Promise.resolve(false);
+  }
   async assertUndispatched(id: string) {
     const state = await this.deliveryState(id);
     if (state !== "not_dispatched" && state !== "not_accepted") throw new CrmError("state_conflict", "原意图已跨派发围栏，取消不能证明邮件撤回");
@@ -208,7 +212,7 @@ export function createMysqlCrmOutreachExecution<Tx extends CoreHostSqlTransactio
   }, { isolationLevel: "ReadCommitted" }) };
 }
 /** 不释放联系资料的依赖观察；原客户锁由调用者持有，未取消意图不能随合并/归档丢失。 */
-export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string, deliveryRecordsAvailable = false, runsAvailable = false, rulesAvailable = false) {
+export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string, deliveryRecordsAvailable = false, runsAvailable = false, rulesAvailable = false, pendingFeedbackAvailable = false) {
   const rows = await tx.$queryRaw<Array<{ pending: unknown }>>(sql`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
     ${deliveryRecordsAvailable ? sql`LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id` : empty}
     WHERE i.tenant_id=${tenantId} AND i.customer_id=${customerId} AND
@@ -220,7 +224,7 @@ export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId
       LEFT JOIN automation_executions e ON r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin
       LEFT JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id AND j.jobType='automation.execute'
       WHERE r.tenant_id=${tenantId} AND r.customer_id=${customerId}
-        AND (r.enabled=TRUE OR j.status NOT IN ('success','failed','denied','cancelled','skipped')))` : empty} AS pending`);
+        AND (r.enabled=TRUE OR j.status NOT IN ('success','failed','denied','cancelled','skipped')))` : empty} ${pendingFeedbackAvailable ? sql`OR EXISTS(SELECT 1 FROM crm_outreach_feedback_pending WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND state='pending')` : empty} AS pending`);
   if (rows.length !== 1) throw new CrmError("state_conflict", "触达依赖观察不完整");
   return flag(rows[0].pending);
 }

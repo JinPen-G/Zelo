@@ -41,6 +41,7 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
     return { tenantId: initial.user.tenantId, userId: initial.user.id, deliveryRecordsAvailable, authorizationsAvailable,
       persistentOutreachAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       feedbackRecordsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.42" }),
+      pendingFeedbackRecordsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" }),
       automaticApprovalAllowed: initial.automaticApprovalAllowed, revalidate: async () => {
       if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "触达释放或提交前的当前授权已变化");
     } };
@@ -77,6 +78,7 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
       authorizationsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.39" }),
       persistentOutreachAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       feedbackRecordsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.42" }),
+      pendingFeedbackRecordsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" }),
       automaticApprovalAllowed: initial.automaticApprovalAllowed, revalidate: async () => {
       if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "原外发提交或释放前的当前授权已变化");
     } };
@@ -111,6 +113,7 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
     return { tenantId: initial.user.tenantId, userId: initial.user.id, deliveryRecordsAvailable: true, authorizationsAvailable: true,
       persistentOutreachAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.40" }),
       feedbackRecordsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.42" }),
+      pendingFeedbackRecordsAvailable: isCoreVersionSupported(initial.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.43" }),
       automaticApprovalAllowed: initial.automaticApprovalAllowed, revalidate: async () => {
         if ((await observe()).signature !== initial.signature) throw new CrmError("denied", "模板提交或释放前的当前授权已变化");
       } };

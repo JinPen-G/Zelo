@@ -12,7 +12,7 @@ import { CrmOutreachTemplateReceiptSchema, CrmOutreachTemplateUseSchema, type Cr
   type CrmOutreachTemplateQuery, type CrmOutreachTemplateUse } from "./outreach-template-contracts";
 import { readCrmOutreachTemplate, decodeCrmOutreachTemplate, crmOutreachTemplateColumns, type CrmOutreachTemplateRow } from "./outreach-template-observation";
 import type { CrmOutreachIntent } from "./outreach-contracts";
-import { hasCrmOutreachFeedbackStop } from "./outreach-feedback-observation";
+import { hasCrmOutreachFeedbackStop, hasCrmOutreachPendingFeedback } from "./outreach-feedback-observation";
 
 export class MysqlCrmOutreachTemplateStore<Tx extends CoreHostSqlTransaction> implements CrmOutreachTemplateStore {
   constructor(private readonly tx: Tx, private readonly request: CrmOutreachTemplateRequest, private readonly access: CrmOutreachTemplateAccess,
@@ -33,6 +33,10 @@ export class MysqlCrmOutreachTemplateStore<Tx extends CoreHostSqlTransaction> im
   feedbackStop(authorization: CrmOutreachTemplate) {
     return this.access.feedbackRecordsAvailable ? hasCrmOutreachFeedbackStop(this.tx, this.access.tenantId,
       authorization.definition, authorization.definition.purpose, authorization.createdAt) : Promise.resolve(false);
+  }
+  feedbackPending(authorization: CrmOutreachTemplate) {
+    return this.access.pendingFeedbackRecordsAvailable ? hasCrmOutreachPendingFeedback(this.tx, this.access.tenantId,
+      authorization.definition, authorization.definition.destinationKey) : Promise.resolve(false);
   }
   async insert(value: CrmOutreachTemplate) {
     if (this.request.action !== "create" || value.ownerId !== this.access.userId || value.state !== "draft" || value.revision !== 1
