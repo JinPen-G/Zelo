@@ -1,13 +1,14 @@
 /** 客户维护只贡献获权业务页面；表单、列表、动作和布局均消费底座正式适配，不另建视觉或会话规范。 */
 import { useEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
+import { isCoreVersionSupported, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { CorePage, CoreList, UnsavedChangesGuard, useCoreForm, useCorePageHost, useLocale } from "@rental-os/platform-admin/core";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { ActionButton, Alert, Button, Checkbox, DataTableText, Form, FormSection, Input, QueryState, RecordDetailStack, RecordFacts, SaveButton, Select, Table } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CrmMaintenanceInputSchema, CreateCrmMaintenanceSchema, UpdateCrmMaintenanceSchema, PublishCrmMaintenanceSchema, DisableCrmMaintenanceSchema,
   CrmMaintenancePageSchema, CrmMaintenanceReadSchema, CrmMaintenancePreviewSchema, CrmMaintenanceTriggerPageSchema, CrmMaintenanceOptionsSchema,
-  CrmMaintenanceReceiptSchema, CrmMaintenanceReceiptLookupSchema, type CrmMaintenanceRecipe, type CrmMaintenanceInput, type CrmMaintenanceBasis } from "@rental-os/crm-core/contracts";
+  CrmMaintenanceReceiptSchema, CrmMaintenanceReceiptLookupSchema, CrmMaintenanceOutreachOptionsSchema, CRM_DATA_READABLE,
+  type CrmMaintenanceRecipe, type CrmMaintenanceInput, type CrmMaintenanceBasis } from "@rental-os/crm-core/contracts";
 import { useMaintenanceOperation, MaintenanceFeedback } from "./maintenance-operation";
 import type { z } from "zod";
 const permissions = [{ resource: "maintenance", action: "read" }, { resource: "customer", action: "read" }];
@@ -21,8 +22,10 @@ function useOperation(id?: string) { return useMaintenanceOperation({ resource: 
 type Operation = ReturnType<typeof useOperation>;
 type Values = { name: string; scenario: keyof typeof scenarios; days: string | number; advanceDays: string | number; stageId?: string;
   kind?: "person" | "organization"; lifecycle?: "prospect" | "customer" | "inactive"; sourceId?: string; tags: string;
-  minimumAgeDays?: string | number; sinceContactDays?: string | number; maxCustomers: string | number; reason: string };
-function definitionFrom(values: Values) {
+  minimumAgeDays?: string | number; sinceContactDays?: string | number; maxCustomers: string | number; reason: string;
+  action: "none" | "task" | "outreach"; taskTitle: string; delayHours: string | number; authorizations: string[]; occurrences: string | number; intervalHours: string | number };
+type OutreachOption = z.infer<typeof CrmMaintenanceOutreachOptionsSchema>["rows"][number];
+function definitionFrom(values: Values, available: OutreachOption[] = []) {
   const scenario = values.scenario === "uncontacted" || values.scenario === "dormant" || values.scenario === "post-win" ? { kind: values.scenario, days: Number(values.days) }
     : values.scenario === "opportunity-stalled" ? { kind: values.scenario, stageId: values.stageId, days: Number(values.days) }
     : values.scenario === "renewal" ? { kind: values.scenario, advanceDays: Number(values.advanceDays) } : { kind: values.scenario };
@@ -30,33 +33,48 @@ function definitionFrom(values: Values) {
     ...(values.lifecycle ? { lifecycle: values.lifecycle } : {}), ...(values.sourceId ? { sourceId: values.sourceId } : {}),
     ...(values.scenario !== "welcome" && values.minimumAgeDays ? { minimumAgeDays: Number(values.minimumAgeDays) } : {}),
     ...(values.scenario !== "welcome" && values.sinceContactDays ? { sinceContactDays: Number(values.sinceContactDays) } : {}), tagsAll: values.tags.split(/\r?\n/).map(t => t.trim()).filter(Boolean) },
-    maxCustomers: Number(values.maxCustomers), reentry: "once_per_basis" });
+    maxCustomers: Number(values.maxCustomers), reentry: "once_per_basis", ...(values.action === "task" ? { action: { kind: "task", title: values.taskTitle, delayHours: Number(values.delayHours) } }
+      : values.action === "outreach" ? { action: { kind: "outreach", occurrences: Number(values.occurrences), intervalHours: Number(values.intervalHours),
+        targets: (values.authorizations ?? []).map(id => { const selected = available.find(value => value.authorizationId === id);
+          if (!selected) throw Error("选定触达模板已不可用，请重新选择 / Selected authorization unavailable");
+          const { customerId, contactId, authorizationId, expectedAuthorizationRevision, definitionHash } = selected;
+          return { customerId, ...(contactId ? { contactId } : {}), authorizationId, expectedAuthorizationRevision, definitionHash }; }) } } : {}) });
 }
 function initial(definition?: CrmMaintenanceInput): Values { return { name: definition?.name ?? "", scenario: definition?.scenario.kind ?? "uncontacted",
   days: definition?.scenario && "days" in definition.scenario ? definition.scenario.days : 30, advanceDays: definition?.scenario.kind === "renewal" ? definition.scenario.advanceDays : 14,
   stageId: definition?.scenario.kind === "opportunity-stalled" ? definition.scenario.stageId : undefined,
   kind: definition?.criteria.kind, lifecycle: definition?.criteria.lifecycle, sourceId: definition?.criteria.sourceId,
   tags: definition?.criteria.tagsAll.join("\n") ?? "", minimumAgeDays: definition?.criteria.minimumAgeDays, sinceContactDays: definition?.criteria.sinceContactDays,
-  maxCustomers: definition?.maxCustomers ?? 100, reason: "" }; }
+  maxCustomers: definition?.maxCustomers ?? 100, reason: "", action: definition ? definition.action?.kind ?? "none" : "task",
+  taskTitle: definition?.action?.kind === "task" ? definition.action.title : "客户维护跟进", delayHours: definition?.action?.kind === "task" ? definition.action.delayHours : 24,
+  authorizations: definition?.action?.kind === "outreach" ? definition.action.targets.map(value => value.authorizationId) : [],
+  occurrences: definition?.action?.kind === "outreach" ? definition.action.occurrences : 1, intervalHours: definition?.action?.kind === "outreach" ? definition.action.intervalHours : 24 }; }
 function basisText(basis: CrmMaintenanceBasis) {
   return basis.kind === "contact" ? basis.baselineAt : basis.at;
 }
 function Editor({ recipe, operation, close }: { recipe?: CrmMaintenanceRecipe; operation: Operation; close(): void }) {
   const { locale } = useLocale(), text = (zh: string, en: string) => locale === "en-US" ? en : zh, [form] = Form.useForm<Values>();
   const kind = Form.useWatch("scenario", form) ?? recipe?.definition.scenario.kind ?? "uncontacted", [preview, setPreview] = useState<z.infer<typeof CrmMaintenancePreviewSchema>>();
+  const actionKind = Form.useWatch("action", form) ?? initial(recipe?.definition).action, session = useAdminSession();
+  const actionAvailable = Boolean(operation.host.binding && isCoreVersionSupported(operation.host.binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.9.0" }));
+  const canOutreach = ["crm:outreach-template:read", "crm:outreach:read", "crm:outreach-run:read"].every(code => session.user?.permissions?.includes(code))
+    && operation.host.canAccess(CRM_CORE_ID, [{ resource: "outreach-template", action: "read" }, { resource: "outreach", action: "read" }, { resource: "outreach-run", action: "read" }]);
+  const outreachOptions = useQuery({ queryKey: [...operation.queryKey, "maintenance-outreach-options"], enabled: actionAvailable && canOutreach && actionKind === "outreach", retry: false, gcTime: 0,
+    refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmMaintenanceOutreachOptionsSchema.parse(await operation.request("/maintenance/outreach-options", { method: "post", data: {}, signal })) });
+  const available = outreachOptions.error || outreachOptions.isFetching ? [] : outreachOptions.data?.rows ?? [];
   const options = useQuery({ queryKey: [...operation.queryKey, "maintenance-options"], enabled: operation.can("manage"), retry: false, gcTime: 0,
     refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmMaintenanceOptionsSchema.parse(await operation.request("/maintenance/options", { method: "post", data: {}, signal })) });
   const editor = useCoreForm({ form, permissions: [...permissions, { resource: "maintenance", action: "manage" }], disabled: operation.blocked || !operation.can("manage"),
     onSave: values => operation.dispatch("manage", recipe ? `/maintenance/${encodeURIComponent(recipe.id)}/update` : "/maintenance", () => recipe
-      ? UpdateCrmMaintenanceSchema.parse({ ...definitionFrom(values), operationId: crypto.randomUUID(), expectedRevision: recipe.revision, reason: values.reason })
-      : CreateCrmMaintenanceSchema.parse({ ...definitionFrom(values), operationId: crypto.randomUUID(), reason: values.reason })) });
+      ? UpdateCrmMaintenanceSchema.parse({ ...definitionFrom(values, available), operationId: crypto.randomUUID(), expectedRevision: recipe.revision, reason: values.reason })
+      : CreateCrmMaintenanceSchema.parse({ ...definitionFrom(values, available), operationId: crypto.randomUUID(), reason: values.reason })) });
   const disabled = editor.busy || operation.blocked || !operation.can("manage");
   const readPreview = async () => {
-    const values = await form.validateFields(), definition = definitionFrom(values); if (disabled) throw Error("CRM maintenance preview unavailable");
+    const values = await form.validateFields(), definition = definitionFrom(values, available); if (disabled) throw Error("CRM maintenance preview unavailable");
     const value = CrmMaintenancePreviewSchema.parse(await operation.request("/maintenance/preview", { method: "post", data: definition }));
-    if (operation.isActive() && operation.can("manage") && JSON.stringify(definitionFrom(form.getFieldsValue(true))) === JSON.stringify(definition)) setPreview(value);
+    if (operation.isActive() && operation.can("manage") && JSON.stringify(definitionFrom(form.getFieldsValue(true), available)) === JSON.stringify(definition)) setPreview(value);
   };
-  return <Form form={form} layout="vertical" initialValues={initial(recipe?.definition)} {...editor.formProps}
+  return <Form form={form} layout="vertical" initialValues={{ ...initial(recipe?.definition), ...(!actionAvailable && !recipe ? { action: "none" } : {}) }} {...editor.formProps}
     onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setPreview(undefined); }}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
     <RecordDetailStack><FormSection title={text("维护条件", "Maintenance criteria")}>
@@ -77,10 +95,23 @@ function Editor({ recipe, operation, close }: { recipe?: CrmMaintenanceRecipe; o
       {kind !== "welcome" && <><Form.Item name="minimumAgeDays" label={text("建档至少多少天（可选）", "Minimum customer age (optional)")}><Input type="number" min={1} max={3650} disabled={disabled} /></Form.Item>
         <Form.Item name="sinceContactDays" label={text("未联系至少多少天（可选）", "Minimum days since contact (optional)")}><Input type="number" min={1} max={3650} disabled={disabled} /></Form.Item></>}
       <Form.Item name="maxCustomers" label={text("单次候选人数上限", "Candidate limit")} rules={[{ required: true }]}><Input type="number" min={1} max={100} disabled={disabled} /></Form.Item>
+      <Form.Item name="action" label={text("触发后的动作", "Action after triggering")} rules={[{ required: true }]}><Select disabled={disabled} options={[
+        { value: "none", label: text("仅记录触发", "Record trigger only") }, { value: "task", label: text("创建负责人待办", "Create owner task"), disabled: !actionAvailable },
+        { value: "outreach", label: text("使用已发布触达授权", "Use published outreach authorization"), disabled: !actionAvailable || !canOutreach || kind === "welcome" }]} /></Form.Item>
+      {actionKind === "task" && <><Form.Item name="taskTitle" label={text("待办标题", "Task title")} rules={[{ required: true }]}><Input maxLength={160} disabled={disabled} /></Form.Item>
+        <Form.Item name="delayHours" label={text("触发后多少小时到期", "Hours from trigger to due time")} rules={[{ required: true }]}><Input type="number" min={0} max={720} disabled={disabled} /></Form.Item></>}
+      {actionKind === "outreach" && <><QueryState loading={outreachOptions.isPending || outreachOptions.isFetching} error={outreachOptions.error} onRetry={() => outreachOptions.refetch()}>
+        <Form.Item name="authorizations" label={text("逐个客户的已发布模板", "Published authorization per customer")} rules={[{ required: true }]}
+          help={text("每位客户选择一个模板；未选定授权的客户只记录抑制原因。", "Choose one authorization per customer. Customers without one are suppressed.")}>
+          <Select mode="multiple" disabled={disabled || outreachOptions.isFetching || Boolean(outreachOptions.error)} options={available.map(value => ({ value: value.authorizationId,
+            label: `${value.customerName}${value.contactName ? ` · ${value.contactName}` : ""} · ${value.name} · ${value.mode === "bounded_automatic" ? text("有界自动", "Bounded automatic") : text("逐次审核", "Per-message review")}` }))} />
+        </Form.Item></QueryState>
+        <Form.Item name="occurrences" label={text("每个原触发的联系次数上限", "Contact limit per trigger")} rules={[{ required: true }]}><Input type="number" min={1} max={20} disabled={disabled} /></Form.Item>
+        <Form.Item name="intervalHours" label={text("两次联系间隔小时数", "Hours between contacts")} rules={[{ required: true }]}><Input type="number" min={24} max={720} disabled={disabled} /></Form.Item></>}
       <Form.Item name="reason" label={text("保存原因", "Reason")} rules={[{ required: true }]}><Input maxLength={240} disabled={disabled} /></Form.Item>
     </FormSection>
     <Alert type="info" title={text("触发依据与联系批准分开", "Trigger evidence and contact approval are separate")}
-      description={text("本页核定待处理触发。欢迎只处理未来创建事件；续约只读显式到期依据。每条依据在同一版本只触发一次，回复和条件变化后退出。", "This page records pending triggers. Welcome uses future creation events and renewal requires a sourced expiry. Each basis triggers once per version; replies and changed criteria end eligibility.")} />
+      description={text("每条依据在同一版本只处理一次。已有待办不重复创建；外发沿逐关系的原授权、审核及共享频控，排期不代表已发送。欢迎不补历史客户，续约须有来源。", "Each basis is handled once per version. Existing tasks suppress duplicates. Outreach retains per-relationship authorization, review and shared frequency limits; scheduling is not sending. Welcome does not backfill, and renewal needs evidence.")} />
     <ActionButton onAction={readPreview} disabled={disabled} label={text("预览当前触发", "Preview current triggers")} />
     {preview?.futureEventsOnly && <Alert type="info" title={text("欢迎委托不会补发历史客户", "Welcome does not backfill existing customers")} />}
     {preview && !preview.futureEventsOnly && <Table rowKey={row => `${row.customerId}:${row.basisHash}`} pagination={false} dataSource={preview.rows} columns={[
@@ -89,15 +120,20 @@ function Editor({ recipe, operation, close }: { recipe?: CrmMaintenanceRecipe; o
     </RecordDetailStack>
   </Form>;
 }
-function Publish({ recipe, operation, worker }: { recipe: CrmMaintenanceRecipe; operation: Operation; worker: keyof typeof workers }) {
+function Publish({ recipe, operation, worker, outreachWorker }: { recipe: CrmMaintenanceRecipe; operation: Operation; worker: keyof typeof workers; outreachWorker: keyof typeof workers }) {
   const { locale } = useLocale(), text = (zh: string, en: string) => locale === "en-US" ? en : zh, [form] = Form.useForm<{ localTime: string; startsAt: string; endsAt: string; reason: string }>();
-  const editor = useCoreForm({ form, permissions: [...permissions, { resource: "maintenance", action: "publish" }], disabled: operation.blocked || !operation.can("publish") || worker !== "running",
+  const session = useAdminSession(), actionAllowed = !recipe.definition.action || session.user?.permissions?.includes("crm:maintenance:act") === true
+    && operation.host.canAccess(CRM_CORE_ID, [{ resource: "maintenance", action: "act" }]);
+  const actionReady = actionAllowed && (recipe.definition.action?.kind !== "outreach" || outreachWorker === "running");
+  const editor = useCoreForm({ form, permissions: [...permissions, { resource: "maintenance", action: "publish" }], disabled: operation.blocked || !operation.can("publish") || worker !== "running" || !actionReady,
     onSave: values => operation.dispatch("publish", `/maintenance/${encodeURIComponent(recipe.id)}/publish`, () => PublishCrmMaintenanceSchema.parse({ operationId: crypto.randomUUID(),
       expectedRevision: recipe.revision, draftHash: recipe.definitionHash, localTime: values.localTime || "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6],
       startsAt: new Date(values.startsAt).toISOString(), endsAt: new Date(values.endsAt).toISOString(), reason: values.reason })) });
-  const disabled = operation.blocked || editor.busy || !operation.can("publish") || worker !== "running";
+  const disabled = operation.blocked || editor.busy || !operation.can("publish") || worker !== "running" || !actionReady;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
     <FormSection title={text("发布维护触发委托", "Publish maintenance trigger delegation")}>
+      {!actionReady && <Alert type="warning" title={text("当前维护动作尚不能发布", "Maintenance action cannot be published")}
+        description={text("须具有维护动作委托权；对外联系还须原触达Worker就绪及逐客户有效授权。", "Action delegation permission is required. Outreach additionally needs the original worker and valid authorization for each customer.")} />}
       {recipe.definition.scenario.kind !== "welcome" && <Form.Item name="localTime" label={text("每日时间（CRM业务时区）", "Daily time in CRM time zone")} rules={[{ required: true }]}><Input type="time" disabled={disabled} /></Form.Item>}
       <Form.Item name="startsAt" label={text("生效时间（本机时区）", "Starts at in device time zone")} rules={[{ required: true }]}><Input type="datetime-local" disabled={disabled} /></Form.Item>
       <Form.Item name="endsAt" label={text("结束时间（本机时区）", "Ends at in device time zone")} rules={[{ required: true }]}><Input type="datetime-local" disabled={disabled} /></Form.Item>
@@ -142,9 +178,11 @@ function Detail({ id }: { id: string }) {
         { key: "scenario", label: text("场景", "Scenario"), value: text(scenarios[current.definition.scenario.kind][0], scenarios[current.definition.scenario.kind][1]) }, { key: "state", label: text("状态", "State"), value: text(states[current.state][0], states[current.state][1]) },
         { key: "version", label: text("发布版本", "Published version"), value: current.publication?.version ?? "—" }, { key: "worker", label: text("执行者", "Worker"), value: text(workers[query.data!.worker][0], workers[query.data!.worker][1]) },
         { key: "time-zone", label: text("业务时区", "Business time zone"), value: current.publication?.schedule?.timeZone ?? "—" },
+        { key: "action", label: text("触发后动作", "Action after triggering"), value: current.definition.action?.kind === "task" ? text("负责人待办", "Owner task")
+          : current.definition.action?.kind === "outreach" ? text("逐客户有限触达", "Finite outreach per customer") : text("仅记录触发", "Trigger only") },
         { key: "days", label: text("天数", "Days"), value: "days" in current.definition.scenario ? current.definition.scenario.days : current.definition.scenario.kind === "renewal" ? current.definition.scenario.advanceDays : "—" }]} />
-        <Alert type="info" title={text("触发记录尚待业务处理", "Triggers await business processing")}
-          description={text("这里显示原事实与当前条件，不代表已建立新待办、已发出消息或客户已回复。", "These are source facts and current eligibility, rather than a new task, sent message or customer reply.")} />
+        <Alert type="info" title={text("动作结果沿原业务记录", "Actions retain original business records")}
+          description={text("待办完成不等于客户已联系，触达排期不等于已发送。抑制和未知结果保留原键，不自动重做。", "Task completion does not prove contact and scheduling does not prove sending. Suppressed and unknown results keep their original keys.")} />
         {editing && <Editor key={current.revision} recipe={current} operation={operation} close={() => setEditing(false)} />}
         {!editing && <RecordFacts items={[{ key: "kind", label: text("客户类型", "Customer type"), value: current.definition.criteria.kind === "person" ? text("个人", "Person") : current.definition.criteria.kind === "organization" ? text("企业", "Organization") : text("所有类型", "All types") },
           { key: "lifecycle", label: text("生命周期", "Lifecycle"), value: current.definition.criteria.lifecycle ?? "—" },
@@ -156,12 +194,24 @@ function Detail({ id }: { id: string }) {
           { key: "limit", label: text("单次候选人数", "Candidate limit"), value: current.definition.maxCustomers },
           { key: "ends", label: text("原委托结束时间", "Original delegation end"), value: current.publication?.endsAt ?? "—" }]} />}
         {current.publication && current.publication.definitionHash !== current.definitionHash && <Alert type="info" title={text("下方触发仍属于原发布版本", "Triggers below retain their original publication")} />}
-        {!editing && current.state !== "active" && operation.can("publish") && <Publish key={current.revision} recipe={current} operation={operation} worker={query.data!.worker} />}
+        {!editing && current.state !== "active" && operation.can("publish") && <Publish key={current.revision} recipe={current} operation={operation} worker={query.data!.worker} outreachWorker={query.data!.outreachWorker ?? "unavailable"} />}
         {current.publication && <><Checkbox checked={includeExited} onChange={event => { setIncludeExited(event.target.checked); setOffset(0); }}>{text("包含历史退出依据", "Include exited evidence")}</Checkbox>
           <CoreList query={triggers} queryKey={triggerKey} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
             { title: text("客户", "Customer"), dataIndex: "name" }, { title: text("当前条件", "Current criteria"), render: (_, row: z.infer<typeof CrmMaintenanceTriggerPageSchema>["rows"][number]) => row.currentlyMatches ? text("符合", "Matches") : text("不符合", "Does not match") },
             { title: text("触发时间", "Triggered at"), dataIndex: "enteredAt" }, { title: text("退出时间", "Exited at"), dataIndex: "exitedAt" },
-            { title: text("依据时间", "Basis time"), render: (_, row: z.infer<typeof CrmMaintenanceTriggerPageSchema>["rows"][number]) => basisText(row.basis) }
+            { title: text("依据时间", "Basis time"), render: (_, row: z.infer<typeof CrmMaintenanceTriggerPageSchema>["rows"][number]) => basisText(row.basis) },
+            { title: text("动作结果", "Action result"), render: (_, row: z.infer<typeof CrmMaintenanceTriggerPageSchema>["rows"][number]) => row.effect
+              ? row.effect.state === "task_created" ? text("已建立待办", "Task created") : row.effect.state === "outreach_scheduled" ? text("已登记有限触达", "Finite outreach scheduled")
+              : row.effect.notice === "existing_task" ? text("已有待办", "Existing task") : row.effect.notice === "existing_outreach" ? text("已有触达运行", "Existing outreach")
+              : row.effect.notice === "authorization_required" ? text("未选择客户授权", "No customer authorization") : text("原授权或资格已变化", "Authorization or eligibility changed") : text("仅记录触发", "Trigger only") },
+            { title: text("原业务记录", "Original business record"), render: (_, row: z.infer<typeof CrmMaintenanceTriggerPageSchema>["rows"][number]) => {
+              const action = current.publication?.definition.action, target = action?.kind === "outreach" ? action.targets.find(value => value.authorizationId === row.effect?.authorizationId) : undefined;
+              const pageId = row.effect?.taskId ? "customer-tasks" : row.effect?.runId ? target?.contactId ? "contact-outreach-run-detail" : "customer-outreach-run-detail" : undefined;
+              const allowed = row.effect?.taskId ? operation.host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "read" }])
+                : operation.host.canAccess(CRM_CORE_ID, [{ resource: "outreach-run", action: "read" }, { resource: "outreach", action: "read" }]);
+              return pageId && allowed ? <Button disabled={triggers.isFetching || Boolean(triggers.error)} onClick={() => operation.host.navigate(resolveCorePageLocation(operation.host.pages,
+                { coreId: CRM_CORE_ID, pageId, params: { customerId: row.customerId, ...(target?.contactId ? { contactId: target.contactId } : {}), ...(row.effect?.runId ? { runId: row.effect.runId } : {}) } }))}>{text("查看", "View")}</Button> : "—";
+            } }
           ]} /></>}
       </RecordDetailStack>}
     </QueryState>}</CorePage>;

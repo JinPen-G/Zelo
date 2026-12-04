@@ -13,7 +13,7 @@ import { SaveCrmOutreachControlsSchema, CrmOutreachControlsSchema, CrmOutreachCo
   type CrmOutreachDelivery, type CrmOutreachDeliveryReceipt } from "./outreach-delivery-contracts";
 
 export type CrmOutreachDeliveryRequest = { principal: CorePrincipal; purpose: "business" | "original_receipt" } & (
-  { action: "controls_read" | "configure"; scope?: never } | { action: "delivery_read" | "send"; scope: CrmOutreachScope }
+  { action: "controls_read" | "configure"; scope?: never } | { action: "delivery_read" | "send"; scope: CrmOutreachScope; intentId?: string }
 );
 export interface CrmPreparedOutreachChannel<Tx> {
   readonly reference: CrmOutreachChannelReference;
@@ -116,7 +116,7 @@ export class CrmOutreachDeliveryService<Tx> {
   }
   async dispatch(principal: CorePrincipal, customerId: string, intentId: string, input: unknown) {
     const command = DispatchCrmOutreachSchema.parse(input), scope = this.scope(customerId, command.contactId ? { contactId: command.contactId } : {}); CrmIdSchema.parse(intentId);
-    const request = { principal, scope, action: "send", purpose: "business" } as const;
+    const request = { principal, scope, action: "send", purpose: "business", intentId } as const;
     const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, "outreach.dispatch", scope, intentId, command]);
     return dispatchCrmOutreachOnce<Tx, CrmOutreachDelivery, CrmOutreachDeliveryReceipt>({ tenantId: principal.tenantId, channel: this.channel,
       now: () => this.now(), complete: (value, outcome, at) => this.execution.complete(value, outcome, at),

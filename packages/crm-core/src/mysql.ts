@@ -471,6 +471,7 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
     (SELECT COUNT(*) FROM crm_maintenance_operations ${where}) AS receipts,
     (SELECT COUNT(*) FROM crm_maintenance_evaluations ${where}) AS evaluations,
     (SELECT COUNT(*) FROM crm_maintenance_triggers ${where}) AS triggers,
+    (SELECT COUNT(*) FROM crm_maintenance_effects ${where}) AS effects,
     (SELECT COUNT(*) FROM crm_maintenance_due_dates ${where}) AS dates,
     (SELECT COUNT(*) FROM crm_maintenance_due_date_versions ${where}) AS dateVersions,
     (SELECT COUNT(*) FROM crm_maintenance_due_date_operations ${where}) AS dateReceipts,

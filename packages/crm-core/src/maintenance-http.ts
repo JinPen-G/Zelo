@@ -6,13 +6,14 @@ import { CreateCrmMaintenanceSchema, UpdateCrmMaintenanceSchema, PublishCrmMaint
   CrmMaintenanceReceiptLookupSchema, CrmMaintenanceTriggerQuerySchema, CrmMaintenanceTriggerPageSchema, SaveCrmMaintenanceDueDateSchema,
   RevokeCrmMaintenanceDueDateSchema, CrmMaintenanceDueDateListSchema, CrmMaintenanceDueDateReceiptSchema, CrmMaintenanceDueDateReceiptLookupSchema,
   CrmMaintenanceDueDateHistorySchema } from "./maintenance-contracts";
-import { CrmMaintenanceOptionsSchema } from "./maintenance-contracts";
+import { CrmMaintenanceOptionsSchema, CrmMaintenanceOutreachOptionsSchema } from "./maintenance-contracts";
 const base = { method: "POST", resource: "maintenance", purpose: "business", startsNewBusiness: false } as const;
 const params = z.object({ recipeId: CrmIdSchema }).strict(), empty = z.object({}).strict();
 const date = { ...base, resource: "maintenance-date" }, customer = z.object({ customerId: CrmIdSchema }).strict();
 const dateParams = customer.extend({ dueDateId: CrmIdSchema });
 export const CRM_MAINTENANCE_HTTP = {
   maintenanceOptions: { ...base, path: "maintenance/options", permission: "manage", body: empty, response: CrmMaintenanceOptionsSchema, summary: "读取维护配置可选来源与当前销售阶段" },
+  maintenanceOutreachOptions: { ...base, path: "maintenance/outreach-options", permission: "manage", body: empty, response: CrmMaintenanceOutreachOptionsSchema, summary: "读取当前本人逐关系可用的已发布触达授权" },
   maintenanceQuery: { ...base, path: "maintenance/query", permission: "read", body: CrmMaintenanceQuerySchema, response: CrmMaintenancePageSchema, summary: "读取本人客户维护配方与实际执行状态" },
   maintenanceRead: { ...base, path: "maintenance/:recipeId/read", permission: "read", params, body: empty, response: CrmMaintenanceReadSchema, summary: "读取本人维护配方与不可变发布" },
   maintenancePreview: { ...base, path: "maintenance/preview", permission: "manage", body: CrmMaintenanceInputSchema, response: CrmMaintenancePreviewSchema, summary: "按当前原事实预览维护触发，欢迎仅处理未来事件" },

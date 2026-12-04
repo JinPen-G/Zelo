@@ -8,6 +8,8 @@ import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
 import type { CrmOutreachAccess, CrmOutreachRequest } from "./outreach-service";
 import type { CrmOutreachDeliveryRequest } from "./outreach-delivery-service";
 import type { CrmOutreachTemplateAccess, CrmOutreachTemplateRequest } from "./outreach-template-service";
+import { CrmOutreachRunSchema } from "./outreach-run-contracts";
+import { assertCrmMaintenanceRunAuthority } from "./maintenance-action-observation";
 const automaticPermissions = ["crm:outreach:approve", "crm:outreach:send", "crm:outreach-template:use"];
 
 export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(input: { principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; access: PlatformCoreAccess<Tx> }) {
@@ -70,6 +72,14 @@ export function createCrmOutreachAuthority<Tx extends PlatformCoreTransaction>(i
       const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
       if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.38" }))
         throw new CrmError("denied", "当前CRM数据未提供触达频控和派发围栏");
+      if (request.action === "send" && request.intentId && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.9.0" })) {
+        const [fenced] = await tx.$queryRaw<Array<{ id: string }>>`SELECT intent_id AS id FROM crm_outreach_deliveries WHERE tenant_id=${user.tenantId} AND intent_id=${request.intentId}`;
+        if (!fenced) {
+          const [linked] = await tx.$queryRaw<Array<{ value: unknown }>>`SELECT r.value FROM crm_outreach_runs r JOIN crm_outreach_run_steps s
+            ON r.tenant_id=s.tenant_id AND r.id=s.run_id WHERE s.tenant_id=${user.tenantId} AND s.intent_id=${request.intentId}`;
+          if (linked) await assertCrmMaintenanceRunAuthority(tx, input.access, user, CrmOutreachRunSchema.parse(typeof linked.value === "string" ? JSON.parse(linked.value) : linked.value));
+        }
+      }
       const automaticApprovalAllowed = automaticPermissions.every(code => user.permissions.includes(code));
       return { user, binding, automaticApprovalAllowed, signature: requestFingerprint([user.id, user.tenantId, user.dataScope, required, explicit, binding, automaticApprovalAllowed]) };
     };

@@ -1,4 +1,4 @@
-/** 本人维护草稿、原规则发布和触发读取；到期依据单独审计，名单不授联系资格，当前阶段不执行触达。 */
+/** 本人维护草稿、原发布和动作映射；到期依据单独审计，名单不授联系资格，实际运输沿原触达执行者。 */
 import { randomUUID } from "node:crypto";
 import { HttpException } from "@nestjs/common";
 import type { CoreManifest, CorePrincipal } from "@rental-os/core-contracts";
@@ -15,6 +15,8 @@ import { MysqlCrmCustomerRepository } from "./customer-mysql";
 import { createCrmMaintenanceAuthority } from "./maintenance-platform";
 import { MysqlCrmMaintenance } from "./maintenance-mysql";
 import { crmMaintenanceBasisReadable, readCrmMaintenanceMatches } from "./maintenance-evaluation";
+import { createCrmMaintenanceActions } from "./maintenance-actions";
+import type { CrmOutreachChannel } from "./outreach-delivery-service";
 import { createCrmMaintenanceAutomationActions, crmMaintenanceAutomationDefinition } from "./maintenance-definition";
 import { CrmMaintenanceInputSchema, CreateCrmMaintenanceSchema, UpdateCrmMaintenanceSchema, PublishCrmMaintenanceSchema, DisableCrmMaintenanceSchema,
   CrmMaintenanceRecipeSchema, CrmMaintenanceReceiptSchema, CrmMaintenanceReceiptLookupSchema, CrmMaintenancePageSchema, CrmMaintenanceReadSchema,
@@ -27,11 +29,17 @@ export interface CrmMaintenanceDependencies<Tx extends PlatformCoreTransaction> 
   database: AutomationDatabase<Tx>; principals: PlatformPrincipalAuthority<Tx>; users: AutomationIdentityReader<Tx>;
   access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>; manifest: CoreManifest;
   workerState?: () => "disabled" | "stopped" | "running"; eventHandoffConfigured: boolean;
+  channel?: CrmOutreachChannel<Tx>; outreachWorkerState?: () => "disabled" | "stopped" | "running";
 }
 export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
   private readonly authority;
-  constructor(private readonly input: CrmMaintenanceDependencies<Tx>, private readonly clock: () => Date = () => new Date()) { this.authority = createCrmMaintenanceAuthority(input); }
-  private status() { return { worker: this.input.workerState?.() ?? "unavailable" as const, eventHandoff: this.input.eventHandoffConfigured ? "configured" as const : "unavailable" as const }; }
+  private readonly actions;
+  constructor(private readonly input: CrmMaintenanceDependencies<Tx>, private readonly clock: () => Date = () => new Date()) {
+    this.authority = createCrmMaintenanceAuthority(input); this.actions = createCrmMaintenanceActions(input, clock);
+  }
+  private status() { return { worker: this.input.workerState?.() ?? "unavailable" as const,
+    outreachWorker: this.input.channel ? this.input.outreachWorkerState?.() ?? "unavailable" as const : "unavailable" as const,
+    eventHandoff: this.input.eventHandoffConfigured ? "configured" as const : "unavailable" as const }; }
   private now() { const at = this.clock(); if (!Number.isFinite(at.getTime())) throw new CrmError("state_conflict", "维护时钟不可核定"); return at; }
   private run<T>(principal: CorePrincipal, action: "read" | "manage" | "publish" | "date-read" | "date-manage", purpose: "business" | "original_receipt",
     work: (tx: Tx, store: MysqlCrmMaintenance, settings: MysqlCrmRepository, fields: (definition: CrmMaintenanceInput) => Promise<void>) => Promise<T>) {
@@ -57,6 +65,8 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
   }
   private definition(input: unknown) {
     const value = CrmMaintenanceInputSchema.parse(input);
+    if (value.action?.kind === "outreach" && (value.scenario.kind === "welcome" || new Set(value.action.targets.map(target => target.customerId)).size !== value.action.targets.length))
+      throw new CrmError("state_conflict", "欢迎先建立负责人任务；维护外发每个客户只能选择一个原关系授权");
     if (new Set(value.criteria.tagsAll).size !== value.criteria.tagsAll.length) throw new CrmError("state_conflict", "维护标签条件不能重复");
     if (value.scenario.kind === "welcome" && (value.criteria.minimumAgeDays || value.criteria.sinceContactDays))
       throw new CrmError("state_conflict", "新客户欢迎只处理未来创建事件，不能设建档或未联系天数来回放历史");
@@ -73,7 +83,19 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
   }
   query(principal: CorePrincipal, input: unknown) {
     const query = CrmMaintenanceQuerySchema.parse(input);
-    return this.run(principal, "read", "business", async (_tx, store) => CrmMaintenancePageSchema.parse({ ...await store.list(query.offset, query.limit), ...this.status() }));
+    return this.run(principal, "read", "business", async (tx, store, _settings, fields) => {
+      // 原配方至多100份；先核当前字段和每个关系，再分页/计数，旧目标ID不能通过列表泄露。
+      const current = await store.list(0, 100), rows = [];
+      if (current.total !== current.rows.length) throw new CrmError("state_conflict", "当前维护配方不能完整核定");
+      for (const recipe of current.rows) {
+        try {
+          await this.verifyRead(tx, principal, recipe, fields); rows.push(recipe);
+        } catch (error) {
+          if (!(error instanceof CrmError && ["denied", "not_found"].includes(error.code))) throw error;
+        }
+      }
+      return CrmMaintenancePageSchema.parse({ rows: rows.slice(query.offset, query.offset + query.limit), total: rows.length, ...this.status() });
+    });
   }
   options(principal: CorePrincipal, input: unknown) {
     CrmMaintenanceQuerySchema.pick({}).strict().parse(input);
@@ -86,7 +108,15 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
   }
   read(principal: CorePrincipal, id: string, input: unknown) {
     CrmMaintenanceQuerySchema.pick({}).strict().parse(input);
-    return this.run(principal, "read", "business", async (_tx, store) => CrmMaintenanceReadSchema.parse({ recipe: await this.own(store, id), ...this.status() }));
+    return this.run(principal, "read", "business", async (tx, store, _settings, fields) => {
+      const recipe = await this.own(store, id); await this.verifyRead(tx, principal, recipe, fields);
+      return CrmMaintenanceReadSchema.parse({ recipe, ...this.status() });
+    });
+  }
+  private async verifyRead(tx: Tx, principal: CorePrincipal, recipe: CrmMaintenanceRecipe, fields: (definition: CrmMaintenanceInput) => Promise<void>) {
+    for (const definition of [recipe.definition, ...(recipe.publication ? [recipe.publication.definition] : [])]) {
+      await fields(definition); await this.actions.verifyRead(tx, principal, definition);
+    }
   }
   preview(principal: CorePrincipal, input: unknown) {
     const definition = this.definition(input);
@@ -127,6 +157,9 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
         throw new CrmError("state_conflict", "实际Worker及所需事件交接须就绪，原配方须先停用");
       if (new Set(command.weekdays).size !== command.weekdays.length || Date.parse(command.startsAt) <= at.getTime() || Date.parse(command.endsAt) <= Date.parse(command.startsAt))
         throw new CrmError("state_conflict", "维护委托须从未来开始，期限和星期不得重复");
+      await this.actions.verifyPublication(tx, principal, current.definition, command.startsAt);
+      const executionLease = current.definition.action ? await this.authority.delegate(tx,
+        { tenantId: principal.tenantId, userId: principal.subjectId, audience: "operator" }, "business", current.definition) : undefined;
       const config = await settings.settings(); if (!config) throw new CrmError("not_initialized", "CRM尚未完成配置");
       const version = (current.publication?.version ?? 0) + 1;
       const schedule = current.definition.scenario.kind === "welcome" ? null : parseAutomationSchedule({ kind: "daily", timeZone: config.timeZone,
@@ -144,9 +177,10 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
       const published = await rules.publish(saved.id, saved.revision, requestFingerprint(definition));
       if (published.publishedVersion !== version || published.delegateUserId !== principal.subjectId || published.publishedHash !== requestFingerprint(definition)) throw new CrmError("state_conflict", "原公共维护发布版本不一致");
       const publication = CrmMaintenancePublicationSchema.parse({ recipeId: id, version, definition: current.definition, definitionHash: current.definitionHash, schedule,
-        startsAt: command.startsAt, endsAt: command.endsAt, ruleId: published.id, ruleVersion: published.publishedVersion, ruleHash: published.publishedHash, publishedBy: principal.subjectId, publishedAt: published.updatedAt });
+        startsAt: command.startsAt, endsAt: command.endsAt, ruleId: published.id, ruleVersion: published.publishedVersion, ruleHash: published.publishedHash, publishedBy: principal.subjectId, publishedAt: published.updatedAt,
+        ...(executionLease ? { delegationHash: executionLease.signature } : {}) });
       const next = CrmMaintenanceRecipeSchema.parse({ ...current, publication, ruleRevision: published.revision, state: "active", revision: current.revision + 1, updatedAt: at.toISOString() });
-      await store.appendVersion(publication); return this.persist(tx, store, current, next, command.operationId, fingerprint, "published");
+      await store.appendVersion(publication); await executionLease?.revalidate(); return this.persist(tx, store, current, next, command.operationId, fingerprint, "published");
     });
   }
   disable(principal: CorePrincipal, id: string, input: unknown) {
@@ -181,11 +215,17 @@ export class CrmMaintenanceService<Tx extends PlatformCoreTransaction> {
           : (await readCrmMaintenanceMatches(tx, principal.tenantId, principal.subjectId, recipe.publication.definition, at,
             entry.basis.kind === "created" ? { customerId: entry.customerId, eventId: entry.basis.eventId, at: entry.basis.at } : undefined)).some(m => m.basisHash === entry.basisHash);
         const eligible = current && recipe.state === "active" && Date.parse(recipe.publication.endsAt) > at.getTime();
-        if (!query.includeExited && (entry.state !== "pending" || !eligible)) continue;
-        rows.push({ ...entry, name: customer.name, currentlyMatches: eligible });
+        const effect = recipe.publication.definition.action ? await this.actions.original(tx, principal, recipe.publication, entry,
+          { revalidate: () => fields(recipe.publication!.definition) }) : undefined;
+        if (!query.includeExited && (entry.state !== "pending" || !eligible && !effect)) continue;
+        rows.push({ ...entry, name: customer.name, currentlyMatches: eligible, ...(effect ? { effect } : {}) });
       }
       return CrmMaintenanceTriggerPageSchema.parse({ rows: rows.slice(query.offset, query.offset + query.limit), total: rows.length, observedAt: at.toISOString(), version: recipe.publication.version });
     });
+  }
+  outreachOptions(principal: CorePrincipal, input: unknown) {
+    CrmMaintenanceQuerySchema.pick({}).strict().parse(input);
+    return this.run(principal, "manage", "business", tx => this.actions.options(tx, principal));
   }
   receipt(principal: CorePrincipal, id: string, input: unknown) {
     CrmIdSchema.parse(id); CrmMaintenanceQuerySchema.pick({}).strict().parse(input);

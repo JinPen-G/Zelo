@@ -6,6 +6,10 @@ import { CrmOutreachTemplateModeSchema } from "./outreach-template-contracts";
 const time = z.string().datetime({ precision: 3 }).regex(/^[1-9][0-9]{3}-/);
 const hash = z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/);
 const reason = z.string().trim().min(1).max(240);
+const source = z.object({ ruleId: z.string().min(1).max(191), executionId: z.string().min(1).max(191),
+  actionKey: z.string().regex(/^automation:[a-f0-9]{64}$(?![\s\S])/), ruleVersion: CrmRevisionSchema, ruleHash: hash, scheduledFor: time }).strict();
+const sourceSchema = z.discriminatedUnion("kind", [source.extend({ kind: z.literal("automation") }),
+  source.extend({ kind: z.literal("maintenance"), recipeId: CrmIdSchema, recipeVersion: CrmRevisionSchema, triggerId: CrmIdSchema, evaluationId: CrmIdSchema })]);
 export const ScheduleCrmOutreachSchema = CrmOutreachRelationSchema.extend({
   operationId: CrmIdSchema, expectedAuthorizationRevision: CrmRevisionSchema, definitionHash: hash,
   firstAt: time, occurrences: z.number().int().min(1).max(20).default(1),
@@ -25,9 +29,7 @@ export const CrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
   firstAt: time, intervalHours: z.number().int().min(24).max(720), occurrences: z.number().int().min(1).max(20),
   confirmed: z.number().int().min(0).max(20), nextAt: time.nullable(), expiresAt: time,
   createdAt: time, updatedAt: time, delegationHash: hash, reason, feedbackEventId: CrmIdSchema.optional(),
-  source: z.object({ kind: z.literal("automation"), ruleId: z.string().min(1).max(191),
-    executionId: z.string().min(1).max(191), actionKey: z.string().regex(/^automation:[a-f0-9]{64}$(?![\s\S])/),
-    ruleVersion: CrmRevisionSchema, ruleHash: hash, scheduledFor: time }).strict().optional()
+  source: sourceSchema.optional()
 }).strict();
 export type CrmOutreachRun = z.infer<typeof CrmOutreachRunSchema>;
 export const CrmOutreachRunViewSchema = CrmOutreachRunSchema.omit({ delegationHash: true }).extend({

@@ -8,6 +8,7 @@ import type { CrmOutreachRuleRequest } from "./outreach-automation-contracts";
 import type { CrmOutreachRun } from "./outreach-run-contracts";
 import { CrmOutreachRunReceiptSchema } from "./outreach-run-contracts";
 import { MysqlCrmOutreachRules } from "./outreach-automation-mysql";
+import { assertCrmMaintenanceRunDispatch } from "./maintenance-action-observation";
 export const crmOutreachRuleOperationId = (actionKey: string) => {
   if (!/^automation:[a-f0-9]{64}$/u.test(actionKey)) throw new CrmError("denied", "触达生产必须沿原公共动作键");
   return `op${requestFingerprint(["crm.outreach.public-rule", actionKey]).slice(0, 32)}`;
@@ -35,9 +36,10 @@ export async function crmOutreachPublicSourceState(tx: CoreHostSqlTransaction, t
     || requestFingerprint(parseAutomationJson(row.draft)) !== crmOutreachRuleSourceFingerprint(mapping)) return "changed" as const;
   return "current" as const;
 }
-export async function assertCrmOutreachRuleDispatch(tx: CoreHostSqlTransaction, tenantId: string, run: CrmOutreachRun) {
+export async function assertCrmOutreachRuleDispatch(tx: CoreHostSqlTransaction, tenantId: string, run: CrmOutreachRun, at = new Date()) {
   const source = run.source;
   if (!source) return;
+  if (source.kind === "maintenance") return assertCrmMaintenanceRunDispatch(tx, tenantId, run, at);
   const mapping = await new MysqlCrmOutreachRules(tx, tenantId, async () => { throw Error("Rule source read only"); }).read(source.ruleId);
   if (!mapping || mapping.ownerId !== run.ownerId || mapping.customerId !== run.customerId || mapping.contactId !== run.contactId
     || mapping.authorizationId !== run.authorizationId || mapping.definitionHash !== run.definitionHash || mapping.publishedVersion !== source.ruleVersion

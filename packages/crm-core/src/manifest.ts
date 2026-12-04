@@ -80,10 +80,12 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0049-lead-outreach-templates", file: "migrations/049-lead-outreach-templates.sql", sha256: "2fda16a79eeef80f4e87d7fb477d2b7339333c498534bb5420e1284233e1c83e" },
   { id: "crm.w0050-lead-outreach-runs", file: "migrations/050-lead-outreach-runs.sql", sha256: "85dcd1ac4676291cb3232ea5e054b9865e030667310319ef545aa6c457b4f94c" },
   { id: "crm.w0051-customer-segments", file: "migrations/051-customer-segments.sql", sha256: "b2c6b8fcb3e2faa9460d3154789b9df2db70303797c283cb6bcee5705606afc4" },
-  { id: "crm.w0052-customer-maintenance", file: "migrations/052-customer-maintenance.sql", sha256: "8feeafaf5aa93f73cdc61139030141d7f22fe268ba1420b1bad4558fa5fd69c2" }
+  { id: "crm.w0052-customer-maintenance", file: "migrations/052-customer-maintenance.sql", sha256: "8feeafaf5aa93f73cdc61139030141d7f22fe268ba1420b1bad4558fa5fd69c2" },
+  { id: "crm.w0053-maintenance-actions", file: "migrations/053-maintenance-actions.sql", sha256: "77fee80ad33303562198fbb806fbc2e3fff37c15b2d9c9ed2424a1896f37755b" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-mysql", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
+  "maintenance-actions", "maintenance-effect-mysql", "maintenance-action-observation",
   "segment-contracts", "segment-platform", "segment-evaluation", "segment-mysql", "segment-service", "segment-http", "segment-automation", "segment-automation-definition",
   "acquisition-discovery-contracts", "acquisition-discovery-source", "acquisition-discovery-mysql", "acquisition-discovery-service", "acquisition-discovery-http",
   "acquisition-admission-contracts", "acquisition-admission-mysql", "acquisition-lead-participant", "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-scoring", "acquisition-service", "acquisition-mysql", "acquisition-http",

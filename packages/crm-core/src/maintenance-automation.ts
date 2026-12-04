@@ -1,4 +1,4 @@
-/** 原Worker只核定维护触发；当前发布、事实、委托及派发围栏缺一即拒绝，unknown只读原执行。 */
+/** 原Worker同事务核定触发并消费原有限动作；发布/事实/委托/围栏缺一拒绝，unknown只读原结果。 */
 import { ForbiddenException } from "@nestjs/common";
 import { isCoreVersionSupported, type CorePrincipal } from "@rental-os/core-contracts";
 import { registerCoreEvents, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
@@ -14,6 +14,10 @@ import { createCrmMaintenanceAuthority } from "./maintenance-platform";
 import { readCrmMaintenanceMatches } from "./maintenance-evaluation";
 import { createCrmMaintenanceAutomationActions, crmMaintenanceAutomationConfig, crmMaintenanceAutomationDefinition } from "./maintenance-definition";
 import { CrmMaintenanceService, type CrmMaintenanceDependencies } from "./maintenance-service";
+import { createCrmMaintenanceActions } from "./maintenance-actions";
+import { MysqlCrmMaintenanceEffects } from "./maintenance-effect-mysql";
+import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { crmMaintenanceBasisReadable } from "./maintenance-evaluation";
 export interface CrmMaintenanceEventReader<Tx> {
   /** 必须复用原创建收据和冻结事件权威；不以客户端对象ID或当前客户列表补造创建事件。 */
   read(tx: Tx, tenantId: string, eventId: string): Promise<CoreEventEnvelope>;
@@ -21,6 +25,7 @@ export interface CrmMaintenanceEventReader<Tx> {
 export function createCrmMaintenanceAutomation<Tx extends PlatformCoreTransaction>(input: CrmMaintenanceDependencies<Tx>,
   created: CrmMaintenanceEventReader<Tx>, clock: () => Date = () => new Date()) {
   const authority = createCrmMaintenanceAuthority(input), actions = createCrmMaintenanceAutomationActions(input.manifest), events = registerCoreEvents([]);
+  const businessActions = createCrmMaintenanceActions(input, clock);
   const actor = (request: AutomationAuthorityRequest): CorePrincipal => ({ tenantId: request.actor.tenantId, subjectId: request.actor.userId, audience: "operator" });
   const now = () => { const at = clock(); if (!Number.isFinite(at.getTime())) throw new CrmError("state_conflict", "维护执行时钟不可核定"); return at; };
   async function locate(tx: Tx, request: AutomationAuthorityRequest, purpose: AutomationObservationPurpose) {
@@ -65,7 +70,7 @@ export function createCrmMaintenanceAutomation<Tx extends PlatformCoreTransactio
     const invocation = { ...request, event, input: automationActionInput(expected, event, actions) } satisfies AutomationActionInvocation;
     const operationId = `me${requestFingerprint(["crm.maintenance.evaluate", request.actionKey]).slice(0, 32)}`;
     const fingerprint = requestFingerprint([request.actor.tenantId, request.actor.userId, "crm.maintenance.evaluate", request.actionKey, publication, period]);
-    return { row, repository, recipe, publication, invocation, operationId, fingerprint, event };
+    return { row, repository, recipe, publication, invocation, operationId, fingerprint, event, period };
   }
   type Lease = Awaited<ReturnType<typeof authority.delegate>>;
   const active = new WeakMap<Tx, { request: AutomationAuthorityRequest; purpose: "prepare" | "execute" | "read_original_result"; lease: Lease }>();
@@ -86,6 +91,8 @@ export function createCrmMaintenanceAutomation<Tx extends PlatformCoreTransactio
       const observation = purpose === "read_original_result" ? "original_receipt" : "business", base = await authority.delegate(tx, request.actor, observation);
       await new MysqlCrmRepository(tx, request.actor.tenantId, async () => { throw Error("Maintenance cannot modify settings"); }).lockSettings();
       const original = await locate(tx, request, observation), lease = await authority.delegate(tx, request.actor, observation, original.publication.definition);
+      if (observation === "business" && original.publication.definition.action && original.publication.delegationHash !== lease.signature)
+        throw new ForbiddenException("原维护动作委托修订已变化，必须明确重新发布");
       active.set(tx, { request: structuredClone(request), purpose, lease });
       try { const result = await work(tx); await locate(tx, request, observation); await lease.revalidate(); await base.revalidate(); return result; }
       finally { active.delete(tx); }
@@ -105,12 +112,28 @@ export function createCrmMaintenanceAutomation<Tx extends PlatformCoreTransactio
       const value = await original.repository.evaluate({ id: original.operationId, operationId: original.operationId, recipeId: original.recipe.id,
         version: original.publication.version, ownerId: invocation.actor.userId, actionKey: invocation.actionKey, executionId: invocation.executionId,
         eventId: original.event?.id ?? null, observedAt: now().toISOString() }, original.fingerprint, await matches(tx, invocation, original), original.event?.object.objectId);
+      if (original.publication.definition.action) {
+        const triggers = (await original.repository.triggers(original.recipe.id, original.publication.version)).filter(entry => entry.evaluationId === value.id && entry.revision === 1);
+        if (triggers.length !== value.entered) throw new CrmError("state_conflict", "本次原维护触发与动作数量不一致");
+        for (const trigger of triggers) await businessActions.execute(tx, invocation, original.publication, trigger, original.period, original.proof.lease);
+      }
       await input.audit.recordCoreBusinessReceipt(tx, { tenantId: invocation.actor.tenantId, userId: invocation.actor.userId, coreId: CRM_CORE_ID,
         targetType: "crm-maintenance-recipe", targetId: original.recipe.id, operationId: value.operationId, revision: original.recipe.revision, fingerprint: original.fingerprint, state: "evaluated" });
       await original.proof.lease.revalidate(); return { state: "succeeded", reference: { type: "crm.maintenance-evaluation", id: value.id } };
     },
     async readOriginalResult(tx, invocation) {
       const original = await plan(tx, invocation, "original_receipt"), result = await original.repository.evaluation(invocation.actionKey, original.fingerprint);
+      if (result && original.publication.definition.action) {
+        const ids = await new MysqlCrmMaintenanceEffects(tx, invocation.actor.tenantId, invocation.actor.userId).forEvaluation(result.id);
+        if (ids.length !== result.entered) return { state: "unknown", reference: null };
+        const triggers = await original.repository.triggers(original.recipe.id, original.publication.version);
+        const customerStore = new MysqlCrmCustomerRepository(tx, invocation.actor.tenantId, async () => { throw Error("Maintenance original result read only"); });
+        for (const id of ids) {
+          const trigger = triggers.find(value => value.id === id), customer = trigger && await customerStore.customer(trigger.customerId, invocation.actor.userId);
+          if (!trigger || !customer || !await crmMaintenanceBasisReadable(tx, invocation.actor.tenantId, invocation.actor.userId, customer.id, trigger.basis)
+            || !await businessActions.original(tx, actor(invocation), original.publication, trigger, original.proof.lease)) return { state: "unknown", reference: null };
+        }
+      }
       await original.proof.lease.revalidate(); return result ? { state: "succeeded", reference: { type: "crm.maintenance-evaluation", id: result.id } } : { state: "unknown", reference: null };
     }
   };

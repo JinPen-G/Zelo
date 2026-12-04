@@ -17,12 +17,13 @@ import { sameCrmOutreachRunScope } from "./lead-outreach-run-contracts";
 import { createCrmLeadAuthority } from "./lead-platform";
 import type { CrmLeadRequest } from "./lead-ports";
 import { assertCrmOutreachRuleDispatch } from "./outreach-automation-observation";
+import { assertCrmMaintenanceRunAuthority } from "./maintenance-action-observation";
 const explicitRun = ["crm:outreach-run:read", "crm:outreach-run:schedule", "crm:automation:read", "crm:automation:run",
   "crm:outreach:read", "crm:outreach:prepare", "crm:outreach:send", "crm:outreach-template:read", "crm:outreach-template:use"];
 
 export function createCrmOutreachRunAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: PlatformPrincipalAuthority<Tx>; users: AutomationIdentityReader<Tx>; access: PlatformCoreAccess<Tx>;
-}) {
+}, clock: () => Date = () => new Date()) {
   async function member(tx: Tx, user: SystemUserRow) {
     const rows = await tx.$queryRaw<Array<{ state: string; revision: number | bigint; operationId: string }>>`SELECT state,revision,operation_id AS operationId
       FROM platform_member_core_assignments WHERE tenant_id=${user.tenantId} AND core_id=${CRM_CORE_ID} AND user_id=${user.id} FOR UPDATE`;
@@ -114,7 +115,8 @@ export function createCrmOutreachRunAuthority<Tx extends PlatformCoreTransaction
           if ("leadId" in run) throw new CrmError("denied", "当前线索序列未接入公共规则生产，不能伪造来源");
           if (!isCoreVersionSupported((await binding(tx,user)).dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.41" }))
             throw new CrmError("denied", "当前绑定未提供原公共规则触达来源");
-          try { await assertCrmOutreachRuleDispatch(tx, tenantId, run); }
+          try { await assertCrmMaintenanceRunAuthority(tx, input.access, await lockCrmServiceMember(tx, input.users, { tenantId, userId: run.ownerId }), run);
+            await assertCrmOutreachRuleDispatch(tx, tenantId, run, clock()); }
           catch (error) {
             if (error instanceof CrmError && ["denied", "not_found", "state_conflict"].includes(error.code))
               throw new CrmError("denied", "原公共规则或执行已停止，不能派发后继");

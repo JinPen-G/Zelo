@@ -46,7 +46,7 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
   private readonly authority;
   private readonly humanOutreach;
   constructor(private readonly input: CrmOutreachRunInput<Tx>, private readonly clock: () => Date = () => new Date()) {
-    this.authority = createCrmOutreachRunAuthority(input); this.humanOutreach = createCrmOutreachAuthority(input);
+    this.authority = createCrmOutreachRunAuthority(input, clock); this.humanOutreach = createCrmOutreachAuthority(input);
   }
   private audit = (tx: Tx, value: CrmOutreachRunAudit) => this.input.audit.recordCoreBusinessReceipt(tx,{tenantId:value.tenantId,userId:value.actorId,
     coreId:CRM_CORE_ID,targetType:"crm-outreach-run",targetId:value.runId,operationId:value.operationId,revision:value.revision,fingerprint:value.fingerprint,state:value.state});

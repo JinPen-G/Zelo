@@ -82,7 +82,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     | "admission" | "admissionOptions" | "assignmentCandidates" | "assignments" | "admit" | "cancelAdmission">;
   acquisitionDiscovery?: Pick<CrmAcquisitionDiscoveryService<never>, "read" | "options" | "schedule" | "control" | "reconcile">;
   segments?: Pick<CrmSegmentService<never>, "query" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "members" | "receipt">;
-  maintenance?: Pick<CrmMaintenanceService<never>, "query" | "options" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "triggers" | "receipt"
+  maintenance?: Pick<CrmMaintenanceService<never>, "query" | "options" | "outreachOptions" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "triggers" | "receipt"
     | "dueDates" | "saveDueDate" | "revokeDueDate" | "dueDateReceipt" | "dueDateHistory">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
@@ -149,6 +149,8 @@ export class CrmController {
   maintenanceQuery(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().query(who, body)); }
   @Post(CRM_HTTP.maintenanceOptions.path) @HttpCode(200)
   maintenanceOptions(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().options(who, body)); }
+  @Post(CRM_HTTP.maintenanceOutreachOptions.path) @HttpCode(200)
+  maintenanceOutreachOptions(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().outreachOptions(who, body)); }
   @Post(CRM_HTTP.maintenanceRead.path) @HttpCode(200)
   maintenanceRead(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().read(who, CRM_HTTP.maintenanceRead.params.parse(params).recipeId, body)); }
   @Post(CRM_HTTP.maintenancePreview.path) @HttpCode(200)

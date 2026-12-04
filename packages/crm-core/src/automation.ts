@@ -25,6 +25,7 @@ import { createMysqlCrmCustomerTaskExecution } from "./customer-task-mysql";
 import { CrmCustomerTaskService } from "./customer-task-service";
 import { CrmCustomerReceiptSchema } from "./customer-contracts";
 import { createCrmMaintenanceAutomation } from "./maintenance-automation";
+import type { CrmOutreachChannel } from "./outreach-delivery-service";
 
 export { CrmAutomationRulesService } from "./automation-rule-service";
 export { CrmAutomationExecutionService } from "./automation-execution-service";
@@ -53,6 +54,7 @@ export function createCrmAutomation<Tx extends PlatformCoreTransaction>(input: {
   /** 由宿主唯一公共Runtime提供；未接入时仅保存草稿，禁止发布，不回放旧客户。 */
   handoff?: () => AutomationEventHandoff<Tx>;
   workerState?: () => "disabled" | "stopped" | "running";
+  channel?: CrmOutreachChannel<Tx>; outreachWorkerState?: () => "disabled" | "stopped" | "running";
 }, clock: () => Date = () => new Date()) {
   const events = createCrmEvents(input.manifest), actions = createCrmAutomationActions(input.manifest);
   const authority = createCrmAutomationAuthority(input);

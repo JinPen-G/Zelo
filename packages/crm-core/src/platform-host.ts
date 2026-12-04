@@ -190,7 +190,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
   const automation = input.automationManifest ? createCrmAutomation({ ...input, principals, access,
-    manifest: input.automationManifest, handoff: input.automationHandoff, workerState: input.automationWorkerState }) : undefined;
+    manifest: input.automationManifest, handoff: input.automationHandoff, workerState: input.automationWorkerState, channel: input.outreachChannel }) : undefined;
   const reminderGeneration = createMysqlCrmTaskReminderGeneration({ database: input.database,
     authorize: async (tx, member, kind) => {
       const validate = async () => {

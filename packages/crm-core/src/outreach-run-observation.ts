@@ -26,5 +26,5 @@ export async function assertCrmOutreachRunDispatch(tx: CoreHostSqlTransaction, t
     throw new CrmError("state_conflict", "原持续委托已暂停、停止、过期或不再允许当前步骤派发");
   if ("leadId" in run) {
     if (run.source) throw new CrmError("denied", "当前线索序列未提供公共规则来源");
-  } else await assertCrmOutreachRuleDispatch(tx, tenantId, run);
+  } else await assertCrmOutreachRuleDispatch(tx, tenantId, run, at);
 }
