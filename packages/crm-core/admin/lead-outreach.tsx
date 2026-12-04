@@ -8,10 +8,14 @@ import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, L
   RecordDetailLayout, RecordDetailStack, RecordFacts, SaveButton, Select, Table } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CrmIdSchema, CrmLeadOutreachOptionsSchema, CrmLeadOutreachPageSchema, CrmLeadOutreachDetailSchema,
   PrepareCrmLeadOutreachSchema, DecideCrmLeadOutreachSchema, type CrmLeadOutreachQuery } from "@rental-os/crm-core/contracts";
-import { useLeadOutreachOperation, LeadOperationNotice } from "./lead-operation";
+import { CrmOutreachDispatchOptionsSchema, CrmOutreachDeliveryLookupSchema, DispatchCrmLeadOutreachSchema } from "@rental-os/crm-core/contracts";
+import type { z } from "zod";
+import { useLeadOutreachOperation, useLeadOutreachDeliveryOperation, LeadOperationNotice } from "./lead-operation";
 
 const required = [{ resource: "lead", action: "read" }, { resource: "lead-contact-point", action: "read" }, { resource: "outreach", action: "read" }];
 const states = { pending_approval: ["待审核", "Awaiting review"], approved: ["已批准", "Approved"], cancelled: ["已取消", "Cancelled"] } as const;
+const deliveryStates = { dispatch_fenced: ["派发围栏已提交，结果待核", "Dispatch committed; result needs review"], accepted: ["SMTP已受理，送达未确认", "SMTP accepted; delivery is unconfirmed"],
+  not_accepted: ["SMTP确定未受理", "SMTP did not accept the message"], unknown: ["原运输结果未知，只能核对", "Original transport result unknown; review only"] } as const;
 const reasons = { eligible: ["当前联系资格有效", "Current contact eligibility is valid"], expired: ["原意图已过期", "The original intent expired"],
   lead_changed: ["线索状态或修订已变化", "Lead state or revision changed"], identity_unverified: ["线索身份尚未核定", "Lead identity is unresolved"],
   point_changed: ["联系方式已变化", "Contact point changed"], contact_not_allowed: ["当前联系依据不允许触达", "Current contact basis does not allow outreach"],
@@ -56,7 +60,7 @@ function LeadOutreachList({ leadId }: { leadId: string }) {
   ]}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
     <LeadOperationNotice operation={operation} />
-    <Alert type="info" title={text("准备和批准只记录原意图，线索派发尚未装配", "Preparation and approval record the intent; lead dispatch is unavailable")} />
+    <Alert type="info" title={text("准备和批准记录原意图；派发另核当前通道、联系资格与共享频控", "Preparation and approval record the intent; dispatch checks current channel, eligibility and shared limits")} />
     {operation.confirmed && <RecordDetailStack>
       <Button onClick={() => navigate(operation.confirmed!.intentId)}>{text("查看原意图", "View original intent")}</Button>
       <ActionButton label={text("重新读取", "Reload")} onAction={reload} disabled={operation.busy} />
@@ -103,11 +107,23 @@ function LeadOutreachList({ leadId }: { leadId: string }) {
 function LeadOutreachDetail({ leadId, intentId }: { leadId: string; intentId: string }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), text = useText(), { locale } = useLocale(), can = useAccess();
   const operation = useLeadOutreachOperation(leadId, intentId), [form] = Form.useForm<{ reason: string }>();
-  const base = `/leads/${encodeURIComponent(leadId)}/outreach/${encodeURIComponent(intentId)}`, enabled = !operation.locked && can("read");
+  const deliveryOperation = useLeadOutreachDeliveryOperation(leadId, intentId);
+  const busy = operation.busy || deliveryOperation.busy;
+  const base = `/leads/${encodeURIComponent(leadId)}/outreach/${encodeURIComponent(intentId)}`, enabled = !operation.locked && !deliveryOperation.locked && can("read");
   const query = useQuery({ queryKey: [...queryKey, "lead-outreach-detail", leadId, intentId], enabled, retry: false, gcTime: 0,
     refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const value = CrmLeadOutreachDetailSchema.parse(await request(base, { signal }));
-      if (value.intent.id !== intentId || value.intent.snapshot.leadId !== leadId) throw Error("CRM original lead outreach relation mismatch"); return value;
+      if (value.intent.id !== intentId || value.intent.snapshot.leadId !== leadId) throw Error("CRM original lead outreach relation mismatch");
+      let dispatchOptions: z.infer<typeof CrmOutreachDispatchOptionsSchema> | undefined;
+      let delivery: z.infer<typeof CrmOutreachDeliveryLookupSchema>["delivery"] | undefined;
+      if (value.dispatchRecordsAvailable) {
+        const [options, result] = await Promise.all([
+          request(`/leads/${encodeURIComponent(leadId)}/outreach-dispatch/options`, { signal }), request(`${base}/delivery`, { signal })
+        ]);
+        dispatchOptions = CrmOutreachDispatchOptionsSchema.parse(options); delivery = CrmOutreachDeliveryLookupSchema.parse(result).delivery;
+        if (delivery && (delivery.intentId !== intentId || delivery.state !== value.dispatch)) throw Error("CRM original dispatch changed; reload current facts");
+      }
+      return { ...value, dispatchOptions, delivery };
     } });
   const ready = enabled && query.isSuccess && !query.error && !query.isFetching;
   const decide = (action: "approve" | "cancel", reason: string) => {
@@ -116,22 +132,26 @@ function LeadOutreachDetail({ leadId, intentId }: { leadId: string; intentId: st
       operationId, expectedRevision: query.data!.intent.revision, contentHash: query.data!.intent.contentHash, reason }));
   };
   const mayApprove = ready && query.data?.eligibility === "eligible" && query.data.intent.state === "pending_approval" && can("approve");
+  const maySend = ready && query.data?.eligibility === "eligible" && query.data.intent.state === "approved" && query.data.dispatch === "not_dispatched"
+    && query.data.dispatchOptions?.dispatchAvailable && !query.data.dispatchOptions.controls.settings.paused && can("send");
   const editor = useCoreForm({ form, permissions: [...required, { resource: "outreach", action: "approve" }], disabled: !mayApprove,
     onSave: values => decide("approve", values.reason) });
   const reload = async () => {
-    if (operation.journal.pending || operation.journal.blocked) throw Error("CRM original lead outreach result remains unresolved");
+    if (operation.journal.pending || operation.journal.blocked || deliveryOperation.journal.pending || deliveryOperation.journal.blocked)
+      throw Error("CRM original lead outreach result remains unresolved");
     const result = await query.refetch(); if (result.error || !result.data) throw result.error ?? Error("CRM lead outreach read failed");
-    operation.resetConfirmed(); form.resetFields(); editor.markClean(); return result.data;
+    operation.resetConfirmed(); deliveryOperation.resetConfirmed(); form.resetFields(); editor.markClean(); return result.data;
   };
   const back = { coreId: CRM_CORE_ID, pageId: "lead-outreach", params: { leadId } };
   return <RecordDetailLayout title={text("线索触达意图", "Lead outreach intent")} header={<></>} onBack={() => host.navigate(resolveCorePageLocation(host.pages, back))}>
-    <Form form={form} layout="vertical" disabled={!ready || operation.busy} {...editor.formProps}><CorePage actions={[
+    <Form form={form} layout="vertical" disabled={!ready || busy} {...editor.formProps}><CorePage actions={[
       { id: "back", kind: "navigate", slot: "navigation", label: text("线索触达", "Lead outreach"), to: back }
     ]}>
-      <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={editor.busy || operation.busy} />
+      <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending || deliveryOperation.journal.pending)} busy={editor.busy || busy} />
       <LeadOperationNotice operation={operation} />
-      <Alert type="info" title={text("审核不表示已发送；线索派发尚未装配", "Review does not mean sent; lead dispatch is unavailable")} />
-      {operation.confirmed && <ActionButton label={text("读取当前原意图", "Read current intent")} onAction={reload} disabled={operation.busy} />}
+      <LeadOperationNotice operation={deliveryOperation} />
+      <Alert type="info" title={text("批准只记录审核，SMTP受理也不表示送达；未知结果只能核原派发", "Approval records review; SMTP acceptance is not delivery. Reconcile unknown results using the original dispatch")} />
+      {(operation.confirmed || deliveryOperation.confirmed) && <ActionButton label={text("读取当前原意图与派发", "Read current intent and dispatch")} onAction={reload} disabled={busy} />}
       {enabled && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={reload}>
         {ready && query.data && <>
           <RecordFacts items={[
@@ -145,12 +165,35 @@ function LeadOutreachDetail({ leadId, intentId }: { leadId: string; intentId: st
             ...(query.data.intent.approval ? [{ key: "approval", label: text("原批准原因", "Original approval reason"), value: query.data.intent.approval.reason }] : []),
             ...(query.data.intent.cancellation ? [{ key: "cancelled", label: text("原取消原因", "Original cancellation reason"), value: query.data.intent.cancellation.reason }] : [])
           ]} />
-          {query.data.intent.state !== "cancelled" && (can("approve") || can("cancel")) && <FormSection title={text("原意图处理", "Review original intent")}>
+          {query.data.dispatchOptions && <RecordFacts items={[
+            { key: "channel", label: text("当前通道", "Current channel"), value: query.data.dispatchOptions.channel === "configured" ? text("SMTP已配置", "SMTP configured") : text("不可用", "Unavailable") },
+            { key: "paused", label: text("租户触达", "Tenant outreach"), value: query.data.dispatchOptions.controls.settings.paused ? text("已总停发", "Paused") : text("未暂停，仍核频控", "Not paused; limits still apply") },
+            { key: "timezone", label: text("CRM时区", "CRM time zone"), value: query.data.dispatchOptions.timeZone },
+            { key: "tenantLimit", label: text("租户24小时上限", "Tenant 24-hour limit"), value: query.data.dispatchOptions.controls.settings.tenant24HourLimit },
+            { key: "destinationLimit", label: text("同地址/目的24小时上限", "Address/purpose 24-hour limit"), value: query.data.dispatchOptions.controls.settings.destination24HourLimit }
+          ]} />}
+          {query.data.delivery && <RecordFacts items={[
+            { key: "dispatchState", label: text("原派发结果", "Original dispatch result"), value: text(deliveryStates[query.data.delivery.state][0], deliveryStates[query.data.delivery.state][1]) },
+            { key: "message", label: text("原邮件标识", "Original message identifier"), value: query.data.delivery.messageId },
+            { key: "fencedAt", label: text("围栏提交时间", "Dispatch committed at"), value: new Date(query.data.delivery.fencedAt).toLocaleString(locale, { hour12: false }) }
+          ]} />}
+          {query.data.delivery?.recovery === "manual_review" && <Alert type="warning" title={text("保留原派发等待可信证据，不换键或通道重发", "Keep the original dispatch for trusted evidence; do not resend with a new key or channel")} />}
+          {!query.data.dispatchRecordsAvailable && <Alert type="info" title={text("当前绑定尚未提供线索派发记录", "The current binding does not provide lead dispatch records")} />}
+          {query.data.intent.state !== "cancelled" && (can("approve") || can("cancel") || can("send")) && <FormSection title={text("原意图处理", "Review original intent")}>
             <Form.Item name="reason" label={text("处理原因", "Reason")} rules={[{ required: true, whitespace: true, max: 240 }]}><Input.TextArea maxLength={240} /></Form.Item>
-            <RecordDetailStack>{can("approve") && <SaveButton form={form} onSave={editor.submit} label={text("批准固定内容", "Approve fixed content")} disabled={!mayApprove || operation.busy} />}
-              {can("cancel") && <ConfirmAction tone="danger" label={text("取消原意图", "Cancel original intent")} disabled={!ready || operation.busy || !["not_dispatched", "not_accepted"].includes(query.data.dispatch)}
+            <RecordDetailStack>{can("approve") && <SaveButton form={form} onSave={editor.submit} label={text("批准固定内容", "Approve fixed content")} disabled={!mayApprove || busy} />}
+              {can("cancel") && <ConfirmAction tone="danger" label={text("取消原意图", "Cancel original intent")} disabled={!ready || busy || !["not_dispatched", "not_accepted"].includes(query.data.dispatch)}
                 prompt={text("取消这次尚未派发的固定线索触达？", "Cancel this fixed, undispatched lead outreach?")}
-                onConfirm={async () => { const values = await form.validateFields(); return decide("cancel", values.reason); }} />}</RecordDetailStack>
+                onConfirm={async () => { const values = await form.validateFields(); return decide("cancel", values.reason); }} />}
+              {can("send") && <ConfirmAction label={text("派发固定内容", "Dispatch fixed content")} disabled={!maySend || busy}
+                prompt={text("按原批准内容派发？发送前再核当前资格和共享频控，受理后不能承诺撤回。", "Dispatch the approved content? Current eligibility and shared limits are checked again; an accepted message cannot be promised withdrawn.")}
+                onConfirm={async () => {
+                  if (!maySend || !query.data?.dispatchOptions) throw Error("CRM lead dispatch needs current approved content, channel and controls");
+                  const values = await form.validateFields();
+                  return deliveryOperation.dispatch(`${base}/dispatch`, "dispatch_requested", operationId => DispatchCrmLeadOutreachSchema.parse({ operationId,
+                    expectedRevision: query.data!.intent.revision, contentHash: query.data!.intent.contentHash,
+                    expectedControlsRevision: query.data!.dispatchOptions!.controls.revision, reason: values.reason }));
+                }} />}</RecordDetailStack>
           </FormSection>}
         </>}
       </QueryState>}

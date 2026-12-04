@@ -30,8 +30,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       throw new CrmError("denied", "待办方案只用于明确的线索状态或归属变更");
     if (request.recordHandoff && (request.action !== "read" || request.purpose !== "business" || !request.activity))
       throw new CrmError("denied", "原记录交接必须使用明确的源活动读取授权");
-    if (request.outreach && (request.action !== "read" || !["read", "prepare", "approve", "cancel"].includes(request.outreach.action)
-      || request.purpose === "original_receipt" && request.outreach.action !== "read"))
+    if (request.outreach && (request.action !== "read" || !["read", "prepare", "approve", "cancel", "delivery_read", "send"].includes(request.outreach.action)
+      || request.purpose === "original_receipt" && !["read", "delivery_read"].includes(request.outreach.action)))
       throw new CrmError("denied", "线索触达未使用明确的原动作与读取用途");
     if (request.task && (!["read", "create", "update", "process"].includes(request.task.action) || request.action !== "read"
       || request.purpose === "original_receipt" && request.task.action !== "read")
@@ -60,6 +60,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
           && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.26" })),
         leadArchivesAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" })),
         leadOutreachAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.2.0" })),
+        leadOutreachDeliveryAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.3.0" })),
         archiveTenant: readTenant && explicit(user, "archive-tenant"),
         readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read"),
         leadRecordActivities: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" })
@@ -76,7 +77,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         || request.contactPoint.wideDenial && !user.permissions.includes("crm:lead-contact-point:scope-denial"))) return false;
       if (request.contactPath && !hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")) return false;
       if (request.outreach && (!hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")
-        || !["read", request.outreach.action].every(action => user.permissions.includes(`crm:outreach:${action}`)))) return false;
+        || !["read", request.outreach.action === "delivery_read" ? "read" : request.outreach.action].every(action => user.permissions.includes(`crm:outreach:${action}`)))) return false;
       if (request.task && !["read", request.task.action, ...(request.task.action === "create" ? ["process"] : [])]
         .every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
       if (request.taskDisposition && !["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
@@ -112,7 +113,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         || again && (!binding || binding.bindingId !== current.bindingId || binding.revision !== current.revision || binding.dataVersion !== current.dataVersion))
         throw new CrmError("denied", "当前 CRM 绑定尚未提供线索数据或已经变化");
       binding = current;
-      if (request.outreach && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.2.0" }))
+      if (request.outreach && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE,
+        minInclusive: ["delivery_read", "send"].includes(request.outreach.action) ? "0.3.0" : "0.2.0" }))
         throw new CrmError("denied", "当前绑定尚未提供线索触达主关联");
       if (request.recordHandoff && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" }))
         throw new CrmError("denied", "当前绑定尚未提供记录交接");

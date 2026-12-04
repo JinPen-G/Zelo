@@ -26,13 +26,13 @@ export const CrmLeadOutreachOptionsSchema = z.object({
   leadName: CrmLeadSchema.shape.name, leadRevision: CrmRevisionSchema,
   preparation: z.enum(["available", "lead_inactive", "identity_unverified"]),
   points: z.array(z.object({ id: CrmIdSchema, revision: CrmRevisionSchema, value: z.string().min(1).max(254) }).strict()).max(100),
-  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.literal("unavailable")
+  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional()
 }).strict();
-export const CrmLeadOutreachPageSchema = CrmOutreachPageSchema.extend({ delivery: z.literal("unavailable") }).strict();
+export const CrmLeadOutreachPageSchema = CrmOutreachPageSchema;
 export const CrmLeadOutreachDetailSchema = CrmOutreachDetailSchema.omit({ intent: true, customerName: true,
   dispatchRecordsAvailable: true, feedbackRecordsAvailable: true, pendingFeedbackRecordsAvailable: true }).extend({
   intent: CrmLeadOutreachIntentSchema, leadName: CrmLeadSchema.shape.name,
-  eligibility: CrmLeadOutreachReasonSchema, delivery: z.literal("unavailable")
+  eligibility: CrmLeadOutreachReasonSchema, delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmLeadOutreachReceiptSchema = CrmOutreachReceiptSchema.omit({ customerId: true, contactId: true })
   .extend({ leadId: CrmIdSchema }).strict();

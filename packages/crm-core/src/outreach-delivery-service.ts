@@ -1,10 +1,10 @@
 /** 唯一CRM外发围栏：短事务占用频控并保存原键，提交后运输；重入只读原结果，不重发。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ServiceUnavailableException } from "@nestjs/common";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmError, CrmIdSchema } from "./contracts";
 import { crmOutreachEligibility, type CrmOutreachAccess, type CrmOutreachScope, type CrmOutreachStore } from "./outreach-service";
 import { CrmOutreachRelationSchema, type CrmOutreachSnapshot } from "./outreach-contracts";
+import { dispatchCrmOutreachOnce, type CrmOutreachTransportSnapshot } from "./outreach-dispatch";
 import { SaveCrmOutreachControlsSchema, CrmOutreachControlsSchema, CrmOutreachControlsViewSchema, CrmOutreachControlsReceiptSchema,
   CrmOutreachControlsReceiptLookupSchema, CrmOutreachDispatchOptionsSchema, DispatchCrmOutreachSchema,
   CrmOutreachDeliverySchema, CrmOutreachDeliveryReceiptSchema, CrmOutreachDeliveryReceiptLookupSchema,
@@ -18,11 +18,11 @@ export type CrmOutreachDeliveryRequest = { principal: CorePrincipal; purpose: "b
 export interface CrmPreparedOutreachChannel<Tx> {
   readonly reference: CrmOutreachChannelReference;
   assertCurrent(tx: Tx): Promise<void>;
-  send(input: { snapshot: CrmOutreachSnapshot; messageId: string }): Promise<"accepted" | "not_accepted" | "unknown">;
+  send(input: { snapshot: CrmOutreachTransportSnapshot; messageId: string }): Promise<"accepted" | "not_accepted" | "unknown">;
 }
 export interface CrmOutreachChannel<Tx> {
   status(tenantId: string): Promise<"configured" | "unavailable">;
-  prepare(tenantId: string, snapshot: CrmOutreachSnapshot): Promise<CrmPreparedOutreachChannel<Tx> | undefined>;
+  prepare(tenantId: string, snapshot: CrmOutreachTransportSnapshot): Promise<CrmPreparedOutreachChannel<Tx> | undefined>;
 }
 export interface CrmStoredOutreachDeliveryReceipt { actorId: string; fingerprint: string; result: CrmOutreachDeliveryReceipt }
 export interface CrmStoredOutreachControlsReceipt { actorId: string; fingerprint: string; result: CrmOutreachControlsReceipt }
@@ -56,7 +56,7 @@ export function crmOutreachQuietTime(at: Date, timeZone: string, hours: CrmOutre
   return hours.startMinute < hours.endMinute ? minute >= hours.startMinute && minute < hours.endMinute
     : minute >= hours.startMinute || minute < hours.endMinute;
 }
-const summary = (value: CrmOutreachDelivery) => CrmOutreachDeliverySummarySchema.parse({ intentId: value.intentId, operationId: value.operationId,
+export const crmOutreachDeliverySummary = (value: Pick<CrmOutreachDelivery, "intentId" | "operationId" | "messageId" | "fencedAt" | "state" | "finishedAt" | "evidence">) => CrmOutreachDeliverySummarySchema.parse({ intentId: value.intentId, operationId: value.operationId,
   messageId: value.messageId, fencedAt: value.fencedAt, state: value.state, finishedAt: value.finishedAt, evidence: value.evidence,
   recovery: value.state === "dispatch_fenced" || value.state === "unknown" ? "manual_review" : "none", deliveryConfirmed: false });
 
@@ -111,25 +111,24 @@ export class CrmOutreachDeliveryService<Tx> {
     const scope = this.scope(customerId, input); CrmIdSchema.parse(intentId);
     return this.run({ principal, scope, action: "delivery_read", purpose: "original_receipt" }, async store => {
       await store.outreach.context(); if (!await store.outreach.intent(intentId)) throw new CrmError("not_found", "原触达意图不在当前本人范围");
-      const value = await store.delivery(intentId); return CrmOutreachDeliveryLookupSchema.parse({ delivery: value ? summary(value) : null });
+      const value = await store.delivery(intentId); return CrmOutreachDeliveryLookupSchema.parse({ delivery: value ? crmOutreachDeliverySummary(value) : null });
     });
   }
   async dispatch(principal: CorePrincipal, customerId: string, intentId: string, input: unknown) {
     const command = DispatchCrmOutreachSchema.parse(input), scope = this.scope(customerId, command.contactId ? { contactId: command.contactId } : {}); CrmIdSchema.parse(intentId);
     const request = { principal, scope, action: "send", purpose: "business" } as const;
     const fingerprint = requestFingerprint([principal.tenantId, principal.subjectId, "outreach.dispatch", scope, intentId, command]);
-    const first = await this.run(request, async (store, access) => {
+    return dispatchCrmOutreachOnce<Tx, CrmOutreachDelivery, CrmOutreachDeliveryReceipt>({ tenantId: principal.tenantId, channel: this.channel,
+      now: () => this.now(), complete: (value, outcome, at) => this.execution.complete(value, outcome, at),
+      preflight: () => this.run(request, async (store, access) => {
       await store.outreach.context(); const original = await this.previous(store, access, scope, command.operationId, fingerprint);
       if (original) return { original };
       const intent = await store.outreach.intent(intentId);
       if (!intent) throw new CrmError("not_found", "原意图不在当前本人关系");
       if (await store.delivery(intentId)) throw new CrmError("state_conflict", "原意图已有派发围栏，只能核对原结果");
       return { snapshot: intent.snapshot };
-    });
-    if (first.original) return first.original;
-    const prepared = await this.channel?.prepare(principal.tenantId, first.snapshot!);
-    if (!prepared) throw new ServiceUnavailableException("当前CRM没有可用的真实触达通道");
-    const pending = await this.run(request, async (store, access) => {
+      }),
+      fence: prepared => this.run(request, async (store, access) => {
       const context = await store.outreach.context(), original = await this.previous(store, access, scope, command.operationId, fingerprint);
       if (original) return { original };
       const intent = await store.outreach.intent(intentId), controls = await store.controls(), now = this.now();
@@ -153,14 +152,8 @@ export class CrmOutreachDeliveryService<Tx> {
       if (await crmOutreachEligibility(store.outreach, await store.outreach.context(), intent, this.now()) !== "eligible")
         throw new CrmError("state_conflict", "派发围栏提交前的联系资格已变化");
       return { value, snapshot: intent.snapshot, result };
-    }, prepared);
-    if (pending.original) return pending.original;
-    // 数据库提交失应答会在上一步抛出，不会进入运输；原围栏保留待人工核对，绝不从新键补投。
-    let outcome: "accepted" | "not_accepted" | "unknown";
-    try { outcome = await prepared.send({ snapshot: pending.snapshot!, messageId: pending.value!.messageId }); }
-    catch { outcome = "unknown"; }
-    await this.execution.complete(pending.value!, outcome, this.now().toISOString());
-    return pending.result!;
+      }, prepared)
+    });
   }
   receipt(principal: CorePrincipal, customerId: string, operationId: string, input: unknown) {
     const scope = this.scope(customerId, input); CrmIdSchema.parse(operationId);

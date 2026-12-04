@@ -5,7 +5,9 @@ import { freezeSmtpNetworkPolicy, smtpConnection, normalizeEmail, mimeMessage, r
   type StaticSmtpNetworkPolicy } from "@rental-os/platform-server/integration-smtp";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { ServiceUnavailableException } from "@nestjs/common";
+import { z } from "zod";
 import { CrmOutreachSnapshotSchema } from "./outreach-contracts";
+import { CrmLeadOutreachSnapshotSchema } from "./lead-outreach-contracts";
 import type { CrmOutreachChannel } from "./outreach-delivery-service";
 
 export function createCrmSmtpOutreachChannel<Tx extends CoreHostSqlTransaction>(input: {
@@ -22,7 +24,7 @@ export function createCrmSmtpOutreachChannel<Tx extends CoreHostSqlTransaction>(
       smtpConnection(config!.settings, config!.credentials); return "configured";
     },
     async prepare(tenantId, inputSnapshot) {
-      const snapshot = CrmOutreachSnapshotSchema.parse(inputSnapshot), read = await current(tenantId);
+      const snapshot = z.union([CrmOutreachSnapshotSchema, CrmLeadOutreachSnapshotSchema]).parse(inputSnapshot), read = await current(tenantId);
       if (!eligible(read)) return undefined;
       const config = structuredClone(read!), account = smtpConnection(config.settings, config.credentials);
       // 公开运输会标准化地址；必须与原批准收件人相同，不能在批准后暗中改写大小写或投向另一个邮箱。

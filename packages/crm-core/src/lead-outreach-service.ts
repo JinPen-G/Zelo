@@ -18,6 +18,7 @@ export interface CrmLeadOutreachAccess { tenantId: string; userId: string }
 export interface CrmLeadOutreachPoint { point: CrmLeadContactPoint; normalized: string; destinationKey: string }
 export interface CrmStoredLeadOutreachReceipt { actorId: string; fingerprint: string; result: CrmLeadOutreachReceipt }
 export interface CrmLeadOutreachStore {
+  readonly deliveryRecordsAvailable?: boolean;
   lead(): Promise<CrmLead>;
   points(): Promise<CrmLeadOutreachPoint[]>;
   point(id: string): Promise<CrmLeadOutreachPoint | undefined>;
@@ -47,14 +48,15 @@ export async function crmLeadOutreachEligibility(store: CrmLeadOutreachStore, le
 }
 
 export class CrmLeadOutreachService {
-  constructor(private readonly execution: CrmLeadOutreachExecution, private readonly clock: () => Date = () => new Date(), private readonly id: () => string = randomUUID) {}
+  constructor(private readonly execution: CrmLeadOutreachExecution, private readonly clock: () => Date = () => new Date(), private readonly id: () => string = randomUUID,
+    private readonly deliveryConfigured: () => boolean = () => false) {}
   options(principal: CorePrincipal, leadId: string) {
     return this.run(principal, leadId, "read", async store => {
       const lead = await store.lead();
       return CrmLeadOutreachOptionsSchema.parse({ leadName: lead.name, leadRevision: lead.revision,
         preparation: lead.archived || !["new", "following"].includes(lead.state) ? "lead_inactive" : lead.kind === "unknown" ? "identity_unverified" : "available",
         points: (await store.points()).filter(value => !value.point.retiredAt).map(({ point }) => ({ id: point.id, revision: point.revision, value: point.value })),
-        channel: "email", mode: "per_message_review", delivery: "unavailable" });
+        channel: "email", mode: "per_message_review", delivery: this.delivery(store), dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable) });
     });
   }
   query(principal: CorePrincipal, leadId: string, input: unknown) {
@@ -63,7 +65,7 @@ export class CrmLeadOutreachService {
       await store.lead(); const values = await store.list(query), page = values.slice(0, query.limit), last = page.at(-1);
       return CrmLeadOutreachPageSchema.parse({ rows: page.map(value => CrmOutreachSummarySchema.parse({ id: value.id, state: value.state,
         revision: value.revision, subject: value.snapshot.message.subject, purpose: value.snapshot.purpose, createdAt: value.createdAt, expiresAt: value.snapshot.expiresAt })),
-        next: values.length > query.limit && last ? { id: last.id, createdAt: last.createdAt } : null, delivery: "unavailable" });
+        next: values.length > query.limit && last ? { id: last.id, createdAt: last.createdAt } : null, delivery: this.delivery(store) });
     });
   }
   read(principal: CorePrincipal, leadId: string, id: string) {
@@ -71,7 +73,8 @@ export class CrmLeadOutreachService {
     return this.run(principal, leadId, "read", async store => {
       const lead = await store.lead(), intent = await this.requireIntent(store, id);
       return CrmLeadOutreachDetailSchema.parse({ leadName: lead.name, intent,
-        eligibility: await crmLeadOutreachEligibility(store, lead, intent, this.now()), delivery: "unavailable", dispatch: await store.deliveryState(id) });
+        eligibility: await crmLeadOutreachEligibility(store, lead, intent, this.now()), delivery: this.delivery(store),
+        dispatchRecordsAvailable: Boolean(store.deliveryRecordsAvailable), dispatch: await store.deliveryState(id) });
     }, "original_receipt");
   }
   prepare(principal: CorePrincipal, leadId: string, input: unknown) {
@@ -128,6 +131,7 @@ export class CrmLeadOutreachService {
     }, "original_receipt");
   }
   private now() { const value = this.clock(); if (!Number.isFinite(value.getTime())) throw new CrmError("state_conflict", "线索触达时钟不可用"); return value; }
+  private delivery(store: CrmLeadOutreachStore) { return store.deliveryRecordsAvailable && this.deliveryConfigured() ? "configured" as const : "unavailable" as const; }
   private run<T>(principal: CorePrincipal, leadId: string, action: CrmLeadOutreachRequest["action"],
     work: (store: CrmLeadOutreachStore, access: CrmLeadOutreachAccess) => Promise<T>, purpose: CrmLeadOutreachRequest["purpose"] = "business") {
     CrmIdSchema.parse(leadId);

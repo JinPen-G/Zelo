@@ -9,6 +9,7 @@ import type { CrmLeadContactPointUnit } from "./lead-contact-point-service";
 import { crmContactDestinationKey } from "./contact-destination-mysql";
 import { CrmOutreachReceiptSchema } from "./outreach-contracts";
 import { CrmLeadOutreachIntentSchema, CrmLeadOutreachReceiptSchema, type CrmLeadOutreachIntent } from "./lead-outreach-contracts";
+import { crmLeadOutreachDeliveryColumns, decodeCrmLeadOutreachDelivery, type CrmLeadOutreachDeliveryRow } from "./outreach-dispatch-mysql";
 import type { CrmLeadOutreachRequest, CrmLeadOutreachExecution, CrmLeadOutreachStore, CrmLeadOutreachPoint } from "./lead-outreach-service";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
@@ -47,6 +48,7 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
     return { ...value, destinationKey: crmContactDestinationKey("email", value.normalized) };
   };
   const store: CrmLeadOutreachStore = {
+    deliveryRecordsAvailable: Boolean(access.leadOutreachDeliveryAvailable),
     lead: currentLead,
     async points() {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_lead_contact_points
@@ -128,9 +130,19 @@ export function createMysqlCrmLeadOutreachStore<Tx extends PlatformCoreTransacti
         operationId: result.operationId, revision: result.revision, fingerprint, state: result.action });
     },
     async deliveryState(id) {
+      if (access.leadOutreachDeliveryAvailable) {
+        const [row] = await tx.$queryRaw<CrmLeadOutreachDeliveryRow[]>(sql`SELECT ${crmLeadOutreachDeliveryColumns} FROM crm_outreach_deliveries
+          WHERE tenant_id=${tenantId} AND intent_id=${id} FOR UPDATE`);
+        if (!row) return "not_dispatched" as const;
+        const value = decodeCrmLeadOutreachDelivery(row), intent = await store.intent(id);
+        if (!intent || value.leadId !== leadId || value.ownerId !== userId || value.contentHash !== intent.contentHash
+          || row.destinationKey !== intent.snapshot.destinationKey || row.purpose !== intent.snapshot.purpose)
+          throw new CrmError("state_conflict", "原线索派发与固定意图或主关联不一致");
+        return value.state;
+      }
       const rows = await tx.$queryRaw<Array<{ intentId: string }>>`SELECT intent_id AS intentId FROM crm_outreach_deliveries
         WHERE tenant_id=${tenantId} AND intent_id=${id}`;
-      // 本切片只接意图。旧派发表要求客户主关联，任何同ID派发都不能被当作线索已发送证明。
+      // 旧绑定没有线索派发列，任何同ID的客户派发不能被当作线索发送证明。
       if (rows.length) throw new CrmError("state_conflict", "原线索派发事实尚不可核定，请保留原键等待正式派发接点");
       return "not_dispatched" as const;
     }
@@ -151,9 +163,21 @@ export function createCrmLeadOutreachExecution(leads: CrmLeadExecution): CrmLead
   }) };
 }
 
-/** 原父行锁由调用方持有。新数据才观察线索列，任何未处理意图或未核派发都阻止丢失主关联。 */
-export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction, tenantId: string, leadId: string) {
-  const [row] = await tx.$queryRaw<Array<{ pending: boolean | number | bigint }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
+/** 原父行锁由调用方持有；按实际绑定读取原线索派发终态，未处理意图或未决围栏阻止丢失主关联。 */
+export async function requireCrmLeadOutreachSettled(tx: PlatformCoreTransaction, tenantId: string, leadId: string, deliveryAvailable = false) {
+  const [row] = deliveryAvailable ? await tx.$queryRaw<Array<{ pending: boolean | number | bigint }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
+    LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id
+    WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (
+      d.intent_id IS NULL AND i.state IN ('pending_approval','approved')
+      OR d.intent_id IS NOT NULL AND (
+        NOT (d.lead_id <=> i.lead_id) OR d.customer_id IS NOT NULL OR d.contact_id IS NOT NULL
+        OR d.owner_id<>i.owner_id OR d.content_hash<>i.content_hash
+        OR d.state NOT IN ('accepted','not_accepted')
+        OR d.state='accepted' AND i.state<>'approved'
+        OR d.state='not_accepted' AND i.state NOT IN ('approved','cancelled')
+      )
+    )) AS pending`
+    : await tx.$queryRaw<Array<{ pending: boolean | number | bigint }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
     LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id
     WHERE i.tenant_id=${tenantId} AND i.lead_id=${leadId} AND (i.state IN ('pending_approval','approved') OR d.intent_id IS NOT NULL)) AS pending`;
   if (!row || ![true, false, 0, 1, 0n, 1n].includes(row.pending)) throw new CrmError("state_conflict", "线索触达依赖观察不完整");
