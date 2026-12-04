@@ -43,11 +43,38 @@ export const RENTAL_CATALOG_PAGES = {
     parent: "assets",
     permissions: rentalPagePermissions("asset-detail"),
   },
+  acquisitions: {
+    id: "asset-acquisitions", path: "/asset-acquisitions",
+    title: { default: "取得凭证", translations: { "en-US": "Asset acquisitions" } },
+    permissions: rentalPagePermissions("asset-acquisitions"),
+    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 1 },
+  },
+  acquisitionDetail: {
+    id: "asset-acquisition-detail", path: "/asset-acquisitions/:acquisitionId", parent: "asset-acquisitions",
+    title: { default: "取得凭证详情", translations: { "en-US": "Acquisition details" } },
+    permissions: rentalPagePermissions("asset-acquisition-detail"),
+  },
   transfers: {
     id: "asset-transfers", path: "/asset-transfers",
     title: { default: "车辆调拨", translations: { "en-US": "Asset transfers" } },
     permissions: rentalPagePermissions("asset-transfers"),
     menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 2 },
+  },
+  operatingLots: {
+    id: "operating-lots", path: "/operating-lots", title: { default: "经营批次", translations: { "en-US": "Operating lots" } },
+    permissions: rentalPagePermissions("operating-lots"), menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - .5 },
+  },
+  operatingLotDetail: {
+    id: "operating-lot-detail", path: "/operating-lots/:lotId", parent: "operating-lots",
+    title: { default: "经营批次详情", translations: { "en-US": "Operating lot details" } }, permissions: rentalPagePermissions("operating-lot-detail"),
+  },
+  fixedCompositions: {
+    id: "fixed-compositions", path: "/fixed-compositions", title: { default: "固定组合", translations: { "en-US": "Fixed compositions" } },
+    permissions: rentalPagePermissions("fixed-compositions"), menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - .25 },
+  },
+  fixedCompositionDetail: {
+    id: "fixed-composition-detail", path: "/fixed-compositions/:compositionId", parent: "fixed-compositions",
+    title: { default: "固定组合详情", translations: { "en-US": "Fixed composition details" } }, permissions: rentalPagePermissions("fixed-composition-detail"),
   },
   controls: {
     id: "asset-controls", path: "/asset-controls",

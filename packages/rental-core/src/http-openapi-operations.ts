@@ -3,7 +3,14 @@ import { STAFF_UPLOAD_OBSERVATION_HTTP } from "@rental-os/shared";
 import { RENTAL_EXCHANGE_INSPECTION_OPERATIONS } from "./http-openapi-rental-exchange-inspection-preparation.schemas";
 import { RENTAL_MARKETING_OPERATIONS } from "./http-openapi-marketing-schemas";
 import { RENTAL_INTEGRATION_LEDGER_HTTP_OPERATIONS } from "./http-openapi-integration-operations";
+import { RENTAL_ACQUISITION_OPERATIONS } from "./http-openapi-asset-acquisitions";
+import { RENTAL_LOT_OPERATIONS } from "./http-openapi-operating-lots";
+import { RENTAL_RECEIPT_COST_OPERATIONS } from "./http-openapi-receipt-costs";
+import { ORDER_RENT_BASIS_OPERATION, ORDER_RENT_CONFIRMATION_OPERATIONS } from "./http-openapi-order-rent-basis";
+import { RENTAL_WORK_ORDER_COST_OPERATIONS } from "./http-openapi-work-order-costs";
+import { RENTAL_COMPOSITION_OPERATIONS } from "./http-openapi-fixed-compositions";
 import { RENTAL_ASSET_PROFILE_OPERATIONS } from "./http-openapi-asset-operating-profile";
+import { RENTAL_RECEIVING_SOURCE_OPERATIONS } from "./http-openapi-asset-receiving-sources";
 import { RENTAL_ASSET_TRANSFER_OPERATIONS } from "./http-openapi-asset-transfers";
 import { RENTAL_ASSET_CONTROL_OPERATIONS } from "./http-openapi-asset-controls";
 import { ENTERPRISE_COMPONENT_SCHEMAS } from "./http-openapi-enterprise-schemas";
@@ -1479,7 +1486,15 @@ export const RENTAL_HTTP_OPERATIONS: ContractOperation[] = [
         versionId: { type: "string", maxLength: 191 }, versionLabel: { type: "string", maxLength: 64 }, recommended: booleanSchema, defaultWorkspaceName: { type: "string", maxLength: 100 } },
       ["categoryCode", "name", "recommended", "defaultWorkspaceName"], false) } }, ["structureVersion", "source", "truncated", "options"], false) },
   ...RENTAL_INTEGRATION_LEDGER_HTTP_OPERATIONS,
+  ...RENTAL_ACQUISITION_OPERATIONS,
+  ...RENTAL_LOT_OPERATIONS,
+  ...RENTAL_RECEIPT_COST_OPERATIONS,
+  ...RENTAL_WORK_ORDER_COST_OPERATIONS,
+  ORDER_RENT_BASIS_OPERATION,
+  ...ORDER_RENT_CONFIRMATION_OPERATIONS,
+  ...RENTAL_COMPOSITION_OPERATIONS,
   ...RENTAL_ASSET_PROFILE_OPERATIONS,
+  ...RENTAL_RECEIVING_SOURCE_OPERATIONS,
   ...RENTAL_ASSET_TRANSFER_OPERATIONS,
   ...RENTAL_ASSET_CONTROL_OPERATIONS
 ];
