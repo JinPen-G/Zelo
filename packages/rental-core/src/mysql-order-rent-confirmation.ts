@@ -13,7 +13,7 @@ import { confirmedRentSchema, RENTAL_REVENUE_CONFIRM, type ConfirmedRent, type C
 import { confirmedRentCash, RENT_CASH_FINANCE_READ, type OrderFundingCashSource } from "./confirmed-rent-cash";
 import { readRentCashBases } from "./mysql-rent-cash-basis";
 import { reflectCorporateCashReversals } from "./rent-cash-corporate-reversals";
-import type { CorporateRentCash } from "./corporate-rent-cash";
+import type { CorporateRentCash } from "./confirmed-rent-cash";
 export type ReadCorporateRentCash<Tx> = (tenantId: string, workspaceId: string, orderId: string, tx: Tx, order: RentalOrder) => Promise<CorporateRentCash | undefined>;
 
 import { reconcileRentCash, RENT_CASH_ENTRY_LIMIT, RENT_CASH_RECONCILE, rentCashEntrySchema,

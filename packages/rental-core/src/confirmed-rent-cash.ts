@@ -1,5 +1,4 @@
 import type { RentalOrder } from "./contracts";
-import type { CorporateCashOrigin, CorporateRentCash } from "./corporate-rent-cash";
 import type { ConfirmedRent } from "./order-rent-confirmation";
 import { apportionAssetRent } from "./order-asset-rent";
 import { hasOriginalRentalCurrency, sumMoney } from "./money";
@@ -8,6 +7,8 @@ import type { RentCashReconciliation } from "./rent-cash-reconciliation";
 export const RENT_CASH_FINANCE_READ = ["rental-os:finance:view", "rental-os:finance:reconcile"] as const;
 export const RENT_CASH_PENDING = ["cash_unverified", "original_line_unconfirmed", "mixed_or_unlinked",
   "cash_exceeds_original", "cash_allocation_conflict"] as const;
+export interface CorporateCashOrigin { kind: "corporate_allocation"; paymentId: string; allocationId: string; paymentAt: string }
+export type CorporateRentCash = { customerId: string; events: RentCashEvent[] };
 export interface RentCashEvent { id: string; action: "initiate" | "append" | "refund"; amount: number; at: string;
   origin?: CorporateCashOrigin; reversal?: { id: string; at: string } }
 export interface RentCashAsset { assetId: string; assetNo: string | null; collected: number; refunded: number; net: number; voided?: number }

@@ -17,7 +17,8 @@ import type {
   CustomerCorporateCreditPaymentReversalReceipt
 } from "./contracts";
 import { confirmedCorporateSettlement } from "./corporate-settlement-basis";
-import { corporateRentCash, type CorporateRentCash } from "./corporate-rent-cash";
+import { corporateRentCash } from "./corporate-rent-cash";
+import type { CorporateRentCash } from "./confirmed-rent-cash";
 import { readCorporateCreditLedger } from "./mysql-corporate-ledger";
 import { corporateOrderPaid, corporatePaymentReceipt, corporatePaymentReceipts, corporatePaymentReversalKey, corporateAllocationReversalKey } from "./corporate-payment-receipts";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";

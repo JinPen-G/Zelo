@@ -4,10 +4,7 @@ import { ConflictException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { assetProfileId } from "./asset-operating-profile";
 import { corporatePaymentReceipts, corporateAllocationReversalKey } from "./corporate-payment-receipts";
-import type { RentCashEvent } from "./confirmed-rent-cash";
-
-export interface CorporateCashOrigin { kind: "corporate_allocation"; paymentId: string; allocationId: string; paymentAt: string }
-export type CorporateRentCash = { customerId: string; events: RentCashEvent[] };
+import type { CorporateRentCash, RentCashEvent } from "./confirmed-rent-cash";
 
 /** Caller supplies the complete, locked and authorized original account. Only
  * this order's legs leave this boundary; aggregate/legacy-unallocated money is
