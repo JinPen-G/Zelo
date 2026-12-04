@@ -11,7 +11,7 @@ import { AiTaskRepositoryError } from './task-errors';
 import type { AiTaskCreationAuthority } from './task-persistence';
 import { aiTaskHasUnsettledExecution } from './runtime/task-unresolved-effects';
 import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan } from './collaboration-policy';
-import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from './task-transactions';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary, type AiTaskTransactionReference } from './task-transactions';
 
 type Tx = Prisma.TransactionClient;
 type Bound = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
@@ -28,6 +28,11 @@ const mutation = z.object({ collaborationId: id, expectedRevision: uint }).stric
 const dispatchCommand = mutation.extend({ nodeId: z.string().min(1).max(64), taskId: id,
   planRevision: uint, holderId: key, leaseExpiresAt: z.date() }).strict();
 const dispatchPreparation = dispatchCommand.omit({ taskId: true });
+const fence = z.string().regex(/^[1-9][0-9]{0,19}$/u).refine(value => BigInt(value) < 18446744073709551615n);
+const dispatchClaim = mutation.extend({ nodeId: z.string().min(1).max(64), planRevision: uint,
+  expectedFence: fence, holderId: key, leaseExpiresAt: z.date() }).strict();
+const dispatchLease = z.object({ collaborationId: id, nodeId: z.string().min(1).max(64), taskId: id,
+  dispatchKey: key, fence, holderId: key, leaseExpiresAt: z.date(), purpose: z.enum(['new_work', 'original_only']) }).strict();
 const renewCommand = mutation.extend({ operationKey: key, creationOperationKey: key }).strict();
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
@@ -59,6 +64,7 @@ export function createPublicAiCollaborationPersistence(input: {
   clock?: () => Date;
 }) {
   const { db, authority, transactions } = input, clock = input.clock ?? (() => new Date());
+  const claims = new WeakMap<object, z.infer<typeof dispatchLease>>();
   if (!isStrictAiTaskTransactionBoundary(transactions) || typeof db?.$transaction !== 'function'
     || typeof authority?.prepareCollaborationPlanOn !== 'function'
     || typeof input.assertDataAvailable !== 'function' || typeof input.assertNodeInput !== 'function') throw unavailable();
@@ -179,7 +185,128 @@ export function createPublicAiCollaborationPersistence(input: {
     return { row, grant, node, source };
   }
 
+  async function dispatchPurpose(tx: Tx, row: Collaboration, taskId: string) {
+    const task = await tx.aiTask.findUnique({ where: { scopeId_id: { scopeId: row.scopeId, id: taskId } } });
+    if (!task || task.ownerId !== row.ownerId || task.ownerKind !== 'USER' || task.scopeKind !== 'TENANT'
+      || task.audience !== 'OPERATOR' || task.sceneCode !== template.id || task.sceneVersion !== String(template.version)) throw denied();
+    // An expired scheduler lease is never non-dispatch evidence. Only the
+    // untouched original first Run can start; every other case reads/reconciles
+    // the original Task/Run/Step under its separate recovery permission.
+    if (task.status !== 'QUEUED' || task.cancelRequestedAt) return 'original_only' as const;
+    const runs = await tx.aiRun.findMany({ where: { scopeId: row.scopeId, taskId }, take: 2 });
+    if (runs.length !== 1 || runs[0].status !== 'QUEUED' || runs[0].sequence !== 1
+      || runs[0].fencingToken.toFixed(0) !== '0' || runs[0].leaseOwnerId !== null || runs[0].leaseExpiresAt !== null
+      || await tx.aiStep.findFirst({ where: { scopeId: row.scopeId, taskId }, select: { id: true } })
+      || await tx.aiTaskExecutionCharge.findFirst({ where: { scopeId: row.scopeId, taskId }, select: { chargeId: true } }))
+      return 'original_only' as const;
+    return 'new_work' as const;
+  }
+
+  async function assertDispatchOn(tx: Tx, value: unknown, reference: AiTaskTransactionReference) {
+    // Queue/HTTP data is a locator, not custody. A claimant must obtain a fresh
+    // current-authorized receipt in this binding before entering any Native.
+    const lease = value && typeof value === 'object' ? claims.get(value) : undefined;
+    if (!lease) throw denied();
+    const row = await locked(tx, lease.collaborationId, 'read_metadata');
+    const original = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
+      scopeId: row.scopeId, collaborationId: row.id, nodeId: lease.nodeId
+    } } });
+    if (!original || original.taskId !== lease.taskId || original.dispatchKey !== lease.dispatchKey
+      || original.holderId !== lease.holderId || String(original.fence) !== lease.fence
+      || original.leaseExpiresAt.getTime() !== lease.leaseExpiresAt.getTime() || original.leaseExpiresAt <= clock()) throw conflict();
+    const taskId = reference.kind === 'task' || reference.kind === 'task_control' ? reference.taskId
+      : reference.kind === 'step' ? (await tx.aiStep.findUnique({ where: { id: reference.stepId }, select: { taskId: true } }))?.taskId
+        : reference.kind === 'invocation' ? (await tx.aiGatewayInvocation.findUnique({ where: {
+          scopeId_callId: { scopeId: row.scopeId, callId: reference.callId } }, select: { taskId: true } }))?.taskId : undefined;
+    if (taskId !== original.taskId) throw denied();
+    if (lease.purpose === 'new_work') {
+      const grant = await currentGrant(tx, row);
+      if (original.grantId !== grant.id) throw denied();
+      const plan = await planOn(tx, row), node = plan?.nodes.find(node => node.nodeId === original.nodeId);
+      if (!node || node.dispatchKey !== original.dispatchKey) throw conflict();
+      const child = await locate(tx, original.taskId, 'transition_task');
+      if (child.task.creationKey !== node.taskKey || child.task.inputHash !== original.inputHash) throw denied();
+      if (await tx.aiRun.findFirst({ where: { scopeId: row.scopeId, taskId: original.taskId,
+        leaseOwnerId: { not: lease.holderId }, NOT: { leaseOwnerId: null } }, select: { id: true } })) throw conflict();
+      await input.assertNodeInput(tx, row, node, original);
+    } else {
+      // Recovery custody does not permit ordinary model/business invocation.
+      // The original Task policy must independently admit this read/release.
+      if (reference.kind !== 'task_control' || reference.operation && !['claim_recovery_run', 'release_run'].includes(reference.operation)) throw denied();
+      await authority.actionOn(tx, original.taskId, reference.operation ?? 'read_step_terminal');
+    }
+  }
+
   return Object.freeze({
+    /** Used by the original Native participant before/after every child write;
+     * the returned lease alone is neither business permission nor a Run lease. */
+    assertDispatchOn,
+    async claimDispatch(value: unknown) {
+      const command = parse(dispatchClaim, value);
+      return transact(command.collaborationId, async tx => {
+        const row = await locked(tx, command.collaborationId, 'read_metadata');
+        const plan = await planOn(tx, row), node = plan?.nodes.find(item => item.nodeId === command.nodeId);
+        if (!node) throw conflict();
+        const original = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
+          scopeId: row.scopeId, collaborationId: row.id, nodeId: command.nodeId
+        } } });
+        if (!original || original.dispatchKey !== node.dispatchKey) throw conflict();
+        await authority.actionOn(tx, original.taskId, 'read_metadata');
+        const purpose = row.cancelRequestedAt || row.expiresAt <= clock()
+          ? 'original_only' as const : await dispatchPurpose(tx, row, original.taskId);
+        const policy = readAiCollaborationOriginalPolicy(row);
+        const now = clock(), until = command.leaseExpiresAt;
+        if (until <= now || until.getTime() - now.getTime() > policy.maxLeaseMs) throw denied();
+        let grantId = original.grantId;
+        if (purpose === 'new_work') {
+          const grant = await currentGrant(tx, row);
+          grantId = grant.id;
+          if (until > grant.expiresAt || until > row.expiresAt) throw denied();
+          await input.assertNodeInput(tx, row, node, original);
+          if (now.getTime() - original.createdAt.getTime() > policy.maxQueueMs) throw denied();
+        } else await authority.actionOn(tx, original.taskId, 'read_step_terminal');
+        const nextFence = BigInt(command.expectedFence) + 1n;
+        const receipt = (replayed: boolean) => {
+          const value = Object.freeze({ collaborationId: row.id, nodeId: node.nodeId,
+            taskId: original.taskId, dispatchKey: original.dispatchKey, fence: String(nextFence), holderId: command.holderId,
+            leaseExpiresAt: new Date(until), purpose, revision: replayed ? row.revision : row.revision + 1, replayed });
+          claims.set(value, parse(dispatchLease, { collaborationId: value.collaborationId, nodeId: value.nodeId,
+            taskId: value.taskId, dispatchKey: value.dispatchKey, fence: value.fence, holderId: value.holderId,
+            leaseExpiresAt: new Date(until), purpose }));
+          return value;
+        };
+        // Same CAS retry only reads its custody. Purpose is derived anew; it
+        // can become original_only, never revive an already started task.
+        if (original.fence === nextFence && original.holderId === command.holderId
+          && original.leaseExpiresAt.getTime() === until.getTime()) return receipt(true);
+        if (row.revision !== command.expectedRevision || row.planRevision !== command.planRevision
+          || original.fence !== BigInt(command.expectedFence)
+          || original.holderId !== command.holderId && original.leaseExpiresAt > now) throw conflict();
+        if (purpose === 'new_work') {
+          // Scope lock serializes custody admission across every root in this
+          // tenant. Expired leases do not erase a RUNNING/unknown original.
+          // Input/approval waits free their slot once their Run is released.
+          const active: Prisma.AiTaskWhereInput = { scopeId: row.scopeId, id: { not: original.taskId },
+            sceneCode: template.id, sceneVersion: String(template.version), OR: [
+              { status: { in: ['RUNNING', 'WAITING_EXTERNAL'] } },
+              { runs: { some: { leaseOwnerId: { not: null }, leaseExpiresAt: { gt: now } } } },
+              { steps: { some: { status: 'UNKNOWN' } } },
+              { collaborationDispatches: { some: { leaseExpiresAt: { gt: now }, task: { status: 'QUEUED' } } } }
+            ] };
+          const tenantActive = await tx.aiTask.count({ where: active });
+          const rootActive = await tx.aiTask.count({ where: { AND: [active, { OR: [
+            { id: row.rootTaskId }, { collaborationDispatches: { some: { scopeId: row.scopeId, collaborationId: row.id } } }
+          ] }] } });
+          if (tenantActive >= policy.maxTenantConcurrent || rootActive >= policy.maxConcurrent) throw unavailable();
+        }
+        const changed = await tx.aiCollaborationDispatch.updateMany({ where: { scopeId: row.scopeId,
+          collaborationId: row.id, nodeId: original.nodeId, fence: original.fence, holderId: original.holderId,
+          leaseExpiresAt: original.leaseExpiresAt }, data: { fence: nextFence, holderId: command.holderId, leaseExpiresAt: until, grantId } });
+        if (changed.count !== 1) throw conflict();
+        await change(tx, row, {});
+        return receipt(false);
+      });
+    },
     /** Original creation holds this root fence BEFORE inserting a child Task.
      * This is an input/association observation, never a dispatch permit. */
     async prepareDispatchOn(tx: Tx, value: unknown) {
@@ -413,6 +540,40 @@ export function createPublicAiCollaborationPersistence(input: {
       }, false);
     }
   });
+}
+
+/** Direct consumer for existing Task/Run/Step Native factories. This wrapper
+ * fences every begin/reference/revalidation, while the original principal
+ * supplies all identity and action rights. Construct anew after each claim;
+ * never retain the request authority or this wrapper in a worker queue. */
+export function bindPublicAiCollaborationDispatchAuthority(input: {
+  original: Bound;
+  collaboration: ReturnType<typeof createPublicAiCollaborationPersistence>;
+  claim: Awaited<ReturnType<ReturnType<typeof createPublicAiCollaborationPersistence>['claimDispatch']>>;
+}): Bound['transaction'] {
+  const original = input.original.transaction;
+  if (!original?.binding || typeof original.begin !== 'function' || typeof input.collaboration?.assertDispatchOn !== 'function') throw unavailable();
+  const check = input.collaboration.assertDispatchOn;
+  const claim = input.claim;
+  const transaction = Object.freeze({ binding: `${original.binding}:collaboration:${claim.dispatchKey}:${claim.fence}`,
+    async begin(tx: Tx, reference: AiTaskTransactionReference) {
+      const lease = await original.begin(tx, reference);
+      try {
+        await check(tx, claim, reference);
+        return { async verifyReference(next: AiTaskTransactionReference) {
+          await lease.verifyReference(next);
+          await check(tx, claim, next);
+        }, async revalidate() {
+          await lease.revalidate();
+          await check(tx, claim, reference);
+        }, close: () => lease.close?.() };
+      } catch (error) { lease.close?.(); throw error; }
+    }
+  });
+  // Return only the Native participant. Spreading a Bound authority would
+  // retain closures (notably measuredEffects/principalOn) captured before this
+  // fence and falsely imply that Gateway/effect entry points were fenced too.
+  return transaction;
 }
 
 /** Direct consumer of original Task creation. Host selection reads its stored,
