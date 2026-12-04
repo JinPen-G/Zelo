@@ -5,7 +5,7 @@ import { ForbiddenException } from "@nestjs/common";
 import type { CoreManifest, CorePrincipal } from "@rental-os/core-contracts";
 import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { AutomationRuleDefinitionSchema, type AutomationActionInvocation, type AutomationAuthorityRequest,
-  type AutomationActor, type AutomationObservationPurpose, type CoreAutomationActionParticipant } from "@rental-os/core-contracts/automation";
+  registerCoreAutomationActions, type AutomationActor, type AutomationObservationPurpose, type CoreAutomationActionParticipant } from "@rental-os/core-contracts/automation";
 import type { PlatformCoreAccess, PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, readAutomationExecution, readAutomationVersion, withAutomationDelegate,
@@ -24,6 +24,7 @@ import { CreateCrmCustomerTaskSchema } from "./customer-task-contracts";
 import { createMysqlCrmCustomerTaskExecution } from "./customer-task-mysql";
 import { CrmCustomerTaskService } from "./customer-task-service";
 import { CrmCustomerReceiptSchema } from "./customer-contracts";
+import { createCrmMaintenanceAutomation } from "./maintenance-automation";
 
 export { CrmAutomationRulesService } from "./automation-rule-service";
 export { CrmAutomationExecutionService } from "./automation-execution-service";
@@ -34,6 +35,8 @@ export { createCrmOutreachAutomationActions, crmOutreachAutomationDefinition } f
 export { CrmOutreachAutomationService } from "./outreach-automation-service";
 export { createCrmSegmentAutomation } from "./segment-automation";
 export { createCrmSegmentAutomationActions, crmSegmentAutomationDefinition } from "./segment-automation-definition";
+export { CrmMaintenanceService } from "./maintenance-service";
+export { createCrmMaintenanceAutomationActions, crmMaintenanceAutomationDefinition } from "./maintenance-definition";
 export const crmFirstFollowUpOperationId = (key: string) => {
   if (!/^automation:[a-f0-9]{64}$/u.test(key)) throw new ForbiddenException("自动化动作必须使用原公共actionKey");
   return `auto${createHash("sha256").update(`crm-first-follow-up:${key}`).digest("hex").slice(0, 32)}`;
@@ -50,7 +53,7 @@ export function createCrmAutomation<Tx extends PlatformCoreTransaction>(input: {
   /** 由宿主唯一公共Runtime提供；未接入时仅保存草稿，禁止发布，不回放旧客户。 */
   handoff?: () => AutomationEventHandoff<Tx>;
   workerState?: () => "disabled" | "stopped" | "running";
-}) {
+}, clock: () => Date = () => new Date()) {
   const events = createCrmEvents(input.manifest), actions = createCrmAutomationActions(input.manifest);
   const authority = createCrmAutomationAuthority(input);
   const repository = (tx: Tx, tenantId: string) => new MysqlCrmCustomerRepository(tx, tenantId, async () => { throw Error("crm_automation_customer_read_only"); });
@@ -261,14 +264,36 @@ export function createCrmAutomation<Tx extends PlatformCoreTransaction>(input: {
       }
     }
   });
-  return { cores, rules, executions, created,
+  const maintenance = createCrmMaintenanceAutomation({ ...input, eventHandoffConfigured: Boolean(input.handoff) }, {
+    async read(tx, tenantId, eventId) {
+      const original = await storedEvent(tx, tenantId, eventId); await originalCustomer(tx, original.event, original.receiptReference); return original.event;
+    }
+  }, clock);
+  const combinedActions = registerCoreAutomationActions([{ manifest: input.manifest, contribution: { coreId: CRM_CORE_ID,
+    implementationVersion: input.manifest.version, actions: [...actions.entries, ...maintenance.cores.actions.entries].map(entry => {
+      const { coreId: _core, implementationVersion: _version, permissionCodes: _permissions, ...definition } = entry; return definition;
+    }) } }]);
+  // 同一个原客户创建权威确认首次跟进和维护动作组合；宿主不跨参加者猜测事件可授权哪些动作。
+  const combined: AutomationCoreParticipants<Tx> = { ...cores, actions: combinedActions, participants: [...cores.participants, ...maintenance.cores.participants],
+    assertDefinition: (tx, user, definition) => definition.action.kind === "core" && definition.action.id === "customer.maintenance.evaluate"
+      ? maintenance.cores.assertDefinition(tx, user, definition) : cores.assertDefinition(tx, user, definition),
+    async assertExecution(tx, user, id, purpose) {
+      const row = await readAutomationExecution(tx, user.tenantId, id); if (!row) throw new ForbiddenException("CRM原执行不可读");
+      const version = await readAutomationVersion(tx, user.tenantId, row.ruleId, row.ruleVersion), definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
+      return definition.action.kind === "core" && definition.action.id === "customer.maintenance.evaluate"
+        ? maintenance.cores.assertExecution(tx, user, id, purpose) : cores.assertExecution(tx, user, id, purpose);
+    }
+  };
+  return { cores: combined, rules, executions, created, maintenance: maintenance.service,
     eventRetention: { id: "crm.first-followup", async retain(tx: Tx, tenantId: string, eventId: string) {
+      if (await maintenance.eventRetention.retain(tx, tenantId, eventId)) return true;
       if ((await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_first_followup_effects WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`).length) return true;
       return Boolean((await tx.$queryRaw<Array<{ id: string }>>`SELECT o.operation_id AS id FROM crm_automation_execution_operations o
         JOIN automation_executions e ON e.tenantId=o.tenant_id COLLATE utf8mb4_bin AND e.id=o.execution_id COLLATE utf8mb4_bin
         WHERE o.tenant_id=${tenantId} AND e.eventId=${eventId} LIMIT 1`).length);
     } },
     executionRetention: { id: "crm.first-followup", async retain(tx: Tx, tenantId: string, executionId: string) {
+      if (await maintenance.executionRetention.retain(tx, tenantId, executionId)) return true;
       const row = await readAutomationExecution(tx, tenantId, executionId);
       if ((await tx.$queryRaw<Array<{ id: string }>>`SELECT operation_id AS id FROM crm_automation_execution_operations
         WHERE tenant_id=${tenantId} AND execution_id=${executionId} LIMIT 1`).length) return true;

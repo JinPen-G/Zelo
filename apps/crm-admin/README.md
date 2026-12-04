@@ -6,9 +6,11 @@
 
 显式 `build:collaboration` / `dev:collaboration` 选择 `rental-collaboration` 模式，核同一次 Rental＋CRM 完整包和部署锁，挂载原自动化页与跨Core关联/步骤页。此模式只读进程配置、不读取环境文件；必须显式提供 `API_PROXY_TARGET` 指向[原双Core宿主](../crm-api/README.md#可选-rental-服务协作)，缺失即拒绝启动，不回落默认API端口。它不安装模型、不自动启用规则，也不把单CRM页面证据当作双Core业务通过。
 
-[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)从本人线索详情进入，提供固定正文、逐次审核、[明确派发与原运输结果](../../packages/crm-core/README.md#线索派发与共享频控)及原键核对。Core/API/Admin `0.7.0` 候选包含[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)，与客户复用原排期、列表/详情、暂停、明确继续、停止及核对正文；[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)和[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)保留原额度、待核及停止依据。所有页面沿底座正式组件和保存/确认生命周期，不另建会话或UI规范，页面贡献不表示运行包已经更新。数据升级需051迁移，旧0.6及更早读者不能直接回退；SMTP受理仍与送达分开，当前通道及Worker未配置时不能启动排期。
+[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)从本人线索详情进入，提供固定正文、逐次审核、[明确派发与原运输结果](../../packages/crm-core/README.md#线索派发与共享频控)及原键核对。Core/API/Admin `0.8.0` 候选包含[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)，与客户复用原排期、列表/详情、暂停、明确继续、停止及核对正文；[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)和[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)保留原额度、待核及停止依据。所有页面沿底座正式组件和保存/确认生命周期，不另建会话或UI规范，页面贡献不表示运行包已经更新。数据升级需052迁移，前51 SQL保持，旧0.7及更早读者不能直接回退；SMTP受理仍与送达分开，当前通道及Worker未配置时不能启动排期。
 
 [客户维护分群](../../packages/crm-core/README.md#客户维护分群)贡献 `/cores/crm/segments` 的本人列表、新建、详情、条件预览、发布/停用及当前获权成员。保存沿原表单，定时发布只在真实公共Worker运行时可用；每次提交留原操作编号，unknown只核原结果。条件变化清除旧预览，失败读取隐藏旧正文，名单与触达许可分开。页面继续复用底座正式组件、token和唯一会话，没有自建UI规范或外壳；此候选未安装。
+
+[维护触发](../../packages/crm-core/README.md#客户维护触发)贡献本人配方列表、新建、详情、七类条件预览与未来发布/停用；从客户详情进入有来源到期依据，保存、纠正、撤销和原版本历史。触发页只显示当前获权的原依据和待处理事实，不展示发送成功。所有入口复用底座CorePage/CoreList/Form/RecordFacts及真实动作生命周期，未知只恢复原操作编号；不创建UI规范、全局CSS、Shell、Auth、Router或查询缓存。候选未安装，页面验收由负责人自行进行。
 
 ## 装配入口
 

@@ -45,6 +45,7 @@ import { CrmOutreachFeedbackService } from "./outreach-feedback-service";
 import { CrmAcquisitionService } from "./acquisition-service";
 import { CrmAcquisitionDiscoveryService } from "./acquisition-discovery-service";
 import { CrmSegmentService } from "./segment-service";
+import { CrmMaintenanceService } from "./maintenance-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -81,6 +82,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     | "admission" | "admissionOptions" | "assignmentCandidates" | "assignments" | "admit" | "cancelAdmission">;
   acquisitionDiscovery?: Pick<CrmAcquisitionDiscoveryService<never>, "read" | "options" | "schedule" | "control" | "reconcile">;
   segments?: Pick<CrmSegmentService<never>, "query" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "members" | "receipt">;
+  maintenance?: Pick<CrmMaintenanceService<never>, "query" | "options" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "triggers" | "receipt"
+    | "dueDates" | "saveDueDate" | "revokeDueDate" | "dueDateReceipt" | "dueDateHistory">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -137,7 +140,49 @@ export class CrmController {
     @Inject(CrmLeadOutreachDeliveryService) private readonly leadOutreachDelivery: CrmHttpApplication["leadOutreachDelivery"] | null = null,
     @Inject(CrmLeadOutreachTemplateService) private readonly leadOutreachTemplates: CrmLeadOutreachTemplateService | null = null,
     @Inject(CrmLeadOutreachRunService) private readonly leadOutreachRuns: CrmHttpApplication["leadOutreachRuns"] | null = null,
-    @Inject(CrmSegmentService) private readonly segments: CrmHttpApplication["segments"] | null = null) {}
+    @Inject(CrmSegmentService) private readonly segments: CrmHttpApplication["segments"] | null = null,
+    @Inject(CrmMaintenanceService) private readonly maintenance: CrmHttpApplication["maintenance"] | null = null) {}
+  private maintenanceRuntime() {
+    if (!this.maintenance) throw new ServiceUnavailableException("当前宿主尚未接入CRM客户维护触发"); return this.maintenance;
+  }
+  @Post(CRM_HTTP.maintenanceQuery.path) @HttpCode(200)
+  maintenanceQuery(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().query(who, body)); }
+  @Post(CRM_HTTP.maintenanceOptions.path) @HttpCode(200)
+  maintenanceOptions(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().options(who, body)); }
+  @Post(CRM_HTTP.maintenanceRead.path) @HttpCode(200)
+  maintenanceRead(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().read(who, CRM_HTTP.maintenanceRead.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenancePreview.path) @HttpCode(200)
+  maintenancePreview(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().preview(who, body)); }
+  @Post(CRM_HTTP.maintenanceCreate.path) @HttpCode(200)
+  maintenanceCreate(@Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().create(who, body)); }
+  @Post(CRM_HTTP.maintenanceUpdate.path) @HttpCode(200)
+  maintenanceUpdate(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().update(who, CRM_HTTP.maintenanceUpdate.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenancePublish.path) @HttpCode(200)
+  maintenancePublish(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().publish(who, CRM_HTTP.maintenancePublish.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceDisable.path) @HttpCode(200)
+  maintenanceDisable(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().disable(who, CRM_HTTP.maintenanceDisable.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceTriggers.path) @HttpCode(200)
+  maintenanceTriggers(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().triggers(who, CRM_HTTP.maintenanceTriggers.params.parse(params).recipeId, body)); }
+  @Post(CRM_HTTP.maintenanceReceipt.path) @HttpCode(200)
+  maintenanceReceipt(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().receipt(who, CRM_HTTP.maintenanceReceipt.params.parse(params).operationId, body)); }
+  @Post(CRM_HTTP.maintenanceDates.path) @HttpCode(200)
+  maintenanceDates(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().dueDates(who, CRM_HTTP.maintenanceDates.params.parse(params).customerId, body)); }
+  @Post(CRM_HTTP.maintenanceDateCreate.path) @HttpCode(200)
+  maintenanceDateCreate(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().saveDueDate(who, CRM_HTTP.maintenanceDateCreate.params.parse(params).customerId, null, body)); }
+  @Post(CRM_HTTP.maintenanceDateUpdate.path) @HttpCode(200)
+  maintenanceDateUpdate(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.maintenanceDateUpdate.params.parse(params); return this.invoke(who => this.maintenanceRuntime().saveDueDate(who, value.customerId, value.dueDateId, body));
+  }
+  @Post(CRM_HTTP.maintenanceDateRevoke.path) @HttpCode(200)
+  maintenanceDateRevoke(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.maintenanceDateRevoke.params.parse(params); return this.invoke(who => this.maintenanceRuntime().revokeDueDate(who, value.customerId, value.dueDateId, body));
+  }
+  @Post(CRM_HTTP.maintenanceDateReceipt.path) @HttpCode(200)
+  maintenanceDateReceipt(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.maintenanceRuntime().dueDateReceipt(who, CRM_HTTP.maintenanceDateReceipt.params.parse(params).operationId, body)); }
+  @Post(CRM_HTTP.maintenanceDateHistory.path) @HttpCode(200)
+  maintenanceDateHistory(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.maintenanceDateHistory.params.parse(params); return this.invoke(who => this.maintenanceRuntime().dueDateHistory(who, value.customerId, value.dueDateId, body));
+  }
   private segmentRuntime() {
     if (!this.segments) throw new ServiceUnavailableException("当前宿主尚未接入CRM动态维护分群"); return this.segments;
   }
@@ -1481,7 +1526,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService, outreachDelivery?: CrmHttpApplication["outreachDelivery"], outreachTemplates?: CrmOutreachTemplateService, outreachRuns?: CrmHttpApplication["outreachRuns"], outreachRules?: CrmHttpApplication["outreachRules"], outreachFeedback?: CrmHttpApplication["outreachFeedback"], acquisition?: CrmHttpApplication["acquisition"], acquisitionDiscovery?: CrmHttpApplication["acquisitionDiscovery"], leadOutreach?: CrmLeadOutreachService, leadOutreachDelivery?: CrmHttpApplication["leadOutreachDelivery"], leadOutreachTemplates?: CrmLeadOutreachTemplateService, leadOutreachRuns?: CrmHttpApplication["leadOutreachRuns"], segments?: CrmHttpApplication["segments"]): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService, outreachDelivery?: CrmHttpApplication["outreachDelivery"], outreachTemplates?: CrmOutreachTemplateService, outreachRuns?: CrmHttpApplication["outreachRuns"], outreachRules?: CrmHttpApplication["outreachRules"], outreachFeedback?: CrmHttpApplication["outreachFeedback"], acquisition?: CrmHttpApplication["acquisition"], acquisitionDiscovery?: CrmHttpApplication["acquisitionDiscovery"], leadOutreach?: CrmLeadOutreachService, leadOutreachDelivery?: CrmHttpApplication["leadOutreachDelivery"], leadOutreachTemplates?: CrmLeadOutreachTemplateService, leadOutreachRuns?: CrmHttpApplication["leadOutreachRuns"], segments?: CrmHttpApplication["segments"], maintenance?: CrmHttpApplication["maintenance"]): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -1512,7 +1557,8 @@ export class CrmHttpModule {
       { provide: CrmOutreachFeedbackService, useValue: outreachFeedback ?? null },
       { provide: CrmAcquisitionService, useValue: acquisition ?? null },
       { provide: CrmAcquisitionDiscoveryService, useValue: acquisitionDiscovery ?? null },
-      { provide: CrmSegmentService, useValue: segments ?? null }
+      { provide: CrmSegmentService, useValue: segments ?? null },
+      { provide: CrmMaintenanceService, useValue: maintenance ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -1554,6 +1600,7 @@ export class CrmHttpModule {
       { provide: CrmAcquisitionService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.acquisition ?? null },
       { provide: CrmAcquisitionDiscoveryService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.acquisitionDiscovery ?? null },
       { provide: CrmSegmentService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.segments ?? null },
+      { provide: CrmMaintenanceService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.maintenance ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

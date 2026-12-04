@@ -165,6 +165,8 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: text("客户列表", "Customer list"), to: page("customers") }];
   if (customerId && own && !query.error) actions.push({ id: "history", kind: "navigate", label: text("客户时间线", "History"),
     permissions: permissions("read"), to: page("customer-history", customerId) });
+  if (customerId && own && !query.error) actions.push({ id: "maintenance-dates", kind: "navigate", label: text("到期依据", "Expiry bases"),
+    permissions: [...permissions("read"), { resource: "maintenance-date", action: "read" }], to: page("customer-maintenance-dates", customerId) });
   if (customerId && own && !query.error) actions.push({ id: "lead-records", kind: "navigate", label: text("线索交接记录", "Lead handoff records"),
     permissions: permissions("read"), to: page("customer-lead-records", customerId) });
   if (customerId && own && !query.error) actions.push({ id: "activities", kind: "navigate", label: text("活动记录", "Activities"),

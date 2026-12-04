@@ -111,6 +111,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   outreachAutomation?: ReturnType<typeof createCrmOutreachAutomation<Tx>>;
   segmentAutomation?: ReturnType<typeof createCrmSegmentAutomation<Tx>>;
   segments?: ReturnType<typeof createCrmSegmentAutomation<Tx>>["service"];
+  maintenance?: ReturnType<typeof createCrmAutomation<Tx>>["maintenance"];
   outreachRules?: ReturnType<typeof createCrmOutreachAutomation<Tx>>["rules"];
   automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
   automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
@@ -479,7 +480,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     manifest: input.automationManifest, workerState: input.automationWorkerState }) : undefined;
   acquisitionDiscovery = new CrmAcquisitionDiscoveryService({ database: input.database, authorization: acquisitionAuthority, acquisition,
     audit: input.audit, sources: input.acquisitionDiscoverySources, workerState: input.acquisitionDiscoveryWorkerState });
-  return { automation, outreachAutomation, segmentAutomation, segments: segmentAutomation?.service, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, leadOutreachDelivery, leadOutreachTemplates, outreachDelivery, outreachTemplates, outreachRuns, leadOutreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  return { automation, outreachAutomation, segmentAutomation, segments: segmentAutomation?.service, maintenance: automation?.maintenance, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, leadOutreachDelivery, leadOutreachTemplates, outreachDelivery, outreachTemplates, outreachRuns, leadOutreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

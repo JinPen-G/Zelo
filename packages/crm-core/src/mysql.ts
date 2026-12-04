@@ -465,13 +465,27 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (Object.values(segments[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_segment_retained",
     message: "存在原分群发布、入退组或计算收据，须保留受权读取实现" });
   if (Number(segments[0].enabled) > 0) blockers.push({ kind: "job", code: "crm_segment_enabled", message: "存在活动维护分群委托，须先停用并保留原结果" });
+  const maintenance = await reader.$queryRaw<Array<Record<string, number | bigint>>>(sql`SELECT
+    (SELECT COUNT(*) FROM crm_maintenance_recipes ${where}) AS recipes,
+    (SELECT COUNT(*) FROM crm_maintenance_recipe_versions ${where}) AS versions,
+    (SELECT COUNT(*) FROM crm_maintenance_operations ${where}) AS receipts,
+    (SELECT COUNT(*) FROM crm_maintenance_evaluations ${where}) AS evaluations,
+    (SELECT COUNT(*) FROM crm_maintenance_triggers ${where}) AS triggers,
+    (SELECT COUNT(*) FROM crm_maintenance_due_dates ${where}) AS dates,
+    (SELECT COUNT(*) FROM crm_maintenance_due_date_versions ${where}) AS dateVersions,
+    (SELECT COUNT(*) FROM crm_maintenance_due_date_operations ${where}) AS dateReceipts,
+    (SELECT COUNT(*) FROM crm_maintenance_recipes ${tenant === undefined ? sql`WHERE state='active'` : sql`WHERE tenant_id=${tenant} AND state='active'`}) AS enabled`);
+  if (maintenance.length !== 1 || Object.values(maintenance[0]).some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0)) throw new Error("CRM维护依赖读取不完整");
+  if (Object.values(maintenance[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_maintenance_retained", message: "存在原维护配方、触发、到期依据或收据，须保留受权读取实现" });
+  if (Number(maintenance[0].enabled) > 0) blockers.push({ kind: "job", code: "crm_maintenance_enabled", message: "存在活动维护触发委托，须先停用并保留原结果" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
     WHERE ${tenant === undefined ? empty : sql`e.tenantId=${tenant} AND`} j.jobType='automation.execute'
       AND (EXISTS(SELECT 1 FROM crm_first_followup_rules r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin)
         OR EXISTS(SELECT 1 FROM crm_outreach_rule_requests r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin)
-        OR EXISTS(SELECT 1 FROM crm_customer_segment_versions r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin))
+        OR EXISTS(SELECT 1 FROM crm_customer_segment_versions r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin)
+        OR EXISTS(SELECT 1 FROM crm_maintenance_recipe_versions r WHERE r.tenant_id=e.tenantId COLLATE utf8mb4_bin AND r.rule_id=e.ruleId COLLATE utf8mb4_bin))
       AND j.status NOT IN ('success','failed','denied','cancelled','skipped')`);
   if (automated.length !== 1 || [automated[0].total, automated[0].unresolved].some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
     throw new Error("CRM自动化依赖读取不完整");

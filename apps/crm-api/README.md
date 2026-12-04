@@ -4,9 +4,11 @@
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。
 
-Core/API/Admin `0.7.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。数据0.7.0需051前进迁移，当前读范围0.1.0≤version<0.8.0，旧0.6及更早读者不能直接回退；本候选未安装，不改变当前运行宿主。
+Core/API/Admin `0.8.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。数据0.8.0需052前进迁移，前51 SQL保持；当前读范围0.1.0≤version<0.9.0，旧0.7及更早读者不能直接回退；本候选未安装，不改变当前运行宿主。
 
 [客户维护分群](../../packages/crm-core/README.md#客户维护分群)由同一个CRM实例提供，`segmentAutomation` 的实际动作与执行保留器加入同一公共Automation实例，不新增队列或Worker。每日计算沿原规则/当前委托及同事务围栏，只保存入退组和原计算依据；名单不授触达许可。单CRM和显式双Core组合均登记该真实参加者，缺配套时拒绝组合。实际Worker未运行时页面禁止发布，现有运行包未更新。
+
+[客户维护触发](../../packages/crm-core/README.md#客户维护触发)由同一CRM automation provider聚合原创建事件权威与七类有限维护条件，单CRM和双Core消费同一正式参加者，不跨provider猜测来源授权。原公共Worker只保存原核定触发，目前不新建待办或外发；维护日期保存、纠正、撤销及原结果沿同一身份、事务和审计。包含原维护引用的合并明确阻断，避免静默丢失。当前候选未安装，不更新在用端口或运行包。
 
 ## 入口与事务
 

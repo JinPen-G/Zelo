@@ -149,6 +149,14 @@ export class MysqlCrmCustomerMergeRepository<Tx extends CoreHostSqlTransaction> 
     if (!postMerge && this.pendingCustomerUploads && await this.pendingCustomerUploads(this.tx, tenant, sourceOrigins)) blockers.push("pending_upload");
     if (!postMerge && access.outreachIntentsAvailable && (await hasCrmPendingOutreach(this.tx, tenant, sourceId, access.outreachDeliveryAvailable, access.outreachRunsAvailable, access.outreachRulesAvailable, access.outreachPendingFeedbackAvailable)
       || await hasCrmPendingOutreach(this.tx, tenant, targetId, access.outreachDeliveryAvailable, access.outreachRunsAvailable, access.outreachRulesAvailable, access.outreachPendingFeedbackAvailable))) blockers.push("pending_outreach");
+    if (!postMerge && access.maintenanceAvailable) {
+      const [maintenance] = await this.tx.$queryRaw<Array<{ retained: number | bigint | boolean }>>(sql`SELECT
+        (EXISTS(SELECT 1 FROM crm_maintenance_due_dates WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})
+          OR EXISTS(SELECT 1 FROM crm_maintenance_triggers WHERE tenant_id=${tenant} AND customer_id IN ${originalIds})) AS retained`);
+      if (!maintenance) throw new CrmError("state_conflict", "维护合并引用观察缺失");
+      // 原触发与日期冻结在来源对象；未提供明确交接前不静默迁移或丢弃这些依据。
+      if (yes(maintenance.retained)) blockers.push("maintenance_reference");
+    }
     if (references.some(ref => ref.customerId === sourceId && (
       ref.recordType === "contact" && !access.writeContacts || ref.recordType === "contact-point" && !access.writePoints
       || ref.recordType === "opportunity" && !access.writeOpportunities || ref.recordType === "activity" && !ref.parentId && !access.writeActivities

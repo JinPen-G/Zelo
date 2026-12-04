@@ -34,7 +34,7 @@ export const CrmCustomerMergeReferenceSchema = z.object({
 }).strict();
 export type CrmCustomerMergeReference = z.infer<typeof CrmCustomerMergeReferenceSchema>;
 export const CrmCustomerMergeBlockerSchema = z.enum([
-  "archived", "different_kind", "reference_access", "person_scope", "contact_collision", "visibility_expansion", "service_reference", "retained_reference", "write_access", "merged_record", "pending_upload", "pending_outreach"
+  "archived", "different_kind", "reference_access", "person_scope", "contact_collision", "visibility_expansion", "service_reference", "retained_reference", "write_access", "merged_record", "pending_upload", "pending_outreach", "maintenance_reference"
 ]);
 export type CrmCustomerMergeBlocker = z.infer<typeof CrmCustomerMergeBlockerSchema>;
 export const CrmCustomerMergeConflictSchema = z.object({
