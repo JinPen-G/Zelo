@@ -78,13 +78,16 @@ function ExecutionDetail({ id }: { id: string }) {
   const refresh = () => detail.refetch({ throwOnError: true });
   const act = (action: "cancel" | "reconcile" | "resume") => command.run(() => api.executionAction(id, action), async () => { await refresh(); });
   return <div className={styles.stack}><div className={styles.actions}><Button onClick={() => navigate(`${AUTOMATION_PAGE_PATH}?view=executions`)}>{text("返回执行列表", "Back to runs")}</Button>
-    <ActionButton variant="secondary" label={text("刷新原记录", "Refresh original record")} onAction={refresh} /></div>
+    <ActionButton variant="secondary" label={text("刷新原记录", "Refresh original record")} onAction={refresh} />
+    {row && <Button onClick={() => navigate(rulePath(row.ruleId))}>{text("查看当前规则", "View current rule")}</Button>}</div>
     {command.error && <Alert type="error" title={command.error} />}
     <QueryState loading={detail.isPending} error={detail.error} onRetry={refresh}>{row && <>
       <ExecutionBadge state={row.state} /><p>{text(...reasonLabels[row.reason])}</p>
       <RecordFacts items={[
         { key: "id", label: text("执行编号", "Run ID"), value: row.id, wide: true },
-        { key: "version", label: text("规则版本", "Rule version"), value: <Button type="link" onClick={() => navigate(rulePath(row.ruleId))}>{row.ruleId} · v{row.ruleVersion}</Button>, wide: true },
+        { key: "version", label: text("原规则版本", "Original rule version"), value: `${row.ruleId} · v${row.ruleVersion}`, wide: true },
+        { key: "delegate", label: text("原委托账号", "Original delegate"), value: row.delegateUserId ?? text("原服务未提供", "Not provided by this server"), wide: true },
+        { key: "hash", label: text("原发布摘要", "Original publication hash"), value: row.ruleHash, wide: true },
         { key: "attempt", label: text("实际尝试 / 上限", "Attempts / limit"), value: `${row.attempt} / ${row.maxAttempts}` },
         { key: "next", label: text("下次观察或尝试", "Next observation or attempt"), value: row.nextAttemptAt },
         { key: "created", label: text("登记时间", "Created"), value: row.createdAt },

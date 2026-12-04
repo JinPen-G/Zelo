@@ -158,7 +158,11 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
             description: "受信宿主静态登记并按当前权限筛选；旧宿主可省略。选择仅填草稿，不保存或发布。",
             items: { $ref: "#/components/schemas/Automation.RuleSuggestion" } } } }, requestId: { type: "string", format: "uuid" } } } } } } : {}),
         ...(operation.id === "disable" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
-          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
+          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}),
+        ...(operation.id === "execution" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
+          properties: { data: { type: "object", required: ["delegateUserId"], properties: {
+            delegateUserId: { type: "string", description: "原执行绑定的不可变发布版委托账号，不取当前草稿、当前发布版或查看者。旧宿主可能省略此字段。" }
+          } }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
         "400": { description: "合同或计划输入无效" }, "401": { description: "原会话无效" },
         "403": { description: "当前权限、Core或对象不可用" }, "409": { description: "修订/摘要冲突或原动作待核" } } };
   }

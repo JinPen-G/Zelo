@@ -67,7 +67,7 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 - POST rules/:id/publish传{revision,hash}追加不可变版并启用；后续编辑只改草稿。每租户100规则，每规则1000发布版。
 - POST rules/:id/disable阻止新实例与新派发，已派发按原结果收尾。响应仅id/revision/enabled/publishedVersion；停用止损不授予草稿/字段读权，完整定义须重新GET复权。同源 `AutomationRuleDisabledSchema` 供服务、OpenAPI和页面消费；沿Nest原POST状态201和原data/requestId信封。
 - POST schedule/preview预览有限日期、时区/DST政策，不执行。
-- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。
+- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。详情的delegateUserId与ruleHash从该实例绑定的不可变发布版读取，保持原对象ACL，不取当前规则作者、当前发布版或查看者；旧宿主缺字段由消费者明确显示未提供。
 - POST advance传{limit:1..20}推进本人租户一轮，不常驻启worker；动作仍按发布委托复权。
 - GET inbox读本人仍有对象权限的站内通知，沿原NotificationSendLog，无邮件/SMS运输；通用通知日志不释放正文。
 
