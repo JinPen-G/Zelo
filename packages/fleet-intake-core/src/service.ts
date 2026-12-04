@@ -12,11 +12,13 @@ import { customerRecord, regionRecord, targetsRecord } from "./registry";
 import { DeliverQuoteSchema, assertQuoteDelivery, assertQuoteDeliveryOwner, deliverQuote } from "./delivery";
 import { ContractSourceQuerySchema, contractWordSnapshot } from "./word-contracts";
 import { EquipmentQuerySchema, SaveEquipmentSchema, saveEquipmentRecord } from "./equipment";
+import { fleetGroupRecord, importedFleetGroups, ImportFleetGroupsSchema, nextFleetGroupValue,
+  ReleaseFleetGroupSchema, ReserveFleetGroupSchema } from "./groups";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
   save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver",
-  save_equipment: "equipment:manage"
+  save_equipment: "equipment:manage", import_groups: "group:import", reserve_group: "group:reserve", release_group: "group:reserve"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -30,6 +32,13 @@ function visible(record: QuoteRecord | null, access: FleetAccess): QuoteRecord {
 }
 function resultOfQuote(record: QuoteRecord): FleetResult {
   return { kind: "quote", number: record.number, revision: record.revision, version: record.version, status: record.status };
+}
+function assertGroupCase(record: QuoteRecord | null, access: FleetAccess, expected: number): QuoteRecord {
+  if (access.actor.role !== "assistant") throw new FleetIntakeError("denied", "只有業助可處理案件群組。");
+  if (!record?.delivery?.signedContract) throw new FleetIntakeError("not_found", "找不到已簽回的案件。");
+  assertRevision(record.revision, expected);
+  if (Object.hasOwn(record.delivery, "activation")) throw new FleetIntakeError("conflict", "帳號已開通，群組已鎖定。");
+  return record;
 }
 function localDate(date: Date): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
@@ -63,6 +72,77 @@ export class FleetIntakeService {
       const record = saveEquipmentRecord(parsed.record, parsed.id ?? randomUUID(), previous, parsed.expected, now);
       await store.putEquipment(record, parsed.expected);
       return { kind: "equipment", id: record.id, revision: record.revision };
+    });
+  }
+
+  listGroups(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "group:read", false, async store => {
+      const page = await store.groups(query);
+      return { total: page.total, rows: page.rows.map(({ reservedFor: _reservedFor, reservationId: _reservationId, ...group }) => group) };
+    });
+  }
+
+  getReservedGroup(principal: CorePrincipal, input: unknown) {
+    const parsed = ContractSourceQuerySchema.parse(input);
+    return this.run(principal, "group:reserve", false, async (store, access) => {
+      const quote = assertGroupCase(await store.quote(parsed.number), access, parsed.expected);
+      return store.reservedGroup(quote.number);
+    });
+  }
+
+  importGroups(principal: CorePrincipal, input: unknown) {
+    const parsed = ImportFleetGroupsSchema.parse(input);
+    return this.change(principal, "import_groups", parsed, async store => {
+      const groups = importedFleetGroups(parsed.rows);
+      for (const [index, group] of groups.entries()) {
+        if (await store.group(group.groupKey)) throw new FleetIntakeError("conflict", `Excel 第 ${parsed.rows[index].line} 列的群組「${group.groupName}」已存在。`);
+      }
+      for (const group of groups) await store.putGroup(group, null);
+      return { kind: "group_import", count: groups.length };
+    });
+  }
+
+  reserveGroup(principal: CorePrincipal, input: unknown) {
+    const parsed = ReserveFleetGroupSchema.parse(input);
+    return this.change(principal, "reserve_group", parsed, async (store, access) => {
+      const quote = assertGroupCase(await store.quote(parsed.number), access, parsed.expected);
+      const previous = await store.reservedGroup(quote.number);
+      const submitted = quote.delivery?.orderNumbers?.caseType === "首購";
+      if (previous) {
+        if (previous.groupType !== parsed.groupType) throw new FleetIntakeError("conflict", `此案件已有首購群組「${previous.groupName}」。`);
+        if (!submitted && parsed.groupPosition !== previous.groupPosition) {
+          const group = { ...previous, groupPosition: parsed.groupPosition, revision: nextRevision(previous.revision) };
+          await store.putGroup(group, previous.revision);
+          return { kind: "group", number: quote.number, groupKey: group.groupKey, revision: group.revision, released: false };
+        }
+        return { kind: "group", number: quote.number, groupKey: previous.groupKey, revision: previous.revision, released: false };
+      }
+      if (submitted) throw new FleetIntakeError("conflict", "此案件已登錄，請沿用原群組。");
+      const groupValue = parsed.groupType === "其它" ? parsed.groupValue
+        : nextFleetGroupValue(await store.lastGroupValue(parsed.groupType));
+      if (!groupValue) throw new FleetIntakeError("invalid", "請填寫群組名稱。");
+      const group = fleetGroupRecord({ groupType: parsed.groupType, groupValue, groupPosition: parsed.groupPosition,
+        customer: quote.snapshot.values.customer, sales: quote.snapshot.sales.name, reservedFor: quote.number, reservationId: randomUUID(), revision: 1 });
+      if (await store.group(group.groupKey)) throw new FleetIntakeError("conflict", "此群組已存在，請使用其他群組名稱。");
+      await store.putGroup(group, null);
+      return { kind: "group", number: quote.number, groupKey: group.groupKey, revision: group.revision, released: false };
+    });
+  }
+
+  releaseGroup(principal: CorePrincipal, input: unknown) {
+    const parsed = ReleaseFleetGroupSchema.parse(input);
+    return this.change(principal, "release_group", parsed, async (store, access) => {
+      const quote = assertGroupCase(await store.quote(parsed.number), access, parsed.expected);
+      const group = await store.reservedGroup(quote.number);
+      if (!group) throw new FleetIntakeError("not_found", "找不到此案件預留的群組。");
+      if (group.reservationId !== parsed.reservationId) throw new FleetIntakeError("conflict", "群組預留已變更，請重新讀取。");
+      const order = quote.delivery?.orderNumbers;
+      if (order?.caseType === "首購" || order?.groupName && normalizeKey(order.groupName) === normalizeKey(group.groupName))
+        throw new FleetIntakeError("conflict", "群組已用於進件，無法釋放。");
+      assertRevision(group.revision, parsed.groupRevision);
+      await store.deleteGroupReservation(group);
+      return { kind: "group", number: quote.number, groupKey: group.groupKey, revision: group.revision, released: true };
     });
   }
 

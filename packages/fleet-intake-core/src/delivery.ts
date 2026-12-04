@@ -27,6 +27,7 @@ export interface QuoteDelivery {
   contractVersion?: number; contract?: FleetFrozenFile & { generatedAt: string; details?: WordDetails;
     template?: Omit<ContractPreparation, "details"> };
   signedContractAt?: string; signedContract?: FleetFrozenFile;
+  orderNumbers?: { caseType?: string; groupName?: string };
 }
 export function assertQuoteDeliveryOwner(actor: FleetActor, current: QuoteRecord) {
   if (actor.role !== "admin" && current.salesId !== actor.memberId)

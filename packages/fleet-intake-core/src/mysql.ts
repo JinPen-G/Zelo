@@ -10,10 +10,22 @@ import type { FleetAccess, FleetExecution, FleetExecutionRequest, FleetNotice, F
 import type { QuoteRecord, ReviewerAssignments } from "./quotes";
 import { MysqlFleetRegistry } from "./registry-mysql";
 import { EquipmentIdSchema, EquipmentRecordSchema, equipmentCodeKey, type EquipmentQuery, type EquipmentRecord } from "./equipment";
+import { FleetGroupRecordSchema, fleetGroupIdentity, type FleetGroup, type FleetGroupKind } from "./groups";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
 type EquipmentRow = { id: string; kind: string; codeKey: string; status: string; revision: number | bigint; data: unknown };
+type GroupRow = Omit<FleetGroup, "revision"> & { revision: bigint | number };
+const groupProjection = sql`group_key AS groupKey, group_type AS groupType, group_value AS groupValue,
+  group_name AS groupName, group_position AS groupPosition, customer, sales, reserved_for AS reservedFor, reservation_id AS reservationId, revision`;
+function groupRow(row: GroupRow) {
+  const group = FleetGroupRecordSchema.parse({ ...row, revision: Number(row.revision) });
+  const identity = fleetGroupIdentity(group.groupType, group.groupValue);
+  if (identity.groupKey !== group.groupKey || identity.groupName !== group.groupName
+    || (group.reservedFor === null) !== (group.reservationId === null))
+    throw new Error("fleet_group_projection_mismatch");
+  return group;
+}
 function equipmentRow(row: EquipmentRow): EquipmentRecord {
   const record = EquipmentRecordSchema.parse(json(row.data));
   if (record.id !== row.id || record.kind !== row.kind || record.status !== row.status
@@ -73,6 +85,54 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
       : await this.tx.$executeRaw`UPDATE core_fleet_intake_equipment
         SET code_key=${codeKey},status=${status},revision=${revision},data=${data}
         WHERE tenant_id=${this.tenantId} AND id=${id} AND kind=${kind} AND revision=${expected}`;
+    if (changed !== 1) return conflict();
+  }
+  async groups(query: PageQuery) {
+    const where = sql`tenant_id=${this.tenantId} AND (LOCATE(${normalizeKey(query.search)},group_key)>0
+      OR LOCATE(${query.search},group_name)>0 OR LOCATE(${query.search},customer)>0)`;
+    const rows = await this.tx.$queryRaw<GroupRow[]>(sql`SELECT ${groupProjection}
+      FROM core_fleet_intake_groups WHERE ${where} ORDER BY group_type,group_number,group_name
+      LIMIT ${query.limit} OFFSET ${query.offset}`);
+    return { rows: rows.map(groupRow), total: await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_groups WHERE ${where}`) };
+  }
+  async group(key: string) {
+    const rows = await this.tx.$queryRaw<GroupRow[]>(sql`SELECT ${groupProjection} FROM core_fleet_intake_groups
+      WHERE tenant_id=${this.tenantId} AND group_key=${key}`);
+    if (rows.length > 1) throw new Error("fleet_group_not_unique");
+    return rows[0] ? groupRow(rows[0]) : null;
+  }
+  async reservedGroup(number: string) {
+    const rows = await this.tx.$queryRaw<GroupRow[]>(sql`SELECT ${groupProjection} FROM core_fleet_intake_groups
+      WHERE tenant_id=${this.tenantId} AND reserved_for=${QuoteNumberSchema.parse(number)}`);
+    if (rows.length > 1) throw new Error("fleet_group_reservation_not_unique");
+    return rows[0] ? groupRow(rows[0]) : null;
+  }
+  async lastGroupValue(kind: Exclude<FleetGroupKind, "其它">) {
+    const rows = await this.tx.$queryRaw<Array<{ value: string }>>`
+      SELECT group_value AS value FROM core_fleet_intake_groups WHERE tenant_id=${this.tenantId} AND group_type=${kind}
+      ORDER BY group_number DESC LIMIT 1`;
+    return rows[0]?.value ?? null;
+  }
+  async putGroup(input: FleetGroup, expected: number | null) {
+    const group = groupRow(input);
+    if (group.revision !== (expected ?? 0) + 1 || expected !== null && !group.reservedFor) return conflict();
+    const number = group.groupType === "其它" ? null : BigInt(group.groupValue);
+    const changed = expected === null ? await this.tx.$executeRaw`
+      INSERT INTO core_fleet_intake_groups
+        (tenant_id,group_key,group_type,group_value,group_name,group_position,group_number,customer,sales,reserved_for,reservation_id,revision)
+      VALUES (${this.tenantId},${group.groupKey},${group.groupType},${group.groupValue},${group.groupName},${group.groupPosition},${number},
+        ${group.customer},${group.sales},${group.reservedFor},${group.reservationId},${group.revision})`
+      : await this.tx.$executeRaw`UPDATE core_fleet_intake_groups SET group_position=${group.groupPosition},revision=${group.revision}
+        WHERE tenant_id=${this.tenantId} AND group_key=${group.groupKey} AND reserved_for=${group.reservedFor}
+          AND reservation_id=${group.reservationId} AND revision=${expected}`;
+    if (changed !== 1) return conflict();
+  }
+  async deleteGroupReservation(input: FleetGroup) {
+    const group = groupRow(input);
+    if (!group.reservedFor) return conflict();
+    const changed = await this.tx.$executeRaw`DELETE FROM core_fleet_intake_groups WHERE tenant_id=${this.tenantId}
+      AND group_key=${group.groupKey} AND reserved_for=${group.reservedFor}
+      AND reservation_id=${group.reservationId} AND revision=${group.revision}`;
     if (changed !== 1) return conflict();
   }
   async plan(code: string): Promise<PlanRecord | null> {

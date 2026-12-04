@@ -4,7 +4,7 @@ import { FLEET_INTAKE_CORE_ID, FLEET_INTAKE_CORE_VERSION } from "./identity";
 import { FLEET_INTAKE_DATA } from "./data-plan";
 const modules = ["index", "identity", "contracts", "errors", "money", "pricing", "contract-period", "installations", "sim-reconciliation",
   "quotes", "plans", "ports", "service", "mysql", "registry", "registry-mysql", "platform-host", "server", "lifecycle-mysql", "data-plan", "manifest",
-  "delivery", "file-contracts", "file-runtime", "file-host", "word-contracts", "word-archive", "word-template", "equipment"];
+  "delivery", "file-contracts", "file-runtime", "file-host", "word-contracts", "word-archive", "word-template", "equipment", "groups"];
 export function createFleetIntakeManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: FLEET_INTAKE_CORE_ID, name: "車隊進件",
     description: "車隊方案報價、簽核、客戶及人員業務關聯", author: "Zelo contributors",
@@ -19,7 +19,9 @@ export function createFleetIntakeManifest(source: CoreManifest["source"]): CoreM
       { resource: "customer", action: "read", name: "查看客戶" },
       { resource: "customer", action: "manage", name: "管理客戶" }, { resource: "region", action: "manage", name: "管理業務區域" },
       { resource: "member", action: "manage", name: "管理業務人員關聯" }, { resource: "targets", action: "manage", name: "管理年度業績目標" },
-      { resource: "equipment", action: "read", name: "查看車機及配件" }, { resource: "equipment", action: "manage", name: "管理車機及配件" }
+      { resource: "equipment", action: "read", name: "查看車機及配件" }, { resource: "equipment", action: "manage", name: "管理車機及配件" },
+      { resource: "group", action: "read", name: "查看群組管制表" }, { resource: "group", action: "import", name: "匯入群組" },
+      { resource: "group", action: "reserve", name: "管理案件首購群組預留" }
     ], assets: ["package.json", "SOURCE.md", ...modules.flatMap(name => [`dist/${name}.js`, `dist/${name}.d.ts`])]
   });
 }

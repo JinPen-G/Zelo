@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/fleet-intake-core",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "车队报价审批、合约进件、出货安装与门号管理",
   "main": "dist/index.js",
@@ -61,6 +61,10 @@
     "./equipment": {
       "types": "./dist/equipment.d.ts",
       "default": "./dist/equipment.js"
+    },
+    "./groups": {
+      "types": "./dist/groups.d.ts",
+      "default": "./dist/groups.js"
     }
   },
   "scripts": {

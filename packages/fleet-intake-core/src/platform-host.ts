@@ -26,7 +26,8 @@ const roles: Record<FleetPermission, readonly FleetMemberProfile["role"][]> = {
   "quote:write": ["sales"], "quote:review": ["admin", "approver"], "quote:deliver": ["sales"],
   "customer:read": ["admin", "sales"], "customer:manage": ["admin", "sales"],
   "region:manage": ["admin"], "member:manage": ["admin"], "targets:manage": ["admin", "operations"],
-  "equipment:read": ["admin", "pm", "assistant"], "equipment:manage": ["admin", "pm"]
+  "equipment:read": ["admin", "pm", "assistant"], "equipment:manage": ["admin", "pm"],
+  "group:read": ["admin", "assistant"], "group:import": ["admin", "assistant"], "group:reserve": ["assistant"]
 };
 const deny = (): never => { throw new FleetIntakeError("denied", "目前帳號沒有此車隊進件操作權限。"); };
 function sameBinding(left: CoreBinding, right: CoreBinding): boolean {
@@ -126,6 +127,7 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
       tenantId, userId: receipt.actorId, coreId: CORE_ID, targetType: `${CORE_ID}.${receipt.result.kind}`,
       targetId: receipt.result.kind === "plan" ? receipt.result.code
         : receipt.result.kind === "targets" ? `${receipt.result.year}:${receipt.result.salesId}`
+        : receipt.result.kind === "group_import" ? receipt.operationId
         : "number" in receipt.result ? receipt.result.number : receipt.result.id,
       operationId: receipt.operationId, revision: "revision" in receipt.result ? receipt.result.revision : 1,
       fingerprint: receipt.fingerprint, state: receipt.result.kind === "quote" ? receipt.result.status : "recorded"

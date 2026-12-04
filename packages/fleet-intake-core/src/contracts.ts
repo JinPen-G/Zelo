@@ -81,6 +81,8 @@ export const StoredResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("customer"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("region"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("equipment"), id: z.string().uuid(), revision: RevisionSchema }).strict(),
+  z.object({ kind: z.literal("group"), number: QuoteNumberSchema, groupKey: text(600).min(1), revision: RevisionSchema, released: z.boolean() }).strict(),
+  z.object({ kind: z.literal("group_import"), count: z.number().int().positive().max(1000) }).strict(),
   z.object({ kind: z.literal("member"), id: IdSchema, revision: RevisionSchema }).strict(),
   z.object({ kind: z.literal("targets"), salesId: IdSchema, year: TargetYearSchema, revision: RevisionSchema }).strict()
 ]);
