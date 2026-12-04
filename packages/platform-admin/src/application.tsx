@@ -9,6 +9,8 @@ import { BrandIconProvider } from "./app/BrandIconProvider";
 import { AdminUiProvider } from "./AdminUiProvider";
 import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
 import { coreNavigationMessage } from "./coreNavigationMessage";
+import { WorkbenchPage, WorkNavigationTracker } from "./features/workbench/WorkbenchPage";
+import { validateCoreWorkSources } from "./core/work-sources";
 import { AdminLoginPage, AdminPasswordPage, PasswordChangeGate } from "./session-pages";
 import { LoadingState, PageHeading, QueryState, WorkspaceRouteReady } from "./shell";
 import { Alert, AnimatedIcon, Button, Result } from "./components/ui";
@@ -106,7 +108,7 @@ function useApplicationNavigationSections(): PlatformShellProps["publicSections"
 
 function ApplicationRouterLayout() {
   const { RouterBridge } = usePlatformApplication();
-  return <>{RouterBridge && <RouterBridge />}<Outlet /></>;
+  return <>{RouterBridge && <RouterBridge />}<WorkNavigationTracker /><Outlet /></>;
 }
 
 function ClientAuthorization() {
@@ -199,10 +201,12 @@ function Home() {
     if (target) return <Navigate to={target.path} replace />;
   }
   const available = cores.data ? coreNavigationEntries(pages ?? new Map(), cores.data, locale) : [];
+  if (cores.isPending || cores.error) return <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>{null}</QueryState>;
   const start = location.state?.needsTenantOnboarding ? onboardingPage ?? initialPage : initialPage;
   const preferred = start && available.find(page => page.key === corePageKey(start.coreId, start.pageId));
-  const target = preferred ?? available[0];
+  const target = preferred ?? (location.state?.needsTenantOnboarding ? available[0] : undefined);
   if (target) return <Navigate to={target.path} replace />;
+  if (!user?.isSaasAdmin) return <Navigate to="/work" replace />;
   return <><PageHeading title={en ? "Workbench" : "工作台"} brandName={brandName} />
     <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>
       <Alert type="info" showIcon title={en ? `Welcome to ${brandName}` : `欢迎使用 ${brandName}`}
@@ -243,6 +247,7 @@ function ToolsPage() {
 }
 
 export function createPlatformAdminApplication(options: ApplicationOptions) {
+  validateCoreWorkSources(options.workSources ?? [], options.pages ?? new Map());
   const { session } = options;
   const PlatformAiPage = options.platformAiPage;
   const TenantAiPage = options.tenantAiPage;
@@ -260,7 +265,8 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
   { path: "/invite", element: <AcceptOperatorInvitationPage api={invitationApi} brandName={options.brandName} {...options.publicPageContent?.operatorInvitation} /> },
   ...(CommerceOnboarding ? [{ path: COMMERCE_ONBOARDING_PATH, element: <CommerceOnboarding apiBaseURL={session.apiBaseURL} brandName={options.brandName} /> }] : []),
   { element: <ProtectedLayout />, children: [
-    { path: "/", element: <Home /> }, { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
+    { path: "/", element: <Home /> }, { path: "/work", element: <WorkbenchPage /> },
+    { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
     ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),

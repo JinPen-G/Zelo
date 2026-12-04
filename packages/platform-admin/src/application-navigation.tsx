@@ -58,6 +58,8 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
   const tenant = (permission: string) => canManagePublicResource(user, "tenant", permission);
   const saas = (permission: string) => canManagePublicResource(user, "saas", permission);
   const sections: ShellNavigationSection[] = [
+    { key: "my-work", label: "我的工作", icon: <DashboardOutlined />, routes: !user.isSaasAdmin
+      ? [{ path: "/work", label: "我的工作", icon: <DashboardOutlined /> }] : [] },
     { key: "overview", label: "概览", icon: <DashboardOutlined />, routes: showOverview
       ? [{ path: "/", label: "工作台", icon: <DashboardOutlined /> }] : [] },
     { key: "operations-foundation", label: "经营基础", icon: <SettingOutlined />, routes:

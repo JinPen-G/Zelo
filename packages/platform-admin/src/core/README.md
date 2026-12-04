@@ -25,6 +25,16 @@ const App = createPlatformAdminApplication({ brandName: "Zelo", brand: "Zelo", s
 
 入口加载 `@rental-os/platform-admin/styles`，渲染 `<App />` 并沿示范释放 `session.dispose()`；动效与Vite适配也沿同一示范。零Core省略 `pages` 即保留公共后台。已有业务容器或通知的宿主通过正式 `getCoreContainer` / `Shell` 选项供给当前已验证范围和展示，见[宿主接入](../../README.md#宿主接入)。
 
+## 我的工作与受权搜索
+
+公共 `/work` 聚合当前获权来源，具体动作仍进入 Core 原页面。租户默认首页进入“我的工作”；宿主显式 `initialPage` 和登录开业引导优先级保持。各 Core 菜单、经营空间和服务端授权保持独立，跨 Core 查询须在界面明确选择。
+
+宿主可将静态 `CoreWorkSource[]` 传给 `createPlatformAdminApplication({ workSources })`。每个来源登记 `coreId`、原列表 `pageId`、唯一 `id`、`kind`（`tasks`/`search`）、固定 Core 内只读路径与 `load`。读取使用传入的同一 `request`、`signal`、当前 `offset/limit`；POST 仅允许登记原有查询协议，不能接业务命令、任意外部 URL 或自定义身份头。贡献来自受信代码，不声称为不可信插件沙箱。
+
+返回有限 `CoreWorkItem` 摘要和 `CorePageLocation`，不能返回 HTML、任意 href、凭据或执行回调。平台先核原目录/分配、页面权限与 Core 范围就绪，读取前后继续核原会话/范围，结果与点击都重核登记目标。改变租户、账号、空间、部署准入或退出页面会中止旧读取；失败独立显示，不当作零结果。常用和最近仅保存当前租户成员的菜单键，每次展示/进入按当前登记及权限过滤，不保存对象或搜索正文。
+
+实际贡献见 [Rental](../../../rental-core/admin/work-sources.ts) 和 [CRM](../../../crm-core/admin/work-sources.ts)，宿主见 [双 Core](../../../../apps/crm-admin/src/rental-collaboration-main.tsx)。Rental 来源使用标准 portable `/v1` 读口和原当前经营空间；CRM 使用原客户查询及负责人/字段范围。没有全局本人任务读口的 Core 不得假造待办数量，也不能把平台自动化管理 inbox 开放给普通成员。
+
 ## 页面只声明当前操作
 
 下面是页面代码的最小形态。`openEditor`由业务打开自己的编辑器，不会在打开时创建记录。

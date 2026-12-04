@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { MotionGlobalConfig } from "motion/react";
 import { registerCoreAdminPages } from "@rental-os/core-contracts";
-import { createCrmAdmin } from "@rental-os/crm-core/admin";
+import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin";
 import { createPlatformAdminApplication } from "@rental-os/platform-admin/application";
 import { createBrowserAdminSession } from "@rental-os/platform-admin/runtime";
 import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shell";
@@ -26,6 +26,7 @@ if (previous && !reuseSession) previous.session.dispose();
 const session = reuseSession ? previous.session : createBrowserAdminSession(sessionOptions);
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages: registered.pages,
+  workSources: createCrmWorkSources(),
   ...(collaboration ? { collaborationPage: CollaborationPage, automationPage: AutomationPage } : {}) });
 applyMotionPreference();
 MotionGlobalConfig.skipAnimations = isMotionReduced();

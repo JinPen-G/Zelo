@@ -14,10 +14,10 @@ import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admi
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
 import { FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
-import { createCrmAdmin } from "@rental-os/crm-core/admin";
+import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin";
 import { createRentalAdminContribution, createRentalBrowserAdminHost, createRentalNavigation,
   createRentalNavigationPresentation, createRentalShell, rentalPublicManagement,
-  rentalPublicPageContent } from "@rental-os/rental-core/admin";
+  rentalPublicPageContent, createRentalWorkSources } from "@rental-os/rental-core/admin";
 import { createRentalBrowserAdminSession } from "@rental-os/rental-core/admin/browser";
 import { createRentalBrowserNotifications } from "@rental-os/rental-core/admin/browser-notifications";
 import { createRentalOrderApi } from "@rental-os/rental-core/admin/orders";
@@ -99,6 +99,7 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
 }
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
+  workSources: [...createRentalWorkSources(), ...createCrmWorkSources()],
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,
