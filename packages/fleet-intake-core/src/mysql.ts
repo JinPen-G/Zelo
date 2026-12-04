@@ -1,0 +1,191 @@
+/** Core自有表的参数化MySQL适配。事务来自底座；不创建连接、账户、租户或自动迁移。 */
+import { sqltag as sql } from "@prisma/client/runtime/library";
+import { isDeepStrictEqual } from "node:util";
+import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { IdSchema, MemberProfileSchema, OperationIdSchema, PlanCodeSchema, PlanInputSchema, QuoteNumberSchema,
+  RevisionSchema, StoredResultSchema, type PageQuery, type PlanRecord } from "./contracts";
+import { FleetIntakeError } from "./errors";
+import { canReadQuote } from "./service";
+import type { FleetAccess, FleetExecution, FleetExecutionRequest, FleetNotice, FleetRepository, FleetStoredReceipt } from "./ports";
+import type { QuoteRecord, ReviewerAssignments } from "./quotes";
+
+const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
+const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
+export interface FleetMysqlParticipants<Tx extends CoreHostSqlTransaction> {
+  authorize(tx: Tx, request: FleetExecutionRequest): Promise<FleetAccess & { revalidate(): Promise<void> }>;
+  reviewerAllowed(tx: Tx, tenantId: string, memberId: string): Promise<boolean>;
+  assertTemplateFile(tx: Tx, tenantId: string, fileId: string, actorId: string): Promise<void>;
+  audit(tx: Tx, tenantId: string, receipt: FleetStoredReceipt): Promise<void>;
+}
+
+export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> implements FleetRepository {
+  private readonly tenantId: string;
+  constructor(private readonly tx: Tx, tenantId: string, private readonly participants: FleetMysqlParticipants<Tx>) {
+    this.tenantId = IdSchema.parse(tenantId);
+  }
+  async lock(): Promise<void> {
+    const rows = await this.tx.$queryRaw<Array<{ tenantId: string }>>`
+      SELECT tenant_id AS tenantId FROM core_fleet_intake_settings WHERE tenant_id=${this.tenantId} FOR UPDATE`;
+    if (rows.length !== 1 || rows[0].tenantId !== this.tenantId) throw new FleetIntakeError("unavailable", "車隊進件尚未完成首次設定。");
+  }
+  async plan(code: string): Promise<PlanRecord | null> {
+    const key = PlanCodeSchema.parse(code);
+    const rows = await this.tx.$queryRaw<Array<{ code: string; revision: bigint | number; data: unknown }>>`
+      SELECT code, revision, data FROM core_fleet_intake_plans WHERE tenant_id=${this.tenantId} AND code=${key}`;
+    if (rows.length > 1) throw new Error("fleet_plan_not_unique");
+    return rows[0] ? this.planRow(rows[0]) : null;
+  }
+  async plans(query: PageQuery) {
+    const where = sql`tenant_id=${this.tenantId} AND (LOCATE(${query.search}, code)>0 OR LOCATE(${query.search}, JSON_UNQUOTE(JSON_EXTRACT(data, '$.name')))>0)`;
+    const rows = await this.tx.$queryRaw<Array<{ code: string; revision: bigint | number; data: unknown }>>(sql`
+      SELECT code, revision, data FROM core_fleet_intake_plans WHERE ${where} ORDER BY code LIMIT ${query.limit} OFFSET ${query.offset}`);
+    const total = await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_plans WHERE ${where}`);
+    return { rows: rows.map(row => this.planRow(row)), total };
+  }
+  async putPlan(plan: PlanRecord, expected: number | null) {
+    const { revision, ...data } = plan; PlanInputSchema.parse(data); RevisionSchema.parse(revision);
+    if (revision !== (expected ?? 0) + 1) return conflict();
+    const changed = expected === null ? await this.tx.$executeRaw`
+      INSERT INTO core_fleet_intake_plans (tenant_id, code, revision, data)
+      VALUES (${this.tenantId}, ${plan.code}, ${revision}, ${JSON.stringify(data)})`
+      : await this.tx.$executeRaw`UPDATE core_fleet_intake_plans SET revision=${revision}, data=${JSON.stringify(data)}
+      WHERE tenant_id=${this.tenantId} AND code=${plan.code} AND revision=${expected}`;
+    if (changed !== 1) return conflict();
+  }
+  async reviewers(salesId: string): Promise<ReviewerAssignments> {
+    const rows = await this.tx.$queryRaw<Array<{ data: unknown }>>`
+      SELECT data FROM core_fleet_intake_members WHERE tenant_id=${this.tenantId} AND member_id=${IdSchema.parse(salesId)}`;
+    if (rows.length !== 1) return {};
+    const member = MemberProfileSchema.parse(json(rows[0].data));
+    if (member.memberId !== salesId || !member.active || member.role !== "sales") return {};
+    const result: ReviewerAssignments = {};
+    for (const [stage, memberId] of [["處長", member.directorId], ["副總", member.executiveId]] as const) {
+      if (!memberId) continue;
+      const candidates = await this.tx.$queryRaw<Array<{ data: unknown }>>`
+        SELECT data FROM core_fleet_intake_members WHERE tenant_id=${this.tenantId} AND member_id=${memberId}`;
+      if (candidates.length !== 1) continue;
+      const profile = MemberProfileSchema.parse(json(candidates[0].data));
+      if (profile.memberId !== memberId || !profile.active || profile.role !== "approver") continue;
+      result[stage] = { memberId, role: profile.role, active: await this.participants.reviewerAllowed(this.tx, this.tenantId, memberId) };
+    }
+    return result;
+  }
+  async quote(number: string): Promise<QuoteRecord | null> {
+    const rows = await this.tx.$queryRaw<QuoteRow[]>`
+      SELECT number, owner_id AS ownerId, revision, status, first_reviewer_id AS firstReviewerId, data
+      FROM core_fleet_intake_quotes WHERE tenant_id=${this.tenantId} AND number=${QuoteNumberSchema.parse(number)}`;
+    if (rows.length > 1) throw new Error("fleet_quote_not_unique");
+    return rows[0] ? this.quoteRow(rows[0]) : null;
+  }
+  async quotes(query: PageQuery, access: FleetAccess) {
+    if (access.tenantId !== this.tenantId) throw new FleetIntakeError("denied", "案件範圍不符。");
+    const visibility = access.profile.canViewAllQuotes ? sql`1=1` : access.actor.role === "approver"
+      ? sql`(owner_id=${access.actor.memberId} OR (status='pending' AND first_reviewer_id=${access.actor.memberId}))`
+      : sql`owner_id=${access.actor.memberId}`;
+    const where = sql`tenant_id=${this.tenantId} AND ${visibility} AND (LOCATE(${query.search}, number)>0 OR LOCATE(${query.search}, customer)>0)`;
+    const rows = await this.tx.$queryRaw<QuoteRow[]>(sql`SELECT number, owner_id AS ownerId, revision, status,
+      first_reviewer_id AS firstReviewerId, data FROM core_fleet_intake_quotes WHERE ${where}
+      ORDER BY updated_at DESC, number DESC LIMIT ${query.limit} OFFSET ${query.offset}`);
+    const result = rows.map(row => this.quoteRow(row));
+    if (result.some(row => !canReadQuote(row, access))) throw new Error("fleet_quote_projection_mismatch");
+    return { rows: result, total: await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_quotes WHERE ${where}`) };
+  }
+  async putQuote(record: QuoteRecord, expected: number | null) {
+    QuoteNumberSchema.parse(record.number); IdSchema.parse(record.salesId); RevisionSchema.parse(record.revision);
+    if (record.revision !== (expected ?? 0) + 1) return conflict();
+    const reviewer = record.status === "pending" ? record.reviewerIds[0] ?? null : null;
+    const changed = expected === null ? await this.tx.$executeRaw`INSERT INTO core_fleet_intake_quotes
+      (tenant_id, number, owner_id, revision, status, first_reviewer_id, customer, data, updated_at)
+      VALUES (${this.tenantId}, ${record.number}, ${record.salesId}, ${record.revision}, ${record.status}, ${reviewer},
+      ${record.snapshot.values.customer}, ${JSON.stringify(record)}, ${new Date(record.updatedAt)})`
+      : await this.tx.$executeRaw`UPDATE core_fleet_intake_quotes SET revision=${record.revision}, status=${record.status},
+      first_reviewer_id=${reviewer}, customer=${record.snapshot.values.customer}, data=${JSON.stringify(record)}, updated_at=${new Date(record.updatedAt)}
+      WHERE tenant_id=${this.tenantId} AND number=${record.number} AND owner_id=${record.salesId} AND revision=${expected}`;
+    if (changed !== 1) return conflict();
+  }
+  async reservationOwner(number: string) {
+    const rows = await this.tx.$queryRaw<Array<{ ownerId: string }>>`
+      SELECT owner_id AS ownerId FROM core_fleet_intake_reservations WHERE tenant_id=${this.tenantId} AND number=${QuoteNumberSchema.parse(number)}`;
+    if (rows.length > 1) throw new Error("fleet_reservation_not_unique");
+    return rows[0]?.ownerId ?? null;
+  }
+  async reserve(day: string, ownerId: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("fleet_reservation_day_invalid");
+    IdSchema.parse(ownerId);
+    const rows = await this.tx.$queryRaw<Array<{ sequence: number }>>`
+      SELECT sequence FROM core_fleet_intake_counters WHERE tenant_id=${this.tenantId} AND day=${day}`;
+    if (rows.length > 1) throw new Error("fleet_counter_not_unique");
+    const previous = rows[0]?.sequence ?? 0, sequence = previous + 1;
+    if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > 999) throw new FleetIntakeError("conflict", "當日案件單號已用完。");
+    const number = `${day.slice(2).replaceAll("-", "")}_${String(sequence).padStart(3, "0")}`;
+    const changed = rows.length ? await this.tx.$executeRaw`UPDATE core_fleet_intake_counters SET sequence=${sequence}
+      WHERE tenant_id=${this.tenantId} AND day=${day} AND sequence=${previous}`
+      : await this.tx.$executeRaw`INSERT INTO core_fleet_intake_counters (tenant_id, day, sequence) VALUES (${this.tenantId}, ${day}, ${sequence})`;
+    if (changed !== 1) return conflict();
+    const inserted = await this.tx.$executeRaw`INSERT INTO core_fleet_intake_reservations (tenant_id, number, owner_id)
+      VALUES (${this.tenantId}, ${number}, ${ownerId})`;
+    if (inserted !== 1) return conflict();
+    return number;
+  }
+  async receipt(operationId: string): Promise<FleetStoredReceipt | null> {
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; action: string; result: unknown; createdAt: Date }>>`
+      SELECT actor_id AS actorId, fingerprint, action, result, created_at AS createdAt FROM core_fleet_intake_operations
+      WHERE tenant_id=${this.tenantId} AND operation_id=${OperationIdSchema.parse(operationId)}`;
+    if (rows.length > 1) throw new Error("fleet_receipt_not_unique");
+    if (!rows[0]) return null;
+    const { createdAt, ...value } = rows[0];
+    return { ...value, operationId, result: StoredResultSchema.parse(json(value.result)), at: createdAt.toISOString() };
+  }
+  async saveReceipt(receipt: FleetStoredReceipt) {
+    OperationIdSchema.parse(receipt.operationId); IdSchema.parse(receipt.actorId); StoredResultSchema.parse(receipt.result);
+    const changed = await this.tx.$executeRaw`INSERT INTO core_fleet_intake_operations
+      (tenant_id, operation_id, actor_id, fingerprint, action, result, created_at)
+      VALUES (${this.tenantId}, ${receipt.operationId}, ${receipt.actorId}, ${receipt.fingerprint}, ${receipt.action}, ${JSON.stringify(receipt.result)}, ${new Date(receipt.at)})`;
+    if (changed !== 1) return conflict();
+    await this.participants.audit(this.tx, this.tenantId, receipt);
+  }
+  async notify(notice: FleetNotice) {
+    // 唯一业务键防止重复审批回放追加邮件；实际运输由选装dispatcher沿同一底座SMTP/通知执行。
+    const rows = await this.tx.$queryRaw<Array<{ data: unknown }>>`
+      SELECT data FROM core_fleet_intake_notices WHERE tenant_id=${this.tenantId} AND notice_key=${notice.key}`;
+    const data = JSON.stringify(notice);
+    if (rows.length > 1 || rows[0] && !isDeepStrictEqual(json(rows[0].data), JSON.parse(data))) throw new Error("fleet_notice_conflict");
+    if (!rows.length) {
+      const changed = await this.tx.$executeRaw`INSERT INTO core_fleet_intake_notices (tenant_id, notice_key, number, recipient_id, data, state)
+        VALUES (${this.tenantId}, ${notice.key}, ${notice.number}, ${notice.recipientId}, ${data}, 'pending')`;
+      if (changed !== 1) return conflict();
+    }
+  }
+  assertTemplateFile(fileId: string, actorId: string) { return this.participants.assertTemplateFile(this.tx, this.tenantId, IdSchema.parse(fileId), IdSchema.parse(actorId)); }
+  private planRow(row: { code: string; revision: bigint | number; data: unknown }): PlanRecord {
+    const data = PlanInputSchema.parse(json(row.data)), revision = RevisionSchema.parse(Number(row.revision));
+    if (data.code !== row.code) throw new Error("fleet_plan_projection_mismatch");
+    return { ...data, revision };
+  }
+  private quoteRow(row: QuoteRow): QuoteRecord {
+    const value = json(row.data) as QuoteRecord;
+    if (!value || value.number !== row.number || value.salesId !== row.ownerId || value.revision !== Number(row.revision)
+      || value.status !== row.status || (value.status === "pending" ? value.reviewerIds?.[0] ?? null : null) !== row.firstReviewerId
+      || !value.snapshot || !Array.isArray(value.history)) throw new Error("fleet_quote_projection_mismatch");
+    return value;
+  }
+  private async count(query: Parameters<Tx["$queryRaw"]>[0]) {
+    const rows = await this.tx.$queryRaw<Array<{ total: number | bigint }>>(query);
+    if (rows.length !== 1 || !Number.isSafeInteger(Number(rows[0].total)) || Number(rows[0].total) < 0) throw new Error("fleet_count_invalid");
+    return Number(rows[0].total);
+  }
+}
+interface QuoteRow { number: string; ownerId: string; revision: number | bigint; status: string; firstReviewerId: string | null; data: unknown }
+
+export function createMysqlFleetExecution<Tx extends CoreHostSqlTransaction>(database: CoreHostSqlClient<Tx>, participants: FleetMysqlParticipants<Tx>): FleetExecution {
+  return { run: (request, work) => database.$transaction(async tx => {
+    const access = await participants.authorize(tx, request);
+    if (access.tenantId !== request.principal.tenantId || access.actor.memberId !== request.principal.subjectId)
+      throw new FleetIntakeError("denied", "交易範圍與目前身分不符。");
+    const repository = new MysqlFleetRepository(tx, access.tenantId, participants);
+    if (request.mutation) await repository.lock();
+    const result = await work(repository, access);
+    await access.revalidate();
+    return result;
+  }, { isolationLevel: "ReadCommitted" }) };
+}

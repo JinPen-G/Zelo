@@ -35,7 +35,8 @@ export type ReviewerAssignments = Partial<Record<ApprovalStage, { memberId: stri
 export function quotePlanSnapshot(plan: QuotePlan | null): QuotePlan | null {
   if (!plan) return null;
   // 原公开方案保留报价/成本字段，但Word正文与模板只有专门受权读取口可取得。
-  return structuredClone(Object.fromEntries(Object.entries(plan).filter(([key]) => key !== "contractTemplate" && key !== "contractTerms"))) as unknown as QuotePlan;
+  return structuredClone(Object.fromEntries(Object.entries(plan).filter(([key]) =>
+    key !== "contractTemplate" && key !== "contractTemplateFileId" && key !== "contractTerms"))) as unknown as QuotePlan;
 }
 
 export function signedQuoteSnapshot(record: QuoteRecord): QuoteSnapshot {

@@ -1,0 +1,165 @@
+/** 方案、报价和原操作回执。请求不携带授权；同一execution负责当前平台权威、事务复权与提交。 */
+import { createHash } from "node:crypto";
+import type { CorePrincipal } from "@rental-os/core-contracts";
+import { CloneQuoteSchema, IdSchema, OperationIdSchema, PageQuerySchema, PlanCodeSchema, QuoteNumberSchema,
+  ReserveQuoteSchema, ReviewQuoteSchema, SavePlanSchema, SaveQuoteSchema } from "./contracts";
+import { FleetIntakeError } from "./errors";
+import type { FleetAccess, FleetExecution, FleetPermission, FleetRepository, FleetResult, FleetStoredReceipt } from "./ports";
+import { savePlan } from "./plans";
+import { cloneQuoteDraft, quotePlanSnapshot, reviewQuote, saveQuoteDraft, signedQuoteSnapshot, type QuoteRecord } from "./quotes";
+
+const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
+  clone_quote: "quote:write", review_quote: "quote:review" } as const satisfies Record<string, FleetPermission>;
+type Action = keyof typeof actions;
+export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
+  // 已签回/开通对象的业助与开通角色由各自履约读口供给；不能因有Core菜单就可读所有报价。
+  return access.profile.canViewAllQuotes || record.salesId === access.actor.memberId
+    || access.actor.role === "approver" && record.status === "pending" && record.reviewerIds[0] === access.actor.memberId;
+}
+function visible(record: QuoteRecord | null, access: FleetAccess): QuoteRecord {
+  if (!record || !canReadQuote(record, access)) throw new FleetIntakeError("not_found", "找不到報價單。");
+  return record;
+}
+function resultOfQuote(record: QuoteRecord): FleetResult {
+  return { kind: "quote", number: record.number, revision: record.revision, version: record.version, status: record.status };
+}
+function localDate(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+  return ["year", "month", "day"].map(key => parts.find(part => part.type === key)!.value).join("-");
+}
+
+export class FleetIntakeService {
+  constructor(private readonly execution: FleetExecution, private readonly clock: () => Date = () => new Date()) {
+    if (typeof execution?.run !== "function") throw new Error("fleet_intake_execution_unavailable");
+  }
+
+  listPlans(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "plan:read", false, async (store, access) => {
+      const page = await store.plans(query), management = ["admin", "pm"].includes(access.actor.role);
+      return { total: page.total, rows: page.rows.map(plan => management ? plan : quotePlanSnapshot(plan)!) };
+    });
+  }
+  getPlan(principal: CorePrincipal, code: string) {
+    const key = PlanCodeSchema.parse(code);
+    return this.run(principal, "plan:read", false, async (store, access) => {
+      const plan = await store.plan(key);
+      if (!plan) throw new FleetIntakeError("not_found", "找不到方案。");
+      return ["admin", "pm"].includes(access.actor.role) ? plan : quotePlanSnapshot(plan)!;
+    });
+  }
+  savePlan(principal: CorePrincipal, input: unknown) {
+    const parsed = SavePlanSchema.parse(input);
+    return this.change(principal, "save_plan", parsed, async (store, access) => {
+      if (!["admin", "pm"].includes(access.actor.role)) throw new FleetIntakeError("denied", "需要方案管理權限。");
+      const plan = savePlan(parsed.record, await store.plan(parsed.record.code), parsed.expected);
+      if (plan.contractTemplateFileId) await store.assertTemplateFile(plan.contractTemplateFileId, access.actor.memberId);
+      await store.putPlan(plan, parsed.expected);
+      return { kind: "plan", code: plan.code, revision: plan.revision };
+    });
+  }
+  listQuotes(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "quote:read", false, async (store, access) => {
+      const page = await store.quotes(query, access);
+      return { total: page.total, rows: page.rows.map(row => visible(row, access)) };
+    });
+  }
+  getQuote(principal: CorePrincipal, number: string) {
+    const key = QuoteNumberSchema.parse(number);
+    return this.run(principal, "quote:read", false, async (store, access) => visible(await store.quote(key), access));
+  }
+  reserveQuote(principal: CorePrincipal, input: unknown) {
+    const parsed = ReserveQuoteSchema.parse(input);
+    return this.change(principal, "reserve_quote", parsed, async (store, access) => {
+      if (access.actor.role !== "sales") throw new FleetIntakeError("denied", "請以業務帳號預留案件單號。");
+      return { kind: "reservation", number: await store.reserve(localDate(this.clock()), access.actor.memberId) };
+    });
+  }
+  saveQuote(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveQuoteSchema.parse(input);
+    return this.change(principal, "save_quote", parsed, async (store, access, now) => {
+      const current = await store.quote(parsed.number), plan = parsed.planCode ? await store.plan(parsed.planCode) : null;
+      if (parsed.planCode && !plan) throw new FleetIntakeError("invalid", "找不到此報價的方案。");
+      const record = saveQuoteDraft({ actor: access.actor, number: parsed.number, expected: parsed.expected,
+        reservationOwner: await store.reservationOwner(parsed.number), current, currentPlan: plan, action: parsed.action,
+        draft: parsed.draft, reviewers: await store.reviewers(access.actor.memberId), now });
+      await store.putQuote(record, parsed.expected);
+      if (parsed.action === "submit") await this.notifyReviewer(store, record);
+      return resultOfQuote(record);
+    });
+  }
+  reviewQuote(principal: CorePrincipal, input: unknown) {
+    const parsed = ReviewQuoteSchema.parse(input);
+    return this.change(principal, "review_quote", parsed, async (store, access, now) => {
+      const current = await store.quote(parsed.number);
+      if (!current) throw new FleetIntakeError("not_found", "找不到報價單。");
+      const record = reviewQuote({ actor: access.actor, current, expected: parsed.expected, action: parsed.action, comment: parsed.comment, now });
+      await store.putQuote(record, parsed.expected);
+      const stage = current.stages[0];
+      await store.notify({ key: `${record.number}:${record.version}:${stage}:result`, number: record.number,
+        version: record.version, stage, kind: "review_result", recipientId: record.salesId,
+        approved: parsed.action === "approve", comment: parsed.comment, nextStage: record.stages[0] });
+      await this.notifyReviewer(store, record);
+      return resultOfQuote(record);
+    });
+  }
+  cloneQuote(principal: CorePrincipal, input: unknown) {
+    const parsed = CloneQuoteSchema.parse(input);
+    return this.change(principal, "clone_quote", parsed, async (store, access, now) => {
+      const source = visible(await store.quote(parsed.sourceNumber), access);
+      if (await store.quote(parsed.number)) throw new FleetIntakeError("conflict", "新案件單號已使用。");
+      const code = signedQuoteSnapshot(source).plan?.code;
+      const currentPlan = code ? await store.plan(code) : null;
+      if (code && !currentPlan) throw new FleetIntakeError("invalid", "原方案目前不可用。");
+      const record = cloneQuoteDraft({ ...parsed, actor: access.actor, source,
+        reservationOwner: await store.reservationOwner(parsed.number), currentPlan, localDate: localDate(new Date(now)), now });
+      await store.putQuote(record, null);
+      return resultOfQuote(record);
+    });
+  }
+  receipt(principal: CorePrincipal, operationId: string, action: Action) {
+    const key = OperationIdSchema.parse(operationId);
+    if (!Object.hasOwn(actions, action)) throw new FleetIntakeError("invalid", "原操作類型無效。");
+    return this.run(principal, actions[action], false, async (store, access) => {
+      const receipt = await store.receipt(key);
+      if (!receipt || receipt.actorId !== access.actor.memberId || receipt.action !== action) return { status: "unavailable" as const };
+      // 原回执仅返回操作结果定位，不泄漏已离开当前待办的完整报价、客户资料或合同模板。
+      return { status: "recorded" as const, operationId: key, result: receipt.result };
+    }, "original_receipt");
+  }
+  private run<T>(principal: CorePrincipal, permission: FleetPermission, mutation: boolean,
+    work: (store: FleetRepository, access: FleetAccess) => Promise<T>, purpose: "business" | "original_receipt" = "business") {
+    if (!principal || principal.audience !== "operator" || !IdSchema.safeParse(principal.tenantId).success || !IdSchema.safeParse(principal.subjectId).success)
+      return Promise.reject(new FleetIntakeError("denied", "請使用已授權的租戶成員帳號。"));
+    return this.execution.run({ principal, permission, mutation, purpose }, (store, access) => {
+      if (access.tenantId !== principal.tenantId || access.actor.memberId !== principal.subjectId || access.profile.memberId !== principal.subjectId
+        || access.profile.role !== access.actor.role || !access.profile.active)
+        throw new FleetIntakeError("denied", "目前成員與交易範圍不一致。");
+      return work(store, access);
+    });
+  }
+  private change<T extends { operationId: string }>(principal: CorePrincipal, action: Action, input: T,
+    apply: (store: FleetRepository, access: FleetAccess, now: string) => Promise<FleetResult>) {
+    // 输入经唯一schema产生固定键顺序，同键不可换动作/成员/内容。未知响应只读receipt，不自动换键重做。
+    const fingerprint = createHash("sha256").update(JSON.stringify([principal?.tenantId, principal?.subjectId, action, input])).digest("hex");
+    return this.run(principal, actions[action], true, async (store, access) => {
+      const previous = await store.receipt(input.operationId);
+      if (previous) {
+        if (previous.actorId !== access.actor.memberId || previous.action !== action || previous.fingerprint !== fingerprint)
+          throw new FleetIntakeError("conflict", "原操作鍵對應不同請求，請核對原結果。");
+        return { operationId: previous.operationId, result: previous.result };
+      }
+      const at = this.clock().toISOString(), result = await apply(store, access, at);
+      const receipt: FleetStoredReceipt = { operationId: input.operationId, actorId: access.actor.memberId, fingerprint, action, result, at };
+      await store.saveReceipt(receipt);
+      return { operationId: input.operationId, result };
+    });
+  }
+  private async notifyReviewer(store: FleetRepository, record: QuoteRecord): Promise<void> {
+    if (record.status !== "pending" || !record.reviewerIds[0]) return;
+    const stage = record.stages[0];
+    await store.notify({ key: `${record.number}:${record.version}:${stage}:request`, number: record.number,
+      version: record.version, stage, kind: "review_request", recipientId: record.reviewerIds[0] });
+  }
+}

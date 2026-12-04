@@ -5,7 +5,42 @@
   "description": "车队报价审批、合约进件、出货安装与门号管理",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "scripts": { "build": "tsc -p tsconfig.json", "lint": "tsc -p tsconfig.json --noEmit" },
-  "devDependencies": { "typescript": "5.9.3" }
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts.d.ts",
+      "default": "./dist/contracts.js"
+    },
+    "./service": {
+      "types": "./dist/service.d.ts",
+      "default": "./dist/service.js"
+    },
+    "./mysql": {
+      "types": "./dist/mysql.d.ts",
+      "default": "./dist/mysql.js"
+    },
+    "./platform-host": {
+      "types": "./dist/platform-host.d.ts",
+      "default": "./dist/platform-host.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.20.1"
+  },
+  "dependencies": {
+    "@rental-os/core-contracts": "0.1.0",
+    "zod": "3.25.76",
+    "@rental-os/core-host": "0.1.0",
+    "@rental-os/platform-core-host": "0.1.0",
+    "@rental-os/platform-server": "0.1.0",
+    "@prisma/client": "5.22.0"
+  }
 }

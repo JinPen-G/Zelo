@@ -1,0 +1,103 @@
+/** 受信宿主复用同一身份/数据库/订阅/文件/审计实例。业务角色映射只能来自Core成员表，不能冒充平台管理员。 */
+import { isCoreVersionSupported, type CoreBinding } from "@rental-os/core-contracts";
+import type { CoreDeploymentAvailability } from "@rental-os/core-host";
+import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction,
+  type PlatformCoreUsers, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
+import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
+import { MemberProfileSchema, type FleetMemberProfile } from "./contracts";
+import { FleetIntakeError } from "./errors";
+import { createMysqlFleetExecution } from "./mysql";
+import type { FleetPermission } from "./ports";
+import { FleetIntakeService } from "./service";
+
+const CORE_ID = "fleet-intake";
+const readable = { minInclusive: "0.1.0", maxExclusive: "0.2.0" };
+const roles: Record<FleetPermission, readonly FleetMemberProfile["role"][]> = {
+  "plan:read": ["admin", "pm", "sales"], "plan:manage": ["admin", "pm"],
+  "quote:read": ["admin", "sales", "approver", "operations", "pm", "assistant", "activation"],
+  "quote:write": ["sales"], "quote:review": ["admin", "approver"]
+};
+const deny = (): never => { throw new FleetIntakeError("denied", "目前帳號沒有此車隊進件操作權限。"); };
+function sameBinding(left: CoreBinding, right: CoreBinding): boolean {
+  return left.bindingId === right.bindingId && left.revision === right.revision && left.dataVersion === right.dataVersion
+    && left.tenantId === right.tenantId && left.coreId === right.coreId && !left.container && !right.container;
+}
+async function profile<Tx extends PlatformCoreTransaction>(tx: Tx, tenantId: string, memberId: string) {
+  const rows = await tx.$queryRaw<Array<{ data: unknown }>>`
+    SELECT data FROM core_fleet_intake_members WHERE tenant_id=${tenantId} AND member_id=${memberId} FOR UPDATE`;
+  if (rows.length !== 1) return deny();
+  const value = MemberProfileSchema.parse(typeof rows[0].data === "string" ? JSON.parse(rows[0].data) : rows[0].data);
+  if (value.memberId !== memberId || !value.active) return deny();
+  return value;
+}
+
+export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>(input: {
+  database: CoreHostSqlClient<Tx>; users: PlatformCoreUsers<Tx>; term: PlatformCoreTermPolicy<Tx>;
+  audit: PlatformCoreBusinessAudit<Tx>; deployment: CoreDeploymentAvailability;
+  deploymentForTransaction: (tx: Tx) => CoreDeploymentAvailability;
+  /** 必须沿底座当前文件主体/所属租户、用途及.docx类型读取，不返回任意地址或吞掉缺文件。 */
+  assertTemplateFile: (tx: Tx, tenantId: string, fileId: string, actorId: string) => Promise<void>;
+}) {
+  if (typeof input.assertTemplateFile !== "function" || typeof input.deploymentForTransaction !== "function")
+    throw new Error("fleet_intake_host_participant_unavailable");
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
+  const execution = createMysqlFleetExecution(input.database, {
+    async authorize(tx, request) {
+      if (!Object.hasOwn(roles, request.permission) || !["business", "original_receipt"].includes(request.purpose)
+        || request.purpose === "original_receipt" && request.mutation) return deny();
+      const lease = await principals.lock(tx, request.principal, request.principal.tenantId);
+      let firstBinding: CoreBinding | undefined, firstProfile: FleetMemberProfile | undefined;
+      const current = async () => {
+        const user = await lease.revalidate();
+        if (user.isSaasAdmin || !user.isActive || user.mustChangePassword || !hasEffectivePermission(user.permissions, `${CORE_ID}:${request.permission}`)) return deny();
+        if (request.purpose === "business") {
+          await access.requireMember(tx, user, CORE_ID);
+          await access.requireBusinessAdmission(tx, CORE_ID);
+          if (request.mutation && request.permission === "quote:write") await access.requireNewBusiness(tx, user.tenantId);
+        }
+        const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: CORE_ID });
+        if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, readable)
+          || firstBinding && !sameBinding(firstBinding, binding)) return deny();
+        const member = await profile(tx, user.tenantId, user.id);
+        if (!roles[request.permission].includes(member.role) || firstProfile && JSON.stringify(firstProfile) !== JSON.stringify(member)) return deny();
+        firstBinding ??= binding; firstProfile ??= member;
+        const finalUser = await lease.revalidate();
+        if (finalUser.isSaasAdmin || !hasEffectivePermission(finalUser.permissions, `${CORE_ID}:${request.permission}`)) return deny();
+        return { tenantId: finalUser.tenantId, profile: member,
+          actor: { memberId: finalUser.id, name: finalUser.displayName, role: member.role, phone: finalUser.phone ?? "", email: member.email } };
+      };
+      const authorized = await current();
+      return { ...authorized, revalidate: async () => { await current(); } };
+    },
+    async reviewerAllowed(tx, tenantId, memberId) {
+      const current = principals.current();
+      if (current.tenantId !== tenantId) return false;
+      try {
+        const lease = await principals.lock(tx, current, tenantId, memberId);
+        const user = await input.users.findUserById(memberId, tx);
+        if (!user || user.tenantId !== tenantId || user.isSaasAdmin || !user.isActive || user.mustChangePassword
+          || !hasEffectivePermission(user.permissions, `${CORE_ID}:quote:review`)) return false;
+        const reviewer = await profile(tx, tenantId, memberId);
+        if (reviewer.role !== "approver") return false;
+        await access.requireMember(tx, user, CORE_ID);
+        await access.requireBusinessAdmission(tx, CORE_ID);
+        await lease.revalidate();
+        return true;
+      } catch (error) {
+        if (error instanceof FleetIntakeError && error.code === "denied" || error instanceof Error && error.name === "ForbiddenException") return false;
+        throw error;
+      }
+    },
+    assertTemplateFile: input.assertTemplateFile,
+    audit: (tx, tenantId, receipt) => input.audit.recordCoreBusinessReceipt(tx, {
+      tenantId, userId: receipt.actorId, coreId: CORE_ID, targetType: `${CORE_ID}.${receipt.result.kind}`,
+      targetId: receipt.result.kind === "plan" ? receipt.result.code : receipt.result.number,
+      operationId: receipt.operationId, revision: "revision" in receipt.result ? receipt.result.revision : 1,
+      fingerprint: receipt.fingerprint, state: receipt.result.kind === "quote" ? receipt.result.status : "recorded"
+    })
+  });
+  return { service: new FleetIntakeService(execution) };
+}
