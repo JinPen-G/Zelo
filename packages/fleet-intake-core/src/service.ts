@@ -11,16 +11,17 @@ import { cloneQuoteDraft, quotePlanSnapshot, reviewQuote, saveQuoteDraft, signed
 import { customerRecord, regionRecord, targetsRecord } from "./registry";
 import { DeliverQuoteSchema, assertQuoteDelivery, assertQuoteDeliveryOwner, deliverQuote } from "./delivery";
 import { ContractSourceQuerySchema, contractWordSnapshot } from "./word-contracts";
-import { EquipmentQuerySchema, SaveEquipmentSchema, saveEquipmentRecord } from "./equipment";
-import { fleetGroupRecord, importedFleetGroups, ImportFleetGroupsSchema, nextFleetGroupValue,
+import { EquipmentQuerySchema, SaveEquipmentSchema, saveEquipmentRecord, resolveEquipmentSelection } from "./equipment";
+import { fleetGroupIdentity, fleetGroupRecord, importedFleetGroups, ImportFleetGroupsSchema, nextFleetGroupValue,
   ReleaseFleetGroupSchema, ReserveFleetGroupSchema } from "./groups";
 import { ChangeVehicleCidSchema, changeCidAssignment, cidKey, ImportVehicleCidsSchema, vehicleCidRecord } from "./cids";
+import { intakeCaseProjection, intakeDetails, intakeGroup, recordIntake, SaveIntakeSchema } from "./intake";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
   clone_quote: "quote:write", review_quote: "quote:review", save_customer: "customer:manage",
   save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver",
   save_equipment: "equipment:manage", import_groups: "group:import", reserve_group: "group:reserve", release_group: "group:reserve",
-  import_cids: "cid:manage", change_cid: "cid:manage"
+  import_cids: "cid:manage", change_cid: "cid:manage", record_intake: "intake:write"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -192,6 +193,57 @@ export class FleetIntakeService {
       const changed = changeCidAssignment(previous, assignment, now);
       await store.putCid(changed, previous.revision);
       return { kind: "cid", cid: changed.cid, revision: changed.revision };
+    });
+  }
+
+  listIntakeCases(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "intake:read", false, async store => {
+      const page = await store.intakeQuotes(query);
+      return { total: page.total, rows: page.rows.map(intakeCaseProjection) };
+    });
+  }
+
+  recordIntake(principal: CorePrincipal, input: unknown) {
+    const parsed = SaveIntakeSchema.parse(input);
+    return this.change(principal, "record_intake", parsed, async (store, access, now) => {
+      if (access.actor.role !== "assistant") throw new FleetIntakeError("denied", "進件由業助確認簽回合約後登錄。");
+      const current = await store.quote(parsed.number);
+      if (!current?.delivery?.signedContract) throw new FleetIntakeError("not_found", "找不到已簽回的案件。");
+      assertRevision(current.revision, parsed.expected);
+      const previous = current.delivery.orderNumbers;
+      const groupRef = fleetGroupIdentity(parsed.groupType, parsed.groupValue);
+      const group = intakeGroup(current, parsed, await store.group(groupRef.groupKey));
+      const equipment = await resolveEquipmentSelection(parsed.equipment, previous ?? {}, id => store.equipmentItem(id));
+      const details = intakeDetails(current, parsed, group, equipment);
+      const changed = recordIntake(current, details, access.actor, now);
+      if (!changed) return resultOfQuote(current);
+
+      const key = cidKey(details.deviceCid), sim = await store.intakeSimAssignment(current.number);
+      if (sim && (!sim.cid || cidKey(sim.cid) !== key))
+        throw new FleetIntakeError("conflict", "此案件已預留門號，請開通行政先取消預留再更換 CID。");
+      const target = await store.cid(key);
+      if (!target) {
+        const oldModel = previous?.deviceItem?.name ?? previous?.deviceModel;
+        if (previous?.deviceCid !== details.deviceCid || oldModel !== details.deviceModel)
+          throw new FleetIntakeError("invalid", "請從 CID 管制表選擇車機 CID。");
+      } else {
+        const device = details.deviceItem;
+        const model = device.id === "legacy" ? await store.equipmentItem(target.modelId) : null;
+        const sameModel = device.id === "legacy"
+          ? [target.model, model?.name, model?.code].some(name => name && normalizeKey(name) === normalizeKey(device.name))
+          : target.modelId === device.id;
+        if (!sameModel) throw new FleetIntakeError("invalid", "CID 的車機型號與案件選擇的型號不符。");
+        const occupied = await store.caseCid(current.number);
+        const assignment = changeCidAssignment(target, { groupName: details.groupName,
+          customer: current.snapshot.values.customer, caseNumber: current.number }, now);
+        if (occupied && occupied.cidKey !== key) await store.putCid(changeCidAssignment(occupied, null, now), occupied.revision);
+        if (assignment !== target) await store.putCid(assignment, target.revision);
+        changed.delivery.orderNumbers.deviceCid = target.cid;
+      }
+      if (sim && sim.groupName !== details.groupName) await store.syncIntakeSimGroup(sim, details.groupName, access.actor.memberId, now);
+      await store.putQuote(changed, parsed.expected);
+      return resultOfQuote(changed);
     });
   }
 

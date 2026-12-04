@@ -4,9 +4,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { IdSchema, MemberProfileSchema, OperationIdSchema, PlanCodeSchema, PlanInputSchema, QuoteNumberSchema,
   RevisionSchema, StoredResultSchema, type PageQuery, type PlanRecord } from "./contracts";
-import { FleetIntakeError, normalizeKey } from "./errors";
+import { FleetIntakeError, nextRevision, normalizeKey } from "./errors";
 import { canReadQuote } from "./service";
-import type { FleetAccess, FleetExecution, FleetExecutionRequest, FleetNotice, FleetRepository, FleetStoredReceipt } from "./ports";
+import type { FleetAccess, FleetExecution, FleetExecutionRequest, FleetNotice, FleetRepository, FleetStoredReceipt, IntakeSimAssignment } from "./ports";
 import type { QuoteRecord, ReviewerAssignments } from "./quotes";
 import { MysqlFleetRegistry } from "./registry-mysql";
 import { EquipmentIdSchema, EquipmentRecordSchema, equipmentCodeKey, type EquipmentQuery, type EquipmentRecord } from "./equipment";
@@ -157,6 +157,12 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
     if (rows.length > 1) throw new Error("fleet_cid_not_unique");
     return rows[0] ? cidRow(rows[0]) : null;
   }
+  async caseCid(number: string) {
+    const rows = await this.tx.$queryRaw<CidRow[]>(sql`SELECT ${cidProjection},c.model FROM core_fleet_intake_cids c
+      WHERE c.tenant_id=${this.tenantId} AND c.case_number=${QuoteNumberSchema.parse(number)}`);
+    if (rows.length > 1) throw new Error("fleet_case_cid_not_unique");
+    return rows[0] ? cidRow(rows[0]) : null;
+  }
   async putCid(input: VehicleCid, expected: number | null) {
     const record = vehicleCidRecord(input);
     if (record.revision !== (expected ?? 0) + 1) return conflict();
@@ -169,6 +175,30 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
         SET group_name=${record.groupName},customer=${record.customer},assigned_at=${at},case_number=${record.caseNumber},revision=${record.revision}
         WHERE tenant_id=${this.tenantId} AND cid_key=${record.cidKey} AND model_id=${record.modelId} AND revision=${expected}`;
     if (changed !== 1) return conflict();
+  }
+  async intakeSimAssignment(number: string): Promise<IntakeSimAssignment | null> {
+    const rows = await this.tx.$queryRaw<Array<Omit<IntakeSimAssignment, "revision"> & { revision: number | bigint }>>`
+      SELECT number,cid,group_name AS groupName,revision FROM core_fleet_intake_sims
+      WHERE tenant_id=${this.tenantId} AND case_number=${QuoteNumberSchema.parse(number)}`;
+    if (rows.length > 1) throw new Error("fleet_case_sim_not_unique");
+    return rows[0] ? { ...rows[0], revision: RevisionSchema.parse(Number(rows[0].revision)) } : null;
+  }
+  async syncIntakeSimGroup(assignment: IntakeSimAssignment, groupName: string, actorId: string, at: string) {
+    const rows = await this.tx.$queryRaw<Array<{ data: unknown }>>`SELECT JSON_OBJECT(
+      'number',number,'iccid',iccid,'state',state,'caseNumber',case_number,'cid',cid,'groupName',group_name,
+      'customer',customer,'plate',plate,'blockedIccid',blocked_iccid) AS data FROM core_fleet_intake_sims
+      WHERE tenant_id=${this.tenantId} AND number=${assignment.number} AND revision=${assignment.revision}`;
+    const before = rows.length === 1 ? json(rows[0].data) : null;
+    if (!before || typeof before !== "object" || Array.isArray(before)) return conflict();
+    const revision = nextRevision(assignment.revision);
+    const changed = await this.tx.$executeRaw`UPDATE core_fleet_intake_sims SET group_name=${groupName},revision=${revision}
+      WHERE tenant_id=${this.tenantId} AND number=${assignment.number} AND revision=${assignment.revision}`;
+    if (changed !== 1) return conflict();
+    const inserted = await this.tx.$executeRaw`INSERT INTO core_fleet_intake_sim_events
+      (tenant_id,number,revision,actor_id,action,occurred_at,before_data,after_data)
+      VALUES (${this.tenantId},${assignment.number},${revision},${IdSchema.parse(actorId)},${"更新進件群組"},${new Date(at)},
+        ${JSON.stringify({ ...before, revision: assignment.revision })},${JSON.stringify({ ...before, groupName, revision })})`;
+    if (inserted !== 1) return conflict();
   }
   async plan(code: string): Promise<PlanRecord | null> {
     const key = PlanCodeSchema.parse(code);
@@ -231,6 +261,15 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
     const result = rows.map(row => this.quoteRow(row));
     if (result.some(row => !canReadQuote(row, access))) throw new Error("fleet_quote_projection_mismatch");
     return { rows: result, total: await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_quotes WHERE ${where}`) };
+  }
+  async intakeQuotes(query: PageQuery) {
+    const where = sql`tenant_id=${this.tenantId} AND JSON_TYPE(JSON_EXTRACT(data,'$.delivery.signedContract'))='OBJECT'
+      AND (LOCATE(${query.search},number)>0 OR LOCATE(${query.search},customer)>0)`;
+    const rows = await this.tx.$queryRaw<QuoteRow[]>(sql`SELECT number, owner_id AS ownerId, revision, status,
+      first_reviewer_id AS firstReviewerId, data FROM core_fleet_intake_quotes WHERE ${where}
+      ORDER BY updated_at DESC,number DESC LIMIT ${query.limit} OFFSET ${query.offset}`);
+    return { rows: rows.map(row => this.quoteRow(row)),
+      total: await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_quotes WHERE ${where}`) };
   }
   async putQuote(record: QuoteRecord, expected: number | null) {
     QuoteNumberSchema.parse(record.number); IdSchema.parse(record.salesId); RevisionSchema.parse(record.revision);

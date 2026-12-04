@@ -8,7 +8,8 @@ import type { VehicleCid } from "./cids";
 
 export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review" | "quote:deliver"
   | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage"
-  | "equipment:read" | "equipment:manage" | "group:read" | "group:import" | "group:reserve" | "cid:read" | "cid:manage";
+  | "equipment:read" | "equipment:manage" | "group:read" | "group:import" | "group:reserve" | "cid:read" | "cid:manage"
+  | "intake:read" | "intake:write";
 export interface FleetAccess { tenantId: string; actor: FleetActor; profile: FleetMemberProfile; requireNewBusiness(): Promise<void> }
 export interface FleetExecutionRequest {
   principal: CorePrincipal; permission: FleetPermission; mutation: boolean; purpose: "business" | "original_receipt";
@@ -19,6 +20,7 @@ export interface FleetNotice {
   key: string; number: string; version: number; stage: string; recipientId: string;
   kind: "review_request" | "review_result"; approved?: boolean; comment?: string; nextStage?: string;
 }
+export interface IntakeSimAssignment { number: string; cid: string | null; groupName: string | null; revision: number }
 export interface FleetRepository {
   equipmentItem(id: string): Promise<EquipmentRecord | null>;
   equipment(query: EquipmentQuery, availableOnly: boolean): Promise<{ rows: EquipmentRecord[]; total: number }>;
@@ -32,6 +34,10 @@ export interface FleetRepository {
   cids(query: PageQuery): Promise<{ rows: VehicleCid[]; total: number }>;
   cid(key: string): Promise<VehicleCid | null>;
   putCid(cid: VehicleCid, expected: number | null): Promise<void>;
+  caseCid(number: string): Promise<VehicleCid | null>;
+  intakeSimAssignment(number: string): Promise<IntakeSimAssignment | null>;
+  syncIntakeSimGroup(assignment: IntakeSimAssignment, groupName: string, actorId: string, at: string): Promise<void>;
+  intakeQuotes(query: PageQuery): Promise<{ rows: QuoteRecord[]; total: number }>;
   customer(id: string): Promise<CustomerRecord | null>;
   customers(query: PageQuery): Promise<{ rows: CustomerRecord[]; total: number }>;
   putCustomer(record: CustomerRecord, expected: number | null): Promise<void>;

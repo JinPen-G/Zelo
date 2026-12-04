@@ -4,6 +4,7 @@ import { OperationIdSchema, QuoteNumberSchema, RevisionSchema } from "./contract
 import { assertRevision, FleetIntakeError, nextRevision } from "./errors";
 import type { FleetActor, QuoteRecord } from "./quotes";
 import { ContractPreparationSchema, contractWordSnapshot, validateStoredContractDetails, type ContractPreparation, type WordDetails } from "./word-contracts";
+import type { FleetOrderNumbers } from "./intake";
 
 export const FleetFileIdSchema = z.string().regex(/^file_[a-f0-9]{32}$(?![\s\S])/);
 export const FleetFileNameSchema = z.string().trim().min(1).max(180).regex(/^[^"\\/\u0000-\u001f\u007f]+$(?![\s\S])/);
@@ -27,7 +28,7 @@ export interface QuoteDelivery {
   contractVersion?: number; contract?: FleetFrozenFile & { generatedAt: string; details?: WordDetails;
     template?: Omit<ContractPreparation, "details"> };
   signedContractAt?: string; signedContract?: FleetFrozenFile;
-  orderNumbers?: { caseType?: string; groupName?: string };
+  orderNumbers?: FleetOrderNumbers;
 }
 export function assertQuoteDeliveryOwner(actor: FleetActor, current: QuoteRecord) {
   if (actor.role !== "admin" && current.salesId !== actor.memberId)

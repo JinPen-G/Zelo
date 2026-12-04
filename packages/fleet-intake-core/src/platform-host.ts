@@ -28,7 +28,8 @@ const roles: Record<FleetPermission, readonly FleetMemberProfile["role"][]> = {
   "region:manage": ["admin"], "member:manage": ["admin"], "targets:manage": ["admin", "operations"],
   "equipment:read": ["admin", "pm", "assistant"], "equipment:manage": ["admin", "pm"],
   "group:read": ["admin", "assistant"], "group:import": ["admin", "assistant"], "group:reserve": ["assistant"],
-  "cid:read": ["admin", "assistant"], "cid:manage": ["admin", "assistant"]
+  "cid:read": ["admin", "assistant"], "cid:manage": ["admin", "assistant"],
+  "intake:read": ["assistant"], "intake:write": ["assistant"]
 };
 const deny = (): never => { throw new FleetIntakeError("denied", "目前帳號沒有此車隊進件操作權限。"); };
 function sameBinding(left: CoreBinding, right: CoreBinding): boolean {

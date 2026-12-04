@@ -15,7 +15,8 @@ export const FLEET_INTAKE_DATA = CoreDataContractSchema.parse({ version: FLEET_I
     { id: "fleet-intake.w0003-files", file: "migrations/003-files.sql", sha256: "63f0ffe4041891fb34035c87542f84cf9fe3f98256b5b5f6dada463aa3f76730" },
     { id: "fleet-intake.w0004-equipment", file: "migrations/004-equipment.sql", sha256: "37bb16179482f5026e139c050cb0ec58eac1dc6e50b1251b7e0498534ea52ac7" },
     { id: "fleet-intake.w0005-groups", file: "migrations/005-groups.sql", sha256: "f9970a378d0daaa7d5fc3d84b3cb6b81db0dcc85a6c728fa8a415b9ad3c0c44e" },
-    { id: "fleet-intake.w0006-cids", file: "migrations/006-cids.sql", sha256: "d79d63e54db9b6aa6ac49a1dd7ce28e31d8a0d24edbd27ae7567c2d9e49817d8" }
+    { id: "fleet-intake.w0006-cids", file: "migrations/006-cids.sql", sha256: "d79d63e54db9b6aa6ac49a1dd7ce28e31d8a0d24edbd27ae7567c2d9e49817d8" },
+    { id: "fleet-intake.w0007-sims", file: "migrations/007-sims.sql", sha256: "585502302ed0abaf8ee2fa79e5e829e554c4c9ccc143e36c7dee4356dcb9605f" }
   ] });
 export function readFleetIntakeMigrations() {
   return FLEET_INTAKE_DATA.migrations.map(migration => {
