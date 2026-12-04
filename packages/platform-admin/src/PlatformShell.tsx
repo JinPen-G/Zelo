@@ -38,7 +38,7 @@ const shellMessages = {
   "整个企业": "Tenant-wide", "切换空间失败": "Workspace switch failed"
 };
 
-const noMessages: ShellNotifications = { messages: [], loading: false, error: false, refresh: () => undefined, update: () => undefined };
+const noMessages: ShellNotifications = { available: false, messages: [], loading: false, error: false, refresh: () => undefined, update: () => undefined };
 const noPages: ReadonlyMap<string, CoreRegisteredPage<CoreRouteComponent>> = new Map();
 
 /** 可信宿主接回原 Agent/Copilot 呈现；插槽不改变菜单、路由或接口的授权集合。 */
