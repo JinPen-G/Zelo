@@ -24,6 +24,8 @@
 
 该实例仅交接事件，worker默认关闭；公共worker没有Core领取过滤，本宿主未暴露全租户推进或控制路由。多Core宿主须合并全部所选动作/来源参加者后使用唯一公共Runtime。以下原双Core协作仍按原装配，本次未把首次跟进追加到其队列消费者。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。本候选未更新运行包，常驻worker和真实触达仍待验证。
 
+[本人执行视图与控制](../../packages/crm-core/README.md#本人自动化执行记录与控制)沿同一个公共规则和执行账，在CRM客户归属、模板映射及发布委托范围内查询、停止和请求核原结果。控制另需显式 `crm:automation:control`，公共状态、CRM控制收据及审计同事务提交；至少需要数据 `0.1.36` 和035迁移。已派发停止保留原结果，不重发动作，也不开放全租户队列控制。原控制收据只返回最小定位和当时状态，worker关闭不阻断原收据核对。
+
 ## 可选 Rental 服务协作
 
 [rental-collaboration.ts](src/rental-collaboration.ts)消费两个独立包的正式出口，沿 Rental 唯一 Auth/Guard/Client 和绑定事务实例装配 CRM、公共自动化与协作。默认单 CRM 不导入 Rental；显式安装同源 `@rental-os/rental-api`、`@rental-os/rental-core` 后使用：

@@ -16,6 +16,8 @@
 
 [本人自动跟进](../../packages/crm-core/README.md#新客户首次自动跟进)贡献 `/cores/crm/automation`。页面读取实际事件/worker状态，复用底座Form、SaveButton、ActionButton和ConfirmAction保存、预览、发布或停用；后台未运行时明确提示并禁用发布。读写草稿不授后台执行权，发布另核完整当前委托。unknown保留原配置操作号，只读原收据；切换身份释放旧正文。页面无独立样式/规范或第二壳，当前候选是否安装由实际宿主核定。
 
+[本人执行记录](../../packages/crm-core/README.md#本人自动化执行记录与控制)贡献 `/cores/crm/automation/executions` 及详情，沿底座表格、筛选、详情布局和确认动作展示真实公共状态。停止及结果核对另核显式控制权；失应答保留原控制操作号，重新进入只核原收据。页面明确区分控制请求已记录和业务已确认，worker未运行时显示待执行状态。UI、账号会话、导航、QueryClient和外观继续由公共底座提供。
+
 ## 构建与运行
 
 先按 [CRM API](../crm-api/README.md) 准备同一标准包、部署锁及实际数据库和授权。npm 解析的 `@rental-os/crm-core` 必须是该固定完整包，含 `core.manifest.json`、编译产物、后台入口、资料及迁移；只构建源码或仅有相同版本号不满足完整包校验。不要覆盖正在使用的源码目录来补齐包材料。

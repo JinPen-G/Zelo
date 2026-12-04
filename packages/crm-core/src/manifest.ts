@@ -54,10 +54,11 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0031-customer-merge-previews", file: "migrations/031-customer-merge-previews.sql", sha256: "6be3937ad4c3ef21fe42aa51d106402ef2f1dc1998c0f5b873d525aa8734fde0" },
   { id: "crm.w0032-customer-merge-results", file: "migrations/032-customer-merge-results.sql", sha256: "3010eb4daae4252e8ef618e97974f0593f1070760a4c6113cc2eae3150b6afe6" },
   { id: "crm.w0033-record-archives", file: "migrations/033-record-archives.sql", sha256: "29973e2265b98c67d689ce91c0c65bc5f5b6d47744a262705b677f93bd5592e8" },
-  { id: "crm.w0034-first-followup-automation", file: "migrations/034-first-followup-automation.sql", sha256: "7a1d4bcda381ead0a535f0f5d8232ed77fb50ddbd5c56eded4160a5e3b16e1b7" }
+  { id: "crm.w0034-first-followup-automation", file: "migrations/034-first-followup-automation.sql", sha256: "7a1d4bcda381ead0a535f0f5d8232ed77fb50ddbd5c56eded4160a5e3b16e1b7" },
+  { id: "crm.w0035-automation-execution-operations", file: "migrations/035-automation-execution-operations.sql", sha256: "59af8211e9f4702f9b5248b25d7629c70ad21d09028489e226d8528a0163d246" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
-  "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-http",
+  "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-execution-service", "automation-http",
   "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
   "customer-access-contracts", "customer-access-service", "customer-access-http",
   "customer-handoff-contracts", "customer-handoff-service", "customer-handoff-mysql", "customer-handoff-http", "opportunity-customer-access",
@@ -96,7 +97,7 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     scope: { kind: "tenant" },
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
-    assets: ["package.json", "admin/automation.tsx", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
+    assets: ["package.json", "admin/automation.tsx", "admin/automation-executions.tsx", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
       "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),

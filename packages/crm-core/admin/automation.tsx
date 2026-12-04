@@ -105,7 +105,9 @@ function CrmAutomationBody() {
     if (JSON.stringify(result.draft) !== JSON.stringify(values)) throw Error("CRM automation preview mismatch");
     if (active.current) setPreview({ hash: result.hash, revision }); return result;
   });
-  return <CorePage>
+  return <CorePage actions={[{ id: "executions", kind: "navigate", label: text("执行记录", "Execution records"),
+    permissions: [...permissions, { resource: "customer", action: "read" }, { resource: "task", action: "read" }],
+    to: { coreId: CRM_CORE_ID, pageId: "automation-executions" } }]}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={busy || editor.busy} />
     {journal.blocked && <Alert type="error" title={text("原操作存储不可用，提交已暂停", "Original operation storage is unavailable")} />}
     {journal.pending && <Alert type="warning" title={text("自动化操作结果待核对", "Automation result needs reconciliation")} description={<>

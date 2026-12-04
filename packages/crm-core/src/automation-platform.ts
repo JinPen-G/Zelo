@@ -11,12 +11,12 @@ import type { AutomationIdentityReader } from "@rental-os/platform-server/automa
 import { CRM_CORE_ID, CRM_DATA_READABLE } from "./contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 
-export type CrmAutomationManagementAction = "read" | "manage" | "publish";
+export type CrmAutomationManagementAction = "read" | "manage" | "publish" | "control";
 export function createCrmAutomationAuthority<Tx extends PlatformCoreTransaction>(input: {
   users: AutomationIdentityReader<Tx>; principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>;
 }) {
   async function observe(tx: Tx, actor: AutomationActor, purpose: AutomationObservationPurpose,
-    action: CrmAutomationManagementAction | "run") {
+    action: CrmAutomationManagementAction | "run", minimumDataVersion = "0.1.35") {
     const user = await lockCrmServiceMember(tx, input.users, { tenantId: actor.tenantId, userId: actor.userId });
     const required = ["crm:automation:read", PLATFORM_AUTOMATION_PERMISSION,
       ...(action === "read" ? [] : [`crm:automation:${action}`]),
@@ -36,7 +36,7 @@ export function createCrmAutomationAuthority<Tx extends PlatformCoreTransaction>
       if (rows.length !== 1 || assignment?.state !== "assigned") throw new ForbiddenException("当前CRM原结果成员资格已撤回");
     }
     const binding = await input.access.binding(tx, { tenantId: actor.tenantId, coreId: CRM_CORE_ID });
-    if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.35" }))
+    if (!binding || binding.container || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: minimumDataVersion }))
       throw new ForbiddenException("当前CRM绑定未提供自动化数据");
     return { user, signature: requestFingerprint([binding, user.id, user.tenantId, user.isActive, user.mustChangePassword,
       user.dataScope, required.map(code => [code, user.permissions.includes(code), hasEffectivePermission(user.permissions, code)])]) };
@@ -54,14 +54,15 @@ export function createCrmAutomationAuthority<Tx extends PlatformCoreTransaction>
           throw new ForbiddenException("自动化释放或提交前的当前授权已变化");
       } };
     },
-    async management(tx: Tx, principal: CorePrincipal, action: CrmAutomationManagementAction, purpose: AutomationObservationPurpose = "business") {
+    async management(tx: Tx, principal: CorePrincipal, action: CrmAutomationManagementAction, purpose: AutomationObservationPurpose = "business",
+      minimumDataVersion = "0.1.35") {
       const signed = await input.principals.lock(tx, principal, principal.tenantId);
       const actor: AutomationActor = { tenantId: principal.tenantId, userId: principal.subjectId, audience: "operator" };
       if (principal.audience !== "operator") throw new ForbiddenException("CRM自动化仅接受原运营会话");
-      const initial = await observe(tx, actor, purpose, action);
+      const initial = await observe(tx, actor, purpose, action, minimumDataVersion);
       return { user: initial.user, revalidate: async () => {
         await signed.revalidate();
-        if ((await observe(tx, actor, purpose, action)).signature !== initial.signature)
+        if ((await observe(tx, actor, purpose, action, minimumDataVersion)).signature !== initial.signature)
           throw new ForbiddenException("CRM自动化管理权限已变化");
       } };
     }

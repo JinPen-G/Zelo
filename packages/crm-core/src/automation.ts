@@ -17,6 +17,7 @@ import { createCrmEvents, crmCustomerCreatedEvent } from "./events";
 import { createCrmAutomationActions, crmFirstFollowUpConfig } from "./automation-definition";
 import { createCrmAutomationAuthority } from "./automation-platform";
 import { CrmAutomationRulesService } from "./automation-rule-service";
+import { CrmAutomationExecutionService } from "./automation-execution-service";
 import { CrmFirstFollowUpEffectSchema } from "./automation-contracts";
 import { MysqlCrmCustomerRepository, type CrmCustomerMysqlAuthority } from "./customer-mysql";
 import { CreateCrmCustomerTaskSchema } from "./customer-task-contracts";
@@ -25,6 +26,7 @@ import { CrmCustomerTaskService } from "./customer-task-service";
 import { CrmCustomerReceiptSchema } from "./customer-contracts";
 
 export { CrmAutomationRulesService } from "./automation-rule-service";
+export { CrmAutomationExecutionService } from "./automation-execution-service";
 export { createCrmEvents, crmCustomerCreatedEvent } from "./events";
 export { createCrmAutomationActions, crmFirstFollowUpDefinition } from "./automation-definition";
 export const crmFirstFollowUpOperationId = (key: string) => {
@@ -102,21 +104,23 @@ export function createCrmAutomation<Tx extends PlatformCoreTransaction>(input: {
       throw new ForbiddenException("客户已转交或归档，原自动跟进不可继续");
     await lease.revalidate(); return ["createdBy", "createdAt"];
   }
-  async function execution(tx: Tx, request: AutomationAuthorityRequest, purpose: AutomationObservationPurpose) {
+  async function execution(tx: Tx, request: AutomationAuthorityRequest, purpose: AutomationObservationPurpose,
+    projection: "original_result" | "metadata" = "original_result") {
     const row = await readAutomationExecution(tx, request.actor.tenantId, request.executionId);
     if (!row || row.ruleId !== request.ruleId || row.ruleVersion !== request.ruleVersion || row.actionKey !== request.actionKey
-      || row.attempt !== request.attempt || !row.eventId || request.actionVersion !== 1 || purpose === "original_receipt" && row.dispatchedAt === null)
+      || row.attempt !== request.attempt || !row.eventId || request.actionVersion !== 1
+      || purpose === "original_receipt" && projection === "original_result" && row.dispatchedAt === null)
       throw new ForbiddenException("CRM动作与原公共执行定位不一致");
+    const mapping = await tx.$queryRaw<Array<{ ruleId: string }>>`SELECT rule_id AS ruleId FROM crm_first_followup_rules
+      WHERE tenant_id=${request.actor.tenantId} AND owner_id=${request.actor.userId} AND rule_id=${request.ruleId} FOR UPDATE`;
+    if (mapping.length !== 1) throw new ForbiddenException("CRM原模板不在委托人本人范围");
     const version = await readAutomationVersion(tx, request.actor.tenantId, row.ruleId, row.ruleVersion);
     if (version.definitionHash !== request.ruleHash || version.delegateUserId !== request.actor.userId)
       throw new ForbiddenException("CRM动作与原发布委托不一致");
     const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition)); crmFirstFollowUpConfig(definition);
-    const mapping = await tx.$queryRaw<Array<{ ruleId: string }>>`SELECT rule_id AS ruleId FROM crm_first_followup_rules
-      WHERE tenant_id=${request.actor.tenantId} AND owner_id=${request.actor.userId} AND rule_id=${request.ruleId} FOR UPDATE`;
-    if (mapping.length !== 1) throw new ForbiddenException("CRM原模板不在委托人本人范围");
     const original = await storedEvent(tx, request.actor.tenantId, row.eventId);
     await eventFields(tx, request.actor, original.event, purpose);
-    return { ...original, definition, invocation: { ...request, event: original.event,
+    return { row, ...original, definition, invocation: { ...request, event: original.event,
       input: automationActionInput(definition, original.event, actions) } satisfies AutomationActionInvocation };
   }
   async function effect(tx: Tx, tenantId: string, customerId: string) {
@@ -229,12 +233,40 @@ export function createCrmAutomation<Tx extends PlatformCoreTransaction>(input: {
       await cores.assertExecution(tx, user, id, row.dispatchedAt ? "original_receipt" : "business");
     }
   }, eventHandoffConfigured: Boolean(input.handoff) });
-  return { cores, rules, created,
+  const executions = new CrmAutomationExecutionService({ ...input, authority, events, actions,
+    async observe(tx, actor, id) {
+      const row = await readAutomationExecution(tx, actor.tenantId, id);
+      if (!row) throw new CrmError("not_found", "当前CRM原执行不可读");
+      // 元数据可读已排队/已停止的原实例；不因此授readOriginalResult或再次派发许可。
+      try {
+        const mapping = await tx.$queryRaw<Array<{ ruleId: string }>>`SELECT rule_id AS ruleId FROM crm_first_followup_rules
+          WHERE tenant_id=${actor.tenantId} AND owner_id=${actor.subjectId} AND rule_id=${row.ruleId} FOR UPDATE`;
+        if (mapping.length !== 1) throw new CrmError("not_found", "当前CRM原执行不可读");
+        const version = await readAutomationVersion(tx, actor.tenantId, row.ruleId, row.ruleVersion);
+        const original = await execution(tx, { actor: { tenantId: actor.tenantId, userId: actor.subjectId, audience: "operator" },
+          actionKey: row.actionKey, executionId: id, ruleId: row.ruleId, ruleVersion: row.ruleVersion,
+          ruleHash: version.definitionHash, actionVersion: 1, attempt: row.attempt }, "original_receipt", "metadata");
+        const customer = await originalCustomer(tx, original.event, original.receiptReference);
+        return { customerId: customer.id, customerName: customer.name };
+      } catch (error) {
+        // 全局读权已由执行门面先核；其他负责人/其他Core的对象定位不暴露存在与否。
+        if (error instanceof ForbiddenException || error instanceof CrmError && ["denied", "not_found"].includes(error.code))
+          throw new CrmError("not_found", "当前CRM原执行不可读");
+        throw error;
+      }
+    }
+  });
+  return { cores, rules, executions, created,
     eventRetention: { id: "crm.first-followup", async retain(tx: Tx, tenantId: string, eventId: string) {
-      return Boolean((await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_first_followup_effects WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`).length);
+      if ((await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_first_followup_effects WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`).length) return true;
+      return Boolean((await tx.$queryRaw<Array<{ id: string }>>`SELECT o.operation_id AS id FROM crm_automation_execution_operations o
+        JOIN automation_executions e ON e.tenantId=o.tenant_id COLLATE utf8mb4_bin AND e.id=o.execution_id COLLATE utf8mb4_bin
+        WHERE o.tenant_id=${tenantId} AND e.eventId=${eventId} LIMIT 1`).length);
     } },
     executionRetention: { id: "crm.first-followup", async retain(tx: Tx, tenantId: string, executionId: string) {
       const row = await readAutomationExecution(tx, tenantId, executionId);
+      if ((await tx.$queryRaw<Array<{ id: string }>>`SELECT operation_id AS id FROM crm_automation_execution_operations
+        WHERE tenant_id=${tenantId} AND execution_id=${executionId} LIMIT 1`).length) return true;
       return Boolean(row && (await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM crm_first_followup_effects
         WHERE tenant_id=${tenantId} AND action_key=${row.actionKey} LIMIT 1`).length);
     } }

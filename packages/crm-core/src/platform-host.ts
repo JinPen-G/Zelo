@@ -76,6 +76,7 @@ export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime"
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   automation?: ReturnType<typeof createCrmAutomation<Tx>>;
   automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
+  automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -363,7 +364,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
-  return { automation, automationRules: automation?.rules, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {
