@@ -86,6 +86,7 @@ export function createPublicAiCollaborationPersistence(input: {
 
   async function locked(tx: Tx, collaborationId: string, operation: 'read_metadata' | 'transition_task') {
     const { task } = await locate(tx, collaborationId, operation);
+    await tx.$queryRaw`SELECT id FROM ai_scopes WHERE id = ${task.scopeId} FOR UPDATE`;
     // Same root lock orders all plan changes, cancellation and dispatch
     // registration. The scheduler must use this lock before a node claim.
     await tx.$queryRaw`SELECT id FROM ai_collaborations WHERE scopeId = ${task.scopeId} AND id = ${collaborationId} FOR UPDATE`;

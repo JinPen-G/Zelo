@@ -75,6 +75,10 @@
 
 本节接口目前用于服务端装配，需要公共 AI 数据 `0.3.0`／SDK `0.3.1` 的固定迁移和物理观察。开启执行前仍需接入真实 Core 来源、模板政策、后台原会话复权及原预算准入。请求绑定对象不能交给 worker。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
 
+`collaboration-resource-budget` 与 `collaboration-model-budget` 分别给原资源仓储和原 Gateway 账提供同事务总额门禁。装配者从已确认、不可变的原输入读取根总限额与专业任务合计限额；专业上限必须小于根上限，差额留给负责人。两种工厂绑定同一数据库和严格事务边界，返回的参加者凭证不能由普通对象替代。资源凭证通过 `createPublicAiTaskRunnerResources`／`createPublicAiTaskMeasuredRunnerPorts` 的 `collaborationBudget` 传入；模型凭证通过 `createPublicTenantTaskGateway` 的同名选项传入。续租场景漏接时拒绝记账准入。
+
+原资源账所有写路径按原主体 → tenant AI scope → 协作根 → Task／Run／原预算的顺序取锁，预占及时间区间轮换在同一事务核总额；原未知占用继续计入，原结清不受新工作额度门禁影响。Gateway 仍使用唯一预占与流水，沿原 Run／Invocation 关系统计根与专业 Task 用量；释放必须有原终结流水，unknown 仍保占用。金额、calls、tokens 不混算，原单任务配额与原租户财务政策同时生效。这些工厂不创建后台作业、不构成真实并发或模型验收。
+
 从正式出口导入安全提交工厂，并复用同一请求的绑定和 Task／Step／Gateway 事务边界。
 
 ```ts

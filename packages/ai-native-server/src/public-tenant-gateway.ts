@@ -57,6 +57,7 @@ export function createPublicTenantTaskGateway(input: {
   evidence: 'mock' | 'live';
   capacity: GatewayCapacityPort;
   budgetGrant: TenantGatewayBudgetGrant;
+  collaborationBudget?: object;
   /** Optional telemetry sink. The original preparation receipt is persisted separately. */
   audit?: Pick<UnifiedGatewayAudit, 'append'>;
   clock?: () => Date;
@@ -110,6 +111,7 @@ export function createPublicTenantTaskGateway(input: {
     }
   }, 'tenant');
   const accounting = createTenantGatewayAccounting({ db, scopes, bindings, transactions, clock, grant: input.budgetGrant,
+    collaborationBudget: input.collaborationBudget,
     context: tx => tx ? authority.principalOn(tx) : authority.identities.resolve() });
   const once = <T>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(authority.transaction, work);
   const ownership = createPublicTenantGatewayAdmission({ db, identities: authority.identities, transactions, clock });

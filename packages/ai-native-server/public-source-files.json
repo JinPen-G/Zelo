@@ -11,6 +11,8 @@
     "src/approval-persistence.ts",
     "src/collaboration-plan.ts",
     "src/collaboration-persistence.ts",
+    "src/collaboration-resource-budget.ts",
+    "src/collaboration-model-budget.ts",
     "src/configuration/platform-ai-request.ts",
     "src/configuration/platform-finance-http-policy.ts",
     "src/configuration/platform-finance-scope.ts",
