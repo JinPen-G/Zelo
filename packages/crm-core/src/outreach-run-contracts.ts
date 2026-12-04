@@ -17,7 +17,7 @@ export const ControlCrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
 export const CrmOutreachRunStateSchema = z.enum(["running", "waiting_approval", "paused", "completed", "stopped", "failed", "requires_review"]);
 export const CrmOutreachRunNoticeSchema = z.enum(["none", "awaiting_approval", "channel_unavailable", "quiet_or_limited", "tenant_paused",
   "authorization_changed", "eligibility_changed", "delegation_changed", "interaction_recorded", "expired", "not_accepted", "original_result_unknown", "manually_paused", "manually_stopped",
-  "reply_received", "contact_unsubscribed", "destination_rejected"]);
+  "reply_received", "contact_unsubscribed", "destination_rejected", "feedback_pending"]);
 export const CrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
   id: CrmIdSchema, customerId: CrmIdSchema, ownerId: CrmMemberIdSchema, authorizationId: CrmIdSchema,
   publishedRevision: CrmRevisionSchema, definitionHash: hash, mode: CrmOutreachTemplateModeSchema,
