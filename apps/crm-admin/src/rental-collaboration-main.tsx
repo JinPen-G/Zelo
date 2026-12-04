@@ -13,7 +13,7 @@ import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shel
 import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admin/motion";
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
-import { FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
+import { ExternalIntegrationsPage, FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
 import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin";
 import { createRentalAdminContribution, createRentalBrowserAdminHost, createRentalNavigation,
   createRentalNavigationPresentation, createRentalShell, rentalPublicManagement,
@@ -23,11 +23,11 @@ import { createRentalBrowserNotifications } from "@rental-os/rental-core/admin/b
 import { createRentalOrderApi } from "@rental-os/rental-core/admin/orders";
 import { rentalAdminMessages } from "@rental-os/rental-core/admin/messages";
 import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-icons";
-import crm, { rental } from "virtual:crm-core-manifest";
+import crm, { rental, externalIntegrations, federation } from "virtual:crm-core-manifest";
 
 if (!rental) throw new Error("双 Core 后台缺少已核定的 Rental 清单");
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
-  federation: import.meta.env.MODE === "monorepo" || import.meta.env.VITE_FEDERATION_ENABLED === "true",
+  federation,
   loginDevelopment: import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === undefined
     ? import.meta.env.DEV : import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === "true" };
 type HotRuntime = { factory: typeof createRentalBrowserAdminSession; options: string;
@@ -97,9 +97,13 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
     },
   } };
 }
+// 与当前API的静态装配一致；未启用的服务身份/Webhook不能出现可操作页面。
+function ConnectionsPage() { return <ExternalIntegrationsPage sections={externalIntegrations
+  ? ["services", "webhooks", "connectors", "api"] : ["connectors", "api"]} />; }
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
   workSources: [...createRentalWorkSources(), ...createCrmWorkSources()],
+  externalIntegrationsPage: ConnectionsPage,
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,

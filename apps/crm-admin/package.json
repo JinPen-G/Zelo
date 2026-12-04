@@ -12,6 +12,8 @@
     "build": "tsc -p tsconfig.json && vite build --configLoader runner",
     "build:collaboration": "tsc -p tsconfig.rental-collaboration.json && vite build --configLoader runner --mode rental-collaboration",
     "dev:collaboration": "vite --configLoader runner --mode rental-collaboration --host 127.0.0.1 --strictPort",
+    "build:external-integrations": "tsc -p tsconfig.rental-collaboration.json && vite build --configLoader runner --mode rental-external-integrations",
+    "dev:external-integrations": "vite --configLoader runner --mode rental-external-integrations --host 127.0.0.1 --strictPort",
     "prelint": "npm run build -w @rental-os/platform-core-host",
     "lint": "tsc -p tsconfig.json"
   },

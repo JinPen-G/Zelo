@@ -2,12 +2,12 @@
  * worker默认由宿主显式推进；原事件同事务交接只冻结引用，网络请求完全在交接事务之外。 */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { AutomationEventEnvelopeSchema, isPlatformEvent, type AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import { WEBHOOK_FORMAT, WebhookConnectionDefinitionSchema, WebhookEnvelopeSchema, WebhookIdSchema, WebhookReceiptSchema, WebhookSubscriptionSchema,
   webhookEventSource, type WebhookEnvelope, type WebhookReceipt } from "@rental-os/core-contracts/external-webhooks";
 import type { PlatformEventState } from "@rental-os/platform-contracts/events";
-import type { WebhookConnectionSummary, WebhookDeliverySummary, WebhookDeliveryState } from "@rental-os/platform-contracts/external-webhooks";
+import type { WebhookConnectionSummary, WebhookDeliverySummary, WebhookDeliveryState, WebhookReceiptSummary } from "@rental-os/platform-contracts/external-webhooks";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { AutomationOutboundHandoff, AutomationEventRetention } from "../automation/events";
 import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
@@ -420,15 +420,40 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       return { id, state: observed ? "observed" as const : "unknown" as const, receipt: observed };
     }));
   }
+  private deliverySummary(row: StoredWebhookDelivery): WebhookDeliverySummary {
+    return { id: row.id, connectionId: row.connectionId, targetVersion: row.targetVersion,
+      eventId: row.eventId, state: row.state, attempt: row.attempt, expiresAt: row.expiresAt.toISOString(), nextAttemptAt: row.nextAttemptAt?.toISOString() ?? null,
+      lastStatus: row.lastStatus, reason: row.reason, originalReceiptId: row.originalReceiptId,
+      business: row.originalResult ? WebhookReceiptSchema.parse(webhookJson(row.originalResult)).business : "not_observed",
+      recovery: ["unknown", "manual", "accepted"].includes(row.state) ? "read_original_result" : row.state === "retry_wait" ? "bounded_transport_retry" : "none" };
+  }
+  private receiptSummary(row: StoredWebhookReceipt): WebhookReceiptSummary {
+    // 管理读取仅定位原账；原业务字段/结果引用仍须通过服务的原结果读权。
+    return { id: row.id, connectionId: row.connectionId, targetVersion: row.targetVersion, deliveryId: row.deliveryId,
+      eventId: row.eventId, state: row.state, receivedAt: row.receivedAt.toISOString(), finishedAt: row.finishedAt?.toISOString() ?? null,
+      recovery: row.dispatchedAt ? "read_original_result" : "process_received" };
+  }
+  async delivery(id: string) {
+    WebhookIdSchema.parse(id);
+    return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
+      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id=${id}`;
+      if (!rows[0]) throw new NotFoundException("Webhook原投递不存在或不可访问");
+      return this.deliverySummary(rows[0]);
+    }));
+  }
+  async receiptRecord(id: string) {
+    WebhookIdSchema.parse(id);
+    return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
+      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE tenantId=${user.tenantId} AND id=${id}`;
+      if (!rows[0]) throw new NotFoundException("Webhook原回执不存在或不可访问");
+      return this.receiptSummary(rows[0]);
+    }));
+  }
   async deliveries(cursor: string | null = null) {
     if (cursor) WebhookIdSchema.parse(cursor);
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id>${cursor ?? ""} ORDER BY id LIMIT 51`;
-      const items: WebhookDeliverySummary[] = rows.slice(0, 50).map(row => ({ id: row.id, connectionId: row.connectionId, targetVersion: row.targetVersion,
-        eventId: row.eventId, state: row.state, attempt: row.attempt, expiresAt: row.expiresAt.toISOString(), nextAttemptAt: row.nextAttemptAt?.toISOString() ?? null,
-        lastStatus: row.lastStatus, reason: row.reason, originalReceiptId: row.originalReceiptId,
-        business: row.originalResult ? WebhookReceiptSchema.parse(webhookJson(row.originalResult)).business : "not_observed",
-        recovery: ["unknown", "manual", "accepted"].includes(row.state) ? "read_original_result" : row.state === "retry_wait" ? "bounded_transport_retry" : "none" }));
+      const items = rows.slice(0, 50).map(row => this.deliverySummary(row));
       return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
     }));
   }
@@ -437,11 +462,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE tenantId=${user.tenantId}
         AND id>${cursor ?? ""} ORDER BY id LIMIT 51`;
-      // 管理列表只定位持久接收，不投影原业务字段或收据引用；核对结果仍需服务原结果读权。
-      const items = rows.slice(0, 50).map(row => ({ id: row.id, connectionId: row.connectionId,
-        targetVersion: row.targetVersion, deliveryId: row.deliveryId, eventId: row.eventId, state: row.state,
-        receivedAt: row.receivedAt.toISOString(), finishedAt: row.finishedAt?.toISOString() ?? null,
-        recovery: row.dispatchedAt ? "read_original_result" : "process_received" }));
+      const items = rows.slice(0, 50).map(row => this.receiptSummary(row));
       return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
     }));
   }

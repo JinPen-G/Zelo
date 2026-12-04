@@ -16,12 +16,17 @@ const { workspaceSource } = createRequire(import.meta.url)("../../config/workspa
 export default defineConfig(({ mode, command }) => {
   const workspaceRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
   const source = workspaceSource(workspaceRoot, { command, mode, environment: process.env });
-  const collaboration = mode === "rental-collaboration" || Boolean(source);
+  const externalIntegrations = mode === "rental-external-integrations";
+  const collaboration = mode === "rental-collaboration" || externalIntegrations || Boolean(source);
   // 组合模式不读取环境文件，但必须使用显式进程目标；不能因offline空配置回落到另一台本地宿主。
   const processEnvironment = collaboration || process.env.CRM_PROCESS_ENV === "1";
   const env = processEnvironment ? process.env : loadViteEnvironment(mode, fileURLToPath(new URL(".", import.meta.url)), loadEnv,
     { offline: mode === "ai-offline" });
   if (processEnvironment && !env.API_PROXY_TARGET?.trim()) throw new Error("进程配置模式须显式提供 API_PROXY_TARGET，禁止回落到默认API端口");
+  const federationFlag = env.VITE_FEDERATION_ENABLED;
+  if (collaboration && federationFlag !== undefined && !["", "true", "false"].includes(federationFlag))
+    throw new Error("VITE_FEDERATION_ENABLED 须为 true 或 false");
+  const federation = collaboration && (mode === "monorepo" || federationFlag === "true");
   const lockFile = process.env.CORE_DEPLOYMENT_LOCK?.trim();
   if (!lockFile) throw new Error("CRM 后台构建须提供 CORE_DEPLOYMENT_LOCK，与 CRM API 使用同一固定标准包和部署锁");
   if (source && resolve(lockFile) !== resolve(source.receipt.lock))
@@ -34,7 +39,7 @@ export default defineConfig(({ mode, command }) => {
   if (!crm || crm.manifest.scope.kind !== "tenant" || lock.dataCapabilities?.length
     || collaboration && (lock.cores.length !== 2 || !lock.cores.some(pin => pin.manifest.id === "rental"))
     || !collaboration && lock.cores.length !== 1)
-    throw new Error("CRM后台须选择单CRM，或显式rental-collaboration模式的固定Rental＋CRM组合");
+    throw new Error("CRM后台须选择单CRM，或显式双Core模式的固定Rental＋CRM组合");
   const require = createRequire(import.meta.url);
   const packageRoot = resolve(dirname(require.resolve("@rental-os/crm-core")), "..");
   const { root, manifest } = source ? { root: packageRoot, manifest: crm.manifest }
@@ -55,11 +60,12 @@ export default defineConfig(({ mode, command }) => {
     define: publicEnvironmentDefinitions("admin", env),
     plugins: [...platform.plugins, { name: "crm-core-manifest",
       resolveId: (source: string) => source === "virtual:crm-core-manifest" ? virtual : undefined,
-      load: (id: string) => id === virtual ? `export default ${JSON.stringify(manifest)}; export const collaboration = ${collaboration}; export const rental = ${JSON.stringify(collaboration ? lock.cores.find(pin => pin.manifest.id === "rental")!.manifest : null)};` : undefined,
+      load: (id: string) => id === virtual ? `export default ${JSON.stringify(manifest)}; export const collaboration = ${collaboration}; export const externalIntegrations = ${externalIntegrations}; export const federation = ${federation}; export const rental = ${JSON.stringify(collaboration ? lock.cores.find(pin => pin.manifest.id === "rental")!.manifest : null)};` : undefined,
       transformIndexHtml: { order: "pre", handler: (html: string) => collaboration
         ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · Rental 与 CRM") : html }
     }, tailwindcss(), react()],
     css: { postcss: { plugins: platform.postcss } },
+    ...(externalIntegrations ? { build: { outDir: "dist-external-integrations" } } : {}),
     resolve: { alias: [...source?.aliases ?? [], ...Object.entries(platform.alias).map(([find, replacement]) => ({ find, replacement }))],
       extensions: platform.extensions, dedupe: ["react", "react-dom"] },
     // 固定workspace的合同产物为CJS；开发服务器须显式预构建浏览器实际使用的出口。
@@ -70,6 +76,7 @@ export default defineConfig(({ mode, command }) => {
       "@rental-os/core-contracts", "@rental-os/core-contracts/automation", "@rental-os/core-contracts/automation/http",
       "@rental-os/core-contracts/business-components", "@rental-os/core-contracts/business-components-http",
       "@rental-os/core-contracts/collaboration", "@rental-os/core-contracts/collaboration/http", "@rental-os/core-contracts/github-discovery",
+      "@rental-os/core-contracts/service-identities", "@rental-os/core-contracts/external-webhooks", "@rental-os/core-contracts/federation",
       "@rental-os/platform-core-host/core-package-ports",
       "@rental-os/platform-core-host/core-package-selection/protocol", "@rental-os/platform-core-host/core-package-preparation/protocol",
       "@rental-os/platform-core-host/core-package-source-protocol",

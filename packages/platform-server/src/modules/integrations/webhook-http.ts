@@ -51,6 +51,8 @@ export class WebhookManagementController {
   @Get("receipts") receipts(@Query() input: unknown) {
     return this.runtime.application.receipts(parse(WEBHOOK_REQUEST_SCHEMAS.Query, input).cursor ?? null);
   }
+  @Get("deliveries/:id") delivery(@Param("id") id: string) { return this.runtime.application.delivery(parse(WebhookIdSchema, id)); }
+  @Get("receipts/:id") receipt(@Param("id") id: string) { return this.runtime.application.receiptRecord(parse(WebhookIdSchema, id)); }
   @Post("advance") advance(@Body() input: unknown) { return this.runtime.application.advance(parse(WEBHOOK_REQUEST_SCHEMAS.Advance, input).limit); }
   @Post("deliveries/:id/reconcile") reconcile(@Param("id") id: string, @Body() input: unknown) {
     parse(WEBHOOK_REQUEST_SCHEMAS.Empty, input ?? {}); return this.runtime.application.reconcile(parse(WebhookIdSchema, id));
@@ -92,6 +94,7 @@ export const WEBHOOK_HTTP_OPERATIONS: readonly { method: "GET" | "POST" | "PUT";
   { method: "POST", suffix: "/{id}/enabled", request: "Enable" }, { method: "POST", suffix: "/{id}/rotate", request: "Rotate" },
   { method: "POST", suffix: "/{id}/import-key", request: "ImportKey" }, { method: "GET", suffix: "/deliveries", request: "Query" },
   { method: "GET", suffix: "/receipts", request: "Query" }, { method: "POST", suffix: "/advance", request: "Advance" },
+  { method: "GET", suffix: "/deliveries/{id}" }, { method: "GET", suffix: "/receipts/{id}" },
   { method: "POST", suffix: "/deliveries/{id}/reconcile", request: "Empty" },
   { method: "POST", suffix: "/receipts/{id}/process", request: "Empty" }, { method: "POST", suffix: "/prune", request: "Empty" }
 ];
