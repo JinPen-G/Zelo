@@ -1,5 +1,5 @@
 /** Core自有表的参数化MySQL适配。事务来自底座；不创建连接、账户、租户或自动迁移。 */
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { sqltag as sql, join as sqlJoin } from "@prisma/client/runtime/library";
 import { isDeepStrictEqual } from "node:util";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { IdSchema, MemberProfileSchema, OperationIdSchema, PlanCodeSchema, PlanInputSchema, QuoteNumberSchema,
@@ -12,7 +12,7 @@ import { MysqlFleetRegistry } from "./registry-mysql";
 import { EquipmentIdSchema, EquipmentRecordSchema, equipmentCodeKey, type EquipmentQuery, type EquipmentRecord } from "./equipment";
 import { FleetGroupRecordSchema, fleetGroupIdentity, type FleetGroup, type FleetGroupKind } from "./groups";
 import { cidKey, vehicleCidRecord, type VehicleCid } from "./cids";
-import { SimRecordSchema, simCarrierCheck, type SimCarrierSnapshot, type SimRecord } from "./sims";
+import { SimRecordSchema, simCarrierCheck, type BlankCard, type CarrierRow, type SimCarrierSnapshot, type SimRecord } from "./sims";
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const conflict = () => { throw new FleetIntakeError("conflict", "資料已變更，請重新讀取原結果。"); };
@@ -247,6 +247,89 @@ export class MysqlFleetRepository<Tx extends CoreHostSqlTransaction> extends Mys
     const duplicates = await this.tx.$queryRaw<Array<{ number: string }>>`SELECT number FROM core_fleet_intake_sims
       WHERE tenant_id=${this.tenantId} AND cid_key=${cidKey(cid)} AND number<>${number} LIMIT 1`;
     if (duplicates.length) throw new FleetIntakeError("conflict", "此 CID 已有使用中或預留的門號。");
+  }
+  async blankCards(query: PageQuery) {
+    const where = sql`tenant_id=${this.tenantId} AND (LOCATE(${query.search},iccid)>0 OR LOCATE(${query.search},bound_number)>0)`;
+    type Row = Omit<BlankCard, "importedAt" | "boundAt"> & { importedAt: Date; boundAt: Date | null };
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT iccid,imported_at AS importedAt,bound_number AS boundNumber,bound_at AS boundAt
+      FROM core_fleet_intake_sim_blank_cards WHERE ${where} ORDER BY imported_at DESC,iccid
+      LIMIT ${query.limit} OFFSET ${query.offset}`);
+    return { rows: rows.map(row => ({ ...row, importedAt: row.importedAt.toISOString(), boundAt: row.boundAt?.toISOString() ?? null })),
+      total: await this.count(sql`SELECT COUNT(*) AS total FROM core_fleet_intake_sim_blank_cards WHERE ${where}`) };
+  }
+  async importBlankCards(cards: readonly string[], at: string) {
+    let added = 0;
+    for (let index = 0; index < cards.length; index += 500) {
+      const batch = cards.slice(index, index + 500), keys = sqlJoin(batch);
+      const used = await this.tx.$queryRaw<Array<{ card: string }>>(sql`SELECT card FROM (
+        SELECT iccid AS card FROM core_fleet_intake_sims WHERE tenant_id=${this.tenantId} AND iccid IN (${keys})
+        UNION ALL SELECT blocked_iccid AS card FROM core_fleet_intake_sims WHERE tenant_id=${this.tenantId} AND blocked_iccid IN (${keys})
+        UNION ALL SELECT iccid AS card FROM core_fleet_intake_sim_carrier_rows WHERE tenant_id=${this.tenantId} AND iccid IN (${keys})
+        UNION ALL SELECT iccid AS card FROM core_fleet_intake_sim_blank_cards
+          WHERE tenant_id=${this.tenantId} AND iccid IN (${keys}) AND bound_at IS NOT NULL
+        UNION ALL SELECT JSON_UNQUOTE(JSON_EXTRACT(before_data,'$.iccid')) AS card FROM core_fleet_intake_sim_events
+          WHERE tenant_id=${this.tenantId} AND action IN ('退租待補卡','補卡換綁','空卡補卡換綁')
+          AND JSON_UNQUOTE(JSON_EXTRACT(before_data,'$.iccid')) IN (${keys})
+        ) AS used_cards LIMIT 1`);
+      if (used[0]) throw new FleetIntakeError("conflict", `卡號 ${used[0].card} 已綁定或曾使用。`);
+      const existing = new Set((await this.tx.$queryRaw<Array<{ iccid: string }>>(sql`SELECT iccid
+        FROM core_fleet_intake_sim_blank_cards WHERE tenant_id=${this.tenantId} AND iccid IN (${keys})`)).map(row => row.iccid));
+      const fresh = batch.filter(card => !existing.has(card));
+      if (!fresh.length) continue;
+      const values = sqlJoin(fresh.map(card => sql`(${this.tenantId},${card},${new Date(at)})`));
+      if (await this.tx.$executeRaw(sql`INSERT INTO core_fleet_intake_sim_blank_cards (tenant_id,iccid,imported_at) VALUES ${values}`)
+        !== fresh.length) return conflict();
+      added += fresh.length;
+    }
+    return added;
+  }
+  async assertBlankReplacement(number: string, iccid: string) {
+    const rows = await this.tx.$queryRaw<Array<{ iccid: string }>>`SELECT b.iccid FROM core_fleet_intake_sim_blank_cards b
+      WHERE b.tenant_id=${this.tenantId} AND b.iccid=${iccid} AND b.bound_at IS NULL AND b.bound_number IS NULL
+      AND NOT EXISTS (SELECT 1 FROM core_fleet_intake_sims s WHERE s.tenant_id=b.tenant_id AND (s.iccid=b.iccid OR s.blocked_iccid=b.iccid))
+      AND NOT EXISTS (SELECT 1 FROM core_fleet_intake_sim_carrier_rows r WHERE r.tenant_id=b.tenant_id AND r.iccid=b.iccid AND r.number<>${number})`;
+    if (rows.length !== 1 || rows[0].iccid !== iccid)
+      throw new FleetIntakeError("conflict", `卡號 ${iccid} 已無法使用，請重新載入並核對電信清冊。`);
+  }
+  async markBlankBound(number: string, iccid: string, actorId: string, at: string) {
+    const changed = await this.tx.$executeRaw`UPDATE core_fleet_intake_sim_blank_cards SET bound_number=${number},
+      bound_at=${new Date(at)},bound_by=${IdSchema.parse(actorId)},snapshot_id=(
+        SELECT snapshot_id FROM core_fleet_intake_sim_carrier_meta WHERE tenant_id=${this.tenantId}
+      ) WHERE tenant_id=${this.tenantId} AND iccid=${iccid} AND bound_at IS NULL AND bound_number IS NULL`;
+    if (changed !== 1) return conflict();
+  }
+  async replaceCarrierSnapshot(snapshotId: string, rows: readonly CarrierRow[], activeStatus: string, at: string) {
+    await this.tx.$executeRaw`INSERT INTO core_fleet_intake_sim_carrier_meta (tenant_id,snapshot_id,imported_at,active_status)
+      VALUES (${this.tenantId},${OperationIdSchema.parse(snapshotId)},${new Date(at)},${activeStatus})
+      ON DUPLICATE KEY UPDATE snapshot_id=VALUES(snapshot_id),imported_at=VALUES(imported_at),active_status=VALUES(active_status)`;
+    await this.tx.$executeRaw`DELETE FROM core_fleet_intake_sim_carrier_rows WHERE tenant_id=${this.tenantId}`;
+    for (let index = 0; index < rows.length; index += 500) {
+      const batch = rows.slice(index, index + 500);
+      const values = sqlJoin(batch.map(row => sql`(${this.tenantId},${row.number},${row.iccid},${row.status})`));
+      if (await this.tx.$executeRaw(sql`INSERT INTO core_fleet_intake_sim_carrier_rows (tenant_id,number,iccid,status) VALUES ${values}`)
+        !== batch.length) return conflict();
+    }
+  }
+  async insertMissingCarrierNumbers(numbers: readonly string[], actorId: string, at: string) {
+    let added = 0;
+    const actor = IdSchema.parse(actorId);
+    for (let index = 0; index < numbers.length; index += 500) {
+      const batch = numbers.slice(index, index + 500);
+      const existing = new Set((await this.tx.$queryRaw<Array<{ number: string }>>(sql`SELECT number
+        FROM core_fleet_intake_sims WHERE tenant_id=${this.tenantId} AND number IN (${sqlJoin(batch)})`)).map(row => row.number));
+      const fresh = batch.filter(number => !existing.has(number));
+      if (!fresh.length) continue;
+      const records = fresh.map(number => SimRecordSchema.parse({ number, iccid: null, state: "pending", caseNumber: null, cid: null,
+        groupName: null, customer: null, plate: null, blockedIccid: null, revision: 1 }));
+      const values = sqlJoin(records.map(row => sql`(${this.tenantId},${row.number},'pending',1)`));
+      const events = sqlJoin(records.map(row => sql`(${this.tenantId},${row.number},1,${actor},'匯入待確認門號',${new Date(at)},${JSON.stringify(row)})`));
+      if (await this.tx.$executeRaw(sql`INSERT INTO core_fleet_intake_sims (tenant_id,number,state,revision) VALUES ${values}`)
+        !== records.length) return conflict();
+      if (await this.tx.$executeRaw(sql`INSERT INTO core_fleet_intake_sim_events
+        (tenant_id,number,revision,actor_id,action,occurred_at,after_data) VALUES ${events}`) !== records.length) return conflict();
+      added += records.length;
+    }
+    return added;
   }
   async putSim(input: SimRecord, previous: SimRecord | null, actorId: string, action: string, at: string) {
     const record = SimRecordSchema.parse(input);

@@ -9,6 +9,7 @@ const normalizedNumber = z.string().transform(value => {
 }).pipe(z.string().regex(/^[0-9]{8,15}$/));
 const storedNumber = z.string().regex(/^[0-9]{8,15}$/);
 const iccid = z.string().regex(/^[0-9]{18,22}$/);
+const inputIccid = z.string().transform(normalizeKey).pipe(iccid);
 const optionalCard = z.string().transform(value => normalizeKey(value) || null).pipe(iccid.nullable()).nullable().optional();
 const label = z.string().trim().max(120).transform(value => value || null).nullable();
 const standardState = z.enum(["pending", "available", "inUse", "needsCard", "inactive"]);
@@ -29,6 +30,22 @@ export const ChangeSimSchema = z.discriminatedUnion("action", [
 export const RecordActivationSchema = z.object({ operationId: OperationIdSchema, number: QuoteNumberSchema, expected: RevisionSchema,
   contractStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), simNumber: normalizedNumber.optional(), simExpected: RevisionSchema.optional()
 }).strict().refine(value => (value.simNumber === undefined) === (value.simExpected === undefined), "請確認門號及其版本。");
+export const ImportBlankCardsSchema = z.object({ operationId: OperationIdSchema, cards: z.union([
+  z.string().max(500_000).transform(value => value.trim().split(/\s+/)).pipe(z.array(inputIccid).min(1).max(20_000)),
+  z.array(inputIccid).min(1).max(20_000)
+]) }).strict();
+export const BindBlankCardsSchema = z.object({ operationId: OperationIdSchema, confirmed: z.literal(true),
+  pairs: z.array(z.object({ number: normalizedNumber, iccid: inputIccid, expected: RevisionSchema }).strict()).min(1).max(500)
+}).strict().refine(({ pairs }) => new Set(pairs.map(item => item.number)).size === pairs.length
+  && new Set(pairs.map(item => item.iccid)).size === pairs.length, "同一門號或卡號只能配對一次。");
+export const ImportCarrierSnapshotSchema = z.object({ operationId: OperationIdSchema,
+  activeStatus: z.string().trim().min(1).max(120),
+  rows: z.array(z.object({ number: normalizedNumber, iccid: inputIccid,
+    status: z.string().trim().min(1).max(120) }).strict()).min(1).max(20_000)
+}).strict().refine(({ rows }) => new Set(rows.map(item => item.number)).size === rows.length
+  && new Set(rows.map(item => item.iccid)).size === rows.length, "門號或 SIM 卡號重複，請先核對清冊。");
+export type BlankCard = { iccid: string; importedAt: string; boundNumber: string | null; boundAt: string | null };
+export type CarrierRow = z.infer<typeof ImportCarrierSnapshotSchema>["rows"][number];
 export type CarrierCheck = "unchecked" | "matched" | "replacementConfirmed" | "missing" | "unrecorded" | "card" | "status";
 export type SimCarrierSnapshot = { activeStatus: string; reportedCard: string | null; reportedStatus: string | null; replacementConfirmed: boolean };
 export function simCarrierCheck(record: SimRecord, snapshot: SimCarrierSnapshot | null): CarrierCheck {
@@ -42,6 +59,10 @@ export function simCarrierCheck(record: SimRecord, snapshot: SimCarrierSnapshot 
 export function requireReadyCarrier(check: CarrierCheck) {
   if (!["unchecked", "matched", "replacementConfirmed"].includes(check))
     throw new FleetIntakeError("conflict", "門號的電信清冊比對未通過，請核對卡號及門號狀態。");
+}
+export function replaceableSim(previous: SimRecord, check: CarrierCheck) {
+  return !previous.caseNumber && !previous.cid && !previous.groupName && !previous.customer && !previous.plate
+    && (previous.state === "needsCard" || previous.state === "available" && ["unchecked", "matched", "replacementConfirmed"].includes(check));
 }
 export function saveSimRecord(input: z.infer<typeof SaveSim>, previous: SimRecord | null) {
   let state = input.state;

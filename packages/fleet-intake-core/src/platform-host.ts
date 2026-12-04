@@ -134,6 +134,8 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
         : receipt.result.kind === "cid_import" ? receipt.operationId
         : receipt.result.kind === "cid" ? receipt.result.cid
         : receipt.result.kind === "sim" ? receipt.result.simNumber
+        : receipt.result.kind === "blank_import" || receipt.result.kind === "blank_bind" || receipt.result.kind === "carrier_snapshot"
+          ? receipt.operationId
         : "number" in receipt.result ? receipt.result.number : receipt.result.id,
       operationId: receipt.operationId, revision: "revision" in receipt.result ? receipt.result.revision : 1,
       fingerprint: receipt.fingerprint, state: receipt.result.kind === "quote" ? receipt.result.status : "recorded"

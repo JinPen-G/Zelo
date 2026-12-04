@@ -5,7 +5,7 @@ import type { FleetFrozenFile, QuoteFilePurpose } from "./delivery";
 import type { EquipmentQuery, EquipmentRecord } from "./equipment";
 import type { FleetGroup, FleetGroupKind } from "./groups";
 import type { VehicleCid } from "./cids";
-import type { SimCarrierSnapshot, SimRecord } from "./sims";
+import type { BlankCard, CarrierRow, SimCarrierSnapshot, SimRecord } from "./sims";
 
 export type FleetPermission = "plan:read" | "plan:manage" | "quote:read" | "quote:write" | "quote:review" | "quote:deliver"
   | "customer:read" | "customer:manage" | "region:manage" | "member:manage" | "targets:manage"
@@ -45,6 +45,12 @@ export interface FleetRepository {
   assertSimCidAvailable(number: string, cid: string): Promise<void>;
   assertSimCardAvailable(number: string, iccid: string, previousCard: string | null): Promise<void>;
   putSim(record: SimRecord, previous: SimRecord | null, actorId: string, action: string, at: string): Promise<void>;
+  blankCards(query: PageQuery): Promise<{ rows: BlankCard[]; total: number }>;
+  importBlankCards(cards: readonly string[], at: string): Promise<number>;
+  assertBlankReplacement(number: string, iccid: string): Promise<void>;
+  markBlankBound(number: string, iccid: string, actorId: string, at: string): Promise<void>;
+  replaceCarrierSnapshot(snapshotId: string, rows: readonly CarrierRow[], activeStatus: string, at: string): Promise<void>;
+  insertMissingCarrierNumbers(numbers: readonly string[], actorId: string, at: string): Promise<number>;
   customer(id: string): Promise<CustomerRecord | null>;
   customers(query: PageQuery): Promise<{ rows: CustomerRecord[]; total: number }>;
   putCustomer(record: CustomerRecord, expected: number | null): Promise<void>;

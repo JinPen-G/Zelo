@@ -16,7 +16,8 @@ import { fleetGroupIdentity, fleetGroupRecord, importedFleetGroups, ImportFleetG
   ReleaseFleetGroupSchema, ReserveFleetGroupSchema } from "./groups";
 import { ChangeVehicleCidSchema, changeCidAssignment, cidKey, ImportVehicleCidsSchema, vehicleCidRecord } from "./cids";
 import { intakeCaseProjection, intakeDetails, intakeGroup, recordIntake, SaveIntakeSchema } from "./intake";
-import { ChangeSimSchema, RecordActivationSchema, releaseSimRecord, requireReadyCarrier, saveSimRecord, simCarrierCheck, SimRecordSchema } from "./sims";
+import { BindBlankCardsSchema, ChangeSimSchema, ImportBlankCardsSchema, ImportCarrierSnapshotSchema, RecordActivationSchema,
+  releaseSimRecord, replaceableSim, requireReadyCarrier, saveSimRecord, simCarrierCheck, SimRecordSchema, type SimRecord } from "./sims";
 import { parseDate } from "./contract-period";
 
 const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_quote: "quote:write",
@@ -24,7 +25,8 @@ const actions = { save_plan: "plan:manage", reserve_quote: "quote:write", save_q
   save_region: "region:manage", save_member: "member:manage", save_targets: "targets:manage", deliver_quote: "quote:deliver",
   save_equipment: "equipment:manage", import_groups: "group:import", reserve_group: "group:reserve", release_group: "group:reserve",
   import_cids: "cid:manage", change_cid: "cid:manage", record_intake: "intake:write", change_sim: "sim:manage",
-  record_activation: "activation:write"
+  record_activation: "activation:write", import_blank_cards: "sim:manage", bind_blank_cards: "sim:manage",
+  import_carrier_snapshot: "sim:manage"
 } as const satisfies Record<string, FleetPermission>;
 type Action = keyof typeof actions;
 export function canReadQuote(record: QuoteRecord, access: FleetAccess): boolean {
@@ -253,6 +255,50 @@ export class FleetIntakeService {
   listSims(principal: CorePrincipal, input: unknown = {}) {
     const parsed = PageQuerySchema.parse(input);
     return this.run(principal, "sim:read", false, store => store.sims(parsed));
+  }
+
+  listBlankCards(principal: CorePrincipal, input: unknown = {}) {
+    const query = PageQuerySchema.parse(input);
+    return this.run(principal, "sim:read", false, store => store.blankCards(query));
+  }
+
+  importBlankCards(principal: CorePrincipal, input: unknown) {
+    const parsed = ImportBlankCardsSchema.parse(input);
+    return this.change(principal, "import_blank_cards", parsed, async (store, _access, now) => {
+      const added = await store.importBlankCards([...new Set(parsed.cards)], now);
+      return { kind: "blank_import", added, duplicates: parsed.cards.length - added };
+    });
+  }
+
+  bindBlankCards(principal: CorePrincipal, input: unknown) {
+    const parsed = BindBlankCardsSchema.parse(input);
+    return this.change(principal, "bind_blank_cards", parsed, async (store, access, now) => {
+      const updates: Array<{ previous: SimRecord; replacement: string }> = [];
+      for (const pair of parsed.pairs) {
+        const previous = await store.sim(pair.number);
+        if (!previous || !replaceableSim(previous, simCarrierCheck(previous, await store.simCarrier(previous))))
+          throw new FleetIntakeError("conflict", `門號 ${pair.number} 已無法補卡，請重新載入。`);
+        assertRevision(previous.revision, pair.expected);
+        await store.assertBlankReplacement(pair.number, pair.iccid);
+        updates.push({ previous, replacement: pair.iccid });
+      }
+      for (const { previous, replacement } of updates) {
+        const record = { ...previous, iccid: replacement, state: "available" as const,
+          blockedIccid: previous.iccid ?? previous.blockedIccid, revision: nextRevision(previous.revision) };
+        await store.putSim(record, previous, access.actor.memberId, "空卡補卡換綁", now);
+        await store.markBlankBound(record.number, replacement, access.actor.memberId, now);
+      }
+      return { kind: "blank_bind", bound: updates.length };
+    });
+  }
+
+  importCarrierSnapshot(principal: CorePrincipal, input: unknown) {
+    const parsed = ImportCarrierSnapshotSchema.parse(input);
+    return this.change(principal, "import_carrier_snapshot", parsed, async (store, access, now) => {
+      await store.replaceCarrierSnapshot(randomUUID(), parsed.rows, parsed.activeStatus, now);
+      const added = await store.insertMissingCarrierNumbers(parsed.rows.map(row => row.number), access.actor.memberId, now);
+      return { kind: "carrier_snapshot", count: parsed.rows.length, added };
+    });
   }
 
   changeSim(principal: CorePrincipal, input: unknown) {
