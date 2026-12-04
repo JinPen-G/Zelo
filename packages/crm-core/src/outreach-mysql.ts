@@ -9,6 +9,7 @@ import { CrmContactPointSchema } from "./contact-point-contracts";
 import { normalizeCrmContactPoint, sameContactPointRelation } from "./contact-point-service";
 import { crmContactDestinationKey, readCrmContactDestinationHold } from "./contact-destination-mysql";
 import { CrmOutreachIntentSchema, CrmOutreachReceiptSchema, type CrmOutreachIntent, type CrmOutreachQuery } from "./outreach-contracts";
+import { CrmLeadOutreachReceiptSchema } from "./lead-outreach-contracts";
 import type { CrmOutreachAccess, CrmOutreachRequest, CrmOutreachExecution, CrmOutreachStore, CrmOutreachPoint, CrmStoredOutreachReceipt } from "./outreach-service";
 import { readCrmOutreachTemplate } from "./outreach-template-observation";
 import { matchesCrmOutreachTemplate } from "./outreach-template-service";
@@ -147,7 +148,9 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     const [row] = await this.tx.$queryRaw<Array<{ intentId: string; actorId: string; fingerprint: string; result: unknown }>>`SELECT intent_id AS intentId,
       actor_id AS actorId,fingerprint,result FROM crm_outreach_operations WHERE tenant_id=${this.access.tenantId} AND operation_id=${id}`;
     if (!row) return;
-    const result = CrmOutreachReceiptSchema.parse(json(row.result));
+    const raw = json(row.result);
+    if (CrmLeadOutreachReceiptSchema.safeParse(raw).success) throw new CrmError("operation_conflict", "原操作键已用于其他触达主关联，只能核对原请求");
+    const result = CrmOutreachReceiptSchema.parse(raw);
     if (result.operationId !== id || result.intentId !== row.intentId) throw new CrmError("state_conflict", "原触达收据与原键不一致");
     return { actorId: CrmMemberIdSchema.parse(row.actorId), fingerprint: row.fingerprint, result };
   }

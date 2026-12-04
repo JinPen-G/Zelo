@@ -37,6 +37,7 @@ import { crmCustomerMergePages } from "./customer-merge";
 import { crmAutomationPages } from "./automation";
 import { crmAutomationExecutionPages } from "./automation-executions";
 import { crmOutreachPages } from "./outreach";
+import { crmLeadOutreachPages } from "./lead-outreach";
 import { crmOutreachControlsPages } from "./outreach-controls";
 import { crmOutreachTemplatePages } from "./outreach-templates";
 import { crmOutreachRunPages } from "./outreach-runs";
@@ -281,6 +282,6 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
     { id: "customer-opportunities", path: "/customers/:customerId/opportunities", title: { default: "客户商机", translations: { "en-US": "Customer opportunities" } },
       permissions: crmOpportunityPagePermissions, component: CrmOpportunitiesPage },
     crmContactPage(), ...crmContactPointPages(), ...crmTimelinePages(), ...crmManualActivityPages(), ...crmCustomerTaskPages(), ...crmLeadTaskPages(),
-    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages(), ...crmOutreachControlsPages(), ...crmOutreachTemplatePages(), ...crmOutreachRunPages(), ...crmOutreachRulePages(), ...crmOutreachFeedbackPages(), ...crmOutreachPendingPages(), ...crmAcquisitionPages()
+    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages(), ...crmLeadOutreachPages(), ...crmOutreachControlsPages(), ...crmOutreachTemplatePages(), ...crmOutreachRunPages(), ...crmOutreachRulePages(), ...crmOutreachFeedbackPages(), ...crmOutreachPendingPages(), ...crmAcquisitionPages()
   ] };
 }

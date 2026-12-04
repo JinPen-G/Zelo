@@ -8,7 +8,8 @@ import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CrmIdSchema, CrmLeadReceiptLookupSchema, CrmLeadReceiptSchema,
   CrmLeadContactPointReceiptLookupSchema, CrmLeadContactPointReceiptSchema,
   CrmLeadConversionLookupSchema, CrmLeadConversionResultSchema,
-  type CrmLeadReceipt, type CrmLeadContactPointReceipt, type CrmLeadConversionResult } from "@rental-os/crm-core/contracts";
+  CrmLeadOutreachReceiptSchema, CrmLeadOutreachReceiptLookupSchema,
+  type CrmLeadReceipt, type CrmLeadContactPointReceipt, type CrmLeadConversionResult, type CrmLeadOutreachReceipt } from "@rental-os/crm-core/contracts";
 import type { z } from "zod";
 
 type Reference = { operationId: string };
@@ -97,6 +98,12 @@ export function useLeadContactPointOperation(leadId: string) {
     receipt: CrmLeadContactPointReceiptSchema, lookup: CrmLeadContactPointReceiptLookupSchema,
     originalPath: id => `/leads/${encodeURIComponent(leadId)}/contact-points/operations/${encodeURIComponent(id)}`,
     target: receipt => receipt.pointId });
+}
+export function useLeadOutreachOperation(leadId: string, intentId?: string) {
+  return useLeadJournal<CrmLeadOutreachReceipt>({ resource: "outreach", scope: `lead:${intentId ?? "prepare"}`, leadId, defaultTarget: intentId,
+    receipt: CrmLeadOutreachReceiptSchema, lookup: CrmLeadOutreachReceiptLookupSchema,
+    originalPath: id => `/leads/${encodeURIComponent(leadId)}/outreach-operations/${encodeURIComponent(id)}`,
+    target: receipt => receipt.intentId });
 }
 export function useLeadConversionOperation(leadId: string) {
   return useLeadJournal<CrmLeadConversionResult>({ resource: "lead-conversion", scope: "record", leadId, defaultTarget: leadId,

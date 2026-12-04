@@ -33,6 +33,7 @@ import { CrmCustomerArchiveService } from "./customer-archive-service";
 import { CrmAutomationRulesService } from "./automation-rule-service";
 import { CrmAutomationExecutionService } from "./automation-execution-service";
 import { CrmOutreachService } from "./outreach-service";
+import { CrmLeadOutreachService } from "./lead-outreach-service";
 import { CrmOutreachDeliveryService } from "./outreach-delivery-service";
 import { CrmOutreachTemplateService } from "./outreach-template-service";
 import { CrmOutreachRunService } from "./outreach-run-service";
@@ -63,6 +64,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   automationRules?: Pick<CrmAutomationRulesService<never>, "read" | "preview" | "save" | "publish" | "disable" | "receipt">;
   automationExecutions?: Pick<CrmAutomationExecutionService<never>, "query" | "read" | "control" | "receipt">;
   outreach?: CrmOutreachService;
+  leadOutreach?: CrmLeadOutreachService;
   outreachDelivery?: Pick<CrmOutreachDeliveryService<never>, "controls" | "saveControls" | "controlsReceipt" | "options" | "read" | "dispatch" | "receipt">;
   outreachTemplates?: CrmOutreachTemplateService;
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
@@ -122,7 +124,43 @@ export class CrmController {
     @Inject(CrmOutreachAutomationService) private readonly outreachRules: CrmHttpApplication["outreachRules"] | null = null,
     @Inject(CrmOutreachFeedbackService) private readonly outreachFeedback: CrmHttpApplication["outreachFeedback"] | null = null,
     @Inject(CrmAcquisitionService) private readonly acquisition: CrmHttpApplication["acquisition"] | null = null,
-    @Inject(CrmAcquisitionDiscoveryService) private readonly acquisitionDiscovery: CrmHttpApplication["acquisitionDiscovery"] | null = null) {}
+    @Inject(CrmAcquisitionDiscoveryService) private readonly acquisitionDiscovery: CrmHttpApplication["acquisitionDiscovery"] | null = null,
+    @Inject(CrmLeadOutreachService) private readonly leadOutreach: CrmLeadOutreachService | null = null) {}
+  private leadOutreachRuntime() {
+    if (!this.leadOutreach) throw new ServiceUnavailableException("当前宿主尚未接入线索触达意图"); return this.leadOutreach;
+  }
+  @Get(CRM_HTTP.leadOutreachOptions.path)
+  leadOutreachOptions(@Param() params: unknown) {
+    return this.invoke(who => this.leadOutreachRuntime().options(who, CRM_HTTP.leadOutreachOptions.params.parse(params).leadId));
+  }
+  @Post(CRM_HTTP.leadOutreachQuery.path) @HttpCode(200)
+  leadOutreachQuery(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadOutreachRuntime().query(who, CRM_HTTP.leadOutreachQuery.params.parse(params).leadId, body));
+  }
+  @Post(CRM_HTTP.leadOutreachPrepare.path) @HttpCode(200)
+  leadOutreachPrepare(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.leadOutreachRuntime().prepare(who, CRM_HTTP.leadOutreachPrepare.params.parse(params).leadId, body));
+  }
+  @Get(CRM_HTTP.leadOutreachRead.path)
+  leadOutreachRead(@Param() params: unknown) {
+    const value = CRM_HTTP.leadOutreachRead.params.parse(params);
+    return this.invoke(who => this.leadOutreachRuntime().read(who, value.leadId, value.intentId));
+  }
+  @Post(CRM_HTTP.leadOutreachApprove.path) @HttpCode(200)
+  leadOutreachApprove(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.leadOutreachApprove.params.parse(params);
+    return this.invoke(who => this.leadOutreachRuntime().decide(who, value.leadId, value.intentId, "approve", body));
+  }
+  @Post(CRM_HTTP.leadOutreachCancel.path) @HttpCode(200)
+  leadOutreachCancel(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.leadOutreachCancel.params.parse(params);
+    return this.invoke(who => this.leadOutreachRuntime().decide(who, value.leadId, value.intentId, "cancel", body));
+  }
+  @Get(CRM_HTTP.leadOutreachReceipt.path)
+  leadOutreachReceipt(@Param() params: unknown) {
+    const value = CRM_HTTP.leadOutreachReceipt.params.parse(params);
+    return this.invoke(who => this.leadOutreachRuntime().receipt(who, value.leadId, value.operationId));
+  }
   private discoveryRuntime() {
     if (!this.acquisitionDiscovery) throw new ServiceUnavailableException("当前宿主尚未接入CRM发现原查询账"); return this.acquisitionDiscovery;
   }
@@ -1294,7 +1332,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService, outreachDelivery?: CrmHttpApplication["outreachDelivery"], outreachTemplates?: CrmOutreachTemplateService, outreachRuns?: CrmHttpApplication["outreachRuns"], outreachRules?: CrmHttpApplication["outreachRules"], outreachFeedback?: CrmHttpApplication["outreachFeedback"], acquisition?: CrmHttpApplication["acquisition"], acquisitionDiscovery?: CrmHttpApplication["acquisitionDiscovery"]): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService, outreachDelivery?: CrmHttpApplication["outreachDelivery"], outreachTemplates?: CrmOutreachTemplateService, outreachRuns?: CrmHttpApplication["outreachRuns"], outreachRules?: CrmHttpApplication["outreachRules"], outreachFeedback?: CrmHttpApplication["outreachFeedback"], acquisition?: CrmHttpApplication["acquisition"], acquisitionDiscovery?: CrmHttpApplication["acquisitionDiscovery"], leadOutreach?: CrmLeadOutreachService): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -1314,6 +1352,7 @@ export class CrmHttpModule {
       { provide: CrmAutomationRulesService, useValue: automationRules ?? null },
       { provide: CrmAutomationExecutionService, useValue: automationExecutions ?? null },
       { provide: CrmOutreachService, useValue: outreach ?? null },
+      { provide: CrmLeadOutreachService, useValue: leadOutreach ?? null },
       { provide: CrmOutreachDeliveryService, useValue: outreachDelivery ?? null },
       { provide: CrmOutreachTemplateService, useValue: outreachTemplates ?? null },
       { provide: CrmOutreachRunService, useValue: outreachRuns ?? null },
@@ -1350,6 +1389,7 @@ export class CrmHttpModule {
       { provide: CrmAutomationRulesService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.automationRules ?? null },
       { provide: CrmAutomationExecutionService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.automationExecutions ?? null },
       { provide: CrmOutreachService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreach ?? null },
+      { provide: CrmLeadOutreachService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.leadOutreach ?? null },
       { provide: CrmOutreachDeliveryService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachDelivery ?? null },
       { provide: CrmOutreachTemplateService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachTemplates ?? null },
       { provide: CrmOutreachRunService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachRuns ?? null },

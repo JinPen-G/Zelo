@@ -21,3 +21,4 @@ export * from "./customer-task-service";
 export * from "./customer-handoff-service";
 export * from "./lead-ports";
 export * from "./lead-service";
+export * from "./lead-outreach-service";

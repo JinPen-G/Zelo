@@ -30,7 +30,8 @@ export class CrmLeadService {
       readPool: access.readPool, claim: access.claim, returnPool: access.returnPool, contactPointsAvailable: access.contactPointsAvailable ?? false,
       leadTasksAvailable: access.leadTasksAvailable ?? false, leadTaskDispositionAvailable: access.leadTaskDispositionAvailable ?? false,
       leadCorrectionsAvailable: access.leadCorrectionsAvailable ?? false, leadHistoryHandoffAvailable: access.leadHistoryHandoffAvailable ?? false,
-      leadArchivesAvailable: Boolean(access.leadArchivesAvailable && unit.archivesAvailable), archiveTenant: access.archiveTenant ?? false }));
+      leadArchivesAvailable: Boolean(access.leadArchivesAvailable && unit.archivesAvailable), archiveTenant: access.archiveTenant ?? false,
+      leadOutreachAvailable: Boolean(access.leadOutreachAvailable && unit.outreach) }));
   }
   list(principal: CorePrincipal, input: unknown) {
     const query = CrmLeadQuerySchema.parse(input);

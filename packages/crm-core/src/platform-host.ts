@@ -21,6 +21,8 @@ import { CrmContactService } from "./contact-service";
 import { CrmContactPointService } from "./contact-point-service";
 import { createMysqlCrmContactPointExecution } from "./contact-point-mysql";
 import { CrmOutreachService } from "./outreach-service";
+import { CrmLeadOutreachService } from "./lead-outreach-service";
+import { createCrmLeadOutreachExecution } from "./lead-outreach-mysql";
 import { createMysqlCrmOutreachExecution } from "./outreach-mysql";
 import { createCrmOutreachAuthority } from "./outreach-platform";
 import { CrmOutreachDeliveryService, type CrmOutreachChannel } from "./outreach-delivery-service";
@@ -105,6 +107,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
   automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
   outreach: CrmOutreachService;
+  leadOutreach: CrmLeadOutreachService;
   outreachDelivery: CrmOutreachDeliveryService<Tx>;
   outreachTemplates: CrmOutreachTemplateService;
   outreachRuns: CrmOutreachRunService<Tx>;
@@ -304,6 +307,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       access: leadAccess, customerAuthority, leadAuthority, audit: input.audit, attachmentAssets: input.attachmentAssets,
       customerCreated: automation?.created }) });
   const leads = new CrmLeadService(leadExecution);
+  const leadOutreach = new CrmLeadOutreachService(createCrmLeadOutreachExecution(leadExecution));
   const leadContactPoints = new CrmLeadContactPointService(createCrmLeadContactPointExecution(leadExecution));
   const leadConversion = new CrmLeadConversionService(leadExecution);
   const leadTasks = new CrmLeadTaskService(leadExecution);
@@ -452,7 +456,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     channel: input.outreachChannel, ruleWorkerState: input.automationWorkerState, outreachWorkerState: input.outreachWorkerState }) : undefined;
   acquisitionDiscovery = new CrmAcquisitionDiscoveryService({ database: input.database, authorization: acquisitionAuthority, acquisition,
     audit: input.audit, sources: input.acquisitionDiscoverySources, workerState: input.acquisitionDiscoveryWorkerState });
-  return { automation, outreachAutomation, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, outreachTemplates, outreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  return { automation, outreachAutomation, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, outreachDelivery, outreachTemplates, outreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

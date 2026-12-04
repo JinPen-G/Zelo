@@ -11,6 +11,7 @@ import { CrmLeadPoolEntrySchema, CrmLeadReceiptSchema, CrmLeadSchema, CrmLeadVer
   type CrmLead, type CrmLeadQuery, type CrmLeadPoolQuery } from "./lead-contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
 import { createMysqlCrmLeadContactPointUnit } from "./lead-contact-point-mysql";
+import { createMysqlCrmLeadOutreachStore, requireCrmLeadOutreachSettled } from "./lead-outreach-mysql";
 import type { CrmLeadAccess, CrmLeadExecution, CrmLeadRequest, CrmLeadUnit } from "./lead-ports";
 import type { CrmLeadConversionParticipant } from "./lead-conversion-service";
 import { createMysqlCrmLeadTaskUnit } from "./lead-task-mysql";
@@ -100,7 +101,21 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
       archivesAvailable: Boolean(input.pendingRecordUploads && access.leadArchivesAvailable),
       async archiveDependencies(id, now) {
         if (!["archive", "unarchive"].includes(request.action)) throw new CrmError("denied", "当前动作没有归档依赖观察用途");
-        await requireCrmLeadArchiveDependencies(tx, tenantId, id, now, input.pendingRecordUploads); archiveObservations.add(id);
+        await requireCrmLeadArchiveDependencies(tx, tenantId, id, now, input.pendingRecordUploads);
+        if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, id);
+        archiveObservations.add(id);
+      },
+      outreach(target) {
+        if (!request.outreach || !access.leadOutreachAvailable || target.principal !== request.principal
+          || target.action !== request.outreach.action || target.purpose !== request.purpose)
+          throw new CrmError("denied", "当前事务没有线索触达用途");
+        const parent = async () => {
+          const lead = await unit.read(target.leadId);
+          if (!lead || lead.ownerId !== userId) throw new CrmError("not_found", "线索触达不在当前本人范围");
+          return lead;
+        };
+        const points = createMysqlCrmLeadContactPointUnit(tx, access, target.leadId, parent, input.audit);
+        return createMysqlCrmLeadOutreachStore(tx, access, target, parent, points, input.audit);
       },
       conversion: request.conversion ? input.conversion?.(tx, request, access) : undefined,
       tasks(leadId, receiverId) {
@@ -197,6 +212,9 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
         if (value.tenantId !== tenantId || value.id !== previous.id || value.revision !== previous.revision + 1
           || value.createdAt !== previous.createdAt || value.createdBy !== previous.createdBy || previous.archived || previous.state === "converted" || value.historyOwnerId)
           throw new CrmError("state_conflict", "线索变更不符合原对象及修订");
+        if (access.leadOutreachAvailable && (value.ownerId !== previous.ownerId
+          || value.state !== previous.state && ["invalid", "converted"].includes(value.state)))
+          await requireCrmLeadOutreachSettled(tx, tenantId, previous.id);
         const changed = await tx.$executeRaw`UPDATE crm_leads SET owner_id=${value.ownerId},state=${value.state},revision=${value.revision},
           name=${value.name},kind=${value.kind},source_id=${value.sourceId},demand=${value.demand},updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)}
           WHERE tenant_id=${tenantId} AND id=${value.id} AND owner_id <=> ${previous.ownerId} AND state=${previous.state}
@@ -240,6 +258,7 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
           || requestFingerprint({ ...after, revision: before.revision, updatedAt: before.updatedAt, updatedBy: before.updatedBy }) !== requestFingerprint(before))
           throw new CrmError("state_conflict", "历史管理交接不能改销售归属、原事实或转化映射");
         await lockOriginalConversion(tx, tenantId, previous);
+        if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, previous.id);
         const changed = await tx.$executeRaw`UPDATE crm_leads SET history_owner_id=${value.historyOwnerId},revision=${value.revision},
           updated_at=${new Date(value.updatedAt)},value=${JSON.stringify(value)} WHERE tenant_id=${tenantId} AND id=${value.id}
           AND COALESCE(history_owner_id,owner_id)=${userId} AND state='converted' AND archived=FALSE AND revision=${previous.revision}`;

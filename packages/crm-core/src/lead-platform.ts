@@ -30,14 +30,17 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
       throw new CrmError("denied", "待办方案只用于明确的线索状态或归属变更");
     if (request.recordHandoff && (request.action !== "read" || request.purpose !== "business" || !request.activity))
       throw new CrmError("denied", "原记录交接必须使用明确的源活动读取授权");
+    if (request.outreach && (request.action !== "read" || !["read", "prepare", "approve", "cancel"].includes(request.outreach.action)
+      || request.purpose === "original_receipt" && request.outreach.action !== "read"))
+      throw new CrmError("denied", "线索触达未使用明确的原动作与读取用途");
     if (request.task && (!["read", "create", "update", "process"].includes(request.task.action) || request.action !== "read"
       || request.purpose === "original_receipt" && request.task.action !== "read")
       || request.activity && (!["read", "create", "update"].includes(request.activity.action) || request.action !== "read"
         || request.purpose === "original_receipt" && request.activity.action !== "read")
       || request.attachment && (!["read", "upload", "download", "detach"].includes(request.attachment.action) || request.action !== "read"
         || request.purpose !== "business")
-      || [request.task, request.activity, request.conversion, request.contactPoint, request.contactPath, request.taskDisposition].filter(Boolean).length > 1
-      || request.attachment && (request.task || request.conversion || request.contactPoint || request.contactPath || request.taskDisposition))
+      || [request.task, request.activity, request.conversion, request.contactPoint, request.contactPath, request.taskDisposition, request.outreach].filter(Boolean).length > 1
+      || request.attachment && (request.task || request.conversion || request.contactPoint || request.contactPath || request.taskDisposition || request.outreach))
       throw new CrmError("denied", "线索活动、待办或附件用途不一致");
     const lease = await input.principals.lock(tx, request.principal, request.principal.tenantId);
     const explicit = (user: SystemUserRow, action: string) => user.permissions.includes(`crm:lead:${action}`);
@@ -56,6 +59,7 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         leadHistoryHandoffAvailable: Boolean(explicit(user, "handoff-history") && binding
           && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.26" })),
         leadArchivesAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" })),
+        leadOutreachAvailable: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.2.0" })),
         archiveTenant: readTenant && explicit(user, "archive-tenant"),
         readTaskHistory: hasEffectivePermission(user.permissions, "crm:task:read"),
         leadRecordActivities: Boolean(binding && isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" })
@@ -71,6 +75,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         || !hasEffectivePermission(user.permissions, `crm:lead-contact-point:${request.contactPoint.action}`)
         || request.contactPoint.wideDenial && !user.permissions.includes("crm:lead-contact-point:scope-denial"))) return false;
       if (request.contactPath && !hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")) return false;
+      if (request.outreach && (!hasEffectivePermission(user.permissions, "crm:lead-contact-point:read")
+        || !["read", request.outreach.action].every(action => user.permissions.includes(`crm:outreach:${action}`)))) return false;
       if (request.task && !["read", request.task.action, ...(request.task.action === "create" ? ["process"] : [])]
         .every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
       if (request.taskDisposition && !["read", "process"].every(action => hasEffectivePermission(user.permissions, `crm:task:${action}`))) return false;
@@ -106,6 +112,8 @@ export function createCrmLeadAuthority<Tx extends PlatformCoreTransaction>(input
         || again && (!binding || binding.bindingId !== current.bindingId || binding.revision !== current.revision || binding.dataVersion !== current.dataVersion))
         throw new CrmError("denied", "当前 CRM 绑定尚未提供线索数据或已经变化");
       binding = current;
+      if (request.outreach && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.2.0" }))
+        throw new CrmError("denied", "当前绑定尚未提供线索触达主关联");
       if (request.recordHandoff && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.27" }))
         throw new CrmError("denied", "当前绑定尚未提供记录交接");
       if (["archive", "unarchive"].includes(request.action) && !isCoreVersionSupported(current.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.34" }))

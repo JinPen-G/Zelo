@@ -7,6 +7,7 @@ import type { CrmLeadContactPointUnit } from "./lead-contact-point-service";
 import type { CrmContactPreference } from "./contact-point-contracts";
 import type { CrmLeadConversionParticipant } from "./lead-conversion-service";
 import type { CrmLeadTaskAction, CrmLeadTaskUnit } from "./lead-task-service";
+import type { CrmLeadOutreachRequest, CrmLeadOutreachStore } from "./lead-outreach-service";
 
 export type CrmLeadOperation = "read" | "create" | "update" | "follow" | "invalidate" | "restore" | "assign" | "return-pool" | "pool-read" | "claim" | "convert" | "correct" | "handoff-history" | "archive" | "unarchive";
 export type CrmLeadRequest = { principal: CorePrincipal; action: CrmLeadOperation; purpose: "business" | "original_receipt";
@@ -15,14 +16,17 @@ export type CrmLeadRequest = { principal: CorePrincipal; action: CrmLeadOperatio
   task?: { action: CrmLeadTaskAction }; activity?: { action: "read" | "create" | "update" };
   taskDisposition?: true;
   recordHandoff?: true;
+  outreach?: { action: CrmLeadOutreachRequest["action"] };
   attachment?: { action: "read" | "upload" | "download" | "detach" } };
 export type CrmLeadAccess = { tenantId: string; userId: string; readTenant: boolean; assignTenant: boolean;
   assign: boolean; readPool: boolean; claim: boolean; returnPool: boolean; contactPointsAvailable?: boolean; leadTasksAvailable?: boolean;
   leadTaskDispositionAvailable?: boolean; leadCorrectionsAvailable?: boolean; leadHistoryHandoffAvailable?: boolean; readTaskHistory?: boolean;
   leadArchivesAvailable?: boolean; archiveTenant?: boolean;
+  leadOutreachAvailable?: boolean;
   leadRecordActivities?: boolean; leadRecordAttachments?: boolean; leadRecordHandoff?: boolean };
 export type CrmOriginalLead = { actorId: string; fingerprint: string; receipt: CrmLeadReceipt };
 export interface CrmLeadUnit {
+  outreach?(request: CrmLeadOutreachRequest): CrmLeadOutreachStore;
   conversion?: CrmLeadConversionParticipant;
   tasks?(leadId: string, receiverId?: string): CrmLeadTaskUnit;
   hasPendingTasks?(leadId: string): Promise<boolean>;

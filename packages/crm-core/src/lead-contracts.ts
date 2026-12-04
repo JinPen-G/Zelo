@@ -82,7 +82,7 @@ export const CrmLeadOptionsSchema = z.object({ timeZone: z.string().min(1).max(8
   readTenant: z.boolean(), assign: z.boolean(), assignTenant: z.boolean(), readPool: z.boolean(), claim: z.boolean(), returnPool: z.boolean(),
   contactPointsAvailable: z.boolean().optional(), leadTasksAvailable: z.boolean().optional(), leadTaskDispositionAvailable: z.boolean().optional(),
   leadCorrectionsAvailable: z.boolean().optional(), leadHistoryHandoffAvailable: z.boolean().optional(),
-  leadArchivesAvailable: z.boolean().optional(), archiveTenant: z.boolean().optional()
+  leadArchivesAvailable: z.boolean().optional(), archiveTenant: z.boolean().optional(), leadOutreachAvailable: z.boolean().optional()
 }).strict();
 
 export const CRM_LEAD_PERMISSIONS = [

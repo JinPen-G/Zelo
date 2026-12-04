@@ -18,6 +18,7 @@ import { CrmCustomerTaskService } from "./customer-task-service";
 import { createMysqlCrmCustomerTaskExecution } from "./customer-task-mysql";
 import { CRM_MAX_PENDING_CUSTOMER_TASKS } from "./customer-task-contracts";
 import { createMysqlCrmLeadContactPointUnit } from "./lead-contact-point-mysql";
+import { requireCrmLeadOutreachSettled } from "./lead-outreach-mysql";
 import { CrmLeadConversionOptionsSchema, CrmLeadConversionResultSchema, CrmLeadConversionSelectionSchema,
   type CrmLeadConversionSelection, type CrmLeadConversionResult } from "./lead-conversion-contracts";
 import type { CrmLeadConversionParticipant, CrmStoredLeadConversionPreview } from "./lead-conversion-service";
@@ -223,6 +224,7 @@ export function createMysqlCrmLeadConversionParticipant<Tx extends PlatformCoreT
     async prepare(lead, selection) {
       if (lead.ownerId !== userId || selection.kind === "person" && selection.contact.kind !== "none")
         throw new CrmError("state_conflict", "转化需要本人线索，个人客户不再建立企业联系人关系");
+      if (input.access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, lead.id);
       const settings = await store.settings(); if (!settings) throw new CrmError("not_initialized", "CRM 尚未配置");
       let customer: CrmCustomer | undefined, existingContact: CrmContactRecord | undefined, identity: unknown;
       if (selection.customer.kind === "existing") {
