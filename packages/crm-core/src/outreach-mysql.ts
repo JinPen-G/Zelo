@@ -13,15 +13,37 @@ import type { CrmOutreachAccess, CrmOutreachRequest, CrmOutreachExecution, CrmOu
 import { readCrmOutreachTemplate } from "./outreach-template-observation";
 import { matchesCrmOutreachTemplate } from "./outreach-template-service";
 import { CrmOutreachTemplateUseSchema } from "./outreach-template-contracts";
+import { hasCrmOutreachFeedbackStop } from "./outreach-feedback-observation";
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const flag = (value: unknown) => {
   if (![true, false, 0, 1, 0n, 1n].includes(value as boolean | number | bigint)) throw new CrmError("state_conflict", "触达索引观察不完整");
   return value === true || value === 1 || value === 1n;
 };
-type IntentRow = { id: string; customerId: string; contactId: string | null; pointId: string; ownerId: string; sourceKey: string;
+export type CrmOutreachIntentRow = { id: string; customerId: string; contactId: string | null; pointId: string; ownerId: string; sourceKey: string;
   contentHash: string; state: string; revision: bigint | number; createdAt: Date; expiresAt: Date; value: unknown };
-const columns = sql`id,customer_id AS customerId,contact_id AS contactId,point_id AS pointId,owner_id AS ownerId,source_key AS sourceKey,
+export const crmOutreachIntentColumns = sql`id,customer_id AS customerId,contact_id AS contactId,point_id AS pointId,owner_id AS ownerId,source_key AS sourceKey,
   content_hash AS contentHash,state,revision,created_at AS createdAt,expires_at AS expiresAt,value`;
+
+export function decodeCrmOutreachIntent(row: CrmOutreachIntentRow, ownerId: string, scope: { customerId: string; contactId?: string }, authorizationsAvailable: boolean) {
+    const value = CrmOutreachIntentSchema.parse(json(row.value)), snapshot = value.snapshot;
+    if (value.id !== row.id || value.ownerId !== ownerId || value.ownerId !== row.ownerId || value.sourceKey !== row.sourceKey
+      || !sameContactPointRelation(snapshot, scope) || snapshot.customerId !== row.customerId || snapshot.contactId !== (row.contactId ?? undefined)
+      || snapshot.pointId !== row.pointId || value.contentHash !== row.contentHash || value.contentHash !== requestFingerprint(snapshot)
+      || value.state !== row.state || value.revision !== Number(row.revision) || value.createdAt !== row.createdAt.toISOString() || snapshot.expiresAt !== row.expiresAt.toISOString()
+      || value.state === "pending_approval" && Boolean(value.approval || value.cancellation)
+      || value.state === "approved" && (!value.approval || value.cancellation || value.approval.at !== value.updatedAt)
+      || value.approval && (value.approval.contentHash !== value.contentHash || value.approval.actorId !== value.ownerId)
+      || snapshot.template.kind === "manual" && Boolean(value.approval?.basis)
+      || snapshot.template.kind === "published" && (!authorizationsAvailable
+        || snapshot.template.mode === "bounded_automatic" && (value.state === "pending_approval" || !value.approval?.basis
+          || value.approval.basis.authorizationId !== snapshot.template.authorizationId
+          || value.approval.basis.publishedRevision !== snapshot.template.publishedRevision || value.approval.basis.definitionHash !== snapshot.template.definitionHash)
+        || snapshot.template.mode === "per_message_review" && Boolean(value.approval?.basis))
+      || value.state === "cancelled" && (!value.cancellation || value.cancellation.at !== value.updatedAt || value.cancellation.actorId !== value.ownerId)
+      || Date.parse(value.createdAt) > Date.parse(value.updatedAt) || Date.parse(value.snapshot.expiresAt) <= Date.parse(value.createdAt))
+      throw new CrmError("state_conflict", "原触达意图与固定内容索引不一致");
+    return value;
+  }
 
 export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements CrmOutreachStore {
   private readonly contacts: MysqlCrmContactRepository<Tx>;
@@ -65,28 +87,9 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     return blocked || preference?.decision === "denied" ? "denied" as const
       : preference?.decision === "allowed" && preference.scope === "relationship" ? "allowed" as const : "unknown" as const;
   }
-  private decode(row: IntentRow) {
-    const value = CrmOutreachIntentSchema.parse(json(row.value)), snapshot = value.snapshot;
-    if (value.id !== row.id || value.ownerId !== this.access.userId || value.ownerId !== row.ownerId || value.sourceKey !== row.sourceKey
-      || !sameContactPointRelation(snapshot, this.request.scope) || snapshot.customerId !== row.customerId || snapshot.contactId !== (row.contactId ?? undefined)
-      || snapshot.pointId !== row.pointId || value.contentHash !== row.contentHash || value.contentHash !== requestFingerprint(snapshot)
-      || value.state !== row.state || value.revision !== Number(row.revision) || value.createdAt !== row.createdAt.toISOString() || snapshot.expiresAt !== row.expiresAt.toISOString()
-      || value.state === "pending_approval" && Boolean(value.approval || value.cancellation)
-      || value.state === "approved" && (!value.approval || value.cancellation || value.approval.at !== value.updatedAt)
-      || value.approval && (value.approval.contentHash !== value.contentHash || value.approval.actorId !== value.ownerId)
-      || snapshot.template.kind === "manual" && Boolean(value.approval?.basis)
-      || snapshot.template.kind === "published" && (!this.access.authorizationsAvailable
-        || snapshot.template.mode === "bounded_automatic" && (value.state === "pending_approval" || !value.approval?.basis
-          || value.approval.basis.authorizationId !== snapshot.template.authorizationId
-          || value.approval.basis.publishedRevision !== snapshot.template.publishedRevision || value.approval.basis.definitionHash !== snapshot.template.definitionHash)
-        || snapshot.template.mode === "per_message_review" && Boolean(value.approval?.basis))
-      || value.state === "cancelled" && (!value.cancellation || value.cancellation.at !== value.updatedAt || value.cancellation.actorId !== value.ownerId)
-      || Date.parse(value.createdAt) > Date.parse(value.updatedAt) || Date.parse(value.snapshot.expiresAt) <= Date.parse(value.createdAt))
-      throw new CrmError("state_conflict", "原触达意图与固定内容索引不一致");
-    return value;
-  }
+  private decode(row: CrmOutreachIntentRow) { return decodeCrmOutreachIntent(row, this.access.userId, this.request.scope, Boolean(this.access.authorizationsAvailable)); }
   async list(query: CrmOutreachQuery) {
-    const rows = await this.tx.$queryRaw<IntentRow[]>(sql`SELECT ${columns} FROM crm_outreach_intents
+    const rows = await this.tx.$queryRaw<CrmOutreachIntentRow[]>(sql`SELECT ${crmOutreachIntentColumns} FROM crm_outreach_intents
       WHERE tenant_id=${this.access.tenantId} AND customer_id=${this.request.scope.customerId} AND owner_id=${this.access.userId}
         AND contact_id <=> ${this.request.scope.contactId ?? null} ${query.state ? sql`AND state=${query.state}` : empty}
         ${query.before ? sql`AND (created_at<${new Date(query.before.createdAt)} OR created_at=${new Date(query.before.createdAt)} AND BINARY id<BINARY ${query.before.id})` : empty}
@@ -94,7 +97,7 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     return rows.map(row => this.decode(row));
   }
   async intent(id: string) {
-    const rows = await this.tx.$queryRaw<IntentRow[]>(sql`SELECT ${columns} FROM crm_outreach_intents
+    const rows = await this.tx.$queryRaw<CrmOutreachIntentRow[]>(sql`SELECT ${crmOutreachIntentColumns} FROM crm_outreach_intents
       WHERE tenant_id=${this.access.tenantId} AND id=${id} AND customer_id=${this.request.scope.customerId}
         AND owner_id=${this.access.userId} AND contact_id <=> ${this.request.scope.contactId ?? null} FOR UPDATE`);
     return rows[0] && this.decode(rows[0]);
@@ -162,6 +165,10 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     if (!["dispatch_fenced", "accepted", "not_accepted", "unknown"].includes(row.state)) throw new CrmError("state_conflict", "原派发状态无法核定");
     return row.state as "dispatch_fenced" | "accepted" | "not_accepted" | "unknown";
   }
+  feedbackStop(intent: CrmOutreachIntent) {
+    return this.access.feedbackRecordsAvailable ? hasCrmOutreachFeedbackStop(this.tx, this.access.tenantId,
+      intent.snapshot, intent.snapshot.purpose, intent.createdAt) : Promise.resolve(false);
+  }
   async assertUndispatched(id: string) {
     const state = await this.deliveryState(id);
     if (state !== "not_dispatched" && state !== "not_accepted") throw new CrmError("state_conflict", "原意图已跨派发围栏，取消不能证明邮件撤回");
@@ -173,6 +180,8 @@ export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements
     const authorization = await readCrmOutreachTemplate(this.tx, this.access.tenantId, this.access.userId, this.request.scope, reference.authorizationId);
     if (!authorization || !authorization.publication || !matchesCrmOutreachTemplate(intent, authorization)) return "authorization_changed" as const;
     if (authorization.state === "revoked") return "authorization_revoked" as const;
+    if (this.access.feedbackRecordsAvailable && await hasCrmOutreachFeedbackStop(this.tx, this.access.tenantId,
+      authorization.definition, authorization.definition.purpose, authorization.createdAt)) return "feedback_received" as const;
     if (authorization.state !== "published" || Date.parse(authorization.definition.expiresAt) <= now.getTime()
       || reference.mode === "bounded_automatic" && !this.access.automaticApprovalAllowed) return "authorization_changed" as const;
     const [row] = await this.tx.$queryRaw<Array<{ sourceKey: string; operationId: string; publishedRevision: number | bigint; definitionHash: string; at: Date; value: unknown }>>`

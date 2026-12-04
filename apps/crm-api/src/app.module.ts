@@ -3,14 +3,18 @@ import { Module, type ExecutionContext } from "@nestjs/common";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
-import { PlatformAuthGuard, PlatformServerModule, createPlatformOpenApi } from "@rental-os/platform-server";
+import { PlatformAuthGuard, PlatformServerModule, PlatformAuthenticationRepository, createPlatformOpenApi } from "@rental-os/platform-server";
+import { PLATFORM_COMMERCE, type PlatformCommerceRuntime } from "@rental-os/platform-server/commerce";
+import { PlatformServiceIdentitiesModule, createPlatformServiceIdentities, createServiceIdentitiesOpenApi,
+  serviceIdentityCommerceAuthority, withServiceIdentityGuard, withServiceIdentityHttpAccess,
+  type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import {
   CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY, CoreHostModule, CorePackageAssemblyModule, CoreHostPermissionStartup,
   createPlatformCoreHttpAccess, createPlatformCoreOpenApi, createPlatformCorePackageAssemblyHttpAccess,
   createPlatformCorePackageOpenApi, type CoreHostHttpApplication, type CorePackageAssembly
 } from "@rental-os/platform-core-host";
-import { PlatformDatabaseClient, PlatformDatabaseModule } from "@rental-os/platform-api/database";
+import { PlatformDatabaseClient, PlatformDatabaseModule, type PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { CrmHttpModule } from "@rental-os/crm-core/nest";
 import { createCrmOpenApi } from "@rental-os/crm-core";
 import { composeCrmApplication } from "./assembly";
@@ -18,6 +22,7 @@ import { selectCrmDeployment } from "./configuration";
 import { CrmApplicationLifecycle } from "./lifecycle";
 import { CrmTaskReminderWorker } from "./task-reminder-worker";
 import { CrmImportWorker } from "./import-worker";
+import { createCrmServiceFeedbackOpenApi } from "./service-feedback-openapi";
 
 export function crmApplicationModule(input: CoreDeploymentLock) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
@@ -26,13 +31,18 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
   const automationWorkerConfigured = process.env.CRM_AUTOMATION_WORKER_ENABLED === "true";
   const outreachSmtpConfigured = process.env.CRM_OUTREACH_SMTP_ENABLED === "true";
   const outreachWorkerConfigured = process.env.CRM_OUTREACH_WORKER_ENABLED === "true";
+  const outreachFeedbackConfigured = process.env.CRM_OUTREACH_FEEDBACK_ENABLED === "true";
+  let feedbackServices: ServiceIdentityHttpApplication<PublicDatabaseTransaction> | undefined;
+  const requireFeedbackServices = () => {
+    if (!feedbackServices) throw new Error("CRM反馈服务身份尚未完成装配"); return feedbackServices;
+  };
   const assembledToken = Symbol("crm.host-assembly");
   type Assembly = ReturnType<typeof composeCrmApplication>;
   @Module({ imports: [PlatformDatabaseModule, ConfigModule], providers: [{
     provide: assembledToken, inject: [PlatformDatabaseClient, ConfigService, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, config: ConfigService, modules: ModuleRef) => composeCrmApplication(database, lock, {
       storageDirectory: config.get<string>("CORE_PACKAGE_STORAGE_ROOT")
-    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured)
+    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured, outreachWorkerConfigured, outreachFeedbackConfigured)
   }], exports: [assembledToken] })
   class CrmDependenciesModule {}
   const coreModule = CoreHostModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],
@@ -52,19 +62,38 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
     useFactory: (assembly: Assembly) => assembly.crm });
   const packagesModule = CorePackageAssemblyModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],
     useFactory: (assembly: Assembly) => assembly.packages });
-  @Module({ imports: [CrmLifecycleModule, PlatformServerModule.register({
+  const openApi = createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: outreachFeedbackConfigured }), [
+    { manifest: pin.manifest, contribution: createCrmOpenApi() }
+  ]));
+  const platformModule = PlatformServerModule.register({
     imports: [PlatformDatabaseModule, coreModule, businessModule, packagesModule, CrmLifecycleModule],
     inject: [PlatformDatabaseClient], useFactory: (database: PlatformDatabaseClient) => database,
     guardProvider: { provide: "crm.request-guard", inject: [PlatformAuthGuard, CrmApplicationLifecycle],
       useFactory: (guard: PlatformAuthGuard, lifecycle: CrmApplicationLifecycle) => ({
-        canActivate: (context: ExecutionContext) => lifecycle.runRequest(() => guard.canActivate(context))
+        canActivate: (context: ExecutionContext) => lifecycle.runRequest(() => outreachFeedbackConfigured
+          ? withServiceIdentityGuard(guard, requireFeedbackServices()).canActivate(context) : guard.canActivate(context))
       }) },
     coreHttpProvider: { provide: "crm.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
-      useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) =>
-        createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application)) },
-    openApiDocument: createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi(), [
-      { manifest: pin.manifest, contribution: createCrmOpenApi() }
-    ])) })], providers: [{ provide: APP_INTERCEPTOR, useExisting: CrmApplicationLifecycle }] })
+      useFactory: (application: CoreHostHttpApplication, packages: CorePackageAssembly) => {
+        const ordinary = createPlatformCorePackageAssemblyHttpAccess(packages, createPlatformCoreHttpAccess(application));
+        return outreachFeedbackConfigured ? withServiceIdentityHttpAccess(ordinary) : ordinary;
+      } },
+    ...(outreachFeedbackConfigured ? { commerce: { allowSelfService: false, allowLocalHttp: false,
+      serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] } } : {}),
+    openApiDocument: outreachFeedbackConfigured ? createCrmServiceFeedbackOpenApi(createServiceIdentitiesOpenApi(openApi)) : openApi
+  });
+  const feedbackModule = outreachFeedbackConfigured ? PlatformServiceIdentitiesModule.register<PublicDatabaseTransaction>({
+    imports: [CrmDependenciesModule, PlatformDatabaseModule, platformModule], provider: {
+      provide: "crm.feedback-service-identities", inject: [assembledToken, PlatformDatabaseClient, PlatformAuthenticationRepository, PLATFORM_COMMERCE],
+      useFactory: (assembly: Assembly, database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository, commerce: PlatformCommerceRuntime) => {
+        if (feedbackServices) throw new Error("CRM反馈须使用唯一原服务身份运行时");
+        return feedbackServices = createPlatformServiceIdentities({ database, authentication, commerce,
+          participants: { cores: [assembly.crm.outreachFeedback.services.authority], operations: assembly.crm.outreachFeedback.services.operations } });
+      }
+    }
+  }) : undefined;
+  @Module({ imports: [CrmLifecycleModule, platformModule, ...(feedbackModule ? [feedbackModule] : [])],
+    providers: [{ provide: APP_INTERCEPTOR, useExisting: CrmApplicationLifecycle }] })
   class CrmApplicationModule {}
   return CrmApplicationModule;
 }

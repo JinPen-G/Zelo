@@ -1,0 +1,88 @@
+/** 原会话读取与受信服务反馈分别核权。服务负责人仅是委托归属，绝不制造operator会话。 */
+import { isCoreVersionSupported, MemberCoreAssignmentSchema, type CorePrincipal } from "@rental-os/core-contracts";
+import type { CoreServiceOperationScope, CoreServiceOperationTarget, ServicePrincipal } from "@rental-os/core-contracts/service-identities";
+import type { PlatformCoreAccess, PlatformCoreTransaction } from "@rental-os/platform-core-host";
+import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import type { AutomationIdentityReader } from "@rental-os/platform-server/automation";
+import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError } from "./contracts";
+import { lockCrmServiceMember } from "./collaboration-services";
+import { MysqlCrmContactRepository } from "./contact-mysql";
+import { MysqlCrmRepository } from "./mysql";
+import type { SystemUserRow } from "@rental-os/platform-contracts";
+
+export type CrmOutreachFeedbackScope = { customerId: string; contactId?: string };
+export type CrmOutreachFeedbackOperation = "outreach.feedback" | "outreach.bounce";
+export const CRM_OUTREACH_FEEDBACK_FIELDS = ["intentId", "sourceEventId", "dispatchKey", "messageId", "channel", "recipient", "occurredAt", "kind", "text"] as const;
+export function assertCrmOutreachFeedbackScope(scope: Readonly<CoreServiceOperationScope>) {
+  if (scope.coreId !== CRM_CORE_ID || !["outreach.feedback", "outreach.bounce"].includes(scope.operation) || scope.version !== 1
+    || scope.objects.mode !== "selected" || !scope.objects.ids.length
+    || scope.fields.some(field => !CRM_OUTREACH_FEEDBACK_FIELDS.includes(field as typeof CRM_OUTREACH_FEEDBACK_FIELDS[number]))
+    || CRM_OUTREACH_FEEDBACK_FIELDS.filter(field => field !== "text").some(field => !scope.fields.includes(field)))
+    throw new CrmError("denied", "CRM反馈服务只接受明确选定客户和原运输关联字段");
+}
+export function crmOutreachFeedbackTarget(scope: CrmOutreachFeedbackScope, operation: CrmOutreachFeedbackOperation, reply: boolean): CoreServiceOperationTarget {
+  return { coreId: CRM_CORE_ID, operation, version: 1, objectId: scope.customerId, purpose: "original_receipt",
+    fields: CRM_OUTREACH_FEEDBACK_FIELDS.filter(field => field !== "text" || reply) };
+}
+export function createCrmOutreachFeedbackAuthority<Tx extends PlatformCoreTransaction>(input: {
+  principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; users: AutomationIdentityReader<Tx>; access: PlatformCoreAccess<Tx>;
+}) {
+  async function observe(tx: Tx, user: SystemUserRow, action: "read" | "receive" | "suppress", scope: CrmOutreachFeedbackScope, grant = false) {
+    const required = ["crm:customer:read", "crm:contact-point:read", ...(scope.contactId || action !== "read" ? ["crm:contact:read"] : []),
+      ...(action === "read" ? [] : ["crm:contact-point:update"])];
+    const explicit = ["crm:outreach:read", `crm:outreach-feedback:${action}`, ...(action === "suppress" ? ["crm:contact-point:scope-denial"] : [])];
+    if (!user.isActive || user.mustChangePassword || user.isSaasAdmin || !["own", "all"].includes(user.dataScope)
+      || required.some(code => !hasEffectivePermission(user.permissions, code)) || explicit.some(code => !user.permissions.includes(code)))
+      throw new CrmError("denied", "当前成员缺少原反馈或联系拒绝的显式范围权限");
+    if (grant) { await input.access.requireMember(tx, user, CRM_CORE_ID); await input.access.requireBusinessAdmission(tx, CRM_CORE_ID); }
+    const assignments = await tx.$queryRaw<Array<{ state: string; revision: number | bigint; operationId: string }>>`SELECT state,revision,operation_id AS operationId
+      FROM platform_member_core_assignments WHERE tenant_id=${user.tenantId} AND core_id=${CRM_CORE_ID} AND user_id=${user.id} FOR UPDATE`;
+    const member = assignments[0] && MemberCoreAssignmentSchema.parse({ ...assignments[0], revision: Number(assignments[0].revision),
+      tenantId: user.tenantId, coreId: CRM_CORE_ID, userId: user.id });
+    const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
+    if (assignments.length !== 1 || member?.state !== "assigned" || !binding || binding.container
+      || !isCoreVersionSupported(binding.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.1.42" }))
+      throw new CrmError("denied", "当前CRM成员或绑定未提供原反馈账");
+    await new MysqlCrmRepository(tx, user.tenantId, async () => { throw Error("Feedback cannot change settings"); }).lockSettings();
+    const repository = new MysqlCrmContactRepository(tx, user.tenantId, async () => { throw Error("Feedback cannot change contacts"); });
+    const customer = await repository.customer(scope.customerId, user.id);
+    if (!customer || customer.tenantId !== user.tenantId || customer.id !== scope.customerId || customer.ownerId !== user.id
+      || grant && (customer.archived || customer.mergedIntoId))
+      throw new CrmError("not_found", "反馈目标不在当前本人客户范围");
+    const contact = scope.contactId ? (await repository.contact(customer.id, scope.contactId))?.relation : undefined;
+    if (scope.contactId && !contact) throw new CrmError("not_found", "原联系关系不可读");
+    return requestFingerprint([user.id, user.tenantId, user.isActive, user.mustChangePassword, user.dataScope,
+      member, binding, customer.revision, customer.ownerId, contact?.revision ?? null, required, explicit]);
+  }
+  async function withService<T>(tx: Tx, principal: ServicePrincipal, scope: CrmOutreachFeedbackScope, operation: CrmOutreachFeedbackOperation,
+    work: (revalidate: () => Promise<void>) => Promise<T>, grant = false) {
+    if (principal.kind !== "service" || principal.audience !== "service" || !["outreach.feedback", "outreach.bounce"].includes(operation))
+      throw new CrmError("denied", "反馈必须由正式服务主体接纳");
+    const action = operation === "outreach.bounce" ? "suppress" : "receive";
+    const read = () => lockCrmServiceMember(tx, input.users, { tenantId: principal.tenantId, userId: principal.ownerUserId });
+    const signature = await observe(tx, await read(), action, scope, grant);
+    const revalidate = async () => {
+      if (await observe(tx, await read(), action, scope, grant) !== signature) throw new CrmError("denied", "反馈提交前的当前委托或关系已变化");
+    };
+    const result = await work(revalidate); await revalidate(); return result;
+  }
+  return { withService,
+    async grant(tx: Tx, member: { tenantId: string; userId: string }, scope: Readonly<CoreServiceOperationScope>) {
+      assertCrmOutreachFeedbackScope(scope);
+      if (scope.objects.mode !== "selected") throw new CrmError("denied", "缺少反馈对象范围");
+      const user = await lockCrmServiceMember(tx, input.users, member);
+      for (const customerId of [...scope.objects.ids].sort())
+        await observe(tx, user, scope.operation === "outreach.bounce" ? "suppress" : "receive", { customerId }, true);
+    },
+    async human<T>(tx: Tx, principal: CorePrincipal, scope: CrmOutreachFeedbackScope, work: () => Promise<T>) {
+      if (principal.audience !== "operator") throw new CrmError("denied", "原反馈读取仅开放原运营会话");
+      const identity = await input.principals.lock(tx, principal, principal.tenantId);
+      const signature = await observe(tx, await identity.revalidate(), "read", scope);
+      const result = await work();
+      if (await observe(tx, await identity.revalidate(), "read", scope) !== signature) throw new CrmError("denied", "反馈释放前的当前关系已变化");
+      return result;
+    }
+  };
+}

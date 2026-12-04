@@ -22,11 +22,11 @@
 
 [首次自动跟进](../../packages/crm-core/README.md#新客户首次自动跟进)由单CRM `assembly` 显式连接同一个公共Automation实例和CRM参加者。手工、导入及转化创建客户的原收据与最小事件同事务交接，模板配置与原键沿CRM门面复用公共规则；数据至少 `0.1.35`。后台只核原发布委托的当前成员、绑定和本人对象，内部动作调用原待办，不制造会话或授予角色。
 
-API通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。当前Core/API/Admin为 `0.1.46`，数据为 `0.1.41`，本候选未更新运行包。
+API通过[所选参加者装配](src/automation-participants.ts)登记同一锁内的真实事件与动作，再交同一个公共Runtime。原来源确认、字段投影和定义/执行授权回到原参加者；未确认的组合拒绝。单CRM设置 `CRM_AUTOMATION_WORKER_ENABLED=true` 后由宿主生命周期启动公共Worker，缺省关闭，不开放全租户推进或控制路由。以下双Core已合并原服务协作与CRM首次跟进，须由受控宿主用 `automationWorker` 参数显式选装同一Worker；不拆分共享队列。API允许获权发布不可变版本，后台页面在执行未运行时禁用发布；发布或已排队均不表示已完成业务。公共Worker与真实MySQL临时表已验证首次执行和重建Runtime后原键读取，操作系统重启、完整多Core联验、常驻部署及真实触达仍待验证。当前Core/API/Admin为 `0.1.47`，数据为 `0.1.42`，本候选未更新运行包。
 
 [本人执行视图与控制](../../packages/crm-core/README.md#本人自动化执行记录与控制)沿同一个公共规则和执行账，在CRM客户归属、模板映射及发布委托范围内查询、停止和请求核原结果。控制另需显式 `crm:automation:control`，公共状态、CRM控制收据及审计同事务提交；至少需要数据 `0.1.36` 和035迁移。已派发停止保留原结果，不重发动作，也不开放全租户队列控制。原控制收据只返回最小定位和当时状态，worker关闭不阻断原收据核对。
 
-[触达意图与逐次审核](../../packages/crm-core/README.md#触达意图与逐次审核)由同一Core实例提供本人关系内的固定邮件内容、审核及原收据接口。意图至少需要数据 `0.1.37`，[派发与频控](../../packages/crm-core/README.md#触达派发与频控)至少需要 `0.1.38`。单CRM以 `CRM_OUTREACH_SMTP_ENABLED=true` 显式选装底座SMTP运输适配，缺省关闭，触达控制另默认总停发；配置需当前默认邮箱已通过原真实连接测试及当前显式权限。派发只在原短事务提交后进行，围栏/unknown不换键、账户或通道重发，SMTP受理不表示送达。[有界模板授权](../../packages/crm-core/README.md#触达模板与有界授权)由同一Core实例装配，需要数据 `0.1.39`。固定授权可准备逐次审核或自动批准的原意图，派发前重核原授权及当前使用/批准/发送资格；没有新发送账。[有限持续触达](../../packages/crm-core/README.md#有限持续触达)由同一实例的原委托、意图及派发围栏持续消费，需要数据 `0.1.40`；当前人类明确建立的排期由下述Worker选装。[公共触达规则](../../packages/crm-core/README.md#公共触达规则)沿同一个公共Automation实例和同一CRM参加者建立原有限委托，至少需要数据0.1.41。单/双Core都登记真实动作及其原执行保留观察，缺实际通道不能发布。单CRM须选装同一个公共规则Worker和有限触达Worker；可选双Core尚未装配SMTP及有限触达Worker。Agent可信生产入口、入站回复/退订及真实通道联验仍缺。
+[触达意图与逐次审核](../../packages/crm-core/README.md#触达意图与逐次审核)由同一Core实例提供本人关系内的固定邮件内容、审核及原收据接口。意图至少需要数据 `0.1.37`，[派发与频控](../../packages/crm-core/README.md#触达派发与频控)至少需要 `0.1.38`。单CRM以 `CRM_OUTREACH_SMTP_ENABLED=true` 显式选装底座SMTP运输适配，缺省关闭，触达控制另默认总停发；配置需当前默认邮箱已通过原真实连接测试及当前显式权限。派发只在原短事务提交后进行，围栏/unknown不换键、账户或通道重发，SMTP受理不表示送达。[有界模板授权](../../packages/crm-core/README.md#触达模板与有界授权)由同一Core实例装配，需要数据 `0.1.39`。固定授权可准备逐次审核或自动批准的原意图，派发前重核原授权及当前使用/批准/发送资格；没有新发送账。[有限持续触达](../../packages/crm-core/README.md#有限持续触达)由同一实例的原委托、意图及派发围栏持续消费，需要数据 `0.1.40`；当前人类明确建立的排期由下述Worker选装。[公共触达规则](../../packages/crm-core/README.md#公共触达规则)沿同一个公共Automation实例和同一CRM参加者建立原有限委托，至少需要数据0.1.41。单/双Core都登记真实动作及其原执行保留观察，缺实际通道不能发布。单CRM须选装同一个公共规则Worker和有限触达Worker；可选双Core尚未装配SMTP及有限触达Worker。[受信反馈](../../packages/crm-core/README.md#受信邮件反馈)消费公共服务身份与同一CRM实例，原邮件关联、退订及停止同事务；Agent可信生产入口、真实邮箱连接器及通道联验仍缺。
 
 ## 可选 Rental 服务协作
 
@@ -49,7 +49,7 @@ npm run start:collaboration -w @rental-os/crm-api
 
 ### 显式服务身份与原事件出站
 
-`composeRentalCrmCollaboration().serviceIntegration` 给出两Core各自的 `participants.cores`、`participants.operations` 与 `connectors`。`rental/order.settled/v1` 读取原订单完成事件；`crm/service.recorded/v1` 读取原Activity及其受权Rental来源。只接受显式选定对象，字段从各Core同源schema选取；服务主体始终是 `ServicePrincipal`，负责人仅用于当前委托复权。未登记普通订单、客户、Activity或Task写操作，也没有入站写连接器。
+`composeRentalCrmCollaboration().serviceIntegration` 给出两Core各自的 `participants.cores`、`participants.operations` 与 `connectors`。`rental/order.settled/v1` 读取原订单完成事件；`crm/service.recorded/v1` 读取原Activity及其受权Rental来源。只接受显式选定对象，字段从各Core同源schema选取；服务主体始终是 `ServicePrincipal`，负责人仅用于当前委托复权。订单与原服务记录仍是只读投影；CRM另登记下述受信原邮件反馈操作，普通订单、客户、Activity和Task不开放服务写入口。
 
 选装入口 [rental-external-integrations-main.ts](src/rental-external-integrations-main.ts) 调用 `rentalCrmCollaborationModule(lock, { externalIntegrations: {} })`，将这组 `participants` 传给公共 `createPlatformServiceIdentities`，把 `connectors` 传给 `createPlatformWebhooks`。模块通过Rental的 `additionalHttp(assembly, platform)` 复用唯一公共模块、数据库、原 `PlatformAuthenticationRepository` 与 `SecretBox`；经营模块只创建一份 `PLATFORM_COMMERCE`，服务占用登记沿 `serviceIdentityCommerceAuthority()`。不另建缺extension的身份仓储，不把Rental负责人变成AutomationActor。上述工厂、Guard、模块及OpenAPI分别沿 `@rental-os/platform-server/service-identities`、`/external-webhooks` 正式出口组合。
 
@@ -62,6 +62,12 @@ npm run start:collaboration -w @rental-os/crm-api
 公开输入是各Core的 `RentalServiceCompletionReadSchema` / `CrmServiceRecordedReadSchema`；正式HTTP路由分别为 `/api/integrations/services/rental/order.settled/v1` 与 `/api/integrations/services/crm/service.recorded/v1`。原服务凭据、租户头、租约和服务范围仍由公共运行器验证。当前合成库定向证据只覆盖Core参加者的当前成员/对象/字段及原事实读取，不包括第19迁移、真实凭据管理或外部Webhook投递。
 
 当前公开接线仍为开发候选；原独占合成库已验证真实双Core原业务、撤权/停用、部分成功和unknown同键恢复。最终纠错/分页/排队换会话页面尚未实页复验；API、内存行为及构建分别留证，不能互相替代。验收组合须列明三个仓库完整固定SHA，无模型调用、外发、发布或生产迁移证据。
+
+### 受信原邮件反馈
+
+单CRM通过 `CRM_OUTREACH_FEEDBACK_ENABLED=true` 显式选装原公共服务身份与 Commerce 权益权威，复用本宿主唯一数据库、认证、Guard和CRM实例。`outreach.feedback/v1` 接关联回复/退订/送达报告，`outreach.bounce/v1` 接永久退信；请求和最小结果沿[Core同源合同](../../packages/crm-core/src/outreach-feedback-contracts.ts)，宿主只登记[服务OpenAPI](src/service-feedback-openapi.ts)。默认关闭，缺实际服务权益不可调用；该开关不连接邮箱、不启用外发或解除CRM总停发。
+
+双Core的[CRM服务组合](src/service-participants.ts)将原 `service.recorded` 与反馈登记到一个CRM权威，每个操作仍回原参加者复权。原Rental服务参加者保持，CRM反馈不借Rental对象/空间。当前只有已关联原邮件的受信报告入口，邮箱扫描、提供者验签连接器与未关联待处理队列尚未实现。停止/拒绝与原事件同事务，原SMTP unknown仍需核原结果，不自动重发。
 
 ## 固定材料与准备
 

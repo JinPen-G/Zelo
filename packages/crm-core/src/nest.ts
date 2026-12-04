@@ -37,6 +37,7 @@ import { CrmOutreachDeliveryService } from "./outreach-delivery-service";
 import { CrmOutreachTemplateService } from "./outreach-template-service";
 import { CrmOutreachRunService } from "./outreach-run-service";
 import { CrmOutreachAutomationService } from "./outreach-automation-service";
+import { CrmOutreachFeedbackService } from "./outreach-feedback-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   contactPoints?: CrmContactPointService;
@@ -64,6 +65,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   outreachTemplates?: CrmOutreachTemplateService;
   outreachRuns?: Pick<CrmOutreachRunService<never>, "schedule" | "query" | "read" | "control" | "receipt">;
   outreachRules?: Pick<CrmOutreachAutomationService<never>, "publish" | "query" | "read" | "stop" | "receipt">;
+  outreachFeedback?: Pick<CrmOutreachFeedbackService<never>, "query" | "read">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -112,7 +114,20 @@ export class CrmController {
     @Inject(CrmOutreachDeliveryService) private readonly outreachDelivery: CrmHttpApplication["outreachDelivery"] | null = null,
     @Inject(CrmOutreachTemplateService) private readonly outreachTemplates: CrmOutreachTemplateService | null = null,
     @Inject(CrmOutreachRunService) private readonly outreachRuns: CrmHttpApplication["outreachRuns"] | null = null,
-    @Inject(CrmOutreachAutomationService) private readonly outreachRules: CrmHttpApplication["outreachRules"] | null = null) {}
+    @Inject(CrmOutreachAutomationService) private readonly outreachRules: CrmHttpApplication["outreachRules"] | null = null,
+    @Inject(CrmOutreachFeedbackService) private readonly outreachFeedback: CrmHttpApplication["outreachFeedback"] | null = null) {}
+  private outreachFeedbackRuntime() {
+    if (!this.outreachFeedback) throw new ServiceUnavailableException("当前宿主尚未接入原邮件反馈账"); return this.outreachFeedback;
+  }
+  @Post(CRM_HTTP.outreachFeedbackQuery.path) @HttpCode(200)
+  outreachFeedbackQuery(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.outreachFeedbackRuntime().query(who, CRM_HTTP.outreachFeedbackQuery.params.parse(params).customerId, body));
+  }
+  @Post(CRM_HTTP.outreachFeedbackRead.path) @HttpCode(200)
+  outreachFeedbackRead(@Param() params: unknown, @Body() body: unknown) {
+    const value = CRM_HTTP.outreachFeedbackRead.params.parse(params);
+    return this.invoke(who => this.outreachFeedbackRuntime().read(who, value.customerId, value.eventId, body));
+  }
   private outreachRuleRuntime() {
     if (!this.outreachRules) throw new ServiceUnavailableException("当前宿主尚未接入CRM公共触达规则"); return this.outreachRules;
   }
@@ -1201,7 +1216,7 @@ export class CrmHttpModule {
     customerAccess?: CrmCustomerAccessService, opportunities?: CrmOpportunityService, manualActivities?: CrmManualActivityService,
     customerTasks?: CrmCustomerTaskService, customerHistory?: CrmCustomerHistoryService, reminderInbox?: CrmHttpApplication["reminderInbox"],
     customerHandoff?: CrmCustomerHandoffService, leads?: CrmLeadService, leadContactPoints?: CrmLeadContactPointService,
-    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService, outreachDelivery?: CrmHttpApplication["outreachDelivery"], outreachTemplates?: CrmOutreachTemplateService, outreachRuns?: CrmHttpApplication["outreachRuns"], outreachRules?: CrmHttpApplication["outreachRules"]): DynamicModule {
+    leadConversion?: CrmLeadConversionService, leadTasks?: CrmLeadTaskService, leadRecordHistory?: CrmHttpApplication["leadRecordHistory"], duplicates?: CrmDuplicateService, imports?: CrmImportRuntime, exports?: CrmExportRuntime, customerMerges?: CrmCustomerMergeApplication, customerArchives?: CrmCustomerArchiveService, automationRules?: CrmHttpApplication["automationRules"], automationExecutions?: CrmHttpApplication["automationExecutions"], outreach?: CrmOutreachService, outreachDelivery?: CrmHttpApplication["outreachDelivery"], outreachTemplates?: CrmOutreachTemplateService, outreachRuns?: CrmHttpApplication["outreachRuns"], outreachRules?: CrmHttpApplication["outreachRules"], outreachFeedback?: CrmHttpApplication["outreachFeedback"]): DynamicModule {
     return { module: CrmHttpModule, controllers: [CrmController], providers: [
       { provide: CrmSettingsService, useValue: service }, { provide: principalToken, useValue: principals },
       { provide: CrmCustomerService, useValue: customers }, { provide: CrmTimelineService, useValue: timeline },
@@ -1224,7 +1239,8 @@ export class CrmHttpModule {
       { provide: CrmOutreachDeliveryService, useValue: outreachDelivery ?? null },
       { provide: CrmOutreachTemplateService, useValue: outreachTemplates ?? null },
       { provide: CrmOutreachRunService, useValue: outreachRuns ?? null },
-      { provide: CrmOutreachAutomationService, useValue: outreachRules ?? null }
+      { provide: CrmOutreachAutomationService, useValue: outreachRules ?? null },
+      { provide: CrmOutreachFeedbackService, useValue: outreachFeedback ?? null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -1258,6 +1274,7 @@ export class CrmHttpModule {
       { provide: CrmOutreachTemplateService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachTemplates ?? null },
       { provide: CrmOutreachRunService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachRuns ?? null },
       { provide: CrmOutreachAutomationService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachRules ?? null },
+      { provide: CrmOutreachFeedbackService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.outreachFeedback ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

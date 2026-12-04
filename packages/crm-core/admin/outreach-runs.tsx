@@ -26,7 +26,9 @@ const notices={none:["—","—"],awaiting_approval:["请先审核当前原意�
   authorization_changed:["原授权或关系已变化","Authorization or relationship changed"],eligibility_changed:["原联系资格或内容已失效","Original eligibility or content no longer valid"],
   delegation_changed:["原成员、准入或执行资格已变化","Delegation, admission or execution eligibility changed"],interaction_recorded:["客户已有新手工沟通","A new customer interaction was recorded"],
   expired:["原有效期已结束","Original validity expired"],not_accepted:["通道确认未受理","Channel confirmed non-acceptance"],original_result_unknown:["原围栏已保存，不能重发","Original fence exists; do not resend"],
-  manually_paused:["本人已暂停，继续须重新确认时间","Paused; confirm a new time to resume"],manually_stopped:["本人已终止原委托","Original delegation stopped"]} as const;
+  manually_paused:["本人已暂停，继续须重新确认时间","Paused; confirm a new time to resume"],manually_stopped:["本人已终止原委托","Original delegation stopped"],
+  reply_received:["原邮件已有受信回复，后继停止","Trusted reply received; successors stopped"],contact_unsubscribed:["原关系已退订，后继停止","Relationship unsubscribed; successors stopped"],
+  destination_rejected:["原邮箱永久退信，联系已抑制","Mailbox permanently bounced; contact suppressed"]} as const;
 const worker={disabled:["未选装","Disabled"],stopped:["已停止","Stopped"],running:["正在运行","Running"]} as const;
 const deliveryStates={dispatch_fenced:["等待原结果核对","Awaiting original result"],accepted:["通道已受理","Accepted by channel"],
   not_accepted:["通道确认未受理","Confirmed not accepted"],unknown:["结果未知，不能重发","Unknown; do not resend"]} as const;
@@ -179,7 +181,8 @@ function Runs({scope,runId}:{scope:Scope;runId?:string}) {
           pageId:scope.contactId?"contact-outreach-rule-detail":"customer-outreach-rule-detail",params:{...scope,ruleId:detail.source!.ruleId}}))}>{text("查看原公共规则","View original public rule")}</Button>}
         {!mode&&operation.can("control")&&!operation.confirmed&&<RecordDetailStack>{([
           ...(["running","waiting_approval"].includes(detail.state)?["pause" as const]:[]),...(detail.state==="paused"?["resume" as const]:[]),
-          ...(["requires_review","paused"].includes(detail.state)&&detail.currentDeliveryState?["reconcile" as const]:[]),
+          ...((["requires_review","paused"].includes(detail.state)||detail.state==="stopped"&&detail.currentStepSequence===detail.confirmed+1)
+            &&detail.currentDeliveryState?["reconcile" as const]:[]),
           ...(!["completed","stopped","failed"].includes(detail.state)?["stop" as const]:[])
         ]).map(action=><Button key={action} danger={action==="stop"} disabled={operation.busy||Boolean(operation.journal.pending||operation.journal.blocked)}
           onClick={()=>{setMode(action);form.resetFields();if(action==="resume")form.setFieldValue("firstAt",localTime(new Date(Date.now()+600_000)));editor.markClean();}}>{title(action)}</Button>)}</RecordDetailStack>}

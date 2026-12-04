@@ -34,7 +34,8 @@ const eligibility = { eligible: ["当前授权与关系有效", "Authorization a
   revoked: ["原授权已撤回", "Authorization was revoked"], expired: ["原授权已过期", "Authorization expired"],
   relationship_changed: ["客户、关系或联系点已变化", "Customer, relationship or contact point changed"],
   contact_not_allowed: ["当前联系依据不允许触达", "Current contact evidence does not allow outreach"],
-  quota_exhausted: ["已达到固定总额度", "Fixed total quota exhausted"] } as const;
+  quota_exhausted: ["已达到固定总额度", "Fixed total quota exhausted"],
+  feedback_received: ["原模板之后已有回复或退订", "Reply or unsubscribe received after the original template"] } as const;
 function useTemplateOperation(scope: Scope, authorizationId?: string) {
   const host = useCorePageHost(), session = useAdminSession(), { request, queryKey } = useCoreRequest(), client = useQueryClient();
   const journalKey = JSON.stringify(["core-operation", session.tenant?.tenantId, session.user?.id, CRM_CORE_ID, "outreach-template", scope, authorizationId ?? "create"]);
@@ -268,7 +269,7 @@ function TemplateDetail({ scope, authorizationId }: { scope: Scope; authorizatio
           <Alert type="info" title={query.data.persistentConsumer === "running" ? text("有限触达消费正在运行", "Bounded outreach consumer is running")
             : query.data.persistentConsumer === "unavailable" ? text("当前数据未提供有限触达", "Bounded outreach unavailable on current data")
               : query.data.persistentConsumer === "disabled" ? text("有限触达消费未选装", "Bounded outreach consumer is disabled") : text("有限触达消费已停止", "Bounded outreach consumer is stopped")}
-            description={text("可明确安排有限排期，或由公共规则建立同一原委托。派发仍核当前资格、总停发、安静时段及共享频控。真实回复、退订和Agent接入仍未完成。", "Schedule bounded occurrences directly or create the same original delegation through a public rule. Dispatch checks current eligibility and shared controls. Verified replies, unsubscribe and Agent integration remain incomplete.")} />
+            description={text("可安排有限排期。派发仍核当前资格、总停发、安静时段及共享频控；受信回复和退订会阻断旧内容及后继。", "Schedule bounded occurrences. Dispatch checks current eligibility and shared controls; trusted replies and unsubscribe block old content and successors.")} />
           {!mode && <RecordDetailStack>
             {authorization.state === "draft" && operation.can("publish") && <Button disabled={operation.busy} onClick={() => { setMode("publish"); form.resetFields(); editor.markClean(); }}>{text("发布固定授权", "Publish fixed authorization")}</Button>}
             {authorization.state !== "revoked" && operation.can("revoke") && <Button danger disabled={operation.busy} onClick={() => { setMode("revoke"); form.resetFields(); editor.markClean(); }}>{text("撤回原授权", "Revoke authorization")}</Button>}

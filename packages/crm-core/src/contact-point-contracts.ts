@@ -1,5 +1,6 @@
 /** 联系点属于 CRM 关系。联系依据按联系点、渠道和用途分别记录。 */
 import { z } from "zod";
+import { ServiceIdentityIdSchema } from "@rental-os/core-contracts/service-identities";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 
 export const CrmContactPointKindSchema = z.enum(["email", "phone"]);
@@ -17,7 +18,9 @@ export const CrmContactPreferenceInputSchema = z.object({
 }).strict();
 export type CrmContactPreferenceInput = z.infer<typeof CrmContactPreferenceInputSchema>;
 export const CrmContactPreferenceSchema = CrmContactPreferenceInputSchema.extend({
-  recordedBy: CrmMemberIdSchema, recordedAt: z.string().datetime(), revision: CrmRevisionSchema
+  recordedBy: CrmMemberIdSchema, recordedAt: z.string().datetime(), revision: CrmRevisionSchema,
+  /** 服务反馈的recordedBy是授权负责人，真实执行来源单列，不冒称人工录入。 */
+  recordingSource: z.object({ kind: z.literal("service"), serviceId: ServiceIdentityIdSchema, eventId: CrmIdSchema }).strict().optional()
 }).strict();
 export type CrmContactPreference = z.infer<typeof CrmContactPreferenceSchema>;
 

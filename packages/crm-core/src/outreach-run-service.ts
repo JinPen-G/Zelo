@@ -130,15 +130,17 @@ export class CrmOutreachRunService<Tx extends PlatformCoreTransaction> {
         }
         change={state:"running",notice:"none",nextAt:command.firstAt,delegationHash:lease.hash};
       } else if(action==="reconcile") {
-        if(!["requires_review","paused"].includes(run.state)) throw new CrmError("state_conflict","仅原待核对或暂停委托可办理结果核定");
+        if(!["requires_review","paused","stopped"].includes(run.state)) throw new CrmError("state_conflict","仅原待核对、暂停或停止委托可办理结果核定");
+        const stopped=run.state==="stopped";
         const step=await store.step(run.id,run.confirmed+1),delivery=step&&await this.delivery(tx,run,step);
         if(!step||!delivery) throw new CrmError("state_conflict","没有可核对的原派发围栏");
         if(delivery.state==="accepted"||delivery.state==="not_accepted") {
           await store.saveStep({...step,finishedAt:delivery.finishedAt,outcome:delivery.state});
           const confirmed=run.confirmed+(delivery.state==="accepted"?1:0);
-          change=delivery.state==="accepted"?{confirmed,state:confirmed===run.occurrences?"completed":"paused",notice:confirmed===run.occurrences?"none":"manually_paused",nextAt:null}
-            :{state:"failed",notice:"not_accepted",nextAt:null};
-        } else change={state:"requires_review",notice:"original_result_unknown",nextAt:null};
+          change=stopped?{confirmed,state:"stopped",notice:run.notice,nextAt:null}
+            :delivery.state==="accepted"?{confirmed,state:confirmed===run.occurrences?"completed":"paused",notice:confirmed===run.occurrences?"none":"manually_paused",nextAt:null}
+              :{state:"failed",notice:"not_accepted",nextAt:null};
+        } else change={state:stopped?"stopped":"requires_review",notice:stopped?run.notice:"original_result_unknown",nextAt:null};
       } else {
         if(["completed","stopped","failed"].includes(run.state)) throw new CrmError("state_conflict","原委托已经终止");
         if(action==="pause"&&run.state==="requires_review") throw new CrmError("state_conflict","待核对不能通过暂停再继续变成可重派");

@@ -33,6 +33,8 @@ import { createCrmServiceCollaboration, CrmServiceRecordedReadSchema } from "@re
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { CrmHttpModule } from "@rental-os/crm-core/nest";
 import { composeSelectedAutomationParticipants } from "./automation-participants";
+import { composeCrmServiceAuthority } from "./service-participants";
+import { createCrmServiceFeedbackOpenApi } from "./service-feedback-openapi";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 type Participants = NonNullable<Parameters<typeof composeCrmPlatformHost<Tx>>[0]["timelineParticipants"]>;
@@ -68,7 +70,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     dataPlan: { data: fixed.manifest.data, migrationNames: fixed.manifest.data.migrations.map(m => corePrismaMigrationName("crm", m.id)),
       readPhysical: readCrmPhysicalData }, http: createCrmHttpContribution(),
     bind(context) {
-      const crm = composeCrmPlatformHost<Tx>({ ...context, automationManifest: fixed.manifest,
+      const crm = composeCrmPlatformHost<Tx>({ ...context, automationManifest: fixed.manifest, outreachFeedbackConfigured: Boolean(input.externalHttp),
         automationHandoff: () => {
           if (!automation) throw new Error("双Core公共自动化尚未装配"); return automation.handoff;
         }, automationWorkerState: () => automation?.worker.state ?? "disabled", timelineParticipants: {
@@ -128,8 +130,8 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   // 原Module只持有这一个Worker；缺省关闭，所选事件/动作已合并后才允许显式选装。
   if (!connection.services) throw new Error("固定双Core组合缺少显式服务事实读口");
   return { ...host, crm, automation, collaboration, ruleDefinitions: connection.ruleDefinitions,
-    serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority],
-      operations: [...source.services.operations, ...connection.services.operations] },
+    serviceIntegration: { participants: { cores: [source.services.authority, composeCrmServiceAuthority([connection.services.authority, crm.outreachFeedback.services.authority])],
+      operations: [...source.services.operations, ...connection.services.operations, ...crm.outreachFeedback.services.operations] },
       connectors: [source.services.connector, connection.services.connector] } };
 }
 type Host = ReturnType<typeof composeRentalCrmCollaboration>;
@@ -187,7 +189,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
           responses: { "201": { description: "原受权事实投影；不提交行业写操作" }, "401": { description: "原服务凭据无效" },
             "403": { description: "当前租户/Core/负责人/对象或字段不可用" } } } };
       }
-      return result;
+      return createCrmServiceFeedbackOpenApi(result);
     },
     additionalHttp: (assembly, platform) => {
       const selected = external && diagnostics ? PlatformServiceIdentitiesModule.register<Tx>({ imports: [assembly, platform],

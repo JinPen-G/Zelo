@@ -1,0 +1,25 @@
+-- Trusted original-message feedback is append-only. No mailbox credentials or provider execution.
+CREATE TABLE `crm_outreach_feedback` (
+  `tenant_id` VARCHAR(36) NOT NULL,
+  `id` VARCHAR(36) NOT NULL,
+  `intent_id` VARCHAR(36) NOT NULL,
+  `customer_id` VARCHAR(36) NOT NULL,
+  `contact_id` VARCHAR(36) NULL,
+  `point_id` VARCHAR(36) NOT NULL,
+  `owner_id` VARCHAR(191) NOT NULL,
+  `service_id` VARCHAR(36) NOT NULL,
+  `source_key` CHAR(64) NOT NULL,
+  `fingerprint` CHAR(64) NOT NULL,
+  `kind` VARCHAR(24) NOT NULL,
+  `purpose` VARCHAR(24) NOT NULL,
+  `occurred_at` DATETIME(3) NOT NULL,
+  `recorded_at` DATETIME(3) NOT NULL,
+  `value` JSON NOT NULL,
+  PRIMARY KEY (`tenant_id`, `id`),
+  UNIQUE KEY `crm_outreach_feedback_source` (`tenant_id`, `source_key`),
+  INDEX `crm_outreach_feedback_relation` (`tenant_id`, `customer_id`, `owner_id`, `contact_id`, `recorded_at`, `id`),
+  INDEX `crm_outreach_feedback_stop` (`tenant_id`, `customer_id`, `contact_id`, `purpose`, `kind`, `recorded_at`),
+  INDEX `crm_outreach_feedback_intent` (`tenant_id`, `intent_id`, `recorded_at`, `id`),
+  CONSTRAINT `crm_outreach_feedback_intent_fk` FOREIGN KEY (`tenant_id`, `intent_id`) REFERENCES `crm_outreach_intents` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `crm_outreach_feedback_point_fk` FOREIGN KEY (`tenant_id`, `point_id`) REFERENCES `crm_contact_points` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;

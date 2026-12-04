@@ -16,7 +16,7 @@ type PointRow = { id: string; contactId: string | null; normalized: string; revi
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const relationKey = ({ contactId }: CrmContactPointRelation) => contactId ? `contact:${contactId}` : "customer";
 
-class MysqlCrmContactPointStore<Tx extends CoreHostSqlTransaction> implements CrmContactPointStore {
+export class MysqlCrmContactPointStore<Tx extends CoreHostSqlTransaction> implements CrmContactPointStore {
   private readonly contacts: MysqlCrmContactRepository<Tx>;
   constructor(private readonly tx: Tx, private readonly tenantId: string,
     private readonly audit: (value: CrmStoredContactPointReceipt) => Promise<void>, private readonly includeLeadDenials = false) {

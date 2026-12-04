@@ -8,6 +8,7 @@ import type { CrmOutreachScope } from "./outreach-service";
 import { sameContactPointRelation } from "./contact-point-service";
 import { matchesCrmOutreachTemplate } from "./outreach-template-service";
 import type { CrmOutreachIntent } from "./outreach-contracts";
+import { hasCrmOutreachFeedbackStop } from "./outreach-feedback-observation";
 
 export type CrmOutreachTemplateRow = { id: string; customerId: string; contactId: string | null; pointId: string; ownerId: string;
   state: string; revision: bigint | number; definitionHash: string; createdAt: Date; expiresAt: Date; value: unknown };
@@ -39,11 +40,13 @@ export async function readCrmOutreachTemplate(tx: CoreHostSqlTransaction, tenant
   return rows[0] && decodeCrmOutreachTemplate(rows[0], ownerId, scope);
 }
 export async function assertCrmOutreachTemplateDelivery(tx: CoreHostSqlTransaction, tenantId: string, ownerId: string,
-  intent: CrmOutreachIntent, at: Date) {
+  intent: CrmOutreachIntent, at: Date, feedbackRecordsAvailable = false) {
   if (intent.snapshot.template.kind !== "published") return;
   const authorization = await readCrmOutreachTemplate(tx, tenantId, ownerId, intent.snapshot, intent.snapshot.template.authorizationId);
   if (!authorization || authorization.state !== "published" || Date.parse(authorization.definition.expiresAt) <= at.getTime()
     || !matchesCrmOutreachTemplate(intent, authorization)) throw new CrmError("state_conflict", "原模板授权已撤回、过期或不再匹配");
+  if (feedbackRecordsAvailable && await hasCrmOutreachFeedbackStop(tx, tenantId, authorization.definition,
+    authorization.definition.purpose, authorization.createdAt)) throw new CrmError("state_conflict", "原模板准备后已有回复或退订，不能继续旧序列");
   const uses = await tx.$queryRaw<Array<{ intentId: string; sourceKey: string; publishedRevision: bigint | number; definitionHash: string }>>`
     SELECT intent_id AS intentId,source_key AS sourceKey,published_revision AS publishedRevision,definition_hash AS definitionHash
     FROM crm_outreach_template_uses WHERE tenant_id=${tenantId} AND authorization_id=${authorization.id} AND intent_id=${intent.id}`;

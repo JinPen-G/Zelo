@@ -78,7 +78,7 @@ export const CrmOutreachTemplatePreviewSchema = z.object({
   totalIntentLimit: z.number().int().min(1).max(100), rolling24HourLimit: z.number().int().min(1).max(20)
 }).strict();
 export const CrmOutreachTemplateDetailSchema = z.object({ authorization: CrmOutreachTemplateSchema, message: CrmOutreachMessageSchema,
-  consumedIntents: z.number().int().min(0).max(100), eligibility: z.enum(["eligible", "draft", "revoked", "expired", "relationship_changed", "contact_not_allowed", "quota_exhausted"]),
+  consumedIntents: z.number().int().min(0).max(100), eligibility: z.enum(["eligible", "draft", "revoked", "expired", "relationship_changed", "contact_not_allowed", "quota_exhausted", "feedback_received"]),
   /** 返回宿主实际选装和运行状态，不能把已准备模板当成后台已经运行。 */
   persistentConsumer: z.enum(["unavailable", "disabled", "stopped", "running"])
 }).strict();

@@ -14,7 +14,7 @@ import type { z } from "zod";
 
 export interface CrmOutreachScope { customerId: string; contactId?: string }
 export interface CrmOutreachAccess { tenantId: string; userId: string; deliveryRecordsAvailable?: boolean;
-  authorizationsAvailable?: boolean; persistentOutreachAvailable?: boolean; automaticApprovalAllowed?: boolean; revalidate(): Promise<void> }
+  authorizationsAvailable?: boolean; persistentOutreachAvailable?: boolean; automaticApprovalAllowed?: boolean; feedbackRecordsAvailable?: boolean; revalidate(): Promise<void> }
 export interface CrmOutreachRequest {
   principal: CorePrincipal; scope: CrmOutreachScope; action: "read" | "prepare" | "approve" | "cancel";
   purpose: "business" | "original_receipt";
@@ -36,8 +36,9 @@ export interface CrmOutreachStore {
   receipt(id: string): Promise<CrmStoredOutreachReceipt | undefined>;
   saveReceipt(value: CrmStoredOutreachReceipt): Promise<void>;
   assertUndispatched?(id: string): Promise<void>;
+  feedbackStop?(intent: CrmOutreachIntent): Promise<boolean>;
   deliveryState?(id: string): Promise<"not_dispatched" | "dispatch_fenced" | "accepted" | "not_accepted" | "unknown">;
-  authorizationEligibility?(intent: CrmOutreachIntent, now: Date): Promise<"eligible" | "authorization_unavailable" | "authorization_changed" | "authorization_revoked">;
+  authorizationEligibility?(intent: CrmOutreachIntent, now: Date): Promise<"eligible" | "authorization_unavailable" | "authorization_changed" | "authorization_revoked" | "feedback_received">;
 }
 export interface CrmOutreachExecution { run<T>(request: CrmOutreachRequest, work: (store: CrmOutreachStore, access: CrmOutreachAccess) => Promise<T>): Promise<T> }
 const sameRelation = (left: CrmOutreachScope, right: CrmOutreachScope) => left.customerId === right.customerId && left.contactId === right.contactId;
@@ -45,6 +46,7 @@ const sameRelation = (left: CrmOutreachScope, right: CrmOutreachScope) => left.c
 export async function crmOutreachEligibility(store: CrmOutreachStore, context: CrmOutreachContext, intent: CrmOutreachIntent, now: Date) {
   if (intent.state === "cancelled") return "cancelled" as const;
   if (Date.parse(intent.snapshot.expiresAt) <= now.getTime()) return "expired" as const;
+  if (await store.feedbackStop?.(intent)) return "feedback_received" as const;
   if (context.customer.archived || context.customer.mergedIntoId || context.customer.revision !== intent.snapshot.customerRevision) return "customer_changed" as const;
   if (context.contact?.endedAt || context.contact?.revision !== intent.snapshot.contactRevision) return "relationship_changed" as const;
   const target = await store.point(intent.snapshot.pointId);
@@ -68,7 +70,7 @@ export class CrmOutreachService {
         points: (await store.points()).filter(value => !value.point.retiredAt && !value.point.mergedIntoId)
           .map(({ point }) => ({ id: point.id, revision: point.revision, value: point.value })),
         channel: "email", mode: "per_message_review", delivery: this.channelConfigured() ? "configured" : "unavailable",
-        dispatchRecordsAvailable: Boolean(access.deliveryRecordsAvailable) });
+        dispatchRecordsAvailable: Boolean(access.deliveryRecordsAvailable), feedbackRecordsAvailable: Boolean(access.feedbackRecordsAvailable) });
     });
   }
   query(principal: CorePrincipal, customerId: string, input: unknown) {
@@ -88,7 +90,8 @@ export class CrmOutreachService {
       const current = await store.context(), intent = await this.requireIntent(store, id);
       return CrmOutreachDetailSchema.parse({ intent, customerName: current.customer.name,
         eligibility: await this.eligibility(store, current, intent), delivery: this.channelConfigured() ? "configured" : "unavailable",
-        dispatch: await store.deliveryState?.(intent.id) ?? "not_dispatched", dispatchRecordsAvailable: Boolean(access.deliveryRecordsAvailable) });
+        dispatch: await store.deliveryState?.(intent.id) ?? "not_dispatched", dispatchRecordsAvailable: Boolean(access.deliveryRecordsAvailable),
+        feedbackRecordsAvailable: Boolean(access.feedbackRecordsAvailable) });
     }, "original_receipt");
   }
   prepare(principal: CorePrincipal, customerId: string, input: unknown) {

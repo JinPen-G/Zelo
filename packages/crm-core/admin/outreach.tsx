@@ -31,7 +31,8 @@ const reasons = { eligible: ["当前联系资格有效", "Current contact eligib
   point_changed: ["联系方式修订已变化", "The contact point revision changed"], contact_not_allowed: ["当前联系依据不允许触达", "Current contact evidence does not allow outreach"],
   cancelled: ["原意图已取消", "The original intent was cancelled"], authorization_unavailable: ["当前绑定未提供原模板授权", "Original template authorization is unavailable"],
   authorization_changed: ["原模板授权或当前执行资格已变化", "Original template authorization or current execution eligibility changed"],
-  authorization_revoked: ["原模板授权已撤回", "Original template authorization was revoked"] } as const;
+  authorization_revoked: ["原模板授权已撤回", "Original template authorization was revoked"],
+  feedback_received: ["已收到回复或退订，旧内容已停发", "Reply or unsubscribe received; old content blocked"] } as const;
 const required = (contact = false) => [{ resource: "outreach", action: "read" }, { resource: "customer", action: "read" },
   { resource: "contact-point", action: "read" }, ...(contact ? [{ resource: "contact", action: "read" }] : [])];
 function useOutreachOperation(scope: Scope, intentId?: string) {
@@ -182,7 +183,7 @@ function OutreachList({ scope }: { scope: Scope }) {
   </CorePage></Form>;
 }
 function OutreachDetail({ scope, intentId }: { scope: Scope; intentId: string }) {
-  const host = useCorePageHost(), operation = useOutreachOperation(scope, intentId), { locale } = useLocale(), [form] = Form.useForm<{ reason: string }>();
+  const host = useCorePageHost(), session = useAdminSession(), operation = useOutreachOperation(scope, intentId), { locale } = useLocale(), [form] = Form.useForm<{ reason: string }>();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const label = (value: readonly [string, string]) => text(value[0], value[1]);
   const query = useQuery({ queryKey: [...operation.queryKey, "outreach-detail", scope.customerId, scope.contactId, intentId], enabled: operation.enabled,
@@ -239,6 +240,10 @@ function OutreachDetail({ scope, intentId }: { scope: Scope; intentId: string })
                 onConfirm={async () => { const values = await form.validateFields(); return decide("cancel", values.reason); }} />}
             </RecordDetailStack>
           </FormSection>}
+          {query.data.feedbackRecordsAvailable && session.user?.permissions?.includes("crm:outreach-feedback:read") === true
+            && host.canAccess(CRM_CORE_ID, [{ resource: "outreach-feedback", action: "read" }]) && <ActionButton label={text("查看邮件反馈", "View mail feedback")}
+              onAction={async () => host.navigate(resolveCorePageLocation(host.pages, { coreId: CRM_CORE_ID,
+                pageId: scope.contactId ? "contact-outreach-feedback" : "customer-outreach-feedback", params: { ...scope } }))} />}
           {query.data.dispatchRecordsAvailable && <OutreachDispatchControls scope={scope} detail={query.data} />}
         </>}
       </QueryState>}

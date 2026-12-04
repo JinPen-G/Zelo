@@ -13,14 +13,15 @@ import { crmDefaultOutreachControls, type CrmOutreachDeliveryExecution, type Crm
   type CrmStoredOutreachControlsReceipt, type CrmStoredOutreachDeliveryReceipt } from "./outreach-delivery-service";
 import { assertCrmOutreachTemplateDelivery } from "./outreach-template-observation";
 import { assertCrmOutreachRunDispatch } from "./outreach-run-observation";
+import { assertCrmOutreachFeedbackDispatch } from "./outreach-feedback-observation";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 export interface CrmOutreachDeliveryAudit { actorId: string; targetId: string; operationId: string; revision: number; fingerprint: string; state: string }
-type DeliveryRow = { tenantId: string; intentId: string; customerId: string; contactId: string | null; ownerId: string; operationId: string;
+export type CrmOutreachDeliveryRow = { tenantId: string; intentId: string; customerId: string; contactId: string | null; ownerId: string; operationId: string;
   dispatchKey: string; destinationKey: string; purpose: string; contentHash: string; state: string; fencedAt: Date; value: unknown };
-const columns = sql`tenant_id AS tenantId,intent_id AS intentId,customer_id AS customerId,contact_id AS contactId,owner_id AS ownerId,operation_id AS operationId,
+export const crmOutreachDeliveryColumns = sql`tenant_id AS tenantId,intent_id AS intentId,customer_id AS customerId,contact_id AS contactId,owner_id AS ownerId,operation_id AS operationId,
   dispatch_key AS dispatchKey,destination_key AS destinationKey,purpose,content_hash AS contentHash,state,fenced_at AS fencedAt,value`;
-function delivery(row: DeliveryRow) {
+export function decodeCrmOutreachDelivery(row: CrmOutreachDeliveryRow) {
   const value = CrmOutreachDeliverySchema.parse(json(row.value));
   if (value.tenantId !== row.tenantId || value.intentId !== row.intentId || value.customerId !== row.customerId || value.contactId !== (row.contactId ?? undefined)
     || value.ownerId !== row.ownerId || value.operationId !== row.operationId || value.dispatchKey !== row.dispatchKey
@@ -80,11 +81,11 @@ class MysqlCrmOutreachDeliveryStore<Tx extends CoreHostSqlTransaction> implement
   }
   async delivery(id: string) {
     if (!this.request.scope) throw new CrmError("denied", "缺少原派发联系范围");
-    const [row] = await this.tx.$queryRaw<DeliveryRow[]>(sql`SELECT ${columns} FROM crm_outreach_deliveries
+    const [row] = await this.tx.$queryRaw<CrmOutreachDeliveryRow[]>(sql`SELECT ${crmOutreachDeliveryColumns} FROM crm_outreach_deliveries
       WHERE tenant_id=${this.access.tenantId} AND intent_id=${id} AND owner_id=${this.access.userId}
         AND customer_id=${this.request.scope.customerId} AND contact_id <=> ${this.request.scope.contactId ?? null} FOR UPDATE`);
     if (!row) return;
-    const value = delivery(row), intent = await this.outreach.intent(id);
+    const value = decodeCrmOutreachDelivery(row), intent = await this.outreach.intent(id);
     if (!intent || value.contentHash !== intent.contentHash || row.destinationKey !== intent.snapshot.destinationKey || row.purpose !== intent.snapshot.purpose)
       throw new CrmError("state_conflict", "原派发与固定意图不一致");
     return value;
@@ -100,9 +101,10 @@ class MysqlCrmOutreachDeliveryStore<Tx extends CoreHostSqlTransaction> implement
     if (!intent) throw new CrmError("not_found", "原派发意图不可读");
     if (snapshot.template.kind === "published") {
       if (!this.access.authorizationsAvailable) throw new CrmError("denied", "当前绑定未提供原模板授权");
-      await assertCrmOutreachTemplateDelivery(this.tx, this.access.tenantId, this.access.userId, intent, now);
+      await assertCrmOutreachTemplateDelivery(this.tx, this.access.tenantId, this.access.userId, intent, now, Boolean(this.access.feedbackRecordsAvailable));
     }
     if (this.access.persistentOutreachAvailable) await assertCrmOutreachRunDispatch(this.tx, this.access.tenantId, intent, now);
+    if (this.access.feedbackRecordsAvailable) await assertCrmOutreachFeedbackDispatch(this.tx, this.access.tenantId, intent);
     // controls/CRM设置行锁由执行器持有；计数与INSERT共用同一观察，规则和负责人不分账。
     // 已确认受理按原发生时间进入滚动窗口；未核定围栏/unknown一直占用，不能靠跨日消失。
     const [count] = await this.tx.$queryRaw<Array<{ tenantCount: bigint | number; destinationCount: bigint | number | null }>>`SELECT COUNT(*) AS tenantCount,
@@ -157,10 +159,10 @@ export function createMysqlCrmOutreachDelivery<Tx extends CoreHostSqlTransaction
       const value = CrmOutreachDeliverySchema.parse(inputValue);
       if (!["accepted", "not_accepted", "unknown"].includes(outcome) || value.state !== "dispatch_fenced" || value.finishedAt)
         throw new CrmError("state_conflict", "原通道结果无法核定");
-      const [row] = await tx.$queryRaw<DeliveryRow[]>(sql`SELECT ${columns} FROM crm_outreach_deliveries
+      const [row] = await tx.$queryRaw<CrmOutreachDeliveryRow[]>(sql`SELECT ${crmOutreachDeliveryColumns} FROM crm_outreach_deliveries
         WHERE tenant_id=${value.tenantId} AND intent_id=${value.intentId} FOR UPDATE`);
       if (!row) throw new CrmError("state_conflict", "运输结果缺少原已提交派发围栏");
-      const previous = delivery(row);
+      const previous = decodeCrmOutreachDelivery(row);
       if (immutable(previous) !== immutable(value)) throw new CrmError("state_conflict", "运输结果与原发送键或账户不一致");
       if (previous.state !== "dispatch_fenced") {
         if (previous.state !== outcome) throw new CrmError("state_conflict", "已核定原结果不能被其他证据覆盖");

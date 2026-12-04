@@ -12,6 +12,7 @@ import { CrmOutreachTemplateReceiptSchema, CrmOutreachTemplateUseSchema, type Cr
   type CrmOutreachTemplateQuery, type CrmOutreachTemplateUse } from "./outreach-template-contracts";
 import { readCrmOutreachTemplate, decodeCrmOutreachTemplate, crmOutreachTemplateColumns, type CrmOutreachTemplateRow } from "./outreach-template-observation";
 import type { CrmOutreachIntent } from "./outreach-contracts";
+import { hasCrmOutreachFeedbackStop } from "./outreach-feedback-observation";
 
 export class MysqlCrmOutreachTemplateStore<Tx extends CoreHostSqlTransaction> implements CrmOutreachTemplateStore {
   constructor(private readonly tx: Tx, private readonly request: CrmOutreachTemplateRequest, private readonly access: CrmOutreachTemplateAccess,
@@ -29,6 +30,10 @@ export class MysqlCrmOutreachTemplateStore<Tx extends CoreHostSqlTransaction> im
     return rows.map(row => decodeCrmOutreachTemplate(row, this.access.userId, this.request.scope));
   }
   authorization(id: string) { return readCrmOutreachTemplate(this.tx, this.access.tenantId, this.access.userId, this.request.scope, id); }
+  feedbackStop(authorization: CrmOutreachTemplate) {
+    return this.access.feedbackRecordsAvailable ? hasCrmOutreachFeedbackStop(this.tx, this.access.tenantId,
+      authorization.definition, authorization.definition.purpose, authorization.createdAt) : Promise.resolve(false);
+  }
   async insert(value: CrmOutreachTemplate) {
     if (this.request.action !== "create" || value.ownerId !== this.access.userId || value.state !== "draft" || value.revision !== 1
       || value.publication || value.revocation || value.definitionHash !== requestFingerprint(value.definition)

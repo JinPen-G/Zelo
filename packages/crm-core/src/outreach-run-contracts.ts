@@ -16,14 +16,15 @@ export const ControlCrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
 }).strict();
 export const CrmOutreachRunStateSchema = z.enum(["running", "waiting_approval", "paused", "completed", "stopped", "failed", "requires_review"]);
 export const CrmOutreachRunNoticeSchema = z.enum(["none", "awaiting_approval", "channel_unavailable", "quiet_or_limited", "tenant_paused",
-  "authorization_changed", "eligibility_changed", "delegation_changed", "interaction_recorded", "expired", "not_accepted", "original_result_unknown", "manually_paused", "manually_stopped"]);
+  "authorization_changed", "eligibility_changed", "delegation_changed", "interaction_recorded", "expired", "not_accepted", "original_result_unknown", "manually_paused", "manually_stopped",
+  "reply_received", "contact_unsubscribed", "destination_rejected"]);
 export const CrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
   id: CrmIdSchema, customerId: CrmIdSchema, ownerId: CrmMemberIdSchema, authorizationId: CrmIdSchema,
   publishedRevision: CrmRevisionSchema, definitionHash: hash, mode: CrmOutreachTemplateModeSchema,
   revision: CrmRevisionSchema, state: CrmOutreachRunStateSchema, notice: CrmOutreachRunNoticeSchema,
   firstAt: time, intervalHours: z.number().int().min(24).max(720), occurrences: z.number().int().min(1).max(20),
   confirmed: z.number().int().min(0).max(20), nextAt: time.nullable(), expiresAt: time,
-  createdAt: time, updatedAt: time, delegationHash: hash, reason,
+  createdAt: time, updatedAt: time, delegationHash: hash, reason, feedbackEventId: CrmIdSchema.optional(),
   source: z.object({ kind: z.literal("automation"), ruleId: z.string().min(1).max(191),
     executionId: z.string().min(1).max(191), actionKey: z.string().regex(/^automation:[a-f0-9]{64}$(?![\s\S])/),
     ruleVersion: CrmRevisionSchema, ruleHash: hash, scheduledFor: time }).strict().optional()
@@ -31,6 +32,7 @@ export const CrmOutreachRunSchema = CrmOutreachRelationSchema.extend({
 export type CrmOutreachRun = z.infer<typeof CrmOutreachRunSchema>;
 export const CrmOutreachRunViewSchema = CrmOutreachRunSchema.omit({ delegationHash: true }).extend({
   currentIntentId: CrmIdSchema.optional(), currentIntentState: z.enum(["pending_approval", "approved", "cancelled"]).optional(),
+  currentStepSequence: z.number().int().min(1).max(20).optional(),
   currentDeliveryState: z.enum(["dispatch_fenced", "accepted", "not_accepted", "unknown"]).optional(),
   worker: z.enum(["disabled", "stopped", "running"])
 }).strict();

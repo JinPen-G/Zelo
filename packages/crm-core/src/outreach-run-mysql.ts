@@ -16,7 +16,7 @@ export type CrmOutreachRunClaim = { tenantId: string; id: string; ownerId: strin
 export type CrmOutreachRunAudit = { tenantId: string; actorId: string; runId: string; operationId: string; revision: number; fingerprint: string; state: string };
 export class MysqlCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
   constructor(private readonly tx: Tx, readonly tenantId: string,
-    private readonly audit: (value: CrmOutreachRunAudit) => Promise<void>, private readonly executor: "operator" | "outreach_worker" = "operator") {}
+    private readonly audit: (value: CrmOutreachRunAudit) => Promise<void>, private readonly executor: "operator" | "outreach_worker" | "service_feedback" = "operator") {}
   private decode(row: RunRow) {
     const value = CrmOutreachRunSchema.parse(json(row.value));
     if (row.tenantId !== this.tenantId || value.id !== row.id || value.customerId !== row.customerId || value.contactId !== (row.contactId ?? undefined)
@@ -39,7 +39,9 @@ export class MysqlCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
     return rows.map(row => this.decode(row).value);
   }
   async view(run: CrmOutreachRun, worker: "disabled" | "stopped" | "running") {
-    const { delegationHash: _private, ...value } = run, step = await this.step(run.id, Math.min(run.confirmed + 1, run.occurrences));
+    const { delegationHash: _private, ...value } = run;
+    const step = await this.step(run.id, Math.min(run.confirmed + 1, run.occurrences))
+      ?? (run.confirmed ? await this.step(run.id, run.confirmed) : undefined);
     const [intent] = step ? await this.tx.$queryRaw<Array<{ state: string }>>`SELECT state FROM crm_outreach_intents
       WHERE tenant_id=${this.tenantId} AND id=${step.intentId}` : [];
     const [row] = step ? await this.tx.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM crm_outreach_deliveries
@@ -49,7 +51,7 @@ export class MysqlCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
       || delivery.customerId !== run.customerId || delivery.contactId !== run.contactId || delivery.contentHash !== step.contentHash
       || delivery.dispatchKey !== requestFingerprint([this.tenantId, "crm.outreach", step.intentId])))
       throw new CrmError("state_conflict", "原持续委托的派发结果不一致");
-    return CrmOutreachRunViewSchema.parse({ ...value, ...(step ? { currentIntentId: step.intentId } : {}),
+    return CrmOutreachRunViewSchema.parse({ ...value, ...(step ? { currentIntentId: step.intentId, currentStepSequence: step.sequence } : {}),
       ...(intent ? { currentIntentState: intent.state } : {}), ...(delivery ? { currentDeliveryState: delivery.state } : {}), worker });
   }
   async production(key: string) {
@@ -57,6 +59,25 @@ export class MysqlCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
       WHERE tenant_id=${this.tenantId} AND production_key=${key} FOR UPDATE`;
     if (rows.length > 1) throw new CrmError("state_conflict", "原触达期间的处理归属不唯一");
     return rows[0] && (await this.read(rows[0].id))?.value;
+  }
+  /** 当前本人关系的停止对象，不把其他负责人运行正文暴露给服务。地址抑制由原偏好账另行覆盖。 */
+  async feedbackRuns(ownerId: string, scope: { customerId: string; contactId?: string }, purpose: string, destinationKey?: string) {
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT r.id FROM crm_outreach_runs r JOIN crm_outreach_templates a
+      ON a.tenant_id=r.tenant_id AND a.id=r.authorization_id
+      WHERE r.tenant_id=${this.tenantId} AND r.owner_id=${ownerId} AND r.customer_id=${scope.customerId}
+        AND r.contact_id <=> ${scope.contactId ?? null} AND r.state IN ('running','waiting_approval','paused','requires_review')
+        ${destinationKey ? sql`AND JSON_UNQUOTE(JSON_EXTRACT(a.value,'$.definition.destinationKey'))=${destinationKey}`
+          : sql`AND JSON_UNQUOTE(JSON_EXTRACT(a.value,'$.definition.purpose'))=${purpose}`}
+      ORDER BY BINARY r.id LIMIT 101 FOR UPDATE`);
+    if (rows.length > 100) throw new CrmError("state_conflict", "原反馈的未结束委托超过可核定范围，须先受控处理");
+    const values: CrmOutreachRun[] = [];
+    for (const row of rows) {
+      const run = (await this.read(row.id))?.value;
+      if (!run || run.ownerId !== ownerId || run.customerId !== scope.customerId || run.contactId !== scope.contactId)
+        throw new CrmError("state_conflict", "反馈停止的原触达关系不一致");
+      values.push(run);
+    }
+    return values;
   }
   async assertProductionOwner(key: string, ownerId: string, ruleId?: string) {
     const rows = await this.tx.$queryRaw<Array<{ ruleId: string; ownerId: string }>>`SELECT rule_id AS ruleId,owner_id AS ownerId
