@@ -4,11 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CollaborationIdSchema, SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
 import { useLocale } from "../../app/locale";
+import { usePlatformApplication } from "../../application-context";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
 import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Form, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
 import { UnsavedChangesGuard } from "../../core";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { COLLABORATION_PAGE_PATH, canManageCollaboration, useCollaborationApi, type MappingQuery, type MappingSaveResult } from "./client";
+import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
 import styles from "./Collaboration.module.css";
 
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
@@ -272,8 +274,11 @@ function RunMappings({ run, onSelected }: { run: CollaborationRun; onSelected():
 }
 function RunDetail({ id }: { id: string }) {
   const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), command = useCommand(), navigate = useNavigate();
+  const { automationPage } = usePlatformApplication();
   const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "run", id], queryFn: ({ signal }) => api.detail(id, signal), refetchOnWindowFocus: false });
   const row = query.data, refresh = async () => { await query.refetch({ throwOnError: true }); };
+  const executionPath = (executionId: string | null) => automationPage && canManageAutomation(runtime.getSession().user)
+    && executionId && /^auto_[a-f0-9-]{36}$/u.test(executionId) ? `${AUTOMATION_PAGE_PATH}/executions/${encodeURIComponent(executionId)}` : null;
   return <div className={styles.stack}><div className={styles.actions}><Button onClick={() => navigate(COLLABORATION_PAGE_PATH)}>{text("返回协作列表", "Back to collaborations")}</Button>
     <ActionButton label={text("刷新原记录", "Refresh original record")} onAction={refresh} /></div>
     {command.error && <Alert type="error" title={command.error} />}
@@ -295,9 +300,24 @@ function RunDetail({ id }: { id: string }) {
         { title: text("步骤", "Step"), dataIndex: "stepId" }, { title: text("状态", "State"), render: (_, step) => <State value={step.state} /> },
         { title: text("原动作键", "Original action key"), render: (_, step) => <span className={styles.reference}>{step.actionKey ?? "—"}</span> },
         { title: text("原结果", "Original result"), render: (_, step) => <span className={styles.reference}>{step.originalResult ? `${step.originalResult.type} · ${step.originalResult.id}` : "—"}</span> },
-        { title: text("处理", "Action"), render: (_, step) => step.executionId && !["success", "failed", "cancelled"].includes(step.state) ? <ActionButton variant="secondary"
-          label={step.recovery === "read_original_result" ? text("核对原结果", "Check original result") : text("接续原步骤", "Continue original step")}
-          onAction={() => command.run(() => api.step(id, step.stepId, step.recovery === "read_original_result" ? "reconcile" : "resume"), refresh)} /> : "—" }
+        { title: text("处理", "Action"), render: (_, step) => {
+          const path = executionPath(step.executionId);
+          // 与原执行页使用相同的恢复入口；当前权限、次数及停派发仍由原服务核定。
+          const action = !step.executionId ? null : step.recovery === "read_original_result"
+            ? ["unknown", "manual", "cancel_requested"].includes(step.state) ? "reconcile" : null
+            : ["manual", "waiting_approval"].includes(step.state)
+              && ["dependency_unavailable", "preparation_changed", "approval_required"].includes(step.reason ?? "") ? "resume" : null;
+          return path || action ? <div className={styles.actions}>
+            {path && <Button type="link" onClick={() => {
+              const currentPath = executionPath(step.executionId);
+              if (command.isCurrent() && currentPath) navigate(currentPath);
+            }}>{text("查看原执行", "View original run")}</Button>}
+            {action === "reconcile" && <ActionButton variant="secondary" disabled={command.busy}
+              label={text("安排原结果核对", "Schedule result check")} onAction={() => command.run(() => api.step(id, step.stepId, action), refresh)} />}
+            {action === "resume" && <ConfirmAction tone="neutral" disabled={command.busy}
+              label={text("接续原步骤", "Continue original step")} onConfirm={() => command.run(() => api.step(id, step.stepId, action), refresh)} />}
+          </div> : "—";
+        } }
       ]} /></ListSection></>}</QueryState>
   </div>;
 }
