@@ -14,6 +14,7 @@
     "noEmitOnError": true
   },
   "files": [
+    "src/collaboration-persistence.ts",
     "src/collaboration-plan.ts",
     "src/task-errors.ts",
     "src/request-binding.ts",

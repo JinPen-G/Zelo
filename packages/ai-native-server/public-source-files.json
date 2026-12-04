@@ -10,6 +10,7 @@
     "public-source-files.json",
     "src/approval-persistence.ts",
     "src/collaboration-plan.ts",
+    "src/collaboration-persistence.ts",
     "src/configuration/platform-ai-request.ts",
     "src/configuration/platform-finance-http-policy.ts",
     "src/configuration/platform-finance-scope.ts",

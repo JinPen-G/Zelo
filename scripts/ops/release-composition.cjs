@@ -29,7 +29,8 @@ const FRESH_AI_RELEASES = new Map([
   ["0.2.8", { extensionMaximum: "0.2.9", platformDataMaximum: "0.1.12" }],
   ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }],
   ["0.2.12", { extensionMaximum: "0.2.13", platformDataMaximum: "0.1.14" }],
-  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }]
+  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }],
+  ["0.3.0", { extensionMaximum: "0.3.1", platformDataMaximum: "0.1.15" }]
 ]);
 // 与 Rental 的 rentalAiExtensionPrerequisites 逐版对应；旧锁范围不变，未知数据版不推断兼容。
 const FRESH_RENTAL_DATA_RANGES = new Map([
@@ -41,7 +42,8 @@ const FRESH_RENTAL_DATA_RANGES = new Map([
 ]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
-  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
+  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: version === "0.3.0" ? "0.3.0" : "0.2.0",
+    schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
 ]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
@@ -154,12 +156,17 @@ function verifyAiData(capability, context, files, digests) {
   verifyCapabilityExports(material, variant.entries, "default", "AI");
   if (FRESH_AI_RELEASES.has(capability.version)) {
     const [initial] = capability.data.migrations;
-    requireEvidence(material.declared.size === 12 && material.declared.has("prisma-public/provenance.json")
-      && capability.data.migrations.length === 1 && initial.id === "ai-native.20261126000000-public-initial"
+    const collaboration = capability.version === "0.3.0";
+    requireEvidence(material.declared.size === (collaboration ? 13 : 12) && material.declared.has("prisma-public/provenance.json")
+      && capability.data.migrations.length === (collaboration ? 2 : 1) && initial.id === "ai-native.20261126000000-public-initial"
       && initial.file === "prisma-public/20261126000000-initial.sql"
       && isDeepStrictEqual(capability.prerequisites, { platform: { minInclusive: "0.1.8",
         maxExclusive: FRESH_AI_RELEASES.get(capability.version).platformDataMaximum }, cores: [] }),
       "公共 AI 数据包的新装迁移、来源材料或前置不一致");
+    if (collaboration) requireEvidence(isDeepStrictEqual(capability.data.migrations[1], {
+      id: "ai-native.20261204000000-collaboration", file: "prisma-public/20261204000000-collaboration.sql",
+      sha256: "f585ffbe41be3743a3d30cc02db8813dd64b7a2786b6edfcc1d4e5b265a96eef"
+    }), "公共 AI 协作追加迁移身份或摘要不一致");
   } else {
     requireEvidence(capability.data.migrations.every(item => /^prisma\/migrations\/[^/]+\/migration\.sql$/u.test(item.file)),
       "旧 AI 数据包须保留原迁移目录");

@@ -69,7 +69,11 @@
 
 原租户 Task 权威提供两个服务端同事务参加者。`prepareCollaborationPlanOn` 要求拥有该 Native 的原主体授权，核对负责人 Task 及已关联的专业 Task 是否属于同一真实 tenant AI scope、同一原发起成员、固定场景及预期创建键。持久化消费者须在同一事务以当前修订与领取竞争，并从原存储读取既有计划与所有可能派发记录。`observeCollaborationGrantSourceOn` 提供原会话引用和受限期限候选，供后续单次委托存储使用。候选期限取已确认任务期限、访问授权、数据库会话和原动作政策中最早的一项。
 
-本节接口目前用于服务端装配。开启执行前还需要部署协作数据、接入真实 Core 来源和模板政策、持久化委托并实现后台复权，以及接通原预算准入。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
+`collaboration-persistence` 在原 Task 创建事务内登记根协作与单次委托，追加不可变计划、同 scope 节点及原 Task 派发关系。计划修改、取消和派发登记共用根行锁及修订；同次计划请求失应答后按原修订和输入摘要读取已接受结果。派发租约最多30秒，只表示调度持有者，不能替代原 Run 租约或证明外发结果。当前读口重新检查节点来源权限，响应不含会话与委托定位。
+
+工厂必须绑定当前请求的原 tenant 权威及同一严格事务边界；`registerRootOn`／`registerDispatchOn` 只在原创建的 `registerActions` 完成后参加同一 Native。原成员显式重新认证续接时，先核原 Task、Step、Run、批准消费、资源占用和 Gateway 原账已无待核效果，再撤销旧委托并生成原操作键的新委托；不会清空额度或重派。取消只撤委托、停止新工作，既有 Task 和收据保留。普通 Native 仍为5秒，未改变原计量事务边界。
+
+本节接口目前用于服务端装配，需要公共 AI 数据 `0.3.0`／SDK `0.3.1` 的固定迁移和物理观察。开启执行前仍需接入真实 Core 来源、模板政策、后台原会话复权及原预算准入。请求绑定对象不能交给 worker。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
 
 从正式出口导入安全提交工厂，并复用同一请求的绑定和 Task／Step／Gateway 事务边界。
 
