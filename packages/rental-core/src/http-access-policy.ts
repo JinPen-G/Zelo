@@ -29,6 +29,7 @@ import { PaymentOperationsController } from "./http-payment-operations.controlle
 import { PaymentReconciliationController } from "./http-payment-reconciliation.controller";
 import { StaffOfflinePaymentController } from "./http-staff-payments.controller";
 import { FilesController } from "./http-files.controller";
+import { AcquisitionEvidenceController } from "./http-acquisition-evidence.controller";
 import { AssetControlEvidenceController } from "./http-asset-control-evidence.controller";
 import { StaffUploadsController } from "./http-staff-uploads.controller";
 import { PaymentWebhookController } from "./http-payment-webhook.controller";
@@ -81,6 +82,7 @@ const client = ClientApiController.prototype;
 const enterprise = EnterpriseWorkflowsController.prototype, merchant = EnterpriseMerchantController.prototype;
 const handoff = EnterpriseRentalHandoffMerchantController.prototype;
 const files = FilesController.prototype, staffFiles = StaffUploadsController.prototype;
+const acquisitionFiles = AcquisitionEvidenceController.prototype;
 const controlFiles = AssetControlEvidenceController.prototype;
 const staffAuth = StaffAuthController.prototype, authExtensions = RentalAuthExtensionsController.prototype;
 const webhook = PaymentWebhookController.prototype;
@@ -154,6 +156,12 @@ function unresolved(controller: Type<unknown>, handlers: readonly Function[], re
 /** Only this bounded set has been traced through its current services. Additional
  * declarations must name actual controller functions and their reviewed boundary. */
 export const RENTAL_HTTP_REVIEWED_ACCESS: readonly RentalHttpAccessDeclaration[] = Object.freeze([
+  ...reviewed(AcquisitionEvidenceController, [acquisitionFiles.list, acquisitionFiles.observe], "buffered-read",
+    "当前取得凭证及原修订范围同事务复验；普通读核ALC权益，本人原键仅观察冻结结果，不签发PUT"),
+  ...reviewed(AcquisitionEvidenceController, [acquisitionFiles.create, acquisitionFiles.complete, acquisitionFiles.reconcile], "transactional-write",
+    "原主体租约、凭证修订及动作权限参加文件事务；新派发核ALC权益，原冻结结果归档不重发且保留审计"),
+  ...reviewed(AcquisitionEvidenceController, [acquisitionFiles.download], "audited-read",
+    "当前ALC权益、凭证及上传原修订范围、文件冻结依据和原审计共同控制下载"),
   ...reviewed(AssetControlEvidenceController, [controlFiles.list, controlFiles.observe], "buffered-read",
     "管控附件在原Auth主体租约和同事务Core/空间/资产范围内读取；本人原键观察不签发PUT、不完成上传或产生重发许可"),
   ...reviewed(AssetControlEvidenceController, [controlFiles.create, controlFiles.complete, controlFiles.reconcile], "transactional-write",
@@ -396,8 +404,36 @@ export const RENTAL_HTTP_REVIEWED_ACCESS: readonly RentalHttpAccessDeclaration[]
   ...reviewed(RentalCoreController, [core.saveAssetControlType, core.createAssetControl, core.emergencyAssetControl,
     core.extendAssetControl, core.cancelAssetControl, core.releaseAssetControl], "transactional-write",
     "original idempotent executor commits control CAS/events and linked work order under Tenant/Core -> Workspace -> inventory locks in one transaction; emergency requires explicit original permission; replay retains current scope and original actor"),
-  ...reviewed(RentalCoreController, [core.assetOperatingProfile, core.assetOperatingProfileReceipt], "buffered-read",
+  ...reviewed(RentalCoreController, [core.workOrderCost, core.workOrderCostAt, core.workOrderCostReceipt, core.receiptCost, core.receiptCostAt, core.receiptCostReceipt, core.operatingLotCosts, core.serializedAcquisitionCost], "buffered-read",
+    "实收成本核原凭证、当前与历史范围，原操作只返回本人原键结果"),
+  ...reviewed(RentalCoreController, [core.orderRentBasis, core.confirmedOriginalRent, core.rentConfirmationReceipt, core.originalExchangeRentAdjustments,
+    core.confirmedExchangeRentAttributions, core.previewExchangeRentAttribution, core.exchangeRentAttributionReceipt,
+    core.originalExtensionRentSources, core.confirmedExtensionRentAttributions, core.previewExtensionRentAttribution, core.extensionRentAttributionReceipt], "buffered-read",
+    "只读原费用或确认事实，核当前订单及全部资产范围；本人收据恢复不扩大 Core 停用范围"),
+  ...reviewed(RentalCoreController, [core.confirmOriginalRent, core.confirmExchangeRentAttribution, core.confirmExtensionRentAttribution], "transactional-write",
+    "原订单锁内复核全部资产和预览版本，同一事务保存权重、尾差与本人原键"),
+  ...reviewed(RentalCoreController, [core.confirmedOriginalRentCash, core.rentCashReconciliationReceipt], "buffered-read",
+    "复用同一快照的原财务、订单、资产授权和已确认权重；只读可核的实收、实退"),
+  ...reviewed(RentalCoreController, [core.reconcileOriginalRentCash], "transactional-write",
+    "原财务和已确认报价行在订单锁内核证据、余额与追加撤销；归属和原收据同事务"),
+  ...reviewed(RentalCoreController, [core.commandReceiptCost, core.commandWorkOrderCost], "transactional-write",
+    "成本正文、分类、修订与本人原收据同事务提交，核原接收份额及成本独立权限"),
+  ...reviewed(RentalCoreController, [core.acquisitionCostBasis, core.assetAcquisitions, core.assetAcquisitionOptions, core.assetAcquisition, core.assetAcquisitionReceipt], "buffered-read",
+    "取得凭证只读当前独立权限、地点/本人及原资产范围；本人原键读取不初始化事实或扩大Core停用范围"),
+  ...reviewed(RentalCoreController, [core.commandAssetAcquisition], "transactional-write",
+    "原幂等事务与Tenant/空间/凭证/来源锁提交数量关联、CAS与追加履历；不写库存和资金，明确业务拒绝回滚保存点后留原收据"),
+  ...reviewed(RentalCoreController, [core.assetOperatingProfile, core.assetOperatingProfileReceipt, core.assetRentalLineage], "buffered-read",
     "经营档案沿当前资产范围、独立读取权限及同一快照，原键只读本人收据"),
+  ...reviewed(RentalCoreController, [core.operatingLots, core.operatingLot, core.operatingLotReceipt], "buffered-read",
+    "经营批次沿当前权益、独立读取权和地点/本人范围；原收据仅本人原键，未知不重发"),
+  ...reviewed(RentalCoreController, [core.fixedCompositions, core.fixedComposition, core.fixedCompositionMember, core.fixedCompositionReceipt], "buffered-read",
+    "固定组合与所有原成员分别核当前独立读权/权益/地点/本人；原键仅核本人结果，不增加停用善后许可"),
+  ...reviewed(RentalCoreController, [core.commandFixedComposition], "transactional-write",
+    "原幂等事务内按Tenant/权益/空间核成员数量区间和原修订，追加正文/成员区间/履历；不修改库存或订单"),
+  ...reviewed(RentalCoreController, [core.commandOperatingLot], "transactional-write",
+    "Tenant/空间/原接收及批次锁内核根份额与逐来源守恒，同原幂等事务追加父子区间及前后像，不改变库存或资金"),
+  ...reviewed(RentalCoreController, [core.stockReceivingSources], "buffered-read",
+    "原数量入库来源只读同一快照，筛选与原地点范围取交集；不写账、不补采购或批次事实"),
   ...reviewed(RentalCoreController, [core.saveAssetOperatingProfile], "transactional-write",
     "原幂等事务包含Tenant/空间/资产锁、expectedRevision、经营档案及追加履历；不写库存或资金"),
   ...reviewed(RentalCoreController, [core.assetTransferOptions, core.assetTransfers,

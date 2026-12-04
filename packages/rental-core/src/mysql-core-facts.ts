@@ -48,7 +48,19 @@ import {
   type RentalWorkOrderStatus
 } from "./contracts";
 import { readOrderInspectionBasisInput } from "./mysql-order-inspection-basis";
+import { readOriginalOrderRentBasis } from "./mysql-order-rent-basis";
+import { RentalOrderRentConfirmationRepository } from "./mysql-order-rent-confirmation";
+import { RentalExchangeRentAttributionRepository } from "./mysql-exchange-rent-attribution";
+import { RentalExtensionRentAttributionRepository } from "./mysql-extension-rent-attribution";
+import type { ConfirmRentInput } from "./order-rent-confirmation";
+import type { ReadOrderFunding } from "./mysql-order-rent-confirmation";
+import type { RentCashCommand, RentCashReceipt } from "./rent-cash-reconciliation";
 import { readAllocationPickupInput } from "./mysql-order-allocation-pickup";
+import { RentalOperatingLotRepository } from "./mysql-operating-lots";
+import { RentalWorkOrderCostRepository } from "./mysql-work-order-costs";
+import { RentalReceiptCostRepository } from "./mysql-receipt-costs";
+import type { ReceiptCostAction } from "./receipt-costs";
+import { RentalFixedCompositionRepository } from "./mysql-fixed-compositions";
 import { lockActiveCategoryBinding, replaceCategoryUniqueClaims, validateActiveCategoryWrite, type CategoryWriteBinding } from "./mysql-category-write";
 import { readRentalFulfillmentAdmission } from "./mysql-fulfillment-admission";
 import { bufferedRentalPeriod, peakReservedQuantity, reservedRentalPeriod } from "./occupancy";
@@ -56,6 +68,10 @@ import type { RentalAssetSchedule, RentalAssetScheduleQuery } from "./asset-sche
 import { readRentalAssetSchedule } from "./mysql-asset-schedule";
 import { RentalAssetOperatingProfileRepository } from "./mysql-asset-operating-profile";
 import type { SaveRentalAssetOperatingProfile } from "./asset-operating-profile";
+import { readStockReceivingSources } from "./mysql-asset-receiving-sources";
+import type { RentalStockReceivingSourcesQuery } from "./asset-receiving-sources";
+import { RentalAssetAcquisitionRepository } from "./mysql-asset-acquisitions";
+import type { AcquisitionAction } from "./asset-acquisitions";
 import { RentalAssetTransferRepository } from "./mysql-asset-transfers";
 import { readAssetTransfers } from "./mysql-asset-transfer-read";
 import type { DispatchRentalAssetTransferRequest, RentalAssetTransferCommand } from "./asset-transfers";
@@ -318,7 +334,52 @@ export interface RentalCoreFactStore<TTransaction extends RentalCoreFactTransact
   activeReservations(tenantId: string, tx?: TTransaction): Promise<ActiveReservationRow[]>;
   readAssetSchedule?: RentalCoreFactRepository<TTransaction>["readAssetSchedule"];
   assetOperatingProfile?: RentalCoreFactRepository<TTransaction>["assetOperatingProfile"];
+  operatingLot?: RentalCoreFactRepository<TTransaction>["operatingLot"];
+  fixedComposition?: RentalCoreFactRepository<TTransaction>["fixedComposition"];
+  fixedCompositionReceiptRevision?: RentalCoreFactRepository<TTransaction>["fixedCompositionReceiptRevision"];
+  fixedCompositions?: RentalCoreFactRepository<TTransaction>["fixedCompositions"];
+  fixedCompositionMember?: RentalCoreFactRepository<TTransaction>["fixedCompositionMember"];
+  commandFixedComposition?: RentalCoreFactRepository<TTransaction>["commandFixedComposition"];
+  operatingLotReceiptRevision?: RentalCoreFactRepository<TTransaction>["operatingLotReceiptRevision"];
+  operatingLots?: RentalCoreFactRepository<TTransaction>["operatingLots"];
+  commandOperatingLot?: RentalCoreFactRepository<TTransaction>["commandOperatingLot"];
+  assetRentalLineage?: RentalCoreFactRepository<TTransaction>["assetRentalLineage"];
+  assetOperatingProfileReceiptRevision?: RentalCoreFactRepository<TTransaction>["assetOperatingProfileReceiptRevision"];
   saveAssetOperatingProfile?: RentalCoreFactRepository<TTransaction>["saveAssetOperatingProfile"];
+  stockReceivingSources?: RentalCoreFactRepository<TTransaction>["stockReceivingSources"];
+  assetAcquisition?: RentalCoreFactRepository<TTransaction>["assetAcquisition"];
+  assetAcquisitionReceiptRevision?: RentalCoreFactRepository<TTransaction>["assetAcquisitionReceiptRevision"];
+  assetAcquisitions?: RentalCoreFactRepository<TTransaction>["assetAcquisitions"];
+  serializedAcquisitionCost?: RentalCoreFactRepository<TTransaction>["serializedAcquisitionCost"];
+  operatingLotCosts?: RentalCoreFactRepository<TTransaction>["operatingLotCosts"];
+  receiptCost?: RentalCoreFactRepository<TTransaction>["receiptCost"];
+  receiptCostAt?: RentalCoreFactRepository<TTransaction>["receiptCostAt"];
+  receiptCostRevision?: RentalCoreFactRepository<TTransaction>["receiptCostRevision"];
+  commandReceiptCost?: RentalCoreFactRepository<TTransaction>["commandReceiptCost"];
+  workOrderCost?: RentalCoreFactRepository<TTransaction>["workOrderCost"];
+  workOrderCostAt?: RentalCoreFactRepository<TTransaction>["workOrderCostAt"];
+  orderRentBasis?: RentalCoreFactRepository<TTransaction>["orderRentBasis"];
+  confirmedOriginalRent?: RentalCoreFactRepository<TTransaction>["confirmedOriginalRent"];
+  confirmedOriginalRentCash?: RentalCoreFactRepository<TTransaction>["confirmedOriginalRentCash"];
+  originalExchangeRentAdjustments?: RentalCoreFactRepository<TTransaction>["originalExchangeRentAdjustments"];
+  confirmedExchangeRentAttributions?: RentalCoreFactRepository<TTransaction>["confirmedExchangeRentAttributions"];
+  previewExchangeRentAttribution?: RentalCoreFactRepository<TTransaction>["previewExchangeRentAttribution"];
+  confirmExchangeRentAttribution?: RentalCoreFactRepository<TTransaction>["confirmExchangeRentAttribution"];
+  verifyExchangeRentReceipt?: RentalCoreFactRepository<TTransaction>["verifyExchangeRentReceipt"];
+  originalExtensionRentSources?: RentalCoreFactRepository<TTransaction>["originalExtensionRentSources"];
+  confirmedExtensionRentAttributions?: RentalCoreFactRepository<TTransaction>["confirmedExtensionRentAttributions"];
+  previewExtensionRentAttribution?: RentalCoreFactRepository<TTransaction>["previewExtensionRentAttribution"];
+  confirmExtensionRentAttribution?: RentalCoreFactRepository<TTransaction>["confirmExtensionRentAttribution"];
+  verifyExtensionRentReceipt?: RentalCoreFactRepository<TTransaction>["verifyExtensionRentReceipt"];
+  reconcileOriginalRentCash?: RentalCoreFactRepository<TTransaction>["reconcileOriginalRentCash"];
+  verifyRentCashReceipt?: RentalCoreFactRepository<TTransaction>["verifyRentCashReceipt"];
+  confirmOriginalRent?: RentalCoreFactRepository<TTransaction>["confirmOriginalRent"];
+  verifyRentConfirmationReceipt?: RentalCoreFactRepository<TTransaction>["verifyRentConfirmationReceipt"];
+  workOrderCostRevision?: RentalCoreFactRepository<TTransaction>["workOrderCostRevision"];
+  commandWorkOrderCost?: RentalCoreFactRepository<TTransaction>["commandWorkOrderCost"];
+  acquisitionCostBasis?: RentalCoreFactRepository<TTransaction>["acquisitionCostBasis"];
+  assetAcquisitionOptions?: RentalCoreFactRepository<TTransaction>["assetAcquisitionOptions"];
+  commandAssetAcquisition?: RentalCoreFactRepository<TTransaction>["commandAssetAcquisition"];
   assetTransferOptions?: RentalCoreFactRepository<TTransaction>["assetTransferOptions"];
   listAssetTransfers?: RentalCoreFactRepository<TTransaction>["listAssetTransfers"];
   assetTransferHistory?: RentalCoreFactRepository<TTransaction>["assetTransferHistory"];
@@ -566,7 +627,136 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     return new RentalAssetOperatingProfileRepository(this.store, this.contacts,
       (tx, tenantId, workspaceId, assetId) => this.assetVisibilityWhere(tx, tenantId, workspaceId, assetId));
   }
+  private lotRepository() { return new RentalOperatingLotRepository(this.store, this.contacts,
+    (tx, tenantId, id, revision, claimId) => this.acquisitionRepository().operatingLotSource(tx, tenantId, id, revision, claimId)); }
+  private compositionRepository() { return new RentalFixedCompositionRepository(this.store, this.contacts,
+    (tx, tenantId, kind, id, active, lock) => kind === "asset" ? this.operatingProfileRepository().compositionSource(tx, tenantId, id, lock)
+      : this.lotRepository().compositionSource(tx, tenantId, id, active, lock)); }
+  fixedComposition(tenantId: string, id: string, allowMissing = false) { return this.compositionRepository().read(tenantId, id, allowMissing); }
+  async fixedCompositionReceiptRevision(tenantId: string, id: string, allowMissing: boolean) { return (await this.compositionRepository().read(tenantId, id, allowMissing, true))?.record.revision ?? null; }
+  fixedCompositions(tenantId: string, after?: string) { return this.compositionRepository().list(tenantId, after); }
+  fixedCompositionMember(tenantId: string, kind: import("./fixed-compositions").CompositionMemberRef["kind"], id: string) { return this.compositionRepository().member(tenantId, kind, id); }
+  commandFixedComposition(tenantId: string, id: string, action: import("./fixed-compositions").CompositionAction, input: unknown, tx: TTransaction) {
+    return this.compositionRepository().command(tenantId, id, action, input, tx);
+  }
+  operatingLot(tenantId: string, id: string, allowMissing = false) { return this.lotRepository().read(tenantId, id, allowMissing); }
+  async operatingLotReceiptRevision(tenantId: string, id: string, allowMissing: boolean) { return (await this.lotRepository().read(tenantId, id, allowMissing, true))?.record.revision ?? null; }
+  operatingLots(tenantId: string, after?: string, acquisitionId?: string) { return this.lotRepository().list(tenantId, after, acquisitionId); }
+  commandOperatingLot(tenantId: string, id: string, action: import("./operating-lots").LotAction, input: unknown, tx: TTransaction) {
+    return this.lotRepository().command(tenantId, id, action, input, tx);
+  }
+  private acquisitionRepository() { return new RentalAssetAcquisitionRepository(this.store, this.contacts,
+    (tx, tenantId, workspaceId, assetId) => this.assetVisibilityWhere(tx, tenantId, workspaceId, assetId)); }
+  assetAcquisition(tenantId: string, id: string, allowMissing = false) { return this.acquisitionRepository().read(tenantId, id, allowMissing); }
+  assetAcquisitionReceiptRevision(tenantId: string, id: string, allowMissing: boolean) { return this.acquisitionRepository().receiptRevision(tenantId, id, allowMissing); }
+  readFileAssetAcquisition(tenantId: string, id: string, tx: TTransaction, purpose: "ordinary" | "original_result", revision?: number) {
+    return this.acquisitionRepository().fileReference(tenantId, id, tx, purpose, revision);
+  }
+  assetAcquisitions(tenantId: string, offset: number, sourceType?: string, sourceId?: string) { return this.acquisitionRepository().list(tenantId, offset, sourceType, sourceId); }
+  private receiptCosts() { return new RentalReceiptCostRepository(this.store, this.contacts, this.acquisitionRepository()); }
+  serializedAcquisitionCost(tenantId: string, assetId: string) {
+    const costs = this.receiptCosts();
+    return this.operatingProfileRepository().acquisitionCost(tenantId, assetId, (tx, id) => costs.confirmedSource(tx, tenantId, id));
+  }
+  operatingLotCosts(tenantId: string, id: string, revision: number) {
+    const costs = this.receiptCosts();
+    return this.lotRepository().costs(tenantId, id, revision, (tx, claimId) => costs.confirmedSource(tx, tenantId, claimId));
+  }
+  receiptCostAt(tenantId: string, id: string, knownAt: string) { return this.receiptCosts().readAt(tenantId, id, knownAt); }
+  receiptCost(tenantId: string, id: string) { return this.receiptCosts().read(tenantId, id); }
+  receiptCostRevision(tenantId: string, id: string, original: boolean) { return this.receiptCosts().revision(tenantId, id, original); }
+  commandReceiptCost(tenantId: string, id: string, action: ReceiptCostAction, input: unknown, tx: TTransaction) {
+    return this.receiptCosts().command(tenantId, id, action, input, tx);
+  }
+  private workOrderCosts() {
+    return new RentalWorkOrderCostRepository(this.store, this.contacts, () => this.workOrderVisibilityWhere(),
+      (tx, tenantId, workspaceId, id) => this.assetVisibilityWhere(tx, tenantId, workspaceId, id));
+  }
+  workOrderCostAt(tenantId: string, id: string, knownAt: string) { return this.workOrderCosts().readAt(tenantId, id, knownAt); }
+  orderRentBasis(tenantId: string, id: string) {
+    return readOriginalOrderRentBasis(this.store, this.contacts, tenantId, id, () => this.requestOrderVisibilityWhere(),
+      (tx, workspaceId) => this.assetVisibilityWhere(tx, tenantId, workspaceId));
+  }
+  private rentConfirmation(tenantId: string) {
+    return new RentalOrderRentConfirmationRepository(this.store, this.contacts, () => this.requestOrderVisibilityWhere(),
+      (tx, workspaceId) => this.assetVisibilityWhere(tx, tenantId, workspaceId),
+      (tenantId, id, tx) => this.lockOrder(tenantId, id, tx));
+  }
+  private extensionRentAttribution(tenantId: string) {
+    return new RentalExtensionRentAttributionRepository(this.store, this.contacts, () => this.requestOrderVisibilityWhere(),
+      (tx, workspaceId) => this.assetVisibilityWhere(tx, tenantId, workspaceId),
+      (tenant, id, tx) => this.lockOrder(tenant, id, tx), (tenant, id, tx) => this.findOrder(tenant, id, tx));
+  }
+  originalExtensionRentSources(tenantId: string, id: string) { return this.extensionRentAttribution(tenantId).sources(tenantId, id); }
+  confirmedExtensionRentAttributions(tenantId: string, id: string) { return this.extensionRentAttribution(tenantId).list(tenantId, id); }
+  previewExtensionRentAttribution(tenantId: string, id: string, extensionId: string) {
+    return this.extensionRentAttribution(tenantId).preview(tenantId, id, extensionId);
+  }
+  confirmExtensionRentAttribution(tenantId: string, id: string, extensionId: string,
+    input: import("./extension-rent-attribution").ConfirmExtensionRentInput, tx: TTransaction) {
+    return this.extensionRentAttribution(tenantId).confirm(tenantId, id, extensionId, input, tx);
+  }
+  verifyExtensionRentReceipt(tenantId: string, id: string, receipt?: Exclude<import("./extension-rent-attribution").ExtensionRentReceipt, { status: "unknown" }>) {
+    return this.extensionRentAttribution(tenantId).verifyReceipt(tenantId, id, receipt);
+  }
+  private exchangeRentAttribution(tenantId: string) {
+    const original = this.rentConfirmation(tenantId);
+    return new RentalExchangeRentAttributionRepository(this.store, this.contacts, () => this.requestOrderVisibilityWhere(),
+      (tx, workspaceId) => this.assetVisibilityWhere(tx, tenantId, workspaceId),
+      (tenant, id, tx) => this.lockOrder(tenant, id, tx), (tenant, id, tx) => this.findOrder(tenant, id, tx),
+      (tenant, id, tx) => original.confirmed(tenant, id, tx));
+  }
+  confirmedExchangeRentAttributions(tenantId: string, id: string) { return this.exchangeRentAttribution(tenantId).list(tenantId, id); }
+  previewExchangeRentAttribution(tenantId: string, id: string, exchangeId: string) {
+    return this.exchangeRentAttribution(tenantId).preview(tenantId, id, exchangeId);
+  }
+  confirmExchangeRentAttribution(tenantId: string, id: string, exchangeId: string,
+    input: import("./exchange-rent-attribution").ConfirmExchangeRentInput, tx: TTransaction) {
+    return this.exchangeRentAttribution(tenantId).confirm(tenantId, id, exchangeId, input, tx);
+  }
+  verifyExchangeRentReceipt(tenantId: string, id: string, receipt?: Exclude<import("./exchange-rent-attribution").ExchangeRentReceipt, { status: "unknown" }>) {
+    return this.exchangeRentAttribution(tenantId).verifyReceipt(tenantId, id, receipt);
+  }
+  confirmedOriginalRent(tenantId: string, id: string) { return this.rentConfirmation(tenantId).confirmed(tenantId, id); }
+  confirmedOriginalRentCash(tenantId: string, id: string,
+    funding: ReadOrderFunding<TTransaction>) {
+    return this.rentConfirmation(tenantId).cash(tenantId, id, funding, (tenant, order, tx) => this.findOrder(tenant, order, tx));
+  }
+  originalExchangeRentAdjustments(tenantId: string, id: string) {
+    return this.rentConfirmation(tenantId).exchangeAdjustments(tenantId, id, (tenant, order, tx) => this.findOrder(tenant, order, tx));
+  }
+  reconcileOriginalRentCash(tenantId: string, id: string, input: RentCashCommand, tx: TTransaction, funding: ReadOrderFunding<TTransaction>) {
+    return this.rentConfirmation(tenantId).reconcileCash(tenantId, id, input, tx, funding, (tenant, order, sourceTx) => this.findOrder(tenant, order, sourceTx));
+  }
+  verifyRentCashReceipt(tenantId: string, id: string, receipt?: Extract<RentCashReceipt, { status: "committed" }>) {
+    return this.rentConfirmation(tenantId).verifyCashReceipt(tenantId, id, receipt);
+  }
+  confirmOriginalRent(tenantId: string, id: string, input: ConfirmRentInput, tx: TTransaction) {
+    return this.rentConfirmation(tenantId).confirm(tenantId, id, input, tx);
+  }
+  verifyRentConfirmationReceipt(tenantId: string, id: string, key?: { quoteLine: number; previewToken: string }) {
+    return this.rentConfirmation(tenantId).verifyReceipt(tenantId, id, key);
+  }
+  workOrderCost(tenantId: string, id: string) { return this.workOrderCosts().read(tenantId, id); }
+  workOrderCostRevision(tenantId: string, id: string, original: boolean, receiptRevision?: number) { return this.workOrderCosts().revision(tenantId, id, original, receiptRevision); }
+  commandWorkOrderCost(tenantId: string, id: string, action: ReceiptCostAction, input: unknown, tx: TTransaction) {
+    return this.workOrderCosts().command(tenantId, id, action, input, tx);
+  }
+  acquisitionCostBasis(tenantId: string, id: string, revision: number) {
+    return this.acquisitionRepository().costBasis(tenantId, id, revision);
+  }
+  assetAcquisitionOptions(tenantId: string, itemGroupId?: string, locationId?: string, sourceOffset = 0) { return this.acquisitionRepository().options(tenantId, itemGroupId, locationId, sourceOffset); }
+  commandAssetAcquisition(tenantId: string, id: string, action: AcquisitionAction, input: unknown, tx: TTransaction) {
+    return this.acquisitionRepository().command(tenantId, id, action, input, tx);
+  }
+  stockReceivingSources(tenantId: string, query: RentalStockReceivingSourcesQuery) {
+    return readStockReceivingSources(this.store, this.contacts, tenantId, query, () => this.staffLocationWhere());
+  }
   assetOperatingProfile(tenantId: string, assetId: string) { return this.operatingProfileRepository().read(tenantId, assetId); }
+  assetRentalLineage(tenantId: string, assetId: string, query: import("./asset-rental-lineage").RentalAssetRentalLineageQuery) {
+    return this.operatingProfileRepository().rentalLineage(tenantId, assetId, query, () => this.requestOrderVisibilityWhere());
+  }
+  assetOperatingProfileReceiptRevision(tenantId: string, assetId: string) { return this.operatingProfileRepository().receiptRevision(tenantId, assetId); }
   saveAssetOperatingProfile(tenantId: string, assetId: string, input: SaveRentalAssetOperatingProfile, tx: TTransaction) {
     return this.operatingProfileRepository().save(tenantId, assetId, input, tx);
   }
