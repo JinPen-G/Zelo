@@ -1,5 +1,6 @@
 /** 受信宿主复用同一身份/数据库/订阅/文件/审计实例。业务角色映射只能来自Core成员表，不能冒充平台管理员。 */
-import { isCoreVersionSupported, type CoreBinding } from "@rental-os/core-contracts";
+import { isCoreVersionSupported, type CoreBinding, type CoreScopeReference, type CoreScopeRequest,
+  type CoreTransaction } from "@rental-os/core-contracts";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction,
@@ -11,9 +12,10 @@ import { FleetIntakeError } from "./errors";
 import { createMysqlFleetExecution } from "./mysql";
 import type { FleetPermission } from "./ports";
 import { FleetIntakeService } from "./service";
+import { FLEET_INTAKE_CORE_ID as CORE_ID, FLEET_INTAKE_DATA_READABLE as readable } from "./identity";
+import { createFleetIntakeServer } from "./server";
+import { MysqlFleetInitialization } from "./lifecycle-mysql";
 
-const CORE_ID = "fleet-intake";
-const readable = { minInclusive: "0.1.0", maxExclusive: "0.2.0" };
 const roles: Record<FleetPermission, readonly FleetMemberProfile["role"][]> = {
   "plan:read": ["admin", "pm", "sales"], "plan:manage": ["admin", "pm"],
   "quote:read": ["admin", "sales", "approver", "operations", "pm", "assistant", "activation"],
@@ -39,10 +41,13 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
   database: CoreHostSqlClient<Tx>; users: PlatformCoreUsers<Tx>; term: PlatformCoreTermPolicy<Tx>;
   audit: PlatformCoreBusinessAudit<Tx>; deployment: CoreDeploymentAvailability;
   deploymentForTransaction: (tx: Tx) => CoreDeploymentAvailability;
+  /** 必须为公共Core绑定工厂原句柄解析器；失效、跨Core/租户句柄不能另开事务或回退。 */
+  resolveTransaction: (handle: CoreTransaction, scope: CoreScopeReference) => Tx;
   /** 必须沿底座当前文件主体/所属租户、用途及.docx类型读取，不返回任意地址或吞掉缺文件。 */
   assertTemplateFile: (tx: Tx, tenantId: string, fileId: string, actorId: string) => Promise<void>;
 }) {
-  if (typeof input.assertTemplateFile !== "function" || typeof input.deploymentForTransaction !== "function")
+  if (typeof input.assertTemplateFile !== "function" || typeof input.deploymentForTransaction !== "function"
+    || typeof input.resolveTransaction !== "function")
     throw new Error("fleet_intake_host_participant_unavailable");
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
@@ -119,5 +124,33 @@ export function createFleetIntakeApplication<Tx extends PlatformCoreTransaction>
       fingerprint: receipt.fingerprint, state: receipt.result.kind === "quote" ? receipt.result.status : "recorded"
     })
   });
-  return { service: new FleetIntakeService(execution) };
+  const withBinding = <T>(request: CoreScopeRequest, work: (tx: Tx, binding: CoreBinding | undefined) => Promise<T>) =>
+    input.database.$transaction(async tx => {
+      if (request.scope.coreId !== CORE_ID || request.scope.container || request.scope.tenantId !== request.principal.tenantId
+        || request.principal.audience !== "operator") return deny();
+      const lease = await principals.lock(tx, request.principal, request.scope.tenantId);
+      const current = async () => {
+        const user = await lease.revalidate();
+        if (user.isSaasAdmin || !user.isActive || user.mustChangePassword) return deny();
+        await access.requireMember(tx, user, CORE_ID);
+        await access.requireBusinessAdmission(tx, CORE_ID);
+        const binding = await access.binding(tx, request.scope);
+        if (binding && (binding.container || !isCoreVersionSupported(binding.dataVersion, readable))) return deny();
+        await lease.revalidate();
+        return binding;
+      };
+      const binding = await current(), result = await work(tx, binding), final = await current();
+      if (binding ? !final || !sameBinding(binding, final) : final !== undefined) return deny();
+      return result;
+    }, { isolationLevel: "ReadCommitted", timeout: 5000 });
+  return { service: new FleetIntakeService(execution), principals,
+    server: createFleetIntakeServer({
+      resolveAuthorizedBinding: request => withBinding(request, async (_tx, binding) => binding),
+      readConfiguration: binding => withBinding({ principal: principals.current(), scope: { tenantId: binding.tenantId, coreId: CORE_ID } },
+        async (tx, current) => {
+          if (!current || !sameBinding(current, binding)) return deny();
+          return new MysqlFleetInitialization(tx, binding.tenantId).configuration();
+        }),
+      initializationRepository: (handle, scope) => new MysqlFleetInitialization(input.resolveTransaction(handle, scope), scope.tenantId)
+    }) };
 }
