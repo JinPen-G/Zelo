@@ -257,7 +257,7 @@ function RunMappings({ run, onSelected }: { run: CollaborationRun; onSelected():
         { title: text("目标对象 / 版本", "Target / revision"), render: (_, mapping) => `${mapping.target.objectId} · ${mapping.target.revision}` },
         { title: text("关联版本", "Mapping revision"), dataIndex: "revision" },
         { title: text("状态", "State"), render: (_, mapping) => mapping.active ? text("有效", "Active") : text("已停用", "Disabled") },
-        { title: text("操作", "Action"), render: (_, mapping) => <ConfirmAction tone="neutral" label={text("采用此关联", "Use this mapping")}
+        { title: text("操作", "Action"), render: (_, mapping) => uncertain ? text("待核对原记录", "Check the original record") : <ConfirmAction tone="neutral" label={text("采用此关联", "Use this mapping")}
           disabled={!mapping.active || command.busy || query.isFetching || uncertain || submitted.current || Boolean(query.data?.conflict)}
           onConfirm={() => select(mapping)} /> }
       ]} />
