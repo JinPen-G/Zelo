@@ -27,6 +27,7 @@ import { crmLeadPages } from "./leads";
 import { crmLeadContactPointPages } from "./lead-contact-points";
 import { crmLeadConversionPages } from "./lead-conversion";
 import { crmTimelinePages } from "./timeline";
+export { createCrmWorkSources } from "./work-sources";
 
 const manage = [{ resource: "settings", action: "manage" }];
 type Reference = { operationId: string };

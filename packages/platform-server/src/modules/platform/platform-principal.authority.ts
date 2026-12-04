@@ -11,6 +11,17 @@ export interface PlatformPrincipalLease {
   revalidate(): Promise<SystemUserRow>;
 }
 
+/** 只替换本文件固定锁查询的末尾关键字；参数仍由原 tagged SQL 绑定。 */
+function principalLockQuery(query: TemplateStringsArray, shared: boolean): TemplateStringsArray {
+  if (!shared) return query;
+  const suffix = " FOR UPDATE", last = query.length - 1;
+  if (!query[last].endsWith(suffix) || !query.raw[last].endsWith(suffix))
+    throw new Error("主体共享锁必须沿原固定锁定查询");
+  const replace = (parts: readonly string[]) => parts.map((part, index) =>
+    index === last ? part.slice(0, -suffix.length) + " LOCK IN SHARE MODE" : part);
+  return Object.assign(replace(query), { raw: replace(query.raw) });
+}
+
 export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = PlatformAuthTransaction> {
   constructor(private readonly users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> },
     private readonly clock: () => number = Date.now,
@@ -34,6 +45,19 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
 
   async lock(transaction: Tx, actor: Omit<PlatformPrincipal, "audience"> & { audience: "operator" | "staff" | "client" }, tenantId: string, memberId?: string,
     enabling = true): Promise<PlatformPrincipalLease> {
+    return this.lockFacts(transaction, actor, tenantId, memberId, enabling, false);
+  }
+
+  /** 同租户的纯读取共持主体事实；撤权、刷新及管理写入仍须等待这些行的排他锁。
+   * 只由已登记读取器选择，不能在此事务内升级为管理写入或跨外部/Core回调持锁。 */
+  async lockRead(transaction: Tx, actor: PlatformPrincipal): Promise<PlatformPrincipalLease> {
+    return this.lockFacts(transaction, actor, actor.tenantId, undefined, true, true);
+  }
+
+  private async lockFacts(transaction: Tx, actor: Omit<PlatformPrincipal, "audience"> & { audience: "operator" | "staff" | "client" },
+    tenantId: string, memberId: string | undefined, enabling: boolean, shared: boolean): Promise<PlatformPrincipalLease> {
+    const locked = <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) =>
+      transaction.$queryRaw<T>(principalLockQuery(query, shared), ...values);
     const principal = this.current(), identity = getRequestIdentity()!;
     if (actor.tenantId !== principal.tenantId || actor.subjectId !== principal.subjectId || actor.audience !== principal.audience)
       throw new ForbiddenException("管理请求与原签名主体不一致");
@@ -48,7 +72,7 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
     };
     validTime();
     for (const id of [...new Set([principal.tenantId, tenantId])].sort()) {
-      const rows = await transaction.$queryRaw<Array<{ id: string; status: string }>>`
+      const rows = await locked<Array<{ id: string; status: string }>>`
         SELECT id, status FROM Tenant WHERE id = ${id} FOR UPDATE`;
       // raw SQL返回MySQL @map值，不能按Prisma客户端大写枚举判断或默认active。
       const status = rows.length === 1 ? rows[0].status.toLowerCase() : "";
@@ -62,7 +86,7 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
     for (const target of targets) {
       if (lockedUsers.has(target.userId)) continue;
       lockedUsers.add(target.userId);
-      const rows = await transaction.$queryRaw<Array<{ roleId: string | null; isActive: number | boolean; isSaasAdmin: number | boolean }>>`
+      const rows = await locked<Array<{ roleId: string | null; isActive: number | boolean; isSaasAdmin: number | boolean }>>`
         SELECT roleId, isActive, isSaasAdmin FROM \`User\` WHERE id = ${target.userId} AND tenantId = ${target.tenantId} FOR UPDATE`;
       if (rows.length !== 1) throw new ForbiddenException("管理账号或目标成员不存在");
       if (target.userId === principal.subjectId) {
@@ -71,20 +95,20 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
         || enabling && rows[0].isActive !== 1 && rows[0].isActive !== true)
         throw new ForbiddenException("目标成员不符合当前管理条件");
     }
-    await transaction.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${sessionId} AND userId = ${principal.subjectId} FOR UPDATE`;
-    const assignments = await transaction.$queryRaw<Array<{ roleId: string }>>`
+    await locked`SELECT id FROM auth_sessions WHERE id = ${sessionId} AND userId = ${principal.subjectId} FOR UPDATE`;
+    const assignments = await locked<Array<{ roleId: string }>>`
       SELECT roleId FROM \`UserRole\` WHERE userId = ${principal.subjectId} ORDER BY roleId FOR UPDATE`;
     assignments.forEach(row => roleIds.add(row.roleId));
     const permissionIds = new Set<string>();
     for (const roleId of [...roleIds].sort()) {
-      const roles = await transaction.$queryRaw<Array<{ id: string }>>`
+      const roles = await locked<Array<{ id: string }>>`
         SELECT id FROM \`Role\` WHERE id = ${roleId} AND tenantId = ${principal.tenantId} FOR UPDATE`;
       if (roles.length !== 1) throw new ForbiddenException("管理角色归属已变化");
-      const permissions = await transaction.$queryRaw<Array<{ permissionId: string }>>`
+      const permissions = await locked<Array<{ permissionId: string }>>`
         SELECT permissionId FROM \`RolePermission\` WHERE roleId = ${roleId} ORDER BY permissionId FOR UPDATE`;
       permissions.forEach(row => permissionIds.add(row.permissionId));
     }
-    for (const id of [...permissionIds].sort()) await transaction.$queryRaw`SELECT id FROM \`Permission\` WHERE id = ${id} FOR UPDATE`;
+    for (const id of [...permissionIds].sort()) await locked`SELECT id FROM \`Permission\` WHERE id = ${id} FOR UPDATE`;
     const read = async () => {
       validTime();
       const at = new Date(this.clock());

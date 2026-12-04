@@ -220,25 +220,43 @@ async function develop(command) {
   const startWeb = () => launch(['node_modules/vite/bin/vite.js', 'apps/crm-admin', '--config', 'apps/crm-admin/vite.config.ts',
     '--configLoader', 'runner', '--mode', 'monorepo', '--host', '127.0.0.1', '--port', env.REACT_ADMIN_PORT, '--strictPort'], env);
   if (command !== 'admin') {
-    apiProcess = launch(['apps/crm-api/dist-collaboration/rental-collaboration-main.js'], env);
+    const inputs = [...new Set(stages.map(([directory]) => directory))].flatMap(directory => [
+      path.join(directory, 'src'), path.join(directory, 'package.json'),
+      ...fs.readdirSync(path.join(root, directory)).filter(name => /^tsconfig.*\.json$/.test(name)).map(name => path.join(directory, name))]);
+    inputs.push('packages/crm-core/migrations', 'packages/rental-core/prisma', 'apps/platform-api/prisma');
+    const signature = () => hash(inputs.map(input => {
+      const source = path.join(root, input);
+      if (!fs.existsSync(source)) return input + '\0missing';
+      const files = fs.statSync(source).isDirectory() ? walk(source) : new Map([['', fs.readFileSync(source)]]);
+      return input + '\0' + hash([...files].sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, bytes]) => name + '\0' + hash(bytes)).join('\n'));
+    }).join('\n'));
+    let attemptedInput = signature();
     let timer, pending = false, busy = false;
+    apiProcess = launch(['apps/crm-api/dist-collaboration/rental-collaboration-main.js'], env);
     async function rebuild() {
       if (closing) return;
       if (busy) { pending = true; return; }
+      let input;
+      try { input = signature(); }
+      catch (error) { console.error('无法核定开发源码：' + error.message); return; }
+      // 同一次保存可收到多批文件事件；只有输入字节变动才停服重建。
+      // 失败输入也只构建一次；重复文件事件不能形成失败重建循环。
+      if (input === attemptedInput) return;
+      attemptedInput = input;
       busy = true;
       await stop(apiProcess);
       await stop(webProcess);
-      try { await build(); if (!closing) {
+      try { await build();
+        // 编译过程中确有后继修改，继续构建后继，不启动混合产物。
+        if (signature() !== input) { pending = true; return; }
+        if (!closing) {
         apiProcess = launch(['apps/crm-api/dist-collaboration/rental-collaboration-main.js'], env);
         if (command !== 'api') webProcess = startWeb();
       } }
       catch (error) { console.error('API 保持停止，修正源码后自动重试：' + error.message); }
       finally { busy = false; if (pending) { pending = false; void rebuild(); } }
     }
-    const inputs = [...new Set(stages.map(([directory]) => directory))].flatMap(directory => [
-      path.join(directory, 'src'), path.join(directory, 'package.json'),
-      ...fs.readdirSync(path.join(root, directory)).filter(name => /^tsconfig.*\.json$/.test(name)).map(name => path.join(directory, name))]);
-    inputs.push('packages/crm-core/migrations', 'packages/rental-core/prisma', 'apps/platform-api/prisma');
     for (const input of inputs) {
       const source = path.join(root, input);
       if (!fs.existsSync(source) || watchers.some(w => w.source === source)) continue;

@@ -9,6 +9,7 @@ export { CoreTenantGrantPanel, CoreMemberAssignmentPanel, CoreDeploymentAdmissio
 export { createCoreManagementApi, useCoreManagementApi } from "./management-client";
 export { useCoreSession } from "./useCoreSession";
 export { useCoreScope } from "./useCoreScope";
+export type { CoreWorkSource, CoreWorkItem } from "./work-sources";
 export { useCoreBinding } from "./useCoreBinding";
 export { createCoreRouteElements } from "./CoreRoutes";
 export type { CoreRouteOptions, CoreRouteAlias, CoreRouteComponent } from "./CoreRoutes";

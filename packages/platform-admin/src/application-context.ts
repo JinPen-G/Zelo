@@ -7,6 +7,7 @@ import type { PlatformShellProps } from "./PlatformShell";
 import type { AdminLoginDisplay } from "./session-pages";
 import type { PublicManagementCoreAdapter } from "./features/access/management-adapter";
 import type { AdminMessages } from "./app/locale";
+import type { CoreWorkSource } from "./core/work-sources";
 
 export interface PlatformAdminApplicationOptions {
   brandName: string;
@@ -34,6 +35,8 @@ export interface PlatformAdminApplicationOptions {
   };
   session: ReturnType<typeof createBrowserAdminSession>;
   pages?: ReadonlyMap<string, CoreRegisteredPage<CoreRouteComponent>>;
+  /** 固定Core的只读工作/搜索贡献，复用当前目录、范围和原业务接口。 */
+  workSources?: readonly CoreWorkSource[];
   coreRouteAliases?: readonly CoreRouteAlias[];
   /** 首选的已登记业务入口；未获权时仍从当前可用集合定位，不把偏好作为授权。 */
   initialPage?: { coreId: string; pageId: string };

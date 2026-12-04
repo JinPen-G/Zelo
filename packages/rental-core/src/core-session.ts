@@ -18,7 +18,7 @@ export type RentalCoreSessionTransaction = Parameters<RentalMysqlAuthenticationR
 export interface RentalCoreSessionDependencies<Tx extends RentalCoreSessionTransaction> {
   database: CoreHostSqlClient<Tx>;
   authSource: Pick<RentalMysqlAuthenticationRepository,
-    "findUserById" | "lockWorkspaceSessionUser" | "readWorkspaceSessionUser">;
+    "findUserById" | "lockMemberSessionUser" | "readWorkspaceSessionUser">;
   catalogue: CoreDeployedCatalogue;
 }
 
@@ -49,7 +49,7 @@ export function composeRentalCoreSessionReader<Tx extends RentalCoreSessionTrans
   input: RentalCoreSessionDependencies<Tx>
 ): () => Promise<CoreSessionContext> {
   if (typeof input?.database?.$transaction !== "function" || !input.catalogue
-    || (["findUserById", "lockWorkspaceSessionUser", "readWorkspaceSessionUser"] as const).some(method =>
+    || (["findUserById", "lockMemberSessionUser", "readWorkspaceSessionUser"] as const).some(method =>
       typeof input.authSource?.[method] !== "function")) {
     throw new Error("Rental Core 会话装配缺少原数据库、认证空间权威或部署目录");
   }
@@ -86,12 +86,13 @@ export function composeRentalCoreSessionReader<Tx extends RentalCoreSessionTrans
         if (expected.workspaceId) {
           const binding = { tenantId: expected.tenantId, userId: expected.userId, workspaceId: expected.workspaceId,
             sessionId: expected.sessionId, audience: expected.audience };
-          // 公共 principal 已锁租户/账号/会话/租户角色；原空间仓储补持成员及空间角色锁。
+          // 公共 principal 已共享锁租户/账号/会话/租户角色；原空间仓储补持成员及空间角色共享锁。
           // 后续 revalidate 只重读这个原会话，不重新解析默认空间或换身份。
           try {
             workspaceUser = assertUser(workspaceLocked
               ? await input.authSource.readWorkspaceSessionUser(transaction, binding)
-              : await input.authSource.lockWorkspaceSessionUser(transaction, binding));
+              : (await input.authSource.lockMemberSessionUser(transaction,
+                { ...binding, projection: "workspace", allowInvalidWorkspace: false }, "shared", "shared")).user);
             workspaceLocked = true;
           } catch (error) {
             // 此类型只由原仓储在复验会话/账号之后产生；未知 403 和存储故障不能降为空目录。

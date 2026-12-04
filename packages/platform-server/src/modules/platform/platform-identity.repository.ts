@@ -384,25 +384,45 @@ export class PlatformIdentityRepository {
 
   async getAuthSession(id: string, transaction?: PlatformAuthTransaction): Promise<PlatformAuthenticationSession | null> {
     this.requireSessionExtension(id);
-    if (!transaction && this.sessionExtension) return this.prisma.$transaction(tx => this.getAuthSession(id, tx));
+    // 自建事务只读取会话；不能把可信浏览器调用方的排他围栏带到每个并行Guard。
+    if (!transaction && this.sessionExtension) return this.prisma.$transaction(tx => this.readAuthSession(id, tx, true));
+    return this.readAuthSession(id, transaction, false);
+  }
+
+  private async readAuthSession(id: string, transaction: PlatformAuthTransaction | undefined, sharedRead: boolean): Promise<PlatformAuthenticationSession | null> {
     if (transaction && this.sessionExtension) {
       const before = await transaction.authSession.findFirst({ where: { id, revokedAt: null, expiresAt: { gt: new Date() } } });
       if (!before) return null;
       // 联邦tenant/provider/binding先锁，随后沿原session锁和末次复读，避免与停用路径反向加锁。
       await this.sessionExtension.assertSession(transaction, before);
     }
-    // Trusted browser consent uses the original session fence, in the caller's
-    // transaction. Normal Web reads retain their original query/behavior.
+    // 调用方事务仍持原X锁；本仓储自建的完整只读事务才取S锁，撤销/刷新仍等待其结束。
+    let locked: Omit<PlatformAuthenticationSession, "refreshTokenHash"> | undefined;
     if (transaction) {
       if (!transaction.authSession || typeof transaction.$queryRaw !== "function")
         throw new ForbiddenException("浏览器身份事务未就绪");
-      await transaction.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${id} FOR UPDATE`;
+      if (sharedRead) {
+        const rows = await transaction.$queryRaw<Array<Omit<PlatformAuthenticationSession, "refreshTokenHash">>>`
+          SELECT id,userId,audience,currentWorkspaceId,expiresAt,revokedAt FROM auth_sessions
+          WHERE id = ${id} LOCK IN SHARE MODE`;
+        locked = rows[0];
+        if (rows.length !== 1 || !locked || locked.revokedAt || locked.expiresAt <= new Date()) return null;
+      } else {
+        await transaction.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${id} FOR UPDATE`;
+      }
     }
     const session = await (transaction ?? this.prisma).authSession.findFirst({
       where: { id, revokedAt: null, expiresAt: { gt: new Date() } },
       include: { user: { include: { tenant: true } } },
     });
+    // 等锁前可能已经建立RR快照；不能把其旧空间/期限冒充锁定读取得的当前会话。
+    if (session && locked && (session.id !== locked.id || session.userId !== locked.userId
+      || (session.audience ?? null) !== (locked.audience ?? null)
+      || (session.currentWorkspaceId ?? null) !== (locked.currentWorkspaceId ?? null)
+      || session.expiresAt.getTime() !== locked.expiresAt.getTime() || session.revokedAt))
+      throw new ConflictException("原会话状态已变化，请刷新页面后核对");
     if (session && this.sessionExtension) await this.sessionExtension.assertSession(transaction!, session);
+    if (sharedRead && session && session.expiresAt <= new Date()) return null;
     return session;
   }
 

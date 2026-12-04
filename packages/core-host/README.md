@@ -20,7 +20,9 @@
 
 Core有HTTP入口时，组合向 `createCoreDeployedCatalogue`额外传 `http: [coreHttpContribution]`。贡献必须属于当前已登记的Core/版本并通过[公共HTTP政策检查](../core-contracts/README.md#登记core的http政策)，失败不能创建可用目录。目录的 `http.resolve`只返回当前受控政策，输出元数据为隔离副本；目录/可用性/政策方法在组合后固定，后续升级重新建立组合。Core可无HTTP贡献，但未登记路径不能据此开放。Controller实际装配、原Guard和业务提交复验仍由宿主完成。
 
-同一业务事务需要多次核验部署时，用 `createCoreTransactionCatalogues(transaction => createCoreDeployedCatalogue(...))` 复用该事务的固定目录。传入同一个实际事务对象，SQL适配也应保持读取器身份；新事务取得独立目录。该工厂只减少清单和HTTP政策的重复解析，每次可用性核验仍读取真实迁移账与物理状态，原身份、权限、锁序和提交复验保持。根数据库读取继续使用普通目录。[Rental实际组合](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/src/assembly.ts) · [工单实际组合](../../apps/example-tickets-api/src/assembly.ts)
+固定部署可先调用 `createCoreDeployedCatalogueFactory({ lock, registrations, http })`，核定一次清单、服务方法与HTTP政策，再由返回的 `bind({ observations })` 或 `bind({ historical })` 为根数据库及每个实际事务分别建立目录。读取来源必须且只能选择一种；新装和旧账桥接不混用。部署变更须重新建立工厂，不能原地替换清单或服务方法。原 `createCoreDeployedCatalogue` 保留同一检查与调用方式。
+
+同一业务事务需要多次核验时，可用 `createCoreTransactionCatalogues(transaction => bind({ observations: observe(transaction) }))` 复用该事务的目录。`observe`由宿主提供，必须绑定传入的同一SQL事务；新事务取得独立读取器。两个工厂只复用固定定义与组合对象，不保存任何准入结果、迁移账、物理状态或当前权限。每次可用性核验仍实际读取，原身份、锁序和提交复验保持；不能把根数据库读取器交给事务目录。[Rental实际组合](../../apps/rental-api/src/assembly.ts) · [工单实际组合](../../apps/example-tickets-api/src/assembly.ts)
 
 ## 读取原迁移账与实际结构
 

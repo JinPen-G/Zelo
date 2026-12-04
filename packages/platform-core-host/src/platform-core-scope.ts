@@ -24,8 +24,8 @@ export function composePlatformCoreScopeReader<Tx extends PlatformCoreTransactio
     if (!matchesCoreScope(registration.manifest.scope, scope.container))
       throw new CoreAccessError("denied", "范围与当前Core声明不一致");
     const currentBinding = () => input.database.$transaction(async (transaction: Tx) => {
-      const lease = await principals.lock(transaction, actor, actor.tenantId);
-      await access.requireMember(transaction, lease.user, scope.coreId);
+      const lease = await principals.lockRead(transaction, actor);
+      await access.requireMemberRead(transaction, lease.user, scope.coreId);
       await access.requireBusinessAdmission(transaction, scope.coreId);
       const binding = await access.binding(transaction, scope);
       await lease.revalidate();

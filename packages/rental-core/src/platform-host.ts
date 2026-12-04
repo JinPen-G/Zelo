@@ -73,9 +73,23 @@ export function composeRentalPlatformHost<Tx extends PlatformCoreTransaction>(in
 
   const server = createRentalServer({
     resolveAuthorizedBinding: request => input.database.$transaction(async transaction => {
-      const lease = await principals.lock(transaction, request.principal, request.scope.tenantId);
-      await access.requireMember(transaction, lease.user, RENTAL_CORE_ID);
+      // 原范围解析没有写入；与公共目录共持主体/授权，避免每次范围轮询再次串行整个租户。
+      if (request.principal.audience !== "operator") throw new CoreAccessError("denied", "Rental范围需要原营运成员身份");
+      const lease = await principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience });
+      await access.requireMemberRead(transaction, lease.user, RENTAL_CORE_ID);
       await access.requireBusinessAdmission(transaction, RENTAL_CORE_ID);
+      if (request.scope.container) {
+        // 原 Tenant 排他锁也挡住了空间管理写入；共享父锁须显式保护这两项事实。
+        // 首次绑定/业务提交不经本分支，不能把本次只读锁带入写事务。
+        const workspaces = await transaction.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM business_workspaces WHERE tenantId = ${request.scope.tenantId}
+            AND id = ${request.scope.container.id} LOCK IN SHARE MODE`;
+        const members = await transaction.$queryRaw<Array<{ userId: string }>>`
+          SELECT userId FROM workspace_members WHERE tenantId = ${request.scope.tenantId}
+            AND workspaceId = ${request.scope.container.id} AND userId = ${lease.user.id} LOCK IN SHARE MODE`;
+        if (workspaces.length !== 1 || members.length !== 1)
+          throw new CoreAccessError("denied", "原经营空间或成员关系不存在");
+      }
       await requireScope(transaction, lease.user, request.scope);
       const binding = await access.binding(transaction, request.scope);
       await requireScope(transaction, await lease.revalidate(), request.scope);
