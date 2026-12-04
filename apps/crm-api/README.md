@@ -35,6 +35,10 @@ npm run start:collaboration -w @rental-os/crm-api
 
 双Core宿主在同一自动化实例静态装配协作 `executionRetention` 与 `eventRetention`，清理前核当前租户的原执行/事件引用。时间线所需事件及成功步骤引用继续保留；只有引用按正式生命周期释放后才交原有界清理器处理，不删除第18外键或另记成功账。
 
+### SMTP连接目录
+
+普通双Core宿主沿 `@rental-os/platform-server/connectors` 登记只读SMTP目录、原权限政策及OpenAPI。它复用同一个认证仓储、数据库和第三方配置服务，在读取前后复核本租户完整集成管理权；目录只返回原脱敏配置与历史连接状态，不创建配置、不联网测试、不启动外发任务。后台入口与该装配配对，配置保存／连接检查及寄件结果继续使用原服务。
+
 ### 显式服务身份与原事件出站
 
 `composeRentalCrmCollaboration().serviceIntegration` 给出两Core各自的 `participants.cores`、`participants.operations` 与 `connectors`。`rental/order.settled/v1` 读取原订单完成事件；`crm/service.recorded/v1` 读取原Activity及其受权Rental来源。只接受显式选定对象，字段从各Core同源schema选取；服务主体始终是 `ServicePrincipal`，负责人仅用于当前委托复权。未登记普通订单、客户、Activity或Task写操作，也没有入站写连接器。

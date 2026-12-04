@@ -13,7 +13,7 @@ import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shel
 import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admin/motion";
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
-import { FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
+import { ExternalIntegrationsPage, FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
 import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin";
 import { createRentalAdminContribution, createRentalBrowserAdminHost, createRentalNavigation,
   createRentalNavigationPresentation, createRentalShell, rentalPublicManagement,
@@ -97,9 +97,12 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
     },
   } };
 }
+// 与当前API的静态装配一致；未启用的服务身份/Webhook不能出现可操作页面。
+function ConnectionsPage() { return <ExternalIntegrationsPage sections={["connectors"]} />; }
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
   workSources: [...createRentalWorkSources(), ...createCrmWorkSources()],
+  externalIntegrationsPage: ConnectionsPage,
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,
