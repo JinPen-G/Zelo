@@ -189,6 +189,10 @@ Agent 工具和销售策略由本 Core 提供，宿主通过公开出口组合�
 
 [collaboration](src/collaboration.ts) 的 `createCrmServiceCollaboration` 接收来源Core正式清单、完成事件、当前对象投影和 `confirm` 原事实参加者；标准公共服务只持有引用。Rental场景使用其正式 `createRentalServiceCompletion`，完成终点是原 `order.settle` 成功收据。客户由用户明确选择，缺失或多关联保存待人工状态，绝不按名称或联系方式建客户。
 
+同出口的 [createCrmMemberCustomerReader](src/customer-collaboration.ts) 专供普通成员只读协作，复用原客户授权、当前本人/显式共享范围与姓名字段权限，归档客户不可用于新分析。[createCrmRenewalMappingReader](src/renewal-reads.ts) 直接消费该参加者、原 `rental.service-followup@1` 定义及 Rental 的 `memberObject`/正式字段投影，在调用者的原事务读取显式映射订单；`revalidateOn` 重读整个客户与映射快照，新增/删除关系或原字段变化均拒绝沿用旧依据。缺关系保持空来源，覆盖不足保持 `partial`；不会遍历全客户、猜测关联或创建待办。
+
+宿主装配需显式提供当前原 `principals/access/audit`、同源映射定义及 Rental 成员参加者。这组读口不使用 `system:integration:manage`，不装配自动化管理权，不保存会话token。普通请求读口已具备独立服务消费者；后台单次委托、AI工具/来源持久化及宿主HTTP仍须另外接入，不能把类型通过当成真实续租全链验收。
+
 活动与跟进分别调用 [CrmTimelineService](src/timeline-service.ts)，在各自原事务内写业务、收据、审计及必要后继事件。`activity.recordService` 只接受原协作上下文中已确认的来源事实；`task.createFollowUp` 保留同一客户、Activity、映射版本和原动作键，接收者限当前本人且仍有CRM成员、客户主关联和 `crm:task:process` 权限。跟进标题及1～30个24小时间隔由发布规则明确固定，截止时间从原Activity登记时间计算，重开不顺延。
 
 宿主先构造同一个CRM实例，用闭包将 `timelineParticipants` 接回该实例，再建立同一个公共自动化与协作runtime；`handoff()` 必须指向该自动化实例。所有闭包须在接收请求前完成，缺参加者拒绝。`ruleDefinitions` 只返回待确认规则，不自动保存、授权、发布或运行。发布继续由当前本人沿原自动化API办理。
