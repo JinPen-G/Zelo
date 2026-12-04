@@ -20,7 +20,7 @@
 - `model-configuration` 的 `createPublicTenantInvocationConfiguration` 读取原租户模式和加密 BYOK 连接，平台托管连接沿 `PrismaPlatformModelConnection`。两者均需当次执行权。管理设置、正常请求路由、场景输入发布、有效能力证明及正式费率／输入上限由现有授权入口提供。
 - `model-adapters` 注册原 Chat Completions、Responses 和 Messages 编解码器及受控 HTTPS，从服务端挂到同一 Gateway。普通文本和流式沿原错误、取消、用量和终态合同。媒体、结构化结果及 Embedding 探测按显式协议选项启用，仍须当前能力证据。业务工具由其 Core 贡献，不从模型文本注册。
 - `public-tenant-task-authority` 用原签名请求、原主体锁和已保存的 Task action policy 提供当前动作与同事务复核。宿主必须固定实际权限、已发布场景和对象来源，注入真实 `assertTaskAction`、`assertReference` 和数据观察，并在请求结束关闭请求绑定。此入口不登记 HTTP 或任何默认场景。
-- `collaboration-plan` 提供续租模板版本、有限计划校验和稳定键。原租户 Task 权威在同一 Native 核 Task 关系并观察会话授权来源。`collaboration-persistence` 在原 Task 创建事务登记协作与单次委托，计划修改与派发登记共用修订锁；失应答按原修订/摘要读取，取消保留原 Task/账，重新认证续接先核原效果及 Gateway 结清。请求 bound 对象不可交给 worker。使用前须装配数据 `0.3.0`／SDK `0.3.1`、后台原会话复权、原 Core 来源、模板政策和根子预算；迁移与类型通过不表示运行链已接通。
+- `collaboration-plan` 提供续租模板版本、有限计划校验和稳定键。原租户 Task 权威在同一 Native 核 Task 关系并观察会话授权来源。`collaboration-persistence` 在原 Task 创建事务登记协作与单次委托，计划修改与派发登记共用修订锁；失应答按原修订/摘要读取，取消保留原 Task/账，重新认证续接先核原效果及 Gateway 结清。请求 bound 对象不可交给 worker。使用前须装配数据 `0.3.1`／SDK `0.3.2`、后台原会话复权、原 Core 来源、模板政策和根子预算；迁移与类型通过不表示运行链已接通。
 - `collaboration-resource-budget`／`collaboration-model-budget` 在原资源／Gateway账事务内核根总限额和专业合计限额，后者小于总额以保留负责人份额。工厂绑定同一数据库与严格事务，从原不可变输入读有限政策；凭证分别传 Runner 资源工厂与 tenant Gateway 的 `collaborationBudget`。未装配的续租场景拒绝准入；unknown保原占用，原结清不因耗尽停止。不新增模型费用流水，真实并发与调度接线另行验证。
 - `public-ai-work-center` 将 `PublicAiWorkCenterModule.register` 接到选装宿主原 `PlatformServerModule` 和 Client。用 `withPublicAiWorkCenterHttpAccess` 和 `createPublicAiWorkCenterOpenApi` 登记同源权限与接口。公共租户须有完整数据范围、`system:params:manage`、在期 `ai.native.use` 订阅权益和已保存的 BYOK 配置。租户显式允许文本检测并发布有期限的计划政策，再通过会话创建、受理、Task 创建和显式启动执行原文本挑战。公共结果只返回原诊断结论。保存、启动或派发失应答时按原定位读取，`reconcile` 只采用原 Run 和效果证据。
 - `runtime/budget/public-budget-ledger` 供正式 Gateway 接入原预算账本。新预占和派发需要同一个 Task 事务边界；平台预算、费率和额度 HTTP 本身只管理原政策及人工操作收据。
@@ -82,3 +82,5 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 直接宿主见 [公共 API 选装入口](https://github.com/JinPen-G/Zelo/blob/main/apps/platform-api/src/ai-main.ts)及[公共数据准入](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-data/README.md)。服务端依赖公共 `platform-contracts`、`platform-server`、NestJS Common、Ajv、Ajv Formats、Zod 和宿主的 Prisma 5.22 Client。包本身不提供依赖默认混合 Client 的构建钩子，固定宿主构建沿 [prepare-platform-public-ai](https://github.com/JinPen-G/Zelo/blob/main/scripts/prepare-platform-public-ai.cjs)。
 
 业务兼容源码和测试由[独立 Rental 仓库](https://github.com/JinPen-G/Zelo-rental-core)维护。源码迁移期间保留清单外的旧叶供固定对照，统一移除由集成方在原兼容验证闭合后办理。公开使用只依赖清单内的源码和正式出口。
+
+`collaboration-policy` 校验有限并发、期限、纯读重试、角色配额、上下文/输出、模型总额与专业份额，并把创建时政策保存在协作根。`createPublicAiCollaborationBudgets` 从该原快照绑定两类原账参加者；补充分析与同角色首节点共用角色额度。`collaboration-settings` 的读/保存/停用沿原租户配置主体参加者办理，宿主须检查真实路由和工具登记；未提供这些检查不可启用。默认单 Agent，显式多 Agent仍须当前原权限。此应用服务尚未注册宿主 HTTP 或管理页面。

@@ -33,7 +33,9 @@ const publicDataSdkVersions = new Map([
   ['0.2.15', Object.freeze({ ...publicDataSdk, version: '0.2.15', declaration: '0.2.15',
     archive: 'vendor/ai-native-data-public-0.2.15.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.15.tgz' })],
   ['0.3.1', Object.freeze({ ...publicDataSdk, version: '0.3.1', declaration: '0.3.1',
-    archive: 'vendor/ai-native-data-public-0.3.1.tgz', spec: 'file:../../vendor/ai-native-data-public-0.3.1.tgz' })]
+    archive: 'vendor/ai-native-data-public-0.3.1.tgz', spec: 'file:../../vendor/ai-native-data-public-0.3.1.tgz' })],
+  ['0.3.2', Object.freeze({ ...publicDataSdk, version: '0.3.2', declaration: '0.3.2',
+    archive: 'vendor/ai-native-data-public-0.3.2.tgz', spec: 'file:../../vendor/ai-native-data-public-0.3.2.tgz' })]
 ]);
 /** 由固定源码的 package.public.json 选择准确归档；未知版本不猜测路径或放宽范围。 */
 function publicDataSdkFor(metadata) {

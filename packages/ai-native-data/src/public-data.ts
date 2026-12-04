@@ -6,17 +6,22 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDataContractSchema, type CoreDataContract } from "@rental-os/core-contracts";
 import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 
-export const PUBLIC_AI_DATA_VERSION = "0.3.0";
+export const PUBLIC_AI_DATA_VERSION = "0.3.1";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
 export const LEGACY_PUBLIC_AI_DATA_FILES = [
   { file: "prisma-public/schema.prisma", sha256: "c83f610971f4a99247af9c2c4d16c28605b72af2794ab70bd8752ea85a3ec874" },
   { file: "prisma-public/20261126000000-initial.sql", sha256: "2309b03cab4c9bfd8c70d59c221990a8c0ff93e547e75b09f6d087b0aac3b111" },
   { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
 ] as const;
-export const PUBLIC_AI_DATA_FILES = [
+export const COLLABORATION_V0_DATA_FILES = [
   { file: "prisma-public/schema.prisma", sha256: "5122880e52e5c7977718d7e141cd858679bfb3550d6e08f40c19d2067f5d3712" },
   ...LEGACY_PUBLIC_AI_DATA_FILES.slice(1),
   { file: "prisma-public/20261204000000-collaboration.sql", sha256: "f585ffbe41be3743a3d30cc02db8813dd64b7a2786b6edfcc1d4e5b265a96eef" }
+] as const;
+export const PUBLIC_AI_DATA_FILES = [
+  { file: "prisma-public/schema.prisma", sha256: "da9c70a9f1ee4b24ffce4b480176938ec79d93e185a92d33f733b95d5dd0f11a" },
+  ...COLLABORATION_V0_DATA_FILES.slice(1),
+  { file: "prisma-public/20261204010000-collaboration-policy.sql", sha256: "c48c419e66a8feac100150b059e86f41d39bf623796091c8b9bbc3b80b0e5a27" }
 ] as const;
 export const PUBLIC_AI_DATA_PREREQUISITES = {
   platform: { minInclusive: "0.1.8", maxExclusive: "0.1.15" }, cores: []
@@ -32,10 +37,21 @@ const collaborationMigration = {
   sha256: "f585ffbe41be3743a3d30cc02db8813dd64b7a2786b6edfcc1d4e5b265a96eef",
   name: "platform-capability.ai-native.20261204000000-collaboration"
 } as const;
+const policyMigration = {
+  id: "ai-native.20261204010000-collaboration-policy", ...PUBLIC_AI_DATA_FILES[PUBLIC_AI_DATA_FILES.length - 1],
+  name: "platform-capability.ai-native.20261204010000-collaboration-policy"
+} as const;
+export function publicAiDataFilesForVersion(version: string) {
+  if (version === "0.2.0") return LEGACY_PUBLIC_AI_DATA_FILES;
+  if (version === "0.3.0") return COLLABORATION_V0_DATA_FILES;
+  if (version === PUBLIC_AI_DATA_VERSION) return PUBLIC_AI_DATA_FILES;
+  throw new Error("公共 AI 数据版本未知");
+}
 function definition(version: string) {
-  if (!["0.2.0", PUBLIC_AI_DATA_VERSION].includes(version)) throw new Error("公共 AI 数据版本未知");
-  const assets = version === "0.2.0" ? LEGACY_PUBLIC_AI_DATA_FILES : PUBLIC_AI_DATA_FILES;
-  const migrations = version === "0.2.0" ? [initialMigration] : [initialMigration, collaborationMigration];
+  if (!["0.2.0", "0.3.0", PUBLIC_AI_DATA_VERSION].includes(version)) throw new Error("公共 AI 数据版本未知");
+  const assets = publicAiDataFilesForVersion(version);
+  const migrations = version === "0.2.0" ? [initialMigration] : version === "0.3.0" ? [initialMigration, collaborationMigration]
+    : [initialMigration, collaborationMigration, policyMigration];
   return { assets, migrations, materialHash: hash(JSON.stringify(assets)),
     contract: CoreDataContractSchema.parse({ version,
       readable: { minInclusive: "0.2.0", maxExclusive: version === "0.2.0" ? "0.3.0" : "0.4.0" },

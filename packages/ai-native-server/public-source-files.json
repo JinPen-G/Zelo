@@ -203,6 +203,8 @@
     "src/work-center/task-results.ts",
     "src/work-center/task-runner.ts",
     "tsconfig.json",
-    "tsconfig.public.json"
+    "tsconfig.public.json",
+    "src/collaboration-policy.ts",
+    "src/collaboration-settings.ts"
   ]
 }

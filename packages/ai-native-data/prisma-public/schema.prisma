@@ -2080,6 +2080,9 @@ model AiCollaboration {
   templateVersion       Int @db.UnsignedInt
   mode                  String @db.VarChar(16)
   confirmedInputHash    String @db.Char(64)
+  /// Frozen server policy; legacy candidates without this snapshot fail closed.
+  policySnapshot        Json?
+  policyHash            String? @db.Char(64)
   policyRevision        Int @db.UnsignedInt
   revision              Int @default(1) @db.UnsignedInt
   planRevision          Int @default(0) @db.UnsignedInt

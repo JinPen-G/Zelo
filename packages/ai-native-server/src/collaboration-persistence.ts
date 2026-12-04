@@ -10,6 +10,7 @@ import { AI_CRM_RENEWAL_TEMPLATE_V1, identifyAiCollaborationCreation, prepareAiC
 import { AiTaskRepositoryError } from './task-errors';
 import type { AiTaskCreationAuthority } from './task-persistence';
 import { aiTaskHasUnsettledExecution } from './runtime/task-unresolved-effects';
+import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan } from './collaboration-policy';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from './task-transactions';
 
 type Tx = Prisma.TransactionClient;
@@ -69,6 +70,7 @@ export function createPublicAiCollaborationPersistence(input: {
     if (!row || row.scopeId !== scopeId || row.templateId !== template.id || row.templateVersion !== template.version
       || row.scopeKind !== 'TENANT' || !row.enabled || row.revision !== revision
       || row.configurationHash !== requestFingerprint(row.configuration) || row.expiresAt <= clock()) throw denied();
+    parseAiCollaborationPolicy(row.configuration);
     return row;
   }
 
@@ -158,7 +160,9 @@ export function createPublicAiCollaborationPersistence(input: {
     if (!originalPolicy || originalPolicy.scopeId !== row.scopeId || originalPolicy.taskId !== row.rootTaskId
       || originalPolicy.operation !== 'transition_task' || originalPolicy.revision !== grant.actionPolicyRevision
       || originalPolicy.expiresAt <= clock()) throw denied();
-    await policy(tx, row.scopeId, row.policyRevision);
+    const live = await policy(tx, row.scopeId, row.policyRevision);
+    readAiCollaborationOriginalPolicy(row);
+    if (live.configurationHash !== row.policyHash) throw denied();
     return grant;
   }
 
@@ -209,7 +213,9 @@ export function createPublicAiCollaborationPersistence(input: {
             || previous.ownerId !== source.actorId) throw conflict();
           return { collaborationId: previous.id, revision: previous.revision, replayed: true };
         }
-        const expiresAt = new Date(Math.min(command.policyDeadline.getTime(), currentPolicy.expiresAt.getTime()));
+        const configuration = parseAiCollaborationPolicy(currentPolicy.configuration);
+        const expiresAt = new Date(Math.min(command.policyDeadline.getTime(), currentPolicy.expiresAt.getTime(),
+          clock().getTime() + configuration.maxWallMs));
         const grantExpiresAt = new Date(Math.min(Date.parse(source.expiresAt), expiresAt.getTime()));
         // Root Task identity also identifies the collaboration, so a lost
         // response cannot allocate a second root or a new execution grant.
@@ -218,7 +224,8 @@ export function createPublicAiCollaborationPersistence(input: {
         await tx.aiCollaboration.create({ data: { id: collaborationId, scopeId: source.scopeId, scopeKind: 'TENANT',
           ownerId: source.actorId, rootTaskId: command.rootTaskId, ...creation, templateId: template.id,
           templateVersion: template.version, mode: command.mode, confirmedInputHash: source.inputHash,
-          policyRevision: command.policyRevision, activeGrantId: grantId, expiresAt } });
+          policyRevision: command.policyRevision, policySnapshot: json(configuration), policyHash: requestFingerprint(configuration),
+          activeGrantId: grantId, expiresAt } });
         await tx.aiCollaborationGrant.create({ data: { id: grantId, scopeId: source.scopeId, collaborationId,
           actorId: source.actorId, sourceSessionId: source.sourceSessionId,
           sourceSessionWorkspaceId: source.sourceSessionWorkspaceId, operationKey: command.operationKey,
@@ -259,6 +266,7 @@ export function createPublicAiCollaborationPersistence(input: {
         const plan = prepareAiCollaborationPlan({ collaborationId: row.id, rootCreationKey: row.creationKey,
           mode: row.mode as 'single' | 'multi', currentPlan: current,
           dispatchedNodes: new Set(dispatched.map(node => node.nodeId as AiCollaborationNodeId)), proposal: copied });
+        assertAiCollaborationPolicyPlan(readAiCollaborationOriginalPolicy(row), plan);
         if (inputs.size !== plan.nodes.length) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
         for (const node of plan.nodes) {
           const source = inputs.get(node.nodeId);
@@ -315,7 +323,8 @@ export function createPublicAiCollaborationPersistence(input: {
         if (dependencies.length !== node.dependsOn.length
           || dependencies.some(item => item.task.status !== 'SUCCEEDED')) throw conflict();
         const until = Math.min(command.leaseExpiresAt.getTime(), grant.expiresAt.getTime(), row.expiresAt.getTime());
-        if (!Number.isFinite(until) || until <= clock().getTime() || until - clock().getTime() > 30_000) throw denied();
+        if (!Number.isFinite(until) || until <= clock().getTime()
+          || until - clock().getTime() > readAiCollaborationOriginalPolicy(row).maxLeaseMs) throw denied();
         await tx.aiCollaborationDispatch.create({ data: { scopeId: row.scopeId, collaborationId: row.id,
           nodeId: node.nodeId, dispatchKey: node.dispatchKey, taskId: child.task.id,
           planRevision: row.planRevision, inputRevision: source.inputRevision, inputHash: source.inputHash,
@@ -348,7 +357,9 @@ export function createPublicAiCollaborationPersistence(input: {
         if (row.cancelRequestedAt || row.expiresAt <= clock()) throw denied();
         const source = await authority.observeCollaborationGrantSourceOn(tx, { rootTaskId: row.rootTaskId,
           operationKey: command.creationOperationKey, mode: row.mode as 'single' | 'multi', policyDeadline: row.expiresAt });
-        await policy(tx, row.scopeId, row.policyRevision);
+        const currentPolicy = await policy(tx, row.scopeId, row.policyRevision);
+        readAiCollaborationOriginalPolicy(row);
+        if (currentPolicy.configurationHash !== row.policyHash) throw denied();
         const fingerprint = requestFingerprint({ source, policyRevision: row.policyRevision });
         const original = await tx.aiCollaborationGrant.findUnique({ where: { scopeId_collaborationId_operationKey: {
           scopeId: row.scopeId, collaborationId: row.id, operationKey: command.operationKey

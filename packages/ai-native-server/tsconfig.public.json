@@ -48,7 +48,9 @@
     "src/task-observation.ts",
     "src/runtime/public-approval-persistence.ts",
     "src/runtime/public-rental-adapter-ports.ts",
-    "src/runtime/platform-retention-http.ts"
+    "src/runtime/platform-retention-http.ts",
+    "src/collaboration-policy.ts",
+    "src/collaboration-settings.ts"
   ],
   "include": []
 }

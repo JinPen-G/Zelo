@@ -73,7 +73,7 @@
 
 工厂必须绑定当前请求的原 tenant 权威及同一严格事务边界；`registerRootOn`／`registerDispatchOn` 只在原创建的 `registerActions` 完成后参加同一 Native。原成员显式重新认证续接时，先核原 Task、Step、Run、批准消费、资源占用和 Gateway 原账已无待核效果，再撤销旧委托并生成原操作键的新委托；不会清空额度或重派。取消只撤委托、停止新工作，既有 Task 和收据保留。普通 Native 仍为5秒，未改变原计量事务边界。
 
-本节接口目前用于服务端装配，需要公共 AI 数据 `0.3.0`／SDK `0.3.1` 的固定迁移和物理观察。开启执行前仍需接入真实 Core 来源、模板政策、后台原会话复权及原预算准入。请求绑定对象不能交给 worker。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
+本节接口目前用于服务端装配，需要公共 AI 数据 `0.3.1`／SDK `0.3.2` 的固定迁移和物理观察。开启执行前仍需接入真实 Core 来源、模板政策、后台原会话复权及原预算准入。请求绑定对象不能交给 worker。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
 
 `collaboration-resource-budget` 与 `collaboration-model-budget` 分别给原资源仓储和原 Gateway 账提供同事务总额门禁。装配者从已确认、不可变的原输入读取根总限额与专业任务合计限额；专业上限必须小于根上限，差额留给负责人。两种工厂绑定同一数据库和严格事务边界，返回的参加者凭证不能由普通对象替代。资源凭证通过 `createPublicAiTaskRunnerResources`／`createPublicAiTaskMeasuredRunnerPorts` 的 `collaborationBudget` 传入；模型凭证通过 `createPublicTenantTaskGateway` 的同名选项传入。续租场景漏接时拒绝记账准入。
 
@@ -121,3 +121,5 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 直接宿主见 [公共 API 选装入口](../../apps/platform-api/src/ai-main.ts)及[公共数据准入](../ai-native-data/README.md)。服务端依赖公共 `platform-contracts`、`platform-server`、NestJS Common、Ajv、Ajv Formats、Zod 和宿主的 Prisma 5.22 Client。包本身不提供依赖默认混合 Client 的构建钩子，固定宿主构建沿 [prepare-platform-public-ai](../../scripts/prepare-platform-public-ai.cjs)。
 
 业务兼容源码和测试由[独立 Rental 仓库](https://github.com/JinPen-G/Zelo-rental-core)维护。源码迁移期间保留清单外的旧叶供固定对照，统一移除由集成方在原兼容验证闭合后办理。公开使用只依赖清单内的源码和正式出口。
+
+`collaboration-policy` 校验有限并发、期限、纯读重试、角色配额、上下文/输出、模型总额与专业份额，并把创建时政策保存在协作根。`createPublicAiCollaborationBudgets` 从该原快照绑定两类原账参加者；补充分析与同角色首节点共用角色额度。`collaboration-settings` 的读/保存/停用沿原租户配置主体参加者办理，宿主须检查真实路由和工具登记；未提供这些检查不可启用。默认单 Agent，显式多 Agent仍须当前原权限。此应用服务尚未注册宿主 HTTP 或管理页面。

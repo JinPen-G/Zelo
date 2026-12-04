@@ -2,6 +2,7 @@
  * every resource mutation; this module stores no usage and grants no identity.
  * Unknown reservations remain counted until the original ledger settles them. */
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { AI_COLLABORATION_ROLES, type AiCollaborationRole } from '@rental-os/platform-contracts/ai-collaboration';
 import { AI_CRM_RENEWAL_TEMPLATE_V1 } from './collaboration-plan';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from './task-transactions';
 import { AiTaskExecutionBudgetError, type AiTaskExecutionCounters, type AiTaskExecutionResource } from './runtime/task-execution-budget.ports';
@@ -14,6 +15,8 @@ export interface AiCollaborationResourceLimits {
   readonly total: AiTaskExecutionCounters;
   /** Total professional allowance, leaving an exclusive coordinator share. */
   readonly professionals: AiTaskExecutionCounters;
+  /** Role allowance covers both original and supplemental analysis nodes. */
+  readonly roles?: Readonly<Record<AiCollaborationRole, AiTaskExecutionCounters>>;
 }
 export interface AiCollaborationResourceParticipant {
   lock(tx: Tx, scopeId: string, taskId: string): Promise<void>;
@@ -43,7 +46,8 @@ export function createPublicAiCollaborationResourceBudget(input: {
   readOriginalLimits(tx: Tx, root: Readonly<Root>): Promise<AiCollaborationResourceLimits>;
 }) {
   if (!isStrictAiTaskTransactionBoundary(input.transactions) || typeof input.readOriginalLimits !== 'function') throw fail();
-  const held = new WeakMap<Tx, Map<string, { root: Root; taskIds: string[]; limits: AiCollaborationResourceLimits }>>();
+  const held = new WeakMap<Tx, Map<string, { root: Root; taskIds: string[]; limits: AiCollaborationResourceLimits;
+    taskRoles: Map<string, AiCollaborationRole> }>>();
   const participant: AiCollaborationResourceParticipant = {
     async lock(tx, scopeId, taskId) {
       if (!tx || '$transaction' in tx) throw fail();
@@ -84,12 +88,22 @@ export function createPublicAiCollaborationResourceBudget(input: {
       const taskIds = [...new Set([root.rootTaskId, ...dispatches.map(row => row.taskId)])].sort();
       if (!taskIds.includes(taskId) || taskIds.length > AI_CRM_RENEWAL_TEMPLATE_V1.limits.nodes) throw fail();
       const limits = structuredClone(await input.readOriginalLimits(tx, root));
+      const taskRoles = new Map<string, AiCollaborationRole>([[root.rootTaskId, 'coordinator']]);
+      for (const row of dispatches) {
+        const [role, generation] = row.nodeId.split(':');
+        if (!AI_COLLABORATION_ROLES.includes(role as AiCollaborationRole) || !['1', '2'].includes(generation)
+          || row.nodeId !== `${role}:${generation}` || (role === 'coordinator') !== (row.taskId === root.rootTaskId)) throw fail();
+        taskRoles.set(row.taskId, role as AiCollaborationRole);
+      }
       for (const resource of Object.keys(fields) as AiTaskExecutionResource[]) {
         if (!amount(limits?.total?.[resource]) || limits.total[resource] === 0n
           || !amount(limits.professionals?.[resource]) || limits.professionals[resource] >= limits.total[resource]) throw fail();
+        if (limits.roles && AI_COLLABORATION_ROLES.some(role => !amount(limits.roles?.[role]?.[resource])
+          || limits.roles[role][resource] > (role === 'coordinator'
+            ? limits.total[resource] - limits.professionals[resource] : limits.professionals[resource]))) throw fail();
       }
       const map = held.get(tx) ?? new Map();
-      map.set(taskId, { root, taskIds, limits });
+      map.set(taskId, { root, taskIds, limits, taskRoles });
       held.set(tx, map);
     },
     original(tx, scopeId, taskId) {
@@ -107,17 +121,22 @@ export function createPublicAiCollaborationResourceBudget(input: {
       for (const [resource, pair] of Object.entries(fields) as [AiTaskExecutionResource, typeof fields[AiTaskExecutionResource]][]) {
         const change = delta[resource] ?? 0n;
         if (typeof change !== 'bigint' || change < -max || change > max) throw fail();
-        let total = 0n, professional = 0n;
+        let total = 0n, professional = 0n, roleUsage = 0n;
+        const role = state.taskRoles.get(taskId);
+        if (!role) throw fail();
         for (const row of rows) {
           if (row.scopeId !== scopeId || !state.taskIds.includes(row.taskId) || !amount(row[pair[0]]) || !amount(row[pair[1]])) throw fail();
           const used = row[pair[0]] + row[pair[1]];
           total += used;
           if (row.taskId !== state.root.rootTaskId) professional += used;
+          if (state.taskRoles.get(row.taskId) === role) roleUsage += used;
         }
         total += change;
         if (taskId !== state.root.rootTaskId) professional += change;
+        roleUsage += change;
         if (total < 0n || professional < 0n) throw fail();
         if (total > state.limits.total[resource] || professional > state.limits.professionals[resource]) return false;
+        if (state.limits.roles && roleUsage > state.limits.roles[role][resource]) return false;
       }
       return true;
     }

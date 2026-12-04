@@ -16,6 +16,7 @@
     "src/public-data.ts",
     "src/public-mysql-data.ts",
     "tsconfig.json",
-    "tsconfig.public.json"
+    "tsconfig.public.json",
+    "prisma-public/20261204010000-collaboration-policy.sql"
   ]
 }
