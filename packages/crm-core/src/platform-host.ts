@@ -23,6 +23,10 @@ import { createMysqlCrmContactPointExecution } from "./contact-point-mysql";
 import { CrmOutreachService } from "./outreach-service";
 import { createMysqlCrmOutreachExecution } from "./outreach-mysql";
 import { createCrmOutreachAuthority } from "./outreach-platform";
+import { CrmOutreachDeliveryService, type CrmOutreachChannel } from "./outreach-delivery-service";
+import { createMysqlCrmOutreachDelivery } from "./outreach-delivery-mysql";
+export { createCrmSmtpOutreachChannel } from "./outreach-smtp";
+export type { CrmOutreachChannel } from "./outreach-delivery-service";
 import { createMysqlCrmContactExecution } from "./contact-mysql";
 import { createCrmCustomerAuthority } from "./customer-platform";
 import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
@@ -81,6 +85,7 @@ export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   automationRules?: ReturnType<typeof createCrmAutomation<Tx>>["rules"];
   automationExecutions?: ReturnType<typeof createCrmAutomation<Tx>>["executions"];
   outreach: CrmOutreachService;
+  outreachDelivery: CrmOutreachDeliveryService<Tx>;
   leads: CrmLeadService;
   leadContactPoints: CrmLeadContactPointService;
   leadConversion: CrmLeadConversionService;
@@ -132,6 +137,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   pendingRecordUploads?: CrmPendingRecordUploads<Tx>;
   timelineParticipants?: Parameters<typeof createCrmTimelineAuthority<Tx>>[0]["participants"];
   reminderWorkerConfigured?: boolean;
+  outreachChannel?: CrmOutreachChannel<Tx>;
   automationManifest?: CoreManifest;
   automationHandoff?: () => AutomationEventHandoff<Tx>;
   automationWorkerState?: () => "disabled" | "stopped" | "running";
@@ -368,13 +374,20 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
     })
   }));
+  const outreachAuthority = createCrmOutreachAuthority({ principals, access });
+  const outreachDelivery = new CrmOutreachDeliveryService(createMysqlCrmOutreachDelivery({ database: input.database,
+    authorize: outreachAuthority.authorizeDelivery,
+    audit: (tx, tenantId, value) => input.audit.recordCoreBusinessReceipt(tx, { tenantId, userId: value.actorId, coreId: CRM_CORE_ID,
+      targetType: value.state === "controls_saved" ? "crm-outreach-controls" : "crm-outreach-delivery", targetId: value.targetId,
+      operationId: value.operationId, revision: value.revision, fingerprint: value.fingerprint, state: value.state })
+  }), input.outreachChannel);
   const outreach = new CrmOutreachService(createMysqlCrmOutreachExecution({ database: input.database,
-    ...createCrmOutreachAuthority({ principals, access }),
+    authorize: outreachAuthority.authorize,
     audit: (tx, tenantId, { actorId, fingerprint, result }) => input.audit.recordCoreBusinessReceipt(tx, {
       tenantId, userId: actorId, coreId: CRM_CORE_ID, targetType: "crm-outreach", targetId: result.intentId,
       operationId: result.operationId, revision: result.revision, fingerprint, state: result.action
-    }) }));
-  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+    }) }), undefined, undefined, () => outreachDelivery.configured());
+  return { automation, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, outreachDelivery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

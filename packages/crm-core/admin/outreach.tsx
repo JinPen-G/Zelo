@@ -6,6 +6,7 @@ import { CorePage, useCoreForm, useCorePageHost, useCoreRequest, useLocale, Unsa
 import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, QueryState, RecordDetailLayout, RecordDetailStack,
   RecordFacts, SaveButton, Select, Table } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
+import { OutreachDispatchControls } from "./outreach-controls";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { CRM_CORE_ID, CrmIdSchema, CrmOutreachOptionsSchema, CrmOutreachPageSchema, CrmOutreachDetailSchema,
   CrmOutreachReceiptSchema, CrmOutreachReceiptLookupSchema, PrepareCrmOutreachSchema, DecideCrmOutreachSchema,
@@ -206,7 +207,7 @@ function OutreachDetail({ scope, intentId }: { scope: Scope; intentId: string })
     ]}>
       <UnsavedChangesGuard dirty={editor.dirty || Boolean(operation.journal.pending)} busy={operation.busy || editor.busy} />
       <OperationFeedback operation={operation} />
-      <Alert type="info" title={text("当前未装配发送通道，批准不会发送邮件", "No delivery channel is configured; approval does not send email")} />
+      <Alert type="info" title={text("批准只保存审核事实，发送须另核当前资格与通道", "Approval records the review; dispatch separately checks current eligibility and channel")} />
       {operation.confirmed && <ActionButton label={text("读取当前原意图", "Read current intent")} onAction={reload} disabled={operation.busy} />}
       {operation.enabled && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={reload}>
         {ready && query.data && <>
@@ -225,11 +226,12 @@ function OutreachDetail({ scope, intentId }: { scope: Scope; intentId: string })
             <Form.Item name="reason" label={text("处理原因", "Reason")} rules={[{ required: true }, { max: 240 }]}><Input.TextArea maxLength={240} disabled={operation.busy} /></Form.Item>
             <RecordDetailStack>
               {operation.can("approve") && <SaveButton form={form} label={text("批准固定内容", "Approve fixed content")} onSave={editor.submit} disabled={!approve || operation.busy} />}
-              {operation.can("cancel") && <ConfirmAction tone="danger" label={text("取消原意图", "Cancel original intent")} disabled={!ready || operation.busy}
+              {operation.can("cancel") && <ConfirmAction tone="danger" label={text("取消原意图", "Cancel original intent")} disabled={!ready || operation.busy || !["not_dispatched", "not_accepted"].includes(query.data.dispatch)}
                 prompt={text("取消这次尚未派发的固定触达意图？", "Cancel this fixed, undispatched outreach intent?")}
                 onConfirm={async () => { const values = await form.validateFields(); return decide("cancel", values.reason); }} />}
             </RecordDetailStack>
           </FormSection>}
+          {query.data.dispatchRecordsAvailable && <OutreachDispatchControls scope={scope} detail={query.data} />}
         </>}
       </QueryState>}
     </CorePage></Form>

@@ -37,6 +37,7 @@ import { crmCustomerMergePages } from "./customer-merge";
 import { crmAutomationPages } from "./automation";
 import { crmAutomationExecutionPages } from "./automation-executions";
 import { crmOutreachPages } from "./outreach";
+import { crmOutreachControlsPages } from "./outreach-controls";
 
 const manage = [{ resource: "settings", action: "manage" }];
 type Reference = { operationId: string };
@@ -274,6 +275,6 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
     { id: "customer-opportunities", path: "/customers/:customerId/opportunities", title: { default: "客户商机", translations: { "en-US": "Customer opportunities" } },
       permissions: crmOpportunityPagePermissions, component: CrmOpportunitiesPage },
     crmContactPage(), ...crmContactPointPages(), ...crmTimelinePages(), ...crmManualActivityPages(), ...crmCustomerTaskPages(), ...crmLeadTaskPages(),
-    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages()
+    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages(), ...crmOutreachControlsPages()
   ] };
 }

@@ -4,6 +4,7 @@ import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmContactRepository } from "./contact-mysql";
+import { MysqlCrmRepository } from "./mysql";
 import { CrmContactPointSchema } from "./contact-point-contracts";
 import { normalizeCrmContactPoint, sameContactPointRelation } from "./contact-point-service";
 import { crmContactDestinationKey, readCrmContactDestinationHold } from "./contact-destination-mysql";
@@ -19,7 +20,7 @@ type IntentRow = { id: string; customerId: string; contactId: string | null; poi
 const columns = sql`id,customer_id AS customerId,contact_id AS contactId,point_id AS pointId,owner_id AS ownerId,source_key AS sourceKey,
   content_hash AS contentHash,state,revision,created_at AS createdAt,expires_at AS expiresAt,value`;
 
-class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements CrmOutreachStore {
+export class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements CrmOutreachStore {
   private readonly contacts: MysqlCrmContactRepository<Tx>;
   constructor(private readonly tx: Tx, private readonly request: CrmOutreachRequest, private readonly access: CrmOutreachAccess,
     private readonly audit: (value: CrmStoredOutreachReceipt) => Promise<void>) {
@@ -133,6 +134,18 @@ class MysqlCrmOutreachStore<Tx extends CoreHostSqlTransaction> implements CrmOut
     if (inserted !== 1) throw new CrmError("state_conflict", "触达原操作未写入");
     await this.audit(value);
   }
+  async deliveryState(id: string) {
+    if (!this.access.deliveryRecordsAvailable) return "not_dispatched" as const;
+    const [row] = await this.tx.$queryRaw<Array<{ state: string }>>`SELECT state FROM crm_outreach_deliveries
+      WHERE tenant_id=${this.access.tenantId} AND intent_id=${id}`;
+    if (!row) return "not_dispatched" as const;
+    if (!["dispatch_fenced", "accepted", "not_accepted", "unknown"].includes(row.state)) throw new CrmError("state_conflict", "原派发状态无法核定");
+    return row.state as "dispatch_fenced" | "accepted" | "not_accepted" | "unknown";
+  }
+  async assertUndispatched(id: string) {
+    const state = await this.deliveryState(id);
+    if (state !== "not_dispatched" && state !== "not_accepted") throw new CrmError("state_conflict", "原意图已跨派发围栏，取消不能证明邮件撤回");
+  }
 }
 export function createMysqlCrmOutreachExecution<Tx extends CoreHostSqlTransaction>(input: {
   database: CoreHostSqlClient<Tx>; authorize(tx: Tx, request: CrmOutreachRequest): Promise<CrmOutreachAccess>;
@@ -140,14 +153,18 @@ export function createMysqlCrmOutreachExecution<Tx extends CoreHostSqlTransactio
 }): CrmOutreachExecution {
   return { run: (request, work) => input.database.$transaction(async tx => {
     const access = await input.authorize(tx, request);
+    if (request.action !== "read") await new MysqlCrmRepository(tx, access.tenantId, async () => { throw Error("Outreach cannot change CRM settings"); }).lockSettings();
     const result = await work(new MysqlCrmOutreachStore(tx, request, access, value => input.audit(tx, access.tenantId, value)), access);
     await access.revalidate(); return result;
   }, { isolationLevel: "ReadCommitted" }) };
 }
 /** 不释放联系资料的依赖观察；原客户锁由调用者持有，未取消意图不能随合并/归档丢失。 */
-export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string) {
-  const rows = await tx.$queryRaw<Array<{ pending: unknown }>>`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents
-    WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND state IN ('pending_approval','approved')) AS pending`;
+export async function hasCrmPendingOutreach(tx: CoreHostSqlTransaction, tenantId: string, customerId: string, deliveryRecordsAvailable = false) {
+  const rows = await tx.$queryRaw<Array<{ pending: unknown }>>(sql`SELECT EXISTS(SELECT 1 FROM crm_outreach_intents i
+    ${deliveryRecordsAvailable ? sql`LEFT JOIN crm_outreach_deliveries d ON d.tenant_id=i.tenant_id AND d.intent_id=i.id` : empty}
+    WHERE i.tenant_id=${tenantId} AND i.customer_id=${customerId} AND
+      ${deliveryRecordsAvailable ? sql`(i.state='pending_approval' OR i.state='approved' AND (d.intent_id IS NULL OR d.state NOT IN ('accepted','not_accepted')))`
+        : sql`i.state IN ('pending_approval','approved')`}) AS pending`);
   if (rows.length !== 1) throw new CrmError("state_conflict", "触达依赖观察不完整");
   return flag(rows[0].pending);
 }

@@ -396,7 +396,12 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
       (SELECT COUNT(*) FROM crm_automation_execution_operations ${where}) AS automationExecutionOperations,
       (SELECT COUNT(*) FROM crm_outreach_intents ${where}) AS outreachIntents,
       (SELECT COUNT(*) FROM crm_outreach_versions ${where}) AS outreachVersions,
-      (SELECT COUNT(*) FROM crm_outreach_operations ${where}) AS outreachOperations`);
+      (SELECT COUNT(*) FROM crm_outreach_operations ${where}) AS outreachOperations,
+      (SELECT COUNT(*) FROM crm_outreach_controls ${where}) AS outreachControls,
+      (SELECT COUNT(*) FROM crm_outreach_control_versions ${where}) AS outreachControlVersions,
+      (SELECT COUNT(*) FROM crm_outreach_control_operations ${where}) AS outreachControlOperations,
+      (SELECT COUNT(*) FROM crm_outreach_deliveries ${where}) AS outreachDeliveries,
+      (SELECT COUNT(*) FROM crm_outreach_delivery_operations ${where}) AS outreachDeliveryOperations`);
   if (business.length !== 1) throw new Error("CRM业务依赖读取不完整");
   if (Object.values(business[0]).some(count => count > 0))
     blockers.push({ kind: "history", code: "crm_business_retained", message: "存在客户、联系人关系或服务跟进的原数据，须保留受权读取实现" });

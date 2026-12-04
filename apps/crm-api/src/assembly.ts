@@ -15,7 +15,7 @@ import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { createCrmHttpContribution } from "@rental-os/crm-core";
-import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, createCrmExportRuntime, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
+import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, createCrmExportRuntime, createCrmSmtpOutreachChannel, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { createPlatformAutomation } from "@rental-os/platform-server/automation";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
@@ -32,7 +32,7 @@ export type CrmCorePackageOptions = Pick<
 
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
-  importWorkerConfigured = false, automationWorkerConfigured = false) {
+  importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
   const platformPlan = createPublicPlatformDataPlan();
@@ -54,6 +54,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const deploymentForTransaction = (transaction: PublicDatabaseTransaction): CoreDeploymentAvailability =>
     transactionCatalogues(transaction).availability;
   const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
+    outreachChannel: integrations && outreachSmtpConfigured ? createCrmSmtpOutreachChannel<PublicDatabaseTransaction>({ integrations }) : undefined,
     automationManifest: manifest,
     automationHandoff: () => {
       if (!automation) throw new Error("CRM公共自动化装配尚未完成"); return automation.handoff;

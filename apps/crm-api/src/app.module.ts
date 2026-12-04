@@ -24,13 +24,14 @@ export function crmApplicationModule(input: CoreDeploymentLock) {
   const reminderWorkerConfigured = process.env.CRM_TASK_REMINDERS_ENABLED === "true";
   const importWorkerConfigured = process.env.CRM_IMPORT_WORKER_ENABLED === "true";
   const automationWorkerConfigured = process.env.CRM_AUTOMATION_WORKER_ENABLED === "true";
+  const outreachSmtpConfigured = process.env.CRM_OUTREACH_SMTP_ENABLED === "true";
   const assembledToken = Symbol("crm.host-assembly");
   type Assembly = ReturnType<typeof composeCrmApplication>;
   @Module({ imports: [PlatformDatabaseModule, ConfigModule], providers: [{
     provide: assembledToken, inject: [PlatformDatabaseClient, ConfigService, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, config: ConfigService, modules: ModuleRef) => composeCrmApplication(database, lock, {
       storageDirectory: config.get<string>("CORE_PACKAGE_STORAGE_ROOT")
-    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured)
+    }, () => modules.get(TenantIntegrationService, { strict: false }), reminderWorkerConfigured, importWorkerConfigured, automationWorkerConfigured, outreachSmtpConfigured)
   }], exports: [assembledToken] })
   class CrmDependenciesModule {}
   const coreModule = CoreHostModule.register({ imports: [CrmDependenciesModule], inject: [assembledToken],

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CRM_HTTP, CRM_HTTP_BASE, CrmErrorBodySchema, crmHttpActionId } from "./http";
 import { CrmTimeZoneSchema, CrmSettingsSchema, CrmPipelineSchema } from "./contracts";
 import { CrmDuplicateQuerySchema } from "./duplicate-contracts";
+import { CrmOutreachControlsInputSchema } from "./outreach-delivery-contracts";
 
 /** 公共转换器故意拒绝 Effects；只显式记录 CRM 已知校验，不静默丢掉未来的新约束。 */
 function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
@@ -14,7 +15,8 @@ function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
     const rule = schema === CrmTimeZoneSchema ? "有效 IANA 时区，由服务端 Intl.DateTimeFormat 验证"
       : schema === CrmSettingsSchema ? "来源 id 唯一，defaultSourceId 指向 active 来源"
       : schema === CrmPipelineSchema ? "流程内阶段 id 唯一，阶段进入条件不得重复"
-      : schema === CrmDuplicateQuerySchema ? "名称或至少一个联系方式必填；联系值沿原联系点规范化规则验证" : undefined;
+      : schema === CrmDuplicateQuerySchema ? "名称或至少一个联系方式必填；联系值沿原联系点规范化规则验证"
+      : schema === CrmOutreachControlsInputSchema ? "已启用安静时段的开始与结束分钟不得相同；跨午夜按原CRM时区解释" : undefined;
     if (!rule || schema._def.effect.type !== "refinement") throw new Error("CRM OpenAPI 存在未登记的运行时转换或校验");
     return { ...crmOpenApiSchema(schema.innerType()), "x-crm-runtime-validation": rule };
   }

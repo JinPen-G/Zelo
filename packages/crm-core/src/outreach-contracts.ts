@@ -41,7 +41,7 @@ export const DecideCrmOutreachSchema = CrmOutreachRelationSchema.extend({
 export const CrmOutreachOptionsSchema = z.object({
   customerName: CrmCustomerNameSchema, customerRevision: CrmRevisionSchema,
   points: z.array(z.object({ id: CrmIdSchema, revision: CrmRevisionSchema, value: z.string().min(1).max(254) }).strict()).max(100),
-  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.literal("unavailable")
+  channel: z.literal("email"), mode: z.literal("per_message_review"), delivery: z.enum(["unavailable", "configured"]), dispatchRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmOutreachCursorSchema = z.object({ createdAt: time, id: CrmIdSchema }).strict();
 export const CrmOutreachQuerySchema = CrmOutreachRelationSchema.extend({
@@ -52,10 +52,11 @@ export const CrmOutreachSummarySchema = z.object({
   id: CrmIdSchema, state: CrmOutreachStateSchema, revision: CrmRevisionSchema, subject: z.string().min(1).max(160),
   purpose: CrmContactPurposeSchema, createdAt: time, expiresAt: time
 }).strict();
-export const CrmOutreachPageSchema = z.object({ rows: z.array(CrmOutreachSummarySchema).max(30), next: CrmOutreachCursorSchema.nullable(), delivery: z.literal("unavailable") }).strict();
+export const CrmOutreachPageSchema = z.object({ rows: z.array(CrmOutreachSummarySchema).max(30), next: CrmOutreachCursorSchema.nullable(), delivery: z.enum(["unavailable", "configured"]) }).strict();
 export const CrmOutreachDetailSchema = z.object({
   intent: CrmOutreachIntentSchema, customerName: CrmCustomerNameSchema,
-  eligibility: CrmOutreachReasonSchema, delivery: z.literal("unavailable"), dispatch: z.literal("not_dispatched")
+  eligibility: CrmOutreachReasonSchema, delivery: z.enum(["unavailable", "configured"]),
+  dispatch: z.enum(["not_dispatched", "dispatch_fenced", "accepted", "not_accepted", "unknown"]), dispatchRecordsAvailable: z.boolean().optional()
 }).strict();
 export const CrmOutreachReceiptSchema = CrmOutreachRelationSchema.extend({
   operationId: CrmIdSchema, customerId: CrmIdSchema, intentId: CrmIdSchema, revision: CrmRevisionSchema,

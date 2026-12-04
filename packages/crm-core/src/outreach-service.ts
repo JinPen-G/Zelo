@@ -13,7 +13,7 @@ import { PrepareCrmOutreachSchema, DecideCrmOutreachSchema, CrmOutreachRelationS
 import type { z } from "zod";
 
 export interface CrmOutreachScope { customerId: string; contactId?: string }
-export interface CrmOutreachAccess { tenantId: string; userId: string; revalidate(): Promise<void> }
+export interface CrmOutreachAccess { tenantId: string; userId: string; deliveryRecordsAvailable?: boolean; revalidate(): Promise<void> }
 export interface CrmOutreachRequest {
   principal: CorePrincipal; scope: CrmOutreachScope; action: "read" | "prepare" | "approve" | "cancel";
   purpose: "business" | "original_receipt";
@@ -32,20 +32,35 @@ export interface CrmOutreachStore {
   update(previous: CrmOutreachIntent, value: CrmOutreachIntent): Promise<void>;
   receipt(id: string): Promise<CrmStoredOutreachReceipt | undefined>;
   saveReceipt(value: CrmStoredOutreachReceipt): Promise<void>;
+  assertUndispatched?(id: string): Promise<void>;
+  deliveryState?(id: string): Promise<"not_dispatched" | "dispatch_fenced" | "accepted" | "not_accepted" | "unknown">;
 }
 export interface CrmOutreachExecution { run<T>(request: CrmOutreachRequest, work: (store: CrmOutreachStore, access: CrmOutreachAccess) => Promise<T>): Promise<T> }
 const sameRelation = (left: CrmOutreachScope, right: CrmOutreachScope) => left.customerId === right.customerId && left.contactId === right.contactId;
 
+export async function crmOutreachEligibility(store: CrmOutreachStore, context: CrmOutreachContext, intent: CrmOutreachIntent, now: Date) {
+  if (intent.state === "cancelled") return "cancelled" as const;
+  if (Date.parse(intent.snapshot.expiresAt) <= now.getTime()) return "expired" as const;
+  if (context.customer.archived || context.customer.mergedIntoId || context.customer.revision !== intent.snapshot.customerRevision) return "customer_changed" as const;
+  if (context.contact?.endedAt || context.contact?.revision !== intent.snapshot.contactRevision) return "relationship_changed" as const;
+  const target = await store.point(intent.snapshot.pointId);
+  if (!target || target.point.retiredAt || target.point.mergedIntoId || target.point.revision !== intent.snapshot.pointRevision
+    || target.normalized !== intent.snapshot.recipient || target.destinationKey !== intent.snapshot.destinationKey) return "point_changed" as const;
+  return await store.decision(target, intent.snapshot.purpose) === "allowed" ? "eligible" as const : "contact_not_allowed" as const;
+}
+
 export class CrmOutreachService {
-  constructor(private readonly execution: CrmOutreachExecution, private readonly clock: () => Date = () => new Date(), private readonly id: () => string = randomUUID) {}
+  constructor(private readonly execution: CrmOutreachExecution, private readonly clock: () => Date = () => new Date(), private readonly id: () => string = randomUUID,
+    private readonly channelConfigured: () => boolean = () => false) {}
   options(principal: CorePrincipal, customerId: string, input: unknown) {
     const relation = CrmOutreachRelationSchema.parse(input);
-    return this.run(principal, { customerId, ...relation }, "read", async store => {
+    return this.run(principal, { customerId, ...relation }, "read", async (store, access) => {
       const current = await store.context();
       return CrmOutreachOptionsSchema.parse({ customerName: current.customer.name, customerRevision: current.customer.revision,
         points: (await store.points()).filter(value => !value.point.retiredAt && !value.point.mergedIntoId)
           .map(({ point }) => ({ id: point.id, revision: point.revision, value: point.value })),
-        channel: "email", mode: "per_message_review", delivery: "unavailable" });
+        channel: "email", mode: "per_message_review", delivery: this.channelConfigured() ? "configured" : "unavailable",
+        dispatchRecordsAvailable: Boolean(access.deliveryRecordsAvailable) });
     });
   }
   query(principal: CorePrincipal, customerId: string, input: unknown) {
@@ -55,15 +70,17 @@ export class CrmOutreachService {
       const rows = page.map(value => CrmOutreachSummarySchema.parse({ id: value.id, state: value.state, revision: value.revision,
         subject: value.snapshot.message.subject, purpose: value.snapshot.purpose, createdAt: value.createdAt, expiresAt: value.snapshot.expiresAt }));
       const last = page.at(-1);
-      return CrmOutreachPageSchema.parse({ rows, next: more && last ? { id: last.id, createdAt: last.createdAt } : null, delivery: "unavailable" });
+      return CrmOutreachPageSchema.parse({ rows, next: more && last ? { id: last.id, createdAt: last.createdAt } : null,
+        delivery: this.channelConfigured() ? "configured" : "unavailable" });
     });
   }
   read(principal: CorePrincipal, customerId: string, id: string, input: unknown) {
     const relation = CrmOutreachRelationSchema.parse(input); CrmIdSchema.parse(id);
-    return this.run(principal, { customerId, ...relation }, "read", async store => {
+    return this.run(principal, { customerId, ...relation }, "read", async (store, access) => {
       const current = await store.context(), intent = await this.requireIntent(store, id);
       return CrmOutreachDetailSchema.parse({ intent, customerName: current.customer.name,
-        eligibility: await this.eligibility(store, current, intent), delivery: "unavailable", dispatch: "not_dispatched" });
+        eligibility: await this.eligibility(store, current, intent), delivery: this.channelConfigured() ? "configured" : "unavailable",
+        dispatch: await store.deliveryState?.(intent.id) ?? "not_dispatched", dispatchRecordsAvailable: Boolean(access.deliveryRecordsAvailable) });
     }, "original_receipt");
   }
   prepare(principal: CorePrincipal, customerId: string, input: unknown) {
@@ -102,6 +119,7 @@ export class CrmOutreachService {
         throw new CrmError("state_conflict", "该触达意图已完成原审核或取消，不能重复办理");
       if (action === "approve" && await this.eligibility(store, context, intent) !== "eligible")
         throw new CrmError("state_conflict", "联系资格、客户或有效期已变化，旧内容不能批准");
+      if (action === "cancel") await store.assertUndispatched?.(intent.id);
       const at = this.now().toISOString(), next = CrmOutreachIntentSchema.parse({ ...intent, revision: intent.revision + 1, updatedAt: at,
         ...(action === "approve" ? { state: "approved", approval: { actorId: access.userId, at, contentHash: intent.contentHash, reason: command.reason } }
           : { state: "cancelled", cancellation: { actorId: access.userId, at, reason: command.reason } }) });
@@ -119,14 +137,7 @@ export class CrmOutreachService {
     }, "original_receipt");
   }
   private async eligibility(store: CrmOutreachStore, context: CrmOutreachContext, intent: CrmOutreachIntent) {
-    if (intent.state === "cancelled") return "cancelled";
-    if (Date.parse(intent.snapshot.expiresAt) <= this.now().getTime()) return "expired";
-    if (context.customer.archived || context.customer.mergedIntoId || context.customer.revision !== intent.snapshot.customerRevision) return "customer_changed";
-    if (context.contact?.endedAt || context.contact?.revision !== intent.snapshot.contactRevision) return "relationship_changed";
-    const target = await store.point(intent.snapshot.pointId);
-    if (!target || target.point.retiredAt || target.point.mergedIntoId || target.point.revision !== intent.snapshot.pointRevision
-      || target.normalized !== intent.snapshot.recipient || target.destinationKey !== intent.snapshot.destinationKey) return "point_changed";
-    return await store.decision(target, intent.snapshot.purpose) === "allowed" ? "eligible" : "contact_not_allowed";
+    return crmOutreachEligibility(store, context, intent, this.now());
   }
   private now() { const date = this.clock(); if (!Number.isFinite(date.getTime())) throw new CrmError("state_conflict", "触达记录时钟不可用"); return date; }
   private run<T>(principal: CorePrincipal, input: CrmOutreachScope, action: CrmOutreachRequest["action"], work: (store: CrmOutreachStore, access: CrmOutreachAccess) => Promise<T>, purpose: CrmOutreachRequest["purpose"] = "business") {

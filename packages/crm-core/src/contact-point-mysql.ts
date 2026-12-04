@@ -2,6 +2,7 @@
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmContactRepository } from "./contact-mysql";
+import { MysqlCrmRepository } from "./mysql";
 import { CrmContactPointReceiptSchema, CrmContactPointSchema, type CrmContactPoint, type CrmContactPointQuery,
   type CrmContactPreference } from "./contact-point-contracts";
 import { normalizeCrmContactPoint, sameContactPointRelation, type CrmContactPointExecution, type CrmContactPointRelation,
@@ -119,6 +120,7 @@ export function createMysqlCrmContactPointExecution<Tx extends CoreHostSqlTransa
 }): CrmContactPointExecution {
   return { run(request, work) { return database.$transaction(async tx => {
     const access = await authority.authorize(tx, request);
+    if (request.mutation) await new MysqlCrmRepository(tx, access.tenantId, async () => { throw Error("Contact preference cannot change CRM settings"); }).lockSettings();
     const store = new MysqlCrmContactPointStore(tx, access.tenantId, value => authority.audit(tx, access.tenantId, value), Boolean(access.leadContactPoints));
     const result = await work(store, access);
     await access.revalidate();

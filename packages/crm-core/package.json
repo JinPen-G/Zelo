@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/crm-core",
-  "version": "0.1.42",
+  "version": "0.1.43",
   "private": true,
   "license": "MIT",
   "description": "独立CRM客户、原服务记录与受权跟进",
@@ -8,8 +8,12 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
-      "automation": ["dist/automation.d.ts"],
-      "events": ["dist/events.d.ts"],
+      "automation": [
+        "dist/automation.d.ts"
+      ],
+      "events": [
+        "dist/events.d.ts"
+      ],
       "contracts": [
         "dist/contracts.d.ts"
       ],
@@ -49,8 +53,14 @@
     }
   },
   "exports": {
-    "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },
-    "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
+    "./automation": {
+      "types": "./dist/automation.d.ts",
+      "default": "./dist/automation.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "default": "./dist/events.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

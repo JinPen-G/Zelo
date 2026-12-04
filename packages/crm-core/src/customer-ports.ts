@@ -18,6 +18,7 @@ export interface CrmCustomerAccess extends CrmAccess {
   readonly customerMergesAvailable?: boolean;
   readonly customerArchivesAvailable?: boolean;
   readonly outreachIntentsAvailable?: boolean;
+  readonly outreachDeliveryAvailable?: boolean;
   readonly archiveTenant?: boolean;
 }
 export interface CrmStoredCustomerReceipt extends CrmCustomerReceipt { tenantId: string; actorId: string; fingerprint: string }
