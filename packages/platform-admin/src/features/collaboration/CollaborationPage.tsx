@@ -309,7 +309,7 @@ function Overview() {
   const source = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "mapping-source-run", sourceId],
     queryFn: ({ signal }) => api.detail(sourceId!, signal), enabled: view === "mappings" && validSource.success, refetchOnWindowFocus: false });
   const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "runs", cursor], queryFn: ({ signal }) => api.runs(cursor, signal), enabled: view === "runs" });
-  return <><Tabs activeKey={view} onChange={next => navigate(`${COLLABORATION_PAGE_PATH}?view=${next}`)} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("显式关联", "Mappings") }]} />
+  return <><Tabs activationMode="manual" activeKey={view} onChange={next => navigate(`${COLLABORATION_PAGE_PATH}?view=${next}`)} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("显式关联", "Mappings") }]} />
     {view === "mappings" ? sourceId ? !validSource.success ? <Alert type="error" title={text("协作编号无效，请从协作列表重新进入。", "Invalid collaboration reference. Reopen it from the list.")} />
       : <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch()}>{source.data && <>
         <Button onClick={() => navigate(`${COLLABORATION_PAGE_PATH}/runs/${encodeURIComponent(source.data.run.id)}`)}>{text("返回来源协作", "Back to source collaboration")}</Button>
