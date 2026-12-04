@@ -109,12 +109,12 @@ type InboxLease = WriteLease & { tenantId: string; userId: string; opportunity: 
 
 export function createMysqlCrmTaskReminderInbox<Tx extends CoreHostSqlTransaction>(input: {
   database: CoreHostSqlClient<Tx>; workerConfigured: boolean;
-  authorize(tx: Tx, principal: CorePrincipal): Promise<InboxLease>;
+  authorize(tx: Tx, principal: CorePrincipal, kind: "pending" | "reminders"): Promise<InboxLease>;
 }) {
-  const run = <T>(principal: CorePrincipal, work: (tx: Tx, lease: InboxLease) => Promise<T>) => {
+  const run = <T>(principal: CorePrincipal, work: (tx: Tx, lease: InboxLease) => Promise<T>, kind: "pending" | "reminders" = "reminders") => {
     if (principal.audience !== "operator") throw new CrmError("denied", "提醒只接受租户后台身份");
     return input.database.$transaction(async tx => {
-      const lease = await input.authorize(tx, principal);
+      const lease = await input.authorize(tx, principal, kind);
       if (lease.tenantId !== principal.tenantId || lease.userId !== principal.subjectId)
         throw new CrmError("denied", "提醒当前主体不一致");
       const result = await work(tx, lease);
@@ -192,7 +192,7 @@ export function createMysqlCrmTaskReminderInbox<Tx extends CoreHostSqlTransactio
         const rows = checked.slice(0, limit), last = rows.at(-1);
         return CrmPendingTaskPageSchema.parse({ rows, asOf: new Date().toISOString(),
           next: checked.length > limit && last ? { dueAt: last.dueAt, kind: last.kind, parentId: last.parentId, taskId: last.taskId } : undefined });
-      });
+      }, "pending");
     },
     scheduleContext(principal: CorePrincipal) {
       return run(principal, async (tx, lease) => {

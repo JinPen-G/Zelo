@@ -35,6 +35,7 @@ export interface CrmCustomerExecutionRequest {
   opportunityTaskPlan?: boolean;
   taskProcess?: boolean;
   customerHistory?: boolean;
+  pendingTaskInbox?: boolean;
   taskReminderInbox?: boolean;
   activityAttachment?: boolean;
   customerHandoff?: boolean;
