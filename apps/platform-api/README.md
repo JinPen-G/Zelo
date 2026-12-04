@@ -1,5 +1,7 @@
 # 独立公共 API 宿主
 
+已有公共租户账号的客户身份可沿 [client-main](src/client-main.ts) 显式选择：构建后运行 `npm run start:client -w @rental-os/platform-api`，或在受信宿主贡献中登记 `clientIdentity`。使用原数据库和请求生命周期，默认 `start` 不开放客户 HTTP；不自动建号、授 Core 或迁移。实际账户范围、五项 HTTP、客户业务准入及未接浏览器端口见[公共客户身份](../../packages/platform-server/src/modules/client-auth/README.md)。
+
 首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前公共数据版本、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；部署前按所选提交读取，不手填文档中的历史计数。
 
 当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261129040000_public_external_integrations/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据 `0.2.14` / SDK `0.2.15`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
