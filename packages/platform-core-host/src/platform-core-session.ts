@@ -29,7 +29,7 @@ export function composePlatformCoreSessionReader<Tx extends PlatformCoreTransact
     throw new Error("Core 会话权限投影必须属于已登记的 Core 并提供真实读取器");
   const projectedCoreId = projection?.coreId, project = projection?.project.bind(projection);
   return () => input.database.$transaction(async (transaction: Tx) => {
-    const actor = principals.current(), lease = await principals.lock(transaction, actor, actor.tenantId);
+    const actor = principals.current(), lease = await principals.lockRead(transaction, actor);
     const user = lease.user;
     const readProjection = async (currentUser: SystemUserRow) => {
       if (!project) return undefined;
@@ -51,10 +51,10 @@ export function composePlatformCoreSessionReader<Tx extends PlatformCoreTransact
     if (registered.size) {
       const grants = await transaction.$queryRaw<AccessRow[]>`
         SELECT core_id AS coreId, state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-        WHERE tenant_id = ${actor.tenantId} AND state = 'enabled' ORDER BY core_id FOR UPDATE`;
+        WHERE tenant_id = ${actor.tenantId} AND state = 'enabled' ORDER BY core_id LOCK IN SHARE MODE`;
       const assignments = await transaction.$queryRaw<AccessRow[]>`
         SELECT core_id AS coreId, state, revision, operation_id AS operationId FROM platform_member_core_assignments
-        WHERE tenant_id = ${actor.tenantId} AND user_id = ${actor.subjectId} ORDER BY core_id FOR UPDATE`;
+        WHERE tenant_id = ${actor.tenantId} AND user_id = ${actor.subjectId} ORDER BY core_id LOCK IN SHARE MODE`;
       const byCore = new Map(assignments.map(row => [row.coreId, row]));
       for (const row of grants) {
         const registration = registered.get(row.coreId);

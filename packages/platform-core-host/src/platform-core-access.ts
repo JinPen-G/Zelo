@@ -20,11 +20,23 @@ export class PlatformCoreAccess<Tx extends PlatformCoreTransaction> {
     private readonly memberRead?: "mysql_with_tenant_lock") {}
 
   async requireMember(transaction: Tx, user: SystemUserRow, coreId: string): Promise<void> {
+    return this.requireCurrentMember(transaction, user, coreId, false);
+  }
+
+  /** 只供原主体共享锁内的纯读取；同样阻止授权/分配被改写，不参与后续业务写事务。 */
+  async requireMemberRead(transaction: Tx, user: SystemUserRow, coreId: string): Promise<void> {
+    return this.requireCurrentMember(transaction, user, coreId, true);
+  }
+
+  private async requireCurrentMember(transaction: Tx, user: SystemUserRow, coreId: string, shared: boolean): Promise<void> {
     type Row = { state: string; revision: bigint | number; operationId: string };
     type MemberRow = { memberId: string | null; memberState: string | null;
       memberRevision: bigint | number | null; memberOperationId: string | null };
     let grants: Row[], members: MemberRow[] | undefined;
-    if (this.memberRead !== undefined) {
+    if (shared) grants = await transaction.$queryRaw<Row[]>`
+      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
+      WHERE tenant_id = ${user.tenantId} AND core_id = ${coreId} LOCK IN SHARE MODE`;
+    else if (this.memberRead !== undefined) {
       if (this.memberRead !== "mysql_with_tenant_lock" || !transaction || "$transaction" in transaction)
         throw new ForbiddenException("Core联合读取需要原MySQL事务及已持有的租户父锁");
       // LIMIT阻止grant派生表被合并；成员LATERAL依赖其锁后结果，不能由const表优化提前读取。
@@ -49,7 +61,10 @@ export class PlatformCoreAccess<Tx extends PlatformCoreTransaction> {
     if (!grants[0]) throw new ForbiddenException("租户尚未获得该Core使用权");
     const grant = TenantCoreGrantSchema.parse({ ...grants[0], revision: Number(grants[0].revision), tenantId: user.tenantId, coreId });
     if (grant.state !== "enabled") throw new ForbiddenException("该Core的租户授权已停用");
-    const assignments = members === undefined ? await transaction.$queryRaw<Row[]>`
+    const assignments = shared ? await transaction.$queryRaw<Row[]>`
+      SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
+      WHERE tenant_id = ${user.tenantId} AND core_id = ${coreId} AND user_id = ${user.id} LOCK IN SHARE MODE`
+      : members === undefined ? await transaction.$queryRaw<Row[]>`
       SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
       WHERE tenant_id = ${user.tenantId} AND core_id = ${coreId} AND user_id = ${user.id} FOR UPDATE`
       : members.flatMap(row => {

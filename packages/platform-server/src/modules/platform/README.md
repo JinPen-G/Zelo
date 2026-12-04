@@ -24,6 +24,8 @@
 
 同一宿主还可向 `PlatformPrincipalAuthority` 第三个构造参数显式供给 `read` 参加者，委托原仓储的 `readCurrentIdentityInMysqlTransaction(native, input)`。每次原 `lease.revalidate()` 都在该 Native 以参数化 JOIN 重读当前 session 和上述完整身份，绑定原 sessionId、userId、tenant、audience、workspace、撤销状态与到期条件。只返回实际所需会话字段和同一 `toUserRow`，不读取 refreshTokenHash/passwordHash。原主体锁序、token 前后时钟检查及会话末次到期复验保持；活跃会话缺有效账号仍拒绝，新路径失败不回退。省略该构造参加者时继续原 session→user 两次读取，不能仅凭对象存在同名方法选择新路径。
 
+Core 目录、范围与 HTTP 粗准入的纯读取可显式调用 `PlatformPrincipalAuthority.lockRead(transaction, actor)`：同租户的 Tenant、User、原会话、角色及权限按原顺序取得共享行锁，当前会话读取、返回复验与到期检查相同。共享锁允许这些读取并发，撤权、刷新、停用及其他需要排他锁的写入仍等待事务结束；不是无锁快照或授权缓存。该入口只用于完整只读事务，不支持目标成员管理、跨租户管理，也不得在取得共享锁后升级为业务写入或跨外部回调持锁。原 `lock` 管理路径保持排他锁。[MySQL 锁定读语义](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking-reads.html)
+
 联合读取的成员关系按同一参数化 userId 分别取 `UserRole` 和旧 `roleId`，避免两分支重复展开 session、租户与组织关联。它们只能经外层已核原 session 和活跃账号连接返回；账号不可用时不泄漏角色，原顺序、完整关系和缺行拒绝不变。此调整不复用上一轮身份查询的结果。
 
 两个显式 MySQL 读口在旧 `roleId` 已有同一 `(userId, roleId)` 分配时，通过参数化 `NOT EXISTS` 省去该旧角色的重复展开，采用原先就排在首位的 `UserRole` 及完整权限。不同的旧角色和仅有旧角色仍照常返回，停用角色仍交原映射决定展示与权限；不按角色状态或权限条数过滤，不改变每次当前身份和会话复验。
