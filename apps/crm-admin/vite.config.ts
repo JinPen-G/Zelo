@@ -78,7 +78,7 @@ export default defineConfig(({ mode, command }) => {
       "@rental-os/platform-contracts/service-identities", "@rental-os/platform-contracts/federation",
       "@rental-os/platform-contracts/external-webhooks", "@rental-os/platform-contracts/connectors",
       "@rental-os/platform-contracts/rich-text", "@rental-os/platform-contracts/subscription"
-    ].filter(name => !source?.names.includes(name)), exclude: source?.names },
+    ].filter(name => !source?.names.includes(name)) },
     server: { host: "127.0.0.1", port, fs: source ? { allow: [workspaceRoot] } : undefined,
       proxy: { "/api": { target: apiProxyTarget(env), changeOrigin: true } } }
   };
