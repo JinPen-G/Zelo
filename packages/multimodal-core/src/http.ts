@@ -9,6 +9,7 @@ import { MULTIMODAL_TRANSPORT_HTTP } from "./transport-resources/http";
 import { MULTIMODAL_BILLING_HTTP } from "./billing/http";
 import { MULTIMODAL_RESOURCE_SAFETY_HTTP } from "./resource-safety/http";
 import { MULTIMODAL_COMMUNICATION_HTTP } from "./communications/http";
+import { MULTIMODAL_BENEFITS_HTTP } from "./benefits/http";
 const params = z.object({ enterpriseId: Id }).strict();
 const business = { purpose: "business", startsNewBusiness: false } as const;
 const operationParams = z.object({ operationId: Id }).strict();
@@ -48,8 +49,8 @@ const enterpriseHttp: EnterpriseHttp = {
     summary: "按当前公共授权办理企业成员角色及撤销，保留历史", params, body: SetEnterpriseMember, response: ReceiptSchema }
 } as const;
 // 用原模块类型保留schema输入/输出；避免声明生成重复展开整棵业务schema而超过编译器上限。
-export const MULTIMODAL_HTTP: EnterpriseHttp & typeof MULTIMODAL_DIRECTORY_HTTP & typeof MULTIMODAL_TRANSPORT_HTTP & typeof MULTIMODAL_BILLING_HTTP & typeof MULTIMODAL_RESOURCE_SAFETY_HTTP & typeof MULTIMODAL_COMMUNICATION_HTTP = {
-  ...enterpriseHttp, ...MULTIMODAL_DIRECTORY_HTTP, ...MULTIMODAL_TRANSPORT_HTTP, ...MULTIMODAL_BILLING_HTTP, ...MULTIMODAL_RESOURCE_SAFETY_HTTP, ...MULTIMODAL_COMMUNICATION_HTTP
+export const MULTIMODAL_HTTP: EnterpriseHttp & typeof MULTIMODAL_DIRECTORY_HTTP & typeof MULTIMODAL_TRANSPORT_HTTP & typeof MULTIMODAL_BILLING_HTTP & typeof MULTIMODAL_RESOURCE_SAFETY_HTTP & typeof MULTIMODAL_COMMUNICATION_HTTP & typeof MULTIMODAL_BENEFITS_HTTP = {
+  ...enterpriseHttp, ...MULTIMODAL_DIRECTORY_HTTP, ...MULTIMODAL_TRANSPORT_HTTP, ...MULTIMODAL_BILLING_HTTP, ...MULTIMODAL_RESOURCE_SAFETY_HTTP, ...MULTIMODAL_COMMUNICATION_HTTP, ...MULTIMODAL_BENEFITS_HTTP
 };
 /** HTTP登记与OpenAPI共用规范操作名，避免不同命名使真实宿主拒绝固定包。 */
 export const multimodalHttpRouteId = (id: string) => id.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);

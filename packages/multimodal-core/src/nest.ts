@@ -162,6 +162,34 @@ export class MultimodalController {
   publishBillingRule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.publishBillingRule.params.parse(params); return this.service.billing.changeRuleState(who, p.enterpriseId, p.recordId, body); }); }
   @Post(HTTP.calculateBilling.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   calculateBilling(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.billing.calculate(who, HTTP.calculateBilling.params.parse(params).enterpriseId, body)); }
+  @Get(HTTP.benefitRules.path) @Header("Cache-Control", "no-store")
+  benefitRules(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.benefits.rules(who, HTTP.benefitRules.params.parse(params).enterpriseId, this.paging(query))); }
+  @Get(HTTP.benefitRule.path) @Header("Cache-Control", "no-store")
+  benefitRule(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.benefitRule.params.parse(params); return this.service.benefits.getRule(who, p.enterpriseId, p.recordId); }); }
+  @Post(HTTP.saveBenefitRule.path) @HttpCode(200)
+  saveBenefitRule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.saveRule(who, HTTP.saveBenefitRule.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.changeBenefitRule.path) @HttpCode(200)
+  changeBenefitRule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.changeBenefitRule.params.parse(params); return this.service.benefits.changeRule(who, p.enterpriseId, p.recordId, body); }); }
+  @Get(HTTP.benefitCoupons.path) @Header("Cache-Control", "no-store")
+  benefitCoupons(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.benefits.coupons(who, HTTP.benefitCoupons.params.parse(params).enterpriseId, this.paging(query))); }
+  @Get(HTTP.benefitReservation.path) @Header("Cache-Control", "no-store")
+  benefitReservation(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.benefitReservation.params.parse(params); return this.service.benefits.reservation(who, p.enterpriseId, p.recordId); }); }
+  @Post(HTTP.issueBenefitCoupon.path) @HttpCode(200)
+  issueBenefitCoupon(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.issueCoupon(who, HTTP.issueBenefitCoupon.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.revokeBenefitCoupon.path) @HttpCode(200)
+  revokeBenefitCoupon(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.revokeBenefitCoupon.params.parse(params); return this.service.benefits.revokeCoupon(who, p.enterpriseId, p.recordId, body); }); }
+  @Get(HTTP.benefitPointsLedger.path) @Header("Cache-Control", "no-store")
+  benefitPointsLedger(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.benefits.ledger(who, HTTP.benefitPointsLedger.params.parse(params).enterpriseId, this.paging(query))); }
+  @Get(HTTP.benefitRewards.path) @Header("Cache-Control", "no-store")
+  benefitRewards(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.benefits.rewards(who, HTTP.benefitRewards.params.parse(params).enterpriseId, this.paging(query))); }
+  @Post(HTTP.awardBenefitSuggestion.path) @HttpCode(200)
+  awardBenefitSuggestion(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.awardSuggestion(who, HTTP.awardBenefitSuggestion.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.revokeBenefitReward.path) @HttpCode(200)
+  revokeBenefitReward(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.revokeBenefitReward.params.parse(params); return this.service.benefits.revokeReward(who, p.enterpriseId, p.recordId, body); }); }
+  @Post(HTTP.expireBenefits.path) @HttpCode(200)
+  expireBenefits(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.expire(who, HTTP.expireBenefits.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.previewBenefits.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  previewBenefits(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.preview(who, HTTP.previewBenefits.params.parse(params).enterpriseId, body)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

@@ -39,6 +39,12 @@
 
 客户受众、文件ACL、指定受理人、订单事件、发布通知及周期报告仍需接其正式来源；缺源拒绝，不把operator冒充客户。短信、邮件、App推送保持`not_connected`，电话只登记实际联系记录。服务动作尚未被发布成Agent工具，批准投递仍需原批准合同与同事务消费。
 
+## 企业券与积分
+
+[权益服务](src/benefits/service.ts)提供券与积分规则版本、发行预算和限领、原券撤回、建议奖励及到期登记；[事务参加者](src/benefits/transactions.ts)供原报价占用、接受核销和取消返还，不能作为独立HTTP绕过原成交事实。金额沿计费定点工具，积分单独计数，不形成跨企业钱包。[公共页面](admin/benefits/index.tsx)提供规则、券、奖励、积分流水和原分摊详情。
+
+[领域来源](src/business-sources.ts)从同一事务的当前运输发布版本判断适用线路，从客服原采纳／撤销结果提供最少奖励依据。没有真实客户成员和明确采纳结果不能发奖；政府读取不能代企业发行。报价、取消、客户本人入口及真实持久流程仍待集成，缺源拒绝；原操作结果沿唯一操作账的`benefits_result`，不新建权益操作账。
+
 ## 客户、承运商、资格与账户
 
 [目录页面](admin/directory.tsx)从当前可见企业进入客户／承运商列表、详情及[办理表单](admin/directory-form.tsx)。目录写入要求原公共业务权限及当前企业管理员或业务成员；账户资料只向具备原账户权限的管理员／财务成员开放。独立政府监管权限支持读取，政府开通权限不自动开放目录和资金字段。
@@ -52,6 +58,8 @@
 ## 数据和标准包
 
 [初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)、[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)、[安全维护迁移](migrations/007-resource-safety.sql)及[消息客服迁移](migrations/008-communications.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。数据版本为 `0.1.7`；008追加客服当前／版本／记录、订阅和收件关系五表及唯一操作结果列，保留007公共安全结果约束。006将运输表的租户标识对齐公共191位不透明ID；前序SQL原文不改。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费、安全、客服、收件关系和原操作历史同样参与移除阻断。
+
+[009权益迁移](migrations/009-benefits.sql)在前述链后追加七张企业权益表及原操作结果列，当前数据版本为`0.1.8`；公共结果不能带企业权益结果，前序SQL保持原字节。移除观察同时保留券、积分与奖励历史。
 
 Node 22.12～24、底座 `0.3.x`、Core 协议 `0.1.1` 是本候选声明范围；npm 工作区包元数据版本与协议版本不同。编译使用工作区锁定依赖，不复制其他树生成物。
 

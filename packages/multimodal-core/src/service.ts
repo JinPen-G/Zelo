@@ -17,6 +17,10 @@ import type { ResourceSafetyRepository, StoredSafetyReceipt } from "./resource-s
 import { MultimodalCommunicationService } from "./communications/service";
 import type { CommunicationPermission } from "./communications/contracts";
 import type { CommunicationRepository, CommunicationSources, StoredCommunicationReceipt } from "./communications/ports";
+import { MultimodalBenefitsService } from "./benefits/service";
+import type { BenefitsPermission } from "./benefits/contracts";
+import type { BenefitsRepository } from "./benefits/ports";
+import { createMultimodalBenefitSources } from "./business-sources";
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
@@ -54,6 +58,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   transportResources: TransportResourcesRepository;
   resourceSafety: ResourceSafetyRepository;
   communications: CommunicationRepository;
+  benefits: BenefitsRepository;
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess {
@@ -61,6 +66,7 @@ export interface MultimodalAccess extends EnterpriseAccess {
   transportPermissions: readonly TransportPermission[];
   resourceSafetyPermissions: readonly ResourceSafetyPermission[];
   communicationPermissions: readonly CommunicationPermission[];
+  benefitsPermissions: readonly BenefitsPermission[];
 }
 export interface MultimodalExecution {
   run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
@@ -72,12 +78,14 @@ export class MultimodalService {
   readonly transportResources: MultimodalTransportResourcesService;
   readonly resourceSafety: MultimodalResourceSafetyService;
   readonly communications: MultimodalCommunicationService;
+  readonly benefits: MultimodalBenefitsService;
   constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}) {
     this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
     this.communications = new MultimodalCommunicationService(execution, communicationSources, clock);
+    this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(), clock);
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
@@ -108,12 +116,13 @@ export class MultimodalService {
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
         return { status: "recorded", receipt } as const;
       }
-      if (!previous.billing && !access.enterpriseRead) throw new MultimodalError("denied", "缺少当前企业资料读取权限");
+      if (!previous.billing && !previous.benefits && !access.enterpriseRead) throw new MultimodalError("denied", "缺少当前企业资料读取权限");
       await this.visible(store, await store.find(previous.enterprise.id), access);
       if (previous.enterprise.tenantId !== access.tenantId) throw new MultimodalError("denied", "原收据范围不符");
       if (previous.member) await this.requireMemberRead(store, previous.enterprise, access);
       await this.directory.assertReceipt(store, access, previous);
       await this.billing.assertReceipt(store, access, previous);
+      await this.benefits.assertReceipt(store, access, previous, principal.audience);
       const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
       return { status: "recorded", receipt } as const;
     });

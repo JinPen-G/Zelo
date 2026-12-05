@@ -23,6 +23,8 @@ import { safetyAuditProjection } from "./resource-safety/ports";
 import { COMMUNICATION_PERMISSIONS } from "./communications/contracts";
 import { communicationAuditProjection } from "./communications/ports";
 import { createMultimodalCommunicationPlatform } from "./communications/platform";
+import { BENEFITS_PERMISSIONS } from "./benefits/contracts";
+import { benefitsAuditProjection } from "./benefits/receipts";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 export { combineMultimodalAutomation } from "./communications/platform";
 
@@ -39,6 +41,7 @@ function projectUser(user: SystemUserRow): MultimodalAccess {
     billingPermissions: BILLING_PERMISSIONS.filter(permission => permitted(user, permission)),
     resourceSafetyPermissions: RESOURCE_SAFETY_PERMISSIONS.filter(permission => permitted(user, permission)),
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => permitted(user, permission)),
+    benefitsPermissions: BENEFITS_PERMISSIONS.filter(permission => permitted(user, permission)),
     enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
 }
 function requireTenantScope(user: SystemUserRow) {
@@ -65,12 +68,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
         const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:"),
-          communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:");
+          communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:");
         if (!permitted(user, request.permission)
           || transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
           || safety && !permitted(user, "resource-safety:read")
           || communication && !permitted(user, request.permission.startsWith("messages:") ? "messages:read" : "support:read")
-          || !transport && !billing && !safety && !communication && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
+          || benefits && !permitted(user, "benefits:read")
+          || !transport && !billing && !safety && !communication && !benefits && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -112,6 +116,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if ("communications" in receipt) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if ("safety" in receipt) return input.audit.recordCoreBusinessReceipt(tx, safetyAuditProjection(receipt));
       if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
+      const benefit = benefitsAuditProjection(receipt);
+      if (benefit) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
+        userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...benefit });
       const billing = billingAuditProjection(receipt);
       if (billing) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
         tenantId: receipt.enterprise.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
