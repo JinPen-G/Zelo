@@ -1,12 +1,10 @@
 /** 实际账务原收据扩展；只使用multimodal_operations，不增加支付执行器或独立操作账。 */
-import { z } from "zod";
-import { EnterpriseSchema, Id, MultimodalError } from "../contracts";
+import { MultimodalError } from "../contracts";
 import { SettlementResultSchema } from "./contracts";
 import type { SettlementStoredReceipt } from "./ports";
 import { assertBillingSnapshotScope } from "../billing/receipts";
 import { assertPaymentTotal } from "./payment-orders/rules";
-export const SettlementReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, settlement: SettlementResultSchema }).strict();
-export type SettlementReceipt = z.infer<typeof SettlementReceiptSchema>;
+export { SettlementReceiptSchema, type SettlementReceipt } from "./receipt-contracts";
 export function decodeSettlementResult(raw: unknown, tenantId: string, enterpriseId: string) {
   if (raw === null || raw === undefined) return;
   const result = SettlementResultSchema.parse(raw), records = result.kind === "allocation" ? result.values : [result.value];

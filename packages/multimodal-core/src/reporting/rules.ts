@@ -6,6 +6,7 @@ import { PeriodCategory, ReportCapacitySummary, ReportPerformanceSummary, type C
   type PerformancePolicy, type ReportQuery, type ReportReference, type ReportRow, type ReportWindow } from "./contracts";
 import { uniqueFirstReceipts, uniqueOperationalEvents } from "./granularity";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
+export { businessWeekWindow } from "./time-window";
 export const reportingConflict = settlementConflict;
 export const signedCents = (value: string) => { if (!/^-?(0|[1-9]\d{0,23})\.\d{2}$/.test(value)) reportingConflict("财务金额精度无效"); return BigInt(value.replace(".", "")); };
 export const inside = (at: string | null, window: ReportWindow) => at !== null && Date.parse(at) >= Date.parse(window.from) && Date.parse(at) < Date.parse(window.until);
@@ -16,15 +17,6 @@ export const percent = (numerator: bigint, denominator: bigint) => denominator <
 export function validateWindow(window: ReportWindow) {
   if (Date.parse(window.from) >= Date.parse(window.until)) reportingConflict("统计起止时间须为非空半开区间");
   try { new Intl.DateTimeFormat("en-US", { timeZone: window.timeZone }).format(new Date(window.from)); } catch { reportingConflict("业务时区无效"); }
-}
-export function businessWeekWindow(now: Date, timeZone: string): ReportWindow {
-  const formatter = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-  const parts = (date: Date) => Object.fromEntries(formatter.formatToParts(date).filter(item => item.type !== "literal").map(item => [item.type, Number(item.value)]));
-  const current = parts(now), day = new Date(Date.UTC(current.year, current.month - 1, current.day)), weekday = day.getUTCDay();
-  day.setUTCDate(day.getUTCDate() - (weekday + 6) % 7);
-  const midnight = day.getTime(); let timestamp = midnight;
-  for (let attempt = 0; attempt < 4; attempt++) { const local = parts(new Date(timestamp)); const wall = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second); timestamp += midnight - wall; }
-  return { from: new Date(timestamp).toISOString(), until: now.toISOString(), timeZone };
 }
 export function validateQuery(query: ReportQuery, now: Date) {
   validateWindow(query);

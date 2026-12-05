@@ -3,7 +3,7 @@ import { z } from "zod";
 import { EnterpriseSchema, Id, MultimodalError } from "../contracts";
 import { InvoiceResultSchema, type InvoiceBook, type InvoiceMatch, type InvoiceRequest } from "./contracts";
 import type { InvoiceStoredReceipt } from "./ports";
-import { assertVerifiedInvoiceBasis } from "./basis";
+import { assertVerifiedInvoiceBasis } from "./basis-scope";
 export const InvoiceReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, invoice: InvoiceResultSchema }).strict();
 export function decodeInvoiceResult(raw: unknown, tenantId: string, enterpriseId: string) {
   if (raw === null || raw === undefined) return;

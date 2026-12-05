@@ -5,10 +5,12 @@ import { MultimodalError } from "../contracts";
 import { BillingDecimal } from "../billing/contracts";
 import { chargeAmounts } from "../settlements/ledger";
 import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisSchema, InvoiceId, VerifiedInvoiceBasisSchema,
-  type InvoiceBasis, type VerifiedInvoiceBasis } from "./contracts";
+  type InvoiceBasis } from "./contracts";
 import type { InvoiceContextRunner } from "./context";
 import type { InvoiceAccess, InvoiceStore } from "./ports";
 import { invoiceConflict, validateInvoiceAmounts, withinInvoiceAmounts } from "./ledger";
+import { assertVerifiedInvoiceBasis } from "./basis-scope";
+export { assertVerifiedInvoiceBasis } from "./basis-scope";
 
 async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, chargeId: string) {
   InvoiceId.parse(enterpriseId); InvoiceId.parse(chargeId);
@@ -25,11 +27,6 @@ async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: 
   const tax = snapshot ? { category: snapshot.tax.taxCategory, treatment: snapshot.tax.treatment, rate: snapshot.tax.rate, rounding: snapshot.tax.rounding } : null;
   const sourceFingerprint = createHash("sha256").update(JSON.stringify({ charge, adjustments: [...adjustments].sort((a, b) => a.id.localeCompare(b.id)), seller, buyer })).digest("hex");
   return { charge, enterprise, seller, buyer, amounts, tax, sellerTaxpayerIdentity: snapshot?.tax.taxpayerIdentity ?? null, sourceFingerprint };
-}
-export function assertVerifiedInvoiceBasis(value: VerifiedInvoiceBasis, tenantId: string, enterpriseId: string, chargeId: string) {
-  if (value.tenantId !== tenantId || value.enterpriseId !== enterpriseId || value.chargeId !== chargeId || value.basis.tenantId !== tenantId
-    || value.basis.enterpriseId !== enterpriseId || value.basis.chargeId !== chargeId || value.basis.sourceVersion !== value.id || value.revision !== 1)
-    throw new MultimodalError("denied", "原开票依据版本范围不符");
 }
 async function latestBasis(store: InvoiceStore, tenantId: string, enterpriseId: string, chargeId: string) {
   const records = await store.invoices.verifiedBases(enterpriseId, chargeId);

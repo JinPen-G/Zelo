@@ -6,7 +6,7 @@ import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, 
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { ReportOutputSchema, ReportQuery } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
-import { businessWeekWindow } from "../../src/reporting/rules";
+import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { ReportingOutput } from "./view";
 import { destination, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";

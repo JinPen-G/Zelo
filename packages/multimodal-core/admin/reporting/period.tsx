@@ -5,7 +5,7 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FileUpload, FormSection } from "@rental-os/platform-admin/ui";
 import { PeriodDataSchema, PeriodFields, PeriodItem, SavePeriodData, type PeriodData } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
-import { businessWeekWindow } from "../../src/reporting/rules";
+import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { destination, options, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
 export function PeriodPage({ context }: { context?: ReportingAdminContext }) { const { params } = useReportingNavigation(); return <PeriodForm key={`${params.enterpriseId}:${params.recordId}`} context={context} />; }

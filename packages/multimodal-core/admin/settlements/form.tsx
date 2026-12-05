@@ -5,7 +5,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
 import { ChargeDetailSchema, MoneyMovementFields, MovementDetailSchema, ReconciliationDraftFields, ReconciliationDraftView, RefundFields, RefundSchema, StatementFields, StatementSchema } from "../../src/settlements/contracts";
-import { SettlementReceiptSchema } from "../../src/settlements/receipts";
+import { SettlementReceiptSchema } from "../../src/settlements/receipt-contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { destination, directionLabels, options, permit, SettlementDirectorySelect, settlementPath, useSettlementNavigation } from "./shared";
 import { settlementForms, type SettlementFormKind } from "./form-definition";
