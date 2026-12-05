@@ -10,7 +10,8 @@ import { NativeContextSwitcher, type ShellContextGroup } from "./components/anim
 import { WorkspaceBreadcrumbCurrent } from "./components/workspace/WorkspaceHeader";
 import { WorkspacePanel, WorkspacePanelToggle } from "./components/workspace/WorkspacePanel";
 import { Empty } from "./components/ui/Empty";
-import { Button, Tabs, useFeedback } from "./components/ui";
+import { AnimatedIcon, useFeedback } from "./components/ui";
+import { SidebarMenu, SidebarMenuItem, SidebarMenuButton } from "./components/animate-sidebar/runtime/sidebar";
 import { RightOutlined } from "./components/ui/icons";
 import { HeaderNotifications, type ShellNotifications } from "./features/notifications/HeaderNotifications";
 import { RestProvider } from "./features/rest/RestProvider";
@@ -43,7 +44,7 @@ const noPages: ReadonlyMap<string, CoreRegisteredPage<CoreRouteComponent>> = new
 
 /** 可信宿主接回原 Agent/Copilot 呈现；插槽不改变菜单、路由或接口的授权集合。 */
 export type PlatformShellLayout = Pick<ComponentProps<typeof BusinessShell>,
-  "navigation" | "sidebarExtra" | "headerContext" | "headerClassName" | "headerPanelControl" | "contentClassName" | "wrapContent">;
+  "navigation" | "sidebarExtra" | "sidebarFooter" | "headerContext" | "headerClassName" | "headerPanelControl" | "contentClassName" | "wrapContent">;
 
 export interface PlatformShellProps {
   children: ReactNode;
@@ -59,7 +60,7 @@ export interface PlatformShellProps {
   notificationDetails?: (id: string) => ReactNode;
   panel?: ReactNode;
   layout?: Partial<PlatformShellLayout>;
-  /** 只有实际装配公共工作中心的宿主才展示双模式；普通底座走明确的安装说明。 */
+  /** 实际装配公共工作中心时提供工作台与业务管理入口。 */
   agentAvailable?: boolean;
   /** 受控宿主仅调整已获权菜单的呈现与排序，业务访问仍由原路由/API核验。 */
   mapNavigation?: (sections: ShellNavigationSection[]) => ShellNavigationSection[];
@@ -79,10 +80,11 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const runtime = useAdminRuntime(), { toast } = useFeedback();
   const t = (value: string) => locale === "en-US" ? shellMessages[value as keyof typeof shellMessages] ?? translate(value) : value;
   const location = useLocation(), navigate = useNavigate();
+  const epoch = runtime.currentSessionEpoch();
   const agent = agentAvailable && !session.user?.isSaasAdmin && location.pathname === "/agent";
-  const lastAdmin = useRef("/"), lastAgent = useRef("/agent");
-  if (agent) lastAgent.current = location.pathname + location.search;
-  else if (location.pathname !== "/agent") lastAdmin.current = location.pathname + location.search + location.hash;
+  const lastAdmin = useRef("/work"), lastAgent = useRef("/agent");
+  if (agent) lastAgent.current = location.pathname + location.search + location.hash;
+  else if (location.pathname !== "/agent" && location.pathname !== "/") lastAdmin.current = location.pathname + location.search + location.hash;
   const brandIcon = useAdminBrandIcon();
   const [panelOpen, setPanelOpen] = useState(false);
   const closePanel = useCallback(() => setPanelOpen(false), []);
@@ -156,8 +158,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const returnToAdmin = () => {
     const path = lastAdmin.current.split(/[?#]/u)[0];
     // 只回到当前仍有菜单准入的原页面；已撤权的页面不从旧定位恢复。
-    return path === "/" || sections.some(section => section.routes.some(route => path === route.path || path.startsWith(route.path + "/")))
-      ? lastAdmin.current : sections[0]?.routes[0]?.path ?? "/";
+    return path !== "/" && sections.some(section => section.routes.some(route => path === route.path || path.startsWith(route.path + "/")))
+      ? lastAdmin.current : sections.flatMap(section => section.routes).find(route => route.path !== "/")?.path ?? "/work";
   };
   const coreSwitch = (coreId: string) => {
     const available = entries.filter(entry => entry.coreId === coreId &&
@@ -195,7 +197,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
           onSelect: () => navigate("/platform/system") }] : []),
       ]}
       onSignOut={onSignOut} /></>}
-    navigation={layout?.navigation ?? (({ query, onNavigate }) => <>
+    navigation={agent ? ({ query, onNavigate }) => <NativeNavigation flat query={query} onNavigate={onNavigate}
+      selectedKey={location.pathname + location.search} sections={[{ key: "agent", label: "", routes: [
+        { path: "/agent?view=new", label: locale === "en-US" ? "New task" : "新任务", icon: <AnimatedIcon name="ai" /> },
+        { path: "/agent", label: locale === "en-US" ? "Workbench" : "工作台", icon: <AnimatedIcon name="dashboard" /> },
+        { path: "/agent?view=tasks", label: locale === "en-US" ? "My tasks" : "我的任务", icon: <AnimatedIcon name="schedule" /> },
+        { path: "/agent?view=attention", label: locale === "en-US" ? "Needs attention" : "待我处理", icon: <AnimatedIcon name="messages" /> },
+        { path: "/agent?view=recent", label: locale === "en-US" ? "Recent tasks" : "最近任务", icon: <AnimatedIcon name="messages" /> },
+      ] }]} /> : layout?.navigation ?? (({ query, onNavigate }) => <>
       <NativeNavigation sections={navigation.business} groupLabel={selectedCore?.name ?? t("业务 Core")}
         selectedKey={current?.path ?? location.pathname} query={query} onNavigate={onNavigate} />
       <NativeNavigation sections={navigation.collaboration} groupLabel={t("跨 Core 协作")}
@@ -203,22 +212,21 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       <NativeNavigation sections={navigation.public} groupLabel={t("公共管理")}
         selectedKey={current?.path ?? location.pathname} query={query} onNavigate={onNavigate} />
     </>)}
-    sidebarExtra={slots => <>{agentAvailable && !saas && <div className="operator-mode-switch" style={{ padding: "var(--space-2)" }}>
-      <Tabs aria-label={t("工作模式")} className="group-data-[collapsible=icon]:hidden" activeKey={agent ? "agent" : "admin"}
-        items={[{ key: "agent", label: t("Agent工作台") }, { key: "admin", label: t("管理控制台") }]}
-        onChange={key => slots.onNavigate(key === "agent" ? lastAgent.current : returnToAdmin())} />
-      <Button className="hidden group-data-[collapsible=icon]:inline-flex" type="text" size="small"
-        aria-label={t(agent ? "管理控制台" : "Agent工作台")} title={t(agent ? "管理控制台" : "Agent工作台")}
-        onClick={() => slots.onNavigate(agent ? returnToAdmin() : lastAgent.current)}>{agent ? "A" : "AI"}</Button>
-    </div>}{layout?.sidebarExtra?.(slots)}</>}
+    sidebarExtra={layout?.sidebarExtra}
+    sidebarFooter={slots => <>{agentAvailable && !saas && <SidebarMenu><SidebarMenuItem>
+      <SidebarMenuButton tooltip={agent ? (locale === "en-US" ? "Business management" : "业务管理") : t("Agent工作台")}
+        onClick={() => { if (!session.sessionVerified || runtime.currentSessionEpoch() !== epoch || runtime.getSession() !== session) return; slots.resetSearch(); slots.onNavigate(agent ? returnToAdmin() : lastAgent.current); }} data-sound="page">
+        <AnimatedIcon name={agent ? "dashboard" : "ai"} /><span>{agent ? (locale === "en-US" ? "Business management" : "业务管理") : t("Agent工作台")}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem></SidebarMenu>}{layout?.sidebarFooter?.(slots)}</>}
     headerClassName={layout?.headerClassName}
     contentClassName={layout?.contentClassName}
     headerTitleTarget={false} headerContext={layout?.headerContext ?? <Breadcrumb aria-label={t("面包屑")}
       separator={<RightOutlined size={13} className="workspace-breadcrumb-separator" />} items={items} />}
     headerUtilities={<><RestEntry /><HeaderNotifications inbox={notifications} renderDetails={notificationDetails} /></>}
     headerTime={<WorkspaceClock />}
-    headerPanelControl={layout?.headerPanelControl ?? <WorkspacePanelToggle open={panelOpen} onChange={setPanelOpen} controls="platform-workspace-panel"
-      label={t(panelOpen ? "收起面板" : "展开面板")} />}
+    headerPanelControl={layout?.headerPanelControl ?? (agent && !panel ? null : <WorkspacePanelToggle open={panelOpen} onChange={setPanelOpen} controls="platform-workspace-panel"
+      label={t(panelOpen ? "收起面板" : "展开面板")} />)}
     wrapContent={layout?.wrapContent ?? (column => <WorkspacePanel id="platform-workspace-panel" label={t("业务 Core")} open={panelOpen}
       onClose={closePanel} panel={workspacePanel}><div className="workspace-main-panel">{column}</div></WorkspacePanel>)}
     overlay={<SubscriptionExpiryFloatingCard />}>

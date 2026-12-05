@@ -8,7 +8,7 @@
 
 [package.json](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-admin/package.json) 与 [package.public.json](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-admin/package.public.json) 登记相同正式出口。[公共保留清单](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-admin/public-source-files.json) 包含完整 TS／TSX 和 CSS；[tsconfig.json](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-admin/tsconfig.json) 只从这些公共根和原 Vite 声明展开依赖。页面通过 `platform-admin` 的原 UI、主题及 `AdminRuntime` 使用已有会话，运行合同来自 `platform-contracts`，React 由宿主提供。
 
-直接消费者为 [start-ai.tsx](https://github.com/JinPen-G/Zelo/blob/main/apps/platform-admin/src/start-ai.tsx)，API 对应[公共服务端](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/README.md)。`@rental-os/ai-native-admin/work-center` 的 `createPublicAiWorkCenterPage(session.runtime)` 传入公共应用的 `agentPage`，在 `/agent` 接入同一 Router 和 Agent／Admin 切换。无需 Rental 或经营空间；SaaS 账号不因此取得租户身份。Rental 继续贡献自己的行业工具、事实和上下文；旧空间兼容合同留在[独立 Rental 仓库](https://github.com/JinPen-G/Zelo-rental-core)。
+直接消费者为 [start-ai.tsx](https://github.com/JinPen-G/Zelo/blob/main/apps/platform-admin/src/start-ai.tsx)，API 对应[公共服务端](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/README.md)。`@rental-os/ai-native-admin/work-center` 的 `createPublicAiWorkCenterPage(session.runtime)` 传入公共应用的 `agentPage`，在 `/agent` 接入同一 Router，以侧栏底部的业务管理入口切换后台。无需 Rental 或经营空间；SaaS 账号不因此取得租户身份。Rental 继续贡献自己的行业工具、事实和上下文；旧空间兼容合同留在[独立 Rental 仓库](https://github.com/JinPen-G/Zelo-rental-core)。
 
 公共零 Core 当前登记的场景为 `ai.capability.text` 文本能力校验，尚不提供任意自由聊天或自动发现业务工具。工作台读取本人会话、请求、Task 和原结果；创建对话与切换模式不调用模型。需当前完整租户范围与 `system:params:manage` 才可读取。缺模型或政策显示配置入口；实际运行继续核原订阅权益、文本许可、版本政策与累计额度。显式允许文本校验和发布限额分别保存，只有“运行校验（调用模型）”进入原 Runner／Gateway。
 

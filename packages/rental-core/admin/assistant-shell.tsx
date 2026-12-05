@@ -65,7 +65,8 @@ export function createRentalAssistantShell({ assistant, ...options }: RentalAssi
     return <RentalShell {...props} layout={{
       ...props.layout,
       navigation: aiMode ? ({ query }) => <AiOperatorNavigation query={query} /> : props.layout?.navigation,
-      sidebarExtra: canUseOperator ? ({ resetSearch, onNavigate }) => <OperatorModeSwitch ai={aiMode} onChange={next => {
+      sidebarExtra: props.layout?.sidebarExtra,
+      sidebarFooter: canUseOperator ? ({ resetSearch, onNavigate }) => <OperatorModeSwitch ai={aiMode} onChange={next => {
         const current = currentNavigation.current;
         const agent = current.routes.aiOperator;
         const agentTarget = agent && resolveAllowed(agent.path);
@@ -77,7 +78,7 @@ export function createRentalAssistantShell({ assistant, ...options }: RentalAssi
         if (!target) return;
         resetSearch();
         onNavigate(target);
-      }} /> : props.layout?.sidebarExtra,
+      }} /> : props.layout?.sidebarFooter,
       headerClassName: aiMode ? "operator-context-header" : props.layout?.headerClassName,
       headerContext: aiMode ? <Breadcrumb aria-label={t("面包屑")}
         separator={<RightOutlined size={13} className="workspace-breadcrumb-separator" />} items={breadcrumbItems} />
