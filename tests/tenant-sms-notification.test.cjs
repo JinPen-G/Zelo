@@ -35,15 +35,15 @@ const prisma = {
   }
 };
 const runtime = new TenantIntegrationRuntimeService(prisma, integrations);
-const originalFetch = global.fetch;
+const originalRequest = runtime.request;
 
 void (async () => {
-  global.fetch = async (url) => ({
+  runtime.request = async (url) => ({
     ok: true,
     status: 200,
     text: async () => String(url).includes("dysmsapi.aliyuncs.com")
       ? JSON.stringify({ Code: "OK", BizId: "aliyun-biz-id", RequestId: "aliyun-request" })
-      : JSON.stringify({ Response: { SendStatusSet: [{ SerialNo: "tencent-serial" }], RequestId: "tencent-request" } })
+      : JSON.stringify({ Response: { SendStatusSet: [{ Code: "Ok", PhoneNumber: "+8613800002222", SerialNo: "tencent-serial" }], RequestId: "tencent-request" } })
   });
 
   const aliyun = await runtime.sendNotificationSms(
@@ -74,12 +74,12 @@ void (async () => {
   assert.equal(logs.length, 2);
   assert.deepEqual(logs[1].data.requestJson.variableKeys, ["first", "second"]);
 
-  global.fetch = async (url) => ({
+  runtime.request = async (url) => ({
     ok: true,
     status: 200,
     text: async () => String(url).includes("dysmsapi.aliyuncs.com")
-      ? JSON.stringify({ Code: "OK", SmsSendDetailDTOs: { SmsSendDetailDTO: [{ SendStatus: 3, ErrCode: "DELIVERED" }] } })
-      : JSON.stringify({ Response: { PullSmsSendStatusSet: [{ SerialNo: "tencent-serial", ReportStatus: "SUCCESS", Description: "DELIVRD" }] } })
+      ? JSON.stringify({ Code: "OK", SmsSendDetailDTOs: { SmsSendDetailDTO: [{ PhoneNum: "13800001111", SendStatus: 3, ErrCode: "DELIVERED" }] } })
+      : JSON.stringify({ Response: { PullSmsSendStatusSet: [{ PhoneNumber: "+8613800002222", SerialNo: "tencent-serial", ReportStatus: "SUCCESS", Description: "DELIVRD" }] } })
   });
   integrations.active = "aliyun_sms";
   integrations.active = "tencent_sms";
@@ -88,12 +88,12 @@ void (async () => {
   const tencentReceipt = await runtime.queryNotificationDelivery("tenant-test", "+8613800002222", "tencent-serial", new Date().toISOString(), "tencent_sms");
   assert.deepEqual(tencentReceipt, { status: "delivered", providerStatus: "SUCCESS", detail: "DELIVRD" });
 
-  global.fetch = async (url) => ({
+  runtime.request = async (url) => ({
     ok: true,
     status: 200,
     text: async () => String(url).includes("dysmsapi.aliyuncs.com")
-      ? JSON.stringify({ Code: "OK", SmsSendDetailDTOs: { SmsSendDetailDTO: [{ SendStatus: 1 }] } })
-      : JSON.stringify({ Response: { PullSmsSendStatusSet: [{ SerialNo: "tencent-serial", ReportStatus: "FAIL", Description: "UNDELIVERED" }] } })
+      ? JSON.stringify({ Code: "OK", SmsSendDetailDTOs: { SmsSendDetailDTO: [{ PhoneNum: "13800001111", SendStatus: 1 }] } })
+      : JSON.stringify({ Response: { PullSmsSendStatusSet: [{ PhoneNumber: "+8613800002222", SerialNo: "tencent-serial", ReportStatus: "FAIL", Description: "UNDELIVERED" }] } })
   });
   integrations.active = "tencent_sms";
   assert.deepEqual(
@@ -106,13 +106,13 @@ void (async () => {
   );
 
   integrations.active = "aliyun_sms";
-  global.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ Code: "OK", RequestId: "request-without-biz-id" }) });
+  runtime.request = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ Code: "OK", RequestId: "request-without-biz-id" }) });
   await assert.rejects(
     () => runtime.sendNotificationSms("tenant-test", "13800001111", "SMS_ORDER_001", { orderNo: "N-4" }, ["orderNo"], "notification:no-provider-id"),
     (error) => error instanceof NotificationDeliveryUnknownError
   );
 
-  global.fetch = async () => { throw new Error("simulated network timeout"); };
+  runtime.request = async () => { throw new Error("simulated network timeout"); };
   await assert.rejects(
     () => runtime.sendNotificationSms(
       "tenant-test",
@@ -129,5 +129,5 @@ void (async () => {
   console.error(error);
   process.exitCode = 1;
 }).finally(() => {
-  global.fetch = originalFetch;
+  runtime.request = originalRequest;
 });

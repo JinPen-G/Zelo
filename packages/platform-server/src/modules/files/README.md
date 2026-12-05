@@ -56,6 +56,12 @@ await files.downloadUrl(tenantId, fileAssetId, owner);
 
 ## 业务与字节边界
 
+对象存储的S3、OSS和COS均复用[公共提供方](../integrations/object-storage.provider.service.ts)，Core不另存密钥或实现上传器。对象键按签名协议编码，拒绝路径回退和失效签名；服务端请求使用同一次DNS核定的IP，验证原域名TLS，禁止重定向，并限制完整响应时间和字节数。现有20MiB上传、实际长度/类型、服务端SHA-256及原目标冻结流程保持。
+
+普通上传、续签与服务端冻结PUT都把原文件大小加入`Content-Length`签名；Core实现`signPendingPut`参加者时须将第五参数`sizeBytes`原样交给提供方，不能忽略。浏览器沿原File/Blob上传，由浏览器自动发送长度，不手填禁用的`Content-Length`头；服务端按实际Buffer长度发送。改变长度会使签名不匹配，完成时仍核实际字节。已经签发的旧上传URL保持其原到期时间，不会被源码更新提前撤销。签名依据：[S3](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html)、[OSS V4](https://help.aliyun.com/zh/oss/developer-reference/add-signatures-to-urls)、[COS](https://cloud.tencent.com/document/product/436/7778)；COS使用原始对象路径参与签名，URL另行编码。
+
+[下载引用](file-download.ts)在返回前复核当前业务ACL、文件完整绑定（包含摘要）、原提供方配置与修订，并要求审计写入成功。返回的GET签名有效期为5分钟；配置停用或权限变化会阻止新签名，已经签发的对象存储URL在到期前仍可能有效，不能把它当作可即时撤销的代理下载。Bucket应保持私有，公开素材由所属Core的正式发布入口裁定。大小、MIME与摘要校验不等同于恶意内容扫描。
+
 公共文件仓储仅保存已核定事实。`businessId`、`workspaceId`、文件 metadata 和客户端摘要不能授予业务读取或写入权限。列表候选继续由原业务 ACL 过滤，未知绑定、知识与资格资料继续按原专用入口处理。公共投影保持原字段集合，不返回存储键或公开地址。公开商品图仍由 Rental 读取真实启用工作空间、租户、已发布客户端渠道及商品媒体绑定证据。
 
 公共字节读取保持原八秒流超时、取消、响应类型、精确声明长度、累计字节上限及最终长度核对。取消时释放 reader 和 timer。签名、网络请求和旧测试注入点沿原提供者实现。`completeOriginalFileUpload`按原会话与文件的持久状态选择完成回读或冻结恢复，调用`freezeFileUploadContent`计算实际字节SHA-256。进入冻结内核的字节先核对原声明大小和20MB上限，包括业务参加者提供的受控字节，再在原事务记录唯一冻结目标。占用前将原文件／会话快照中的 Date 按 JSON 语义保留，有效期或日期修订变化时返回冲突。`beforeWrite`接收已确认提交的原占用快照，公共应用在同一短事务复验当前业务ACL、配置修订及文件／会话版本后发送一次PUT，恢复仅核对原目标。原知识授权及其受控字节来源在占用前复验。最终激活前仍核完整日期快照，再统一委托`activateOriginalFileUpload`，调用方供给原事务、完整版本CAS及领域复验。Rental的冻结结果沿原结果事务收口，模拟激活沿原Tenant新写入锁。专用检查、企业凭证和隐私擦除各自保持原授权及unknown收据。

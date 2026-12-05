@@ -1,13 +1,8 @@
-/** 公共短信发送、原幂等nonce及回执查询。调用者保留业务批准与原outbox，投递unknown只核对原操作。 */
+/** 公共短信发送、防重放nonce及回执查询。调用者保留业务批准与原outbox，投递unknown只核对原操作。 */
 import { Inject, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
-/**
- * 由幂等键确定性派生 UUID（sha256 前 16 字节，按 v5 风格设置版本/变体位）。
- * 阿里云 SendSms 只在签名参数 SignatureNonce 上做 15 分钟内的重放去重，
- * 未签名的自定义请求头服务商不认；因此同一幂等键的重试必须产生同一个 nonce，
- * 才能把「网络超时后重试」变成服务商侧幂等，而不是二次计费投递。
- */
+/** 原操作的稳定防重放nonce。供应商不保证短信业务幂等；unknown只能查原回执，不能据此重发。 */
 export function deterministicNonce(idempotencyKey: string): string {
   const bytes = createHash("sha256").update(`rental-os:sms-nonce:${idempotencyKey}`, "utf8").digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
@@ -16,7 +11,7 @@ export function deterministicNonce(idempotencyKey: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 import type { TenantIntegrationProvider } from "@rental-os/platform-contracts/tenant-integrations";
-import { assertOutboundUrl } from "../../common/outbound-url";
+import { fetchProviderResponse } from "../../common/provider-http";
 import { INTEGRATION_DATA_STORE, type TenantSmsDataStore } from "./integration-store";
 import { TenantIntegrationService, type TenantIntegrationRuntimeConfig } from "./tenant-integration.service";
 
@@ -61,16 +56,24 @@ function aliyunSendDate(value: Date) {
   return `${part("year")}${part("month")}${part("day")}`;
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, productionHosts: readonly string[], timeoutMs = 8_000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const safeUrl = await assertOutboundUrl(url, "短信平台请求地址", { allowQuery: true, productionHosts });
-    return await fetch(safeUrl, { ...init, redirect: "error", signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+function checkedPhone(value: string): string {
+  if (typeof value !== "string" || !/^\+?[1-9][0-9]{6,14}$/u.test(value))
+    throw new ServiceUnavailableException("短信只允许一个有效收件号码");
+  return /^1[3-9][0-9]{9}$/u.test(value) ? `+86${value}` : value.startsWith("+") ? value : `+${value}`;
 }
+function checkedOperation(value: string) {
+  if (typeof value !== "string" || !value.trim() || value.length > 191 || /[\r\n\0]/u.test(value))
+    throw new ServiceUnavailableException("短信操作缺少有效原操作键");
+}
+function samePhone(value: unknown, expected: string): boolean {
+  try { return typeof value === "string" && checkedPhone(value) === checkedPhone(expected); }
+  catch { return false; }
+}
+const providerCode = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_.-]{1,100}$/u.test(value) ? value : "UNKNOWN";
+const aliyunRejected = new Set(["isv.INVALID_PARAMETERS", "isv.MOBILE_NUMBER_ILLEGAL", "isv.MOBILE_COUNT_OVER_LIMIT",
+  "isv.TEMPLATE_MISSING_PARAMETERS", "isv.BUSINESS_LIMIT_CONTROL", "isv.INVALID_JSON_PARAM", "isv.BLACK_KEY_CONTROL_LIMIT",
+  "isv.PARAM_LENGTH_LIMIT", "isv.PARAM_NOT_SUPPORT_URL", "isv.AMOUNT_NOT_ENOUGH"]);
+const tencentRejected = (code: string) => /^(?:AuthFailure|InvalidParameter|InvalidParameterValue|MissingParameter|UnauthorizedOperation|UnsupportedOperation|RequestLimitExceeded|LimitExceeded|InvalidAction|UnknownParameter|UnsupportedRegion)(?:\.|$)/u.test(code);
 
 @Injectable()
 export class TenantIntegrationRuntimeService {
@@ -78,6 +81,11 @@ export class TenantIntegrationRuntimeService {
     @Inject(INTEGRATION_DATA_STORE) private readonly prisma: TenantSmsDataStore,
     private readonly integrations: TenantIntegrationService
   ) {}
+
+  protected request(url: string, init: RequestInit, productionHosts: readonly string[], timeoutMs = 8_000) {
+    return fetchProviderResponse(url, init, { label: "短信平台请求地址", allowQuery: true,
+      productionHosts, timeoutMs, maxResponseBytes: 262_144 });
+  }
 
   /**
    * 只判断当前租户是否有短信默认出口，不读取密钥，也不把“已启用”当成
@@ -120,7 +128,7 @@ export class TenantIntegrationRuntimeService {
         .join("&");
       params.Signature = hmacSha1Base64(`${accessKeySecret}&`, `GET&%2F&${rfc3986(canonical)}`);
       const query = Object.keys(params).sort().map((key) => `${rfc3986(key)}=${rfc3986(params[key])}`).join("&");
-      const response = await fetchWithTimeout(`https://dysmsapi.aliyuncs.com/?${query}`, { method: "GET" }, ["dysmsapi.aliyuncs.com"]);
+      const response = await this.request(`https://dysmsapi.aliyuncs.com/?${query}`, { method: "GET" }, ["dysmsapi.aliyuncs.com"]);
       const body = await this.readJson(response);
       if (!response.ok || body.Code !== "OK") throw new Error("阿里云短信模板查询失败");
       return "已验证阿里云短信连接（仅查询模板，未发送短信）。";
@@ -139,7 +147,7 @@ export class TenantIntegrationRuntimeService {
       const canonicalHeaders = `content-type:${contentType}\nhost:${host}\n`;
       const signedHeaders = "content-type;host";
       const canonicalRequest = `POST\n/\n\n${canonicalHeaders}\n${signedHeaders}\n${sha256(payload)}`;
-      const date = new Date(timestamp * 1000).toISOString().slice(0, 10).replace(/-/g, "");
+      const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
       const credentialScope = `${date}/${service}/tc3_request`;
       const stringToSign = `TC3-HMAC-SHA256\n${timestamp}\n${credentialScope}\n${sha256(canonicalRequest)}`;
       const secretDate = hmacSha256(`TC3${secretKey}`, date, "buffer") as Buffer;
@@ -147,7 +155,7 @@ export class TenantIntegrationRuntimeService {
       const secretSigning = hmacSha256(secretService, "tc3_request", "buffer") as Buffer;
       const signature = hmacSha256(secretSigning, stringToSign);
       const authorization = `TC3-HMAC-SHA256 Credential=${secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
-      const response = await fetchWithTimeout(`https://${host}`, {
+      const response = await this.request(`https://${host}`, {
         method: "POST",
         headers: {
           "Content-Type": contentType,
@@ -163,7 +171,9 @@ export class TenantIntegrationRuntimeService {
       }, [host]);
       const body = await this.readJson(response);
       const responseBody = (body.Response ?? {}) as JsonRecord;
-      if (!response.ok || responseBody.Error) throw new Error("腾讯云短信模板查询失败");
+      if (!response.ok || responseBody.Error || !Array.isArray(responseBody.DescribeTemplateStatusSet)
+        || typeof responseBody.RequestId !== "string" || !responseBody.RequestId.trim())
+        throw new Error("腾讯云短信模板查询未返回可信结果");
       return "已验证腾讯云短信连接（仅查询模板，未发送短信）。";
     }
     throw new ServiceUnavailableException("未实现的短信平台适配器");
@@ -175,6 +185,7 @@ export class TenantIntegrationRuntimeService {
     code: string,
     idempotencyKey: string
   ): Promise<VerificationSmsResult> {
+    checkedPhone(phone); checkedOperation(idempotencyKey);
     const config = await this.integrations.runtimeConfig("sms", tenantId);
     if (!config) return { configured: false };
     try {
@@ -213,6 +224,7 @@ export class TenantIntegrationRuntimeService {
     variableNames: string[],
     idempotencyKey: string
   ): Promise<NotificationSmsResult> {
+    checkedPhone(phone); checkedOperation(idempotencyKey);
     const config = await this.integrations.runtimeConfig("sms", tenantId);
     if (!config) return { configured: false };
     const names = [...new Set(variableNames)].slice(0, 20);
@@ -244,7 +256,8 @@ export class TenantIntegrationRuntimeService {
       return { configured: true, provider: config.provider, externalRequestId };
     } catch (error) {
       const message = error instanceof Error ? error.message : "短信平台调用失败";
-      await this.tryLog(tenantId, config, "send_notification_sms", "failed", {
+      const deliveryStatus = error instanceof NotificationDeliveryUnknownError ? "delivery_uncertain" : "failed";
+      await this.tryLog(tenantId, config, "send_notification_sms", deliveryStatus, {
         phone: maskPhone(phone),
         templateCode: code,
         variableKeys: names,
@@ -267,6 +280,7 @@ export class TenantIntegrationRuntimeService {
     sentAt?: string,
     provider?: TenantIntegrationProvider
   ): Promise<NotificationDeliveryQueryResult> {
+    checkedPhone(phone);
     const config = await this.integrations.runtimeConfig("sms", tenantId, provider, { requireLiveTest: false });
     if (!config) throw new ServiceUnavailableException("短信平台尚未配置或未启用");
     const messageId = providerMessageId.trim();
@@ -341,7 +355,7 @@ export class TenantIntegrationRuntimeService {
     let response: Response;
     let body: JsonRecord;
     try {
-      response = await fetchWithTimeout(`https://dysmsapi.aliyuncs.com/?${query}`, { method: "GET" }, ["dysmsapi.aliyuncs.com"]);
+      response = await this.request(`https://dysmsapi.aliyuncs.com/?${query}`, { method: "GET" }, ["dysmsapi.aliyuncs.com"]);
       body = await this.readJson(response);
     } catch (error) {
       throw error instanceof NotificationDeliveryUnknownError ? error : new NotificationDeliveryUnknownError();
@@ -349,14 +363,16 @@ export class TenantIntegrationRuntimeService {
     if (!response.ok || body.Code !== "OK") throw new ServiceUnavailableException("阿里云短信回执查询失败");
     const detailContainer = body.SmsSendDetailDTOs as JsonRecord | undefined;
     const details = Array.isArray(detailContainer?.SmsSendDetailDTO) ? detailContainer.SmsSendDetailDTO as JsonRecord[] : [];
-    const detail = details[0];
+    const matching = details.filter(detail => detail && samePhone(detail.PhoneNum, phone));
+    if (details.length && matching.length !== 1) throw new NotificationDeliveryUnknownError("阿里云原收件人的回执无法唯一核定");
+    const detail = matching[0];
     if (!detail) return { status: "pending", providerStatus: "PENDING" };
     const sendStatus = Number(detail.SendStatus);
     const errorCode = String(detail.ErrCode ?? "").trim().toUpperCase();
-    if (sendStatus === 3 || errorCode === "DELIVERED") {
+    if (sendStatus === 3 && errorCode === "DELIVERED") {
       return { status: "delivered", providerStatus: errorCode || "DELIVERED", detail: String(detail.ReceiveDate ?? "") || undefined };
     }
-    if (sendStatus === 2) {
+    if (sendStatus === 2 && errorCode !== "DELIVERED") {
       return { status: "failed", providerStatus: errorCode || "FAILED", detail: String(detail.ErrCode ?? "") || undefined };
     }
     return { status: "pending", providerStatus: errorCode || "PENDING" };
@@ -373,23 +389,22 @@ export class TenantIntegrationRuntimeService {
     const host = "sms.tencentcloudapi.com";
     const service = "sms";
     const action = "PullSmsSendStatusByPhoneNumber";
-    const version = "2019-07-11";
+    const version = "2021-01-11";
     const timestamp = Math.floor(Date.now() / 1000);
     const start = Math.max(Math.floor(sentAt.getTime() / 1000) - 60, timestamp - 7 * 24 * 60 * 60);
-    const phoneNumber = phone.startsWith("+") ? phone : phone.startsWith("86") ? `+${phone}` : `+86${phone}`;
     const payload = JSON.stringify({
-      EndDateTime: timestamp + 60,
+      EndTime: timestamp,
       Limit: 100,
       Offset: 0,
-      PhoneNumber: phoneNumber,
-      SendDateTime: start,
-      SmsSdkAppid: text(config.settings.smsSdkAppId, "SmsSdkAppid")
+      PhoneNumber: checkedPhone(phone),
+      BeginTime: start,
+      SmsSdkAppId: text(config.settings.smsSdkAppId, "SmsSdkAppId")
     });
     const contentType = "application/json; charset=utf-8";
     const canonicalHeaders = `content-type:${contentType}\nhost:${host}\n`;
     const signedHeaders = "content-type;host";
     const canonicalRequest = `POST\n/\n\n${canonicalHeaders}\n${signedHeaders}\n${sha256(payload)}`;
-    const date = new Date(timestamp * 1000).toISOString().slice(0, 10).replace(/-/g, "");
+    const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
     const credentialScope = `${date}/${service}/tc3_request`;
     const stringToSign = `TC3-HMAC-SHA256\n${timestamp}\n${credentialScope}\n${sha256(canonicalRequest)}`;
     const secretDate = hmacSha256(`TC3${secretKey}`, date, "buffer") as Buffer;
@@ -400,7 +415,7 @@ export class TenantIntegrationRuntimeService {
     let response: Response;
     let body: JsonRecord;
     try {
-      response = await fetchWithTimeout(`https://${host}`, {
+      response = await this.request(`https://${host}`, {
         method: "POST",
         headers: {
           "Content-Type": contentType,
@@ -422,7 +437,10 @@ export class TenantIntegrationRuntimeService {
     const error = responseBody.Error as JsonRecord | undefined;
     if (!response.ok || error) throw new ServiceUnavailableException("腾讯云短信回执查询失败");
     const statuses = Array.isArray(responseBody.PullSmsSendStatusSet) ? responseBody.PullSmsSendStatusSet as JsonRecord[] : [];
-    const detail = statuses.find((item) => String(item.SerialNo ?? "") === providerMessageId);
+    const matching = statuses.filter(item => item && String(item.SerialNo ?? "") === providerMessageId && samePhone(item.PhoneNumber, phone));
+    if (matching.length > 1 || statuses.some(item => item && String(item.SerialNo ?? "") === providerMessageId && !samePhone(item.PhoneNumber, phone)))
+      throw new NotificationDeliveryUnknownError("腾讯云原收件人或流水号的回执不一致");
+    const detail = matching[0];
     if (!detail) return { status: "pending", providerStatus: "PENDING" };
     const reportStatus = String(detail.ReportStatus ?? "").trim().toUpperCase();
     if (reportStatus === "SUCCESS") return { status: "delivered", providerStatus: reportStatus, detail: String(detail.Description ?? "") || undefined };
@@ -451,8 +469,8 @@ export class TenantIntegrationRuntimeService {
       RegionId: text(config.settings.region, "地域"),
       SignName: text(config.settings.signName, "短信签名"),
       SignatureMethod: "HMAC-SHA1",
-      // 签名内的 nonce 由幂等键确定性派生：同一 idempotencyKey 的重试在服务商侧被去重。
-      SignatureNonce: deterministicNonce(idempotencyKey),
+      // 防重放不是业务幂等；原调用结果不明时，业务outbox必须停止派发。
+      SignatureNonce: deterministicNonce(`${config.id}:${idempotencyKey}`),
       SignatureVersion: "1.0",
       TemplateCode: templateCode,
       TemplateParam: JSON.stringify(variables),
@@ -471,7 +489,7 @@ export class TenantIntegrationRuntimeService {
     let response: Response;
     let body: JsonRecord;
     try {
-      response = await fetchWithTimeout(`https://dysmsapi.aliyuncs.com/?${query}`, { method: "GET" }, ["dysmsapi.aliyuncs.com"]);
+      response = await this.request(`https://dysmsapi.aliyuncs.com/?${query}`, { method: "GET" }, ["dysmsapi.aliyuncs.com"]);
       body = await this.readSmsSendResponse(response);
     } catch (error) {
       if (error instanceof ServiceUnavailableException && !(error instanceof NotificationDeliveryUnknownError)) throw error;
@@ -482,7 +500,11 @@ export class TenantIntegrationRuntimeService {
     if (!code || (code !== "OK" && bizId) || response.status >= 500) {
       throw new NotificationDeliveryUnknownError("阿里云短信应答缺少可信状态或状态与回执矛盾，请核对原操作");
     }
-    if (code !== "OK") throw new Error(String(body.Message ?? code));
+    if (code !== "OK") {
+      if (!aliyunRejected.has(code))
+        throw new NotificationDeliveryUnknownError("阿里云未确认本次短信未发送，请核对原操作");
+      throw new ServiceUnavailableException(`阿里云拒绝短信请求（${providerCode(code)}）`);
+    }
     if (!response.ok || !bizId) {
       throw new NotificationDeliveryUnknownError("阿里云短信未返回可确认的成功与原回执号，请核对原操作");
     }
@@ -512,13 +534,13 @@ export class TenantIntegrationRuntimeService {
       SignName: text(config.settings.signName, "短信签名"),
       TemplateId: templateCode,
       TemplateParamSet: variableValues,
-      PhoneNumberSet: [phone]
+      PhoneNumberSet: [checkedPhone(phone)]
     });
     const contentType = "application/json; charset=utf-8";
     const canonicalHeaders = `content-type:${contentType}\nhost:${host}\n`;
     const signedHeaders = "content-type;host";
     const canonicalRequest = `POST\n/\n\n${canonicalHeaders}\n${signedHeaders}\n${sha256(payload)}`;
-    const date = new Date(timestamp * 1000).toISOString().slice(0, 10).replace(/-/g, "");
+    const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
     const credentialScope = `${date}/${service}/tc3_request`;
     const stringToSign = `TC3-HMAC-SHA256\n${timestamp}\n${credentialScope}\n${sha256(canonicalRequest)}`;
     const secretDate = hmacSha256(`TC3${secretKey}`, date, "buffer") as Buffer;
@@ -529,7 +551,7 @@ export class TenantIntegrationRuntimeService {
     let response: Response;
     let body: JsonRecord;
     try {
-      response = await fetchWithTimeout(`https://${host}`, {
+      response = await this.request(`https://${host}`, {
         method: "POST",
         headers: {
           "Content-Type": contentType,
@@ -563,7 +585,9 @@ export class TenantIntegrationRuntimeService {
         throw new NotificationDeliveryUnknownError("腾讯云短信应答缺少明确拒绝依据，请核对原操作");
       }
       if (result.SendStatusSet !== undefined) throw new NotificationDeliveryUnknownError("腾讯云短信拒绝与发送记录并存，请核对原操作");
-      throw new Error(String(error.Message ?? error.Code));
+      if (!tencentRejected(error.Code))
+        throw new NotificationDeliveryUnknownError("腾讯云未确认本次短信未发送，请核对原操作");
+      throw new ServiceUnavailableException(`腾讯云拒绝短信请求（${providerCode(error.Code)}）`);
     }
     const statuses = result.SendStatusSet;
     if (!response.ok || !Array.isArray(statuses) || statuses.length !== 1 || !statuses[0]
@@ -573,12 +597,14 @@ export class TenantIntegrationRuntimeService {
     const status = statuses[0] as JsonRecord;
     const serialNo = typeof status.SerialNo === "string" ? status.SerialNo.trim() : "";
     const code = typeof status.Code === "string" ? status.Code.trim() : undefined;
-    if (status.Code !== undefined && !code) {
+    if (!code || !samePhone(status.PhoneNumber, phone)) {
       throw new NotificationDeliveryUnknownError("腾讯云短信发送状态不可核定，请核对原操作");
     }
     if (code && code.toLowerCase() !== "ok") {
       if (serialNo) throw new NotificationDeliveryUnknownError("腾讯云短信状态与原回执矛盾，请核对原操作");
-      throw new Error(String(status.Message ?? code));
+      if (!tencentRejected(code))
+        throw new NotificationDeliveryUnknownError("腾讯云未确认本次短信未发送，请核对原操作");
+      throw new ServiceUnavailableException(`腾讯云拒绝短信请求（${providerCode(code)}）`);
     }
     if (!serialNo) throw new NotificationDeliveryUnknownError("腾讯云未返回可查询的短信流水号，请核对原操作");
     return serialNo;
@@ -596,12 +622,7 @@ export class TenantIntegrationRuntimeService {
   }
 
   private async readJson(response: Response): Promise<JsonRecord> {
-    const raw = await response.text();
-    try {
-      return JSON.parse(raw) as JsonRecord;
-    } catch {
-      return { Message: raw.slice(0, 180) };
-    }
+    return this.readSmsSendResponse(response);
   }
 
   private async log(

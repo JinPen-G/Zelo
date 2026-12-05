@@ -86,6 +86,7 @@ webhooks: {
 | [租户 HTTP](tenant-integration.controller.ts)、[政策](integration-http-policy.ts)、[OpenAPI](integration-openapi.ts) | 原目录、保存和测试路径，共用当前租户的 `system:integration:manage` |
 | [配置服务](tenant-integration.service.ts)、[窄存储](integration-store.ts) | 原配置行锁、同毫秒修订防重、默认平台切换、测试 CAS 与字段存在性观察 |
 | [凭据保管](../../common/secret-box.ts)、[出站校验](../../common/outbound-url.ts) | 原 AES-GCM v1/v2 信封、历史密钥与稳定指纹，原 HTTPS／DNS／重定向限制 |
+| [提供方运输](../../common/provider-http.ts)、[固定连接](../../common/pinned-http.ts) | DNS只解析一次，连接固定核定IP并验证原Host/TLS；截止时间覆盖完整响应，拒绝重定向和超限正文 |
 | [连接测试](tenant-integration.connectivity.service.ts)、[支付探针](integration-probe.ts) | 先核配置与修订，再原子占用 30 秒窗口，供应商错误按原安全投影返回 |
 | [短信运行](tenant-integration.runtime.service.ts)、[投递结果](../../common/notification-delivery.ts) | 阿里云／腾讯云的原发送、确定性 nonce 与原回执查询，unknown 保留原操作 |
 | [邮箱运行](tenant-email.runtime.service.ts)、[SMTP](smtp-transport.ts)、[IMAP](imap-reader.ts)、[安全邮件解析](inbound-mail-codec.ts) | `/integration-email`、`/integration-smtp`、`/integration-imap`、`/integration-inbound-mail`共用原加密连接、投递结果、只读收信和文本投影 |
@@ -130,9 +131,21 @@ IMAP 使用 `EXAMINE` 和 `BODY.PEEK`。超过 1 MB 的邮件只读取最多 64 
 
 微信按精确的证书序列号或公钥ID选择材料，校验原始请求/响应和时间戳。Stripe回调复用原HMAC、v1签名及时间容差。请求保留HTTPS/出站地址校验、重定向限制、超时和响应读取清理。
 
+支付宝创建、查询、关闭及两种退款操作统一经过 `alipayRequest`，对同步响应的原始JSON节点验RSA2签名，拒绝重复顶层字段、错误节点及原交易/退款号不匹配。请求时间显式使用北京时间。微信查单核原商户、应用、订单、币种和金额；只有可信的订单不存在代码才能返回未支付，普通404、无效正文和验签失败保持unknown。Stripe拒绝重复时间戳、畸形签名和无效时间容差，HMAC覆盖原始字节。
+
+退款直接消费者继续持有原额度和资金账。[Rental适配](../../../../rental-core/src/mysql-payment-runtime.ts)按支付宝查询的单笔 `refund_amount` 核本次退款，不能与申请响应的累计 `refund_fee` 混用；微信退款核原交易、退款号、精确金额和币种后才接收状态。查询失败不释放原退款占用。协议依据：[支付宝退款查询](https://opendocs.alipay.com/open/02ekft.md)、[退款流程](https://opendocs.alipay.com/open/01dcc0.md)、[微信单笔退款查询](https://pay.weixin.qq.com/doc/v3/merchant/4012810601)。
+
 微信 V3 通知的 `resource.ciphertext` 是密文与末尾16字节 GCM 标签一起 Base64 编码；解包沿这个原格式，AAD可缺省或为空。付款和退款仍先对原始报文验签，再由业务 Core 核金额、原操作和当前事实。[微信官方解密说明](https://pay.wechatpay.cn/doc/v3/merchant/4012071382)
 
 `PaymentProviderUnknownError`、`PaymentProviderDefinitiveError`和HTTP错误保持原类别，由业务应用保存原结果和占用。Rental支付运行与对账文件应用维护原订单金额、退款额度、当前权限、配置锁、资金事务及回调台账。原回调候选缓存由Rental运行实例持有。
+
+## 短信结果与运输边界
+
+短信一次只接受一个号码。腾讯云发送、模板探针和回执查询均使用2021-01-11接口，TC3日期保留UTC的`yyyy-MM-dd`；回执查询使用`BeginTime/EndTime/SmsSdkAppId`，按原号码与流水号核对。发送必须取得明确成功代码与原回执，缺字段、矛盾或未知错误保持 `delivery_uncertain`；日志不保存模板变量值或供应商原始错误正文。依据：[签名](https://cloud.tencent.com/document/api/382/52072)、[模板探针](https://cloud.tencent.com/document/api/382/52067)、[回执查询](https://cloud.tencent.com/document/api/382/55976)。
+
+阿里云 `SignatureNonce` 是防重放字段，不是短信业务幂等保障；腾讯云自定义关联头也不提供去重。业务必须保留原outbox和派发占用，失应答后只核原回执，不能换键或切换提供方自动重发。[阿里云SendSms约束](https://help.aliyun.com/zh/sms/developer-reference/api-dysmsapi-2017-05-25-sendsms)
+
+支付和短信响应最多256KiB，文件对象响应最多20MiB；超时覆盖DNS到正文结束，默认沿原部署的HTTPS和公网政策，私有对象存储例外只能由部署配置提供。共享的Webhook运输继续保留原静态origin/IP例外和1MiB上限，不受该环境开关放宽。
 
 ## 验证入口
 

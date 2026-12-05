@@ -2,9 +2,11 @@
  * Rental调用方持有金额、原订单/退款引用、事务与收据。运输结果按原错误类别返回。 */
 import { ServiceUnavailableException } from "@nestjs/common";
 import { createHash, createDecipheriv, createPublicKey, createSign, createVerify, randomBytes, randomUUID, X509Certificate } from "node:crypto";
-import { assertOutboundUrl } from "../../common/outbound-url";
+import { parseOutboundUrl } from "../../common/outbound-url";
+import { fetchProviderResponse } from "../../common/provider-http";
 import type { TenantIntegrationRuntimeConfig } from "./tenant-integration.service";
 import { isStripeLiveKey } from "./stripe-signature";
+import { verifyAlipayResponse } from "./alipay-response";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -54,7 +56,7 @@ export function timestamp() {
 }
 
 export function alipayTimestamp() {
-  return new Date().toISOString().slice(0, 19).replace("T", " ");
+  return alipayExpireTime(new Date());
 }
 
 /**
@@ -142,24 +144,13 @@ export class PaymentProviderDefinitiveError extends Error {
   }
 }
 
-/**
- * 支付宝 40004 是业务处理失败，但 sub_code 决定是否可重试：
- * 余额不足、系统繁忙这类必须留 pending，等余额到账/查询确认；
- * 交易已关闭、交易不存在、金额超限则再试一万次也一样，直接判定。
- * 40006 是权限不足（ISV 权限/接口未签约），同样不会因重试而改变。
- */
-const ALIPAY_RETRYABLE_SUB_CODES = new Set([
-  "ACQ.SELLER_BALANCE_NOT_ENOUGH",
-  "ACQ.SYSTEM_ERROR",
-  "ACQ.REFUND_CHARGE_ERROR",
-  "ACQ.NOT_ENOUGH_BALANCE"
-]);
-
+/** 仅明确不可逆的已验签拒绝可释放占用；未知供应商错误不按失败重发。 */
 export function alipayFailure(result: JsonRecord, fallback: string): Error {
   const code = valueOf(result.code);
-  const subCode = valueOf(result.sub_code).toUpperCase();
-  const message = valueOf(result.sub_msg || result.msg || fallback);
-  const definitive = code === "40006" || (code === "40004" && !ALIPAY_RETRYABLE_SUB_CODES.has(subCode));
+  const rawSubCode = valueOf(result.sub_code);
+  const subCode = /^[A-Za-z0-9_.-]{1,100}$/u.test(rawSubCode) ? rawSubCode.toUpperCase() : "";
+  const message = fallback;
+  const definitive = code === "40006" || (code === "40004" && ["ACQ.TRADE_HAS_CLOSE", "ACQ.TRADE_NOT_EXIST"].includes(subCode));
   return definitive
     ? new PaymentProviderDefinitiveError(subCode || code, `${subCode || code}: ${message}`)
     : new Error(`${subCode || code || "ALIPAY"}: ${message}`);
@@ -188,9 +179,7 @@ export function refundFailureDisposition(error: unknown): { definitive: boolean;
     if (error.code === "NOT_ENOUGH") return { definitive: false };
     return [400, 401, 403, 404].includes(error.status) ? { definitive: true, providerCode: error.code || `HTTP_${error.status}` } : { definitive: false };
   }
-  const message = error instanceof Error ? error.message : "";
-  const status = message.match(/HTTP (400|401|403|404)\b/u)?.[1];
-  return status ? { definitive: true, providerCode: `HTTP_${status}` } : { definitive: false };
+  return { definitive: false };
 }
 
 export async function fetchJson(
@@ -199,42 +188,66 @@ export async function fetchJson(
   timeoutMs = 10_000,
   validateResponse?: (response: Response, rawBody: string) => void
 ): Promise<JsonRecord> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
   try {
-    // 租户可配置网关，但支付请求不应被跟随跳转到另一个主机。
-    const safeUrl = await assertOutboundUrl(url, "支付平台请求地址", { allowQuery: true });
-    let response: Response;
-    try {
-      response = await fetch(safeUrl, { ...init, redirect: "error", signal: controller.signal });
-    } catch {
-      throw new PaymentProviderUnknownError();
-    }
-    let raw: string;
-    try {
-      raw = await response.text();
-    } catch {
-      throw new PaymentProviderUnknownError();
-    }
-    validateResponse?.(response, raw);
-    let body: JsonRecord;
-    try {
-      body = JSON.parse(raw) as JsonRecord;
-    } catch {
-      body = { raw: raw.slice(0, 500) };
-    }
-    if (!response.ok) {
-      // Stripe 的错误体是嵌套的 {error:{code,message}};支付宝/微信是平铺的。两者兼容:有 error 对象就取它,否则取顶层。
-      const errorBody = (body.error && typeof body.error === "object" && !Array.isArray(body.error) ? body.error : body) as JsonRecord;
-      throw new PaymentProviderHttpError(response.status, `HTTP ${response.status}: ${valueOf(errorBody.message || errorBody.msg || body.raw)}`, valueOf(errorBody.code).toUpperCase());
-    }
-    return body;
-  } finally {
-    clearTimeout(timer);
+    response = await fetchProviderResponse(url, init, { label: "支付平台请求地址", allowQuery: true,
+      timeoutMs, maxResponseBytes: 262_144 });
+  } catch {
+    throw new PaymentProviderUnknownError();
   }
+  let raw: string;
+  try {
+    raw = await response.text();
+  } catch {
+    throw new PaymentProviderUnknownError();
+  }
+  validateResponse?.(response, raw);
+  let body: JsonRecord;
+  try {
+    body = raw === "" && response.status === 204 ? {} : JSON.parse(raw) as JsonRecord;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+  } catch {
+    throw new PaymentProviderUnknownError("支付平台应答无法核定，请查询原操作结果");
+  }
+  if (!response.ok) {
+    // Stripe 的错误体是嵌套的 {error:{code,message}};支付宝/微信是平铺的。两者兼容:有 error 对象就取它,否则取顶层。
+    const errorBody = (body.error && typeof body.error === "object" && !Array.isArray(body.error) ? body.error : body) as JsonRecord;
+    const code = typeof errorBody.code === "string" && /^[A-Za-z0-9_.-]{1,100}$/u.test(errorBody.code) ? errorBody.code.toUpperCase() : "";
+    if (!code || response.status >= 500) throw new PaymentProviderUnknownError();
+    throw new PaymentProviderHttpError(response.status, `支付平台返回 HTTP ${response.status}`, code);
+  }
+  return body;
 }
 
 export class PaymentProviderTransport {
+
+  /** 所有支付宝同步操作共用原文验签与商户原单绑定；调用方继续持有金额、幂等及事务账。 */
+  protected async alipayRequest(config: TenantIntegrationRuntimeConfig, params: Record<string, string>): Promise<JsonRecord> {
+    const supported = ["alipay.trade.query", "alipay.trade.close", "alipay.trade.precreate", "alipay.trade.refund", "alipay.trade.fastpay.refund.query"];
+    if (config.provider !== "alipay" || !supported.includes(params.method) || params.sign_type !== "RSA2"
+      || params.app_id !== requiredText(config.settings.appId, "应用 ID")) throw new ServiceUnavailableException("支付宝操作或应用配置不一致");
+    const gateway = parseOutboundUrl(requiredText(config.settings.gatewayUrl, "网关地址"), "支付宝网关地址", { productionHosts: ["openapi.alipay.com"] });
+    const publicKey = pem(config.credentials.alipayPublicKey);
+    const responseKey = `${params.method.replace(/\./gu, "_")}_response`;
+    const response = await fetchJson(gateway.toString(), {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
+      body: new URLSearchParams({ ...params, sign: signRsa(valueOf(config.credentials.appPrivateKey), stableFormContent(params)) }).toString()
+    }, 10_000, (_response, raw) => {
+      try { verifyAlipayResponse(raw, responseKey, publicKey); }
+      catch { throw new PaymentProviderUnknownError("支付宝响应验签失败，请核对原操作结果"); }
+    });
+    const result = response[responseKey] as JsonRecord;
+    if (typeof result.code !== "string" || !/^\d{5}$/u.test(result.code))
+      throw new PaymentProviderUnknownError("支付宝响应缺少明确结果代码");
+    if (result.code === "10000") {
+      const original = JSON.parse(params.biz_content) as JsonRecord;
+      if (result.out_trade_no !== original.out_trade_no
+        || original.trade_no && result.trade_no !== original.trade_no
+        || params.method === "alipay.trade.fastpay.refund.query" && result.out_request_no !== original.out_request_no)
+        throw new PaymentProviderUnknownError("支付宝响应与原交易或退款不一致");
+    }
+    return response;
+  }
 
 
   /**
@@ -353,20 +366,22 @@ export class PaymentProviderTransport {
       version: "1.0",
       biz_content: JSON.stringify({ out_trade_no: merchantOrderNo })
     };
-    const response = await fetchJson(requiredText(config.settings.gatewayUrl, "网关地址"), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams({ ...params, sign: signRsa(valueOf(config.credentials.appPrivateKey), stableFormContent(params)) }).toString()
-    });
+    const response = await this.alipayRequest(config, params);
     const result = (response.alipay_trade_query_response ?? {}) as JsonRecord;
-    if (valueOf(result.code) === "40004") return { state: "NOTPAY", paid: false, closed: false, amount: 0, externalTransactionId: "" };
-    if (valueOf(result.code) !== "10000") throw new Error(valueOf(result.sub_msg || result.msg || "支付宝查询失败"));
+    if (valueOf(result.code) === "40004" && result.sub_code === "ACQ.TRADE_NOT_EXIST") return { state: "NOTPAY", paid: false, closed: false, amount: 0, externalTransactionId: "" };
+    if (valueOf(result.code) !== "10000") throw new PaymentProviderUnknownError("支付宝查询未取得可信原交易结果");
     const state = valueOf(result.trade_status);
+    const amountText = valueOf(result.total_amount);
+    const [whole, fraction = ""] = amountText.split(".");
+    const cents = Number(`${whole}${fraction.padEnd(2, "0")}`);
+    if (!["WAIT_BUYER_PAY", "TRADE_CLOSED", "TRADE_SUCCESS", "TRADE_FINISHED"].includes(state)
+      || !/^\d+(?:\.\d{1,2})?$/u.test(amountText) || !Number.isSafeInteger(cents) || cents <= 0 || !valueOf(result.trade_no))
+      throw new PaymentProviderUnknownError("支付宝原交易金额、状态或流水号无效");
     return {
       state,
       paid: ["TRADE_SUCCESS", "TRADE_FINISHED"].includes(state),
       closed: state === "TRADE_CLOSED",
-      amount: Number(valueOf(result.total_amount || result.receipt_amount)),
+      amount: cents / 100,
       externalTransactionId: valueOf(result.trade_no)
     };
   }
@@ -383,11 +398,7 @@ export class PaymentProviderTransport {
       version: "1.0",
       biz_content: JSON.stringify({ out_trade_no: merchantOrderNo })
     };
-    const response = await fetchJson(requiredText(config.settings.gatewayUrl, "网关地址"), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams({ ...params, sign: signRsa(valueOf(config.credentials.appPrivateKey), stableFormContent(params)) }).toString()
-    });
+    const response = await this.alipayRequest(config, params);
     const result = (response.alipay_trade_close_response ?? {}) as JsonRecord;
     if (valueOf(result.code) !== "10000") throw new PaymentProviderUnknownError("支付宝尚未确认原支付单关闭，请继续查询原交易");
   }
@@ -398,15 +409,22 @@ export class PaymentProviderTransport {
     try {
       const response = await this.wechatRequest(config, "GET", path, "");
       const state = valueOf(response.trade_state);
+      const amount = response.amount as JsonRecord | undefined;
+      if (response.mchid !== config.settings.mchid || response.appid !== config.settings.appId
+        || response.out_trade_no !== merchantOrderNo || amount?.currency !== "CNY"
+        || !Number.isSafeInteger(amount.total) || Number(amount.total) <= 0
+        || !["SUCCESS", "REFUND", "NOTPAY", "CLOSED", "REVOKED", "USERPAYING", "PAYERROR"].includes(state)
+        || state === "SUCCESS" && !valueOf(response.transaction_id))
+        throw new PaymentProviderUnknownError("微信支付响应与原商户、交易或金额不一致");
       return {
         state,
         paid: state === "SUCCESS",
         closed: ["CLOSED", "REVOKED", "PAYERROR"].includes(state),
-        amount: Number(((response.amount as JsonRecord | undefined)?.total ?? 0)) / 100,
+        amount: Number(amount.total) / 100,
         externalTransactionId: valueOf(response.transaction_id)
       };
     } catch (error) {
-      if (error instanceof Error && error.message.includes("HTTP 404")) return { state: "NOTPAY", paid: false, closed: false, amount: 0, externalTransactionId: "" };
+      if (error instanceof PaymentProviderHttpError && error.status === 404 && error.code === "ORDER_NOT_EXIST") return { state: "NOTPAY", paid: false, closed: false, amount: 0, externalTransactionId: "" };
       throw error;
     }
   }
@@ -419,7 +437,8 @@ export class PaymentProviderTransport {
 
 
   protected async wechatRequest(config: TenantIntegrationRuntimeConfig, method: "GET" | "POST", path: string, body: string) {
-    const base = valueOf(config.settings.gatewayUrl || "https://api.mch.weixin.qq.com").replace(/\/$/u, "");
+    const base = parseOutboundUrl(valueOf(config.settings.gatewayUrl || "https://api.mch.weixin.qq.com"),
+      "微信支付网关地址", { productionHosts: ["api.mch.weixin.qq.com"] }).toString().replace(/\/$/u, "");
     const requestTimestamp = timestamp();
     const requestNonce = nonce();
     const signature = signRsa(valueOf(config.credentials.merchantPrivateKey), `${method}\n${path}\n${requestTimestamp}\n${requestNonce}\n${body}\n`);

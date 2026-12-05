@@ -8,7 +8,7 @@ import { findTenantIntegrationProvider, paymentProviderSupportsCurrency } from "
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { PaymentProviderTransport, PaymentProviderUnknownError, PaymentProviderDefinitiveError, PaymentProviderHttpError,
   valueOf, certificateSerial, requiredText, sha256, nonce, timestamp, alipayTimestamp, alipayExpireTime, wechatExpireTime,
-  signRsa, verifyRsa, stableFormContent, alipayFailure, isProviderCallUnknown, refundFailureDisposition, fetchJson,
+  signRsa, verifyRsa, stableFormContent, alipayFailure, isProviderCallUnknown, refundFailureDisposition,
   verifyStripeSignature, type PaymentCallbackInput, type ProviderPaymentResult, type JsonRecord
 } from "@rental-os/platform-server/integration-payment";
 import type { TenantIntegrationRuntimeConfig } from "@rental-os/platform-server/tenant-integration";
@@ -1385,7 +1385,7 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
       ? this.queryAlipayRefund(config, intent, refund, confirmedTotal)
       : intent.method === "stripe"
         ? this.queryStripeRefund(config, refund, intent.externalTransactionId)
-        : this.queryWechatRefund(config, refund);
+        : this.queryWechatRefund(config, refund, intent);
   }
 
   private async createAlipayRefund(
@@ -1410,11 +1410,7 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
         refund_reason: refund.reason
       })
     };
-    const response = await fetchJson(requiredText(config.settings.gatewayUrl, "网关地址"), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams({ ...params, sign: signRsa(valueOf(config.credentials.appPrivateKey), stableFormContent(params)) }).toString()
-    });
+    const response = await this.alipayRequest(config, params);
     const result = (response.alipay_trade_refund_response ?? {}) as JsonRecord;
     if (valueOf(result.code) !== "10000") throw alipayFailure(result, "支付宝退款申请失败");
     const refundFee = Number(valueOf(result.refund_fee));
@@ -1445,25 +1441,23 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
       version: "1.0",
       biz_content: JSON.stringify({ out_trade_no: intent.merchantOrderNo, trade_no: intent.externalTransactionId, out_request_no: refund.merchantRefundNo })
     };
-    const response = await fetchJson(requiredText(config.settings.gatewayUrl, "网关地址"), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams({ ...params, sign: signRsa(valueOf(config.credentials.appPrivateKey), stableFormContent(params)) }).toString()
-    });
+    const response = await this.alipayRequest(config, params);
     const result = (response.alipay_trade_fastpay_refund_query_response ?? {}) as JsonRecord;
     if (valueOf(result.code) !== "10000") throw alipayFailure(result, "支付宝退款查询失败");
     if (!valueOf(result.refund_status) && !valueOf(result.refund_amount) && !valueOf(result.refund_fee)) {
       throw new PaymentProviderUnknownError("支付宝未查到原退款结果，继续保留原退款占用并核对");
     }
-    const refundFee = Number(valueOf(result.refund_amount || result.refund_fee));
+    // 查询按out_request_no返回本次金额；refund接口的refund_fee才是原交易累计退款。
+    const refundFee = Number(valueOf(result.refund_amount));
     const succeeded = valueOf(result.refund_status) === "REFUND_SUCCESS"
       && Number.isFinite(refundFee)
-      && refundFee + 0.005 >= money(confirmedTotal + Number(refund.amount));
+      && Math.abs(refundFee - Number(refund.amount)) <= 0.005
+      && Math.abs(Number(valueOf(result.total_amount)) - Number(intent.amount)) <= 0.005;
     return {
       status: succeeded ? "succeeded" : "accepted",
       externalRefundId: valueOf(result.trade_no || intent.externalTransactionId),
       externalStatus: valueOf(result.refund_status || "PROCESSING"),
-      confirmedTotal: Number.isFinite(refundFee) ? refundFee : undefined,
+      confirmedTotal: succeeded ? money(confirmedTotal + refundFee) : undefined,
       responseJson: { code: valueOf(result.code), refundStatus: valueOf(result.refund_status || "PROCESSING"), refundFee: Number.isFinite(refundFee) ? refundFee : undefined }
     };
   }
@@ -1485,6 +1479,7 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
       ...(String(config.settings.refundNotifyUrl ?? "").trim() ? { notify_url: String(config.settings.refundNotifyUrl).trim() } : {})
     };
     const response = await this.wechatRequest(config, "POST", "/v3/refund/domestic/refunds", JSON.stringify(requestBody));
+    this.assertWechatRefundResponse(response, intent, refund);
     const state = valueOf(response.status || "PROCESSING").toUpperCase();
     const refundedAmount = Number(((response.amount as JsonRecord | undefined)?.refund ?? Number.NaN)) / 100;
     const amountMatches = state !== "SUCCESS" || (Number.isFinite(refundedAmount) && refundedAmount + 0.005 >= Number(refund.amount));
@@ -1501,7 +1496,19 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
     };
   }
 
-  private async queryWechatRefund(config: TenantIntegrationRuntimeConfig, refund: PaymentRefundRow): Promise<ProviderRefundResult> {
+  private assertWechatRefundResponse(response: JsonRecord, intent: PaymentIntentRow, refund: PaymentRefundRow) {
+    const amount = response.amount as JsonRecord | undefined;
+    if (response.out_refund_no !== refund.merchantRefundNo || response.out_trade_no !== intent.merchantOrderNo
+      || !valueOf(response.refund_id) || refund.externalRefundId && response.refund_id !== refund.externalRefundId
+      || !valueOf(response.transaction_id) || intent.externalTransactionId && response.transaction_id !== intent.externalTransactionId
+      || amount?.currency !== refund.currency || amount.currency !== intent.currency
+      || !Number.isSafeInteger(amount.refund) || amount.refund !== toCents(Number(refund.amount))
+      || !Number.isSafeInteger(amount.total) || amount.total !== toCents(Number(intent.amount))
+      || !["SUCCESS", "CLOSED", "PROCESSING", "ABNORMAL"].includes(valueOf(response.status)))
+      throw new PaymentProviderUnknownError("微信退款响应与原交易、退款、币种或金额不一致");
+  }
+
+  private async queryWechatRefund(config: TenantIntegrationRuntimeConfig, refund: PaymentRefundRow, intent: PaymentIntentRow): Promise<ProviderRefundResult> {
     let response: JsonRecord;
     try {
       response = await this.wechatRequest(config, "GET", `/v3/refund/domestic/refunds/${encodeURIComponent(refund.merchantRefundNo)}`, "");
@@ -1512,6 +1519,7 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
       }
       throw error;
     }
+    this.assertWechatRefundResponse(response, intent, refund);
     const state = valueOf(response.status || "PROCESSING").toUpperCase();
     const refundedAmount = Number(((response.amount as JsonRecord | undefined)?.refund ?? Number.NaN)) / 100;
     const amountMatches = state !== "SUCCESS" || (Number.isFinite(refundedAmount) && refundedAmount + 0.005 >= Number(refund.amount));
@@ -1806,9 +1814,7 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
         time_expire: alipayExpireTime(intent.expiresAt)
       })
     };
-    const content = stableFormContent(params);
-    const body = new URLSearchParams({ ...params, sign: signRsa(valueOf(config.credentials.appPrivateKey), content) }).toString();
-    const response = await fetchJson(requiredText(config.settings.gatewayUrl, "网关地址"), { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" }, body });
+    const response = await this.alipayRequest(config, params);
     const result = (response.alipay_trade_precreate_response ?? {}) as JsonRecord;
     if (valueOf(result.code) !== "10000") throw alipayFailure(result, "支付宝下单失败");
     const checkoutUrl = valueOf(result.qr_code);

@@ -1,6 +1,7 @@
 /** 公共供应商出站校验。租户设置沿原HTTPS、DNS和重定向约束，部署许可由服务端环境决定。 */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { isPublicOutboundAddress } from "./pinned-http";
 
 /**
  * 第三方地址是租户可配置输入，不能直接交给服务端 fetch。
@@ -9,7 +10,7 @@ import { isIP } from "node:net";
  */
 export class UnsafeOutboundUrlError extends Error {}
 
-interface OutboundUrlOptions {
+export interface OutboundUrlOptions {
   allowQuery?: boolean;
   allowPrivateInDevelopment?: boolean;
   productionHosts?: readonly string[];
@@ -24,40 +25,11 @@ const PRIVATE_HOSTNAMES = new Set([
   "host.docker.internal"
 ]);
 
-function privateIpv4(hostname: string) {
-  const parts = hostname.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
-  const [a, b] = parts;
-  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19));
-}
-
-function mappedIpv4Address(hostname: string) {
-  const sections = hostname.split("::");
-  if (sections.length !== 2) return undefined;
-  const left = sections[0] ? sections[0].split(":") : [];
-  const right = sections[1] ? sections[1].split(":") : [];
-  const words = [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
-  if (words.length !== 8 || words.slice(0, 5).some((word) => Number.parseInt(word, 16) !== 0) || Number.parseInt(words[5], 16) !== 0xffff) return undefined;
-  const high = Number.parseInt(words[6], 16);
-  const low = Number.parseInt(words[7], 16);
-  if (!Number.isInteger(high) || !Number.isInteger(low)) return undefined;
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-}
-
-function privateIpv6(hostname: string) {
-  const normalized = hostname.replace(/^\[/u, "").replace(/\]$/u, "").toLowerCase();
-  const mappedIpv4 = mappedIpv4Address(normalized);
-  if (mappedIpv4) return privateIpv4(mappedIpv4);
-  return normalized === "::" || normalized === "::1" || normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb");
-}
-
 export function isPrivateOrLocalHost(hostname: string) {
   const normalized = hostname.trim().replace(/\.$/u, "").toLowerCase();
   if (PRIVATE_HOSTNAMES.has(normalized)) return true;
-  const addressType = isIP(normalized.replace(/^\[|\]$/gu, ""));
-  if (addressType === 4) return privateIpv4(normalized);
-  if (addressType === 6) return privateIpv6(normalized);
-  return false;
+  const address = normalized.replace(/^\[|\]$/gu, "");
+  return Boolean(isIP(address)) && !isPublicOutboundAddress(address);
 }
 
 function production() {
@@ -98,23 +70,30 @@ export function parseOutboundUrl(value: unknown, label: string, options: Outboun
   return url;
 }
 
-/** 生产部署额外解析域名，挡住“公网域名解析到内网 IP”的直接配置。 */
-export async function assertOutboundUrl(value: unknown, label: string, options: OutboundUrlOptions = {}) {
+/** 配置检查和实际运输共用地址裁定；运输必须连接返回的IP，不能再由fetch重新解析。 */
+export async function resolveOutboundUrl(value: unknown, label: string, options: OutboundUrlOptions = {}) {
   const url = parseOutboundUrl(value, label, options);
-  const isProduction = production();
-  const privateAllowed = (!isProduction && options.allowPrivateInDevelopment !== false) || String(process.env.INTEGRATION_ALLOW_PRIVATE_ENDPOINTS ?? "").toLowerCase() === "true";
-  if (!privateAllowed && !isPrivateOrLocalHost(url.hostname) && !isIP(url.hostname)) {
-    try {
-      const addresses = await lookup(url.hostname, { all: true, verbatim: true });
-      if (addresses.some((address) => isPrivateOrLocalHost(address.address))) {
-        throw new UnsafeOutboundUrlError(`${label}不能解析到本机或内网地址`);
-      }
-    } catch (error) {
-      if (error instanceof UnsafeOutboundUrlError) throw error;
-      throw new UnsafeOutboundUrlError(`${label}域名无法安全解析`);
-    }
-  }
-  return url;
+  const host = url.hostname.replace(/^\[|\]$/gu, "");
+  const privateAllowed = (!production() && options.allowPrivateInDevelopment !== false)
+    || String(process.env.INTEGRATION_ALLOW_PRIVATE_ENDPOINTS ?? "").toLowerCase() === "true";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await Promise.race([
+      lookup(host, { all: true, verbatim: true }),
+      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error()), 3000); })
+    ]);
+    if (!addresses.length || addresses.length > 16 || addresses.some(address => !isIP(address.address)
+      || !privateAllowed && !isPublicOutboundAddress(address.address)))
+      throw new UnsafeOutboundUrlError(`${label}不能解析到本机、保留或内网地址`);
+    return { url, address: addresses[0] };
+  } catch (error) {
+    if (error instanceof UnsafeOutboundUrlError) throw error;
+    throw new UnsafeOutboundUrlError(`${label}域名无法安全解析`);
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+export async function assertOutboundUrl(value: unknown, label: string, options: OutboundUrlOptions = {}) {
+  return (await resolveOutboundUrl(value, label, options)).url;
 }
 
 export async function validateProviderOutboundUrls(capability: string, provider: string, settings: Record<string, unknown>) {
