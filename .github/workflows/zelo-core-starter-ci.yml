@@ -899,9 +899,9 @@ jobs:
             session = '/session/' + browser.sessionId;
             stage = 'tenant-login'; await driver(session + '/url', { url: origin + '/login' });
             await fill('#tenantCode', 'public-agent'); await fill('#account', 'admin'); await fill('#password', admin.password); await click('进入工作台');
-            await waitFor(() => dom('return location.pathname === "/work"'), '登录完成'); await text('我的工作'); await click('Agent工作台');
+            await waitFor(() => dom('return location.pathname === "/agent"'), '登录后默认Agent工作台');
             await text('公共能力：文本能力校验');
-            stage = 'lost-response-same-key'; await click('新对话'); await text('原操作结果待核对');
+            stage = 'lost-response-same-key'; await click('创建对话'); await text('原操作结果待核对');
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
             await driver(session + '/refresh', {}); await text('原操作结果待核对'); await click('核对原操作');
             const selected = await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")'), '原会话定位');
@@ -910,7 +910,7 @@ jobs:
             assert.equal(listed.items.length, 1); assert.equal(listed.items[0].conversationId, selected);
             const otherList = await api('/ai-native/conversations/list', other.token, { draftVersion: version, status: 'active', limit: 20 }); assert.equal(otherList.items.length, 0);
             await api('/ai-native/conversations/list', saas.token, { draftVersion: version, status: 'active', limit: 20 }, 403);
-            stage = 'mode-and-settings'; await click('管理控制台'); await waitFor(() => dom('return location.pathname === "/work"'), '管理模式'); await text('我的工作');
+            stage = 'mode-and-settings'; await click('业务管理'); await waitFor(() => dom('return location.pathname === "/work"'), '管理模式'); await text('我的工作');
             await click('Agent工作台'); await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '恢复原会话');
             await click('AI 服务设置'); await waitFor(() => dom('return location.pathname === "/settings/ai"'), '真实模型设置');
             stage = 'saved-capabilities-and-unsaved-model-change';
@@ -941,7 +941,7 @@ jobs:
             await click('Agent工作台'); await waitFor(() => dom('return location.pathname === "/agent"'), '返回公共工作台');
             // 设置页整页刷新会释放外壳的内存定位；从原受权历史选择既有对话，不创建第二个对话。
             const history = await waitFor(async () => {
-              const items = await dom('return [...document.querySelectorAll("[data-public-agent] aside[aria-label=最近对话] button")].filter(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled)');
+              const items = await dom('return [...document.querySelectorAll("[data-public-agent] aside[aria-label=最近任务] button")].filter(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled)');
               return items.length === 1 ? items[0] : null;
             }, '唯一原对话');
             await driver(`${session}/element/${history['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
@@ -983,10 +983,10 @@ jobs:
             stage = 'theme-and-layout';
             await click('账号菜单, 公共测试员'); await click('主题'); await click('深色');
             await waitFor(() => dom('return document.documentElement.dataset.theme === "dark"'), '深色主题');
-            await click('管理控制台'); await click('Agent工作台');
+            await click('业务管理'); await click('Agent工作台');
             assert.equal(await dom('return document.documentElement.dataset.theme'), 'dark', '模式切换保留同一主题');
             await click('账号菜单, 公共测试员'); await click('语言'); await click('English'); await text('Public capability: text verification');
-            await click('Admin'); await click('Agent'); await text('Public capability: text verification');
+            await click('Business management'); await click('Agent'); await text('Public capability: text verification');
             await click('Account menu, 公共测试员'); await click('Language'); await click('中文'); await text('公共能力：文本能力校验');
             await driver(session + '/actions', { actions: [{ type: 'key', id: 'evidence-menu-close', actions: [
               { type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' },
@@ -1002,7 +1002,7 @@ jobs:
             await waitFor(() => dom('return location.pathname === "/login"'), '退出');
             assert.equal(await dom('return document.querySelector("[data-public-agent]")'), null);
             await fill('#tenantCode', 'other-agent'); await fill('#account', 'admin'); await fill('#password', other.password); await click('进入工作台');
-            await waitFor(() => dom('return location.pathname === "/work"'), '第二身份'); await text('我的工作'); await click('Agent工作台'); await text('还没有对话');
+            await waitFor(() => dom('return location.pathname === "/agent"'), '第二身份默认Agent工作台'); await text('还没有对话');
             assert.equal(await dom('return new URL(location.href).searchParams.has("conversation")'), false);
             assert.equal(await dom('return document.body.innerText.includes("原操作结果待核对")'), false);
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });

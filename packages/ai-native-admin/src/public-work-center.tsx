@@ -80,7 +80,7 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
           if (target && target !== selected) navigation.onConversationChange(target); else await reload();
         }} />}
       <div className={styles.toolbar}>
-        <ActionButton label={say("新对话", "New conversation")} intent="create" disabled={blocked} onAction={() => write("create",
+        <ActionButton label={say("创建对话", "Create conversation")} intent="create" disabled={blocked} onAction={() => write("create",
           { draftVersion: version, capabilityCode: AI_PUBLIC_TEXT_SCENE, operationKey: id() })} />
         <ActionButton label={say("刷新原记录", "Refresh records")} intent="refresh" variant="secondary" disabled={state.busy} onAction={reload} />
         <Button onClick={navigation.onSettings}>{say("AI 服务设置", "AI service settings")}</Button>
@@ -88,9 +88,9 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
       <p className={styles.help}>{say("公共能力：文本能力校验。会话与任务属于当前租户账号，打开或切换页面不会调用模型。业务工具由获权 Core 显式贡献。",
         "Public capability: text verification. Conversations and tasks belong to this tenant account. Opening or switching views does not call a model. Authorized Cores contribute business tools explicitly.")}</p>
       <div className={styles.workspace} aria-busy={state.busy}>
-        <aside className={styles.history} aria-label={say("最近对话", "Recent conversations")}>
-          <h2>{say("最近对话", "Recent conversations")}</h2>
-          {state.conversations.length ? state.conversations.map(row => <Button key={text(row.conversationId)} type="text" block
+        <aside className={styles.history} aria-label={say("最近任务", "Recent tasks")}>
+          <h2>{say(navigation.view === "attention" ? "待我处理" : "最近任务", navigation.view === "attention" ? "Needs attention" : "Recent tasks")}</h2>
+          {navigation.view === "attention" ? <p className={styles.help}>{say("打开原任务核对当前状态与所需操作。", "Open the original task to check its current state and required action.")}</p> : state.conversations.length ? state.conversations.map(row => <Button key={text(row.conversationId)} type="text" block
             aria-current={row.conversationId === selected ? "page" : undefined} disabled={state.busy}
             onClick={() => navigation.onConversationChange(text(row.conversationId))}>
             {say("文本校验", "Text check")} · {time(row.createdAt)}</Button>) : <p className={styles.help}>{state.busy
@@ -100,7 +100,7 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
           <p className={styles.help}>{say("每页最多 20 条，不代表历史总量。", "Up to 20 per page; this is not the total history.")}</p>
         </aside>
         <section className={styles.conversation} aria-label={say("当前对话", "Current conversation")}>
-          {!conversation ? <Empty description={say("选择已有对话，或创建一个新对话", "Select a conversation or create a new one")} /> : <>
+          {!conversation ? <Empty description={say(navigation.view === "new" || navigation.view === "home" ? "今天要完成什么工作？创建新任务以使用当前已接入的文本校验能力。" : "选择已有任务，读取原记录与结果。", "Create a task to use the available text verification capability, or select an existing task to read its original result.")} /> : <>
             <div className={styles.toolbar}><h2>{say("文本能力校验", "Text verification")}</h2>
               <span className={styles.help}>{time(conversation.createdAt)}</span></div>
             {!published && <Alert type="info" title={say(state.policyRead ? "校验能力未发布或已过期" : "发布状态无法读取",

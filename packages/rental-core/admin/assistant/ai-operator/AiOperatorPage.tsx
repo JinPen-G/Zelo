@@ -1,4 +1,5 @@
 import { useRentalAssistant } from "../host";
+import { TaskCenterPage } from "../../task-center";
 import { useEffect, useRef, useState } from "react";
 
 import { readConversationNavigation } from "../ai-native/conversation-navigation";
@@ -50,13 +51,15 @@ export function AiOperatorPage() {
       void operator.openNative(incoming.conversationId, incoming.capabilityCode as 'quote_clarification' | 'order_explanation' | 'opening_diagnosis');
     }
   }, [location.key, owner, operator.view]);
-  const title = operator.view === "chat" ? operator.capability.name : operator.view === "plugins" ? "插件" : "自动化任务";
+  const titles = { home: "工作台", tasks: "我的任务", attention: "待我处理", recent: "最近任务", plugins: "插件", automations: "自动化任务" };
+  const title = operator.view === "chat" ? operator.capability.name : titles[operator.view];
   useEffect(() => { document.title = `${t(title)} · ${t("Agent工作台")} · ${resolveAdminBrandName(tenant, user)}`; }, [title, tenant, user, t]);
   return <ArcLocale><ContentTransition value={operator.view} className="operator-page">
     <WorkspacePageTitle><span className="workspace-page-title">{t(title)}</span></WorkspacePageTitle>
-    {operator.view === "chat" ? <VisibleObservationHost surface="server_conversation"
+    {operator.view === "chat" || operator.view === "home" ? <VisibleObservationHost surface="server_conversation"
       scopeKey={`${owner}:${operator.activeId}`} current={operator.current}><OperatorChat /></VisibleObservationHost>
-      : operator.view === "plugins" ? <PluginCatalog /> : <AutomationTasks />}
+      : operator.view === "plugins" ? <PluginCatalog /> : operator.view === "automations" ? <AutomationTasks />
+        : operator.view === "tasks" || operator.view === "attention" ? <div className="operator-server-view"><TaskCenterPage key={operator.view} initialStatus={operator.view === "attention" ? "waiting_confirmation" : "all"} /></div> : <TaskOverview />}
   </ContentTransition></ArcLocale>;
 }
 function OperatorChat() {
@@ -64,7 +67,8 @@ function OperatorChat() {
   const operator = useOperator(), narrow = useNarrow();
   const visible = useVisibleObservationHost();
   const configured = useConfiguredChatModels();
-  const [workOpen, setWorkOpen] = useState(!narrow), [mobileOpen, setMobileOpen] = useState(false);
+  const hasWork = Boolean(operator.active.native || operator.active.artifact || operator.active.hasOriginal);
+  const [workOpen, setWorkOpen] = useState(!narrow && hasWork), [mobileOpen, setMobileOpen] = useState(false);
   const split = useRef<HTMLDivElement>(null);
   function toggleWork() {
     if (narrow) { setMobileOpen(true); return; }
@@ -94,7 +98,7 @@ function OperatorChat() {
                 return reference ? <VisibleObservationBoundary reference={reference} kind="text"
                   ready={operator.current() && message.content.trim().length > 0}>{body}</VisibleObservationBoundary> : body;
               } }}
-            disabled={!operator.enabled} greeting={operator.capability.description} placeholder={`描述${operator.capability.name}相关的工作，或继续补充要求…`}
+            disabled={!operator.enabled} greeting={operator.view === "home" ? t("今天要完成什么工作？") : operator.capability.description} placeholder={`描述${operator.capability.name}相关的工作，或继续补充要求…`}
             suggestions={[{ label: operator.capability.prompt, icon: "activity" }]}
             onNewChat={() => operator.createConversation(operator.capability.id)}
             queuedPrompt={operator.queuedPrompt} onQueuedPromptUsed={() => operator.setQueuedPrompt(null)}
@@ -105,7 +109,7 @@ function OperatorChat() {
               aria-expanded={narrow ? mobileOpen : workOpen} aria-controls={narrow ? "operator-mobile-work" : "operator-work"} onClick={toggleWork} />}
           />
         </ResizablePanel>
-        <ResizablePanel id="operator-work" label="Agent工作区" defaultSize={40} minSize={310} maxSize={720} collapsible defaultCollapsed={narrow}>
+        <ResizablePanel id="operator-work" label="Agent工作区" defaultSize={40} minSize={310} maxSize={720} collapsible defaultCollapsed={narrow || !hasWork}>
           {!narrow && <WorkArea visible={workOpen} />}
         </ResizablePanel>
       </ResizablePanels>
@@ -130,6 +134,22 @@ function WorkArea({ visible = true, drawer = false, onClose }: { visible?: boole
     className="operator-work-drawer" width="min(100vw, 520px)">
     <div id="operator-mobile-work" className="operator-mobile-work">{content}</div>
   </Drawer> : content;
+}
+/** Only original locators and currently permitted capabilities enter this overview. */
+function TaskOverview() {
+  const operator = useOperator(), { t } = useLocale();
+  const threads = operator.threads.filter(thread => operator.available.some(item => item.id === thread.capabilityId)
+    && (thread.messages.length || thread.native || thread.hasOriginal));
+  const rows = threads;
+  return <section className="operator-catalog">
+    <h2>{t("最近任务")}</h2>
+    <p className="operator-caption">{t("显示本次会话已载入的任务。打开任务可读取原记录，更多历史按能力查询。")}</p>
+    {rows.length ? <ul className="operator-task-list">{rows.map(thread => <li key={thread.id}>
+      <Button type="text" onClick={() => operator.selectConversation(thread.id)}>{thread.title}</Button>
+      <span className="operator-caption">{t(thread.running ? "运行中" : thread.hasOriginal ? "打开核对原状态" : "草稿")}</span>
+    </li>)}</ul> : <p className="operator-empty">{t("当前没有已载入的任务")}</p>}
+    <Button type="text" onClick={() => operator.chooseCapability(operator.capability.id)}>{t("进入当前能力") }</Button>
+  </section>;
 }
 function PluginCatalog() {
   const operator = useOperator(); const [query, setQuery] = useState("");
