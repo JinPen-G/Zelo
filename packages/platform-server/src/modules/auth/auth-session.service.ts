@@ -22,7 +22,7 @@ import type {
   TenantIdentity,
 } from "@rental-os/platform-contracts";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { hashOpaqueToken } from "../../common/password";
+import { hashOpaqueTokenAsync } from "../../common/password";
 import type { PlatformAuthDataStore } from "../platform/platform-auth-data-store";
 import { CLIENT_AUTH_SESSION_PREFIX, FEDERATED_AUTH_SESSION_PREFIX, isFederatedAuthSession } from "../platform/platform-auth-data-store";
 
@@ -77,8 +77,8 @@ export interface PlatformAuthenticationSource {
         tenant: PlatformTenantSummary;
         user: SystemUserRow;
         needsTenantOnboarding: boolean;
-        /** 与已验证密码同一读取的版本；公共持久源提供，客户端适配要求它。 */
-        credentialVersion?: number;
+        /** 原密码验证时的私有版本回执，不能来自请求或公开用户投影。 */
+        passwordVersion: number;
       }
     | undefined
   >;
@@ -172,7 +172,6 @@ export abstract class AuthSessionService<
 
   /** 只有显式客户适配选择client；原公共/Rental运营与员工消费者不会因类型扩展接纳客户令牌。 */
   protected readonly supportedAudiences: readonly AuthAudience[] = ["operator", "staff"];
-  protected readonly requireCredentialVersion: boolean = false;
 
   protected assertAudience(audience: AuthAudience): void {
     if (!this.supportedAudiences.includes(audience)) throw new UnauthorizedException("当前入口不接受该会话分面");
@@ -219,6 +218,20 @@ export abstract class AuthSessionService<
       throw new UnauthorizedException("租户、账号或密码不正确");
     }
 
+    if (audience === "staff" && loginResult.user.isSaasAdmin) {
+      throw new UnauthorizedException("该账号不能登录租户员工端");
+    }
+    if (!Number.isSafeInteger(loginResult.passwordVersion) || loginResult.passwordVersion < 1)
+      throw new InternalServerErrorException("登录密码版本回执不可用");
+    const response = await this.issueSession(
+      loginResult.user,
+      loginResult.tenant,
+      undefined,
+      loginResult.needsTenantOnboarding,
+      audience,
+      loginResult.passwordVersion,
+      mode,
+    );
     await this.clearFailedLogin(loginKey);
     await this.identity.recordSecurityAudit({
       tenantId: loginResult.tenant.tenantId,
@@ -227,20 +240,7 @@ export abstract class AuthSessionService<
       targetId: loginResult.user.id,
       detail: "登录成功。",
     });
-    if (audience === "staff" && loginResult.user.isSaasAdmin) {
-      throw new UnauthorizedException("该账号不能登录租户员工端");
-    }
-    if (this.requireCredentialVersion && (!Number.isSafeInteger(loginResult.credentialVersion) || loginResult.credentialVersion! < 0))
-      throw new UnauthorizedException("原密码版本证据不可用");
-    return this.issueSession(
-      loginResult.user,
-      loginResult.tenant,
-      undefined,
-      loginResult.needsTenantOnboarding,
-      audience,
-      loginResult.credentialVersion,
-      mode,
-    );
+    return response;
   }
 
   /** 协议库只产生一次性核准票据；令牌签名和原响应始终留在本服务。 */
@@ -250,7 +250,7 @@ export abstract class AuthSessionService<
     if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("联邦登录票据无效");
     const sessionId = `${FEDERATED_AUTH_SESSION_PREFIX}${randomUUID()}`, refreshToken = randomBytes(48).toString("base64url");
     const grant = await this.identity.createFederatedAuthSession(ticket, { id: sessionId,
-      refreshTokenHash: hashOpaqueToken(refreshToken), expiresAt: new Date(Date.now() + this.refreshTtlMs),
+      refreshTokenHash: await hashOpaqueTokenAsync(refreshToken), expiresAt: new Date(Date.now() + this.refreshTtlMs),
       currentWorkspaceId: null, audience: "operator" });
     if (grant.session.id !== sessionId || grant.session.userId !== grant.user.id || grant.user.isSaasAdmin
       || grant.user.tenantId !== grant.tenant.tenantId || this.sessionAudience(grant.session) !== "operator")
@@ -261,7 +261,8 @@ export abstract class AuthSessionService<
   async refresh(input: RefreshSessionRequest, audience: AuthAudience = "operator"): Promise<TLogin> {
     this.assertAudience(audience);
     if (!input.refreshToken) throw new UnauthorizedException("刷新令牌缺失");
-    const session = await this.identity.getAuthSessionByRefreshHash(hashOpaqueToken(input.refreshToken));
+    this.assertRefreshToken(input.refreshToken);
+    const session = await this.identity.getAuthSessionByRefreshHash(await hashOpaqueTokenAsync(input.refreshToken));
     if (!session || this.sessionAudience(session) !== audience)
       throw new UnauthorizedException("会话已失效，请重新登录");
     const user = await this.identity.findUserById(session.userId);
@@ -291,7 +292,7 @@ export abstract class AuthSessionService<
     const rotated = await this.identity.rotateAuthSession(session.id, {
       id: sessionId,
       userId: user.id,
-      refreshTokenHash: hashOpaqueToken(refreshToken),
+      refreshTokenHash: await hashOpaqueTokenAsync(refreshToken),
       expiresAt: new Date(Date.now() + this.refreshTtlMs),
       currentWorkspaceId: workspaceId ?? null,
       audience,
@@ -303,11 +304,17 @@ export abstract class AuthSessionService<
   async logout(input: RefreshSessionRequest, audience: AuthAudience = "operator") {
     this.assertAudience(audience);
     if (input.refreshToken) {
-      const session = await this.identity.getAuthSessionByRefreshHash(hashOpaqueToken(input.refreshToken));
+      this.assertRefreshToken(input.refreshToken);
+      const session = await this.identity.getAuthSessionByRefreshHash(await hashOpaqueTokenAsync(input.refreshToken));
       if (session && this.sessionAudience(session) === audience)
         await this.identity.revokeAuthSession(session.id);
     }
     return { loggedOut: true };
+  }
+
+  private assertRefreshToken(token: string) {
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{64}$(?![\s\S])/u.test(token))
+      throw new UnauthorizedException("刷新令牌无效");
   }
 
   async changePassword(
@@ -376,7 +383,7 @@ export abstract class AuthSessionService<
     await this.identity.createAuthSession({
       id: sessionId,
       userId: user.id,
-      refreshTokenHash: hashOpaqueToken(refreshToken),
+      refreshTokenHash: await hashOpaqueTokenAsync(refreshToken),
       expiresAt: new Date(Date.now() + this.refreshTtlMs),
       currentWorkspaceId: workspaceId ?? null,
       audience,

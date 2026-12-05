@@ -26,8 +26,7 @@ export interface StoredPlatformUser {
   id: string; tenantId: string; account: string; displayName: string; phone: string | null;
   organizationId: string | null; organization: { name: string; type: StoredPlatformRoleScope } | null;
   isPlatformAdmin: boolean; isSaasAdmin: boolean; isActive: boolean; mustChangePassword: boolean;
-  needsTenantOnboarding: boolean; passwordHash: string;
-  tokenVersion?: number;
+  needsTenantOnboarding: boolean; passwordHash: string; tokenVersion: number;
   role: StoredPlatformRole | null; roleAssignments: Array<{ role: StoredPlatformRole }>;
 }
 type UserRolesInclude = {

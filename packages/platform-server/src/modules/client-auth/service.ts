@@ -11,7 +11,6 @@ const revision = (values: unknown) => createHash("sha256").update(JSON.stringify
 
 export class PlatformClientAuthService extends AuthSessionService<PlatformLoginResponse, PlatformAuthAccessContext> {
   protected readonly supportedAudiences: readonly AuthAudience[] = ["client"];
-  protected readonly requireCredentialVersion = true;
 
   async resolveAccessContext(authorization?: string, options: { audience?: AuthAudience } = {}): Promise<PlatformAuthAccessContext | undefined> {
     if (options.audience !== undefined && options.audience !== "client") return undefined;

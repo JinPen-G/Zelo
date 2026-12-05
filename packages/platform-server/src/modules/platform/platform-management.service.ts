@@ -4,7 +4,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Inject, Inj
 import type { CreatePlatformTenantRequest, CreatePlatformTenantResult, OrganizationSummary, SaveOrganizationRequest,
   SavePlatformSelfProfileRequest, SaveSystemRoleRequest, SaveSystemUserRequest, SystemSecurityBaselineConfig,
   SystemUserRow, UpdateTenantRequest, UpdateTenantStatusRequest } from "@rental-os/platform-contracts";
-import { generateTemporaryPassword, hashPassword } from "../../common/password";
+import { generateTemporaryPassword, hashPassword, hashPasswordAsync } from "../../common/password";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import { PLATFORM_AUTH_DATA_STORE, type PlatformJsonValue } from "./platform-auth-data-store";
@@ -167,13 +167,30 @@ export class PlatformManagementService {
       false, user => user.isSaasAdmin === true);
   }
 
+  private async withPreparedAccountPassword<T>(permission: string, saas: boolean, tenantId: string | undefined,
+    work: (tx: PlatformManagementTransaction, user: SystemUserRow, temporaryPassword: string,
+      prepared: { passwordHash: string; mustChangePassword: true }) => Promise<T>, authorize?: (user: SystemUserRow) => boolean) {
+    const actor = this.principals.current(), identity = getRequestIdentity()!, session = { ...identity.accessSession! },
+      workspaceId = identity.workspaceId;
+    // 先核当前管理权，释放主体锁后才排队计算；最终写入仍重新核原会话和全部业务约束。
+    await this.run(permission, saas, tenantId, async () => undefined, false, authorize);
+    const temporaryPassword = generateTemporaryPassword(), passwordHash = await hashPasswordAsync(temporaryPassword);
+    const current = this.principals.current(), currentIdentity = getRequestIdentity()!, currentSession = currentIdentity.accessSession!;
+    if (current.tenantId !== actor.tenantId || current.subjectId !== actor.subjectId || current.audience !== actor.audience
+      || currentSession.sessionId !== session.sessionId || currentSession.expiresAt !== session.expiresAt
+      || currentSession.workspaceId !== session.workspaceId || currentIdentity.workspaceId !== workspaceId)
+      throw new ForbiddenException("账号密码准备期间原管理会话已变化");
+    return this.run(permission, saas, tenantId,
+      (tx, user) => work(tx, user, temporaryPassword, { passwordHash, mustChangePassword: true }), false, authorize);
+  }
+
   createTenant(input: CreatePlatformTenantRequest): Promise<CreatePlatformTenantResult> {
-    return this.run("system:tenant:bootstrap", true, undefined, async (tx, user) => {
-      const created = await this.repository.createTenant(tx, input);
+    return this.withPreparedAccountPassword("system:tenant:bootstrap", true, undefined, async (tx, user, temporaryPassword, prepared) => {
+      const created = await this.repository.createTenant(tx, input, prepared);
       await this.audit(tx, user, created.tenantId, "tenant.created", created.tenantId);
       const tenant = (await this.repository.tenants(tx, created.tenantId))[0];
       const admin = await this.repository.user(tx, created.adminId, created.tenantId);
-      return { tenant, admin, temporaryPassword: created.temporaryPassword, message: "公共租户已创建；管理员首次登录须改密，业务Core另行授权。" };
+      return { tenant, admin, temporaryPassword, message: "公共租户已创建；管理员首次登录须改密，业务Core另行授权。" };
     });
   }
 
@@ -213,6 +230,12 @@ export class PlatformManagementService {
     const selfChange = Boolean(compatibility && input.id === actor.subjectId);
     if (!compatibility && input.id === actor.subjectId && input.isActive === false)
       throw new BadRequestException("不能通过账号管理停用当前登录账号");
+    if (!input.id) return this.withPreparedAccountPassword("system:user:manage", false, tenantId,
+      async (tx, user, temporaryPassword, prepared) => {
+        const result = await this.repository.saveUser(tx, tenantId, input, user.isPlatformAdmin, compatibility, undefined, prepared);
+        await this.audit(tx, user, actor.tenantId, "system.user.saved", result.id, { active: input.isActive });
+        return { ...result, temporaryPassword };
+      }, user => this.canManageTenantAccess(user, "system:user:manage", compatibility));
     return this.run("system:user:manage", false, tenantId, async (tx, user, beforeSelfRevocation) => {
       if (input.id) await compatibility?.assertUserNotPrivileged(tx, input.id, tenantId, user);
       const result = await this.repository.saveUser(tx, tenantId, input, user.isPlatformAdmin, compatibility,
