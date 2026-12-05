@@ -120,6 +120,7 @@ function ClientAuthorization() {
 }
 
 function ProtectedLayout() {
+  const navigate = useNavigate();
   const options = usePlatformApplication();
   const coreWorkspaces = options.useCoreWorkspaces?.();
   const { session, brandName, brand, pages, Shell = PlatformShell } = options;
@@ -132,7 +133,9 @@ function ProtectedLayout() {
   if (!state.sessionVerified || !state.user) return <Navigate to="/login" replace state={{ returnTo: window.location.pathname + window.location.search + window.location.hash }} />;
   if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
-  return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={session.signOut}
+  return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={async () => {
+    try { await session.signOut(); } finally { navigate("/login", { replace: true, state: null }); }
+  }}
     coreWorkspaces={coreWorkspaces}
     agentAvailable={Boolean(options.agentPage)}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>

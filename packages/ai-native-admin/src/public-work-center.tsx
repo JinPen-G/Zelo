@@ -80,7 +80,7 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
           if (target && target !== selected) navigation.onConversationChange(target); else await reload();
         }} />}
       <div className={styles.toolbar}>
-        <ActionButton label={say("新任务", "New task")} intent="create" disabled={blocked} onAction={() => write("create",
+        <ActionButton label={say("创建对话", "Create conversation")} intent="create" disabled={blocked} onAction={() => write("create",
           { draftVersion: version, capabilityCode: AI_PUBLIC_TEXT_SCENE, operationKey: id() })} />
         <ActionButton label={say("刷新原记录", "Refresh records")} intent="refresh" variant="secondary" disabled={state.busy} onAction={reload} />
         <Button onClick={navigation.onSettings}>{say("AI 服务设置", "AI service settings")}</Button>
