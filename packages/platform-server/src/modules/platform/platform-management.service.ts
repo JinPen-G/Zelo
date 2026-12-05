@@ -4,7 +4,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Inject, Inj
 import type { CreatePlatformTenantRequest, CreatePlatformTenantResult, OrganizationSummary, SaveOrganizationRequest,
   SavePlatformSelfProfileRequest, SaveSystemRoleRequest, SaveSystemUserRequest, SystemSecurityBaselineConfig,
   SystemUserRow, UpdateTenantRequest, UpdateTenantStatusRequest } from "@rental-os/platform-contracts";
-import { generateTemporaryPassword, hashPassword } from "../../common/password";
+import { generateTemporaryPassword, hashPasswordAsync } from "../../common/password";
+import { isDeepStrictEqual } from "node:util";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import { PLATFORM_AUTH_DATA_STORE, type PlatformJsonValue } from "./platform-auth-data-store";
@@ -244,14 +245,46 @@ export class PlatformManagementService {
     });
   }
 
-  private async resetPassword(tx: PlatformManagementTransaction, target: SystemUserRow) {
-    const temporaryPassword = generateTemporaryPassword();
+  private async resetPassword(tx: PlatformManagementTransaction, target: SystemUserRow,
+    prepared: { temporaryPassword: string; passwordHash: string }) {
     await tx.user.update({ where: { id: target.id }, data: {
-      passwordHash: hashPassword(temporaryPassword), mustChangePassword: true,
+      passwordHash: prepared.passwordHash, mustChangePassword: true,
       passwordChangedAt: new Date(), tokenVersion: { increment: 1 }
     } });
     await tx.authSession.updateMany({ where: { userId: target.id, revokedAt: null }, data: { revokedAt: new Date() } });
-    return { userId: target.id, account: target.account, temporaryPassword, message: "临时密码只在本响应返回，下次登录必须修改。" };
+    return { userId: target.id, account: target.account, temporaryPassword: prepared.temporaryPassword, message: "临时密码只在本响应返回，下次登录必须修改。" };
+  }
+
+  private async resetManagedPassword(permission: string, saas: boolean, tenantId: string,
+    select: (tx: PlatformManagementTransaction, user: SystemUserRow) => Promise<SystemUserRow>,
+    authorize?: (user: SystemUserRow) => boolean, options?: ManagementRunOptions) {
+    const context = () => {
+      const identity = getRequestIdentity();
+      return { principal: this.principals.current(), session: { ...identity?.accessSession }, workspaceId: identity?.workspaceId ?? null };
+    };
+    const read = async (tx: PlatformManagementTransaction, user: SystemUserRow) => {
+      const target = await select(tx, user);
+      const rows = await tx.$queryRaw<Array<{ tokenVersion: number }>>`
+        SELECT tokenVersion FROM User WHERE tenantId=${tenantId} AND id=${target.id} FOR UPDATE`;
+      if (rows.length !== 1 || !Number.isSafeInteger(rows[0].tokenVersion) || rows[0].tokenVersion < 0)
+        throw new ConflictException("待重置账号版本不可用，请重新读取");
+      return { target, tokenVersion: rows[0].tokenVersion };
+    };
+    // 先核当前管理者和目标，释放原锁后派生；准备结果不替代提交时的完整授权。
+    const checked = await this.run(permission, saas, tenantId, async (tx, user) => ({
+      ...await read(tx, user), context: context()
+    }), false, authorize, options);
+    const temporaryPassword = generateTemporaryPassword(), passwordHash = await hashPasswordAsync(temporaryPassword);
+    return this.run(permission, saas, tenantId, async (tx, user, beforeSelfRevocation) => {
+      if (!isDeepStrictEqual(context(), checked.context)) throw new ConflictException("密码准备期间管理会话已变化");
+      const current = await read(tx, user);
+      if (current.target.id !== checked.target.id || current.tokenVersion !== checked.tokenVersion)
+        throw new ConflictException("密码准备期间目标账号或密码版本已变化，请重新核对");
+      if (options?.selfRevocation) await beforeSelfRevocation();
+      const result = await this.resetPassword(tx, current.target, { temporaryPassword, passwordHash });
+      await this.audit(tx, user, tenantId, "system.user.reset-password", current.target.id);
+      return result;
+    }, false, authorize, options);
   }
 
   resetUserPassword(id: string, requestedTenantId?: string, compatibility?: LegacyPlatformManagementCompatibility) {
@@ -259,26 +292,18 @@ export class PlatformManagementService {
     const tenantId = requestedTenantId ?? actor.tenantId;
     const selfChange = Boolean(compatibility && id === actor.subjectId);
     if (!compatibility && id === actor.subjectId) throw new BadRequestException("本人修改密码请使用安全设置");
-    return this.run("system:user:manage", false, tenantId, async (tx, user, beforeSelfRevocation) => {
+    return this.resetManagedPassword("system:user:manage", false, tenantId, async (tx, user) => {
       const target = await this.repository.user(tx, id, tenantId);
       if (target.isPlatformAdmin && !user.isPlatformAdmin) throw new ForbiddenException("只有租户管理员可以重置管理员密码");
       await compatibility?.assertUserNotPrivileged(tx, id, tenantId, user);
-      if (selfChange) await beforeSelfRevocation();
-      const result = await this.resetPassword(tx, target);
-      await this.audit(tx, user, tenantId, "system.user.reset-password", id);
-      return result;
-    }, false, user => this.canManageTenantAccess(user, "system:user:manage", compatibility), {
+      return target;
+    }, user => this.canManageTenantAccess(user, "system:user:manage", compatibility), {
       memberId: id, selfRevocation: selfChange ? { kind: "user", id } : undefined
     });
   }
 
   resetTenantAdminPassword(tenantId: string) {
-    return this.run("system:tenant:manage", true, tenantId, async (tx, user) => {
-      const target = await this.repository.tenantAdmin(tx, tenantId);
-      const result = await this.resetPassword(tx, target);
-      await this.audit(tx, user, tenantId, "system.user.reset-password", target.id);
-      return result;
-    });
+    return this.resetManagedPassword("system:tenant:manage", true, tenantId, tx => this.repository.tenantAdmin(tx, tenantId));
   }
 
   listRoles(tenantId?: string, compatibility?: LegacyPlatformManagementCompatibility) {
