@@ -20,6 +20,8 @@ export interface PlatformAdminApplicationOptions {
   management?: PublicManagementCoreAdapter;
   /** 显式选用的原平台模型配置页；入口仍受同一 SaaS 权限限制。 */
   platformAiPage?: ComponentType;
+  /** 同一API宿主已装配正式诊断HTTP时启用运维只读视图；不授予维护权限。 */
+  platformDiagnostics?: boolean;
   /** Optional tenant-only AI settings supplied by a public host; no Core or workspace capability. */
   tenantAiPage?: ComponentType;
   /** 公共 AI 工作中心的显式装配。沿同一 Router/会话；不为 SaaS 身份创建租户范围。 */
