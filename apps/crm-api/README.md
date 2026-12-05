@@ -4,7 +4,7 @@
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。
 
-Core/API/Admin `0.15.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。当前数据0.14.0须056前进迁移，前55 SQL保持；读范围0.1.0≤version<0.15.0，Core0.14及更早包不能直接读取升级后的数据回退；本候选未安装，不改变当前运行宿主。
+Core/API/Admin `0.16.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。当前数据0.15.0，须已具056迁移及兼容数据语义，56 SQL保持；读范围0.1.0≤version<0.16.0，Core0.15及更早包不能直接读取升级后的数据回退；本候选未安装，不改变当前运行宿主。
 
 [客户维护分群](../../packages/crm-core/README.md#客户维护分群)由同一个CRM实例提供，`segmentAutomation` 的实际动作与执行保留器加入同一公共Automation实例，不新增队列或Worker。每日计算沿原规则/当前委托及同事务围栏，只保存入退组和原计算依据；名单不授触达许可。单CRM和显式双Core组合均登记该真实参加者，缺配套时拒绝组合。实际Worker未运行时页面禁止发布，现有运行包未更新。
 
@@ -17,6 +17,8 @@ Core/API/Admin `0.15.0` 候选装配[线索触达与审核](../../packages/crm-c
 ## 入口与事务
 
 `0.15.0` 的 [公共研究Task来源](../../packages/crm-core/README.md#原公共研究-task)消费同一原租户任务权威及严格事务边界，只创建公共Task/Run元数据并保存CRM原版本关联。当前默认单/双Core组合未选装这套公共AI生产参加者，未启动Runner、模型或外发；不能把可选工厂当作宿主已可执行Agent。原来源、明确执行权、原键恢复与移除unknown边界由Core提供，不加入底座分支。
+
+`0.16.0` 的 [原研究Run准备](../../packages/crm-core/README.md#原研究-run-准备)由同一Task来源明确选装完整公共AI Client、当前主体和真实研究参加者，接入原输入/计划发布、claim/聚合转换及累计准备计量。默认组合仍未选装完整Agent，未登记Step或启动Runner、模型/外发，无新HTTP；已保存准备不表示工具或模型执行。原结果与租约收尾继续核本人原引用，期限结束不重置原资源。数据0.15.0、读范围[0.1.0,0.16.0)，56 SQL不变；本候选未安装，不改变运行服务。
 
 `0.14.0` 同一平台实例提供 [agentGoals](../../packages/crm-core/README.md#agent-目标与候选计划)，沿原Auth/Core/成员/数据门槛保存本人目标、受控发现/分群/资料范围、复核与人工处理边界、原问题回答和研究计划候选。十二条HTTP及OpenAPI同源，来源失效后只提供最小定位及受权重填，不返回旧正文。普通目标读写不借agent:run，实际研究工具仍另核显式执行权；默认provider复用原发现来源工厂和分群权威，不授连接或外发。未装配模型、批准或Runner，未变更运行服务。数据0.13.0是原JSON语义升级，55份原SQL字节不变，未执行持久迁移。
 

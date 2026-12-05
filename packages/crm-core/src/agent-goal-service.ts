@@ -259,11 +259,10 @@ export class CrmAgentGoalService<Tx extends PlatformCoreTransaction> {
   receipt(who: CorePrincipal, id: string) { CrmIdSchema.parse(id); return this.run(who, "read", "original_receipt", async (_tx, store) => {
     const receipt = await store.original(id); return CrmAgentGoalReceiptLookupSchema.parse(receipt ? { status: "recorded", receipt } : { status: "unavailable" });
   }); }
-  /** 原公共Task创建/收据参加者在其自己的事务中使用；不另开事务、不创建Task、不释放目标正文。 */
-  async researchTaskSourceOn(tx: Tx, who: CorePrincipal, raw: unknown, purpose: "business" | "original_receipt") {
+  private async researchSourceOn(tx: Tx, who: CorePrincipal, raw: unknown, purpose: "business" | "original_receipt", minimumDataVersion: string) {
     if (!tx || "$transaction" in tx) throw new CrmError("denied", "研究Task来源须在当前原事务中核定");
     const request = CrmAgentResearchTaskRequestSchema.parse(raw);
-    const lease = await this.input.authority.human(tx, who, purpose === "business" ? "run" : "read", purpose, "0.14.0");
+    const lease = await this.input.authority.human(tx, who, purpose === "business" ? "run" : "read", purpose, minimumDataVersion);
     await new MysqlCrmRepository(tx, who.tenantId, async () => { throw new CrmError("denied", "研究Task来源不能更改配置"); }).lockSettings();
     const store = new MysqlCrmAgentGoals(tx, who.tenantId, who.subjectId), current = await store.read(request.goalId);
     if (!current) throw new CrmError("not_found", "原研究目标不在本人范围");
@@ -279,6 +278,17 @@ export class CrmAgentGoalService<Tx extends PlatformCoreTransaction> {
       await this.sources(tx, who, current.definition);
     }
     const inputHash = requestFingerprint({ goalId: original.id, revision: original.revision, definitionHash: original.definitionHash, plan: original.plan });
-    await lease.revalidate(); return { ...request, inputHash, expiresAt: original.definition.deadline };
+    await lease.revalidate(); return { request, inputHash, original };
+  }
+  /** 原公共Task创建/收据参加者在其自己的事务中使用；不另开事务、不创建Task、不释放目标正文。 */
+  async researchTaskSourceOn(tx: Tx, who: CorePrincipal, raw: unknown, purpose: "business" | "original_receipt") {
+    const source = await this.researchSourceOn(tx, who, raw, purpose, "0.14.0");
+    return { ...source.request, inputHash: source.inputHash, expiresAt: source.original.definition.deadline };
+  }
+  /** 只交给显式选装的原Run准备参加者；当前来源复权后返回选定输入及限额，不返回客户正文。 */
+  async researchRunSourceOn(tx: Tx, who: CorePrincipal, raw: unknown) {
+    const source = await this.researchSourceOn(tx, who, raw, "business", "0.15.0");
+    return { ...source.request, inputHash: source.inputHash, expiresAt: source.original.definition.deadline!,
+      steps: source.original.plan!.steps, limits: source.original.definition.limits };
   }
 }
