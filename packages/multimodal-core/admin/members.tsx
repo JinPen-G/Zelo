@@ -1,67 +1,104 @@
-/** 企业关系管理使用原公共表格、表单与原操作恢复；角色不替代平台账号权限或Core分配。 */
+/** 企业关系使用原页面、表格及短编辑侧窗；角色不替代公共权限，未知写入只查原操作。 */
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { ActionButton, App, DataTableStatus, Modal, SaveButton, useModalDismissal } from "@rental-os/platform-admin/ui";
 import { EnterpriseSchema, SetEnterpriseMember, type EnterpriseMember } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
-import { useEnterpriseOperation } from "./operations";
+import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
+
 const roles = { administrator: "企业管理员", business: "业务", dispatch: "调度", operations: "运输作业", finance: "财务" };
 type Values = { userId: string; role: EnterpriseMember["role"]; active: boolean; evidence: string };
+type Operation = ReturnType<typeof useEnterpriseOperation>;
+
 export function EnterpriseMembersPage() {
   const host = useCorePageHost(), id = host.params?.enterpriseId;
   if (!id) throw new Error("企业成员页面缺少登记参数");
-  const { request, queryKey } = useCoreRequest(), session = useCoreSession(), operation = useEnterpriseOperation(id), [form] = Form.useForm<Values>();
+  const { request, queryKey } = useCoreRequest(), session = useCoreSession(), operation = useEnterpriseOperation(id);
   const [selected, setSelected] = useState<EnterpriseMember | null>();
   const enterprise = useQuery({ queryKey: [...queryKey, "enterprise", id], queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(`/enterprises/${id}`, { signal })) });
   const query = useQuery({ queryKey: [...queryKey, "enterprise-members", id], queryFn: async ({ signal }) => HTTP.members.response.parse(await request(`/enterprises/${id}/members`, { signal })) });
+  const unavailable = !query.data || query.isFetching || Boolean(query.error) || !enterprise.data || enterprise.isFetching || Boolean(enterprise.error);
   const canManage = host.canAccess("multimodal", [{ resource: "members", action: "manage" }])
     && query.data?.some(member => member.userId === session.data?.subjectId && member.active && member.role === "administrator");
   useEffect(() => { if (operation.receipt) void query.refetch(); }, [operation.receipt]);
-  const unavailable = !query.data || query.isFetching || Boolean(query.error) || !enterprise.data || Boolean(enterprise.error);
-  const editor = useCoreForm({ form, permissions: [{ resource: "members", action: "manage" }],
-    disabled: unavailable || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
-    onSave: async (values: Values) => {
-      if (selected === undefined || unavailable) throw new Error("请先读取当前关系并选择办理对象");
-      const { operationId: _id, ...body } = SetEnterpriseMember.parse({ ...values,
-        expectedRevision: selected?.revision ?? 0, operationId: crypto.randomUUID() });
-      return operation.execute(`/enterprises/${id}/members`, body);
-    } });
-  const busy = editor.busy || operation.busy;
-  const disabled = unavailable || busy || !operation.ready || operation.unknown || Boolean(operation.receipt);
+  const disabled = unavailable || operation.busy || !operation.ready || operation.unknown;
   const begin = (member: EnterpriseMember | null) => {
-    if (disabled || editor.dirty || selected !== undefined) return;
-    setSelected(member); form.setFieldsValue(member ?? { userId: "", role: "business", active: true, evidence: "" }); editor.markClean();
+    if (disabled || !canManage || selected !== undefined || member && !query.data?.includes(member)) return;
+    operation.prepareNext(); setSelected(member);
   };
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回企业资料", slot: "navigation",
+  const refresh = async () => { await Promise.all([query.refetch({ throwOnError: true }), enterprise.refetch({ throwOnError: true })]); };
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回企业资料", slot: "navigation",
     to: { coreId: "multimodal", pageId: "detail", params: { enterpriseId: id } } }];
-  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", disabled: busy,
-    execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
-  else if (selected !== undefined && !operation.receipt) actions.push({ id: "save", kind: "save", intent: "confirm", label: "保存成员关系", emphasis: "primary",
-    permissions: [{ resource: "members", action: "manage" }], disabled, form, onSave: editor.submit });
-  return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
-    <CorePage<Values> actions={actions} summary={enterprise.data?.legalName}>
-      <Alert type="info" title="按企业授权办理业务" description="账号创建、改密及多式联运分配由原公共账号管理人员办理。企业角色仅限定本企业职责，不会增加公共权限。" />
-      {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号：${operation.operationId}`} />}
-      {operation.receipt && <Alert type="success" title="成员关系已保存" description={operation.receipt.member?.active ? "成员已启用，实际办理仍须具备相应公共权限。" : "成员关系已撤销，原行为记录保留。"} />}
-      {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="未能保存，请核对原账号授权、修订和企业状态" />}
-      <QueryState loading={query.isPending || enterprise.isPending} error={query.error || enterprise.error} onRetry={async () => { await Promise.all([query.refetch(), enterprise.refetch()]); }}>
-        <ListSection title="企业成员">
-          {canManage && <Button disabled={disabled || selected !== undefined} onClick={() => begin(null)}>关联已有账号</Button>}
-          <Table<EnterpriseMember> rowKey="userId" dataSource={query.data ?? []} pagination={false} columns={[
-            { title: "账号编号", dataIndex: "userId" }, { title: "企业角色", dataIndex: "role", render: (role: EnterpriseMember["role"]) => roles[role] },
-            { title: "状态", dataIndex: "active", render: (active: boolean) => active ? "启用" : "已撤销" },
+  if (canManage) actions.push({ id: "associate", kind: "open", label: "关联账号", emphasis: "primary",
+    permissions: [{ resource: "members", action: "manage" }], disabled: disabled || selected !== undefined, open: () => begin(null) });
+  if (operation.unknown && selected === undefined) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", disabled: operation.busy,
+    execute: operation.reconcile });
+  return <CorePage actions={actions} summary={enterprise.data?.legalName}>
+    {operation.unknown && selected === undefined && <><UnsavedChangesGuard dirty busy={operation.busy} />
+      <Alert type="warning" title="提交结果待核对" description={`请保留原操作号：${operation.operationId}`} />
+      {Boolean(operation.failure) && <Alert type="error" title="尚未取得原操作结果，请保留操作号稍后核对" />}</>}
+    {operation.receipt && selected === undefined && <Alert type="success" title="成员关系已保存" />}
+    <QueryState loading={query.isPending || enterprise.isPending} error={query.error || enterprise.error} onRetry={refresh}>
+      <ListSection>
+        <Table<EnterpriseMember> rowKey="userId" dataSource={query.data} pagination={false} refreshing={query.isFetching}
+          onRefresh={refresh} columns={[
+            { title: "账号编号", dataIndex: "userId" },
+            { title: "企业角色", dataIndex: "role", render: (role: EnterpriseMember["role"]) => roles[role] },
+            { title: "状态", dataIndex: "active", render: (active: boolean) => <DataTableStatus tone={active ? "success" : "neutral"}>{active ? "启用" : "已撤销"}</DataTableStatus> },
             { title: "委托依据", dataIndex: "evidence" },
-            ...(canManage ? [{ title: "操作", key: "actions", render: (_: unknown, member: EnterpriseMember) => <Button disabled={disabled || selected !== undefined} onClick={() => begin(member)}>办理角色或状态</Button> }] : [])
+            ...(canManage ? [{ title: "操作", key: "actions", render: (_: unknown, member: EnterpriseMember) => <Button disabled={disabled || selected !== undefined} onClick={() => begin(member)}>编辑</Button> }] : [])
           ]} />
-        </ListSection>
-      </QueryState>
-      {selected !== undefined && <ListSection title={selected ? "变更企业成员关系" : "关联原账号"}>
-        <Form.Item name="userId" label="原账号编号" rules={[{ required: true }, { max: 191 }]}><Input disabled={disabled || Boolean(selected)} /></Form.Item>
-        <Form.Item name="role" label="企业业务角色" rules={[{ required: true }]}><Select disabled={disabled} options={Object.entries(roles).map(([value, label]) => ({ value, label }))} /></Form.Item>
-        <Form.Item name="active" label="关系状态" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: true, label: "启用" }, { value: false, label: "撤销" }]} /></Form.Item>
-        <Form.Item name="evidence" label="委托或变更依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={disabled} /></Form.Item>
-      </ListSection>}
-    </CorePage>
-  </Form>;
+      </ListSection>
+    </QueryState>
+    {selected !== undefined && <MemberEditor enterpriseId={id} member={selected} operation={operation}
+      disabled={unavailable || !canManage} onClosed={() => setSelected(undefined)} />}
+  </CorePage>;
+}
+
+/** 打开期间固定原成员修订；刷新不覆盖输入，侧窗退出后释放表单与失败状态。 */
+function MemberEditor({ enterpriseId, member, operation, disabled, onClosed }: {
+  enterpriseId: string; member: EnterpriseMember | null; operation: Operation; disabled: boolean; onClosed: () => void;
+}) {
+  const [form] = Form.useForm<Values>(), { modal } = App.useApp();
+  const dismissal = useModalDismissal(true, onClosed);
+  const editor = useCoreForm({ form, permissions: [{ resource: "members", action: "manage" }],
+    disabled: disabled || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
+    onSave: async (values: Values) => {
+      const { operationId: _id, ...body } = SetEnterpriseMember.parse({ ...values,
+        expectedRevision: member?.revision ?? 0, operationId: crypto.randomUUID() });
+      return operation.execute(`/enterprises/${enterpriseId}/members`, body);
+    } });
+  const busy = editor.busy || operation.busy, locked = disabled || busy || operation.unknown || Boolean(operation.receipt);
+  const close = () => {
+    if (busy || operation.unknown) return;
+    if (!editor.dirty || operation.receipt) { dismissal.dismiss(); return; }
+    modal.confirm({ title: "放弃未保存的成员修改？", content: "关闭后将丢失尚未保存的输入。", okText: "放弃修改", cancelText: "继续编辑",
+      onOk: dismissal.dismiss });
+  };
+  return <>
+    <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
+    <Modal presentation="side" title={member ? "编辑企业成员" : "关联企业账号"} open={dismissal.visible} destroyOnHidden
+      afterClose={dismissal.afterClose} onCancel={close} closable={!busy && !operation.unknown} keyboard={!busy && !operation.unknown}
+      maskClosable={!busy && !operation.unknown} footer={<>
+        <Button disabled={busy || operation.unknown} onClick={close}>{operation.receipt ? "完成" : "取消"}</Button>
+        {operation.unknown ? <ActionButton label="核对原提交" pending={operation.busy}
+          onAction={async () => { const result = await operation.reconcile(); editor.markClean(); return result; }} />
+          : !operation.receipt && <SaveButton label="保存成员" form={form} disabled={locked} onSave={editor.submit} pending={busy} />}
+      </>}>
+      <Form form={form} layout="vertical" initialValues={member ?? { userId: "", role: "business", active: true, evidence: "" }} {...editor.formProps}>
+        {operation.receipt && <Alert type="success" title="成员关系已保存" description={operation.receipt.member?.active ? "成员已启用，按其获权范围办理业务。" : "成员关系已撤销，原行为记录保留。"} />}
+        {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`请保留原操作号：${operation.operationId}`} />}
+        {operation.unknown && Boolean(operation.failure) && <Alert type="error" title="尚未取得原操作结果，请稍后核对" />}
+        {!operation.receipt && !operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="成员关系未保存"
+          description={enterpriseOperationFailure(operation.failure || editor.error)} />}
+        <Form.Item name="userId" label="账号编号" extra={member ? undefined : "填写已完成账号准备及企业委托的账号编号；联系人不会自动成为成员。"}
+          rules={[{ required: true }, { max: 191 }]}><Input disabled={locked || Boolean(member)} /></Form.Item>
+        <Form.Item name="role" label="企业角色" rules={[{ required: true }]}><Select disabled={locked} options={Object.entries(roles).map(([value, label]) => ({ value, label }))} /></Form.Item>
+        <Form.Item name="active" label="关系状态" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: true, label: "启用" }, { value: false, label: "撤销" }]} /></Form.Item>
+        <Form.Item name="evidence" label="委托或变更依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} /></Form.Item>
+      </Form>
+    </Modal>
+  </>;
 }

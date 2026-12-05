@@ -10,6 +10,12 @@ function rejected(error: unknown) {
     || response?.status === 404 && response.data?.code === "not_found"
     || response?.status === 409 && ["revision_conflict", "state_conflict"].includes(response.data?.code ?? "");
 }
+/** 只呈现本Core已知拒绝的业务说明，网络／未知异常不透出任意响应正文。 */
+export function enterpriseOperationFailure(error: unknown) {
+  const message = (error as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+  return rejected(error) && typeof message === "string" && message.length <= 300
+    ? message : "请核对资料、当前权限及对象状态后再办理。";
+}
 export function useEnterpriseOperation(enterpriseId?: string) {
   const { request } = useCoreRequest(), cache = useQueryClient(), session = useCoreSession(), host = useCorePageHost();
   // 只存原操作定位，不存凭据、企业正文或权限。刷新/离页回来后仍须服务端复权读取原收据。
@@ -59,7 +65,14 @@ export function useEnterpriseOperation(enterpriseId?: string) {
       const value = ReceiptLookup.parse(await request(`/operations/${original.current.operationId}`));
       if (value.status !== "recorded") throw new Error("暂未取得原收据，请保留操作号稍后核对；不要重新提交");
       return accept(value.receipt);
-    } finally { inFlight.current = false; setBusy(false); }
+    } catch (error) { setFailure(error); throw error; }
+    finally { inFlight.current = false; setBusy(false); }
   };
-  return { execute, reconcile, busy, unknown, failure, receipt, ready, operationId: original.current?.operationId };
+  const prepareNext = () => {
+    // 仅在原操作已有可信结果或被明确拒绝后开始下一笔；unknown不能换号重做。
+    if (!ready || inFlight.current || original.current || unknown || !session.isCurrent("multimodal"))
+      throw new Error("请先核对原操作结果");
+    finished.current = undefined; setReceipt(undefined); setFailure(undefined);
+  };
+  return { execute, reconcile, prepareNext, busy, unknown, failure, receipt, ready, operationId: original.current?.operationId };
 }
