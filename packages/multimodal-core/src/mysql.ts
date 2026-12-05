@@ -283,6 +283,17 @@ export function createMysqlMultimodalRepository(tx: MultimodalSqlTransaction, te
   original: { audit?(receipt: StoredOperationReceipt): Promise<void>; append?(event: CommunicationEvent): Promise<void>; appendPublishing?(event: PublishingEvent): Promise<void> } = {}) {
   return new MysqlEnterpriseRepository(tx, tenantId, original.audit ?? (async () => { throw new Error("原审计参加者未装配"); }), writable, original.append, original.appendPublishing);
 }
+/** 原主体已锁定Tenant后使用；服务身份参加者加入同一Native，不另开事务或升级只读仓储。 */
+export async function lockMultimodalTenant(tx: MultimodalSqlTransaction, tenantId: string, write: boolean): Promise<void> {
+  if (!tx || "$transaction" in tx) throw new MultimodalError("denied", "业务锁只能加入原Native事务");
+  if (write) {
+    await tx.$executeRaw`INSERT INTO multimodal_tenant_locks (tenant_id) VALUES (${tenantId}) ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id)`;
+    await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${tenantId} FOR UPDATE`;
+  } else {
+    // 已有企业必有锁行；空租户读取不制造初始化数据。
+    await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${tenantId} FOR SHARE`;
+  }
+}
 export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransaction>(database: MultimodalSqlClient<Tx>, authority: {
   authorize(tx: Tx, request: ExecutionRequest): Promise<MultimodalAccess & { revalidate(): Promise<void> }>;
   audit(tx: Tx, receipt: StoredOperationReceipt): Promise<void>;
@@ -293,13 +304,7 @@ export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransacti
     const access = await authority.authorize(tx, request);
     if (access.tenantId !== request.principal.tenantId || access.userId !== request.principal.subjectId)
       throw new MultimodalError("denied", "原认证主体与同事务业务范围不一致");
-    if (request.write) {
-      await tx.$executeRaw`INSERT INTO multimodal_tenant_locks (tenant_id) VALUES (${access.tenantId}) ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id)`;
-      await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${access.tenantId} FOR UPDATE`;
-    } else {
-      // 已有企业必有锁行。无数据时读取空集合；读取不制造初始化数据。
-      await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${access.tenantId} FOR SHARE`;
-    }
+    await lockMultimodalTenant(tx, access.tenantId, Boolean(request.write));
     const repository = createMysqlMultimodalRepository(tx, access.tenantId, Boolean(request.write), { audit: receipt => authority.audit(tx, receipt),
       ...(authority.event ? { append: event => authority.event!(tx, event) } : {}),
       ...(authority.publishingEvent ? { appendPublishing: event => authority.publishingEvent!(tx, event) } : {}) });

@@ -2,7 +2,9 @@
 import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { MULTIMODAL_HTTP, multimodalHttpRouteId } from "./http";
 import { z } from "zod";
-import { CarrierReceipt, CarrierBusinessOutcome, CarrierDomainScope } from "./integrations/carriers/contracts";
+import { CarrierReceipt, CarrierBusinessOutcome, CarrierDomainScope, CarrierQueryResult } from "./integrations/carriers/contracts";
+import { MULTIMODAL_CARRIERS_SERVICE_HTTP } from "./integrations/carriers/participants";
+import { CARRIER_READ_CAPABILITIES, CARRIER_READ_INPUT_SCHEMAS } from "./integrations/carrier-sources/queries";
 import { PaymentIntegrationReceipt } from "./integrations/payments/contracts";
 import { MerchantVerificationReceipt, MerchantEvidenceReference, MerchantEvidenceReferences, MerchantEvidenceDownload } from "./integrations/merchant-verification/contracts";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
@@ -161,4 +163,33 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
     paths[path] ??= {}; paths[path][route.method.toLowerCase()] = operation;
   }
   return CoreOpenApiContributionSchema.parse({ paths, schemas });
+}
+
+/** 服务凭据路由由公共身份模块挂载，不能混入operator/client的Core HTTP登记。 */
+export function createMultimodalServiceOpenApi<T extends { paths: Record<string, Record<string, unknown>> }>(document: T): T {
+  const result = structuredClone(document), route = MULTIMODAL_CARRIERS_SERVICE_HTTP.query;
+  if (result.paths[route.path]) throw new Error("multimodal_service_openapi_path_conflict");
+  const records = CarrierQueryResult.shape.records, record = records.element, values = record.shape.values;
+  // 仅投影本已知Record和null标量；运行时继续使用原严格输出合同。
+  const response = coreOpenApiSchema(CarrierQueryResult.omit({ records: true })), item = coreOpenApiSchema(record.omit({ values: true }));
+  (item.properties as Record<string, unknown>).values = { type: "object", "x-property-name-schema": coreOpenApiSchema(values.keySchema),
+    additionalProperties: { anyOf: values.valueSchema.options.map(value => value instanceof z.ZodNull
+      ? { type: "string", nullable: true, enum: [null] } : coreOpenApiSchema(value)) } };
+  item.required = [...item.required as string[], "values"];
+  (response.properties as Record<string, unknown>).records = { type: "array", items: item, maxItems: records._def.maxLength!.value };
+  response.required = [...response.required as string[], "records"];
+  const requests = CARRIER_READ_CAPABILITIES.map(value => coreOpenApiSchema(route.body.extend({
+    capability: route.body.shape.capability.extend({ id: z.literal(value.operation), version: z.literal(value.version) }),
+    payload: CARRIER_READ_INPUT_SCHEMAS[value.operation]
+  })));
+  result.paths[route.path] = { post: { operationId: "multimodal.service.carrier.query.v1", tags: ["ServiceIdentity"],
+    summary: "查询本方合同、项目摘要和原办理结果", security: [{ bearerAuth: [] }], "x-audience": "service",
+    description: "须使用原服务身份凭据及所选连接，逐对象、版本和字段复权；不授予企业写操作。",
+    parameters: [{ name: "x-zelo-tenant", in: "header", required: true, schema: { type: "string", minLength: 1, maxLength: 191 } }],
+    requestBody: { required: true, content: { "application/json": { schema: { oneOf: requests } } } },
+    responses: { 201: { description: "原响应信封与当前获权投影", content: { "application/json": { schema: {
+      type: "object", required: ["data", "requestId"], properties: { data: response, requestId: { type: "string" } } } } } },
+      400: { description: "输入不符合原合同" }, 401: { description: "原服务凭据无效" }, 403: { description: "当前Core、负责人、连接、对象或字段未获权" },
+      409: { description: "映射或原版本已变化" }, 503: { description: "正式能力或权益未就绪" } } } };
+  return result;
 }

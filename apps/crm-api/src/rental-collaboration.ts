@@ -57,6 +57,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   diagnostics?: PlatformDiagnosticRecorder;
   externalHttp?: Parameters<typeof composeRentalApplication>[0]["externalHttp"];
   externalIntegrations?: boolean;
+  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean };
   federation?: { publicOrigin: string; localBrowserOrigin?: string; sessions: FederationSessionAuthority };
 }) {
   const { lock, crm: pin, rental: rentalPin } = selection(input.lock), entry = require.resolve("@rental-os/crm-core");
@@ -70,7 +71,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     if (!connection) throw new Error("原双Core协作尚未完成静态装配");
     return connection.timelineParticipants;
   };
-  const multimodalSetup = prepareMultimodalHost(lock, requireHandoff);
+  const multimodalSetup = prepareMultimodalHost(lock, requireHandoff, input.serviceIdentityHttp);
   const setup: RentalHostCoreSetup<AdditionalBinding> = { coreId: "crm", entry,
     dataPlan: { data: fixed.manifest.data, migrationNames: fixed.manifest.data.migrations.map(m => corePrismaMigrationName("crm", m.id)),
       readPhysical: readCrmPhysicalData }, http: createCrmHttpContribution(),
@@ -92,7 +93,8 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     extendCoreHttp: current => {
       const collaborationAccess = withPlatformCollaborationHttpAccess(withPlatformAutomationHttpAccess(current));
       const ordinary = input.federation ? withFederationHttpAccess(collaborationAccess) : collaborationAccess;
-      return (input.externalIntegrations ?? Boolean(input.externalHttp)) ? withWebhookHttpAccess(withServiceIdentityHttpAccess(ordinary)) : ordinary;
+      if (input.externalIntegrations ?? Boolean(input.externalHttp)) return withWebhookHttpAccess(withServiceIdentityHttpAccess(ordinary));
+      return input.serviceIdentityHttp ? withServiceIdentityHttpAccess(ordinary) : ordinary;
     },
     extendRemoval: original => ({ async read(coreId) {
       const value = await original.read(coreId), blockers = [...value.blockers];
@@ -143,8 +145,8 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     } }, term: host.coreReadSources.term, catalogue: host.catalogue,
       deploymentForTransaction: tx => host.coreReadSources.catalogueForTransaction(tx).availability }) } : undefined;
   return { ...host, crm, multimodal, clientIdentity, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
-    serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority],
-      operations: [...source.services.operations, ...connection.services.operations] },
+    serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority, ...multimodal?.carrierServiceIdentities.cores ?? []],
+      operations: [...source.services.operations, ...connection.services.operations, ...multimodal?.carrierServiceIdentities.operations ?? []] },
       connectors: [source.services.connector, connection.services.connector] } };
 }
 type Host = ReturnType<typeof composeRentalCrmCollaboration>;
@@ -159,6 +161,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
   const { lock, crm } = selection(value);
   const multimodalSetup = prepareMultimodalHost(lock);
   const external = options.externalIntegrations;
+  const serviceIdentitySelected = Boolean(external || multimodalSetup);
   const federated = options.federation;
   const sessions = federated ? createFederationSessionBridge({ allowWorkspaceSessions: true }) : undefined;
   const diagnostics = external ? createPlatformDiagnosticsRuntime({
@@ -170,25 +173,28 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
   const requireWebhooks = () => { if (!webhooks) throw new Error("双CoreWebhook尚未装配"); return webhooks; };
   const receiver = new RegExp(`^${WEBHOOK_RECEIVER_PATH}/[0-9a-f-]{36}$`, "u");
   const externalHttp = external || federated || multimodalSetup ? { registered: (method: string, path: string) =>
-    Boolean(multimodalSetup?.clientRegistered(method, path)) || Boolean(federated && federationHttpRoute(method, path)) || Boolean(external && (requireServices().registered(method, path)
-      || (method === "GET" || method === "POST") && receiver.test(path))) } : undefined;
+    Boolean(multimodalSetup?.clientRegistered(method, path)) || Boolean(federated && federationHttpRoute(method, path))
+      || Boolean(serviceIdentitySelected && requireServices().registered(method, path))
+      || Boolean(external && (method === "GET" || method === "POST") && receiver.test(path)) } : undefined;
   return createRentalHostModule<Host>({ lock,
     assemblyDependencies: { imports: [...diagnostics ? [diagnostics.runtime] : [], ...sessions ? [sessions.runtime] : []],
       inject: [...diagnostics ? [diagnostics.recorderToken] : [], ...sessions ? [sessions.token] : []] },
     assemble: (database, configuration, ...participants: Array<PlatformDiagnosticRecorder | FederationSessionAuthority>) =>
       composeRentalCrmCollaboration({ database, configuration, lock, externalHttp, externalIntegrations: Boolean(external),
+      ...(multimodalSetup ? { serviceIdentityHttp: requireServices } : {}),
       ...(federated ? { federation: { ...federated, sessions: participants[diagnostics ? 1 : 0] as FederationSessionAuthority } } : {}),
       ...(external ? { diagnostics: participants[0] as PlatformDiagnosticRecorder,
         outbound: [{ id: "external.webhook", append: (...args) => requireWebhooks().application.outbound.append(...args) }],
         eventRetention: [{ id: "external.webhook", retain: (...args) => requireWebhooks().application.retention.retain(...args) }] } : {}) }),
     ...(external || federated || multimodalSetup ? { platform: {
-      ...(external ? { commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] } } : {}),
+      ...(serviceIdentitySelected ? { commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] } } : {}),
       guardProvider: { provide: "crm.external-request-guard", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => ({
         canActivate(context: ExecutionContext) {
           const request = context.switchToHttp().getRequest();
           // 与原middleware完全同源；员工路径及未登记方法不能进入服务/签名Guard。
           if (!host.platform.routesToPlatform(request)) return host.platform.guard.canActivate(context);
-          const guard = external ? withServiceIdentityGuard(withWebhookGuard(host.platform.guard), requireServices()) : host.platform.guard;
+          const base = external ? withWebhookGuard(host.platform.guard) : host.platform.guard;
+          const guard = serviceIdentitySelected ? withServiceIdentityGuard(base, requireServices()) : base;
           const ordinary = federated ? withFederationGuard(guard) : guard;
           return (host.clientIdentity ? withPlatformClientGuard(ordinary, host.clientIdentity.auth, host.clientIdentity.coreHttp) : ordinary).canActivate(context);
         }
@@ -197,11 +203,13 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
     createPolicy: createRentalHostHttpPolicy,
     openApi: (current, policy) => {
       const ordinary = createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
-        [{ manifest: crm.manifest, contribution: createCrmOpenApi() }, ...multimodalSetup ? [multimodalSetup.openapi] : []], { commerce: Boolean(external) })));
+        [{ manifest: crm.manifest, contribution: createCrmOpenApi() }, ...multimodalSetup ? [multimodalSetup.openapi] : []], { commerce: serviceIdentitySelected })));
       const federatedDocument = federated ? createPlatformFederationOpenApi(ordinary) : ordinary;
       const document = multimodalSetup ? createPlatformClientAuthOpenApi(federatedDocument) : federatedDocument;
-      if (!external) return document;
-      const result = createWebhooksOpenApi(createServiceIdentitiesOpenApi(document));
+      const serviceDocument = serviceIdentitySelected ? createServiceIdentitiesOpenApi(document) : document;
+      const selectedDocument = multimodalSetup ? multimodalSetup.serviceOpenApi(serviceDocument) : serviceDocument;
+      if (!external) return selectedDocument;
+      const result = createWebhooksOpenApi(selectedDocument);
       for (const [core, operation, schema] of [["rental", "order.settled", RentalServiceCompletionReadSchema],
         ["crm", "service.recorded", CrmServiceRecordedReadSchema]] as const) {
         const path = `/api/integrations/services/${core}/${operation}/v1`;
@@ -215,11 +223,14 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
       return result;
     },
     additionalHttp: (assembly, platform) => {
-      const selected = external && diagnostics ? PlatformServiceIdentitiesModule.register<Tx>({ imports: [assembly, platform],
+      const selected = serviceIdentitySelected ? PlatformServiceIdentitiesModule.register<Tx>({ imports: [assembly, platform],
         provider: { provide: "crm.service-identities", inject: [RENTAL_HOST_ASSEMBLY, PLATFORM_AUTH_DATA_STORE, PlatformAuthenticationRepository, PLATFORM_COMMERCE],
           useFactory: (host: Host, database: RentalHostCoreContext["database"], authentication: PlatformAuthenticationRepository, commerce: PlatformCommerceRuntime) => {
             if (services || authentication !== host.rental.authSource) throw new Error("双Core服务身份须使用唯一原认证实例");
-            return services = createPlatformServiceIdentities({ database, authentication, commerce, participants: host.serviceIntegration.participants });
+            const participants = host.serviceIntegration.participants;
+            return services = createPlatformServiceIdentities({ database, authentication, commerce, participants: external ? participants : {
+              cores: participants.cores.filter(value => value.coreId === "multimodal"),
+              operations: participants.operations.filter(value => value.coreId === "multimodal") } });
           } } }) : undefined;
       const webhookModule = selected && diagnostics ? PlatformWebhooksModule.register<Tx>({ imports: [assembly, platform, selected, diagnostics.runtime],
         provider: { provide: "crm.webhooks", inject: [RENTAL_HOST_ASSEMBLY, PLATFORM_AUTH_DATA_STORE, PlatformAuthenticationRepository,
@@ -246,7 +257,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
         } } })] : []),
       PlatformAutomationModule.register<Tx>({ imports: [assembly], provider: { provide: "crm.automation", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.automation } }),
       PlatformCollaborationModule.register<Tx>({ imports: [assembly], provider: { provide: "crm.collaboration", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.collaboration } }),
-      ...(selected && webhookModule ? [selected, webhookModule] : [])];
+      ...(selected ? [selected] : []), ...(webhookModule ? [webhookModule] : [])];
     }
   });
 }

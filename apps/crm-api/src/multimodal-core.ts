@@ -12,7 +12,8 @@ import { PLATFORM_CLIENT_AUTH_HTTP } from "@rental-os/platform-server/client-aut
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 export type MultimodalHost = ReturnType<typeof composeMultimodalPlatformHost<Tx>>;
 export type MultimodalBinding = { coreId: "multimodal"; host: MultimodalHost };
-export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => Pick<AutomationEventHandoff<Tx>, "append">) {
+export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => Pick<AutomationEventHandoff<Tx>, "append">,
+  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean }) {
   const pin = lock.cores.find(value => value.manifest.id === "multimodal");
   if (!pin) return undefined;
   const entry = require.resolve("@rental-os/multimodal-core");
@@ -27,7 +28,7 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
       readPhysical: data.readMultimodalPhysicalData }, http: core.createMultimodalHttpContribution(),
     bind(context) {
       if (!context.deploymentForTransaction) throw new Error("多式联运缺少原事务内的当前部署准入");
-      const host = adapter.composeMultimodalPlatformHost<Tx>({ ...context,
+      const host = adapter.composeMultimodalPlatformHost<Tx>({ ...context, serviceIdentityHttp,
         deploymentForTransaction: context.deploymentForTransaction,
         ...(handoff ? { communications: { manifest: fixed.manifest, handoff } } : {}),
         users: { findUserById(id, tx) {
@@ -38,7 +39,7 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
     } };
   const registered = registerCoreHttpRoutes([{ manifest: fixed.manifest, contribution: setup.http }]);
   if (!registered.ok) throw new Error("多式联运客户HTTP目录与固定包不相符");
-  return { setup, combineAutomation: adapter.combineMultimodalAutomation<Tx>,
+  return { setup, combineAutomation: adapter.combineMultimodalAutomation<Tx>, serviceOpenApi: core.createMultimodalServiceOpenApi,
     clientRegistered: (method: string, path: string) => Boolean(registered.registry.resolve(method, path, "client")
       || PLATFORM_CLIENT_AUTH_HTTP.some(route => route.method === method && route.path === path)),
     openapi: { manifest: fixed.manifest, contribution: core.createMultimodalOpenApi() } };

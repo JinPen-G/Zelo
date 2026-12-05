@@ -12,6 +12,10 @@ import type { CarrierSourceNative } from "./ports";
 import type { CarrierResultSource } from "./results";
 
 const empty = z.object({}).strict(), projectInput = z.object({ contractId: Id, contractRevision: Revision }).strict(), resultInput = z.object({ operationId: Id }).strict();
+/** 静态服务HTTP说明与原查询共用输入，不能把通用信封的unknown载荷发布成任意业务命令。 */
+export const CARRIER_READ_INPUT_SCHEMAS = Object.freeze({
+  "orders.contract.read": empty, "orders.project.read": projectInput, "orders.result.read": resultInput
+});
 export const CARRIER_READ_CAPABILITIES = [
   { operation: "orders.contract.read", version: 1, domain: "contracts", kind: "query", fields: ["number", "state", "kind", "customer_id", "project_id", "mode", "scope_id", "scope_revision", "currency", "accepted_at", "updated_at"] },
   { operation: "orders.project.read", version: 1, domain: "contracts", kind: "query", fields: ["number", "state", "mode", "configuration_revision", "scope_id", "scope_revision", "service_title", "updated_at"] },
@@ -19,7 +23,7 @@ export const CARRIER_READ_CAPABILITIES = [
 ] as const;
 export function createCarrierReadOperations<Native extends CarrierSourceNative>(identity: CarrierIdentitySource<Native>, objects: CarrierObjectSource<Native>, results: CarrierResultSource<Native>): CarrierDomainOperation<Native>[] {
   return CARRIER_READ_CAPABILITIES.map((definition, index) => {
-    const capability: CarrierCapability = { ...definition, fields: [...definition.fields] }, input = index === 1 ? projectInput : index === 2 ? resultInput : empty;
+    const capability: CarrierCapability = { ...definition, fields: [...definition.fields] }, input = CARRIER_READ_INPUT_SCHEMAS[definition.operation];
     const factsIn = async (context: CarrierServiceContext<Native>, raw: CarrierQuery) => {
       const parsed = input.parse(raw.payload);
       if (raw.capability.id !== capability.operation || raw.capability.version !== 1 || raw.object.id === null || raw.object.expectedRevision === null

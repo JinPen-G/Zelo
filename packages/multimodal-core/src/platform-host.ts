@@ -1,6 +1,7 @@
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit } from "@rental-os/platform-server/service-identities";
 import { CARRIER_PERMISSIONS } from "./integrations/carriers/contracts";
+import { createCarrierServiceIdentityParticipants } from "./carrier-management";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contracts";
@@ -123,6 +124,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">; users: PlatformCoreUsers<Tx>;
   audit: PlatformCoreBusinessAudit<Tx>; term: PlatformCoreTermPolicy<Tx>; deployment: CoreDeploymentAvailability;
   deploymentForTransaction: (transaction: Tx) => CoreDeploymentAvailability;
+  /** 只读取本宿主实际唯一公共服务身份实例的静态路由，缺省不开放连接启用。 */
+  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean };
   integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
 }) {
@@ -326,7 +329,17 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         throw new MultimodalError("denied", "当前承运商责任人业务绑定不可读");
       return user;
     } },
-    transaction: native => native as Tx
+    transaction: native => native as Tx,
+    async assertServiceTransportIn() {
+      if (!input.serviceIdentityHttp?.().registered("POST", "/integrations/services/multimodal/carrier.query/v1"))
+        throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
+    }
+  });
+  const carrierServiceIdentities = createCarrierServiceIdentityParticipants<Tx>(service.carriers, async (tx, tenantId) => {
+    await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
+    const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });
+    if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
+      throw new MultimodalError("denied", "当前服务身份业务绑定不可读");
   });
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
@@ -350,6 +363,6 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
       }, handoff: input.communications.handoff });
   }
-  return { service, principals, httpPrincipals, communications: communicationPlatform,
+  return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };
 }

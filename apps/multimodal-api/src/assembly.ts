@@ -16,7 +16,8 @@ import { composeMultimodalPlatformHost } from "@rental-os/multimodal-core/platfo
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
 import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 
-export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock) {
+export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
+  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean }) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0];
   if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || lock.dataCapabilities?.length)
     throw new Error("本宿主只装配已核多式联运标准包，未选装AI能力");
@@ -33,7 +34,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
     registrations: [...catalogue.registrations.values()], http: [http], observations: observe(tx) }));
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
-  const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
+  const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, serviceIdentityHttp,
     communications: { manifest, handoff: () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; } }, deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)

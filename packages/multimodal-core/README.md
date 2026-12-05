@@ -18,6 +18,7 @@
 
 - [HTTP 合同](src/http.ts) → [Nest 适配](src/nest.ts) → [领域服务](src/service.ts) → [MySQL 仓储](src/mysql.ts)。输入、API 文档和原 Guard 登记来自同一合同。
 - [正式宿主适配](src/platform-host.ts)复用原 `PlatformPrincipalAuthority`、`PlatformCoreAccess`、Auth／ALS、权限及租户绑定。每次业务事务先核身份、租户授权、成员分配、部署准入、绑定和数据范围，再核企业关系；提交前复权。
+- [承运商服务接线](src/carrier-management.ts)在原Native中复用当前绑定、租户锁及只读仓储，通过正式service-identities挂载`carrier.query` v1。三项合同/项目/原结果能力与[输入合同](src/integrations/carrier-sources/queries.ts)同源；连接启用须验证宿主真实路由，原服务主体不转换为负责人会话。服务写入、完整历史增量及厂商适配另按原领域参加者接入。
 - [主体目录](src/directory.ts)沿[目录合同](src/directory-contracts.ts)和[目录仓储](src/directory-mysql.ts)办理客户、承运商、资格、账户与客户成员，显式[目录路由](src/directory-http.ts)消费同一服务。
 - [运输资源](src/transport-resources/README.md)维护公共节点／参考线路与企业服务、资源、班期的原版本；[计费服务](src/billing/service.ts)维护收费项、税务、规则发布快照及确定性试算。两者由原[服务入口](src/service.ts)装配到同一[MySQL事务](src/mysql.ts)，运输服务对计费规则的引用也从该事务读取，不另建业务账或执行器。
 - [后台贡献](admin/index.tsx)通过 `@rental-os/platform-admin/core` 使用原页面、列表、表单、请求及未保存保护；主题、登录、路由和 QueryClient 由底座管理。
