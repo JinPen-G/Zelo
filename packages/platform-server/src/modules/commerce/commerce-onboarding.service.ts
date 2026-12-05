@@ -197,11 +197,10 @@ export class CommerceOnboardingService {
         // 安全基线保存也持有platform父锁。锁外散列不证明取得锁后仍符合当前政策，
         // 必须在任何账号写入前沿原Native重读；拒绝仍保留已验证申请供原键继续。
         checkPassword(Math.max(8, (await readPlatformSecurityBaseline(tx)).passwordPolicy.minLength));
-        // 原公共建租户权威只在已验证邮箱与原申请绑定后进入；临时密码不离开本方法。
+        // 原公共建租户权威只在已验证邮箱与原申请绑定后进入；直接用已准备摘要，不再生成随后覆盖的临时密码。
         wrote = true;
         const created = await this.accounts.createTenant(tx, { tenantCode: row.tenantCode, tenantName: row.tenantName,
-          adminAccount: row.email, adminDisplayName: row.displayName });
-        await tx.user.update({ where: { id: created.adminId }, data: { passwordHash, mustChangePassword: false, passwordChangedAt: new Date() } });
+          adminAccount: row.email, adminDisplayName: row.displayName }, passwordHash);
         const at = new Date(), end = new Date(at.getTime() + plan.policy.trialDays * 86400000);
         const quote: CommerceChangePreview = { kind: "purchase", sourcePlanVersionId: null, targetPlanVersionId: plan.id,
           expectedRevision: 0, effectiveAt: at.toISOString(), periodStart: at.toISOString(), periodEnd: end.toISOString(), billingAnchor: at.toISOString(),
