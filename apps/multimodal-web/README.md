@@ -1,8 +1,10 @@
 # 多式联运官网接点
 
-这是独立多式联运货主网站的源码装配入口，不改名或复用 Rental 的业务网站。当前仅准备[正式客户端装配](src/application.tsx)，尚无已运行的官网或货主业务页面，不能按此文件判定官网已交付。
+这是独立多式联运货主网站的源码装配入口，不改名或复用 Rental 的业务网站。[正式客户端装配](src/application.tsx)已组合[运输客户贡献](src/transport/index.ts)，提供本人需求草稿、提交／撤回、报价接受、签署凭证和服务回执入口；实际client会话尚未贯通，不能据源码登记判定官网已经运行。
 
 `createMultimodalWebsite` 必须得到真实 `ClientSessionPort`、`ClientAccessPort`、原操作定位存储和本 Core 的 client 业务贡献，再通过原 `createClientRuntime`／`createClientView`／`CustomerWebsite` 工作。它不创建登录、token 存储、QueryClient 或业务规则，不提供恒真／模拟身份适配。
+
+`createMultimodalCustomerContribution`消费`@rental-os/multimodal-core/client-orders`正式出口，HTTP由宿主按当前会话及Core范围提供。客户动作和后台共用原订单服务；失应答沿公共ClientOperations保留原键，只读取客户专用原收据。周期及多行需求等余项仍按原业务范围继续实现。
 
 当前固定底座 `2420a25d730022b18e8e3eacd5df4755eb200bb9` 的公共 `PlatformAuthService.resolveAccessContext`、`PlatformAuthGuard`、`PlatformPrincipalAuthority.current` 都只接受 operator。货主接通仍缺正式 client 会话签发／撤销／刷新，以及同事务 client 主体和本 Core 客户成员关系投影的宿主接点。普通后台企业管理员不能充当货主，也不能为了接通而取得管理权限。
 

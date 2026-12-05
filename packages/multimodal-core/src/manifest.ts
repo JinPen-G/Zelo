@@ -11,12 +11,16 @@ export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.me
   { id: "multimodal.w0006-platform-identifiers", file: "migrations/006-transport-platform-identifiers.sql", sha256: "3b9f5b759b34eb4bc2c6ea32cae533bbed5755b6110aae4cfe39284ea163edfb" },
   { id: "multimodal.w0007-resource-safety", file: "migrations/007-resource-safety.sql", sha256: "439dc12a1fbb06a16717a1cc4bea41edc5d35b32dac78c18d42783288bafdfd9" },
   { id: "multimodal.w0008-communications", file: "migrations/008-communications.sql", sha256: "a1ca76b66324710a99e1735e1ea2ea502ebd949a199eb959725423be8f99db77" },
-  { id: "multimodal.w0009-benefits", file: "migrations/009-benefits.sql", sha256: "621ad92f0929d54db1c38a7a820481b41af9fe9e6d5331ca54f995ab24af29ea" }] as const;
+  { id: "multimodal.w0009-benefits", file: "migrations/009-benefits.sql", sha256: "621ad92f0929d54db1c38a7a820481b41af9fe9e6d5331ca54f995ab24af29ea" },
+  { id: "multimodal.w0010-orders", file: "migrations/010-orders.sql", sha256: "024778688a46db86348f35080bf55a86e43b75da5033caf548f7be070749228c" },
+  { id: "multimodal.w0011-transport-plans", file: "migrations/011-transport-plans.sql", sha256: "354eaf11e1121a96ad2d8825dc043d839d73cbd3562f74912c01b50f04660982" }] as const;
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
 const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
-const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules"].map(name => `resource-safety/${name}`);
+const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "readiness"].map(name => `resource-safety/${name}`);
 const communicationModules = ["contracts", "ports", "service", "mysql", "http", "events", "platform", "index"].map(name => `communications/${name}`);
 const benefitsModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "context", "transactions", "calculation", "openapi"].map(name => `benefits/${name}`);
+const ordersModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "demands", "quotes", "fulfillment", "recurring", "sources", "projections", "openapi", "client"].map(name => `orders/${name}`);
+const planModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "plans", "cargo", "commissions", "execution", "projections", "openapi"].map(name => `transport-plans/${name}`);
 export function createMultimodalManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: MULTIMODAL_CORE_ID, version: MULTIMODAL_CORE_VERSION,
     name: "多式联运", description: "市级多式联运平台的企业入驻、运输与财务业务Core", author: "Zelo contributors", source, license: "MIT",
@@ -32,6 +36,12 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       { resource: "members", action: "read", name: "读取获权企业成员关系" },
       { resource: "members", action: "manage", name: "企业管理员办理本企业成员关系" },
       { resource: "operations", action: "read", name: "核对本人受权原操作结果" },
+      ...[{ action: "read", name: "读取获权企业询价报价与合同" }, { action: "manage", name: "办理本企业询价报价与合同" },
+        { action: "review", name: "审核本企业报价版本" }, { action: "self", name: "客户办理本人需求及合同" }].map(value => ({ resource: "orders", ...value })),
+      { resource: "inquiries", action: "assign", name: "平台按真实需求份额分派询价企业" },
+      ...[{ action: "read", name: "读取获权运输计划及双边委托" }, { action: "manage", name: "办理本企业计划及货物位置" },
+        { action: "confirm", name: "确认本企业运输计划及发出委托" }].map(value => ({ resource: "plans", ...value })),
+      { resource: "commissions", action: "respond", name: "受托企业答复原双边承运委托" },
       { resource: "transport", action: "read", name: "读取获权线路资源及班期" },
       { resource: "transport", action: "manage", name: "维护本企业线路资源及班期" },
       { resource: "transport", action: "publish", name: "发布本企业服务与班期" },
@@ -66,8 +76,10 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/resource-safety/${name}.tsx`),
       ...["index", "messages", "support", "shared"].map(name => `admin/communications/${name}.tsx`),
       ...["index", "editor", "actions", "shared"].map(name => `admin/benefits/${name}.tsx`),
-      ...[...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
-      ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
+      ...["index", "editor", "detail", "shared"].map(name => `admin/orders/${name}.tsx`),
+      ...["index", "editor", "detail", "commission-editor", "cargo", "shared"].map(name => `admin/transport-plans/${name}.tsx`),
+      ...[...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "order-communications", "plan-communications", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
       .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
   });
 }

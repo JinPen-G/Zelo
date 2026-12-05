@@ -2,9 +2,11 @@
 import { MultimodalError } from "./contracts";
 import type { MultimodalRepository } from "./service";
 import type { BenefitsSources } from "./benefits/ports";
+import { orderBenefitSources } from "./orders/sources";
 
 export function createMultimodalBenefitSources(): Partial<BenefitsSources> {
   return {
+    ...orderBenefitSources,
     async eligibleRoute(store, access, enterpriseId, routeId) {
       const current = store as MultimodalRepository, value = await current.transportResources.get(routeId);
       if (!value || value.tenantId !== access.tenantId || value.enterpriseId !== enterpriseId || value.kind !== "service_route" || !value.publishedVersion) return false;

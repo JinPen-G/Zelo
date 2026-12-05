@@ -7,7 +7,8 @@ import { RESOURCE_MODES, TransportHistoryQuery, type TransportReference } from "
 import { DecideSafetyRecord, SaveSafetyRecord, SafetyQuery, SafetyRecordSchema, SafetyReadinessQuery, SafetyImpactLookup, safetyTarget,
   type ResourceSafetyPermission, type SafetyAction, type SafetyData, type SafetyReceipt, type SafetyRecord, type SafetyTarget } from "./contracts";
 import type { ResourceSafetyAccess, ResourceSafetyExecution, ResourceSafetyStore, SafetyReference } from "./ports";
-import { evaluateDriverWork, evaluateInspection, evaluateResourceSafety, validateInspectionStandard } from "./rules";
+import { evaluateInspection, validateInspectionStandard } from "./rules";
+import { assessResourceSafetyIn } from "./readiness";
 
 type Context = { store: ResourceSafetyStore; access: ResourceSafetyAccess };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
@@ -270,32 +271,14 @@ export class MultimodalResourceSafetyService {
   readiness(principal: CorePrincipal, resourceId: string, input: unknown) {
     Id.parse(resourceId); const query = SafetyReadinessQuery.parse(input);
     return this.execution.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
-      const context = { store, access }, current = await store.transportResources.get(resourceId);
-      if (!current || current.tenantId !== access.tenantId) throw new MultimodalError("not_found", "原资源不存在或不可见");
-      await this.authorize(context, current.enterpriseId, "resource-safety:read");
-      const resource = current.publishedVersion ? await store.transportResources.version({ id: resourceId, version: current.publishedVersion }) : current;
-      if (!resource) conflict("原资源发布版本缺失");
-      const facts = await store.resourceSafety.targetRecords(resourceId, current.enterpriseId), evaluatedAt = this.clock().toISOString();
-      const gate = evaluateResourceSafety({ resource: resource!, records: facts.rows, from: query.from, until: query.until, evaluatedAt, coverageComplete: facts.coverageComplete });
-      for (const plan of facts.rows) if (plan.state === "active" && plan.data.kind === "plan") {
-        const standard = await store.resourceSafety.version(plan.data.standard), latest = await store.resourceSafety.get(plan.data.standard.id);
-        if (!standard || !latest || standard.enterpriseId !== current.enterpriseId || standard.tenantId !== access.tenantId || standard.data.kind !== "standard"
-          || latest.activeVersion !== plan.data.standard.version || standard.state !== "active"
-          || time(standard.data.validFrom) > time(query.from) || standard.data.validUntil && time(standard.data.validUntil) < time(query.until)) {
-          if (gate.state === "eligible") gate.state = "needs_review";
-          gate.reasons.push(`检查标准已变化或未覆盖任务：${plan.title}`);
-        }
-        if (standard) gate.evidence.push({ id: standard.id, version: standard.revision });
-      }
-      if (resource!.data.kind === "resource" && resource!.data.resourceType === "road_driver") {
-        const policy = query.driverPolicy ? await this.original(context, query.driverPolicy, current.enterpriseId, "driver_policy", true) : null;
-        const work = evaluateDriverWork({ policy: policy?.data ?? null, records: facts.rows.filter(value => value.state === "recorded" && value.data.kind === "driver_work").map(value => value.data),
-          from: query.from, until: query.until, activity: query.activity ?? "driving", now: evaluatedAt });
-        if (work.state === "blocked" || gate.state !== "blocked" && work.state === "needs_review") gate.state = work.state;
-        gate.reasons.push(...work.reasons); if (policy) gate.evidence.push({ id: policy.id, version: policy.revision });
-      }
-      return gate;
+      return this.readinessIn(store, access, resourceId, query);
     });
+  }
+  async readinessIn(store: ResourceSafetyStore, access: ResourceSafetyAccess, resourceId: string, input: unknown) {
+    Id.parse(resourceId); const query = SafetyReadinessQuery.parse(input), current = await store.transportResources.get(resourceId);
+    if (!current || current.tenantId !== access.tenantId) throw new MultimodalError("not_found", "原资源不存在或不可见");
+    await this.authorize({ store, access }, current.enterpriseId, "resource-safety:read");
+    return assessResourceSafetyIn(store, { tenantId: access.tenantId, enterpriseId: current.enterpriseId }, { id: resourceId, version: current.publishedVersion ?? current.revision }, query, this.clock);
   }
   impacts(principal: CorePrincipal, resourceId: string) {
     Id.parse(resourceId);

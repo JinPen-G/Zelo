@@ -25,6 +25,12 @@ import { communicationAuditProjection } from "./communications/ports";
 import { createMultimodalCommunicationPlatform } from "./communications/platform";
 import { BENEFITS_PERMISSIONS } from "./benefits/contracts";
 import { benefitsAuditProjection } from "./benefits/receipts";
+import { ORDER_PERMISSIONS } from "./orders/contracts";
+import { ordersAuditProjection } from "./orders/ports";
+import { createOrderEventSource } from "./order-communications";
+import { PLAN_PERMISSIONS } from "./transport-plans/contracts";
+import { plansAuditProjection } from "./transport-plans/ports";
+import { createPlanEventSource } from "./plan-communications";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 export { combineMultimodalAutomation } from "./communications/platform";
 
@@ -42,6 +48,8 @@ function projectUser(user: SystemUserRow): MultimodalAccess {
     resourceSafetyPermissions: RESOURCE_SAFETY_PERMISSIONS.filter(permission => permitted(user, permission)),
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => permitted(user, permission)),
     benefitsPermissions: BENEFITS_PERMISSIONS.filter(permission => permitted(user, permission)),
+    orderPermissions: ORDER_PERMISSIONS.filter(permission => permitted(user, permission)),
+    planPermissions: PLAN_PERMISSIONS.filter(permission => permitted(user, permission)),
     enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
 }
 function requireTenantScope(user: SystemUserRow) {
@@ -68,19 +76,23 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
         const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:"),
-          communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:");
+          communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
+          orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
+          plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:");
         if (!permitted(user, request.permission)
           || transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
           || safety && !permitted(user, "resource-safety:read")
           || communication && !permitted(user, request.permission.startsWith("messages:") ? "messages:read" : "support:read")
           || benefits && !permitted(user, "benefits:read")
-          || !transport && !billing && !safety && !communication && !benefits && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
+          || orders && request.permission.startsWith("orders:") && !permitted(user, "orders:read")
+          || plans && !permitted(user, "plans:read")
+          || !transport && !billing && !safety && !communication && !benefits && !orders && !plans && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
         if (request.permission === "members:manage" && !permitted(user, "members:read"))
           throw new MultimodalError("denied", "成员管理须同时具备当前成员读取权限");
-        if ((request.permission.startsWith("onboarding:") || request.permission.startsWith("transport-public:")) && user.dataScope !== "all")
+        if ((request.permission.startsWith("onboarding:") || request.permission.startsWith("transport-public:") || request.permission === "inquiries:assign") && user.dataScope !== "all")
           throw new MultimodalError("denied", "政府开通须具有完整市级平台范围");
         if (request.purpose === "business") {
           await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
@@ -113,6 +125,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if ("records" in receipt) return input.audit.recordCoreBusinessReceipt(tx, "orderId" in receipt ? plansAuditProjection(receipt) : ordersAuditProjection(receipt));
       if ("communications" in receipt) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if ("safety" in receipt) return input.audit.recordCoreBusinessReceipt(tx, safetyAuditProjection(receipt));
       if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
@@ -151,7 +164,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE)) throw new ForbiddenException("当前通知业务绑定不可读");
       return projectUser(user);
     };
+    const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput);
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
+      additionalSource: {
+        confirm: (tx, event, reference) => (["plan", "commission"].includes(event.object.objectType) ? plansSource : ordersSource).confirm(tx, event, reference),
+        recipients: (tx, event) => (["plan", "commission"].includes(event.object.objectType) ? plansSource : ordersSource).recipients(tx, event)
+      },
       identities: { findUserById: (id, tx) => input.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => input.users.findUserById(id, tx) },
       repository: (tx, tenantId, writable) => createMysqlMultimodalRepository(tx, tenantId, writable), accessForUser,
       async recipient(tx, tenantId, userId, audience) {

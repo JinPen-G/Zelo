@@ -9,6 +9,10 @@ import { billingOpenApiSchema } from "./billing/openapi";
 import { SafetyReceiptSchema } from "./resource-safety/contracts";
 import { CommunicationReceipt } from "./communications/contracts";
 import { benefitsOpenApiSchema } from "./benefits/openapi";
+import { ordersOpenApiSchema } from "./orders/openapi";
+import { OrdersReceiptSchema } from "./orders/contracts";
+import { PlansReceiptSchema } from "./transport-plans/contracts";
+import { plansOpenApiSchema } from "./transport-plans/openapi";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
@@ -16,10 +20,14 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (billing) return billing;
   const benefits = benefitsOpenApiSchema(schema);
   if (benefits) return benefits;
+  const orders = ordersOpenApiSchema(schema);
+  if (orders) return orders;
+  const plans = plansOpenApiSchema(schema);
+  if (plans) return plans;
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
@@ -64,9 +72,9 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
     schemas[`${name}.Response`] = { type: "object", required: ["data", "requestId"], properties: {
       data: multimodalOpenApiSchema(route.response), requestId: { type: "string" } } };
     const operation: Record<string, unknown> = { operationId: `multimodal.${multimodalHttpRouteId(id)}`, summary: route.summary, security: [{ bearerAuth: [] }],
-      "x-core-permissions": [`multimodal:${route.permission}`], "x-core-audiences": ["operator"],
+      "x-core-permissions": [`multimodal:${route.permission}`], "x-core-audiences": ["audience" in route ? route.audience : "operator"],
       "x-core-purpose": route.purpose, "x-core-starts-new-business": route.startsNewBusiness,
-      description: "原operator身份、Core授权及绑定后逐对象复权。政府开通不授予企业经营权。写入失应答须按原键读取收据。",
+      description: "按登记的原身份受众、Core授权及绑定逐对象复权。政府读取不授予企业经营权；客户仅办理本人获权业务。写入失应答须按原键读取收据。",
       responses: { 200: { description: "当前受权结果或原收据", content: content(`${name}.Response`) },
         400: { description: "输入无效" }, 401: { description: "原会话无效" }, 403: { description: "授权不足" },
         404: { description: "对象不存在或不可见" }, 409: { description: "修订、状态或操作键冲突" },

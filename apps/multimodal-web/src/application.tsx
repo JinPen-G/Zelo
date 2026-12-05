@@ -2,7 +2,13 @@
 import { createClientRuntime, createClientView, type ClientAccessPort, type ClientContribution,
   type ClientOperationStore, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
+import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import { transportClientRoutes } from "./transport";
 import "@rental-os/platform-client-web/styles.css";
+/** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
+export function createMultimodalCustomerContribution(http: OrdersClientRequest): ClientContribution {
+  return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: transportClientRoutes(createOrdersClientPort(http)) };
+}
 export function createMultimodalWebsite(input: {
   session: ClientSessionPort; access: ClientAccessPort; operations: ClientOperationStore;
   contribution: ClientContribution;

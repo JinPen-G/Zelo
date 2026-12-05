@@ -1,0 +1,85 @@
+/** 订单页面沿公共宿主、HTTP与原操作恢复；筛选控件不能授予企业、客户或财务权限。 */
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
+import { Alert, Button, Input, ListSection, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
+import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
+import { AccountSchema, EnterprisePage, PartyPage } from "@rental-os/multimodal-core/contracts";
+import { PricingRulePage } from "../../src/billing/contracts";
+import { CouponIssuePage } from "../../src/benefits/contracts";
+import { OrdersReceiptLookup, OrdersReceiptSchema, type DemandPayload, type OrderDocument } from "../../src/orders/contracts";
+import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
+import { at, useTransportNavigation } from "../transport-resources/shared";
+export { at, destination, options, permit } from "../transport-resources/shared";
+export { dateField, noteField, quantityField, textField } from "../transport-resources/fields";
+export const useOrdersNavigation = useTransportNavigation;
+export const kindLabels = { inquiry: "询价受理", quote: "报价版本", order: "合同订单", delivery: "独立服务回执", demand: "客户需求", share: "需求份额", template: "周期模板" };
+export const stateLabels: Record<string, string> = { draft: "草稿", invited: "已获邀", submitted: "待受理／确认", assigned: "已分派询价", partially_accepted: "部分份额成交", accepted: "已确认",
+  withdrawn: "已撤回", open: "待成交", split: "已拆分", under_review: "待审核", approved: "已发给客户", rejected: "已退回", expired: "已过期", superseded: "已替代",
+  received: "已受理未成交", customer_confirmed: "客户已接受", cancelled: "已取消", disputed: "存在争议", active: "已启用", paused: "已暂停", ended: "已结束" };
+export function useOrderOperation(recordId?: string, enterpriseId?: string | null) {
+  return useMultimodalOriginalOperation({ module: "orders", receipt: OrdersReceiptSchema.parse, lookup: OrdersReceiptLookup.parse,
+    identity: receipt => ({ id: receipt.records.find(value => value.id === recordId)?.id ?? receipt.records[0].id, tenantId: receipt.tenantId, enterpriseId: receipt.enterpriseId }) }, recordId, enterpriseId);
+}
+export function OrderOperationFeedback({ operation, error }: { operation: ReturnType<typeof useOrderOperation>; error?: unknown }) {
+  return <>{operation.receipt && <Alert type="success" title="本次办理已记录" description={`原操作 ${operation.receipt.operationId} 已保存，可读取当前对象继续办理。`} />}
+    {operation.unknown && <Alert type="warning" title="原结果待核对" description={`保留操作号 ${operation.operationId}，核清前不要重复提交。`} />}
+    {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || error)} />}</>;
+}
+export function OrderChoice({ kind, enterpriseId, customerId, userId, value, onChange, disabled, multiple = false }: {
+  kind: "enterprise" | "customer" | "account" | "rule" | "coupon"; enterpriseId?: string; customerId?: string; userId?: string;
+  value?: string | string[] | null; onChange?: (value: string | string[] | null) => void; disabled: boolean; multiple?: boolean;
+}) {
+  const { request, queryKey } = useCoreRequest(), { can } = useOrdersNavigation(), [offset, setOffset] = useState(0), [search, setSearch] = useState("");
+  const permissions = { enterprise: "enterprise:read", customer: "parties:read", account: "accounts:read", rule: "billing:read", coupon: "benefits:read" }, allowed = can(permissions[kind]);
+  const query = useQuery({ queryKey: [...queryKey, "order-choice", kind, enterpriseId, customerId, userId, offset, search], enabled: allowed && (kind === "enterprise" || Boolean(enterpriseId)),
+    queryFn: async ({ signal }) => {
+      if (kind === "enterprise") { const page = EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit: 20, search, state: "active" } })); return { total: page.total, rows: page.rows.map(value => ({ value: value.id, label: value.legalName })) }; }
+      if (kind === "customer") { const page = PartyPage.parse(await request(`/enterprises/${enterpriseId}/party-pages`, { signal, params: { offset, limit: 20, search, kind: "customer", state: "active" } })); return { total: page.total, rows: page.rows.map(value => ({ value: value.id, label: value.legalName })) }; }
+      if (kind === "account") { const values = z.array(AccountSchema).parse(await request(`/enterprises/${enterpriseId}/accounts`, { signal })); return { total: values.length, rows: values.filter(value => value.partyId === null && value.state === "verified").map(value => ({ value: value.id, label: `${value.accountName} · ${value.bankName} · 尾号${value.accountNumber.slice(-4)}` })) }; }
+      if (kind === "rule") { const page = PricingRulePage.parse(await request(`/enterprises/${enterpriseId}/billing/rules`, { signal, params: { offset, limit: 20, search, state: "published", direction: "sales" } })); return { total: page.total, rows: page.rows.map(value => ({ value: value.id, label: `${value.name} · 版本${value.version}` })) }; }
+      const page = CouponIssuePage.parse(await request(`/enterprises/${enterpriseId}/benefits/coupons`, { signal, params: { offset, limit: 20, search, customerId } }));
+      return { total: page.total, rows: page.rows.filter(value => value.state === "available" && value.customerId === customerId && (value.recipientId === null || value.recipientId === userId)).map(value => ({ value: value.id, label: `${value.rule.name} · ${at(value.validUntil)}` })) };
+    } });
+  const current = (Array.isArray(value) ? value : value ? [value] : []), options = [...query.data?.rows ?? []];
+  for (const id of current) if (!options.some(option => option.value === id)) options.push({ value: id, label: `原已选资料 ${id}` });
+  return <>{kind !== "account" && <Input value={search} aria-label="搜索原资料" placeholder="按名称搜索原资料" disabled={disabled || !allowed}
+    onChange={event => { setSearch(event.target.value); setOffset(0); }} />}
+    <Select value={value ?? undefined} mode={multiple ? "multiple" : undefined} disabled={disabled || !allowed || Boolean(query.error)} options={options} allowClear
+      onChange={(next: string | string[] | undefined) => onChange?.(next ?? (multiple ? [] : null))} />
+    {kind !== "account" && <><Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button>
+      <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></>}
+    {!allowed ? <Alert type="info" title="缺少原目录读取权限" description="请由原授权人员核对当前权限。" /> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}</>;
+}
+export function DemandFacts({ payload }: { payload: DemandPayload }) {
+  return payload.kind === "transport" ? <RecordDetailStack><ListSection title="运输范围"><RecordFacts items={[
+    { key: "from", label: "起点", value: `${payload.origin.region} · ${payload.origin.address}`, wide: true }, { key: "to", label: "终点", value: `${payload.destination.region} · ${payload.destination.address}`, wide: true },
+    { key: "ready", label: "备货窗口", value: `${at(payload.readyFrom)} 至 ${at(payload.readyUntil)}`, wide: true }, { key: "arrival", label: "要求到达", value: at(payload.requestedArrivalAt) }
+  ]} /></ListSection><ListSection title="本份额货物"><Table rowKey="lineId" dataSource={payload.cargo} pagination={false} columns={[
+    { title: "货物", dataIndex: "title" }, { title: "类别", dataIndex: "category" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${row.unit}` },
+    { title: "申报价值", key: "value", render: (_, row) => row.declaredValue ?? "待核" }, { title: "特殊要求", key: "special", render: (_, row) => `${row.specialRequirements || "未说明"}（危险品 ${row.dangerousGoods}，冷链 ${row.coldChain}，超限 ${row.oversize}）` }
+  ]} /></ListSection></RecordDetailStack> : <ListSection title="独立服务范围"><RecordFacts items={[{ key: "at", label: "服务地点", value: payload.contact.address }, { key: "window", label: "服务窗口", value: `${at(payload.serviceFrom)} 至 ${at(payload.serviceUntil)}` }]} />
+    <Table rowKey="lineId" dataSource={payload.services} pagination={false} columns={[{ title: "服务", dataIndex: "title" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${row.unit}` }, { title: "完成条件", dataIndex: "completionCondition" }]} /></ListSection>;
+}
+export function OrderFacts({ document }: { document: OrderDocument }) {
+  const { kind, value } = document, quote = document.kind === "quote" ? document.value : document.kind === "order" ? document.value.acceptedQuote : null;
+  return <RecordDetailStack><ListSection title="原业务事实"><RecordFacts items={[
+    { key: "type", label: "类型", value: kindLabels[kind] }, { key: "id", label: "原编号", value: "internalNumber" in value ? value.internalNumber : value.id },
+    { key: "state", label: "状态", value: stateLabels[value.state] ?? value.state }, { key: "revision", label: "当前修订", value: value.revision }, { key: "at", label: "更新时间", value: at(value.updatedAt) }
+  ]} /></ListSection>{"payload" in value && <DemandFacts payload={value.payload} />}
+    {quote && <><ListSection title="已保存报价"><RecordFacts items={[{ key: "seller", label: "签约企业", value: quote.seller.legalName }, { key: "buyer", label: "合同客户", value: quote.customer.legalName },
+      { key: "version", label: "报价版本", value: quote.version }, { key: "valid", label: "有效期", value: at(quote.validUntil) }, { key: "summary", label: "方案", value: quote.planSummary, wide: true },
+      { key: "gross", label: "含税销售报价", value: quote.benefitReservation?.snapshot.discounted.gross ?? quote.calculation?.totals?.gross ?? "尚未核价" },
+      { key: "payment", label: "付款约定", value: { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" }[quote.terms.paymentMode] },
+      { key: "invoice", label: "开票约定", value: quote.terms.invoiceAgreement }, { key: "loss", label: "损耗与赔偿", value: quote.terms.lossAndCompensation }, { key: "insurance", label: "保险安排", value: quote.terms.insuranceArrangement }
+    ]} /></ListSection><ListSection title="付款节点"><Table rowKey="code" dataSource={quote.terms.paymentMilestones} pagination={false} columns={[
+      { title: "节点", dataIndex: "title" }, { title: "金额", dataIndex: "amount" }, { title: "门槛", key: "gate", render: (_, row) => ({ contract: "合同生效", dispatch: "发运前", due: "到期应付" })[row.gate] }, { title: "到期时间", key: "due", render: (_, row) => at(row.dueAt) }
+    ]} /></ListSection></>}
+    {document.kind === "order" && <ListSection title="当前合同与发运门槛"><RecordFacts items={[{ key: "contract", label: "合同", value: document.value.gateProjection?.contract ?? "尚未核对" },
+      { key: "dispatch", label: "发运", value: document.value.gateProjection?.dispatch ?? "尚未核对" }, { key: "reasons", label: "依据", value: document.value.gateProjection?.reasons.join("；") || "须继续核原履约与运力事实", wide: true },
+      { key: "signature", label: "已登记签署", value: document.value.signatures.map(value => `${value.party === "customer" ? "客户" : "企业"}：${value.signedBy}，${at(value.signedAt)}`).join("；") || "尚未登记" }
+    ]} /></ListSection>}
+    {document.kind === "delivery" && <ListSection title="服务回执"><RecordFacts items={[{ key: "evidence", label: "完成依据", value: document.value.evidence, wide: true },
+      { key: "customer", label: "客户确认或争议", value: document.value.customerEvidence ?? "待客户确认", wide: true }]} /></ListSection>}
+  </RecordDetailStack>;
+}

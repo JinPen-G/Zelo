@@ -31,6 +31,9 @@
       ],
       "data": [
         "dist/data.d.ts"
+      ],
+      "client-orders": [
+        "dist/orders/client.d.ts"
       ]
     }
   },
@@ -67,6 +70,10 @@
     "./data": {
       "types": "./dist/data.d.ts",
       "default": "./dist/data.js"
+    },
+    "./client-orders": {
+      "types": "./dist/orders/client.d.ts",
+      "default": "./dist/orders/client.js"
     }
   },
   "scripts": {
@@ -97,6 +104,7 @@
     "@rental-os/platform-contracts": "0.1.0",
     "@rental-os/core-host": "0.1.0",
     "@rental-os/platform-admin": "0.1.0",
+    "@rental-os/platform-client-contracts": "0.1.0",
     "dayjs": "1.11.21"
   },
   "peerDependenciesMeta": {
@@ -125,6 +133,9 @@
       "optional": true
     },
     "@rental-os/platform-admin": {
+      "optional": true
+    },
+    "@rental-os/platform-client-contracts": {
       "optional": true
     },
     "dayjs": {
