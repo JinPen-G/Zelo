@@ -17,7 +17,7 @@
 
 ## 工作台与平台通知
 
-当前同源公共API默认登记本人通知读取。后台显式选装 `PersonalInboxPage`，租户成员从“我的工作 → 我的通知”进入 `/work/notifications`，按页读取本人已送达且仍有权查看的通知；不要求自动化管理权限。原管理自动化、Core消息来源和铃铛保持各自权限。未选同版本API时不能仅装Web页，详见[正式合同](../../packages/platform-server/src/modules/automation/README.md#普通成员读取本人通知)。本页只读，不代表持久已读／归档或新通知实际送达已经验证。
+当前同源公共API默认登记本人通知读取与处理。后台显式选装 `PersonalInboxPage`，租户成员从“我的工作 → 我的通知”进入 `/work/notifications`，按收件箱／未读／已归档分页查看本人已送达且仍有权读取的通知，并标已读／未读、归档或恢复；不要求自动化管理权限。处理状态存服务端，修订冲突重读后办理；失应答保留原操作号，只核对或停止同一未执行操作，不自动重发。原管理自动化、Core消息来源和铃铛保持各自权限。新版页面须配套本版API与公共数据 `0.1.15`，不能只替换Web页；详见[正式合同与恢复边界](../../packages/platform-server/src/modules/automation/README.md#普通成员读取本人通知)。源码和原CI通过不代表新通知实际送达、状态并发或浏览器全链已经验证。
 
 默认公共 App 同时登记原[自动化页面](../../packages/platform-admin/src/features/automation/README.md)，匹配公共 API 已装配的同一模块。具有 `system:integration:manage` 的已验证租户成员可从 `/work` 的“通知与审批”进入“平台 · 我的自动化通知”，读取原本人 inbox，再沿原执行详情核对来源。入口不依赖 Core 或 AI；普通成员、SaaS 和撤权会话不获得自动化管理权限。规则编辑、发布和推进仍是原独立明确操作，打开页面不会启动 worker 或派发任务。
 
