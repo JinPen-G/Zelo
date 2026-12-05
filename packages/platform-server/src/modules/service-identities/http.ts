@@ -78,7 +78,7 @@ export class ServiceIdentityHttpApplication<Tx extends ServiceIdentityTransactio
   private credential(request: ServiceRequest, value: { authorization: string; tenantId: string }) {
     const previous = this.prepared.get(request);
     if (previous?.authorization === value.authorization && previous.tenantId === value.tenantId) return previous.value;
-    const prepared = this.management.prepareCredential(value.authorization);
+    const prepared = this.management.prepareCredential(value.authorization, value.tenantId);
     this.prepared.set(request, { authorization: value.authorization, tenantId: value.tenantId, value: prepared });
     return prepared;
   }

@@ -22,6 +22,8 @@
 
 自定义宿主使用同样的“事务外准备→原事务内复权与执行”接点。旧 `withCredential` 保留同步计算以兼容既有调用者，不应把异步队列放进已持锁事务。原 `zsi1` 格式与摘要算法保持，现存凭据无需重发或迁移；共享队列满或等待到期返回503，不自动重做业务动作。
 
+`prepareCredential(authorization, tenantId)`先用无行锁的短查询筛除不存在、撤销、到期或停用租户的凭据，结束查询事务后再占用公共计算队列；执行事务仍重读全部当前权威。这会增加一次只读查询，不将查询结果当授权。旧端口也保留先拒绝无效记录再计算的顺序；随机凭据ID不会触发昂贵派生。
+
 HTTP适配保留Node原始请求的 `rawHeaders` 或 `headersDistinct`，在Guard分流及服务调用前拒绝重复的认证／租户头。Node默认会丢弃重复 `Authorization`，只转交规范化 `headers` 的自定义适配必须先在原请求处完成唯一性校验，不能以剩下的单个值证明未发生重复。[Node请求头规则](https://nodejs.org/docs/latest-v24.x/api/http.html#messageheaders)
 
 审计使用 `serviceId`、凭据或连接引用、Core/操作/版本和对象引用摘要，原业务执行人不会被伪装成人类负责人。列表不返回令牌摘要。Webhook 的连接认证沿 `withConnection` 复用同一身份、占用和 Core 权威，没有第二凭据权限表。

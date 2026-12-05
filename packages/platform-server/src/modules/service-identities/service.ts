@@ -15,8 +15,8 @@ const credentialPattern = /^zsi1\.([0-9a-f-]{36})\.([0-9a-f-]{36})\.([A-Za-z0-9_
 const preparedCredentialBrand: unique symbol = Symbol("prepared-service-credential");
 /** 仅证明本实例完成令牌派生；不是当前授权，不能从HTTP字段或序列化值构造。 */
 export type PreparedServiceCredential = Readonly<{ [preparedCredentialBrand]: true }>;
-interface CredentialDigest { id: string; credentialId: string; hash: string }
-interface CredentialIssue extends CredentialDigest { token: string }
+interface CredentialDigest { id: string; credentialId: string; hash: string | (() => string) }
+interface CredentialIssue extends CredentialDigest { token: string; hash: string }
 function parseCredential(authorization: string) {
   if (typeof authorization !== "string" || authorization.length !== 129) throw new UnauthorizedException("服务凭据无效");
   const token = /^Bearer (\S+)$(?![\s\S])/i.exec(authorization)?.[1] ?? "", parsed = credentialPattern.exec(token);
@@ -259,8 +259,19 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     })));
   }
 
-  async prepareCredential(authorization: string): Promise<PreparedServiceCredential> {
-    const { token, id, credentialId } = parseCredential(authorization), hash = await hashOpaqueTokenAsync(token);
+  async prepareCredential(authorization: string, tenantId: string): Promise<PreparedServiceCredential> {
+    const { token, id, credentialId } = parseCredential(authorization);
+    // 只做便宜的存在性筛选，避免随机凭据占满共享密码队列；结束只读事务后才派生。
+    // 此查询不授予权限，派生期间撤销/停用仍由实际执行事务重新拒绝。
+    const rows = await this.database.$transaction(tx => Promise.resolve(tx.$queryRaw<Array<{ id: string }>>`
+      SELECT c.id FROM service_identity_credentials c
+      JOIN service_identities s ON s.id=c.serviceId AND s.tenantId=c.tenantId
+      JOIN Tenant t ON t.id=c.tenantId
+      WHERE c.tenantId=${tenantId} AND c.serviceId=${id} AND c.id=${credentialId}
+        AND c.revokedAt IS NULL AND c.expiresAt>UTC_TIMESTAMP(3)
+        AND s.revokedAt IS NULL AND s.expiresAt>UTC_TIMESTAMP(3) AND t.status='ACTIVE' LIMIT 1`));
+    if (rows.length !== 1) throw new UnauthorizedException("服务凭据已失效");
+    const hash = await hashOpaqueTokenAsync(token);
     const prepared = Object.freeze({ [preparedCredentialBrand]: true as const });
     this.preparedCredentials.set(prepared, { id, credentialId, hash });
     return prepared;
@@ -276,7 +287,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     work: (lease: ServiceIdentityLease) => Promise<T>): Promise<T> {
     if (!tx || "$transaction" in tx) throw new Error("service_requires_original_transaction");
     const { token, id, credentialId } = parseCredential(authorization);
-    return this.withCredentialDigest(tx, { id, credentialId, hash: hashOpaqueToken(token) }, tenantId, target, work);
+    return this.withCredentialDigest(tx, { id, credentialId, hash: () => hashOpaqueToken(token) }, tenantId, target, work);
   }
   private async withCredentialDigest<T>(tx: Tx, digest: CredentialDigest, tenantId: string, target: ServiceOperationTarget,
     work: (lease: ServiceIdentityLease) => Promise<T>): Promise<T> {
@@ -291,7 +302,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     const credentials = await tx.$queryRaw<StoredServiceCredential[]>`SELECT * FROM service_identity_credentials
       WHERE tenantId=${tenantId} AND serviceId=${id} AND id=${credentialId} FOR UPDATE`;
     const credential = credentials[0];
-    if (!credential || credential.revokedAt || credential.expiresAt <= now || !sameHash(hash, credential.tokenHash))
+    if (!credential || credential.revokedAt || credential.expiresAt <= now || !sameHash(typeof hash === "string" ? hash : hash(), credential.tokenHash))
       throw new UnauthorizedException("服务凭据已失效");
     const principal: ServicePrincipal = Object.freeze({ kind: "service", audience: "service", tenantId, serviceId: id,
       credentialId, authentication: { kind: "credential" as const, id: credentialId }, ownerUserId: row.ownerUserId, revision: row.revision,
