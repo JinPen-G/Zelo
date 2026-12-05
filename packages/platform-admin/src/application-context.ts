@@ -39,6 +39,8 @@ export interface PlatformAdminApplicationOptions {
   workSources?: readonly CoreWorkSource[];
   /** 同源自动化页面是否已由应用工厂登记；只控制入口，仍核当前原管理权限。 */
   automationPage?: ComponentType;
+  /** 同源本人通知只读页；独立选装，不要求自动化管理权限，也不替代Core消息来源。 */
+  personalInboxPage?: ComponentType;
   coreRouteAliases?: readonly CoreRouteAlias[];
   /** 首选的已登记业务入口；未获权时仍从当前可用集合定位，不把偏好作为授权。 */
   initialPage?: { coreId: string; pageId: string };

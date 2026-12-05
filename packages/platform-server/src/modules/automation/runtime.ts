@@ -18,6 +18,7 @@ import { AutomationEngine } from "./engine";
 import { AutomationQueue } from "./queue";
 import { AutomationRulesApplication, type AutomationRuleAccess } from "./rules";
 import { AutomationObservations } from "./observations";
+import { PlatformPersonalInbox } from "./inbox";
 import { AutomationScheduler } from "./scheduler";
 import { AutomationWorker } from "./worker";
 import { AutomationControls } from "./controls";
@@ -146,7 +147,8 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     { event: (transaction, user, event) => eventFields(transaction, { tenantId: user.tenantId, userId: user.id, audience: "operator" }, event) }, access);
   const controls = new AutomationControls(options.database, management, queue, engine, scheduler, worker, access, eventFields,
     options.eventRetention, options.executionRetention);
-  return { handoff, queue, engine, rules, scheduler, worker, observations, controls,
+  const personalInbox = new PlatformPersonalInbox(options.database, options.principals, access);
+  return { handoff, queue, engine, rules, scheduler, worker, observations, controls, personalInbox,
     async catalog() {
       return options.database.$transaction(transaction => management.withCurrent(transaction, async user => ({
         events: events.entries.filter(event => event.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
