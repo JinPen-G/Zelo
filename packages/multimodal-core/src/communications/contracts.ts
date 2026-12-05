@@ -9,10 +9,11 @@ export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assig
   "waybill_assigned", "waybill_loaded", "waybill_departed", "waybill_arrived", "waybill_cancelled",
   "booking_requested", "booking_offered", "booking_responded", "booking_external_recorded", "booking_cancel_requested", "booking_cancelled", "booking_rejected", "booking_allocated", "booking_restored",
   "handover_submitted", "handover_confirmed", "handover_rejected", "handover_withdrawn", "handover_correction_requested", "handover_correction_rejected", "handover_correction_withdrawn", "handover_reversed", "cargo_quality_recorded", "station_task_scheduled", "station_task_updated",
+  "container_grant_offered", "container_grant_decided", "container_packed", "container_unpacked", "container_seal_changed", "tracking_point_recorded",
   "support_opened", "support_replied", "support_assigned", "support_resolved", "support_followed_up", "support_closed", "support_reopened", "suggestion_decided"]);
 export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.nullable(), operationId: Id, type: CommunicationEventType,
   requesterUserId: UserId.nullable(), actorEnterpriseId: Id.optional(), supplierEnterpriseId: Id.nullable().optional(), operatorEnterpriseId: Id.optional(), receiverEnterpriseId: Id.nullable().optional(), orderId: Id.nullable().optional(),
-  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "commission", "waybill", "booking", "handover", "quality", "task"]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
+  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "commission", "waybill", "booking", "handover", "quality", "task", "grant", "binding", "seal", "tracking"]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
   evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
 export type CommunicationEvent = z.infer<typeof CommunicationEvent>;
 export type CommunicationAudience = z.infer<typeof CommunicationAudience>;

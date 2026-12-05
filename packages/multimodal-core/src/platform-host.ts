@@ -12,7 +12,7 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository } from "./mysql";
-import { MultimodalService, isWaybillOperationReceipt, isHandoverOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isWaybillOperationReceipt, isHandoverOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { readMultimodalRemoval } from "./data";
 import { TRANSPORT_PERMISSIONS } from "./transport-resources/contracts";
@@ -38,6 +38,8 @@ import { createWaybillEventSource } from "./waybill-communications";
 import { HANDOVERS_PERMISSIONS } from "./handovers/contracts";
 import { handoversAuditProjection } from "./handovers/ports";
 import { createHandoverEventSource } from "./handover-communications";
+import { createContainerEventSource } from "./container-communications";
+import { containersAuditProjection } from "./handovers/containers/ports";
 import { SETTLEMENT_PERMISSIONS } from "./settlements/contracts";
 import { settlementAuditProjection } from "./settlements/receipts";
 import { INVOICE_PERMISSIONS } from "./invoices/contracts";
@@ -167,6 +169,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if (isContainerOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, containersAuditProjection(receipt));
       if (isHandoverOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, handoversAuditProjection(receipt));
       if (isWaybillOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, waybillAuditProjection(receipt));
       if ("records" in receipt) return input.audit.recordCoreBusinessReceipt(tx, "orderId" in receipt ? plansAuditProjection(receipt) : ordersAuditProjection(receipt));
@@ -212,8 +215,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return projectUser(user, audience);
     };
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput);
-    const eventSource = (kind: string) => ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput);
+    const eventSource = (kind: string) => ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       additionalSource: {
         confirm: (tx, event, reference) => eventSource(event.object.objectType).confirm(tx, event, reference),

@@ -16,6 +16,7 @@ import { decodeOrdersReceipt, MysqlOrdersRepository } from "./orders/mysql";
 import { decodePlansReceipt, MysqlTransportPlansRepository } from "./transport-plans/mysql";
 import { decodeWaybillReceipt, MysqlWaybillsRepository } from "./waybills/mysql";
 import { decodeHandoversReceipt, MysqlHandoversRepository } from "./handovers/mysql";
+import { decodeContainerReceipt, MysqlContainersRepository } from "./handovers/containers/mysql";
 import { createWaybillSafetyImpacts } from "./waybills/facts";
 
 import { MysqlSettlementRepository } from "./settlements/mysql";
@@ -55,6 +56,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly transportPlans: MysqlTransportPlansRepository;
   readonly waybills: MysqlWaybillsRepository;
   readonly handovers: MysqlHandoversRepository;
+  readonly containers: MysqlContainersRepository;
   readonly transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>) {
@@ -71,6 +73,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.transportPlans = new MysqlTransportPlansRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.waybills = new MysqlWaybillsRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.handovers = new MysqlHandoversRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.containers = new MysqlContainersRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.transportImpacts = createWaybillSafetyImpacts(this);
   }
   async flushCommunications() { await this.communications.flushEvents(); }
@@ -157,15 +160,16 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown }>>`
       SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
-      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult FROM multimodal_operations
+      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
-    const domainResults = [rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
+    const domainResults = [rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
+    if (rows[0].containerResult !== null) return decodeContainerReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].handoverResult !== null) return decodeHandoversReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].waybillResult !== null) return decodeWaybillReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].plansResult !== null) return decodePlansReceipt(this.tenantId, operationId, rows[0]);

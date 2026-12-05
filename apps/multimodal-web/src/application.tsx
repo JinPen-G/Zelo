@@ -4,6 +4,8 @@ import { createClientRuntime, createClientView, type ClientAccessPort, type Clie
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
+import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
+import { transportTrackingClientRoutes, orderWithTracking } from "./transport/tracking";
 import { transportClientRoutes } from "./transport";
 import { bookingClientRoutes } from "./transport/bookings";
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
@@ -11,11 +13,11 @@ import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-b
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
 export function createMultimodalCustomerContribution(http: OrdersClientRequest, files?: InvoiceClientFiles): ClientContribution {
-  const business = createCustomerBusinessPorts(http, files);
+  const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http);
   const financeRoutes = createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, business.invoices)
     .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: [
-    ...transportClientRoutes(createOrdersClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), business.financeHub, ...financeRoutes
+    ...transportClientRoutes({ ...orders, order: orderWithTracking(orders.order) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), business.financeHub, ...financeRoutes
   ] };
 }
 export function createMultimodalWebsite(input: {

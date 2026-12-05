@@ -18,6 +18,7 @@ import { benefitsPages } from "./benefits";
 import { ordersPages } from "./orders";
 import { transportPlansPages } from "./transport-plans";
 import { waybillsPages } from "./waybills";
+import { containersPages } from "./handovers/containers";
 import { settlementPages } from "./settlements";
 import { invoicePages, type InvoiceAdminFiles } from "./invoices";
 import { reportingPages, type ReportingAdminContext } from "./reporting";
@@ -183,6 +184,7 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
     ...ordersPages(),
     ...transportPlansPages(),
     ...waybillsPages(),
+    ...containersPages(),
     ...settlementPages(),
     ...invoicePages(input.invoiceFiles),
     ...reportingPages(input.reporting),

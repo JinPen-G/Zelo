@@ -84,3 +84,5 @@ node packages/multimodal-core/dist/metadata.js package <仓库HTTPS地址> <已�
 ```
 
 打包入口沿本仓工单示范的 MIT 标准包收集方式，只取显式资产，生成清单、OpenAPI 和固定来源 `CORE_GUIDE.md`，检查迁移摘要和包闭合性；不会安装或执行包内脚本。不打包根私有 `docs/`。源码、标准包检查、类型检查均不能代替实际授权链、持久化、浏览器验收或生产放行。
+
+箱货与来源轨迹沿原交接权限参加同一事务，见[模块入口](src/handovers/containers/README.md)。全部装载及整趟发运已接真实箱货核对，客户轨迹仅由本人原订单进入；018迁移已登记但未执行，真实宿主验收仍待。

@@ -38,6 +38,12 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   cargo_quality_recorded: { topic: "handover", title: "货物检验及隔离结果已登记", kind: "quality" },
   station_task_scheduled: { topic: "handover", title: "场站作业已排程", kind: "task" },
   station_task_updated: { topic: "handover", title: "场站作业实绩已更新", kind: "task" },
+  container_grant_offered: { topic: "handover", title: "箱使用授权待接收方确认", kind: "grant" },
+  container_grant_decided: { topic: "handover", title: "箱使用授权已更新", kind: "grant" },
+  container_packed: { topic: "handover", title: "原货物已登记装箱", kind: "binding" },
+  container_unpacked: { topic: "handover", title: "原货物已登记拆箱", kind: "binding" },
+  container_seal_changed: { topic: "handover", title: "原箱封志已登记变更", kind: "seal" },
+  tracking_point_recorded: { topic: "handover", title: "原定位来源已登记", kind: "tracking" },
   support_opened: { topic: "support", title: "客服工单已提交", kind: "support" },
   support_replied: { topic: "support", title: "客服工单有新答复", kind: "support" },
   support_assigned: { topic: "support", title: "客服工单已转交", kind: "support" },
@@ -50,6 +56,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
 export const communicationEventName = (type: CommunicationEvent["type"]) => type.replaceAll("_", ".");
 export const communicationEventType = (name: string) => Object.keys(communicationEvents).find(type => communicationEventName(type as CommunicationEvent["type"]) === name) as CommunicationEvent["type"] | undefined;
 export const COMMUNICATION_EVENT_FIELDS = ["recordId", "revision", "state", "enterpriseId", "requesterUserId", "actorEnterpriseId", "supplierEnterpriseId", "orderId"] as const;
+const isContainerKind = (kind: string) => ["grant", "binding", "seal", "tracking"].includes(kind);
 const isHandoverKind = (kind: string) => ["handover", "quality", "task"].includes(kind);
 export function communicationEventFields(type: CommunicationEvent["type"]) {
   const kind = communicationEvents[type].kind;
@@ -58,7 +65,7 @@ export function communicationEventFields(type: CommunicationEvent["type"]) {
 }
 /** 原事件保持旧身份；同一运输操作可产生多个对象事件，暂存与持久投递必须使用同一键。 */
 export function communicationEventIdentity(value: CommunicationEvent): string {
-  const multiple = value.record.kind === "waybill" || value.record.kind === "booking" || isHandoverKind(value.record.kind);
+  const multiple = value.record.kind === "waybill" || value.record.kind === "booking" || isHandoverKind(value.record.kind) || isContainerKind(value.record.kind);
   return JSON.stringify([value.tenantId, value.operationId, value.type,
     ...(multiple ? [value.record.kind, value.record.id, value.record.revision] : [])]);
 }
@@ -78,10 +85,13 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
   const value = CommunicationEvent.parse(input), definition = communicationEvents[value.type];
   if (value.record.kind !== definition.kind) throw new Error("通知类型与原业务对象不符");
   const plan = value.record.kind === "plan" || value.record.kind === "commission";
+  const container = isContainerKind(value.record.kind);
   const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind);
   if (!handover && value.receiverEnterpriseId !== undefined || (handover
     ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
       || (value.record.kind === "handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
+    : container ? !value.enterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
+      || (value.record.kind === "binding" ? !value.orderId : value.orderId !== null)
     : waybill ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || value.actorEnterpriseId !== value.operatorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
     : plan ? !value.enterpriseId || !value.orderId || !value.actorEnterpriseId || value.supplierEnterpriseId === undefined || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined
     : value.requesterUserId === null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined || booking && !value.enterpriseId))

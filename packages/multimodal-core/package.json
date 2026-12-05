@@ -49,6 +49,9 @@
       ],
       "client-customer": [
         "dist/customer-center.d.ts"
+      ],
+      "client-tracking": [
+        "dist/handovers/containers/client.d.ts"
       ]
     }
   },
@@ -109,6 +112,10 @@
     "./client-customer": {
       "types": "./dist/customer-center.d.ts",
       "default": "./dist/customer-center.js"
+    },
+    "./client-tracking": {
+      "types": "./dist/handovers/containers/client.d.ts",
+      "default": "./dist/handovers/containers/client.js"
     }
   },
   "scripts": {

@@ -2,6 +2,7 @@
  * 新草稿也先读原本人需求入口，恢复只读原操作。业务状态及提交点仍由原服务复核。 */
 import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
 
@@ -12,6 +13,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
   const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
   const policies: Readonly<Record<string, Policy>> = {
+    "transport-tracking": order(createTransportTrackingClientPort(http).tracking),
     "customer-finance": order(financeHub.load),
     "finance-business": { read: settlements.business, actions: [], receipt: settlements.readSettlementReceipt },
     "finance-statement": { read: settlements.statement, actions: ["confirm-statement", "dispute-statement"], receipt: settlements.readSettlementReceipt },

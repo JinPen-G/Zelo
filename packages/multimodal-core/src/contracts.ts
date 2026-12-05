@@ -14,12 +14,13 @@ import { HandoversReceiptSchema, type HandoverPermission } from "./handovers/con
 import { SettlementResultSchema, type SettlementPermission } from "./settlements/contracts";
 import { InvoiceResultSchema, type InvoicePermission } from "./invoices/contracts";
 import { ReportingResultSchema, type ReportingPermission } from "./reporting/contracts";
+import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 export * from "./enterprise-contracts";
 export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.16";
+export const MULTIMODAL_DATA_VERSION = "0.1.17";
 export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.0", maxExclusive: "0.2.0" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
@@ -51,7 +52,7 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
 ]);
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
 export const OperationReceiptLookup = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema]) }).strict(),
+  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema]) }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"

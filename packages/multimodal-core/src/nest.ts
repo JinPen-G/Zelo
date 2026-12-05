@@ -15,6 +15,7 @@ import { createWaybillsHttpHandlers } from "./waybills/http";
 import { createBookingsHttpHandlers } from "./waybills/booking-http";
 import { createHandoversHttpHandlers } from "./handovers/http";
 import { createStationsHttpHandlers } from "./handovers/station-http";
+import { createContainersHttpHandlers } from "./handovers/containers/http";
 import { invokeFinanceHttp } from "./finance-http";
 export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
@@ -78,6 +79,43 @@ export class MultimodalController {
   customerMembers(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.customerMembers.params.parse(params); return this.service.directory.customerMembers(who, p.enterpriseId, p.partyId); }); }
   @Post(HTTP.setCustomerMember.path) @HttpCode(200)
   setCustomerMember(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.setCustomerMember.params.parse(params); return this.service.directory.setCustomerMember(who, p.enterpriseId, p.partyId, body); }); }
+  private get containers() { return createContainersHttpHandlers(this.service.containers); }
+  @Get(HTTP.containersPage.path) @Header("Cache-Control", "no-store")
+  containersPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.containers.containersPage(who, params, query)); }
+  @Get(HTTP.containersAvailable.path) @Header("Cache-Control", "no-store")
+  containersAvailable(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.containers.containersAvailable(who, params, query)); }
+  @Get(HTTP.containersPackingOptions.path) @Header("Cache-Control", "no-store")
+  containersPackingOptions(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.containers.containersPackingOptions(who, params, query)); }
+  @Get(HTTP.containersGet.path) @Header("Cache-Control", "no-store")
+  containersGet(@Param() params: unknown) { return this.invoke(who => this.containers.containersGet(who, params)); }
+  @Post(HTTP.containersSave.path) @HttpCode(200)
+  containersSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersSave(who, params, body)); }
+  @Post(HTTP.containersActivate.path) @HttpCode(200)
+  containersActivate(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersActivate(who, params, body)); }
+  @Post(HTTP.containersRetire.path) @HttpCode(200)
+  containersRetire(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersRetire(who, params, body)); }
+  @Post(HTTP.containersOfferGrant.path) @HttpCode(200)
+  containersOfferGrant(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersOfferGrant(who, params, body)); }
+  @Post(HTTP.containersAcceptGrant.path) @HttpCode(200)
+  containersAcceptGrant(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersAcceptGrant(who, params, body)); }
+  @Post(HTTP.containersRejectGrant.path) @HttpCode(200)
+  containersRejectGrant(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersRejectGrant(who, params, body)); }
+  @Post(HTTP.containersRevokeGrant.path) @HttpCode(200)
+  containersRevokeGrant(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersRevokeGrant(who, params, body)); }
+  @Post(HTTP.containersPack.path) @HttpCode(200)
+  containersPack(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersPack(who, params, body)); }
+  @Post(HTTP.containersUnpack.path) @HttpCode(200)
+  containersUnpack(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersUnpack(who, params, body)); }
+  @Post(HTTP.containersSeal.path) @HttpCode(200)
+  containersSeal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersSeal(who, params, body)); }
+  @Post(HTTP.containersRecordTracking.path) @HttpCode(200)
+  containersRecordTracking(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.containers.containersRecordTracking(who, params, body)); }
+  @Get(HTTP.containersTracking.path) @Header("Cache-Control", "no-store")
+  containersTracking(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.containers.containersTracking(who, params, query)); }
+  @Get(HTTP.containersCustomerTracking.path) @Header("Cache-Control", "no-store")
+  containersCustomerTracking(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.containers.containersCustomerTracking(who, params, query)); }
+  @Get(HTTP.containersReceipt.path) @Header("Cache-Control", "no-store")
+  containersReceipt(@Param() params: unknown) { return this.invoke(who => this.containers.containersReceipt(who, params)); }
   private get transport() { return createTransportHttpHandlers(this.service.transportResources); }
   @Get(HTTP.transportPage.path) @Header("Cache-Control", "no-store")
   transportPage(@Query() query: unknown) { return this.invoke(who => this.transport.transportPage(who, query)); }
