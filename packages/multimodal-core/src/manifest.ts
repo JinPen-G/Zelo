@@ -36,7 +36,8 @@ export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.me
   { id: "multimodal.w0026-transport-projects", file: "migrations/026-transport-projects.sql", sha256: "e4213e513dba06fb5f1c674857f66d0e3eee492aa7ae7196646968f53f1d2514" },
   { id: "multimodal.w0027-project-plans", file: "migrations/027-project-plans.sql", sha256: "6493dcf670a53d0e292b756403388fc363376eee46a75e8c0d4f7af25e805ff7" },
   { id: "multimodal.w0028-project-waybills", file: "migrations/028-project-waybills.sql", sha256: "86094b1af9f9ac7dedc4228951112266219ece2ab3f92e5c95d852e19a943e63" },
-  { id: "multimodal.w0029-project-handovers", file: "migrations/029-project-handovers.sql", sha256: "3043cfb42594ca00be4ffc34165c4c4aac8066bdd217ab15557953c5ca2f4544" }] as const;
+  { id: "multimodal.w0029-project-handovers", file: "migrations/029-project-handovers.sql", sha256: "3043cfb42594ca00be4ffc34165c4c4aac8066bdd217ab15557953c5ca2f4544" },
+  { id: "multimodal.w0030-canonical-checks", file: "migrations/030-canonical-checks.sql", sha256: "7d633af7b3e43e607c4283e9865dc74f776e81bea44e82f0cd15834481ddd545" }] as const;
 const portalModules = ["client", "community", "content", "contracts", "cooperation", "http", "index", "mysql", "ports", "public", "runtime", "service"].map(name => `portal/${name}`);
 const profileModules = ["client", "contracts", "http", "index", "mysql", "openapi", "platform", "ports", "rules", "service"].map(name => `customer-profile/${name}`);
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);

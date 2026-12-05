@@ -26,9 +26,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.28";
-/** 当前双模式项目和交接读取需要完整029结构；旧绑定不能查询尚未安装的新列。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.28", maxExclusive: "0.1.29" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.29";
+/** 完整030结构保留原业务约束，并使实际MySQL检查表达式可由公共观察核定。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.29", maxExclusive: "0.1.30" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
