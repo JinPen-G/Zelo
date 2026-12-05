@@ -9,6 +9,7 @@ import { ChargePage, CostAllocationPage, MovementPage, ReconciliationDraftPage, 
 import { actionDestination } from "./form-definition";
 import { SettlementFormPage } from "./form";
 import { SettlementDetailPage, SettlementCloseoutPage } from "./detail";
+import { settlementPaymentPages } from "./payments";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
 type Row = Charge | MoneyMovement | Refund | Statement | CostAllocation | ReconciliationDraft;
 function SettlementsHome() {
@@ -33,6 +34,7 @@ function SettlementsWorkspace() {
   const action = tab === "charges" ? "prepare-charge" : tab === "movements" ? "save-movement" : tab === "refunds" ? "save-refund" : tab === "statements" ? "save-statement" : tab === "reconciliations" ? "save-reconciliation" : "allocate-cost";
   const permission = ["charges", "refunds", "reconciliations"].includes(tab) ? "settlements:prepare" : tab === "movements" ? "settlements:money" : tab === "statements" ? "settlements:reconcile" : "settlements:cost";
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("settlements") },
+    { id: "payments", kind: "navigate", label: "付款与受益分配", slot: "tools", to: destination("settlement-payments", { enterpriseId }) },
     { id: "new", kind: "navigate", label: tab === "charges" ? "准备实际费用" : tab === "movements" ? "登记收付凭证" : tab === "refunds" ? "准备退款申请" : tab === "statements" ? "编制对账单" : tab === "reconciliations" ? "保存对账建议" : "分摊自营成本", emphasis: "primary", permissions: permit(permission), to: actionDestination(enterpriseId, action) },
     { id: "closeout", kind: "navigate", label: "结单报告", slot: "tools", to: destination("settlement-closeout", { enterpriseId }) }];
   return <CorePage actions={actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
@@ -54,6 +56,7 @@ function SettlementsWorkspace() {
 }
 export function settlementPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
+    ...settlementPaymentPages(),
     { id: "settlements", path: "/settlements", title: "业务财务", parent: "directory", menu: { order: 5 }, permissions: permit("settlements:read"), component: SettlementsHome },
     { id: "settlements-enterprise", path: "/enterprises/:enterpriseId/settlements", title: "实际账务", parent: "settlements", permissions: permit("settlements:read"), component: SettlementsWorkspace },
     { id: "settlement-detail", path: "/enterprises/:enterpriseId/settlements/:kind/:recordId", title: "账务详情", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },

@@ -77,5 +77,7 @@ export class SettlementContextRunner {
     if (!result) return;
     const context = await this.context(store, access, receipt.enterprise.id); await this.authorize(context, "settlements:read");
     if (result.kind === "closeout") await this.assertCloseout(context, result.value);
+    if (result.kind === "payment_order" && !access.supervisionRead && result.value.items.some(item => item.enterpriseId !== context.enterprise.id)
+      && !await this.sources.paymentOrders?.authorizeOrder?.(store, access, result.value)) throw new MultimodalError("denied", "当前身份不可回读原跨企业付款总单");
   }
 }

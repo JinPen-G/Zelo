@@ -4,6 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { BillingCalculatedLine, BillingTotals } from "../billing/contracts";
 import { BenefitPreviewSchema } from "../benefits/contracts";
+import { FinancialProjectSnapshot } from "./contracts";
 import { AdjustCharge, BusinessReference, ChargeAdjustmentSchema, ChargeDetailSchema, ChargeSchema, DecideCharge, FeeSourceReference, LegalPartySnapshot, PrepareCharge, RecognizeRevenue, RefreshCharge, ReverseRevenue,
   RevenueRecognitionSchema, SetDeductibleTax, SettlementQuery, TradeLinkSchema } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
@@ -51,18 +52,18 @@ export class SettlementChargeService {
     if (own.enterpriseId !== context.enterprise.id || own.registrationCode !== context.enterprise.creditCode || own.directoryPartyId !== null
       || other.directoryPartyId !== parsed.counterpartyId || other.registrationCode !== counterparty!.registrationCode || other.kind !== counterparty!.entityKind
       || other.enterpriseId !== counterparty!.linkedEnterpriseId || other.enterpriseId === context.enterprise.id) settlementConflict("买卖双方与原法律主体关系不符，自营成本须单独分摊");
-    return { ...parsed, source: FeeSourceReference.parse(parsed.source), business: BusinessReference.parse(parsed.business),
+    return { ...parsed, ...(parsed.project ? { project: FinancialProjectSnapshot.parse(parsed.project) } : {}), source: FeeSourceReference.parse(parsed.source), business: BusinessReference.parse(parsed.business),
       seller: LegalPartySnapshot.parse(parsed.seller), buyer: LegalPartySnapshot.parse(parsed.buyer), billing, benefits, amounts: BillingTotals.parse(parsed.amounts) };
   }
   private fingerprint(value: SettlementFeeFact) {
     return createHash("sha256").update(JSON.stringify({ source: value.source, tradeId: value.tradeId, business: value.business, direction: value.direction,
       counterpartyId: value.counterpartyId, seller: value.seller, buyer: value.buyer, billing: value.billing, benefits: value.benefits, amounts: value.amounts,
       amountAuthority: value.amountAuthority, amountEvidence: value.amountEvidence, occurredAt: value.occurredAt, dueAt: value.dueAt,
-      segmentId: value.segmentId, waybillId: value.waybillId, jobId: value.jobId })).digest("hex");
+      segmentId: value.segmentId, waybillId: value.waybillId, jobId: value.jobId, ...(value.project ? { project: value.project } : {}) })).digest("hex");
   }
   private fields(source: SettlementFeeFact) {
     const snapshot = source.billing.snapshot!;
-    return { tradeId: source.tradeId, business: source.business, source: source.source, segmentId: source.segmentId, waybillId: source.waybillId,
+    return { tradeId: source.tradeId, business: source.business, project: source.project ?? null, source: source.source, segmentId: source.segmentId, waybillId: source.waybillId,
       jobId: source.jobId, counterpartyId: source.counterpartyId, direction: source.direction, seller: source.seller, buyer: source.buyer, currency: "CNY",
       chargeDefinitionId: snapshot.charge.id, chargeName: snapshot.charge.name, accountCode: source.direction === "receivable" ? snapshot.charge.revenueAccount : snapshot.charge.expenseAccount,
       billing: source.billing, benefits: source.benefits, amounts: source.amounts, amountAuthority: source.amountAuthority, amountEvidence: source.amountEvidence,

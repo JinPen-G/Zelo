@@ -1,7 +1,7 @@
 /** 发票合同区分申请、在途额度、不可变真实票据、账簿匹配与税务事实；不包含税务或支付执行器。 */
 import { z } from "zod";
 import { BillingDecimal, BillingEvidence, BillingMoney, BillingRounding, BillingTotals } from "../billing/contracts";
-import { BusinessReference, SignedSettlementMoney } from "../settlements/contracts";
+import { BusinessReference, FinancialProjectSnapshot, SignedSettlementMoney } from "../settlements/contracts";
 export const InvoiceId = z.string().uuid();
 const PlatformId = z.string().min(1).max(191), Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const ExpectedRevision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
@@ -19,6 +19,7 @@ export const InvoiceHeader = z.object({ seller: InvoiceParty, buyer: InvoicePart
   mergeBasis: z.string().trim().min(1).max(300), agencyEvidence: BillingEvidence.nullable() }).strict();
 export type InvoiceHeader = z.infer<typeof InvoiceHeader>;
 export const InvoiceBasisSchema = z.object({ tenantId: PlatformId, enterpriseId: InvoiceId, chargeId: InvoiceId, chargeRevision: Revision,
+  project: FinancialProjectSnapshot.nullable().optional(),
   business: BusinessReference, counterpartyId: InvoiceId, direction: z.enum(["outgoing", "incoming"]), tradeId: InvoiceId,
   header: InvoiceHeader, serviceName: z.string().trim().min(1).max(160), unit: z.string().trim().min(1).max(80), quantity: BillingDecimal,
   tax: InvoiceTax, eligible: BillingTotals, authority: z.literal("confirmed"), sourceVersion: z.string().min(1).max(191), evidence: BillingEvidence }).strict();

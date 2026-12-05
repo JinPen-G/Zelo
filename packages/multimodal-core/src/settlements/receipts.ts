@@ -4,6 +4,7 @@ import { EnterpriseSchema, Id, MultimodalError } from "../contracts";
 import { SettlementResultSchema } from "./contracts";
 import type { SettlementStoredReceipt } from "./ports";
 import { assertBillingSnapshotScope } from "../billing/receipts";
+import { assertPaymentTotal } from "./payment-orders/rules";
 export const SettlementReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, settlement: SettlementResultSchema }).strict();
 export type SettlementReceipt = z.infer<typeof SettlementReceiptSchema>;
 export function decodeSettlementResult(raw: unknown, tenantId: string, enterpriseId: string) {
@@ -27,6 +28,9 @@ export function decodeSettlementResult(raw: unknown, tenantId: string, enterpris
     if (result.value.state !== "succeeded" || reverse.kind !== "refund" || reverse.refundId !== result.value.id || reverse.movementId !== result.value.movementId
       || !result.value.allocations.some(line => line.allocationId === reverse.originalId && line.amount === reverse.amount)) deny();
   }
+  if (result.kind === "payment_order") assertPaymentTotal(result.value);
+  if (result.kind === "payment_item" && (result.value.item.enterpriseId !== enterpriseId || result.value.item.id !== result.value.id
+    || result.value.item.contract.tenantId !== tenantId || result.value.item.contract.enterpriseId !== enterpriseId || result.value.item.merchant.enterpriseId !== enterpriseId)) deny();
   return result;
 }
 export function settlementAuditProjection(receipt: SettlementStoredReceipt) {

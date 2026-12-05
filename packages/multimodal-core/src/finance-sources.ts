@@ -8,6 +8,7 @@ import type { InvoiceSources } from "./invoices/ports";
 import { chargeAmounts } from "./settlements/ledger";
 import { compare, decimal } from "./billing/decimal";
 import { readVerifiedInvoiceBasis } from "./invoices/basis";
+import { createMultimodalPaymentSources, financialProjectSnapshot } from "./finance-payment-sources";
 
 /** 只能从原执行器取得当前主体；领域端口没有主体时不伪造 operator 或客户权限。 */
 export function financeContext(store: EnterpriseRepository, access: EnterpriseAccess) {
@@ -20,7 +21,7 @@ function tradeIdentity(tenantId: string, source: FeeSourceReference) {
   const hex = createHash("sha256").update(JSON.stringify(["multimodal-trade-v1", tenantId, source])).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
-export function createMultimodalFinanceSources(services: () => Pick<MultimodalService, "orders" | "transportPlans" | "waybills">) {
+export function createMultimodalFinanceSources(services: () => Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "settlements">) {
   const readOrder = async (store: EnterpriseRepository, access: EnterpriseAccess, enterpriseId: string, business: BusinessReference, customer = false) => {
     const context = financeContext(store, access), order = await context.store.orders.get("order", business.id);
     if (!order || order.kind !== business.kind || order.enterpriseId !== enterpriseId || order.tenantId !== access.tenantId) return undefined;
@@ -36,6 +37,7 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
   };
   const settlements: Partial<SettlementSources> = {
     customerBusiness,
+    paymentOrders: createMultimodalPaymentSources(readOrder, () => services().settlements.payments),
     async business(store, access, enterpriseId, business) {
       const order = await readOrder(store, access, enterpriseId, business);
       return order && { tenantId: access.tenantId, enterpriseId, business, counterpartyId: order.customerId, direction: "receivable" };
@@ -65,7 +67,7 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
           legalName: quote.customer.legalName, registrationCode: quote.customer.registrationCode, revision: quote.customer.revision },
         segmentId: null, waybillId: null, jobId: null, billing: line, benefits, amounts, amountAuthority: "core_calculation",
         amountEvidence: order.acceptanceEvidence, occurredAt: order.acceptedAt, dueAt: dates[0], evidence: order.acceptanceEvidence,
-        contractEffective: gate.contract === "effective" };
+        contractEffective: gate.contract === "effective", project: financialProjectSnapshot(order) };
     },
     async performance(store, access, enterpriseId, chargeId, performanceId) {
       const charge = await store.settlements.charge(enterpriseId, chargeId);

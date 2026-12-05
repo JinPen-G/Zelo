@@ -3,7 +3,7 @@ import type { ClientAction, ClientContribution, ClientRoute } from "@rental-os/p
 import { financeAction as action, financeField as field, financeRoute as route, financeText as text } from "./shared";
 export * from "./invoices";
 export const FINANCE_CLIENT_ROUTES = { business: "finance-business", statement: "finance-statement", movement: "finance-movement",
-  transfer: "finance-transfer", refund: "finance-refund-draft", benefits: "finance-benefits" } as const;
+  transfer: "finance-transfer", refund: "finance-refund-draft", benefits: "finance-benefits", paymentPrepare: "finance-payment-prepare", paymentOrder: "finance-payment-order" } as const;
 export interface MultimodalFinanceClientPort {
   business: ClientRoute["load"];
   statement: ClientRoute["load"];
@@ -19,11 +19,25 @@ export interface MultimodalFinanceClientPort {
   preparePointsExchange: ClientAction["prepare"];
   readSettlementReceipt: ClientAction["readReceipt"];
   readBenefitsReceipt: ClientAction["readReceipt"];
+  paymentPreparation: ClientRoute["load"];
+  paymentOrder: ClientRoute["load"];
+  preparePayment: ClientAction["prepare"];
+  preparePaymentConfirmation: ClientAction["prepare"];
+  readPaymentReceipt: ClientAction["readReceipt"];
 }
 const evidence = field("evidence", "办理依据与说明", "Evidence and explanation", "textarea", 2000);
 export function financeClientRoutes(port: MultimodalFinanceClientPort): ClientContribution["routes"] {
   return [
     route(FINANCE_CLIENT_ROUTES.business, text("费用与账单", "Charges and statements"), port.business),
+    route(FINANCE_CLIENT_ROUTES.paymentPrepare, text("准备合同付款", "Prepare contract payment"), port.paymentPreparation, [
+      action(FINANCE_CLIENT_ROUTES.paymentPrepare, "prepare-payment", text("保存付款方案", "Save payment plan"), [
+        field("amount", "本次付款金额（元）", "Payment amount (CNY)", "text", 27), field("actualPayer", "实际付款人", "Actual payer", "text", 160),
+        field("expiresAt", "方案有效期截止（含时区）", "Plan expires at with timezone", "text", 40), evidence
+      ], port.preparePayment, port.readPaymentReceipt)
+    ]),
+    route(FINANCE_CLIENT_ROUTES.paymentOrder, text("核对付款明细", "Review payment items"), port.paymentOrder, [
+      action(FINANCE_CLIENT_ROUTES.paymentOrder, "confirm-payment", text("确认逐项收款人与金额", "Confirm payees and amounts"), [evidence], port.preparePaymentConfirmation, port.readPaymentReceipt)
+    ]),
     route(FINANCE_CLIENT_ROUTES.statement, text("核对账单", "Review statement"), port.statement, [
       action(FINANCE_CLIENT_ROUTES.statement, "confirm-statement", text("确认本方账单", "Confirm statement"), [evidence], port.prepareStatementConfirmation, port.readSettlementReceipt),
       action(FINANCE_CLIENT_ROUTES.statement, "dispute-statement", text("提出账单异议", "Dispute statement"), [evidence], port.prepareStatementDispute, port.readSettlementReceipt)

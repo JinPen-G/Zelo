@@ -6,6 +6,8 @@ import { AllocateMoney, CancelRefundDraft, MoneyMovementSchema, MovementDetailSc
   type MoneyMovement, type Refund, type SettlementAllocation, type SettlementResult } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, allocationRefundHeld, allocationRemaining, chargeAmounts, moneyCents, movementBalance, netAllocated, positiveMoney, requirePositiveAmount, settlementConflict } from "./ledger";
+import { paymentFunding } from "./payment-orders/funding";
+import { paymentDebtHeld } from "./payment-orders/rules";
 
 export class SettlementMoneyService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -19,7 +21,8 @@ export class SettlementMoneyService {
   async detailIn(context: SettlementContext, id: string) {
     const movement = await this.find(context, id), allocations = await context.store.settlements.allocations(context.enterprise.id, { movementId: id }),
       refunds = await context.store.settlements.movementRefunds(context.enterprise.id, id);
-    return MovementDetailSchema.parse({ movement, allocations, refunds, balance: movementBalance(movement, allocations, refunds) });
+    return MovementDetailSchema.parse({ movement, allocations, refunds, balance: movementBalance(movement, allocations, refunds),
+      funding: await paymentFunding(context, movement, allocations, refunds) });
   }
   get(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, context => this.detailIn(context, id)); }
   private async account(context: SettlementContext, id: string) {
@@ -77,7 +80,10 @@ export class SettlementMoneyService {
   }
   allocate(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = AllocateMoney.parse(input);
-    return this.runner.change(principal, enterpriseId, "settlements:allocate", "money-allocate", parsed, async context => {
+    return this.runner.change(principal, enterpriseId, "settlements:allocate", "money-allocate", parsed, context => this.allocateIn(context, parsed));
+  }
+  async allocateIn(context: SettlementContext, input: unknown, linked: { paymentOrderId?: string; allocationPlanId?: string } = {}): Promise<Extract<SettlementResult, { kind: "allocation" }>> {
+      const parsed = AllocateMoney.parse(input), enterpriseId = context.enterprise.id;
       const original = await this.detailIn(context, parsed.movementId);
       if (original.movement.state !== "confirmed") settlementConflict("凭证待核或unknown时不能核销款项");
       if (new Set(parsed.lines.map(value => value.chargeId)).size !== parsed.lines.length) settlementConflict("同次核销费用行不能重复");
@@ -88,13 +94,17 @@ export class SettlementMoneyService {
         const charge = await this.chargeForAllocation(context, original.movement, line.chargeId), adjustments = await context.store.settlements.adjustments(enterpriseId, charge.id),
           allocations = await context.store.settlements.allocations(enterpriseId, { chargeId: charge.id });
         const outstanding = moneyCents(chargeAmounts(charge, adjustments).gross) - netAllocated(allocations);
-        if (moneyCents(line.amount) > outstanding) settlementConflict("核销超过原费用未清余额，超收须保留为预收或应退余额");
+        const reserved = charge.direction === "receivable" ? paymentDebtHeld(await context.store.settlements.paymentOrders.debtOrders(enterpriseId, charge.business.id, charge.id),
+          enterpriseId, charge.business.id, charge.id, linked.paymentOrderId)
+          : (await context.store.settlements.paymentOrders.debtPlans(enterpriseId, charge.id)).filter(plan => plan.id !== linked.allocationPlanId).flatMap(plan => plan.items)
+            .filter(item => !["succeeded", "failed"].includes(item.state)).flatMap(item => item.debts).filter(debt => debt.chargeId === charge.id)
+            .reduce((sum, debt) => sum + moneyCents(debt.amount), 0n);
+        if (moneyCents(line.amount) > outstanding - reserved) settlementConflict("核销超过原费用未清余额或占用其他待付交易金额");
         const value = SettlementAllocationSchema.parse({ ...this.runner.stamp(context), movementId: original.movement.id, chargeId: charge.id,
           amount: line.amount, kind: "allocate", originalId: null, refundId: null, evidence: parsed.evidence });
         await context.store.settlements.appendAllocation(value); values.push(value);
       }
       return { kind: "allocation", values };
-    });
   }
   reverseAllocation(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = ReverseAllocation.parse(input);
@@ -122,6 +132,8 @@ export class SettlementMoneyService {
     if (detail.movement.state !== "confirmed") settlementConflict("原款项尚未取得真实到账结果");
     if (new Set(refund.allocations.map(value => value.allocationId)).size !== refund.allocations.length) settlementConflict("退款不能重复选择同一核销");
     const total = refund.allocations.reduce((sum, line) => { requirePositiveAmount(line.amount); return sum + moneyCents(line.amount); }, moneyCents(refund.unallocatedAmount));
+    const funding = await paymentFunding(context, detail.movement, detail.allocations, others);
+    if (total > moneyCents(funding.availableForRefund)) settlementConflict("原款项正在分配或已分配，退款须先核实回退或补足责任企业出资");
     if (total === 0n || total !== moneyCents(refund.amount) || total > moneyCents(balance.refundableAmount)) settlementConflict("退款超过原款项可退余额或选行不平");
     if (moneyCents(refund.unallocatedAmount) > moneyCents(balance.availableAmount)) settlementConflict("未核销预收预付退款超过可分配余额");
     for (const line of refund.allocations) {

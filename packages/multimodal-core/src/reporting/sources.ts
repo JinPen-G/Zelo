@@ -4,15 +4,22 @@ import { BillingDecimal, BillingMoney } from "../billing/contracts";
 import { BusinessReference } from "../settlements/contracts";
 import { PerformanceWeights, ReportMode, ReportReference, ReportWindow, ReportingId } from "./contracts";
 const DateTime = z.string().datetime();
+/** 只读原合同保存的项目关联及当前可核来源；缺失时不能推断单主承运或一个合同一个项目。 */
+export const ReportingProjectBasis = z.object({ projectId: ReportingId, transactionMode: z.enum(["SINGLE_LEAD", "MULTI_DIRECT"]),
+  contractOrderId: ReportingId, serviceScopeId: ReportingId.nullable(), sourceVersion: z.string().min(1).max(191), sourceUpdatedAt: DateTime.nullable() }).strict();
 export const ReportingBusinessFact = z.object({ enterpriseId: ReportingId, business: BusinessReference, customerId: ReportingId, routeId: ReportingId.nullable(),
   originRegion: z.string().nullable(), destinationRegion: z.string().nullable(), plannedModes: z.array(ReportMode), actualModes: z.array(ReportMode),
   sourceVersion: z.string().min(1), createdAt: DateTime, effectiveAt: DateTime.nullable(), departedAt: DateTime.nullable(), completedAt: DateTime.nullable(),
   state: z.enum(["active", "cancelled", "terminated", "completed"]), hasInTransit: z.boolean().nullable(), hasWaiting: z.boolean().nullable(),
   customerMaster: z.boolean(), onlineAccepted: z.boolean(), transactionGross: BillingMoney.nullable(), costComplete: z.boolean().nullable(),
-  incomeCostBasisCompatible: z.boolean().nullable() }).strict();
+  incomeCostBasisCompatible: z.boolean().nullable(), project: ReportingProjectBasis.nullable().optional(),
+  contractOrigin: z.enum(["online", "verified_offline"]).nullable().optional() }).strict();
 export type ReportingBusinessFact = z.infer<typeof ReportingBusinessFact>;
 export const ReportingFreightFact = z.object({ reference: ReportReference, business: BusinessReference, at: DateTime,
-  kind: z.enum(["first_received", "finally_delivered", "published", "route_adopted"]), quantityTonnes: BillingDecimal.nullable(), region: z.string().nullable() }).strict();
+  kind: z.enum(["first_received", "finally_delivered", "published", "route_adopted"]), quantityTonnes: BillingDecimal.nullable(), region: z.string().nullable(),
+  firstReceiptSource: z.object({ projectId: ReportingId, cargoSourceId: z.string().min(1).max(191), firstReceiptId: z.string().min(1).max(191),
+    sourceVersion: z.string().min(1).max(191), sourceUpdatedAt: DateTime.nullable() }).strict().nullable().optional(),
+  eventKey: z.string().min(1).max(191).nullable().optional() }).strict();
 export const ReportingSegmentFact = z.object({ reference: ReportReference, business: BusinessReference, mode: ReportMode, departedAt: DateTime.nullable(), arrivedAt: DateTime.nullable(),
   actualTonnes: BillingDecimal.nullable(), actualDistanceKm: BillingDecimal.nullable(), fuelQuantity: BillingDecimal.nullable(), fuelUnit: z.string().nullable(), empty: z.boolean().nullable() }).strict();
 export const ReportingCapacityFact = z.object({ reference: ReportReference, resourceId: z.string().min(1), mode: ReportMode, unit: z.string().min(1), window: ReportWindow,

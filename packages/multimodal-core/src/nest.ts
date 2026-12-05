@@ -799,6 +799,48 @@ export class MultimodalController {
   selfReportSubscriptionChange(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).reportSubscriptionChange(who, params, body)); }
   @Get(HTTP.selfPublishingOperation.path) @Header("Cache-Control", "no-store")
   selfPublishingOperation(@Param() params: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).publishingOperation(who, params)); }
+  @Get(HTTP.settlementPaymentOrders.path) @Header("Cache-Control", "no-store")
+  settlementPaymentOrders(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementPaymentOrders", who, params, body, query)); }
+  @Get(HTTP.settlementPaymentOrder.path) @Header("Cache-Control", "no-store")
+  settlementPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.prepareSettlementPaymentOrder.path) @HttpCode(200)
+  prepareSettlementPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareSettlementPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.confirmSettlementPaymentOrder.path) @HttpCode(200)
+  confirmSettlementPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmSettlementPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.decideSettlementPaymentOrder.path) @HttpCode(200)
+  decideSettlementPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "decideSettlementPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.observeSettlementPaymentOrder.path) @HttpCode(200)
+  observeSettlementPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "observeSettlementPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.linkSettlementPaymentReceipt.path) @HttpCode(200)
+  linkSettlementPaymentReceipt(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "linkSettlementPaymentReceipt", who, params, body, query)); }
+  @Get(HTTP.settlementSellerPaymentItems.path) @Header("Cache-Control", "no-store")
+  settlementSellerPaymentItems(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementSellerPaymentItems", who, params, body, query)); }
+  @Get(HTTP.settlementSellerPaymentItem.path) @Header("Cache-Control", "no-store")
+  settlementSellerPaymentItem(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementSellerPaymentItem", who, params, body, query)); }
+  @Post(HTTP.linkSettlementSellerPaymentReceipt.path) @HttpCode(200)
+  linkSettlementSellerPaymentReceipt(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "linkSettlementSellerPaymentReceipt", who, params, body, query)); }
+  @Post(HTTP.recordSettlementManualPaymentOutcome.path) @HttpCode(200)
+  recordSettlementManualPaymentOutcome(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "recordSettlementManualPaymentOutcome", who, params, body, query)); }
+  @Get(HTTP.settlementPaymentAllocations.path) @Header("Cache-Control", "no-store")
+  settlementPaymentAllocations(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementPaymentAllocations", who, params, body, query)); }
+  @Get(HTTP.settlementPaymentAllocation.path) @Header("Cache-Control", "no-store")
+  settlementPaymentAllocation(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementPaymentAllocation", who, params, body, query)); }
+  @Post(HTTP.prepareSettlementPaymentAllocation.path) @HttpCode(200)
+  prepareSettlementPaymentAllocation(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareSettlementPaymentAllocation", who, params, body, query)); }
+  @Post(HTTP.decideSettlementPaymentAllocation.path) @HttpCode(200)
+  decideSettlementPaymentAllocation(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "decideSettlementPaymentAllocation", who, params, body, query)); }
+  @Post(HTTP.prepareSettlementAllocationReversal.path) @HttpCode(200)
+  prepareSettlementAllocationReversal(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareSettlementAllocationReversal", who, params, body, query)); }
+  @Get(HTTP.settlementAllocationReversal.path) @Header("Cache-Control", "no-store")
+  settlementAllocationReversal(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementAllocationReversal", who, params, body, query)); }
+  @Post(HTTP.decideSettlementAllocationReversal.path) @HttpCode(200)
+  decideSettlementAllocationReversal(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "decideSettlementAllocationReversal", who, params, body, query)); }
+  @Get(HTTP.customerPaymentOrder.path) @Header("Cache-Control", "no-store")
+  customerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.prepareCustomerPaymentOrder.path) @HttpCode(200)
+  prepareCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareCustomerPaymentOrder", who, params, body, query)); }
+  @Post(HTTP.confirmCustomerPaymentOrder.path) @HttpCode(200)
+  confirmCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmCustomerPaymentOrder", who, params, body, query)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

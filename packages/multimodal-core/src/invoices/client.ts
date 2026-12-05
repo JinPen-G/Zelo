@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult,
   type ClientPageRequest, type ClientRoute } from "@rental-os/platform-client-contracts";
 import { BusinessReference } from "../settlements/contracts";
-import { ClientRecordId, currentFinance, customerPath, financeScope, financeTarget, observedFinance, prepareFinance, readFinance,
+import { ClientRecordId, currentFinance, customerPath, financeScope, financeSourceLabel, financeTarget, observedFinance, prepareFinance, readFinance,
   sameFinanceScope, type FinanceClientRequest } from "../settlements/client-shared";
 import { InvoiceAttachment } from "./contracts";
 import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptLookupSchema,
@@ -45,9 +45,9 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
     sameFinanceScope(value, target); if (value.business.kind !== business.kind || value.business.id !== business.id) throw new ClientError("unavailable");
     return { title: "我的发票", emptyText: "暂无发票或申请。", items: [
       { id: "submit", title: "选择原费用申请开票", destination: { routeId: routes.submit, params } },
-      ...value.requests.map(line => ({ id: `request-${line.id}`, title: `${line.colour === "blue" ? "蓝" : "红"}票申请`, detail: amounts(line.amounts), status: status[line.state] ?? line.state,
+      ...value.requests.map(line => ({ id: `request-${line.id}`, title: `${line.colour === "blue" ? "蓝" : "红"}票申请`, detail: `${amounts(line.amounts)}；${financeSourceLabel(line)}`, status: status[line.state] ?? line.state,
         destination: { routeId: routes.request, params: { ...target, id: line.id } } })),
-      ...value.invoices.map(line => ({ id: `book-${line.id}`, title: line.identityNumber, detail: amounts(line.amounts), status: status[line.state] ?? line.state,
+      ...value.invoices.map(line => ({ id: `book-${line.id}`, title: line.identityNumber, detail: `${amounts(line.amounts)}；${financeSourceLabel(line)}`, status: status[line.state] ?? line.state,
         destination: { routeId: routes.book, params: { ...target, id: line.id } } }))] };
   };
   const request: ClientRoute["load"] = async (request, scope, lifetime) => {
@@ -55,7 +55,8 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
     const value = CustomerInvoiceRequestSchema.parse(await readFinance(http, `${customerPath(target)}/invoices/requests/${id}`, scope, lifetime));
     if (value.id !== id) throw new ClientError("unavailable");
     return { title: "开票申请进度", description: `${value.header.seller.legalName} → ${value.header.buyer.legalName}；${amounts(value.amounts)}`, emptyText: "",
-      items: [{ id: "state", title: "当前状态", detail: status[value.state] ?? value.state }, ...value.lines.map(line => ({ id: line.chargeId, title: line.serviceName, detail: amounts(line.amounts) }))] };
+      items: [{ id: "state", title: "当前状态", detail: status[value.state] ?? value.state }, { id: "source", title: "申请资料", detail: financeSourceLabel(value) },
+        ...value.lines.map(line => ({ id: line.chargeId, title: line.serviceName, detail: `${amounts(line.amounts)}；费用修订 ${line.chargeRevision}；依据记录时间 ${line.sourceUpdatedAt ?? "未记录"}` }))] };
   };
   const book: ClientRoute["load"] = async (request, scope, lifetime) => {
     const target = financeScope(request), id = ClientRecordId.parse(request.params.id);
@@ -67,6 +68,8 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
       ...(attachment ? { actionBasis: JSON.stringify({ ...target, bookId: id, attachment }) } : {}), emptyText: "暂无获权原文件。",
       items: [{ id: "state", title: value.colour === "blue" ? "蓝票" : "红票", detail: `${value.issuedAt}；${value.legallyVoided ? "已依法作废" : status[value.state] ?? value.state}` },
         { id: "verification", title: "登记来源", detail: "人工登记的真实外部票据；自动税务查验尚未接入。" },
+        { id: "source", title: "账簿资料", detail: financeSourceLabel(value) },
+        { id: "document-source", title: "票面资料", detail: `首次登记 ${value.documentSource.registeredAt}；${value.documentSource.transcriptionVersion === null ? "首次登记原文" : `录入更正版本 ${value.documentSource.transcriptionVersion}`}；来源更新 ${value.documentSource.sourceUpdatedAt ?? "未记录"}` },
         ...value.lines.map(line => ({ id: line.lineId, title: line.serviceName, detail: `${line.quantity} ${line.unit}；${amounts(line.amounts)}` })),
         ...value.attachments.map(item => ({ id: `file-${item.attachmentId}`, title: item.fileName, status: item.attachmentId === attachment?.attachmentId ? "已选中" : "选择此文件",
           destination: { routeId: routes.book, params: { ...target, id, attachmentId: item.attachmentId } } }))] };
@@ -79,7 +82,7 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
     if (request.params.chargeId && !selected) throw new ClientError("unavailable");
     const eligible = (line: typeof value.charges[number]) => !line.quota.frozen && !Object.values(line.quota.available).some(amount => amount.startsWith("-")) && line.quota.available.gross !== "0.00";
     const items: ClientItem[] = value.charges.map(line => ({ id: line.chargeId, title: line.serviceName,
-      detail: `${amounts(line.quota.available)}；${line.header.buyer.legalName}${line.quota.reasons.length ? `；${line.quota.reasons.join("；")}` : ""}`,
+      detail: `${amounts(line.quota.available)}；${line.header.buyer.legalName}；额度来源更新 ${line.quotaSource.sourceUpdatedAt ?? "未记录"}${line.quota.reasons.length ? `；${line.quota.reasons.join("；")}` : ""}`,
       status: line.chargeId === selected?.chargeId ? "已选中" : eligible(line) ? "可申请" : "暂不可申请",
       ...(eligible(line) ? { destination: { routeId: routes.submit, params: { ...target, businessKind: business.kind, businessId: business.id, chargeId: line.chargeId } } } : {}) }));
     return { title: "申请开票", description: "选择一项原费用，按当前可用价税提交待审申请。", items, emptyText: "暂无可申请的已确认费用。",

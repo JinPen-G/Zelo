@@ -11,7 +11,7 @@ export function assertInvoiceTranscriptionScope(value: InvoiceTranscription, boo
     throw new MultimodalError("denied", "录入更正不属于同企业原税票或改变了唯一身份");
   if ((value.previousId === null) !== (value.version === 1)) throw new MultimodalError("state_conflict", "录入更正前驱与版本不连续");
 }
-export async function invoiceBookDocument(repository: InvoiceRepository, book: InvoiceBook, cutoff?: string) {
+export async function invoiceBookDocumentSource(repository: InvoiceRepository, book: InvoiceBook, cutoff?: string) {
   const raw = await repository.document(book.documentId);
   if (!raw || raw.id !== book.documentId || raw.tenantId !== book.tenantId) throw new MultimodalError("not_found", "真实原票不存在或范围不符");
   let transcription = book.activeTranscriptionId ? await repository.transcription(book.enterpriseId, book.activeTranscriptionId) : undefined;
@@ -27,6 +27,10 @@ export async function invoiceBookDocument(repository: InvoiceRepository, book: I
     } else if (transcription.previousFingerprint !== raw.fingerprint) throw new MultimodalError("state_conflict", "首次录入更正未引用原票原文");
     transcription = previous;
   }
-  if (!transcription) return { ...raw, attachments: book.attachments };
-  return transcription.document;
+  const document = transcription ? transcription.document : { ...raw, attachments: book.attachments };
+  return { document, source: { fingerprint: document.fingerprint, registeredAt: raw.registeredAt,
+    sourceUpdatedAt: transcription?.updatedAt ?? raw.registeredAt, transcriptionId: transcription?.id ?? null, transcriptionVersion: transcription?.version ?? null } };
+}
+export async function invoiceBookDocument(repository: InvoiceRepository, book: InvoiceBook, cutoff?: string) {
+  return (await invoiceBookDocumentSource(repository, book, cutoff)).document;
 }

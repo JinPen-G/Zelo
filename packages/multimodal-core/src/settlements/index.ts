@@ -8,3 +8,8 @@ export * from "./openapi";
 export * from "./customer-contracts";
 export * from "./customer-http";
 export * from "./payments";
+export * from "./payment-orders/contracts";
+export * from "./payment-orders/ports";
+export * from "./payment-orders/rules";
+export * from "./payment-orders/http";
+export * from "./payment-orders/integration";

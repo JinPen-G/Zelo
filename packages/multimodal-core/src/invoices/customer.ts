@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import type { Party } from "../directory-contracts";
 import { BusinessReference } from "../settlements/contracts";
-import { InvoiceAttachment, InvoiceEventSchema, InvoiceRequestSchema, type InvoiceResult } from "./contracts";
+import { InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, type InvoiceBasis, type InvoiceResult } from "./contracts";
 import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema,
   RecordCustomerInvoiceDownload, SubmitCustomerInvoice } from "./customer-contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
@@ -12,7 +12,9 @@ import type { InvoiceAccess, InvoiceStore, InvoiceStoredReceipt } from "./ports"
 import type { InvoiceRequestService } from "./requests";
 import { invoiceConflict, invoiceQuota } from "./ledger";
 import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
-import { invoiceBookDocument } from "./documents";
+import { invoiceBookDocumentSource } from "./documents";
+import { assertVerifiedInvoiceBasis } from "./basis";
+import { customerFinanceSource } from "../settlements/customer-source";
 type CustomerContext = InvoiceContext & { customer: Party };
 const unavailable = (): never => { throw new MultimodalError("not_found", "当前客户票据资料不存在或不可见"); };
 export class InvoiceCustomerService {
@@ -47,20 +49,33 @@ export class InvoiceCustomerService {
     const lines = [];
     for (const line of value!.lines) {
       const charge = await this.charge(context, line.chargeId, optional);
-      if (!charge || !line.basis || line.rawOriginal) { if (optional) return; unavailable(); }
-      lines.push({ chargeId: charge!.id, business: charge!.business, serviceName: line.basis!.serviceName, amounts: line.amounts });
+      if (!charge || !line.basis || line.rawOriginal || line.basis.chargeId !== line.chargeId) { if (optional) return; return unavailable(); }
+      lines.push({ chargeId: line.chargeId, business: line.basis.business, serviceName: line.basis.serviceName, amounts: line.amounts,
+        ...await this.basisSource(context, line.basis) });
     }
     return CustomerInvoiceRequestSchema.parse({ id: value!.id, revision: value!.revision, colour: value!.colour, header: value!.header, state: value!.state,
-      lines, amounts: value!.amounts, createdAt: value!.createdAt, documentId: value!.documentId });
+      lines, amounts: value!.amounts, createdAt: value!.createdAt, sourceUpdatedAt: value!.updatedAt, documentId: value!.documentId });
+  }
+  private async basisSource(context: CustomerContext, basis: InvoiceBasis) {
+    if (basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id || basis.counterpartyId !== context.customer.id || basis.direction !== "outgoing") unavailable();
+    await this.business(context, basis.business);
+    // 只找申请快照引用的原版本；当前最新人工核实版本不代表历史申请依据。
+    const record = (await context.store.invoices.verifiedBases(context.enterprise.id, basis.chargeId)).find(value => value.id === basis.sourceVersion);
+    if (record) {
+      assertVerifiedInvoiceBasis(record, context.access.tenantId, context.enterprise.id, basis.chargeId);
+      if (JSON.stringify(InvoiceBasisSchema.parse(record.basis)) !== JSON.stringify(InvoiceBasisSchema.parse(basis))) invoiceConflict("申请快照与原核实依据版本不符");
+    }
+    return { chargeRevision: basis.chargeRevision, sourceVersion: basis.sourceVersion, sourceUpdatedAt: record?.updatedAt ?? null, project: basis.project ?? null };
   }
   private async book(context: CustomerContext, id: string, optional = false) {
     const repository = context.store.invoices, book = await repository.book(context.enterprise.id, Id.parse(id));
     if (!book || book.direction !== "outgoing" || book.counterpartyId !== context.customer.id || !book.activeMatchId || !["matched", "voided"].includes(book.state)) { if (optional) return; unavailable(); }
     for (const chargeId of book!.affectedChargeIds) if (!await this.charge(context, chargeId, optional)) return;
-    const document = await invoiceBookDocument(repository, book!);
+    const { document, source: documentSource } = await invoiceBookDocumentSource(repository, book!);
     if (!document || document.tenantId !== context.access.tenantId) unavailable();
     await this.runner.assertFiles(context, document.attachments);
     return CustomerInvoiceBookSchema.parse({ id: book!.id, revision: book!.revision, documentId: document!.id, identityNumber: document!.identityNumber, colour: document!.colour,
+      sourceUpdatedAt: book!.updatedAt, documentSource,
       header: document!.header, issuedAt: document!.issuedAt, lines: document!.lines, amounts: document!.amounts, attachments: document!.attachments,
       state: book!.state, legallyVoided: await repository.documentVoided(document!.id), automaticVerification: "not_connected" });
   }
@@ -93,8 +108,12 @@ export class InvoiceCustomerService {
         if (candidate.direction !== "receivable" || candidate.counterpartyId !== customerId || candidate.state !== "confirmed") continue;
         await this.charge(context, candidate.id);
         const basis = await this.runner.basis(context, candidate.id), facts = await this.runner.facts(context, candidate.id);
-        charges.push({ chargeId: candidate.id, serviceName: basis.serviceName, header: basis.header,
-          quota: invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations) });
+        const source = await this.basisSource(context, basis);
+        const matches = (await Promise.all(facts.books.map(book => context.store.invoices.matches(enterpriseId, book.id)))).flat();
+        charges.push({ chargeId: candidate.id, serviceName: basis.serviceName, header: basis.header, ...source,
+          quota: invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations),
+          quotaSource: customerFinanceSource({ basis: [{ id: source.sourceVersion, updatedAt: source.sourceUpdatedAt }],
+            requests: facts.requests, books: facts.books, matches, observations: facts.observations }) });
       }
       return CustomerInvoiceOptionsSchema.parse({ enterpriseId, customerId, business, charges });
     });
@@ -106,12 +125,12 @@ export class InvoiceCustomerService {
     if (result?.kind === "request") {
       await this.request(context, result.value.id);
       return CustomerInvoiceReceiptSchema.parse({ operationId: receipt.operationId, enterpriseId: context.enterprise.id, customerId: context.customer.id,
-        kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, state: result.value.state });
+        kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.state });
     }
     if (result?.kind === "event" && result.value.kind === "download" && result.value.createdBy === context.access.userId) {
       await this.book(context, result.book.id);
       return CustomerInvoiceReceiptSchema.parse({ operationId: receipt.operationId, enterpriseId: context.enterprise.id, customerId: context.customer.id,
-        kind: "download", recordId: result.value.id, bookId: result.book.id, revision: result.value.revision, state: result.value.outcome });
+        kind: "download", recordId: result.value.id, bookId: result.book.id, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.outcome });
     }
     return unavailable();
   }

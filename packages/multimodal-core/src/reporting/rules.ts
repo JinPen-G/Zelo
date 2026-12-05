@@ -4,6 +4,7 @@ import { settlementConflict, signedMoney } from "../settlements/ledger";
 import type { BusinessReference } from "../settlements/contracts";
 import { PeriodCategory, ReportCapacitySummary, ReportPerformanceSummary, type CoreFinancialSummary, type PeriodData, type ReportMetric, type ReportOutput,
   type PerformancePolicy, type ReportQuery, type ReportReference, type ReportRow, type ReportWindow } from "./contracts";
+import { uniqueFirstReceipts, uniqueOperationalEvents } from "./granularity";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 export const reportingConflict = settlementConflict;
 export const signedCents = (value: string) => { if (!/^-?(0|[1-9]\d{0,23})\.\d{2}$/.test(value)) reportingConflict("财务金额精度无效"); return BigInt(value.replace(".", "")); };
@@ -84,13 +85,16 @@ export function operationalMetrics(dataset: ReportingDataset, query: ReportQuery
     return { id, label, unit, value: dataset.coverage[coverage] === "unavailable" ? null : value, timeBasis,
       status: dataset.coverage[coverage] === "unavailable" ? "unavailable" : missing.length ? "incomplete" : "ready", missing, rows };
   };
-  const accepted = businesses.filter(value => value.onlineAccepted && value.effectiveAt && inside(value.effectiveAt, query) && !["cancelled", "terminated"].includes(value.state));
+  const accepted = dataset.businesses.filter(value => value.customerMaster && matchesBusiness(value, query) && value.onlineAccepted
+    && value.effectiveAt && inside(value.effectiveAt, query) && !["cancelled", "terminated"].includes(value.state));
   const deals = accepted.map(value => ({ ...rowFor(value, value.transactionGross ?? "0.00", value.effectiveAt), value: value.transactionGross, unit: "CNY",
     facts: [...rowFor(value).facts, { label: "在线成交订单数", value: "1" }] }));
   const candidates = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value]));
   const freight = dataset.freight.filter(value => inside(value.at, query) && matchesBusiness(candidates.get(businessKey(value.reference.enterpriseId, value.business)), query));
-  const weights = freight.filter(value => value.kind === "first_received").map(value => reportRow(`${value.reference.enterpriseId}:${value.reference.id}`, "主单货物首接", value.quantityTonnes, "吨", value.reference, value.at, value.region));
-  const eventRows = (kind: "published" | "route_adopted") => freight.filter(value => value.kind === kind).map(value => reportRow(`${value.reference.enterpriseId}:${value.reference.id}`, kind === "published" ? "真实货源发布" : "实际采用线路变更", "1", "次", value.reference, value.at, value.region));
+  const firstReceipts = uniqueFirstReceipts(freight), weights = firstReceipts.rows,
+    publications = uniqueOperationalEvents(freight, "published"), adoptions = uniqueOperationalEvents(freight, "route_adopted");
+  const completeFreight = dataset.coverage.freight === "complete";
+  const firstWeight = completeFreight && !firstReceipts.missing.length ? sumDecimal(weights) : null;
   const current = (state: "hasInTransit" | "hasWaiting") => businesses.filter(value => value[state]).map(value => rowFor(value));
   return [
     createdMetric("orders_created", "期间创建订单", "单", created, count(created), "businesses", "订单创建时间；主订单去重"),
@@ -102,11 +106,11 @@ export function operationalMetrics(dataset: ReportingDataset, query: ReportQuery
     createdMetric("order_map", "授权订单区域地图", "单", created, count(created), "businesses", "期间创建；原起讫区域，无虚构定位", businesses.some(value => value.originRegion === null || value.destinationRegion === null) ? ["部分起讫区域待核"] : []),
     createdMetric("orders_trend", "近期订单趋势", "单", created, count(created), "businesses", "创建时间按业务时区分组"),
     createdMetric("latest_orders", "期间最新订单", "单", [...created].sort((left, right) => (right.at ?? "").localeCompare(left.at ?? "")).slice(0, 20), count(created), "businesses", "创建时间倒序，明细显示前20条"),
-    createdMetric("first_received_weight", "去重首接重量", "吨", weights, sumDecimal(weights), "freight", "实际首接时间；原首接事件不跨段重复"),
-    createdMetric("freight_publications", "货源发布次数", "次", eventRows("published"), count(eventRows("published")), "freight", "真实发布事件时间"),
-    createdMetric("route_adoptions", "实际采用优化次数", "次", eventRows("route_adopted"), count(eventRows("route_adopted")), "freight", "实际采用方案事件时间"),
-    createdMetric("online_deals", "在线成交订单及金额", "CNY", deals, deals.some(row => row.value === null) ? null : signedMoney(deals.reduce((sum, row) => sum + signedCents(row.value!), 0n)), "businesses", "主订单生效时间；取消和终止不混入当前有效成交"),
-    createdMetric("regional_weight", "区域首接重量", "吨", weights, sumDecimal(weights), "freight", "首接时间与实际首接区域")
+    createdMetric("first_received_weight", "去重首接重量", "吨", weights, firstWeight, "freight", "实际首接时间；项目货物及原首接键去重，不跨合同或段重复", firstReceipts.missing),
+    createdMetric("freight_publications", "货源发布次数", "次", publications.rows, completeFreight && !publications.missing.length ? count(publications.rows) : null, "freight", "真实发布事件时间；分享企业不增次数", publications.missing),
+    createdMetric("route_adoptions", "实际采用优化次数", "次", adoptions.rows, completeFreight && !adoptions.missing.length ? count(adoptions.rows) : null, "freight", "实际采用方案事件时间", adoptions.missing),
+    createdMetric("online_deals", "在线对客合同及金额", "CNY", deals, dataset.coverage.businesses !== "complete" || deals.some(row => row.value === null) ? null : signedMoney(deals.reduce((sum, row) => sum + signedCents(row.value!), 0n)), "businesses", "逐对客合同生效时间；取消和终止另列，付款总单不计成交"),
+    createdMetric("regional_weight", "区域首接重量", "吨", weights, firstWeight, "freight", "唯一首接时间与实际首接区域", firstReceipts.missing)
   ];
 }
 export function resourceReports(dataset: ReportingDataset, query: ReportQuery, policies?: ReadonlyMap<string, PerformancePolicy>): Pick<ReportOutput, "capacities" | "modeRows" | "transferRows" | "performance"> {

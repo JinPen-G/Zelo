@@ -3,6 +3,7 @@ import { add, decimal, divide, exact, fixed } from "../billing/decimal";
 import { positiveMoney } from "../settlements/ledger";
 import { ReportAggregate, ReportOrderComposition, ReportTripSummary, type ReportMetric, type ReportOutput, type ReportQuery, type ReportReference, type ReportRow } from "./contracts";
 import type { ReportingDataset } from "./sources";
+import { projectContractCounts } from "./granularity";
 import { businessKey, coverageMissing, inside, matchesBusiness, percent, reportReference, reportingConflict, signedCents, signedFixed } from "./rules";
 const references = (values: ReportReference[]) => [...new Map(values.map(value => [`${value.enterpriseId}:${value.kind}:${value.id}:${value.version}`, value])).values()];
 const sum = (values: Array<string | null>, scale: number) => values.some(value => value === null) ? null
@@ -36,14 +37,18 @@ export function orderComposition(dataset: ReportingDataset, query: ReportQuery):
   const modes = (value: typeof values[number], field: "actualModes" | "plannedModes") => new Set(value[field].filter(mode => mode !== "transfer")).size;
   const unknown = dataset.coverage.businesses === "unavailable", amountMissing = current.some(value => value.transactionGross === null), missing = coverageMissing(dataset, "businesses");
   if (amountMissing) missing.push("部分客户主合同成交额未知；成交额不代替实收");
-  return ReportOrderComposition.parse({ effective: unknown ? null : current.length,
-    effectiveGross: unknown || amountMissing ? null : positiveMoney(current.reduce((total, value) => total + signedCents(value.transactionGross!), 0n)),
+  const customerContracts = dataset.businesses.filter(value => value.customerMaster && matchesBusiness(value, query)
+    && inside(value.effectiveAt, query) && !["cancelled", "terminated"].includes(value.state));
+  const granular = projectContractCounts(customerContracts, dataset.coverage.businesses === "complete");
+  return ReportOrderComposition.parse({ ...granular, effective: unknown ? null : current.length,
+    effectiveGross: dataset.coverage.businesses !== "complete" || customerContracts.some(value => value.transactionGross === null) ? null
+      : positiveMoney(customerContracts.reduce((total, value) => total + signedCents(value.transactionGross!), 0n)),
     actualMultimodal: unknown ? null : current.filter(value => modes(value, "actualModes") >= 2).length,
     plannedMultimodalOnly: unknown ? null : current.filter(value => modes(value, "plannedModes") >= 2 && modes(value, "actualModes") < 2).length,
     singleMode: unknown ? null : current.filter(value => modes(value, "actualModes") === 1).length,
     actualModeUnknown: unknown ? null : current.filter(value => modes(value, "actualModes") === 0).length,
     cancelled: unknown ? null : effective.filter(value => value.state === "cancelled").length, terminated: unknown ? null : effective.filter(value => value.state === "terminated").length,
-    references: effective.map(value => reportReference(value.enterpriseId, "order", value.business.id, value.sourceVersion)), missing });
+    references: references([...effective, ...customerContracts].map(value => reportReference(value.enterpriseId, "order", value.business.id, value.sourceVersion))), missing: [...missing, ...granular.missing] });
 }
 export function tripReports(dataset: ReportingDataset, query: ReportQuery): ReportOutput["trips"] {
   if (new Set(dataset.trips.map(value => value.reference.id)).size !== dataset.trips.length || dataset.trips.some(value => value.reference.kind !== "trip"))

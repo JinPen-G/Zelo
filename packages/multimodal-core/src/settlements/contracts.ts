@@ -2,6 +2,8 @@
 import { z } from "zod";
 import { BillingCalculatedLine, BillingDecimal, BillingEvidence, BillingMoney, BillingTotals } from "../billing/contracts";
 import { BenefitPreviewSchema } from "../benefits/contracts";
+import { ContractProjectSnapshot } from "../orders/project-contracts";
+import { AllocationReversalSchema, PaymentAllocationPlanSchema, PaymentFundingSchema, PaymentOrderSchema, SellerPaymentItemSchema } from "./payment-orders/contracts";
 
 export const SettlementId = z.string().uuid();
 const PlatformId = z.string().min(1).max(191), Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -10,6 +12,9 @@ export const SignedSettlementMoney = z.string().regex(/^-?(0|[1-9]\d{0,23})\.\d{
 export const SettlementDirection = z.enum(["receivable", "payable"]);
 export const BusinessReference = z.object({ kind: z.enum(["transport", "service"]), id: SettlementId }).strict();
 export type BusinessReference = z.infer<typeof BusinessReference>;
+/** 原合同项目快照的财务窄投影；金额仍以本合同真实销购主体为准。 */
+export const FinancialProjectSnapshot = ContractProjectSnapshot.pick({ projectId: true, mode: true, configurationRevision: true, scopeId: true, scopeRevision: true, sourceShareId: true });
+export type FinancialProjectSnapshot = z.infer<typeof FinancialProjectSnapshot>;
 export const FeeSourceReference = z.object({ kind: z.enum(["order", "service", "commission", "job", "claim"]), id: SettlementId,
   lineId: z.string().trim().min(1).max(80) }).strict();
 export type FeeSourceReference = z.infer<typeof FeeSourceReference>;
@@ -24,6 +29,7 @@ export const TradeLinkSchema = z.object({ id: SettlementId, tenantId: PlatformId
   evidence: BillingEvidence, createdAt: z.string().datetime() }).strict();
 export type TradeLink = z.infer<typeof TradeLinkSchema>;
 export const ChargeSchema = z.object({ ...stamp, tradeId: SettlementId, business: BusinessReference, source: FeeSourceReference,
+  project: FinancialProjectSnapshot.nullable().optional(),
   segmentId: SettlementId.nullable(), waybillId: SettlementId.nullable(), jobId: SettlementId.nullable(), counterpartyId: SettlementId,
   direction: SettlementDirection, seller: LegalPartySnapshot, buyer: LegalPartySnapshot, currency: z.literal("CNY"),
   chargeDefinitionId: SettlementId, chargeName: z.string().min(1).max(160), accountCode: z.string().min(1).max(160),
@@ -152,7 +158,7 @@ export const StatementPage = z.object({ rows: z.array(StatementSchema), total: z
 export const CostAllocationPage = z.object({ rows: z.array(CostAllocationSchema), total: z.number().int().min(0) }).strict();
 export const ChargeDetailSchema = z.object({ charge: ChargeSchema, adjustments: z.array(ChargeAdjustmentSchema), revenues: z.array(RevenueRecognitionSchema),
   allocations: z.array(SettlementAllocationSchema), balance: ChargeBalanceSchema }).strict();
-export const MovementDetailSchema = z.object({ movement: MoneyMovementSchema, allocations: z.array(SettlementAllocationSchema), refunds: z.array(RefundSchema), balance: MovementBalanceSchema }).strict();
+export const MovementDetailSchema = z.object({ movement: MoneyMovementSchema, allocations: z.array(SettlementAllocationSchema), refunds: z.array(RefundSchema), balance: MovementBalanceSchema, funding: PaymentFundingSchema }).strict();
 export const SettlementResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("charge"), value: ChargeSchema, adjustment: ChargeAdjustmentSchema.nullable(), evidence: BillingEvidence }).strict(),
   z.object({ kind: z.literal("revenue"), value: RevenueRecognitionSchema }).strict(),
@@ -162,7 +168,11 @@ export const SettlementResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("statement"), value: StatementSchema, evidence: BillingEvidence }).strict(),
   z.object({ kind: z.literal("cost"), value: CostAllocationSchema }).strict(),
   z.object({ kind: z.literal("closeout"), value: CloseoutSchema }).strict(),
-  z.object({ kind: z.literal("reconciliation"), value: ReconciliationDraftSchema }).strict()
+  z.object({ kind: z.literal("reconciliation"), value: ReconciliationDraftSchema }).strict(),
+  z.object({ kind: z.literal("payment_order"), value: PaymentOrderSchema }).strict(),
+  z.object({ kind: z.literal("payment_item"), value: SellerPaymentItemSchema }).strict(),
+  z.object({ kind: z.literal("payment_allocation"), value: PaymentAllocationPlanSchema }).strict(),
+  z.object({ kind: z.literal("allocation_reversal"), value: AllocationReversalSchema }).strict()
 ]);
 export type SettlementResult = z.infer<typeof SettlementResultSchema>;
 export const SETTLEMENT_PERMISSIONS = ["settlements:read", "settlements:prepare", "settlements:confirm", "settlements:money", "settlements:allocate", "settlements:refund",

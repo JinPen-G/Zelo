@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
 import type { MultimodalService } from "./service";
 import { financeContext } from "./finance-sources";
+import { financialProjectSnapshot } from "./finance-payment-sources";
 import { ReportingDataset, type ReportingBusinessFact } from "./reporting/sources";
 import type { ReportingSources } from "./reporting/ports";
 import { knownBy, reportReference } from "./reporting/rules";
@@ -61,7 +62,7 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
               if (plan?.state === "confirmed") { plans.push(plan); versions.push(`plan:${plan.id}:${plan.revision}`); }
             }
             const departed = bills.flatMap(value => value.departedAt ? [value.departedAt] : []).sort();
-            const quote = order.acceptedQuote, payload = order.payload;
+            const quote = order.acceptedQuote, payload = order.payload, project = financialProjectSnapshot(order);
             businesses.push({ enterpriseId, business: { kind: order.kind, id: order.id }, customerId: order.customerId,
               routeId: payload.kind === "transport" ? payload.serviceRoute?.id ?? null : null,
               originRegion: payload.kind === "transport" ? payload.origin.region : payload.contact.region,
@@ -71,7 +72,10 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
               state: order.state === "cancelled" ? "cancelled" : "active", hasInTransit: bills.some(value => value.state === "departed"),
               hasWaiting: order.kind === "transport" ? null : false, customerMaster: true, onlineAccepted: Boolean(order.acceptedAt && order.acceptedBy),
               transactionGross: order.benefitReservation?.snapshot.discounted.gross ?? quote?.calculation?.totals?.gross ?? null,
-              costComplete: null, incomeCostBasisCompatible: null });
+              costComplete: null, incomeCostBasisCompatible: null,
+              project: project ? { projectId: project.projectId, transactionMode: project.mode, contractOrderId: order.id,
+                serviceScopeId: project.scopeId, sourceVersion: String(order.revision), sourceUpdatedAt: order.updatedAt } : null,
+              contractOrigin: order.acceptedAt && order.acceptedBy ? "online" : null });
           }
           if (offset + page.rows.length >= page.total) break;
           if (!page.rows.length) throw new MultimodalError("state_conflict", "原订单分页不完整");

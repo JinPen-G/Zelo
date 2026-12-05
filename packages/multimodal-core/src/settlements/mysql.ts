@@ -9,6 +9,7 @@ import { ChargeAdjustmentSchema, ChargeSchema, CloseoutSchema, CostAllocationSch
   type MoneyMovement, type ReconciliationDraft, type Refund, type RevenueRecognition, type SettlementAllocation, type SettlementQuery, type Statement, type TradeLink } from "./contracts";
 import type { SettlementRepository } from "./ports";
 import { requireBalancedAmounts, requirePositiveAmount } from "./ledger";
+import { MysqlPaymentOrderRepository } from "./payment-orders/mysql";
 const tables = { charge: sql`multimodal_charges`, adjustment: sql`multimodal_charge_adjustments`, revenue: sql`multimodal_revenue_recognitions`,
   movement: sql`multimodal_money_movements`, allocation: sql`multimodal_settlement_allocations`, refund: sql`multimodal_refunds`,
   statement: sql`multimodal_statements`, cost: sql`multimodal_cost_allocations`, closeout: sql`multimodal_closeouts`, reconciliation: sql`multimodal_reconciliation_drafts` };
@@ -17,7 +18,10 @@ type Value = Charge | ChargeAdjustment | RevenueRecognition | MoneyMovement | Se
 type Row = { id: string; revision: bigint | number; body: unknown };
 type Column = [Sql, string | number | Date | null];
 export class MysqlSettlementRepository implements SettlementRepository {
-  constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
+  readonly paymentOrders: MysqlPaymentOrderRepository;
+  constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {
+    this.paymentOrders = new MysqlPaymentOrderRepository(tx, tenantId, writable);
+  }
   reconciliationDrafts(enterpriseId: string, query: SettlementQuery) {
     return this.page("reconciliation", ReconciliationDraftSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
       ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND id IN (SELECT draft_id FROM multimodal_reconciliation_candidates

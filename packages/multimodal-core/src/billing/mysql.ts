@@ -79,6 +79,24 @@ export class MysqlBillingRepository implements BillingRepository {
       throw new MultimodalError("state_conflict", "发布版本内容不可修改，停用须保留原快照");
     if (previous.code !== value.code || previous.version !== value.version) throw new MultimodalError("state_conflict", "版本身份不可修改");
   }
+  private async publication(value: PricingRule) {
+    if (value.state !== "published") return;
+    if (!value.snapshot) throw new MultimodalError("state_conflict", "发布计费版本缺少原计费快照");
+    // 原租户写锁覆盖查询和CAS；不按版本号悄悄赋予新规则优先级，也不修改旧规则有效期。
+    const rows = await this.tx.$queryRaw<Indexed[]>`SELECT id,revision,body FROM multimodal_pricing_rules
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND state='published' AND id<>${value.id}
+      AND (code=${value.code} OR (direction=${value.direction} AND charge_definition_id=${value.chargeDefinitionId}))`;
+    const start = Date.parse(value.validFrom), end = value.validUntil === null ? Infinity : Date.parse(value.validUntil);
+    for (const row of rows) {
+      const other = this.decode(PricingRuleSchema, row, value.enterpriseId);
+      if (!other.snapshot) throw new MultimodalError("state_conflict", "原已发布规则缺少适用依据，须先核对原版本");
+      const sameScope = other.code === value.code || other.direction === value.direction && other.chargeDefinitionId === value.chargeDefinitionId
+        && other.currency === value.currency && other.unit === value.unit && other.snapshot.seller.kind === value.snapshot.seller.kind
+        && other.snapshot.seller.id === value.snapshot.seller.id;
+      if (sameScope && start < (other.validUntil === null ? Infinity : Date.parse(other.validUntil)) && Date.parse(other.validFrom) < end)
+        throw new MultimodalError("state_conflict", "同一适用范围已有生效期重叠的计费版本；请停用原版本或调整未发布版本的期间");
+    }
+  }
   async saveTax(value: TaxProfile, expectedRevision: number, previousState?: TaxProfile["state"]) {
     TaxProfileSchema.parse(value); this.write(value, expectedRevision);
     if (!expectedRevision) {
@@ -105,6 +123,7 @@ export class MysqlBillingRepository implements BillingRepository {
       const previous = await this.rule(value.enterpriseId, value.id);
       if (!previous || previous.revision !== expectedRevision || previous.state !== previousState) throw new MultimodalError("revision_conflict", "计费版本已变化");
       this.immutable(previous, value);
+      await this.publication(value);
       const changed = await this.tx.$executeRaw`UPDATE multimodal_pricing_rules SET name=${value.name},direction=${value.direction},charge_definition_id=${value.chargeDefinitionId},
         tax_profile_id=${value.taxProfileId},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=${JSON.stringify(value)}
         WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision} AND state=${previousState}`;

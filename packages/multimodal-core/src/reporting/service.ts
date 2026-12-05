@@ -76,12 +76,17 @@ export class MultimodalReportingService {
     for (const item of value.businesses) {
       if (!enterpriseIds.includes(item.enterpriseId)) reportingConflict("报表订单事实越出当前企业");
       actualDates([item.createdAt, item.effectiveAt, item.departedAt, item.completedAt]);
+      if (item.project) {
+        if (item.project.contractOrderId !== item.business.id) reportingConflict("项目来源不属于该原合同");
+        actualDates([item.project.sourceUpdatedAt]);
+      }
+      if (item.contractOrigin && (item.contractOrigin === "online") !== item.onlineAccepted) reportingConflict("原合同线上/线下成交来源冲突");
     }
     for (const records of [value.freight, value.segments, value.capacities, value.transfers, value.performance, value.trips]) {
       assertUnique(records.map(item => `${item.reference.enterpriseId}:${item.reference.kind}:${item.reference.id}`));
       if (records.some(item => !enterpriseIds.includes(item.reference.enterpriseId))) reportingConflict("报表来源引用越出当前授权企业");
     }
-    for (const item of value.freight) actualDates([item.at]);
+    for (const item of value.freight) actualDates([item.at, item.firstReceiptSource?.sourceUpdatedAt ?? null]);
     for (const item of value.segments) actualDates([item.departedAt, item.arrivedAt]);
     for (const item of value.transfers) actualDates([item.enteredAt, item.exitedAt, item.processingStartedAt, item.processingEndedAt]);
     for (const item of value.performance) actualDates([item.at]);

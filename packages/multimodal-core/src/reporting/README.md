@@ -16,6 +16,10 @@
 
 `ReportingDataset.trips` 由原共享趟次唯一责任模块提供，使用 `ReportReference.kind='trip'`。每个原趟次只给一次，不能按运单展开重复计次；结束时间、装载核实、全程空载、空驶里程和各原单位消耗分别提供。未接来源使用 `coverage.trips='unavailable'`；可核趟次为零不计算空载率。按客户筛选共享趟次时保留整趟口径并明确未分摊。
 
+[粒度规则](granularity.ts)把期间有效对客合同数、涉及项目数、在线/核实线下成交数额分别保存到报告，运输与独立服务合同均可进入销售口径；采购委托和付款总单不进入对客成交。`ReportingBusinessFact.project` 由原合同/项目责任模块给 `projectId/transactionMode/contractOrderId/serviceScopeId/sourceVersion/sourceUpdatedAt`，缺关联不能按一合同一项目推定。独立服务明确不属项目可给 `project=null`；`contractOrigin` 区分 `online/verified_offline`，未核来源不冒充线下成交。
+
+`ReportingFreightFact.firstReceiptSource` 必须包含原 `projectId/cargoSourceId/firstReceiptId/sourceVersion/sourceUpdatedAt`。相同原首接跨三个直接合同只计一次，来源数量/时间/区域或版本矛盾直接拒绝；三合同引用100吨的总量仍100吨，段作业量继续按原运输段单列。缺去重键时保留原明细，总量为null。发布/采用优化用原 `eventKey` 去重，不按分享企业计次数。这些字段由中心 `finance-reporting-sources` 接唯一运输事实，不由本报表补造；来源更新时间不得晚于报告截止。
+
 绩效权重从本模块企业已确认版本取得，按报告截止时间选择当时已经保存且生效的版本。`dataset.weights` 不授予外部来源替换本企业规则的权限。报告保留 `policyId`、企业、样本、各分项和缺项，争议责任不扣为确定分数。
 
 ## 具名服务与路由

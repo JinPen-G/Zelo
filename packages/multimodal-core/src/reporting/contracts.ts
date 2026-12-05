@@ -26,6 +26,9 @@ export type ReportMetric = z.infer<typeof ReportMetric>;
 export const ReportAggregate = z.object({ metricId: MetricId, key: z.string().max(300), label: z.string().max(300), unit: z.string(),
   value: z.string().nullable(), samples: z.number().int().min(0), references: z.array(ReportReference), missing: z.array(z.string()) }).strict();
 export const ReportOrderComposition = z.object({ effective: z.number().int().min(0).nullable(), effectiveGross: BillingMoney.nullable(),
+  projectCount: z.number().int().min(0).nullable().default(null), contractCount: z.number().int().min(0).nullable().default(null),
+  onlineContractCount: z.number().int().min(0).nullable().default(null), offlineContractCount: z.number().int().min(0).nullable().default(null),
+  onlineContractGross: BillingMoney.nullable().default(null), offlineContractGross: BillingMoney.nullable().default(null),
   actualMultimodal: z.number().int().min(0).nullable(), plannedMultimodalOnly: z.number().int().min(0).nullable(), singleMode: z.number().int().min(0).nullable(),
   actualModeUnknown: z.number().int().min(0).nullable(), cancelled: z.number().int().min(0).nullable(), terminated: z.number().int().min(0).nullable(),
   references: z.array(ReportReference), missing: z.array(z.string()) }).strict();

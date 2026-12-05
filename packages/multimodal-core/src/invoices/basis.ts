@@ -80,7 +80,7 @@ export class InvoiceBasisService {
       if (!withinInvoiceAmounts(parsed.eligible, current.amounts)) invoiceConflict("确认可开价税不能超过当前实际费用");
       validateInvoiceAmounts(parsed.eligible, parsed.tax);
       const stamp = this.runner.stamp(context), basis = InvoiceBasisSchema.parse({ tenantId: context.access.tenantId, enterpriseId, chargeId: parsed.chargeId,
-        chargeRevision: current.charge.revision, business: current.charge.business, counterpartyId: current.charge.counterpartyId,
+        chargeRevision: current.charge.revision, business: current.charge.business, project: current.charge.project ?? null, counterpartyId: current.charge.counterpartyId,
         direction: current.charge.direction === "receivable" ? "outgoing" : "incoming", tradeId: current.charge.tradeId, header: parsed.header,
         serviceName: parsed.serviceName, unit: parsed.unit, quantity: parsed.quantity, tax: parsed.tax, eligible: parsed.eligible, authority: "confirmed", sourceVersion: stamp.id, evidence: parsed.evidence });
       const value = VerifiedInvoiceBasisSchema.parse({ ...stamp, chargeId: parsed.chargeId, version: parsed.expectedVersion + 1, replacesId: latest?.id ?? null,

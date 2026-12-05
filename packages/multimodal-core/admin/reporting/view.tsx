@@ -11,15 +11,20 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       { key: "zone", label: "业务时区", value: value.query.timeZone }, { key: "cutoff", label: "来源截止", value: value.query.cutoff },
       { key: "enterprises", label: "企业范围", value: value.scope.enterpriseIds.join("、"), wide: true }]} />
       {value.missing.length > 0 && <Alert type="warning" title="数据尚不完整" description={value.missing.join("；")} />}</ListSection>
-    <ListSection title="客户主合同与实际联运"><RecordFacts items={[
-      { key: "effective", label: "期间生效且当前有效主合同", value: value.orderComposition.effective ?? "待核" },
+    <ListSection title="项目、对客合同与实际联运"><RecordFacts items={[
+      { key: "projects", label: "期间生效合同涉及的去重项目", value: value.orderComposition.projectCount ?? "待核" },
+      { key: "contracts", label: "期间生效且当前有效对客合同", value: value.orderComposition.contractCount ?? "待核" },
+      { key: "online", label: "在线成交合同", value: value.orderComposition.onlineContractCount ?? "待核" },
+      { key: "offline", label: "已核线下补录合同", value: value.orderComposition.offlineContractCount ?? "待核" },
+      { key: "onlineAmount", label: "在线合同金额", value: value.orderComposition.onlineContractGross === null ? "待核" : `CNY ${value.orderComposition.onlineContractGross}` },
+      { key: "offlineAmount", label: "线下补录合同金额", value: value.orderComposition.offlineContractGross === null ? "待核" : `CNY ${value.orderComposition.offlineContractGross}` },
       { key: "gross", label: "客户成交额（非实收）", value: value.orderComposition.effectiveGross === null ? "待核" : `CNY ${value.orderComposition.effectiveGross}` },
       { key: "actual", label: "已实际发生至少两种运输方式", value: value.orderComposition.actualMultimodal ?? "待核" },
       { key: "planned", label: "计划联运但尚未实际实现", value: value.orderComposition.plannedMultimodalOnly ?? "待核" },
       { key: "single", label: "当前仅实际发生一种运输方式", value: value.orderComposition.singleMode ?? "待核" },
       { key: "unknown", label: "尚无实际运输方式", value: value.orderComposition.actualModeUnknown ?? "待核" },
       { key: "cancelled", label: "期间生效后已取消", value: value.orderComposition.cancelled ?? "待核" }, { key: "terminated", label: "期间生效后已终止", value: value.orderComposition.terminated ?? "待核" }
-    ]} />{value.orderComposition.missing.length > 0 && <Alert type="warning" title="主合同统计缺项" description={value.orderComposition.missing.join("；")} />}</ListSection>
+    ]} />{value.orderComposition.missing.length > 0 && <Alert type="warning" title="项目与合同统计缺项" description={value.orderComposition.missing.join("；")} />}</ListSection>
     {value.metrics.map(metric => <ListSection key={metric.id} title={metric.label}>
       <RecordFacts items={[{ key: "value", label: "当前值", value: metric.value === null ? "待核或见组成明细" : `${metric.value} ${metric.unit}` },
         { key: "basis", label: "时间口径", value: metric.timeBasis, wide: true }]} />

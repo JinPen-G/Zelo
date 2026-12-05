@@ -74,7 +74,8 @@ export function calculateBillingLine(snapshotInput: PricingSnapshot, lineInput: 
   }
   if (reasons.length || !quantity) return BillingCalculatedLine.parse({ ...line, snapshot, status: "unavailable", reasons, amounts: null });
   const increment = decimal(rule.quantityIncrement);
-  quantity = multiply(exact(roundInteger(divide(quantity, increment), rule.quantityRounding)), increment);
+  // 固定金额只计一次；数量进位不能把该次收费显示为零次或多次。
+  if (rule.pricing.kind !== "fixed") quantity = multiply(exact(roundInteger(divide(quantity, increment), rule.quantityRounding)), increment);
   const steps: Array<{ label: string; quantity: string; unitPrice: string }> = [];
   let amount = exact(0n);
   if (rule.pricing.kind === "fixed") {

@@ -3,13 +3,18 @@ import { z } from "zod";
 import { BusinessReference, SettlementExportSchema, SettlementId } from "./contracts";
 import { CreateCustomerRefundDraft, CustomerBusinessFinanceSchema, CustomerFinanceTarget, CustomerMovementSchema, CustomerSettlementReceiptLookupSchema,
   CustomerSettlementReceiptSchema, CustomerStatementDecision, CustomerStatementSchema, SubmitCustomerTransfer } from "./customer-contracts";
+import { ConfirmCustomerPayment, CustomerPaymentOrderSchema, PrepareCustomerPayment } from "./customer-contracts";
 const scope = CustomerFinanceTarget, record = scope.extend({ recordId: SettlementId }), receipt = scope.extend({ operationId: SettlementId });
 const business = { purpose: "business", startsNewBusiness: false, audience: "client", permission: "settlements:self" } as const;
 type ClientSettlementRoute = { purpose: "business" | "original_receipt"; startsNewBusiness: false; audience: "client"; permission: "settlements:self";
   method: "GET" | "POST"; path: string; summary: string; params: z.AnyZodObject; response: z.ZodTypeAny; body?: z.ZodTypeAny; query?: z.AnyZodObject };
 export type SettlementClientRouteId = "customerBusinessFinance" | "customerStatement" | "customerMovement" | "submitCustomerTransfer" | "createCustomerRefundDraft"
-  | "confirmCustomerStatement" | "disputeCustomerStatement" | "customerSettlementReceipt" | "customerStatementExport";
+  | "confirmCustomerStatement" | "disputeCustomerStatement" | "customerSettlementReceipt" | "customerStatementExport"
+  | "customerPaymentOrder" | "prepareCustomerPaymentOrder" | "confirmCustomerPaymentOrder";
 export const MULTIMODAL_SETTLEMENT_CLIENT_HTTP: Readonly<Record<SettlementClientRouteId, ClientSettlementRoute>> = {
+  customerPaymentOrder: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/finance/payments/:recordId", summary: "逐合同复权读取本人付款明细及各项到账状态", params: record, response: CustomerPaymentOrderSchema },
+  prepareCustomerPaymentOrder: { ...business, method: "POST", path: "enterprises/:enterpriseId/customers/:customerId/finance/payments", summary: "按原合同债务准备冻结付款方案", params: scope, body: PrepareCustomerPayment, response: CustomerSettlementReceiptSchema },
+  confirmCustomerPaymentOrder: { ...business, method: "POST", path: "enterprises/:enterpriseId/customers/:customerId/finance/payments/:recordId/confirmation", summary: "当前客户财务成员确认已查看的原付款明细", params: record, body: ConfirmCustomerPayment, response: CustomerSettlementReceiptSchema },
   customerBusinessFinance: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/finance", summary: "读取当前获权业务费用账单与收款账户", params: scope, query: BusinessReference, response: CustomerBusinessFinanceSchema },
   customerStatement: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/finance/statements/:recordId", summary: "逐业务复权读取客户账单", params: record, response: CustomerStatementSchema },
   customerStatementExport: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/finance/statements/:recordId/export", summary: "导出当前获权账单与原费用收付余额", params: record, response: SettlementExportSchema },

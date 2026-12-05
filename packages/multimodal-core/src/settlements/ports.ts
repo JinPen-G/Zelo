@@ -3,10 +3,12 @@ import type { Enterprise } from "../contracts";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "../service";
 import type { BillingCalculatedLine, BillingTotals } from "../billing/contracts";
 import type { BenefitPreview } from "../benefits/contracts";
+import type { PaymentOrderRepository, PaymentOrderSources } from "./payment-orders/ports";
 import type { BusinessReference, Charge, ChargeAdjustment, Closeout, CloseoutDetails, CostAllocation, FeeSourceReference, LegalPartySnapshot,
   MoneyMovement, ReconciliationDraft, Refund, RevenueRecognition, SettlementAllocation, SettlementPermission, SettlementQuery, SettlementResult, Statement, TradeLink } from "./contracts";
 
 export interface SettlementRepository {
+  paymentOrders: PaymentOrderRepository;
   charges(enterpriseId: string, query: SettlementQuery): Promise<{ rows: Charge[]; total: number }>;
   charge(enterpriseId: string, id: string): Promise<Charge | undefined>;
   chargeBySource(enterpriseId: string, source: FeeSourceReference): Promise<Charge | undefined>;
@@ -67,6 +69,8 @@ export interface SettlementFeeFact {
   segmentId: string | null; waybillId: string | null; jobId: string | null; billing: BillingCalculatedLine; benefits: BenefitPreview | null;
   amounts: BillingTotals; amountAuthority: "core_calculation" | "verified_external"; amountEvidence: string;
   occurredAt: string; dueAt: string; evidence: string; contractEffective: boolean;
+  /** 原Order.projectScope的窄快照；缺失不得用当前项目配置补写历史费用。 */
+  project?: import("./contracts").FinancialProjectSnapshot | null;
 }
 export interface SettlementAdjustmentFact {
   tenantId: string; enterpriseId: string; sourceId: string; chargeId: string; kind: ChargeAdjustment["kind"];
@@ -86,6 +90,7 @@ export interface SettlementCloseoutFact {
   details?: CloseoutDetails;
 }
 export interface SettlementSources {
+  paymentOrders?: Partial<PaymentOrderSources>;
   attachment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, attachmentId: string): Promise<{
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string } | undefined>;
   customerBusiness(store: SettlementStore, access: SettlementAccess, enterpriseId: string, customerId: string, business: BusinessReference): Promise<{
