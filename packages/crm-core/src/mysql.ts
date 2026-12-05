@@ -484,6 +484,14 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   if (Object.values(maintenance[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_maintenance_retained", message: "存在原维护配方、触发、到期依据或收据，须保留受权读取实现" });
   if (Number(maintenance[0].enabled) > 0) blockers.push({ kind: "job", code: "crm_maintenance_enabled", message: "存在活动维护触发委托，须先停用并保留原结果" });
   if (Number(maintenance[0].held) > 0) blockers.push({ kind: "job", code: "crm_maintenance_taken_over", message: "存在持久人工接管范围，须保留停止事实、受权恢复和原控制历史" });
+  const goals = await reader.$queryRaw<Array<Record<string, bigint | number>>>(sql`SELECT
+    (SELECT COUNT(*) FROM crm_agent_goals ${where}) AS goals,
+    (SELECT COUNT(*) FROM crm_agent_goal_versions ${where}) AS versions,
+    (SELECT COUNT(*) FROM crm_agent_goal_operations ${where}) AS receipts`);
+  if (goals.length !== 1 || Object.values(goals[0]).some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
+    throw new Error("CRM Agent目标依赖读取不完整");
+  if (Object.values(goals[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_agent_goal_retained",
+    message: "存在原Agent目标、候选计划版本或收据，须保留当前获权读取及原结果实现" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id

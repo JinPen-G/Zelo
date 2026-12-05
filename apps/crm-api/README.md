@@ -4,7 +4,7 @@
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。
 
-Core/API/Admin `0.12.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。当前数据0.11.0须054前进迁移，前53 SQL保持；读范围0.1.0≤version<0.12.0，0.10及更早读者不能直接读取升级后的数据回退；本候选未安装，不改变当前运行宿主。
+Core/API/Admin `0.13.0` 候选装配[线索触达与审核](../../packages/crm-core/README.md#线索触达与审核)、[线索派发](../../packages/crm-core/README.md#线索派发与共享频控)、[原邮件反馈](../../packages/crm-core/README.md#线索原邮件反馈)、[线索模板与有界授权](../../packages/crm-core/README.md#线索模板与有界授权)及[有限线索获客序列](../../packages/crm-core/README.md#有限线索获客序列)。客户与线索由一个原持续触达Worker消费，共用运行、步骤、收据、额度、派发和共享频控。待核报告也持久停止后继，unknown只核原结果；线索公共规则生产尚未接入，不能自造来源。SMTP及Worker仍须原开关和真实通道显式选装，真实外发未验。当前数据0.12.0须055前进迁移，前54 SQL保持；读范围0.1.0≤version<0.13.0，Core0.12.0及更早包不能直接读取升级后的数据回退；本候选未安装，不改变当前运行宿主。
 
 [客户维护分群](../../packages/crm-core/README.md#客户维护分群)由同一个CRM实例提供，`segmentAutomation` 的实际动作与执行保留器加入同一公共Automation实例，不新增队列或Worker。每日计算沿原规则/当前委托及同事务围栏，只保存入退组和原计算依据；名单不授触达许可。单CRM和显式双Core组合均登记该真实参加者，缺配套时拒绝组合。实际Worker未运行时页面禁止发布，现有运行包未更新。
 
@@ -15,6 +15,8 @@ Core/API/Admin `0.12.0` 候选装配[线索触达与审核](../../packages/crm-c
 [人工接管与明确恢复](../../packages/crm-core/README.md#维护人工接管与明确恢复)由同一维护服务提供，接管沿原公共规则停用服务、持久控制事实和共享触达来源观察；期限到达不自动解除。恢复消费服务器保存的当前候选预览、当前原规则修订及显式发布执行权，只建立新的未来版本。控制事实、原范围、配方修订、公共发布、收据与审计同事务，旧运行/unknown继续原结果核对；不新增Worker、网关或发送账。当前候选未安装，原运行端口未更新。
 
 ## 入口与事务
+
+`0.13.0` 同一平台实例提供 [agentGoals](../../packages/crm-core/README.md#agent-目标与候选计划)，在原Auth/Core/成员/数据门槛内保存本人目标和研究计划候选，八条HTTP及OpenAPI由同一合同生成。普通目标读写不借agent:run，实际研究工具仍另核显式执行权；本片不装配模型、批准或Runner，不变更运行服务。新055为CRM自有目标/版本/收据表，未执行持久迁移。
 
 `0.12.0` 同一 CRM 平台实例新增 [aiResearch](../../packages/crm-core/README.md#crm-agent-受控研究工具)，提供原客户/线索权威下的选定资料读取。明确选装公共 AI Native `0.2.1` 时，宿主可通过 CRM `/ai` 的 `createCrmAiResearchExecutor` 接入原租户任务权威与计量执行者；当前默认单/双 Core 宿主仍未装配完整 Agent 任务生产、Runner、Gateway、批准或模型调用。本片数据仍0.11.0、原54迁移不变，不修改运行服务或将候选当作已安装。
 

@@ -56,6 +56,8 @@ import { createCrmCustomerAuthority } from "./customer-platform";
 import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
 import { createMysqlCrmAiResearch, type CrmAiResearchReader } from "./ai-research-mysql";
 import { createCrmAiResearchAuthority } from "./ai-research-platform";
+import { createCrmAgentGoalAuthority } from "./agent-goal-platform";
+import { CrmAgentGoalService } from "./agent-goal-service";
 import type { CrmAttachmentScope } from "./attachment-contracts";
 import type { CrmAttachmentPermission, CrmFileAssetReader } from "./attachment-runtime";
 export { createCrmAttachmentRuntime } from "./attachment-runtime";
@@ -110,6 +112,7 @@ export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime"
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
   aiResearch: CrmAiResearchReader<Tx>;
+  agentGoals: CrmAgentGoalService<Tx>;
   automation?: ReturnType<typeof createCrmAutomation<Tx>>;
   outreachAutomation?: ReturnType<typeof createCrmOutreachAutomation<Tx>>;
   segmentAutomation?: ReturnType<typeof createCrmSegmentAutomation<Tx>>;
@@ -323,6 +326,11 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       customerCreated: automation?.created }) });
   const leads = new CrmLeadService(leadExecution);
   const aiResearch = createMysqlCrmAiResearch(createCrmAiResearchAuthority({ principals, customer: customerAuthority, lead: leadAuthority }));
+  const agentGoalAuthority = createCrmAgentGoalAuthority({ principals, access });
+  // 目标的普通范围读取只需Agent读权；实际工具执行仍由aiResearch另核显式run，不相互借权。
+  const goalResearch = createMysqlCrmAiResearch({ authorizeAgent: (tx, principal) => agentGoalAuthority.human(tx, principal, "read"),
+    authorizeCustomer: (tx, request, resource) => customerAuthority.authorize(tx, request, resource), authorizeLead: leadAuthority.authorize });
+  const agentGoals = new CrmAgentGoalService({ database: input.database, authority: agentGoalAuthority, research: goalResearch, audit: input.audit });
   const leadOutreachDelivery = new CrmLeadOutreachDeliveryService(createMysqlCrmLeadOutreachDelivery({ database: input.database, audit: input.audit,
     authorize: (tx, request) => leadAuthority.authorize(tx, { principal: request.principal, action: "read", purpose: request.purpose,
       outreach: { action: request.action } }) }), input.outreachChannel);
@@ -484,7 +492,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     manifest: input.automationManifest, workerState: input.automationWorkerState }) : undefined;
   acquisitionDiscovery = new CrmAcquisitionDiscoveryService({ database: input.database, authorization: acquisitionAuthority, acquisition,
     audit: input.audit, sources: input.acquisitionDiscoverySources, workerState: input.acquisitionDiscoveryWorkerState });
-  return { aiResearch, automation, outreachAutomation, segmentAutomation, segments: segmentAutomation?.service, maintenance: automation?.maintenance, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, leadOutreachDelivery, leadOutreachTemplates, outreachDelivery, outreachTemplates, outreachRuns, leadOutreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  return { aiResearch, agentGoals, automation, outreachAutomation, segmentAutomation, segments: segmentAutomation?.service, maintenance: automation?.maintenance, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, leadOutreachDelivery, leadOutreachTemplates, outreachDelivery, outreachTemplates, outreachRuns, leadOutreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {
