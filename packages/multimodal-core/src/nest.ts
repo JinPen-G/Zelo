@@ -8,6 +8,7 @@ import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
 import { createTransportHttpHandlers } from "./transport-resources/http";
 import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
+import { createCommunicationHttpHandlers } from "./communications/http";
 export interface MultimodalHttpApplication { service: MultimodalService; principals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
@@ -104,6 +105,29 @@ export class MultimodalController {
   safetyReadiness(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.safety.safetyReadiness(who, params, body)); }
   @Get(HTTP.safetyImpacts.path) @Header("Cache-Control", "no-store")
   safetyImpacts(@Param() params: unknown) { return this.invoke(who => this.safety.safetyImpacts(who, params)); }
+  private get communications() { return createCommunicationHttpHandlers(this.service.communications); }
+  @Get(HTTP.messages.path) @Header("Cache-Control", "no-store")
+  messages(@Query() query: unknown) { return this.invoke(who => this.communications.messages(who, query)); }
+  @Get(HTTP.messageSubscriptions.path) @Header("Cache-Control", "no-store")
+  messageSubscriptions() { return this.invoke(who => this.communications.messageSubscriptions(who)); }
+  @Get(HTTP.message.path) @Header("Cache-Control", "no-store")
+  message(@Param() params: unknown) { return this.invoke(who => this.communications.message(who, params)); }
+  @Post(HTTP.messageChange.path) @HttpCode(200)
+  messageChange(@Body() body: unknown) { return this.invoke(who => this.communications.messageChange(who, body)); }
+  @Post(HTTP.messageSubscribe.path) @HttpCode(200)
+  messageSubscribe(@Body() body: unknown) { return this.invoke(who => this.communications.messageSubscribe(who, body)); }
+  @Get(HTTP.supportPage.path) @Header("Cache-Control", "no-store")
+  supportPage(@Query() query: unknown) { return this.invoke(who => this.communications.supportPage(who, query)); }
+  @Get(HTTP.supportDetail.path) @Header("Cache-Control", "no-store")
+  supportDetail(@Param() params: unknown) { return this.invoke(who => this.communications.supportDetail(who, params)); }
+  @Post(HTTP.supportCreate.path) @HttpCode(200)
+  supportCreate(@Body() body: unknown) { return this.invoke(who => this.communications.supportCreate(who, body)); }
+  @Post(HTTP.supportResponse.path) @HttpCode(200)
+  supportResponse(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportResponse(who, params, body)); }
+  @Post(HTTP.supportAction.path) @HttpCode(200)
+  supportAction(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAction(who, params, body)); }
+  @Post(HTTP.supportAssign.path) @HttpCode(200)
+  supportAssign(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAssign(who, params, body)); }
   private paging(query: Record<string, unknown>) {
     const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
     return { ...query, ...(query.offset !== undefined ? { offset: number(query.offset) } : {}),

@@ -14,6 +14,9 @@ import type { StoredTransportReceipt, TransportResourcesRepository } from "./tra
 import { MultimodalResourceSafetyService } from "./resource-safety/service";
 import type { ResourceSafetyPermission } from "./resource-safety/contracts";
 import type { ResourceSafetyRepository, StoredSafetyReceipt } from "./resource-safety/ports";
+import { MultimodalCommunicationService } from "./communications/service";
+import type { CommunicationPermission } from "./communications/contracts";
+import type { CommunicationRepository, CommunicationSources, StoredCommunicationReceipt } from "./communications/ports";
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
@@ -45,17 +48,19 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt;
+export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt;
 export interface MultimodalRepository extends EnterpriseRepository {
   billing: BillingRepository;
   transportResources: TransportResourcesRepository;
   resourceSafety: ResourceSafetyRepository;
+  communications: CommunicationRepository;
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess {
   billingPermissions: readonly BillingPermission[];
   transportPermissions: readonly TransportPermission[];
   resourceSafetyPermissions: readonly ResourceSafetyPermission[];
+  communicationPermissions: readonly CommunicationPermission[];
 }
 export interface MultimodalExecution {
   run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
@@ -66,11 +71,13 @@ export class MultimodalService {
   readonly billing: MultimodalBillingService;
   readonly transportResources: MultimodalTransportResourcesService;
   readonly resourceSafety: MultimodalResourceSafetyService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date()) {
+  readonly communications: MultimodalCommunicationService;
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}) {
     this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
+    this.communications = new MultimodalCommunicationService(execution, communicationSources, clock);
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
@@ -86,6 +93,11 @@ export class MultimodalService {
     return this.execution.run({ principal, permission: "operations:read", purpose: "original_receipt" }, async (store, access) => {
       const previous = await store.operationReceipt(operationId);
       if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if ("communications" in previous) {
+        await this.communications.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
       if ("safety" in previous) {
         await this.resourceSafety.assertReceipt({ store, access }, previous);
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;

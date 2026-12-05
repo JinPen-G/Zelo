@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState, type Key } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { CoreList, CorePage, Input, QueryState, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { ActionButton, Button, DataTableText, DataTableStatus, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { Message, MessagePage, MessageTopic } from "../../src/communications/contracts";
+import { MessageSubscriptionsView } from "../../src/communications/http";
+import { at, CommunicationFeedback, destination, options, permit, topicLabels, useCommunicationNavigation, useCommunicationOperation } from "./shared";
+export function MessagesPage() {
+  const { request, queryKey } = useCoreRequest(), { navigate } = useCommunicationNavigation();
+  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [state, setState] = useState("inbox"), [topic, setTopic] = useState<string>(),
+    [search, setSearch] = useState(""), [selected, setSelected] = useState<Key[]>([]);
+  const key = [...queryKey, "messages", offset, limit, state, topic, search], operation = useCommunicationOperation();
+  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => MessagePage.parse(await request("/message-pages", { params: { offset, limit, state, topic, search }, signal })) });
+  const disabled = query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
+  const change = async (action: string) => {
+    const items = (query.data?.rows ?? []).filter(row => selected.includes(row.id)).map(row => ({ id: row.id, expectedRevision: row.revision }));
+    if (!items.length || items.length !== selected.length || disabled) throw new Error("请重新选择当前页可办理消息");
+    return operation.execute("/messages/state", { action, items });
+  };
+  const refresh = async () => { const result = await query.refetch({ throwOnError: true }); if (!operation.unknown) operation.prepareNext(); setSelected([]); return result; };
+  const actions: CoreAdminPageAction<unknown>[] = [
+    { id: "subscriptions", kind: "navigate", label: "订阅设置", to: destination("message-subscriptions"), slot: "tools" },
+    { id: "refresh", kind: "command", label: "刷新", intent: "refresh", slot: "tools", execute: refresh }
+  ];
+  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: operation.reconcile });
+  if (selected.length) for (const [action, label] of Object.entries({ read: "标为已读", unread: "标为未读", archive: "归档", restore: "移回收件箱", clear: "个人清空" }))
+    actions.push({ id: action, kind: "command", label, permissions: permit("messages:manage"), disabled, execute: () => change(action),
+      ...(action === "clear" ? { confirmation: "清空所选消息？这只改变你的消息可见状态，原业务记录仍保留。" } : {}) });
+  return <CorePage actions={actions}><CommunicationFeedback operation={operation} /><CoreList<Message> query={query} queryKey={key} rowKey="id"
+    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); setSelected([]); } }}
+    rowSelection={{ selectedRowKeys: selected, onChange: keys => setSelected(keys), getCheckboxProps: () => ({ disabled }) }}
+    controls={<><Input value={search} allowClear placeholder="搜索消息标题" onChange={event => { setSearch(event.target.value); setOffset(0); setSelected([]); }} />
+      <Select value={state} aria-label="消息状态" options={options({ inbox: "收件箱", unread: "未读", archived: "已归档" })} onChange={value => { setState(value); setOffset(0); setSelected([]); }} />
+      <Select value={topic} allowClear placeholder="全部类别" options={options(topicLabels)} onChange={value => { setTopic(value); setOffset(0); setSelected([]); }} /></>}
+    columns={[{ title: "消息", key: "title", render: (_, row) => <DataTableText primary={row.title} secondary={`${topicLabels[row.topic]} · ${at(row.occurredAt)}`} /> },
+      { title: "状态", key: "state", render: (_, row) => <DataTableStatus tone={row.readAt ? "neutral" : "info"}>{row.readAt ? "已读" : "未读"}</DataTableStatus> },
+      { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("message-detail", { recordId: row.id })}>查看消息</Button> }]} /></CorePage>;
+}
+export function MessageDetailPage() {
+  const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), operation = useCommunicationOperation(params.recordId);
+  const attempted = useRef<string | undefined>(undefined), key = JSON.stringify([queryKey, params.recordId]);
+  const query = useQuery({ queryKey: [...queryKey, "message-detail", params.recordId], queryFn: async ({ signal }) => Message.parse(await request(`/messages/${params.recordId}`, { signal })) });
+  const value = query.error ? undefined : query.data;
+  const markRead = async () => {
+    if (!value || value.readAt) return;
+    await operation.execute("/messages/state", { action: "read", items: [{ id: value.id, expectedRevision: value.revision }] });
+    await query.refetch({ throwOnError: true });
+  };
+  useEffect(() => {
+    if (!value || value.readAt || !can("messages:manage") || !operation.ready || operation.busy || operation.unknown || operation.receipt || operation.failure || attempted.current === key) return;
+    attempted.current = key;
+    // 只在第一次成功读取后标记；失败由原操作反馈，unknown保留原键，不自动重发。
+    void markRead().catch(() => undefined);
+  }, [value, key, operation.ready, operation.busy, operation.unknown, operation.receipt, operation.failure]);
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回消息", slot: "navigation", to: destination("messages") },
+    { id: "refresh", kind: "command", label: "刷新", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
+  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { await operation.reconcile(); await query.refetch({ throwOnError: true }); } });
+  else if (value && !value.readAt && operation.failure && !operation.receipt) actions.push({ id: "read", kind: "command", label: "标为已读", permissions: permit("messages:manage"), disabled: operation.busy, execute: markRead });
+  if (value?.source.kind === "support") actions.push({ id: "source", kind: "navigate", label: "查看原工单", to: destination("support-detail", { recordId: value.source.id }) });
+  return <RecordDetailLayout title={value?.title ?? "消息详情"} onBack={() => navigate("messages")} header={<CorePage actions={actions}>{null}</CorePage>}>
+    <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+      {value && <RecordFacts items={[{ key: "topic", label: "类别", value: topicLabels[value.topic] }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },
+        { key: "received", label: "接收时间", value: at(value.receivedAt) }, { key: "read", label: "阅读状态", value: value.readAt ? `已读 · ${at(value.readAt)}` : "未读" },
+        { key: "source", label: "原业务编号", value: value.source.id }, { key: "revision", label: "原业务版本", value: value.source.revision }]} />}
+    </QueryState>
+  </RecordDetailLayout>;
+}
+export function SubscriptionsPage() {
+  const { request, queryKey } = useCoreRequest(), operation = useCommunicationOperation();
+  const query = useQuery({ queryKey: [...queryKey, "message-subscriptions"], queryFn: async ({ signal }) => MessageSubscriptionsView.parse(await request("/message-subscriptions", { signal })) });
+  const rows = MessageTopic.options.map(topic => ({ topic, value: query.data?.rows.find(value => value.topic === topic) }));
+  const refresh = async () => { await query.refetch({ throwOnError: true }); if (!operation.unknown) operation.prepareNext(); };
+  return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回消息", to: destination("messages"), slot: "navigation" },
+    { id: "refresh", kind: "command", label: "刷新", intent: "refresh", execute: refresh },
+    ...(operation.unknown ? [{ id: "reconcile", kind: "command" as const, label: "核对原提交", execute: operation.reconcile }] : [])]}>
+    <CommunicationFeedback operation={operation} />
+    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="站内事件订阅"><Table rowKey="topic" dataSource={rows} pagination={false} columns={[
+      { title: "事件", dataIndex: "topic", render: value => topicLabels[value as MessageTopic] },
+      { title: "订阅状态", key: "state", render: (_, row) => row.value ? row.value.enabled ? "已订阅" : "已停用" : row.topic === "news" ? "未订阅" : "接收本人业务通知" },
+      { title: "操作", key: "action", render: (_, row) => <ActionButton variant="secondary" label={row.value ? row.value.enabled ? "停用" : "订阅" : row.topic === "news" ? "订阅" : "停用"}
+        disabled={!query.data || query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt)}
+        onAction={async () => { const enabled = row.value ? !row.value.enabled : row.topic === "news"; return operation.execute("/message-subscriptions", { topic: row.topic, expectedRevision: row.value?.revision ?? 0, enabled, channels: enabled ? ["in_app"] : [] }); }} /> }
+    ]} /></ListSection></QueryState>
+    <ListSection title="通知渠道"><Table rowKey="id" dataSource={query.data?.channels ?? []} pagination={false} columns={[
+      { title: "渠道", dataIndex: "id", render: value => ({ in_app: "站内", sms: "短信", email: "邮件", app_push: "App推送" })[value as string] },
+      { title: "状态", dataIndex: "status", render: value => value === "available" ? "可用" : "未接入" }
+    ]} /></ListSection>
+  </CorePage>;
+}

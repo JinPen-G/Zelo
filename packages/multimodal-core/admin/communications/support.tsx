@@ -1,0 +1,113 @@
+/** 客服列表、详情与办理表单沿公共页面。所有动作等待原API结果，未知只核原操作号。 */
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import dayjs, { type Dayjs } from "dayjs";
+import { Alert, CorePage, CoreList, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { EnterprisePage } from "../../src/contracts";
+import { CreateSupportCase, SupportAction, SupportCase, SupportDetail, SupportPage } from "../../src/communications/contracts";
+import { actionLabels, at, CommunicationFeedback, destination, options, permit, supportCategories, supportStates, useCommunicationNavigation, useCommunicationOperation } from "./shared";
+const state = (value: SupportCase["state"]) => <DataTableStatus tone={value === "closed" || value === "resolved" ? "success" : value === "open" ? "warning" : "neutral"}>{supportStates[value]}</DataTableStatus>;
+export function SupportListPage() {
+  const { request, queryKey } = useCoreRequest(), { navigate } = useCommunicationNavigation();
+  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [filter, setFilter] = useState<string>(), [category, setCategory] = useState<string>();
+  const key = [...queryKey, "support", offset, limit, search, filter, category];
+  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => SupportPage.parse(await request("/support-pages", { params: { offset, limit, search, state: filter, category }, signal })) });
+  return <CorePage actions={[{ id: "create", kind: "navigate", label: "发起咨询或投诉", emphasis: "primary", permissions: permit("support:create"), to: destination("support-create") }]}>
+    <CoreList<SupportCase> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
+      controls={<><Input value={search} allowClear placeholder="搜索工单标题" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
+        <Select value={filter} allowClear placeholder="全部状态" options={options(supportStates)} onChange={value => { setFilter(value); setOffset(0); }} />
+        <Select value={category} allowClear placeholder="全部类别" options={options(supportCategories)} onChange={value => { setCategory(value); setOffset(0); }} /></>}
+      columns={[{ title: "工单", key: "title", render: (_, value) => <DataTableText primary={value.title} secondary={`${supportCategories[value.category]} · ${value.severity === "serious" ? "严重" : "普通"}`} /> },
+        { title: "办理状态", dataIndex: "state", render: state }, { title: "响应期限", dataIndex: "dueAt", render: at },
+        { title: "最近办理", dataIndex: "updatedAt", render: at }, { title: "操作", key: "actions", render: (_, value) => <Button onClick={() => navigate("support-detail", { recordId: value.id })}>查看工单</Button> }]} />
+  </CorePage>;
+}
+function EnterpriseChoice({ value, onChange, disabled }: { value?: string | null; onChange?(value: string | null): void; disabled?: boolean }) {
+  const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState("");
+  const query = useQuery({ queryKey: [...queryKey, "support-enterprises", search], queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset: 0, limit: 50, search }, signal })) });
+  return <><Select value={value ?? "public"} disabled={disabled || query.isFetching || Boolean(query.error)} showSearch filterOption={false} onSearch={setSearch}
+    options={[{ value: "public", label: "公共运营受理" }, ...(query.data?.rows ?? []).map(row => ({ value: row.id, label: row.legalName }))]} onChange={id => onChange?.(id === "public" ? null : id)} />
+    {query.error && <Alert type="error" title="责任企业读取失败" />}</>;
+}
+export function SupportCreatePage() {
+  const [form] = Form.useForm<Record<string, unknown>>(), operation = useCommunicationOperation();
+  const editor = useCoreForm({ form, permissions: permit("support:create"), disabled: !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
+    onSave: values => { const body = CreateSupportCase.parse({ ...values, customerId: null, source: null, operationId: crypto.randomUUID() }); return operation.execute("/support", body); } });
+  const disabled = !operation.ready || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const actions: CoreAdminPageAction<Record<string, unknown>>[] = [{ id: "back", kind: "navigate", label: "返回客服", to: destination("support"), slot: "navigation" }];
+  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
+  else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看工单", to: destination("support-detail", { recordId: operation.receipt.communications.id }), emphasis: "primary" });
+  else actions.push({ id: "save", kind: "save", label: "提交工单", emphasis: "primary", form, onSave: editor.submit, disabled });
+  return <CorePage actions={actions}><CommunicationFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+    <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps} initialValues={{ enterpriseId: null, category: "consultation", severity: "ordinary" }}>
+      <FormSection title="咨询或投诉内容"><Form.Item name="enterpriseId" label="责任范围"><EnterpriseChoice disabled={disabled} /></Form.Item>
+        <Form.Item name="category" label="工单类别" rules={[{ required: true }]}><Select options={options(supportCategories)} /></Form.Item>
+        <Form.Item name="severity" label="严重程度" rules={[{ required: true }]}><Select options={options({ ordinary: "普通", serious: "严重" })} /></Form.Item>
+        <Form.Item name="title" label="标题" rules={[{ required: true }]}><Input maxLength={160} /></Form.Item>
+        <Form.Item name="description" label="问题描述与依据" rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
+      </FormSection>
+    </Form>
+  </CorePage>;
+}
+function SupportEditor({ value, action, own, onClose }: { value: SupportCase; action: keyof typeof actionLabels; own: boolean; onClose(): void }) {
+  const [form] = Form.useForm<Record<string, unknown>>(), operation = useCommunicationOperation(value.id);
+  const editor = useCoreForm({ form, disabled: !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: values => {
+    const body = SupportAction.parse({ text: values.text, evidence: values.evidence, visibility: "shared", attachments: [],
+      operationId: crypto.randomUUID(), expectedRevision: value.revision, action,
+      ...(action === "assign" ? { enterpriseId: values.enterpriseId ?? null, assignedUserId: values.assignedUserId || null,
+        dueAt: values.dueAt ? (values.dueAt as Dayjs).toISOString() : null } : {}),
+      ...(action === "follow_up" ? { occurredAt: values.occurredAt ? (values.occurredAt as Dayjs).toISOString() : undefined, phoneOutcome: values.phoneOutcome } : {}) });
+    const endpoint = action === "assign" ? "assignment" : own ? "responses" : "actions";
+    return operation.execute(`/support/${value.id}/${endpoint}`, body);
+  } });
+  const disabled = !operation.ready || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const actions: CoreAdminPageAction<Record<string, unknown>>[] = [{ id: "cancel", kind: "command", label: operation.receipt ? "返回工单" : "取消",
+    execute: async () => { editor.markClean(); onClose(); }, confirmation: editor.dirty ? "放弃尚未提交的办理内容？" : undefined,
+    disabled: operation.unknown || operation.busy || editor.busy }];
+  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
+  else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: actionLabels[action], emphasis: "primary", form, onSave: editor.submit, disabled });
+  return <CorePage title={actionLabels[action]} actions={actions}><CommunicationFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+    <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps} initialValues={{ visibility: "shared", enterpriseId: value.enterpriseId,
+      assignedUserId: value.assignedUserId, dueAt: value.dueAt ? dayjs(value.dueAt) : null, attachments: [] }}>
+      <FormSection title="办理内容"><Form.Item name="text" label={action === "follow_up" ? "实际回访内容" : "办理说明"} rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
+        <Form.Item name="evidence" label="办理依据" rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
+        {action === "assign" && <><Form.Item name="enterpriseId" label="责任企业"><EnterpriseChoice disabled={disabled} /></Form.Item>
+          <Form.Item name="assignedUserId" label="指定客服账号ID" extra="留空时由责任范围人员受理。"><Input maxLength={191} /></Form.Item>
+          <Form.Item name="dueAt" label="响应期限"><DatePicker showTime /></Form.Item></>}
+        {action === "follow_up" && <><Form.Item name="occurredAt" label="实际电话时间" rules={[{ required: true }]}><DatePicker showTime /></Form.Item>
+          <Form.Item name="phoneOutcome" label="电话结果" rules={[{ required: true }]}><Select options={options({ reached: "已接通", unreachable: "未接通" })} /></Form.Item></>}
+      </FormSection>
+    </Form>
+  </CorePage>;
+}
+export function SupportDetailPage() {
+  const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession(), [action, setAction] = useState<keyof typeof actionLabels>();
+  useEffect(() => setAction(undefined), [params.recordId]);
+  const query = useQuery({ queryKey: [...queryKey, "support-detail", params.recordId], queryFn: async ({ signal }) => SupportDetail.parse(await request(`/support/${params.recordId}`, { signal })) });
+  const value = query.error ? undefined : query.data?.value;
+  const own = value?.requesterAudience === "operator" && value.requesterUserId === session.data?.subjectId;
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回客服", slot: "navigation", to: destination("support") },
+    { id: "refresh", kind: "command", label: "刷新", intent: "refresh", slot: "tools", disabled: Boolean(action), execute: () => query.refetch({ throwOnError: true }) }];
+  if (value && !action) for (const [id, label] of Object.entries(actionLabels) as Array<[keyof typeof actionLabels, string]>) {
+    if (own && !["reply", "close", "reopen"].includes(id) || !own && ["close", "reopen"].includes(id)) continue;
+    const permission = id === "assign" ? "support:assign" : own ? "support:create" : "support:manage";
+    if (!can(permission) || value.state === "closed" && id !== "reopen" || value.category !== "suggestion" && id.includes("suggestion")) continue;
+    actions.push({ id, label, kind: "open", disabled: query.isFetching, open: () => setAction(id) });
+  }
+  return <RecordDetailLayout title={value?.title ?? "客服工单"} onBack={() => navigate("support")} status={value && state(value.state)}
+    header={<CorePage actions={actions}>{null}</CorePage>} facts={value ? [{ key: "category", label: "类别", value: supportCategories[value.category] }, { key: "revision", label: "修订", value: value.revision }] : undefined}>
+    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
+      {query.data?.overdue && <Alert type="warning" title="已超过约定响应期限" />}
+      <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description, wide: true },
+        { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
+        { key: "owner", label: "责任人", value: value.assignedUserId ?? "责任范围受理" }, { key: "result", label: "处理结果", value: value.resolution ?? "尚未登记", wide: true }]} /></ListSection>
+      <ListSection title="沟通与回访"><Table rowKey="id" pagination={false} dataSource={query.data?.entries ?? []} columns={[
+        { title: "办理记录", key: "text", render: (_, entry) => <DataTableText primary={entry.text} secondary={entry.evidence} /> },
+        { title: "实际发生", dataIndex: "occurredAt", render: at }, { title: "登记时间", dataIndex: "recordedAt", render: at },
+        { title: "回访结果", dataIndex: "phoneOutcome", render: result => result === "reached" ? "已接通" : result === "unreachable" ? "未接通" : "—" }
+      ]} /></ListSection>
+      {action && <SupportEditor key={`${value.id}:${action}`} value={value} action={action} own={own} onClose={() => { setAction(undefined); void query.refetch(); }} />}
+    </RecordDetailStack>}</QueryState>
+  </RecordDetailLayout>;
+}

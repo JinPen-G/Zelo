@@ -1,0 +1,45 @@
+/** 同一Core事务的消息及客服参加者。外部业务的对象权威由其原模块提供，缺源拒绝，不自建权限或事件账。 */
+import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
+import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
+import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, MessageQuery, MessageSubscription, SupportCase, SupportEntry, SupportQuery } from "./contracts";
+export type CommunicationAccess = EnterpriseAccess & { communicationPermissions: readonly CommunicationPermission[] };
+export type CommunicationStore = EnterpriseRepository & { communications: CommunicationRepository };
+export interface CommunicationContext { store: CommunicationStore; access: CommunicationAccess; principal: CorePrincipal }
+export interface CommunicationExecution {
+  run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: CommunicationPermission }, work: (store: CommunicationStore, access: CommunicationAccess) => Promise<T>): Promise<T>;
+}
+export interface StoredCommunicationReceipt extends CommunicationReceipt { actorId: string; fingerprint: string }
+export interface InboxRecord {
+  id: string; userId: string; audience: CommunicationAudience; event: CoreEventEnvelope; revision: number;
+  receivedAt: string; readAt: string | null; archivedAt: string | null; clearedAt: string | null;
+}
+export interface CommunicationRepository {
+  support(id: string): Promise<SupportCase | undefined>;
+  supportVersion(id: string, revision: number): Promise<SupportCase | undefined>;
+  supportCandidates(query: SupportQuery): Promise<SupportCase[]>;
+  entries(caseId: string): Promise<SupportEntry[]>;
+  saveSupport(value: SupportCase, expectedRevision: number, entry?: SupportEntry): Promise<void>;
+  subscriptions(userId: string, audience: CommunicationAudience): Promise<MessageSubscription[]>;
+  saveSubscription(userId: string, audience: CommunicationAudience, value: MessageSubscription, expectedRevision: number): Promise<void>;
+  inbox(userId: string, audience: CommunicationAudience, query: MessageQuery): Promise<InboxRecord[]>;
+  message(userId: string, audience: CommunicationAudience, id: string): Promise<InboxRecord | undefined>;
+  saveMessage(value: InboxRecord, expectedRevision: number): Promise<void>;
+  operation(operationId: string): Promise<{ status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredCommunicationReceipt }>;
+  saveReceipt(value: StoredCommunicationReceipt): Promise<void>;
+  /** 只参加本次原事务，执行边界退出前必须完成原handoff；失败向业务传播。 */
+  stageEvent(value: CommunicationEvent): Promise<void>;
+}
+export interface CommunicationSources {
+  /** 真实订单／服务当前范围；客户成员关系不能代替对象权威。 */
+  business?(context: CommunicationContext, enterpriseId: string, customerId: string | null, source: NonNullable<SupportCase["source"]>): Promise<void>;
+  event?(context: CommunicationContext, event: CoreEventEnvelope): Promise<void>;
+  /** 文件ID仍须原文件／对象ACL核权，不接任意URL或把文本当附件已上传。 */
+  attachments?(context: CommunicationContext, value: SupportCase, fileIds: readonly string[]): Promise<void>;
+  assignee?(context: CommunicationContext, enterpriseId: string | null, userId: string): Promise<void>;
+}
+export function communicationAuditProjection(receipt: StoredCommunicationReceipt) {
+  return { coreId: "multimodal", tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
+    targetType: `multimodal-${receipt.communications.kind}`, targetId: receipt.communications.id, revision: receipt.communications.revision,
+    fingerprint: receipt.fingerprint, state: receipt.communications.action };
+}

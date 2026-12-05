@@ -1,0 +1,65 @@
+/** 消息只保留原事件引用和个人状态；客服保存真实责任、答复与回访。合同不授予对象或客户权限。 */
+import { z } from "zod";
+const Id = z.string().uuid(), UserId = z.string().min(1).max(191), Text = z.string().trim().min(1).max(2000);
+const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1), Expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
+export const CommunicationAudience = z.enum(["operator", "client"]);
+export const MessageTopic = z.enum(["quotation", "orders", "departure", "arrival", "handover", "delay", "delivery", "payment_due", "invoice", "support", "news"]);
+export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assigned", "quote_ready", "quote_accepted", "service_submitted", "service_confirmed",
+  "plan_confirmed", "commission_issued", "commission_responded", "commission_cancel_requested",
+  "support_opened", "support_replied", "support_assigned", "support_resolved", "support_followed_up", "support_closed", "support_reopened", "suggestion_decided"]);
+export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.nullable(), operationId: Id, type: CommunicationEventType,
+  requesterUserId: UserId.nullable(), actorEnterpriseId: Id.optional(), supplierEnterpriseId: Id.nullable().optional(), orderId: Id.optional(),
+  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "commission"]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
+  evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
+export type CommunicationEvent = z.infer<typeof CommunicationEvent>;
+export type CommunicationAudience = z.infer<typeof CommunicationAudience>;
+export type MessageTopic = z.infer<typeof MessageTopic>;
+export const MessageSubscription = z.object({ topic: MessageTopic, enabled: z.boolean(), revision: Revision,
+  channels: z.array(z.literal("in_app")).max(1), updatedAt: z.string().datetime() }).strict();
+export type MessageSubscription = z.infer<typeof MessageSubscription>;
+export const SaveMessageSubscription = z.object({ operationId: Id, topic: MessageTopic, enabled: z.boolean(), expectedRevision: Expected,
+  channels: z.array(z.literal("in_app")).max(1) }).strict();
+export const CommunicationSource = z.object({ kind: z.enum(["order", "service"]), id: Id }).strict();
+export const SupportCase = z.object({ id: Id, tenantId: UserId, enterpriseId: Id.nullable(), requesterUserId: UserId, requesterAudience: CommunicationAudience,
+  customerId: Id.nullable(), source: CommunicationSource.nullable(), category: z.enum(["consultation", "complaint", "suggestion"]),
+  title: z.string().trim().min(1).max(160), description: Text, severity: z.enum(["ordinary", "serious"]),
+  state: z.enum(["open", "processing", "awaiting_customer", "resolved", "closed"]), revision: Revision,
+  dueAt: z.string().datetime().nullable(), assignedUserId: UserId.nullable(), resolution: Text.nullable(),
+  suggestionDecision: z.enum(["pending", "approved", "revoked"]), decisionEvidence: Text.nullable(),
+  createdAt: z.string().datetime(), updatedAt: z.string().datetime(), updatedBy: UserId }).strict();
+export type SupportCase = z.infer<typeof SupportCase>;
+export const SupportEntry = z.object({ id: Id, caseId: Id, revision: Revision, actorId: UserId, audience: CommunicationAudience,
+  kind: z.enum(["reply", "assignment", "resolution", "follow_up", "closure", "reopen", "suggestion_decision"]),
+  visibility: z.enum(["shared", "internal"]), text: Text, evidence: Text, occurredAt: z.string().datetime(), recordedAt: z.string().datetime(),
+  phoneOutcome: z.enum(["reached", "unreachable"]).nullable(), attachments: z.array(Id).max(10) }).strict();
+export type SupportEntry = z.infer<typeof SupportEntry>;
+export const SupportDetail = z.object({ value: SupportCase, entries: z.array(SupportEntry), overdue: z.boolean(), attachmentsStatus: z.enum(["available", "not_connected"]) }).strict();
+export const CreateSupportCase = z.object({ operationId: Id, enterpriseId: Id.nullable(), customerId: Id.nullable(), source: CommunicationSource.nullable(),
+  category: SupportCase.shape.category, title: SupportCase.shape.title, description: Text, severity: SupportCase.shape.severity }).strict();
+export const SupportAction = z.object({ operationId: Id, expectedRevision: Revision, action: z.enum(["reply", "assign", "resolve", "follow_up", "close", "reopen", "approve_suggestion", "revoke_suggestion"]),
+  text: Text, evidence: Text, visibility: z.enum(["shared", "internal"]).default("shared"),
+  enterpriseId: Id.nullable().optional(), assignedUserId: UserId.nullable().optional(), dueAt: z.string().datetime().nullable().optional(),
+  occurredAt: z.string().datetime().optional(), phoneOutcome: z.enum(["reached", "unreachable"]).optional(), attachments: z.array(Id).max(10).default([]) }).strict();
+export const CommunicationQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(160).optional(), from: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict();
+export const SupportQuery = CommunicationQuery.extend({ enterpriseId: Id.optional(), category: SupportCase.shape.category.optional(), state: SupportCase.shape.state.optional() }).strict();
+export type SupportQuery = z.infer<typeof SupportQuery>;
+export const SupportPage = z.object({ rows: z.array(SupportCase), total: z.number().int().min(0) }).strict();
+export const MessageQuery = CommunicationQuery.extend({ topic: MessageTopic.optional(), state: z.enum(["inbox", "unread", "archived"]).default("inbox") }).strict();
+export type MessageQuery = z.infer<typeof MessageQuery>;
+export const Message = z.object({ id: Id, eventId: z.string().min(1).max(128), title: z.string().min(1).max(160), topic: MessageTopic,
+  revision: Revision, source: z.object({ kind: CommunicationEvent.shape.record.shape.kind, id: Id, revision: Revision }).strict(),
+  enterpriseId: Id.nullable(), occurredAt: z.string().datetime(), receivedAt: z.string().datetime(), readAt: z.string().datetime().nullable(),
+  archivedAt: z.string().datetime().nullable(), delivery: z.literal("in_app_recorded") }).strict();
+export type Message = z.infer<typeof Message>;
+export const MessagePage = z.object({ rows: z.array(Message), total: z.number().int().min(0) }).strict();
+export const ChangeMessages = z.object({ operationId: Id, action: z.enum(["read", "unread", "archive", "restore", "clear"]),
+  items: z.array(z.object({ id: Id, expectedRevision: Revision }).strict()).min(1).max(100) }).strict();
+export const CommunicationReceipt = z.object({ operationId: Id, tenantId: UserId, enterpriseId: Id.nullable(),
+  communications: z.object({ kind: z.enum(["support", "messages", "subscription"]), id: z.string().min(1).max(191), revision: Revision,
+    action: z.string().min(1).max(40), actorAudience: CommunicationAudience,
+    targets: z.array(z.object({ id: Id, revision: Revision }).strict()).max(100) }).strict() }).strict();
+export type CommunicationReceipt = z.infer<typeof CommunicationReceipt>;
+export const CommunicationReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: CommunicationReceipt }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);
+export const COMMUNICATION_PERMISSIONS = ["messages:read", "messages:manage", "support:read", "support:create", "support:manage", "support:assign"] as const;
+export type CommunicationPermission = typeof COMMUNICATION_PERMISSIONS[number];

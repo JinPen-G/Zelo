@@ -4,11 +4,12 @@ import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema }
 import { BillingResultSchema, type BillingPermission } from "./billing/contracts";
 import { TransportReceiptSchema, type TransportPermission } from "./transport-resources/contracts";
 import { SafetyReceiptSchema, type ResourceSafetyPermission } from "./resource-safety/contracts";
+import { CommunicationReceipt, type CommunicationPermission } from "./communications/contracts";
 export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.6";
+export const MULTIMODAL_DATA_VERSION = "0.1.7";
 export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.0", maxExclusive: "0.2.0" } as const;
 export const Id = z.string().uuid();
 /** 公共主体标识为不透明字符串；组织等原标识不保证是UUID。 */
@@ -59,13 +60,13 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
 ]);
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
 export const OperationReceiptLookup = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema]) }).strict(),
+  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt]) }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
   | "members:read" | "members:manage" | "parties:read" | "parties:manage" | "qualifications:read" | "qualifications:manage"
   | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage" | "operations:read"
-  | TransportPermission | BillingPermission | ResourceSafetyPermission;
+  | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission;
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }
 }

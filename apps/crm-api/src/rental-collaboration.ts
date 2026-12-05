@@ -62,12 +62,13 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   let connection: ReturnType<typeof createCrmServiceCollaboration<Tx>> | undefined;
   let source: ReturnType<typeof createRentalServiceCompletion> | undefined;
   let automation: PlatformAutomationRuntime<Tx> | undefined;
+  const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
   let collaboration: PlatformCollaborationRuntime<Tx> | undefined;
   const participants = (): Participants => {
     if (!connection) throw new Error("原双Core协作尚未完成静态装配");
     return connection.timelineParticipants;
   };
-  const multimodalSetup = prepareMultimodalHost(lock);
+  const multimodalSetup = prepareMultimodalHost(lock, requireHandoff);
   const setup: RentalHostCoreSetup<AdditionalBinding> = { coreId: "crm", entry,
     dataPlan: { data: fixed.manifest.data, migrationNames: fixed.manifest.data.migrations.map(m => corePrismaMigrationName("crm", m.id)),
       readPhysical: readCrmPhysicalData }, http: createCrmHttpContribution(),
@@ -116,7 +117,6 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   const crm = crmBinding.host, multimodalBinding = host.additionalCores.get("multimodal");
   if (multimodalSetup && multimodalBinding?.coreId !== "multimodal") throw new Error("多式联运缺少同宿主唯一绑定");
   const multimodal = multimodalBinding?.coreId === "multimodal" ? multimodalBinding.host : undefined;
-  const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
   source = createRentalServiceCompletion({ manifest: rentalPin.manifest, identities: host.rental.authSource,
     workspacePrincipals: host.rental.authSource, access: new PlatformCoreAccess(host.coreReadSources.term, host.catalogue.availability,
       tx => host.coreReadSources.catalogueForTransaction(tx).availability), handoff: requireHandoff });
@@ -125,8 +125,9 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     serviceReads: crm.serviceReads });
   const retention = createCollaborationRetention<Tx>();
   automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
-    principals: source.principals, cores: connection.cores, diagnostics: input.diagnostics,
-    outbound: input.outbound, executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? []] });
+    principals: source.principals, cores: multimodal?.communications && multimodalSetup ? multimodalSetup.combineAutomation(connection.cores, multimodal.communications.cores) : connection.cores,
+    diagnostics: input.diagnostics, outbound: [...input.outbound ?? [], ...multimodal?.communications ? [multimodal.communications.outbound] : []],
+    executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? [], ...multimodal?.communications ? [multimodal.communications.retention] : []] });
   collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
     automation, cores: connection.collaboration });
   // 默认worker关闭，用户沿原受权advance推进；不建立第二计时器或后台管理员。

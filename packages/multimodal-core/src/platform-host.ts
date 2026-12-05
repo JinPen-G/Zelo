@@ -1,5 +1,6 @@
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
-import { isCoreVersionSupported, type CoreScopeRequest } from "@rental-os/core-contracts";
+import { isCoreVersionSupported, type CoreManifest, type CoreScopeRequest } from "@rental-os/core-contracts";
+import { ForbiddenException } from "@nestjs/common";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction,
@@ -9,8 +10,8 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
-import { createMysqlMultimodalExecution } from "./mysql";
-import { MultimodalService } from "./service";
+import { createMysqlMultimodalExecution, createMysqlMultimodalRepository } from "./mysql";
+import { MultimodalService, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { readMultimodalRemoval } from "./data";
 import { TRANSPORT_PERMISSIONS } from "./transport-resources/contracts";
@@ -19,10 +20,27 @@ import { BILLING_PERMISSIONS } from "./billing/contracts";
 import { billingAuditProjection } from "./billing/receipts";
 import { RESOURCE_SAFETY_PERMISSIONS } from "./resource-safety/contracts";
 import { safetyAuditProjection } from "./resource-safety/ports";
+import { COMMUNICATION_PERMISSIONS } from "./communications/contracts";
+import { communicationAuditProjection } from "./communications/ports";
+import { createMultimodalCommunicationPlatform } from "./communications/platform";
+import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
+export { combineMultimodalAutomation } from "./communications/platform";
 
 const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
   "accounts:read", "accounts:manage", "customer-members:read", "customer-members:manage"];
 const permitted = (user: SystemUserRow, permission: string) => hasEffectivePermission(user.permissions, `${MULTIMODAL_CORE_ID}:${permission}`);
+function projectUser(user: SystemUserRow): MultimodalAccess {
+  return { tenantId: user.tenantId, userId: user.id, organizationId: user.organizationId ?? null,
+    dataScope: user.dataScope as "all" | "organization" | "own",
+    globalRead: user.dataScope === "all" && (permitted(user, "supervision:read") || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
+    supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
+    directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
+    transportPermissions: TRANSPORT_PERMISSIONS.filter(permission => permitted(user, permission)),
+    billingPermissions: BILLING_PERMISSIONS.filter(permission => permitted(user, permission)),
+    resourceSafetyPermissions: RESOURCE_SAFETY_PERMISSIONS.filter(permission => permitted(user, permission)),
+    communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => permitted(user, permission)),
+    enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
+}
 function requireTenantScope(user: SystemUserRow) {
   const identity = getRequestIdentity();
   // 市级平台按tenant绑定；不能把来自另一Core的空间/地点限制静默提升为全平台。
@@ -35,20 +53,24 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">; users: PlatformCoreUsers<Tx>;
   audit: PlatformCoreBusinessAudit<Tx>; term: PlatformCoreTermPolicy<Tx>; deployment: CoreDeploymentAvailability;
   deploymentForTransaction: (transaction: Tx) => CoreDeploymentAvailability;
+  communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess(input.term, input.deployment, input.deploymentForTransaction);
+  let communicationPlatform: ReturnType<typeof createMultimodalCommunicationPlatform<Tx>> | undefined;
   const execution = createMysqlMultimodalExecution<Tx>(input.database, {
     async authorize(tx, request) {
       const lease = await principals.lock(tx, request.principal, request.principal.tenantId, request.administratorId, request.enablingMember !== false);
       let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
-        const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:");
+        const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:"),
+          communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:");
         if (!permitted(user, request.permission)
           || transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
           || safety && !permitted(user, "resource-safety:read")
-          || !transport && !billing && !safety && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
+          || communication && !permitted(user, request.permission.startsWith("messages:") ? "messages:read" : "support:read")
+          || !transport && !billing && !safety && !communication && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -82,20 +104,12 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         await lease.revalidate(); return user;
       };
       const user = await authorize();
-      return { tenantId: user.tenantId, userId: user.id, organizationId: user.organizationId ?? null,
-        dataScope: user.dataScope as "all" | "organization" | "own",
-        globalRead: user.dataScope === "all" && (permitted(user, "supervision:read")
-          || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
-        supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
-        directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
-        transportPermissions: TRANSPORT_PERMISSIONS.filter(permission => permitted(user, permission)),
-        billingPermissions: BILLING_PERMISSIONS.filter(permission => permitted(user, permission)),
-        resourceSafetyPermissions: RESOURCE_SAFETY_PERMISSIONS.filter(permission => permitted(user, permission)),
-        enterpriseRead: permitted(user, "enterprise:read"),
-        membersRead: permitted(user, "members:read"),
+      return { ...projectUser(user),
         authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
     },
+    event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if ("communications" in receipt) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if ("safety" in receipt) return input.audit.recordCoreBusinessReceipt(tx, safetyAuditProjection(receipt));
       if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
       const billing = billingAuditProjection(receipt);
@@ -120,6 +134,28 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, request.scope); await lease.revalidate(); return binding;
   }, { isolationLevel: "ReadCommitted" });
-  return { service: new MultimodalService(execution), principals,
+  const service = new MultimodalService(execution);
+  if (input.communications) {
+    const accessForUser = async (tx: Tx, user: SystemUserRow, purpose: "business" | "original_receipt") => {
+      if (!user.isActive || user.isSaasAdmin || user.mustChangePassword || user.dataScope === "store" || user.locationScope?.mode === "selected"
+        || user.dataScope === "organization" && !user.organizationId || !permitted(user, "messages:read")) throw new ForbiddenException("当前通知主体不可用");
+      if (purpose === "business") { await access.requireMember(tx, user, MULTIMODAL_CORE_ID); await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID); }
+      const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: MULTIMODAL_CORE_ID });
+      if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE)) throw new ForbiddenException("当前通知业务绑定不可读");
+      return projectUser(user);
+    };
+    communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
+      identities: { findUserById: (id, tx) => input.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => input.users.findUserById(id, tx) },
+      repository: (tx, tenantId, writable) => createMysqlMultimodalRepository(tx, tenantId, writable), accessForUser,
+      async recipient(tx, tenantId, userId, audience) {
+        // 正式client主体接线单独接入；后台User不能被转换成货主。
+        if (audience !== "operator") return undefined;
+        const user = await input.users.findUserById(userId, tx); if (!user || user.tenantId !== tenantId) return undefined;
+        try { const current = await accessForUser(tx, user, "business");
+          return { store: createMysqlMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
+        catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
+      }, handoff: input.communications.handoff });
+  }
+  return { service, principals, communications: communicationPlatform,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };
 }

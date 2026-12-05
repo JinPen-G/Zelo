@@ -13,6 +13,7 @@ import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-
 import { createMultimodalHttpContribution } from "@rental-os/multimodal-core";
 import { composeMultimodalPlatformHost } from "@rental-os/multimodal-core/platform-host";
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
+import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 
 export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0];
@@ -30,10 +31,16 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => createCoreDeployedCatalogue({ lock,
     registrations: [...catalogue.registrations.values()], http: [http], observations: observe(tx) }));
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
-  const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, deployment: {
+  let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
+  const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
+    communications: { manifest, handoff: () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; } }, deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
   } });
   catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: multimodal.server }], http: [http], observations: observe(database) });
-  return { multimodal, application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
+  if (!multimodal.communications) throw new Error("客服与消息原事件参加者未装配");
+  automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
+    findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
+  }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound], eventRetention: [multimodal.communications.retention] });
+  return { multimodal, automation, application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
 }

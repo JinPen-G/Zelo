@@ -6,11 +6,12 @@ import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import type { RentalHostCoreContext, RentalHostCoreSetup } from "@rental-os/rental-api/additional-cores";
 import type { composeMultimodalPlatformHost } from "@rental-os/multimodal-core/platform-host";
 import type { MultimodalHttpModule } from "@rental-os/multimodal-core/nest";
+import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 export type MultimodalHost = ReturnType<typeof composeMultimodalPlatformHost<Tx>>;
 export type MultimodalBinding = { coreId: "multimodal"; host: MultimodalHost };
-export function prepareMultimodalHost(lock: CoreDeploymentLock) {
+export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => Pick<AutomationEventHandoff<Tx>, "append">) {
   const pin = lock.cores.find(value => value.manifest.id === "multimodal");
   if (!pin) return undefined;
   const entry = require.resolve("@rental-os/multimodal-core");
@@ -27,13 +28,14 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock) {
       if (!context.deploymentForTransaction) throw new Error("多式联运缺少原事务内的当前部署准入");
       const host = adapter.composeMultimodalPlatformHost<Tx>({ ...context,
         deploymentForTransaction: context.deploymentForTransaction,
+        ...(handoff ? { communications: { manifest: fixed.manifest, handoff } } : {}),
         users: { findUserById(id, tx) {
           if (!tx) throw new Error("多式联运身份读取必须参加原业务事务");
           return context.users.findUserByIdInMysqlTransaction(id, tx);
         } } });
       return { server: host.server, binding: { coreId: "multimodal", host } };
     } };
-  return { setup, openapi: { manifest: fixed.manifest, contribution: core.createMultimodalOpenApi() } };
+  return { setup, combineAutomation: adapter.combineMultimodalAutomation<Tx>, openapi: { manifest: fixed.manifest, contribution: core.createMultimodalOpenApi() } };
 }
 export function registerMultimodalHttp(options: Parameters<typeof MultimodalHttpModule.registerFactory>[0]) {
   const { MultimodalHttpModule }: typeof import("@rental-os/multimodal-core/nest") = require("@rental-os/multimodal-core/nest");
