@@ -2,6 +2,7 @@
 import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { MULTIMODAL_HTTP, multimodalHttpRouteId } from "./http";
 import { z } from "zod";
+import { CarrierReceipt, CarrierBusinessOutcome, CarrierDomainScope } from "./integrations/carriers/contracts";
 import { PaymentIntegrationReceipt } from "./integrations/payments/contracts";
 import { MerchantVerificationReceipt, MerchantEvidenceReference, MerchantEvidenceReferences, MerchantEvidenceDownload } from "./integrations/merchant-verification/contracts";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
@@ -46,10 +47,12 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
+    [CarrierBusinessOutcome, { description: "业务受理须原对象和受理时间；完成须原记录和完成时间，且不得早于受理。技术ACK不表示业务完成。", "x-multimodal-original-business-result": true }],
+    [CarrierDomainScope, { description: "MULTI_DIRECT必须指向原项目及服务份额，范围由原领域对象回读。", "x-multimodal-domain-scope": true }],
     [MerchantEvidenceReference.shape.purposes, { uniqueItems: true }],
     [MerchantEvidenceReferences, { "x-multimodal-unique-by": "fileId", description: "核验材料按原文件ID去重，不能重复引用同一文件。" }],
     [MerchantEvidenceDownload.shape.downloadUrl, { pattern: "^https://", "x-multimodal-no-userinfo-or-fragment": true,

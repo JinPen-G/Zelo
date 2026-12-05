@@ -6,6 +6,8 @@ import { z } from "zod";
 import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
+import { createCarrierHttpHandlers } from "./integrations/carriers/http";
+import { createCarrierSourceHttpHandlers } from "./integrations/carrier-sources/http";
 import { createPaymentIntegrationHttpHandlers } from "./integrations/payments/http";
 import { createMerchantVerificationHttpHandlers } from "./integrations/merchant-verification/http";
 import { createSupportReplyDraftHttpHandlers } from "./communications/support-drafts/http";
@@ -32,6 +34,32 @@ const applicationToken = Symbol("multimodal.application"), principalToken = Symb
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
     @Inject(principalToken) private readonly principal: MultimodalHttpApplication["httpPrincipals"]) {}
+  @Get(HTTP.carriersPage.path) @Header("Cache-Control", "no-store")
+  carriersPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersPage(who, params, query)); }
+  @Get(HTTP.carriersCatalog.path) @Header("Cache-Control", "no-store")
+  carriersCatalog(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersCatalog(who, params)); }
+  @Get(HTTP.carriersGet.path) @Header("Cache-Control", "no-store")
+  carriersGet(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersGet(who, params)); }
+  @Get(HTTP.carriersOriginal.path) @Header("Cache-Control", "no-store")
+  carriersOriginal(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersOriginal(who, params)); }
+  @Get(HTTP.carrierMappingsGet.path) @Header("Cache-Control", "no-store")
+  carrierMappingsGet(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carrierMappingsGet(who, params)); }
+  @Get(HTTP.carrierSourceChoices.path) @Header("Cache-Control", "no-store")
+  carrierSourceChoices(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createCarrierSourceHttpHandlers(this.service.carrierChoices).carrierSourceChoices(who, params, query)); }
+  @Get(HTTP.carrierSourceReference.path) @Header("Cache-Control", "no-store")
+  carrierSourceReference(@Param() params: unknown) { return this.invoke(who => createCarrierSourceHttpHandlers(this.service.carrierChoices).carrierSourceReference(who, params)); }
+  @Post(HTTP.carriersSave.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersSave(who, params, body)); }
+  @Post(HTTP.carriersEnable.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersEnable(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersEnable(who, params, body)); }
+  @Post(HTTP.carriersDisable.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersDisable(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersDisable(who, params, body)); }
+  @Post(HTTP.carriersAdoptManual.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersAdoptManual(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersAdoptManual(who, params, body)); }
+  @Post(HTTP.carrierMappingsSave.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carrierMappingsSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carrierMappingsSave(who, params, body)); }
+  @Post(HTTP.carrierMappingsRetire.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carrierMappingsRetire(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carrierMappingsRetire(who, params, body)); }
   @Get(HTTP.paymentMerchantBindings.path) @Header("Cache-Control", "no-store")
   paymentMerchantBindings(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantBindings(who, params, query)); }
   @Get(HTTP.paymentMerchantCatalog.path) @Header("Cache-Control", "no-store")

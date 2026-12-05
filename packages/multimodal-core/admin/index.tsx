@@ -9,6 +9,7 @@ import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Ent
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
 import { EnterpriseMembersPage } from "./members";
+import { carrierPages } from "./integrations/carriers";
 import { paymentIntegrationPages } from "./integrations/payments";
 import { merchantVerificationPages } from "./integrations/merchant-verification";
 import { directoryPages } from "./directory";
@@ -182,6 +183,7 @@ function SetupPage() {
 }
 export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}): CoreAdminContribution<ComponentType> {
   return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: [
+    ...carrierPages().map(page => page.id === "carriers" ? { ...page, menu: { order: 65 } } : page),
     ...directoryPages(), ...paymentIntegrationPages(), ...merchantVerificationPages(),
     ...transportResourcesPages(),
     ...billingPages(),

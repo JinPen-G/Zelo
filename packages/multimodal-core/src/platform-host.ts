@@ -1,4 +1,6 @@
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
+import { serviceAudit } from "@rental-os/platform-server/service-identities";
+import { CARRIER_PERMISSIONS } from "./integrations/carriers/contracts";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contracts";
@@ -72,7 +74,7 @@ const permitted = (user: SystemUserRow, permission: string) => hasEffectivePermi
 const clientPermissions: readonly Permission[] = ["portal:self", ...PROFILE_PERMISSIONS, "orders:self", "waybills:self", "benefits:self", "settlements:self", "invoices:self", "messages:read", "messages:manage", "support:read", "support:create"];
 function projectUser(user: SystemUserRow, audience: "operator" | "client" = "operator"): MultimodalAccess {
   if (audience === "client") return { tenantId: user.tenantId, userId: user.id, organizationId: null, dataScope: "own",
-    paymentIntegrationPermissions: [], publishingPermissions: [],
+    carrierPermissions: [], paymentIntegrationPermissions: [], publishingPermissions: [],
     portalPermissions: permitted(user, "portal:self") ? ["portal:self"] : [],
     profilePermissions: PROFILE_PERMISSIONS.filter(permission => permitted(user, permission)), profileAccount: profileAccountFromUser(user),
     globalRead: false, supervisionRead: false, operationsRead: false, operationsPermissions: [], enterpriseRead: false, membersRead: false, directoryPermissions: [],
@@ -84,6 +86,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     orderPermissions: permitted(user, "orders:self") ? ["orders:self"] : [],
     waybillPermissions: permitted(user, "waybills:self") ? ["waybills:self"] : [] };
   return { tenantId: user.tenantId, userId: user.id, organizationId: user.organizationId ?? null,
+    carrierPermissions: CARRIER_PERMISSIONS.filter(permission => permitted(user, permission)),
     paymentIntegrationPermissions: PAYMENT_INTEGRATION_PERMISSIONS.filter(permission => permitted(user, permission)),
     publishingPermissions: PUBLISHING_PERMISSIONS.filter(permission => permitted(user, permission)),
     portalPermissions: PORTAL_PERMISSIONS.filter(permission => permission !== "portal:self" && permitted(user, permission)),
@@ -137,13 +140,14 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
-        const paymentIntegration = request.permission.startsWith("payment-integrations:"), publishing = request.permission.startsWith("notifications:"), portal = request.permission.startsWith("portal"), profile = request.permission.startsWith("addresses:") || request.permission.startsWith("profile:"),
+        const carrier = request.permission.startsWith("carrier-integrations:"), paymentIntegration = request.permission.startsWith("payment-integrations:"), publishing = request.permission.startsWith("notifications:"), portal = request.permission.startsWith("portal"), profile = request.permission.startsWith("addresses:") || request.permission.startsWith("profile:"),
           transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:"),
           communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
           orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
           plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:"),
           settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:"), operations = request.permission === "platform-operations:read";
         if (!permitted(user, request.permission)
+          || carrier && !permitted(user, "carrier-integrations:read")
           || paymentIntegration && !permitted(user, "payment-integrations:read")
           || publishing && !permitted(user, "notifications:read")
           || portal && !client && !permitted(user, "portal:read")
@@ -158,7 +162,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || settlements && !permitted(user, "settlements:read") || invoices && !permitted(user, "invoices:read") || reporting && !permitted(user, "reporting:read")
           || handovers && !permitted(user, "handovers:read")
           || operations && user.dataScope !== "all"
-          || !paymentIntegration && !operations && !publishing && !portal && !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
+          || !carrier && !paymentIntegration && !operations && !publishing && !portal && !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -203,6 +207,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if ("actor" in receipt) {
+        if (receipt.actor.kind === "service") return serviceAudit(tx, receipt.tenantId, null, "core.multimodal.carrier", receipt.actor.id, {
+          serviceId: receipt.actor.id, credentialId: receipt.actor.credentialId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
+          connectionId: receipt.connectionId, targetType: receipt.record.kind, targetId: receipt.record.id, revision: receipt.record.revision, state: receipt.record.state });
+        return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actor.id,
+          operationId: receipt.operationId, fingerprint: receipt.fingerprint, targetType: `multimodal-carrier-${receipt.record.kind}`, targetId: receipt.record.id, revision: receipt.record.revision, state: receipt.record.state });
+      }
       if ("bindingId" in receipt) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId,
         operationId: receipt.operationId, fingerprint: receipt.fingerprint, targetType: "multimodal-payment-merchant", targetId: receipt.bindingId, revision: receipt.revision, state: receipt.action });
       if ("verificationReference" in receipt) return input.audit.recordCoreBusinessReceipt(tx, merchantVerificationAuditProjection(receipt));
@@ -303,7 +314,20 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         operationId: evidence.id, fingerprint: evidence.payloadHash, targetType: "multimodal-payment-evidence", targetId: evidence.binding.itemId,
         revision: evidence.bindingRevision, state: evidence.fact?.state ?? "unresolved" });
     }
-  } : undefined);
+  } : undefined, {
+    authentication: { async findUserByIdInMysqlTransaction(id, native) {
+      const tx = native as Tx, user = await input.users.findUserById(id, tx);
+      if (!user) return undefined;
+      // 企业成员关系不能代替负责人当前Core成员授权和已安装数据绑定。
+      await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
+      await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
+      const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: MULTIMODAL_CORE_ID });
+      if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
+        throw new MultimodalError("denied", "当前承运商责任人业务绑定不可读");
+      return user;
+    } },
+    transaction: native => native as Tx
+  });
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
     const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput);

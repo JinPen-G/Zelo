@@ -1,5 +1,6 @@
 /** 多式联运主体入驻合同。企业属于现有市级租户，不创建租户、公共账号或资金账户。 */
 import { z } from "zod";
+import { CarrierReceipt, type CarrierPermission } from "./integrations/carriers/contracts";
 import { PaymentIntegrationReceipt, type PaymentIntegrationPermission } from "./integrations/payments/contracts";
 import { MerchantVerificationReceipt } from "./integrations/merchant-verification/contracts";
 import { PublishingReceipt, type PublishingPermission } from "./communications/publishing/contracts";
@@ -28,9 +29,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.30";
-/** 完整031结构增加商户管理及原收据列；旧数据绑定不能放行新增表查询。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.30", maxExclusive: "0.1.31" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.31";
+/** 完整032结构增加承运商连接及原收据列；旧数据绑定不能放行新增表查询。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.31", maxExclusive: "0.1.32" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
@@ -61,13 +62,13 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
 ]);
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
 export const OperationReceiptLookup = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("recorded"), receipt: z.union([PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt]) }).strict(),
+  z.object({ status: z.literal("recorded"), receipt: z.union([CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt]) }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
   | "members:read" | "members:manage" | "parties:read" | "parties:manage" | "qualifications:read" | "qualifications:manage"
   | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage" | "operations:read" | "platform-operations:read"
-  | PaymentIntegrationPermission | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission;
+  | CarrierPermission | PaymentIntegrationPermission | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission;
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }
 }

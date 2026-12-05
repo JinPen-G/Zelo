@@ -36,6 +36,7 @@ import { createOperationsCaseRepository, decodeOperationsCaseReceipt } from "./o
 import { platformOperationsAuthority } from "./operations-sources";
 import { isOperationsCaseReceipt } from "./service";
 import { MysqlPaymentIntegrationRepository, decodePaymentIntegrationReceipt } from "./integrations/payments/mysql";
+import { decodeCarrierReceipt, MysqlCarrierRepository } from "./integrations/carriers/mysql";
 import { decodeMerchantVerificationReceipt } from "./integrations/merchant-verification/mysql";
 import { createMerchantVerificationRepository } from "./merchant-verification-storage";
 import { decodeProjectPlansReceipt } from "./transport-plans/project-mysql";
@@ -66,6 +67,7 @@ export function multimodalNative(store: MultimodalRepository): MultimodalSqlTran
   const native = repositoryNatives.get(store); if (!native) throw new MultimodalError("denied", "仓储不属于当前原事务"); return native;
 }
 class MysqlEnterpriseRepository implements MultimodalRepository {
+  readonly carriers: MysqlCarrierRepository;
   readonly paymentIntegrations: MysqlPaymentIntegrationRepository;
   readonly merchantVerifications: ReturnType<typeof createMerchantVerificationRepository>;
   readonly operationsCases: ReturnType<typeof createOperationsCaseRepository>;
@@ -91,6 +93,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>, appendPublishing?: (event: PublishingEvent) => Promise<void>) {
     repositoryNatives.set(this, tx);
+    this.carriers = new MysqlCarrierRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit,
+      async assertDomainReceipt() { throw new MultimodalError("state_conflict", "当前尚未登记服务主体的领域写入参加者"); } });
     this.paymentIntegrations = new MysqlPaymentIntegrationRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.merchantVerifications = createMerchantVerificationRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.operationsCases = createOperationsCaseRepository(tx, tenantId, writable, audit);
@@ -198,15 +202,16 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
       SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
-      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult,customer_profile_result AS profileResult,portal_result AS portalResult,payment_integration_result AS paymentIntegrationResult,merchant_verification_result AS merchantVerificationResult FROM multimodal_operations
+      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult,customer_profile_result AS profileResult,portal_result AS portalResult,payment_integration_result AS paymentIntegrationResult,merchant_verification_result AS merchantVerificationResult,carrier_result AS carrierResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
-    const domainResults = [rows[0].paymentIntegrationResult, rows[0].merchantVerificationResult, rows[0].portalResult, rows[0].profileResult, rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
+    const domainResults = [rows[0].carrierResult, rows[0].paymentIntegrationResult, rows[0].merchantVerificationResult, rows[0].portalResult, rows[0].profileResult, rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
+    if (rows[0].carrierResult !== null) return decodeCarrierReceipt(this.tenantId, operationId, { ...rows[0], enterpriseId: rows[0].enterpriseId ?? "" });
     if (rows[0].paymentIntegrationResult !== null) return decodePaymentIntegrationReceipt(this.tenantId, operationId, { ...rows[0], enterpriseId: rows[0].enterpriseId ?? "" });
     if (rows[0].merchantVerificationResult !== null) return decodeMerchantVerificationReceipt(this.tenantId, operationId, rows[0]);
     const operationsCase = decodeOperationsCaseReceipt(this.tenantId, operationId, rows[0]);

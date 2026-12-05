@@ -1,5 +1,8 @@
 /** 主体申请、审核与分步开通。复用宿主事务及当前身份；业务、原收据、平台审计一起提交。 */
 import { createHash, randomUUID } from "node:crypto";
+import { createCarrierManagement, type CarrierManagementHost } from "./carrier-management";
+import type { CarrierPermission } from "./integrations/carriers/contracts";
+import type { CarrierRepository, StoredCarrierReceipt } from "./integrations/carriers/ports";
 import type { PaymentIntegrationPermission } from "./integrations/payments/contracts";
 import type { PaymentIntegrationRepository, StoredPaymentIntegrationReceipt } from "./integrations/payments/ports";
 import type { MerchantVerificationRepository, StoredMerchantVerificationReceipt } from "./integrations/merchant-verification/ports";
@@ -125,7 +128,7 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt;
 export function isProjectPlansOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProjectPlansReceipt {
   return "projectId" in receipt && "records" in receipt;
 }
@@ -152,6 +155,7 @@ export function isWaybillOperationReceipt(receipt: StoredOperationReceipt): rece
   return "records" in receipt && WaybillReceiptSchema.shape.action.safeParse(receipt.action).success;
 }
 export interface MultimodalRepository extends EnterpriseRepository {
+  carriers: CarrierRepository;
   paymentIntegrations: PaymentIntegrationRepository;
   merchantVerifications: MerchantVerificationRepository;
   operationsCases: OperationsCaseRepository;
@@ -176,6 +180,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsReadAccess {
+  carrierPermissions: readonly CarrierPermission[];
   paymentIntegrationPermissions: readonly PaymentIntegrationPermission[];
   publishingPermissions: readonly PublishingPermission[];
   portalPermissions: readonly PortalPermission[];
@@ -200,6 +205,9 @@ export interface MultimodalExecution {
 }
 
 export class MultimodalService {
+  private readonly carrierManagement?: ReturnType<typeof createCarrierManagement>;
+  get carriers() { if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运商身份来源未装配"); return this.carrierManagement.service; }
+  get carrierChoices() { if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运商对象来源未装配"); return this.carrierManagement.choices; }
   private readonly paymentManagement?: ReturnType<typeof createPaymentManagement>;
   get paymentIntegrations() { if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原支付配置参加者尚未装配"); return this.paymentManagement.payments; }
   get merchantVerifications() { if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户核验参加者尚未装配"); return this.paymentManagement.merchants; }
@@ -224,7 +232,8 @@ export class MultimodalService {
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost) {
+    this.carrierManagement = carrierHost ? createCarrierManagement(execution, carrierHost, clock) : undefined;
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -321,7 +330,13 @@ export class MultimodalService {
     Id.parse(operationId);
     return this.execution.run({ principal, permission: "operations:read", purpose: "original_receipt" }, async (store, access) => {
       const previous = await store.operationReceipt(operationId);
-      if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (!previous) return { status: "unavailable" } as const;
+      if ("actor" in previous) {
+        if (previous.actor.kind !== "operator" || previous.actor.id !== access.userId) return { status: "unavailable" } as const;
+        if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运商结果来源未装配");
+        return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
+      }
+      if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
       if ("bindingId" in previous || "verificationReference" in previous) {
         if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户结果读取参加者尚未装配");
         return { status: "recorded", receipt: await this.paymentManagement.receiptIn({ store, access, principal }, previous) } as const;
