@@ -75,4 +75,12 @@ export class MysqlCrmAgentGoals {
     return rows.map(row => CrmAgentGoalVersionSummarySchema.parse({ ...row, revision: Number(row.revision), at: row.at.toISOString(),
       planVersion: row.planVersion === null ? null : Number(row.planVersion) }));
   }
+  async version(id: string, revision: number) {
+    const [row] = await this.tx.$queryRaw<Array<{ value: unknown; at: Date }>>`SELECT value,recorded_at AS at FROM crm_agent_goal_versions
+      WHERE tenant_id=${this.tenantId} AND goal_id=${id} AND revision=${revision}`;
+    if (!row) throw new CrmError("not_found", "原目标版本不存在"); const value = this.checked(row.value);
+    if (value.id !== id || value.revision !== revision || value.updatedAt !== row.at.toISOString())
+      throw new CrmError("state_conflict", "原目标版本与记录时点不一致");
+    return value;
+  }
 }

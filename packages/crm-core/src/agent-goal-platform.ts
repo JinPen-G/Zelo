@@ -10,7 +10,7 @@ import { CRM_DATA_READABLE, CrmError } from "./contracts";
 export function createCrmAgentGoalAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>;
 }) {
-  return { async human(tx: Tx, principal: CorePrincipal, action: "read" | "manage", purpose: "business" | "original_receipt" = "business",
+  return { async human(tx: Tx, principal: CorePrincipal, action: "read" | "manage" | "run", purpose: "business" | "original_receipt" = "business",
     minimumDataVersion = "0.12.0") {
     if (principal.audience !== "operator") throw new CrmError("denied", "CRM目标仅接受当前运营会话");
     const signed = await input.principals.lock(tx, principal, principal.tenantId);
@@ -18,7 +18,7 @@ export function createCrmAgentGoalAuthority<Tx extends PlatformCoreTransaction>(
     const observe = async () => {
       const user = await signed.revalidate();
       if (user.isSaasAdmin || !["own", "all"].includes(user.dataScope) || !hasEffectivePermission(user.permissions, "crm:agent:read")
-        || action === "manage" && !user.permissions.includes("crm:agent:manage")) throw new CrmError("denied", "当前目标读写资格不可用");
+        || action !== "read" && !user.permissions.includes("crm:agent:" + action)) throw new CrmError("denied", "当前目标读写或研究任务资格不可用");
       await input.access.requireMember(tx, user, "crm");
       if (purpose === "business") await input.access.requireBusinessAdmission(tx, "crm");
       const binding = await input.access.binding(tx, { coreId: "crm", tenantId: principal.tenantId });

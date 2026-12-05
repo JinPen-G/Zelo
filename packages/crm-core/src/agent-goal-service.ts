@@ -11,6 +11,7 @@ import { MysqlCrmAgentGoals } from "./agent-goal-mysql";
 import type { createCrmAgentGoalAuthority } from "./agent-goal-platform";
 import type { CrmAiResearchReader } from "./ai-research-mysql";
 import type { createCrmAgentGoalBoundary } from "./agent-goal-boundary";
+import { CrmAgentResearchTaskRequestSchema } from "./agent-task-contracts";
 import { CRM_AI_RESEARCH_TOOL_VERSION } from "./ai-research-contracts";
 import { CrmAgentGoalDefinitionSchema, CrmAgentGoalSchema, CrmAgentGoalReadSchema, CrmAgentGoalReceiptSchema, CrmAgentGoalReceiptLookupSchema,
   CrmAgentGoalPageSchema, CrmAgentGoalQuerySchema, CrmAgentGoalHistoryQuerySchema, CrmAgentGoalHistorySchema, CreateCrmAgentGoalSchema,
@@ -258,4 +259,26 @@ export class CrmAgentGoalService<Tx extends PlatformCoreTransaction> {
   receipt(who: CorePrincipal, id: string) { CrmIdSchema.parse(id); return this.run(who, "read", "original_receipt", async (_tx, store) => {
     const receipt = await store.original(id); return CrmAgentGoalReceiptLookupSchema.parse(receipt ? { status: "recorded", receipt } : { status: "unavailable" });
   }); }
+  /** 原公共Task创建/收据参加者在其自己的事务中使用；不另开事务、不创建Task、不释放目标正文。 */
+  async researchTaskSourceOn(tx: Tx, who: CorePrincipal, raw: unknown, purpose: "business" | "original_receipt") {
+    if (!tx || "$transaction" in tx) throw new CrmError("denied", "研究Task来源须在当前原事务中核定");
+    const request = CrmAgentResearchTaskRequestSchema.parse(raw);
+    const lease = await this.input.authority.human(tx, who, purpose === "business" ? "run" : "read", purpose, "0.14.0");
+    await new MysqlCrmRepository(tx, who.tenantId, async () => { throw new CrmError("denied", "研究Task来源不能更改配置"); }).lockSettings();
+    const store = new MysqlCrmAgentGoals(tx, who.tenantId, who.subjectId), current = await store.read(request.goalId);
+    if (!current) throw new CrmError("not_found", "原研究目标不在本人范围");
+    const original = await store.version(request.goalId, request.expectedRevision);
+    if (!original.plan || original.plan.version !== request.expectedPlanVersion) throw new CrmError("revision_conflict", "原研究计划版本不吻合");
+    this.definition(original.definition); this.plans(original.definition, original.plan.steps);
+    if (purpose === "business") {
+      this.revision(current, request.expectedRevision);
+      if (requestFingerprint(current) !== requestFingerprint(original) || this.missing(current).length
+        || current.definition.boundary?.scope.kind !== "selected" || current.definition.limits.outboundMessages !== 0
+        || current.definition.limits.sourceQueries !== 0 || !current.plan?.steps.length)
+        throw new CrmError("state_conflict", "先核定当前完整的只读研究计划；模型、发现与外发不由本入口启动");
+      await this.sources(tx, who, current.definition);
+    }
+    const inputHash = requestFingerprint({ goalId: original.id, revision: original.revision, definitionHash: original.definitionHash, plan: original.plan });
+    await lease.revalidate(); return { ...request, inputHash };
+  }
 }
