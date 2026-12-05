@@ -2,6 +2,7 @@
  * 未授权租户在挂载查询前拒绝。 */
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { AlertTriangle, Blocks } from "lucide-react";
 import type { CoreRegisteredSummary } from "@rental-os/core-contracts";
 import { GitHubCoreDiscoveryQuerySchema, type GitHubCoreDiscoveryPage } from "@rental-os/core-contracts/github-discovery";
@@ -45,7 +46,9 @@ function Availability({ value, en }: { value?: CorePackageAvailability; en: bool
       : !value ? en ? "Deployment evidence is missing" : "缺少部署证据" : undefined} />;
 }
 
-function Catalogue({ data, busy, refresh }: { data: CorePackageCatalogue; busy: boolean; refresh: () => Promise<unknown> }) {
+function Catalogue({ data, busy, blocked, refresh, onManage }: {
+  data: CorePackageCatalogue; busy: boolean; blocked: boolean; refresh: () => Promise<unknown>; onManage: (coreId: string) => void;
+}) {
   const { locale } = useLocale(), en = locale === "en-US";
   const versions = data.versions.status === "observed" ? data.versions.cores : [];
   return <section className={ui.panelCard}>
@@ -72,7 +75,9 @@ function Catalogue({ data, busy, refresh }: { data: CorePackageCatalogue; busy: 
               : <DataTableStatus tone="warning">{en ? "Unverified" : "待核验"}</DataTableStatus>;
           } },
           { key: "availability", title: en ? "Availability" : "可用状态", render: (_, core) =>
-            <Availability value={versions.find(item => item.locked.manifest.id === core.id)?.availability} en={en} /> }
+            <Availability value={versions.find(item => item.locked.manifest.id === core.id)?.availability} en={en} /> },
+          { key: "actions", title: en ? "Actions" : "操作", render: (_, core) => <Button disabled={busy || blocked}
+            onClick={() => onManage(core.id)}>{en ? "Admission and access" : "准入与授权"}</Button> }
         ]}
         locale={{ emptyText: <Empty description={en ? "No Core is registered in this deployment." : "当前部署尚未注册业务 Core。"} /> }} />
     </div>
@@ -296,7 +301,7 @@ function Discovery({ api, epoch, blocked, onSelect }: {
 }
 
 function CorePackagesContent({ brandName }: { brandName: string }) {
-  const runtime = useAdminRuntime(), { locale } = useLocale(), en = locale === "en-US";
+  const runtime = useAdminRuntime(), navigate = useNavigate(), { locale } = useLocale(), en = locale === "en-US";
   const [view, setView] = useState("catalogue"), epoch = runtime.currentSessionEpoch();
   const api = useMemo(() => createCorePackagesApi(runtime), [runtime]);
   const preparation = useCorePackagePreparation(api);
@@ -309,6 +314,12 @@ function CorePackagesContent({ brandName }: { brandName: string }) {
   const showReceipt = () => { if (preparation.isCurrent() && !preparation.busy) setDialog({ target: { kind: "receipt" }, open: true }); };
   const catalogue = useQuery({ queryKey: ["core-packages", epoch, "catalogue"], queryFn: ({ signal }) => api.catalogue(signal),
     retry: false, refetchOnWindowFocus: false, meta: { liveRefresh: false } });
+  const manageCore = (coreId: string) => {
+    if (!preparation.isCurrent() || blocked || catalogue.isFetching || catalogue.error
+      || !catalogue.data?.registered.some(core => core.id === coreId)) return;
+    // 只进入原管理路由；目标页重读受权目录，导航不办理准入或租户授权。
+    navigate(`/platform/core-access?${new URLSearchParams({ core: coreId })}`);
+  };
   const refresh = async () => {
     const result = await catalogue.refetch();
     if (result.isError) throw result.error;
@@ -375,7 +386,7 @@ function CorePackagesContent({ brandName }: { brandName: string }) {
           onRetry={refresh}>
           {catalogue.data && (view === "versions" ? <Versions data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} blocked={blocked}
             onPrepare={(name, update) => showPreparation({ kind: "reference", name, update })} />
-            : <Catalogue data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} />)}
+            : <Catalogue data={catalogue.data} busy={catalogue.isFetching} blocked={blocked} refresh={refresh} onManage={manageCore} />)}
         </QueryState>}
       </ContentTransition>
     </div>

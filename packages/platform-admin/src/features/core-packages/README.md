@@ -24,6 +24,8 @@
 
 授权和分配使用同一[管理面板](../../core/CoreAccessPanel.tsx)。应答不明时选择“核对原结果”，沿原发行引用、候选摘要或管理操作读取原收据。
 
+“当前目录”的“准入与授权”将已注册 Core 带入原 `/platform/core-access`，目标页重新读取当前受权目录。尚未创建业务租户时，也可选择 Core 核对部署准入、停止／恢复新工作及移除预检；租户授权仍须另选真实租户。该导航不部署候选、不修改准入或自动开通租户，包可用性与部署准入分别核对。
+
 页面必须接收宿主提供的 `brandName: string`，沿用当前 AdminRuntime 和 QueryClient。原后台从现有租户/用户品牌解析传入，公共宿主从 `options.brandName` 传入。
 
 页面从正式 `@rental-os/platform-core-host/core-package-ports` 消费同源路径和投影类型，搜索校验复用 `@rental-os/core-contracts/github-discovery`。宿主须提供这些正式子出口并将页面接入原 SaaS 路由/菜单，HTTP 接入见[服务端模块](../../../../platform-core-host/src/core-packages/README.md)。
