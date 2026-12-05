@@ -5,8 +5,10 @@ import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/mul
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
+import { createCustomerProfileAccess, createCustomerProfileContribution } from "./profile";
 
 export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientAccessPort {
+  const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
   const { settlements, benefits, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
@@ -39,6 +41,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     "transport-booking-request": booking(bookings.request, ["request-booking"])
   };
   return { async authorize(request, lifetime) {
+    if (profileRoutes.has(request.routeId)) return profile.authorize(request, lifetime);
     lifetime.assertCurrent();
     const active = session.getSnapshot(), policy = policies[request.routeId];
     if (request.coreId !== "multimodal" || !policy || request.scope.principal.audience !== "client"

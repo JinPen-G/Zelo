@@ -2,6 +2,7 @@
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, EnterpriseMemberSchema, MultimodalError, type Enterprise, type EnterpriseMember, type EnterpriseQuery } from "./contracts";
 import { MysqlDirectoryRepository } from "./directory-mysql";
+import { decodeProfileReceipt, MysqlCustomerProfileRepository } from "./customer-profile/mysql";
 import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema } from "./directory-contracts";
 import type { EnterpriseAccess, MultimodalAccess, MultimodalExecution, MultimodalRepository, ExecutionRequest, StoredReceipt, StoredOperationReceipt } from "./service";
 import { MysqlBillingRepository } from "./billing/mysql";
@@ -43,6 +44,7 @@ const decode = (row: EnterpriseRow): Enterprise => EnterpriseSchema.parse({ ...r
   createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), reviewedAt: row.reviewedAt?.toISOString() ?? null });
 
 class MysqlEnterpriseRepository implements MultimodalRepository {
+  readonly customerProfile: MysqlCustomerProfileRepository;
   readonly settlements: MysqlSettlementRepository;
   readonly invoices: MysqlInvoiceRepository;
   readonly reporting: MysqlReportingRepository;
@@ -60,6 +62,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>) {
+    this.customerProfile = new MysqlCustomerProfileRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.settlements = new MysqlSettlementRepository(tx, tenantId, writable);
     this.invoices = new MysqlInvoiceRepository(tx, tenantId, writable);
     this.reporting = new MysqlReportingRepository(tx, tenantId, writable);
@@ -156,19 +159,20 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && ("record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && ("profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown }>>`
       SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
-      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult FROM multimodal_operations
+      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult,customer_profile_result AS profileResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
-    const domainResults = [rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
+    const domainResults = [rows[0].profileResult, rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
+    if (rows[0].profileResult !== null) return decodeProfileReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].containerResult !== null) return decodeContainerReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].handoverResult !== null) return decodeHandoversReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].waybillResult !== null) return decodeWaybillReceipt(this.tenantId, operationId, rows[0]);

@@ -10,13 +10,15 @@ import { transportClientRoutes } from "./transport";
 import { bookingClientRoutes } from "./transport/bookings";
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
+import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
-export function createMultimodalCustomerContribution(http: OrdersClientRequest, files?: InvoiceClientFiles): ClientContribution {
+export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientContribution {
   const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http);
   const financeRoutes = createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, business.invoices)
     .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: [
+    ...createCustomerProfileContribution(http, session).routes,
     ...transportClientRoutes({ ...orders, order: orderWithTracking(orders.order) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), business.financeHub, ...financeRoutes
   ] };
 }

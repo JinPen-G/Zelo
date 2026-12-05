@@ -17,6 +17,8 @@ import { plansOpenApiSchema } from "./transport-plans/openapi";
 import { WaybillReceiptSchema } from "./waybills/contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 import { HandoversReceiptSchema } from "./handovers/contracts";
+import { ProfileReceipt } from "./customer-profile/contracts";
+import { profileOpenApiInput, profileOpenApiRefinements } from "./customer-profile/openapi";
 import { handoversOpenApiSchema } from "./handovers/openapi";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
@@ -34,13 +36,15 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
+    ...profileOpenApiRefinements(),
     [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
   ]);
   const project = (value: z.ZodTypeAny): z.ZodTypeAny => {
+    const profile = profileOpenApiInput(value); if (profile) return profile;
     if (value === BillingCalculatedLine) return BillingCalculatedLine.options[0];
     if (refinements.has(value) && value instanceof z.ZodEffects) return project(value.innerType());
     if (value instanceof z.ZodObject) return value.extend(Object.fromEntries(Object.entries(value.shape)
@@ -65,7 +69,10 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
       for (const key of Object.keys(target)) delete target[key]; Object.assign(target, line); return;
     }
     const annotation = refinements.get(value);
-    if (annotation) { Object.assign(target, annotation); return; }
+    if (annotation) {
+      if (value instanceof z.ZodEffects) annotate(value.innerType(), target);
+      Object.assign(target, annotation); return;
+    }
     if (value instanceof z.ZodOptional || value instanceof z.ZodNullable) { annotate(value.unwrap(), target); return; }
     if (value instanceof z.ZodDefault) { annotate(value._def.innerType, target); return; }
     if (value instanceof z.ZodObject) {

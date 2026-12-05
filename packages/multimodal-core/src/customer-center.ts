@@ -37,6 +37,9 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
     "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
     "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`];
   const writes = ["finance/(?:transfers|refund-drafts)", `finance/statements/${id}/(?:confirmation|dispute)`, "invoices/requests", `invoices/books/${id}/downloads`];
+  const profile = method === "get" ? ["address-books", "addresses", `addresses/${id}`, `address-operations/${id}`, "account", `account-operations/${id}`]
+    : ["addresses", "address-actions", "account"];
+  if (profile.some(suffix => new RegExp(`^/my/profile/${suffix}$`, "u").test(path))) return true;
   return (method === "get" ? reads : writes).some(suffix => new RegExp(`^${customer}/${suffix}$`, "u").test(path))
     || method === "post" && new RegExp(`^/enterprises/${id}/benefits/(?:claim|exchange)$`, "u").test(path);
 }

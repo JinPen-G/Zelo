@@ -17,12 +17,43 @@ import { createHandoversHttpHandlers } from "./handovers/http";
 import { createStationsHttpHandlers } from "./handovers/station-http";
 import { createContainersHttpHandlers } from "./handovers/containers/http";
 import { invokeFinanceHttp } from "./finance-http";
+import { createProfileHttpHandlers } from "./customer-profile/http";
 export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
     @Inject(principalToken) private readonly principal: MultimodalHttpApplication["httpPrincipals"]) {}
+  @Get(HTTP.addressCatalog.path) @Header("Cache-Control", "no-store")
+  addressCatalog() { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").addressCatalog(who)); }
+  @Get(HTTP.addresses.path) @Header("Cache-Control", "no-store")
+  addresses(@Query() query: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").addresses(who, query)); }
+  @Get(HTTP.address.path) @Header("Cache-Control", "no-store")
+  address(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").address(who, params, query)); }
+  @Post(HTTP.saveAddress.path) @HttpCode(200)
+  saveAddress(@Body() body: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").saveAddress(who, body)); }
+  @Post(HTTP.changeAddress.path) @HttpCode(200)
+  changeAddress(@Body() body: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").changeAddress(who, body)); }
+  @Get(HTTP.addressOperation.path) @Header("Cache-Control", "no-store")
+  addressOperation(@Param() params: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").addressOperation(who, params)); }
+  @Get(HTTP.selfAddressCatalog.path) @Header("Cache-Control", "no-store")
+  selfAddressCatalog() { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").addressCatalog(who)); }
+  @Get(HTTP.selfAddresses.path) @Header("Cache-Control", "no-store")
+  selfAddresses(@Query() query: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").addresses(who, query)); }
+  @Get(HTTP.selfAddress.path) @Header("Cache-Control", "no-store")
+  selfAddress(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").address(who, params, query)); }
+  @Post(HTTP.selfSaveAddress.path) @HttpCode(200)
+  selfSaveAddress(@Body() body: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").saveAddress(who, body)); }
+  @Post(HTTP.selfChangeAddress.path) @HttpCode(200)
+  selfChangeAddress(@Body() body: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").changeAddress(who, body)); }
+  @Get(HTTP.selfAddressOperation.path) @Header("Cache-Control", "no-store")
+  selfAddressOperation(@Param() params: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").addressOperation(who, params)); }
+  @Get(HTTP.selfAccount.path) @Header("Cache-Control", "no-store")
+  selfAccount() { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").account(who)); }
+  @Post(HTTP.selfSaveAccount.path) @HttpCode(200)
+  selfSaveAccount(@Body() body: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").saveAccount(who, body)); }
+  @Get(HTTP.selfAccountOperation.path) @Header("Cache-Control", "no-store")
+  selfAccountOperation(@Param() params: unknown) { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "client").accountOperation(who, params)); }
   @Get(HTTP.page.path) @Header("Cache-Control", "no-store")
   page(@Query() query: Record<string, unknown>) {
     const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;

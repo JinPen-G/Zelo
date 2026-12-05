@@ -55,6 +55,10 @@ import type { ReportingRepository } from "./reporting/ports";
 
 import { createMultimodalFinanceSources } from "./finance-sources";
 import { createMultimodalReportingSources } from "./finance-reporting-sources";
+import { MultimodalCustomerProfileService } from "./customer-profile/service";
+import type { AccountView, ProfilePermission } from "./customer-profile/contracts";
+import type { CustomerProfileRepository, StoredProfileReceipt } from "./customer-profile/ports";
+import { createMultimodalAccountSource } from "./profile-sources";
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
   /** 仅原执行器写入的当前认证主体，跨业务原事务参加者据此复权。 */
@@ -87,7 +91,7 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt;
+export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt;
 export function isContainerOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredContainerReceipt {
   return "records" in receipt && ContainerReceiptSchema.shape.action.safeParse(receipt.action).success;
 }
@@ -99,6 +103,7 @@ export function isWaybillOperationReceipt(receipt: StoredOperationReceipt): rece
   return "records" in receipt && WaybillReceiptSchema.shape.action.safeParse(receipt.action).success;
 }
 export interface MultimodalRepository extends EnterpriseRepository {
+  customerProfile: CustomerProfileRepository;
   settlements: SettlementRepository;
   invoices: InvoiceRepository;
   reporting: ReportingRepository;
@@ -116,6 +121,9 @@ export interface MultimodalRepository extends EnterpriseRepository {
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess {
+  profilePermissions: readonly ProfilePermission[];
+  /** 仅由原宿主的当前client主体锁投影，不能从请求字段或客户缓存补入。 */
+  profileAccount?: AccountView;
   settlementPermissions: readonly SettlementPermission[];
   invoicePermissions: readonly InvoicePermission[];
   reportingPermissions: readonly ReportingPermission[];
@@ -134,6 +142,7 @@ export interface MultimodalExecution {
 }
 
 export class MultimodalService {
+  readonly customerProfile: MultimodalCustomerProfileService;
   readonly settlements: MultimodalSettlementService;
   readonly invoices: MultimodalInvoiceService;
   readonly reporting: MultimodalReportingService;
@@ -149,6 +158,7 @@ export class MultimodalService {
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
   constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}) {
+    this.customerProfile = new MultimodalCustomerProfileService(execution, createMultimodalAccountSource(), undefined, clock);
     const financeSources = createMultimodalFinanceSources(() => this);
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
@@ -204,6 +214,13 @@ export class MultimodalService {
     return this.execution.run({ principal, permission: "operations:read", purpose: "original_receipt" }, async (store, access) => {
       const previous = await store.operationReceipt(operationId);
       if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if ("profile" in previous) {
+        const permission = previous.profile.kind === "address" ? "addresses:read" : "profile:read";
+        if (!access.profilePermissions.includes(permission)) throw new MultimodalError("denied", "缺少当前原资料读取权限");
+        await this.customerProfile.assertReceiptIn({ store, access, principal }, previous);
+        const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
       if (isContainerOperationReceipt(previous)) {
         await this.containers.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;

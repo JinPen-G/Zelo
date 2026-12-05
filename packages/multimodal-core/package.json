@@ -52,6 +52,9 @@
       ],
       "client-tracking": [
         "dist/handovers/containers/client.d.ts"
+      ],
+      "client-profile": [
+        "dist/customer-profile/client.d.ts"
       ]
     }
   },
@@ -116,6 +119,11 @@
     "./client-tracking": {
       "types": "./dist/handovers/containers/client.d.ts",
       "default": "./dist/handovers/containers/client.js"
+    },
+    "./client-profile": {
+      "types": "./dist/customer-profile/client.d.ts",
+      "require": "./dist/customer-profile/client.js",
+      "default": "./dist/customer-profile/client.js"
     }
   },
   "scripts": {
