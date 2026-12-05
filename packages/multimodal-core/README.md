@@ -10,6 +10,8 @@
 - [后台贡献](admin/index.tsx)通过 `@rental-os/platform-admin/core` 使用原页面、列表、表单、请求及未保存保护；主题、登录、路由和 QueryClient 由底座管理。
 - [API 宿主](../../apps/multimodal-api/README.md)和[后台宿主](../../apps/multimodal-admin/README.md)选择同一标准包、清单及部署锁。接入合同见[公共 Core 手册](../core-contracts/README.md)。
 
+现有5175同仓开发宿主的可选接线位于[协作API](../../apps/crm-api/src/multimodal-core.ts)与[协作后台](../../apps/crm-admin/README.md)。它使用同一标准包、开发部署锁及原授权链；源码启动器只有在workspace选入本Core时才编译、封包并登记相应数据计划。启动仍不执行迁移或自动授权。完成这份源码接线不代表现有demo环境已经开通。
+
 ## 身份与业务规则
 
 登记申请保存企业法定名称、信用代码、联系人和人工材料归档依据。审核未通过后，原办理人可补充资料并重新提交；旧审核结果保留在原收据，重提不会继承批准。联系人不会自动创建公共账号、客户身份或企业成员。信用代码只做格式和同租户唯一性检查；没有工商系统验证结果。

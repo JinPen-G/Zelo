@@ -34,15 +34,17 @@ import { composeCrmPlatformHost, type CrmPlatformHost } from "@rental-os/crm-cor
 import { createCrmServiceCollaboration, CrmServiceRecordedReadSchema } from "@rental-os/crm-core/collaboration";
 import { readCrmPhysicalData } from "@rental-os/crm-core/mysql";
 import { CrmHttpModule } from "@rental-os/crm-core/nest";
+import { prepareMultimodalHost, registerMultimodalHttp, type MultimodalBinding } from "./multimodal-core";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
+type AdditionalBinding = { coreId: "crm"; host: CrmPlatformHost<Tx> } | MultimodalBinding;
 type Participants = NonNullable<Parameters<typeof composeCrmPlatformHost<Tx>>[0]["timelineParticipants"]>;
 
 function selection(value: CoreDeploymentLock) {
   const lock = CoreDeploymentLockSchema.parse(value), crm = lock.cores.find(pin => pin.manifest.id === "crm"),
     rental = lock.cores.find(pin => pin.manifest.id === "rental");
-  if (!crm || !rental || lock.cores.length !== 2 || lock.dataCapabilities?.length)
-    throw new Error("当前普通协作须且仅须选择Rental与CRM固定包，不要求AI数据或模型");
+  if (!crm || !rental || lock.cores.some(pin => !["rental", "crm", "multimodal"].includes(pin.manifest.id)) || lock.dataCapabilities?.length)
+    throw new Error("普通协作须选择Rental与CRM，只可显式附加多式联运固定包，不选择AI数据或模型");
   return { lock, crm, rental };
 }
 export function composeRentalCrmCollaboration(input: { database: RentalHostCoreContext["database"];
@@ -65,7 +67,8 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
     if (!connection) throw new Error("原双Core协作尚未完成静态装配");
     return connection.timelineParticipants;
   };
-  const setup: RentalHostCoreSetup<CrmPlatformHost<Tx>> = { coreId: "crm", entry,
+  const multimodalSetup = prepareMultimodalHost(lock);
+  const setup: RentalHostCoreSetup<AdditionalBinding> = { coreId: "crm", entry,
     dataPlan: { data: fixed.manifest.data, migrationNames: fixed.manifest.data.migrations.map(m => corePrismaMigrationName("crm", m.id)),
       readPhysical: readCrmPhysicalData }, http: createCrmHttpContribution(),
     bind(context) {
@@ -73,10 +76,11 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
         confirmSource: (...args) => participants().confirmSource(...args), confirmFollowUp: (...args) => participants().confirmFollowUp(...args),
         observeSource: (...args) => participants().observeSource(...args), committed: (...args) => participants().committed(...args)
       } });
-      return { server: crm.server, binding: crm };
+      return { server: crm.server, binding: { coreId: "crm", host: crm } };
     }
   };
-  const host = composeRentalApplication<never, CrmPlatformHost<Tx>>({ ...input, lock, aiMode: "disabled", additionalCores: [setup],
+  const host = composeRentalApplication<never, AdditionalBinding>({ ...input, lock, aiMode: "disabled",
+    additionalCores: [setup, ...multimodalSetup ? [multimodalSetup.setup] : []],
     authSessionExtension: input.federation?.sessions,
     receiptCommitted: (tx, receipt) => {
       if (!source) throw new Error("原结算事件参加者尚未完成装配");
@@ -107,8 +111,11 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
         { kind: "unknown", code: "collaboration_read_unavailable", message: "协作依赖无法核定，不能判作无在途" }] }; }
     } })
   });
-  const crm = host.additionalCores.get("crm");
-  if (!crm) throw new Error("CRM缺少同宿主唯一绑定");
+  const crmBinding = host.additionalCores.get("crm");
+  if (crmBinding?.coreId !== "crm") throw new Error("CRM缺少同宿主唯一绑定");
+  const crm = crmBinding.host, multimodalBinding = host.additionalCores.get("multimodal");
+  if (multimodalSetup && multimodalBinding?.coreId !== "multimodal") throw new Error("多式联运缺少同宿主唯一绑定");
+  const multimodal = multimodalBinding?.coreId === "multimodal" ? multimodalBinding.host : undefined;
   const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
   source = createRentalServiceCompletion({ manifest: rentalPin.manifest, identities: host.rental.authSource,
     workspacePrincipals: host.rental.authSource, access: new PlatformCoreAccess(host.coreReadSources.term, host.catalogue.availability,
@@ -126,7 +133,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   if (!connection.services) throw new Error("固定双Core组合缺少显式服务事实读口");
   const federation = input.federation ? createPlatformFederation({ database: input.database, authentication: host.rental.authSource,
     auth: host.rental.auth, secrets: host.rental.secrets, ...input.federation }) : undefined;
-  return { ...host, crm, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
+  return { ...host, crm, multimodal, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
     serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority],
       operations: [...source.services.operations, ...connection.services.operations] },
       connectors: [source.services.connector, connection.services.connector] } };
@@ -141,6 +148,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
   options: { externalIntegrations?: RentalCrmExternalIntegrationsOptions;
     federation?: { publicOrigin: string; localBrowserOrigin?: string } } = {}) {
   const { lock, crm } = selection(value);
+  const multimodalSetup = prepareMultimodalHost(lock);
   const external = options.externalIntegrations;
   const federated = options.federation;
   const sessions = federated ? createFederationSessionBridge({ allowWorkspaceSessions: true }) : undefined;
@@ -179,7 +187,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
     createPolicy: createRentalHostHttpPolicy,
     openApi: (current, policy) => {
       const ordinary = createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
-        [{ manifest: crm.manifest, contribution: createCrmOpenApi() }], { commerce: Boolean(external) })));
+        [{ manifest: crm.manifest, contribution: createCrmOpenApi() }, ...multimodalSetup ? [multimodalSetup.openapi] : []], { commerce: Boolean(external) })));
       const document = federated ? createPlatformFederationOpenApi(ordinary) : ordinary;
       if (!external) return document;
       const result = createWebhooksOpenApi(createServiceIdentitiesOpenApi(document));
@@ -213,6 +221,10 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
               connectors: host.serviceIntegration.connectors, diagnostics: recorder, network: external!.network });
           } } }) : undefined;
       return [CrmHttpModule.registerFactory({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.crm }),
+      ...multimodalSetup ? [registerMultimodalHttp({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
+        if (!host.multimodal) throw new Error("多式联运HTTP缺少已核同宿主绑定");
+        return host.multimodal;
+      } })] : [],
       ...(federated ? [PlatformFederationModule.register({ imports: [assembly], provider: { provide: "crm.federation",
         inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
           if (!host.federation) throw new Error("双Core联邦登录缺少同宿主会话参加者");
