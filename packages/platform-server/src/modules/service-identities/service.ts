@@ -6,12 +6,25 @@ import { ServiceIdentityDefinitionSchema, ServiceIdentityIdSchema, ServiceOperat
   type ServiceIdentityDefinition, type ServiceOperationScope, type ServicePrincipal, type ServiceOperationTarget,
   type ServiceIdentityLease, type CoreServiceIdentityAuthority, type PlatformServiceIdentityAuthority } from "@rental-os/core-contracts/service-identities";
 import type { ServiceCredentialIssued, ServiceIdentitySummary, ServiceIdentityRevoked } from "@rental-os/platform-contracts/service-identities";
-import { hashOpaqueToken } from "../../common/password";
+import { hashOpaqueToken, hashOpaqueTokenAsync } from "../../common/password";
 import type { ServiceIdentityManagement, ServiceIdentityEntitlements } from "./authority";
 import { SERVICE_IDENTITY_POLICY, serviceAudit, serviceClock, serviceIdentityRow, serviceScopes,
   type ServiceIdentityTransaction, type ServiceIdentityDatabase, type StoredServiceCredential, type StoredServiceIdentity } from "./store";
 
 const credentialPattern = /^zsi1\.([0-9a-f-]{36})\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$(?![\s\S])/;
+const preparedCredentialBrand: unique symbol = Symbol("prepared-service-credential");
+/** 仅证明本实例完成令牌派生；不是当前授权，不能从HTTP字段或序列化值构造。 */
+export type PreparedServiceCredential = Readonly<{ [preparedCredentialBrand]: true }>;
+interface CredentialDigest { id: string; credentialId: string; hash: string }
+interface CredentialIssue extends CredentialDigest { token: string }
+function parseCredential(authorization: string) {
+  if (typeof authorization !== "string" || authorization.length !== 129) throw new UnauthorizedException("服务凭据无效");
+  const token = /^Bearer (\S+)$(?![\s\S])/i.exec(authorization)?.[1] ?? "", parsed = credentialPattern.exec(token);
+  if (!parsed) throw new UnauthorizedException("服务凭据无效");
+  const [, id, credentialId] = parsed;
+  ServiceIdentityIdSchema.parse(id); ServiceIdentityIdSchema.parse(credentialId);
+  return { token, id, credentialId };
+}
 function sameHash(a: string, b: string): boolean {
   const left = Buffer.from(a), right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
@@ -32,6 +45,7 @@ function assertLive(row: StoredServiceIdentity, now: Date) {
 export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction = ServiceIdentityTransaction> {
   private readonly cores: ReadonlyMap<string, CoreServiceIdentityAuthority<Tx>>;
   private readonly platform: ReadonlyMap<string, PlatformServiceIdentityAuthority<Tx>>;
+  private readonly preparedCredentials = new WeakMap<PreparedServiceCredential, CredentialDigest>();
   constructor(private readonly database: ServiceIdentityDatabase<Tx>, private readonly management: ServiceIdentityManagement<Tx>,
     cores: readonly CoreServiceIdentityAuthority<Tx>[], private readonly entitlements?: ServiceIdentityEntitlements<Tx>,
     platform: readonly PlatformServiceIdentityAuthority<Tx>[] = []) {
@@ -104,14 +118,20 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
       credentials: credentials.map(value => ({ id: value.id, createdAt: value.createdAt.toISOString(), expiresAt: value.expiresAt.toISOString(),
         revokedAt: value.revokedAt?.toISOString() ?? null, lastUsedAt: value.lastUsedAt?.toISOString() ?? null })) };
   }
-  private async issue(tx: Tx, row: StoredServiceIdentity, expiresAt: Date) {
-    const id = randomUUID(), token = `zsi1.${row.id}.${id}.${randomBytes(32).toString("base64url")}`, hash = hashOpaqueToken(token);
+  private async prepareIssue(id: string): Promise<CredentialIssue> {
+    const credentialId = randomUUID(), token = `zsi1.${id}.${credentialId}.${randomBytes(32).toString("base64url")}`;
+    return { id, credentialId, token, hash: await hashOpaqueTokenAsync(token) };
+  }
+  private async issue(tx: Tx, row: StoredServiceIdentity, expiresAt: Date, prepared: CredentialIssue) {
+    if (row.id !== prepared.id) throw new Error("service_credential_identity_mismatch");
+    const { credentialId: id, token, hash } = prepared;
     await tx.$executeRaw`INSERT INTO service_identity_credentials (id,tenantId,serviceId,tokenHash,expiresAt,createdAt)
       VALUES (${id},${row.tenantId},${row.id},${hash},${expiresAt},UTC_TIMESTAMP(3))`;
     return { id, token, expiresAt: expiresAt.toISOString(), display: "once" as const };
   }
   async create(input: unknown): Promise<ServiceCredentialIssued<ServiceOperationScope>> {
     const definition = ServiceIdentityDefinitionSchema.parse(input);
+    const id = randomUUID(), prepared = await this.prepareIssue(id);
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const now = await serviceClock(tx), expiresAt = expiry(definition.expiresAt, now);
       await this.validate(tx, user.tenantId, user.id, definition);
@@ -119,12 +139,12 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
         SELECT COUNT(*) AS count FROM service_identities WHERE tenantId=${user.tenantId} AND revokedAt IS NULL AND expiresAt>${now}`;
       const count = Number(counts[0].count);
       if (count >= SERVICE_IDENTITY_POLICY.maxPerTenant) throw new ConflictException("服务身份已达到宿主有界容量");
-      const id = randomUUID(), scopes = JSON.stringify(definition.scopes);
+      const scopes = JSON.stringify(definition.scopes);
       await tx.$executeRaw`INSERT INTO service_identities
         (id,tenantId,name,ownerUserId,revision,scopes,expiresAt,createdAt,updatedAt)
         VALUES (${id},${user.tenantId},${definition.name},${definition.ownerUserId},1,${scopes},${expiresAt},${now},${now})`;
       await this.entitlement().synchronize(tx, { tenantId: user.tenantId, serviceId: id, active: true });
-      const row = await serviceIdentityRow(tx, user.tenantId, id), credential = await this.issue(tx, row, expiresAt);
+      const row = await serviceIdentityRow(tx, user.tenantId, id), credential = await this.issue(tx, row, expiresAt, prepared);
       await serviceAudit(tx, user.tenantId, user.id, "service_identity.created", id, { credentialId: credential.id, revision: 1 });
       return { identity: await this.summary(tx, row), credential };
     }));
@@ -150,6 +170,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
   async rotate(id: string, revision: number, expires: string, overlapSeconds: number): Promise<ServiceCredentialIssued<ServiceOperationScope>> {
     id = ServiceIdentityIdSchema.parse(id);
     if (!Number.isInteger(overlapSeconds) || overlapSeconds < 0 || overlapSeconds > 600) throw new ConflictException("轮换过渡窗口最多10分钟");
+    const prepared = await this.prepareIssue(id);
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const row = await serviceIdentityRow(tx, user.tenantId, id), now = await serviceClock(tx);
       assertRevision(row, revision); assertLive(row, now);
@@ -167,7 +188,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
         else await tx.$executeRaw`UPDATE service_identity_credentials SET revokedAt=${now} WHERE tenantId=${user.tenantId} AND id=${credential.id}`;
       }
       await tx.$executeRaw`UPDATE service_identities SET revision=revision+1,updatedAt=${now} WHERE tenantId=${user.tenantId} AND id=${id}`;
-      const current = await serviceIdentityRow(tx, user.tenantId, id), credential = await this.issue(tx, current, expiresAt);
+      const current = await serviceIdentityRow(tx, user.tenantId, id), credential = await this.issue(tx, current, expiresAt, prepared);
       await serviceAudit(tx, user.tenantId, user.id, "service_identity.rotated", id, { credentialId: credential.id, revision: current.revision, overlapSeconds });
       return { identity: await this.summary(tx, current), credential };
     }));
@@ -188,6 +209,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
   }
   async restore(id: string, revision: number, expires: string): Promise<ServiceCredentialIssued<ServiceOperationScope>> {
     id = ServiceIdentityIdSchema.parse(id);
+    const prepared = await this.prepareIssue(id);
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const row = await serviceIdentityRow(tx, user.tenantId, id), now = await serviceClock(tx);
       assertRevision(row, revision);
@@ -199,7 +221,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
         WHERE tenantId=${user.tenantId} AND id=${id}`;
       await this.entitlement().synchronize(tx, { tenantId: user.tenantId, serviceId: id, active: true });
       await tx.$executeRaw`UPDATE service_identity_credentials SET revokedAt=${now} WHERE tenantId=${user.tenantId} AND serviceId=${id} AND revokedAt IS NULL`;
-      const current = await serviceIdentityRow(tx, user.tenantId, id), credential = await this.issue(tx, current, expiresAt);
+      const current = await serviceIdentityRow(tx, user.tenantId, id), credential = await this.issue(tx, current, expiresAt, prepared);
       await serviceAudit(tx, user.tenantId, user.id, "service_identity.restored", id, { revision: current.revision, credentialId: credential.id });
       return { identity: await this.summary(tx, current), credential };
     }));
@@ -237,23 +259,39 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     })));
   }
 
+  async prepareCredential(authorization: string): Promise<PreparedServiceCredential> {
+    const { token, id, credentialId } = parseCredential(authorization), hash = await hashOpaqueTokenAsync(token);
+    const prepared = Object.freeze({ [preparedCredentialBrand]: true as const });
+    this.preparedCredentials.set(prepared, { id, credentialId, hash });
+    return prepared;
+  }
+  async withPreparedCredential<T>(tx: Tx, prepared: PreparedServiceCredential, tenantId: string, target: ServiceOperationTarget,
+    work: (lease: ServiceIdentityLease) => Promise<T>): Promise<T> {
+    const digest = this.preparedCredentials.get(prepared);
+    if (!digest) throw new UnauthorizedException("服务凭据准备结果无效");
+    return this.withCredentialDigest(tx, digest, tenantId, target, work);
+  }
+  /** 保留旧宿主端口。新宿主应在开启事务前prepareCredential，事务内withPreparedCredential。 */
   async withCredential<T>(tx: Tx, authorization: string, tenantId: string, target: ServiceOperationTarget,
+    work: (lease: ServiceIdentityLease) => Promise<T>): Promise<T> {
+    if (!tx || "$transaction" in tx) throw new Error("service_requires_original_transaction");
+    const { token, id, credentialId } = parseCredential(authorization);
+    return this.withCredentialDigest(tx, { id, credentialId, hash: hashOpaqueToken(token) }, tenantId, target, work);
+  }
+  private async withCredentialDigest<T>(tx: Tx, digest: CredentialDigest, tenantId: string, target: ServiceOperationTarget,
     work: (lease: ServiceIdentityLease) => Promise<T>): Promise<T> {
     // 此端口只接受原事务。重复 Authorization 头须由 HTTP 入口拒绝，不能挑一个解释。
     if (!tx || "$transaction" in tx) throw new Error("service_requires_original_transaction");
     if (!["business", "original_receipt"].includes(target.purpose)) throw new ForbiddenException("服务操作用途无效");
     target = structuredClone(target);
-    const match = /^Bearer (\S+)$(?![\s\S])/i.exec(authorization), token = match?.[1] ?? "", parsed = credentialPattern.exec(token);
-    if (!parsed) throw new UnauthorizedException("服务凭据无效");
-    const [, id, credentialId] = parsed;
-    ServiceIdentityIdSchema.parse(id); ServiceIdentityIdSchema.parse(credentialId);
+    const { id, credentialId, hash } = digest;
     const tenants = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
     if (tenants.length !== 1 || tenants[0].status.toLowerCase() !== "active") throw new UnauthorizedException("服务租户不可用");
     const row = await serviceIdentityRow(tx, tenantId, id), now = await serviceClock(tx); assertLive(row, now);
     const credentials = await tx.$queryRaw<StoredServiceCredential[]>`SELECT * FROM service_identity_credentials
       WHERE tenantId=${tenantId} AND serviceId=${id} AND id=${credentialId} FOR UPDATE`;
     const credential = credentials[0];
-    if (!credential || credential.revokedAt || credential.expiresAt <= now || !sameHash(hashOpaqueToken(token), credential.tokenHash))
+    if (!credential || credential.revokedAt || credential.expiresAt <= now || !sameHash(hash, credential.tokenHash))
       throw new UnauthorizedException("服务凭据已失效");
     const principal: ServicePrincipal = Object.freeze({ kind: "service", audience: "service", tenantId, serviceId: id,
       credentialId, authentication: { kind: "credential" as const, id: credentialId }, ownerUserId: row.ownerUserId, revision: row.revision,
