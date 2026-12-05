@@ -1,0 +1,85 @@
+/** 询价、审核、签署和独立服务动作共用原详情布局；确认、错误、加载、未保存保护和原结果恢复沿公共组件。 */
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
+import { InquiryView, OrderDocumentSchema, OrderRecordKind, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
+import { DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, stateLabels, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+
+type Values = Record<string, unknown>;
+export function OrderDetailPage() {
+  const { params } = useOrdersNavigation(); return <OrderDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />;
+}
+function OrderDetail() {
+  const { params, can, navigate } = useOrdersNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest();
+  const [form] = Form.useForm<Values>(), [action, setAction] = useState<string>(), operation = useOrderOperation(recordId, enterpriseId);
+  const query = useQuery({ queryKey: [...queryKey, "orders-detail", enterpriseId, kind, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    OrderRecordKind.parse(kind); const document = OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/${kind}/${recordId}`, { signal }));
+    if (document.kind !== kind || document.value.id !== recordId || !("enterpriseId" in document.value) || document.value.enterpriseId !== enterpriseId) throw new Error("原对象归属不符"); return document;
+  } });
+  const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, recordId], enabled: kind === "inquiry", queryFn: async ({ signal }) => InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${recordId}`, { signal })) });
+  const document = query.data, value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
+  const unavailable = !document || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
+  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action, onSave: async values => {
+    if (!document || !action || unavailable) throw new Error("请选择当前可办理动作");
+    const base = { operationId: crypto.randomUUID(), expectedRevision: document.value.revision, evidence: values.evidence };
+    if (action === "receive") return operation.execute(`/enterprises/${enterpriseId}/inquiries/${recordId}/receive`, ReceiveInquiry.parse({ ...base, customerId: values.customerId }));
+    if (action === "submit") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/submit`, SubmitQuote.parse({ ...base, couponIds: values.couponIds ?? [] }));
+    if (action === "approve" || action === "reject") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/review`, ReviewQuote.parse({ ...base, decision: action === "approve" ? "approve" : "reject" }));
+    if (action === "signature") return operation.execute(`/orders/${recordId}/signatures`, RegisterSignature.parse({ ...base, party: values.party, signedBy: values.signedBy, signedAt: values.signedAt, method: values.method }));
+    if (action === "delivery" && document.kind === "order" && document.value.payload.kind === "service") {
+      const lines = (values.lines as Array<{ lineId: string; quantity: string }>).map(line => ({ ...line, unit: document.value.allocations.find(value => value.lineId === line.lineId)?.unit }));
+      return operation.execute(`/enterprises/${enterpriseId}/service-orders/${recordId}/deliveries`, SubmitServiceDelivery.parse({ ...base, lines, performedAt: values.performedAt,
+        providedBy: values.providedBy, externalReference: values.externalReference || null }));
+    }
+    throw new Error("动作与原对象不符");
+  } });
+  const available: Record<string, string> = {};
+  if (can("orders:manage")) {
+    if (document?.kind === "inquiry" && document.value.state === "invited" && !document.value.customerPartyId) available.receive = "关联原客户并受理询价";
+    if (document?.kind === "quote" && document.value.state === "draft") available.submit = "提交报价审核";
+    if (document?.kind === "order" && document.value.state === "customer_confirmed") {
+      if (document.value.signatures.length < 2) available.signature = "登记真实合同签署";
+      if (document.value.kind === "service") available.delivery = "提交独立服务回执";
+    }
+  }
+  if (can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "企业订单", slot: "navigation", to: destination("orders-enterprise", { enterpriseId, kind }) }];
+  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
+  else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
+  else {
+    if (document?.kind === "quote" && document.value.state !== "accepted") actions.push({ id: "edit", kind: "navigate", label: document.value.state === "draft" ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
+      to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: document.value.state === "draft" ? "edit" : "successor" }) });
+    if (document?.kind === "inquiry" && document.value.customerPartyId) actions.push({ id: "quote", kind: "navigate", label: "创建首个报价", permissions: permit("orders:manage"),
+      to: destination("orders-quote-edit", { enterpriseId, inquiryId: recordId, quoteId: "new", mode: "new" }) });
+    if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], emphasis: "primary", pending: editor.busy || operation.busy, disabled: unavailable,
+      permissions: permit(permission), confirmation: `确认${available[action]}？请核对原对象、版本和真实办理依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
+  }
+  const disabled = unavailable || editor.busy;
+  return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+    <RecordDetailLayout title="询价与合同办理" status={value && (stateLabels[value.state] ?? value.state)} onBack={() => navigate("orders-enterprise", { enterpriseId, kind })}
+      header={<CorePage<Values> title="询价与合同办理" actions={actions}>{null}</CorePage>}>
+      <OrderOperationFeedback operation={operation} error={editor.error} />
+      <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
+      {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>{inquiry.data && <DemandFacts payload={inquiry.data.payload} />}</QueryState>}
+      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理">
+        <Select aria-label="选择办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
+        {action && <>{noteField(["evidence"], "办理依据", disabled)}
+          {action === "receive" && <Form.Item name="customerId" label="本企业原客户档案" rules={[{ required: true }]}><OrderChoice kind="customer" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>}
+          {action === "submit" && document?.kind === "quote" && <Form.Item name="couponIds" label="采用客户原优惠券" extra="不用优惠可留空；提交审核时在原事务核对并占用。"><OrderChoice kind="coupon" multiple enterpriseId={enterpriseId}
+            customerId={document.value.customerId} userId={document.value.customerUserId} disabled={disabled} /></Form.Item>}
+          {action === "signature" && <><Form.Item name="party" label="签署方" rules={[{ required: true }]}><Select disabled={disabled} options={options({ customer: "客户", enterprise: "签约企业" })} /></Form.Item>
+            {textField(["signedBy"], "真实签署人", 160, disabled)}{dateField(["signedAt"], "真实签署时间", disabled)}
+            <Form.Item name="method" label="凭证方式" rules={[{ required: true }]}><Select disabled={disabled} options={options({ paper: "纸签凭证", external_electronic: "外部系统真实签署凭证" })} /></Form.Item>
+            <Alert type="info" title="电子签章接口未接入" description="此动作仅登记已有真实签署依据，不自动完成电子签署。" /></>}
+          {action === "delivery" && document?.kind === "order" && document.value.payload.kind === "service" && <>{dateField(["performedAt"], "实际服务完成时间", disabled)}
+            {textField(["providedBy"], "实际服务提供人", 160, disabled)}{textField(["externalReference"], "外部完成凭证号", 160, disabled, false)}
+            <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <ListSection key={field.key} title={`服务完成量 ${field.name + 1}`}>
+              <Form.Item name={[field.name, "lineId"]} label="合同服务" rules={[{ required: true }]}><Select disabled={disabled} options={document.value.payload.kind === "service" ? document.value.payload.services.map(line => ({ value: line.lineId, label: `${line.title} · ${line.unit}` })) : []} /></Form.Item>
+              {quantityField([field.name, "quantity"], "本次完成量", disabled)}<Button disabled={disabled} onClick={() => remove(field.name)}>移除此行</Button>
+            </ListSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ lineId: undefined, quantity: null })}>添加完成服务</Button></>}</Form.List></>}
+        </>}
+      </ListSection>}
+    </RecordDetailLayout>
+  </Form>;
+}

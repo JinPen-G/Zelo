@@ -1,5 +1,5 @@
 'use strict';
-/** 同仓 Rental＋CRM 开发入口。前端读当前源码；API 从当前源码构建并沿原完整包/迁移校验启动。
+/** 同仓 Rental＋CRM 及显式选入的多式联运开发入口。前端读当前源码；API 从当前源码构建并沿原完整包/迁移校验启动。
  * prepare 不连接数据库；start 不迁移、不播种、不重置账号。生成物只归本树，不是发行资产。
  */
 const fs = require('node:fs');
@@ -73,13 +73,16 @@ async function ensureClient(mode) {
     await run(['node_modules/prisma/build/index.js', 'generate', '--schema', path.join(directory, 'schema.prisma')], offline);
   return path.join(client, 'index.d.ts');
 }
+const multimodalSelected = json(path.join(root, 'package.json')).workspaces.includes('packages/multimodal-core');
 const stages = [
   ['packages/platform-contracts'], ['packages/core-contracts'], ['packages/core-host'],
   ['packages/platform-server'], ['packages/platform-core-host'], ['apps/platform-api'],
   ['packages/rental-core', 'tsconfig.contracts.json'], ['packages/shared'],
   ['packages/shared', 'tsconfig.agent-desktop.json'], ['packages/rental-legacy-ai-data'],
   ['packages/rental-core'], ['packages/rental-core', 'tsconfig.native-clients.json'],
-  ['apps/rental-api'], ['packages/crm-core'], ['apps/crm-api', 'tsconfig.rental-collaboration.json'],
+  ['apps/rental-api'], ['packages/crm-core'],
+  ...multimodalSelected ? [['packages/platform-client-contracts'], ['packages/multimodal-core']] : [],
+  ['apps/crm-api', 'tsconfig.rental-collaboration.json'],
 ];
 async function build() {
   dependencies();
@@ -120,19 +123,24 @@ function preparePackages() {
   const rental = createRentalManifest({ source, assets: [...files.keys()].filter(name => !['README.md', 'LICENSE'].includes(name)),
     contributions: { openapi: 'dist/http-openapi-portable.json' } });
   const crm = createCrmManifest(source);
-  for (const [directory, manifest] of [[rentalRoot, rental], [crmRoot, crm]]) {
+  const multimodalRoot = path.join(root, 'packages/multimodal-core');
+  const multimodal = multimodalSelected ? require('../packages/multimodal-core/dist/manifest.js').createMultimodalManifest(source) : undefined;
+  const additional = [{ directory: crmRoot, manifest: crm, openapi: createCrmOpenApi() },
+    ...multimodal ? [{ directory: multimodalRoot, manifest: multimodal,
+      openapi: require('../packages/multimodal-core/dist/openapi.js').createMultimodalOpenApi() }] : []];
+  for (const item of additional) generated(path.join(item.directory, 'openapi.json'), item.openapi);
+  for (const [directory, manifest] of [[rentalRoot, rental], ...additional.map(item => [item.directory, item.manifest])]) {
     generated(path.join(directory, 'core.manifest.json'), manifest);
     write(path.join(directory, 'CORE_GUIDE.md'), renderCoreGuide(manifest, guide, source));
     // Every declared file is still required by the normal package reader.
     for (const file of corePackageFiles(manifest)) if (!fs.existsSync(path.join(directory, file)) && file !== 'openapi.json')
       throw Error('同仓构建缺少正式包文件：' + file);
   }
-  generated(path.join(crmRoot, 'openapi.json'), createCrmOpenApi());
   const publicPlan = createPublicPlatformDataPlan();
   const versions = { platform: json(path.join(root, 'package.json')).version, contract: api.CORE_CONTRACT_VERSION,
     node: process.versions.node, capabilities: {} };
   const packedRental = packCoreDirectory(rentalRoot, versions, rentalHostLegacyApiRoutes());
-  const packedCrm = packCoreDirectory(crmRoot, versions);
+  const packedAdditional = additional.map(item => ({ ...item, packed: packCoreDirectory(item.directory, versions) }));
   const read = directory => readCorePackageFiles(directory, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
   const platformInputs = walk(path.join(root, 'apps/platform-api/prisma'));
   const platformDigest = hash([...platformInputs].sort(([a], [b]) => a.localeCompare(b)).map(([name, bytes]) => name + '\0' + hash(bytes)).join('\n'));
@@ -141,7 +149,7 @@ function preparePackages() {
     coreFiles: read(rentalRoot), publicSchema: fs.readFileSync(path.join(root, 'apps/platform-api/prisma/schema.prisma'), 'utf8'),
     publicMigrations: publicPlan.migrationNames.map((name, index) => ({ name,
       sql: fs.readFileSync(path.join(root, 'apps/platform-api', publicPlan.data.migrations[index].file)) })),
-    additionalCores: [{ pin: { manifest: crm, sha256: packedCrm.sha256 }, files: read(crmRoot) }] });
+    additionalCores: packedAdditional.map(item => ({ pin: { manifest: item.manifest, sha256: item.packed.sha256 }, files: read(item.directory) })) });
   if (fs.existsSync(path.join(target, 'migrations'))) {
     for (const name of walk(path.join(target, 'migrations')).keys())
       if (!prepared.files.has('migrations/' + name)) throw Error('开发迁移目录含当前计划以外材料，拒绝继续：' + name);
@@ -163,10 +171,10 @@ function preparePackages() {
     sourceFiles.set(file, hash(fs.readFileSync(path.join(root, file))));
   const sourceSha256 = hash([...sourceFiles].sort(([a], [b]) => a.localeCompare(b)).map(([file, sha]) => file + '\0' + sha).join('\n'));
   const receipt = { format: 'zelo-source-development-1', sourceRoot: root, baseCommit: commit, release: false, sourceSha256,
-    lock: path.join(target, 'core.deployment.lock.json'), cores: [rental, crm].map(m => ({ id: m.id, version: m.version,
+    lock: path.join(target, 'core.deployment.lock.json'), cores: [rental, ...additional.map(item => item.manifest)].map(m => ({ id: m.id, version: m.version,
       dataVersion: m.data.version, migrations: m.data.migrations.length })),
     platform: versions.platform, generatedAt: new Date().toISOString(),
-    packageSha256: { rental: packedRental.sha256, crm: packedCrm.sha256 } };
+    packageSha256: { rental: packedRental.sha256, ...Object.fromEntries(packedAdditional.map(item => [item.manifest.id, item.packed.sha256])) } };
   generated(receiptFile, receipt);
   console.log(JSON.stringify(receipt));
   return receipt;
@@ -223,7 +231,8 @@ async function develop(command) {
     const inputs = [...new Set(stages.map(([directory]) => directory))].flatMap(directory => [
       path.join(directory, 'src'), path.join(directory, 'package.json'),
       ...fs.readdirSync(path.join(root, directory)).filter(name => /^tsconfig.*\.json$/.test(name)).map(name => path.join(directory, name))]);
-    inputs.push('packages/crm-core/migrations', 'packages/rental-core/prisma', 'apps/platform-api/prisma');
+    inputs.push('packages/crm-core/migrations', 'packages/rental-core/prisma', 'apps/platform-api/prisma',
+      ...multimodalSelected ? ['packages/multimodal-core/migrations'] : []);
     const signature = () => hash(inputs.map(input => {
       const source = path.join(root, input);
       if (!fs.existsSync(source)) return input + '\0missing';

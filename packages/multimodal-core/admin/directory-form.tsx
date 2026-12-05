@@ -1,0 +1,137 @@
+/** 目录表单沿原Form/SaveButton/未保存保护及操作恢复；字段只准备输入，不在浏览器判定资格或开户成功。 */
+import { useEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import dayjs, { type Dayjs } from "dayjs";
+import { Alert, CorePage, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
+import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
+import { EnterpriseSchema } from "@rental-os/multimodal-core/contracts";
+import { useEnterpriseOperation, enterpriseOperationFailure } from "./operations";
+import { destination, permit, options, scopeLabels, memberLabels, qualificationLabels, useDirectoryNavigation } from "./directory-shared";
+export const directoryForms = {
+  "party-edit": { title: "客户与承运商资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
+  "party-state": { title: "主体状态管理", read: "parties:read", write: "parties:manage", route: "decideParty" },
+  "carrier-link": { title: "核验入驻关联", read: "parties:read", write: "parties:manage", route: "linkCarrier" },
+  "qualification-edit": { title: "资格凭证资料", read: "qualifications:read", write: "qualifications:manage", route: "saveQualification" },
+  "qualification-review": { title: "资格人工核验", read: "qualifications:read", write: "qualifications:manage", route: "verifyQualification" },
+  "account-edit": { title: "收付款账户资料", read: "accounts:read", write: "accounts:manage", route: "saveAccount" },
+  "account-review": { title: "账户人工核验", read: "accounts:read", write: "accounts:manage", route: "verifyAccount" },
+  "customer-member-edit": { title: "客户成员授权", read: "customer-members:read", write: "customer-members:manage", route: "setCustomerMember" }
+} as const;
+type Values = Record<string, unknown>;
+export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms }) {
+  const { params, can } = useDirectoryNavigation(), { enterpriseId, subjectId, recordId } = params;
+  const config = directoryForms[kind], definition = HTTP[config.route], { request, queryKey } = useCoreRequest();
+  const [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), initialized = useRef(false);
+  const isNew = recordId === "new", partyForm = ["party-edit", "party-state", "carrier-link"].includes(kind);
+  const accountForm = kind.startsWith("account-"), qualificationForm = kind.startsWith("qualification-"), review = kind.endsWith("review");
+  const partyId = subjectId === "enterprise" ? null : subjectId, base = `/enterprises/${enterpriseId}`;
+  const subject = useQuery({ queryKey: [...queryKey, "form-subject", enterpriseId, subjectId, kind], queryFn: async ({ signal }) => {
+    if (partyForm || partyId === null) return EnterpriseSchema.parse(await request(base, { signal }));
+    return HTTP.party.response.parse(await request(`${base}/parties/${partyId}`, { signal }));
+  }, meta: { liveRefresh: false } });
+  const query = useQuery<Values>({ queryKey: [...queryKey, "directory-form", enterpriseId, subjectId, kind, recordId], enabled: !isNew,
+    queryFn: async ({ signal }) => {
+      if (partyForm) return HTTP.party.response.parse(await request(`${base}/parties/${recordId}`, { signal }));
+      const path = accountForm ? `${base}/accounts` : qualificationForm ? `${base}/qualifications` : `${base}/parties/${partyId}/members`;
+      const response = await request(path, { params: partyId ? { partyId } : {}, signal });
+      const rows = accountForm ? HTTP.accounts.response.parse(response) : qualificationForm ? HTTP.qualifications.response.parse(response) : HTTP.customerMembers.response.parse(response);
+      const value = rows.find(row => ("id" in row ? row.id : row.userId) === recordId);
+      if (!value) throw new Error("原记录不存在或不可见，请返回列表重新读取"); return value;
+    }, meta: { liveRefresh: false } });
+  const previous = query.data;
+  const unavailable = !subject.data || subject.isFetching || Boolean(subject.error) || !isNew && (!previous || query.isFetching || Boolean(query.error));
+  const readOnly = !can(config.write) || !review && (accountForm || qualificationForm) && !isNew && previous?.state !== "draft";
+  const save = async (values: Values) => {
+    if (unavailable || readOnly) throw new Error("请先读取当前可办理资料");
+    const payload = { ...values, expectedRevision: isNew ? 0 : previous!.revision,
+      ...(!review && (accountForm || qualificationForm || kind === "party-edit") ? { ...(isNew ? {} : { id: recordId }) } : {}),
+      ...(!review && (accountForm || qualificationForm) ? { partyId } : {}) };
+    const parsed = definition.body.parse({ ...payload, operationId: crypto.randomUUID() });
+    const { operationId: _discarded, ...body } = parsed;
+    const path = `/${definition.path.replace(":enterpriseId", encodeURIComponent(enterpriseId)).replace(":partyId", encodeURIComponent(partyForm ? recordId : partyId!)).replace(":recordId", encodeURIComponent(recordId))}`;
+    return operation.execute(path, body);
+  };
+  const editor = useCoreForm({ form, onSave: save, permissions: permit(config.write),
+    disabled: unavailable || readOnly || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) });
+  const busy = editor.busy || operation.busy, disabled = unavailable || readOnly || busy || operation.unknown || Boolean(operation.receipt) || !operation.ready;
+  const partyKind = isNew ? subjectId : previous?.kind;
+  const identityLocked = Boolean(previous?.activatedAt);
+  useEffect(() => {
+    if (initialized.current || unavailable || operation.unknown) return;
+    const values: Values = kind === "party-edit" ? Object.fromEntries(["kind", "entityKind", "legalName", "registrationCode", "contactName", "contactPhone", "address", "serviceScopes", "evidence"]
+      .map(key => [key, previous?.[key] ?? ({ kind: partyKind, entityKind: "organization", registrationCode: null, serviceScopes: [] } as Values)[key]]))
+      : kind === "party-state" ? { state: previous?.state === "active" ? "inactive" : "active", evidence: "" }
+      : kind === "carrier-link" ? { linkedEnterpriseId: "", evidence: "" }
+      : review ? { decision: previous?.state === "draft" ? "verify" : accountForm ? "disable" : "revoke", evidence: "" }
+      : qualificationForm ? Object.fromEntries(["category", "title", "certificateNumber", "issuer", "scopes", "validFrom", "validUntil", "validityNote", "evidence"]
+        .map(key => [key, previous?.[key] ?? ({ scopes: [], validUntil: null, validityNote: "" } as Values)[key]]))
+      : accountForm ? Object.fromEntries(["accountName", "bankName", "accountNumber", "currency", "evidence"].map(key => [key, previous?.[key] ?? (key === "accountName" ? subject.data?.legalName : undefined)]))
+      : Object.fromEntries(["userId", "role", "active", "evidence"].map(key => [key, previous?.[key] ?? ({ role: "viewer", active: true } as Values)[key]]));
+    form.setFieldsValue(values); initialized.current = true; editor.markClean();
+  }, [unavailable, previous, subject.data, operation.unknown]);
+  const listPage = partyForm ? previous?.kind === "carrier" || subjectId === "carrier" ? "carriers" : "customers" : accountForm ? "accounts" : qualificationForm ? "qualifications" : "customer-members";
+  const back = !isNew && partyForm ? destination("party-detail", { enterpriseId, partyId: recordId }) : destination(listPage, { enterpriseId, subjectId });
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回资料", slot: "navigation", to: back }];
+  if (operation.unknown) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原提交", emphasis: "primary", disabled: busy,
+    execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
+  else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: operation.receipt.party
+    ? destination("party-detail", { enterpriseId, partyId: operation.receipt.party.id }) : back });
+  else if (!readOnly) actions.push({ id: "save", kind: "save", intent: isNew ? "create" : "confirm", label: review || kind === "party-state" || kind === "carrier-link" ? "确认办理" : "保存资料",
+    emphasis: "primary", permissions: permit(config.write), disabled, form, onSave: editor.submit });
+  const text = (name: string, label: string, max: number, required = true, locked = false) => <Form.Item key={name} name={name} label={label} rules={[{ required }, { max }]}>
+    <Input disabled={disabled || locked} maxLength={max} /></Form.Item>;
+  const evidence = <Form.Item name="evidence" label={review ? "人工核验或撤销依据" : "登记或变更依据"} rules={[{ required: true }, { max: 2000 }]}>
+    <Input.TextArea disabled={disabled} placeholder="记录材料编号、提供方、核对结果与取得时间。" /></Form.Item>;
+  return <Form form={form} layout="vertical" {...editor.formProps}>
+    <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
+    <CorePage<Values> actions={actions} summary={subject.data?.legalName}>
+      <QueryState loading={subject.isPending || !isNew && query.isPending} error={subject.error || query.error}
+        onRetry={async () => { await subject.refetch({ throwOnError: true }); if (!isNew) await query.refetch({ throwOnError: true }); }}>{null}</QueryState>
+      {operation.receipt && <Alert type="success" title="资料已保存" description="已记录本次办理与原始结果。" />}
+      {operation.unknown && <Alert type="warning" title="原提交结果待核对" description={`保留操作号 ${operation.operationId}，请核对原结果。`} />}
+      {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
+      {review && previous && <RecordFacts items={[{ key: "record", label: "核验对象", value: String(previous.title ?? previous.accountName) },
+        { key: "number", label: accountForm ? "账户号码" : "凭证编号", value: String(previous.accountNumber ?? previous.certificateNumber) },
+        { key: "basis", label: "原材料依据", value: String(previous.evidence), wide: true }]} />}
+      <FormSection title={config.title}>
+        {kind === "party-edit" && <>
+          <Form.Item name="kind" label="档案类别" rules={[{ required: true }]}><Select disabled options={options({ customer: "客户", carrier: "承运商" })} /></Form.Item>
+          <Form.Item name="entityKind" label="法律主体类型" rules={[{ required: true }]}><Select disabled={disabled || !isNew} options={options(partyKind === "carrier" ? { organization: "组织" } : { organization: "组织", individual: "自然人" })} /></Form.Item>
+          {text("legalName", "法律主体名称", 160, true, identityLocked)}
+          <Form.Item name="registrationCode" label="统一社会信用代码" normalize={value => value ? String(value).trim().toUpperCase() : null} extra="组织须填写18位代码；自然人客户留空。"
+            rules={[{ pattern: /^[0-9A-HJ-NPQRTUWXY]{18}$/, message: "请填写有效18位信用代码" }]}><Input disabled={disabled || identityLocked} maxLength={18} /></Form.Item>
+          {text("contactName", "联系人", 80)}{text("contactPhone", "联系电话", 40)}{text("address", "联系地址", 500)}
+          <Form.Item name="serviceScopes" label="承运服务范围"><Select mode="multiple" disabled={disabled || partyKind === "customer" || previous?.state === "active"} options={options(scopeLabels)} /></Form.Item>
+        </>}
+        {kind === "party-state" && <Form.Item name="state" label="目标状态" rules={[{ required: true }]}><Select disabled={disabled}
+          options={options(previous?.state === "active" ? { inactive: "停用新增业务，保留历史" } : previous?.state === "draft" && !previous.activatedAt
+            ? { active: "启用", deleted: "删除无引用草稿" } : { active: "恢复新增业务" })} /></Form.Item>}
+        {kind === "carrier-link" && <>{text("linkedEnterpriseId", "已开通企业编号", 36)}<Alert type="info" title="按法律主体核实关联" description="关联须具有相同信用代码及法定名称，并保留人工依据；不会合并历史档案或授予对方企业成员权。" /></>}
+        {qualificationForm && !review && <>
+          <Form.Item name="category" label="凭证类别" rules={[{ required: true }]}><Select disabled={disabled} options={options(qualificationLabels)} /></Form.Item>
+          {text("title", "资格名称", 160)}{text("certificateNumber", "凭证编号", 160)}{text("issuer", "颁发或提供方", 160)}
+          <Form.Item name="scopes" label="凭证覆盖业务范围"><Select disabled={disabled} mode="multiple" options={options(scopeLabels)} /></Form.Item>
+          {(["validFrom", "validUntil"] as const).map(name => <Form.Item key={name} name={name} label={name === "validFrom" ? "生效日期" : "截止日期"}
+            rules={[{ required: name === "validFrom" }]} getValueProps={value => ({ value: value ? dayjs(value as string) : null })}
+            getValueFromEvent={(value: Dayjs | null) => value?.format("YYYY-MM-DD") ?? null}><DatePicker disabled={disabled} /></Form.Item>)}
+          {text("validityNote", "期限说明（无固定到期日时必填）", 500, false)}
+        </>}
+        {accountForm && !review && <>
+          <Alert type="info" title="人工账户档案" description="核验只记录人工材料结果，支付通道仍显示未接入。" />
+          {text("accountName", "账户户名", 160)}{text("bankName", "开户银行及支行", 160)}{text("accountNumber", "账户号码", 80)}
+          <Form.Item name="currency" label="币种" rules={[{ required: true }, { pattern: /^[A-Z]{3}$/, message: "填写三位币种代码，如CNY" }]}><Input disabled={disabled} maxLength={3} placeholder="如 CNY" /></Form.Item>
+        </>}
+        {review && <Form.Item name="decision" label="核验处理" rules={[{ required: true }]}><Select disabled={disabled} options={options(previous?.state === "draft"
+          ? { verify: "依据材料确认已核验" } : accountForm ? { disable: "停用账户" } : { revoke: "撤销资格" })} /></Form.Item>}
+        {kind === "customer-member-edit" && <>
+          {text("userId", "原客户账号编号", 191, true, !isNew)}
+          <Form.Item name="role" label="客户角色" rules={[{ required: true }]}><Select disabled={disabled} options={options(memberLabels)} /></Form.Item>
+          <Form.Item name="active" label="关系状态" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: true, label: "启用" }, { value: false, label: "撤销" }]} /></Form.Item>
+          <Alert type="info" title="关联既有客户身份" description="账号由原公共身份入口办理；联系人不会自动获得登录、企业运营或全租户管理权限。" />
+        </>}
+        {evidence}
+      </FormSection>
+    </CorePage>
+  </Form>;
+}

@@ -43,6 +43,17 @@ jobs:
           export CORE_DEPLOYMENT_LOCK="$GITHUB_WORKSPACE/apps/rental-api/prisma-development/core.deployment.lock.json"
           node node_modules/typescript/bin/tsc -p apps/crm-admin/tsconfig.rental-collaboration.json --noEmit
           node node_modules/vite/bin/vite.js build apps/crm-admin --config apps/crm-admin/vite.config.ts --configLoader runner --mode rental-collaboration
+          npm run build -w @rental-os/platform-client-contracts
+          npm run build -w @rental-os/platform-client-auth-web
+      - name: 核多式联运 Core 与公共宿主接点
+        run: |
+          node node_modules/typescript/bin/tsc -p packages/platform-client-contracts/tsconfig.json
+          node node_modules/typescript/bin/tsc -p packages/multimodal-core/tsconfig.json
+          node node_modules/typescript/bin/tsc -p apps/multimodal-api/tsconfig.json --noEmit
+          node node_modules/typescript/bin/tsc -p packages/multimodal-core/admin/tsconfig.json
+          node node_modules/typescript/bin/tsc -p apps/multimodal-admin/tsconfig.json
+          node node_modules/typescript/bin/tsc -p apps/multimodal-web/tsconfig.json
+          MULTIMODAL_WEB_TENANT_CODE=demo node node_modules/vite/bin/vite.js build apps/multimodal-web --config apps/multimodal-web/vite.config.ts --configLoader runner --outDir ../../output/.tmp/ci-multimodal-web
 
   platform:
     name: ${{ matrix.profile }}
