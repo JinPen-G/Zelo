@@ -34,6 +34,9 @@
       ],
       "client-orders": [
         "dist/orders/client.d.ts"
+      ],
+      "client-bookings": [
+        "dist/waybills/client-bookings.d.ts"
       ]
     }
   },
@@ -74,12 +77,16 @@
     "./client-orders": {
       "types": "./dist/orders/client.d.ts",
       "default": "./dist/orders/client.js"
+    },
+    "./client-bookings": {
+      "types": "./dist/waybills/client-bookings.d.ts",
+      "default": "./dist/waybills/client-bookings.js"
     }
   },
   "scripts": {
-    "prebuild": "npm run build -w @rental-os/platform-core-host",
+    "prebuild": "npm run build -w @rental-os/platform-core-host && npm run build -w @rental-os/platform-client-contracts",
     "build": "tsc -p tsconfig.json",
-    "prelint": "npm run build -w @rental-os/platform-core-host",
+    "prelint": "npm run build -w @rental-os/platform-core-host && npm run build -w @rental-os/platform-client-contracts",
     "lint": "tsc -p tsconfig.json --noEmit",
     "prepack:core": "npm run build",
     "pack:core": "node dist/metadata.js package",

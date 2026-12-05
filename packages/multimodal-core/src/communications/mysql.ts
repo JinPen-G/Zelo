@@ -6,6 +6,7 @@ import { EnterpriseSchema, MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { CommunicationEvent, CommunicationReceipt, MessageSubscription, SupportCase, SupportEntry, type CommunicationAudience, type MessageQuery, type SupportQuery } from "./contracts";
 import type { CommunicationRepository, InboxRecord, StoredCommunicationReceipt } from "./ports";
+import { communicationEventIdentity } from "./events";
 export interface CommunicationOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; communicationResult: unknown }
 export function decodeCommunicationReceipt(tenantId: string, operationId: string, row: CommunicationOperationRow): StoredCommunicationReceipt | undefined {
   if (row.communicationResult === null) return;
@@ -137,7 +138,8 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
   async stageEvent(input: CommunicationEvent) {
     this.write(input.tenantId); if (!this.original.append) throw new MultimodalError("state_conflict", "原事件交接尚未装配，业务未提交");
     const value = CommunicationEvent.parse(input);
-    if (this.events.length >= 100 || this.events.some(row => row.operationId === value.operationId && row.type === value.type)) throw new Error("同事务通知重复或超过有界批次");
+    const identity = communicationEventIdentity(value);
+    if (this.events.length >= 100 || this.events.some(row => communicationEventIdentity(row) === identity)) throw new Error("同事务通知重复或超过有界批次");
     this.events.push(value);
   }
   async flushEvents() {

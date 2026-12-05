@@ -93,12 +93,13 @@ export function SupportDetailPage() {
     if (own && !["reply", "close", "reopen"].includes(id) || !own && ["close", "reopen"].includes(id)) continue;
     const permission = id === "assign" ? "support:assign" : own ? "support:create" : "support:manage";
     if (!can(permission) || value.state === "closed" && id !== "reopen" || value.category !== "suggestion" && id.includes("suggestion")) continue;
-    actions.push({ id, label, kind: "open", disabled: query.isFetching, open: () => setAction(id) });
+    actions.push({ id, label, kind: "open", disabled: query.isFetching || id === "close" && query.data?.followUpStatus === "pending", open: () => setAction(id) });
   }
   return <RecordDetailLayout title={value?.title ?? "客服工单"} onBack={() => navigate("support")} status={value && state(value.state)}
     header={<CorePage actions={actions}>{null}</CorePage>} facts={value ? [{ key: "category", label: "类别", value: supportCategories[value.category] }, { key: "revision", label: "修订", value: value.revision }] : undefined}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
       {query.data?.overdue && <Alert type="warning" title="已超过约定响应期限" />}
+      {query.data?.followUpStatus === "pending" && <Alert type="warning" title="电话回访待跟进" description="尚未登记有效接通结果，请继续联系并记录实际结果后再关闭。" />}
       <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description, wide: true },
         { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
         { key: "owner", label: "责任人", value: value.assignedUserId ?? "责任范围受理" }, { key: "result", label: "处理结果", value: value.resolution ?? "尚未登记", wide: true }]} /></ListSection>

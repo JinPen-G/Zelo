@@ -29,6 +29,13 @@ export function safetyReferences(data: SafetyData): SafetyReference[] {
 
 export class MultimodalResourceSafetyService {
   constructor(private readonly execution: ResourceSafetyExecution, private readonly clock: () => Date = () => new Date()) {}
+  private run<Result>(request: Parameters<ResourceSafetyExecution["run"]>[0], work: (store: ResourceSafetyStore, access: ResourceSafetyAccess) => Promise<Result>) {
+    return this.execution.run(request, (store, access) => {
+      if (request.principal.audience !== "operator" || request.principal.tenantId !== access.tenantId || request.principal.subjectId !== access.userId)
+        throw new MultimodalError("denied", "原身份、受众与当前安全资料范围不符");
+      return work(store, access);
+    });
+  }
   private async authorize(context: Context, enterpriseId: string | null, permission: ResourceSafetyPermission, write = false) {
     const { access, store } = context;
     if (!access.resourceSafetyPermissions.includes("resource-safety:read") || !access.resourceSafetyPermissions.includes(permission)) throw new MultimodalError("denied", "缺少当前安全维护权限");
@@ -37,9 +44,10 @@ export class MultimodalResourceSafetyService {
         throw new MultimodalError("denied", "公共安全维护须具有明确公共管理授权");
       return;
     }
+    if (write && access.supervisionRead) throw new MultimodalError("denied", "监管身份不能代企业维护安全资料");
     const enterprise = await store.find(enterpriseId);
     if (!enterprise || enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "安全资料企业不存在或不可见");
-    if (!write && access.supervisionRead) return;
+    if (!write && access.supervisionRead && access.dataScope === "all") return;
     const scope = access.dataScope === "all" || access.dataScope === "own" && enterprise.createdBy === access.userId
       || access.dataScope === "organization" && access.organizationId !== null && access.organizationId === enterprise.organizationId;
     const member = (await store.members(enterpriseId)).find(value => value.userId === access.userId && value.active);
@@ -56,12 +64,12 @@ export class MultimodalResourceSafetyService {
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = SafetyQuery.parse(input);
-    return this.execution.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
       await this.authorize({ store, access }, query.enterpriseId ?? null, "resource-safety:read"); return store.resourceSafety.page(query);
     });
   }
   get(principal: CorePrincipal, id: string) {
-    return this.execution.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
       const context = { store, access }, value = await this.current(context, id);
       await this.authorize(context, value.enterpriseId, "resource-safety:read");
       if (value.state === "deleted") throw new MultimodalError("not_found", "该草稿已删除"); return value;
@@ -69,14 +77,14 @@ export class MultimodalResourceSafetyService {
   }
   history(principal: CorePrincipal, id: string, input: unknown) {
     const query = TransportHistoryQuery.parse(input);
-    return this.execution.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
       const context = { store, access }, value = await this.current(context, id);
       await this.authorize(context, value.enterpriseId, "resource-safety:read"); return store.resourceSafety.history(id, query.offset, query.limit);
     });
   }
   receipt(principal: CorePrincipal, operationId: string) {
     Id.parse(operationId);
-    return this.execution.run({ principal, permission: "resource-safety:read", purpose: "original_receipt" }, async (store, access) => {
+    return this.run({ principal, permission: "resource-safety:read", purpose: "original_receipt" }, async (store, access) => {
       const previous = await store.resourceSafety.operation(operationId);
       if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId) return { status: "unavailable" } as const;
       await this.assertReceipt({ store, access }, previous.receipt);
@@ -86,7 +94,7 @@ export class MultimodalResourceSafetyService {
   private change<Input extends { operationId: string }>(principal: CorePrincipal, permission: ResourceSafetyPermission, action: string, input: Input,
     work: (context: Context) => Promise<SafetyReceipt>) {
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, permission, action, input])).digest("hex");
-    return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness: false }, async (store, access) => {
+    return this.run({ principal, permission, purpose: "business", write: true, startsNewBusiness: false }, async (store, access) => {
       const context = { store, access }, previous = await store.resourceSafety.operation(input.operationId);
       if (previous.status !== "absent") {
         if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint) throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
@@ -270,7 +278,7 @@ export class MultimodalResourceSafetyService {
   }
   readiness(principal: CorePrincipal, resourceId: string, input: unknown) {
     Id.parse(resourceId); const query = SafetyReadinessQuery.parse(input);
-    return this.execution.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
       return this.readinessIn(store, access, resourceId, query);
     });
   }
@@ -282,7 +290,7 @@ export class MultimodalResourceSafetyService {
   }
   impacts(principal: CorePrincipal, resourceId: string) {
     Id.parse(resourceId);
-    return this.execution.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "resource-safety:read", purpose: "business" }, async (store, access) => {
       const resource = await store.transportResources.get(resourceId);
       if (!resource || resource.tenantId !== access.tenantId) throw new MultimodalError("not_found", "原资源不存在或不可见");
       await this.authorize({ store, access }, resource.enterpriseId, "resource-safety:read");

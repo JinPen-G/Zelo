@@ -1,0 +1,121 @@
+/** 运输执行应用入口；整单方只读本单运单，受托方只取得原委托必要货物，拼载趟次不扩散其他客户资料。 */
+import type { CorePrincipal } from "@rental-os/core-contracts";
+import { Id, MultimodalError } from "../contracts";
+import { compare, decimal, exact } from "../billing/decimal";
+import { cargoBalances, planConflict, positionAvailability, quantity, sumQuantity } from "../transport-plans/rules";
+import { WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery,
+  TripCapacityOptions, WaybillsQuery, type WaybillRecord, type WaybillRecordKind } from "./contracts";
+import { assignmentResources, overlaps, tripTargets } from "./rules";
+import { WaybillsWorkflow, waybillDenied } from "./context";
+import { WaybillResources } from "./resources";
+import { WaybillLifecycle } from "./lifecycle";
+import { WaybillTrips } from "./trips";
+import { WaybillDocuments } from "./documents";
+import { WaybillBookings } from "./bookings";
+import type { WaybillsContext, WaybillsDependencies, WaybillsExecution } from "./ports";
+
+export class MultimodalWaybillsService {
+  readonly workflow: WaybillsWorkflow;
+  readonly resources: WaybillResources;
+  readonly lifecycle: WaybillLifecycle;
+  readonly trips: WaybillTrips;
+  readonly documents: WaybillDocuments;
+  readonly bookings: WaybillBookings;
+  constructor(execution: WaybillsExecution, dependencies: WaybillsDependencies, clock: () => Date = () => new Date()) {
+    this.workflow = new WaybillsWorkflow(execution, dependencies, clock); this.resources = new WaybillResources(this.workflow);
+    this.lifecycle = new WaybillLifecycle(this.workflow, this.resources); this.trips = new WaybillTrips(this.workflow, this.resources, this.lifecycle);
+    this.documents = new WaybillDocuments(this.workflow); this.bookings = new WaybillBookings(this.workflow);
+  }
+  assertReceipt(context: WaybillsContext, receipt: Parameters<WaybillsWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
+  async assertReadIn(context: WaybillsContext, enterpriseId: string, record: WaybillRecord) {
+    await this.workflow.enterprise(context, enterpriseId, "waybills:read");
+    const { value, kind } = record, operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
+    if (value.tenantId !== context.access.tenantId || operator !== enterpriseId && !(kind === "waybill" && value.enterpriseId === enterpriseId && value.state !== "draft")) waybillDenied("运输对象不属于当前受权企业");
+    if (record.kind === "waybill") await this.workflow.task(context, record.value.operatorEnterpriseId, record.value.commissionId, record.value.orderId, false);
+  }
+  private read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: WaybillsContext) => Promise<Result>) {
+    return this.workflow.execution.run({ principal, permission: "waybills:read", purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "waybills:read"); return work(context);
+    });
+  }
+  page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    const query = WaybillsQuery.parse(input);
+    if (query.from && query.until && Date.parse(query.from) >= Date.parse(query.until)) planConflict("查询时间范围无效");
+    return this.read(principal, enterpriseId, async context => {
+      const page = await context.store.waybills.page(enterpriseId, query);
+      for (const record of page.rows) await this.assertReadIn(context, enterpriseId, record); return page;
+    });
+  }
+  get(principal: CorePrincipal, enterpriseId: string, kind: WaybillRecordKind, id: string) {
+    return this.read(principal, enterpriseId, async context => {
+      const record = WaybillRecordSchema.parse({ kind, value: await this.workflow.get(context, kind, id) });
+      await this.assertReadIn(context, enterpriseId, record); return record;
+    });
+  }
+  async taskIn(context: WaybillsContext, enterpriseId: string, commissionId: string) {
+    const original = await context.store.transportPlans.get("commission", Id.parse(commissionId));
+    if (!original) throw new MultimodalError("not_found", "原受托任务不存在");
+    const { order, commission } = await this.workflow.task(context, enterpriseId, commissionId, original.orderId);
+    const plan = await context.store.transportPlans.get("plan", commission.planId);
+    if (!plan || plan.orderId !== order.id || plan.enterpriseId !== order.enterpriseId || plan.tenantId !== order.tenantId
+      || !["confirmed", "superseded"].includes(plan.state) || order.payload.kind !== "transport") planConflict("原委托执行计划不符");
+    return WaybillTaskSchema.parse({ tenantId: order.tenantId, enterpriseId, ownerEnterpriseId: order.enterpriseId, orderId: order.id, orderNumber: order.internalNumber,
+      commissionId: commission.id, commissionRevision: commission.revision, commissionVersion: commission.version, planId: plan.id, segment: commission.segment,
+      flows: plan.flows.filter(value => value.segmentId === commission.segmentId).map(({ id, title, cargo }) => ({ id, title,
+        cargo: cargo.flatMap(line => { const assigned = commission.cargo.find(assigned => assigned.lineId === line.lineId && assigned.unit === line.unit);
+          return assigned ? [{ ...line, quantity: compare(decimal(line.quantity), decimal(assigned.quantity)) > 0 ? assigned.quantity : line.quantity }] : []; }) })).filter(value => value.cargo.length),
+      cargo: commission.cargo.map(line => {
+        const cargo = order.payload.kind === "transport" ? order.payload.cargo.find(value => value.lineId === line.lineId && value.unit === line.unit) : undefined;
+        if (!cargo) planConflict("委托货物与原合同不符");
+        return { ...line, title: cargo.title, category: cargo.category, dangerousGoods: cargo.dangerousGoods, coldChain: cargo.coldChain, oversize: cargo.oversize, specialRequirements: cargo.specialRequirements };
+      }), evidenceRequirements: commission.evidenceRequirements, responsibility: commission.responsibility });
+  }
+  task(principal: CorePrincipal, enterpriseId: string, commissionId: string) {
+    return this.read(principal, enterpriseId, context => this.taskIn(context, enterpriseId, commissionId));
+  }
+  tasks(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    const query = WaybillTasksQuery.parse(input);
+    return this.read(principal, enterpriseId, async context => {
+      const page = await context.store.transportPlans.page(enterpriseId, { kind: "commission", state: "accepted", offset: query.offset, limit: query.limit }, query.side, true);
+      return WaybillTasksPage.parse({ rows: await Promise.all(page.rows.map(record => this.taskIn(context, enterpriseId, record.value.id))), total: page.total });
+    });
+  }
+  cargoOptions(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.read(principal, enterpriseId, async context => {
+      const bill = await this.workflow.get(context, "waybill", id); await this.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
+      if (bill.operatorEnterpriseId !== enterpriseId || bill.state !== "draft") waybillDenied("货物领用选择只向本任务当前承运方开放");
+      const { order, commission } = await this.lifecycle.scope(context, enterpriseId, bill), repository = context.store.transportPlans;
+      const [positions, reservations, holds, movements] = await Promise.all([repository.records(order.id, "position"), repository.records(order.id, "reservation"), repository.records(order.id, "hold"), repository.records(order.id, "movement")]);
+      cargoBalances(order, positions, movements, reservations, holds);
+      return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, rows: positions.flatMap(value => {
+        const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit);
+        if (!line || value.location.kind !== "node" || value.location.node.id !== commission.segment.from.id) return [];
+        const free = positionAvailability(value, reservations, holds).free;
+        return compare(free, exact(0n)) > 0 ? [{ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
+          title: line.title, unit: line.unit, available: quantity(free), node: value.location.node }] : [];
+      }) });
+    });
+  }
+  carrierDocuments(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.read(principal, enterpriseId, async context => {
+      const bill = await this.workflow.get(context, "waybill", id); await this.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
+      const rows = await context.store.waybills.documents({ waybillId: bill.id });
+      if (rows.some(value => value.tenantId !== bill.tenantId || value.operatorEnterpriseId !== bill.operatorEnterpriseId)) waybillDenied("原承运单据关系不符");
+      return WaybillDocumentsProjection.parse({ waybillId: bill.id, rows: rows.map(value => ({ ...value, allocations: value.allocations.filter(allocation => allocation.waybillId === bill.id) })) });
+    });
+  }
+  tripCapacities(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.read(principal, enterpriseId, async context => {
+      const trip = await this.workflow.get(context, "trip", id); await this.assertReadIn(context, enterpriseId, { kind: "trip", value: trip });
+      const resources = await this.resources.checkTripIn(context, trip, false);
+      const physical = assignmentResources(trip.assignment).filter(value => value.type !== "road_driver" && !(trip.assignment.mode === "road" && trip.assignment.trailer && value.type === "road_vehicle")).map(value => value.reference.id);
+      const capacities = await context.store.waybills.capacities({ targetIds: tripTargets(trip).map(value => value.id) });
+      return TripCapacityOptions.parse({ tripId: trip.id, revision: trip.revision, rows: resources.filter(value => physical.includes(value.id) || value.kind === "schedule").map(value => ({
+        target: { id: value.id, version: value.revision }, title: value.title,
+        dimensions: value.data.kind === "resource" || value.data.kind === "schedule" ? value.data.capacities.filter(dimension => dimension.unit !== "wagon").map(dimension => ({ ...dimension,
+          occupied: quantity(sumQuantity(capacities.filter(capacity => capacity.target.id === value.id && capacity.unit === dimension.unit && overlaps(capacity, trip.loadFrom, trip.releaseUntil)), capacity => capacity.quantity))
+        })).map(({ unit, confirmed, occupied }) => ({ unit, confirmed, occupied })) : []
+      })) });
+    });
+  }
+}

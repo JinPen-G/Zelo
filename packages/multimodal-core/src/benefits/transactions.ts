@@ -16,6 +16,7 @@ export class BenefitsTransactions {
   }
   private async quote(context: BenefitsContext, quoteId: string, writing = false, newBusiness = true) {
     Id.parse(quoteId);
+    if (writing && context.access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业占用、核销或返还权益");
     if (!this.sources.quote) benefitConflict("尚未接入原报价事实，不能试算或占用权益");
     const quote = await this.sources.quote!(context.store, context.access, context.enterprise.id, quoteId);
     if (!quote || quote.tenantId !== context.access.tenantId || quote.enterpriseId !== context.enterprise.id || quote.quoteId !== quoteId)

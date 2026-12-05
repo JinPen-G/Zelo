@@ -13,7 +13,8 @@ export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.me
   { id: "multimodal.w0008-communications", file: "migrations/008-communications.sql", sha256: "a1ca76b66324710a99e1735e1ea2ea502ebd949a199eb959725423be8f99db77" },
   { id: "multimodal.w0009-benefits", file: "migrations/009-benefits.sql", sha256: "621ad92f0929d54db1c38a7a820481b41af9fe9e6d5331ca54f995ab24af29ea" },
   { id: "multimodal.w0010-orders", file: "migrations/010-orders.sql", sha256: "024778688a46db86348f35080bf55a86e43b75da5033caf548f7be070749228c" },
-  { id: "multimodal.w0011-transport-plans", file: "migrations/011-transport-plans.sql", sha256: "354eaf11e1121a96ad2d8825dc043d839d73cbd3562f74912c01b50f04660982" }] as const;
+  { id: "multimodal.w0011-transport-plans", file: "migrations/011-transport-plans.sql", sha256: "354eaf11e1121a96ad2d8825dc043d839d73cbd3562f74912c01b50f04660982" },
+  { id: "multimodal.w0012-waybills", file: "migrations/012-waybills.sql", sha256: "cdd8fb5d74444209360a440990023e3e7413b6236a2a463e3592b328339bb3c9" }] as const;
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
 const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
 const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "readiness"].map(name => `resource-safety/${name}`);
@@ -21,6 +22,7 @@ const communicationModules = ["contracts", "ports", "service", "mysql", "http", 
 const benefitsModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "context", "transactions", "calculation", "openapi"].map(name => `benefits/${name}`);
 const ordersModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "demands", "quotes", "fulfillment", "recurring", "sources", "projections", "openapi", "client"].map(name => `orders/${name}`);
 const planModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "plans", "cargo", "commissions", "execution", "projections", "openapi"].map(name => `transport-plans/${name}`);
+const waybillModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "lifecycle", "trips", "resources", "documents", "facts", "booking-contracts", "booking-http", "bookings", "client-bookings"].map(name => `waybills/${name}`);
 export function createMultimodalManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: MULTIMODAL_CORE_ID, version: MULTIMODAL_CORE_VERSION,
     name: "多式联运", description: "市级多式联运平台的企业入驻、运输与财务业务Core", author: "Zelo contributors", source, license: "MIT",
@@ -42,6 +44,8 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...[{ action: "read", name: "读取获权运输计划及双边委托" }, { action: "manage", name: "办理本企业计划及货物位置" },
         { action: "confirm", name: "确认本企业运输计划及发出委托" }].map(value => ({ resource: "plans", ...value })),
       { resource: "commissions", action: "respond", name: "受托企业答复原双边承运委托" },
+      ...[{ action: "read", name: "读取获权运单及趟次原资料" }, { action: "manage", name: "办理本企业运单分派及预订" },
+        { action: "execute", name: "办理真实装载发运和承运原单" }, { action: "self", name: "客户办理本人班期预订" }].map(value => ({ resource: "waybills", ...value })),
       { resource: "transport", action: "read", name: "读取获权线路资源及班期" },
       { resource: "transport", action: "manage", name: "维护本企业线路资源及班期" },
       { resource: "transport", action: "publish", name: "发布本企业服务与班期" },
@@ -78,8 +82,9 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "actions", "shared"].map(name => `admin/benefits/${name}.tsx`),
       ...["index", "editor", "detail", "shared"].map(name => `admin/orders/${name}.tsx`),
       ...["index", "editor", "detail", "commission-editor", "cargo", "shared"].map(name => `admin/transport-plans/${name}.tsx`),
-      ...[...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
-      ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "order-communications", "plan-communications", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
+      ...["index", "editor", "detail", "shared", "bookings"].map(name => `admin/waybills/${name}.tsx`),
+      ...[...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "order-communications", "plan-communications", "waybill-communications", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
       .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
   });
 }

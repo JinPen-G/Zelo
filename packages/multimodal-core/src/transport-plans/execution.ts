@@ -34,7 +34,8 @@ export class CargoExecutionTransactions {
     const limits = segmentCargo(plan, segmentId), reservations: CargoReservation[] = [], changed: PlanRecord[] = [];
     for (const line of lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
-      if (!position || position.lineId !== line.lineId || position.location.kind !== "node" || position.location.node.id !== segment.from.id) planConflict("货物尚未到原段起点或尚未由上段完成交接");
+      if (!position || position.lineId !== line.lineId || position.location.kind !== "node" || position.location.node.id !== segment.from.id
+        || position.location.node.version !== segment.from.version) planConflict("货物尚未到原段起点版本或尚未由上段完成交接");
       if (!limits.some(value => value.lineId === position.lineId && value.unit === position.unit)) planConflict("预留货物不属于原计划段承运范围");
       if (compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0) planConflict("货物实际可用量不足，冻结和有效预留不能重复占用");
       const reservation: CargoReservation = { ...this.stamp(context, order), state: "reserved", positionId: position.id, batchId: position.batchId, lineId: position.lineId, unit: position.unit,

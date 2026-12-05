@@ -10,7 +10,7 @@ import { parseAutomationJson, readAutomationExecution, readAutomationVersion, wi
   type AutomationIdentityTransaction, type AutomationOutboundHandoff } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "../contracts";
 import { CommunicationEvent, type CommunicationAudience } from "./contracts";
-import { communicationEnvelope, communicationEvents, communicationEventType, COMMUNICATION_EVENT_FIELDS, createCommunicationEventContribution } from "./events";
+import { communicationEnvelope, communicationEvents, communicationEventType, communicationEventFields, createCommunicationEventContribution } from "./events";
 import { MysqlCommunicationRepository } from "./mysql";
 import type { CommunicationAccess, CommunicationContext, CommunicationStore } from "./ports";
 import type { MultimodalCommunicationService } from "./service";
@@ -49,7 +49,8 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
       const access = await input.accessForUser(tx, user, purpose), context: CommunicationContext = { store: input.repository(tx, actor.tenantId, false), access,
         principal: { tenantId: actor.tenantId, subjectId: actor.userId, audience: actor.audience } };
       await input.service.assertEvent(context, event);
-      await input.accessForUser(tx, user, purpose); return COMMUNICATION_EVENT_FIELDS;
+      const type = communicationEventType(event.type); if (!type) throw new ForbiddenException("原消息类型未登记");
+      await input.accessForUser(tx, user, purpose); return communicationEventFields(type);
     });
   const cores: AutomationCoreParticipants<Tx> = { events, actions: registerCoreAutomationActions([]), sources: [{ coreId: "multimodal", authority }], participants: [],
     async assertDefinition(tx, user, definition) {

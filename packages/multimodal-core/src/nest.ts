@@ -11,6 +11,8 @@ import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
 import { createCommunicationHttpHandlers } from "./communications/http";
 import { createOrdersHttpHandlers } from "./orders/http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
+import { createWaybillsHttpHandlers } from "./waybills/http";
+import { createBookingsHttpHandlers } from "./waybills/booking-http";
 export interface MultimodalHttpApplication { service: MultimodalService; principals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
@@ -288,6 +290,68 @@ export class MultimodalController {
   commissionsRespond(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.plans.commissionsRespond(who, params, body)); }
   @Post(HTTP.plansDocument.path) @HttpCode(200)
   plansDocument(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.plans.plansDocument(who, params, body)); }
+  @Get(HTTP.waybillsPage.path) @Header("Cache-Control", "no-store")
+  waybillsPage(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsPage(who, params, query)); }
+  @Get(HTTP.waybillsGet.path) @Header("Cache-Control", "no-store")
+  waybillsGet(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsGet(who, params)); }
+  @Get(HTTP.waybillsTasks.path) @Header("Cache-Control", "no-store")
+  waybillsTasks(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsTasks(who, params, query)); }
+  @Get(HTTP.waybillsTask.path) @Header("Cache-Control", "no-store")
+  waybillsTask(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsTask(who, params)); }
+  @Get(HTTP.waybillsCargo.path) @Header("Cache-Control", "no-store")
+  waybillsCargo(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsCargo(who, params)); }
+  @Get(HTTP.waybillsDocuments.path) @Header("Cache-Control", "no-store")
+  waybillsDocuments(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsDocuments(who, params)); }
+  @Get(HTTP.tripsCapacities.path) @Header("Cache-Control", "no-store")
+  tripsCapacities(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsCapacities(who, params)); }
+  @Post(HTTP.waybillsSave.path) @HttpCode(200)
+  waybillsSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsSave(who, params, body)); }
+  @Post(HTTP.waybillsAssign.path) @HttpCode(200)
+  waybillsAssign(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsAssign(who, params, body)); }
+  @Post(HTTP.waybillsLoad.path) @HttpCode(200)
+  waybillsLoad(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsLoad(who, params, body)); }
+  @Post(HTTP.waybillsUnload.path) @HttpCode(200)
+  waybillsUnload(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsUnload(who, params, body)); }
+  @Post(HTTP.waybillsCancel.path) @HttpCode(200)
+  waybillsCancel(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsCancel(who, params, body)); }
+  @Post(HTTP.waybillsDelete.path) @HttpCode(200)
+  waybillsDelete(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsDelete(who, params, body)); }
+  @Post(HTTP.tripsSave.path) @HttpCode(200)
+  tripsSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsSave(who, params, body)); }
+  @Post(HTTP.tripsSchedule.path) @HttpCode(200)
+  tripsSchedule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsSchedule(who, params, body)); }
+  @Post(HTTP.tripsDepart.path) @HttpCode(200)
+  tripsDepart(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsDepart(who, params, body)); }
+  @Post(HTTP.tripsArrive.path) @HttpCode(200)
+  tripsArrive(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsArrive(who, params, body)); }
+  @Post(HTTP.tripsFinish.path) @HttpCode(200)
+  tripsFinish(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsFinish(who, params, body)); }
+  @Post(HTTP.tripsCancel.path) @HttpCode(200)
+  tripsCancel(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).tripsCancel(who, params, body)); }
+  @Post(HTTP.carrierDocumentsRegister.path) @HttpCode(200)
+  carrierDocumentsRegister(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).carrierDocumentsRegister(who, params, body)); }
+  @Get(HTTP.customerBookingPreview.path) @Header("Cache-Control", "no-store")
+  customerBookingPreview(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingPreview(who, params, query)); }
+  @Get(HTTP.customerBookingsPage.path) @Header("Cache-Control", "no-store")
+  customerBookingsPage(@Query() query: Record<string, unknown>) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingsPage(who, query)); }
+  @Get(HTTP.customerBookingGet.path) @Header("Cache-Control", "no-store")
+  customerBookingGet(@Param() params: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingGet(who, params)); }
+  @Post(HTTP.customerBookingRequest.path) @HttpCode(200)
+  customerBookingRequest(@Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingRequest(who, body)); }
+  @Post(HTTP.customerBookingRespond.path) @HttpCode(200)
+  customerBookingRespond(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingRespond(who, params, body)); }
+  @Post(HTTP.customerBookingCancel.path) @HttpCode(200)
+  customerBookingCancel(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingCancel(who, params, body)); }
+  @Get(HTTP.customerBookingReceipt.path) @Header("Cache-Control", "no-store")
+  customerBookingReceipt(@Param() params: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).customerBookingReceipt(who, params)); }
+  @Post(HTTP.bookingOffer.path) @HttpCode(200)
+  bookingOffer(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).bookingOffer(who, params, body)); }
+  @Post(HTTP.bookingExternal.path) @HttpCode(200)
+  bookingExternal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).bookingExternal(who, params, body)); }
+  @Post(HTTP.bookingCancel.path) @HttpCode(200)
+  bookingCancel(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).bookingCancel(who, params, body)); }
+  @Post(HTTP.bookingReject.path) @HttpCode(200)
+  bookingReject(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).bookingReject(who, params, body)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

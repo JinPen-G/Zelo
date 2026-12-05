@@ -9,6 +9,12 @@ import type { CommunicationAccess, CommunicationContext, CommunicationExecution,
 const denied = (message = "当前身份无权办理该消息或客服事项"): never => { throw new MultimodalError("denied", message); };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const expected = (actual: number, input: number) => { if (actual !== input) throw new MultimodalError("revision_conflict", "资料已变化，请刷新后重新办理"); };
+/** 补录的早期电话不能覆盖较晚的实际联系结果；未接通保持待跟进。 */
+export function supportFollowUpStatus(value: SupportCase, entries: readonly SupportEntry[]) {
+  const latest = entries.filter(entry => entry.kind === "follow_up").sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || b.revision - a.revision)[0];
+  return latest?.phoneOutcome === "reached" ? "completed" as const
+    : latest || value.severity === "serious" ? "pending" as const : "not_required" as const;
+}
 
 export class MultimodalCommunicationService {
   constructor(private readonly execution: CommunicationExecution, readonly sources: CommunicationSources = {}, private readonly clock: () => Date = () => new Date()) {}
@@ -24,6 +30,7 @@ export class MultimodalCommunicationService {
     const value = await context.store.find(id);
     if (!value || value.tenantId !== context.access.tenantId) denied();
     const { access } = context;
+    if (write && access.supervisionRead) denied("政府监管身份不能代责任企业回复或办理工单");
     if (!write && access.supervisionRead && access.dataScope === "all") return value!;
     const inScope = access.dataScope === "all" || access.dataScope === "own" && value!.createdBy === access.userId
       || access.dataScope === "organization" && access.organizationId !== null && value!.organizationId === access.organizationId;
@@ -184,6 +191,7 @@ export class MultimodalCommunicationService {
       const value = await context.store.communications.support(id); if (!value) throw new MultimodalError("not_found", "客服工单不存在或不可见");
       const role = await this.assertSupport(context, value), entries = await context.store.communications.entries(id);
       return { value, entries: entries.filter(entry => role !== "requester" || entry.visibility === "shared"),
+        followUpStatus: supportFollowUpStatus(value, entries),
         overdue: Boolean(value.dueAt && !["resolved", "closed"].includes(value.state) && Date.parse(value.dueAt) < this.clock().getTime()),
         attachmentsStatus: this.sources.attachments ? "available" as const : "not_connected" as const };
     });
@@ -257,7 +265,7 @@ export class MultimodalCommunicationService {
         kind = "follow_up"; type = "support_followed_up";
       } else if (parsed.action === "close") {
         if (previous.state !== "resolved") conflict("先登记处理结果，再确认关闭");
-        if (previous.severity === "serious" && !(await context.store.communications.entries(id)).some(entry => entry.kind === "follow_up")) conflict("严重投诉须保留实际电话回访结果");
+        if (supportFollowUpStatus(previous, await context.store.communications.entries(id)) === "pending") conflict("电话回访尚待跟进，核实接通结果后才能关闭");
         value.state = "closed"; kind = "closure"; type = "support_closed";
       } else if (parsed.action === "reopen") { if (!["resolved", "closed"].includes(previous.state)) conflict("当前工单仍在办理"); value.state = "processing"; kind = "reopen"; type = "support_reopened"; }
       else if (["approve_suggestion", "revoke_suggestion"].includes(parsed.action)) {

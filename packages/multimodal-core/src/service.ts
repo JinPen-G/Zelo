@@ -29,6 +29,11 @@ import { MultimodalTransportPlansService } from "./transport-plans/service";
 import type { PlanPermission } from "./transport-plans/contracts";
 import type { StoredPlansReceipt, TransportPlansRepository } from "./transport-plans/ports";
 import { createPlanCommunicationSource } from "./plan-communications";
+import { WaybillReceiptSchema, type WaybillPermission } from "./waybills/contracts";
+import type { StoredWaybillReceipt, WaybillsRepository } from "./waybills/ports";
+import { MultimodalWaybillsService } from "./waybills/service";
+import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
+import { createWaybillCommunicationSource } from "./waybill-communications";
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
@@ -60,7 +65,11 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt;
+export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt;
+/** 原领域解码已经核完整收据；此处分派显式动作目录，避免同名document或records结构混淆。 */
+export function isWaybillOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredWaybillReceipt {
+  return "records" in receipt && WaybillReceiptSchema.shape.action.safeParse(receipt.action).success;
+}
 export interface MultimodalRepository extends EnterpriseRepository {
   billing: BillingRepository;
   transportResources: TransportResourcesRepository;
@@ -69,6 +78,8 @@ export interface MultimodalRepository extends EnterpriseRepository {
   benefits: BenefitsRepository;
   orders: OrdersRepository;
   transportPlans: TransportPlansRepository;
+  waybills: WaybillsRepository;
+  transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess {
@@ -79,6 +90,7 @@ export interface MultimodalAccess extends EnterpriseAccess {
   benefitsPermissions: readonly BenefitsPermission[];
   orderPermissions: readonly OrderPermission[];
   planPermissions: readonly PlanPermission[];
+  waybillPermissions: readonly WaybillPermission[];
 }
 export interface MultimodalExecution {
   run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
@@ -93,21 +105,29 @@ export class MultimodalService {
   readonly benefits: MultimodalBenefitsService;
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
+  readonly waybills: MultimodalWaybillsService;
   constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}) {
     this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
-    const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans);
+    const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans),
+      waybillCommunications = createWaybillCommunicationSource(() => this.waybills);
     this.communications = new MultimodalCommunicationService(execution, { ...orderCommunications,
-      event: (context, event) => ["plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
+      event: (context, event) => ["waybill", "booking"].includes(event.object.objectType) ? waybillCommunications(context, event)
+        : ["plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
       ...communicationSources }, clock);
     this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(), clock);
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions,
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) } }, clock);
-    this.transportPlans = new MultimodalTransportPlansService(execution, { billing: this.billing,
+    this.transportPlans = new MultimodalTransportPlansService(execution, { billing: this.billing, executionFacts: createWaybillExecutionFacts(context => context.store as MultimodalRepository),
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) } }, clock);
+    this.waybills = new MultimodalWaybillsService(execution, {
+      events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
+        CommunicationEvent.parse({ ...event, requesterUserId: null })) },
+      bookingEvents: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) }
+    }, clock);
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
@@ -123,6 +143,12 @@ export class MultimodalService {
     return this.execution.run({ principal, permission: "operations:read", purpose: "original_receipt" }, async (store, access) => {
       const previous = await store.operationReceipt(operationId);
       if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isWaybillOperationReceipt(previous)) {
+        if (previous.records.every(record => record.kind === "booking")) await this.waybills.bookings.assertReceipt({ store, access, principal }, previous);
+        else await this.waybills.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
       if ("records" in previous) {
         if ("orderId" in previous) await this.transportPlans.assertReceipt({ store, access, principal }, previous);
         else await this.orders.assertReceipt({ store, access, principal }, previous);
@@ -244,7 +270,7 @@ export class MultimodalService {
       startsNewBusiness: parsed.active, administratorId: parsed.userId, enablingMember: parsed.active }, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access), members = await store.members(id);
       // 政府全局读取及公共租户管理员都不自动取得企业成员管理权。
-      if (!members.some(member => member.userId === access.userId && member.active && member.role === "administrator"))
+      if (access.supervisionRead || !members.some(member => member.userId === access.userId && member.active && member.role === "administrator"))
         throw new MultimodalError("denied", "只有本企业当前管理员可以办理企业成员关系");
       const prior = await store.receipt(parsed.operationId);
       if (prior) {

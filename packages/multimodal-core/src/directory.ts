@@ -38,7 +38,8 @@ export class MultimodalDirectoryService {
   private async authorize(context: Context, permission: Permission, write = false) {
     const { store, access, enterprise } = context;
     if (!access.directoryPermissions?.includes(permission)) throw new MultimodalError("denied", "缺少当前主体资料权限");
-    if (!write && access.supervisionRead) return;
+    if (write && access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业修改客户、承运商或账户资料");
+    if (!write && access.supervisionRead && access.dataScope === "all") return;
     const member = (await store.members(enterprise.id)).find(value => value.userId === access.userId && value.active);
     if (!member || (write || permission.startsWith("accounts:") || permission.startsWith("customer-members:")) && !roles(permission).includes(member.role))
       throw new MultimodalError("denied", "当前企业关系及岗位不能办理该主体资料");

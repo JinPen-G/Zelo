@@ -81,7 +81,7 @@ const stages = [
   ['packages/shared', 'tsconfig.agent-desktop.json'], ['packages/rental-legacy-ai-data'],
   ['packages/rental-core'], ['packages/rental-core', 'tsconfig.native-clients.json'],
   ['apps/rental-api'], ['packages/crm-core'],
-  ...multimodalSelected ? [['packages/multimodal-core']] : [],
+  ...multimodalSelected ? [['packages/platform-client-contracts'], ['packages/multimodal-core']] : [],
   ['apps/crm-api', 'tsconfig.rental-collaboration.json'],
 ];
 async function build() {

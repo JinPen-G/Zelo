@@ -25,6 +25,8 @@ export class MultimodalOrdersService {
   async assertReceipt(context: OrdersContext, receipt: Parameters<OrdersWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   async assertReadIn(context: OrdersContext, document: OrderDocument, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {
     const { workflow } = this;
+    workflow.context(context.principal, context);
+    if (document.value.tenantId !== context.access.tenantId) orderDenied("原订单对象不属于当前租户");
     if (mode === "pool") {
       workflow.pool(context);
       const demand = document.kind === "demand" ? document.value : document.kind === "share" ? await workflow.get(context, "demand", document.value.demandId) : null;

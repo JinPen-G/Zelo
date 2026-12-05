@@ -3,8 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { qualificationValidity } from "../directory";
-import { OrdersReceiptSchema, type OrderDocument, type OrderPermission, type OrderRecordKind, type OrderRecordOf, type OrdersReceipt, type Quote } from "./contracts";
+import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderPermission, type OrderRecordKind, type OrderRecordOf, type OrdersReceipt, type Quote } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersEvent, OrdersExecution } from "./ports";
+import { payloadForShare } from "./rules";
 
 export const orderConflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export const orderDenied = (message: string): never => { throw new MultimodalError("denied", message); };
@@ -19,8 +20,9 @@ export class OrdersWorkflow {
     return { ...context, principal };
   }
   require(context: OrdersContext, permission: OrderPermission) {
+    this.context(context.principal, context);
     if (!context.access.orderPermissions.includes(permission)) orderDenied("缺少当前订单办理权限");
-    if (permission === "orders:self" ? context.principal.audience !== "client" : context.principal.audience === "client") orderDenied("当前入口与原认证受众不符");
+    if (permission === "orders:self" ? context.principal.audience !== "client" : context.principal.audience !== "operator") orderDenied("当前入口与原认证受众不符");
   }
   customer(context: OrdersContext, userId: string) {
     this.require(context, "orders:self"); if (userId !== context.access.userId) orderDenied("不能读取或办理他人的需求与订单");
@@ -30,6 +32,7 @@ export class OrdersWorkflow {
   }
   async enterprise(context: OrdersContext, enterpriseId: string, permission: OrderPermission, write = false, newBusiness = false) {
     this.require(context, permission);
+    if (write && context.access.supervisionRead) orderDenied("监管身份不能代企业经营办理");
     const enterprise = await context.store.find(Id.parse(enterpriseId));
     if (!enterprise || enterprise.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
     const scope = context.access.dataScope === "all" || context.access.dataScope === "own" && enterprise.createdBy === context.access.userId
@@ -63,6 +66,7 @@ export class OrdersWorkflow {
       records: [...new Map(documents.map(document => [document.value.id, { kind: document.kind, id: document.value.id, revision: document.value.revision, state: document.value.state }])).values()] });
   }
   async assertReceipt(context: OrdersContext, receipt: OrdersReceipt, permission?: OrderPermission) {
+    this.context(context.principal, context);
     if (receipt.tenantId !== context.access.tenantId) orderDenied("原订单收据范围不符");
     if (context.principal.audience === "client") {
       this.customer(context, receipt.requesterUserId);
@@ -75,6 +79,19 @@ export class OrdersWorkflow {
       }
     } else if (receipt.enterpriseId) await this.enterprise(context, receipt.enterpriseId, permission ?? "orders:read", Boolean(permission));
     else this.pool(context);
+    for (const reference of receipt.records) {
+      const value = await this.get(context, reference.kind, reference.id), document = OrderDocumentSchema.parse({ kind: reference.kind, value });
+      const saved = await context.store.orders.version(reference.kind, reference.id, reference.revision);
+      if (!saved || saved.tenantId !== receipt.tenantId || saved.id !== reference.id || saved.revision !== reference.revision || saved.state !== reference.state)
+        orderDenied("原订单收据缺少相符的历史版本");
+      if ("enterpriseId" in value && receipt.enterpriseId !== null && value.enterpriseId !== receipt.enterpriseId) orderDenied("原收据包含其他企业对象");
+      const requester = "requesterUserId" in value ? value.requesterUserId : "customerUserId" in value ? value.customerUserId
+        : document.kind === "delivery" ? (await this.get(context, "order", document.value.orderId)).customerUserId
+          : "demandId" in value ? (await this.get(context, "demand", value.demandId)).requesterUserId : null;
+      if (requester !== receipt.requesterUserId) orderDenied("原收据与原需求拥有者不符");
+      if (context.principal.audience === "client" && "customerId" in value && "enterpriseId" in value)
+        await this.customerParty(context, value.enterpriseId, value.customerId, context.access.userId);
+    }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,
     startsNewBusiness: boolean, work: (context: OrdersContext) => Promise<OrdersReceipt>) {
@@ -106,6 +123,14 @@ export class OrdersWorkflow {
       || account.accountNumber !== quote.collectionAccount.accountNumber || account.accountName !== seller.legalName || account.currency !== "CNY") orderConflict("签约主体、原客户或收款账户已变化，须重新核实报价");
     const qualifications = (await context.store.directory.qualifications(quote.enterpriseId, null)).filter(value => qualificationValidity(value, this.clock()) === "valid");
     if (!qualifications.some(value => value.category === "business-license")) orderConflict("企业缺少当前有效主体资格");
+    const demand = await this.get(context, "demand", quote.demandId), share = await this.get(context, "share", quote.shareId);
+    if (share.demandId !== demand.id || demand.requesterUserId !== quote.customerUserId) orderConflict("报价与原需求份额关系不符");
+    const payload = payloadForShare(demand.payload, share.allocations);
+    if (payload.kind === "transport") {
+      if (payload.cargo.some(line => [line.dangerousGoods, line.coldChain, line.oversize].includes("unknown"))) orderConflict("本份额特殊货物资料尚待核实");
+      if (payload.cargo.some(line => line.dangerousGoods === "yes") && !qualifications.some(value => value.category === "special-cargo" && value.scopes.includes("dangerous-goods")))
+        orderConflict("危险货物报价缺少当前专项资格");
+    }
     for (const line of quote.calculation?.lines ?? []) {
       const scope = line.status === "ready" ? line.snapshot.charge.serviceScope : null;
       if (scope && !qualifications.some(value => value.scopes.includes(scope))) orderConflict("企业缺少报价所需的当前经营资格");

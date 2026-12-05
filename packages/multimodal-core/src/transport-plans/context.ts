@@ -17,10 +17,12 @@ export function expectPlanRevision(value: { revision: number } | undefined, revi
 export class PlansWorkflow {
   constructor(readonly execution: PlansExecution, readonly dependencies: PlansDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, context: Omit<PlansContext, "principal">): PlansContext {
-    if (principal.tenantId !== context.access.tenantId || principal.subjectId !== context.access.userId || principal.audience === "client") planDenied("原身份、受众和当前运输范围不符");
+    if (principal.tenantId !== context.access.tenantId || principal.subjectId !== context.access.userId || principal.audience !== "operator") planDenied("原身份、受众和当前运输范围不符");
     return { ...context, principal };
   }
   async enterprise(context: PlansContext, enterpriseId: string, permission: PlanPermission, write = false, newBusiness = false) {
+    this.context(context.principal, context);
+    if (write && context.access.supervisionRead) planDenied("监管身份不能代企业办理运输计划");
     if (!context.access.planPermissions.includes(permission)) planDenied("缺少当前运输办理权限");
     const enterprise = await context.store.find(Id.parse(enterpriseId));
     if (!enterprise || enterprise.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");

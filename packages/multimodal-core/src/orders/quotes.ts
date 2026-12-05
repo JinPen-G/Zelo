@@ -1,6 +1,5 @@
 /** 报价版本只在企业原授权内制作，客户接受在同一份额锁内成交；计费与权益不另起事务。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { qualificationValidity } from "../directory";
 import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, OrderSchema, QuoteSchema, ReceiveInquiry, ReviewQuote, SaveQuote, SubmitQuote, type Order } from "./contracts";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
@@ -69,14 +68,10 @@ export class OrdersQuotes {
       if (previous.enterpriseId !== enterpriseId || previous.state !== "draft") orderConflict("只能提交本企业草稿报价");
       const { demand, share, inquiry } = await this.source(context, previous.inquiryId, enterpriseId);
       if ((await context.store.orders.latestQuote(inquiry.id))?.id !== id) orderConflict("报价已被新版本替代");
-      if (demand.payload.kind === "transport") {
-        if (demand.payload.cargo.some(line => [line.dangerousGoods, line.coldChain, line.oversize].includes("unknown"))) orderConflict("特殊货物资料尚待核实，不能作为普通货物提交报价");
-        if (demand.payload.cargo.some(line => line.dangerousGoods === "yes") && !(await context.store.directory.qualifications(enterpriseId, null))
-          .some(value => value.category === "special-cargo" && value.scopes.includes("dangerous-goods") && qualificationValidity(value, workflow.clock()) === "valid")) orderConflict("危险货物报价缺少当前专项资格");
-      }
       for (const reference of previous.lines.flatMap(line => line.routeReferences)) {
         const version = await context.store.transportResources.version(reference), current = await context.store.transportResources.get(reference.id);
-        if (!version || !current || version.state !== "published" || current.publishedVersion === null || !["reference_route", "service_route"].includes(version.kind)
+        if (!version || !current || version.tenantId !== context.access.tenantId || current.tenantId !== context.access.tenantId
+          || version.state !== "published" || current.publishedVersion === null || !["reference_route", "service_route"].includes(version.kind)
           || version.enterpriseId !== null && version.enterpriseId !== enterpriseId) orderConflict("报价方案须引用可用的原公共或本企业线路版本");
       }
       const calculation = await workflow.dependencies.billing.calculateIn(context.store, context.access, enterpriseId, { direction: "sales", lines: previous.lines.map(line => line.billingInput) });

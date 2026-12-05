@@ -10,14 +10,14 @@ export interface MultimodalTransportClientPort {
   prepareCustomerSignature: ClientAction["prepare"]; prepareConfirmService: ClientAction["prepare"]; prepareDisputeService: ClientAction["prepare"];
   readReceipt: ClientAction["readReceipt"];
 }
-const text = (zh: string, en: string): ClientText => ({ "zh-CN": zh, "en-US": en });
-const field = (name: string, label: string, english: string, required = true, multiline = false, maxLength = 2000): ClientActionField => ({
+export const text = (zh: string, en: string): ClientText => ({ "zh-CN": zh, "en-US": en });
+export const field = (name: string, label: string, english: string, required = true, multiline = false, maxLength = 2000): ClientActionField => ({
   name, label: text(label, english), required, kind: multiline ? "textarea" : "text", maxLength
 });
 const evidence = field("evidence", "办理依据与说明", "Evidence and explanation", true, true);
 const same = (left: ClientOperationReference, right: ClientOperationReference) => left.coreId === right.coreId && left.routeId === right.routeId && left.actionId === right.actionId
   && left.operationKey === right.operationKey && left.targetId === right.targetId;
-function action(routeId: string, id: string, label: ClientText, fields: readonly ClientActionField[], prepare: ClientAction["prepare"], port: MultimodalTransportClientPort): ClientAction {
+export function action(routeId: string, id: string, label: ClientText, fields: readonly ClientActionField[], prepare: ClientAction["prepare"], port: Pick<MultimodalTransportClientPort, "readReceipt">): ClientAction {
   return { id, label, fields, prepare: async (request, values, scope, lifetime) => {
     lifetime.assertCurrent();
     if (scope.principal.audience !== "client") throw new ClientError("denied");
@@ -34,7 +34,7 @@ function action(routeId: string, id: string, label: ClientText, fields: readonly
     if (!same(result.reference, reference)) throw new ClientError("unavailable"); return result;
   } };
 }
-function route(id: string, label: ClientText, load: ClientRoute["load"], navigation = false, actions: ClientAction[] = []): ClientRoute {
+export function route(id: string, label: ClientText, load: ClientRoute["load"], navigation = false, actions: ClientAction[] = []): ClientRoute {
   return { id, label, navigation, searchable: false, actions, load: async (request, scope, lifetime) => {
     lifetime.assertCurrent(); if (scope.principal.audience !== "client") throw new ClientError("denied");
     const result = await load(request, scope, lifetime); lifetime.assertCurrent(); return result;

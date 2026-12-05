@@ -60,7 +60,8 @@ export class PlansCargo {
       }), first = sources[0].position;
       if (first.location.kind !== "node") planConflict("货物不在库");
       for (const source of sources) if (source.position.lineId !== first.lineId || source.position.unit !== first.unit || source.position.location.kind !== "node"
-        || first.location.kind !== "node" || source.position.location.node.id !== first.location.node.id) planConflict("仅同一订单、货物行、单位和物理节点可拆合");
+        || first.location.kind !== "node" || source.position.location.node.id !== first.location.node.id
+        || source.position.location.node.version !== first.location.node.version) planConflict("仅同一订单、货物行、单位和原节点版本可拆合");
       for (const target of command.targets) positive(target.quantity, first.unit);
       if (compare(sumQuantity(sources, value => value.quantity), sumQuantity(command.targets, value => value.quantity)) !== 0) planConflict("拆合去向须完整守恒，不能丢弃来源余量");
       const movementId = randomUUID(), records: PlanRecord[] = [], destinations: CargoMovement["to"] = [];
@@ -91,7 +92,8 @@ export class PlansCargo {
       await workflow.effective(context, enterpriseId, command.orderId); await context.store.transportPlans.lockPositions([command.positionId]);
       const plan = await workflow.get(context, "plan", command.planId), ledger = await this.ledgerIn(context, enterpriseId, command.orderId), position = ledger.positions.find(value => value.id === command.positionId);
       expectPlanRevision(position, command.expectedRevision); const segment = plan.segments.find(value => value.id === command.segmentId);
-      if (plan.orderId !== command.orderId || plan.enterpriseId !== enterpriseId || plan.state !== "confirmed" || !position || position.location.kind !== "node" || !segment || segment.from.id !== position.location.node.id) planConflict("预留须引用当前确认计划、目标段起点及实际在库货物");
+      if (plan.orderId !== command.orderId || plan.enterpriseId !== enterpriseId || plan.state !== "confirmed" || !position || position.location.kind !== "node" || !segment
+        || segment.from.id !== position.location.node.id || segment.from.version !== position.location.node.version) planConflict("预留须引用当前确认计划、目标段起点原版本及实际在库货物");
       const line = segmentCargo(plan, command.segmentId).find(line => line.lineId === position!.lineId && line.unit === position!.unit);
       const used = sumQuantity(ledger.reservations.filter(value => value.segmentId === segment!.id && value.lineId === position!.lineId && value.state !== "released"), value => value.quantity);
       if (!line || compare(add(used, positive(command.quantity, position!.unit)), decimal(line.quantity)) > 0 || compare(decimal(command.quantity), positionAvailability(position!, ledger.reservations, ledger.holds).free) > 0) planConflict("本次预留超出该段计划量或节点可用量");

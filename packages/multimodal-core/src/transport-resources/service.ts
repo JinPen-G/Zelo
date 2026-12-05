@@ -18,14 +18,24 @@ const isPublicKind = (kind: TransportData["kind"]) => kind === "node" || kind ==
 const needsReview = (data: TransportData) => data.kind === "service_route" || data.kind === "schedule" && data.visibility === "public";
 const has = (access: TransportAccess, permission: TransportPermission) => access.transportPermissions.includes(permission);
 const publicAuthority = (access: TransportAccess, permission: TransportPermission) => access.dataScope === "all" && has(access, permission);
+const supervision = (access: TransportAccess) => access.dataScope === "all" && access.supervisionRead;
 
 export class MultimodalTransportResourcesService {
   constructor(private readonly execution: TransportExecution, private readonly clock: () => Date = () => new Date()) {}
 
+  private run<Result>(request: Parameters<TransportExecution["run"]>[0], work: (store: TransportRepository, access: TransportAccess) => Promise<Result>) {
+    return this.execution.run(request, (store, access) => {
+      if (request.principal.audience !== "operator" || request.principal.tenantId !== access.tenantId || request.principal.subjectId !== access.userId)
+        throw new MultimodalError("denied", "原身份、受众与当前资源范围不符");
+      return work(store, access);
+    });
+  }
+
   private async enterprise(context: Context, id: string, write = false, review = false): Promise<Enterprise> {
+    if (write && context.access.supervisionRead) throw new MultimodalError("denied", "监管身份不能代企业维护运输资源");
     const { store, access } = context, enterprise = await store.find(Id.parse(id));
     if (!enterprise || enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
-    if (!write && access.supervisionRead || review && publicAuthority(access, "transport-public:review")) return enterprise;
+    if (!write && supervision(access) || review && publicAuthority(access, "transport-public:review")) return enterprise;
     const within = access.dataScope === "all" || access.dataScope === "own" && enterprise.createdBy === access.userId
       || access.dataScope === "organization" && access.organizationId !== null && access.organizationId === enterprise.organizationId;
     const member = (await store.members(id)).find(value => value.userId === access.userId && value.active);
@@ -46,12 +56,12 @@ export class MultimodalTransportResourcesService {
     if (!value || value.tenantId !== context.access.tenantId || value.state === "deleted") throw new MultimodalError("not_found", "资源不存在或不可见");
     if (value.enterpriseId) {
       await this.enterprise(context, value.enterpriseId, false, needsReview(value.data));
-      if (!context.access.supervisionRead && !(await context.store.hasMembership(value.enterpriseId, context.access.userId))
+      if (!supervision(context.access) && !(await context.store.hasMembership(value.enterpriseId, context.access.userId))
         && (!needsReview(value.data) || !["in_review", "published"].includes(value.state)))
         throw new MultimodalError("not_found", "该资料不在当前公共审核范围");
       return value;
     }
-    if (publicAuthority(context.access, "transport-public:manage") || context.access.supervisionRead) return value;
+    if (publicAuthority(context.access, "transport-public:manage") || supervision(context.access)) return value;
     if (history || !value.publishedVersion) throw new MultimodalError("not_found", "公共资料尚未发布或已撤回");
     const published = await context.store.transportResources.version({ id: value.id, version: value.publishedVersion });
     if (!published || published.state !== "published") throw new Error("公共发布版本缺少原始记录");
@@ -60,18 +70,18 @@ export class MultimodalTransportResourcesService {
 
   page(principal: CorePrincipal, input: unknown) {
     const query = TransportQuery.parse(input);
-    return this.execution.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
       const context = { store, access }; this.require(context, "transport:read");
       let view: TransportReadView = "current";
       if (query.enterpriseId) {
         if (isPublicKind(query.kind)) conflict("公共节点与参考线路没有企业归属");
         await this.enterprise(context, query.enterpriseId, false, query.kind === "service_route" || query.kind === "schedule");
-        if (!access.supervisionRead && !await store.hasMembership(query.enterpriseId, access.userId)) view = "review";
+        if (!supervision(access) && !await store.hasMembership(query.enterpriseId, access.userId)) view = "review";
       } else if (!isPublicKind(query.kind)) {
-        if (!publicAuthority(access, "transport-public:review") && !access.supervisionRead) throw new MultimodalError("denied", "须选择获权企业");
+        if (!publicAuthority(access, "transport-public:review") && !supervision(access)) throw new MultimodalError("denied", "须选择获权企业");
         if (query.kind !== "service_route" && query.kind !== "schedule") throw new MultimodalError("denied", "公共审核不读取企业资源档案");
         view = "review";
-      } else if (!publicAuthority(access, "transport-public:manage") && !access.supervisionRead) view = "published";
+      } else if (!publicAuthority(access, "transport-public:manage") && !supervision(access)) view = "published";
       if (query.fromTime && query.toTime && time(query.fromTime) > time(query.toTime)) conflict("查询时间范围无效");
       return store.transportResources.page(query, view);
     });
@@ -79,17 +89,17 @@ export class MultimodalTransportResourcesService {
 
   get(principal: CorePrincipal, id: string) {
     Id.parse(id);
-    return this.execution.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
       this.require({ store, access }, "transport:read"); return this.visible({ store, access }, await store.transportResources.get(id));
     });
   }
 
   history(principal: CorePrincipal, id: string, input: unknown) {
     Id.parse(id); const query = TransportHistoryQuery.parse(input);
-    return this.execution.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
       this.require({ store, access }, "transport:read");
       const current = await this.visible({ store, access }, await store.transportResources.get(id), true);
-      if (current.enterpriseId && !access.supervisionRead) await this.enterprise({ store, access }, current.enterpriseId);
+      if (current.enterpriseId && !supervision(access)) await this.enterprise({ store, access }, current.enterpriseId);
       return store.transportResources.history(id, query.offset, query.limit);
     });
   }
@@ -103,7 +113,7 @@ export class MultimodalTransportResourcesService {
 
   receipt(principal: CorePrincipal, operationId: string) {
     Id.parse(operationId);
-    return this.execution.run({ principal, permission: "transport:read", purpose: "original_receipt" }, async (store, access) => {
+    return this.run({ principal, permission: "transport:read", purpose: "original_receipt" }, async (store, access) => {
       const original = await store.transportResources.operation(operationId);
       if (original.status !== "recorded" || original.receipt.actorId !== access.userId) return { status: "unavailable" } as const;
       await this.assertReceipt({ store, access }, original.receipt);
@@ -115,7 +125,7 @@ export class MultimodalTransportResourcesService {
   private change<Input extends { operationId: string }>(principal: CorePrincipal, permission: TransportPermission,
     action: string, input: Input, startsNewBusiness: boolean, work: (context: Context) => Promise<TransportReceipt>) {
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, permission, action, input])).digest("hex");
-    return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
+    return this.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = { store, access }; this.require(context, permission);
       const previous = await store.transportResources.operation(input.operationId);
       if (previous.status !== "absent") {
@@ -172,7 +182,7 @@ export class MultimodalTransportResourcesService {
 
   decide(principal: CorePrincipal, id: string, input: unknown, enterpriseId?: string | null) {
     Id.parse(id); const parsed = DecideTransportRecord.parse(input);
-    return this.execution.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
+    return this.run({ principal, permission: "transport:read", purpose: "business" }, async (store, access) => {
       this.require({ store, access }, "transport:read");
       const current = await store.transportResources.get(id);
       if (!current || current.tenantId !== access.tenantId || enterpriseId !== undefined && current.enterpriseId !== enterpriseId)

@@ -17,6 +17,7 @@ import { communicationPages } from "./communications";
 import { benefitsPages } from "./benefits";
 import { ordersPages } from "./orders";
 import { transportPlansPages } from "./transport-plans";
+import { waybillsPages } from "./waybills";
 const states = { submitted: "待审核", approved: "审核通过，待账号开通", rejected: "审核未通过", active: "已开通", suspended: "已停用新增业务" };
 const stateTone = (state: Enterprise["state"]) => state === "active" ? "success" : state === "rejected" ? "error" : state === "submitted" || state === "approved" ? "warning" : "neutral";
 const page = (pageId: string, enterpriseId?: string) => ({ coreId: MULTIMODAL_CORE_ID, pageId, ...(enterpriseId ? { params: { enterpriseId } } : {}) });
@@ -178,6 +179,7 @@ export function createMultimodalAdmin(): CoreAdminContribution<ComponentType> {
     ...benefitsPages(),
     ...ordersPages(),
     ...transportPlansPages(),
+    ...waybillsPages(),
     { id: "enterprises", path: "/enterprises", title: "企业入驻", menu: {}, permissions: permissions("enterprise:read"), component: EnterprisesPage },
     { id: "setup", path: "/setup", title: "多式联运设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: SetupPage },
     { id: "detail", path: "/enterprises/:enterpriseId", title: "企业资料", parent: "enterprises", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },

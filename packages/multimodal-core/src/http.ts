@@ -13,6 +13,8 @@ import { MULTIMODAL_BENEFITS_HTTP } from "./benefits/http";
 import { MULTIMODAL_ORDERS_HTTP } from "./orders/http";
 import { OrdersReceiptLookup } from "./orders/contracts";
 import { MULTIMODAL_PLANS_HTTP } from "./transport-plans/http";
+import { MULTIMODAL_WAYBILLS_HTTP } from "./waybills/http";
+import { MULTIMODAL_BOOKINGS_HTTP } from "./waybills/booking-http";
 const params = z.object({ enterpriseId: Id }).strict();
 const business = { purpose: "business", startsNewBusiness: false } as const;
 const operationParams = z.object({ operationId: Id }).strict();
@@ -54,9 +56,9 @@ const enterpriseHttp: EnterpriseHttp = {
 // 用原模块类型保留schema输入/输出；避免声明生成重复展开整棵业务schema而超过编译器上限。
 const customerOrderReceipt = { method: "GET", path: "my/transport/operations/:operationId", audience: "client", permission: "orders:self",
   purpose: "original_receipt", startsNewBusiness: false, summary: "核对本人需求及订单原操作", params: operationParams, response: OrdersReceiptLookup } as const;
-export const MULTIMODAL_HTTP: EnterpriseHttp & typeof MULTIMODAL_DIRECTORY_HTTP & typeof MULTIMODAL_TRANSPORT_HTTP & typeof MULTIMODAL_BILLING_HTTP & typeof MULTIMODAL_RESOURCE_SAFETY_HTTP & typeof MULTIMODAL_COMMUNICATION_HTTP & typeof MULTIMODAL_BENEFITS_HTTP & typeof MULTIMODAL_ORDERS_HTTP & typeof MULTIMODAL_PLANS_HTTP & { customerOrderReceipt: typeof customerOrderReceipt } = {
+export const MULTIMODAL_HTTP: EnterpriseHttp & typeof MULTIMODAL_DIRECTORY_HTTP & typeof MULTIMODAL_TRANSPORT_HTTP & typeof MULTIMODAL_BILLING_HTTP & typeof MULTIMODAL_RESOURCE_SAFETY_HTTP & typeof MULTIMODAL_COMMUNICATION_HTTP & typeof MULTIMODAL_BENEFITS_HTTP & typeof MULTIMODAL_ORDERS_HTTP & typeof MULTIMODAL_PLANS_HTTP & typeof MULTIMODAL_WAYBILLS_HTTP & typeof MULTIMODAL_BOOKINGS_HTTP & { customerOrderReceipt: typeof customerOrderReceipt } = {
   ...enterpriseHttp, ...MULTIMODAL_DIRECTORY_HTTP, ...MULTIMODAL_TRANSPORT_HTTP, ...MULTIMODAL_BILLING_HTTP, ...MULTIMODAL_RESOURCE_SAFETY_HTTP, ...MULTIMODAL_COMMUNICATION_HTTP, ...MULTIMODAL_BENEFITS_HTTP,
-  ...MULTIMODAL_ORDERS_HTTP, ...MULTIMODAL_PLANS_HTTP, customerOrderReceipt
+  ...MULTIMODAL_ORDERS_HTTP, ...MULTIMODAL_PLANS_HTTP, ...MULTIMODAL_WAYBILLS_HTTP, ...MULTIMODAL_BOOKINGS_HTTP, customerOrderReceipt
 };
 /** HTTP登记与OpenAPI共用规范操作名，避免不同命名使真实宿主拒绝固定包。 */
 export const multimodalHttpRouteId = (id: string) => id.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);

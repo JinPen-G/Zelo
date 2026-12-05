@@ -32,6 +32,9 @@ export function decodeBenefitsResult(raw: unknown, tenantId: string, enterpriseI
   const result = BenefitsResultSchema.parse(raw);
   if ("value" in result && (result.value.tenantId !== tenantId || result.value.enterpriseId !== enterpriseId))
     throw new MultimodalError("denied", "权益原结果范围不符");
+  if (result.kind === "coupon" && (result.value.rule.tenantId !== tenantId || result.value.rule.enterpriseId !== enterpriseId
+    || result.value.ruleId !== result.value.rule.id || result.value.ruleCode !== result.value.rule.code))
+    throw new MultimodalError("denied", "原券规则快照不属于同企业原发行版本");
   return result;
 }
 export function benefitsAuditProjection(receipt: BenefitsStoredReceipt) {

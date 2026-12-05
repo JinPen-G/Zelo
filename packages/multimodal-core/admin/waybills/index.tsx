@@ -1,0 +1,55 @@
+/** 运单与调度模块页贡献；企业选择、任务、趟次和运单共用公共宿主，不创建业务外壳。 */
+import { useState, type ComponentType } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Input, ListFilterBar, ListFilterItem, Segmented, Select, Tabs } from "@rental-os/platform-admin/ui";
+import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
+import { WaybillsPage, WaybillTasksPage, type WaybillRecord, type WaybillRecordKind, type WaybillTaskSchema } from "../../src/waybills/contracts";
+import type { z } from "zod";
+import { at, destination, modeLabels, options, permit, useWaybillsNavigation, waybillKinds, waybillStates } from "./shared";
+import { WaybillEditorPage } from "./editor";
+import { WaybillDetailPage } from "./detail";
+
+function WaybillsHome() {
+  const { request, queryKey } = useCoreRequest(), { can, navigate } = useWaybillsNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const key = [...queryKey, "waybill-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"), queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit } })) });
+  return <CorePage summary="按原企业与受托任务组织四类运输，调度、实际发到和交接分别核对。">{can("enterprise:read") ? <CoreList<Enterprise> query={query} queryKey={key} rowKey="id"
+    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[{ title: "企业", key: "enterprise", render: (_, value) => <DataTableText primary={value.legalName} secondary={value.creditCode} /> },
+      { title: "操作", key: "actions", render: (_, value) => <Button onClick={() => navigate("waybills-enterprise", { enterpriseId: value.id })}>运单与调度</Button> }]} /> : <Alert type="info" title="缺少当前企业目录读取权限" />}</CorePage>;
+}
+function TaskList({ enterpriseId }: { enterpriseId: string }) {
+  const { request, queryKey } = useCoreRequest(), { navigate, can } = useWaybillsNavigation(), [side, setSide] = useState<"owner" | "supplier">("supplier"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const key = [...queryKey, "waybill-tasks", enterpriseId, side, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => WaybillTasksPage.parse(await request(`/enterprises/${enterpriseId}/transport-tasks`, { signal, params: { side, offset, limit } })) });
+  return <ListSection title="已接受的承运任务"><CoreList<z.infer<typeof WaybillTaskSchema>> query={query} queryKey={key} rowKey="commissionId"
+    controls={<ListFilterBar><ListFilterItem label="任务来源"><Segmented value={side} options={[{ value: "supplier", label: "其他企业委托" }, { value: "owner", label: "本方组织执行" }]} onChange={next => { setSide(next as typeof side); setOffset(0); }} /></ListFilterItem></ListFilterBar>}
+    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[{ title: "承运任务", key: "task", render: (_, value) => <DataTableText primary={value.segment.title} secondary={`${value.orderNumber} · 委托版本 ${value.commissionVersion}`} /> },
+      { title: "方式", key: "mode", render: (_, value) => modeLabels[value.segment.mode] }, { title: "受托货物", key: "cargo", render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("、") },
+      { title: "操作", key: "actions", render: (_, value) => <Button disabled={!can("waybills:manage")} onClick={() => navigate("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: value.commissionId })}>准备本段运单</Button> }]} /></ListSection>;
+}
+function EnterpriseWaybills() {
+  const { params, navigate } = useWaybillsNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [view, setView] = useState<WaybillRecordKind | "tasks">("waybill");
+  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [mode, setMode] = useState<string>();
+  const key = [...queryKey, "waybill-records", enterpriseId, view, mode, search, offset, limit], query = useQuery({ queryKey: key, enabled: view !== "tasks", queryFn: async ({ signal }) =>
+    WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind: view, mode, search, offset, limit } })) });
+  return <CorePage title="运单与调度" summary="共享趟次占用一次实体资源；装载、发运、到达和交接保留各自的真实依据。" actions={[
+    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("waybills") },
+    { id: "trip", kind: "navigate", label: "新建趟次", permissions: permit("waybills:manage"), to: destination("waybills-edit", { enterpriseId, kind: "trip", recordId: "new", commissionId: "none" }) },
+    { id: "document", kind: "navigate", label: "登记承运原单", permissions: permit("waybills:execute"), to: destination("waybills-edit", { enterpriseId, kind: "document", recordId: "new", commissionId: "none" }) }
+  ]}><Tabs activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => { setView(next as typeof view); setOffset(0); }} />
+    {view === "tasks" ? <TaskList enterpriseId={enterpriseId} /> : <CoreList<WaybillRecord> query={query} queryKey={key} rowKey={record => record.value.id}
+      controls={<ListFilterBar><ListFilterItem label="编号" width="search"><Input aria-label="编号搜索" value={search} placeholder="内部编号、主订单号或外部原单号" onChange={event => { setSearch(event.target.value); setOffset(0); }} /></ListFilterItem>
+        <ListFilterItem label="方式"><Select value={mode} allowClear options={options(modeLabels)} onChange={next => { setMode(next); setOffset(0); }} /></ListFilterItem></ListFilterBar>}
+      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[{ title: "运输对象", key: "record", render: (_, record) => <DataTableText primary={"number" in record.value ? record.value.number : record.kind === "booking" ? record.value.requestedSchedule.code : waybillKinds[record.kind]} secondary={record.kind === "waybill" ? record.value.orderNumber : record.kind === "booking" ? record.value.contactName : `原修订 ${record.value.revision}`} /> },
+        { title: "状态", key: "state", render: (_, record) => waybillStates[record.value.state] }, { title: "更新时间", key: "time", render: (_, record) => at(record.value.updatedAt) },
+        { title: "操作", key: "actions", render: (_, record) => <Button onClick={() => navigate("waybills-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>查看办理</Button> }]} />}
+  </CorePage>;
+}
+export function waybillsPages(): CoreAdminContribution<ComponentType>["pages"] {
+  return [
+    { id: "waybills", path: "/waybills", title: "运单与调度", menu: { order: 7 }, permissions: permit("waybills:read"), component: WaybillsHome },
+    { id: "waybills-enterprise", path: "/waybills/enterprises/:enterpriseId", title: "企业运输执行", parent: "waybills", permissions: permit("waybills:read"), component: EnterpriseWaybills },
+    { id: "waybills-detail", path: "/waybills/enterprises/:enterpriseId/:kind/:recordId", title: "运输执行办理", parent: "waybills", permissions: permit("waybills:read"), component: WaybillDetailPage },
+    { id: "waybills-edit", path: "/waybills/enterprises/:enterpriseId/edit/:kind/:recordId/:commissionId", title: "准备运输资料", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage }
+  ];
+}

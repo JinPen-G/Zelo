@@ -20,6 +20,7 @@ export async function authorizeBenefits(context: BenefitsContext, permission: Be
   const { enterprise, access, store } = context;
   if (enterprise.tenantId !== access.tenantId || !access.benefitsPermissions?.includes(permission) || !access.benefitsPermissions.includes("benefits:read"))
     throw new MultimodalError("denied", "缺少当前企业权益业务权限");
+  if (write && access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业办理权益业务");
   if (!write && access.supervisionRead) return;
   const member = (await store.members(enterprise.id)).find(value => value.userId === access.userId && value.active);
   if (!member || !(write ? ["administrator", "finance"] : ["administrator", "finance", "business"]).includes(member.role))

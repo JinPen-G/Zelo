@@ -14,6 +14,8 @@ import { MysqlBenefitsRepository } from "./benefits/mysql";
 import { decodeBenefitsResult } from "./benefits/receipts";
 import { decodeOrdersReceipt, MysqlOrdersRepository } from "./orders/mysql";
 import { decodePlansReceipt, MysqlTransportPlansRepository } from "./transport-plans/mysql";
+import { decodeWaybillReceipt, MysqlWaybillsRepository } from "./waybills/mysql";
+import { createWaybillSafetyImpacts } from "./waybills/facts";
 
 export interface MultimodalSqlTransaction {
   $queryRaw<T>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T>;
@@ -40,6 +42,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly benefits: MysqlBenefitsRepository;
   readonly orders: MysqlOrdersRepository;
   readonly transportPlans: MysqlTransportPlansRepository;
+  readonly waybills: MysqlWaybillsRepository;
+  readonly transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>) {
     this.directory = new MysqlDirectoryRepository(tx, tenantId, writable);
@@ -50,6 +54,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.benefits = new MysqlBenefitsRepository(tx, tenantId, writable);
     this.orders = new MysqlOrdersRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.transportPlans = new MysqlTransportPlansRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.waybills = new MysqlWaybillsRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.transportImpacts = createWaybillSafetyImpacts(this);
   }
   async flushCommunications() { await this.communications.flushEvents(); }
   private write() { if (!this.writable) throw new MultimodalError("denied", "只读事务不能办理业务"); }
@@ -135,15 +141,16 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown }>>`
       SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
-      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult FROM multimodal_operations
+      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
-    const domainResults = [rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult,
+    const domainResults = [rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
+    if (rows[0].waybillResult !== null) return decodeWaybillReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].plansResult !== null) return decodePlansReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].ordersResult !== null) return decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].communicationResult !== null) {
@@ -167,7 +174,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const benefits = decodeBenefitsResult(rows[0].benefitsResult, this.tenantId, enterprise.id);
     if (billing && [rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))
       throw new Error("计费原操作包含冲突的目录结果");
-    return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, enterprise,
+    const receipt = { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, enterprise,
       ...(billing ? { billing } : {}),
       ...(benefits ? { benefits } : {}),
       ...(rows[0].memberResult !== null ? { member: EnterpriseMemberSchema.parse(rows[0].memberResult) } : {}),
@@ -175,6 +182,11 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
       ...(rows[0].qualificationResult !== null ? { qualification: QualificationSchema.parse(rows[0].qualificationResult) } : {}),
       ...(rows[0].accountResult !== null ? { account: AccountSchema.parse(rows[0].accountResult) } : {}),
       ...(rows[0].customerMemberResult !== null ? { customerMember: CustomerMemberSchema.parse(rows[0].customerMemberResult) } : {}) };
+    if (!receipt.actorId || !/^[a-f0-9]{64}$/.test(receipt.fingerprint)
+      || [receipt.party, receipt.qualification, receipt.account].some(value => value && (value.tenantId !== this.tenantId || value.enterpriseId !== enterprise.id))
+      || [receipt.member, receipt.customerMember].some(value => value && value.enterpriseId !== enterprise.id))
+      throw new Error("原企业收据的主体资料或操作身份与索引不符");
+    return receipt;
   }
   async saveReceipt(receipt: StoredReceipt) {
     this.write(); this.own(receipt.enterprise);
@@ -199,6 +211,8 @@ export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransacti
 }): MultimodalExecution {
   return { run: (request, work) => database.$transaction(async tx => {
     const access = await authority.authorize(tx, request);
+    if (access.tenantId !== request.principal.tenantId || access.userId !== request.principal.subjectId)
+      throw new MultimodalError("denied", "原认证主体与同事务业务范围不一致");
     if (request.write) {
       await tx.$executeRaw`INSERT INTO multimodal_tenant_locks (tenant_id) VALUES (${access.tenantId}) ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id)`;
       await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${access.tenantId} FOR UPDATE`;
