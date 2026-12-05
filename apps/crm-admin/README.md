@@ -42,6 +42,28 @@ npm run dev -w @rental-os/crm-admin
 
 公共应用会静态读取服务身份、联邦、Webhook与连接器的路径常量，因此这四个正式合同子出口也须预构建；登记它们不选装对应服务或启用外部接入。
 
+双Core入口实际贡献“外部系统接入”的连接器及接口文档页签，与API的SMTP只读目录、原OpenAPI配对。管理员可以从连接状态直接打开原SMTP配置抽屉或查看原寄件结果；接口文档可搜索当前宿主声明、查看请求／响应／权限与缺项，并复制带引用定义的单接口合同。未保存配置受公共离页保护，打开页面不自动保存、试调用API或测试外部连接。普通入口没有装配服务身份和Webhook页签；文档中未声明服务接口时显示真实未开放状态，第三方登录仍走原独立设置。
+
+## 选装外部接入
+
+需要服务身份和Webhook管理时，使用`build:external-integrations`／`dev:external-integrations`，显式选择`rental-external-integrations`模式。它与[API专用入口](../crm-api/README.md#显式服务身份与原事件出站)配对，仍核相同Rental＋CRM完整包、部署锁和明确的`API_PROXY_TARGET`，不读取环境文件。后台沿原双Core入口、同一会话和外壳贡献服务身份、Webhook、连接器及接口文档四项；不会从URL或浏览器缓存启用模式，也不会替API装配服务或授予租户配额。API未配对时保留原读取失败，不能把页面出现当成服务可用。
+
+在已授权且准备好固定包／数据库的环境中，分别在API与Web进程运行：
+
+```powershell
+# API进程沿原服务配置；不在此创建库、迁移、开通身份或启动投递。
+npm run start:external-integrations -w @rental-os/crm-api
+# Web进程沿前述CORE_DEPLOYMENT_LOCK和API_PROXY_TARGET。
+npm run build:external-integrations -w @rental-os/crm-admin
+npm run dev:external-integrations -w @rental-os/crm-admin
+```
+
+专用Web产物为`apps/crm-admin/dist-external-integrations/`，不覆盖普通`dist/`；生产静态部署须选择与API配套的产物，并把`/api`代理到同一宿主。该模式使用既有类型检查和Vite构建，原CI同仓构建步骤同时核普通与外部接入两种模式；构建通过仍不代替登录、凭据和真实投递验收。
+
+两个双Core模式都可显式设置`VITE_FEDERATION_ENABLED=true`，并在API设置配套的`FEDERATION_PUBLIC_ORIGIN`为Web的同源公开地址，以保留已有第三方登录和绑定页。构建仅把是否启用的布尔值发布到受控虚拟模块，不发布API目标、锁路径或服务端配置；不依赖Vite开放任意环境字段。值只接受true／false或留空，普通固定包模式默认关闭，既有monorepo开发模式保持原登录接线。API在生产仍要求原HTTPS和协议约束，本机回调例外只限原开发模式的精确127.0.0.1及后台端口。模式选择不保存提供方应用参数或产生外部登录请求。
+
+## 授权与业务入口
+
 完成服务端准备后，依次由 SaaS 管理者登记部署准入并开通租户 CRM，由租户管理者分配 CRM 成员和业务角色。首次绑定要求租户管理者本人也有 CRM 成员分配；日常维护要求 `crm:settings:manage`。未分配时菜单与直接地址均受公共会话目录限制，服务端对每个操作重新核权。未知结果保留原操作键，仅通过原收据核对。
 
 从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent 页面、持续执行和对应宿主能力属于后续实现范围。

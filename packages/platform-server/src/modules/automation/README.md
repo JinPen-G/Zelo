@@ -15,7 +15,9 @@
 | 提交与恢复 | [事件](events.ts) → [领取](queue.ts) → [原动作与结果](engine.ts) |
 | 管理与观察 | [规则](rules.ts)、[列表](observations.ts)、[暂停/恢复/清理](controls.ts) |
 
-一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,platform?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
+一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,platform?,suggestions?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
+
+可选`suggestions`是受信宿主静态提供的配置建议，沿`AutomationRuleSuggestionSchema`限定最多12项、唯一ID、版本、说明和严格规则定义，每份定义仍由原事件/动作字段校验器限制到16000字符。装配只登记，不写规则或启动worker。`catalog()`在原管理主体事务内逐项调用当前`assertDefinition`：明确无权隐藏，数据库或依赖异常向外失败；返回独立副本，不将目录当作执行授权。保存、校验及发布继续各自复核原权威，建议本身不产生发布版本或改变旧实例。HTTP/OpenAPI和后台消费者复用同一建议合同；缺省空列表兼容未选装宿主。
 
 [公共API](../../../../../apps/platform-api/src/app.module.ts)沿原Guard、生命周期和数据库挂载。selected宿主静态供给PlatformHostContribution.automation的imports/inject/useFactory，返回AutomationCoreParticipants。worker缺省关闭；独立根使用同一工厂接既有模块。HTTP不能注册执行代码。AUTOMATION_DIAGNOSTIC_OPERATIONS由宿主一次登记；采样不是提交收据。
 
@@ -65,9 +67,28 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 - POST rules/:id/publish传{revision,hash}追加不可变版并启用；后续编辑只改草稿。每租户100规则，每规则1000发布版。
 - POST rules/:id/disable阻止新实例与新派发，已派发按原结果收尾。响应仅id/revision/enabled/publishedVersion；停用止损不授予草稿/字段读权，完整定义须重新GET复权。同源 `AutomationRuleDisabledSchema` 供服务、OpenAPI和页面消费；沿Nest原POST状态201和原data/requestId信封。
 - POST schedule/preview预览有限日期、时区/DST政策，不执行。
-- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。
+- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。详情的delegateUserId与ruleHash从该实例绑定的不可变发布版读取，保持原对象ACL，不取当前规则作者、当前发布版或查看者；旧宿主缺字段由消费者明确显示未提供。
 - POST advance传{limit:1..20}推进本人租户一轮，不常驻启worker；动作仍按发布委托复权。
 - GET inbox读本人仍有对象权限的站内通知，沿原NotificationSendLog，无邮件/SMS运输；通用通知日志不释放正文。
+
+### 普通成员读取本人通知
+
+同一个自动化模块还登记独立的 `GET /api/platform/me/notifications?cursor=…`。它接受原租户operator会话，不要求 `system:integration:manage`；SaaS、client和staff不能使用，原管理路径仍维持原权限。服务在原Native锁定并前后复验当前账号／会话，只扫描本租户以当前账号为收件人的已送达 `automation-in-app-1`，随后逐条调用同一原执行／对象／字段读取权威。原来源缺失或无权的行不可见，其他依赖异常使请求失败；不能把错误变成零消息。缺少Core原结果读权时，曾收到通知也不延长正文读权。
+
+返回原 `data/requestId` 信封，data仅含 `rows: [{id,title,text,sentAt}]` 和 `nextCursor`，不释放规则、管理执行ID、原请求／payload或全量计数。输入及响应由[同源schema](../../../../core-contracts/src/automation-http.ts)校验；每页有界扫描50条，允许空页带下一游标。实现沿[本人读取器](inbox.ts)与[原管理观察](observations.ts)共用同一查询和ACL。旧GET合同保持，下述处理状态只附着原消息的元数据；原消息来源与发送器保持。原通知仍只发给规则发布委托人，不因此开放任意人员派送。
+
+前端从 `@rental-os/platform-admin/notifications` 导入 `PersonalInboxPage`，向同版本宿主工厂显式传 `personalInboxPage: PersonalInboxPage`，在 `/work/notifications` 和“我的工作”提供本人处理入口。只有实际装配上述HTTP的宿主可选择；旧宿主仅有管理inbox不能假装已支持。成员页不读管理catalog／state、不提供规则／执行动作；会话变化或刷新失败隐藏旧正文。旧GET合同保持；新版成员页调用以下追加接口，须配套公共数据 `0.1.15`（第20份迁移）。Core自己的消息中心和铃铛继续使用其原来源。
+
+| 追加路径（同一 `/api/platform/me/notifications` 前缀） | 行为 |
+| --- | --- |
+| POST `/query` | `{view: inbox/unread/archived, cursor?: {sentAt,id}}`，按送达时间/ID倒序，最多扫描50条后逐条复验原ACL，空页仍可继续；不返回全量数量 |
+| POST `/state` | `{operationId,notificationId,expectedRevision,action}`；action为read/unread/archive/restore，只写当前成员的处理状态 |
+| GET `/operations/:id` | 读取本人的不可变原操作元数据；not_observed只表示尚未观察到，不允许换号重做 |
+| POST `/stop` | 提交同一原命令；锁内返回已有结果，或保存stopped围栏。晚到原命令读取stopped，不再执行；不会撤销已提交状态 |
+
+[状态服务](inbox-state.ts)复用原主体锁、事务和末次复权。新状态变更须原收件人/送达事实与当前源对象读权成立；过期修订形成conflict回执，不能覆盖另一设备状态。读/未读不改变归档，归档/恢复不改变阅读状态。回执只保存本人命令、结果修订和布尔状态，不含标题、正文或业务执行引用；即使通知清理或原对象撤权，当前本人仍可核对该元数据或停止未执行原键，不能据此读取源对象。原通知清理同事务删除其处理状态，原键收据/停止围栏保留；不通过过期清理释放旧键。
+
+前端只在本机保留无正文命令引用，沿共享Web Lock处理并发标签页。存储或锁不可用时关闭写入，阅读仍可用；网络失败、取消及401不会重发。先取得原收据后刷新当前筛选，失败隐藏旧正文；用户切换身份后旧响应不能写新页面。实际SQL并发/升级及跨设备页面验收须在批准的宿主取得，内存方法核对不代替这些证据。
 
 ## 计划、领取和恢复
 

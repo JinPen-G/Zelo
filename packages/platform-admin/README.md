@@ -4,11 +4,17 @@
 
 退出使用同一请求客户端的 `revokeSession(originalRefreshToken)`，独立于本地退出时中止的业务请求。调用者立即清空本地会话并等待原撤销 Promise；同一客户端正在刷新时先等待原刷新，迟到的后继凭证只用于撤销，不覆盖新身份。刷新失应答保留错误，不把原凭证撤销成功说成后继会话已确认失效。[请求与撤销](src/runtime/browser-http.ts) · [公共会话](src/runtime/browser-session.ts)
 
+`AdminRuntime.request` 默认返回平台信封的`data`；读取原始JSON资料时显式使用`{ responseFormat: "raw-json" }`，仅支持GET，取消、原会话代次和认证处理保持一致。[连接中心接口文档](src/features/external-integrations/README.md#当前宿主接口文档)用它读取当前宿主OpenAPI，展示原调用身份、schema及可用性声明；文档读取不授予业务访问权，也不自动试调用。
+
 ## 阅读路线
 
 租户共享工作入口为 `/work`，提供静态 Core 工作来源、受权实时搜索以及本成员常用/最近页面；原 Core 首页可以通过 `initialPage` 保持。接入规则和两个真实来源见 [我的工作与受权搜索](src/core/README.md#我的工作与受权搜索)。平台只读原业务投影并导航，不新增业务执行或跨 Core 数据授权。
 
 宿主登记 `automationPage` 后，已验证且具原自动化管理权限的租户成员可从“通知与审批”打开原平台本人通知，不依赖任何 Core。入口点击时再次核当前会话代次、快照、权限与组件寿命；关闭装配、离页或失权后的旧回调不会导航。实际内容与执行详情仍沿原自动化 inbox 和管理权威，不能把这条管理通知入口当作普通成员权限或通用通知账。
+
+已装配[本人通知HTTP](../platform-server/src/modules/automation/README.md#普通成员读取本人通知)的同版本宿主可另从 `@rental-os/platform-admin/notifications` 导入 `PersonalInboxPage`，显式传入 `personalInboxPage`。共享“我的工作”导航与工作台优先打开 `/work/notifications`，普通租户成员即可读取本人当前仍受权的已送达通知，不调用管理页接口。会话代次、取消、失败隐藏旧正文及有界空页分页沿公共请求／列表，未接入时保持旧管理入口，不误报零消息。同版本服务端还提供收件箱／未读／归档筛选、标为已读／未读、归档／恢复，状态存服务端。页面使用原共享筛选、ActionButton与操作引用锁；写请求不刷新重发，超时后保留原号，核对或停止同一未执行操作后才能继续。处理回执与当前状态分开，跨设备冲突重读后重新办理。只新增个人处理元数据，不创建第二份消息正文、任意收件人发送或替换Core消息中心；真实送达及原对象ACL由服务端负责。此新版页面须配套公共数据 `0.1.15` 与本版通知API，不能仅替换前端。
+
+装配本人通知页后，顶部原铃铛也提供入口。没有另供 Core 消息来源时，点击直接打开同一本人通知页，不显示未经读取的未读数；已有 Core 消息来源时，原弹层、计数与处理保持，底部“我的通知”进入持久通知页。两类来源不合并计数或处理状态。入口由应用工厂传给同一 Shell，点击时再次核原已验证成员、会话代次与组件寿命；SaaS、强制改密、未装配及失效旧回调不可进入。自定义 Shell 应透传 `personalInboxAvailable`，不另建通知请求或本地状态。
 
 开发宿主更换公共应用实例时先调用旧应用的 `dispose()` 释放 Router 监听，再用同一 React root 渲染；会话由宿主单独持有。上下文读取或刷新遇到网络/5xx 时进入未验证重试态，不把暂时不可用当作撤销；只有原身份运输明确拒绝刷新或用户退出才清理凭据。
 
@@ -81,6 +87,21 @@ Rental 的[租户网站](../../apps/tenant-website/README.md)、[企业门户](.
 ## 宿主接入
 
 普通宿主从 `/runtime` 创建一次 `createBrowserAdminSession`，将它与品牌、可选页面注册表传给 `/application` 的 `createPlatformAdminApplication` 即可挂载。零Core省略 `pages`；增加Core只改宿主组合与Core自身贡献。实际最小组合见[零Core App](../../apps/platform-admin/src/App.tsx)和[工单入口](../../apps/example-tickets-admin/src/main.tsx)。公共应用创建唯一 Data Router，并将同一注册表用于菜单、直接路由和面包屑。
+
+### 公共菜单的默认登记与选装
+
+默认登记不代表所有成员都能看见。公共管理读取当前会话的基础 `tenantMembership`，Core 业务页读取当前 Core 授权；切换 Core 不能丢失或扩大基础管理权。缺少基础成员投影时，租户管理入口保持不可用，宿主应修复原会话接入，不能用 Core 的 `*` 或管理员标记补权。
+
+| 入口 | 宿主装配与可见性 |
+| --- | --- |
+| 我的工作、外观与音效 | 工厂默认登记；租户成员可进入，个人设置不授予租户配置权 |
+| 运营账号、角色权限 | 工厂默认登记；基础租户管理员，或具完整租户范围及对应 `system:user:manage`／`system:role:manage` 权限的基础成员可见 |
+| 第三方服务 | 工厂默认登记 `/tenant/integrations`；基础租户管理员或具 `system:integration:manage`／`*` 权限的基础成员可见，SaaS 身份不进入 |
+| 版本与订阅 | 工厂默认登记；基础租户管理员或具 `rental-os:subscription:view`／`*` 权限的基础成员可读，办理仍单独要求 `rental-os:subscription:manage` |
+| 套餐与账单 | 显式传入 `commerce`；租户侧沿同一基础订阅读／管理权限，经营者侧保留 SaaS 身份规则 |
+| 外部系统接入、第三方与企业登录、自动化、跨 Core 协作、AI | 分别通过 `externalIntegrationsPage`、联邦登录相关贡献、`automationPage`、`collaborationPage` 及 AI 贡献显式装配；同时配齐各自后端、数据与当前授权 |
+
+“第三方服务”的供应商配置目录与“外部系统接入”的服务身份／Webhook 是不同模块。排查菜单缺项时，依次核实际加载的底座版本、[应用工厂登记](src/application.tsx)与选装项、当前基础成员及 Core 授权、[菜单过滤](src/application-navigation.tsx)和服务端原守卫；不能只在 Core 增加同名菜单或放开通配权限。账号／角色要求完整租户范围，集成／订阅沿各自原服务端政策，不能套用一个额外范围限制。
 
 无可用菜单时首页使用[导航状态提示](src/coreNavigationMessage.ts)，只有 `coreNavigationEntries(pages, context, locale)` 生成可访问侧栏入口时才提示选择 Core。当前 Core 已授权而宿主未装配其页面时提示部署管理员处理，已有登记页但没有可导航入口时提示核对页面入口与权限。租户未开通、成员未分配、部署准入不可用和 SaaS 管理提示继续分别呈现，中文与英文使用同一判断。
 
@@ -168,7 +189,7 @@ SaaS“租户管理”读取公共租户目录；创建还须有 `system:tenant:
 
 “账号安全”让所有已验证账号用当前密码修改本人密码，复用 `/session-pages` 的同一表单和会话端口。首次强制改密仍使用完整面板，公共设置使用嵌入形式；确认输入只参与前端校验，HTTP只发送当前/新密码。草稿和提交中有离开保护，成功清空输入并由原会话轮换更新当前身份，失败保留输入。不在本地存储密码。
 
-“第三方服务”沿原 `/tenant/integrations` 进入。公共应用与原Rental后台共用同一页面；租户平台管理员、明确集成权限或通配权限可见，SaaS账号沿原规则不进入租户配置页。目录、保存及连接测试使用宿主唯一请求入口，供应商可用性与历史配置由服务端裁定。集成双语在公共模块维护，Core无需再复制词条。[页面与请求](src/features/integrations/index.ts) · [公共文案](src/features/integrations/messages.ts)
+“第三方服务”沿原 `/tenant/integrations` 进入。公共应用与原Rental后台共用同一页面；基础 `tenantMembership` 中的租户管理员、明确集成权限或通配权限可见，当前 Core 的权限不参与该判断，SaaS账号沿原规则不进入租户配置页。目录、保存及连接测试使用宿主唯一请求入口，供应商可用性与历史配置由服务端裁定。集成双语在公共模块维护，Core无需再复制词条。[页面与请求](src/features/integrations/index.ts) · [公共文案](src/features/integrations/messages.ts)
 
 记录事实和浮层退出可从正式 `/shell` 的 `RecordFacts`、`RecordFact` 及 `/ui` 的 `useModalDismissal` 使用。旧Rental路径已转接这些实际出口，Core作者无需导入兼容源码路径。
 

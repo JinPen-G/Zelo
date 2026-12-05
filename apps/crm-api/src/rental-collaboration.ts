@@ -16,6 +16,8 @@ import { createPlatformServiceIdentities, PlatformServiceIdentitiesModule, PLATF
 import { createPlatformWebhooks, PlatformWebhooksModule, createWebhooksOpenApi, withWebhookGuard, withWebhookHttpAccess,
   WEBHOOK_DIAGNOSTIC_OPERATIONS, type WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 import type { StaticIntegrationNetworkPolicy } from "@rental-os/platform-server/integration-http-transport";
+import { createPlatformConnectors, createConnectorsOpenApi, PlatformConnectorsModule,
+  SMTP_CONNECTOR, withConnectorsHttpAccess } from "@rental-os/platform-server/connectors";
 import { createFederationSessionBridge, createPlatformFederation, PlatformFederationModule, FederationSessionAuthority,
   federationHttpRoute, withFederationGuard, withFederationHttpAccess, createPlatformFederationOpenApi } from "@rental-os/platform-server/federation";
 import { PlatformCoreAccess } from "@rental-os/platform-core-host";
@@ -83,7 +85,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
       return source.committed(tx, receipt);
     },
     extendCoreHttp: current => {
-      const collaborationAccess = withPlatformCollaborationHttpAccess(withPlatformAutomationHttpAccess(current));
+      const collaborationAccess = withConnectorsHttpAccess(withPlatformCollaborationHttpAccess(withPlatformAutomationHttpAccess(current)));
       const ordinary = input.federation ? withFederationHttpAccess(collaborationAccess) : collaborationAccess;
       return (input.externalIntegrations ?? Boolean(input.externalHttp)) ? withWebhookHttpAccess(withServiceIdentityHttpAccess(ordinary)) : ordinary;
     },
@@ -119,6 +121,12 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   const retention = createCollaborationRetention<Tx>();
   automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
     principals: source.principals, cores: connection.cores, diagnostics: input.diagnostics,
+    suggestions: connection.ruleDefinitions({ title: "服务完成后回访", delayDays: 3,
+      limits: { maxAttempts: 1, backoffSeconds: 30, maxBackoffSeconds: 3600, concurrency: 1, backlog: 100, maxDepth: 4, perMinute: 10 }
+    }).map((definition, index) => ({ id: index === 0 ? "rental-crm.service-record" : "rental-crm.follow-up", version: 1, definition,
+      description: index === 0
+        ? "第1步：租赁完成后等待人工关联已有CRM客户，再登记服务记录。请同时配置第2步；选择建议不会自动启用规则。"
+        : "第2步：服务记录完成后为原委托人创建跟进任务。先配置第1步，可修改回访标题和间隔天数。" })),
     outbound: input.outbound, executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? []] });
   collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
     automation, cores: connection.collaboration });
@@ -178,8 +186,8 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
     } } : {}),
     createPolicy: createRentalHostHttpPolicy,
     openApi: (current, policy) => {
-      const ordinary = createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
-        [{ manifest: crm.manifest, contribution: createCrmOpenApi() }], { commerce: Boolean(external) })));
+      const ordinary = createConnectorsOpenApi(createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
+        [{ manifest: crm.manifest, contribution: createCrmOpenApi() }], { commerce: Boolean(external) }))));
       const document = federated ? createPlatformFederationOpenApi(ordinary) : ordinary;
       if (!external) return document;
       const result = createWebhooksOpenApi(createServiceIdentitiesOpenApi(document));
@@ -213,6 +221,10 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
               connectors: host.serviceIntegration.connectors, diagnostics: recorder, network: external!.network });
           } } }) : undefined;
       return [CrmHttpModule.registerFactory({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => host.crm }),
+      // 发现复用同一个配置服务；不启动投递worker，不创建配置或外部连接。
+      PlatformConnectorsModule.register({ imports: [assembly], provider: { provide: "crm.connectors", inject: [RENTAL_HOST_ASSEMBLY],
+        useFactory: (host: Host) => createPlatformConnectors({ database: host.rental.database, authentication: host.rental.authSource,
+          integrations: host.platform.integrations, declarations: [SMTP_CONNECTOR] }) } }),
       ...(federated ? [PlatformFederationModule.register({ imports: [assembly], provider: { provide: "crm.federation",
         inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
           if (!host.federation) throw new Error("双Core联邦登录缺少同宿主会话参加者");

@@ -45,6 +45,8 @@ const App = createPlatformAdminApplication({ brandName: "Zelo", brand: "Zelo", s
 
 当前接入 Rental 消息中心和会员审核，以及 CRM 待办提醒。Rental 个人已读/归档沿原本人、租户、空间的浏览器状态，不称为跨设备持久通知；CRM 提醒使用其原持久已读接口，要求绑定数据至少 `0.1.18`，未启用提醒执行器的状态仍由原页说明。平台集成管理通知日志保持原管理权限，不能用其填补普通成员通知来源。
 
+使用公共评论构件的 Core 可登记 `BusinessMentionsPage`（从 `@rental-os/platform-admin/business-components` 导入），传入 `objectType`、已登记的 `listPage`／`detailPage`，详情参数默认 `itemId`，可用 `objectParam` 指定。该普通路由声明 `workEntry: { kind: "notifications" }` 后自动出现在“通知与审批”；列表的 `routes.mentions` 可指向同一页面。实际示例见[记录 Core](../../../example-records-core/admin/index.tsx)。页面使用同版服务的 `mention-page`：每页复验当前收件人、对象ACL和评论版本，支持过滤后空页继续，失败隐藏旧正文；只打开当前获权、同容器的登记详情。正文和游标不持久保存，没有外发或已读状态副本。缺分页参加者时明确不可用；旧列表未声明 `routes.mentions` 时保持原嵌入入口。
+
 ## 页面只声明当前操作
 
 下面是页面代码的最小形态。`openEditor`由业务打开自己的编辑器，不会在打开时创建记录。
@@ -148,6 +150,8 @@ export function TicketEditor() {
 
 ## 请求和缓存沿用公共边界
 
+通过 URL 切换且可能触发未保存保护的页签，使用公共 `Tabs activationMode="manual"`：点击或 Enter／Space 确认切换，方向键仅移动焦点，取消离页后恢复焦点不会再次发起导航。普通内容页签省略该项，保持原 UIArc 自动激活；兼容回退仍沿原 AntD 行为，不改 vendor 或另造离页弹窗。
+
 `useCoreRequest()`返回原HTTP封装的`request`与当前Core/会话/页面代次的`queryKey`。请求只传Core内路径如`/tickets`，它补 `/cores/<id>`，查询参数单独传`params`；不允许外部URL、上级路径或借其他Core前缀。返回值是原平台`{ data, requestId }`中的data，调用方用业务schema核对响应。
 
 请求仍经原Axios身份/刷新/信封，不另建客户端；离页、宿主代次变化会中止原请求，响应返回后再核会话代次和当前页面权限。React严格模式清理再挂载会建立新的中止信号，不把旧已中止信号带入新页面。该前端限制不授予服务端权限，也不能判断中止的业务写入是否已经提交。
@@ -178,6 +182,8 @@ import { CoreTenantGrantPanel, CoreMemberAssignmentPanel } from "@rental-os/plat
 ## 部署停新与移除预检
 
 SaaS管理员在公共Core管理页使用 `CoreDeploymentAdmissionPanel`，读取该Core的部署准入、停止或恢复新工作，并查看移除预检。自定义管理页可从同一正式出口导入面板并传入当前登记的 `core`；服务端继续复验平台管理权。[管理面板](CoreAccessPanel.tsx) · [公共管理页](../CoreAccessPage.tsx)
+
+部署准入不要求先有业务租户：原页面选定已登记 Core 后，即使租户目录为空也呈现同一准入面板；租户授权和成员分配仍要求各自当前受权对象。包管理的当前目录可从“准入与授权”带入 Core 标识，管理页重新核目录，URL只定位、不授予权限或触发变更。
 
 部署准入、租户授权、成员分配和业务绑定分别保存。首次登记明确使用修订0，缺失或损坏状态显示unknown；管理请求沿原operationId单次派发，失应答只核对原收据。移除预检只展示已观察阻碍与覆盖缺口，不能据此自动删除代码、数据或执行迁移。[单源状态与收据](management-client.ts)
 

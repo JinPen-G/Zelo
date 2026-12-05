@@ -4,9 +4,13 @@
 
 SMTP配置复用同一表单与保存Promise；启用收信后才要求完整IMAP配置。邮箱格式和连接字段由服务端再次校验，已存账号/密码留空时沿原规则保留。测试验证加密连接和登录，收信使用只读方式，结果不会表示已经投递邮件。[邮件运行与原台账](../../../../platform-server/src/modules/integrations/README.md#装配与生命周期)
 
+检查失败后，配置抽屉展示原记录中的安全原因，停用的配置也能查看，重新打开页面仍从原目录读取。“刷新检查记录”只读取当前配置和已保存结果，不重新执行探针；读取失败明确提示，保留的旧配置不作为刷新成功。刷新沿原表单同步保留未保存输入，切身份、撤权或离页的旧回调不继续读取或报告完成。若测试返回配置／检查记录已变更，或结果无法确认，应先用此入口核对原记录；不能将数据库保存异常解释成供应商连接失败。
+
 [请求工厂](client.ts)消费宿主的 `AdminRuntime.request`，原 Rental API 出口也复用该工厂。查询键沿用 `tenant-integrations`，会话切换和权限变化的取消与缓存清理由原宿主统一执行。表单保存保留空白凭据过滤，服务端继续裁定修订、默认选择与历史依赖。
 
-[原路径与权限](integrationAccess.ts)为 `/tenant/integrations` 和 `system:integration:manage`。页面只对已验证的租户会话开放，沿原平台管理员、明确权限或 `*` 判定。当前主体与租户仍由服务端 Guard 和 ALS 复核。
+[原路径与权限](integrationAccess.ts)为 `/tenant/integrations` 和 `system:integration:manage`。页面只对已验证的租户会话开放，消费 `tenantMembership` 的租户管理员、明确权限或 `*`，与公共Guard的原 `tenantUser` 一致；当前Core的权限不能替代租户成员权限。当前主体与租户仍由服务端 Guard 和 ALS 复核。
+
+连接器可以用 `?capability=email&provider=smtp` 直接定位原配置抽屉，刷新仍定位同一服务。只有当前受权目录中的唯一匹配项可打开；无效、重复或已撤下的定位显示不可用，不发起任意提供方请求。目录打开、关闭和浏览器返回共用路由，未保存表单及在途操作沿公共离页保护；取消关闭保留当前输入。未保存参数不能测试连接，保存与测试共用在途互斥，测试仍针对原已保存配置。切身份重建页面并取消目录请求，旧页面不能提交或把迟到反馈带给新身份；参数和凭据不写入URL或浏览器存储。
 
 [公共页头](../../components/PageHeading.tsx)与[紧凑摘要](../../components/InsightMetrics.tsx)共用原呈现和主题。[目录资源](integrations-source/original.css)与[类名](integrations-source/classes.json)保持原字节及动效，[来源](integrations-source/SOURCE.md)记录其出处。
 

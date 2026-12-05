@@ -10,6 +10,7 @@
     "start": "node dist/main.js",
     "build:collaboration": "node ../../scripts/build-selected-prisma.cjs --project tsconfig.rental-collaboration.json --mode rental",
     "start:collaboration": "node dist-collaboration/rental-collaboration-main.js",
+    "start:external-integrations": "node dist-collaboration/rental-external-integrations-main.js",
     "prepare:deployment": "node dist/prepare-deployment.js",
     "register:permissions": "node dist/register-permissions.js"
   },
