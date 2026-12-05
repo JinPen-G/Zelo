@@ -5,7 +5,12 @@ export const MULTIMODAL_MIGRATION = { id: "multimodal.initial", file: "migration
   sha256: "871beba4cf57437215ee92fe72b758e09551aae2824191133a140d68d809cf1b" } as const;
 export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.members", file: "migrations/002-members.sql",
   sha256: "297a69d8bf62b1276e7c527f1125b56b2f16842b04227fc421e7f85a0acb9ffe" },
-  { id: "multimodal.w0003-directory", file: "migrations/003-directory.sql", sha256: "1b59f0366748f4abc9e387b6c61975098893f4eca9554c5b0ab7574f5ccb8c27" }] as const;
+  { id: "multimodal.w0003-directory", file: "migrations/003-directory.sql", sha256: "1b59f0366748f4abc9e387b6c61975098893f4eca9554c5b0ab7574f5ccb8c27" },
+  { id: "multimodal.w0004-transport-resources", file: "migrations/004-transport-resources.sql", sha256: "0ac0aad0eaefbeae7a570bce5a746b5fad2b1741d01a6541e55983513eb3d565" },
+  { id: "multimodal.w0005-billing", file: "migrations/005-billing.sql", sha256: "3b7ee1188985b87b85a61184ee7e4e8cb03ec012ac2d3e245232b3a01e122667" },
+  { id: "multimodal.w0006-platform-identifiers", file: "migrations/006-transport-platform-identifiers.sql", sha256: "3b9f5b759b34eb4bc2c6ea32cae533bbed5755b6110aae4cfe39284ea163edfb" }] as const;
+const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
+const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
 export function createMultimodalManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: MULTIMODAL_CORE_ID, version: MULTIMODAL_CORE_VERSION,
     name: "多式联运", description: "市级多式联运平台的企业入驻、运输与财务业务Core", author: "Zelo contributors", source, license: "MIT",
@@ -20,13 +25,27 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       { resource: "enterprise", action: "submit", name: "提交企业入驻资料" },
       { resource: "members", action: "read", name: "读取获权企业成员关系" },
       { resource: "members", action: "manage", name: "企业管理员办理本企业成员关系" },
+      { resource: "operations", action: "read", name: "核对本人受权原操作结果" },
+      { resource: "transport", action: "read", name: "读取获权线路资源及班期" },
+      { resource: "transport", action: "manage", name: "维护本企业线路资源及班期" },
+      { resource: "transport", action: "publish", name: "发布本企业服务与班期" },
+      { resource: "transport-public", action: "manage", name: "维护公共节点及参考线路" },
+      { resource: "transport-public", action: "review", name: "审核企业公开服务信息" },
+      { resource: "billing", action: "read", name: "读取获权企业计费资料" },
+      { resource: "billing", action: "manage", name: "维护本企业收费项与规则草稿" },
+      { resource: "billing", action: "publish", name: "发布本企业计费与税务版本" },
+      { resource: "billing", action: "calculate", name: "按发布版本试算销售及采购费用" },
       { resource: "onboarding", action: "review", name: "政府审核企业资料" },
       { resource: "onboarding", action: "activate", name: "政府开通企业成员关系" },
       { resource: "onboarding", action: "suspend", name: "政府停用或恢复企业新增业务" },
       { resource: "supervision", action: "read", name: "政府读取本平台全部企业资料" }
     ], scope: { kind: "tenant" }, data: { version: MULTIMODAL_DATA_VERSION, readable: MULTIMODAL_DATA_READABLE,
       migrations: MULTIMODAL_MIGRATIONS }, requires: [],
-    assets: ["package.json", "admin/operations.ts", "admin/members.tsx", "admin/directory.tsx", "admin/directory-form.tsx", "admin/directory-shared.tsx", ...["index", "contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
-      .flatMap(name => [...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
+    assets: ["package.json", "admin/operations.ts", "admin/members.tsx", "admin/directory.tsx", "admin/directory-form.tsx", "admin/directory-shared.tsx",
+      ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/transport-resources/${name}.tsx`), "admin/transport-resources/operation.ts",
+      ...["index", "editor", "decision", "preview", "shared"].map(name => `admin/billing/${name}.tsx`),
+      ...[...transportModules, ...billingModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["index", "contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
+      .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
   });
 }

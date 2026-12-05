@@ -6,6 +6,7 @@ import { z } from "zod";
 import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
+import { createTransportHttpHandlers } from "./transport-resources/http";
 export interface MultimodalHttpApplication { service: MultimodalService; principals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
@@ -68,10 +69,61 @@ export class MultimodalController {
   customerMembers(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.customerMembers.params.parse(params); return this.service.directory.customerMembers(who, p.enterpriseId, p.partyId); }); }
   @Post(HTTP.setCustomerMember.path) @HttpCode(200)
   setCustomerMember(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.setCustomerMember.params.parse(params); return this.service.directory.setCustomerMember(who, p.enterpriseId, p.partyId, body); }); }
+  private get transport() { return createTransportHttpHandlers(this.service.transportResources); }
+  @Get(HTTP.transportPage.path) @Header("Cache-Control", "no-store")
+  transportPage(@Query() query: unknown) { return this.invoke(who => this.transport.transportPage(who, query)); }
+  @Get(HTTP.transportGet.path) @Header("Cache-Control", "no-store")
+  transportGet(@Param() params: unknown) { return this.invoke(who => this.transport.transportGet(who, params)); }
+  @Get(HTTP.transportHistory.path) @Header("Cache-Control", "no-store")
+  transportHistory(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.transport.transportHistory(who, params, query)); }
+  @Post(HTTP.transportSavePublic.path) @HttpCode(200)
+  transportSavePublic(@Body() body: unknown) { return this.invoke(who => this.transport.transportSavePublic(who, body)); }
+  @Post(HTTP.transportSaveEnterprise.path) @HttpCode(200)
+  transportSaveEnterprise(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.transport.transportSaveEnterprise(who, params, body)); }
+  @Post(HTTP.transportDecidePublic.path) @HttpCode(200)
+  transportDecidePublic(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.transport.transportDecidePublic(who, params, body)); }
+  @Post(HTTP.transportDecideEnterprise.path) @HttpCode(200)
+  transportDecideEnterprise(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.transport.transportDecideEnterprise(who, params, body)); }
+  @Post(HTTP.transportReview.path) @HttpCode(200)
+  transportReview(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.transport.transportReview(who, params, body)); }
+  private paging(query: Record<string, unknown>) {
+    const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return { ...query, ...(query.offset !== undefined ? { offset: number(query.offset) } : {}),
+      ...(query.limit !== undefined ? { limit: number(query.limit) } : {}) };
+  }
+  @Get(HTTP.billingCharges.path) @Header("Cache-Control", "no-store")
+  billingCharges(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.billing.charges(who,
+    HTTP.billingCharges.params.parse(params).enterpriseId, this.paging(query))); }
+  @Get(HTTP.billingCharge.path) @Header("Cache-Control", "no-store")
+  billingCharge(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.billingCharge.params.parse(params); return this.service.billing.getCharge(who, p.enterpriseId, p.recordId); }); }
+  @Post(HTTP.saveBillingCharge.path) @HttpCode(200)
+  saveBillingCharge(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.billing.saveCharge(who, HTTP.saveBillingCharge.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.changeBillingCharge.path) @HttpCode(200)
+  changeBillingCharge(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.changeBillingCharge.params.parse(params); return this.service.billing.changeChargeState(who, p.enterpriseId, p.recordId, body); }); }
+  @Get(HTTP.billingTaxes.path) @Header("Cache-Control", "no-store")
+  billingTaxes(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.billing.taxes(who,
+    HTTP.billingTaxes.params.parse(params).enterpriseId, this.paging(query))); }
+  @Get(HTTP.billingTax.path) @Header("Cache-Control", "no-store")
+  billingTax(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.billingTax.params.parse(params); return this.service.billing.getTax(who, p.enterpriseId, p.recordId); }); }
+  @Post(HTTP.saveBillingTax.path) @HttpCode(200)
+  saveBillingTax(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.billing.saveTax(who, HTTP.saveBillingTax.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.publishBillingTax.path) @HttpCode(200)
+  publishBillingTax(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.publishBillingTax.params.parse(params); return this.service.billing.changeTaxState(who, p.enterpriseId, p.recordId, body); }); }
+  @Get(HTTP.billingRules.path) @Header("Cache-Control", "no-store")
+  billingRules(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.billing.rules(who,
+    HTTP.billingRules.params.parse(params).enterpriseId, this.paging(query))); }
+  @Get(HTTP.billingRule.path) @Header("Cache-Control", "no-store")
+  billingRule(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.billingRule.params.parse(params); return this.service.billing.getRule(who, p.enterpriseId, p.recordId); }); }
+  @Post(HTTP.saveBillingRule.path) @HttpCode(200)
+  saveBillingRule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.billing.saveRule(who, HTTP.saveBillingRule.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.publishBillingRule.path) @HttpCode(200)
+  publishBillingRule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.publishBillingRule.params.parse(params); return this.service.billing.changeRuleState(who, p.enterpriseId, p.recordId, body); }); }
+  @Post(HTTP.calculateBilling.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  calculateBilling(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.billing.calculate(who, HTTP.calculateBilling.params.parse(params).enterpriseId, body)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {
-      if (error instanceof z.ZodError) throw new HttpException({ code: "input_invalid", message: "请核对主体资料、日期及必填项" }, 400);
+      if (error instanceof z.ZodError) throw new HttpException({ code: "input_invalid", message: "请核对业务资料、日期及必填项" }, 400);
       if (error instanceof MultimodalError) throw new HttpException({ code: error.code, message: error.message },
         error.code === "denied" ? 403 : error.code === "not_found" ? 404 : 409);
       throw error;

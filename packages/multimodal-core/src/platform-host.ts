@@ -13,6 +13,10 @@ import { createMysqlMultimodalExecution } from "./mysql";
 import { MultimodalService } from "./service";
 import { createMultimodalServer } from "./server";
 import { readMultimodalRemoval } from "./data";
+import { TRANSPORT_PERMISSIONS } from "./transport-resources/contracts";
+import { transportAuditProjection } from "./transport-resources/ports";
+import { BILLING_PERMISSIONS } from "./billing/contracts";
+import { billingAuditProjection } from "./billing/receipts";
 
 const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
   "accounts:read", "accounts:manage", "customer-members:read", "customer-members:manage"];
@@ -38,13 +42,16 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
-        if (!permitted(user, request.permission) || !permitted(user, "enterprise:read"))
+        const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:");
+        if (!permitted(user, request.permission)
+          || transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
+          || !transport && !billing && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
         if (request.permission === "members:manage" && !permitted(user, "members:read"))
           throw new MultimodalError("denied", "成员管理须同时具备当前成员读取权限");
-        if (request.permission.startsWith("onboarding:") && user.dataScope !== "all")
+        if ((request.permission.startsWith("onboarding:") || request.permission.startsWith("transport-public:")) && user.dataScope !== "all")
           throw new MultimodalError("denied", "政府开通须具有完整市级平台范围");
         if (request.purpose === "business") {
           await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
@@ -78,10 +85,18 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
         supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
         directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
+        transportPermissions: TRANSPORT_PERMISSIONS.filter(permission => permitted(user, permission)),
+        billingPermissions: BILLING_PERMISSIONS.filter(permission => permitted(user, permission)),
+        enterpriseRead: permitted(user, "enterprise:read"),
         membersRead: permitted(user, "members:read"),
         authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
     },
     audit: (tx, receipt) => {
+      if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
+      const billing = billingAuditProjection(receipt);
+      if (billing) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
+        tenantId: receipt.enterprise.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
+        fingerprint: receipt.fingerprint, ...billing });
       const detail = receipt.party ?? receipt.qualification ?? receipt.account ?? receipt.customerMember ?? receipt.member;
       const targetType = receipt.party ? "party" : receipt.qualification ? "qualification" : receipt.account ? "account"
         : receipt.customerMember ? "customer-member" : receipt.member ? "enterprise-member" : "enterprise";

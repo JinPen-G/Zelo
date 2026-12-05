@@ -1,12 +1,13 @@
 # 多式联运 Core
 
-在 Zelo 原公共后台内办理企业入驻。企业是当前市级租户内的法律主体，不是独立 SaaS 租户。当前 `0.1.0` 是开发候选，包含企业申请、政府审核、原账号核对后开通、企业成员、客户／合作承运商目录、资格、人工核验收款账户、客户成员及原收据查询。运输、正式账务、可登录货主中心和 Agent 尚未交付；目录模块仍须在实际宿主完成持久化与页面核验。
+在 Zelo 原公共后台内办理企业入驻、线路资源与计费。企业是当前市级租户内的法律主体，不是独立 SaaS 租户。当前 `0.1.0` 是开发候选，包含企业申请、政府审核、原账号核对后开通、企业成员、客户／合作承运商目录、资格、人工核验收款账户、客户成员、公共节点、线路资源与班期、收费项、税务与计费版本及原收据查询。各模块的源码装配和标准包检查仍须经过实际宿主持久化与页面核验；订单履约、正式账务、可登录货主中心和 Agent 尚未交付。
 
 ## 接入与入口
 
 - [HTTP 合同](src/http.ts) → [Nest 适配](src/nest.ts) → [领域服务](src/service.ts) → [MySQL 仓储](src/mysql.ts)。输入、API 文档和原 Guard 登记来自同一合同。
 - [正式宿主适配](src/platform-host.ts)复用原 `PlatformPrincipalAuthority`、`PlatformCoreAccess`、Auth／ALS、权限及租户绑定。每次业务事务先核身份、租户授权、成员分配、部署准入、绑定和数据范围，再核企业关系；提交前复权。
 - [主体目录](src/directory.ts)沿[目录合同](src/directory-contracts.ts)和[目录仓储](src/directory-mysql.ts)办理客户、承运商、资格、账户与客户成员，显式[目录路由](src/directory-http.ts)消费同一服务。
+- [运输资源](src/transport-resources/README.md)维护公共节点／参考线路与企业服务、资源、班期的原版本；[计费服务](src/billing/service.ts)维护收费项、税务、规则发布快照及确定性试算。两者由原[服务入口](src/service.ts)装配到同一[MySQL事务](src/mysql.ts)，运输服务对计费规则的引用也从该事务读取，不另建业务账或执行器。
 - [后台贡献](admin/index.tsx)通过 `@rental-os/platform-admin/core` 使用原页面、列表、表单、请求及未保存保护；主题、登录、路由和 QueryClient 由底座管理。
 - [API 宿主](../../apps/multimodal-api/README.md)和[后台宿主](../../apps/multimodal-admin/README.md)选择同一标准包、清单及部署锁。接入合同见[公共 Core 手册](../core-contracts/README.md)。
 
@@ -24,6 +25,10 @@
 
 一次写入保存稳定操作号、请求摘要、对象修订、不可变原收据及平台审计。同号同内容返回原结果，同号不同内容冲突。网络失败保持未知，只核原收据；没有收据不证明未执行。停用企业不删除成员、历史或原责任。
 
+统一原操作查询要求`operations:read`，随后核本人、当前领域读取权限及原对象范围。配置新版本角色时须显式包含这项恢复权限；已有角色不自动获权。公共运输收据没有企业快照，统一入口在企业解析前按结果类型分派；企业及计费收据仍要求真实企业。运输、企业与计费动作共用唯一操作号空间，同号跨业务冲突。政府公共维护／审核要求完整数据范围和各自权限，不取得企业经营权。
+
+收费项与科目、税务、规则版本沿企业管理员／财务岗位办理。试算只读取已发布版本，由[十进制定点计算](src/billing/calculation.ts)确定数量、金额和税额；未取得必要事实时金额为空并返回原因，不填零，也不自动生成实际应收应付。后台通过[公共页面贡献](admin/billing/index.tsx)与[运输资源贡献](admin/transport-resources/index.tsx)调用同一服务；这些API没有被自动发布为Agent工具。
+
 ## 客户、承运商、资格与账户
 
 [目录页面](admin/directory.tsx)从当前可见企业进入客户／承运商列表、详情及[办理表单](admin/directory-form.tsx)。目录写入要求原公共业务权限及当前企业管理员或业务成员；账户资料只向具备原账户权限的管理员／财务成员开放。独立政府监管权限支持读取，政府开通权限不自动开放目录和资金字段。
@@ -36,7 +41,7 @@
 
 ## 数据和标准包
 
-[初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)与[目录迁移](migrations/003-directory.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。数据版本为 `0.1.2`；003追加客户／承运商、资格、账户、客户成员四表及原操作表的目录结果列，不覆盖001／002。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。
+[初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)及[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。数据版本为 `0.1.5`；追加三张运输表、三张计费表及唯一操作表的领域结果列，006将运输表的租户标识对齐公共191位不透明ID，不改前序SQL原文。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费和原操作历史同样参与移除阻断。
 
 Node 22.12～24、底座 `0.3.x`、Core 协议 `0.1.1` 是本候选声明范围；npm 工作区包元数据版本与协议版本不同。编译使用工作区锁定依赖，不复制其他树生成物。
 

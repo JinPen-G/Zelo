@@ -2,17 +2,34 @@
 import { z } from "zod";
 import { CoreHttpContributionSchema } from "@rental-os/core-contracts";
 import { ActivateEnterprise, EnterprisePage, EnterpriseQuery, EnterpriseSchema, Id, MULTIMODAL_CORE_ID,
-  MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise,
-  EnterpriseMembers, SetEnterpriseMember } from "./contracts";
+  MULTIMODAL_CORE_VERSION, OperationReceiptLookup, ReceiptSchema, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise,
+  EnterpriseMembers, SetEnterpriseMember, type Permission } from "./contracts";
 import { MULTIMODAL_DIRECTORY_HTTP } from "./directory-http";
+import { MULTIMODAL_TRANSPORT_HTTP } from "./transport-resources/http";
+import { MULTIMODAL_BILLING_HTTP } from "./billing/http";
 const params = z.object({ enterpriseId: Id }).strict();
 const business = { purpose: "business", startsNewBusiness: false } as const;
-export const MULTIMODAL_HTTP = {
-  ...MULTIMODAL_DIRECTORY_HTTP,
+const operationParams = z.object({ operationId: Id }).strict();
+type Endpoint<Response extends z.ZodTypeAny> = { readonly method: "GET" | "POST"; readonly path: string;
+  readonly permission: Permission; readonly purpose: "business" | "original_receipt"; readonly startsNewBusiness: boolean;
+  readonly summary: string; readonly response: Response };
+type EnterpriseHttp = {
+  page: Endpoint<typeof EnterprisePage> & { query: typeof EnterpriseQuery };
+  get: Endpoint<typeof EnterpriseSchema> & { params: typeof params };
+  receipt: Endpoint<typeof OperationReceiptLookup> & { params: typeof operationParams };
+  submit: Endpoint<typeof ReceiptSchema> & { body: typeof SubmitEnterprise };
+  review: Endpoint<typeof ReceiptSchema> & { params: typeof params; body: typeof ReviewEnterprise };
+  resubmit: Endpoint<typeof ReceiptSchema> & { params: typeof params; body: typeof ResubmitEnterprise };
+  activate: Endpoint<typeof ReceiptSchema> & { params: typeof params; body: typeof ActivateEnterprise };
+  availability: Endpoint<typeof ReceiptSchema> & { params: typeof params; body: typeof SetEnterpriseAvailability };
+  members: Endpoint<typeof EnterpriseMembers> & { params: typeof params };
+  setMember: Endpoint<typeof ReceiptSchema> & { params: typeof params; body: typeof SetEnterpriseMember };
+};
+const enterpriseHttp: EnterpriseHttp = {
   page: { ...business, method: "GET", path: "enterprise-pages", permission: "enterprise:read", summary: "读取当前获权企业申请", query: EnterpriseQuery, response: EnterprisePage },
   get: { ...business, method: "GET", path: "enterprises/:enterpriseId", permission: "enterprise:read", summary: "读取企业资料与开通状态", params, response: EnterpriseSchema },
-  receipt: { method: "GET", path: "operations/:operationId", permission: "enterprise:read", purpose: "original_receipt", startsNewBusiness: false,
-    summary: "核对本人原操作结果", params: z.object({ operationId: Id }).strict(), response: ReceiptLookup },
+  receipt: { method: "GET", path: "operations/:operationId", permission: "operations:read", purpose: "original_receipt", startsNewBusiness: false,
+    summary: "核对本人原操作结果", params: operationParams, response: OperationReceiptLookup },
   submit: { ...business, method: "POST", path: "enterprises", permission: "enterprise:submit", startsNewBusiness: true,
     summary: "登记企业申请及材料来源", body: SubmitEnterprise, response: ReceiptSchema },
   review: { ...business, method: "POST", path: "enterprises/:enterpriseId/review", permission: "onboarding:review",
@@ -28,6 +45,10 @@ export const MULTIMODAL_HTTP = {
   setMember: { ...business, method: "POST", path: "enterprises/:enterpriseId/members", permission: "members:manage",
     summary: "按当前公共授权办理企业成员角色及撤销，保留历史", params, body: SetEnterpriseMember, response: ReceiptSchema }
 } as const;
+// 用原模块类型保留schema输入/输出；避免声明生成重复展开整棵业务schema而超过编译器上限。
+export const MULTIMODAL_HTTP: EnterpriseHttp & typeof MULTIMODAL_DIRECTORY_HTTP & typeof MULTIMODAL_TRANSPORT_HTTP & typeof MULTIMODAL_BILLING_HTTP = {
+  ...enterpriseHttp, ...MULTIMODAL_DIRECTORY_HTTP, ...MULTIMODAL_TRANSPORT_HTTP, ...MULTIMODAL_BILLING_HTTP
+};
 /** HTTP登记与OpenAPI共用规范操作名，避免不同命名使真实宿主拒绝固定包。 */
 export const multimodalHttpRouteId = (id: string) => id.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
 export function createMultimodalHttpContribution() {

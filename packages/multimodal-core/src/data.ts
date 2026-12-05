@@ -21,8 +21,14 @@ export function readMultimodalPhysicalData(database: Pick<MultimodalSqlTransacti
 export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransaction, "$queryRaw">, tenantId?: string): Promise<CoreRemovalAssessment> {
   if (tenantId !== undefined) PlatformId.parse(tenantId);
   if (!await readMultimodalPhysicalData(database)) return { blockers: [{ kind: "unknown", code: "multimodal_data_unavailable", message: "实际企业数据结构尚未核定" }] };
-  const rows = await database.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT COUNT(*) AS total FROM multimodal_enterprises
-    ${tenantId === undefined ? empty : sql`WHERE tenant_id=${tenantId}`}`);
+  const scope = tenantId === undefined ? empty : sql`WHERE tenant_id=${tenantId}`;
+  const rows = await database.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT
+    (SELECT COUNT(*) FROM multimodal_enterprises ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_transport_records ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_charge_definitions ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_tax_profiles ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_pricing_rules ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_operations ${scope}) AS total`);
   if (rows.length !== 1 || Number(rows[0].total) < 0 || !Number.isSafeInteger(Number(rows[0].total))) throw new Error("企业历史观察不完整");
-  return { blockers: Number(rows[0].total) ? [{ kind: "history", code: "multimodal_enterprise_history", message: "存在企业入驻与原操作历史，须保留受权读取" }] : [] };
+  return { blockers: Number(rows[0].total) ? [{ kind: "history", code: "multimodal_business_history", message: "存在企业、运输资源、计费或原操作历史，须保留受权读取" }] : [] };
 }

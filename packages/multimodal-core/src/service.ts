@@ -5,6 +5,12 @@ import { ActivateEnterprise, EnterpriseQuery, Id, MultimodalError, ResubmitEnter
   SetEnterpriseMember, SubmitEnterprise, type Enterprise, type EnterpriseMember, type Permission, type Receipt } from "./contracts";
 
 import { MultimodalDirectoryService, type DirectoryRepository } from "./directory";
+import { MultimodalBillingService } from "./billing/service";
+import type { BillingPermission } from "./billing/contracts";
+import type { BillingRepository } from "./billing/ports";
+import { MultimodalTransportResourcesService } from "./transport-resources/service";
+import type { TransportPermission } from "./transport-resources/contracts";
+import type { StoredTransportReceipt, TransportResourcesRepository } from "./transport-resources/ports";
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
@@ -13,7 +19,7 @@ export interface EnterpriseAccess {
   /** 政府跨企业读取须有独立权限且原数据范围为all；企业成员关系仍由仓储逐对象核对。 */
   globalRead: boolean;
   supervisionRead?: boolean; directoryPermissions?: Permission[];
-  membersRead?: boolean;
+  membersRead?: boolean; enterpriseRead?: boolean;
   authorizedAdministratorId?: string;
   administratorScope?: { dataScope: "all" | "organization" | "own"; organizationId: string | null };
 }
@@ -36,11 +42,28 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
+export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt;
+export interface MultimodalRepository extends EnterpriseRepository {
+  billing: BillingRepository;
+  transportResources: TransportResourcesRepository;
+  operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
+}
+export interface MultimodalAccess extends EnterpriseAccess {
+  billingPermissions: readonly BillingPermission[];
+  transportPermissions: readonly TransportPermission[];
+}
+export interface MultimodalExecution {
+  run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
+}
 
 export class MultimodalService {
   readonly directory: MultimodalDirectoryService;
-  constructor(private readonly execution: EnterpriseExecution, private readonly clock: () => Date = () => new Date()) {
+  readonly billing: MultimodalBillingService;
+  readonly transportResources: MultimodalTransportResourcesService;
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date()) {
     this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
+    this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
+    this.transportResources = new MultimodalTransportResourcesService(execution, clock);
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
@@ -53,13 +76,20 @@ export class MultimodalService {
   }
   receipt(principal: CorePrincipal, operationId: string) {
     Id.parse(operationId);
-    return this.execution.run({ principal, permission: "enterprise:read", purpose: "original_receipt" }, async (store, access) => {
-      const previous = await store.receipt(operationId);
+    return this.execution.run({ principal, permission: "operations:read", purpose: "original_receipt" }, async (store, access) => {
+      const previous = await store.operationReceipt(operationId);
       if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if ("record" in previous) {
+        await this.transportResources.assertReceipt({ store, access }, previous);
+        const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (!previous.billing && !access.enterpriseRead) throw new MultimodalError("denied", "缺少当前企业资料读取权限");
       await this.visible(store, await store.find(previous.enterprise.id), access);
       if (previous.enterprise.tenantId !== access.tenantId) throw new MultimodalError("denied", "原收据范围不符");
       if (previous.member) await this.requireMemberRead(store, previous.enterprise, access);
       await this.directory.assertReceipt(store, access, previous);
+      await this.billing.assertReceipt(store, access, previous);
       const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
       return { status: "recorded", receipt } as const;
     });

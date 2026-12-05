@@ -3,9 +3,20 @@ import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContr
 import { MULTIMODAL_HTTP, multimodalHttpRouteId } from "./http";
 import { z } from "zod";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
+import { OperationReceiptLookup, ReceiptLookup, ReceiptSchema } from "./contracts";
+import { TransportReceiptSchema } from "./transport-resources/contracts";
+import { billingOpenApiSchema } from "./billing/openapi";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const billing = billingOpenApiSchema(schema);
+  if (billing) return billing;
+  if (schema === OperationReceiptLookup) {
+    const lookup = multimodalOpenApiSchema(ReceiptLookup);
+    const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema)] };
+    return lookup;
+  }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
     [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
   ]);
