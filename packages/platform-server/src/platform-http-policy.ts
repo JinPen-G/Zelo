@@ -61,11 +61,25 @@ export const PLATFORM_HTTP_OPERATIONS = [
   ...COMMERCE_HTTP_OPERATIONS,
 ] as const;
 
+// 只预编译本模块的静态声明，不缓存请求路径或当前身份权限；桶内保留原声明顺序。
+type CompiledHttpPolicy = {
+  policy: (typeof PLATFORM_HTTP_OPERATIONS)[number]; segments: readonly string[];
+};
+const policyMatchers = new Map<string, Map<number, CompiledHttpPolicy[]>>();
+for (const policy of PLATFORM_HTTP_OPERATIONS) {
+  const segments = policy.path.split("/");
+  const lengths = policyMatchers.get(policy.method) ?? new Map<number, CompiledHttpPolicy[]>();
+  const candidates = lengths.get(segments.length) ?? [];
+  candidates.push({ policy, segments });
+  lengths.set(segments.length, candidates);
+  policyMatchers.set(policy.method, lengths);
+}
+
 export function platformHttpPolicy(method: string, path: string) {
-  const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
+  const upper = method.toUpperCase(), verb = upper === "HEAD" ? "GET" : upper;
   const segments = path.split("/");
-  return PLATFORM_HTTP_OPERATIONS.find(item => item.method === verb && item.path.split("/").length === segments.length
-    && item.path.split("/").every((segment, index) => segment.startsWith(":") ? Boolean(segments[index]) : segment === segments[index]));
+  return policyMatchers.get(verb)?.get(segments.length)?.find(candidate => candidate.segments.every((segment, index) =>
+    segment.startsWith(":") ? Boolean(segments[index]) : segment === segments[index]))?.policy;
 }
 
 /** 权限列表沿原 Guard 的任一匹配语义；公开与本人入口分别由 access 判定。 */
