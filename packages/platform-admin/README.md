@@ -88,6 +88,21 @@ Rental 的[租户网站](../../apps/tenant-website/README.md)、[企业门户](.
 
 普通宿主从 `/runtime` 创建一次 `createBrowserAdminSession`，将它与品牌、可选页面注册表传给 `/application` 的 `createPlatformAdminApplication` 即可挂载。零Core省略 `pages`；增加Core只改宿主组合与Core自身贡献。实际最小组合见[零Core App](../../apps/platform-admin/src/App.tsx)和[工单入口](../../apps/example-tickets-admin/src/main.tsx)。公共应用创建唯一 Data Router，并将同一注册表用于菜单、直接路由和面包屑。
 
+### 公共菜单的默认登记与选装
+
+默认登记不代表所有成员都能看见。公共管理读取当前会话的基础 `tenantMembership`，Core 业务页读取当前 Core 授权；切换 Core 不能丢失或扩大基础管理权。缺少基础成员投影时，租户管理入口保持不可用，宿主应修复原会话接入，不能用 Core 的 `*` 或管理员标记补权。
+
+| 入口 | 宿主装配与可见性 |
+| --- | --- |
+| 我的工作、外观与音效 | 工厂默认登记；租户成员可进入，个人设置不授予租户配置权 |
+| 运营账号、角色权限 | 工厂默认登记；基础租户管理员，或具完整租户范围及对应 `system:user:manage`／`system:role:manage` 权限的基础成员可见 |
+| 第三方服务 | 工厂默认登记 `/tenant/integrations`；基础租户管理员或具 `system:integration:manage`／`*` 权限的基础成员可见，SaaS 身份不进入 |
+| 版本与订阅 | 工厂默认登记；基础租户管理员或具 `rental-os:subscription:view`／`*` 权限的基础成员可读，办理仍单独要求 `rental-os:subscription:manage` |
+| 套餐与账单 | 显式传入 `commerce`；租户侧沿同一基础订阅读／管理权限，经营者侧保留 SaaS 身份规则 |
+| 外部系统接入、第三方与企业登录、自动化、跨 Core 协作、AI | 分别通过 `externalIntegrationsPage`、联邦登录相关贡献、`automationPage`、`collaborationPage` 及 AI 贡献显式装配；同时配齐各自后端、数据与当前授权 |
+
+“第三方服务”的供应商配置目录与“外部系统接入”的服务身份／Webhook 是不同模块。排查菜单缺项时，依次核实际加载的底座版本、[应用工厂登记](src/application.tsx)与选装项、当前基础成员及 Core 授权、[菜单过滤](src/application-navigation.tsx)和服务端原守卫；不能只在 Core 增加同名菜单或放开通配权限。账号／角色要求完整租户范围，集成／订阅沿各自原服务端政策，不能套用一个额外范围限制。
+
 无可用菜单时首页使用[导航状态提示](src/coreNavigationMessage.ts)，只有 `coreNavigationEntries(pages, context, locale)` 生成可访问侧栏入口时才提示选择 Core。当前 Core 已授权而宿主未装配其页面时提示部署管理员处理，已有登记页但没有可导航入口时提示核对页面入口与权限。租户未开通、成员未分配、部署准入不可用和 SaaS 管理提示继续分别呈现，中文与英文使用同一判断。
 
 Core 的界面词条通过可选 `messages` 传给同一应用工厂，沿原语言 Context 与公共词条合并。多个 Core 由宿主按受控顺序合并资源。Rental 组合从 `@rental-os/rental-core/admin/messages` 导入 `rentalAdminMessages`；[实际资源](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/admin/messages.ts)保留原词条及六模块合并顺序，Core 作者可以用相同接点提供自己的词条。[组合参数](src/application-context.ts)
@@ -174,7 +189,7 @@ SaaS“租户管理”读取公共租户目录；创建还须有 `system:tenant:
 
 “账号安全”让所有已验证账号用当前密码修改本人密码，复用 `/session-pages` 的同一表单和会话端口。首次强制改密仍使用完整面板，公共设置使用嵌入形式；确认输入只参与前端校验，HTTP只发送当前/新密码。草稿和提交中有离开保护，成功清空输入并由原会话轮换更新当前身份，失败保留输入。不在本地存储密码。
 
-“第三方服务”沿原 `/tenant/integrations` 进入。公共应用与原Rental后台共用同一页面；租户平台管理员、明确集成权限或通配权限可见，SaaS账号沿原规则不进入租户配置页。目录、保存及连接测试使用宿主唯一请求入口，供应商可用性与历史配置由服务端裁定。集成双语在公共模块维护，Core无需再复制词条。[页面与请求](src/features/integrations/index.ts) · [公共文案](src/features/integrations/messages.ts)
+“第三方服务”沿原 `/tenant/integrations` 进入。公共应用与原Rental后台共用同一页面；基础 `tenantMembership` 中的租户管理员、明确集成权限或通配权限可见，当前 Core 的权限不参与该判断，SaaS账号沿原规则不进入租户配置页。目录、保存及连接测试使用宿主唯一请求入口，供应商可用性与历史配置由服务端裁定。集成双语在公共模块维护，Core无需再复制词条。[页面与请求](src/features/integrations/index.ts) · [公共文案](src/features/integrations/messages.ts)
 
 记录事实和浮层退出可从正式 `/shell` 的 `RecordFacts`、`RecordFact` 及 `/ui` 的 `useModalDismissal` 使用。旧Rental路径已转接这些实际出口，Core作者无需导入兼容源码路径。
 

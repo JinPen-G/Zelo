@@ -1,4 +1,4 @@
-/** 公共集成配置消费原租户成员投影；URL只定位当前目录，不产生授权或外部请求。 */
+/** 公共集成配置消费原租户成员权限，不使用当前Core投影；URL只定位当前目录，不产生授权或外部请求。 */
 import type { AuthUser } from "@rental-os/platform-contracts";
 import type { TenantIntegrationProviderDefinition } from "@rental-os/platform-contracts/tenant-integrations";
 
