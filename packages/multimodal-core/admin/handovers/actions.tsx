@@ -1,4 +1,4 @@
-/** 具体命令严格消费原28路由；显示条件只提示角色和状态，服务端仍逐次复核原关系与岗位。 */
+/** 具体命令严格消费原交接与场站路由；显示条件只提示角色和状态，服务端仍逐次复核原关系与岗位。 */
 import type { z } from "zod";
 import { Alert, Button, Form, Select } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";

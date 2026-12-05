@@ -16,7 +16,7 @@ import { createCommunicationHttpHandlers } from "./communications/http";
 import { createOrdersHttpHandlers } from "./orders/http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
 import { createProjectPlansHttpHandlers } from "./transport-plans/project-http";
-import { readProjectHandoverPreparation } from "./project-handover-sources";
+import { readProjectHandoverPreparation, readStationTaskPositions } from "./project-handover-sources";
 import { createWaybillsHttpHandlers } from "./waybills/http";
 import { createBookingsHttpHandlers } from "./waybills/booking-http";
 import { createHandoversHttpHandlers } from "./handovers/http";
@@ -403,6 +403,8 @@ export class MultimodalController {
   waybillsDirectTask(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsDirectTask(who, params, query)); }
   @Get(HTTP.projectHandoverPreparation.path) @Header("Cache-Control", "no-store")
   projectHandoverPreparation(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => readProjectHandoverPreparation(this.service.handovers, who, params, query)); }
+  @Get(HTTP.stationTaskPositions.path) @Header("Cache-Control", "no-store")
+  stationTaskPositions(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => readStationTaskPositions(this.service.handovers, who, params, query)); }
   @Get(HTTP.handoversProjectReceiving.path) @Header("Cache-Control", "no-store")
   handoversProjectReceiving(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.handovers.handoversProjectReceiving(who, params, query)); }
   @Get(HTTP.projectPlansPage.path) @Header("Cache-Control", "no-store")

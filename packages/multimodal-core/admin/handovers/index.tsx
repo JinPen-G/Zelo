@@ -11,6 +11,7 @@ import { StationSchema, StationStaySchema, StationTaskSchema } from "../../src/h
 import { HandoverDetailPage } from "./detail";
 import { HandoverEditorPage } from "./editor";
 import { at, destination, kinds, permit, recordTitle, states, useHandoverNavigation } from "./shared";
+import { executionLabel } from "./project-selection";
 
 const kindStates = { handover: HandoverSchema.shape.state.options, quality: QualitySchema.shape.state.options, station: StationSchema.shape.state.options,
   stay: StationStaySchema.shape.state.options, task: StationTaskSchema.shape.state.options };
@@ -65,7 +66,11 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
         { title: "业务对象", key: "record", render: (_, record) => <DataTableText primary={recordTitle(record)} secondary={record.value.id} /> },
         { title: "状态", key: "state", render: (_, record) => states[record.value.state] },
         { title: "原订单", key: "order", render: (_, record) => record.value.orderId ?? "场站经营配置" },
-        { title: "当前企业关系", key: "role", render: (_, record) => [record.value.enterpriseId === enterpriseId ? "整单企业" : "", record.value.operatorEnterpriseId === enterpriseId ? record.kind === "handover" ? "交出方" : "原办理方" : "", record.kind === "handover" && record.value.receiverEnterpriseId === enterpriseId ? "接收方" : ""].filter(Boolean).join("、") },
+        { title: "项目接收执行", key: "project", render: (_, record) => {
+          const transfer = "projectTransfer" in record.value ? record.value.projectTransfer : undefined;
+          return transfer ? <DataTableText primary={transfer.receiver.projectId} secondary={`合同 ${transfer.receiver.orderId} · 计划版本 ${transfer.receiver.planVersion} · ${executionLabel(transfer.receiver)}`} /> : "无项目交接关联";
+        } },
+        { title: "当前企业关系", key: "role", render: (_, record) => [record.value.enterpriseId === enterpriseId ? "原合同企业" : "", record.value.operatorEnterpriseId === enterpriseId ? record.kind === "handover" ? "交出方" : "原办理方" : "", record.kind === "handover" && record.value.receiverEnterpriseId === enterpriseId ? "接收方" : ""].filter(Boolean).join("、") },
         { title: "更新", key: "revision", render: (_, record) => <DataTableText primary={`版本 ${record.value.revision}`} secondary={at(record.value.updatedAt)} /> },
         { title: "操作", key: "actions", render: (_, record) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>查看办理</Button> }
       ]} />

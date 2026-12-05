@@ -10,21 +10,33 @@ import { dateField, noteField, numericField, quantityField, textField } from "..
 import { cargoUnitOptions, conditions, differences, options, processes, useHandoverNavigation } from "./shared";
 export { dateField, noteField, numericField, quantityField, textField, ReferenceSelect } from "../transport-resources/fields";
 type Name = (string | number)[];
+/** 重新读取不会静默升级草稿依赖；由表单onChange记录显式采用并保留dirty保护。 */
+export function SourceRevisionChoice({ value, onChange, currentRevision, disabled }: { value?: number; onChange?: (value: number) => void; currentRevision?: number; disabled: boolean }) {
+  return <><p>已采用版本：{value ?? "尚未核对"}；当前读到版本：{currentRevision ?? "尚未取得"}</p>
+    <Button disabled={disabled || currentRevision === undefined} onClick={() => currentRevision !== undefined && onChange?.(currentRevision)}>核对并采用当前版本</Button>
+    {value !== undefined && currentRevision !== undefined && value !== currentRevision && <Alert type="warning" title="原来源版本已变化" description="输入仍保留，请核对后明确采用当前版本。" />}</>;
+}
 export const blankMeasurement = () => ({ gross: null, tare: null, net: null, volumeM3: null, weightUnit: "kg", source: "", externalReference: "", evidence: "" });
 export function MeasurementFields({ name, disabled }: { name: Name; disabled: boolean }) {
   return <><Form.Item name={[...name, "weightUnit"]} label="实测重量单位" rules={[{ required: true }]}><Select disabled={disabled} options={options({ kg: "千克", tonne: "吨" })} /></Form.Item>
     {quantityField([...name, "gross"], "毛重", disabled)}{quantityField([...name, "tare"], "皮重", disabled)}{quantityField([...name, "net"], "净重", disabled)}{quantityField([...name, "volumeM3"], "体积（立方米）", disabled)}
     {dateField([...name, "measuredAt"], "实际计量时间", disabled)}{textField([...name, "source"], "计量来源", 160, disabled)}{textField([...name, "externalReference"], "原计量凭证号", 160, disabled)}{noteField([...name, "evidence"], "计量依据", disabled)}</>;
 }
-export function CargoFields({ disabled, measured = false, accepted = false, positions, onPosition }: { disabled: boolean; measured?: boolean; accepted?: boolean;
-  positions?: readonly { id: string; revision: number; available: string }[]; onPosition?: (index: number, revision: number) => void }) {
+export type CargoPositionChoice = { id: string; revision: number; available?: string; quantity?: string; unit?: string; title?: string };
+export function CargoFields({ disabled, measured = false, accepted = false, positions, positionLabel = "本运单当前可交位置", onPosition }: { disabled: boolean; measured?: boolean; accepted?: boolean;
+  positions?: readonly CargoPositionChoice[]; positionLabel?: string; onPosition?: (index: number, revision: number) => void }) {
   return <FormSection title={accepted ? "本次实际接收" : "本次货物"} description={accepted ? "逐来源填写本次实收和差异；未收量与破损隔离由原服务处理。" : "引用原货物位置及版本；数量按原计量单位填写。"}>
     <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`货物 ${item.name + 1}`}>
-      {positions ? <Form.Item name={[item.name, "positionId"]} label="本运单当前可交位置" rules={[{ required: true }]}><Select disabled={disabled || accepted}
-        options={positions.map(value => ({ value: value.id, label: `${value.id} · 可交 ${value.available}` }))}
+      {positions ? <Form.Item name={[item.name, "positionId"]} label={positionLabel} rules={[{ required: true }]}><Select disabled={disabled || accepted}
+        options={positions.map(value => ({ value: value.id, label: `${value.title ?? value.id} · 版本 ${value.revision} · ${value.available !== undefined ? `可交 ${value.available}` : `实存 ${value.quantity ?? "待核"}`} ${value.unit ?? ""}` }))}
         onChange={id => { const value = positions.find(row => row.id === id); if (value) onPosition?.(item.name, value.revision); }} /></Form.Item>
         : textField([item.name, "positionId"], "原货物位置", 36, disabled || accepted)}
       {!accepted && numericField([item.name, "expectedRevision"], "原位置版本", disabled || Boolean(positions))}
+      {!accepted && positions && <Form.Item noStyle shouldUpdate>{({ getFieldValue }) => {
+        const current = positions.find(row => row.id === getFieldValue(["lines", item.name, "positionId"]));
+        return <>{current && current.revision !== getFieldValue(["lines", item.name, "expectedRevision"]) && <Alert type="warning" title="原位置版本待重新核对" description="保留本行数量和凭证，核对后再采用当前位置版本。" />}
+          <Button disabled={disabled || !current || !onPosition} onClick={() => current && onPosition?.(item.name, current.revision)}>采用原位置当前版本</Button></>;
+      }}</Form.Item>}
       {quantityField([item.name, accepted ? "acceptedQuantity" : "quantity"], accepted ? "本次实收量" : "本次交出或作业量", disabled)}
       {measured && <><Form.Item name={[item.name, accepted ? "difference" : "condition"]} label={accepted ? "差异类型" : "交出货况"} rules={[{ required: true }]}><Select disabled={disabled} options={options(accepted ? differences : conditions)} /></Form.Item>
         <MeasurementFields name={[item.name, "measurement"]} disabled={disabled} />{noteField([item.name, "evidence"], "本行实际依据", disabled)}</>}

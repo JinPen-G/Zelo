@@ -41,6 +41,16 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   }
   if (!disabled && record?.kind === "station" && record.value.state === "active" && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "stay", kind: "navigate", label: "准备存储预留", permissions: permit("handovers:manage"), to: destination("handovers-prepare", { enterpriseId, kind: "stay", sourceId: id }) });
   if (!disabled && record?.kind === "stay" && ["reserved", "received"].includes(record.value.state) && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "task", kind: "navigate", label: "准备场站作业", permissions: permit("handovers:manage"), to: destination("handovers-prepare", { enterpriseId, kind: "task", sourceId: id }) });
+  if (record?.kind === "handover" && record.value.receiverEnterpriseId === enterpriseId) actions.push({ id: "receiving-stay", kind: "navigate", label: "原接收存储", disabled: editor.busy || operation.busy,
+    to: destination("handovers-detail", { enterpriseId, kind: "stay", recordId: record.value.stationStayId }) });
+  if (record?.kind === "stay" && record.value.handoverId) actions.push({ id: "received-handover", kind: "navigate", label: "原实收与差异", disabled: editor.busy || operation.busy,
+    to: destination("handovers-detail", { enterpriseId, kind: "handover", recordId: record.value.handoverId }) });
+  if (record?.kind === "task") actions.push({ id: "task-stay", kind: "navigate", label: "原存储关系", disabled: editor.busy || operation.busy,
+    to: destination("handovers-detail", { enterpriseId, kind: "stay", recordId: record.value.stayId }) });
+  const transfer = record && "projectTransfer" in record.value ? record.value.projectTransfer : undefined;
+  if (transfer && (record!.value.enterpriseId === enterpriseId || transfer.receiverEnterpriseId === enterpriseId && transfer.receiver.basis.kind === "direct_contract"))
+    actions.push({ id: "project", kind: "navigate", label: "本方项目计划", permissions: permit("plans:read"), disabled: editor.busy || operation.busy,
+      to: destination("transport-project-plans", { enterpriseId, projectId: transfer.receiver.projectId }) });
   if (!disabled && record?.kind === "quality" && record.value.state === "recorded" && record.value.evaluation?.outcome !== "passed" && record.value.holdId && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "recheck", kind: "navigate", label: "准备原货物复检", permissions: permit("handovers:inspect"), to: destination("handovers-prepare", { enterpriseId, kind: "quality", sourceId: id }) });
   // 写命令只经页头公共确认执行；表单回车不旁路确认直接写入。
   return <Form form={form} layout="vertical" disabled={disabled || editor.busy} onValuesChange={editor.formProps.onValuesChange}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
@@ -53,6 +63,7 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
           setAction(next); setActionRevision(record.value.revision); form.resetFields(); if (next === "confirm" && record.kind === "handover") form.setFieldsValue({ lines: record.value.lines.map(line => ({ positionId: line.positionId, measurement: blankMeasurement() })) }); editor.markClean();
         }} /><CommandFields command={command} record={record} disabled={disabled || editor.busy} /></ListSection> : <Alert type="info" title="当前资料可读" description="此企业、实际办理人或原状态暂无可执行动作；整单读取不等于可代交出或接收方办理。" />)}
         <HandoverFacts record={record} enterpriseId={enterpriseId} />
+        {"projectTransfer" in record.value && record.value.projectTransfer && <Alert type="info" title="项目实收与检验分开办理" description="实收差异和原交接隔离沿当前交接记录；项目检验、复检及返工来源尚未接通，不能借用其他合同货物检验。" />}
       </RecordDetailStack>}</QueryState>
     </RecordDetailLayout></Form>;
 }

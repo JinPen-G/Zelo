@@ -4,6 +4,7 @@ import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import type { HandoverRecord } from "../../src/handovers/contracts";
 import type { CargoMeasurement } from "../../src/transport-plans/contracts";
 import { at, conditions, differences, modeLabels, processes, states, unitLabels } from "./shared";
+import { ProjectTransferFacts } from "./project-facts";
 export const factItems = (value: Record<string, unknown>) => Object.entries(value).map(([label, value]) => ({ key: label, label, value: value == null ? "未提供" : String(value), wide: true }));
 export const refText = (ref: { id: string; version: number } | null | undefined) => ref ? `${ref.id} · 版本 ${ref.version}` : "未提供";
 function Measurement({ value }: { value: CargoMeasurement }) {
@@ -13,7 +14,8 @@ function Measurement({ value }: { value: CargoMeasurement }) {
 export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord; enterpriseId: string }) {
   const value = record.value;
   return <RecordDetailStack><ListSection title="当前范围与原版本"><RecordFacts items={factItems({ "原对象": value.id, "版本": value.revision, "状态": states[value.state], "当前办理企业": enterpriseId,
-    "整单企业": value.enterpriseId, "原办理企业": value.operatorEnterpriseId, "原运输订单": value.orderId, "创建人": value.createdBy, "创建时间": at(value.createdAt), "更新人": value.updatedBy, "更新时间": at(value.updatedAt) })} /></ListSection>
+    "原合同企业": value.enterpriseId, "原办理企业": value.operatorEnterpriseId, "原运输订单": value.orderId, "创建人": value.createdBy, "创建时间": at(value.createdAt), "更新人": value.updatedBy, "更新时间": at(value.updatedAt) })} /></ListSection>
+    {"projectTransfer" in value && value.projectTransfer && <ProjectTransferFacts value={value.projectTransfer} />}
     {record.kind === "handover" && <><ListSection title="交出与接收关系"><RecordFacts items={factItems({ "运单": record.value.waybillId, "交出依据运单版本": record.value.waybillRevision,
       "交接节点": refText(record.value.node), "原存储预留": record.value.stationStayId, "接收企业": record.value.receiverEnterpriseId, "真实接收方": record.value.receiverLegalName,
       "下一段委托": record.value.receiverCommissionId, "外部接收主体": record.value.receiverPartyId, "实际交出": at(record.value.occurredAt), "提交人": record.value.submittedBy, "提交时间": at(record.value.submittedAt),
