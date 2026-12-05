@@ -63,7 +63,7 @@ export class RentalExchangeInspectionFileStorage<Owner extends ExchangeInspectio
     // validator. The display filename remains a file fact, never the object key.
     const storageKey = this.ports.storageKey(config, tenantId, assetId, "blob");
     if (storageKey.length > 380) throw new ConflictException("文件对象定位过长，不能创建安全上传会话");
-    const signed = this.ports.presign(config, "PUT", storageKey, mimeType, expiresAt);
+    const signed = this.ports.presign(config, "PUT", storageKey, mimeType, expiresAt, input.sizeBytes);
     return { input: structuredClone(input), owner: structuredClone(owner), assetId, sessionId, expiresAt, provider: config.provider, storageKey, mimeType, mode: "provider", config,
       configRowHash: fileFactHash(configRow), storageLocationHash: fileStorageLocationHash(config), uploadUrl: signed.url, uploadHeaders: signed.headers };
   }
@@ -141,7 +141,7 @@ export class RentalExchangeInspectionFileStorage<Owner extends ExchangeInspectio
         if (!currentConfig || fileFactHash(currentConfig) !== configRowHash || !currentAsset
           || fileFactHash(currentAsset) !== fileFactHash(claimed.asset)) throw new ConflictException("原影像派发前冻结绑定或配置已变化");
       }, { isolationLevel: "ReadCommitted" });
-      const signed = this.ports.presign(config, "PUT", destination, asset.mimeType, new Date(Date.now() + 60000));
+      const signed = this.ports.presign(config, "PUT", destination, asset.mimeType, new Date(Date.now() + 60000), asset.sizeBytes);
       const written = await this.ports.objectRequest(signed.url, { method: "PUT", headers: signed.headers, body: new Uint8Array(bytes) });
       if (!written.ok) throw new ServiceUnavailableException("原影像内容冻结结果未知，只能核对已登记目标");
       const observed = await this.ports.readObjectContent(config, destination, asset.mimeType, asset.sizeBytes);
