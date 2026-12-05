@@ -5,6 +5,7 @@ import { AcceptQuote, AssignInquiry, ConfirmServiceDelivery, DecideRecurringDema
   OrderDocumentSchema, OrderRecordKind, OrdersPage, OrdersQuery, OrdersReceiptSchema, ReceiveInquiry, RegisterSignature, RepeatDemandDraft, ReviewQuote,
   SaveDemand, SaveQuote, SaveRecurringDemand, SplitDemandShare, SubmitDemand, SubmitQuote, SubmitServiceDelivery, WithdrawDemand, type OrderPermission, type OrdersReceipt } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
+import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, ProjectRouteQuery } from "./project-contracts";
 import type { MultimodalOrdersService } from "./service";
 
 const id = z.object({ id: z.string().uuid() }).strict(), enterprise = z.object({ enterpriseId: z.string().uuid() }).strict();
@@ -40,6 +41,11 @@ type OrdersHttp = {
   customerDemandShares: Client & Endpoint<typeof shares> & { params: typeof id };
   customerDemandSplit: Client & Write<typeof SplitDemandShare> & { params: typeof id };
   customerDemandRepeat: Client & Endpoint<typeof RepeatDemandDraft> & { params: typeof id };
+  customerProject: Client & Endpoint<typeof ProjectLookup> & { params: typeof id };
+  customerProjectRoutes: Client & Endpoint<typeof ProjectRouteChoices> & { params: typeof id; query: typeof ProjectRouteQuery };
+  customerProjectPrepare: Client & Endpoint<typeof ProjectPreparation> & { params: typeof id; query: typeof ProjectPreparationQuery };
+  customerProjectConfigure: Client & Write<typeof ConfigureTransportProject>;
+  customerProjectCoordinator: Client & Write<typeof AuthorizeProjectCoordinator>;
   customerQuoteAccept: Client & Write<typeof AcceptQuote> & { params: typeof id };
   customerOrderSignature: Client & Write<typeof customerSignature> & { params: typeof id };
   customerServiceConfirm: Client & Write<typeof ConfirmServiceDelivery> & { params: typeof id };
@@ -69,6 +75,11 @@ export const MULTIMODAL_ORDERS_HTTP: OrdersHttp = {
   customerDemandShares: { ...clientRead, method: "GET", path: "my/transport/demands/:id/shares", permission: "orders:self", summary: "读取本人的份额与成交关系", params: id, response: shares },
   customerDemandSplit: { ...clientWrite, startsNewBusiness: true, path: "my/transport/shares/:id/split", permission: "orders:self", summary: "客户确认互不重叠的完整需求份额", params: id, body: SplitDemandShare },
   customerDemandRepeat: { ...clientRead, method: "GET", path: "my/transport/demands/:id/repeat", permission: "orders:self", summary: "准备重新填写时间的需求草稿", params: id, response: RepeatDemandDraft },
+  customerProject: { ...clientRead, method: "GET", path: "my/transport/shares/:id/project", permission: "orders:self", summary: "读取本人项目模式或历史单主承运映射", params: id, response: ProjectLookup },
+  customerProjectRoutes: { ...clientRead, method: "GET", path: "my/transport/shares/:id/project-routes", permission: "orders:self", summary: "选择项目的当前公共参考线路", params: id, query: ProjectRouteQuery, response: ProjectRouteChoices },
+  customerProjectPrepare: { ...clientRead, method: "GET", path: "my/transport/shares/:id/project-preparation", permission: "orders:self", summary: "准备原节点及货物范围供客户确认项目模式", params: id, query: ProjectPreparationQuery, response: ProjectPreparation },
+  customerProjectConfigure: { ...clientWrite, startsNewBusiness: true, path: "my/transport/projects", permission: "orders:self", summary: "客户明确单主承运或多直接合同模式与服务范围", body: ConfigureTransportProject },
+  customerProjectCoordinator: { ...clientWrite, path: "my/transport/project-coordinator", permission: "orders:self", summary: "客户授予或撤销项目计划协调权，不授签约财务权", body: AuthorizeProjectCoordinator },
   customerQuoteAccept: { ...clientWrite, startsNewBusiness: true, path: "my/transport/quotes/:id/accept", permission: "orders:self", summary: "接受明确报价版本并原子成交需求份额", params: id, body: AcceptQuote.describe(semantic) },
   customerOrderSignature: { ...clientWrite, path: "my/transport/orders/:id/signatures", permission: "orders:self", summary: "登记本人客户方真实签署依据", params: id, body: customerSignature },
   customerServiceConfirm: { ...clientWrite, path: "my/transport/deliveries/:id/confirm", permission: "orders:self", summary: "确认或提出独立服务回执争议", params: id, body: ConfirmServiceDelivery },
@@ -99,6 +110,11 @@ export type OrdersHttpHandlers = {
   customerDemandSave: CustomerWriteHandler; customerDemandSubmit: WriteHandler; customerDemandWithdraw: WriteHandler;
   customerDemandShares: ReadHandler<Awaited<ReturnType<MultimodalOrdersService["shares"]>>>;
   customerDemandSplit: WriteHandler; customerDemandRepeat: ReadHandler<Awaited<ReturnType<MultimodalOrdersService["repeat"]>>>;
+  customerProject: ReadHandler<Awaited<ReturnType<MultimodalOrdersService["projects"]["lookup"]>>>;
+  customerProjectRoutes: (principal: CorePrincipal, params: unknown, query: unknown) => ReturnType<MultimodalOrdersService["projects"]["routes"]>;
+  customerProjectPrepare: (principal: CorePrincipal, params: unknown, query: unknown) => ReturnType<MultimodalOrdersService["projects"]["prepare"]>;
+  customerProjectConfigure: CustomerWriteHandler;
+  customerProjectCoordinator: CustomerWriteHandler;
   customerQuoteAccept: WriteHandler; customerOrderSignature: WriteHandler; customerServiceConfirm: WriteHandler;
   customerTemplateSave: CustomerWriteHandler; customerTemplateDecide: WriteHandler; customerTemplateGenerate: WriteHandler;
 };
@@ -126,6 +142,15 @@ export function createOrdersHttpHandlers(service: MultimodalOrdersService): Orde
     customerDemandShares: (principal: CorePrincipal, params: unknown) => service.shares(principal, id.parse(params).id),
     customerDemandSplit: (principal: CorePrincipal, params: unknown, body: unknown) => service.demands.split(principal, id.parse(params).id, SplitDemandShare.parse(body)),
     customerDemandRepeat: (principal: CorePrincipal, params: unknown) => service.repeat(principal, id.parse(params).id),
+    customerProject: (principal, params) => service.projects.lookup(principal, id.parse(params).id),
+    customerProjectRoutes: (principal, params, query) => service.projects.routes(principal, id.parse(params).id, ProjectRouteQuery.parse(paging(query))),
+    customerProjectPrepare: (principal, params, query) => {
+      const value = query && typeof query === "object" ? { ...query } as Record<string, unknown> : {};
+      if (typeof value.routeVersion === "string" && /^\d+$/.test(value.routeVersion)) value.routeVersion = Number(value.routeVersion);
+      return service.projects.prepare(principal, id.parse(params).id, ProjectPreparationQuery.parse(value));
+    },
+    customerProjectConfigure: (principal, body) => service.projects.configure(principal, ConfigureTransportProject.parse(body)),
+    customerProjectCoordinator: (principal, body) => service.projects.authorizeCoordinator(principal, AuthorizeProjectCoordinator.parse(body)),
     customerQuoteAccept: (principal: CorePrincipal, params: unknown, body: unknown) => service.quotes.accept(principal, id.parse(params).id, AcceptQuote.parse(body)),
     customerOrderSignature: (principal: CorePrincipal, params: unknown, body: unknown) => service.fulfillment.signature(principal, id.parse(params).id, routes.customerOrderSignature.body.parse(body)),
     customerServiceConfirm: (principal: CorePrincipal, params: unknown, body: unknown) => service.fulfillment.confirmService(principal, id.parse(params).id, ConfirmServiceDelivery.parse(body)),

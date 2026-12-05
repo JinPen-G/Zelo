@@ -5,9 +5,10 @@ import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { HandoverRecordSchema, HandoversReceiptSchema, type HandoverRecord, type HandoverRecordKind, type HandoverRecordOf, type HandoversQuery } from "./contracts";
 import type { HandoversRepository, StoredHandoversReceipt } from "./ports";
-type Indexed = { id: string; kind: HandoverRecordKind; enterpriseId: string; operatorEnterpriseId: string; orderId: string | null; revision: number | bigint; body: unknown };
+type Indexed = { id: string; kind: HandoverRecordKind; enterpriseId: string; operatorEnterpriseId: string; orderId: string | null; projectId: string | null;
+  receiverOrderId: string | null; revision: number | bigint; body: unknown };
 export interface HandoversOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; handoverResult: unknown }
-const columns = sql`c.id,c.kind,c.enterprise_id AS enterpriseId,c.operator_enterprise_id AS operatorEnterpriseId,c.order_id AS orderId,v.revision,v.body`;
+const columns = sql`c.id,c.kind,c.enterprise_id AS enterpriseId,c.operator_enterprise_id AS operatorEnterpriseId,c.order_id AS orderId,c.project_id AS projectId,c.receiver_order_id AS receiverOrderId,v.revision,v.body`;
 const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export function decodeHandoversReceipt(tenantId: string, operationId: string, row: HandoversOperationRow): StoredHandoversReceipt | undefined {
   if (row.handoverResult === null) return undefined;
@@ -24,6 +25,9 @@ export class MysqlHandoversRepository implements HandoversRepository {
     const record = HandoverRecordSchema.parse(row.body), value = record.value;
     if (record.kind !== row.kind || value.id !== row.id || value.tenantId !== this.tenantId || value.revision !== Number(row.revision)
       || value.enterpriseId !== row.enterpriseId || value.operatorEnterpriseId !== row.operatorEnterpriseId || value.orderId !== row.orderId) throw new Error("交接原版本与当前身份索引不符");
+    const transfer = "projectTransfer" in value ? value.projectTransfer : undefined;
+    if ((transfer?.source.projectId ?? null) !== row.projectId || (transfer?.receiver.orderId ?? null) !== row.receiverOrderId
+      || transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("原项目交接来源与接收合同索引不符");
     return record;
   }
   async get<Kind extends HandoverRecordKind>(kind: Kind, id: string): Promise<HandoverRecordOf<Kind> | undefined> {
@@ -41,7 +45,7 @@ export class MysqlHandoversRepository implements HandoversRepository {
       FROM multimodal_handover_records c JOIN multimodal_handover_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind}
         AND (c.operator_enterprise_id=${enterpriseId} OR c.state<>'draft' AND (c.enterprise_id=${enterpriseId} OR c.receiver_enterprise_id=${enterpriseId}))
-        ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty} ${query.waybillId ? sql`AND c.waybill_id=${query.waybillId}` : empty} ${query.stationId ? sql`AND c.station_id=${query.stationId}` : empty} ${query.state ? sql`AND c.state=${query.state}` : empty})
+        ${query.orderId ? sql`AND (c.order_id=${query.orderId} OR c.receiver_order_id=${query.orderId})` : empty} ${query.waybillId ? sql`AND c.waybill_id=${query.waybillId}` : empty} ${query.stationId ? sql`AND c.station_id=${query.stationId}` : empty} ${query.state ? sql`AND c.state=${query.state}` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);
     if (!rows.length) throw new Error("交接分页缺少原总数观察"); return { total: Number(rows[0].total), rows: rows.filter(row => row.id).map(row => this.decode(row)) };
@@ -49,6 +53,11 @@ export class MysqlHandoversRepository implements HandoversRepository {
   async records<Kind extends HandoverRecordKind>(orderId: string, kind: Kind): Promise<HandoverRecordOf<Kind>[]> {
     const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_handover_records c JOIN multimodal_handover_versions v
       ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.order_id=${orderId} AND c.kind=${kind} ORDER BY c.id`);
+    return rows.map(row => this.decode(row).value as HandoverRecordOf<Kind>);
+  }
+  async projectRecords<Kind extends "handover" | "stay" | "task">(projectId: string, kind: Kind): Promise<HandoverRecordOf<Kind>[]> {
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_handover_records c JOIN multimodal_handover_versions v
+      ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.project_id=${projectId} AND c.kind=${kind} ORDER BY c.id`);
     return rows.map(row => this.decode(row).value as HandoverRecordOf<Kind>);
   }
   async stationRecords<Kind extends "stay" | "task">(stationId: string, kind: Kind): Promise<HandoverRecordOf<Kind>[]> {
@@ -67,13 +76,16 @@ export class MysqlHandoversRepository implements HandoversRepository {
     const receiver = kind === "handover" ? record.value.receiverEnterpriseId : null, waybillId = kind === "handover" || kind === "stay" ? record.value.waybillId : null,
       positionId = kind === "quality" ? record.value.positionId : null, stationId = kind === "stay" || kind === "task" ? record.value.stationId : null,
       stayId = kind === "handover" ? record.value.stationStayId : kind === "task" ? record.value.stayId : null;
+    const transfer = "projectTransfer" in value ? value.projectTransfer : undefined, projectId = transfer?.source.projectId ?? null, receiverOrderId = transfer?.receiver.orderId ?? null;
+    if (transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("项目交接须沿真实同项目来源");
     if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_handover_records
-      (tenant_id,id,kind,enterprise_id,operator_enterprise_id,receiver_enterprise_id,order_id,waybill_id,position_id,station_id,stay_id,state,revision,updated_at)
-      VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${value.operatorEnterpriseId},${receiver},${value.orderId},${waybillId},${positionId},${stationId},${stayId},${value.state},${value.revision},${new Date(value.updatedAt)})`;
+      (tenant_id,id,kind,enterprise_id,operator_enterprise_id,receiver_enterprise_id,order_id,waybill_id,position_id,station_id,stay_id,state,revision,updated_at,project_id,receiver_order_id)
+      VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${value.operatorEnterpriseId},${receiver},${value.orderId},${waybillId},${positionId},${stationId},${stayId},${value.state},${value.revision},${new Date(value.updatedAt)},${projectId},${receiverOrderId})`;
     else {
       const changed = await this.tx.$executeRaw`UPDATE multimodal_handover_records SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},receiver_enterprise_id=${receiver}
         WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${value.enterpriseId} AND operator_enterprise_id=${value.operatorEnterpriseId}
-          AND order_id <=> ${value.orderId} AND revision=${expectedRevision} AND waybill_id <=> ${waybillId} AND position_id <=> ${positionId} AND station_id <=> ${stationId} AND stay_id <=> ${stayId}`;
+          AND order_id <=> ${value.orderId} AND revision=${expectedRevision} AND waybill_id <=> ${waybillId} AND position_id <=> ${positionId} AND station_id <=> ${stationId} AND stay_id <=> ${stayId}
+          AND project_id <=> ${projectId} AND receiver_order_id <=> ${receiverOrderId}`;
       if (changed !== 1) throw new MultimodalError("revision_conflict", "原交接或检验对象已变化");
     }
     await this.tx.$executeRaw`INSERT INTO multimodal_handover_versions (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},${JSON.stringify(record)})`;

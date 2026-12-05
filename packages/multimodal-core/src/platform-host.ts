@@ -44,6 +44,9 @@ import { createPlanEventSource } from "./plan-communications";
 import { WAYBILL_PERMISSIONS } from "./waybills/contracts";
 import { waybillAuditProjection } from "./waybills/ports";
 import { createWaybillEventSource } from "./waybill-communications";
+import { createProjectEventSource } from "./project-communications";
+import { isProjectPlansOperationReceipt } from "./service";
+import { projectPlansAuditProjection } from "./transport-plans/project-ports";
 import { HANDOVERS_PERMISSIONS } from "./handovers/contracts";
 import { handoversAuditProjection } from "./handovers/ports";
 import { createHandoverEventSource } from "./handover-communications";
@@ -201,6 +204,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if ("profile" in receipt) return input.audit.recordCoreBusinessReceipt(tx, profileAuditProjection(receipt));
       if (isContainerOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, containersAuditProjection(receipt));
       if (isHandoverOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, handoversAuditProjection(receipt));
+      if (isProjectPlansOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, projectPlansAuditProjection(receipt));
       if (isWaybillOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, waybillAuditProjection(receipt));
       if ("records" in receipt) return input.audit.recordCoreBusinessReceipt(tx, "orderId" in receipt ? plansAuditProjection(receipt) : ordersAuditProjection(receipt));
       if ("communications" in receipt) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
@@ -280,11 +284,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   });
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput);
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput);
     const eventSource = (kind: string) => ["notification", "report_subscription"].includes(kind) ? {
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
-    } : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    } : kind === "project_plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       additionalSource: {
         confirm: (tx, event, reference) => eventSource(event.object.objectType).confirm(tx, event, reference),

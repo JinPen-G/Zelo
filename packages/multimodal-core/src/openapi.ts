@@ -15,6 +15,8 @@ import { benefitsOpenApiSchema } from "./benefits/openapi";
 import { ordersOpenApiSchema } from "./orders/openapi";
 import { OrdersReceiptSchema } from "./orders/contracts";
 import { PlansReceiptSchema } from "./transport-plans/contracts";
+import { ProjectPlansReceiptSchema } from "./transport-plans/project-contracts";
+import { waybillsOpenApiSchema } from "./waybills/openapi";
 import { plansOpenApiSchema } from "./transport-plans/openapi";
 import { WaybillReceiptSchema } from "./waybills/contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
@@ -27,6 +29,8 @@ import { handoversOpenApiSchema } from "./handovers/openapi";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const waybills = waybillsOpenApiSchema(schema);
+  if (waybills) return waybills;
   const handovers = handoversOpenApiSchema(schema);
   if (handovers) return handovers;
   const billing = billingOpenApiSchema(schema);
@@ -40,7 +44,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([

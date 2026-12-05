@@ -1,4 +1,4 @@
-/** 承运方按当前双边委托取得任务级执行权；整单方只读本单投影，监管读权不转成资源调度权。 */
+/** 承运方按真实直接合同或双边委托执行；只读依据不授经营权，监管读权不转成资源调度权。 */
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
@@ -8,8 +8,13 @@ import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
 import { WaybillReceiptSchema, type Waybill, type WaybillPermission, type WaybillReceipt, type WaybillRecord, type WaybillRecordKind, type WaybillRecordOf } from "./contracts";
 import type { WaybillsContext, WaybillsDependencies, WaybillsEvent, WaybillsExecution } from "./ports";
+import type { Order } from "../orders/contracts";
+import type { Commission, PlanSegment, TransportPlan } from "../transport-plans/contracts";
+import type { ProjectExecutionScope, ProjectExecutionStage } from "../transport-plans/project-execution-scope";
 
 export const waybillDenied = (message: string): never => { throw new MultimodalError("denied", message); };
+export type WaybillExecutionScope = { order: Order; commission: Commission; segment: PlanSegment; plan: TransportPlan; project: null }
+  | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ProjectExecutionScope["plan"]; project: ProjectExecutionScope };
 export class WaybillsWorkflow {
   constructor(readonly execution: WaybillsExecution, readonly dependencies: WaybillsDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, scope: Omit<WaybillsContext, "principal">): WaybillsContext {
@@ -41,9 +46,58 @@ export class WaybillsWorkflow {
     if (execute && (commission!.state !== "accepted" || !commission!.respondedAt || order!.state !== "customer_confirmed" || order!.kind !== "transport")) planConflict("原委托尚未接受、已申请取消或合同当前不可执行");
     return { commission: commission!, order: order! };
   }
+  projects() {
+    const participant = this.dependencies.projects;
+    if (!participant) planConflict("原项目执行参加者尚未接入，不能办理项目运单"); return participant;
+  }
+  async prepareBasis(context: WaybillsContext, enterpriseId: string, input: Pick<Waybill, "orderId" | "flowId" | "commissionId" | "projectExecution">): Promise<WaybillExecutionScope> {
+    if (input.projectExecution) {
+      const reference = input.projectExecution;
+      if (reference.orderId !== input.orderId || reference.flowId !== input.flowId
+        || (reference.basis.kind === "commission" ? input.commissionId !== reference.basis.id : input.commissionId !== null)) planConflict("运单草稿须引用准确项目执行依据");
+      const project = await this.projects().execution.scopeIn(context, enterpriseId, reference, "reserve");
+      return { order: project.order, commission: project.commission, plan: project.plan, segment: project.segment, project };
+    }
+    if (!input.commissionId) planConflict("历史合同运单仍须原真实委托");
+    const task = await this.task(context, enterpriseId, input.commissionId, input.orderId), plan = await context.store.transportPlans.get("plan", task.commission.planId);
+    if (task.order.projectScope || !plan || plan.orderId !== task.order.id || plan.enterpriseId !== task.order.enterpriseId || plan.tenantId !== context.access.tenantId
+      || !["confirmed", "superseded"].includes(plan.state)) planConflict("运单须沿原合同/项目正确计划，不能把项目合同当历史单合同");
+    return { ...task, plan, segment: task.commission.segment, project: null };
+  }
+  async basis(context: WaybillsContext, waybill: Waybill, stage: ProjectExecutionStage = "read"): Promise<WaybillExecutionScope> {
+    this.context(context.principal, context);
+    return this.resolveBasis(context, waybill, stage);
+  }
+  /** 业务参加者先核自身对象读取权；此处仅核原合同/委托关系，不伪造客户的operator权限。 */
+  async readBasisIn(context: WaybillsContext, waybill: Waybill): Promise<WaybillExecutionScope> {
+    if (context.principal.tenantId !== context.access.tenantId || context.principal.subjectId !== context.access.userId)
+      waybillDenied("原身份与运单依据观察范围不符");
+    return this.resolveBasis(context, waybill, "read");
+  }
+  private async resolveBasis(context: WaybillsContext, waybill: Waybill, stage: ProjectExecutionStage): Promise<WaybillExecutionScope> {
+    if (waybill.tenantId !== context.access.tenantId) waybillDenied("运单执行依据不属于当前租户");
+    if (waybill.projectExecution) {
+      const reference = waybill.projectExecution;
+      if (reference.orderId !== waybill.orderId || reference.planId !== waybill.planId || reference.flowId !== waybill.flowId
+        || (reference.basis.kind === "commission" ? reference.basis.id !== waybill.commissionId || reference.basis.version !== waybill.commissionVersion : waybill.commissionId !== null || waybill.commissionVersion !== null))
+        planConflict("项目运单与准确原执行引用不一致");
+      const scope = stage === "read" ? await this.projects().execution.readIn(context, waybill.operatorEnterpriseId, reference)
+        : await this.projects().execution.scopeIn(context, waybill.operatorEnterpriseId, reference, stage);
+      if (scope.order.enterpriseId !== waybill.enterpriseId || scope.segment.id !== waybill.segmentId || scope.segment.mode !== waybill.mode)
+        planConflict("项目运单销售方、段或运输方式与原执行依据不符");
+      return { order: scope.order, commission: scope.commission, segment: scope.segment, plan: scope.plan, project: scope };
+    }
+    if (!waybill.commissionId || !waybill.commissionVersion) planConflict("历史运单缺少原双边委托版本");
+    const task = await this.task(context, waybill.operatorEnterpriseId, waybill.commissionId, waybill.orderId, !["read", "progress", "release"].includes(stage)),
+      plan = await context.store.transportPlans.get("plan", waybill.planId);
+    if (task.order.projectScope || task.order.enterpriseId !== waybill.enterpriseId || task.commission.version !== waybill.commissionVersion
+      || task.commission.segmentId !== waybill.segmentId || task.commission.planId !== waybill.planId || !plan || plan.tenantId !== waybill.tenantId
+      || plan.enterpriseId !== waybill.enterpriseId || plan.orderId !== waybill.orderId || !["confirmed", "superseded"].includes(plan.state))
+      planConflict("原运单合同、委托或计划关系不符，项目不得落入旧合同货物账");
+    return { ...task, plan, segment: task.commission.segment, project: null };
+  }
   async gates(context: WaybillsContext, waybill: Waybill, dispatch: boolean) {
-    const task = await this.task(context, waybill.operatorEnterpriseId, waybill.commissionId, waybill.orderId);
-    if (task.commission.version !== waybill.commissionVersion || task.commission.segmentId !== waybill.segmentId) planConflict("原接受委托版本与运单不符");
+    const task = await this.basis(context, waybill, dispatch ? "depart" : "load");
     const payment = this.dependencies.payments ? await this.dependencies.payments.observeIn(context, task.order) : null;
     const gates = evaluateContractGates(task.order, payment, this.clock());
     if (gates.contract !== "effective" || dispatch && gates.dispatch !== "ready_for_transport_checks") planConflict(`原合同或付款门槛未满足：${gates.reasons.join("；")}`);

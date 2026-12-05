@@ -8,6 +8,7 @@ import { OrdersDemands } from "./demands";
 import { OrdersQuotes } from "./quotes";
 import { OrdersFulfillment } from "./fulfillment";
 import { OrdersRecurring } from "./recurring";
+import { OrdersProjects } from "./projects";
 import { CustomerOrderDocument, CustomerOrderSchema, customerQuote } from "./projections";
 import { payloadForShare, repeatDemandDraft } from "./rules";
 import { randomUUID } from "node:crypto";
@@ -18,9 +19,10 @@ export class MultimodalOrdersService {
   readonly quotes: OrdersQuotes;
   readonly fulfillment: OrdersFulfillment;
   readonly recurring: OrdersRecurring;
+  readonly projects: OrdersProjects;
   constructor(execution: OrdersExecution, dependencies: OrdersDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new OrdersWorkflow(execution, dependencies, clock); this.demands = new OrdersDemands(this.workflow);
-    this.quotes = new OrdersQuotes(this.workflow); this.fulfillment = new OrdersFulfillment(this.workflow); this.recurring = new OrdersRecurring(this.workflow);
+    this.projects = new OrdersProjects(this.workflow); this.quotes = new OrdersQuotes(this.workflow, this.projects); this.fulfillment = new OrdersFulfillment(this.workflow); this.recurring = new OrdersRecurring(this.workflow);
   }
   async assertReceipt(context: OrdersContext, receipt: Parameters<OrdersWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   async assertReadIn(context: OrdersContext, document: OrderDocument, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {

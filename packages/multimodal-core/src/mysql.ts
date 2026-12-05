@@ -35,6 +35,7 @@ import { decodeReportingResult } from "./reporting/receipts";
 import { createOperationsCaseRepository, decodeOperationsCaseReceipt } from "./operations-storage";
 import { platformOperationsAuthority } from "./operations-sources";
 import { isOperationsCaseReceipt } from "./service";
+import { decodeProjectPlansReceipt } from "./transport-plans/project-mysql";
 
 export interface MultimodalSqlTransaction {
   $queryRaw<T>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T>;
@@ -96,7 +97,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.communications = new MysqlCommunicationRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, append });
     this.benefits = new MysqlBenefitsRepository(tx, tenantId, writable);
     this.orders = new MysqlOrdersRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
-    this.transportPlans = new MysqlTransportPlansRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.transportPlans = new MysqlTransportPlansRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, projectAudit: audit });
     this.waybills = new MysqlWaybillsRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.handovers = new MysqlHandoversRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.containers = new MysqlContainersRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
@@ -202,7 +203,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     if (rows[0].containerResult !== null) return decodeContainerReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].handoverResult !== null) return decodeHandoversReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].waybillResult !== null) return decodeWaybillReceipt(this.tenantId, operationId, rows[0]);
-    if (rows[0].plansResult !== null) return decodePlansReceipt(this.tenantId, operationId, rows[0]);
+    if (rows[0].plansResult !== null) return decodeProjectPlansReceipt(this.tenantId, operationId, rows[0]) ?? decodePlansReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].ordersResult !== null) return decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].communicationResult !== null) {
       if ([rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))

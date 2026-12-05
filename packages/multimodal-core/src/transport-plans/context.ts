@@ -34,10 +34,15 @@ export class PlansWorkflow {
     if (write && !["active", "suspended"].includes(enterprise.state) || newBusiness && enterprise.state !== "active") planConflict("企业不能新增运输业务或办理本动作");
     return enterprise;
   }
-  async order(context: PlansContext, enterpriseId: string, orderId: string) {
+  async contract(context: PlansContext, enterpriseId: string, orderId: string) {
     const order = await context.store.orders.get("order", Id.parse(orderId));
     if (!order || order.tenantId !== context.access.tenantId || order.enterpriseId !== enterpriseId) throw new MultimodalError("not_found", "原运输合同不存在或不可见");
     if (order.kind !== "transport" || order.payload.kind !== "transport" || order.state !== "customer_confirmed" || !order.acceptedQuote) planConflict("须先完成原运输报价接受，独立服务不能生成运输主单");
+    return order;
+  }
+  async order(context: PlansContext, enterpriseId: string, orderId: string) {
+    const order = await this.contract(context, enterpriseId, orderId);
+    if (order.projectScope) planConflict("该合同属于共用项目，请使用项目计划与唯一货物入口，不能另建合同级库存");
     return order;
   }
   async effective(context: PlansContext, enterpriseId: string, orderId: string) {

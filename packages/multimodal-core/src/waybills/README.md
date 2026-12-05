@@ -15,7 +15,7 @@
 
 ## 班期预订接点
 
-[booking-http.ts](booking-http.ts)提供`MULTIMODAL_BOOKINGS_HTTP`与`createBookingsHttpHandlers(service)`，与运单20个定义合为31个入口。企业仍沿`transport-execution`查询kind=`booking`，在模块同一详情页提出份额、登记外部原申请及取消；客户走专用`my/transport/bookings`和`my/transport/booking-operations/:operationId`，不得改读operator的全域operations。`WaybillReceipt`增加必填可空的`requesterUserId`：独立预订动作存真实原申请人，其他运单动作存null。客户返回闭合`CustomerBookingReceipt`，不包含容量对象或其他客户结果。
+[booking-http.ts](booking-http.ts)提供`MULTIMODAL_BOOKINGS_HTTP`与`createBookingsHttpHandlers(service)`，与运单21个定义合为32个入口。企业仍沿`transport-execution`查询kind=`booking`，在模块同一详情页提出份额、登记外部原申请及取消；客户走专用`my/transport/bookings`和`my/transport/booking-operations/:operationId`，不得改读operator的全域operations。`WaybillReceipt`增加必填可空的`requesterUserId`：独立预订动作存真实原申请人，其他运单动作存null。客户返回闭合`CustomerBookingReceipt`，不包含容量对象或其他客户结果。
 
 服务暴露`service.bookings.assertReadIn(context: WaybillsContext, value: Booking): Promise<void>`供MM20在原事务复权：client须有`waybills:self`且本人，operator沿原`waybills:read`、企业成员／范围；`service.bookings.assertReceipt(context, receipt)`核原客户与申请关系。独立预订收据只有一项booking；分派、取消运单或真实卸回可在一份运输收据中同时包含waybill、capacity与booking，不把整份收据开放给客户。
 
@@ -27,11 +27,25 @@
 
 ## 当前业务边界
 
-一张内部运单绑定一个原主单、计划段、批次流和已接受委托。直接受托方和实际承运方分开；外部承运使用原目录和真实授权凭证，平台内B不复制A的客户主订单。整单方可读自己的已安排运单，但不能取得共享趟次中的其他客户资料；原单关联查询按本运单裁剪allocations。
+一张内部运单绑定一个原合同、计划段、批次流及真实执行依据。历史无项目合同仍须已接受原委托；项目合同使用直接合同或原采购委托，`projectExecution`保存project/order/planVersion/flow和basis。直接合同的commissionId/commissionVersion必须同时为null且由真实卖方执行；协调授权不能代承运。外部承运仍使用原目录和真实授权凭证，平台内B不复制A的客户主订单。本合同卖方可读自己已安排的运单，但不能取得共享趟次其他客户资料；原单关联按本运单裁剪allocations。
 
 资源归本企业真实可支配范围，已发布版本、原来源确认、当前资格、MM18安全、物理冲突和各维容量一起重核。车辆／挂车／司机／船／车皮按趟次占一次；航空配额及班期按货物分配占量。同一趟拼载不重复占实体，已装载／在途占用不因计划结束时间自动释放。
 
 货物分派调用MM06的`CargoExecutionTransactions.reserveIn`，装载调用`loadIn`把节点量一次转为运单保管并消费原预留；发运／到达只改变保管阶段，不再次扣量。未发卸回用`unloadIn`引用并逆转唯一原装载记录。所有数量、占用、运单、事件和收据参加同一原事务。空趟也保留实际发到的来源、原凭证、发生时间与登记时间。
+
+项目分支调用原`transportPlans.projects.execution`的同名参加者，旧合同继续上述CargoExecutionTransactions。起点选择核真实合同、保管企业、sourceFlowId/receivingFlowId及节点版本；卸回、取消、发到和趟次结束都读同一项目账，不能以旧合同账为空推定已无货物。`WaybillsWorkflow.basis(context,waybill,stage)`提供同事务准确依据；stage=`read`不取写锁，执行阶段仍核原项目锁、合同/委托及当前门槛。
+
+### 项目装配与普通入口
+
+- 中心将`WaybillsDependencies.projects`注入原`transportPlans.projects`，保留原payments/events/handovers/containers。没有参加者不允许项目运单写入。
+- [http.ts](http.ts)增加`waybillsDirectTask`：`GET enterprises/:enterpriseId/transport-contract-tasks/:id`，id为本企业合同，query为planId/segmentId。返回闭合`DirectContractTaskSchema`及每个可选flow的准确projectExecution；原已接受委托任务也返回自己的项目执行引用。本模块现21个运单/趟次定义，连同11个预订定义共32个。
+- [编辑页](../../admin/waybills/editor.tsx)同时消费两种任务；项目工作台按本方合同真实flow→segment进入`waybills-project-edit`，已有草稿继续原编辑页。详情只有真实委托才显示委托导航，直接合同不伪造委托号。
+- [openapi.ts](openapi.ts)导出`waybillsOpenApiSchema`，中心转换本模块schema时须先调用该映射。它明确描述直接合同的null委托字段，并展开原对象联合；运行时仍严格校验，没有ZodAny或删校验。
+- [facts.ts](facts.ts)新增`createProjectWaybillExecutionFacts(resolve)`供`PlansDependencies.projects.executionFacts`，从原项目运单观察已执行段；原commissionIn也读取对应项目预留，未接仓储保持not_connected。
+- `workflow.readBasisIn(context, waybill): Promise<WaybillExecutionScope>`供已复权的同事务业务读取。它沿`transportPlans.projects.execution.readIn`核准确依据，不新开事务或伪造operator；企业经营继续用`basis`及原权限。该只读参加者随本切片固定，MM09签收与异常作为后继独立消费者，不是本模块运行依赖；中段合同终点不代表项目终点。
+- [正式028](../../migrations/028-project-waybills.sql)已在原012、MM05项目及MM06共同计划结构之后登记。只追加原运单project_id/execution_basis及同租户FK，旧委托分支仍必填commission_id；直接合同分支须有project_id且operator=enterprise。新仓储已消费这些列，不可仅更新代码运行旧表。未执行迁移，不修改001～025。
+
+项目MM07及父MM08的中心原事务依赖、HTTP及后继迁移已登记装配。必要源检查通过模块noEmit、内存声明及本组OpenAPI/DDL解释；100吨/3合同/9运单离线链已核唯一首接、跨合同双签实收、短少更正和下段原装载前置。运单资源/真实库/Guard/页面尚未完成实际环境验收，不将内存仓储证据标作MM07通过。
 
 外部承运原单只能据实登记，航空分单逐行累计不得超过原主单分配。内部运单编号不表示外部签发；所有第三方状态仍为`not_connected`。
 

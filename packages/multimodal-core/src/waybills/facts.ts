@@ -6,6 +6,7 @@ import type { ResourceSafetyAccess } from "../resource-safety/ports";
 import { planConflict } from "../transport-plans/rules";
 import type { WaybillPermission } from "./contracts";
 import type { WaybillsStore } from "./ports";
+import type { ProjectPlansDependencies } from "../transport-plans/project-ports";
 
 export function createWaybillExecutionFacts(resolve: (context: PlansContext) => Pick<WaybillsStore, "waybills"> | undefined): NonNullable<PlansDependencies["executionFacts"]> {
   return {
@@ -23,12 +24,24 @@ export function createWaybillExecutionFacts(resolve: (context: PlansContext) => 
       if (!repository) return { ...basis, status: "not_connected", hasExecution: false, hasReservations: false };
       const bills = await repository.waybills({ commissionId: commission.id });
       if (bills.some(value => value.tenantId !== commission.tenantId || value.enterpriseId !== commission.enterpriseId || value.commissionId !== commission.id || value.orderId !== commission.orderId)) planConflict("运单观察与原委托不符");
-      const cargo = await context.store.transportPlans.records(commission.orderId, "reservation");
+      const cargo = commission.projectScope ? await context.store.transportPlans.projects.records(commission.projectScope.projectId, "reservation")
+        : await context.store.transportPlans.records(commission.orderId, "reservation");
       const capacities = (await Promise.all(bills.map(value => repository.capacities({ waybillId: value.id })))).flat();
       return { ...basis, status: "known", hasExecution: bills.some(value => value.occurrences.length > 0),
         hasReservations: capacities.some(value => value.state !== "released") || cargo.some(value => value.state === "reserved" && bills.some(bill => bill.id === value.waybillId)) };
     }
   };
+}
+export function createProjectWaybillExecutionFacts(resolve: (context: PlansContext) => Pick<WaybillsStore, "waybills"> | undefined): NonNullable<ProjectPlansDependencies["executionFacts"]> {
+  return { async planIn(context, plan) {
+    if (context.access.tenantId !== plan.tenantId) planConflict("原项目计划执行观察范围不符");
+    const repository = resolve(context)?.waybills, basis = { tenantId: plan.tenantId, projectId: plan.projectId, planId: plan.id };
+    if (!repository) return { ...basis, status: "not_connected", executedSegmentIds: [] };
+    const bills = await repository.waybills({ projectId: plan.projectId });
+    if (bills.some(value => value.tenantId !== plan.tenantId || value.projectExecution?.projectId !== plan.projectId)) planConflict("项目运单观察范围不符");
+    return { ...basis, status: "known", executedSegmentIds: [...new Set(bills.filter(value => value.occurrences.length > 0
+      && plan.segments.some(segment => segment.id === value.segmentId)).map(value => value.segmentId))] };
+  } };
 }
 export function createWaybillSafetyImpacts(store: WaybillsStore) {
   return { async forResource(resourceId: string, access: ResourceSafetyAccess & { waybillPermissions?: readonly WaybillPermission[] }) {

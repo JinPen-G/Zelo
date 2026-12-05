@@ -1,7 +1,7 @@
 /** 仅校验地址字段和当前范围；不宣称电话已验证或地址已由物流/地图确认。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
-import { DemandAddress } from "../orders/contracts";
+import { DemandAddress } from "../orders/address-contracts";
 import { AddressBookOwner, AddressBookReference, AddressFields, AddressPolicy, AddressSummary, type Address, type AddressBook } from "./contracts";
 import type { ProfileContext } from "./ports";
 export const DEFAULT_ADDRESS_RULES = { countries: [{ countryCode: "CN", label: "中国大陆", required: ["province", "city", "district"], postalCodeRule: "cn_six_digits" }] } as const;

@@ -1,7 +1,9 @@
 /** 运输客户页面贡献；宿主注入原client业务适配，沿公共页面寿命、未保存保护和原操作恢复，不创建身份或HTTP客户端。 */
 import { ClientError, type ClientAction, type ClientActionField, type ClientContribution, type ClientOperationReference, type ClientRoute, type ClientText } from "@rental-os/platform-client-contracts";
 export const TRANSPORT_CLIENT_ROUTES = { demands: "transport-demands", demand: "transport-demand", transportDraft: "transport-draft", serviceDraft: "service-draft",
-  quotes: "transport-quotes", quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring" } as const;
+  quotes: "transport-quotes", quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring",
+  project: "transport-project", projectRoutes: "transport-project-routes", projectConfirm: "transport-project-confirm", projectCoordinator: "transport-project-coordinator",
+  addressBooks: "transport-address-books", addressChoices: "transport-address-choices", demandAddresses: "transport-demand-addresses" } as const;
 export interface MultimodalTransportClientPort {
   demands: ClientRoute["load"]; demand: ClientRoute["load"]; transportDraft: ClientRoute["load"]; serviceDraft: ClientRoute["load"];
   quotes: ClientRoute["load"]; quote: ClientRoute["load"]; orders: ClientRoute["load"]; order: ClientRoute["load"]; delivery: ClientRoute["load"]; recurring: ClientRoute["load"];
@@ -9,6 +11,10 @@ export interface MultimodalTransportClientPort {
   prepareSubmitDemand: ClientAction["prepare"]; prepareWithdrawDemand: ClientAction["prepare"]; prepareAcceptQuote: ClientAction["prepare"];
   prepareCustomerSignature: ClientAction["prepare"]; prepareConfirmService: ClientAction["prepare"]; prepareDisputeService: ClientAction["prepare"];
   readReceipt: ClientAction["readReceipt"];
+  project: ClientRoute["load"]; projectRoutes: ClientRoute["load"]; projectConfirm: ClientRoute["load"];
+  prepareSingleLeadProject: ClientAction["prepare"]; prepareMultiDirectProject: ClientAction["prepare"];
+  projectCoordinator: ClientRoute["load"]; prepareProjectCoordinator: ClientAction["prepare"]; prepareRevokeProjectCoordinator: ClientAction["prepare"];
+  addressBooks: ClientRoute["load"]; addressChoices: ClientRoute["load"]; demandAddresses: ClientRoute["load"]; prepareDemandAddresses: ClientAction["prepare"];
 }
 export const text = (zh: string, en: string): ClientText => ({ "zh-CN": zh, "en-US": en });
 export const field = (name: string, label: string, english: string, required = true, multiline = false, maxLength = 2000): ClientActionField => ({
@@ -40,12 +46,34 @@ export function route(id: string, label: ClientText, load: ClientRoute["load"], 
     const result = await load(request, scope, lifetime); lifetime.assertCurrent(); return result;
   } };
 }
-const address = (prefix: string, label: string): ClientActionField[] => [field(`${prefix}Region`, `${label}地区`, `${label} region`), field(`${prefix}Address`, `${label}详细地址`, `${label} address`),
-  field(`${prefix}ContactName`, `${label}联系人`, `${label} contact`), field(`${prefix}ContactPhone`, `${label}联系电话`, `${label} phone`)];
+const address = (prefix: string, label: string): ClientActionField[] => [field(`${prefix}Mode`, `${label}地址来源（手填／已选，留空沿当前选择）`, `${label} address source (manual/selected, optional)`, false),
+  field(`${prefix}Region`, `${label}地区（手填时必填）`, `${label} region (required for manual address)`, false), field(`${prefix}Address`, `${label}详细地址（手填时必填）`, `${label} address (required for manual address)`, false),
+  field(`${prefix}ContactName`, `${label}联系人（手填时必填）`, `${label} contact (required for manual address)`, false), field(`${prefix}ContactPhone`, `${label}联系电话（手填时必填）`, `${label} phone (required for manual address)`, false)];
 export function transportClientRoutes(port: MultimodalTransportClientPort): ClientContribution["routes"] {
   const ids = TRANSPORT_CLIENT_ROUTES;
   return [
     route(ids.demands, text("我的需求", "My requests"), port.demands, true),
+    route(ids.addressBooks, text("选择地址簿", "Choose address book"), port.addressBooks),
+    route(ids.addressChoices, text("选择下单地址", "Choose request address"), port.addressChoices),
+    route(ids.demandAddresses, text("修改草稿地址", "Edit draft addresses"), port.demandAddresses, false, [
+      action(ids.demandAddresses, "save-demand-addresses", text("保存本次草稿地址", "Save draft addresses"), [...address("origin", "发货"), ...address("destination", "收货"), ...address("contact", "服务"), evidence], port.prepareDemandAddresses, port)
+    ]),
+    route(ids.project, text("运输项目", "Transport project"), port.project),
+    route(ids.projectCoordinator, text("项目协调授权", "Project coordination authorization"), port.projectCoordinator, false, [
+      action(ids.projectCoordinator, "authorize-project-coordinator", text("授权该企业协调计划与进度", "Authorize plan coordination"), [
+        field("validFrom", "授权开始（含时区时间）", "Authorization starts (with timezone)"), field("validUntil", "授权截止（含时区时间）", "Authorization ends (with timezone)"), evidence
+      ], port.prepareProjectCoordinator, port),
+      action(ids.projectCoordinator, "revoke-project-coordinator", text("撤销项目协调授权", "Revoke project coordination"), [evidence], port.prepareRevokeProjectCoordinator, port)
+    ]),
+    route(ids.projectRoutes, text("选择公共参考线路", "Choose reference route"), port.projectRoutes),
+    route(ids.projectConfirm, text("确认项目模式与范围", "Confirm project mode and scope"), port.projectConfirm, false, [
+      action(ids.projectConfirm, "configure-single-lead", text("确认单主承运：一个全程主合同", "Confirm one lead contract"), [
+        field("schedule", "逐段时间（每行：出发时间 | 到达时间，均含时区）", "Leg schedule: one start | arrival per line, with timezone", true, true), evidence
+      ], port.prepareSingleLeadProject, port),
+      action(ids.projectConfirm, "configure-multi-direct", text("确认多直接合同：各段独立签约", "Confirm separate direct contracts"), [
+        field("schedule", "逐段时间（每行：出发时间 | 到达时间，均含时区）", "Leg schedule: one start | arrival per line, with timezone", true, true), evidence
+      ], port.prepareMultiDirectProject, port)
+    ]),
     route(ids.demand, text("需求与询价", "Request and inquiry"), port.demand, false, [
       action(ids.demand, "submit-demand", text("确认向所选企业或平台提交询价", "Confirm inquiry to selected enterprise or intake pool"), [evidence], port.prepareSubmitDemand, port),
       action(ids.demand, "withdraw-demand", text("撤回未成交需求", "Withdraw unaccepted request"), [evidence], port.prepareWithdrawDemand, port)

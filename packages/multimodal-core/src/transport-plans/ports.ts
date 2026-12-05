@@ -3,6 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { ExecutionRequest } from "../service";
 import type { OrdersAccess, OrdersDependencies, OrdersStore } from "../orders/ports";
 import type { Commission, PlanPermission, PlanRecord, PlanRecordKind, PlanRecordOf, PlansQuery, PlansReceipt, TransportPlan } from "./contracts";
+import type { ProjectPlansDependencies, ProjectPlansRepository } from "./project-ports";
 
 export type PlansAccess = OrdersAccess & { planPermissions: readonly PlanPermission[] };
 export type PlansStore = OrdersStore & { transportPlans: TransportPlansRepository };
@@ -13,6 +14,7 @@ export interface PlansExecution {
 export interface StoredPlansReceipt extends PlansReceipt { actorId: string; fingerprint: string }
 export type PlansOperation = { status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredPlansReceipt };
 export interface TransportPlansRepository {
+  readonly projects: ProjectPlansRepository;
   get<Kind extends PlanRecordKind>(kind: Kind, id: string): Promise<PlanRecordOf<Kind> | undefined>;
   version<Kind extends PlanRecordKind>(kind: Kind, id: string, revision: number): Promise<PlanRecordOf<Kind> | undefined>;
   page(enterpriseId: string, query: PlansQuery, side: "owner" | "supplier", executionOnly?: boolean): Promise<{ rows: PlanRecord[]; total: number }>;
@@ -26,6 +28,7 @@ export interface PlansEvent { tenantId: string; enterpriseId: string; actorEnter
   operationId: string; type: "plan_confirmed" | "commission_issued" | "commission_responded" | "commission_cancel_requested";
   record: PlansReceipt["records"][number]; evidence: string; occurredAt: string }
 export interface PlansDependencies extends Pick<OrdersDependencies, "billing" | "payments"> {
+  projects?: ProjectPlansDependencies;
   events?: { appendIn(context: PlansContext, event: PlansEvent): Promise<void> };
   executionFacts?: {
     planIn(context: PlansContext, plan: TransportPlan): Promise<{ tenantId: string; orderId: string; planId: string; status: "known" | "not_connected"; executedSegmentIds: string[] }>;

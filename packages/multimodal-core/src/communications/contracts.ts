@@ -6,7 +6,7 @@ const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1), Expec
 export const CommunicationAudience = z.enum(["operator", "client"]);
 export const MessageTopic = z.enum(["quotation", "orders", "departure", "arrival", "handover", "delay", "delivery", "payment_due", "invoice", "support", "news"]);
 export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assigned", "quote_ready", "quote_accepted", "service_submitted", "service_confirmed",
-  "plan_confirmed", "commission_issued", "commission_responded", "commission_cancel_requested",
+  "plan_confirmed", "project_plan_confirmed", "commission_issued", "commission_responded", "commission_cancel_requested",
   "waybill_assigned", "waybill_loaded", "waybill_departed", "waybill_arrived", "waybill_cancelled",
   "booking_requested", "booking_offered", "booking_responded", "booking_external_recorded", "booking_cancel_requested", "booking_cancelled", "booking_rejected", "booking_allocated", "booking_restored",
   "handover_submitted", "handover_confirmed", "handover_rejected", "handover_withdrawn", "handover_correction_requested", "handover_correction_rejected", "handover_correction_withdrawn", "handover_reversed", "cargo_quality_recorded", "station_task_scheduled", "station_task_updated",
@@ -14,8 +14,9 @@ export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assig
   "content_published", "content_corrected", "content_withdrawn", "cooperation_updated",
   "support_opened", "support_replied", "support_assigned", "support_assignment_accepted", "support_assignment_rejected", "support_resolved", "support_followed_up", "support_closed", "support_reopened", "suggestion_decided"]);
 export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.nullable(), operationId: Id, type: CommunicationEventType,
+  projectId: Id.optional(),
   requesterUserId: UserId.nullable(), actorEnterpriseId: Id.optional(), supplierEnterpriseId: Id.nullable().optional(), operatorEnterpriseId: Id.optional(), receiverEnterpriseId: Id.nullable().optional(), orderId: Id.nullable().optional(),
-  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "commission", "waybill", "booking", "handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation"]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
+  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "project_plan", "commission", "waybill", "booking", "handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation"]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
   evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
 export type CommunicationEvent = z.infer<typeof CommunicationEvent>;
 export type CommunicationAudience = z.infer<typeof CommunicationAudience>;

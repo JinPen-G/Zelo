@@ -41,8 +41,8 @@ export function PlanRecordChoice({ enterpriseId, orderId, kind, value, onChange,
     <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页资料</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页资料</Button>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
-export function CargoLinesEditor({ value = [], onChange, order, disabled }: { value?: CargoLine[]; onChange?: (value: CargoLine[]) => void; order?: Order; disabled: boolean }) {
-  const cargo = order?.payload.kind === "transport" ? order.payload.cargo : [];
+export function CargoLinesEditor({ value = [], onChange, order, source, disabled }: { value?: CargoLine[]; onChange?: (value: CargoLine[]) => void; order?: Order; source?: readonly (CargoLine & { title: string })[]; disabled: boolean }) {
+  const cargo = source ?? (order?.payload.kind === "transport" ? order.payload.cargo : []);
   return <>{value.map((line, index) => <ListSection key={index} title={`货物 ${index + 1}`}>
     <Select aria-label={`货物 ${index + 1}`} value={line.lineId || undefined} disabled={disabled} options={cargo.map(item => ({ value: item.lineId, label: `${item.title} · ${item.quantity} ${item.unit}` }))}
       onChange={lineId => onChange?.(value.map((item, current) => current === index ? { ...item, lineId, unit: cargo.find(source => source.lineId === lineId)!.unit } : item))} />

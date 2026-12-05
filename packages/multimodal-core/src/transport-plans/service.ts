@@ -7,15 +7,18 @@ import { PlansVersions } from "./plans";
 import { PlansCommissions } from "./commissions";
 import { supplierCommission } from "./projections";
 import type { PlansContext, PlansDependencies, PlansExecution } from "./ports";
+import { MultimodalProjectPlansService } from "./project-service";
 
 export class MultimodalTransportPlansService {
   readonly workflow: PlansWorkflow;
   readonly cargo: PlansCargo;
   readonly plans: PlansVersions;
   readonly commissions: PlansCommissions;
+  readonly projects: MultimodalProjectPlansService;
   constructor(execution: PlansExecution, dependencies: PlansDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new PlansWorkflow(execution, dependencies, clock); this.cargo = new PlansCargo(this.workflow);
     this.plans = new PlansVersions(this.workflow, this.cargo); this.commissions = new PlansCommissions(this.workflow);
+    this.projects = new MultimodalProjectPlansService(this.workflow);
   }
   assertReceipt(context: PlansContext, receipt: Parameters<PlansWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   async assertReadIn(context: PlansContext, record: PlanRecord, enterpriseId: string, side: "owner" | "supplier"): Promise<void> {

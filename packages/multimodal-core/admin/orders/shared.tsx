@@ -10,6 +10,7 @@ import { CouponIssuePage } from "../../src/benefits/contracts";
 import { OrdersReceiptLookup, OrdersReceiptSchema, type DemandPayload, type OrderDocument } from "../../src/orders/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, useTransportNavigation } from "../transport-resources/shared";
+import type { DemandAddressSnapshots } from "../../src/orders/address-selection";
 export { at, destination, options, permit } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, textField } from "../transport-resources/fields";
 export const useOrdersNavigation = useTransportNavigation;
@@ -63,10 +64,20 @@ export function DemandFacts({ payload }: { payload: DemandPayload }) {
 }
 export function OrderFacts({ document }: { document: OrderDocument }) {
   const { kind, value } = document, quote = document.kind === "quote" ? document.value : document.kind === "order" ? document.value.acceptedQuote : null;
+  const project = document.kind === "order" || document.kind === "quote" ? document.value.projectScope : undefined;
   return <RecordDetailStack><ListSection title="原业务事实"><RecordFacts items={[
     { key: "type", label: "类型", value: kindLabels[kind] }, { key: "id", label: "原编号", value: "internalNumber" in value ? value.internalNumber : value.id },
     { key: "state", label: "状态", value: stateLabels[value.state] ?? value.state }, { key: "revision", label: "当前修订", value: value.revision }, { key: "at", label: "更新时间", value: at(value.updatedAt) }
   ]} /></ListSection>{"payload" in value && <DemandFacts payload={value.payload} />}
+    {"addressSnapshots" in value && <OrderAddressFacts snapshots={value.addressSnapshots} />}
+    {project && <ListSection title="本合同项目与结构化服务范围"><RecordFacts items={[
+      { key: "mode", label: "交易模式", value: project.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同" },
+      { key: "scope", label: "承接范围", value: project.service.title, wide: true },
+      { key: "time", label: "服务期间", value: `${at(project.service.fromAt)} 至 ${at(project.service.untilAt)}`, wide: true },
+      { key: "boundary", label: "责任及交接边界", value: project.service.boundaryEvidence, wide: true },
+      { key: "included", label: "已包含服务", value: project.includedServices.map(service => service.title).join("；") || "未包含其他范围", wide: true },
+      { key: "version", label: "范围版本", value: project.scopeRevision }
+    ]} /></ListSection>}
     {quote && <><ListSection title="已保存报价"><RecordFacts items={[{ key: "seller", label: "签约企业", value: quote.seller.legalName }, { key: "buyer", label: "合同客户", value: quote.customer.legalName },
       { key: "version", label: "报价版本", value: quote.version }, { key: "valid", label: "有效期", value: at(quote.validUntil) }, { key: "summary", label: "方案", value: quote.planSummary, wide: true },
       { key: "gross", label: "含税销售报价", value: quote.benefitReservation?.snapshot.discounted.gross ?? quote.calculation?.totals?.gross ?? "尚未核价" },
@@ -82,4 +93,17 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
     {document.kind === "delivery" && <ListSection title="服务回执"><RecordFacts items={[{ key: "evidence", label: "完成依据", value: document.value.evidence, wide: true },
       { key: "customer", label: "客户确认或争议", value: document.value.customerEvidence ?? "待客户确认", wide: true }]} /></ListSection>}
   </RecordDetailStack>;
+}
+export function OrderAddressFacts({ snapshots }: { snapshots?: DemandAddressSnapshots }) {
+  return <>{(["origin", "destination", "contact"] as const).map(key => {
+    const snapshot = snapshots?.[key]; if (!snapshot) return null;
+    const fields = snapshot.fields;
+    return <ListSection key={key} title={`${({ origin: "发货", destination: "收货", contact: "服务联系" })[key]}地址快照`}><RecordFacts items={[
+      { key: "book", label: "来源", value: snapshot.owner.kind === "personal" ? "个人地址簿" : "客户组织地址簿" },
+      { key: "version", label: "原地址版本", value: snapshot.reference.revision }, { key: "captured", label: "采纳时间", value: at(snapshot.capturedAt) },
+      { key: "label", label: "地址名称", value: fields.label || "未填写" }, { key: "region", label: "地区", value: `${fields.countryCode} ${fields.province} ${fields.city} ${fields.district}`, wide: true },
+      { key: "address", label: "街道与门牌", value: fields.street, wide: true }, { key: "contact", label: "联系人", value: fields.contactName }, { key: "phone", label: "联系电话", value: fields.contactPhone },
+      { key: "postal", label: "邮编", value: fields.postalCode || "未填写" }, { key: "notes", label: "补充说明", value: fields.notes || "无", wide: true }
+    ]} /></ListSection>;
+  })}</>;
 }

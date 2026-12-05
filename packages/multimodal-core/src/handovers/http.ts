@@ -1,7 +1,7 @@
 /** 显式交接API定义供中心Guard/ALS注册；无通用任意动作入口，也不直接注册宿主路由。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ConfirmHandover, HandoverAction, HandoverRecordKind, HandoverRecordSchema, HandoversPage, HandoversQuery, HandoversReceiptSchema, RejectHandover, ReverseHandover, SaveHandover, SaveQuality, type HandoversReceipt } from "./contracts";
+import { ConfirmHandover, HandoverAction, HandoverRecordKind, HandoverRecordSchema, HandoversPage, HandoversQuery, HandoversReceiptSchema, ProjectReceivingOptions, ProjectReceivingQuery, RejectHandover, ReverseHandover, SaveHandover, SaveQuality, type HandoversReceipt } from "./contracts";
 import type { MultimodalHandoversService } from "./service";
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), target = enterprise.extend({ id: z.string().uuid() }).strict();
 const common = { purpose: "business", startsNewBusiness: false } as const;
@@ -10,6 +10,8 @@ const write = { ...common, method: "POST", response: HandoversReceiptSchema } as
 export const MULTIMODAL_HANDOVERS_HTTP = {
   handoversPage: { ...read, path: "enterprises/:enterpriseId/handovers", params: enterprise, query: HandoversQuery, response: HandoversPage, summary: "查询原交接和货物检验" },
   handoversGet: { ...read, path: "enterprises/:enterpriseId/handovers/:kind/:id", params: target.extend({ kind: HandoverRecordKind }), response: HandoverRecordSchema, summary: "读取当前受权交接对象" },
+  handoversProjectReceiving: { ...read, path: "enterprises/:enterpriseId/project-receiving-options/:id", params: target, query: ProjectReceivingQuery,
+    response: ProjectReceivingOptions, summary: "按本方真实下段合同或委托读取最小上段接收资料" },
   handoversSave: { ...write, permission: "handovers:manage", path: "enterprises/:enterpriseId/handovers", params: enterprise, body: SaveHandover, summary: "保存实际到达货物的交出草稿" },
   handoversSubmit: { ...write, permission: "handovers:manage", path: "enterprises/:enterpriseId/handovers/:id/submit", params: target, body: HandoverAction, summary: "提交并冻结原待交接保管量" },
   handoversConfirm: { ...write, permission: "handovers:confirm", path: "enterprises/:enterpriseId/handovers/:id/confirm", params: target, body: ConfirmHandover, summary: "接收方确认实收并保留差异冻结" },
@@ -27,6 +29,12 @@ export function createHandoversHttpHandlers(service: MultimodalHandoversService)
     const value = target.parse(params); return method(principal, value.enterpriseId, value.id, body);
   };
   return {
+    handoversProjectReceiving: (principal: CorePrincipal, params: unknown, query: unknown): ReturnType<MultimodalHandoversService["projectReceiving"]> => {
+      const value = target.parse(params), input = query && typeof query === "object" && !Array.isArray(query) ? { ...query } as Record<string, unknown> : query;
+      if (input && typeof input === "object") for (const key of ["offset", "limit"]) if (typeof (input as Record<string, unknown>)[key] === "string" && /^\d+$/.test(String((input as Record<string, unknown>)[key])))
+        (input as Record<string, unknown>)[key] = Number((input as Record<string, unknown>)[key]);
+      return service.projectReceiving(principal, value.enterpriseId, value.id, input);
+    },
     handoversPage: (principal: CorePrincipal, params: unknown, query: unknown) => {
       const input = query && typeof query === "object" && !Array.isArray(query) ? { ...query } as Record<string, unknown> : query;
       if (input && typeof input === "object") for (const key of ["offset", "limit"]) {

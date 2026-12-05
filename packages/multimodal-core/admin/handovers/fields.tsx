@@ -16,11 +16,15 @@ export function MeasurementFields({ name, disabled }: { name: Name; disabled: bo
     {quantityField([...name, "gross"], "毛重", disabled)}{quantityField([...name, "tare"], "皮重", disabled)}{quantityField([...name, "net"], "净重", disabled)}{quantityField([...name, "volumeM3"], "体积（立方米）", disabled)}
     {dateField([...name, "measuredAt"], "实际计量时间", disabled)}{textField([...name, "source"], "计量来源", 160, disabled)}{textField([...name, "externalReference"], "原计量凭证号", 160, disabled)}{noteField([...name, "evidence"], "计量依据", disabled)}</>;
 }
-export function CargoFields({ disabled, measured = false, accepted = false }: { disabled: boolean; measured?: boolean; accepted?: boolean }) {
+export function CargoFields({ disabled, measured = false, accepted = false, positions, onPosition }: { disabled: boolean; measured?: boolean; accepted?: boolean;
+  positions?: readonly { id: string; revision: number; available: string }[]; onPosition?: (index: number, revision: number) => void }) {
   return <FormSection title={accepted ? "本次实际接收" : "本次货物"} description={accepted ? "逐来源填写本次实收和差异；未收量与破损隔离由原服务处理。" : "引用原货物位置及版本；数量按原计量单位填写。"}>
     <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`货物 ${item.name + 1}`}>
-      {textField([item.name, "positionId"], "原货物位置", 36, disabled || accepted)}
-      {!accepted && numericField([item.name, "expectedRevision"], "原位置版本", disabled)}
+      {positions ? <Form.Item name={[item.name, "positionId"]} label="本运单当前可交位置" rules={[{ required: true }]}><Select disabled={disabled || accepted}
+        options={positions.map(value => ({ value: value.id, label: `${value.id} · 可交 ${value.available}` }))}
+        onChange={id => { const value = positions.find(row => row.id === id); if (value) onPosition?.(item.name, value.revision); }} /></Form.Item>
+        : textField([item.name, "positionId"], "原货物位置", 36, disabled || accepted)}
+      {!accepted && numericField([item.name, "expectedRevision"], "原位置版本", disabled || Boolean(positions))}
       {quantityField([item.name, accepted ? "acceptedQuantity" : "quantity"], accepted ? "本次实收量" : "本次交出或作业量", disabled)}
       {measured && <><Form.Item name={[item.name, accepted ? "difference" : "condition"]} label={accepted ? "差异类型" : "交出货况"} rules={[{ required: true }]}><Select disabled={disabled} options={options(accepted ? differences : conditions)} /></Form.Item>
         <MeasurementFields name={[item.name, "measurement"]} disabled={disabled} />{noteField([item.name, "evidence"], "本行实际依据", disabled)}</>}

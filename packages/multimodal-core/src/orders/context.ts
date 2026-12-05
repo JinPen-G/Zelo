@@ -61,8 +61,9 @@ export class OrdersWorkflow {
     return { id: previous?.id ?? randomUUID(), tenantId: context.access.tenantId, revision: (previous?.revision ?? 0) + 1,
       createdBy: previous?.createdBy ?? context.access.userId, createdAt: previous?.createdAt ?? now, updatedBy: context.access.userId, updatedAt: now };
   }
-  result(context: OrdersContext, operationId: string, action: OrdersReceipt["action"], enterpriseId: string | null, requesterUserId: string, documents: OrderDocument[]) {
+  result(context: OrdersContext, operationId: string, action: OrdersReceipt["action"], enterpriseId: string | null, requesterUserId: string, documents: OrderDocument[], projects?: OrdersReceipt["projects"]) {
     return OrdersReceiptSchema.parse({ operationId, action, tenantId: context.access.tenantId, enterpriseId, requesterUserId,
+      ...(projects ? { projects } : {}),
       records: [...new Map(documents.map(document => [document.value.id, { kind: document.kind, id: document.value.id, revision: document.value.revision, state: document.value.state }])).values()] });
   }
   async assertReceipt(context: OrdersContext, receipt: OrdersReceipt, permission?: OrderPermission) {
@@ -91,6 +92,12 @@ export class OrdersWorkflow {
       if (requester !== receipt.requesterUserId) orderDenied("原收据与原需求拥有者不符");
       if (context.principal.audience === "client" && "customerId" in value && "enterpriseId" in value)
         await this.customerParty(context, value.enterpriseId, value.customerId, context.access.userId);
+    }
+    for (const reference of receipt.projects ?? []) {
+      const project = await context.store.orders.projectVersion(reference.id, reference.revision);
+      if (!project || project.tenantId !== receipt.tenantId || project.requesterUserId !== receipt.requesterUserId) orderDenied("原收据缺少准确项目版本");
+      if (context.principal.audience === "client") this.customer(context, project!.requesterUserId);
+      else if (receipt.enterpriseId && !receipt.records.some(value => value.kind === "order" || value.kind === "quote")) orderDenied("企业收据不能借项目引用取得其他合同范围");
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,

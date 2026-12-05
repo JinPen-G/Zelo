@@ -6,6 +6,7 @@ import type { OrdersDependencies } from "../orders/ports";
 import type { ResourceSafetyRepository } from "../resource-safety/ports";
 import type { CapacityReservation, CarrierDocument, Trip, Waybill, WaybillPermission, WaybillReceipt, WaybillRecord, WaybillRecordKind, WaybillRecordOf, WaybillsQuery } from "./contracts";
 import type { Booking, BookingQuery } from "./booking-contracts";
+import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
 
 export type WaybillsStore = PlansStore & { waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository };
 export type WaybillsAccess = PlansAccess & { waybillPermissions: readonly WaybillPermission[] };
@@ -19,7 +20,7 @@ export interface WaybillsRepository {
   get<Kind extends WaybillRecordKind>(kind: Kind, id: string): Promise<WaybillRecordOf<Kind> | undefined>;
   version<Kind extends WaybillRecordKind>(kind: Kind, id: string, revision: number): Promise<WaybillRecordOf<Kind> | undefined>;
   page(enterpriseId: string, query: WaybillsQuery): Promise<{ rows: WaybillRecord[]; total: number }>;
-  waybills(filter: { orderId?: string; tripId?: string; commissionId?: string; planId?: string }): Promise<Waybill[]>;
+  waybills(filter: { orderId?: string; tripId?: string; commissionId?: string; planId?: string; projectId?: string }): Promise<Waybill[]>;
   capacities(filter: { targetIds?: readonly string[]; tripId?: string; waybillId?: string; bookingId?: string }): Promise<CapacityReservation[]>;
   bookings(userId: string, query: BookingQuery): Promise<{ rows: Booking[]; total: number }>;
   documents(filter: { waybillId?: string; parentDocumentId?: string }): Promise<CarrierDocument[]>;
@@ -32,6 +33,7 @@ export interface WaybillsEvent { tenantId: string; enterpriseId: string; actorEn
   operationId: string; type: "waybill_assigned" | "waybill_loaded" | "waybill_departed" | "waybill_arrived" | "waybill_cancelled";
   record: { kind: "waybill"; id: string; revision: number; state: string }; evidence: string; occurredAt: string }
 export interface WaybillsDependencies extends Pick<OrdersDependencies, "payments"> {
+  projects?: Pick<MultimodalProjectPlansService, "execution" | "workflow">;
   events?: { appendIn(context: WaybillsContext, event: WaybillsEvent): Promise<void> };
   /** MM08沿同一原事务核场站交接及作业实绩；无场站实收的首接货物仍由既有数量门槛管理。 */
   handovers?: { assertLoadIn(context: WaybillsContext, waybill: Waybill, occurredAt: string): Promise<void> };

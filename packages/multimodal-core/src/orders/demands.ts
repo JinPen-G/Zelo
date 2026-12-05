@@ -5,6 +5,8 @@ import { AssignInquiry, DemandSchema, DemandShareSchema, InquiryTargetSchema, Sa
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
 import { validateDemandPayload, validateDemandSplit } from "./rules";
+import { retireShareQuotesIn } from "./quote-retirement";
+import { resolveDemandAddressesIn } from "./addresses";
 
 export class OrdersDemands {
   constructor(private readonly workflow: OrdersWorkflow) {}
@@ -28,10 +30,13 @@ export class OrdersDemands {
       const previous = parsed.id ? await workflow.get(context, "demand", parsed.id) : undefined;
       expectedOrderRevision(previous, parsed.expectedRevision);
       if (previous) { workflow.customer(context, previous.requesterUserId); if (previous.state !== "draft") orderConflict("已提交需求不能覆盖修改，请撤回或办理原变更"); }
-      if (parsed.sourceDemandId) workflow.customer(context, (await workflow.get(context, "demand", parsed.sourceDemandId)).requesterUserId);
+      const source = parsed.sourceDemandId ? await workflow.get(context, "demand", parsed.sourceDemandId) : undefined;
+      if (source) workflow.customer(context, source.requesterUserId);
       if (previous && parsed.sourceDemandId && parsed.sourceDemandId !== previous.sourceDemandId) orderConflict("不能更换已保存草稿的来源需求");
+      const resolved = await resolveDemandAddressesIn(workflow, context, parsed.payload, parsed.addressSelections, previous?.addressSnapshots ?? source?.addressSnapshots);
       const value = DemandSchema.parse({ ...workflow.stamp(context, previous), requesterUserId: context.access.userId, state: "draft",
-        payload: validateDemandPayload(parsed.payload), sourceDemandId: previous?.sourceDemandId ?? parsed.sourceDemandId ?? null, recurringTemplateId: previous?.recurringTemplateId ?? null,
+        payload: validateDemandPayload(resolved.payload), ...(resolved.addressSnapshots ? { addressSnapshots: resolved.addressSnapshots } : {}),
+        sourceDemandId: previous?.sourceDemandId ?? parsed.sourceDemandId ?? null, recurringTemplateId: previous?.recurringTemplateId ?? null,
         recurringBatch: previous?.recurringBatch ?? null, evidence: parsed.evidence, submittedAt: null });
       await context.store.orders.save({ kind: "demand", value }, parsed.expectedRevision);
       return workflow.result(context, parsed.operationId, "save_demand", null, value.requesterUserId, [{ kind: "demand", value }]);
@@ -42,13 +47,14 @@ export class OrdersDemands {
     return workflow.change(principal, "orders:self", "submit_demand", id, parsed, true, async context => {
       const previous = await workflow.get(context, "demand", id); workflow.customer(context, previous.requesterUserId); expectedOrderRevision(previous, parsed.expectedRevision);
       if (previous.state !== "draft" || (await context.store.orders.shares(id)).length) orderConflict("需求已提交或已有份额，不能重新提交");
-      const payload = validateDemandPayload(previous.payload);
+      const resolved = await resolveDemandAddressesIn(workflow, context, previous.payload, undefined, previous.addressSnapshots), payload = validateDemandPayload(resolved.payload);
       if (payload.kind === "transport" && payload.serviceRoute) {
         const route = await context.store.transportResources.get(payload.serviceRoute.id), version = await context.store.transportResources.version(payload.serviceRoute);
         if (!route || !version || route.kind !== "service_route" || route.publishedVersion !== payload.serviceRoute.version || version.state !== "published"
           || !parsed.targetEnterpriseId || route.enterpriseId !== parsed.targetEnterpriseId) orderConflict("企业服务线路须引用当前公开版本并向原提供企业询价");
       }
       const value = DemandSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: parsed.targetEnterpriseId ? "assigned" : "submitted",
+        payload, ...(resolved.addressSnapshots ? { addressSnapshots: resolved.addressSnapshots } : {}),
         evidence: parsed.evidence, submittedAt: workflow.clock().toISOString() });
       await context.store.orders.save({ kind: "demand", value }, previous.revision);
       const lines = payload.kind === "transport" ? payload.cargo : payload.services;
@@ -80,15 +86,23 @@ export class OrdersDemands {
   split(principal: CorePrincipal, shareId: string, input: unknown) {
     const parsed = SplitDemandShare.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:self", "split_share", shareId, parsed, true, async context => {
+      const observed = await workflow.get(context, "share", shareId);
+      if (observed.projectScope) {
+        await context.store.orders.lockProject(observed.projectScope.projectId);
+        const project = await context.store.orders.project(observed.projectScope.projectId);
+        if (!project || project.mode === "SINGLE_LEAD") orderConflict("单主承运项目保留一个全程主合同；分批履约在原项目计划办理，不能另拆成多个主合同");
+      }
       await context.store.orders.lockShare(shareId);
       const previous = await workflow.get(context, "share", shareId), demand = await workflow.get(context, "demand", previous.demandId);
       workflow.customer(context, demand.requesterUserId); const parts = validateDemandSplit(demand, previous, parsed);
       if (await context.store.orders.acceptedOrder(shareId)) orderConflict("已有原合同成交，不能再次拆分");
       const value = DemandShareSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: "split", confirmationEvidence: parsed.evidence });
       await context.store.orders.save({ kind: "share", value }, previous.revision);
+      await retireShareQuotesIn(workflow, context, shareId, parsed.evidence);
       const documents: OrderDocument[] = [{ kind: "share", value }];
       for (const part of parts) {
         const child = DemandShareSchema.parse({ ...workflow.stamp(context), demandId: demand.id, parentShareId: shareId, allocations: part.allocations,
+          ...(previous.projectScope ? { projectScope: previous.projectScope } : {}),
           state: "open", acceptedQuoteId: null, orderId: null, confirmedBy: context.access.userId, confirmationEvidence: parsed.evidence });
         await context.store.orders.save({ kind: "share", value: child }, 0); documents.push({ kind: "share", value: child });
       }
@@ -101,9 +115,11 @@ export class OrdersDemands {
       const previous = await workflow.get(context, "demand", id); workflow.customer(context, previous.requesterUserId); expectedOrderRevision(previous, parsed.expectedRevision);
       if (["partially_accepted", "accepted", "withdrawn"].includes(previous.state)) orderConflict("已成交需求须沿原订单变更，不能撤回消除合同责任");
       const shares = (await context.store.orders.shares(id)).sort((left, right) => left.id.localeCompare(right.id));
+      for (const projectId of [...new Set(shares.flatMap(share => share.projectScope ? [share.projectScope.projectId] : []))].sort()) await context.store.orders.lockProject(projectId);
       for (const share of shares) {
         await context.store.orders.lockShare(share.id); if (share.state === "accepted" || await context.store.orders.acceptedOrder(share.id)) orderConflict("需求已有成交合同");
         if (share.state === "open") await context.store.orders.save({ kind: "share", value: { ...share, ...workflow.stamp(context, share), state: "withdrawn", confirmationEvidence: parsed.evidence } }, share.revision);
+        await retireShareQuotesIn(workflow, context, share.id, parsed.evidence);
       }
       const value = DemandSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: "withdrawn", evidence: parsed.evidence });
       await context.store.orders.save({ kind: "demand", value }, previous.revision);

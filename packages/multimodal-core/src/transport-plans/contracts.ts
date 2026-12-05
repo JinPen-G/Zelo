@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BillingCalculationLine, BillingCalculationSchema } from "../billing/contracts";
 import { CargoQuantityUnit, DemandAllocation } from "../orders/contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
+import { ProjectShareReference } from "../orders/project-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 const title = z.string().trim().min(1).max(160), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
@@ -70,6 +71,7 @@ export const FreezeCargo = z.object({ operationId: Id, positionId: Id, expectedR
 export const ReleaseCargoHold = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const CommissionParty = z.object({ id: Id, revision: TransportRevision, legalName: title, registrationCode: z.string().nullable(), linkedEnterpriseId: Id.nullable() }).strict();
 export const CommissionSchema = z.object({ ...stamp, state: z.enum(["draft", "pending", "accepted", "rejected", "change_requested", "cancel_pending", "cancelled"]),
+  projectScope: ProjectShareReference.optional(),
   planId: Id, segmentId: Id, arrangement: z.enum(["self", "delegated"]), supplier: CommissionParty.nullable(), supplierEnterpriseId: Id.nullable(),
   version: TransportRevision, baseCommissionId: Id.nullable(), cargo: z.array(CargoLine).min(1).max(100), segment: PlanSegment,
   pricingLines: z.array(BillingCalculationLine).max(100), calculation: BillingCalculationSchema.nullable(),

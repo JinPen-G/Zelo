@@ -6,6 +6,7 @@ import { FormSection } from "@rental-os/platform-admin/ui";
 import { PricingRulePage } from "../../src/billing/contracts";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { PlanRecordSchema, SaveCommission } from "../../src/transport-plans/contracts";
+import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import { DirectorySelect } from "../transport-resources/fields";
 import { CargoLinesEditor, dateField, destination, noteField, options, permit, PlanRecordChoice, PlansFeedback, quantityField, usePlanOperation, usePlansNavigation } from "./shared";
 
@@ -28,15 +29,22 @@ function CommissionEditor() {
     const record = OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/order/${orderId}`, { signal }));
     if (record.kind !== "order" || record.value.id !== orderId || record.value.enterpriseId !== enterpriseId || record.value.payload.kind !== "transport") throw new Error("原运输合同不符"); return record.value;
   } });
+  const projectId = orderQuery.data?.projectScope?.projectId;
+  const projectPlans = useQuery({ queryKey: [...queryKey, "project-commission-plans", enterpriseId, projectId], enabled: Boolean(projectId), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
+    ProjectPlansOverview.parse(await request(`/enterprises/${enterpriseId}/transport-projects/${projectId}/plans`, { signal })) });
   const original = useQuery({ queryKey: [...queryKey, "commission-edit", enterpriseId, recordId], enabled: recordId !== "new", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const record = PlanRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-plans/commission/${recordId}`, { signal }));
     if (record.kind !== "commission" || record.value.enterpriseId !== enterpriseId || record.value.orderId !== orderId) throw new Error("原委托范围不符"); return record.value;
   } });
   const planId = Form.useWatch("planId", form) as string | undefined, arrangement = Form.useWatch("arrangement", form) as string | undefined;
-  const plan = useQuery({ queryKey: [...queryKey, "plans-selected", enterpriseId, planId], enabled: Boolean(planId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+  const legacyPlan = useQuery({ queryKey: [...queryKey, "plans-selected", enterpriseId, planId], enabled: Boolean(planId && orderQuery.data && !projectId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const record = PlanRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-plans/plan/${planId}`, { signal }));
     if (record.kind !== "plan" || record.value.orderId !== orderId || record.value.state !== "confirmed") throw new Error("原确认计划不符"); return record.value;
   } });
+  const selectedProjectPlan = projectPlans.data?.plans.find(value => value.id === planId && value.state === "confirmed" && value.bindings.some(binding => binding.orderId === orderId)),
+    projectScope = orderQuery.data?.projectScope?.service,
+    plan = projectId ? { ...projectPlans, data: selectedProjectPlan ? { ...selectedProjectPlan,
+      segments: selectedProjectPlan.segments.filter(segment => projectScope?.category === "full_transport" || segment.id === projectScope?.segmentId) } : undefined } : legacyPlan;
   const previous = original.data, unavailable = !orderQuery.data || Boolean(orderQuery.error) || orderQuery.isFetching || recordId !== "new" && (!previous || Boolean(original.error) || original.isFetching);
   const editor = useCoreForm({ form, permissions: permit("plans:manage"), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || !plan.data || plan.isFetching || plan.error || editing && previous?.state !== "draft") throw new Error("原委托或当前计划不可办理");
@@ -61,7 +69,10 @@ function CommissionEditor() {
     <CorePage<Values> title="准备分段委托" summary="自营不生成采购应付；外委保存明确版本价格，发出后仍须对方接受。" actions={actions}>
       <QueryState loading={orderQuery.isPending || recordId !== "new" && original.isPending} error={orderQuery.error || original.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); if (recordId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <PlansFeedback operation={operation} error={editor.error} />
-      <FormSection title="承运范围"><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}><PlanRecordChoice enterpriseId={enterpriseId} orderId={orderId} kind="plan" state="confirmed" disabled={disabled} /></Form.Item>
+      <FormSection title="承运范围"><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}>{projectId
+        ? <Select disabled={disabled || projectPlans.isFetching || Boolean(projectPlans.error)} options={projectPlans.data?.plans.filter(value => value.state === "confirmed" && value.bindings.some(binding => binding.orderId === orderId)).map(value => ({ value: value.id, label: `项目共同计划 ${value.version}` }))} />
+        : <PlanRecordChoice enterpriseId={enterpriseId} orderId={orderId} kind="plan" state="confirmed" disabled={disabled} />}</Form.Item>
+        {projectId && <QueryState loading={projectPlans.isPending} error={projectPlans.error} onRetry={() => projectPlans.refetch({ throwOnError: true })}>{null}</QueryState>}
         {planId && <QueryState loading={plan.isPending} error={plan.error} onRetry={() => plan.refetch({ throwOnError: true })}>{null}</QueryState>}
         <Form.Item name="segmentId" label="原运输段" rules={[{ required: true }]}><Select disabled={disabled || !plan.data} options={plan.data?.segments.map(value => ({ value: value.id, label: value.title }))} /></Form.Item>
         <Form.Item name="cargo" label="本次委托数量" rules={[{ required: true }]}><CargoLinesEditor order={orderQuery.data} disabled={disabled} /></Form.Item>

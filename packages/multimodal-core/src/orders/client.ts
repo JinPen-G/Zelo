@@ -2,13 +2,15 @@
 import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult, type ClientPageData,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
-import { AcceptQuote, ConfirmServiceDelivery, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
+import { AcceptQuote, ConfirmServiceDelivery, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
+import { createOrdersProjectClient, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
+import { ADDRESS_CLIENT_ROUTES, addressSnapshotItems, createOrdersAddressClient, draftAddressInput } from "./address-client";
 export interface OrdersClientRequest {
   request(path: string, input: { method: "get" | "post"; query?: Record<string, unknown>; body?: unknown; retryAuthentication?: false }, lifetime: ClientLifetime): Promise<unknown>;
 }
 const routes = { demands: "transport-demands", demand: "transport-demand", transportDraft: "transport-draft", serviceDraft: "service-draft", quotes: "transport-quotes",
-  quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring" } as const;
+  quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring", ...PROJECT_CLIENT_ROUTES, ...ADDRESS_CLIENT_ROUTES } as const;
 const Basis = z.object({ id: z.string().uuid(), revision: z.number().int().min(1), shareRevision: z.number().int().min(1).optional() }).strict();
 const visibleState: Record<string, string> = { draft: "草稿", submitted: "待受理", assigned: "已分派询价", partially_accepted: "部分成交", accepted: "已确认", approved: "待您确认", superseded: "已替代",
   expired: "已过期", received: "受理中", customer_confirmed: "客户已接受", withdrawn: "已撤回", disputed: "存在争议", cancelled: "已取消", active: "已启用", paused: "已暂停", ended: "已结束" };
@@ -46,9 +48,9 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
     const operationId = z.string().uuid().parse(reference.operationKey), lookup = OrdersReceiptLookup.parse(await read(`/my/transport/operations/${operationId}`, scope, lifetime));
     return lookup.status === "recorded" ? receiptResult(lookup.receipt, reference, scope) : { status: "unknown", reference };
   };
-  const prepare = (routeId: string, actionId: string, build: (request: ClientPageRequest, values: Readonly<Record<string, string>>, operationId: string) => { path: string; body: unknown }): ClientAction["prepare"] =>
+  const prepare = (routeId: string, actionId: string, build: OrdersClientBuild): ClientAction["prepare"] =>
     async (request, values, scope, lifetime) => {
-      current(scope, lifetime); const operationId = crypto.randomUUID(), command = build(request, values, operationId);
+      current(scope, lifetime); const operationId = crypto.randomUUID(), command = await build(request, values, operationId, scope, lifetime); current(scope, lifetime);
       const reference: ClientOperationReference = Object.freeze({ coreId: "multimodal", routeId, actionId, operationKey: operationId, targetId: referenceTarget(request) });
       const body = JSON.parse(JSON.stringify(command.body));
       return { reference, execute: async currentLifetime => {
@@ -72,11 +74,26 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
   const details = (kind: "demand" | "quote" | "order" | "delivery", title: string): ClientRoute["load"] => async (request, scope, lifetime) => {
     const record = await document(kind, request, scope, lifetime), items: ClientItem[] = [{ id: "state", title: "当前状态", detail: visibleState[record.value.state] ?? record.value.state }];
     const payload = "payload" in record.value ? record.value.payload : null;
+    if ("addressSnapshots" in record.value) items.push(...addressSnapshotItems(record.value.addressSnapshots));
+    if (record.kind === "demand" && record.value.state === "draft") items.push({ id: "edit-addresses", title: "修改草稿地址", destination: {
+      routeId: routes.demandAddresses, params: { id: record.value.id, draftKind: record.value.payload.kind }
+    } });
     if (payload) {
       if (payload.kind === "transport") items.push({ id: "route", title: "运输范围", detail: `${payload.origin.region} ${payload.origin.address} → ${payload.destination.region} ${payload.destination.address}` });
       for (const line of payload.kind === "transport" ? payload.cargo : payload.services) items.push({ id: line.lineId, title: line.title, detail: `${line.quantity} ${line.unit}` });
     }
     const quote = record.kind === "quote" ? record.value : record.kind === "order" ? record.value.acceptedQuote : null;
+    if (record.kind === "demand" && record.value.payload.kind === "transport" && record.value.state !== "draft") {
+      const shares = z.array(DemandShareSchema).parse(await read(`/my/transport/demands/${record.value.id}/shares`, scope, lifetime));
+      for (const share of shares.filter(value => !value.projectScope && value.state !== "withdrawn")) items.push({ id: `project-${share.id}`, title: "查看项目并确认交易模式",
+        detail: share.allocations.map(line => `${line.quantity} ${line.unit}`).join("；"), destination: { routeId: routes.project, params: { id: share.id } } });
+    }
+    if ((record.kind === "quote" || record.kind === "order") && record.value.projectScope) {
+      const project = record.value.projectScope;
+      items.push({ id: "project-mode", title: project.mode === "SINGLE_LEAD" ? "单主承运合同" : "多直接合同中的本段合同", detail: project.service.title },
+        { id: "contract-scope", title: "本合同结构化服务范围", detail: `${project.service.fromAt} 至 ${project.service.untilAt}；${project.service.boundaryEvidence}` },
+        { id: "project", title: "项目与其他合同", destination: { routeId: routes.project, params: { id: project.sourceShareId } } });
+    }
     if (quote) {
       items.push({ id: "seller", title: "签约企业", detail: quote.seller.legalName }, { id: "buyer", title: "合同客户", detail: quote.customer.legalName },
         { id: "plan", title: "销售方案", detail: quote.planSummary }, { id: "total", title: "含税服务收费", detail: `${quote.totals.gross} 元（未税 ${quote.totals.net}，税额 ${quote.totals.tax}）` },
@@ -104,21 +121,23 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
     return { title, items, emptyText: "尚无可见资料。", description: kind === "demand" ? request.params.targetEnterpriseId ? "本次提交将询价已选择的企业。" : "本次提交将进入待受理池，由获权人员联系候选企业。" : undefined,
       actionBasis: JSON.stringify({ id: record.value.id, revision: record.value.revision, ...(record.kind === "quote" ? { shareRevision: record.value.shareRevision } : {}) }) };
   };
-  const draft: ClientRoute["load"] = async (_request, scope, lifetime) => { current(scope, lifetime); return { title: "保存需求草稿", description: "先据实填写需求。保存后可查看原草稿，再提交询价；尚未成交或确认运力。", items: [], emptyText: "请填写下方需求信息。" }; };
-  const address = (values: Readonly<Record<string, string>>, prefix: string) => ({ region: values[`${prefix}Region`], address: values[`${prefix}Address`], contactName: values[`${prefix}ContactName`], contactPhone: values[`${prefix}ContactPhone`], node: null });
   return {
+    ...createOrdersProjectClient({ read, prepare }),
+    ...createOrdersAddressClient({ read, prepare }),
     demands: list("demand", "我的需求", routes.demands), quotes: list("quote", "我的报价", routes.quotes), orders: list("order", "我的合同订单", routes.orders), recurring: list("template", "我的周期需求模板", routes.recurring),
-    demand: details("demand", "需求与询价"), quote: details("quote", "核对报价与合同"), order: details("order", "合同与履行"), delivery: details("delivery", "独立服务回执"), transportDraft: draft, serviceDraft: draft, readReceipt,
-    prepareTransportDraft: prepare(routes.transportDraft, "save-transport-draft", (_request, values, operationId) => ({ path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+    demand: details("demand", "需求与询价"), quote: details("quote", "核对报价与合同"), order: details("order", "合同与履行"), delivery: details("delivery", "独立服务回执"), readReceipt,
+    prepareTransportDraft: prepare(routes.transportDraft, "save-transport-draft", (request, values, operationId) => { const addresses = draftAddressInput(request, values, "transport"); return { path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+      addressSelections: addresses.selections,
       payload: { kind: "transport", cargo: [{ lineId: crypto.randomUUID(), title: values.cargoTitle, category: values.cargoCategory, quantity: values.quantity,
         unit: ({ 吨: "tonne", 千克: "kg", 立方米: "m3", 件: "piece", 箱: "container", 车: "vehicle" } as Record<string, string>)[values.unit] ?? values.unit,
         weightTonnes: null, volumeM3: null, declaredValue: values.declaredValue || null, cargoSaleValue: values.cargoSaleValue || null, dangerousGoods: yesNo(values.dangerousGoods),
         coldChain: yesNo(values.coldChain), oversize: yesNo(values.oversize), specialRequirements: values.specialRequirements ?? "", evidence: values.evidence }],
-        origin: address(values, "origin"), destination: address(values, "destination"), readyFrom: timestamp(values.readyFrom), readyUntil: timestamp(values.readyUntil), requestedArrivalAt: timestamp(values.requestedArrivalAt),
-        serviceRoute: null, preferredModes: [], servicePreferences: [] } }) })),
-    prepareServiceDraft: prepare(routes.serviceDraft, "save-service-draft", (_request, values, operationId) => ({ path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+        ...addresses.payload, readyFrom: timestamp(values.readyFrom), readyUntil: timestamp(values.readyUntil), requestedArrivalAt: timestamp(values.requestedArrivalAt),
+        serviceRoute: null, preferredModes: [], servicePreferences: [] } }) }; }),
+    prepareServiceDraft: prepare(routes.serviceDraft, "save-service-draft", (request, values, operationId) => { const addresses = draftAddressInput(request, values, "service"); return { path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+      addressSelections: addresses.selections,
       payload: { kind: "service", services: [{ lineId: crypto.randomUUID(), title: values.serviceTitle, category: ({ 保险服务: "insurance_service", 报关: "customs", 仓储: "storage", 装卸: "handling", 其他: "other" } as Record<string, string>)[values.serviceCategory] ?? values.serviceCategory,
-        quantity: values.quantity, unit: values.unit, description: values.description, completionCondition: values.completionCondition }], contact: address(values, "contact"), serviceFrom: timestamp(values.serviceFrom), serviceUntil: timestamp(values.serviceUntil), documents: [] } }) })),
+        quantity: values.quantity, unit: values.unit, description: values.description, completionCondition: values.completionCondition }], ...addresses.payload, serviceFrom: timestamp(values.serviceFrom), serviceUntil: timestamp(values.serviceUntil), documents: [] } }) }; }),
     prepareSubmitDemand: prepare(routes.demand, "submit-demand", (request, values, operationId) => ({ path: `/my/transport/demands/${observedBasis(request).id}/submit`, body: SubmitDemand.parse({ operationId, expectedRevision: observedBasis(request).revision,
       targetEnterpriseId: request.params.targetEnterpriseId ?? null, evidence: values.evidence }) })),
     prepareWithdrawDemand: prepare(routes.demand, "withdraw-demand", (request, values, operationId) => ({ path: `/my/transport/demands/${observedBasis(request).id}/withdraw`, body: WithdrawDemand.parse({ operationId, expectedRevision: observedBasis(request).revision, evidence: values.evidence }) })),

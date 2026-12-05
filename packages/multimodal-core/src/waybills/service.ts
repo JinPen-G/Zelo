@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { compare, decimal, exact } from "../billing/decimal";
 import { cargoBalances, planConflict, positionAvailability, quantity, sumQuantity } from "../transport-plans/rules";
-import { WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery,
+import { WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, DirectContractTaskQuery, DirectContractTaskSchema,
   TripCapacityOptions, WaybillsQuery, type WaybillRecord, type WaybillRecordKind } from "./contracts";
 import { assignmentResources, overlaps, tripTargets } from "./rules";
 import { WaybillsWorkflow, waybillDenied } from "./context";
@@ -13,6 +13,8 @@ import { WaybillTrips } from "./trips";
 import { WaybillDocuments } from "./documents";
 import { WaybillBookings } from "./bookings";
 import type { WaybillsContext, WaybillsDependencies, WaybillsExecution } from "./ports";
+import { contractFlowIds, contractSegmentCargo, projectCargoBalances } from "../transport-plans/project-rules";
+import { projectCommissionPlanIn } from "../transport-plans/project-commission";
 
 export class MultimodalWaybillsService {
   readonly workflow: WaybillsWorkflow;
@@ -31,7 +33,7 @@ export class MultimodalWaybillsService {
     await this.workflow.enterprise(context, enterpriseId, "waybills:read");
     const { value, kind } = record, operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
     if (value.tenantId !== context.access.tenantId || operator !== enterpriseId && !(kind === "waybill" && value.enterpriseId === enterpriseId && value.state !== "draft")) waybillDenied("运输对象不属于当前受权企业");
-    if (record.kind === "waybill") await this.workflow.task(context, record.value.operatorEnterpriseId, record.value.commissionId, record.value.orderId, false);
+    if (record.kind === "waybill") await this.workflow.basis(context, record.value, "read");
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: WaybillsContext) => Promise<Result>) {
     return this.workflow.execution.run({ principal, permission: "waybills:read", purpose: "business" }, async (store, access) => {
@@ -56,12 +58,16 @@ export class MultimodalWaybillsService {
     const original = await context.store.transportPlans.get("commission", Id.parse(commissionId));
     if (!original) throw new MultimodalError("not_found", "原受托任务不存在");
     const { order, commission } = await this.workflow.task(context, enterpriseId, commissionId, original.orderId);
-    const plan = await context.store.transportPlans.get("plan", commission.planId);
-    if (!plan || plan.orderId !== order.id || plan.enterpriseId !== order.enterpriseId || plan.tenantId !== order.tenantId
+    const plan = order.projectScope
+      ? (await projectCommissionPlanIn(this.workflow.projects().workflow, context, order, commission.planId, commission.segmentId, commission)).plan
+      : await context.store.transportPlans.get("plan", commission.planId);
+    if (!plan || plan.tenantId !== order.tenantId || !("projectId" in plan ? order.projectScope?.projectId === plan.projectId : plan.orderId === order.id && plan.enterpriseId === order.enterpriseId)
       || !["confirmed", "superseded"].includes(plan.state) || order.payload.kind !== "transport") planConflict("原委托执行计划不符");
+    const flows = plan.flows.filter(value => value.segmentId === commission.segmentId && (!("projectId" in plan) || contractFlowIds(plan, order.id).includes(value.id)));
     return WaybillTaskSchema.parse({ tenantId: order.tenantId, enterpriseId, ownerEnterpriseId: order.enterpriseId, orderId: order.id, orderNumber: order.internalNumber,
       commissionId: commission.id, commissionRevision: commission.revision, commissionVersion: commission.version, planId: plan.id, segment: commission.segment,
-      flows: plan.flows.filter(value => value.segmentId === commission.segmentId).map(({ id, title, cargo }) => ({ id, title,
+      flows: flows.map(({ id, title, cargo }) => ({ id, title, ...("projectId" in plan ? { projectExecution: { projectId: plan.projectId, orderId: order.id,
+        planId: plan.id, planVersion: plan.version, flowId: id, basis: { kind: "commission", id: commission.id, version: commission.version } } } : {}),
         cargo: cargo.flatMap(line => { const assigned = commission.cargo.find(assigned => assigned.lineId === line.lineId && assigned.unit === line.unit);
           return assigned ? [{ ...line, quantity: compare(decimal(line.quantity), decimal(assigned.quantity)) > 0 ? assigned.quantity : line.quantity }] : []; }) })).filter(value => value.cargo.length),
       cargo: commission.cargo.map(line => {
@@ -72,6 +78,26 @@ export class MultimodalWaybillsService {
   }
   task(principal: CorePrincipal, enterpriseId: string, commissionId: string) {
     return this.read(principal, enterpriseId, context => this.taskIn(context, enterpriseId, commissionId));
+  }
+  directTask(principal: CorePrincipal, enterpriseId: string, orderId: string, input: unknown) {
+    const query = DirectContractTaskQuery.parse(input);
+    return this.read(principal, enterpriseId, async context => {
+      const order = await context.store.orders.get("order", Id.parse(orderId)), plan = await context.store.transportPlans.projects.get("plan", query.planId);
+      if (!order || order.tenantId !== context.access.tenantId || order.enterpriseId !== enterpriseId || !order.projectScope || !plan
+        || plan.projectId !== order.projectScope.projectId || order.payload.kind !== "transport") waybillDenied("只可读取本企业真实项目合同的直接执行范围");
+      const flows = plan!.flows.filter(flow => flow.segmentId === query.segmentId && contractFlowIds(plan!, order!.id).includes(flow.id));
+      if (!flows.length) planConflict("该合同不承接此共同计划段");
+      const references = flows.map(flow => ({ projectId: plan!.projectId, orderId: order!.id, planId: plan!.id, planVersion: plan!.version, flowId: flow.id, basis: { kind: "direct_contract" as const } }));
+      for (const reference of references) await this.workflow.projects().execution.scopeIn(context, enterpriseId, reference, "read");
+      const segment = plan!.segments.find(segment => segment.id === query.segmentId)!;
+      return DirectContractTaskSchema.parse({ tenantId: context.access.tenantId, enterpriseId, ownerEnterpriseId: order!.enterpriseId, orderId: order!.id, orderNumber: order!.internalNumber,
+        commissionId: null, commissionRevision: null, commissionVersion: null, planId: plan!.id, segment,
+        flows: flows.map((flow, index) => ({ id: flow.id, title: flow.title, cargo: flow.cargo, projectExecution: references[index] })),
+        cargo: contractSegmentCargo(plan!, order!.id, segment.id).map(line => {
+          const cargo = order!.payload.kind === "transport" ? order!.payload.cargo.find(value => value.lineId === line.lineId && value.unit === line.unit) : undefined;
+          if (!cargo) planConflict("本合同货物与共同计划不符"); return { ...cargo, ...line };
+        }), evidenceRequirements: order!.projectScope!.service.boundaryEvidence, responsibility: order!.projectScope!.service.boundaryEvidence });
+    });
   }
   tasks(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = WaybillTasksQuery.parse(input);
@@ -84,12 +110,26 @@ export class MultimodalWaybillsService {
     return this.read(principal, enterpriseId, async context => {
       const bill = await this.workflow.get(context, "waybill", id); await this.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
       if (bill.operatorEnterpriseId !== enterpriseId || bill.state !== "draft") waybillDenied("货物领用选择只向本任务当前承运方开放");
-      const { order, commission } = await this.lifecycle.scope(context, enterpriseId, bill), repository = context.store.transportPlans;
+      const scope = await this.workflow.basis(context, bill, "read"), { order, segment } = scope, repository = context.store.transportPlans;
+      if (scope.project) {
+        const id = scope.project.project.id, store = repository.projects, [positions, reservations, holds, movements] = await Promise.all([
+          store.records(id, "position"), store.records(id, "reservation"), store.records(id, "hold"), store.records(id, "movement")]);
+        projectCargoBalances(scope.project.project, positions, movements, reservations, holds);
+        return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, rows: positions.flatMap(value => {
+          const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit), flow = scope.project!.flow;
+          if (!line || value.contractId !== order.id || value.custodianEnterpriseId !== enterpriseId || value.location.kind !== "node"
+            || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version || value.receivingFlowId && value.receivingFlowId !== flow.id
+            || (flow.sources.length ? !flow.sources.some(source => source.flowId === value.sourceFlowId) : value.sourceFlowId !== null)) return [];
+          const free = positionAvailability(value, reservations, holds).free;
+          return compare(free, exact(0n)) > 0 ? [{ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
+            title: line.title, unit: line.unit, available: quantity(free), node: value.location.node }] : [];
+        }) });
+      }
       const [positions, reservations, holds, movements] = await Promise.all([repository.records(order.id, "position"), repository.records(order.id, "reservation"), repository.records(order.id, "hold"), repository.records(order.id, "movement")]);
       cargoBalances(order, positions, movements, reservations, holds);
       return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, rows: positions.flatMap(value => {
         const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit);
-        if (!line || value.location.kind !== "node" || value.location.node.id !== commission.segment.from.id) return [];
+        if (!line || value.location.kind !== "node" || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version) return [];
         const free = positionAvailability(value, reservations, holds).free;
         return compare(free, exact(0n)) > 0 ? [{ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
           title: line.title, unit: line.unit, available: quantity(free), node: value.location.node }] : [];

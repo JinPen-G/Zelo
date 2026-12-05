@@ -5,12 +5,14 @@ import { BenefitReservationSchema } from "../benefits/contracts";
 import { EnterpriseSchema } from "../enterprise-contracts";
 import { AccountSchema, PartySchema } from "../directory-contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
+import { ContractProjectSnapshot, ProjectResultReference, ProjectShareReference } from "./project-contracts";
+import { DemandAddress } from "./address-contracts";
+export { DemandAddress } from "./address-contracts";
+import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 const title = z.string().trim().min(1).max(160);
 const stamp = { id: Id, tenantId: PlatformId, revision: TransportRevision, createdBy: PlatformId, createdAt: At, updatedBy: PlatformId, updatedAt: At };
-export const DemandAddress = z.object({ region: title, address: z.string().trim().min(1).max(500), contactName: title,
-  contactPhone: z.string().trim().min(5).max(40), node: TransportReference.nullable() }).strict();
 export const CargoQuantityUnit = z.enum(["tonne", "kg", "m3", "piece", "container", "vehicle"]);
 export const DemandCargo = z.object({ lineId: Id, title, category: title, unit: CargoQuantityUnit, quantity: TransportQuantity,
   weightTonnes: TransportQuantity.nullable(), volumeM3: TransportQuantity.nullable(), cargoSaleValue: BillingMoney.nullable(), declaredValue: BillingMoney.nullable(),
@@ -26,20 +28,24 @@ export const ServiceDemandPayload = z.object({ kind: z.literal("service"), servi
   contact: DemandAddress, serviceFrom: At, serviceUntil: At, documents: z.array(TransportEvidence).max(100) }).strict();
 export const DemandPayload = z.discriminatedUnion("kind", [TransportDemandPayload, ServiceDemandPayload]);
 export type DemandPayload = z.infer<typeof DemandPayload>;
+export const DemandDraftInput = z.discriminatedUnion("kind", [TransportDemandPayload.extend({ origin: DemandAddress.optional(), destination: DemandAddress.optional() }).strict(),
+  ServiceDemandPayload.extend({ contact: DemandAddress.optional() }).strict()]);
 export const DemandSchema = z.object({ ...stamp, requesterUserId: PlatformId, state: z.enum(["draft", "submitted", "assigned", "partially_accepted", "accepted", "withdrawn"]),
-  payload: DemandPayload, sourceDemandId: Id.nullable(), recurringTemplateId: Id.nullable(), recurringBatch: z.number().int().min(1).nullable(),
+  payload: DemandPayload, addressSnapshots: DemandAddressSnapshots.optional(), sourceDemandId: Id.nullable(), recurringTemplateId: Id.nullable(), recurringBatch: z.number().int().min(1).nullable(),
   evidence: TransportEvidence, submittedAt: At.nullable() }).strict();
 export type Demand = z.infer<typeof DemandSchema>;
 export const DemandAllocation = z.object({ lineId: Id, unit: z.string().trim().min(1).max(40), quantity: TransportQuantity }).strict();
 export type DemandAllocation = z.infer<typeof DemandAllocation>;
 export const DemandShareSchema = z.object({ ...stamp, demandId: Id, parentShareId: Id.nullable(), allocations: z.array(DemandAllocation).min(1).max(100),
+  projectScope: ProjectShareReference.optional(),
   state: z.enum(["open", "split", "accepted", "withdrawn"]), acceptedQuoteId: Id.nullable(), orderId: Id.nullable(),
   confirmedBy: PlatformId, confirmationEvidence: TransportEvidence }).strict();
 export type DemandShare = z.infer<typeof DemandShareSchema>;
 export const InquiryTargetSchema = z.object({ ...stamp, demandId: Id, shareId: Id, enterpriseId: Id, state: z.enum(["invited", "withdrawn"]),
   customerPartyId: Id.nullable(), inquiryEvidence: TransportEvidence }).strict();
 export type InquiryTarget = z.infer<typeof InquiryTargetSchema>;
-export const SaveDemand = z.object({ operationId: Id, id: Id.optional(), expectedRevision: z.number().int().min(0), sourceDemandId: Id.optional(), payload: DemandPayload, evidence: TransportEvidence }).strict();
+export const SaveDemand = z.object({ operationId: Id, id: Id.optional(), expectedRevision: z.number().int().min(0), sourceDemandId: Id.optional(), payload: DemandDraftInput,
+  addressSelections: DemandAddressSelections.optional(), evidence: TransportEvidence }).strict();
 export const SubmitDemand = z.object({ operationId: Id, expectedRevision: TransportRevision, targetEnterpriseId: Id.nullable(), evidence: TransportEvidence }).strict();
 export const SplitDemandShare = z.object({ operationId: Id, expectedRevision: TransportRevision,
   shares: z.array(z.object({ allocations: z.array(DemandAllocation).min(1).max(100) }).strict()).min(2).max(100), evidence: TransportEvidence }).strict();
@@ -55,6 +61,8 @@ export type ContractTerms = z.infer<typeof ContractTerms>;
 export const QuotedLine = z.object({ lineId: z.string().trim().min(1).max(80), title,
   demandLineIds: z.array(Id).min(1).max(100), routeReferences: z.array(TransportReference).max(30), billingInput: BillingCalculationLine }).strict();
 export const QuoteSchema = z.object({ ...stamp, enterpriseId: Id, demandId: Id, shareId: Id, inquiryId: Id, baseQuoteId: Id.nullable(), version: TransportRevision,
+  addressSnapshots: DemandAddressSnapshots.optional(),
+  projectScope: ContractProjectSnapshot.optional(),
   customerId: Id, customerUserId: PlatformId, state: z.enum(["draft", "under_review", "approved", "accepted", "rejected", "expired", "superseded"]),
   validUntil: At, planSummary: TransportEvidence, promisedArrivalAt: At.nullable(), terms: ContractTerms,
   lines: z.array(QuotedLine).min(1).max(100), calculation: BillingCalculationSchema.nullable(), benefitReservation: BenefitReservationSchema.nullable(),
@@ -76,6 +84,8 @@ export const ContractGateProjection = z.object({ contract: z.enum(["pending_acce
   reasons: z.array(z.string()), evaluatedAt: At }).strict();
 export type ContractGateProjection = z.infer<typeof ContractGateProjection>;
 export const OrderSchema = z.object({ ...stamp, enterpriseId: Id, customerId: Id, customerUserId: PlatformId, kind: z.enum(["transport", "service"]),
+  addressSnapshots: DemandAddressSnapshots.optional(),
+  projectScope: ContractProjectSnapshot.optional(),
   internalNumber: z.string().trim().min(1).max(80), demandId: Id, shareId: Id, quoteId: Id.nullable(), quoteVersion: TransportRevision.nullable(),
   state: z.enum(["received", "customer_confirmed", "cancelled"]), currency: z.literal("CNY"),
   payload: DemandPayload, allocations: z.array(DemandAllocation).min(1).max(100), acceptedQuote: QuoteSchema.nullable(),
@@ -121,7 +131,8 @@ export const OrdersPage = z.object({ rows: z.array(OrderDocumentSchema), total: 
 export const OrderResultReference = z.object({ kind: OrderRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict();
 export const OrdersReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), requesterUserId: PlatformId,
   action: z.enum(["save_demand", "submit_demand", "withdraw_demand", "split_share", "assign_inquiry", "receive_inquiry", "save_quote", "submit_quote", "review_quote", "accept_quote",
-    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands"]), records: z.array(OrderResultReference).min(1).max(201) }).strict();
+    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator"]), records: z.array(OrderResultReference).min(1).max(201),
+  projects: z.array(ProjectResultReference).max(200).optional() }).strict();
 export type OrdersReceipt = z.infer<typeof OrdersReceiptSchema>;
 export const OrdersReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: OrdersReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()]);

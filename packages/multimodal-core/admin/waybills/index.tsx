@@ -50,6 +50,7 @@ export function waybillsPages(): CoreAdminContribution<ComponentType>["pages"] {
     { id: "waybills", path: "/waybills", title: "运单与调度", menu: { order: 7 }, permissions: permit("waybills:read"), component: WaybillsHome },
     { id: "waybills-enterprise", path: "/waybills/enterprises/:enterpriseId", title: "企业运输执行", parent: "waybills", permissions: permit("waybills:read"), component: EnterpriseWaybills },
     { id: "waybills-detail", path: "/waybills/enterprises/:enterpriseId/:kind/:recordId", title: "运输执行办理", parent: "waybills", permissions: permit("waybills:read"), component: WaybillDetailPage },
-    { id: "waybills-edit", path: "/waybills/enterprises/:enterpriseId/edit/:kind/:recordId/:commissionId", title: "准备运输资料", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage }
+    { id: "waybills-edit", path: "/waybills/enterprises/:enterpriseId/edit/:kind/:recordId/:commissionId", title: "准备运输资料", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
+    { id: "waybills-project-edit", path: "/waybills/enterprises/:enterpriseId/project-contract/:orderId/:planId/:segmentId/edit", title: "准备本合同运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage }
   ];
 }

@@ -8,9 +8,13 @@ import type { BenefitsTransactions } from "../benefits/transactions";
 import type { TransportResourcesRepository } from "../transport-resources/ports";
 import type { OriginalPaymentGateFacts } from "./rules";
 import type { Order, OrderDocument, OrderPermission, OrderRecordKind, OrderRecordOf, OrdersQuery, OrdersReceipt } from "./contracts";
+import type { TransportProject } from "./project-contracts";
+import type { ProjectDirectoryQuery } from "./project-directory-contracts";
+import type { ProfileAccess, ProfileStore } from "../customer-profile/ports";
+import type { MultimodalCustomerProfileService } from "../customer-profile/service";
 
-export type OrdersAccess = BillingAccess & BenefitsAccess & { orderPermissions: readonly OrderPermission[] };
-export type OrdersStore = BillingStore & BenefitsStore & { orders: OrdersRepository; transportResources: TransportResourcesRepository };
+export type OrdersAccess = BillingAccess & BenefitsAccess & ProfileAccess & { orderPermissions: readonly OrderPermission[] };
+export type OrdersStore = BillingStore & BenefitsStore & ProfileStore & { orders: OrdersRepository; transportResources: TransportResourcesRepository };
 export interface OrdersExecution {
   run<Result>(request: Omit<ExecutionRequest, "permission"> & { permission: OrderPermission }, work: (store: OrdersStore, access: OrdersAccess) => Promise<Result>): Promise<Result>;
 }
@@ -31,6 +35,14 @@ export interface OrdersRepository {
   acceptedOrder(shareId: string): Promise<Order | undefined>;
   deliveries(orderId: string): Promise<OrderRecordOf<"delivery">[]>;
   recurringBatches(templateId: string): Promise<OrderRecordOf<"demand">[]>;
+  project(id: string): Promise<TransportProject | undefined>;
+  projectVersion(id: string, revision: number): Promise<TransportProject | undefined>;
+  projectForSource(sourceShareId: string): Promise<TransportProject | undefined>;
+  projectPage(enterpriseId: string, query: ProjectDirectoryQuery, at: Date): Promise<{ rows: TransportProject[]; total: number }>;
+  projectShares(projectId: string): Promise<OrderRecordOf<"share">[]>;
+  projectOrders(projectId: string): Promise<Order[]>;
+  lockProject(id: string): Promise<void>;
+  saveProject(project: TransportProject, expectedRevision: number): Promise<void>;
   operation(operationId: string): Promise<OrdersOperation>;
   saveReceipt(receipt: StoredOrdersReceipt): Promise<void>;
 }
@@ -39,6 +51,7 @@ export interface OrdersEvent {
   requesterUserId: string; record: OrdersReceipt["records"][number]; evidence: string; occurredAt: string;
 }
 export interface OrdersDependencies {
+  addresses?: Pick<MultimodalCustomerProfileService, "defaultAddressReferenceIn" | "addressSnapshotIn">;
   billing: Pick<MultimodalBillingService, "calculateIn">;
   benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">;
   events?: { appendIn(context: OrdersContext, event: OrdersEvent): Promise<void> };

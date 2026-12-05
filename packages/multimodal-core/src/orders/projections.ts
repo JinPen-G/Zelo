@@ -11,7 +11,7 @@ export const CustomerQuoteLine = z.object({ lineId: z.string(), title: z.string(
     storage: true, pricing: true, minimumAmount: true, priceBasis: true, amountRounding: true }),
   original: BillingTotals, discount: BillingMoney, payable: BillingTotals }).strict();
 export const CustomerQuoteSchema = QuoteSchema.pick({ id: true, tenantId: true, enterpriseId: true, revision: true, version: true, demandId: true, shareId: true, customerId: true,
-  state: true, validUntil: true, planSummary: true, promisedArrivalAt: true, terms: true, customer: true, releasedAt: true, acceptedAt: true })
+  state: true, validUntil: true, planSummary: true, promisedArrivalAt: true, terms: true, customer: true, releasedAt: true, acceptedAt: true, projectScope: true, addressSnapshots: true })
   .extend({ seller: QuoteSchema.shape.seller.pick({ id: true, legalName: true, creditCode: true }),
     collectionAccount: QuoteSchema.shape.collectionAccount.pick({ id: true, accountName: true, bankName: true, accountNumber: true, currency: true, channelStatus: true }),
     payload: DemandPayload, shareRevision: z.number().int().min(1), lines: z.array(CustomerQuoteLine), totals: BillingTotals }).strict();

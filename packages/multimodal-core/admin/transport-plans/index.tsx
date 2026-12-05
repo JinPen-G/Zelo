@@ -12,6 +12,10 @@ import { TransportPlanEditorPage } from "./editor";
 import { CommissionEditorPage } from "./commission-editor";
 import { CargoActionPage } from "./cargo";
 import { PlanDetailPage } from "./detail";
+import { ProjectPlansPage } from "./project";
+import { ProjectPlanEditorPage } from "./project-editor";
+import { ProjectDirectorySection } from "./project-directory";
+import { OrderDocumentSchema } from "../../src/orders/contracts";
 import type { z } from "zod";
 
 function PlansHome() {
@@ -28,6 +32,7 @@ function EnterprisePlans() {
   const { params, navigate } = usePlansNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "received-commissions", enterpriseId, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => SupplierCommissionPage.parse(await request(`/enterprises/${enterpriseId}/received-commissions`, { signal, params: { kind: "commission", offset, limit } })) });
   return <CorePage title="企业运输组织" actions={[{ id: "back", kind: "navigate", label: "运输组织", slot: "navigation", to: destination("transport-plans") }]}>
+    <ProjectDirectorySection key={enterpriseId} enterpriseId={enterpriseId} />
     <ListSection title="原整单合同"><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button></ListSection>
     <ListSection title="本企业受托任务"><CoreList<z.infer<typeof SupplierCommission>> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "任务", key: "name", render: (_, value) => <DataTableText primary={value.segment.title} secondary={`委托版本 ${value.version}`} /> }, { title: "状态", key: "state", render: (_, value) => planStates[value.state] },
@@ -37,6 +42,13 @@ function EnterprisePlans() {
   </CorePage>;
 }
 function OrderPlans() {
+  const { params } = usePlansNavigation(), { enterpriseId, orderId } = params, { request, queryKey } = useCoreRequest();
+  const order = useQuery({ queryKey: [...queryKey, "plan-order-scope", enterpriseId, orderId], queryFn: async ({ signal }) => OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/order/${orderId}`, { signal })) });
+  if (!order.data || order.error) return <QueryState loading={order.isPending} error={order.error} onRetry={() => order.refetch({ throwOnError: true })}>{null}</QueryState>;
+  if (order.data.kind !== "order" || order.data.value.enterpriseId !== enterpriseId) return <Alert type="error" title="原合同关系不符" />;
+  return order.data.value.projectScope ? <ProjectPlansPage projectId={order.data.value.projectScope.projectId} /> : <LegacyOrderPlans />;
+}
+function LegacyOrderPlans() {
   const { params, navigate } = usePlansNavigation(), { enterpriseId, orderId } = params, { request, queryKey } = useCoreRequest(), [kind, setKind] = useState<PlanRecordKind>("plan"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "plans-records", enterpriseId, orderId, kind, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => PlansPage.parse(await request(`/enterprises/${enterpriseId}/transport-plans`, { signal, params: { kind, orderId, offset, limit } })) });
   const ledger = useQuery({ queryKey: [...queryKey, "plans-cargo", enterpriseId, orderId], queryFn: async ({ signal }) => CargoLedger.parse(await request(`/enterprises/${enterpriseId}/transport-orders/${orderId}/cargo`, { signal })) });
@@ -63,6 +75,8 @@ function OrderPlans() {
 export function transportPlansPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
     { id: "transport-plans", path: "/transport-plans", title: "运输组织", menu: { order: 6 }, permissions: permit("plans:read"), component: PlansHome },
+    { id: "transport-project-plans", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId", title: "项目共同计划", parent: "transport-plans", permissions: permit("plans:read"), component: ProjectPlansPage },
+    { id: "transport-project-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/plans/:recordId/:mode", title: "准备共同计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ProjectPlanEditorPage },
     { id: "transport-plans-enterprise", path: "/transport-plans/enterprises/:enterpriseId", title: "企业运输组织", parent: "transport-plans", permissions: permit("plans:read"), component: EnterprisePlans },
     { id: "transport-plans-order", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId", title: "合同运输工作台", parent: "transport-plans", permissions: permit("plans:read"), component: OrderPlans },
     { id: "transport-plans-detail", path: "/transport-plans/enterprises/:enterpriseId/records/:kind/:recordId", title: "运输办理", parent: "transport-plans", permissions: permit("plans:read"), component: PlanDetailPage },

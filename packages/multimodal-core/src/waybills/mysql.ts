@@ -7,9 +7,11 @@ import { WaybillRecordSchema, WaybillReceiptSchema, type WaybillRecord, type Way
 import type { StoredWaybillReceipt, WaybillsRepository } from "./ports";
 import type { BookingQuery } from "./booking-contracts";
 
-type Indexed = { id: string; kind: WaybillRecordKind; enterpriseId: string; operatorEnterpriseId: string; revision: number | bigint; body: unknown };
+type Indexed = { id: string; kind: WaybillRecordKind; enterpriseId: string; operatorEnterpriseId: string; revision: number | bigint; body: unknown;
+  orderId: string | null; planId: string | null; commissionId: string | null; projectId: string | null; executionBasis: string | null };
 export interface WaybillOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; waybillResult: unknown }
-const columns = sql`c.id,c.kind,c.enterprise_id AS enterpriseId,c.operator_enterprise_id AS operatorEnterpriseId,c.revision,v.body`;
+const basisColumns = sql`c.order_id AS orderId,c.plan_id AS planId,c.commission_id AS commissionId,c.project_id AS projectId,c.execution_basis AS executionBasis`;
+const columns = sql`c.id,c.kind,c.enterprise_id AS enterpriseId,c.operator_enterprise_id AS operatorEnterpriseId,c.revision,v.body,${basisColumns}`;
 const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export function decodeWaybillReceipt(tenantId: string, operationId: string, row: WaybillOperationRow): StoredWaybillReceipt | undefined {
   if (row.waybillResult === null) return undefined;
@@ -25,7 +27,10 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
   private decode(row: Indexed) {
     const record = WaybillRecordSchema.parse(row.body), value = record.value, operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
     if (record.kind !== row.kind || value.id !== row.id || value.revision !== Number(row.revision) || value.tenantId !== this.tenantId
-      || value.enterpriseId !== row.enterpriseId || operator !== row.operatorEnterpriseId) throw new Error("运单对象与原版本索引不符"); return record;
+      || value.enterpriseId !== row.enterpriseId || operator !== row.operatorEnterpriseId) throw new Error("运单对象与原版本索引不符");
+    if (record.kind === "waybill" ? record.value.orderId !== row.orderId || record.value.planId !== row.planId || record.value.commissionId !== row.commissionId
+      || (record.value.projectExecution?.projectId ?? null) !== row.projectId || (record.value.projectExecution?.basis.kind ?? null) !== row.executionBasis
+      : [row.orderId,row.planId,row.commissionId,row.projectId,row.executionBasis].some(value => value !== null)) throw new Error("运单准确执行依据与原索引不符"); return record;
   }
   async get<Kind extends WaybillRecordKind>(kind: Kind, id: string): Promise<WaybillRecordOf<Kind> | undefined> {
     const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_waybill_records c JOIN multimodal_waybill_versions v
@@ -33,7 +38,7 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
     return rows[0] ? this.decode(rows[0]).value as WaybillRecordOf<Kind> : undefined;
   }
   async version<Kind extends WaybillRecordKind>(kind: Kind, id: string, revision: number): Promise<WaybillRecordOf<Kind> | undefined> {
-    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT c.id,c.kind,c.enterprise_id AS enterpriseId,c.operator_enterprise_id AS operatorEnterpriseId,v.revision,v.body
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT c.id,c.kind,c.enterprise_id AS enterpriseId,c.operator_enterprise_id AS operatorEnterpriseId,v.revision,v.body,${basisColumns}
       FROM multimodal_waybill_records c JOIN multimodal_waybill_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind
       WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision}`);
     return rows[0] ? this.decode(rows[0]).value as WaybillRecordOf<Kind> : undefined;
@@ -61,10 +66,11 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
       ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.kind=${kind} AND ${filter} ORDER BY c.id`);
     return rows.map(row => this.decode(row).value as WaybillRecordOf<Kind>);
   }
-  waybills(filter: { orderId?: string; tripId?: string; commissionId?: string; planId?: string }) {
+  waybills(filter: { orderId?: string; tripId?: string; commissionId?: string; planId?: string; projectId?: string }) {
     if (!Object.values(filter).some(Boolean)) throw new Error("运单内部查询须指定原业务范围");
     return this.related("waybill", sql`1=1 ${filter.orderId ? sql`AND c.order_id=${filter.orderId}` : empty} ${filter.tripId ? sql`AND c.trip_id=${filter.tripId}` : empty}
-      ${filter.commissionId ? sql`AND c.commission_id=${filter.commissionId}` : empty} ${filter.planId ? sql`AND c.plan_id=${filter.planId}` : empty}`);
+      ${filter.commissionId ? sql`AND c.commission_id=${filter.commissionId}` : empty} ${filter.planId ? sql`AND c.plan_id=${filter.planId}` : empty}
+      ${filter.projectId ? sql`AND c.project_id=${filter.projectId}` : empty}`);
   }
   capacities(filter: { targetIds?: readonly string[]; tripId?: string; waybillId?: string; bookingId?: string }) {
     if (filter.targetIds?.length === 0) return Promise.resolve([]);
@@ -97,6 +103,7 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
     const operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
     const orderId = kind === "waybill" ? record.value.orderId : null, orderNumber = kind === "waybill" ? record.value.orderNumber : null;
     const planId = kind === "waybill" ? record.value.planId : null, commissionId = kind === "waybill" ? record.value.commissionId : null;
+    const projectId = kind === "waybill" ? record.value.projectExecution?.projectId ?? null : null, executionBasis = kind === "waybill" ? record.value.projectExecution?.basis.kind ?? null : null;
     const tripId = "tripId" in value ? value.tripId : null, waybillId = kind === "capacity" ? record.value.waybillId : null, targetId = kind === "capacity" ? record.value.target.id : null;
     const bookingId = kind === "capacity" ? record.value.bookingId : null, requesterUserId = kind === "booking" ? record.value.requesterUserId : null;
     const mode = kind === "trip" ? record.value.assignment.mode : kind === "booking" ? (record.value.offer?.schedule ?? record.value.requestedSchedule).mode : "mode" in value ? value.mode : null;
@@ -105,11 +112,12 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
     const documentIdentity = kind === "document" ? createHash("sha256").update(JSON.stringify([record.value.mode,record.value.documentType,record.value.issuer.normalize("NFKC").trim(),record.value.number.normalize("NFKC").trim()])).digest("hex") : null;
     try {
       if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_waybill_records
-        (tenant_id,id,kind,enterprise_id,operator_enterprise_id,state,revision,updated_at,order_id,order_number,plan_id,commission_id,trip_id,waybill_id,booking_id,requester_user_id,target_id,mode,live_number,document_number,document_identity)
-        VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${operator},${value.state},${value.revision},${new Date(value.updatedAt)},${orderId},${orderNumber},${planId},${commissionId},${tripId},${waybillId},${bookingId},${requesterUserId},${targetId},${mode},${liveNumber},${documentNumber},${documentIdentity})`;
+        (tenant_id,id,kind,enterprise_id,operator_enterprise_id,state,revision,updated_at,order_id,order_number,plan_id,commission_id,trip_id,waybill_id,booking_id,requester_user_id,target_id,mode,live_number,document_number,document_identity,project_id,execution_basis)
+        VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${operator},${value.state},${value.revision},${new Date(value.updatedAt)},${orderId},${orderNumber},${planId},${commissionId},${tripId},${waybillId},${bookingId},${requesterUserId},${targetId},${mode},${liveNumber},${documentNumber},${documentIdentity},${projectId},${executionBasis})`;
       else {
         const changed = await this.tx.$executeRaw`UPDATE multimodal_waybill_records SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},trip_id=${tripId},waybill_id=${waybillId},booking_id=${bookingId},live_number=${liveNumber},mode=${mode}
-          WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${value.enterpriseId} AND operator_enterprise_id=${operator} AND revision=${expectedRevision}`;
+          WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${value.enterpriseId} AND operator_enterprise_id=${operator} AND revision=${expectedRevision}
+          AND order_id <=> ${orderId} AND plan_id <=> ${planId} AND commission_id <=> ${commissionId} AND project_id <=> ${projectId} AND execution_basis <=> ${executionBasis}`;
         if (changed !== 1) throw new MultimodalError("revision_conflict", "运输执行或占用对象已变化");
       }
     } catch (error) { if (duplicate(error)) throw new MultimodalError("state_conflict", "本企业已有该运单／趟次编号或原承运单据，请核对原记录"); throw error; }

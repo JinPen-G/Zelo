@@ -4,28 +4,34 @@ import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, Orde
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
 import { assertQuoteAcceptable, payloadForShare, validateQuoteForReview } from "./rules";
+import { OrdersProjects } from "./projects";
+import { retireShareQuotesIn } from "./quote-retirement";
 
 export class OrdersQuotes {
-  constructor(private readonly workflow: OrdersWorkflow) {}
+  constructor(private readonly workflow: OrdersWorkflow, private readonly projects: OrdersProjects = new OrdersProjects(workflow)) {}
   private async source(context: OrdersContext, inquiryId: string, enterpriseId: string) {
     const inquiry = await this.workflow.get(context, "inquiry", inquiryId);
     if (inquiry.enterpriseId !== enterpriseId || inquiry.state !== "invited") orderConflict("询价不属于本企业或已停止办理");
+    const before = await this.workflow.get(context, "share", inquiry.shareId);
+    if (before.projectScope) await context.store.orders.lockProject(before.projectScope.projectId);
     await context.store.orders.lockShare(inquiry.shareId);
     const share = await this.workflow.get(context, "share", inquiry.shareId), demand = await this.workflow.get(context, "demand", inquiry.demandId);
     if (share.demandId !== demand.id || share.state !== "open" || ["draft", "accepted", "withdrawn"].includes(demand.state)
       || await context.store.orders.acceptedOrder(share.id)) orderConflict("需求份额已不再接受新报价");
-    return { inquiry, share, demand };
+    const projectScope = await this.projects.scopeIn(context, share); return { inquiry, share, demand, projectScope };
   }
   receive(principal: CorePrincipal, enterpriseId: string, inquiryId: string, input: unknown) {
     const parsed = ReceiveInquiry.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:manage", "receive_inquiry", `${enterpriseId}:${inquiryId}`, parsed, true, async context => {
       await workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
-      const { inquiry, share, demand } = await this.source(context, inquiryId, enterpriseId); expectedOrderRevision(inquiry, parsed.expectedRevision);
+      const { inquiry, share, demand, projectScope } = await this.source(context, inquiryId, enterpriseId); expectedOrderRevision(inquiry, parsed.expectedRevision);
       await workflow.customerParty(context, enterpriseId, parsed.customerId, demand.requesterUserId, false, true);
       if (inquiry.customerPartyId || await context.store.orders.orderForShare(enterpriseId, share.id)) orderConflict("询价已受理，请继续原订单办理");
       const updated = InquiryTargetSchema.parse({ ...inquiry, ...workflow.stamp(context, inquiry), customerPartyId: parsed.customerId, inquiryEvidence: parsed.evidence });
       await context.store.orders.save({ kind: "inquiry", value: updated }, inquiry.revision);
       const stamp = workflow.stamp(context), order = OrderSchema.parse({ ...stamp, enterpriseId, customerId: parsed.customerId, customerUserId: demand.requesterUserId,
+        ...(demand.addressSnapshots ? { addressSnapshots: demand.addressSnapshots } : {}),
+        ...(projectScope ? { projectScope } : {}),
         kind: demand.payload.kind, internalNumber: `MM-${stamp.id}`, demandId: demand.id, shareId: share.id, quoteId: null, quoteVersion: null, state: "received", currency: "CNY",
         payload: payloadForShare(demand.payload, share.allocations), allocations: share.allocations, acceptedQuote: null, benefitReservation: null, signatures: [],
         acceptedAt: null, acceptedBy: null, acceptanceEvidence: null, externalSignatureConnection: "not_connected", gateProjection: null });
@@ -37,7 +43,7 @@ export class OrdersQuotes {
     const parsed = SaveQuote.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:manage", "save_quote", enterpriseId, parsed, true, async context => {
       const seller = await workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
-      const { inquiry, demand } = await this.source(context, parsed.inquiryId, enterpriseId);
+      const { inquiry, demand, projectScope } = await this.source(context, parsed.inquiryId, enterpriseId);
       if (inquiry.customerPartyId !== parsed.customerId || parsed.customerUserId !== demand.requesterUserId) orderConflict("报价客户须沿原询价受理关系，不能更换获益人");
       const customer = await workflow.customerParty(context, enterpriseId, parsed.customerId, demand.requesterUserId, false, true);
       const account = await context.store.directory.account(enterpriseId, parsed.collectionAccountId);
@@ -53,6 +59,8 @@ export class OrdersQuotes {
       }
       const { operationId: _op, expectedRevision: _revision, id: _id, collectionAccountId: _account, ...fields } = parsed;
       const value = QuoteSchema.parse({ ...fields, ...workflow.stamp(context, previous), enterpriseId, demandId: demand.id, shareId: inquiry.shareId,
+        ...(demand.addressSnapshots ? { addressSnapshots: demand.addressSnapshots } : {}),
+        ...(projectScope ? { projectScope } : {}),
         version: previous?.version ?? (latest?.version ?? 0) + 1, state: "draft", calculation: null, benefitReservation: null, seller,
         customer: QuoteSchema.shape.customer.strip().parse(customer), collectionAccount: account, reviewedBy: null, reviewedAt: null, reviewEvidence: null, releasedAt: null,
         acceptedBy: null, acceptedAt: null, acceptanceEvidence: null });
@@ -112,6 +120,7 @@ export class OrdersQuotes {
     return workflow.change(principal, "orders:self", "accept_quote", id, parsed, true, async context => {
       const previous = await workflow.get(context, "quote", id); workflow.customer(context, previous.customerUserId);
       await workflow.customerParty(context, previous.enterpriseId, previous.customerId, context.access.userId, true, true);
+      if (previous.projectScope) await context.store.orders.lockProject(previous.projectScope.projectId);
       await context.store.orders.lockShare(previous.shareId);
       const share = await workflow.get(context, "share", previous.shareId), demand = await workflow.get(context, "demand", previous.demandId);
       expectedOrderRevision(previous, parsed.expectedRevision); expectedOrderRevision(share, parsed.expectedShareRevision);
@@ -121,10 +130,12 @@ export class OrdersQuotes {
       if ((await context.store.orders.latestQuote(inquiry.id))?.id !== id || await context.store.orders.acceptedOrder(share.id)) orderConflict("该报价已替代或需求份额已成交");
       const received = await context.store.orders.orderForShare(previous.enterpriseId, share.id);
       if (!received || received.state !== "received" || received.customerId !== previous.customerId || received.customerUserId !== context.access.userId) orderConflict("缺少本客户原受理订单");
+      const projectAcceptance = await this.projects.lockForAcceptanceIn(context, previous, share, received!);
       let quote = QuoteSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: "accepted", acceptedBy: context.access.userId,
         acceptedAt: workflow.clock().toISOString(), acceptanceEvidence: parsed.evidence });
       await context.store.orders.save({ kind: "quote", value: quote }, previous.revision);
       let order: Order = OrderSchema.parse({ ...received!, ...workflow.stamp(context, received!), state: "customer_confirmed", quoteId: id, quoteVersion: quote.version,
+        ...(projectAcceptance ? { projectScope: projectAcceptance.snapshot } : {}),
         acceptedQuote: quote, benefitReservation: quote.benefitReservation, acceptedAt: quote.acceptedAt, acceptedBy: quote.acceptedBy, acceptanceEvidence: parsed.evidence });
       await context.store.orders.save({ kind: "order", value: order }, received!.revision);
       const acceptedShare = DemandShareSchema.parse({ ...share, ...workflow.stamp(context, share), state: "accepted", acceptedQuoteId: id, orderId: order.id,
@@ -138,11 +149,14 @@ export class OrdersQuotes {
         order = OrderSchema.parse({ ...order, ...workflow.stamp(context, order), acceptedQuote: quote, benefitReservation: reservation });
         await context.store.orders.save({ kind: "order", value: order }, orderRevision);
       }
+      await retireShareQuotesIn(workflow, context, share.id, "同一服务及货物份额已接受其他报价", quote.id);
       const remaining = (await context.store.orders.shares(demand.id)).some(value => value.state === "open");
       const updatedDemand = DemandSchema.parse({ ...demand, ...workflow.stamp(context, demand), state: remaining ? "partially_accepted" : "accepted" });
       await context.store.orders.save({ kind: "demand", value: updatedDemand }, demand.revision);
+      const project = projectAcceptance ? await this.projects.acceptedIn(context, projectAcceptance.project, order, parsed.evidence) : undefined;
       const receipt = workflow.result(context, parsed.operationId, "accept_quote", quote.enterpriseId, quote.customerUserId,
-        [{ kind: "order", value: order }, { kind: "quote", value: quote }, { kind: "share", value: acceptedShare }, { kind: "demand", value: updatedDemand }]);
+        [{ kind: "order", value: order }, { kind: "quote", value: quote }, { kind: "share", value: acceptedShare }, { kind: "demand", value: updatedDemand }],
+        project ? [{ id: project.id, revision: project.revision }] : undefined);
       await workflow.event(context, receipt, "quote_accepted", parsed.evidence); return receipt;
     });
   }

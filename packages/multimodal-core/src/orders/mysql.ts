@@ -4,6 +4,9 @@ import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts
 import type { MultimodalSqlTransaction } from "../mysql";
 import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderRecordKind, type OrderRecordOf, type OrdersQuery } from "./contracts";
 import type { OrdersReadScope, OrdersRepository, StoredOrdersReceipt } from "./ports";
+import { OrderProjectsMysql } from "./project-mysql";
+import type { TransportProject } from "./project-contracts";
+import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 
 type Indexed = { id: string; kind: OrderRecordKind; revision: bigint | number; enterpriseId: string | null; requesterUserId: string; body: unknown };
 export interface OrdersOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; ordersResult: unknown }
@@ -22,6 +25,15 @@ export function decodeOrdersReceipt(tenantId: string, operationId: string, row: 
   return { ...receipt, actorId: row.actorId, fingerprint: row.fingerprint };
 }
 export class MysqlOrdersRepository implements OrdersRepository {
+  private projects() { return new OrderProjectsMysql(this.tx, this.tenantId, this.writable); }
+  project(id: string) { return this.projects().get(id); }
+  projectVersion(id: string, revision: number) { return this.projects().version(id, revision); }
+  projectForSource(id: string) { return this.projects().forSource(id); }
+  projectPage(enterpriseId: string, query: ProjectDirectoryQuery, at: Date) { return this.projects().page(enterpriseId, query, at); }
+  lockProject(id: string) { return this.projects().lock(id); }
+  saveProject(value: TransportProject, revision: number) { return this.projects().save(value, revision); }
+  projectShares(id: string) { return this.related("share", sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.projectScope.projectId'))=${id}`); }
+  projectOrders(id: string) { return this.related("order", sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.projectScope.projectId'))=${id}`); }
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean,
     private readonly original: { enterprise(id: string): Promise<Enterprise | undefined>; audit(receipt: StoredOrdersReceipt): Promise<void> }) {}
   private write(tenantId = this.tenantId) { if (!this.writable || tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能修改该需求或订单"); }
@@ -138,6 +150,10 @@ export class MysqlOrdersRepository implements OrdersRepository {
     for (const reference of value.records) {
       const record = await this.get(reference.kind, reference.id);
       if (!record || record.tenantId !== value.tenantId || record.revision !== reference.revision || record.state !== reference.state) throw new Error("订单收据缺少同事务原结果");
+    }
+    for (const reference of value.projects ?? []) {
+      const project = await this.project(reference.id);
+      if (!project || project.revision !== reference.revision || project.requesterUserId !== receipt.requesterUserId) throw new Error("订单收据缺少同事务项目结果");
     }
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
     try {

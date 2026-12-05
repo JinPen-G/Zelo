@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { AssignWaybill, LoadWaybill, RegisterCarrierDocument, SaveTrip, SaveWaybill, TripOccurrence, WaybillAction, WaybillCargoOptions,
-  WaybillDocumentsProjection, WaybillReceiptSchema, WaybillRecordKind, WaybillRecordSchema, WaybillsPage, WaybillsQuery, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, TripCapacityOptions } from "./contracts";
+  WaybillDocumentsProjection, WaybillReceiptSchema, WaybillRecordKind, WaybillRecordSchema, WaybillsPage, WaybillsQuery, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, TripCapacityOptions, DirectContractTaskQuery, DirectContractTaskSchema } from "./contracts";
 import type { MultimodalWaybillsService } from "./service";
 
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() });
@@ -13,10 +13,11 @@ export const MULTIMODAL_WAYBILLS_HTTP = {
   waybillsGet: { ...read, path: "enterprises/:enterpriseId/transport-execution/:kind/:id", params: owned.extend({ kind: WaybillRecordKind }), response: WaybillRecordSchema, summary: "读取当前受权运输执行对象" },
   waybillsTasks: { ...read, path: "enterprises/:enterpriseId/transport-tasks", params: enterprise, query: WaybillTasksQuery, response: WaybillTasksPage, summary: "查询本企业已接受的可执行任务" },
   waybillsTask: { ...read, path: "enterprises/:enterpriseId/transport-tasks/:id", params: owned, response: WaybillTaskSchema, summary: "按原委托读取必要承运范围" },
+  waybillsDirectTask: { ...read, path: "enterprises/:enterpriseId/transport-contract-tasks/:id", params: owned, query: DirectContractTaskQuery, response: DirectContractTaskSchema, summary: "读取本企业真实项目合同的直接执行范围" },
   waybillsCargo: { ...read, path: "enterprises/:enterpriseId/waybills/:id/cargo-options", params: owned, response: WaybillCargoOptions, summary: "查询任务起点可领用货物" },
   waybillsDocuments: { ...read, path: "enterprises/:enterpriseId/waybills/:id/documents", params: owned, response: WaybillDocumentsProjection, summary: "读取本运单的承运原单分配" },
   tripsCapacities: { ...read, path: "enterprises/:enterpriseId/trips/:id/capacity-options", params: owned, response: TripCapacityOptions, summary: "核对原趟次各维确认容量与实际占用" },
-  waybillsSave: { ...write, permission: "waybills:manage", startsNewBusiness: true, path: "enterprises/:enterpriseId/waybills", params: enterprise, body: SaveWaybill, summary: "按已接受委托保存四类运单草稿" },
+  waybillsSave: { ...write, permission: "waybills:manage", startsNewBusiness: true, path: "enterprises/:enterpriseId/waybills", params: enterprise, body: SaveWaybill, summary: "按真实直接合同或已接受委托保存四类运单草稿" },
   waybillsAssign: { ...write, permission: "waybills:manage", startsNewBusiness: true, path: "enterprises/:enterpriseId/waybills/:id/assign", params: owned, body: AssignWaybill, summary: "同事务分派货物和确认容量" },
   waybillsLoad: { ...write, permission: "waybills:execute", path: "enterprises/:enterpriseId/waybills/:id/load", params: owned, body: LoadWaybill, summary: "按真实装载一次转移货物保管量" },
   waybillsUnload: { ...write, permission: "waybills:execute", path: "enterprises/:enterpriseId/waybills/:id/unload", params: owned, body: TripOccurrence, summary: "将未发运已装货物真实卸回原节点" },
@@ -42,6 +43,7 @@ export function createWaybillsHttpHandlers(service: MultimodalWaybillsService) {
     waybillsGet: (principal: CorePrincipal, params: unknown) => { const value = MULTIMODAL_WAYBILLS_HTTP.waybillsGet.params.parse(params); return service.get(principal, value.enterpriseId, value.kind, value.id); },
     waybillsTasks: (principal: CorePrincipal, params: unknown, query: unknown) => service.tasks(principal, enterprise.parse(params).enterpriseId, paging(query)),
     waybillsTask: (principal: CorePrincipal, params: unknown) => { const value = scope(params); return service.task(principal, value.enterpriseId, value.id); },
+    waybillsDirectTask: (principal: CorePrincipal, params: unknown, query: unknown) => { const value = scope(params); return service.directTask(principal, value.enterpriseId, value.id, query); },
     waybillsCargo: (principal: CorePrincipal, params: unknown) => { const value = scope(params); return service.cargoOptions(principal, value.enterpriseId, value.id); },
     waybillsDocuments: (principal: CorePrincipal, params: unknown) => { const value = scope(params); return service.carrierDocuments(principal, value.enterpriseId, value.id); },
     tripsCapacities: (principal: CorePrincipal, params: unknown) => { const value = scope(params); return service.tripCapacities(principal, value.enterpriseId, value.id); },

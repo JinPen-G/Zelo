@@ -6,6 +6,11 @@ import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
 import { HandoversReceiptSchema, type Handover, type HandoverPermission, type HandoverRecord, type HandoverRecordKind, type HandoverRecordOf, type HandoversReceipt } from "./contracts";
 import type { HandoverEvent, HandoversContext, HandoversDependencies, HandoversExecution } from "./ports";
+import { ProjectTransferSnapshot, type ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
+import type { ProjectExecutionStage } from "../transport-plans/project-execution-scope";
+import type { Waybill } from "../waybills/contracts";
+import { projectCargoBalances } from "../transport-plans/project-rules";
+import { cargoBalances } from "../transport-plans/rules";
 
 export function handoverDenied(message: string): never { throw new MultimodalError("denied", message); }
 export class HandoversWorkflow {
@@ -38,14 +43,38 @@ export class HandoversWorkflow {
   async waybill(context: HandoversContext, id: string) {
     const waybill = await context.store.waybills.get("waybill", Id.parse(id));
     if (!waybill || waybill.tenantId !== context.access.tenantId) handoverDenied("原运单不存在或不可见");
-    const order = await this.order(context, waybill!.orderId), commission = await context.store.transportPlans.get("commission", waybill!.commissionId);
+    const order = await this.order(context, waybill!.orderId);
+    if (order.projectScope || waybill!.projectExecution) {
+      if (!this.dependencies.waybills) planConflict("原项目运单依据参加者尚未接入");
+      const scope = await this.dependencies.waybills.basis(context, waybill!, "read");
+      if (!scope.project) planConflict("项目交接缺少原运单项目依据");
+      return { order, waybill: waybill!, commission: scope.commission, segment: scope.segment, project: scope.project };
+    }
+    if (!waybill!.commissionId) handoverDenied("历史单合同运单缺少原委托");
+    const commission = await context.store.transportPlans.get("commission", waybill!.commissionId!);
     if (!commission || commission.tenantId !== order.tenantId || commission.enterpriseId !== order.enterpriseId || commission.orderId !== order.id
       || waybill!.enterpriseId !== order.enterpriseId || (commission.supplierEnterpriseId ?? commission.enterpriseId) !== waybill!.operatorEnterpriseId
       || !commission.respondedAt || commission.segmentId !== waybill!.segmentId) handoverDenied("原运单与接受委托关系不符");
-    return { order, waybill: waybill!, commission: commission! };
+    return { order, waybill: waybill!, commission: commission!, segment: commission!.segment, project: null };
   }
-  async receiver(context: HandoversContext, orderId: string, node: Handover["node"], enterpriseId: string, commissionId: string | null, current = true) {
+  projects() { if (!this.dependencies.projects) planConflict("原项目货物和交接参加者尚未接入"); return this.dependencies.projects; }
+  async receiver(context: HandoversContext, orderId: string, node: Handover["node"], enterpriseId: string, commissionId: string | null, current = true,
+    reference?: ProjectExecutionReference, stage: ProjectExecutionStage = "reserve") {
     const order = await this.order(context, orderId);
+    if (order.projectScope) {
+      if (!reference || reference.projectId !== order.projectScope.projectId) handoverDenied("项目接收须给出同一项目的真实下段合同或委托依据");
+      const scope = await this.projects().execution.scopeIn(context, enterpriseId, reference!, current ? stage : "read"), commission = scope.commission;
+      if (scope.segment.from.id !== node.id || scope.segment.from.version !== node.version || (commission?.id ?? null) !== commissionId) handoverDenied("接收执行依据与真实节点或委托不符");
+      const target = await context.store.find(enterpriseId), external = commission?.arrangement === "delegated" && commission.supplierEnterpriseId === null;
+      if (!target || target.tenantId !== order.tenantId) handoverDenied("原项目接收企业不存在");
+      if (external) {
+        const party = await context.store.directory.party(scope.order.enterpriseId, commission!.supplier!.id);
+        if (!party || party.tenantId !== order.tenantId || party.kind !== "carrier" || current && party.state !== "active" || party.linkedEnterpriseId) handoverDenied("原外部接收方当前关系不符");
+      }
+      return { receiverEnterpriseId: enterpriseId, receiverCommissionId: commissionId, receiverPartyId: external ? commission!.supplier!.id : null,
+        receiverLegalName: external ? commission!.supplier!.legalName : target!.legalName };
+    }
+    if (reference) handoverDenied("历史合同不能伪造项目接收依据");
     if (!commissionId) {
       if (enterpriseId !== order.enterpriseId) handoverDenied("非整单企业接收须有本订单下一段的真实接受委托");
       const owner = await context.store.find(enterpriseId); if (!owner || owner.tenantId !== order.tenantId) handoverDenied("原接收主体不存在");
@@ -65,6 +94,26 @@ export class HandoversWorkflow {
     return { receiverEnterpriseId: enterpriseId, receiverCommissionId: commissionId, receiverPartyId: external ? commission!.supplier!.id : null,
       receiverLegalName: external ? commission!.supplier!.legalName : target!.legalName };
   }
+  async transfer(context: HandoversContext, waybill: Waybill, enterpriseId: string, commissionId: string | null, reference?: ProjectExecutionReference) {
+    const source = await this.waybill(context, waybill.id);
+    if (!source.project) { if (reference) handoverDenied("历史合同没有项目交接依据"); return undefined; }
+    if (!reference) handoverDenied("项目交接缺少原下段执行引用");
+    await this.receiver(context, source.order.id, source.segment.to, enterpriseId, commissionId, true, reference);
+    const receiver = await this.projects().execution.scopeIn(context, enterpriseId, reference!, "read");
+    if (receiver.project.id !== source.project.project.id || !receiver.flow.sources.some(flow => flow.flowId === source.project!.flow.id)) planConflict("交接双方不是共同计划中真实上下段货物来源");
+    return ProjectTransferSnapshot.parse({ source: source.project.reference, receiver: reference, sourceEnterpriseId: waybill.operatorEnterpriseId, receiverEnterpriseId: enterpriseId });
+  }
+  async cargoFacts(context: HandoversContext, orderId: string) {
+    const order = await this.order(context, orderId), repository = context.store.transportPlans;
+    if (order.projectScope) {
+      const project = await this.projects().workflow.project(context, order.projectScope.projectId), store = repository.projects,
+        positions = await store.records(project.id, "position"), movements = await store.records(project.id, "movement"), reservations = await store.records(project.id, "reservation"), holds = await store.records(project.id, "hold");
+      projectCargoBalances(project, positions, movements, reservations, holds); return { positions, movements, reservations, holds };
+    }
+    const positions = await repository.records(order.id, "position"), movements = await repository.records(order.id, "movement"),
+      reservations = await repository.records(order.id, "reservation"), holds = await repository.records(order.id, "hold");
+    cargoBalances(order, positions, movements, reservations, holds); return { positions, movements, reservations, holds };
+  }
   stamp(context: HandoversContext, previous?: { id: string; revision: number; createdAt: string; createdBy: string }) {
     expectPlanRevision(previous, previous?.revision ?? 0); const now = this.clock().toISOString();
     return { id: previous?.id ?? randomUUID(), tenantId: context.access.tenantId, revision: (previous?.revision ?? 0) + 1,
@@ -83,11 +132,18 @@ export class HandoversWorkflow {
     if (record.kind === "handover") {
       const task = await this.waybill(context, record.value.waybillId);
       if (task.waybill.orderId !== value.orderId || task.waybill.operatorEnterpriseId !== value.operatorEnterpriseId) handoverDenied("交接原运单关系不符");
+      const transfer = record.value.projectTransfer;
+      if (JSON.stringify(task.waybill.projectExecution) !== JSON.stringify(transfer?.source) || transfer
+        && (transfer.sourceEnterpriseId !== value.operatorEnterpriseId || transfer.receiverEnterpriseId !== record.value.receiverEnterpriseId)) handoverDenied("原项目交接双方执行依据不符");
+      await this.receiver(context, record.value.orderId, record.value.node, record.value.receiverEnterpriseId, record.value.receiverCommissionId, false, transfer?.receiver);
     }
     if (record.kind === "stay" || record.kind === "task") {
       const stay = record.kind === "stay" ? record.value : await this.get(context, "stay", record.value.stayId);
       if (stay.orderId !== value.orderId || stay.operatorEnterpriseId !== value.operatorEnterpriseId) handoverDenied("场站作业与原存储关系不符");
-      await this.receiver(context, stay.orderId, stay.node, stay.operatorEnterpriseId, stay.receiverCommissionId, false);
+      const source = await this.waybill(context, stay.waybillId);
+      if (source.order.id !== stay.orderId || JSON.stringify(source.waybill.projectExecution) !== JSON.stringify(stay.projectTransfer?.source)
+        || stay.projectTransfer && stay.projectTransfer.receiverEnterpriseId !== stay.operatorEnterpriseId) handoverDenied("原场站项目接收来源不符");
+      await this.receiver(context, stay.orderId, stay.node, stay.operatorEnterpriseId, stay.receiverCommissionId, false, stay.projectTransfer?.receiver);
     }
   }
   result(context: HandoversContext, enterpriseId: string, operationId: string, action: HandoversReceipt["action"], record: HandoverRecord, additional: HandoverRecord[] = []) {

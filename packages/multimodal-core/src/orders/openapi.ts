@@ -5,7 +5,8 @@ import { BillingCalculationSchema } from "../billing/contracts";
 import { billingOpenApiSchema } from "../billing/openapi";
 import { BenefitPreviewSchema, BenefitReservationSchema } from "../benefits/contracts";
 import { benefitsOpenApiSchema } from "../benefits/openapi";
-import { OrderDocumentSchema, OrderPriceSnapshot, OrderSchema, OrdersPage, QuoteSchema } from "./contracts";
+import { DemandSchema, OrderDocumentSchema, OrderPriceSnapshot, OrderSchema, OrdersPage, QuoteSchema } from "./contracts";
+import { demandAddressSnapshotsOpenApi } from "./address-openapi";
 
 function requiredProperty(target: Record<string, unknown>, key: string, value: Record<string, unknown> | undefined, nullable = false) {
   if (!value) throw new Error("原计费或权益的OpenAPI映射缺失");
@@ -17,6 +18,10 @@ function reservationSchema() {
   requiredProperty(result, "snapshot", benefitsOpenApiSchema(BenefitPreviewSchema)); return result;
 }
 export function ordersOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {
+  if (schema === DemandSchema) {
+    const result = coreOpenApiSchema(DemandSchema.omit({ addressSnapshots: true }));
+    (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi(); return result;
+  }
   if (schema === OrderDocumentSchema) return { oneOf: OrderDocumentSchema.options.map(option => {
     const result = coreOpenApiSchema(option.omit({ value: true }));
     requiredProperty(result, "value", ordersOpenApiSchema(option.shape.value) ?? coreOpenApiSchema(option.shape.value)); return result;
@@ -26,12 +31,14 @@ export function ordersOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknow
     requiredProperty(result, "rows", { type: "array", items: ordersOpenApiSchema(OrderDocumentSchema) }); return result;
   }
   if (schema === QuoteSchema) {
-    const result = coreOpenApiSchema(QuoteSchema.omit({ calculation: true, benefitReservation: true }));
+    const result = coreOpenApiSchema(QuoteSchema.omit({ calculation: true, benefitReservation: true, addressSnapshots: true }));
+    (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi();
     requiredProperty(result, "calculation", billingOpenApiSchema(BillingCalculationSchema), true);
     requiredProperty(result, "benefitReservation", reservationSchema(), true); return result;
   }
   if (schema === OrderSchema) {
-    const result = coreOpenApiSchema(OrderSchema.omit({ acceptedQuote: true, benefitReservation: true }));
+    const result = coreOpenApiSchema(OrderSchema.omit({ acceptedQuote: true, benefitReservation: true, addressSnapshots: true }));
+    (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi();
     requiredProperty(result, "acceptedQuote", ordersOpenApiSchema(QuoteSchema), true);
     requiredProperty(result, "benefitReservation", reservationSchema(), true); return result;
   }

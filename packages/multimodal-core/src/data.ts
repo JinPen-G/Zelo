@@ -31,6 +31,7 @@ export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransact
     (SELECT COUNT(*) FROM multimodal_portal_records ${scope}) +
     (SELECT COUNT(*) FROM multimodal_enterprises ${scope}) +
     (SELECT COUNT(*) FROM multimodal_transport_records ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_transport_projects ${scope}) +
     (SELECT COUNT(*) FROM multimodal_order_records ${scope}) +
     (SELECT COUNT(*) FROM multimodal_plan_records ${scope}) +
     (SELECT COUNT(*) FROM multimodal_waybill_records ${scope}) +

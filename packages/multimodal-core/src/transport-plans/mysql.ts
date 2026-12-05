@@ -5,21 +5,26 @@ import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts
 import type { MultimodalSqlTransaction } from "../mysql";
 import { PlanRecordSchema, PlansReceiptSchema, type PlanRecord, type PlanRecordKind, type PlanRecordOf, type PlansQuery } from "./contracts";
 import type { StoredPlansReceipt, TransportPlansRepository } from "./ports";
+import { isProjectPlansReceipt, MysqlProjectPlansRepository } from "./project-mysql";
+import type { StoredProjectPlansReceipt } from "./project-ports";
 
 type Indexed = { id: string; kind: PlanRecordKind; enterpriseId: string; orderId: string; supplierEnterpriseId: string | null; revision: number | bigint; body: unknown };
 export interface PlansOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; plansResult: unknown }
 const columns = sql`c.id,c.kind,c.enterprise_id AS enterpriseId,c.order_id AS orderId,c.supplier_enterprise_id AS supplierEnterpriseId,c.revision,v.body`;
 const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export function decodePlansReceipt(tenantId: string, operationId: string, row: PlansOperationRow): StoredPlansReceipt | undefined {
-  if (row.plansResult === null) return undefined;
+  if (row.plansResult === null || isProjectPlansReceipt(row.plansResult)) return undefined;
   const receipt = PlansReceiptSchema.parse(row.plansResult), enterprise = EnterpriseSchema.parse(row.result);
   if (receipt.tenantId !== tenantId || receipt.operationId !== operationId || receipt.enterpriseId !== row.enterpriseId || enterprise.tenantId !== tenantId
     || enterprise.id !== receipt.enterpriseId || !row.actorId || !/^[a-f0-9]{64}$/.test(row.fingerprint)) throw new Error("运输计划收据与原企业结果或操作索引不符");
   return { ...receipt, actorId: row.actorId, fingerprint: row.fingerprint };
 }
 export class MysqlTransportPlansRepository implements TransportPlansRepository {
+  readonly projects: MysqlProjectPlansRepository;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean,
-    private readonly original: { enterprise(id: string): Promise<Enterprise | undefined>; audit(receipt: StoredPlansReceipt): Promise<void> }) {}
+    private readonly original: { enterprise(id: string): Promise<Enterprise | undefined>; audit(receipt: StoredPlansReceipt): Promise<void>; projectAudit?: (receipt: StoredProjectPlansReceipt) => Promise<void> }) {
+    this.projects = new MysqlProjectPlansRepository(tx, tenantId, writable, { enterprise: original.enterprise, audit: original.projectAudit });
+  }
   private write(tenantId = this.tenantId) { if (!this.writable || tenantId !== this.tenantId) throw new MultimodalError("denied", "当前原事务不能修改该运输对象"); }
   private decode(row: Indexed): PlanRecord {
     const record = PlanRecordSchema.parse(row.body), value = record.value;
@@ -29,13 +34,13 @@ export class MysqlTransportPlansRepository implements TransportPlansRepository {
   }
   async get<Kind extends PlanRecordKind>(kind: Kind, id: string): Promise<PlanRecordOf<Kind> | undefined> {
     const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_plan_records c JOIN multimodal_plan_versions v
-      ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind}`);
+      ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND c.project_id IS NULL`);
     return rows[0] ? this.decode(rows[0]).value as PlanRecordOf<Kind> : undefined;
   }
   async version<Kind extends PlanRecordKind>(kind: Kind, id: string, revision: number): Promise<PlanRecordOf<Kind> | undefined> {
     const rows = await this.tx.$queryRaw<Array<Omit<Indexed, "supplierEnterpriseId">>>(sql`SELECT c.id,c.kind,c.enterprise_id AS enterpriseId,c.order_id AS orderId,v.revision,v.body
       FROM multimodal_plan_records c JOIN multimodal_plan_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind
-      WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision}`);
+      WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision} AND c.project_id IS NULL`);
     if (!rows[0]) return undefined;
     const record = PlanRecordSchema.parse(rows[0].body);
     return this.decode({ ...rows[0], supplierEnterpriseId: record.kind === "commission" ? record.value.supplierEnterpriseId : null }).value as PlanRecordOf<Kind>;

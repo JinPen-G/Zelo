@@ -72,6 +72,11 @@ export function validateQuoteForReview(input: unknown, demand: Demand, share: De
     || quote.customerUserId !== demand.requesterUserId) conflict("报价不属于当前获邀企业、客户和未成交需求份额");
   if (at(quote.validUntil) <= now.getTime()) conflict("报价已过期");
   if (demand.payload.kind === "transport" && (!quote.promisedArrivalAt || at(quote.promisedArrivalAt) < at(demand.payload.readyFrom))) conflict("运输报价须明确可复核的预计时限");
+  if (share.projectScope && (!quote.projectScope || quote.projectScope.projectId !== share.projectScope.projectId
+    || quote.projectScope.configurationRevision !== share.projectScope.configurationRevision || quote.projectScope.scopeId !== share.projectScope.scopeId
+    || quote.projectScope.scopeRevision !== share.projectScope.scopeRevision || JSON.stringify(quote.projectScope.cargo) !== JSON.stringify(share.allocations))) conflict("报价须沿客户确认的同一项目、服务范围和货物份额");
+  if (quote.projectScope && (!quote.promisedArrivalAt || at(quote.promisedArrivalAt) < at(quote.projectScope.service.fromAt)
+    || at(quote.promisedArrivalAt) > at(quote.projectScope.service.untilAt))) conflict("本合同承诺须在原服务范围内，不能代其他段承诺全程交付");
   if (demand.payload.kind === "service" && quote.promisedArrivalAt !== null) conflict("独立服务不能伪造运输到达时间");
   if (quote.seller.tenantId !== quote.tenantId || quote.seller.id !== quote.enterpriseId || quote.seller.state !== "active"
     || quote.customer.tenantId !== quote.tenantId || quote.customer.enterpriseId !== quote.enterpriseId || quote.customer.id !== quote.customerId || quote.customer.kind !== "customer" || quote.customer.state !== "active") conflict("签约主体与客户原快照不符");

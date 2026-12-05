@@ -1,6 +1,6 @@
 /** 地址归本人或原客户组织；默认选择、原操作和下单快照各有明确版本，不授予身份或经营权限。 */
 import { z } from "zod";
-import { DemandAddress } from "../orders/contracts";
+import { DemandAddress } from "../orders/address-contracts";
 const id = z.string().uuid().toLowerCase(), key = z.string().min(1).max(191), revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 const expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2), at = z.string().datetime();
 export const PROFILE_PERMISSIONS = ["addresses:read", "addresses:manage", "profile:read", "profile:manage"] as const;

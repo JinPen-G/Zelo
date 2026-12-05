@@ -10,6 +10,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   service_submitted: { topic: "delivery", title: "服务回执已提交", kind: "delivery" },
   service_confirmed: { topic: "delivery", title: "服务回执已确认", kind: "delivery" },
   plan_confirmed: { topic: "orders", title: "运输计划已确认", kind: "plan" },
+  project_plan_confirmed: { topic: "orders", title: "共同运输计划已由合同各方确认", kind: "project_plan" },
   commission_issued: { topic: "orders", title: "分段承运委托已发出", kind: "commission" },
   commission_responded: { topic: "orders", title: "分段承运委托已答复", kind: "commission" },
   commission_cancel_requested: { topic: "orders", title: "承运委托取消请求已提交", kind: "commission" },
@@ -67,7 +68,8 @@ const isHandoverKind = (kind: string) => ["handover", "quality", "task"].include
 export function communicationEventFields(type: CommunicationEvent["type"]) {
   const kind = communicationEvents[type].kind;
   return isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
-    : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"] : [...COMMUNICATION_EVENT_FIELDS];
+    : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"]
+    : kind === "project_plan" ? [...COMMUNICATION_EVENT_FIELDS, "projectId"] : [...COMMUNICATION_EVENT_FIELDS];
 }
 /** 原事件保持旧身份；同一运输操作可产生多个对象事件，暂存与持久投递必须使用同一键。 */
 export function communicationEventIdentity(value: CommunicationEvent): string {
@@ -83,6 +85,7 @@ export function createCommunicationEventContribution(version: string): CoreEvent
       { id: "state", type: "text", maxLength: 40, required: true, nullable: false }, { id: "enterpriseId", type: "text", maxLength: 36, required: true, nullable: true },
       { id: "requesterUserId", type: "text", maxLength: 191, required: true, nullable: true },
       ...["actorEnterpriseId", "supplierEnterpriseId", "orderId"].map(id => ({ id, type: "text" as const, maxLength: 36, required: true, nullable: true })),
+      ...(value.kind === "project_plan" ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(value.kind === "waybill" || isHandoverKind(value.kind) ? [{ id: "operatorEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(isHandoverKind(value.kind) ? [{ id: "receiverEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: true }] : [])
     ] })) };
@@ -91,9 +94,11 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
   const value = CommunicationEvent.parse(input), definition = communicationEvents[value.type];
   if (value.record.kind !== definition.kind) throw new Error("通知类型与原业务对象不符");
   const plan = value.record.kind === "plan" || value.record.kind === "commission";
-  const container = isContainerKind(value.record.kind);
+  const container = isContainerKind(value.record.kind), project = value.record.kind === "project_plan";
   const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind);
-  if (!handover && value.receiverEnterpriseId !== undefined || (handover
+  if (!project && value.projectId !== undefined || !handover && value.receiverEnterpriseId !== undefined || (project
+    ? !value.projectId || !value.enterpriseId || value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined
+    : handover
     ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
       || (value.record.kind === "handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
     : container ? !value.enterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
@@ -111,6 +116,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
     rootEventId: id, causeEventId: null, depth: 0, payload: { recordId: value.record.id, revision: value.record.revision, state: value.record.state,
       enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId, actorEnterpriseId: value.actorEnterpriseId ?? null,
       supplierEnterpriseId: value.supplierEnterpriseId ?? null, orderId: value.orderId ?? null,
+      ...(project ? { projectId: value.projectId! } : {}),
       ...(waybill || handover ? { operatorEnterpriseId: value.operatorEnterpriseId! } : {}),
       ...(handover ? { receiverEnterpriseId: value.receiverEnterpriseId! } : {}) } };
 }

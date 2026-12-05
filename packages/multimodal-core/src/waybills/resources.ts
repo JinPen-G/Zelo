@@ -72,7 +72,7 @@ export class WaybillResources {
   async reserveCargoIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], evidence: string, operationId: string, bookingId: string | null) {
     await context.store.waybills.lockResources(tripTargets(trip).map(value => value.id));
     const resources = await this.checkTripIn(context, trip, true), existing = await context.store.waybills.capacities({ targetIds: tripTargets(trip).map(value => value.id) });
-    const task = await this.workflow.task(context, waybill.operatorEnterpriseId, waybill.commissionId, waybill.orderId), payload = task.order.payload;
+    const task = await this.workflow.basis(context, waybill, "reserve"), payload = task.order.payload;
     const booking = bookingId ? await this.workflow.get(context, "booking", bookingId) : null;
     const booked = booking ? existing.filter(value => value.bookingId === booking.id && value.state !== "released") : [];
     if (booking) {

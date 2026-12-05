@@ -13,6 +13,8 @@ import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
 import { createCommunicationHttpHandlers } from "./communications/http";
 import { createOrdersHttpHandlers } from "./orders/http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
+import { createProjectPlansHttpHandlers } from "./transport-plans/project-http";
+import { readProjectHandoverPreparation } from "./project-handover-sources";
 import { createWaybillsHttpHandlers } from "./waybills/http";
 import { createBookingsHttpHandlers } from "./waybills/booking-http";
 import { createHandoversHttpHandlers } from "./handovers/http";
@@ -349,6 +351,42 @@ export class MultimodalController {
   customerTemplateGenerate(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.orders.customerTemplateGenerate(who, params, body)); }
   @Get(HTTP.customerOrderReceipt.path) @Header("Cache-Control", "no-store")
   customerOrderReceipt(@Param() params: unknown) { return this.invoke(who => this.service.customerOrderReceipt(who, HTTP.customerOrderReceipt.params.parse(params).operationId)); }
+  @Get(HTTP.customerProject.path) @Header("Cache-Control", "no-store")
+  customerProject(@Param() params: unknown) { return this.invoke(who => this.orders.customerProject(who, params)); }
+  @Get(HTTP.customerProjectRoutes.path) @Header("Cache-Control", "no-store")
+  customerProjectRoutes(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.orders.customerProjectRoutes(who, params, query)); }
+  @Get(HTTP.customerProjectPrepare.path) @Header("Cache-Control", "no-store")
+  customerProjectPrepare(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.orders.customerProjectPrepare(who, params, query)); }
+  @Post(HTTP.customerProjectConfigure.path) @HttpCode(200)
+  customerProjectConfigure(@Body() body: unknown) { return this.invoke(who => this.orders.customerProjectConfigure(who, body)); }
+  @Post(HTTP.customerProjectCoordinator.path) @HttpCode(200)
+  customerProjectCoordinator(@Body() body: unknown) { return this.invoke(who => this.orders.customerProjectCoordinator(who, body)); }
+  @Get(HTTP.waybillsDirectTask.path) @Header("Cache-Control", "no-store")
+  waybillsDirectTask(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsDirectTask(who, params, query)); }
+  @Get(HTTP.projectHandoverPreparation.path) @Header("Cache-Control", "no-store")
+  projectHandoverPreparation(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => readProjectHandoverPreparation(this.service.handovers, who, params, query)); }
+  @Get(HTTP.handoversProjectReceiving.path) @Header("Cache-Control", "no-store")
+  handoversProjectReceiving(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.handovers.handoversProjectReceiving(who, params, query)); }
+  @Get(HTTP.projectPlansPage.path) @Header("Cache-Control", "no-store")
+  projectPlansPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansPage(who, params, query)); }
+  @Get(HTTP.projectPlansOverview.path) @Header("Cache-Control", "no-store")
+  projectPlansOverview(@Param() params: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansOverview(who, params)); }
+  @Get(HTTP.projectPlansGet.path) @Header("Cache-Control", "no-store")
+  projectPlansGet(@Param() params: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansGet(who, params)); }
+  @Get(HTTP.projectPlansLedger.path) @Header("Cache-Control", "no-store")
+  projectPlansLedger(@Param() params: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansLedger(who, params)); }
+  @Get(HTTP.projectPlansPrepare.path) @Header("Cache-Control", "no-store")
+  projectPlansPrepare(@Param() params: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansPrepare(who, params)); }
+  @Post(HTTP.projectPlansSave.path) @HttpCode(200)
+  projectPlansSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansSave(who, params, body)); }
+  @Post(HTTP.projectPlansConfirm.path) @HttpCode(200)
+  projectPlansConfirm(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansConfirm(who, params, body)); }
+  @Post(HTTP.projectPlansReceive.path) @HttpCode(200)
+  projectPlansReceive(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansReceive(who, params, body)); }
+  @Post(HTTP.projectPlansReserve.path) @HttpCode(200)
+  projectPlansReserve(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansReserve(who, params, body)); }
+  @Post(HTTP.projectPlansRelease.path) @HttpCode(200)
+  projectPlansRelease(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createProjectPlansHttpHandlers(this.service.transportPlans.projects).projectPlansRelease(who, params, body)); }
   private get plans() { return createTransportPlansHttpHandlers(this.service.transportPlans); }
   @Get(HTTP.plansPage.path) @Header("Cache-Control", "no-store")
   plansPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.plans.plansPage(who, params, query)); }

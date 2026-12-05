@@ -4,6 +4,7 @@ import { CargoLine, CargoMeasurement, PlanSegment } from "../transport-plans/con
 import { DemandAddress, DemandCargo } from "../orders/contracts";
 import { TransportCapacity, TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { BookingSchema, type Booking } from "./booking-contracts";
+import { ProjectExecutionReference, ProjectExecutionBasis } from "../transport-plans/project-execution-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime(), title = z.string().trim().min(1).max(160);
 const stamp = { id: Id, tenantId: PlatformId, enterpriseId: Id, revision: TransportRevision, createdBy: PlatformId, createdAt: At, updatedBy: PlatformId, updatedAt: At };
@@ -29,8 +30,8 @@ export const SaveTrip = TripSchema.pick({ number: true, assignment: true, from: 
 export const WaybillCargoLine = CargoLine.extend({ title, packaging: title, weightTonnes: TransportQuantity.nullable(), volumeM3: TransportQuantity.nullable(),
   pieces: z.number().int().min(0).max(1000000000).nullable(), containerIds: z.array(Id).max(100), containerType: z.string().trim().max(80).nullable() }).strict();
 export type WaybillCargoLine = z.infer<typeof WaybillCargoLine>;
-export const WaybillSchema = z.object({ ...stamp, operatorEnterpriseId: Id, orderId: Id, orderNumber: title, planId: Id, segmentId: Id, flowId: Id, commissionId: Id,
-  commissionVersion: TransportRevision, number: title, mode: TransportMode, state: z.enum(["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled", "deleted"]),
+const WaybillFields = z.object({ ...stamp, operatorEnterpriseId: Id, orderId: Id, orderNumber: title, planId: Id, segmentId: Id, flowId: Id,
+  number: title, mode: TransportMode, state: z.enum(["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled", "deleted"]),
   tripId: Id.nullable(), cargo: z.array(WaybillCargoLine).min(1).max(100), sender: DemandAddress, receiver: DemandAddress,
   airChargeableWeightKg: TransportQuantity.nullable(), chargeableWeightEvidence: TransportEvidence.nullable(),
   cargoReservationIds: z.array(Id).max(100), custodyPositionIds: z.array(Id).max(100), assignedAt: At.nullable(), acceptedBy: PlatformId.nullable(), acceptedAt: At.nullable(),
@@ -39,9 +40,16 @@ export const WaybillSchema = z.object({ ...stamp, operatorEnterpriseId: Id, orde
   occurrences: z.array(z.object({ action: z.enum(["load", "unload", "depart", "arrive"]), occurredAt: At, recordedAt: At,
     source: z.enum(["direct_record", "external_evidence"]), originalReference: title, evidence: TransportEvidence }).strict()).max(1000),
   evidence: TransportEvidence, externalConnection: z.literal("not_connected") }).strict();
+const projectDirect = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[0] }).strict(),
+  projectCommission = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[1] }).strict();
+export const CommissionWaybillSchema = WaybillFields.extend({ commissionId: Id, commissionVersion: TransportRevision, projectExecution: projectCommission.optional() }).strict();
+export const DirectContractWaybillSchema = WaybillFields.extend({ commissionId: z.null(), commissionVersion: z.null(), projectExecution: projectDirect }).strict();
+export const WaybillSchema = z.union([CommissionWaybillSchema, DirectContractWaybillSchema]);
 export type Waybill = z.infer<typeof WaybillSchema>;
-export const SaveWaybill = WaybillSchema.pick({ orderId: true, commissionId: true, flowId: true, number: true, cargo: true, sender: true, receiver: true,
+const SaveWaybillFields = WaybillFields.pick({ orderId: true, flowId: true, number: true, cargo: true, sender: true, receiver: true,
   airChargeableWeightKg: true, chargeableWeightEvidence: true, evidence: true }).extend({ operationId: Id, id: Id.optional(), expectedRevision: expected }).strict();
+export const SaveWaybill = z.union([SaveWaybillFields.extend({ commissionId: Id, projectExecution: projectCommission.optional() }).strict(),
+  SaveWaybillFields.extend({ commissionId: z.null(), projectExecution: projectDirect }).strict()]);
 export const CapacityUse = z.object({ target: TransportReference, unit: TransportCapacity.shape.unit, quantity: TransportQuantity }).strict();
 export type CapacityUse = z.infer<typeof CapacityUse>;
 export const CapacityReservationSchema = z.object({ ...stamp, state: z.enum(["reserved", "occupied", "released"]), tripId: Id.nullable(), waybillId: Id.nullable(), bookingId: Id.nullable(),
@@ -77,9 +85,15 @@ export type WaybillsQuery = z.infer<typeof WaybillsQuery>;
 export const WaybillsPage = z.object({ rows: z.array(WaybillRecordSchema), total: z.number().int().min(0) }).strict();
 export const WaybillTaskSchema = z.object({ tenantId: PlatformId, enterpriseId: Id, ownerEnterpriseId: Id, orderId: Id, orderNumber: title,
   commissionId: Id, commissionRevision: TransportRevision, commissionVersion: TransportRevision, planId: Id, segment: PlanSegment,
-  flows: z.array(z.object({ id: Id, title, cargo: z.array(CargoLine) }).strict()),
+  flows: z.array(z.object({ id: Id, title, cargo: z.array(CargoLine), projectExecution: ProjectExecutionReference.optional() }).strict()),
   cargo: z.array(DemandCargo.pick({ lineId: true, title: true, category: true, quantity: true, unit: true, dangerousGoods: true, coldChain: true, oversize: true, specialRequirements: true })),
   evidenceRequirements: TransportEvidence, responsibility: TransportEvidence }).strict();
+export const DirectContractTaskQuery = z.object({ planId: Id, segmentId: Id }).strict();
+export const DirectContractTaskSchema = WaybillTaskSchema.omit({ commissionId: true, commissionRevision: true, commissionVersion: true }).extend({
+  commissionId: z.null(), commissionRevision: z.null(), commissionVersion: z.null(),
+  flows: z.array(z.object({ id: Id, title, cargo: z.array(CargoLine), projectExecution: projectDirect }).strict()).min(1)
+}).strict();
+export const WaybillExecutionTaskSchema = z.union([WaybillTaskSchema, DirectContractTaskSchema]);
 export const WaybillTasksQuery = z.object({ side: z.enum(["owner", "supplier"]), offset: WaybillsQuery.shape.offset, limit: WaybillsQuery.shape.limit }).strict();
 export const WaybillTasksPage = z.object({ rows: z.array(WaybillTaskSchema), total: z.number().int().min(0) }).strict();
 export const WaybillCargoOptions = z.object({ waybillId: Id, revision: TransportRevision, rows: z.array(z.object({ positionId: Id, revision: TransportRevision,
