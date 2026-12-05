@@ -8,3 +8,4 @@ export { BusinessRecordPage } from "./BusinessRecordPage";
 export { BusinessDefinitionPage } from "./BusinessDefinitionPage";
 export { BusinessTransferPage } from "./BusinessTransferPage";
 export { BusinessDiscussion } from "./BusinessDiscussion";
+export { BusinessMentionsPage } from "./BusinessMentionsPage";

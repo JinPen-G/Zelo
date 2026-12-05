@@ -41,47 +41,33 @@ export class TenantIntegrationConnectivityService {
   ): Promise<TenantIntegrationTestResult> {
     const config = await this.integrations.testConfig(capability, provider, user);
     const checkedAt = new Date();
-    if (config.missingFields.length > 0) {
-      const message = `配置不完整，请补齐：${config.missingFields.join("、")}`;
-      await this.integrations.recordTestResult({
-        tenantId: config.tenantId,
-        configId: config.id,
-        revision: config.revision,
-        status: "failed",
-        mode: "configuration",
-        checkedAt,
-        error: message
-      });
-      return {
-        capability,
-        provider,
-        ok: false,
-        mode: "configuration",
-        message,
-        checkedAt: checkedAt.toISOString(),
-        missingFields: config.missingFields
-      };
-    }
-    if (config.configurationError) {
-      await this.integrations.recordTestResult({
-        tenantId: config.tenantId,
-        configId: config.id,
-        revision: config.revision,
-        status: "failed",
-        mode: "configuration",
-        checkedAt,
-        error: config.configurationError
-      });
-      return {
-        capability,
-        provider,
-        ok: false,
-        mode: "configuration",
-        message: config.configurationError,
-        checkedAt: checkedAt.toISOString(),
-        missingFields: []
-      };
-    }
+    const complete = async (result: Pick<TenantIntegrationTestResult, "ok" | "mode" | "message" | "missingFields">,
+      startedAt?: Date): Promise<TenantIntegrationTestResult> => {
+      let recorded: boolean;
+      try {
+        recorded = await this.integrations.recordTestResult({
+          tenantId: config.tenantId,
+          configId: config.id,
+          revision: config.revision,
+          status: result.ok ? "passed" : "failed",
+          mode: result.mode,
+          checkedAt,
+          startedAt,
+          error: result.ok ? undefined : result.message
+        });
+      } catch {
+        // 落账失败不是供应商失败；可能已提交，不能再写一个相反结论或重跑探针。
+        throw new ServiceUnavailableException("无法确认连接检查结果，请刷新配置核对。");
+      }
+      return recorded
+        ? { capability, provider, ...result, checkedAt: checkedAt.toISOString() }
+        : { capability, provider, ok: false, mode: result.mode, checkedAt: checkedAt.toISOString(), missingFields: [],
+          message: "配置或检查记录已在测试期间变更，未采用旧测试结果，请刷新配置核对。" };
+    };
+    if (config.missingFields.length > 0) return complete({ ok: false, mode: "configuration",
+      message: `配置不完整，请补齐：${config.missingFields.join("、")}`, missingFields: config.missingFields });
+    if (config.configurationError) return complete({ ok: false, mode: "configuration",
+      message: config.configurationError, missingFields: [] });
     if (capability === "payment" && !this.payment) throw new ServiceUnavailableException("当前宿主未装配支付连接探针");
     if (capability === "email" && !this.email) throw new ServiceUnavailableException("当前宿主未装配邮箱连接探针");
     const claimed = await this.integrations.claimLiveTest({
@@ -95,6 +81,7 @@ export class TenantIntegrationConnectivityService {
       throw new ConflictException("配置已变化或连接测试刚刚执行过，请刷新配置并在 30 秒后再试");
     }
 
+    let result: Pick<TenantIntegrationTestResult, "ok" | "message">;
     try {
       const message = capability === "payment"
         ? await this.payment!.testConnection(config)
@@ -103,41 +90,10 @@ export class TenantIntegrationConnectivityService {
           : capability === "email"
             ? await this.email!.testConnection(config)
             : await this.fileStorage.testConnection(config);
-      const recorded = await this.integrations.recordTestResult({
-        tenantId: config.tenantId,
-        configId: config.id,
-        revision: config.revision,
-        status: "passed",
-        mode: "live",
-        checkedAt,
-        startedAt: checkedAt,
-        error: undefined
-      });
-      if (!recorded) {
-        return {
-          capability,
-          provider,
-          ok: false,
-          mode: "live",
-          message: "配置已在测试期间变更，未采用旧测试结果，请重新测试。",
-          checkedAt: checkedAt.toISOString(),
-          missingFields: []
-        };
-      }
-      return { capability, provider, ok: true, mode: "live", message, checkedAt: checkedAt.toISOString(), missingFields: [] };
+      result = { ok: true, message };
     } catch (error) {
-      const message = safeFailureMessage(error);
-      await this.integrations.recordTestResult({
-        tenantId: config.tenantId,
-        configId: config.id,
-        revision: config.revision,
-        status: "failed",
-        mode: "live",
-        checkedAt,
-        startedAt: checkedAt,
-        error: message
-      });
-      return { capability, provider, ok: false, mode: "live", message, checkedAt: checkedAt.toISOString(), missingFields: [] };
+      result = { ok: false, message: safeFailureMessage(error) };
     }
+    return complete({ ...result, mode: "live", missingFields: [] }, checkedAt);
   }
 }

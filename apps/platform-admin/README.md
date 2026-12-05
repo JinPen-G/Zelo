@@ -17,9 +17,11 @@
 
 ## 工作台与平台通知
 
+当前同源公共API默认登记本人通知读取与处理。后台显式选装 `PersonalInboxPage`，租户成员从“我的工作 → 我的通知”进入 `/work/notifications`，按收件箱／未读／已归档分页查看本人已送达且仍有权读取的通知，并标已读／未读、归档或恢复；不要求自动化管理权限。处理状态存服务端，修订冲突重读后办理；失应答保留原操作号，只核对或停止同一未执行操作，不自动重发。原管理自动化、Core消息来源和铃铛保持各自权限。新版页面须配套本版API与公共数据 `0.1.15`，不能只替换Web页；详见[正式合同与恢复边界](../../packages/platform-server/src/modules/automation/README.md#普通成员读取本人通知)。源码和原CI通过不代表新通知实际送达、状态并发或浏览器全链已经验证。
+
 默认公共 App 同时登记原[自动化页面](../../packages/platform-admin/src/features/automation/README.md)，匹配公共 API 已装配的同一模块。具有 `system:integration:manage` 的已验证租户成员可从 `/work` 的“通知与审批”进入“平台 · 我的自动化通知”，读取原本人 inbox，再沿原执行详情核对来源。入口不依赖 Core 或 AI；普通成员、SaaS 和撤权会话不获得自动化管理权限。规则编辑、发布和推进仍是原独立明确操作，打开页面不会启动 worker 或派发任务。
 
-未开通 Core 的成员仍从“常用与最近”访问本人资料、外观和安全设置，工作来源显示真实未接入状态。页头铃铛未供给通知时显示“尚未接入通知来源”，不等同原自动化 inbox 为空，也不制造第二份消息账。
+未开通 Core 的成员仍从“常用与最近”访问本人资料、外观和安全设置，工作来源显示真实未接入状态。默认公共 App 已装配本人通知页，页头原铃铛直接打开该页，读取与已读／归档／恢复均沿同一服务。存在 Core 自有通知来源时保留原弹层并附“我的通知”入口；没有装配任何来源时才显示“尚未接入通知来源”。铃铛不虚构个人未读总数，也不制造第二份消息账。
 
 ## 选装公共 AI 管理
 
@@ -42,6 +44,7 @@
 - “寄件中心”和“客服中心”位于 `/settings/dispatch` 与 `/settings/support`，读取当前租户的原投递记录和邮件；客服同步等待原请求，未确认结果不自动重做。[公共消息页面](../../packages/platform-admin/src/features/messaging/README.md)
 - “组织管理”位于 `/settings/organizations`，复用原组织列表、筛选、编辑和状态操作；受权只读与全租户维护分别开放。[公共组织页面](../../packages/platform-admin/src/features/platform-settings/README.md)
 - “安全基线”沿原 `/platform/system` 提供原登录限流、密码策略、脱敏和二次确认配置，读取与 SaaS 保存分别授权，保存失败保留草稿并明确重读核对。个人改密使用上方“账号安全”。[同源页面与请求](../../packages/platform-admin/src/features/platform-settings/index.ts)
+- “平台运维”沿 `/platform/operations` 显示原诊断接口的六层状态、各自观察时间、有界脱敏样本及有效运行配置，另保留安全基线页签。此宿主与公共 API 配套启用 `platformDiagnostics`；仅当前具有 `system:params:manage` 的 SaaS 维护者可读。手动刷新失败隐藏旧快照，进程可用不代表业务成功，未观察数量不填零。[诊断接入与边界](../../packages/platform-admin/src/features/platform-settings/README.md)
 - “平台工具”位于 `/platform/tools`，字典与编号分别按当前权限显示，复用同一公共页签、表单及取号结果。零 Core 租户可从空列表创建第一组字典或编号规则；编号保存保留服务端最新流水。[页面与请求](../../packages/platform-admin/src/features/platform-tools/README.md)
 
 ## 本地使用

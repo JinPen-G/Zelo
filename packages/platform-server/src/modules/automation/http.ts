@@ -2,9 +2,11 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Inject, Module, Param, Post, Put, Query,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import { AUTOMATION_REQUEST_SCHEMAS, AutomationRuleIdSchema, AutomationExecutionIdSchema, AutomationRuleDisabledSchema,
-  automationOpenApiSchema } from "@rental-os/core-contracts/automation/http";
-import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION } from "@rental-os/platform-contracts/automation";
+  automationOpenApiSchema, PersonalInboxPageSchema, PersonalInboxQuerySchema, PersonalInboxStatePageSchema,
+  PersonalInboxCommandSchema, PersonalInboxReceiptSchema, PersonalInboxResultSchema, PersonalInboxOperationIdSchema } from "@rental-os/core-contracts/automation/http";
+import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION, PLATFORM_PERSONAL_INBOX_PATH } from "@rental-os/platform-contracts/automation";
 import { AutomationEventEnvelopeSchema } from "@rental-os/core-contracts/platform-events";
+import { AutomationRuleSuggestionSchema } from "@rental-os/core-contracts/automation";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
@@ -16,6 +18,7 @@ export interface PlatformAutomationHttpApplication {
   controls: Pick<PlatformAutomationRuntime["controls"], "state" | "pause" | "advance" | "resume" | "reprocess" | "readReprocess" | "prune">;
   observations: Pick<PlatformAutomationRuntime["observations"], "events" | "executions" | "inbox">;
   catalog: PlatformAutomationRuntime["catalog"];
+  personalInbox: Pick<PlatformAutomationRuntime["personalInbox"], "read" | "query" | "command" | "result">;
 }
 
 export const PLATFORM_AUTOMATION = Symbol("platform.automation.runtime");
@@ -79,17 +82,36 @@ export class AutomationController {
 @Module({})
 export class PlatformAutomationModule {
   static register<Tx extends AutomationIdentityTransaction>(options: { imports?: ModuleMetadata["imports"]; provider: FactoryProvider<PlatformAutomationRuntime<Tx>> }): DynamicModule {
-    return { module: PlatformAutomationModule, imports: options.imports, controllers: [AutomationController], providers: [
+    return { module: PlatformAutomationModule, imports: options.imports, controllers: [AutomationController, PersonalInboxController], providers: [
       { ...options.provider, provide: PLATFORM_AUTOMATION },
       { provide: "platform.automation.worker", inject: [PLATFORM_AUTOMATION], useFactory: (runtime: PlatformAutomationRuntime<Tx>) => runtime.worker }
     ], exports: [PLATFORM_AUTOMATION] };
   }
 }
 
+@Controller(PLATFORM_PERSONAL_INBOX_PATH)
+export class PersonalInboxController {
+  constructor(@Inject(PLATFORM_AUTOMATION) private readonly application: PlatformAutomationHttpApplication) {}
+  @Get() read(@Query() query: unknown) { return this.application.personalInbox.read(body("InboxQuery", query).cursor); }
+  @Post("query") query(@Body() input: unknown) { return this.application.personalInbox.query(parse(PersonalInboxQuerySchema, input)); }
+  @Post("state") change(@Body() input: unknown) { return this.application.personalInbox.command(parse(PersonalInboxCommandSchema, input)); }
+  @Post("stop") stop(@Body() input: unknown) { return this.application.personalInbox.command(parse(PersonalInboxCommandSchema, input), true); }
+  @Get("operations/:id") result(@Param("id") id: string, @Query() query: unknown) {
+    body("Empty", query); return this.application.personalInbox.result(parse(PersonalInboxOperationIdSchema, id));
+  }
+}
+
+const PERSONAL_INBOX_OPERATIONS = [
+  { method: "POST", path: "/query", id: "queryPersonalNotifications", summary: "按本人处理状态读取当前受权通知", request: PersonalInboxQuerySchema, response: PersonalInboxStatePageSchema },
+  { method: "POST", path: "/state", id: "changePersonalNotificationState", summary: "按原修订标记已读未读或归档恢复", request: PersonalInboxCommandSchema, response: PersonalInboxReceiptSchema },
+  { method: "POST", path: "/stop", id: "stopPersonalNotificationOperation", summary: "核对原结果并停止同一尚未提交操作，已提交结果保持", request: PersonalInboxCommandSchema, response: PersonalInboxReceiptSchema },
+  { method: "GET", path: "/operations/:id", id: "readPersonalNotificationResult", summary: "只读本人原操作元数据，未观察到不代表可重做", response: PersonalInboxResultSchema }
+] as const;
+
 type Operation = { method: "GET" | "POST" | "PUT"; path: string; id: string; request?: keyof typeof AUTOMATION_REQUEST_SCHEMAS;
   query?: keyof typeof AUTOMATION_REQUEST_SCHEMAS; summary: string };
 export const AUTOMATION_HTTP_OPERATIONS: readonly Operation[] = [
-  { method: "GET", path: "/catalog", id: "catalog", summary: "读取已登记事件/动作目录" },
+  { method: "GET", path: "/catalog", id: "catalog", summary: "读取当前获权事件、动作与配置建议目录" },
   { method: "GET", path: "/state", id: "state", summary: "读取当前worker及停派发状态" },
   { method: "GET", path: "/rules", id: "rules", query: "RulesQuery", summary: "分页读取规则元数据" },
   { method: "GET", path: "/rules/:id", id: "readRule", summary: "读取当前受权规则草稿" },
@@ -117,8 +139,17 @@ function policy(method: string, path: string) {
     && new RegExp(`^${PLATFORM_AUTOMATION_PATH}${operation.path.replace(":id", "[^/]+")}$`, "u").test(path));
 }
 export function withPlatformAutomationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  return { registered: (method, path, audience) => Boolean(policy(method, path)) || previous.registered(method, path, audience),
+  const personal = (method: string, path: string) => method === "GET" && path === PLATFORM_PERSONAL_INBOX_PATH
+    || PERSONAL_INBOX_OPERATIONS.some(operation => operation.method === method
+      && new RegExp(`^${PLATFORM_PERSONAL_INBOX_PATH}${operation.path.replace(":id", "[^/]+")}$`, "u").test(path));
+  return { registered: (method, path, audience) => personal(method, path) || Boolean(policy(method, path)) || previous.registered(method, path, audience),
     async authorize(method, path) {
+      if (personal(method, path)) {
+        const identity = getRequestIdentity();
+        if (!identity || identity.audience !== "operator" || identity.isSaasAdmin || !identity.tenantId || !identity.userId || !identity.accessSession)
+          throw new ForbiddenException("需要当前租户成员原会话");
+        return;
+      }
       if (!policy(method, path)) return previous.authorize(method, path);
       const identity = getRequestIdentity();
       if (!identity || identity.audience !== "operator" || identity.isSaasAdmin
@@ -132,6 +163,8 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
   result.components.schemas["Automation.RuleDisabled"] = automationOpenApiSchema(AutomationRuleDisabledSchema);
   if (result.components.schemas["Automation.EventEnvelope"]) throw new Error("automation_openapi_schema_conflict");
   result.components.schemas["Automation.EventEnvelope"] = automationOpenApiSchema(AutomationEventEnvelopeSchema);
+  if (result.components.schemas["Automation.RuleSuggestion"]) throw new Error("automation_openapi_schema_conflict");
+  result.components.schemas["Automation.RuleSuggestion"] = automationOpenApiSchema(AutomationRuleSuggestionSchema);
   for (const [name, schema] of Object.entries(AUTOMATION_REQUEST_SCHEMAS)) {
     const key = `Automation.${name}`;
     if (result.components.schemas[key]) throw new Error("automation_openapi_schema_conflict");
@@ -150,10 +183,49 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
       ...(operation.request ? { requestBody: { required: true, content: { "application/json": {
         schema: { $ref: `#/components/schemas/Automation.${operation.request}` } } } } } : {}),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封。列表只含当前受权元数据，执行详情保持原动作键和原结果引用。",
+        ...(operation.id === "catalog" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
+          properties: { data: { type: "object", properties: { suggestions: { type: "array", maxItems: 12,
+            description: "受信宿主静态登记并按当前权限筛选；旧宿主可省略。选择仅填草稿，不保存或发布。",
+            items: { $ref: "#/components/schemas/Automation.RuleSuggestion" } } } }, requestId: { type: "string", format: "uuid" } } } } } } : {}),
         ...(operation.id === "disable" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
-          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
+          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}),
+        ...(operation.id === "execution" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
+          properties: { data: { type: "object", required: ["delegateUserId"], properties: {
+            delegateUserId: { type: "string", description: "原执行绑定的不可变发布版委托账号，不取当前草稿、当前发布版或查看者。旧宿主可能省略此字段。" }
+          } }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
         "400": { description: "合同或计划输入无效" }, "401": { description: "原会话无效" },
         "403": { description: "当前权限、Core或对象不可用" }, "409": { description: "修订/摘要冲突或原动作待核" } } };
+  }
+  const personalPath = `/api${PLATFORM_PERSONAL_INBOX_PATH}`;
+  result.paths[personalPath] ??= {};
+  if (result.paths[personalPath].get) throw new Error("personal_inbox_openapi_path_conflict");
+  const inboxQuery = automationOpenApiSchema(AUTOMATION_REQUEST_SCHEMAS.InboxQuery);
+  result.paths[personalPath].get = { operationId: "readPersonalNotifications", summary: "读取本人已送达且当前仍有权查看的站内通知",
+    tags: ["Notifications"], security: [{ bearerAuth: [] }], "x-audience": "operator", "x-permissions": [],
+    "x-authorization": "当前租户原会话、本人收件人及原业务对象／字段读权；不授予自动化管理权限",
+    parameters: [{ name: "cursor", in: "query", required: false, schema: (inboxQuery.properties as Record<string, unknown>).cursor }],
+    responses: { "200": { description: "原data/requestId信封；最多50条本人消息，空页可以带后续游标，无全量计数。",
+      content: { "application/json": { schema: { type: "object", required: ["data", "requestId"], properties: {
+        requestId: { type: "string", format: "uuid" }, data: automationOpenApiSchema(PersonalInboxPageSchema)
+      } } } } }, "400": { description: "输入不符合正式查询合同" }, "401": { description: "原会话无效" },
+      "403": { description: "当前租户成员身份不可用" }, "500": { description: "原来源读取失败，不能作为无消息处理" } } };
+  for (const operation of PERSONAL_INBOX_OPERATIONS) {
+    const path = `/api${PLATFORM_PERSONAL_INBOX_PATH}${operation.path.replace(":id", "{id}")}`, method = operation.method.toLowerCase();
+    result.paths[path] ??= {};
+    if (result.paths[path][method]) throw new Error("personal_inbox_openapi_path_conflict");
+    result.paths[path][method] = { operationId: operation.id, summary: operation.summary, tags: ["Notifications"],
+      security: [{ bearerAuth: [] }], "x-audience": "operator", "x-permissions": [],
+      "x-authorization": "当前租户本人会话；通知正文及新状态变更复核源业务ACL；原结果和停止只返回本人操作元数据",
+      parameters: operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
+        schema: automationOpenApiSchema(PersonalInboxOperationIdSchema) }] : [],
+      ...("request" in operation ? { requestBody: { required: true, content: { "application/json": {
+        schema: automationOpenApiSchema(operation.request) } } } } : {}),
+      responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原data/requestId信封，处理回执不代表通知当前状态",
+        content: { "application/json": { schema: { type: "object", required: ["data", "requestId"], properties: {
+          requestId: { type: "string", format: "uuid" }, data: automationOpenApiSchema(operation.response) } } } } },
+        "400": { description: "输入不符合正式合同" }, "401": { description: "原会话失效" },
+        "403": { description: "当前成员或源对象不可用" }, "404": { description: "当前通知不存在或不属于本人" },
+        "409": { description: "同一原操作号的输入不同" }, "500": { description: "依赖失败，结果不确定时核对原操作" } } };
   }
   return result;
 }

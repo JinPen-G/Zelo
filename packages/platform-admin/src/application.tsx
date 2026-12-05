@@ -39,6 +39,7 @@ import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, 
 
 const clientAuthorizationPath = "/settings/client-authorization";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
+import { PERSONAL_INBOX_PAGE_PATH, canReadPersonalInbox } from "./features/notifications/personal-inbox";
 import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations, createExternalIntegrationsApi } from "./features/external-integrations/client";
 import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
 import { COMMERCE_TENANT_PATH, COMMERCE_OPERATOR_PATH, COMMERCE_ONBOARDING_PATH, canReadCommerce } from "./features/commerce/client";
@@ -55,6 +56,9 @@ type ApplicationOptions = PlatformAdminApplicationOptions & PlatformAutomationPa
 
 function applicationPublicSections(options: ApplicationOptions, user: AuthUser, showOverview: boolean) {
   const sections = publicAdminNavigation(user, showOverview, Boolean(options.platformAiPage), options.saasPages, Boolean(options.tenantAiPage));
+  if (options.personalInboxPage && canReadPersonalInbox(user)) sections.find(section => section.key === "my-work")?.routes.push({
+    path: PERSONAL_INBOX_PAGE_PATH, label: "我的通知", icon: <AnimatedIcon name="messages" />
+  });
   if (options.clientAuthorizationPage && canManagePublicResource(user, "tenant", "system:params:manage")) {
     let group = sections.find(section => section.key === "account-access");
     if (!group) {
@@ -133,6 +137,7 @@ function ProtectedLayout() {
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
   return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={session.signOut}
     coreWorkspaces={coreWorkspaces}
+    personalInboxAvailable={Boolean(options.personalInboxPage)}
     agentAvailable={Boolean(options.agentPage)}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
     <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
@@ -252,6 +257,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
   const PlatformAiPage = options.platformAiPage;
   const TenantAiPage = options.tenantAiPage;
   const AutomationPage = options.automationPage;
+  const PersonalInboxPage = options.personalInboxPage;
   const ExternalIntegrationsPage = options.externalIntegrationsPage, EnterpriseAccountPage = options.enterpriseAccountPage;
   const FederationSettingsPage = options.federationSettingsPage;
   const CollaborationPage = options.collaborationPage;
@@ -269,6 +275,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage /> },
     { path: "/settings/security", element: <AccountSecurity /> },
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
+    ...(PersonalInboxPage ? [{ path: PERSONAL_INBOX_PAGE_PATH, element: <PersonalInboxPage /> }] : []),
     ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),
     ...(EnterpriseAccountPage ? [{ path: "/settings/enterprise-login", element: <EnterpriseAccountPage /> }] : []),
     ...(FederationSettingsPage ? [{ path: "/settings/social-login", element: <FederationSettingsPage /> }] : []),
@@ -288,7 +295,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     { path: "/tenant/support", element: <CustomerSupportPage /> },
     { path: PLATFORM_SETTINGS_ROUTES.organizations.path, element: <OrganizationsPage /> },
     { path: PLATFORM_SETTINGS_ROUTES.security.path, element: <SaasPage permission="system:params:manage"><PlatformSystemPage platformAiAvailable={Boolean(PlatformAiPage)} /></SaasPage> },
-    { path: "/platform/operations", element: <SaasPage permission="system:params:manage"><PlatformOperationsPage /></SaasPage> },
+    { path: "/platform/operations", element: <SaasPage permission="system:params:manage"><PlatformOperationsPage diagnosticsEnabled={options.platformDiagnostics === true} /></SaasPage> },
     { path: "/platform/users", element: <SaasPage permission="system:user:manage"><PlatformPage /></SaasPage> },
     { path: "/platform/demo-requests", element: <SaasPage permission="system:demo-request:view"><DemoRequestsPage /></SaasPage> },
     { path: "/platform/official-calendars", element: <SaasPage permission="system:calendar-source:manage"><OfficialCalendarSourcePage /></SaasPage> },
@@ -372,14 +379,19 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     } catch { return null; }
   };
   const publicAccess = {
-    canAccess: (route: { path: string }) => commerceLocation(route.path) !== null || automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
+    canAccess: (route: { path: string }) => personalInboxLocation(route.path) !== null || commerceLocation(route.path) !== null || automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
       ? canClientAuthorization() : navigation.canAccess(route)),
-    resolve: (href: string) => commerceLocation(href) ?? automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
+    resolve: (href: string) => personalInboxLocation(href) ?? commerceLocation(href) ?? automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.resolve(href)),
-    originalPath: (pathname: string) => commerceLocation(pathname) !== null ? pathname.startsWith(COMMERCE_OPERATOR_PATH) ? COMMERCE_OPERATOR_PATH : COMMERCE_TENANT_PATH
+    originalPath: (pathname: string) => personalInboxLocation(pathname) ?? (commerceLocation(pathname) !== null ? pathname.startsWith(COMMERCE_OPERATOR_PATH) ? COMMERCE_OPERATOR_PATH : COMMERCE_TENANT_PATH
       : automationLocation(pathname) !== null ? AUTOMATION_PAGE_PATH : agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
-      ? clientAuthorizationPath : navigation.originalPath(pathname),
+      ? clientAuthorizationPath : navigation.originalPath(pathname)),
   };
+  function personalInboxLocation(href: string) {
+    const state = session.getSnapshot();
+    return PersonalInboxPage && href === PERSONAL_INBOX_PAGE_PATH && state.sessionVerified && canReadPersonalInbox(state.user)
+      ? PERSONAL_INBOX_PAGE_PATH : null;
+  }
   function commerceLocation(href: string) {
     const state = session.getSnapshot();
     if (!commerce || !state.sessionVerified || !href.startsWith("/") || href.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(href)) return null;

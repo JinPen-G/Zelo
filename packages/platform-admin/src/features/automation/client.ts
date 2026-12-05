@@ -6,6 +6,7 @@ import type { PlatformEventSummary } from "@rental-os/platform-contracts/events"
 import type { RegisteredAutomationEvent } from "@rental-os/core-contracts/platform-events";
 import type { AutomationRuleDefinition, AutomationSchedule, RegisteredCoreAutomationAction } from "@rental-os/core-contracts/automation";
 import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
+import { AutomationRuleSuggestionSchema, type AutomationRuleSuggestion } from "@rental-os/core-contracts/automation";
 import { useMemo } from "react";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
 
@@ -14,6 +15,7 @@ export type Rule = AutomationRuleSummary<AutomationRuleDefinition>;
 export type RuleRow = Pick<Rule, "id" | "name" | "revision" | "enabled" | "publishedVersion" | "updatedAt">;
 export type ExecutionRow = Pick<AutomationExecutionSummary, "id" | "ruleId" | "ruleVersion" | "state" | "reason" | "attempt" | "maxAttempts" | "createdAt">;
 export interface AutomationCatalog { events: RegisteredAutomationEvent[]; actions: RegisteredCoreAutomationAction[];
+  suggestions?: AutomationRuleSuggestion[];
   notification: { channel: "IN_APP"; recipient: "delegate" }; worker: "disabled" | "stopped" | "running" }
 export interface AutomationState { worker: AutomationCatalog["worker"]; paused: boolean;
   policy: { tenantRules: number; tenantBacklog: number; tenantConcurrency: number; eventReplayDays: number; retentionDays: number } }
@@ -28,7 +30,10 @@ export function createAutomationApi(request: AdminRuntime["request"]) {
   const write = <T>(path: string, data: unknown, method: "post" | "put" = "post") =>
     request<T>(PLATFORM_AUTOMATION_PATH + path, { method, data, retryAuthentication: false });
   return {
-    catalog: (signal?: AbortSignal) => read<AutomationCatalog>("/catalog", undefined, signal),
+    catalog: async (signal?: AbortSignal) => {
+      const result = await read<AutomationCatalog>("/catalog", undefined, signal);
+      return { ...result, suggestions: AutomationRuleSuggestionSchema.array().max(12).parse(result.suggestions ?? []) };
+    },
     state: (signal?: AbortSignal) => read<AutomationState>("/state", undefined, signal),
     rules: (cursor?: string, signal?: AbortSignal) => read<Page<RuleRow>>("/rules", { cursor }, signal),
     rule: (id: string, signal?: AbortSignal) => read<Rule>(`/rules/${encodeURIComponent(id)}`, undefined, signal),

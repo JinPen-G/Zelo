@@ -179,6 +179,9 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
           if (required) { retained = true; break; }
         }
         if (retained) { retainedExecutions++; continue; }
+        await transaction.$executeRaw`DELETE s FROM personal_notification_states s JOIN NotificationSendLog n
+          ON n.tenantId=s.tenantId AND n.id=s.notificationId WHERE n.tenantId=${user.tenantId}
+          AND n.businessId=${job.id} AND n.templateCode='automation-in-app-1'`;
         await transaction.$executeRaw`DELETE FROM NotificationSendLog WHERE tenantId=${user.tenantId}
           AND businessId=${job.id} AND templateCode='automation-in-app-1'`;
         deletedExecutions += await transaction.$executeRaw`DELETE FROM automation_executions WHERE tenantId=${user.tenantId} AND id=${job.id}`;
