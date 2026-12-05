@@ -2,14 +2,14 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { z } from "zod";
 import { BusinessComponentsError, BusinessIdSchema } from "@rental-os/core-contracts/business-components";
-import { businessCommentInput } from "@rental-os/core-contracts/business-components-http";
+import { businessCommentInput, BusinessMentionPageInputSchema } from "@rental-os/core-contracts/business-components-http";
 import type { FileStorageApplicationTransaction } from "../files/file-storage.application-store";
 import type { FileStorageAuthority, FileAssetAuthorityContext } from "../files/file-storage-authority";
 import type { FileStorageOwner } from "../files/file-storage.store";
 import type { FileStorageApplication } from "../files/file-storage.application";
 import type { BusinessComponentsService } from "./service";
 import { businessDigest } from "./service";
-import type { BusinessNotificationPort, BusinessTransaction } from "./ports";
+import type { BusinessMentionReference, BusinessNotificationPort, BusinessTransaction } from "./ports";
 
 export interface BusinessComment { objectId: string; authorId: string; operationId: string; text: string; mentions: string[]; deleted: boolean }
 export interface BusinessAttachment { objectId: string; fileAssetId: string; name: string; mimeType: string; size: number; state: "bound" | "unbound" }
@@ -27,22 +27,37 @@ export class BusinessDiscussionService<Tx extends FileStorageApplicationTransact
       if (!this.notifications || !this.business.port.canMention) throw new BusinessComponentsError("unavailable", "当前宿主未接入站内提及");
       const references = await this.notifications.references(context.native, { tenantId: context.access.tenantId,
         coreId: this.business.object.coreId, objectType: this.business.object.id, recipientId: context.access.userId });
-      const result = [];
-      for (const reference of references) {
-        try {
-          await this.business.port.get(context.native, context.access, reference.objectId);
-          const comment = await context.store.get<BusinessComment>("comment", reference.commentId);
-          if (!comment || comment.value.deleted || comment.value.objectId !== reference.objectId || comment.revision !== reference.revision
-            || !comment.value.mentions.includes(context.access.userId)
-            || !await this.business.port.canMention(context.native, context.access, reference.objectId, context.access.userId)) continue;
-          result.push({ ...reference, text: comment.value.text, updatedAt: comment.updatedAt });
-        } catch (error) {
-          if (error instanceof BusinessComponentsError && ["denied", "not_found"].includes(error.code)) continue;
-          throw error;
-        }
-      }
-      return result;
+      return this.currentMentions(context, references);
     });
+  }
+  mentionPage(principal: CorePrincipal, input: unknown) {
+    const parsed = BusinessMentionPageInputSchema.parse(input);
+    return this.business.run(principal, async context => {
+      if (!this.notifications?.referencePage || !this.business.port.canMention)
+        throw new BusinessComponentsError("unavailable", "当前宿主未接入提及分页，请由维护者更新同版参加者");
+      const page = await this.notifications.referencePage(context.native, { tenantId: context.access.tenantId,
+        coreId: this.business.object.coreId, objectType: this.business.object.id, recipientId: context.access.userId, ...parsed });
+      return { items: await this.currentMentions(context, page.items), nextCursor: page.nextCursor };
+    });
+  }
+  private async currentMentions(context: BusinessTransaction<Tx>, references: BusinessMentionReference[]) {
+    if (!this.business.port.canMention) throw new BusinessComponentsError("unavailable", "当前宿主未接入站内提及");
+    const result = [];
+    for (const reference of references) {
+      if (reference.recipientId !== context.access.userId) continue;
+      try {
+        await this.business.port.get(context.native, context.access, reference.objectId);
+        const comment = await context.store.get<BusinessComment>("comment", reference.commentId);
+        if (!comment || comment.value.deleted || comment.value.objectId !== reference.objectId || comment.revision !== reference.revision
+          || !comment.value.mentions.includes(context.access.userId)
+          || !await this.business.port.canMention(context.native, context.access, reference.objectId, context.access.userId)) continue;
+        result.push({ ...reference, text: comment.value.text, updatedAt: comment.updatedAt });
+      } catch (error) {
+        if (error instanceof BusinessComponentsError && ["denied", "not_found"].includes(error.code)) continue;
+        throw error;
+      }
+    }
+    return result;
   }
   saveComment(principal: CorePrincipal, input: unknown) {
     const parsed = businessCommentInput(this.business.object).parse(input);
