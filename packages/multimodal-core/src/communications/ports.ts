@@ -15,6 +15,7 @@ export interface InboxRecord {
   receivedAt: string; readAt: string | null; archivedAt: string | null; clearedAt: string | null;
 }
 export interface CommunicationRepository {
+  newsRecipients(categoryId: string): Promise<Array<{ userId: string; audience: CommunicationAudience }>>;
   support(id: string): Promise<SupportCase | undefined>;
   supportVersion(id: string, revision: number): Promise<SupportCase | undefined>;
   supportCandidates(query: SupportQuery): Promise<SupportCase[]>;

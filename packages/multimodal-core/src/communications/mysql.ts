@@ -74,6 +74,15 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
         VALUES (${this.tenantId},${entry.id},${value.id},${value.revision},${JSON.stringify(entry)})`;
     }
   }
+  async newsRecipients(categoryId: string) {
+    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: CommunicationAudience; body: unknown }>>`SELECT user_id AS userId,audience,body FROM multimodal_message_subscriptions
+      WHERE tenant_id=${this.tenantId} AND topic='news' AND JSON_EXTRACT(body,'$.enabled')=TRUE
+      AND (JSON_EXTRACT(body,'$.categoryIds') IS NULL OR JSON_TYPE(JSON_EXTRACT(body,'$.categoryIds'))='NULL'
+        OR JSON_CONTAINS(JSON_EXTRACT(body,'$.categoryIds'),JSON_QUOTE(${categoryId}))) ORDER BY user_id,audience LIMIT 501`;
+    if (rows.length > 500) throw new MultimodalError("state_conflict", "新闻订阅超过原单次投递上限，需由原作业分批办理");
+    return rows.filter(row => { const value = MessageSubscription.parse(row.body); return value.topic === "news" && value.enabled && value.channels.includes("in_app")
+      && (value.categoryIds == null || value.categoryIds.includes(categoryId)); }).map(({ userId, audience }) => ({ userId, audience }));
+  }
   async subscriptions(userId: string, audience: CommunicationAudience) {
     const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM multimodal_message_subscriptions WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} ORDER BY topic`;
     return rows.map(row => MessageSubscription.parse(row.body));

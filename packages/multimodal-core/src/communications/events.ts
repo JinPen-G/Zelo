@@ -44,6 +44,10 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   container_unpacked: { topic: "handover", title: "原货物已登记拆箱", kind: "binding" },
   container_seal_changed: { topic: "handover", title: "原箱封志已登记变更", kind: "seal" },
   tracking_point_recorded: { topic: "handover", title: "原定位来源已登记", kind: "tracking" },
+  content_published: { topic: "news", title: "官网内容已发布", kind: "content" },
+  content_corrected: { topic: "news", title: "官网内容已发布修订", kind: "content" },
+  content_withdrawn: { topic: "news", title: "官网原发布内容已撤回或归档", kind: "content" },
+  cooperation_updated: { topic: "support", title: "合作申请办理进展已更新", kind: "cooperation" },
   support_opened: { topic: "support", title: "客服工单已提交", kind: "support" },
   support_replied: { topic: "support", title: "客服工单有新答复", kind: "support" },
   support_assigned: { topic: "support", title: "客服工单已转交", kind: "support" },
@@ -94,6 +98,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
       || (value.record.kind === "binding" ? !value.orderId : value.orderId !== null)
     : waybill ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || value.actorEnterpriseId !== value.operatorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
     : plan ? !value.enterpriseId || !value.orderId || !value.actorEnterpriseId || value.supplierEnterpriseId === undefined || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined
+    : value.record.kind === "content" ? value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined
     : value.requesterUserId === null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined || booking && !value.enterpriseId))
     throw new Error("通知缺少原业务参与主体或带入了其他领域身份");
   // 原事件重放保留原键和原字段；新增运输事件可在一份整趟收据中对应多个业务对象。

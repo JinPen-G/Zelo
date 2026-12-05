@@ -17,6 +17,7 @@ import { createHandoversHttpHandlers } from "./handovers/http";
 import { createStationsHttpHandlers } from "./handovers/station-http";
 import { createContainersHttpHandlers } from "./handovers/containers/http";
 import { invokeFinanceHttp } from "./finance-http";
+import { createPortalHttpHandlers } from "./portal/http";
 import { createProfileHttpHandlers } from "./customer-profile/http";
 export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
@@ -693,6 +694,62 @@ export class MultimodalController {
   claimBenefitCoupon(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.claimCoupon(who, HTTP.claimBenefitCoupon.params.parse(params).enterpriseId, body)); }
   @Post(HTTP.exchangeBenefitPoints.path) @HttpCode(200)
   exchangeBenefitPoints(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.exchangePoints(who, HTTP.exchangeBenefitPoints.params.parse(params).enterpriseId, body)); }
+  @Get(HTTP.portalPage.path) @Header("Cache-Control", "no-store")
+  portalPage(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalPage({ principal, params, query, body })); }
+  @Get(HTTP.portalGet.path) @Header("Cache-Control", "no-store")
+  portalGet(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalGet({ principal, params, query, body })); }
+  @Get(HTTP.portalHistory.path) @Header("Cache-Control", "no-store")
+  portalHistory(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalHistory({ principal, params, query, body })); }
+  @Post(HTTP.portalDraftSave.path) @HttpCode(200)
+  portalDraftSave(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalDraftSave({ principal, params, query, body })); }
+  @Post(HTTP.portalEnterpriseDraftSave.path) @HttpCode(200)
+  portalEnterpriseDraftSave(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalEnterpriseDraftSave({ principal, params, query, body })); }
+  @Post(HTTP.portalDecide.path) @HttpCode(200)
+  portalDecide(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalDecide({ principal, params, query, body })); }
+  @Post(HTTP.portalCategorySave.path) @HttpCode(200)
+  portalCategorySave(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalCategorySave({ principal, params, query, body })); }
+  @Post(HTTP.portalCommentModerate.path) @HttpCode(200)
+  portalCommentModerate(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalCommentModerate({ principal, params, query, body })); }
+  @Post(HTTP.portalReportResolve.path) @HttpCode(200)
+  portalReportResolve(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalReportResolve({ principal, params, query, body })); }
+  @Post(HTTP.portalCooperationChange.path) @HttpCode(200)
+  portalCooperationChange(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalCooperationChange({ principal, params, query, body })); }
+  @Get(HTTP.portalCooperationProgress.path) @Header("Cache-Control", "no-store")
+  portalCooperationProgress(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalCooperationProgress({ principal, params, query, body })); }
+  @Get(HTTP.portalClientContent.path) @Header("Cache-Control", "no-store")
+  portalClientContent(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientContent({ principal, params, query, body })); }
+  @Get(HTTP.portalClientContentDetail.path) @Header("Cache-Control", "no-store")
+  portalClientContentDetail(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientContentDetail({ principal, params, query, body })); }
+  @Get(HTTP.portalClientTarget.path) @Header("Cache-Control", "no-store")
+  portalClientTarget(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientTarget({ principal, params, query, body })); }
+  @Get(HTTP.portalClientCategories.path) @Header("Cache-Control", "no-store")
+  portalClientCategories(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientCategories({ principal, params, query, body })); }
+  @Get(HTTP.portalClientComments.path) @Header("Cache-Control", "no-store")
+  portalClientComments(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientComments({ principal, params, query, body })); }
+  @Get(HTTP.portalClientPage.path) @Header("Cache-Control", "no-store")
+  portalClientPage(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientPage({ principal, params, query, body })); }
+  @Get(HTTP.portalClientGet.path) @Header("Cache-Control", "no-store")
+  portalClientGet(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientGet({ principal, params, query, body })); }
+  @Get(HTTP.portalClientPreference.path) @Header("Cache-Control", "no-store")
+  portalClientPreference(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientPreference({ principal, params, query, body })); }
+  @Post(HTTP.portalClientPreferenceSave.path) @HttpCode(200)
+  portalClientPreferenceSave(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientPreferenceSave({ principal, params, query, body })); }
+  @Post(HTTP.portalClientRead.path) @HttpCode(200)
+  portalClientRead(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientRead({ principal, params, query, body })); }
+  @Post(HTTP.portalClientComment.path) @HttpCode(200)
+  portalClientComment(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientComment({ principal, params, query, body })); }
+  @Post(HTTP.portalClientCommentWithdraw.path) @HttpCode(200)
+  portalClientCommentWithdraw(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientCommentWithdraw({ principal, params, query, body })); }
+  @Post(HTTP.portalClientReport.path) @HttpCode(200)
+  portalClientReport(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientReport({ principal, params, query, body })); }
+  @Post(HTTP.portalClientCooperationSubmit.path) @HttpCode(200)
+  portalClientCooperationSubmit(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientCooperationSubmit({ principal, params, query, body })); }
+  @Post(HTTP.portalClientCooperationChange.path) @HttpCode(200)
+  portalClientCooperationChange(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientCooperationChange({ principal, params, query, body })); }
+  @Get(HTTP.portalClientCooperationProgress.path) @Header("Cache-Control", "no-store")
+  portalClientCooperationProgress(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientCooperationProgress({ principal, params, query, body })); }
+  @Get(HTTP.portalClientReceipt.path) @Header("Cache-Control", "no-store")
+  portalClientReceipt(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientReceipt({ principal, params, query, body })); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

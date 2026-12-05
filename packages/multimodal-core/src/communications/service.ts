@@ -114,6 +114,7 @@ export class MultimodalCommunicationService {
       const existing = (await context.store.communications.subscriptions(context.access.userId, this.audience(context))).find(row => row.topic === parsed.topic);
       expected(existing?.revision ?? 0, parsed.expectedRevision);
       const value = MessageSubscription.parse({ topic: parsed.topic, enabled: parsed.enabled, channels: parsed.channels,
+        ...(parsed.topic === "news" ? { categoryIds: existing?.categoryIds ?? null } : {}),
         revision: parsed.expectedRevision + 1, updatedAt: this.clock().toISOString() });
       await context.store.communications.saveSubscription(context.access.userId, this.audience(context), value, parsed.expectedRevision);
       return this.receipt(context, parsed.operationId, null, "subscription", parsed.topic, value.revision, "subscribe");

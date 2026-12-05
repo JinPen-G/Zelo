@@ -12,8 +12,11 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository } from "./mysql";
-import { MultimodalService, isWaybillOperationReceipt, isHandoverOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
+import { PORTAL_PERMISSIONS } from "./portal/contracts";
+import { portalAuditProjection } from "./portal/ports";
+import { createPortalEventSource } from "./portal-communications";
 import { PROFILE_PERMISSIONS } from "./customer-profile/contracts";
 import { profileAuditProjection } from "./customer-profile/ports";
 import { profileAccountFromUser } from "./profile-sources";
@@ -55,9 +58,10 @@ export { combineMultimodalAutomation } from "./communications/platform";
 const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
   "accounts:read", "accounts:manage", "customer-members:read", "customer-members:manage"];
 const permitted = (user: SystemUserRow, permission: string) => hasEffectivePermission(user.permissions, `${MULTIMODAL_CORE_ID}:${permission}`);
-const clientPermissions: readonly Permission[] = [...PROFILE_PERMISSIONS, "orders:self", "waybills:self", "benefits:self", "settlements:self", "invoices:self", "messages:read", "messages:manage", "support:read", "support:create"];
+const clientPermissions: readonly Permission[] = ["portal:self", ...PROFILE_PERMISSIONS, "orders:self", "waybills:self", "benefits:self", "settlements:self", "invoices:self", "messages:read", "messages:manage", "support:read", "support:create"];
 function projectUser(user: SystemUserRow, audience: "operator" | "client" = "operator"): MultimodalAccess {
   if (audience === "client") return { tenantId: user.tenantId, userId: user.id, organizationId: null, dataScope: "own",
+    portalPermissions: permitted(user, "portal:self") ? ["portal:self"] : [],
     profilePermissions: PROFILE_PERMISSIONS.filter(permission => permitted(user, permission)), profileAccount: profileAccountFromUser(user),
     globalRead: false, supervisionRead: false, enterpriseRead: false, membersRead: false, directoryPermissions: [],
     settlementPermissions: permitted(user, "settlements:self") ? ["settlements:self"] : [],
@@ -68,6 +72,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     orderPermissions: permitted(user, "orders:self") ? ["orders:self"] : [],
     waybillPermissions: permitted(user, "waybills:self") ? ["waybills:self"] : [] };
   return { tenantId: user.tenantId, userId: user.id, organizationId: user.organizationId ?? null,
+    portalPermissions: PORTAL_PERMISSIONS.filter(permission => permission !== "portal:self" && permitted(user, permission)),
     profilePermissions: PROFILE_PERMISSIONS.filter(permission => permission.startsWith("addresses:") && permitted(user, permission)),
     dataScope: user.dataScope as "all" | "organization" | "own",
     globalRead: user.dataScope === "all" && (permitted(user, "supervision:read") || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
@@ -115,13 +120,14 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
-        const profile = request.permission.startsWith("addresses:") || request.permission.startsWith("profile:"),
+        const portal = request.permission.startsWith("portal"), profile = request.permission.startsWith("addresses:") || request.permission.startsWith("profile:"),
           transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:"),
           communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
           orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
           plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:"),
           settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:");
         if (!permitted(user, request.permission)
+          || portal && !client && !permitted(user, "portal:read")
           || profile && (!client && request.permission.startsWith("profile:") || !permitted(user, request.permission.startsWith("addresses:") ? "addresses:read" : "profile:read"))
           || communication && !permitted(user, request.permission.startsWith("messages:") ? "messages:read" : "support:read")
           || !client && (transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
@@ -132,7 +138,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || waybills && request.principal.audience === "operator" && !permitted(user, "waybills:read")
           || settlements && !permitted(user, "settlements:read") || invoices && !permitted(user, "invoices:read") || reporting && !permitted(user, "reporting:read")
           || handovers && !permitted(user, "handovers:read")
-          || !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
+          || !portal && !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -176,6 +182,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if (isPortalOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, portalAuditProjection(receipt));
       if ("profile" in receipt) return input.audit.recordCoreBusinessReceipt(tx, profileAuditProjection(receipt));
       if (isContainerOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, containersAuditProjection(receipt));
       if (isHandoverOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, handoversAuditProjection(receipt));
@@ -223,8 +230,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return projectUser(user, audience);
     };
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput);
-    const eventSource = (kind: string) => ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput);
+    const eventSource = (kind: string) => ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       additionalSource: {
         confirm: (tx, event, reference) => eventSource(event.object.objectType).confirm(tx, event, reference),
