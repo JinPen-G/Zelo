@@ -2,6 +2,7 @@ import { useLocale } from "../../app/locale";
 
 const labels: Record<string, string> = {
   Notifications: '通知', All: '全部', Unread: '未读', 'Mark all read': '全部已读',
+  'My notifications': '我的通知',
   'Mark unread': '标为未读', 'Mark read': '标为已读', Dismiss: '归档',
   'Clear read': '归档已读', 'Close notifications': '关闭通知', 'Show notifications': '筛选通知',
   'All notifications': '全部通知', 'Unread notifications': '未读通知',

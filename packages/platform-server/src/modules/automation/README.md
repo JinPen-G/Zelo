@@ -69,6 +69,25 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 - POST advance传{limit:1..20}推进本人租户一轮，不常驻启worker；动作仍按发布委托复权。
 - GET inbox读本人仍有对象权限的站内通知，沿原NotificationSendLog，无邮件/SMS运输；通用通知日志不释放正文。
 
+### 普通成员读取本人通知
+
+同一个自动化模块还登记独立的 `GET /api/platform/me/notifications?cursor=…`。它接受原租户operator会话，不要求 `system:integration:manage`；SaaS、client和staff不能使用，原管理路径仍维持原权限。服务在原Native锁定并前后复验当前账号／会话，只扫描本租户以当前账号为收件人的已送达 `automation-in-app-1`，随后逐条调用同一原执行／对象／字段读取权威。原来源缺失或无权的行不可见，其他依赖异常使请求失败；不能把错误变成零消息。缺少Core原结果读权时，曾收到通知也不延长正文读权。
+
+返回原 `data/requestId` 信封，data仅含 `rows: [{id,title,text,sentAt}]` 和 `nextCursor`，不释放规则、管理执行ID、原请求／payload或全量计数。输入及响应由[同源schema](../../../../core-contracts/src/automation-http.ts)校验；每页有界扫描50条，允许空页带下一游标。实现沿[本人读取器](inbox.ts)与[原管理观察](observations.ts)共用同一查询和ACL。旧GET合同保持，下述处理状态只附着原消息的元数据；原消息来源与发送器保持。原通知仍只发给规则发布委托人，不因此开放任意人员派送。
+
+前端从 `@rental-os/platform-admin/notifications` 导入 `PersonalInboxPage`，向同版本宿主工厂显式传 `personalInboxPage: PersonalInboxPage`，在 `/work/notifications` 和“我的工作”提供本人处理入口。只有实际装配上述HTTP的宿主可选择；旧宿主仅有管理inbox不能假装已支持。成员页不读管理catalog／state、不提供规则／执行动作；会话变化或刷新失败隐藏旧正文。旧GET合同保持；新版成员页调用以下追加接口，须配套公共数据 `0.1.15`（第20份迁移）。Core自己的消息中心和铃铛继续使用其原来源。
+
+| 追加路径（同一 `/api/platform/me/notifications` 前缀） | 行为 |
+| --- | --- |
+| POST `/query` | `{view: inbox/unread/archived, cursor?: {sentAt,id}}`，按送达时间/ID倒序，最多扫描50条后逐条复验原ACL，空页仍可继续；不返回全量数量 |
+| POST `/state` | `{operationId,notificationId,expectedRevision,action}`；action为read/unread/archive/restore，只写当前成员的处理状态 |
+| GET `/operations/:id` | 读取本人的不可变原操作元数据；not_observed只表示尚未观察到，不允许换号重做 |
+| POST `/stop` | 提交同一原命令；锁内返回已有结果，或保存stopped围栏。晚到原命令读取stopped，不再执行；不会撤销已提交状态 |
+
+[状态服务](inbox-state.ts)复用原主体锁、事务和末次复权。新状态变更须原收件人/送达事实与当前源对象读权成立；过期修订形成conflict回执，不能覆盖另一设备状态。读/未读不改变归档，归档/恢复不改变阅读状态。回执只保存本人命令、结果修订和布尔状态，不含标题、正文或业务执行引用；即使通知清理或原对象撤权，当前本人仍可核对该元数据或停止未执行原键，不能据此读取源对象。原通知清理同事务删除其处理状态，原键收据/停止围栏保留；不通过过期清理释放旧键。
+
+前端只在本机保留无正文命令引用，沿共享Web Lock处理并发标签页。存储或锁不可用时关闭写入，阅读仍可用；网络失败、取消及401不会重发。先取得原收据后刷新当前筛选，失败隐藏旧正文；用户切换身份后旧响应不能写新页面。实际SQL并发/升级及跨设备页面验收须在批准的宿主取得，内存方法核对不代替这些证据。
+
 ## 计划、领取和恢复
 
 计划为每日/指定星期和分钟，保存IANA时区与起止时间。不存在时刻跳过，重复时刻显式选earlier/later；补跑为skip（最近60秒）、latest或bounded（最多24次/168小时），重叠为skip或queue_one。政策必填，[预览/计算](schedule.ts)共用；游标和实例同事务提交。
