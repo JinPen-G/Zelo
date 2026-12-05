@@ -10,7 +10,7 @@ import { communicationEventIdentity } from "./events";
 export interface CommunicationOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; communicationResult: unknown }
 export function decodeCommunicationReceipt(tenantId: string, operationId: string, row: CommunicationOperationRow): StoredCommunicationReceipt | undefined {
   if (row.communicationResult === null) return;
-  if (["notification", "report_subscription", "news_subscription"].includes((row.communicationResult as { communications?: { kind?: string } })?.communications?.kind ?? "")) return;
+  if (["notification", "report_subscription", "news_subscription", "support_reply_draft"].includes((row.communicationResult as { communications?: { kind?: string } })?.communications?.kind ?? "")) return;
   const receipt = CommunicationReceipt.parse(row.communicationResult);
   if (receipt.operationId !== operationId || receipt.tenantId !== tenantId || receipt.enterpriseId !== row.enterpriseId || !row.actorId || !/^[a-f0-9]{64}$/.test(row.fingerprint))
     throw new Error("消息原收据与索引不符");

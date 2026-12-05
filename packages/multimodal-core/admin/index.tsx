@@ -14,6 +14,7 @@ import { transportResourcesPages } from "./transport-resources";
 import { billingPages } from "./billing";
 import { resourceSafetyPages } from "./resource-safety";
 import { communicationPages } from "./communications";
+import { supportReplyDraftPages } from "./communications/drafts";
 import { benefitsPages } from "./benefits";
 import { ordersPages } from "./orders";
 import { transportPlansPages } from "./transport-plans";
@@ -183,7 +184,7 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
     ...transportResourcesPages(),
     ...billingPages(),
     ...resourceSafetyPages(),
-    ...communicationPages(),
+    ...communicationPages(), ...supportReplyDraftPages(),
     ...benefitsPages(),
     ...ordersPages(),
     ...transportPlansPages(),

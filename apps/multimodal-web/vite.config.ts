@@ -6,7 +6,7 @@ export default defineConfig(() => {
   if (!tenant || !/^[a-zA-Z0-9_-]{1,100}$/u.test(tenant)) throw new Error("须显式配置货主站租户MULTIMODAL_WEB_TENANT_CODE");
   return { envDir: false as const, envPrefix: [], define: { MULTIMODAL_WEBSITE_TENANT: JSON.stringify(tenant.toLowerCase()) },
     optimizeDeps: { include: ["@rental-os/platform-client-contracts", "@rental-os/platform-contracts/client-session",
-      "@rental-os/multimodal-core/client-publishing", "@rental-os/multimodal-core/client-portal", "@rental-os/multimodal-core/portal-contracts", "@rental-os/multimodal-core/client-profile", "@rental-os/multimodal-core/client-tracking", "@rental-os/multimodal-core/client-orders", "@rental-os/multimodal-core/client-bookings", "@rental-os/multimodal-core/client-customer",
+      "@rental-os/multimodal-core/client-communications", "@rental-os/multimodal-core/client-publishing", "@rental-os/multimodal-core/client-portal", "@rental-os/multimodal-core/portal-contracts", "@rental-os/multimodal-core/client-profile", "@rental-os/multimodal-core/client-tracking", "@rental-os/multimodal-core/client-orders", "@rental-os/multimodal-core/client-bookings", "@rental-os/multimodal-core/client-customer",
       "@rental-os/multimodal-core/client-settlements", "@rental-os/multimodal-core/client-benefits", "@rental-os/multimodal-core/client-invoices"] },
     server: { host: "127.0.0.1", port: 5189, strictPort: true,
       ...(process.env.API_PROXY_TARGET ? { proxy: { "/api": { target: process.env.API_PROXY_TARGET, changeOrigin: true } } } : {}) } };

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, CorePage, CoreList, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { supportReplyDraftAction } from "./drafts";
 import { EnterprisePage } from "../../src/contracts";
 import { CreateSupportCase, SupportAction, SupportCase, SupportDetail, SupportPage } from "../../src/communications/contracts";
 import { actionLabels, at, CommunicationFeedback, destination, options, permit, supportCategories, supportStates, useCommunicationNavigation, useCommunicationOperation } from "./shared";
@@ -89,6 +90,7 @@ export function SupportDetailPage() {
   const own = value?.requesterAudience === "operator" && value.requesterUserId === session.data?.subjectId;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回客服", slot: "navigation", to: destination("support") },
     { id: "refresh", kind: "command", label: "刷新", intent: "refresh", slot: "tools", disabled: Boolean(action), execute: () => query.refetch({ throwOnError: true }) }];
+  if (value && !own && !action && can("support:read")) actions.push(supportReplyDraftAction(value.id));
   if (value && !action) for (const [id, label] of Object.entries(actionLabels) as Array<[keyof typeof actionLabels, string]>) {
     if (own && !["reply", "close", "reopen"].includes(id) || !own && ["close", "reopen"].includes(id)) continue;
     const permission = id === "assign" ? "support:assign" : own ? "support:create" : "support:manage";

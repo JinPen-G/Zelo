@@ -3,6 +3,8 @@ import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, EnterpriseMemberSchema, MultimodalError, type Enterprise, type EnterpriseMember, type EnterpriseQuery } from "./contracts";
 import { MysqlDirectoryRepository } from "./directory-mysql";
 import { createPublishingRepository } from "./publishing-storage";
+import { createSupportDraftRepository } from "./support-draft-storage";
+import { decodeSupportReplyDraftReceipt } from "./communications/support-drafts/mysql";
 import { decodePublishingReceipt } from "./communications/publishing/mysql";
 import type { PublishingEvent } from "./communications/publishing/contracts";
 import { decodePortalReceipt, MysqlPortalRepository } from "./portal/mysql";
@@ -53,6 +55,7 @@ export function withMultimodalNative<T>(store: MultimodalRepository, work: (tx: 
   const native = repositoryNatives.get(store); if (!native) throw new MultimodalError("denied", "仓储不属于当前原事务"); return work(native);
 }
 class MysqlEnterpriseRepository implements MultimodalRepository {
+  readonly supportReplyDrafts: ReturnType<typeof createSupportDraftRepository>;
   readonly publishing: ReturnType<typeof createPublishingRepository>;
   readonly portal: MysqlPortalRepository;
   readonly customerProfile: MysqlCustomerProfileRepository;
@@ -74,6 +77,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>, appendPublishing?: (event: PublishingEvent) => Promise<void>) {
     repositoryNatives.set(this, tx);
+    this.supportReplyDrafts = createSupportDraftRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.publishing = createPublishingRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, append: appendPublishing });
     this.portal = new MysqlPortalRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.customerProfile = new MysqlCustomerProfileRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
@@ -196,7 +200,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     if (rows[0].communicationResult !== null) {
       if ([rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))
         throw new Error("原操作包含冲突的业务结果类型");
-      return decodePublishingReceipt(this.tenantId, operationId, rows[0]) ?? decodeCommunicationReceipt(this.tenantId, operationId, rows[0]);
+      return decodeSupportReplyDraftReceipt(this.tenantId, operationId, rows[0]) ?? decodePublishingReceipt(this.tenantId, operationId, rows[0]) ?? decodeCommunicationReceipt(this.tenantId, operationId, rows[0]);
     }
     if (rows[0].resourceSafetyResult !== null) {
       if ([rows[0].transportResult, rows[0].billingResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))

@@ -29,12 +29,15 @@ export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.me
   { id: "multimodal.w0019-customer-profile", file: "migrations/019-customer-profile.sql", sha256: "0f2840fd7a28fc1d30da4c235c43fd68d52aab87c38486955cdc5cbafa17b8f0" },
   { id: "multimodal.w0020-portal", file: "migrations/020-portal.sql", sha256: "90f09e207d1e6ddf3cae2ad1cc5e9dbecab0a494889e7b92549890d23bb34a1a" },
   { id: "multimodal.w0021-publishing", file: "migrations/021-publishing.sql", sha256: "293a3b7e874df259273cebdf255f2e77cf1bf820c3ec6e05ee62bfd0d3c4860f" },
-  { id: "multimodal.w0022-payment-orders", file: "migrations/022-payment-orders.sql", sha256: "f74ce1760d956ce52ed711dc0c636b761e91abee9a0facc147a48235c6807515" }] as const;
+  { id: "multimodal.w0022-payment-orders", file: "migrations/022-payment-orders.sql", sha256: "f74ce1760d956ce52ed711dc0c636b761e91abee9a0facc147a48235c6807515" },
+  { id: "multimodal.w0023-support-reply-drafts", file: "migrations/023-support-reply-drafts.sql", sha256: "cb56ec562f80ef223a181646b2d90fe8db9eeb4fca5ce1bae13f15aa4f709868" }] as const;
 const portalModules = ["client", "community", "content", "contracts", "cooperation", "http", "index", "mysql", "ports", "public", "runtime", "service"].map(name => `portal/${name}`);
 const profileModules = ["client", "contracts", "http", "index", "mysql", "openapi", "platform", "ports", "rules", "service"].map(name => `customer-profile/${name}`);
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
 const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
 const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "readiness"].map(name => `resource-safety/${name}`);
+const supportDraftModules = ["contracts", "ports", "service", "rules", "http", "mysql", "index"].map(name => `communications/support-drafts/${name}`);
+const customerCommunicationModules = ["contracts", "service", "sources", "http", "client-common", "client-inbox", "client-support", "client", "index"].map(name => `communications/customer/${name}`);
 const communicationModules = ["contracts", "ports", "service", "mysql", "http", "events", "platform", "index"].map(name => `communications/${name}`);
 const benefitsModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "context", "transactions", "calculation", "openapi", "client", "customer-contracts"].map(name => `benefits/${name}`);
 const ordersModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "demands", "quotes", "fulfillment", "recurring", "sources", "projections", "openapi", "client"].map(name => `orders/${name}`);
@@ -117,7 +120,8 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       { resource: "supervision", action: "read", name: "政府读取本平台全部企业资料" }
     ], scope: { kind: "tenant" }, data: { version: MULTIMODAL_DATA_VERSION, readable: MULTIMODAL_DATA_READABLE,
       migrations: MULTIMODAL_MIGRATIONS }, requires: [],
-    assets: ["admin/settlements/payments.tsx", "src/communications/publishing/README.md",
+    assets: ["src/communications/support-drafts/README.md", "src/communications/customer/README.md",
+      ...["index", "shared", "pages"].map(name => `admin/communications/drafts/${name}.tsx`),"admin/settlements/payments.tsx", "src/communications/publishing/README.md",
       ...["index", "shared", "notifications", "reports", "news"].map(name => `admin/communications/publishing/${name}.tsx`),"src/portal/README.md", "admin/portal/README.md", "admin/handovers/README.md",
       ...["index", "shared", "records", "fields", "editor"].map(name => `admin/portal/${name}.tsx`),
       ...["index", "editor", "detail", "actions", "choices", "fields", "facts", "shared"].map(name => `admin/handovers/${name}.tsx`),"src/customer-profile/README.md", ...["index", "shared", "addresses"].map(name => `admin/customer-profile/${name}.tsx`),"src/handovers/containers/README.md","admin/settlements/detail.tsx", "admin/settlements/form-definition.ts", "admin/settlements/form.tsx", "admin/settlements/index.tsx", "admin/settlements/shared.tsx", "admin/invoices/basis.tsx", "admin/invoices/detail.tsx", "admin/invoices/form.tsx", "admin/invoices/index.tsx", "admin/invoices/shared.tsx", "admin/reporting/charts.tsx", "admin/reporting/governance.tsx", "admin/reporting/index.tsx", "admin/reporting/period.tsx", "admin/reporting/reference.tsx", "admin/reporting/shared.tsx", "admin/reporting/view.tsx", "admin/reporting/workspace.tsx",
@@ -131,7 +135,7 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "commission-editor", "cargo", "shared"].map(name => `admin/transport-plans/${name}.tsx`),
       ...["index", "editor", "detail", "shared", "bookings"].map(name => `admin/waybills/${name}.tsx`),
       ...["index", "shared", "editor", "detail", "packing"].map(name => `admin/handovers/containers/${name}.tsx`),
-      ...["payment-http", "finance-payment-sources", "orders/project-contracts", ...paymentModules, "publishing-sources", "publishing-storage", "publishing-http", "portal-sources", "portal-communications", ...portalModules, "profile-sources", "profile-http", ...profileModules, ...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules, ...handoverModules, ...containerModules, ...settlementsModules, ...invoicesModules, ...reportingModules, ...publishingParticipantModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["support-http", "support-reply", "support-draft-storage", ...supportDraftModules, ...customerCommunicationModules, "payment-http", "finance-payment-sources", "orders/project-contracts", ...paymentModules, "publishing-sources", "publishing-storage", "publishing-http", "portal-sources", "portal-communications", ...portalModules, "profile-sources", "profile-http", ...profileModules, ...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules, ...handoverModules, ...containerModules, ...settlementsModules, ...invoicesModules, ...reportingModules, ...publishingParticipantModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
       ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "finance-http", "finance-sources", "finance-reporting-sources", "customer-center", "order-communications", "plan-communications", "waybill-communications", "handover-communications", "container-communications", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
       .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
   });

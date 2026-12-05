@@ -229,6 +229,12 @@ export class MultimodalCommunicationService {
     await context.store.communications.stageEvent(parsed);
   }
   actSupport(principal: CorePrincipal, id: string, input: unknown, requesterAction = false) {
+    const parsed = SupportAction.parse(input), requested = requesterAction ? "support:create" : parsed.action === "assign" ? "support:assign" : "support:manage";
+    return this.change(principal, requested, `support-${id}`, parsed, context => this.actSupportIn(context, id, parsed, requesterAction));
+  }
+  /** 同一原事务的客服动作主体。草稿发送复用此处，操作收据与提交仍由调用者的原执行器负责。 */
+  async actSupportIn(context: CommunicationContext, id: string, input: unknown, requesterAction = false): Promise<CommunicationReceipt> {
+    this.context(context.principal, context.store, context.access);
     const parsed = SupportAction.parse(input), permission = parsed.action === "assign" ? "support:assign" : "support:manage";
     if (parsed.action !== "reply" && parsed.visibility !== "shared") conflict("责任、处理结果及回访必须可向提交人回读，内部意见请追加内部答复");
     if (parsed.action !== "assign" && [parsed.enterpriseId, parsed.assignedUserId, parsed.dueAt].some(value => value !== undefined)) conflict("仅转交动作可以变更责任及响应期限");
@@ -236,58 +242,57 @@ export class MultimodalCommunicationService {
     // 客户追加与确认沿本人的受权入口，不能据此取得企业客服管理权。
     if (requesterAction && (!["reply", "close", "reopen"].includes(parsed.action) || parsed.visibility !== "shared")) denied();
     const requested = requesterAction ? "support:create" : permission;
-    return this.change(principal, requested, `support-${id}`, parsed, async context => {
-      const previous = await context.store.communications.support(id); if (!previous) throw new MultimodalError("not_found", "客服工单不存在或不可见");
-      const assigning = parsed.action === "assign";
-      if (assigning && (context.principal.audience !== "operator" || context.access.dataScope !== "all")) denied();
-      const role = await this.assertSupport(context, previous, !assigning); expected(previous.revision, parsed.expectedRevision);
-      const own = role === "requester";
-      if (requesterAction && !own) denied("该入口仅办理本人发起的工单");
-      if (own && !["reply", "close", "reopen"].includes(parsed.action) || context.principal.audience === "client" && parsed.visibility !== "shared") denied();
-      if (previous.state === "closed" && parsed.action !== "reopen") conflict("已关闭工单须先重新开启");
-      const now = this.clock().toISOString(), occurredAt = parsed.occurredAt ?? now;
-      if (Date.parse(occurredAt) > this.clock().getTime() || Date.parse(occurredAt) < Date.parse(previous.createdAt)) conflict("实际办理时间不能早于工单或位于未来");
-      let value: SupportCase = { ...previous, revision: previous.revision + 1, updatedAt: now, updatedBy: context.access.userId };
-      let type: CommunicationEvent["type"] = "support_replied", kind: SupportEntry["kind"] = "reply";
-      if (parsed.action === "assign") {
-        if (context.access.dataScope !== "all" || context.principal.audience !== "operator" || own) denied();
-        if (parsed.enterpriseId === undefined || parsed.assignedUserId === undefined || parsed.dueAt === undefined) conflict("转交须明确责任企业、负责人及响应期限");
-        if (parsed.enterpriseId) {
-          const target = await context.store.find(parsed.enterpriseId);
-          if (!target || target.tenantId !== context.access.tenantId || target.state !== "active") denied("目标责任企业不可用");
-        }
-        if (previous.source && parsed.enterpriseId !== previous.enterpriseId || previous.customerId && parsed.enterpriseId !== previous.enterpriseId)
-          conflict("关联客户或订单的责任企业不能由工单转交改写");
-        if (parsed.assignedUserId) {
-          if (!this.sources.assignee) conflict("原受权客服人员核验接点尚未装配");
-          await this.sources.assignee!(context, parsed.enterpriseId!, parsed.assignedUserId);
-        }
-        value = { ...value, enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId!, dueAt: parsed.dueAt!, state: "processing" };
-        kind = "assignment"; type = "support_assigned";
-      } else if (parsed.action === "resolve") { value = { ...value, state: "resolved", resolution: parsed.text }; kind = "resolution"; type = "support_resolved"; }
-      else if (parsed.action === "follow_up") {
-        if (!parsed.occurredAt || !parsed.phoneOutcome || parsed.visibility !== "shared") conflict("电话回访须填写实际时间、接通结果及可回读依据");
-        kind = "follow_up"; type = "support_followed_up";
-      } else if (parsed.action === "close") {
-        if (previous.state !== "resolved") conflict("先登记处理结果，再确认关闭");
-        if (supportFollowUpStatus(previous, await context.store.communications.entries(id)) === "pending") conflict("电话回访尚待跟进，核实接通结果后才能关闭");
-        value.state = "closed"; kind = "closure"; type = "support_closed";
-      } else if (parsed.action === "reopen") { if (!["resolved", "closed"].includes(previous.state)) conflict("当前工单仍在办理"); value.state = "processing"; kind = "reopen"; type = "support_reopened"; }
-      else if (["approve_suggestion", "revoke_suggestion"].includes(parsed.action)) {
-        if (previous.category !== "suggestion") conflict("仅建议工单可以登记采纳决定");
-        value.suggestionDecision = parsed.action === "approve_suggestion" ? "approved" : "revoked"; value.decisionEvidence = parsed.evidence;
-        kind = "suggestion_decision"; type = "suggestion_decided";
-      } else if (parsed.visibility === "shared") value.state = own ? "processing" : "awaiting_customer";
-      if (parsed.attachments.length) {
-        if (!this.sources.attachments) conflict("原文件与客服对象权限接点尚未装配");
-        await this.sources.attachments!(context, previous, parsed.attachments);
+    this.require(context, requested);
+    const previous = await context.store.communications.support(id); if (!previous) throw new MultimodalError("not_found", "客服工单不存在或不可见");
+    const assigning = parsed.action === "assign";
+    if (assigning && (context.principal.audience !== "operator" || context.access.dataScope !== "all")) denied();
+    const role = await this.assertSupport(context, previous, !assigning); expected(previous.revision, parsed.expectedRevision);
+    const own = role === "requester";
+    if (requesterAction && !own) denied("该入口仅办理本人发起的工单");
+    if (own && !["reply", "close", "reopen"].includes(parsed.action) || context.principal.audience === "client" && parsed.visibility !== "shared") denied();
+    if (previous.state === "closed" && parsed.action !== "reopen") conflict("已关闭工单须先重新开启");
+    const now = this.clock().toISOString(), occurredAt = parsed.occurredAt ?? now;
+    if (Date.parse(occurredAt) > this.clock().getTime() || Date.parse(occurredAt) < Date.parse(previous.createdAt)) conflict("实际办理时间不能早于工单或位于未来");
+    let value: SupportCase = { ...previous, revision: previous.revision + 1, updatedAt: now, updatedBy: context.access.userId };
+    let type: CommunicationEvent["type"] = "support_replied", kind: SupportEntry["kind"] = "reply";
+    if (parsed.action === "assign") {
+      if (context.access.dataScope !== "all" || context.principal.audience !== "operator" || own) denied();
+      if (parsed.enterpriseId === undefined || parsed.assignedUserId === undefined || parsed.dueAt === undefined) conflict("转交须明确责任企业、负责人及响应期限");
+      if (parsed.enterpriseId) {
+        const target = await context.store.find(parsed.enterpriseId);
+        if (!target || target.tenantId !== context.access.tenantId || target.state !== "active") denied("目标责任企业不可用");
       }
-      const entry = SupportEntry.parse({ id: randomUUID(), caseId: id, revision: value.revision, actorId: context.access.userId, audience: this.audience(context),
-        kind, visibility: parsed.visibility, text: parsed.text, evidence: parsed.evidence, occurredAt, recordedAt: now,
-        phoneOutcome: parsed.phoneOutcome ?? null, attachments: parsed.attachments });
-      await context.store.communications.saveSupport(SupportCase.parse(value), previous.revision, entry);
-      if (parsed.visibility === "shared") await this.supportEvent(context, parsed.operationId, value, type, parsed.evidence);
-      return this.receipt(context, parsed.operationId, value.enterpriseId, "support", id, value.revision, parsed.action);
-    });
+      if (previous.source && parsed.enterpriseId !== previous.enterpriseId || previous.customerId && parsed.enterpriseId !== previous.enterpriseId)
+        conflict("关联客户或订单的责任企业不能由工单转交改写");
+      if (parsed.assignedUserId) {
+        if (!this.sources.assignee) conflict("原受权客服人员核验接点尚未装配");
+        await this.sources.assignee!(context, parsed.enterpriseId!, parsed.assignedUserId);
+      }
+      value = { ...value, enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId!, dueAt: parsed.dueAt!, state: "processing" };
+      kind = "assignment"; type = "support_assigned";
+    } else if (parsed.action === "resolve") { value = { ...value, state: "resolved", resolution: parsed.text }; kind = "resolution"; type = "support_resolved"; }
+    else if (parsed.action === "follow_up") {
+      if (!parsed.occurredAt || !parsed.phoneOutcome || parsed.visibility !== "shared") conflict("电话回访须填写实际时间、接通结果及可回读依据");
+      kind = "follow_up"; type = "support_followed_up";
+    } else if (parsed.action === "close") {
+      if (previous.state !== "resolved") conflict("先登记处理结果，再确认关闭");
+      if (supportFollowUpStatus(previous, await context.store.communications.entries(id)) === "pending") conflict("电话回访尚待跟进，核实接通结果后才能关闭");
+      value.state = "closed"; kind = "closure"; type = "support_closed";
+    } else if (parsed.action === "reopen") { if (!["resolved", "closed"].includes(previous.state)) conflict("当前工单仍在办理"); value.state = "processing"; kind = "reopen"; type = "support_reopened"; }
+    else if (["approve_suggestion", "revoke_suggestion"].includes(parsed.action)) {
+      if (previous.category !== "suggestion") conflict("仅建议工单可以登记采纳决定");
+      value.suggestionDecision = parsed.action === "approve_suggestion" ? "approved" : "revoked"; value.decisionEvidence = parsed.evidence;
+      kind = "suggestion_decision"; type = "suggestion_decided";
+    } else if (parsed.visibility === "shared") value.state = own ? "processing" : "awaiting_customer";
+    if (parsed.attachments.length) {
+      if (!this.sources.attachments) conflict("原文件与客服对象权限接点尚未装配");
+      await this.sources.attachments!(context, previous, parsed.attachments);
+    }
+    const entry = SupportEntry.parse({ id: randomUUID(), caseId: id, revision: value.revision, actorId: context.access.userId, audience: this.audience(context),
+      kind, visibility: parsed.visibility, text: parsed.text, evidence: parsed.evidence, occurredAt, recordedAt: now,
+      phoneOutcome: parsed.phoneOutcome ?? null, attachments: parsed.attachments });
+    await context.store.communications.saveSupport(SupportCase.parse(value), previous.revision, entry);
+    if (parsed.visibility === "shared") await this.supportEvent(context, parsed.operationId, value, type, parsed.evidence);
+    return this.receipt(context, parsed.operationId, value.enterpriseId, "support", id, value.revision, parsed.action);
   }
 }

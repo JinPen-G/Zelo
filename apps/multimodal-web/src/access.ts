@@ -5,12 +5,16 @@ import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/mul
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
+import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
+import { createCustomerMessagesConsumer } from "./messages/customer";
 import { createMessagesPublishingAccess, createMessagesPublishingContribution } from "./messages";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileAccess, createCustomerProfileContribution } from "./profile";
 
 export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientAccessPort {
+  const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http), session),
+    customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
   const { settlements, benefits, invoices, financeHub } = createCustomerBusinessPorts(http, files);
@@ -47,6 +51,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
   return { async authorize(request, lifetime) {
+    if (customerMessageRoutes.has(request.routeId)) return customerMessages.access.authorize(request, lifetime);
     if (messageRoutes.has(request.routeId)) return messages.authorize(request, lifetime);
     if (profileRoutes.has(request.routeId)) return profile.authorize(request, lifetime);
     lifetime.assertCurrent();

@@ -6,6 +6,8 @@ import { z } from "zod";
 import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
+import { createSupportReplyDraftHttpHandlers } from "./communications/support-drafts/http";
+import { createCustomerCommunicationHttpHandlers } from "./communications/customer/http";
 import { createTransportHttpHandlers } from "./transport-resources/http";
 import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
 import { createCommunicationHttpHandlers } from "./communications/http";
@@ -841,6 +843,44 @@ export class MultimodalController {
   prepareCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareCustomerPaymentOrder", who, params, body, query)); }
   @Post(HTTP.confirmCustomerPaymentOrder.path) @HttpCode(200)
   confirmCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmCustomerPaymentOrder", who, params, body, query)); }
+  @Get(HTTP.supportReplyDraftContext.path) @Header("Cache-Control", "no-store")
+  supportReplyDraftContext(@Param() params: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).context(who, params)); }
+  @Get(HTTP.supportReplyDraftPage.path) @Header("Cache-Control", "no-store")
+  supportReplyDraftPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).page(who, params, query)); }
+  @Get(HTTP.supportReplyDraftDetail.path) @Header("Cache-Control", "no-store")
+  supportReplyDraftDetail(@Param() params: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).detail(who, params)); }
+  @Post(HTTP.saveSupportReplyDraft.path) @HttpCode(200)
+  saveSupportReplyDraft(@Body() body: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).save(who, body)); }
+  @Post(HTTP.sendSupportReplyDraft.path) @HttpCode(200)
+  sendSupportReplyDraft(@Body() body: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).send(who, body)); }
+  @Get(HTTP.customerMessages.path) @Header("Cache-Control", "no-store")
+  customerMessages(@Query() query: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerMessages(who, query)); }
+  @Get(HTTP.customerMessage.path) @Header("Cache-Control", "no-store")
+  customerMessage(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerMessage(who, params)); }
+  @Post(HTTP.customerMessageChange.path) @HttpCode(200)
+  customerMessageChange(@Body() body: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerMessageChange(who, body)); }
+  @Get(HTTP.customerSubscriptions.path) @Header("Cache-Control", "no-store")
+  customerSubscriptions() { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSubscriptions(who)); }
+  @Post(HTTP.customerSubscribe.path) @HttpCode(200)
+  customerSubscribe(@Body() body: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSubscribe(who, body)); }
+  @Get(HTTP.customerSupport.path) @Header("Cache-Control", "no-store")
+  customerSupport(@Query() query: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupport(who, query)); }
+  @Get(HTTP.customerSupportDetail.path) @Header("Cache-Control", "no-store")
+  customerSupportDetail(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportDetail(who, params)); }
+  @Get(HTTP.customerSupportSubjects.path) @Header("Cache-Control", "no-store")
+  customerSupportSubjects(@Query() query: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportSubjects(who, query)); }
+  @Get(HTTP.customerSupportSubject.path) @Header("Cache-Control", "no-store")
+  customerSupportSubject(@Query() query: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportSubject(who, query)); }
+  @Post(HTTP.customerSupportCreate.path) @HttpCode(200)
+  customerSupportCreate(@Body() body: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportCreate(who, body)); }
+  @Post(HTTP.customerSupportResponse.path) @HttpCode(200)
+  customerSupportResponse(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportResponse(who, params, body)); }
+  @Get(HTTP.customerInboxOperation.path) @Header("Cache-Control", "no-store")
+  customerInboxOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerInboxOperation(who, params)); }
+  @Get(HTTP.customerSubscriptionOperation.path) @Header("Cache-Control", "no-store")
+  customerSubscriptionOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSubscriptionOperation(who, params)); }
+  @Get(HTTP.customerSupportOperation.path) @Header("Cache-Control", "no-store")
+  customerSupportOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportOperation(who, params)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

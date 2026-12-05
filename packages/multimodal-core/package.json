@@ -64,6 +64,9 @@
       ],
       "client-publishing": [
         "dist/communications/publishing/client.d.ts"
+      ],
+      "client-communications": [
+        "dist/communications/customer/client.d.ts"
       ]
     }
   },
@@ -145,6 +148,10 @@
     "./client-publishing": {
       "types": "./dist/communications/publishing/client.d.ts",
       "default": "./dist/communications/publishing/client.js"
+    },
+    "./client-communications": {
+      "types": "./dist/communications/customer/client.d.ts",
+      "default": "./dist/communications/customer/client.js"
     }
   },
   "scripts": {

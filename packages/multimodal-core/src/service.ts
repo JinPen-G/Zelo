@@ -15,6 +15,11 @@ import { MultimodalResourceSafetyService } from "./resource-safety/service";
 import type { ResourceSafetyPermission } from "./resource-safety/contracts";
 import type { ResourceSafetyRepository, StoredSafetyReceipt } from "./resource-safety/ports";
 import { MultimodalCommunicationService } from "./communications/service";
+import { MultimodalSupportReplyDraftService } from "./communications/support-drafts/service";
+import type { SupportReplyDraftRepository, StoredSupportReplyDraftReceipt } from "./communications/support-drafts/ports";
+import { createSupportReplyDraftSender } from "./support-reply";
+import { MultimodalCustomerCommunicationService } from "./communications/customer/service";
+import { createCustomerCommunicationSources, customerSupportOrganizationsIn } from "./communications/customer/sources";
 import { CommunicationEvent, type CommunicationPermission } from "./communications/contracts";
 import type { CommunicationRepository, CommunicationSources, StoredCommunicationReceipt } from "./communications/ports";
 import { MultimodalBenefitsService } from "./benefits/service";
@@ -102,7 +107,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt;
+export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt;
+export function isSupportDraftOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredSupportReplyDraftReceipt {
+  return "communications" in receipt && receipt.communications.kind === "support_reply_draft";
+}
 export function isPublishingOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPublishingReceipt {
   return "communications" in receipt && ["notification", "report_subscription", "news_subscription"].includes(receipt.communications.kind);
 }
@@ -120,6 +128,7 @@ export function isWaybillOperationReceipt(receipt: StoredOperationReceipt): rece
   return "records" in receipt && WaybillReceiptSchema.shape.action.safeParse(receipt.action).success;
 }
 export interface MultimodalRepository extends EnterpriseRepository {
+  supportReplyDrafts: SupportReplyDraftRepository;
   publishing: PublishingRepository;
   portal: PortalRepository;
   customerProfile: CustomerProfileRepository;
@@ -163,6 +172,8 @@ export interface MultimodalExecution {
 }
 
 export class MultimodalService {
+  readonly supportReplyDrafts: MultimodalSupportReplyDraftService;
+  readonly customerCommunications: MultimodalCustomerCommunicationService;
   readonly publishing: MultimodalPublishingService;
   readonly portal: MultimodalPortalService;
   readonly customerProfile: MultimodalCustomerProfileService;
@@ -232,6 +243,10 @@ export class MultimodalService {
     this.containers = new MultimodalContainersService(execution, { orders: this.orders,
       events: { appendIn: async (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         await containerCommunicationEvent(context.store as MultimodalRepository, event)) } }, clock);
+    this.supportReplyDrafts = new MultimodalSupportReplyDraftService(execution, this.communications,
+      createSupportReplyDraftSender(execution, this.communications, () => this.supportReplyDrafts), clock);
+    this.customerCommunications = new MultimodalCustomerCommunicationService(this.communications, execution,
+      createCustomerCommunicationSources(this.orders, context => customerSupportOrganizationsIn((context.store as MultimodalRepository).customerProfile, context)));
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
@@ -280,6 +295,9 @@ export class MultimodalService {
         else await this.orders.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
         return { status: "recorded", receipt } as const;
+      }
+      if (isSupportDraftOperationReceipt(previous)) {
+        return { status: "recorded", receipt: await this.supportReplyDrafts.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (isPublishingOperationReceipt(previous)) {
         await this.publishing.assertReceipt({ store, access, principal }, previous);
