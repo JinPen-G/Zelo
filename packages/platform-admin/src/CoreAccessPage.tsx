@@ -92,9 +92,12 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
               </div>
             </section>
 
+            {/* 部署准入属于已登记Core，首次安装没有业务租户时也须能核对。 */}
+            {audience === "saas" && core && !target && !selectionMissing && <CoreDeploymentAdmissionPanel core={core} />}
             {/* 主体内容：选中后租户授权优先，未选态提供两步引导与快捷选择芯片 */}
             {!targets.length ? <section className={ui.panelCard}><div className={ui.panelBody}>
-              <Empty description={en ? "No authorized directory entries." : "当前没有可管理的目录对象。"} />
+              <Empty description={audience === "saas" ? en ? "No manageable business tenants yet. Select a Core to check deployment admission."
+                : "尚无可管理的业务租户，可先选择 Core 核对部署准入。" : en ? "No authorized directory entries." : "当前没有可管理的目录对象。"} />
             </div></section>
               : !selectionMissing && (target && core
                 ? audience === "saas"
@@ -104,7 +107,6 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
                   </div>
                   : <CoreMemberAssignmentPanel member={target} core={core} />
                 : <>
-                  {audience === "saas" && core && <CoreDeploymentAdmissionPanel core={core} />}
                   <section className={ui.panelCard} aria-label={en ? "Selection guide" : "操作引导"}>
                     <div className={ui.panelBody}>
                       <div className={ui.guideGrid}>

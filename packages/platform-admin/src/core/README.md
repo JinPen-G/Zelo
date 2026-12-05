@@ -183,6 +183,8 @@ import { CoreTenantGrantPanel, CoreMemberAssignmentPanel } from "@rental-os/plat
 
 SaaS管理员在公共Core管理页使用 `CoreDeploymentAdmissionPanel`，读取该Core的部署准入、停止或恢复新工作，并查看移除预检。自定义管理页可从同一正式出口导入面板并传入当前登记的 `core`；服务端继续复验平台管理权。[管理面板](CoreAccessPanel.tsx) · [公共管理页](../CoreAccessPage.tsx)
 
+部署准入不要求先有业务租户：原页面选定已登记 Core 后，即使租户目录为空也呈现同一准入面板；租户授权和成员分配仍要求各自当前受权对象。包管理的当前目录可从“准入与授权”带入 Core 标识，管理页重新核目录，URL只定位、不授予权限或触发变更。
+
 部署准入、租户授权、成员分配和业务绑定分别保存。首次登记明确使用修订0，缺失或损坏状态显示unknown；管理请求沿原operationId单次派发，失应答只核对原收据。移除预检只展示已观察阻碍与覆盖缺口，不能据此自动删除代码、数据或执行迁移。[单源状态与收据](management-client.ts)
 
 目标Core状态变化先取消其旧目录、范围和绑定请求，并使所属页面与业务缓存失效；其他Core的草稿、缓存和原操作继续保留。菜单和直接URL共用当前服务端目录与准入修订，迟到响应不能恢复旧页面。停止新工作后的原结果、控制和必要善后仍由原服务端权限与所属Core裁定。[本人目录](useCoreSession.ts) · [范围](useCoreScope.ts) · [路由](CoreRoutes.tsx)
