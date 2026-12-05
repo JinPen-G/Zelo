@@ -5,6 +5,7 @@ import { z } from "zod";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
 import { OperationReceiptLookup, ReceiptLookup, ReceiptSchema } from "./contracts";
 import { TransportReceiptSchema } from "./transport-resources/contracts";
+import { BillingCalculatedLine, BillingCalculationSchema } from "./billing/contracts";
 import { billingOpenApiSchema } from "./billing/openapi";
 import { SafetyReceiptSchema } from "./resource-safety/contracts";
 import { CommunicationReceipt } from "./communications/contracts";
@@ -14,9 +15,13 @@ import { OrdersReceiptSchema } from "./orders/contracts";
 import { PlansReceiptSchema } from "./transport-plans/contracts";
 import { plansOpenApiSchema } from "./transport-plans/openapi";
 import { WaybillReceiptSchema } from "./waybills/contracts";
+import { HandoversReceiptSchema } from "./handovers/contracts";
+import { handoversOpenApiSchema } from "./handovers/openapi";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const handovers = handoversOpenApiSchema(schema);
+  if (handovers) return handovers;
   const billing = billingOpenApiSchema(schema);
   if (billing) return billing;
   const benefits = benefitsOpenApiSchema(schema);
@@ -28,16 +33,18 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
     [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
   ]);
   const project = (value: z.ZodTypeAny): z.ZodTypeAny => {
+    if (value === BillingCalculatedLine) return BillingCalculatedLine.options[0];
     if (refinements.has(value) && value instanceof z.ZodEffects) return project(value.innerType());
     if (value instanceof z.ZodObject) return value.extend(Object.fromEntries(Object.entries(value.shape)
       .map(([key, child]) => [key, project(child as z.ZodTypeAny)])));
+    if (value instanceof z.ZodUnion) return new z.ZodUnion({ ...value._def, options: value.options.map((child: z.ZodTypeAny) => project(child)) });
     if (value instanceof z.ZodArray) return new z.ZodArray({ ...value._def, type: project(value.element) });
     if (value instanceof z.ZodOptional) return new z.ZodOptional({ ...value._def, innerType: project(value.unwrap()) });
     if (value instanceof z.ZodNullable) return new z.ZodNullable({ ...value._def, innerType: project(value.unwrap()) });
@@ -52,6 +59,10 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   };
   const result = coreOpenApiSchema(project(schema));
   const annotate = (value: z.ZodTypeAny, target: Record<string, unknown>) => {
+    if (value === BillingCalculatedLine) {
+      const line = ((billingOpenApiSchema(BillingCalculationSchema)!.properties as Record<string, unknown>).lines as { items: Record<string, unknown> }).items;
+      for (const key of Object.keys(target)) delete target[key]; Object.assign(target, line); return;
+    }
     const annotation = refinements.get(value);
     if (annotation) { Object.assign(target, annotation); return; }
     if (value instanceof z.ZodOptional || value instanceof z.ZodNullable) { annotate(value.unwrap(), target); return; }
@@ -60,6 +71,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
       const properties = target.properties as Record<string, Record<string, unknown>>;
       for (const [key, child] of Object.entries(value.shape)) annotate(child as z.ZodTypeAny, properties[key]);
     } else if (value instanceof z.ZodArray) annotate(value.element, target.items as Record<string, unknown>);
+    else if (value instanceof z.ZodUnion) value.options.forEach((option: z.ZodTypeAny, index: number) => annotate(option, (target.anyOf as Array<Record<string, unknown>>)[index]));
     else if (value instanceof z.ZodDiscriminatedUnion) value.options.forEach((option: z.ZodTypeAny, index: number) =>
       annotate(option, (target.oneOf as Array<Record<string, unknown>>)[index]));
   };
@@ -80,7 +92,7 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
         400: { description: "输入无效" }, 401: { description: "原会话无效" }, 403: { description: "授权不足" },
         404: { description: "对象不存在或不可见" }, 409: { description: "修订、状态或操作键冲突" },
         500: { description: "结果未知，核对原收据" } } };
-    if ("body" in route) { schemas[`${name}.Request`] = multimodalOpenApiSchema(route.body);
+    if ("body" in route && route.body) { schemas[`${name}.Request`] = multimodalOpenApiSchema(route.body);
       operation.requestBody = { required: true, content: content(`${name}.Request`) }; }
     for (const kind of ["params", "query"] as const) {
       const schema = kind === "params" && "params" in route ? route.params : kind === "query" && "query" in route ? route.query : undefined;

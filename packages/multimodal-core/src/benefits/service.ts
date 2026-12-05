@@ -11,6 +11,7 @@ import { authorizeBenefitCustomer, authorizeBenefits, benefitConflict, benefitCu
 import type { BenefitsAccess, BenefitsEnterpriseReader, BenefitsExecution, BenefitsSources, BenefitsStore, BenefitsStoredReceipt } from "./ports";
 import { BenefitsReceiptSchema, CustomerPointsBalanceSchema, customerBenefitsReceipt, customerCoupon, decodeBenefitsResult, type BenefitsReceipt } from "./receipts";
 import { BenefitsTransactions } from "./transactions";
+import { CustomerBenefitOffer, CustomerBenefitOffers } from "./customer-contracts";
 
 export class MultimodalBenefitsService {
   readonly transactions: BenefitsTransactions;
@@ -161,6 +162,46 @@ export class MultimodalBenefitsService {
       const page = await store.benefits.coupons(enterpriseId, { ...query, customerId }, access.userId);
       return { ...page, rows: page.rows.map(value => customerCoupon(value, this.clock())) };
     }, customerId);
+  }
+  selfOffers(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
+    const query = BenefitsQuery.parse(input);
+    return this.read(principal, enterpriseId, "benefits:self", async context => {
+      const customer = await benefitCustomer(context, customerId, context.access.userId, false);
+      if (context.enterprise.state !== "active" || customer.state !== "active") return CustomerBenefitOffers.parse({ enterpriseId, customerId, rows: [], total: 0 });
+      const now = this.clock().getTime(), current: BenefitRule[] = [];
+      for (const rule of await context.store.benefits.publishedRules(enterpriseId)) {
+        if (rule.tenantId !== context.access.tenantId || rule.enterpriseId !== enterpriseId || rule.state !== "published"
+          || Date.parse(rule.validFrom) > now || Date.parse(rule.validUntil) <= now) continue;
+        if ((await context.store.benefits.latestRule(enterpriseId, rule.code, true))?.id === rule.id) current.push(rule);
+      }
+      const coupons = current.filter((rule): rule is Extract<BenefitRule, { kind: "coupon" }> => rule.kind === "coupon" && (!rule.customerIds.length || rule.customerIds.includes(customerId)));
+      const rows = [];
+      const offer = (coupon: typeof coupons[number], pointsRuleId: string | null, requiredPoints: string | null) => CustomerBenefitOffer.parse({
+        kind: pointsRuleId ? "exchange" : "claim", ruleId: coupon.id, pointsRuleId, requiredPoints, name: coupon.name, version: coupon.version,
+        discount: coupon.discount, minimumEligibleGross: coupon.minimumEligibleGross, stacking: coupon.stacking, cancellationReturn: coupon.cancellationReturn,
+        routeIds: coupon.routeIds, chargeDefinitionIds: coupon.chargeDefinitionIds, perCustomerLimit: coupon.perCustomerLimit,
+        validFrom: coupon.validFrom, validUntil: coupon.validUntil });
+      for (const coupon of coupons) if (coupon.claimable) rows.push(offer(coupon, null, null));
+      for (const points of current) if (points.kind === "points") for (const exchange of points.exchanges) {
+        const coupon = coupons.find(value => value.id === exchange.couponRuleId); if (coupon) rows.push(offer(coupon, points.id, exchange.requiredPoints));
+      }
+      const filtered = rows.filter(value => !query.search || value.name.includes(query.search));
+      return CustomerBenefitOffers.parse({ enterpriseId, customerId, rows: filtered.slice(query.offset, query.offset + query.limit), total: filtered.length });
+    }, customerId);
+  }
+  selfReceipt(principal: CorePrincipal, enterpriseId: string, customerId: string, operationId: string) {
+    Id.parse(operationId); Id.parse(customerId);
+    if (principal.audience !== "client") throw new MultimodalError("denied", "须由原客户身份读取权益结果");
+    return this.execution.run({ principal, permission: "benefits:self", purpose: "original_receipt" }, async (store, access) => {
+      const context = await this.context(store, access, enterpriseId, customerId); await authorizeBenefitCustomer(context, customerId, false);
+      const prior = await store.receipt(operationId);
+      if (!prior || prior.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (!prior.benefits) throw new MultimodalError("operation_conflict", "该操作号属于其他原办理结果");
+      if (prior.enterprise.id !== enterpriseId || prior.enterprise.tenantId !== access.tenantId) throw new MultimodalError("denied", "原权益结果不属于当前范围");
+      const receipt = BenefitsReceiptSchema.parse({ operationId: prior.operationId, enterprise: prior.enterprise, benefits: decodeBenefitsResult(prior.benefits, access.tenantId, enterpriseId) });
+      const projected = customerBenefitsReceipt(receipt, access.userId, customerId, this.clock());
+      return { status: "recorded", action: receipt.benefits.kind === "coupon" && receipt.benefits.action === "exchange" ? "exchange" : "claim", receipt: projected } as const;
+    });
   }
   revokeCoupon(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = RevokeCoupon.parse(input);

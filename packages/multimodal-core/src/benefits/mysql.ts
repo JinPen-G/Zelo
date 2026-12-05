@@ -62,6 +62,7 @@ export class MysqlBenefitsRepository implements BenefitsRepository {
     return this.page("rule", BenefitRuleSchema, enterpriseId, query, sql`AND state<>'deleted' ${query.kind ? sql`AND kind=${query.kind}` : empty}
       ${query.search ? sql`AND (LOCATE(${query.search},name)>0 OR LOCATE(${query.search},code)>0)` : empty}`);
   }
+  publishedRules(enterpriseId: string) { return this.all("rule", BenefitRuleSchema, enterpriseId, sql`state='published'`, sql`ORDER BY created_at DESC,id DESC`); }
   rule(enterpriseId: string, id: string) { return this.find("rule", BenefitRuleSchema, enterpriseId, sql`id=${id}`); }
   latestRule(enterpriseId: string, code: string, releasedOnly = false) {
     return this.find("rule", BenefitRuleSchema, enterpriseId, sql`code=${code} ${releasedOnly ? sql`AND state IN ('published','retired')` : empty}`, sql`ORDER BY version DESC`);

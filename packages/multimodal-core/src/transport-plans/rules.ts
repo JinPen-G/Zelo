@@ -106,7 +106,9 @@ export function cargoBalances(order: Order, positions: readonly CargoPosition[],
   }
   for (const value of [...reservations.filter(value => value.state === "reserved"), ...holds.filter(value => value.state === "frozen")]) {
     const position = positions.find(position => position.id === value.positionId);
-    if (!position || position.lineId !== value.lineId || position.unit !== value.unit || position.location.kind !== "node") planConflict("有效预留和在库隔离必须关联原节点数量位置");
+    if (!position || position.lineId !== value.lineId || position.unit !== value.unit
+      || value.state === "reserved" && position.location.kind !== "node"
+      || value.state === "frozen" && !["node", "waybill"].includes(position.location.kind)) planConflict("预留须关联原节点，冻结须关联原节点或运单保管量");
     positive(value.quantity, value.unit);
   }
   return order.allocations.map(line => {
@@ -117,10 +119,11 @@ export function cargoBalances(order: Order, positions: readonly CargoPosition[],
     if (compare(received, exact(0n)) < 0 || compare(received, decimal(line.quantity)) > 0 || compare(received, sumQuantity(current, value => value.quantity)) !== 0) planConflict("起点实收、合同余量或互斥数量位置不守恒");
     const atKind = (kind: CargoPosition["location"]["kind"]) => sumQuantity(current.filter(value => value.location.kind === kind), value => value.quantity);
     const nodePositions = current.filter(value => value.location.kind === "node"), available = nodePositions.map(value => positionAvailability(value, reservations, holds));
-    const reserved = available.reduce((sum, value) => add(sum, value.reserved), exact(0n)), frozen = available.reduce((sum, value) => add(sum, value.frozen), exact(0n));
+    const custody = current.filter(value => value.location.kind === "waybill").map(value => positionAvailability(value, reservations, holds));
+    const reserved = available.reduce((sum, value) => add(sum, value.reserved), exact(0n)), frozen = [...available, ...custody].reduce((sum, value) => add(sum, value.frozen), exact(0n));
     return CargoBalance.parse({ lineId: line.lineId, unit: line.unit, contracted: line.quantity, received: quantity(received), unreceived: quantity(subtract(decimal(line.quantity), received)),
       atNodes: quantity(atKind("node")), inCustody: quantity(atKind("waybill")), delivered: quantity(atKind("delivered")), returned: quantity(atKind("returned")), lost: quantity(atKind("lost")),
-      reserved: quantity(reserved), frozen: quantity(frozen), available: quantity(subtract(subtract(atKind("node"), reserved), frozen)),
+      reserved: quantity(reserved), frozen: quantity(frozen), available: quantity(available.reduce((sum, value) => add(sum, value.free), exact(0n))),
       quantitySettled: compare(received, decimal(line.quantity)) === 0 && compare(add(atKind("node"), atKind("waybill")), exact(0n)) === 0 });
   });
 }

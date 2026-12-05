@@ -12,7 +12,7 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository } from "./mysql";
-import { MultimodalService, isWaybillOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isWaybillOperationReceipt, isHandoverOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { readMultimodalRemoval } from "./data";
 import { TRANSPORT_PERMISSIONS } from "./transport-resources/contracts";
@@ -35,17 +35,28 @@ import { createPlanEventSource } from "./plan-communications";
 import { WAYBILL_PERMISSIONS } from "./waybills/contracts";
 import { waybillAuditProjection } from "./waybills/ports";
 import { createWaybillEventSource } from "./waybill-communications";
+import { HANDOVERS_PERMISSIONS } from "./handovers/contracts";
+import { handoversAuditProjection } from "./handovers/ports";
+import { createHandoverEventSource } from "./handover-communications";
+import { SETTLEMENT_PERMISSIONS } from "./settlements/contracts";
+import { settlementAuditProjection } from "./settlements/receipts";
+import { INVOICE_PERMISSIONS } from "./invoices/contracts";
+import { invoiceAuditProjection } from "./invoices/receipts";
+import { REPORTING_PERMISSIONS } from "./reporting/contracts";
+import { reportingAuditProjection } from "./reporting/receipts";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 export { combineMultimodalAutomation } from "./communications/platform";
 
 const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
   "accounts:read", "accounts:manage", "customer-members:read", "customer-members:manage"];
 const permitted = (user: SystemUserRow, permission: string) => hasEffectivePermission(user.permissions, `${MULTIMODAL_CORE_ID}:${permission}`);
-const clientPermissions: readonly Permission[] = ["orders:self", "waybills:self", "benefits:self", "messages:read", "messages:manage", "support:read", "support:create"];
+const clientPermissions: readonly Permission[] = ["orders:self", "waybills:self", "benefits:self", "settlements:self", "invoices:self", "messages:read", "messages:manage", "support:read", "support:create"];
 function projectUser(user: SystemUserRow, audience: "operator" | "client" = "operator"): MultimodalAccess {
   if (audience === "client") return { tenantId: user.tenantId, userId: user.id, organizationId: null, dataScope: "own",
     globalRead: false, supervisionRead: false, enterpriseRead: false, membersRead: false, directoryPermissions: [],
-    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [],
+    settlementPermissions: permitted(user, "settlements:self") ? ["settlements:self"] : [],
+    invoicePermissions: permitted(user, "invoices:self") ? ["invoices:self"] : [], reportingPermissions: [],
+    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [],
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => clientPermissions.includes(permission) && permitted(user, permission)),
     benefitsPermissions: permitted(user, "benefits:self") ? ["benefits:self"] : [],
     orderPermissions: permitted(user, "orders:self") ? ["orders:self"] : [],
@@ -56,12 +67,16 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
     directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
     transportPermissions: TRANSPORT_PERMISSIONS.filter(permission => permitted(user, permission)),
+    settlementPermissions: SETTLEMENT_PERMISSIONS.filter(permission => permitted(user, permission)),
+    invoicePermissions: INVOICE_PERMISSIONS.filter(permission => permitted(user, permission)),
+    reportingPermissions: REPORTING_PERMISSIONS.filter(permission => permitted(user, permission)),
     billingPermissions: BILLING_PERMISSIONS.filter(permission => permitted(user, permission)),
     resourceSafetyPermissions: RESOURCE_SAFETY_PERMISSIONS.filter(permission => permitted(user, permission)),
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => permitted(user, permission)),
     benefitsPermissions: BENEFITS_PERMISSIONS.filter(permission => permitted(user, permission)),
     orderPermissions: ORDER_PERMISSIONS.filter(permission => permitted(user, permission)),
     planPermissions: PLAN_PERMISSIONS.filter(permission => permitted(user, permission)),
+    handoverPermissions: HANDOVERS_PERMISSIONS.filter(permission => permitted(user, permission)),
     waybillPermissions: WAYBILL_PERMISSIONS.filter(permission => permitted(user, permission)),
     enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
 }
@@ -96,7 +111,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:"),
           communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
           orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
-          plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:");
+          plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:"),
+          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:");
         if (!permitted(user, request.permission)
           || communication && !permitted(user, request.permission.startsWith("messages:") ? "messages:read" : "support:read")
           || !client && (transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
@@ -105,7 +121,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || orders && request.permission.startsWith("orders:") && !permitted(user, "orders:read")
           || plans && !permitted(user, "plans:read")
           || waybills && request.principal.audience === "operator" && !permitted(user, "waybills:read")
-          || !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
+          || settlements && !permitted(user, "settlements:read") || invoices && !permitted(user, "invoices:read") || reporting && !permitted(user, "reporting:read")
+          || handovers && !permitted(user, "handovers:read")
+          || !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -149,11 +167,15 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if (isHandoverOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, handoversAuditProjection(receipt));
       if (isWaybillOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, waybillAuditProjection(receipt));
       if ("records" in receipt) return input.audit.recordCoreBusinessReceipt(tx, "orderId" in receipt ? plansAuditProjection(receipt) : ordersAuditProjection(receipt));
       if ("communications" in receipt) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if ("safety" in receipt) return input.audit.recordCoreBusinessReceipt(tx, safetyAuditProjection(receipt));
       if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
+      const finance = settlementAuditProjection(receipt) ?? invoiceAuditProjection(receipt) ?? reportingAuditProjection(receipt);
+      if (finance) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
+        userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...finance });
       const benefit = benefitsAuditProjection(receipt);
       if (benefit) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
         userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...benefit });
@@ -190,8 +212,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return projectUser(user, audience);
     };
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput);
-    const eventSource = (kind: string) => ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput);
+    const eventSource = (kind: string) => ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       additionalSource: {
         confirm: (tx, event, reference) => eventSource(event.object.objectType).confirm(tx, event, reference),

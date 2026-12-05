@@ -3,13 +3,26 @@
 import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
+import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
 
-export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort): ClientAccessPort {
+export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientAccessPort {
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
+  const { settlements, benefits, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
   const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
   const policies: Readonly<Record<string, Policy>> = {
+    "customer-finance": order(financeHub.load),
+    "finance-business": { read: settlements.business, actions: [], receipt: settlements.readSettlementReceipt },
+    "finance-statement": { read: settlements.statement, actions: ["confirm-statement", "dispute-statement"], receipt: settlements.readSettlementReceipt },
+    "finance-movement": { read: settlements.movement, actions: [], receipt: settlements.readSettlementReceipt },
+    "finance-transfer": { read: settlements.transfer, actions: ["submit-transfer"], receipt: settlements.readSettlementReceipt },
+    "finance-refund-draft": { read: settlements.refund, actions: ["create-refund-draft"], receipt: settlements.readSettlementReceipt },
+    "finance-benefits": { read: benefits.benefits, actions: ["claim-coupon", "exchange-points"], receipt: benefits.readBenefitsReceipt },
+    "finance-invoices": { read: invoices.business, actions: [], receipt: invoices.readReceipt },
+    "finance-invoice": { read: invoices.book, actions: files ? ["download-original"] : [], receipt: invoices.readReceipt },
+    "finance-invoice-request": { read: invoices.request, actions: [], receipt: invoices.readReceipt },
+    "finance-invoice-submit": { read: invoices.submit, actions: ["submit-invoice"], receipt: invoices.readReceipt },
     "transport-demands": order(orders.demands), "transport-quotes": order(orders.quotes), "transport-orders": order(orders.orders),
     "transport-recurring": order(orders.recurring),
     "transport-demand": order(orders.demand, ["submit-demand", "withdraw-demand"]),

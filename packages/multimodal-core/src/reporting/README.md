@@ -1,0 +1,41 @@
+# 报表、监管与绩效接点
+
+[入口](index.ts) → [应用服务](service.ts)及[监管／绩效服务](governance.ts) → [原事务仓储](mysql.ts)。[合同](contracts.ts)、[HTTP贡献](http.ts)与[后台贡献](../../admin/reporting/index.tsx)使用同一结构；[正式迁移](../../migrations/015-reporting.sql)已纳入中心迁移链，运行时不得扫描模块草稿。
+
+`MultimodalReportingService(execution, visibleEnterprise, sources, clock)` 使用原企业事务及唯一 `multimodal_operations.reporting_result`。新增结果种类为 `supervision_case`、`performance_policy`、`performance_review`，与 `period`、`report`、`supervision_note` 一起由原收据分派、当前复权和审计消费。不得用类型检查代替中心注册、真实持久化或页面验收。
+
+## 事实与计算
+
+[ReportingSources](ports.ts)只读原责任模块：`dataset` 提供当前获权企业集合、截止时间、来源版本及各类完整性；`reference` 按同一对象版本复权原明细和附件；`supervisionEnterprises` 提供政府正式可读企业；`attachment` 核对本企业公共文件的ID、名称、SHA-256。缺来源明确待核，不回填零值。历史报告、导出和绩效确认再次核原记录当前权限。
+
+[财务计算](finance.ts)读取原费用、收入、核销、成本与蓝红票；[规则](rules.ts)负责时间窗口、精确比例和完整期间净利润；[聚合](aggregates.ts)提供业务时区趋势、区域排行、客户收入占比、主合同联运口径和共享趟次。主合同成交额与企业营业额分开，未实际发生两种方式不计实际联运；缺里程、金额或完整成本不补齐。
+
+不完整范围的财务总额返回 `null`，已知明细保留；只有来源完整的空账可确认为零。期间确认指纹包括原费用、调整、核销、成本、票据及业务维度；之后变化须追加期间更正确认。税费明细逐条引用原期间项目，不复制整体净利润或税费合计作为每行金额。
+
+[报表图表](../../admin/reporting/charts.tsx)消费正式 `/native-ui` 的 `BarChart` 与 `/ui` 的 `DonutChart`，数据和下钻均来自同一报告快照。绘图使用安全整数，未知、负值或超精度数据保留表格原值，不虚构图形。区域地图仍需原区域定位事实和正式公共地图接点，当前区域表格不代表地图验收。
+
+`ReportingDataset.trips` 由原共享趟次唯一责任模块提供，使用 `ReportReference.kind='trip'`。每个原趟次只给一次，不能按运单展开重复计次；结束时间、装载核实、全程空载、空驶里程和各原单位消耗分别提供。未接来源使用 `coverage.trips='unavailable'`；可核趟次为零不计算空载率。按客户筛选共享趟次时保留整趟口径并明确未分摊。
+
+绩效权重从本模块企业已确认版本取得，按报告截止时间选择当时已经保存且生效的版本。`dataset.weights` 不授予外部来源替换本企业规则的权限。报告保留 `policyId`、企业、样本、各分项和缺项，争议责任不扣为确定分数。
+
+## 具名服务与路由
+
+| HTTP路由ID | 服务方法 |
+| --- | --- |
+| `supervisionCases` / `supervisionCase` | `supervisionCases.page(principal, enterpriseId, query)` / `.get(principal, enterpriseId, recordId)` |
+| `openSupervisionCase` | `.open(principal, enterpriseId, body)` |
+| `replySupervisionCase` / `reviewSupervisionCase` | `.reply(principal, enterpriseId, recordId, body)` / `.review(...)` |
+| `performancePolicies` / `performancePolicy` | `performance.policies(principal, enterpriseId, query)` / `.policy(principal, enterpriseId, recordId)` |
+| `savePerformancePolicy` | `.savePolicy(principal, enterpriseId, body)` |
+| `performanceReviews` / `performanceReview` | `.reviews(principal, enterpriseId, query)` / `.review(principal, enterpriseId, recordId)` |
+| `confirmPerformanceReview` | `.confirm(principal, enterpriseId, body)` |
+
+监管从原明细发起说明要求，企业回复依据与受控附件，政府要求补充或办结。原事项状态和不可变往返事件在同一事务提交，版本冲突拒绝覆盖；政府全局读权不能代企业回复或确认财务绩效。企业更正业务仍调用原业务方法，监管记录仅保存引用。
+
+新增权限 `reporting:supervision-reply`、`reporting:performance-configure`、`reporting:performance-confirm` 必须由原权限注册、成员分配和当前企业岗位共同授予。政府发起／复核仍使用 `reporting:supervision-note` 加独立监管权及 `dataScope=all`。权重与奖励／改进确认只保留企业记录，不执行工资扣罚或资金、积分发放。
+
+`reportingPages(context)` 的 `context` 提供业务时区和公共 `upload/download`。监管与绩效集中在 `reporting-governance`；监管待办在 `reporting-records` 的 `supervision-cases` 类别。跨设备事项持久读取与MM20消息投递是两个接点，周期订阅及外部投递仍须接原MM20事件／作业机制。
+
+`createReportingSubscriptionSources(service, bind)` 位于[周期参加者](subscriptions.ts)，实现MM20原 `ReportingSources.catalogIn/authorizeSubscriptionIn/generateIn/readIn`。`bind(PublishingContext)` 必须返回同一原事务的 `{store: ReportingStore, access: ReportingAccess}`；准入复用当前企业范围、财务成员和 `reporting:reports`。没有客户报表投影时不向client开放后台财务快照。
+
+`saveReportIn(store, access, principal, enterpriseId, input)` 共用原报告计算，不另开事务或写第二操作收据。订阅原 `operationId` 固定报告ID，重复只读原快照，查询变化拒绝。MM20继续负责唯一操作、原作业、周期去重和同事务通知；订阅类型、半开期间与截止采用其原模板。`readReportIn` 每次复权原明细；通知携带报告查询与完整快照指纹，不能以页面当前结果代替历史报告。此接点不启动调度器，正式作业与消息接线仍由中心处理。

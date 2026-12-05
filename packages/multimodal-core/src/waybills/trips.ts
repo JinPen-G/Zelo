@@ -38,6 +38,8 @@ export class WaybillTrips {
       if (Date.parse(command.occurrence.occurredAt) > workflow.clock().getTime() || Date.parse(command.occurrence.occurredAt) < Date.parse(previous.loadFrom)) planConflict("实际发运时间无效");
       const bills = (await context.store.waybills.waybills({ tripId: id })).filter(value => !["cancelled", "deleted"].includes(value.state));
       if (bills.some(value => value.state !== "loaded")) planConflict("本趟尚有未装载运单，须明确卸回或取消其占用后再登记实际发运");
+      if (!workflow.dependencies.containers) planConflict("原箱货参加者尚未接入，不能核实整箱实际发运");
+      await workflow.dependencies.containers.assertDepartIn(context, previous);
       await this.resources.checkTripIn(context, previous, true, true); const changed: WaybillRecord[] = [];
       for (const original of bills) {
         const { order } = await this.lifecycle.scope(context, enterpriseId, original, true), occurrence = this.lifecycle.occurrence(original, "depart", command.occurrence);

@@ -4,7 +4,7 @@ import type { ExecutionRequest } from "../service";
 import type { PlansAccess, PlansStore } from "../transport-plans/ports";
 import type { OrdersDependencies } from "../orders/ports";
 import type { ResourceSafetyRepository } from "../resource-safety/ports";
-import type { CapacityReservation, CarrierDocument, Waybill, WaybillPermission, WaybillReceipt, WaybillRecord, WaybillRecordKind, WaybillRecordOf, WaybillsQuery } from "./contracts";
+import type { CapacityReservation, CarrierDocument, Trip, Waybill, WaybillPermission, WaybillReceipt, WaybillRecord, WaybillRecordKind, WaybillRecordOf, WaybillsQuery } from "./contracts";
 import type { Booking, BookingQuery } from "./booking-contracts";
 
 export type WaybillsStore = PlansStore & { waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository };
@@ -33,7 +33,12 @@ export interface WaybillsEvent { tenantId: string; enterpriseId: string; actorEn
   record: { kind: "waybill"; id: string; revision: number; state: string }; evidence: string; occurredAt: string }
 export interface WaybillsDependencies extends Pick<OrdersDependencies, "payments"> {
   events?: { appendIn(context: WaybillsContext, event: WaybillsEvent): Promise<void> };
-  containers?: { assertLoadIn(context: WaybillsContext, waybill: Waybill): Promise<void> };
+  /** MM08沿同一原事务核场站交接及作业实绩；无场站实收的首接货物仍由既有数量门槛管理。 */
+  handovers?: { assertLoadIn(context: WaybillsContext, waybill: Waybill, occurredAt: string): Promise<void> };
+  containers?: {
+    assertLoadIn(context: WaybillsContext, waybill: Waybill, occurredAt: string): Promise<void>;
+    assertDepartIn(context: WaybillsContext, trip: Trip): Promise<void>;
+  };
   bookingEvents?: { appendIn(context: WaybillsContext, event: BookingEvent): Promise<void> };
 }
 export interface BookingEvent { tenantId: string; enterpriseId: string; requesterUserId: string; operationId: string;

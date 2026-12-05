@@ -8,6 +8,7 @@ import type { BenefitReservation, BenefitReturn, BenefitRule, BenefitsPermission
 
 export interface BenefitsRepository {
   rules(enterpriseId: string, query: BenefitsQuery): Promise<{ rows: BenefitRule[]; total: number }>;
+  publishedRules(enterpriseId: string): Promise<BenefitRule[]>;
   rule(enterpriseId: string, id: string): Promise<BenefitRule | undefined>;
   latestRule(enterpriseId: string, code: string, releasedOnly?: boolean): Promise<BenefitRule | undefined>;
   saveRule(value: BenefitRule, expectedRevision: number): Promise<void>;

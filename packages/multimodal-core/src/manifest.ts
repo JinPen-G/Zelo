@@ -1,3 +1,6 @@
+import { SETTLEMENT_PERMISSIONS } from "./settlements/contracts";
+import { INVOICE_PERMISSIONS } from "./invoices/contracts";
+import { REPORTING_PERMISSIONS } from "./reporting/contracts";
 /** 仅声明已实现入口；打包方注入固定Git来源，不声明客户/Agent执行能力已接通。 */
 import { CoreManifestSchema, type CoreManifest } from "@rental-os/core-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, MULTIMODAL_DATA_VERSION, MULTIMODAL_DATA_READABLE } from "./contracts";
@@ -14,15 +17,34 @@ export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.me
   { id: "multimodal.w0009-benefits", file: "migrations/009-benefits.sql", sha256: "621ad92f0929d54db1c38a7a820481b41af9fe9e6d5331ca54f995ab24af29ea" },
   { id: "multimodal.w0010-orders", file: "migrations/010-orders.sql", sha256: "024778688a46db86348f35080bf55a86e43b75da5033caf548f7be070749228c" },
   { id: "multimodal.w0011-transport-plans", file: "migrations/011-transport-plans.sql", sha256: "354eaf11e1121a96ad2d8825dc043d839d73cbd3562f74912c01b50f04660982" },
-  { id: "multimodal.w0012-waybills", file: "migrations/012-waybills.sql", sha256: "cdd8fb5d74444209360a440990023e3e7413b6236a2a463e3592b328339bb3c9" }] as const;
+  { id: "multimodal.w0012-waybills", file: "migrations/012-waybills.sql", sha256: "cdd8fb5d74444209360a440990023e3e7413b6236a2a463e3592b328339bb3c9" },
+  { id: "multimodal.w0013-settlements", file: "migrations/013-settlements.sql", sha256: "5655d1169c05916095f8638fcc3090d4d2ceb13bb2a21eca7e8d71761413ce92" },
+  { id: "multimodal.w0014-invoices", file: "migrations/014-invoices.sql", sha256: "cb63ad229d51fa607ada83a79d3b8d4799163fa260fcbbf66067f149d8a721a0" },
+  { id: "multimodal.w0015-reporting", file: "migrations/015-reporting.sql", sha256: "d6741d6374351e34ab2ed344804f3e4c19dd12aef39b1dcf89d12c5455629d16" },
+  { id: "multimodal.w0016-handovers", file: "migrations/016-handovers.sql", sha256: "1cc7074c0b608a191e42d2de7326f2f6d50b2ade8694d89f4ddcdf28aedd6295" },
+  { id: "multimodal.w0017-invoice-basis", file: "migrations/017-invoice-basis.sql", sha256: "6bb8b48846098182a899f1378b42fc537d2b8236d387f2c8633335a179c2ea60" }] as const;
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
 const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
 const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "readiness"].map(name => `resource-safety/${name}`);
 const communicationModules = ["contracts", "ports", "service", "mysql", "http", "events", "platform", "index"].map(name => `communications/${name}`);
-const benefitsModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "context", "transactions", "calculation", "openapi"].map(name => `benefits/${name}`);
+const benefitsModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "context", "transactions", "calculation", "openapi", "client", "customer-contracts"].map(name => `benefits/${name}`);
 const ordersModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "demands", "quotes", "fulfillment", "recurring", "sources", "projections", "openapi", "client"].map(name => `orders/${name}`);
 const planModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "plans", "cargo", "commissions", "execution", "projections", "openapi"].map(name => `transport-plans/${name}`);
 const waybillModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "context", "lifecycle", "trips", "resources", "documents", "facts", "booking-contracts", "booking-http", "bookings", "client-bookings"].map(name => `waybills/${name}`);
+const handoverModules = ["container-contracts", "container-rules", "context", "contracts", "departure", "handover", "http", "index", "ledger", "mysql", "openapi", "ports", "quality", "service", "station-contracts", "station-http", "station-rules", "station-safety", "station-tasks", "stations"].map(name => `handovers/${name}`);
+const settlementsModules = ["charges", "client", "client-shared", "closeout", "context", "contracts", "customer", "customer-contracts", "customer-http", "http", "index", "ledger", "money", "mysql", "openapi", "payments", "ports", "receipts", "reconciliation", "service", "statements"].map(name => `settlements/${name}`);
+const invoicesModules = ["basis", "client", "context", "contracts", "corrected-match", "corrections", "customer", "customer-contracts", "customer-http", "documents", "http", "index", "ledger", "matching", "mysql", "ports", "receipts", "registry", "requests", "service", "transcriptions"].map(name => `invoices/${name}`);
+const publishingParticipantModules = ["contracts", "ports", "service", "events"].map(name => `communications/publishing/${name}`);
+const reportingModules = ["subscriptions", "aggregates", "contracts", "finance", "governance", "http", "index", "mysql", "ports", "receipts", "rules", "service", "sources"].map(name => `reporting/${name}`);
+const financePermissionNames: Record<string, string> = {
+  "settlements:read": "读取获权费用收付与结单", "settlements:prepare": "准备原业务费用", "settlements:confirm": "确认原费用及调整", "settlements:money": "登记并核实真实收付款",
+  "settlements:allocate": "按原款项办理核销", "settlements:refund": "办理经核实的原退款", "settlements:reconcile": "办理本企业对账", "settlements:revenue": "按履约依据确认收入",
+  "settlements:cost": "分摊真实直接成本", "settlements:close": "保存结单与确认财务结清", "settlements:self": "客户办理本人受权账务",
+  "invoices:read": "读取获权票据及开票依据", "invoices:prepare": "准备开票与红冲申请", "invoices:review": "人工核实开票依据及审核申请", "invoices:register": "登记真实外部税票",
+  "invoices:match": "匹配原票费用及更正录入", "invoices:tax-facts": "登记经核实的税务事实", "invoices:self": "客户办理本人受权开票申请",
+  "reporting:read": "读取获权经营财务报告", "reporting:period": "登记期间经营财务事实", "reporting:reports": "保存原期间报告", "reporting:supervision-note": "政府办理监管说明",
+  "reporting:supervision-reply": "企业答复本方监管说明", "reporting:performance-configure": "配置本企业绩效权重版本", "reporting:performance-confirm": "确认绩效奖励与改进依据"
+};
 export function createMultimodalManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: MULTIMODAL_CORE_ID, version: MULTIMODAL_CORE_VERSION,
     name: "多式联运", description: "市级多式联运平台的企业入驻、运输与财务业务Core", author: "Zelo contributors", source, license: "MIT",
@@ -30,6 +52,10 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
     runtime: { node: { minInclusive: "22.12.0", maxExclusive: "25.0.0" } },
     entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json" },
     permissions: [
+      ...SETTLEMENT_PERMISSIONS.map(permission => { const [resource, action] = permission.split(":"); return { resource, action, name: financePermissionNames[permission] }; }),
+      ...INVOICE_PERMISSIONS.map(permission => { const [resource, action] = permission.split(":"); return { resource, action, name: financePermissionNames[permission] }; }),
+      ...REPORTING_PERMISSIONS.map(permission => { const [resource, action] = permission.split(":"); return { resource, action, name: financePermissionNames[permission] }; }),
+
       ...[{ resource: "parties", name: "客户与承运商" }, { resource: "qualifications", name: "主体资格" },
         { resource: "accounts", name: "主体账户" }, { resource: "customer-members", name: "客户成员" }].flatMap(({ resource, name }) => [
           { resource, action: "read", name: `读取获权${name}` }, { resource, action: "manage", name: `办理本企业${name}` }]),
@@ -68,13 +94,16 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
         { action: "publish", name: "发布或停用本企业权益规则" }, { action: "issue", name: "办理本企业优惠券发行与撤回" },
         { action: "reward", name: "按真实建议结果发放或撤回奖励" }, { action: "preview", name: "按原报价试算优惠" },
         { action: "self", name: "客户办理本人券与积分" }].map(value => ({ resource: "benefits", ...value })),
+      ...[{ action: "read", name: "读取获权交接检验和场站作业" }, { action: "manage", name: "办理本企业交接与场站作业" },
+        { action: "confirm", name: "确认本企业实收与交接更正" }, { action: "inspect", name: "按原标准登记货物检验与隔离" }].map(value => ({ resource: "handovers", ...value })),
       { resource: "onboarding", action: "review", name: "政府审核企业资料" },
       { resource: "onboarding", action: "activate", name: "政府开通企业成员关系" },
       { resource: "onboarding", action: "suspend", name: "政府停用或恢复企业新增业务" },
       { resource: "supervision", action: "read", name: "政府读取本平台全部企业资料" }
     ], scope: { kind: "tenant" }, data: { version: MULTIMODAL_DATA_VERSION, readable: MULTIMODAL_DATA_READABLE,
       migrations: MULTIMODAL_MIGRATIONS }, requires: [],
-    assets: ["package.json", "admin/operations.ts", "admin/members.tsx", "admin/directory.tsx", "admin/directory-form.tsx", "admin/directory-shared.tsx",
+    assets: ["admin/settlements/detail.tsx", "admin/settlements/form-definition.ts", "admin/settlements/form.tsx", "admin/settlements/index.tsx", "admin/settlements/shared.tsx", "admin/invoices/basis.tsx", "admin/invoices/detail.tsx", "admin/invoices/form.tsx", "admin/invoices/index.tsx", "admin/invoices/shared.tsx", "admin/reporting/charts.tsx", "admin/reporting/governance.tsx", "admin/reporting/index.tsx", "admin/reporting/period.tsx", "admin/reporting/reference.tsx", "admin/reporting/shared.tsx", "admin/reporting/view.tsx", "admin/reporting/workspace.tsx",
+      "package.json", "admin/operations.ts", "admin/members.tsx", "admin/directory.tsx", "admin/directory-form.tsx", "admin/directory-shared.tsx",
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/transport-resources/${name}.tsx`), "admin/transport-resources/operation.ts",
       ...["index", "editor", "decision", "preview", "shared"].map(name => `admin/billing/${name}.tsx`),
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/resource-safety/${name}.tsx`),
@@ -83,8 +112,8 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "shared"].map(name => `admin/orders/${name}.tsx`),
       ...["index", "editor", "detail", "commission-editor", "cargo", "shared"].map(name => `admin/transport-plans/${name}.tsx`),
       ...["index", "editor", "detail", "shared", "bookings"].map(name => `admin/waybills/${name}.tsx`),
-      ...[...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
-      ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "order-communications", "plan-communications", "waybill-communications", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
+      ...[...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules, ...handoverModules, ...settlementsModules, ...invoicesModules, ...reportingModules, ...publishingParticipantModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "business-sources", "finance-http", "finance-sources", "finance-reporting-sources", "customer-center", "order-communications", "plan-communications", "waybill-communications", "handover-communications", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
       .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
   });
 }

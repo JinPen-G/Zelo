@@ -27,6 +27,17 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   booking_rejected: { topic: "orders", title: "班期申请未获受理", kind: "booking" },
   booking_allocated: { topic: "orders", title: "班期预订已转运单占用", kind: "booking" },
   booking_restored: { topic: "orders", title: "原班期预订占用已恢复", kind: "booking" },
+  handover_submitted: { topic: "handover", title: "货物交接已提交，待接收方确认", kind: "handover" },
+  handover_confirmed: { topic: "handover", title: "实收交接已确认，差异按原记录保留", kind: "handover" },
+  handover_rejected: { topic: "handover", title: "接收方已拒绝本次交接", kind: "handover" },
+  handover_withdrawn: { topic: "handover", title: "交出方已撤回未确认交接", kind: "handover" },
+  handover_correction_requested: { topic: "handover", title: "交接反向更正待对方确认", kind: "handover" },
+  handover_correction_rejected: { topic: "handover", title: "对方已拒绝交接更正", kind: "handover" },
+  handover_correction_withdrawn: { topic: "handover", title: "交接更正申请已撤回", kind: "handover" },
+  handover_reversed: { topic: "handover", title: "交接反向更正已确认", kind: "handover" },
+  cargo_quality_recorded: { topic: "handover", title: "货物检验及隔离结果已登记", kind: "quality" },
+  station_task_scheduled: { topic: "handover", title: "场站作业已排程", kind: "task" },
+  station_task_updated: { topic: "handover", title: "场站作业实绩已更新", kind: "task" },
   support_opened: { topic: "support", title: "客服工单已提交", kind: "support" },
   support_replied: { topic: "support", title: "客服工单有新答复", kind: "support" },
   support_assigned: { topic: "support", title: "客服工单已转交", kind: "support" },
@@ -39,12 +50,15 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
 export const communicationEventName = (type: CommunicationEvent["type"]) => type.replaceAll("_", ".");
 export const communicationEventType = (name: string) => Object.keys(communicationEvents).find(type => communicationEventName(type as CommunicationEvent["type"]) === name) as CommunicationEvent["type"] | undefined;
 export const COMMUNICATION_EVENT_FIELDS = ["recordId", "revision", "state", "enterpriseId", "requesterUserId", "actorEnterpriseId", "supplierEnterpriseId", "orderId"] as const;
+const isHandoverKind = (kind: string) => ["handover", "quality", "task"].includes(kind);
 export function communicationEventFields(type: CommunicationEvent["type"]) {
-  return communicationEvents[type].kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"] : [...COMMUNICATION_EVENT_FIELDS];
+  const kind = communicationEvents[type].kind;
+  return isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
+    : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"] : [...COMMUNICATION_EVENT_FIELDS];
 }
 /** 原事件保持旧身份；同一运输操作可产生多个对象事件，暂存与持久投递必须使用同一键。 */
 export function communicationEventIdentity(value: CommunicationEvent): string {
-  const multiple = value.record.kind === "waybill" || value.record.kind === "booking";
+  const multiple = value.record.kind === "waybill" || value.record.kind === "booking" || isHandoverKind(value.record.kind);
   return JSON.stringify([value.tenantId, value.operationId, value.type,
     ...(multiple ? [value.record.kind, value.record.id, value.record.revision] : [])]);
 }
@@ -56,17 +70,21 @@ export function createCommunicationEventContribution(version: string): CoreEvent
       { id: "state", type: "text", maxLength: 40, required: true, nullable: false }, { id: "enterpriseId", type: "text", maxLength: 36, required: true, nullable: true },
       { id: "requesterUserId", type: "text", maxLength: 191, required: true, nullable: true },
       ...["actorEnterpriseId", "supplierEnterpriseId", "orderId"].map(id => ({ id, type: "text" as const, maxLength: 36, required: true, nullable: true })),
-      ...(value.kind === "waybill" ? [{ id: "operatorEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : [])
+      ...(value.kind === "waybill" || isHandoverKind(value.kind) ? [{ id: "operatorEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
+      ...(isHandoverKind(value.kind) ? [{ id: "receiverEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: true }] : [])
     ] })) };
 }
 export function communicationEnvelope(input: CommunicationEvent, version: string): CoreEventEnvelope {
   const value = CommunicationEvent.parse(input), definition = communicationEvents[value.type];
   if (value.record.kind !== definition.kind) throw new Error("通知类型与原业务对象不符");
   const plan = value.record.kind === "plan" || value.record.kind === "commission";
-  const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking";
-  if (waybill ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || value.actorEnterpriseId !== value.operatorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
+  const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind);
+  if (!handover && value.receiverEnterpriseId !== undefined || (handover
+    ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
+      || (value.record.kind === "handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
+    : waybill ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || value.actorEnterpriseId !== value.operatorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
     : plan ? !value.enterpriseId || !value.orderId || !value.actorEnterpriseId || value.supplierEnterpriseId === undefined || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined
-    : value.requesterUserId === null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined || booking && !value.enterpriseId)
+    : value.requesterUserId === null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined || booking && !value.enterpriseId))
     throw new Error("通知缺少原业务参与主体或带入了其他领域身份");
   // 原事件重放保留原键和原字段；新增运输事件可在一份整趟收据中对应多个业务对象。
   const id = `multimodal:${createHash("sha256").update(communicationEventIdentity(value)).digest("hex")}`;
@@ -76,5 +94,6 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
     rootEventId: id, causeEventId: null, depth: 0, payload: { recordId: value.record.id, revision: value.record.revision, state: value.record.state,
       enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId, actorEnterpriseId: value.actorEnterpriseId ?? null,
       supplierEnterpriseId: value.supplierEnterpriseId ?? null, orderId: value.orderId ?? null,
-      ...(waybill ? { operatorEnterpriseId: value.operatorEnterpriseId! } : {}) } };
+      ...(waybill || handover ? { operatorEnterpriseId: value.operatorEnterpriseId! } : {}),
+      ...(handover ? { receiverEnterpriseId: value.receiverEnterpriseId! } : {}) } };
 }

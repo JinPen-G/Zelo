@@ -6,3 +6,4 @@ export * from "./service";
 export * from "./transactions";
 export * from "./http";
 export * from "./openapi";
+export * from "./customer-contracts";

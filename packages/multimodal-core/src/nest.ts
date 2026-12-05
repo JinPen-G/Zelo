@@ -13,6 +13,9 @@ import { createOrdersHttpHandlers } from "./orders/http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
 import { createWaybillsHttpHandlers } from "./waybills/http";
 import { createBookingsHttpHandlers } from "./waybills/booking-http";
+import { createHandoversHttpHandlers } from "./handovers/http";
+import { createStationsHttpHandlers } from "./handovers/station-http";
+import { invokeFinanceHttp } from "./finance-http";
 export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
@@ -352,6 +355,275 @@ export class MultimodalController {
   bookingCancel(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).bookingCancel(who, params, body)); }
   @Post(HTTP.bookingReject.path) @HttpCode(200)
   bookingReject(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createBookingsHttpHandlers(this.service.waybills).bookingReject(who, params, body)); }
+  @Get(HTTP.settlementReconciliationDrafts.path) @Header("Cache-Control", "no-store")
+  settlementReconciliationDrafts(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementReconciliationDrafts", who, params, undefined, query)); }
+  @Get(HTTP.settlementReconciliationDraft.path) @Header("Cache-Control", "no-store")
+  settlementReconciliationDraft(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementReconciliationDraft", who, params, undefined, undefined)); }
+  @Post(HTTP.saveSettlementReconciliationDraft.path) @HttpCode(200)
+  saveSettlementReconciliationDraft(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveSettlementReconciliationDraft", who, params, body, undefined)); }
+  @Get(HTTP.settlementCharges.path) @Header("Cache-Control", "no-store")
+  settlementCharges(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementCharges", who, params, undefined, query)); }
+  @Get(HTTP.settlementCharge.path) @Header("Cache-Control", "no-store")
+  settlementCharge(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementCharge", who, params, undefined, undefined)); }
+  @Post(HTTP.prepareSettlementCharge.path) @HttpCode(200)
+  prepareSettlementCharge(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareSettlementCharge", who, params, body, undefined)); }
+  @Post(HTTP.refreshSettlementCharge.path) @HttpCode(200)
+  refreshSettlementCharge(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "refreshSettlementCharge", who, params, body, undefined)); }
+  @Post(HTTP.decideSettlementCharge.path) @HttpCode(200)
+  decideSettlementCharge(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "decideSettlementCharge", who, params, body, undefined)); }
+  @Post(HTTP.adjustSettlementCharge.path) @HttpCode(200)
+  adjustSettlementCharge(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "adjustSettlementCharge", who, params, body, undefined)); }
+  @Post(HTTP.settlementDeductibleTax.path) @HttpCode(200)
+  settlementDeductibleTax(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementDeductibleTax", who, params, body, undefined)); }
+  @Post(HTTP.recognizeSettlementRevenue.path) @HttpCode(200)
+  recognizeSettlementRevenue(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "recognizeSettlementRevenue", who, params, body, undefined)); }
+  @Post(HTTP.reverseSettlementRevenue.path) @HttpCode(200)
+  reverseSettlementRevenue(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reverseSettlementRevenue", who, params, body, undefined)); }
+  @Get(HTTP.settlementMovements.path) @Header("Cache-Control", "no-store")
+  settlementMovements(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementMovements", who, params, undefined, query)); }
+  @Get(HTTP.settlementMovement.path) @Header("Cache-Control", "no-store")
+  settlementMovement(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementMovement", who, params, undefined, undefined)); }
+  @Post(HTTP.saveSettlementMovement.path) @HttpCode(200)
+  saveSettlementMovement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveSettlementMovement", who, params, body, undefined)); }
+  @Post(HTTP.verifySettlementMovement.path) @HttpCode(200)
+  verifySettlementMovement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "verifySettlementMovement", who, params, body, undefined)); }
+  @Post(HTTP.allocateSettlementMoney.path) @HttpCode(200)
+  allocateSettlementMoney(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "allocateSettlementMoney", who, params, body, undefined)); }
+  @Post(HTTP.reverseSettlementAllocation.path) @HttpCode(200)
+  reverseSettlementAllocation(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reverseSettlementAllocation", who, params, body, undefined)); }
+  @Get(HTTP.settlementRefunds.path) @Header("Cache-Control", "no-store")
+  settlementRefunds(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementRefunds", who, params, undefined, query)); }
+  @Get(HTTP.settlementRefund.path) @Header("Cache-Control", "no-store")
+  settlementRefund(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementRefund", who, params, undefined, undefined)); }
+  @Post(HTTP.saveSettlementRefund.path) @HttpCode(200)
+  saveSettlementRefund(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveSettlementRefund", who, params, body, undefined)); }
+  @Post(HTTP.submitSettlementRefund.path) @HttpCode(200)
+  submitSettlementRefund(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "submitSettlementRefund", who, params, body, undefined)); }
+  @Post(HTTP.cancelSettlementRefund.path) @HttpCode(200)
+  cancelSettlementRefund(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "cancelSettlementRefund", who, params, body, undefined)); }
+  @Post(HTTP.resultSettlementRefund.path) @HttpCode(200)
+  resultSettlementRefund(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "resultSettlementRefund", who, params, body, undefined)); }
+  @Get(HTTP.settlementStatements.path) @Header("Cache-Control", "no-store")
+  settlementStatements(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementStatements", who, params, undefined, query)); }
+  @Get(HTTP.settlementStatement.path) @Header("Cache-Control", "no-store")
+  settlementStatement(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementStatement", who, params, undefined, undefined)); }
+  @Post(HTTP.saveSettlementStatement.path) @HttpCode(200)
+  saveSettlementStatement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveSettlementStatement", who, params, body, undefined)); }
+  @Post(HTTP.submitSettlementStatement.path) @HttpCode(200)
+  submitSettlementStatement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "submitSettlementStatement", who, params, body, undefined)); }
+  @Post(HTTP.confirmSettlementStatement.path) @HttpCode(200)
+  confirmSettlementStatement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmSettlementStatement", who, params, body, undefined)); }
+  @Post(HTTP.disputeSettlementStatement.path) @HttpCode(200)
+  disputeSettlementStatement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "disputeSettlementStatement", who, params, body, undefined)); }
+  @Get(HTTP.settlementCosts.path) @Header("Cache-Control", "no-store")
+  settlementCosts(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementCosts", who, params, undefined, query)); }
+  @Post(HTTP.allocateSettlementCost.path) @HttpCode(200)
+  allocateSettlementCost(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "allocateSettlementCost", who, params, body, undefined)); }
+  @Get(HTTP.settlementCloseout.path) @Header("Cache-Control", "no-store")
+  settlementCloseout(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementCloseout", who, params, undefined, query)); }
+  @Post(HTTP.exportSettlementCloseout.path) @HttpCode(200)
+  exportSettlementCloseout(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "exportSettlementCloseout", who, params, body, undefined)); }
+  @Post(HTTP.saveSettlementCloseout.path) @HttpCode(200)
+  saveSettlementCloseout(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveSettlementCloseout", who, params, body, undefined)); }
+  @Get(HTTP.customerBusinessFinance.path) @Header("Cache-Control", "no-store")
+  customerBusinessFinance(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerBusinessFinance", who, params, undefined, query)); }
+  @Get(HTTP.customerStatement.path) @Header("Cache-Control", "no-store")
+  customerStatement(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerStatement", who, params, undefined, undefined)); }
+  @Get(HTTP.customerStatementExport.path) @Header("Cache-Control", "no-store")
+  customerStatementExport(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerStatementExport", who, params, undefined, undefined)); }
+  @Get(HTTP.customerMovement.path) @Header("Cache-Control", "no-store")
+  customerMovement(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerMovement", who, params, undefined, undefined)); }
+  @Post(HTTP.submitCustomerTransfer.path) @HttpCode(200)
+  submitCustomerTransfer(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "submitCustomerTransfer", who, params, body, undefined)); }
+  @Post(HTTP.createCustomerRefundDraft.path) @HttpCode(200)
+  createCustomerRefundDraft(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "createCustomerRefundDraft", who, params, body, undefined)); }
+  @Post(HTTP.confirmCustomerStatement.path) @HttpCode(200)
+  confirmCustomerStatement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmCustomerStatement", who, params, body, undefined)); }
+  @Post(HTTP.disputeCustomerStatement.path) @HttpCode(200)
+  disputeCustomerStatement(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "disputeCustomerStatement", who, params, body, undefined)); }
+  @Get(HTTP.customerSettlementReceipt.path) @Header("Cache-Control", "no-store")
+  customerSettlementReceipt(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerSettlementReceipt", who, params, undefined, undefined)); }
+  @Post(HTTP.correctInvoiceTranscription.path) @HttpCode(200)
+  correctInvoiceTranscription(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "correctInvoiceTranscription", who, params, body, undefined)); }
+  @Post(HTTP.matchCorrectedInvoice.path) @HttpCode(200)
+  matchCorrectedInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "matchCorrectedInvoice", who, params, body, undefined)); }
+  @Get(HTTP.invoiceObservations.path) @Header("Cache-Control", "no-store")
+  invoiceObservations(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceObservations", who, params, undefined, query)); }
+  @Get(HTTP.invoiceObservation.path) @Header("Cache-Control", "no-store")
+  invoiceObservation(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceObservation", who, params, undefined, undefined)); }
+  @Post(HTTP.resolveInvoiceObservation.path) @HttpCode(200)
+  resolveInvoiceObservation(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "resolveInvoiceObservation", who, params, body, undefined)); }
+  @Get(HTTP.invoiceRequests.path) @Header("Cache-Control", "no-store")
+  invoiceRequests(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequests", who, params, undefined, query)); }
+  @Get(HTTP.invoiceRequest.path) @Header("Cache-Control", "no-store")
+  invoiceRequest(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequest", who, params, undefined, undefined)); }
+  @Post(HTTP.saveInvoiceRequest.path) @HttpCode(200)
+  saveInvoiceRequest(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveInvoiceRequest", who, params, body, undefined)); }
+  @Post(HTTP.saveInvoiceCorrectionRequest.path) @HttpCode(200)
+  saveInvoiceCorrectionRequest(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveInvoiceCorrectionRequest", who, params, body, undefined)); }
+  @Post(HTTP.resolveInvoiceCorrection.path) @HttpCode(200)
+  resolveInvoiceCorrection(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "resolveInvoiceCorrection", who, params, body, undefined)); }
+  @Post(HTTP.prepareInvoiceDecision.path) @HttpCode(200)
+  prepareInvoiceDecision(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareInvoiceDecision", who, params, body, undefined)); }
+  @Post(HTTP.decideInvoiceRequest.path) @HttpCode(200)
+  decideInvoiceRequest(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "decideInvoiceRequest", who, params, body, undefined)); }
+  @Post(HTTP.confirmRedInformation.path) @HttpCode(200)
+  confirmRedInformation(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmRedInformation", who, params, body, undefined)); }
+  @Get(HTTP.invoiceRequestExport.path) @Header("Cache-Control", "no-store")
+  invoiceRequestExport(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequestExport", who, params, undefined, undefined)); }
+  @Get(HTTP.invoiceBasis.path) @Header("Cache-Control", "no-store")
+  invoiceBasis(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceBasis", who, params, undefined, undefined)); }
+  @Get(HTTP.invoiceQuota.path) @Header("Cache-Control", "no-store")
+  invoiceQuota(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceQuota", who, params, undefined, undefined)); }
+  @Get(HTTP.redInvoiceQuota.path) @Header("Cache-Control", "no-store")
+  redInvoiceQuota(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "redInvoiceQuota", who, params, undefined, undefined)); }
+  @Get(HTTP.invoiceBooks.path) @Header("Cache-Control", "no-store")
+  invoiceBooks(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceBooks", who, params, undefined, query)); }
+  @Get(HTTP.invoiceBook.path) @Header("Cache-Control", "no-store")
+  invoiceBook(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceBook", who, params, undefined, undefined)); }
+  @Post(HTTP.registerExternalInvoice.path) @HttpCode(200)
+  registerExternalInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "registerExternalInvoice", who, params, body, undefined)); }
+  @Post(HTTP.matchInvoice.path) @HttpCode(200)
+  matchInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "matchInvoice", who, params, body, undefined)); }
+  @Post(HTTP.recordInvoiceEvent.path) @HttpCode(200)
+  recordInvoiceEvent(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "recordInvoiceEvent", who, params, body, undefined)); }
+  @Get(HTTP.customerBusinessInvoices.path) @Header("Cache-Control", "no-store")
+  customerBusinessInvoices(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerBusinessInvoices", who, params, undefined, query)); }
+  @Get(HTTP.customerInvoiceOptions.path) @Header("Cache-Control", "no-store")
+  customerInvoiceOptions(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceOptions", who, params, undefined, query)); }
+  @Get(HTTP.customerInvoiceRequest.path) @Header("Cache-Control", "no-store")
+  customerInvoiceRequest(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceRequest", who, params, undefined, undefined)); }
+  @Get(HTTP.customerInvoiceBook.path) @Header("Cache-Control", "no-store")
+  customerInvoiceBook(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceBook", who, params, undefined, undefined)); }
+  @Post(HTTP.submitCustomerInvoice.path) @HttpCode(200)
+  submitCustomerInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "submitCustomerInvoice", who, params, body, undefined)); }
+  @Get(HTTP.customerInvoiceDownloadAccess.path) @Header("Cache-Control", "no-store")
+  customerInvoiceDownloadAccess(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceDownloadAccess", who, params, undefined, undefined)); }
+  @Post(HTTP.recordCustomerInvoiceDownload.path) @HttpCode(200)
+  recordCustomerInvoiceDownload(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "recordCustomerInvoiceDownload", who, params, body, undefined)); }
+  @Get(HTTP.customerInvoiceReceipt.path) @Header("Cache-Control", "no-store")
+  customerInvoiceReceipt(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceReceipt", who, params, undefined, undefined)); }
+  @Get(HTTP.supervisionCases.path) @Header("Cache-Control", "no-store")
+  supervisionCases(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "supervisionCases", who, params, undefined, query)); }
+  @Get(HTTP.supervisionCase.path) @Header("Cache-Control", "no-store")
+  supervisionCase(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "supervisionCase", who, params, undefined, undefined)); }
+  @Post(HTTP.openSupervisionCase.path) @HttpCode(200)
+  openSupervisionCase(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "openSupervisionCase", who, params, body, undefined)); }
+  @Post(HTTP.replySupervisionCase.path) @HttpCode(200)
+  replySupervisionCase(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "replySupervisionCase", who, params, body, undefined)); }
+  @Post(HTTP.reviewSupervisionCase.path) @HttpCode(200)
+  reviewSupervisionCase(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reviewSupervisionCase", who, params, body, undefined)); }
+  @Get(HTTP.performancePolicies.path) @Header("Cache-Control", "no-store")
+  performancePolicies(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "performancePolicies", who, params, undefined, query)); }
+  @Get(HTTP.performancePolicy.path) @Header("Cache-Control", "no-store")
+  performancePolicy(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "performancePolicy", who, params, undefined, undefined)); }
+  @Post(HTTP.savePerformancePolicy.path) @HttpCode(200)
+  savePerformancePolicy(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "savePerformancePolicy", who, params, body, undefined)); }
+  @Get(HTTP.performanceReviews.path) @Header("Cache-Control", "no-store")
+  performanceReviews(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "performanceReviews", who, params, undefined, query)); }
+  @Get(HTTP.performanceReview.path) @Header("Cache-Control", "no-store")
+  performanceReview(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "performanceReview", who, params, undefined, undefined)); }
+  @Post(HTTP.confirmPerformanceReview.path) @HttpCode(200)
+  confirmPerformanceReview(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmPerformanceReview", who, params, body, undefined)); }
+  @Post(HTTP.previewReport.path) @HttpCode(200)
+  previewReport(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "previewReport", who, params, body, undefined)); }
+  @Post(HTTP.supervisionReport.path) @HttpCode(200)
+  supervisionReport(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "supervisionReport", who, params, body, undefined)); }
+  @Get(HTTP.periodData.path) @Header("Cache-Control", "no-store")
+  periodData(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "periodData", who, params, undefined, query)); }
+  @Get(HTTP.periodDatum.path) @Header("Cache-Control", "no-store")
+  periodDatum(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "periodDatum", who, params, undefined, undefined)); }
+  @Post(HTTP.savePeriodData.path) @HttpCode(200)
+  savePeriodData(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "savePeriodData", who, params, body, undefined)); }
+  @Post(HTTP.confirmPeriodData.path) @HttpCode(200)
+  confirmPeriodData(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmPeriodData", who, params, body, undefined)); }
+  @Get(HTTP.reportSnapshots.path) @Header("Cache-Control", "no-store")
+  reportSnapshots(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reportSnapshots", who, params, undefined, query)); }
+  @Get(HTTP.reportSnapshot.path) @Header("Cache-Control", "no-store")
+  reportSnapshot(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reportSnapshot", who, params, undefined, undefined)); }
+  @Post(HTTP.saveReportSnapshot.path) @HttpCode(200)
+  saveReportSnapshot(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveReportSnapshot", who, params, body, undefined)); }
+  @Get(HTTP.reportExport.path) @Header("Cache-Control", "no-store")
+  reportExport(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reportExport", who, params, undefined, undefined)); }
+  @Post(HTTP.reportReference.path) @HttpCode(200)
+  reportReference(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reportReference", who, params, body, undefined)); }
+  @Post(HTTP.saveSupervisionNote.path) @HttpCode(200)
+  saveSupervisionNote(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveSupervisionNote", who, params, body, undefined)); }
+  private get handovers() { return { ...createHandoversHttpHandlers(this.service.handovers), ...createStationsHttpHandlers(this.service.handovers) }; }
+  @Get(HTTP.handoversPage.path) @Header("Cache-Control", "no-store")
+  handoversPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.handovers.handoversPage(who, params, query)); }
+  @Get(HTTP.handoversGet.path) @Header("Cache-Control", "no-store")
+  handoversGet(@Param() params: unknown) { return this.invoke(who => this.handovers.handoversGet(who, params)); }
+  @Post(HTTP.handoversSave.path) @HttpCode(200)
+  handoversSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversSave(who, params, body)); }
+  @Post(HTTP.handoversSubmit.path) @HttpCode(200)
+  handoversSubmit(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversSubmit(who, params, body)); }
+  @Post(HTTP.handoversConfirm.path) @HttpCode(200)
+  handoversConfirm(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversConfirm(who, params, body)); }
+  @Post(HTTP.handoversReject.path) @HttpCode(200)
+  handoversReject(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversReject(who, params, body)); }
+  @Post(HTTP.handoversWithdraw.path) @HttpCode(200)
+  handoversWithdraw(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversWithdraw(who, params, body)); }
+  @Post(HTTP.handoversRequestReversal.path) @HttpCode(200)
+  handoversRequestReversal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversRequestReversal(who, params, body)); }
+  @Post(HTTP.handoversRejectReversal.path) @HttpCode(200)
+  handoversRejectReversal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversRejectReversal(who, params, body)); }
+  @Post(HTTP.handoversWithdrawReversal.path) @HttpCode(200)
+  handoversWithdrawReversal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversWithdrawReversal(who, params, body)); }
+  @Post(HTTP.handoversReverse.path) @HttpCode(200)
+  handoversReverse(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.handoversReverse(who, params, body)); }
+  @Post(HTTP.cargoQualitySave.path) @HttpCode(200)
+  cargoQualitySave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.cargoQualitySave(who, params, body)); }
+  @Post(HTTP.cargoQualityRecord.path) @HttpCode(200)
+  cargoQualityRecord(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.cargoQualityRecord(who, params, body)); }
+  @Post(HTTP.stationsSave.path) @HttpCode(200)
+  stationsSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationsSave(who, params, body)); }
+  @Post(HTTP.stationsActivate.path) @HttpCode(200)
+  stationsActivate(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationsActivate(who, params, body)); }
+  @Post(HTTP.stationsSuspend.path) @HttpCode(200)
+  stationsSuspend(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationsSuspend(who, params, body)); }
+  @Post(HTTP.stationStaysSave.path) @HttpCode(200)
+  stationStaysSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationStaysSave(who, params, body)); }
+  @Post(HTTP.stationStaysReserve.path) @HttpCode(200)
+  stationStaysReserve(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationStaysReserve(who, params, body)); }
+  @Post(HTTP.stationStaysRelease.path) @HttpCode(200)
+  stationStaysRelease(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationStaysRelease(who, params, body)); }
+  @Post(HTTP.stationTasksSave.path) @HttpCode(200)
+  stationTasksSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksSave(who, params, body)); }
+  @Post(HTTP.stationTasksSchedule.path) @HttpCode(200)
+  stationTasksSchedule(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksSchedule(who, params, body)); }
+  @Post(HTTP.stationTasksAccept.path) @HttpCode(200)
+  stationTasksAccept(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksAccept(who, params, body)); }
+  @Post(HTTP.stationTasksStart.path) @HttpCode(200)
+  stationTasksStart(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksStart(who, params, body)); }
+  @Post(HTTP.stationTasksPause.path) @HttpCode(200)
+  stationTasksPause(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksPause(who, params, body)); }
+  @Post(HTTP.stationTasksResume.path) @HttpCode(200)
+  stationTasksResume(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksResume(who, params, body)); }
+  @Post(HTTP.stationTasksProgress.path) @HttpCode(200)
+  stationTasksProgress(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksProgress(who, params, body)); }
+  @Post(HTTP.stationTasksComplete.path) @HttpCode(200)
+  stationTasksComplete(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksComplete(who, params, body)); }
+  @Post(HTTP.stationTasksCancel.path) @HttpCode(200)
+  stationTasksCancel(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.handovers.stationTasksCancel(who, params, body)); }
+  @Get(HTTP.prepareInvoiceBasis.path) @Header("Cache-Control", "no-store")
+  prepareInvoiceBasis(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareInvoiceBasis", who, params, undefined, undefined)); }
+  @Get(HTTP.invoiceBasisHistory.path) @Header("Cache-Control", "no-store")
+  invoiceBasisHistory(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceBasisHistory", who, params, undefined, undefined)); }
+  @Post(HTTP.confirmInvoiceBasis.path) @HttpCode(200)
+  confirmInvoiceBasis(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmInvoiceBasis", who, params, body, undefined)); }
+  @Get(HTTP.selfBenefitOffers.path) @Header("Cache-Control", "no-store")
+  selfBenefitOffers(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => { const p = HTTP.selfBenefitOffers.params.parse(params); return this.service.benefits.selfOffers(who, p.enterpriseId, p.customerId, this.paging(query)); }); }
+  @Get(HTTP.selfBenefitReceipt.path) @Header("Cache-Control", "no-store")
+  selfBenefitReceipt(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.selfBenefitReceipt.params.parse(params); return this.service.benefits.selfReceipt(who, p.enterpriseId, p.customerId, p.operationId); }); }
+  @Get(HTTP.selfBenefitCoupons.path) @Header("Cache-Control", "no-store")
+  selfBenefitCoupons(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => { const p = HTTP.selfBenefitCoupons.params.parse(params); return this.service.benefits.selfCoupons(who, p.enterpriseId, p.customerId, this.paging(query)); }); }
+  @Get(HTTP.selfBenefitPoints.path) @Header("Cache-Control", "no-store")
+  selfBenefitPoints(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.selfBenefitPoints.params.parse(params); return this.service.benefits.selfBalance(who, p.enterpriseId, p.customerId); }); }
+  @Post(HTTP.claimBenefitCoupon.path) @HttpCode(200)
+  claimBenefitCoupon(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.claimCoupon(who, HTTP.claimBenefitCoupon.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.exchangeBenefitPoints.path) @HttpCode(200)
+  exchangeBenefitPoints(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.exchangePoints(who, HTTP.exchangeBenefitPoints.params.parse(params).enterpriseId, body)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

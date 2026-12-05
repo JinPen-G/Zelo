@@ -6,8 +6,10 @@
 
 `createMultimodalCustomerContribution`消费`@rental-os/multimodal-core/client-orders`及`/client-bookings`正式出口，组合[班期申请贡献](src/transport/bookings.ts)，HTTP由宿主按当前会话及Core范围提供。客户动作和后台共用原订单、预订服务；失应答沿公共ClientOperations保留原键，只读取客户专用原收据。公开班期入口携准确班期ID和版本，申请、企业可供量提议、客户接受与外部确认分别记录。周期及多行需求等余项仍按原业务范围继续实现。
 
+[财务贡献](src/finance/README.md)经`/client-customer`、`/client-settlements`、`/client-benefits`和`/client-invoices`正式出口装配。从本人订单进入费用、账单、原款项、转账凭证、退款草稿、优惠积分及开票申请；所有页面、动作与原收据分别进入同一ClientAccessPort。[共用业务端口](src/client-business.ts)不创建第二会话。公共文件能力由宿主传入`invoiceFiles`；缺失时原票资料可按权限读取，下载动作不提供，不把请求成功当文件下载完成。
+
 浏览器消费同版`@rental-os/platform-client-auth-web`的`createBrowserClientSession`，使用原`/api/platform/client-auth`登录、刷新、改密及撤销。身份和待核原操作按客户受众与站点隔离，未建第二套token存储。[准入](src/access.ts)在请求前后调用原Core本人读取；新草稿也先核当前需求入口，原结果只查原操作号。它不把页面准入当作业务批准，实际金额、数量、客户成员、报价与履约状态仍由原服务决定。
 
 构建前由受信宿主显式设置`MULTIMODAL_WEB_TENANT_CODE`，例如专用本地测试租户`demo`；站点不从URL选择租户。已有锁定依赖与同版Core正式产物后，运行本包`build`生成站点；`dev`仅监听`127.0.0.1:5189`，可由进程环境`API_PROXY_TARGET`接同一已授权API。配置不读`.env`，不启动API、迁移或分配权限。原公共外壳承担登录、改密、主题、加载与确认，未添加私有样式。
 
-同版[独立API](../multimodal-api/README.md)及显式选装本Core的[组合宿主](../crm-api/README.md)都登记正式客户Guard。需要原公共账号、租户Core授权、成员分配和业务绑定；进入已成交企业业务还须本Core客户成员关系。官网公共内容、客户财务、完整履约及Agent继续按原模块接入，不能把已接通的运输入口当作整官网完成。
+同版[独立API](../multimodal-api/README.md)及显式选装本Core的[组合宿主](../crm-api/README.md)都登记正式客户Guard。需要原公共账号、租户Core授权、成员分配和业务绑定；进入已成交企业业务还须本Core客户成员关系。官网公共内容、地址资料、完整履约、消息发布及Agent继续按原模块接入；已有客户端装配仍待实际宿主核验，不能当作整官网完成。

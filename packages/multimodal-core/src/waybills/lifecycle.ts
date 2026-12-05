@@ -100,11 +100,12 @@ export class WaybillLifecycle {
         if (line.weightTonnes === null || measured!.net === null || compare(multiply(decimal(measured!.net), exact(measured!.weightUnit === "tonne" ? 1000n : 1n)), multiply(decimal(line.weightTonnes), exact(1000n))) !== 0
           || line.volumeM3 !== null && (measured!.volumeM3 === null || compare(decimal(measured!.volumeM3), decimal(line.volumeM3)) !== 0)) planConflict("实测装载量与原容量预留不一致，须先重新分配，不能悄悄超装");
       }
-      if (previous.cargo.some(value => value.containerIds.length)) {
-        if (!workflow.dependencies.containers) planConflict("原箱货及箱容量参加者尚未接入，不能确认已装箱装载");
-        await workflow.dependencies.containers!.assertLoadIn(context, previous);
-      }
-      const occurrence = this.occurrence(previous, "load", command.occurrence), custody = await this.cargo.loadIn(this.cargoContext(context), order, id, previous.revision + 1, previous.cargoReservationIds,
+      const occurrence = this.occurrence(previous, "load", command.occurrence);
+      if (!workflow.dependencies.handovers) planConflict("原场站交接和作业参加者尚未接通，不能确认装载");
+      await workflow.dependencies.handovers.assertLoadIn(context, previous, command.occurrence.occurredAt);
+      if (!workflow.dependencies.containers) planConflict("原箱货参加者尚未接入，不能核实本次实装货物");
+      await workflow.dependencies.containers!.assertLoadIn(context, previous, command.occurrence.occurredAt);
+      const custody = await this.cargo.loadIn(this.cargoContext(context), order, id, previous.revision + 1, previous.cargoReservationIds,
         command.operationId, command.occurrence.occurredAt, command.evidence);
       const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id }, "occupied", command.evidence);
       capacities.push(...await this.resources.setCapacityStateIn(context, { tripId: trip.id, physicalOnly: true }, "occupied", command.evidence));
