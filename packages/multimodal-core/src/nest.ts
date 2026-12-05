@@ -36,10 +36,42 @@ export class MultimodalController {
   members(@Param() params: unknown) { return this.invoke(who => this.service.members(who, HTTP.members.params.parse(params).enterpriseId)); }
   @Post(HTTP.setMember.path) @HttpCode(200)
   setMember(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.setMember(who, HTTP.setMember.params.parse(params).enterpriseId, body)); }
+  @Get(HTTP.partyPage.path) @Header("Cache-Control", "no-store")
+  partyPage(@Param() params: unknown, @Query() query: Record<string, unknown>) {
+    const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return this.invoke(who => this.service.directory.page(who, HTTP.partyPage.params.parse(params).enterpriseId, { ...query,
+      ...(query.offset !== undefined ? { offset: number(query.offset) } : {}), ...(query.limit !== undefined ? { limit: number(query.limit) } : {}) }));
+  }
+  @Get(HTTP.party.path) @Header("Cache-Control", "no-store")
+  party(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.party.params.parse(params); return this.service.directory.get(who, p.enterpriseId, p.partyId); }); }
+  @Post(HTTP.saveParty.path) @HttpCode(200)
+  saveParty(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.directory.saveParty(who, HTTP.saveParty.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.decideParty.path) @HttpCode(200)
+  decideParty(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.decideParty.params.parse(params); return this.service.directory.decideParty(who, p.enterpriseId, p.partyId, body); }); }
+  @Post(HTTP.linkCarrier.path) @HttpCode(200)
+  linkCarrier(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.linkCarrier.params.parse(params); return this.service.directory.linkCarrier(who, p.enterpriseId, p.partyId, body); }); }
+  @Get(HTTP.qualifications.path) @Header("Cache-Control", "no-store")
+  qualifications(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.service.directory.qualifications(who,
+    HTTP.qualifications.params.parse(params).enterpriseId, HTTP.qualifications.query.parse(query).partyId ?? null)); }
+  @Post(HTTP.saveQualification.path) @HttpCode(200)
+  saveQualification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.directory.saveQualification(who, HTTP.saveQualification.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.verifyQualification.path) @HttpCode(200)
+  verifyQualification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.verifyQualification.params.parse(params); return this.service.directory.verifyQualification(who, p.enterpriseId, p.recordId, body); }); }
+  @Get(HTTP.accounts.path) @Header("Cache-Control", "no-store")
+  accounts(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.service.directory.accounts(who,
+    HTTP.accounts.params.parse(params).enterpriseId, HTTP.accounts.query.parse(query).partyId ?? null)); }
+  @Post(HTTP.saveAccount.path) @HttpCode(200)
+  saveAccount(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.directory.saveAccount(who, HTTP.saveAccount.params.parse(params).enterpriseId, body)); }
+  @Post(HTTP.verifyAccount.path) @HttpCode(200)
+  verifyAccount(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.verifyAccount.params.parse(params); return this.service.directory.verifyAccount(who, p.enterpriseId, p.recordId, body); }); }
+  @Get(HTTP.customerMembers.path) @Header("Cache-Control", "no-store")
+  customerMembers(@Param() params: unknown) { return this.invoke(who => { const p = HTTP.customerMembers.params.parse(params); return this.service.directory.customerMembers(who, p.enterpriseId, p.partyId); }); }
+  @Post(HTTP.setCustomerMember.path) @HttpCode(200)
+  setCustomerMember(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.setCustomerMember.params.parse(params); return this.service.directory.setCustomerMember(who, p.enterpriseId, p.partyId, body); }); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {
-      if (error instanceof z.ZodError) throw new HttpException({ code: "input_invalid", message: "请核对企业资料及必填项" }, 400);
+      if (error instanceof z.ZodError) throw new HttpException({ code: "input_invalid", message: "请核对主体资料、日期及必填项" }, 400);
       if (error instanceof MultimodalError) throw new HttpException({ code: error.code, message: error.message },
         error.code === "denied" ? 403 : error.code === "not_found" ? 404 : 409);
       throw error;

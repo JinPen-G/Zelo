@@ -1,13 +1,52 @@
 /** API说明与受控路由使用同一schema；信封沿原平台。 */
 import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { MULTIMODAL_HTTP } from "./http";
+import { z } from "zod";
+import { BusinessScopes, DateOnly } from "./directory-contracts";
+
+/** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
+function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
+    [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
+  ]);
+  const project = (value: z.ZodTypeAny): z.ZodTypeAny => {
+    if (refinements.has(value) && value instanceof z.ZodEffects) return project(value.innerType());
+    if (value instanceof z.ZodObject) return value.extend(Object.fromEntries(Object.entries(value.shape)
+      .map(([key, child]) => [key, project(child as z.ZodTypeAny)])));
+    if (value instanceof z.ZodArray) return new z.ZodArray({ ...value._def, type: project(value.element) });
+    if (value instanceof z.ZodOptional) return new z.ZodOptional({ ...value._def, innerType: project(value.unwrap()) });
+    if (value instanceof z.ZodNullable) return new z.ZodNullable({ ...value._def, innerType: project(value.unwrap()) });
+    if (value instanceof z.ZodDefault) return new z.ZodDefault({ ...value._def, innerType: project(value._def.innerType) });
+    if (value instanceof z.ZodDiscriminatedUnion) {
+      const options = value.options.map((option: z.ZodTypeAny) => project(option)) as
+        [z.ZodDiscriminatedUnionOption<string>, ...z.ZodDiscriminatedUnionOption<string>[]];
+      const result = z.discriminatedUnion(value.discriminator, options);
+      return value.description ? result.describe(value.description) : result;
+    }
+    return value; // 未登记的effect仍交公共转换器报错，不能静默丢失语义。
+  };
+  const result = coreOpenApiSchema(project(schema));
+  const annotate = (value: z.ZodTypeAny, target: Record<string, unknown>) => {
+    const annotation = refinements.get(value);
+    if (annotation) { Object.assign(target, annotation); return; }
+    if (value instanceof z.ZodOptional || value instanceof z.ZodNullable) { annotate(value.unwrap(), target); return; }
+    if (value instanceof z.ZodDefault) { annotate(value._def.innerType, target); return; }
+    if (value instanceof z.ZodObject) {
+      const properties = target.properties as Record<string, Record<string, unknown>>;
+      for (const [key, child] of Object.entries(value.shape)) annotate(child as z.ZodTypeAny, properties[key]);
+    } else if (value instanceof z.ZodArray) annotate(value.element, target.items as Record<string, unknown>);
+    else if (value instanceof z.ZodDiscriminatedUnion) value.options.forEach((option: z.ZodTypeAny, index: number) =>
+      annotate(option, (target.oneOf as Array<Record<string, unknown>>)[index]));
+  };
+  annotate(schema, result); return result;
+}
 export function createMultimodalOpenApi(): CoreOpenApiContribution {
   const paths: CoreOpenApiContribution["paths"] = {}, schemas: CoreOpenApiContribution["schemas"] = {};
   const content = (name: string) => ({ "application/json": { schema: { $ref: `#/components/schemas/${name}` } } });
   for (const [id, route] of Object.entries(MULTIMODAL_HTTP)) {
     const name = `multimodal.${id}`, parameters: unknown[] = [];
     schemas[`${name}.Response`] = { type: "object", required: ["data", "requestId"], properties: {
-      data: coreOpenApiSchema(route.response), requestId: { type: "string" } } };
+      data: multimodalOpenApiSchema(route.response), requestId: { type: "string" } } };
     const operation: Record<string, unknown> = { operationId: name, summary: route.summary, security: [{ bearerAuth: [] }],
       "x-core-permissions": [`multimodal:${route.permission}`], "x-core-audiences": ["operator"],
       "x-core-purpose": route.purpose, "x-core-starts-new-business": route.startsNewBusiness,
@@ -16,12 +55,12 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
         400: { description: "输入无效" }, 401: { description: "原会话无效" }, 403: { description: "授权不足" },
         404: { description: "对象不存在或不可见" }, 409: { description: "修订、状态或操作键冲突" },
         500: { description: "结果未知，核对原收据" } } };
-    if ("body" in route) { schemas[`${name}.Request`] = coreOpenApiSchema(route.body);
+    if ("body" in route) { schemas[`${name}.Request`] = multimodalOpenApiSchema(route.body);
       operation.requestBody = { required: true, content: content(`${name}.Request`) }; }
     for (const kind of ["params", "query"] as const) {
       const schema = kind === "params" && "params" in route ? route.params : kind === "query" && "query" in route ? route.query : undefined;
       if (!schema) continue;
-      const converted = coreOpenApiSchema(schema), required = new Set(converted.required as string[] | undefined);
+      const converted = multimodalOpenApiSchema(schema), required = new Set(converted.required as string[] | undefined);
       for (const [key, value] of Object.entries(converted.properties as Record<string, unknown>))
         parameters.push({ name: key, in: kind === "params" ? "path" : "query", required: kind === "params" || required.has(key), schema: value });
     }

@@ -4,17 +4,21 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ActivateEnterprise, EnterpriseQuery, Id, MultimodalError, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability,
   SetEnterpriseMember, SubmitEnterprise, type Enterprise, type EnterpriseMember, type Permission, type Receipt } from "./contracts";
 
+import { MultimodalDirectoryService, type DirectoryRepository } from "./directory";
+
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
   tenantId: string; userId: string; organizationId: string | null;
   dataScope: "all" | "organization" | "own";
   /** 政府跨企业读取须有独立权限且原数据范围为all；企业成员关系仍由仓储逐对象核对。 */
   globalRead: boolean;
+  supervisionRead?: boolean; directoryPermissions?: Permission[];
   membersRead?: boolean;
   authorizedAdministratorId?: string;
   administratorScope?: { dataScope: "all" | "organization" | "own"; organizationId: string | null };
 }
 export interface EnterpriseRepository {
+  directory: DirectoryRepository;
   page(query: EnterpriseQuery, access: EnterpriseAccess): Promise<{ rows: Enterprise[]; total: number }>;
   find(id: string): Promise<Enterprise | undefined>;
   findByCreditCode(code: string): Promise<Enterprise | undefined>;
@@ -28,13 +32,16 @@ export interface EnterpriseRepository {
   saveReceipt(receipt: StoredReceipt): Promise<void>;
 }
 export interface ExecutionRequest { principal: CorePrincipal; permission: Permission;
-  purpose: "business" | "original_receipt"; write?: boolean; startsNewBusiness?: boolean; administratorId?: string; enablingMember?: boolean }
+  purpose: "business" | "original_receipt"; write?: boolean; startsNewBusiness?: boolean; administratorId?: string; enablingMember?: boolean; targetAudience?: "operator" | "client" }
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
 
 export class MultimodalService {
-  constructor(private readonly execution: EnterpriseExecution, private readonly clock: () => Date = () => new Date()) {}
+  readonly directory: MultimodalDirectoryService;
+  constructor(private readonly execution: EnterpriseExecution, private readonly clock: () => Date = () => new Date()) {
+    this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
+  }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
     return this.execution.run({ principal, permission: "enterprise:read", purpose: "business" }, (store, access) => store.page(query, access));
@@ -52,7 +59,9 @@ export class MultimodalService {
       await this.visible(store, await store.find(previous.enterprise.id), access);
       if (previous.enterprise.tenantId !== access.tenantId) throw new MultimodalError("denied", "原收据范围不符");
       if (previous.member) await this.requireMemberRead(store, previous.enterprise, access);
-      return { status: "recorded", receipt: { operationId, enterprise: previous.enterprise, ...(previous.member ? { member: previous.member } : {}) } } as const;
+      await this.directory.assertReceipt(store, access, previous);
+      const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
+      return { status: "recorded", receipt } as const;
     });
   }
   submit(principal: CorePrincipal, input: unknown) {

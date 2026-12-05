@@ -1,9 +1,11 @@
 /** 多式联运主体入驻合同。企业属于现有市级租户，不创建租户、公共账号或资金账户。 */
 import { z } from "zod";
+import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema } from "./directory-contracts";
+export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.1";
+export const MULTIMODAL_DATA_VERSION = "0.1.2";
 export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.0", maxExclusive: "0.2.0" } as const;
 export const Id = z.string().uuid();
 /** 公共主体标识为不透明字符串；组织等原标识不保证是UUID。 */
@@ -45,14 +47,16 @@ export type EnterpriseMember = z.infer<typeof EnterpriseMemberSchema>;
 export const SetEnterpriseMember = z.object({ operationId: Id, userId: PlatformId, role: MemberRole, active: z.boolean(),
   evidence: z.string().trim().min(1).max(2000), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 export const EnterpriseMembers = z.array(EnterpriseMemberSchema);
-export const ReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, member: EnterpriseMemberSchema.optional() }).strict();
+export const ReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, member: EnterpriseMemberSchema.optional(), party: PartySchema.optional(),
+  qualification: QualificationSchema.optional(), account: AccountSchema.optional(), customerMember: CustomerMemberSchema.optional() }).strict();
 export type Receipt = z.infer<typeof ReceiptSchema>;
 export const ReceiptLookup = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: ReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
-  | "members:read" | "members:manage";
+  | "members:read" | "members:manage" | "parties:read" | "parties:manage" | "qualifications:read" | "qualifications:manage"
+  | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage";
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }
 }

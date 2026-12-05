@@ -1,6 +1,8 @@
 /** MySQL私有仓储只访问multimodal表；原宿主先锁主体与授权，再锁本Core租户，提交前复权。 */
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, EnterpriseMemberSchema, MultimodalError, type Enterprise, type EnterpriseMember, type EnterpriseQuery } from "./contracts";
+import { MysqlDirectoryRepository } from "./directory-mysql";
+import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema } from "./directory-contracts";
 import type { EnterpriseAccess, EnterpriseExecution, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "./service";
 
 export interface MultimodalSqlTransaction {
@@ -20,8 +22,9 @@ const decode = (row: EnterpriseRow): Enterprise => EnterpriseSchema.parse({ ...r
   createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), reviewedAt: row.reviewedAt?.toISOString() ?? null });
 
 class MysqlEnterpriseRepository implements EnterpriseRepository {
+  readonly directory: MysqlDirectoryRepository;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
-    private readonly audit: (receipt: StoredReceipt) => Promise<void>, private readonly writable: boolean) {}
+    private readonly audit: (receipt: StoredReceipt) => Promise<void>, private readonly writable: boolean) { this.directory = new MysqlDirectoryRepository(tx, tenantId, writable); }
   private write() { if (!this.writable) throw new MultimodalError("denied", "只读事务不能办理业务"); }
   private own(value: Enterprise) { if (value.tenantId !== this.tenantId) throw new MultimodalError("denied", "对象不属于当前租户"); }
   async page(query: EnterpriseQuery, access: EnterpriseAccess) {
@@ -100,19 +103,26 @@ class MysqlEnterpriseRepository implements EnterpriseRepository {
       VALUES (${this.tenantId},${enterpriseId},${userId},'administrator',TRUE,${evidence})`;
   }
   async receipt(operationId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown; memberResult: unknown }>>`
-      SELECT actor_id AS actorId,fingerprint,result,member_result AS memberResult FROM multimodal_operations
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown }>>`
+      SELECT actor_id AS actorId,fingerprint,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
+      account_result AS accountResult,customer_member_result AS customerMemberResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
     const enterprise = EnterpriseSchema.parse(rows[0].result); this.own(enterprise);
     return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, enterprise,
-      ...(rows[0].memberResult !== null ? { member: EnterpriseMemberSchema.parse(rows[0].memberResult) } : {}) };
+      ...(rows[0].memberResult !== null ? { member: EnterpriseMemberSchema.parse(rows[0].memberResult) } : {}),
+      ...(rows[0].partyResult !== null ? { party: PartySchema.parse(rows[0].partyResult) } : {}),
+      ...(rows[0].qualificationResult !== null ? { qualification: QualificationSchema.parse(rows[0].qualificationResult) } : {}),
+      ...(rows[0].accountResult !== null ? { account: AccountSchema.parse(rows[0].accountResult) } : {}),
+      ...(rows[0].customerMemberResult !== null ? { customerMember: CustomerMemberSchema.parse(rows[0].customerMemberResult) } : {}) };
   }
   async saveReceipt(receipt: StoredReceipt) {
     this.write(); this.own(receipt.enterprise);
-    await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,member_result)
+    await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,member_result,party_result,qualification_result,account_result,customer_member_result)
       VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterprise.id},${JSON.stringify(receipt.enterprise)},
-        ${receipt.member ? JSON.stringify(receipt.member) : null})`;
+        ${receipt.member ? JSON.stringify(receipt.member) : null},${receipt.party ? JSON.stringify(receipt.party) : null},
+        ${receipt.qualification ? JSON.stringify(receipt.qualification) : null},${receipt.account ? JSON.stringify(receipt.account) : null},
+        ${receipt.customerMember ? JSON.stringify(receipt.customerMember) : null})`;
     await this.audit(receipt);
   }
 }

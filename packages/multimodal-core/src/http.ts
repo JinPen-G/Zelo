@@ -4,9 +4,11 @@ import { CoreHttpContributionSchema } from "@rental-os/core-contracts";
 import { ActivateEnterprise, EnterprisePage, EnterpriseQuery, EnterpriseSchema, Id, MULTIMODAL_CORE_ID,
   MULTIMODAL_CORE_VERSION, ReceiptLookup, ReceiptSchema, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability, SubmitEnterprise,
   EnterpriseMembers, SetEnterpriseMember } from "./contracts";
+import { MULTIMODAL_DIRECTORY_HTTP } from "./directory-http";
 const params = z.object({ enterpriseId: Id }).strict();
 const business = { purpose: "business", startsNewBusiness: false } as const;
 export const MULTIMODAL_HTTP = {
+  ...MULTIMODAL_DIRECTORY_HTTP,
   page: { ...business, method: "GET", path: "enterprise-pages", permission: "enterprise:read", summary: "读取当前获权企业申请", query: EnterpriseQuery, response: EnterprisePage },
   get: { ...business, method: "GET", path: "enterprises/:enterpriseId", permission: "enterprise:read", summary: "读取企业资料与开通状态", params, response: EnterpriseSchema },
   receipt: { method: "GET", path: "operations/:operationId", permission: "enterprise:read", purpose: "original_receipt", startsNewBusiness: false,

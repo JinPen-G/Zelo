@@ -8,12 +8,14 @@ import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError } from "./contracts";
+import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution } from "./mysql";
 import { MultimodalService } from "./service";
 import { createMultimodalServer } from "./server";
 import { readMultimodalRemoval } from "./data";
 
+const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
+  "accounts:read", "accounts:manage", "customer-members:read", "customer-members:manage"];
 const permitted = (user: SystemUserRow, permission: string) => hasEffectivePermission(user.permissions, `${MULTIMODAL_CORE_ID}:${permission}`);
 function requireTenantScope(user: SystemUserRow) {
   const identity = getRequestIdentity();
@@ -38,6 +40,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         const user = await lease.revalidate(); requireTenantScope(user);
         if (!permitted(user, request.permission) || !permitted(user, "enterprise:read"))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
+        if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
+          && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
         if (request.permission === "members:manage" && !permitted(user, "members:read"))
           throw new MultimodalError("denied", "成员管理须同时具备当前成员读取权限");
         if (request.permission.startsWith("onboarding:") && user.dataScope !== "all")
@@ -54,6 +58,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           const target = await input.users.findUserById(request.administratorId, tx);
           if (!target || !target.isActive || target.isSaasAdmin || target.tenantId !== user.tenantId || target.mustChangePassword)
             throw new MultimodalError("denied", "原账号尚未完成启用、改密及租户归属核对");
+          if (request.targetAudience !== "client") {
           if (!permitted(target, "enterprise:read") || target.dataScope === "store" || target.locationScope?.mode === "selected"
             || target.dataScope === "organization" && !target.organizationId)
             throw new MultimodalError("denied", "原账号尚未具有可用的企业读取权限及数据范围");
@@ -62,6 +67,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
             throw new MultimodalError("denied", "目标账号的数据范围已变化，请重新核对");
           administratorScope = currentScope;
           await access.requireMember(tx, target, MULTIMODAL_CORE_ID);
+          }
         }
         await lease.revalidate(); return user;
       };
@@ -70,14 +76,21 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         dataScope: user.dataScope as "all" | "organization" | "own",
         globalRead: user.dataScope === "all" && (permitted(user, "supervision:read")
           || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
+        supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
+        directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
         membersRead: permitted(user, "members:read"),
         authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
     },
-    audit: (tx, receipt) => input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
-      tenantId: receipt.enterprise.tenantId, userId: receipt.actorId, targetType: receipt.member ? "multimodal-enterprise-member" : "multimodal-enterprise",
-      targetId: receipt.member ? `${receipt.enterprise.id}:${receipt.member.userId}` : receipt.enterprise.id,
-      operationId: receipt.operationId, revision: receipt.member?.revision ?? receipt.enterprise.revision,
-      fingerprint: receipt.fingerprint, state: receipt.member ? receipt.member.active ? "member_active" : "member_revoked" : receipt.enterprise.state })
+    audit: (tx, receipt) => {
+      const detail = receipt.party ?? receipt.qualification ?? receipt.account ?? receipt.customerMember ?? receipt.member;
+      const targetType = receipt.party ? "party" : receipt.qualification ? "qualification" : receipt.account ? "account"
+        : receipt.customerMember ? "customer-member" : receipt.member ? "enterprise-member" : "enterprise";
+      return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId, userId: receipt.actorId,
+        targetType: `multimodal-${targetType}`, targetId: detail && "id" in detail ? detail.id : receipt.customerMember
+          ? `${receipt.customerMember.partyId}:${receipt.customerMember.userId}` : receipt.member ? `${receipt.enterprise.id}:${receipt.member.userId}` : receipt.enterprise.id,
+        operationId: receipt.operationId, revision: detail?.revision ?? receipt.enterprise.revision, fingerprint: receipt.fingerprint,
+        state: detail && "state" in detail ? detail.state : detail && "active" in detail ? detail.active ? "member_active" : "member_revoked" : receipt.enterprise.state });
+    }
   });
   const resolveAuthorizedBinding = (request: CoreScopeRequest) => input.database.$transaction(async tx => {
     const lease = await principals.lock(tx, request.principal, request.scope.tenantId);
