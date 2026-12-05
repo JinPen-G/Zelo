@@ -8,6 +8,6 @@ import { PersonalInboxPage } from "@rental-os/platform-admin/notifications";
 import { session } from "./session";
 
 export function createPublicAdminApp(platformAiPage?: ComponentType, tenantAiPage?: ComponentType, agentPage?: ComponentType<PlatformAgentPageProps>) {
-  return createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, platformAiPage, tenantAiPage, agentPage, automationPage: AutomationPage,
+  return createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, platformAiPage, tenantAiPage, agentPage, automationPage: AutomationPage, platformDiagnostics: true,
     personalInboxPage: PersonalInboxPage, commerce: { tenantPage: CommerceTenantPage, operatorPage: CommerceOperatorPage, onboardingPage: CommerceOnboardingPage } });
 }

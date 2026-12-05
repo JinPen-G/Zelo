@@ -44,6 +44,7 @@
 - “寄件中心”和“客服中心”位于 `/settings/dispatch` 与 `/settings/support`，读取当前租户的原投递记录和邮件；客服同步等待原请求，未确认结果不自动重做。[公共消息页面](../../packages/platform-admin/src/features/messaging/README.md)
 - “组织管理”位于 `/settings/organizations`，复用原组织列表、筛选、编辑和状态操作；受权只读与全租户维护分别开放。[公共组织页面](../../packages/platform-admin/src/features/platform-settings/README.md)
 - “安全基线”沿原 `/platform/system` 提供原登录限流、密码策略、脱敏和二次确认配置，读取与 SaaS 保存分别授权，保存失败保留草稿并明确重读核对。个人改密使用上方“账号安全”。[同源页面与请求](../../packages/platform-admin/src/features/platform-settings/index.ts)
+- “平台运维”沿 `/platform/operations` 显示原诊断接口的六层状态、各自观察时间、有界脱敏样本及有效运行配置，另保留安全基线页签。此宿主与公共 API 配套启用 `platformDiagnostics`；仅当前具有 `system:params:manage` 的 SaaS 维护者可读。手动刷新失败隐藏旧快照，进程可用不代表业务成功，未观察数量不填零。[诊断接入与边界](../../packages/platform-admin/src/features/platform-settings/README.md)
 - “平台工具”位于 `/platform/tools`，字典与编号分别按当前权限显示，复用同一公共页签、表单及取号结果。零 Core 租户可从空列表创建第一组字典或编号规则；编号保存保留服务端最新流水。[页面与请求](../../packages/platform-admin/src/features/platform-tools/README.md)
 
 ## 本地使用
