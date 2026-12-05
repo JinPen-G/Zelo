@@ -4,7 +4,7 @@ import { z } from "zod";
 import { WEBHOOK_REQUEST_SCHEMAS, WebhookIdSchema, WebhookEnvelopeSchema, WebhookReceiptSchema, WebhookPayloadValueSchema,
   WebhookCoreEventSchema, WebhookPlatformEventSchema, WebhookCoreSubscriptionSchema,
   WebhookPlatformSubscriptionSchema } from "@rental-os/core-contracts/external-webhooks";
-import { WEBHOOK_MANAGEMENT_PATH, WEBHOOK_RECEIVER_PATH } from "@rental-os/platform-contracts/external-webhooks";
+import { WEBHOOK_MANAGEMENT_PATH, WEBHOOK_RECEIVER_PATH, WEBHOOK_SUMMARY_SCHEMAS } from "@rental-os/platform-contracts/external-webhooks";
 import { SERVICE_IDENTITIES_PERMISSION } from "@rental-os/platform-contracts/service-identities";
 import { WEBHOOK_HTTP_OPERATIONS } from "./webhook-http";
 export function createWebhooksOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
@@ -33,16 +33,26 @@ export function createWebhooksOpenApi<T extends { paths: Record<string, Record<s
   });
   result.components.schemas["Webhook.Envelope"] = { ...envelope, required: [...(envelope.required as string[]), "event"],
     properties: { ...envelope.properties as Record<string, unknown>, event: { oneOf: variants } } };
+  for (const [name, schema] of Object.entries(WEBHOOK_SUMMARY_SCHEMAS)) {
+    if (result.components.schemas[`Webhook.${name}`]) throw new Error("webhook_openapi_schema_conflict");
+    result.components.schemas[`Webhook.${name}`] = structuredClone(schema);
+  }
   for (const op of WEBHOOK_HTTP_OPERATIONS) {
     const path = `/api${WEBHOOK_MANAGEMENT_PATH}${op.suffix}`, method = op.method.toLowerCase(); result.paths[path] ??= {};
     if (result.paths[path][method]) throw new Error("webhook_openapi_path_conflict");
+    const summary = op.method === "GET" && /^\/(deliveries|receipts)(?:\/\{id\})?$/u.test(op.suffix)
+      ? { $ref: `#/components/schemas/Webhook.${op.suffix.startsWith("/deliveries") ? "DeliverySummary" : "ReceiptSummary"}` } : undefined;
+    const data = op.suffix.includes("{id}") ? summary : { type: "object", required: ["items", "nextCursor"], additionalProperties: false,
+      properties: { items: { type: "array", items: summary }, nextCursor: { ...coreOpenApiSchema(WebhookIdSchema), nullable: true } } };
     result.paths[path][method] = { tags: ["Webhook"], security: [{ bearerAuth: [] }], "x-audience": "operator",
       "x-permissions": [SERVICE_IDENTITIES_PERMISSION], parameters: op.suffix.includes("{id}")
         ? [{ name: "id", in: "path", required: true, schema: coreOpenApiSchema(WebhookIdSchema) }]
         : op.request === "Query" ? [{ name: "cursor", in: "query", schema: coreOpenApiSchema(WebhookIdSchema) }] : [],
       ...(op.request && op.request !== "Query" ? { requestBody: { required: true, content: { "application/json": { schema: { $ref: `#/components/schemas/Webhook.${op.request}` } } } } } : {}),
-      responses: { [op.method === "POST" ? "201" : "200"]: { description: "原响应信封；密钥仅创建/轮换成功时返回一次" },
+      responses: { [op.method === "POST" ? "201" : "200"]: { description: summary ? "原响应信封data中的管理投影；不读取业务正文、密钥或原结果引用，不推进投递/业务。" : "原响应信封；密钥仅创建/轮换成功时返回一次",
+        ...(summary ? { content: { "application/json": { schema: { type: "object", required: ["data"], properties: { data } } } } } : {}) },
         "400": { description: "输入无效" }, "401": { description: "原人类会话无效" }, "403": { description: "当前管理或服务范围不足" },
+        ...(summary && op.suffix.includes("{id}") ? { "404": { description: "原记录不存在或不属于当前受权租户" } } : {}),
         "409": { description: "版本、时效或容量冲突" } } };
   }
   const path = `/api${WEBHOOK_RECEIVER_PATH}/{id}`;

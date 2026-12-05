@@ -1,15 +1,17 @@
 /** Webhook配置、运输和业务回执分别呈现；unknown只提供原结果查询，不给重复业务执行按钮。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { Tag } from "antd";
-import { WebhookConnectionDefinitionSchema, webhookEventSource, type WebhookConnectionDefinition, type WebhookSubscription } from "@rental-os/core-contracts/external-webhooks";
+import { WebhookConnectionDefinitionSchema, WebhookIdSchema, webhookEventSource, type WebhookConnectionDefinition, type WebhookSubscription } from "@rental-os/core-contracts/external-webhooks";
 import type { WebhookOverview, WebhookDeliverySummary, WebhookReceiptSummary } from "@rental-os/platform-contracts/external-webhooks";
 import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, SaveButton, Select, Table, Tabs } from "../../components/ui";
 import { QueryState } from "../../shell";
 import { useAdminRuntime } from "../../runtime";
 import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
-import { type WebhookRow, useExternalIntegrationsApi } from "./client";
+import { canManageExternalIntegrations, type WebhookRow, useExternalIntegrationsApi } from "./client";
 import { CommandError, EditorBack, NumericField, OnceSecret, Pager, useExternalCommand, useExternalText } from "./shared";
+import { WebhookRecord, useWebhookLabels } from "./WebhookRecord";
 import styles from "./ExternalIntegrations.module.css";
 
 type HookForm = Omit<WebhookConnectionDefinition, "connectorId" | "connectorVersion" | "subscriptions"> & {
@@ -75,36 +77,51 @@ function WebhookEditor({ row, overview, onSaved, onClose }: { row?: WebhookRow; 
 function KeyEditor({ row, onSaved, onClose }: { row: WebhookRow; onSaved(secret?: { id: string; value: string }): Promise<void>; onClose(): void }) {
   const api = useExternalIntegrationsApi(), text = useExternalText(), command = useExternalCommand();
   const [form] = Form.useForm<{ overlapSeconds: number; id: string; secret: string }>(), inbound = row.definition.direction === "inbound";
+  const [dirty, setDirty] = useState(false);
   const save = (values: { overlapSeconds: number; id: string; secret: string }) => inbound
-    ? command.run(() => api.importWebhookKey(row, values.overlapSeconds, { id: values.id, secret: values.secret }), async () => { form.resetFields(); await onSaved(); })
-    : command.run(() => api.rotateWebhook(row, values.overlapSeconds), result => onSaved({ id: result.key.id, value: result.key.secret }));
-  return <div className={styles.stack}><CommandError value={command.error} /><p>{row.definition.name}</p>
+    ? command.run(() => api.importWebhookKey(row, values.overlapSeconds, { id: values.id, secret: values.secret }), async () => {
+      setDirty(false); form.resetFields(); await onSaved();
+    })
+    : command.run(() => api.rotateWebhook(row, values.overlapSeconds), async result => {
+      setDirty(false); await onSaved({ id: result.key.id, value: result.key.secret });
+    });
+  return <div className={styles.stack}><UnsavedChangesGuard dirty={dirty} busy={command.busy} /><CommandError value={command.error} /><p>{row.definition.name}</p>
     <Form name="external-webhook-key" form={form} layout="vertical" initialValues={{ overlapSeconds: 0 }} disabled={command.locked}
+      onValuesChange={() => setDirty(true)}
       onFinish={values => { void save(values).catch(() => undefined); }}>
       <NumericField name="overlapSeconds" label={text("旧密钥过渡（秒）", "Old signing key overlap (seconds)")} min={0} max={600} />
       {inbound && <><Form.Item name="id" label={text("发送方密钥编号", "Sender signing key ID")} rules={[{ required: true, len: 36 }]}><Input /></Form.Item>
         <Form.Item name="secret" label={text("发送方签名密钥", "Sender signing secret")} rules={[{ required: true, len: 43 }]}><Input.Password autoComplete="new-password" /></Form.Item></>}
       <div className={styles.actions}><SaveButton form={form} label={text(inbound ? "导入签名密钥" : "轮换签名密钥", inbound ? "Import signing key" : "Rotate signing key")}
-        pending={command.busy} disabled={command.uncertain} onSave={save} /><Button disabled={command.busy} onClick={onClose}>{text("返回列表", "Back to list")}</Button></div>
+        pending={command.busy} disabled={command.uncertain} onSave={save} /><EditorBack dirty={dirty} busy={command.busy} onClose={onClose} /></div>
     </Form></div>;
 }
 export function Webhooks() {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), command = useExternalCommand();
-  const [view, setView] = useState("connections"), [editor, setEditor] = useState<WebhookRow | "new">(), [keyEditor, setKeyEditor] = useState<WebhookRow>();
+  const [search, setSearch] = useSearchParams(), { state } = useWebhookLabels();
+  const sections = search.getAll("section"), records = search.getAll("record"), view = sections[0] ?? "connections", recordId = records[0]?.toLowerCase();
+  const valid = sections.length <= 1 && ["connections", "deliveries", "receipts"].includes(view)
+    && records.length <= 1 && (!records.length || view !== "connections" && WebhookIdSchema.safeParse(recordId).success);
+  const [editor, setEditor] = useState<WebhookRow | "new">(), [keyEditor, setKeyEditor] = useState<WebhookRow>();
   const [secret, setSecret] = useState<{ id: string; value: string }>(), [cursors, setCursors] = useState<Record<string, string[]>>({});
   const cursor = cursors[view]?.at(-1), epoch = runtime.currentSessionEpoch();
-  const overview = useQuery({ queryKey: ["external", epoch, "webhooks"], queryFn: ({ signal }) => api.webhooks(signal), refetchOnWindowFocus: false, meta: { liveRefresh: false } });
-  const deliveries = useQuery({ queryKey: ["external", epoch, "deliveries", cursor], queryFn: ({ signal }) => api.deliveries(signal, cursor), enabled: view === "deliveries", refetchOnWindowFocus: false, meta: { liveRefresh: false } });
-  const receipts = useQuery({ queryKey: ["external", epoch, "receipts", cursor], queryFn: ({ signal }) => api.receipts(signal, cursor), enabled: view === "receipts", refetchOnWindowFocus: false, meta: { liveRefresh: false } });
-  const refresh = async () => { await overview.refetch({ throwOnError: true }); if (view === "deliveries") await deliveries.refetch({ throwOnError: true }); if (view === "receipts") await receipts.refetch({ throwOnError: true }); };
+  const overview = useQuery({ queryKey: ["external", epoch, "webhooks"], queryFn: ({ signal }) => api.webhooks(signal), enabled: valid && view === "connections", refetchOnWindowFocus: false, meta: { liveRefresh: false } });
+  const deliveries = useQuery({ queryKey: ["external", epoch, "deliveries", cursor], queryFn: ({ signal }) => api.deliveries(signal, cursor), enabled: valid && view === "deliveries" && !recordId, refetchOnWindowFocus: false, meta: { liveRefresh: false } });
+  const receipts = useQuery({ queryKey: ["external", epoch, "receipts", cursor], queryFn: ({ signal }) => api.receipts(signal, cursor), enabled: valid && view === "receipts" && !recordId, refetchOnWindowFocus: false, meta: { liveRefresh: false } });
+  const refresh = async () => { if (view === "connections") await overview.refetch({ throwOnError: true }); if (view === "deliveries") await deliveries.refetch({ throwOnError: true }); if (view === "receipts") await receipts.refetch({ throwOnError: true }); };
+  const locate = (section: string, id?: string) => {
+    if (runtime.currentSessionEpoch() !== epoch || !runtime.getSession().sessionVerified || !canManageExternalIntegrations(runtime.getSession().user)) return;
+    setSecret(undefined); setSearch({ view: "webhooks", section, ...(id ? { record: id } : {}) });
+  };
   const saved = async (issued?: { id: string; value: string }) => { setEditor(undefined); setKeyEditor(undefined); setSecret(issued); await refresh(); };
+  if (!valid) return <div className={styles.stack}><Alert type="warning" title={text("Webhook记录定位无效", "Invalid Webhook record reference")} />
+    <Button onClick={() => locate("connections")}>{text("返回连接配置", "Back to connections")}</Button></div>;
+  if (recordId && (view === "deliveries" || view === "receipts")) return <WebhookRecord key={`${view}:${recordId}`} kind={view} id={recordId} onBack={() => locate(view)} />;
   if (editor && overview.data) return <WebhookEditor row={editor === "new" ? undefined : editor} overview={overview.data} onSaved={saved} onClose={() => setEditor(undefined)} />;
   if (keyEditor) return <KeyEditor row={keyEditor} onSaved={saved} onClose={() => setKeyEditor(undefined)} />;
   const list = view === "deliveries" ? deliveries : receipts;
-  const state = (value: string) => text(({ queued: "待投递", sending: "发送中", retry_wait: "等待有限重试", accepted: "已持久接收", rejected: "已拒绝", unknown: "结果待核",
-    denied: "权限拒绝", expired: "已过期", manual: "待人工核对", pending: "业务待处理", succeeded: "业务成功", failed: "业务失败", not_observed: "业务未检查" } as Record<string, string>)[value] ?? value, value.replaceAll("_", " "));
   return <div className={styles.stack}><CommandError value={command.error} />{secret && <OnceSecret {...secret} onClose={() => setSecret(undefined)} />}
-    <Tabs activeKey={view} onChange={value => { setSecret(undefined); setView(value); }} items={[{ key: "connections", label: text("连接配置", "Connections") }, { key: "deliveries", label: text("出站投递", "Outbound deliveries") }, { key: "receipts", label: text("入站回执", "Inbound receipts") }]} />
+    <Tabs activeKey={view} onChange={value => locate(value)} items={[{ key: "connections", label: text("连接配置", "Connections") }, { key: "deliveries", label: text("出站投递", "Outbound deliveries") }, { key: "receipts", label: text("入站回执", "Inbound receipts") }]} />
     <div className={styles.actions}><ActionButton variant="secondary" label={text("刷新原记录", "Refresh original records")} onAction={refresh} />
       {view === "deliveries" && <ConfirmAction tone="neutral" label={text("推进一轮投递", "Advance one delivery cycle")} disabled={command.locked} onConfirm={() => command.run(api.advanceWebhooks, refresh)} />}</div>
     {view === "connections" ? <QueryState loading={overview.isPending} error={overview.error} onRetry={refresh}>
@@ -121,12 +138,12 @@ export function Webhooks() {
     </QueryState> : <QueryState loading={list.isPending} error={list.error} onRetry={refresh}>
       <p className={styles.note}>{text("已接收表示报文已持久保存，业务完成以原结果为准。结果待核时只查询原键。", "Accepted means durable receipt. Business completion comes from the original result. Unknown outcomes are queried by their original key.")}</p>
       {view === "deliveries" ? <Table<WebhookDeliverySummary> rowKey="id" dataSource={deliveries.data?.items ?? []} pagination={false} columns={[
-        { title: text("投递编号", "Delivery ID"), dataIndex: "id" }, { title: text("目标版本", "Target version"), dataIndex: "targetVersion" },
+        { title: text("投递编号", "Delivery ID"), render: (_, row) => <Button type="link" onClick={() => locate("deliveries", row.id)}>{row.id}</Button> }, { title: text("目标版本", "Target version"), dataIndex: "targetVersion" },
         { title: text("运输状态", "Transport"), render: (_, row) => state(row.state) }, { title: text("业务结果", "Business result"), render: (_, row) => state(row.business) },
         { title: text("尝试", "Attempts"), dataIndex: "attempt" }, { title: text("操作", "Actions"), render: (_, row) => row.recovery === "read_original_result" && <ActionButton variant="secondary"
           label={text("查询原结果", "Read original result")} disabled={command.locked} onAction={() => command.run(() => api.reconcileWebhook(row.id), refresh)} /> }
       ]} /> : <Table<WebhookReceiptSummary> rowKey="id" dataSource={receipts.data?.items ?? []} pagination={false} columns={[
-        { title: text("回执编号", "Receipt ID"), dataIndex: "id" }, { title: text("业务状态", "Business state"), render: (_, row) => state(row.state) },
+        { title: text("回执编号", "Receipt ID"), render: (_, row) => <Button type="link" onClick={() => locate("receipts", row.id)}>{row.id}</Button> }, { title: text("业务状态", "Business state"), render: (_, row) => state(row.state) },
         { title: text("接收时间", "Received"), dataIndex: "receivedAt" }, { title: text("操作", "Actions"), render: (_, row) => ["accepted", "unknown"].includes(row.state)
           && <ConfirmAction tone="neutral" disabled={command.locked} label={text(row.recovery === "read_original_result" ? "核对原结果" : "处理已接收报文", row.recovery === "read_original_result" ? "Read original result" : "Process received message")}
             onConfirm={() => command.run(() => api.processWebhook(row.id), refresh)} /> }
