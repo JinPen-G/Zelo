@@ -58,6 +58,7 @@ import { createMysqlCrmAiResearch, type CrmAiResearchReader } from "./ai-researc
 import { createCrmAiResearchAuthority } from "./ai-research-platform";
 import { createCrmAgentGoalAuthority } from "./agent-goal-platform";
 import { CrmAgentGoalService } from "./agent-goal-service";
+import { createCrmAgentGoalBoundary } from "./agent-goal-boundary";
 import type { CrmAttachmentScope } from "./attachment-contracts";
 import type { CrmAttachmentPermission, CrmFileAssetReader } from "./attachment-runtime";
 export { createCrmAttachmentRuntime } from "./attachment-runtime";
@@ -330,7 +331,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   // 目标的普通范围读取只需Agent读权；实际工具执行仍由aiResearch另核显式run，不相互借权。
   const goalResearch = createMysqlCrmAiResearch({ authorizeAgent: (tx, principal) => agentGoalAuthority.human(tx, principal, "read"),
     authorizeCustomer: (tx, request, resource) => customerAuthority.authorize(tx, request, resource), authorizeLead: leadAuthority.authorize });
-  const agentGoals = new CrmAgentGoalService({ database: input.database, authority: agentGoalAuthority, research: goalResearch, audit: input.audit });
+  const agentGoals = new CrmAgentGoalService({ database: input.database, authority: agentGoalAuthority, research: goalResearch, audit: input.audit,
+    boundary: createCrmAgentGoalBoundary({ principals, users: input.users, access, sources: input.acquisitionDiscoverySources }) });
   const leadOutreachDelivery = new CrmLeadOutreachDeliveryService(createMysqlCrmLeadOutreachDelivery({ database: input.database, audit: input.audit,
     authorize: (tx, request) => leadAuthority.authorize(tx, { principal: request.principal, action: "read", purpose: request.purpose,
       outreach: { action: request.action } }) }), input.outreachChannel);

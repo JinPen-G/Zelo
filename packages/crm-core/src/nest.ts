@@ -85,7 +85,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   segments?: Pick<CrmSegmentService<never>, "query" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "members" | "receipt">;
   maintenance?: Pick<CrmMaintenanceService<never>, "query" | "options" | "outreachOptions" | "read" | "preview" | "create" | "update" | "publish" | "disable" | "triggers" | "receipt"
     | "takeover" | "resumePreview" | "resume" | "takeoverHistory" | "dueDates" | "saveDueDate" | "revokeDueDate" | "dueDateReceipt" | "dueDateHistory">;
-  agentGoals?: Pick<CrmAgentGoalService<never>, "query" | "read" | "create" | "update" | "savePlan" | "archive" | "history" | "receipt">;
+  agentGoals?: Pick<CrmAgentGoalService<never>, "options" | "locators" | "locator" | "query" | "read" | "create" | "update" | "answer" | "savePlan" | "archive" | "history" | "receipt">;
   reminderInbox?: ReturnType<typeof import("./task-reminder-mysql").createMysqlCrmTaskReminderInbox>;
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
@@ -148,6 +148,12 @@ export class CrmController {
   private agentGoalRuntime() {
     if (!this.agentGoals) throw new ServiceUnavailableException("当前宿主尚未接入CRM Agent目标草稿"); return this.agentGoals;
   }
+  @Get(CRM_HTTP.agentGoalOptions.path)
+  agentGoalOptions() { return this.invoke(who => this.agentGoalRuntime().options(who)); }
+  @Post(CRM_HTTP.agentGoalLocators.path) @HttpCode(200)
+  agentGoalLocators(@Body() body: unknown) { return this.invoke(who => this.agentGoalRuntime().locators(who, body)); }
+  @Get(CRM_HTTP.agentGoalLocator.path)
+  agentGoalLocator(@Param("goalId") id: string) { return this.invoke(who => this.agentGoalRuntime().locator(who, id)); }
   @Post(CRM_HTTP.agentGoalQuery.path) @HttpCode(200)
   agentGoalQuery(@Body() body: unknown) { return this.invoke(who => this.agentGoalRuntime().query(who, body)); }
   @Get(CRM_HTTP.agentGoalRead.path)
@@ -156,6 +162,8 @@ export class CrmController {
   agentGoalCreate(@Body() body: unknown) { return this.invoke(who => this.agentGoalRuntime().create(who, body)); }
   @Post(CRM_HTTP.agentGoalUpdate.path) @HttpCode(200)
   agentGoalUpdate(@Param("goalId") id: string, @Body() body: unknown) { return this.invoke(who => this.agentGoalRuntime().update(who, id, body)); }
+  @Post(CRM_HTTP.agentGoalAnswer.path) @HttpCode(200)
+  agentGoalAnswer(@Param("goalId") id: string, @Body() body: unknown) { return this.invoke(who => this.agentGoalRuntime().answer(who, id, body)); }
   @Post(CRM_HTTP.agentGoalPlan.path) @HttpCode(200)
   agentGoalPlan(@Param("goalId") id: string, @Body() body: unknown) { return this.invoke(who => this.agentGoalRuntime().savePlan(who, id, body)); }
   @Post(CRM_HTTP.agentGoalArchive.path) @HttpCode(200)

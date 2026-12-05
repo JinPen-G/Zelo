@@ -16,7 +16,7 @@ Core/API/Admin `0.13.0` 候选装配[线索触达与审核](../../packages/crm-c
 
 ## 入口与事务
 
-`0.13.0` 同一平台实例提供 [agentGoals](../../packages/crm-core/README.md#agent-目标与候选计划)，在原Auth/Core/成员/数据门槛内保存本人目标和研究计划候选，八条HTTP及OpenAPI由同一合同生成。普通目标读写不借agent:run，实际研究工具仍另核显式执行权；本片不装配模型、批准或Runner，不变更运行服务。新055为CRM自有目标/版本/收据表，未执行持久迁移。
+`0.14.0` 同一平台实例提供 [agentGoals](../../packages/crm-core/README.md#agent-目标与候选计划)，沿原Auth/Core/成员/数据门槛保存本人目标、受控发现/分群/资料范围、复核与人工处理边界、原问题回答和研究计划候选。十二条HTTP及OpenAPI同源，来源失效后只提供最小定位及受权重填，不返回旧正文。普通目标读写不借agent:run，实际研究工具仍另核显式执行权；默认provider复用原发现来源工厂和分群权威，不授连接或外发。未装配模型、批准或Runner，未变更运行服务。数据0.13.0是原JSON语义升级，55份原SQL字节不变，未执行持久迁移。
 
 `0.12.0` 同一 CRM 平台实例新增 [aiResearch](../../packages/crm-core/README.md#crm-agent-受控研究工具)，提供原客户/线索权威下的选定资料读取。明确选装公共 AI Native `0.2.1` 时，宿主可通过 CRM `/ai` 的 `createCrmAiResearchExecutor` 接入原租户任务权威与计量执行者；当前默认单/双 Core 宿主仍未装配完整 Agent 任务生产、Runner、Gateway、批准或模型调用。本片数据仍0.11.0、原54迁移不变，不修改运行服务或将候选当作已安装。
 

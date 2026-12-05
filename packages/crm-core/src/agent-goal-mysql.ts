@@ -12,6 +12,7 @@ export class MysqlCrmAgentGoals {
   private checked(raw: unknown) {
     const value = CrmAgentGoalSchema.parse(json(raw));
     if (value.ownerId !== this.ownerId || value.definitionHash !== requestFingerprint(value.definition)
+      || value.inputAnswer && (value.inputAnswer.by !== this.ownerId || value.inputAnswer.definitionHash !== value.definitionHash)
       || value.plan && (value.plan.goalDefinitionHash !== value.definitionHash || value.plan.createdBy !== this.ownerId
         || value.plan.version !== value.lastPlanVersion)) throw new CrmError("state_conflict", "原目标或候选计划映射不一致");
     return value;
