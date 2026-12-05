@@ -27,6 +27,7 @@ import { CRM_OUTREACH_FEEDBACK_PERMISSIONS } from "./outreach-feedback-contracts
 import { CRM_ACQUISITION_PERMISSIONS } from "./acquisition-contracts";
 import { CRM_SEGMENT_PERMISSIONS } from "./segment-contracts";
 import { CRM_MAINTENANCE_PERMISSIONS } from "./maintenance-contracts";
+import { CRM_AI_RESEARCH_PERMISSIONS } from "./ai-research-contracts";
 // 前九项保留原身份；后续尚未安装的候选采用固定宽度序号，保证 Prisma 目录顺序与声明顺序一致。
 export const CRM_MIGRATIONS = [
   { id: "crm.initial", file: "migrations/001-crm.sql", sha256: "907309f837281f087c72f25675ddd129054b66f85edf69b2fd69cf07646f7a28" },
@@ -85,6 +86,7 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0054-maintenance-takeover", file: "migrations/054-maintenance-takeover.sql", sha256: "480ecd5b4d339506a746b55e44b2cea187e9906f378b1ffc25007a77271c1faf" }
 ];
 const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
+  "ai", "ai-research-contracts", "ai-research-input", "ai-research-mysql", "ai-research-native", "ai-research-platform",
   "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-mysql", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
   "maintenance-actions", "maintenance-effect-mysql", "maintenance-action-observation",
   "maintenance-date-merge", "maintenance-merge-origin",
@@ -136,8 +138,8 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     compatibility: { platform: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
       contract: { minInclusive: "0.1.1", maxExclusive: "0.2.0" } },
     runtime: { node: { minInclusive: "22.12.0", maxExclusive: "25.0.0" } },
-    entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json", events: "dist/events.js", jobs: "dist/automation.js" },
-    permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS,
+    entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json", ai: "dist/ai.js", events: "dist/events.js", jobs: "dist/automation.js" },
+    permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS, ...CRM_AI_RESEARCH_PERMISSIONS,
       ...CRM_CUSTOMER_ACCESS_PERMISSIONS, ...CRM_CUSTOMER_ARCHIVE_PERMISSIONS, ...CRM_CONTACT_PERMISSIONS, ...CRM_CONTACT_POINT_PERMISSIONS,
       ...CRM_ATTACHMENT_PERMISSIONS, ...CRM_TIMELINE_PERMISSIONS, ...CRM_MANUAL_ACTIVITY_PERMISSIONS, ...CRM_CUSTOMER_TASK_PERMISSIONS, ...CRM_SEGMENT_PERMISSIONS, ...CRM_MAINTENANCE_PERMISSIONS,
       ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS, ...CRM_IMPORT_PERMISSIONS, ...CRM_EXPORT_PERMISSIONS, ...CRM_CUSTOMER_MERGE_PERMISSIONS, ...CRM_AUTOMATION_PERMISSIONS, ...CRM_OUTREACH_PERMISSIONS, ...CRM_OUTREACH_DELIVERY_PERMISSIONS, ...CRM_OUTREACH_TEMPLATE_PERMISSIONS, ...CRM_OUTREACH_RUN_PERMISSIONS, ...CRM_OUTREACH_FEEDBACK_PERMISSIONS, ...CRM_ACQUISITION_PERMISSIONS],

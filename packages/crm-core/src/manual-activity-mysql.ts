@@ -128,6 +128,11 @@ async function lockActivityScope<Tx extends PlatformCoreTransaction>(tx: Tx, ten
     throw new CrmError("not_found", "当前活动主关联不可访问");
 }
 
+/** 原主关联权威已锁定后，研究参加者复用同一活动解码与行锁，再按研究合同投影。 */
+export function readCrmManualActivityContext(tx: CoreHostSqlTransaction, tenantId: string, scope: CrmManualActivityScope, id: string) {
+  return new MysqlCrmManualActivities(tx, tenantId, scope, async () => { throw new CrmError("denied", "研究不能写入活动"); }).read(id);
+}
+
 /** 只用活动编号定位候选主关联。沿原写入锁顺序锁客户、商机、活动并再次核关联。 */
 export async function lockCrmManualActivityAttachment<Tx extends PlatformCoreTransaction>(tx: Tx, input: {
   tenantId: string; userId: string; activityId: string; mutation: boolean; opportunityReadable: boolean; opportunityProjections?: boolean; leadReadable?: boolean;

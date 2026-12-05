@@ -54,6 +54,8 @@ export type { CrmAcquisitionDiscoverySource, CrmDiscoveryConnection, CrmDiscover
 import { createMysqlCrmContactExecution } from "./contact-mysql";
 import { createCrmCustomerAuthority } from "./customer-platform";
 import { createMysqlCrmCustomerExecution, MysqlCrmCustomerRepository } from "./customer-mysql";
+import { createMysqlCrmAiResearch, type CrmAiResearchReader } from "./ai-research-mysql";
+import { createCrmAiResearchAuthority } from "./ai-research-platform";
 import type { CrmAttachmentScope } from "./attachment-contracts";
 import type { CrmAttachmentPermission, CrmFileAssetReader } from "./attachment-runtime";
 export { createCrmAttachmentRuntime } from "./attachment-runtime";
@@ -107,6 +109,7 @@ import type { CrmPendingRecordUploads } from "./record-archive-dependencies";
 export { createCrmExportRuntime, type CrmExportRuntime } from "./export-runtime";
 
 export interface CrmPlatformHost<Tx extends PlatformCoreTransaction> {
+  aiResearch: CrmAiResearchReader<Tx>;
   automation?: ReturnType<typeof createCrmAutomation<Tx>>;
   outreachAutomation?: ReturnType<typeof createCrmOutreachAutomation<Tx>>;
   segmentAutomation?: ReturnType<typeof createCrmSegmentAutomation<Tx>>;
@@ -319,6 +322,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
       access: leadAccess, customerAuthority, leadAuthority, audit: input.audit, attachmentAssets: input.attachmentAssets,
       customerCreated: automation?.created }) });
   const leads = new CrmLeadService(leadExecution);
+  const aiResearch = createMysqlCrmAiResearch(createCrmAiResearchAuthority({ principals, customer: customerAuthority, lead: leadAuthority }));
   const leadOutreachDelivery = new CrmLeadOutreachDeliveryService(createMysqlCrmLeadOutreachDelivery({ database: input.database, audit: input.audit,
     authorize: (tx, request) => leadAuthority.authorize(tx, { principal: request.principal, action: "read", purpose: request.purpose,
       outreach: { action: request.action } }) }), input.outreachChannel);
@@ -480,7 +484,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     manifest: input.automationManifest, workerState: input.automationWorkerState }) : undefined;
   acquisitionDiscovery = new CrmAcquisitionDiscoveryService({ database: input.database, authorization: acquisitionAuthority, acquisition,
     audit: input.audit, sources: input.acquisitionDiscoverySources, workerState: input.acquisitionDiscoveryWorkerState });
-  return { automation, outreachAutomation, segmentAutomation, segments: segmentAutomation?.service, maintenance: automation?.maintenance, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, leadOutreachDelivery, leadOutreachTemplates, outreachDelivery, outreachTemplates, outreachRuns, leadOutreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
+  return { aiResearch, automation, outreachAutomation, segmentAutomation, segments: segmentAutomation?.service, maintenance: automation?.maintenance, outreachRules: outreachAutomation?.rules, automationRules: automation?.rules, automationExecutions: automation?.executions, outreach, leadOutreach, leadOutreachDelivery, leadOutreachTemplates, outreachDelivery, outreachTemplates, outreachRuns, leadOutreachRuns, outreachFeedback, acquisition, acquisitionDiscovery, service: new CrmSettingsService(execution), customers, leads, leadContactPoints, leadConversion, leadTasks, leadRecordHistory, duplicates, importBatches, importExecution, exportJobs, customerMerges, customerArchives, opportunities, manualActivities, customerTasks, customerHistory,
     reminderGeneration, reminderInbox, customerAccess, customerHandoff, contacts, contactPoints, timeline, collaborationObjects: timelineAuthority.objects,
     async authorizeAttachment(tx, principal, scope, action) {
       if (scope.objectType === "activity") {

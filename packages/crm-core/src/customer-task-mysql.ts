@@ -102,6 +102,11 @@ class MysqlCrmCustomerTasks implements CrmCustomerTaskUnit {
     await this.audit(value);
   }
 }
+/** 只供已持有原客户权威的研究参加者读取；沿原处理人谓词及解码，不另开事务。 */
+export function readCrmCustomerTaskContext(tx: CoreHostSqlTransaction, tenantId: string, customerId: string, userId: string, id: string) {
+  return new MysqlCrmCustomerTasks(tx, tenantId, customerId, userId, async () => { throw new CrmError("denied", "研究不能写入待办"); }).read(id);
+}
+
 export function createMysqlCrmCustomerTaskExecution<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
   authorize(tx: Tx, request: CrmCustomerTaskRequest): Promise<{ tenantId: string; userId: string; revalidate(): Promise<void> }>;
