@@ -1,0 +1,39 @@
+/** 文件ID沿原公共文件合同，绑定只定位原对象，不授上传、发布或下载权限。 */
+import { z } from "zod";
+import type { FileAssetSummary } from "@rental-os/platform-contracts/files";
+import { MERCHANT_VERIFICATION_FILE_BINDING } from "../integrations/merchant-verification/files";
+export const ATTACHMENT_BINDINGS = {
+  merchant: MERCHANT_VERIFICATION_FILE_BINDING,
+  invoice_business: { businessModule: "multimodal", businessType: "invoice_business", uploadScene: "invoice_evidence" },
+  invoice_request: { businessModule: "multimodal", businessType: "invoice_request", uploadScene: "invoice_evidence" },
+  invoice_book: { businessModule: "multimodal", businessType: "invoice_book", uploadScene: "invoice_evidence" },
+  closeout_business: { businessModule: "multimodal", businessType: "closeout_business", uploadScene: "closeout_evidence" },
+  portal_content: { businessModule: "multimodal", businessType: "portal_content", uploadScene: "portal_media" },
+  portal_cooperation: { businessModule: "multimodal", businessType: "portal_cooperation", uploadScene: "portal_material" },
+  portal_application: { businessModule: "multimodal", businessType: "portal_application", uploadScene: "portal_material" }
+} as const;
+export type AttachmentScene = keyof typeof ATTACHMENT_BINDINGS;
+export const AttachmentId = z.string().trim().min(1).max(191) satisfies z.ZodType<FileAssetSummary["id"]>;
+const ObjectId = z.string().uuid();
+export const AttachmentTarget = z.discriminatedUnion("scene", [
+  z.object({ scene: z.literal("merchant"), id: ObjectId }).strict(),
+  z.object({ scene: z.literal("invoice_business"), id: ObjectId, enterpriseId: ObjectId }).strict(),
+  z.object({ scene: z.literal("invoice_request"), id: ObjectId, enterpriseId: ObjectId }).strict(),
+  z.object({ scene: z.literal("invoice_book"), id: ObjectId, enterpriseId: ObjectId }).strict(),
+  z.object({ scene: z.literal("closeout_business"), id: ObjectId, enterpriseId: ObjectId }).strict(),
+  z.object({ scene: z.literal("portal_content"), id: ObjectId }).strict(),
+  z.object({ scene: z.literal("portal_cooperation"), id: ObjectId }).strict(),
+  z.object({ scene: z.literal("portal_application"), id: ObjectId }).strict()
+]);
+export type AttachmentTarget = z.infer<typeof AttachmentTarget>;
+export const AttachmentUpload = z.object({ target: AttachmentTarget, fileName: z.string().trim().min(1).max(180), mimeType: z.string().trim().min(1).max(127),
+  sizeBytes: z.number().int().positive().max(20 * 1024 * 1024), idempotencyKey: z.string().trim().min(1).max(191) }).strict();
+export const AttachmentProof = z.object({ fileId: AttachmentId, fileName: z.string().min(1).max(255), mimeType: z.string().min(1), sizeBytes: z.number().int().positive(),
+  version: z.string().datetime(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export type AttachmentProof = z.infer<typeof AttachmentProof>;
+/** 复合引用只用于原仓储定位；企业与对象关系须再查原对象，不能由此字符串授予权限。 */
+export const attachmentBusinessId = (target: AttachmentTarget) => "enterpriseId" in target ? `${target.enterpriseId}/${target.id}` : target.id;
+export const AttachmentSelection = z.object({ merchantRecordId: ObjectId.optional(), invoiceBookId: ObjectId.optional(), cooperationId: ObjectId.optional() }).strict();
+export const AttachmentOriginalUpload = z.object({ target: AttachmentTarget, sessionId: z.string().trim().min(1).max(191) }).strict();
+export const AttachmentCompletion = AttachmentOriginalUpload.extend({ checksum: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+export const AttachmentDownload = z.object({ target: AttachmentTarget, fileId: AttachmentId, selection: AttachmentSelection.optional() }).strict();
