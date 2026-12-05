@@ -53,6 +53,8 @@ npm run start:collaboration -w @rental-os/crm-api
 
 多式联运可通过同一协作宿主显式选装：[固定装配](src/multimodal-core.ts)只接受部署锁中已核完整的`multimodal`标准包，使用原租户身份读取、主体锁、事务内部署观察、Core授权与绑定。数据计划、HTTP、OpenAPI和Nest模块一起登记；缺少包或原事务观察即拒绝。未选择时不加载该包，也不改变原Rental与CRM服务协作。此接线不迁移数据、不授予demo或其他租户权限；仍需逐步完成原部署准入、租户授权、成员分配和多式联运业务绑定。
 
+选择多式联运时另沿同一原公共账号仓储显式装配`PlatformClientAuthService`及客户Core准入，精确客户认证／业务路径进入原公共请求生命周期；不进入Rental自己的客户认证或空间权限。客户Guard、ALS及同事务主体锁使用固定client受众，普通operator入口保持原授权。客户页面与后台仍消费同一多式联运服务和原收据。
+
 ## 固定材料与准备
 
 宿主只接受一个租户范围的 `crm` Core，不接受额外 Core 或未装配的数据能力。部署须使用同一组固定材料：公共底座发行 JSON、完整 CRM 标准包、由二者生成的 `core.deployment.lock.json`。实际 npm 解析的 CRM 包须含清单声明的编译入口、后台源码、API 资料和原始迁移，并通过 `requireCorePackagePin` 完整摘要核验；仅有源码、版本号或单独的 `dist` 不足以启动。

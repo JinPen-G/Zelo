@@ -7,7 +7,7 @@ export function createMultimodalServer(authority: {
 }): CoreServerContribution {
   return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
     async resolveScope(request) {
-      if (request.scope.coreId !== MULTIMODAL_CORE_ID || request.principal.audience !== "operator"
+      if (request.scope.coreId !== MULTIMODAL_CORE_ID || !["operator", "client"].includes(request.principal.audience)
         || request.scope.tenantId !== request.principal.tenantId || request.scope.container) return { status: "denied" };
       const binding = await authority.resolveAuthorizedBinding(request);
       if (!binding) return { status: "unbound" };

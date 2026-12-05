@@ -7,6 +7,7 @@ import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { createCoreDeployedCatalogue, createCoreTransactionCatalogues } from "@rental-os/core-host";
 import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
 import { composePlatformCoreApplication } from "@rental-os/platform-core-host";
+import { composePlatformClientCoreHttpAccess } from "@rental-os/platform-core-host/client-access";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
@@ -42,5 +43,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
     findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
   }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound], eventRetention: [multimodal.communications.retention] });
-  return { multimodal, automation, application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
+  return { multimodal, automation,
+    clientHttp: composePlatformClientCoreHttpAccess<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),
+    application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
 }

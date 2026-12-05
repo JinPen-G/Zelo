@@ -1,12 +1,13 @@
 /** 显式可选的多式联运装配；固定包核验后使用原宿主身份、事务和准入，不创建第二实例或自动授权。 */
 import { dirname, resolve } from "node:path";
-import { coreDeploymentHostVersions, type CoreDeploymentLock } from "@rental-os/core-contracts";
+import { coreDeploymentHostVersions, registerCoreHttpRoutes, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import type { RentalHostCoreContext, RentalHostCoreSetup } from "@rental-os/rental-api/additional-cores";
 import type { composeMultimodalPlatformHost } from "@rental-os/multimodal-core/platform-host";
 import type { MultimodalHttpModule } from "@rental-os/multimodal-core/nest";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
+import { PLATFORM_CLIENT_AUTH_HTTP } from "@rental-os/platform-server/client-auth";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 export type MultimodalHost = ReturnType<typeof composeMultimodalPlatformHost<Tx>>;
@@ -35,7 +36,12 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
         } } });
       return { server: host.server, binding: { coreId: "multimodal", host } };
     } };
-  return { setup, combineAutomation: adapter.combineMultimodalAutomation<Tx>, openapi: { manifest: fixed.manifest, contribution: core.createMultimodalOpenApi() } };
+  const registered = registerCoreHttpRoutes([{ manifest: fixed.manifest, contribution: setup.http }]);
+  if (!registered.ok) throw new Error("多式联运客户HTTP目录与固定包不相符");
+  return { setup, combineAutomation: adapter.combineMultimodalAutomation<Tx>,
+    clientRegistered: (method: string, path: string) => Boolean(registered.registry.resolve(method, path, "client")
+      || PLATFORM_CLIENT_AUTH_HTTP.some(route => route.method === method && route.path === path)),
+    openapi: { manifest: fixed.manifest, contribution: core.createMultimodalOpenApi() } };
 }
 export function registerMultimodalHttp(options: Parameters<typeof MultimodalHttpModule.registerFactory>[0]) {
   const { MultimodalHttpModule }: typeof import("@rental-os/multimodal-core/nest") = require("@rental-os/multimodal-core/nest");

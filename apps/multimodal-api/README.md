@@ -13,4 +13,4 @@ node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <�
 
 接口根路径 `/api/cores/multimodal`；标准 Core 管理及范围接口沿公共宿主。业务页面先通过租户授权→成员分配→绑定，使用显式 `multimodal:*` 权限。停用部署后原操作收据仍按当前身份、原绑定和企业对象权限读取。
 
-当前公共 `PlatformAuthService`／`PlatformAuthGuard`／`PlatformPrincipalAuthority` 只接受 operator，不能作为货主 client 权威。本宿主不伪造货主身份；货主网站接点状态见[官网装配](../multimodal-web/README.md)。AI、支付、短信及真实外部系统未装配。
+客户入口显式选择同版公共`PlatformClientAuthModule`、`withPlatformClientGuard`及`composePlatformClientCoreHttpAccess`，复用同一账号仓储、数据库、Auth算法和生命周期。客户与operator仍使用各自的正式主体锁；客户仅取得本人业务权限，企业成员及对象范围由Core再次核验。仅签发会话不分配Core或企业权。原公开认证路径为`/api/platform/client-auth`，业务走已登记的client路由；参见[官网装配](../multimodal-web/README.md)。AI、支付、短信及真实外部系统未装配。

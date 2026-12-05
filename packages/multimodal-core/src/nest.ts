@@ -13,12 +13,12 @@ import { createOrdersHttpHandlers } from "./orders/http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
 import { createWaybillsHttpHandlers } from "./waybills/http";
 import { createBookingsHttpHandlers } from "./waybills/booking-http";
-export interface MultimodalHttpApplication { service: MultimodalService; principals: { current(): CorePrincipal } }
+export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
-    @Inject(principalToken) private readonly principal: MultimodalHttpApplication["principals"]) {}
+    @Inject(principalToken) private readonly principal: MultimodalHttpApplication["httpPrincipals"]) {}
   @Get(HTTP.page.path) @Header("Cache-Control", "no-store")
   page(@Query() query: Record<string, unknown>) {
     const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
@@ -368,7 +368,7 @@ export class MultimodalHttpModule {
     return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController], providers: [
       { provide: applicationToken, inject: options.inject ?? [], useFactory: options.useFactory },
       { provide: MultimodalService, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.service },
-      { provide: principalToken, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.principals }
+      { provide: principalToken, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.httpPrincipals }
     ] };
   }
 }

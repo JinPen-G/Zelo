@@ -19,6 +19,8 @@ import type { StaticIntegrationNetworkPolicy } from "@rental-os/platform-server/
 import { createFederationSessionBridge, createPlatformFederation, PlatformFederationModule, FederationSessionAuthority,
   federationHttpRoute, withFederationGuard, withFederationHttpAccess, createPlatformFederationOpenApi } from "@rental-os/platform-server/federation";
 import { PlatformCoreAccess } from "@rental-os/platform-core-host";
+import { composePlatformClientCoreHttpAccess } from "@rental-os/platform-core-host/client-access";
+import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClientAuthOpenApi, withPlatformClientGuard } from "@rental-os/platform-server/client-auth";
 import { createPlatformAutomation, PlatformAutomationModule, createPlatformAutomationOpenApi,
   withPlatformAutomationHttpAccess, AUTOMATION_DIAGNOSTIC_OPERATIONS, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 import { createPlatformCollaboration, createCollaborationRetention, PlatformCollaborationModule, createPlatformCollaborationOpenApi,
@@ -134,7 +136,13 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   if (!connection.services) throw new Error("固定双Core组合缺少显式服务事实读口");
   const federation = input.federation ? createPlatformFederation({ database: input.database, authentication: host.rental.authSource,
     auth: host.rental.auth, secrets: host.rental.secrets, ...input.federation }) : undefined;
-  return { ...host, crm, multimodal, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
+  const clientIdentity = multimodal ? { auth: new PlatformClientAuthService(host.rental.authSource, input.configuration, undefined, undefined, input.database),
+    coreHttp: composePlatformClientCoreHttpAccess<Tx>({ database: input.database, users: { findUserById(id, tx) {
+      if (!tx) throw new Error("客户准入必须使用原事务读取原账号");
+      return host.rental.authSource.findUserByIdInMysqlTransaction(id, tx);
+    } }, term: host.coreReadSources.term, catalogue: host.catalogue,
+      deploymentForTransaction: tx => host.coreReadSources.catalogueForTransaction(tx).availability }) } : undefined;
+  return { ...host, crm, multimodal, clientIdentity, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
     serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority],
       operations: [...source.services.operations, ...connection.services.operations] },
       connectors: [source.services.connector, connection.services.connector] } };
@@ -161,8 +169,8 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
   const requireServices = () => { if (!services) throw new Error("双Core服务身份尚未装配"); return services; };
   const requireWebhooks = () => { if (!webhooks) throw new Error("双CoreWebhook尚未装配"); return webhooks; };
   const receiver = new RegExp(`^${WEBHOOK_RECEIVER_PATH}/[0-9a-f-]{36}$`, "u");
-  const externalHttp = external || federated ? { registered: (method: string, path: string) =>
-    Boolean(federated && federationHttpRoute(method, path)) || Boolean(external && (requireServices().registered(method, path)
+  const externalHttp = external || federated || multimodalSetup ? { registered: (method: string, path: string) =>
+    Boolean(multimodalSetup?.clientRegistered(method, path)) || Boolean(federated && federationHttpRoute(method, path)) || Boolean(external && (requireServices().registered(method, path)
       || (method === "GET" || method === "POST") && receiver.test(path))) } : undefined;
   return createRentalHostModule<Host>({ lock,
     assemblyDependencies: { imports: [...diagnostics ? [diagnostics.runtime] : [], ...sessions ? [sessions.runtime] : []],
@@ -173,7 +181,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
       ...(external ? { diagnostics: participants[0] as PlatformDiagnosticRecorder,
         outbound: [{ id: "external.webhook", append: (...args) => requireWebhooks().application.outbound.append(...args) }],
         eventRetention: [{ id: "external.webhook", retain: (...args) => requireWebhooks().application.retention.retain(...args) }] } : {}) }),
-    ...(external || federated ? { platform: {
+    ...(external || federated || multimodalSetup ? { platform: {
       ...(external ? { commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] } } : {}),
       guardProvider: { provide: "crm.external-request-guard", inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => ({
         canActivate(context: ExecutionContext) {
@@ -181,7 +189,8 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
           // 与原middleware完全同源；员工路径及未登记方法不能进入服务/签名Guard。
           if (!host.platform.routesToPlatform(request)) return host.platform.guard.canActivate(context);
           const guard = external ? withServiceIdentityGuard(withWebhookGuard(host.platform.guard), requireServices()) : host.platform.guard;
-          return (federated ? withFederationGuard(guard) : guard).canActivate(context);
+          const ordinary = federated ? withFederationGuard(guard) : guard;
+          return (host.clientIdentity ? withPlatformClientGuard(ordinary, host.clientIdentity.auth, host.clientIdentity.coreHttp) : ordinary).canActivate(context);
         }
       }) }
     } } : {}),
@@ -189,7 +198,8 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
     openApi: (current, policy) => {
       const ordinary = createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createRentalHostOpenApi(current, policy,
         [{ manifest: crm.manifest, contribution: createCrmOpenApi() }, ...multimodalSetup ? [multimodalSetup.openapi] : []], { commerce: Boolean(external) })));
-      const document = federated ? createPlatformFederationOpenApi(ordinary) : ordinary;
+      const federatedDocument = federated ? createPlatformFederationOpenApi(ordinary) : ordinary;
+      const document = multimodalSetup ? createPlatformClientAuthOpenApi(federatedDocument) : federatedDocument;
       if (!external) return document;
       const result = createWebhooksOpenApi(createServiceIdentitiesOpenApi(document));
       for (const [core, operation, schema] of [["rental", "order.settled", RentalServiceCompletionReadSchema],
@@ -225,7 +235,10 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
       ...multimodalSetup ? [registerMultimodalHttp({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
         if (!host.multimodal) throw new Error("多式联运HTTP缺少已核同宿主绑定");
         return host.multimodal;
-      } })] : [],
+      } }), PlatformClientAuthModule.register({ imports: [assembly], provider: { inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
+        if (!host.clientIdentity) throw new Error("多式联运客户身份缺少原同宿主认证实例");
+        return host.clientIdentity.auth;
+      } } })] : [],
       ...(federated ? [PlatformFederationModule.register({ imports: [assembly], provider: { provide: "crm.federation",
         inject: [RENTAL_HOST_ASSEMBLY], useFactory: (host: Host) => {
           if (!host.federation) throw new Error("双Core联邦登录缺少同宿主会话参加者");

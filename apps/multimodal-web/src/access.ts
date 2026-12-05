@@ -1,0 +1,56 @@
+/** 货主页面准入消费同一Core的本人读取器；不根据菜单、角色名或本机缓存授予业务权限。
+ * 新草稿也先读原本人需求入口，恢复只读原操作。业务状态及提交点仍由原服务复核。 */
+import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
+import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
+
+export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort): ClientAccessPort {
+  const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
+  type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
+  const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
+  const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
+  const policies: Readonly<Record<string, Policy>> = {
+    "transport-demands": order(orders.demands), "transport-quotes": order(orders.quotes), "transport-orders": order(orders.orders),
+    "transport-recurring": order(orders.recurring),
+    "transport-demand": order(orders.demand, ["submit-demand", "withdraw-demand"]),
+    "transport-quote": order(orders.quote, ["accept-quote"]),
+    "transport-order": order(orders.order, ["register-customer-signature"]),
+    "service-delivery": order(orders.delivery, ["confirm-service", "dispute-service"]),
+    // 草稿页本身不取业务数据，准入必须走原受控读取而非本地空表单。
+    "transport-draft": order(orders.demands, ["save-transport-draft"]),
+    "service-draft": order(orders.demands, ["save-service-draft"]),
+    "transport-bookings": booking(bookings.bookings),
+    "transport-booking": booking(bookings.booking, ["accept-booking", "decline-booking", "cancel-booking"]),
+    "transport-booking-request": booking(bookings.request, ["request-booking"])
+  };
+  return { async authorize(request, lifetime) {
+    lifetime.assertCurrent();
+    const active = session.getSnapshot(), policy = policies[request.routeId];
+    if (request.coreId !== "multimodal" || !policy || request.scope.principal.audience !== "client"
+      || active.status !== "authenticated" || active.scope.principal.audience !== "client"
+      || active.scope.principal.tenantId !== request.scope.principal.tenantId || active.scope.principal.subjectId !== request.scope.principal.subjectId
+      || active.scope.sessionRevision !== request.scope.sessionRevision || active.scope.authorizationRevision !== request.scope.authorizationRevision
+      || request.scope.workspaceId !== active.scope.workspaceId || request.scope.locationId !== active.scope.locationId)
+      return { status: "denied" };
+    if (request.actionId && !policy.actions.includes(request.actionId)
+      || request.purpose !== "page" && !request.actionId) return { status: "denied" };
+    try {
+      if (request.purpose === "original_receipt") {
+        const ref = request.reference;
+        if (!ref || ref.coreId !== request.coreId || ref.routeId !== request.routeId || ref.actionId !== request.actionId)
+          return { status: "denied" };
+        await policy.receipt(ref, request.scope, lifetime);
+      } else {
+        const page = request.request ?? { params: {}, search: "" };
+        if (["transport-draft", "service-draft"].includes(request.routeId) && page.params.id) return { status: "denied" };
+        await policy.read(page, request.scope, lifetime);
+      }
+      lifetime.assertCurrent();
+      return { status: "allowed" };
+    } catch (error) {
+      lifetime.assertCurrent();
+      if (error instanceof ClientError && error.code === "stale") throw error;
+      return { status: error instanceof ClientError && ["anonymous", "denied"].includes(error.code) ? "denied" : "unavailable" };
+    }
+  } };
+}

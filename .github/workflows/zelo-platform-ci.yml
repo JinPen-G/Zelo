@@ -53,6 +53,7 @@ jobs:
           node node_modules/typescript/bin/tsc -p packages/multimodal-core/admin/tsconfig.json
           node node_modules/typescript/bin/tsc -p apps/multimodal-admin/tsconfig.json
           node node_modules/typescript/bin/tsc -p apps/multimodal-web/tsconfig.json
+          MULTIMODAL_WEB_TENANT_CODE=demo node node_modules/vite/bin/vite.js build apps/multimodal-web --config apps/multimodal-web/vite.config.ts --configLoader runner --outDir ../../output/.tmp/ci-multimodal-web
 
   platform:
     name: ${{ matrix.profile }}
