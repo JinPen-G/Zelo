@@ -22,6 +22,17 @@ export default defineConfig(() => {
       resolveId: (id: string) => id === "virtual:core-manifest" ? virtual : undefined,
       load: (id: string) => id === virtual ? `export default ${JSON.stringify(manifest)};` : undefined }, tailwindcss(), react()],
     css: { postcss: { plugins: platform.postcss } }, resolve: { alias: platform.alias, extensions: platform.extensions },
+    // 同仓链接的正式合同输出为CommonJS，开发服务器须预构建这些实际浏览器消费者。
+    // 保留正式出口，不把浏览器指到包内源码或引入第二份UI／会话实现。
+    optimizeDeps: { include: [
+      ...["", "/automation", "/automation/http", "/business-components", "/business-components-http", "/collaboration", "/collaboration/http",
+        "/external-webhooks", "/federation", "/github-discovery", "/service-identities"].map(entry => `@rental-os/core-contracts${entry}`),
+      ...["", "/automation", "/commerce", "/connectors", "/external-webhooks", "/federation", "/rich-text", "/service-identities", "/subscription"]
+        .map(entry => `@rental-os/platform-contracts${entry}`),
+      ...["core-package-ports", "core-package-preparation/protocol", "core-package-selection/protocol", "core-package-source-protocol"]
+        .map(entry => `@rental-os/platform-core-host/${entry}`),
+      "@rental-os/multimodal-core/contracts", "@rental-os/multimodal-core/http"
+    ] },
     server: { host: "127.0.0.1", port: 5188, strictPort: true,
       ...(process.env.API_PROXY_TARGET ? { proxy: { "/api": { target: process.env.API_PROXY_TARGET, changeOrigin: true } } } : {}) }
   };
