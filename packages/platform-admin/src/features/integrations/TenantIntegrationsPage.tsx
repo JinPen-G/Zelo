@@ -42,13 +42,15 @@ function ProviderCard({
   config,
   providerKey,
   registerForm,
-  onDefaultChange
+  onDefaultChange,
+  onRefresh
 }: {
   definition: TenantIntegrationProviderDefinition;
   config?: TenantIntegrationConfigSummary;
   providerKey: string;
   registerForm: (key: string, form?: FormInstance<SaveTenantIntegrationRequest>) => void;
   onDefaultChange: (key: string, checked: boolean) => void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const tenantIntegrationsApi = useTenantIntegrationsApi();
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch(), mounted = useRef(true), operation = useRef(false);
@@ -135,13 +137,17 @@ function ProviderCard({
       </div>
       <Typography.Paragraph type="secondary">{t(definition.description)}</Typography.Paragraph>
       {dirty && <Alert type="info" showIcon title={t("存在未保存的配置，请先保存再测试连接。")} />}
-      {config?.enabled && !liveVerified ? (
+      {config?.lastTestStatus === "failed" || config?.enabled && !liveVerified ? (
         <Alert
           showIcon
           type={config.lastTestStatus === "failed" ? "error" : "warning"}
           style={{ marginBottom: 16 }}
-          title={config.lastTestStatus === "failed" ? t("连接测试未通过，业务暂不可用") : t("尚未通过真实连接测试，业务暂不可用")}
-          description={t("配置可以先保存，但支付下单、短信和邮件发送、文件上传等新业务调用需先通过连接测试。请补齐配置并点击“测试连接”。")}
+          title={config.lastTestStatus === "failed"
+            ? t(config.enabled ? "连接测试未通过，业务暂不可用" : "上次连接检查未通过")
+            : t("尚未通过真实连接测试，业务暂不可用")}
+          description={config.lastTestStatus === "failed" && config.lastTestError
+            ? config.lastTestError
+            : t("配置可以先保存，但支付下单、短信和邮件发送、文件上传等新业务调用需先通过连接测试。请补齐配置并点击“测试连接”。")}
         />
       ) : null}
       <Form form={form} layout="vertical" onFinish={(values) => {
@@ -212,6 +218,8 @@ function ProviderCard({
             if (!result.ok) throw new Error(result.message);
             setTestFeedback(result.mode === "live" ? "live" : "config");
           }} />
+          <ActionButton variant="secondary" label={t("刷新检查记录")} pendingLabel={t("读取中")}
+            successLabel={t("已刷新")} disabled={save.isPending || test.isPending} onAction={onRefresh} />
         </Space>
         {config?.lastTestAt ? <Typography.Text type="secondary">{t("上次测试")}: {new Date(config.lastTestAt).toLocaleString(locale)}</Typography.Text> : null}
         </div>
@@ -234,12 +242,21 @@ function TenantIntegrationsContent() {
   const [keyword,setKeyword] = useState("");
   const [layout,setLayout] = useState("cards");
   const runtime = useAdminRuntime(), [search, setSearch] = useSearchParams();
+  const epoch = runtime.currentSessionEpoch(), mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const catalog = useQuery({ queryKey: ["tenant-integrations", runtime.currentSessionEpoch()], queryFn: ({ signal }) => tenantIntegrationsApi.catalog(signal) });
   const selectProvider = (definition?: TenantIntegrationProviderDefinition) => {
     const next = new URLSearchParams(search);
     next.delete("capability"); next.delete("provider");
     if (definition) { next.set("capability", definition.capability); next.set("provider", definition.provider); }
     setSearch(next);
+  };
+  const refreshRecords = async () => {
+    const current = () => mounted.current && runtime.currentSessionEpoch() === epoch
+      && runtime.getSession().sessionVerified && hasTenantIntegrationPermission(runtime.getSession().user);
+    if (!current()) throw new DOMException("配置页面的原会话已变化", "AbortError");
+    await catalog.refetch({ throwOnError: true });
+    if (!current()) throw new DOMException("配置页面的原会话已变化", "AbortError");
   };
   const providerForms = useRef(new Map<string, FormInstance<SaveTenantIntegrationRequest>>());
   const registerProviderForm = useCallback((key: string, form?: FormInstance<SaveTenantIntegrationRequest>) => {
@@ -263,6 +280,8 @@ function TenantIntegrationsContent() {
   return <>
     <PageHeader title={t("第三方服务")} summary={<InsightMetrics items={[{label:t("服务平台"),value:visible.length},{label:t("已启用"),value:visible.filter(item=>configByProvider.get(item.capability+":"+item.provider)?.enabled).length},{label:t("已验证"),value:visible.filter(item=>{const config=configByProvider.get(item.capability+":"+item.provider);return config?.enabled&&config.lastTestStatus==="passed"&&config.lastTestMode==="live";}).length}]}/>}
       note={{title:t("密钥只在服务端加密保存"),description:t("页面不回显密钥或邮箱凭据。测试连接只检查服务可用性：邮箱验证加密连接与账号登录，不发送邮件；支付、短信和文件使用原有只读探针。")}}/>
+    {catalog.error && <Alert type="warning" showIcon title={t("检查记录刷新失败，当前显示上次读取的配置。")}
+      action={<ActionButton variant="secondary" label={t("刷新检查记录")} onAction={refreshRecords} />} />}
     {catalog.data.configs.some(config=>config.enabled&&!config.isDefault)&&<Alert type="warning" showIcon title={t("已启用但未设为默认")} description={t("业务运行只会使用默认平台，请为该能力指定一个默认平台。")} style={{marginBottom:"var(--space-4)"}}/>}
     {requested && !selected && <Alert type="warning" showIcon title={t("此服务配置不在当前可用目录中。")}
       action={<Button onClick={() => selectProvider()}>{t("返回服务目录")}</Button>} />}
@@ -290,7 +309,7 @@ function TenantIntegrationsContent() {
       {!visible.length&&<Empty description={t("没有匹配的服务平台")}/>}
     </section>
     <Drawer title={selected?t(selected.name):t("服务配置")} open={Boolean(selected)} onClose={()=>selectProvider()} size={720} destroyOnHidden>
-      {selected&&<div className={directoryStyles.cardEditor}><ProviderCard key={selectedKey} definition={selected} config={configByProvider.get(selectedKey!)} providerKey={selectedKey!} registerForm={registerProviderForm} onDefaultChange={handleDefaultChange}/></div>}
+      {selected&&<div className={directoryStyles.cardEditor}><ProviderCard key={selectedKey} definition={selected} config={configByProvider.get(selectedKey!)} providerKey={selectedKey!} registerForm={registerProviderForm} onDefaultChange={handleDefaultChange} onRefresh={refreshRecords}/></div>}
     </Drawer>
   </>;
 }
