@@ -12,6 +12,8 @@ import { ReportingWorkspace } from "./workspace";
 import { ReportingOutput } from "./view";
 import { ReportingReferencePage } from "./reference";
 import { ReportingGovernancePage } from "./governance";
+import { reportingOperationsPages } from "./operations";
+import { operationsCasePages } from "./operations-cases";
 import { at, destination, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
 export type { ReportingAdminContext } from "./shared";
 function Home() {
@@ -63,6 +65,7 @@ function ReportRecord() {
 }
 export function reportingPages(context?: ReportingAdminContext): CoreAdminContribution<ComponentType>["pages"] {
   return [
+    ...reportingOperationsPages(), ...operationsCasePages(),
     { id: "reporting", path: "/reporting", title: "统计与监管", parent: "directory", menu: { order: 7 }, permissions: permit("reporting:read"), component: Home },
     { id: "reporting-workspace", path: "/enterprises/:enterpriseId/reporting", title: "统计工作台", parent: "reporting", permissions: permit("reporting:read"), component: () => <ReportingWorkspace context={context} /> },
     { id: "reporting-records", path: "/enterprises/:enterpriseId/reporting/records/:kind", title: "报表记录", parent: "reporting-workspace", permissions: permit("reporting:read"), component: Records },

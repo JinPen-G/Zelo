@@ -28,6 +28,26 @@ const applicationToken = Symbol("multimodal.application"), principalToken = Symb
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
     @Inject(principalToken) private readonly principal: MultimodalHttpApplication["httpPrincipals"]) {}
+  @Post(HTTP.operationsAnalyze.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  operationsAnalyze(@Body() body: unknown) { return this.invoke(who => this.service.operations.analyze(who, body)); }
+  @Post(HTTP.operationsStatistics.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  operationsStatistics(@Body() body: unknown) { return this.invoke(who => this.service.operations.statistics(who, body)); }
+  @Get(HTTP.operationsCaseDrafts.path) @Header("Cache-Control", "no-store")
+  operationsCaseDrafts(@Query() query: Record<string, unknown>) {
+    const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return this.invoke(who => this.service.operationsCases.page(who, { ...query,
+      ...(query.offset !== undefined ? { offset: number(query.offset) } : {}), ...(query.limit !== undefined ? { limit: number(query.limit) } : {}) }));
+  }
+  @Get(HTTP.operationsCaseDraft.path) @Header("Cache-Control", "no-store")
+  operationsCaseDraft(@Param() params: unknown) { return this.invoke(who => {
+    const p = HTTP.operationsCaseDraft.params.parse(params); return this.service.operationsCases.detail(who, p.enterpriseId, p.id);
+  }); }
+  @Post(HTTP.saveOperationsCaseDraft.path) @HttpCode(200)
+  saveOperationsCaseDraft(@Body() body: unknown) { return this.invoke(who => this.service.operationsCases.save(who, body)); }
+  @Post(HTTP.previewOperationsCase.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  previewOperationsCase(@Body() body: unknown) { return this.invoke(who => this.service.operationsCases.prepare(who, body)); }
+  @Post(HTTP.submitOperationsCase.path) @HttpCode(200)
+  submitOperationsCase(@Body() body: unknown) { return this.invoke(who => this.service.operationsCases.submit(who, body)); }
   @Get(HTTP.addressCatalog.path) @Header("Cache-Control", "no-store")
   addressCatalog() { return this.invoke(who => createProfileHttpHandlers(this.service.customerProfile, "operator").addressCatalog(who)); }
   @Get(HTTP.addresses.path) @Header("Cache-Control", "no-store")

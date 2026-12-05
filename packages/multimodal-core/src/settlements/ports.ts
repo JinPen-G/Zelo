@@ -52,7 +52,7 @@ export interface SettlementRepository {
   reconciliationDraft(enterpriseId: string, id: string): Promise<ReconciliationDraft | undefined>;
   appendReconciliationDraft(value: ReconciliationDraft): Promise<void>;
 }
-export type SettlementAccess = EnterpriseAccess & { settlementPermissions?: readonly SettlementPermission[] };
+export type SettlementAccess = EnterpriseAccess & import("../reporting/operations/access").PlatformOperationsReadAccess & { settlementPermissions?: readonly SettlementPermission[] };
 export type SettlementStoredReceipt = StoredReceipt & { settlement?: SettlementResult };
 export interface SettlementStore extends EnterpriseRepository {
   settlements: SettlementRepository;

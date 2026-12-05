@@ -4,6 +4,18 @@
 
 `MultimodalReportingService(execution, visibleEnterprise, sources, clock)` 使用原企业事务及唯一 `multimodal_operations.reporting_result`。新增结果种类为 `supervision_case`、`performance_policy`、`performance_review`，与 `period`、`report`、`supervision_note` 一起由原收据分派、当前复权和审计消费。不得用类型检查代替中心注册、真实持久化或页面验收。
 
+## 独立运营查询与事项
+
+[运营查询](operations/service.ts) 分为 `analyze(principal, input)` 当前原记录和 `statistics(principal, input)` 原期间指标。[HTTP贡献](operations/http.ts) 分别为 `operationsAnalyze` → `POST reporting/operations/query`、`operationsStatistics` → `POST reporting/operations/statistics`，统一要求独立 `platform-operations:read`，不能复用本人原收据 `operations:read`。
+
+`createOperationsSources(authority, other, reporting)` 的第三参数取原 `MultimodalReportingService`。`statisticsIn` 通过 `previewOperationsIn(store, access, principal, enterpriseIds, reportQuery)` 在同一 Native 共用原期间、时区、筛选、同比、收入确认和金额算法；不在当前记录页加总收入，不保存另一报告。`OperationsAuthority.metrics` 必须明确当前获权指标，查询前后重核版本；企业集合取原权威。结果分页不改变指标总值，缺金额仍null；统一来源更新时间没有原事实时保持null，读取时间和数据截止单列。每行来源/事实最多50条，并返回原总数，不能把截断显示当全量。
+
+运营读取历史报告、账票时，原宿主须供给 `operationsRead + operationsPermissions=['platform-operations:read'] + dataScope=all + operationsEnterpriseIds`；经营写入仍拒绝。中心负责原 Auth/Guard、目录当前授权，以及 `finance-sources/finance-reporting-sources` 的同事务对象／文件复权。运营身份不能以政府意见或企业资料确认方法写业务。
+
+[治理事项](operations-cases/service.ts) 的 `assertReceiptIn(context, storedReceipt)` 供根 `/operations` 直接复权并返回原草稿收据，不再次进入 execution。`OperationsCaseDraftReceipt` 从独立 enterprise-contracts 消费企业结构，避免根统一收据注册时循环初始化。
+
+T43 原提交收据必须是 `support/create_assign/operator` 且 targets 为空；收据 enterpriseId 属于**现任责任**（可以null），不是草稿目标企业。返回 `currentResponsibility` 和 `pendingAssignment` 分别表示原版本现任与待接手目标；原版本/请求者/标题正文、目标企业/人员/期限及命令摘要仍精确核对。中心 [治理参加者](../communications/governance-intake/README.md) 校验当前责任、逐材料释放和唯一 `createAssignedSupportIn` 写入，完整治理来源存原客服对象；本域不代写工单。旧提交结果回读原版本，当前事项详情另按当前对象复权。后台恢复先读取精确草稿绑定的原收据，不能把另一工单的收据认作本次提交。
+
 ## 事实与计算
 
 [ReportingSources](ports.ts)只读原责任模块：`dataset` 提供当前获权企业集合、截止时间、来源版本及各类完整性；`reference` 按同一对象版本复权原明细和附件；`supervisionEnterprises` 提供政府正式可读企业；`attachment` 核对本企业公共文件的ID、名称、SHA-256。缺来源明确待核，不回填零值。历史报告、导出和绩效确认再次核原记录当前权限。

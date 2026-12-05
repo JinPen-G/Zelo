@@ -12,7 +12,7 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative } from "./mysql";
-import { MultimodalService, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
@@ -55,6 +55,7 @@ import { INVOICE_PERMISSIONS } from "./invoices/contracts";
 import { invoiceAuditProjection } from "./invoices/receipts";
 import { REPORTING_PERMISSIONS } from "./reporting/contracts";
 import { reportingAuditProjection } from "./reporting/receipts";
+import { operationsCaseDraftAuditProjection } from "./reporting/operations-cases/receipts";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 export { combineMultimodalAutomation } from "./communications/platform";
 
@@ -67,7 +68,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     publishingPermissions: [],
     portalPermissions: permitted(user, "portal:self") ? ["portal:self"] : [],
     profilePermissions: PROFILE_PERMISSIONS.filter(permission => permitted(user, permission)), profileAccount: profileAccountFromUser(user),
-    globalRead: false, supervisionRead: false, enterpriseRead: false, membersRead: false, directoryPermissions: [],
+    globalRead: false, supervisionRead: false, operationsRead: false, operationsPermissions: [], enterpriseRead: false, membersRead: false, directoryPermissions: [],
     settlementPermissions: permitted(user, "settlements:self") ? ["settlements:self"] : [],
     invoicePermissions: permitted(user, "invoices:self") ? ["invoices:self"] : [], reportingPermissions: [],
     transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [],
@@ -82,6 +83,8 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     dataScope: user.dataScope as "all" | "organization" | "own",
     globalRead: user.dataScope === "all" && (permitted(user, "supervision:read") || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
     supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
+    operationsRead: user.dataScope === "all" && permitted(user, "platform-operations:read"),
+    operationsPermissions: permitted(user, "platform-operations:read") ? ["platform-operations:read"] : [],
     directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
     transportPermissions: TRANSPORT_PERMISSIONS.filter(permission => permitted(user, permission)),
     settlementPermissions: SETTLEMENT_PERMISSIONS.filter(permission => permitted(user, permission)),
@@ -130,7 +133,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
           orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
           plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:"),
-          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:");
+          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:"), operations = request.permission === "platform-operations:read";
         if (!permitted(user, request.permission)
           || publishing && !permitted(user, "notifications:read")
           || portal && !client && !permitted(user, "portal:read")
@@ -144,7 +147,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || waybills && request.principal.audience === "operator" && !permitted(user, "waybills:read")
           || settlements && !permitted(user, "settlements:read") || invoices && !permitted(user, "invoices:read") || reporting && !permitted(user, "reporting:read")
           || handovers && !permitted(user, "handovers:read")
-          || !publishing && !portal && !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
+          || operations && user.dataScope !== "all"
+          || !operations && !publishing && !portal && !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -189,6 +193,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: (tx, receipt) => {
+      if (isOperationsCaseReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
+        userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...operationsCaseDraftAuditProjection(receipt) });
       if (isSupportDraftOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, supportReplyDraftAuditProjection(receipt));
       if (isPublishingOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if (isPortalOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, portalAuditProjection(receipt));
@@ -234,7 +240,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (purpose === "business") { await access.requireMember(tx, user, MULTIMODAL_CORE_ID); await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID); }
       const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: MULTIMODAL_CORE_ID });
       if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE)) throw new ForbiddenException("当前通知业务绑定不可读");
-      return projectUser(user, audience);
+      return { ...projectUser(user, audience), principal: { tenantId: user.tenantId, subjectId: user.id, audience } };
     };
   const recipientContext = async (tx: Tx, tenantId: string, userId: string, audience: "operator" | "client") => {
     const user = await input.users.findUserById(userId, tx); if (!user || user.tenantId !== tenantId) return undefined;
@@ -249,7 +255,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       let current: MultimodalAccess;
       try { current = await accessForUser(tx, user, "business", "operator", "support:manage"); }
       catch (error) { if (error instanceof ForbiddenException) throw new MultimodalError("denied", "目标客服当前授权不可用"); throw error; }
-      if (current.supervisionRead || !current.communicationPermissions.includes("support:read")) throw new MultimodalError("denied", "目标账号没有企业客服办理权");
+      if (!current.communicationPermissions.includes("support:read") || current.supervisionRead && (enterpriseId !== null || !current.operationsRead))
+        throw new MultimodalError("denied", "目标账号没有当前责任范围的客服办理权");
       if (enterpriseId) {
         const enterprise = await context.store.find(enterpriseId), member = (await context.store.members(enterpriseId)).find(row => row.active && row.userId === userId);
         const scoped = current.dataScope === "all" || current.dataScope === "own" && enterprise?.createdBy === userId
@@ -259,6 +266,15 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       } else if (current.dataScope !== "all" || !current.communicationPermissions.includes("support:assign")) throw new MultimodalError("denied", "目标账号没有公共客服受理权");
     })
   }, {}, {
+    governanceSubject: (context, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
+      const tx = native as Tx, user = await input.users.findUserById(userId, tx);
+      if (!user || user.tenantId !== context.access.tenantId) return undefined;
+      try {
+        const current = await accessForUser(tx, user, "business", "operator", "support:read");
+        const principal = { tenantId: user.tenantId, subjectId: user.id, audience: "operator" as const };
+        return { principal, access: { ...current, principal } };
+      } catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
+    }),
     recipientContext: (context, recipient) => withMultimodalNative(context.store as import("./service").MultimodalRepository,
       tx => recipientContext(tx as Tx, context.access.tenantId, recipient.userId, recipient.audience))
   });

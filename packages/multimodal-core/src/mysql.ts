@@ -32,6 +32,9 @@ import { MysqlInvoiceRepository } from "./invoices/mysql";
 import { decodeInvoiceResult } from "./invoices/receipts";
 import { MysqlReportingRepository } from "./reporting/mysql";
 import { decodeReportingResult } from "./reporting/receipts";
+import { createOperationsCaseRepository, decodeOperationsCaseReceipt } from "./operations-storage";
+import { platformOperationsAuthority } from "./operations-sources";
+import { isOperationsCaseReceipt } from "./service";
 
 export interface MultimodalSqlTransaction {
   $queryRaw<T>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T>;
@@ -55,6 +58,7 @@ export function withMultimodalNative<T>(store: MultimodalRepository, work: (tx: 
   const native = repositoryNatives.get(store); if (!native) throw new MultimodalError("denied", "仓储不属于当前原事务"); return work(native);
 }
 class MysqlEnterpriseRepository implements MultimodalRepository {
+  readonly operationsCases: ReturnType<typeof createOperationsCaseRepository>;
   readonly supportReplyDrafts: ReturnType<typeof createSupportDraftRepository>;
   readonly publishing: ReturnType<typeof createPublishingRepository>;
   readonly portal: MysqlPortalRepository;
@@ -77,6 +81,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>, appendPublishing?: (event: PublishingEvent) => Promise<void>) {
     repositoryNatives.set(this, tx);
+    this.operationsCases = createOperationsCaseRepository(tx, tenantId, writable, audit);
     this.supportReplyDrafts = createSupportDraftRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.publishing = createPublishingRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, append: appendPublishing });
     this.portal = new MysqlPortalRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
@@ -177,7 +182,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && ("profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && (isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
@@ -190,6 +195,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const domainResults = [rows[0].portalResult, rows[0].profileResult, rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
+    const operationsCase = decodeOperationsCaseReceipt(this.tenantId, operationId, rows[0]);
+    if (operationsCase) return operationsCase;
     if (rows[0].portalResult !== null) return decodePortalReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].profileResult !== null) return decodeProfileReceipt(this.tenantId, operationId, rows[0]);
     if (rows[0].containerResult !== null) return decodeContainerReceipt(this.tenantId, operationId, rows[0]);
@@ -277,7 +284,10 @@ export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransacti
     const repository = createMysqlMultimodalRepository(tx, access.tenantId, Boolean(request.write), { audit: receipt => authority.audit(tx, receipt),
       ...(authority.event ? { append: event => authority.event!(tx, event) } : {}),
       ...(authority.publishingEvent ? { appendPublishing: event => authority.publishingEvent!(tx, event) } : {}) });
-    const result = await work(repository, { ...access, principal: request.principal });
+    const current = { ...access, principal: request.principal };
+    // 原Auth只给角色；当前企业集合须在同一租户锁/事务内从正式登记读取，不能从请求或缓存带入。
+    const operationsEnterpriseIds = current.operationsRead ? (await platformOperationsAuthority(repository, current)).enterpriseIds : undefined;
+    const result = await work(repository, { ...current, operationsEnterpriseIds });
     await repository.flushCommunications();
     await access.revalidate(); return result;
   }, { isolationLevel: "ReadCommitted" }) };

@@ -35,6 +35,11 @@ export class MultimodalDirectoryService {
   constructor(private readonly execution: EnterpriseExecution,
     private readonly visible: (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => Promise<Enterprise>,
     private readonly clock: () => Date = () => new Date()) {}
+  /** 同Native材料读取复用本域当前企业与字段权限，不能把目录关系当作业务写权。 */
+  async assertReadIn(store: EnterpriseRepository, access: EnterpriseAccess, enterpriseId: string, permission: "parties:read") {
+    const context = { store, access, enterprise: await this.visible(store, enterpriseId, access) };
+    await this.authorize(context, permission);
+  }
   private async authorize(context: Context, permission: Permission, write = false) {
     const { store, access, enterprise } = context;
     if (!access.directoryPermissions?.includes(permission)) throw new MultimodalError("denied", "缺少当前主体资料权限");

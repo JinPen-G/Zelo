@@ -1,5 +1,6 @@
 /** 消息只保留原事件引用和个人状态；客服保存真实责任、答复与回访。合同不授予对象或客户权限。 */
 import { z } from "zod";
+import { GovernanceSupportReference, GovernanceSupportView } from "./governance-contracts";
 const Id = z.string().uuid(), UserId = z.string().min(1).max(191), Text = z.string().trim().min(1).max(2000);
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1), Expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 export const CommunicationAudience = z.enum(["operator", "client"]);
@@ -37,6 +38,7 @@ export const SupportCase = z.object({ id: Id, tenantId: UserId, enterpriseId: Id
   state: z.enum(["open", "processing", "awaiting_customer", "resolved", "closed"]), revision: Revision,
   dueAt: z.string().datetime().nullable(), assignedUserId: UserId.nullable(), resolution: Text.nullable(),
   pendingAssignment: SupportAssignment.nullable().optional(),
+  governance: GovernanceSupportReference.optional(),
   suggestionDecision: z.enum(["pending", "approved", "revoked"]), decisionEvidence: Text.nullable(),
   createdAt: z.string().datetime(), updatedAt: z.string().datetime(), updatedBy: UserId }).strict();
 export type SupportCase = z.infer<typeof SupportCase>;
@@ -47,6 +49,7 @@ export const SupportEntry = z.object({ id: Id, caseId: Id, revision: Revision, a
   phoneOutcome: z.enum(["reached", "unreachable"]).nullable(), attachments: z.array(Id).max(10) }).strict();
 export type SupportEntry = z.infer<typeof SupportEntry>;
 export const SupportDetail = z.object({ value: SupportCase, entries: z.array(SupportEntry), overdue: z.boolean(),
+  governance: GovernanceSupportView.nullable().optional(),
   access: z.enum(["requester", "staff", "supervisor", "handoff"]), assignmentDecisionAllowed: z.boolean(), closure: SupportClosure,
   followUpStatus: z.enum(["not_required", "pending", "completed"]), attachmentsStatus: z.enum(["available", "not_connected"]) }).strict();
 export const CreateSupportCase = z.object({ operationId: Id, enterpriseId: Id.nullable(), customerId: Id.nullable(), source: CommunicationSource.nullable(),

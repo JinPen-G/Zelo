@@ -13,11 +13,13 @@ import { ConfirmPaymentOrder, LinkPaymentReceipt, ObservePaymentResult, PaymentC
 import { assertPaymentTotal, paymentConfirmationFingerprint, paymentDebtHeld, paymentFingerprint, paymentOrderState } from "./rules";
 import type { PaymentOrderSources } from "./ports";
 import { assertPaymentIntegrationBinding } from "./binding";
+import { assertOperationsEnterprises } from "../../reporting/operations/access";
 
 export class SettlementPaymentOrderService {
   constructor(private readonly runner: SettlementContextRunner, private readonly sources: Partial<PaymentOrderSources>, private readonly money: SettlementMoneyService) {}
   private async authorizeOrder(context: SettlementContext, order: PaymentOrder) {
     if (order.tenantId !== context.access.tenantId || order.enterpriseId !== context.enterprise.id) throw new MultimodalError("not_found", "原付款总单不可见");
+    if (context.access.operationsRead) { assertOperationsEnterprises(context.access, order.items.map(item => item.enterpriseId)); return; }
     if (context.access.supervisionRead) return;
     if (order.items.every(item => item.enterpriseId === context.enterprise.id)) return;
     if (!await this.sources.authorizeOrder?.(context.store, context.access, order)) throw new MultimodalError("denied", "缺少该跨企业客户总单的当前付款范围授权");

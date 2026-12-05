@@ -26,6 +26,12 @@
 
 客户投影的 `revision/sourceUpdatedAt` 只表示该原对象；费用和款项的 `balanceSource` 另标原调整、核销及退款构成的来源指纹与最后记录时间。原收据始终投影当次结果的版本和时间。历史账单行未保存费用修订、款项账户快照未保存来源时间时返回 `null`，不取当前配置或读取时间替代。客户导出的费用余额也标注独立来源，与原账单归集金额区分。
 
+[退款关闭观察](refund-applications/closure.ts) 的 `RefundApplicationClosureReader(sources).observeIn({ principal, store, access }, { enterpriseId, customerId, business })` 供原客服事务调用。`sources` 消费本域原 `business/customerBusiness` 权威；`store` 是同一 Native 的 `RefundApplicationStore`，`access.communicationPermissions` 须含 `support:read`。每次前后核当前客户成员和精确 `business.kind/id`，仓储 `closureCandidates` 只从原款项／核销／费用与申请快照定位来源，不另开事务、不写资金。
+
+返回 `complete/refundPending/reasons/reasonsTruncated/sourceFingerprint/sourceUpdatedAt`，原因上限50条，只含原因码及原对象ID/修订。草稿、待审、退回、批准未执行、unknown、失败待处理均保持阻断；申请标记 handled 也须读取原退款真正终态。缺来源时 `complete=false`，无已知阻断时 `refundPending=null`，调用方不能转成false。中心把它与原账务争议事实共同接入客服关闭门槛；本观察不授予完整账务读取、不释放退款占额。
+
+T15 原账读取另消费 [独立运营投影](../reporting/operations/access.ts)：原宿主每次提供 `operationsRead + platform-operations:read + dataScope=all + operationsEnterpriseIds`。本域拒绝运营身份的经营草稿和写动作；跨企业付款总单及原收据逐子单核当前企业集合。普通财务与客户仍沿原成员／本人权威。HTTP Guard及原业务／文件来源须由中心保留同一独立读权，不能构造企业成员或 `supervisionRead`。
+
 ## 逐合同付款与受益分配
 
 [付款服务](payment-orders/service.ts)和[受益服务](payment-orders/allocations.ts)分别由 `service.paymentOrders`、`service.paymentAllocations` 提供。[正式022迁移](../../migrations/022-payment-orders.sql)增加八张业务表，仍共用原 `settlement_result`，没有另一资金账或操作账。运行只消费清单登记的完整迁移链；`SettlementRepository.paymentOrders` 是必需仓储，[原仓储](mysql.ts)已在原事务构造它。原款项详情、核销和退款也读取这组共同占额，所以这组代码须与正式登记的新结构一起装配，不能只上线旧款项改动。

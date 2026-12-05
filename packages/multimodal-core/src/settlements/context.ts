@@ -6,16 +6,22 @@ import type { Closeout, SettlementPermission, SettlementResult } from "./contrac
 import type { SettlementAccess, SettlementEnterpriseReader, SettlementExecution, SettlementSources, SettlementStore, SettlementStoredReceipt } from "./ports";
 import { decodeSettlementResult, SettlementReceiptSchema, type SettlementReceipt } from "./receipts";
 import { settlementConflict } from "./ledger";
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 export interface SettlementContext { store: SettlementStore; access: SettlementAccess; enterprise: Enterprise }
 export class SettlementContextRunner {
   constructor(private readonly execution: SettlementExecution, private readonly visible: SettlementEnterpriseReader,
     readonly sources: Partial<SettlementSources>, readonly clock: () => Date) {}
   async context(store: SettlementStore, access: SettlementAccess, enterpriseId: string): Promise<SettlementContext> {
-    Id.parse(enterpriseId); const enterprise = await this.visible(store, enterpriseId, access);
-    if (enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见"); return { store, access, enterprise };
+    Id.parse(enterpriseId); if (access.operationsRead) assertOperationsEnterprises(access, [enterpriseId]);
+    const enterprise = access.operationsRead ? await store.find(enterpriseId) : await this.visible(store, enterpriseId, access);
+    if (!enterprise || enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见"); return { store, access, enterprise };
   }
   async authorize(context: SettlementContext, permission: SettlementPermission, write = false) {
     const { store, access, enterprise } = context;
+    if (access.operationsRead) {
+      if (write || permission !== "settlements:read") throw new MultimodalError("denied", "独立运营读权不能代企业办理账务或准备经营草稿");
+      assertOperationsEnterprises(access, [enterprise.id]); return;
+    }
     if (!access.settlementPermissions?.includes(permission) || !access.settlementPermissions.includes("settlements:read")) throw new MultimodalError("denied", "缺少当前实际账务权限");
     if (write && access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业确认实际账务");
     if (!write && access.supervisionRead) return;
@@ -23,7 +29,7 @@ export class SettlementContextRunner {
     if (!member || !["administrator", "finance"].includes(member.role)) throw new MultimodalError("denied", "只有本企业当前财务岗位可办理实际账务");
   }
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: SettlementContext) => Promise<Result>) {
-    if (principal.audience !== "operator") throw new MultimodalError("denied", "此入口只供获权企业财务或政府监管读取");
+    if (principal.audience !== "operator") throw new MultimodalError("denied", "此入口只供获权企业财务、政府监管或独立运营读取");
     return this.execution.run({ principal, permission: "settlements:read", purpose: "business" }, async (store, access) => {
       const context = await this.context(store, access, enterpriseId); await this.authorize(context, "settlements:read"); return work(context);
     });
@@ -77,7 +83,8 @@ export class SettlementContextRunner {
     if (!result) return;
     const context = await this.context(store, access, receipt.enterprise.id); await this.authorize(context, "settlements:read");
     if (result.kind === "closeout") await this.assertCloseout(context, result.value);
-    if (result.kind === "payment_order" && !access.supervisionRead && result.value.items.some(item => item.enterpriseId !== context.enterprise.id)
+    if (result.kind === "payment_order" && access.operationsRead) assertOperationsEnterprises(access, result.value.items.map(item => item.enterpriseId));
+    if (result.kind === "payment_order" && !access.supervisionRead && !access.operationsRead && result.value.items.some(item => item.enterpriseId !== context.enterprise.id)
       && !await this.sources.paymentOrders?.authorizeOrder?.(store, access, result.value)) throw new MultimodalError("denied", "当前身份不可回读原跨企业付款总单");
   }
 }

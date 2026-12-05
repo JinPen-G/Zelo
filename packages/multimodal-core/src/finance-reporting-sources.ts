@@ -9,6 +9,7 @@ import type { ReportingSources } from "./reporting/ports";
 import { knownBy, reportReference } from "./reporting/rules";
 import type { Order } from "./orders/contracts";
 import type { Waybill } from "./waybills/contracts";
+import { assertOperationsObject, requirePlatformOperations } from "./operations-sources";
 
 async function atCutoff<T extends { revision: number; createdAt: string; updatedAt: string }>(current: T, cutoff: string,
   version: (revision: number) => Promise<T | undefined>): Promise<T | undefined> {
@@ -36,19 +37,25 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
       const businessOrders = new Map<string, Order>(), versions: string[] = [];
       for (const enterpriseId of enterpriseIds) {
-        await service.orders.workflow.enterprise(context, enterpriseId, "orders:read");
+        if (context.access.operationsRead) {
+          const enterprise = await store.find(enterpriseId);
+          if (!enterprise) throw new MultimodalError("denied", "当前运营企业已不可见");
+          assertOperationsObject(context.access, enterpriseId, { tenantId: enterprise.tenantId, enterpriseId: enterprise.id });
+        } else await service.orders.workflow.enterprise(context, enterpriseId, "orders:read");
         for (let offset = 0; ; offset += 100) {
           const page = await context.store.orders.page({ kind: "order", enterpriseId, offset, limit: 100 }, { kind: "enterprise", enterpriseId });
           for (const document of page.rows) {
             if (document.kind !== "order") throw new MultimodalError("state_conflict", "原合同分页返回了其他业务类型");
-            await service.orders.assertReadIn(context, document, "enterprise", enterpriseId);
+            if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, document.value);
+            else await service.orders.assertReadIn(context, document, "enterprise", enterpriseId);
             const order = await atCutoff(document.value, query.cutoff, revision => context.store.orders.version("order", document.value.id, revision));
             if (!order) continue;
             businessOrders.set(order.id, order); versions.push(`order:${order.id}:${order.revision}`);
             const bills: Waybill[] = [];
             for (const current of await context.store.waybills.waybills({ orderId: order.id })) {
               if (current.state === "draft" || current.state === "deleted") continue;
-              await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: current });
+              if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, current);
+              else await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: current });
               const bill = await atCutoff(current, query.cutoff, revision => context.store.waybills.version("waybill", current.id, revision));
               if (!bill || ["draft", "deleted", "cancelled"].includes(bill.state)) continue;
               bills.push(bill); versions.push(`waybill:${bill.id}:${bill.revision}`);
@@ -57,7 +64,8 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
             }
             const plans = [];
             for (const current of await context.store.transportPlans.records(order.id, "plan")) {
-              await service.transportPlans.assertReadIn(context, { kind: "plan", value: current }, enterpriseId, "owner");
+              if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, current);
+              else await service.transportPlans.assertReadIn(context, { kind: "plan", value: current }, enterpriseId, "owner");
               const plan = await atCutoff(current, query.cutoff, revision => context.store.transportPlans.version("plan", current.id, revision));
               if (plan?.state === "confirmed") { plans.push(plan); versions.push(`plan:${plan.id}:${plan.revision}`); }
             }
@@ -85,13 +93,15 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
           const page = await context.store.waybills.page(enterpriseId, { kind: "trip", offset, limit: 100 });
           for (const record of page.rows) {
             if (record.kind !== "trip") throw new MultimodalError("state_conflict", "原趟次分页返回类型不符");
-            await service.waybills.assertReadIn(context, enterpriseId, record);
+            if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, record.value);
+            else await service.waybills.assertReadIn(context, enterpriseId, record);
             const trip = await atCutoff(record.value, query.cutoff, revision => context.store.waybills.version("trip", record.value.id, revision));
             if (!trip || trip.state !== "completed" || !trip.actualArrivalAt) continue;
             const linked: ReportingDataset["trips"][number]["businesses"] = [];
             for (const bill of await context.store.waybills.waybills({ tripId: trip.id })) {
               if (!businessOrders.has(bill.orderId)) continue;
-              await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
+              if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, bill);
+              else await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
               const original = await atCutoff(bill, query.cutoff, revision => context.store.waybills.version("waybill", bill.id, revision));
               if (original?.tripId === trip.id && original.departedAt && !linked.some(value => value.id === bill.orderId))
                 linked.push({ kind: "transport", id: bill.orderId });
@@ -116,21 +126,26 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
       let value: { id: string; revision: number; tenantId: string } | undefined;
       if (reference.kind === "order") {
         const current = await context.store.orders.get("order", reference.id); if (!current) return undefined;
-        await services().orders.assertReadIn(context, { kind: "order", value: current }, "enterprise", reference.enterpriseId);
+        if (context.access.operationsRead) assertOperationsObject(context.access, reference.enterpriseId, current);
+        else await services().orders.assertReadIn(context, { kind: "order", value: current }, "enterprise", reference.enterpriseId);
         value = await context.store.orders.version("order", reference.id, revision);
       } else if (reference.kind === "waybill" || reference.kind === "trip") {
         const kind = reference.kind, current = await context.store.waybills.get(kind, reference.id); if (!current) return undefined;
-        await services().waybills.assertReadIn(context, reference.enterpriseId, kind === "waybill" ? { kind, value: current as Waybill } : { kind, value: current as import("./waybills/contracts").Trip });
+        if (context.access.operationsRead) assertOperationsObject(context.access, reference.enterpriseId, current);
+        else await services().waybills.assertReadIn(context, reference.enterpriseId, kind === "waybill" ? { kind, value: current as Waybill } : { kind, value: current as import("./waybills/contracts").Trip });
         value = await context.store.waybills.version(kind, reference.id, revision);
       } else if (["charge", "revenue", "allocation"].includes(reference.kind)) {
-        if (!context.access.settlementPermissions.includes("settlements:read")) return undefined;
+        if (context.access.operationsRead) requirePlatformOperations(context.access);
+        else if (!context.access.settlementPermissions.includes("settlements:read")) return undefined;
         const item = reference.kind === "charge" ? await store.settlements.charge(reference.enterpriseId, reference.id)
           : reference.kind === "revenue" ? await store.settlements.revenue(reference.enterpriseId, reference.id) : await store.settlements.allocation(reference.enterpriseId, reference.id);
         if (!item || item.revision !== revision) return undefined;
         const charge = "chargeId" in item ? await store.settlements.charge(reference.enterpriseId, item.chargeId) : item;
         if (!charge || !("business" in charge)) return undefined;
         const order = await context.store.orders.get("order", charge.business.id); if (!order || order.kind !== charge.business.kind) return undefined;
-        await services().orders.assertReadIn(context, { kind: "order", value: order }, "enterprise", reference.enterpriseId); value = item;
+        if (context.access.operationsRead) { assertOperationsObject(context.access, reference.enterpriseId, order); assertOperationsObject(context.access, reference.enterpriseId, item); }
+        else await services().orders.assertReadIn(context, { kind: "order", value: order }, "enterprise", reference.enterpriseId);
+        value = item;
       }
       if (!value || value.tenantId !== access.tenantId || value.revision !== revision) return undefined;
       const fields: Array<{ label: string; value: string | null }> = [{ label: "原对象", value: value.id }, { label: "修订", value: String(value.revision) }];

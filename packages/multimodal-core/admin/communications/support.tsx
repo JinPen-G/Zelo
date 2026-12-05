@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, CorePage, CoreList, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, CoreList, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { supportReplyDraftAction } from "./drafts";
 import { EnterprisePage } from "../../src/contracts";
@@ -83,18 +83,18 @@ function SupportEditor({ value, action, own, onClose }: { value: SupportCase; ac
   </CorePage>;
 }
 export function SupportDetailPage() {
-  const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession(), [action, setAction] = useState<keyof typeof actionLabels>();
+  const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), [action, setAction] = useState<keyof typeof actionLabels>();
   useEffect(() => setAction(undefined), [params.recordId]);
   const query = useQuery({ queryKey: [...queryKey, "support-detail", params.recordId], queryFn: async ({ signal }) => SupportDetail.parse(await request(`/support/${params.recordId}`, { signal })) });
   const value = query.error ? undefined : query.data?.value;
-  const own = value?.requesterAudience === "operator" && value.requesterUserId === session.data?.subjectId;
+  const own = query.data?.access === "requester";
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回客服", slot: "navigation", to: destination("support") },
     { id: "refresh", kind: "command", label: "刷新", intent: "refresh", slot: "tools", disabled: Boolean(action), execute: () => query.refetch({ throwOnError: true }) }];
   if (value && !own && !action && query.data?.access === "staff" && can("support:manage")) actions.push(supportReplyDraftAction(value.id));
   if (value && !action) for (const [id, label] of Object.entries(actionLabels) as Array<[keyof typeof actionLabels, string]>) {
     const decision = id === "accept_assignment" || id === "reject_assignment";
     if (decision && !query.data?.assignmentDecisionAllowed || query.data?.access === "handoff" && !decision || query.data?.access === "supervisor") continue;
-    if (own && !["reply", "close", "reopen"].includes(id) || !own && ["close", "reopen"].includes(id)) continue;
+    if (own && !["reply", "close", "reopen"].includes(id) || !own && !value.governance && ["close", "reopen"].includes(id)) continue;
     const permission = id === "assign" ? "support:assign" : own ? "support:create" : "support:manage";
     if (!can(permission) || value.state === "closed" && id !== "reopen" || value.category !== "suggestion" && id.includes("suggestion")) continue;
     actions.push({ id, label, kind: "open", disabled: query.isFetching || id === "close" && query.data?.closure.status !== "ready"
@@ -113,6 +113,14 @@ export function SupportDetailPage() {
       <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description, wide: true },
         { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
         { key: "owner", label: "责任人", value: value.assignedUserId ?? "责任范围受理" }, { key: "result", label: "处理结果", value: value.resolution ?? "尚未登记", wide: true }]} /></ListSection>
+      {query.data?.governance && <ListSection title="治理处理材料"><RecordFacts items={[
+        { key: "requirement", label: "处理要求", value: query.data.governance.requirement, wide: true },
+        { key: "evidence", label: "原依据", value: query.data.governance.evidence, wide: true }
+      ]} />{query.data.governance.sources.map(source => <RecordFacts key={`${source.enterpriseId}:${source.dataset}:${source.id}`} items={[
+        { key: "record", label: "原材料", value: source.id }, { key: "version", label: "提交时修订", value: source.revision ?? "未提供" },
+        ...source.fields.map(field => ({ key: field.code, label: ({ name: "名称", business_kind: "业务类型", business_id: "原业务", currency: "币种", amount: "原记录金额", net: "未税金额", tax: "税额", due_at: "期限", occurred_at: "发生时间", created_at: "创建时间", relationship: "关系", mode: "运输方式", item_count: "明细数" } as Record<string, string>)[field.code] ?? field.code,
+          value: field.value ?? "未提供" }))
+      ]} />)}</ListSection>}
       <ListSection title="沟通与回访"><Table rowKey="id" pagination={false} dataSource={query.data?.entries ?? []} columns={[
         { title: "办理记录", key: "text", render: (_, entry) => <DataTableText primary={entry.text} secondary={entry.evidence} /> },
         { title: "实际发生", dataIndex: "occurredAt", render: at }, { title: "登记时间", dataIndex: "recordedAt", render: at },

@@ -38,6 +38,8 @@
 
 客户申请和账簿的 `revision/sourceUpdatedAt` 来自原对象，原操作查询保留当次收据版本。申请行沿保存的 `chargeRevision/sourceVersion` 找精确人工核实版本，找不到来源时间则返回 `null`，不取最新依据。可申请额度另给 `quotaSource`。`invoiceBookDocumentSource` 与原票面读取共用历史版本选择，同时提供首次登记时间、当前本方录入更正版本及时间；客户 `documentSource` 区分票面来源与账簿修订，开票日期不代替记录时间。
 
+T17 的独立运营读取由 [InvoiceContextRunner](context.ts) 消费当前 `operationsRead`、`platform-operations:read`、`dataScope=all` 及 `operationsEnterpriseIds`，无需借企业财务成员或政府身份。经营草稿／票据写入拒绝；原票、历史更正及收据仍复核公共文件ACL。中心须在原 Guard、Native角色投影及实际费用来源中接入相同读权，不能只在页面放行。
+
 `createInvoicesClientPort(http, files)` 位于[客户适配](client.ts)。原HTTP由宿主注入，`files.prepare` 只准备公共文件原下载定位，`execute` 仅沿该原下载；只有服务端 `downloadReceipt` 核实真实完成后才记录票据下载。点击、响应成功或临时URL都不视为下载完成。失应答保持原操作待核，不能自动重下；缺公共下载恢复事实仍须由原文件域处理。客户原收据增加 `bookId`，用于核对下载账簿目标。
 
 部分隔离红冲通过 `POST enterprises/:enterpriseId/invoices/books/:recordId/corrected-matches` 配对。本次输入包含蓝票完整行分配、全部已核实红票的当前账簿修订及完整行分配；每一红票分配由服务端关联本次同费用原蓝票行。原事务内校验净可开额度、保存蓝红票完整金额、转出蓝票原申请占用。原 `kind='book'` 收据可选携带 `relatedMatches: [{book, match}]`，中心须保留此字段并按本模块投影校验，不另造操作收据。服务复用当前实际费用依据，不支持把错误主体或税目强配到费用。

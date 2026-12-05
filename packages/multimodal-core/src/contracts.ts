@@ -19,14 +19,15 @@ import { SettlementResultSchema, type SettlementPermission } from "./settlements
 import { InvoiceResultSchema, type InvoicePermission } from "./invoices/contracts";
 import { ReportingResultSchema, type ReportingPermission } from "./reporting/contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
+import { OperationsCaseDraftReceipt } from "./reporting/operations-cases/contracts";
 export * from "./enterprise-contracts";
 export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.23";
-/** 当前统一收据读取需要完整022结构；不能把旧绑定版本当作新列已经存在。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.23", maxExclusive: "0.1.24" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.24";
+/** 当前运营事项读取需要完整025结构；不能把旧绑定版本当作新列已经存在。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.24", maxExclusive: "0.1.25" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
@@ -57,12 +58,12 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
 ]);
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
 export const OperationReceiptLookup = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt]) }).strict(),
+  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt]) }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
   | "members:read" | "members:manage" | "parties:read" | "parties:manage" | "qualifications:read" | "qualifications:manage"
-  | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage" | "operations:read"
+  | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage" | "operations:read" | "platform-operations:read"
   | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission;
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }

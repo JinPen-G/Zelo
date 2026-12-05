@@ -32,6 +32,12 @@ export interface CommunicationRepository {
   stageEvent(value: CommunicationEvent): Promise<void>;
 }
 export interface CommunicationSources {
+  governance?: {
+    prepareIn(context: CommunicationContext, input: import("./governance-intake/ports").CreateAssignedGovernanceSupport): Promise<import("./governance-contracts").GovernanceSupportReference>;
+    /** 原已提交材料每次读取都重核当前对象及字段；不能凭原草稿或待接手关系释放权限。 */
+    readIn(context: CommunicationContext, value: SupportCase): Promise<import("./governance-contracts").GovernanceSupportView>;
+    assignmentIn(context: CommunicationContext, value: SupportCase, target: { enterpriseId: string | null; assignedUserId: string | null }): Promise<void>;
+  };
   publishedMessage?(context: CommunicationContext, event: CoreEventEnvelope): Promise<import("./publishing/contracts").PublishedMessage | undefined>;
   /** 真实订单／服务当前范围；客户成员关系不能代替对象权威。 */
   business?(context: CommunicationContext, enterpriseId: string, customerId: string | null, source: NonNullable<SupportCase["source"]>): Promise<void>;

@@ -32,7 +32,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     const repository = input.repository(tx, event.tenantId, false), operation = await repository.communications.operation(reference);
     if (operation.status !== "recorded" || operation.receipt.communications.kind !== "support") throw new Error("通知缺少同事务客服原收据");
     const receipt = operation.receipt, value = await repository.communications.supportVersion(receipt.communications.id, receipt.communications.revision);
-    const types: Record<string, CommunicationEvent["type"]> = { create: "support_opened", reply: "support_replied", assign: "support_assigned",
+    const types: Record<string, CommunicationEvent["type"]> = { create: "support_opened", create_assign: "support_assigned", reply: "support_replied", assign: "support_assigned",
       accept_assignment: "support_assignment_accepted", reject_assignment: "support_assignment_rejected", resolve: "support_resolved",
       follow_up: "support_followed_up", close: "support_closed", reopen: "support_reopened", approve_suggestion: "suggestion_decided", revoke_suggestion: "suggestion_decided" };
     const type = types[receipt.communications.action];

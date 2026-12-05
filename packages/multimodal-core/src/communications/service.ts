@@ -1,11 +1,13 @@
 /** 客服、订阅和收件状态的唯一写入者。领域写入、原收据、原事件在同一事务；没有短信或电话成功替身。 */
 import { createHash, randomUUID } from "node:crypto";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { ChangeMessages, CommunicationEvent, CommunicationReceipt, CreateSupportCase, Message, MessageQuery, MessageSubscription, SaveMessageSubscription,
   SupportAction, SupportCase, SupportClosure, SupportEntry, SupportQuery, type CommunicationPermission } from "./contracts";
 import { communicationEvents, communicationEventType } from "./events";
 import type { CommunicationAccess, CommunicationContext, CommunicationExecution, CommunicationSources, CommunicationStore, InboxRecord, StoredCommunicationReceipt } from "./ports";
+import type { CreateAssignedGovernanceSupport } from "./governance-intake/ports";
 const denied = (message = "当前身份无权办理该消息或客服事项"): never => { throw new MultimodalError("denied", message); };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const expected = (actual: number, input: number) => { if (actual !== input) throw new MultimodalError("revision_conflict", "资料已变化，请刷新后重新办理"); };
@@ -45,6 +47,10 @@ export class MultimodalCommunicationService {
     if (value.tenantId !== context.access.tenantId || !target || context.principal.audience !== "operator" || context.access.supervisionRead
       || target.assignedUserId && target.assignedUserId !== context.access.userId) denied();
     this.require(context, "support:read"); this.require(context, "support:manage");
+    if (value.governance) {
+      if (!this.sources.governance) conflict("原治理材料读取权威尚未装配");
+      await this.sources.governance!.readIn(context, value);
+    }
     if (target!.enterpriseId) {
       const enterprise = await this.enterprise(context, target!.enterpriseId, true);
       if (enterprise.state !== "active") denied("待接手企业当前不可受理新责任");
@@ -55,7 +61,12 @@ export class MultimodalCommunicationService {
   async assertSupport(context: CommunicationContext, value: SupportCase, write = false) {
     this.require(context, "support:read");
     if (value.tenantId !== context.access.tenantId) denied();
-    const own = value.requesterUserId === context.access.userId && value.requesterAudience === this.audience(context);
+    if (value.governance) {
+      if (!this.sources.governance) conflict("原治理材料读取权威尚未装配");
+      await this.sources.governance!.readIn(context, value);
+    }
+    // 治理发起人是经原运营/客服岗位受理的工作人员，不能因同为requester而误入客户确认分支。
+    const own = !value.governance && value.requesterUserId === context.access.userId && value.requesterAudience === this.audience(context);
     if (own) {
       if (value.customerId) {
         if (!value.enterpriseId) denied();
@@ -239,6 +250,7 @@ export class MultimodalCommunicationService {
         catch (error) { if (!(error instanceof MultimodalError) || !["denied", "state_conflict"].includes(error.code)) throw error; }
       }
       return { value, entries: visible, access: role, assignmentDecisionAllowed, closure: await this.closureIn(context, value, entries),
+        governance: value.governance ? await this.sources.governance!.readIn(context, value) : null,
         followUpStatus: supportFollowUpStatus(value, entries),
         overdue: Boolean(value.dueAt && !["resolved", "closed"].includes(value.state) && Date.parse(value.dueAt) < this.clock().getTime()),
         attachmentsStatus: this.sources.attachments ? "available" as const : "not_connected" as const };
@@ -274,6 +286,38 @@ export class MultimodalCommunicationService {
       await this.supportEvent(context, parsed.operationId, value, "support_opened", value.description);
       return this.receipt(context, parsed.operationId, value.enterpriseId, "support", value.id, value.revision, "create");
     }, true);
+  }
+  /** 治理草稿提交参加同一Native，保存唯一原工单/版本/收据；未接手前仍保留平台原受理责任。 */
+  async createAssignedSupportIn(context: CommunicationContext, input: CreateAssignedGovernanceSupport): Promise<CommunicationReceipt> {
+    this.context(context.principal, context.store, context.access);
+    this.require(context, "support:read"); this.require(context, "support:manage"); this.require(context, "support:assign");
+    if (context.principal.audience !== "operator" || context.access.dataScope !== "all") denied();
+    const fingerprint = requestFingerprint({ principal: context.principal, action: "governance-support-create-assign", command: input.command });
+    if (fingerprint !== input.fingerprint) throw new MultimodalError("operation_conflict", "原治理提交摘要不符");
+    const previous = await context.store.communications.operation(input.command.operationId);
+    if (previous.status !== "absent") {
+      if (previous.status !== "recorded" || previous.receipt.actorId !== context.access.userId || previous.receipt.fingerprint !== fingerprint)
+        throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
+      await this.assertReceipt(context, previous.receipt);
+      const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return receipt;
+    }
+    if (!this.sources.governance) conflict("原治理材料和责任权威尚未装配");
+    const governance = await this.sources.governance!.prepareIn(context, input), { current, target } = input.authority.responsibility;
+    const now = this.clock().toISOString(), value = SupportCase.parse({ id: randomUUID(), tenantId: context.access.tenantId,
+      enterpriseId: current.enterpriseId, assignedUserId: current.assignedUserId, dueAt: current.dueAt,
+      requesterUserId: context.access.userId, requesterAudience: "operator", customerId: null, source: null,
+      category: input.draft.category === "complaint" ? "complaint" : "suggestion", title: input.draft.title, description: input.draft.description,
+      severity: "ordinary", state: "processing", revision: 1, resolution: null, suggestionDecision: "pending", decisionEvidence: null,
+      pendingAssignment: { ...target, requestedBy: context.access.userId, requestedAt: now }, governance,
+      createdAt: now, updatedAt: now, updatedBy: context.access.userId });
+    const entry = SupportEntry.parse({ id: randomUUID(), caseId: value.id, revision: 1, actorId: context.access.userId, audience: "operator",
+      kind: "assignment", responsibilityEnterpriseId: current.enterpriseId, visibility: "shared", text: input.draft.requirement,
+      evidence: input.draft.evidence, occurredAt: now, recordedAt: now, phoneOutcome: null, attachments: [] });
+    await context.store.communications.saveSupport(value, 0, entry);
+    const receipt = this.receipt(context, input.command.operationId, current.enterpriseId, "support", value.id, 1, "create_assign");
+    await context.store.communications.saveReceipt({ ...receipt, actorId: context.access.userId, fingerprint });
+    await this.supportEvent(context, input.command.operationId, value, "support_assigned", input.draft.evidence);
+    return receipt;
   }
   private async supportEvent(context: CommunicationContext, operationId: string, value: SupportCase, type: CommunicationEvent["type"], evidence: string) {
     await this.appendIn(context, { tenantId: value.tenantId, enterpriseId: value.enterpriseId, operationId, type, requesterUserId: value.requesterUserId,
@@ -327,6 +371,8 @@ export class MultimodalCommunicationService {
         await this.sources.assignee!(context, parsed.enterpriseId!, parsed.assignedUserId);
       }
       if (parsed.dueAt && Date.parse(parsed.dueAt) <= Date.parse(now)) conflict("转交响应期限须晚于当前时间");
+      if (previous.governance) await this.sources.governance!.assignmentIn(context, previous,
+        { enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId! });
       value = { ...value, pendingAssignment: { enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId!, dueAt: parsed.dueAt!,
         requestedBy: context.access.userId, requestedAt: now }, state: "processing", resolution: null };
       kind = "assignment"; type = "support_assigned";

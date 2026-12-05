@@ -43,7 +43,7 @@ export interface InvoiceRepository {
   transcription(enterpriseId: string, id: string): Promise<InvoiceTranscription | undefined>;
   appendTranscription(value: InvoiceTranscription): Promise<void>;
 }
-export type InvoiceAccess = EnterpriseAccess & { invoicePermissions?: readonly InvoicePermission[] };
+export type InvoiceAccess = EnterpriseAccess & import("../reporting/operations/access").PlatformOperationsReadAccess & { invoicePermissions?: readonly InvoicePermission[] };
 export type InvoiceStoredReceipt = StoredReceipt & { invoice?: InvoiceResult };
 export interface InvoiceStore extends EnterpriseRepository {
   invoices: InvoiceRepository; settlements: SettlementRepository;

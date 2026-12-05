@@ -9,6 +9,7 @@ import { chargeAmounts } from "./settlements/ledger";
 import { compare, decimal } from "./billing/decimal";
 import { readVerifiedInvoiceBasis } from "./invoices/basis";
 import { createMultimodalPaymentSources, financialProjectSnapshot } from "./finance-payment-sources";
+import { assertOperationsObject } from "./operations-sources";
 
 /** 只能从原执行器取得当前主体；领域端口没有主体时不伪造 operator 或客户权限。 */
 export function financeContext(store: EnterpriseRepository, access: EnterpriseAccess) {
@@ -25,7 +26,8 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
   const readOrder = async (store: EnterpriseRepository, access: EnterpriseAccess, enterpriseId: string, business: BusinessReference, customer = false) => {
     const context = financeContext(store, access), order = await context.store.orders.get("order", business.id);
     if (!order || order.kind !== business.kind || order.enterpriseId !== enterpriseId || order.tenantId !== access.tenantId) return undefined;
-    await services().orders.assertReadIn(context, { kind: "order", value: order }, customer ? "customer" : "enterprise", enterpriseId);
+    if (!customer && context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, order);
+    else await services().orders.assertReadIn(context, { kind: "order", value: order }, customer ? "customer" : "enterprise", enterpriseId);
     return order;
   };
   const customerBusiness: SettlementSources["customerBusiness"] = async (store, access, enterpriseId, customerId, business) => {

@@ -7,15 +7,21 @@ import { InvoiceBasisSchema, type InvoicePermission, type InvoiceResult, type In
 import type { InvoiceAccess, InvoiceEnterpriseReader, InvoiceExecution, InvoiceSources, InvoiceStore, InvoiceStoredReceipt } from "./ports";
 import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
 import { invoiceConflict, withinInvoiceAmounts } from "./ledger";
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 export interface InvoiceContext { store: InvoiceStore; access: InvoiceAccess; enterprise: Enterprise }
 export class InvoiceContextRunner {
   constructor(readonly execution: InvoiceExecution, private readonly visible: InvoiceEnterpriseReader,
     readonly sources: Partial<InvoiceSources>, readonly clock: () => Date) {}
   async context(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string): Promise<InvoiceContext> {
-    Id.parse(enterpriseId); const enterprise = await this.visible(store, enterpriseId, access);
-    if (enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见"); return { store, access, enterprise };
+    Id.parse(enterpriseId); if (access.operationsRead) assertOperationsEnterprises(access, [enterpriseId]);
+    const enterprise = access.operationsRead ? await store.find(enterpriseId) : await this.visible(store, enterpriseId, access);
+    if (!enterprise || enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见"); return { store, access, enterprise };
   }
   async authorize(context: InvoiceContext, permission: InvoicePermission, write = false) {
+    if (context.access.operationsRead) {
+      if (write || permission !== "invoices:read") throw new MultimodalError("denied", "独立运营读权不能代企业办理票据或准备经营草稿");
+      assertOperationsEnterprises(context.access, [context.enterprise.id]); return;
+    }
     if (!context.access.invoicePermissions?.includes(permission) || !context.access.invoicePermissions.includes("invoices:read")) throw new MultimodalError("denied", "缺少当前票据业务权限");
     if (write && context.access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业办理票据");
     if (!write && context.access.supervisionRead) return;
@@ -23,7 +29,7 @@ export class InvoiceContextRunner {
     if (!member || !["administrator", "finance"].includes(member.role)) throw new MultimodalError("denied", "只有本企业当前财务岗位可以办理票据");
   }
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: InvoiceContext) => Promise<Result>) {
-    if (principal.audience !== "operator") throw new MultimodalError("denied", "此票据入口仅供已授权财务或政府监管");
+    if (principal.audience !== "operator") throw new MultimodalError("denied", "此票据入口仅供已授权财务、政府监管或独立运营读取");
     return this.execution.run({ principal, permission: "invoices:read", purpose: "business" }, async (store, access) => {
       const context = await this.context(store, access, enterpriseId); await this.authorize(context, "invoices:read"); return work(context);
     });
