@@ -5,7 +5,7 @@ export const MULTIMODAL_MIGRATION = { id: "multimodal.initial", file: "migration
   sha256: "871beba4cf57437215ee92fe72b758e09551aae2824191133a140d68d809cf1b" } as const;
 export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.members", file: "migrations/002-members.sql",
   sha256: "297a69d8bf62b1276e7c527f1125b56b2f16842b04227fc421e7f85a0acb9ffe" },
-  { id: "multimodal.directory", file: "migrations/003-directory.sql", sha256: "1b59f0366748f4abc9e387b6c61975098893f4eca9554c5b0ab7574f5ccb8c27" }] as const;
+  { id: "multimodal.w0003-directory", file: "migrations/003-directory.sql", sha256: "1b59f0366748f4abc9e387b6c61975098893f4eca9554c5b0ab7574f5ccb8c27" }] as const;
 export function createMultimodalManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: MULTIMODAL_CORE_ID, version: MULTIMODAL_CORE_VERSION,
     name: "多式联运", description: "市级多式联运平台的企业入驻、运输与财务业务Core", author: "Zelo contributors", source, license: "MIT",
