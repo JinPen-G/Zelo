@@ -164,7 +164,8 @@ export class PlatformServerModule {
       { provide: PlatformAuthenticationRepository, inject: [PLATFORM_AUTH_DATA_STORE, ...(options.authSessionExtension ? [AUTH_SESSION_EXTENSION] : [])],
         useFactory: (database: PlatformDatabase, extension?: PlatformAuthSessionExtension) => {
           if (options.authSessionExtension && (!extension || [extension.assertPassword, extension.consumeTicket,
-            extension.associate, extension.assertSession, extension.rotate].some(method => typeof method !== "function")))
+            extension.associate, extension.assertSession, extension.rotate].some(method => typeof method !== "function")
+            || extension.prepareTicket !== undefined && typeof extension.prepareTicket !== "function"))
             throw new Error("已选装的联邦会话参加者不可用");
           return new PlatformAuthenticationRepository(database, extension);
         } },
