@@ -10,7 +10,7 @@ import { assertIntegrationManagementUser, type ServiceIdentityManagement } from 
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { SecretBox } from "../../common/secret-box";
 import { getRequestIdentity } from "../../common/request-identity";
-import { hashOpaqueToken } from "../../common/password";
+import { hashOpaqueTokenAsync } from "../../common/password";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { serviceClock } from "../service-identities/store";
 import { FederationProtocols, type FederationProtocolFlow, type FederationConfiguration } from "./protocols";
@@ -216,17 +216,27 @@ export class FederationApplication {
   }
   private async start(authorize: (tx: FederationTransaction) => Promise<{ tenantId: string; bind: PrivateFlow["bind"] }>, providerId: string,
     loginKind?: "social" | "enterprise") {
-    const id = randomUUID(), state = `${id}.${randomBytes(24).toString("base64url")}`, browser = randomBytes(32).toString("base64url");
-    const stored = await this.database.$transaction(async tx => {
+    const inspect = async (tx: FederationTransaction) => {
       const actor = await authorize(tx), provider = await federationProvider(tx, actor.tenantId, providerId), version = await federationVersion(tx, actor.tenantId, providerId, provider.version);
       const social = isFederationSocialProvider(provider.protocol);
       if (loginKind && (loginKind === "social") !== social) throw new ForbiddenException("第三方登录必须从对应租户专用入口发起");
       const tenants = social ? await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM Tenant WHERE id=${actor.tenantId}` : [];
       if (social && (tenants.length !== 1 || !/^[a-zA-Z0-9_-]{1,100}$/.test(tenants[0].code))) throw new UnauthorizedException("租户登录入口不可用");
+      return { actor, provider, version, tenantLoginCode: social ? tenants[0].code : undefined };
+    };
+    // 先拒绝无效主体/入口，再释放锁计算；准备结果只固定本次材料，不保存授权。
+    const checked = await this.database.$transaction(inspect);
+    const id = randomUUID(), state = `${id}.${randomBytes(24).toString("base64url")}`, browser = randomBytes(32).toString("base64url");
+    const [stateHash, browserHash] = await Promise.all([hashOpaqueTokenAsync(state), hashOpaqueTokenAsync(browser)]);
+    const material: PrivateFlow = { state, nonce: randomBytes(32).toString("base64url"), verifier: randomBytes(48).toString("base64url"),
+      bind: checked.actor.bind, ...(checked.tenantLoginCode ? { tenantLoginCode: checked.tenantLoginCode } : {}) };
+    const encrypted = this.secrets.encrypt({ material: JSON.stringify(material) });
+    const stored = await this.database.$transaction(async tx => {
+      const current = await inspect(tx), { actor, provider, version } = current;
+      if (requestFingerprint(actor) !== requestFingerprint(checked.actor) || provider.version !== checked.provider.version
+        || current.tenantLoginCode !== checked.tenantLoginCode)
+        throw new UnauthorizedException("联邦入口或原绑定会话已变化，请重新开始");
       const now = await serviceClock(tx), expires = new Date(now.getTime() + FEDERATION_POLICY.flowSeconds * 1000);
-      const material: PrivateFlow = { state, nonce: randomBytes(32).toString("base64url"), verifier: randomBytes(48).toString("base64url"), bind: actor.bind,
-        ...(social ? { tenantLoginCode: tenants[0].code } : {}) };
-      const encrypted = this.secrets.encrypt({ material: JSON.stringify(material) }), stateHash = hashOpaqueToken(state), browserHash = hashOpaqueToken(browser);
       await tx.$executeRaw`INSERT INTO federation_flows
         (id,tenantId,providerId,providerVersion,browserHash,stateHash,privateEncrypted,expiresAt,createdAt)
         VALUES (${id},${actor.tenantId},${providerId},${provider.version},${browserHash},${stateHash},${encrypted},${expires},${now})`;
@@ -241,21 +251,49 @@ export class FederationApplication {
   async finish(providerId: string, state: string, browser: string, input: { url?: string; samlResponse?: string; form?: Record<string, string | undefined> }) {
     FederationIdSchema.parse(providerId); const id = flowId(state);
     if (!/^[A-Za-z0-9_-]{43}$(?![\s\S])/.test(browser)) throw new UnauthorizedException("联邦浏览器状态无效");
+    const checked = await this.database.$transaction(async tx => tx.$queryRaw<Array<{ stateHash: string; browserHash: string }>>`
+      SELECT stateHash,browserHash FROM federation_flows WHERE id=${id} AND providerId=${providerId}
+      AND consumedAt IS NULL AND ticketConsumedAt IS NULL AND expiresAt>UTC_TIMESTAMP(3)`);
+    if (checked.length !== 1) throw new UnauthorizedException("联邦流程已过期或重放");
+    const stateHash = await hashOpaqueTokenAsync(state);
+    if (!equalHash(checked[0].stateHash, stateHash)) throw new UnauthorizedException("联邦流程已过期或重放");
+    const browserHash = await hashOpaqueTokenAsync(browser);
+    if (!equalHash(checked[0].browserHash, browserHash)) throw new UnauthorizedException("联邦流程已过期或重放");
     const loaded = await this.database.$transaction(async tx => {
       const locations = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT tenantId FROM federation_flows WHERE id=${id} AND providerId=${providerId}`;
       if (locations.length !== 1) throw new UnauthorizedException("联邦流程不存在");
       const tenantId = locations[0].tenantId; await lockFederationTenant(tx, tenantId);
       const rows = await tx.$queryRaw<StoredFederationFlow[]>`SELECT * FROM federation_flows WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
       const flow = rows[0], now = await serviceClock(tx);
-      if (!flow || flow.consumedAt || flow.expiresAt <= now || !equalHash(flow.stateHash, hashOpaqueToken(state))
-        || !equalHash(flow.browserHash, hashOpaqueToken(browser))) throw new UnauthorizedException("联邦流程已过期或重放");
+      if (!flow || flow.providerId !== providerId || flow.consumedAt || flow.ticketConsumedAt || flow.expiresAt <= now
+        || !equalHash(flow.stateHash, stateHash) || !equalHash(flow.browserHash, browserHash))
+        throw new UnauthorizedException("联邦流程已过期或重放");
       const provider = await federationProvider(tx, tenantId, providerId);
       if (provider.version !== flow.providerVersion) throw new UnauthorizedException("联邦配置已变化，请重新登录");
       const version = await federationVersion(tx, tenantId, providerId, provider.version);
-      await tx.$executeRaw`UPDATE federation_flows SET consumedAt=${now} WHERE tenantId=${tenantId} AND id=${id} AND consumedAt IS NULL`;
+      const consumed = await tx.$executeRaw`UPDATE federation_flows SET consumedAt=${now} WHERE tenantId=${tenantId} AND id=${id} AND consumedAt IS NULL`;
+      if (consumed !== 1) throw new UnauthorizedException("联邦流程已过期或重放");
       return { flow, version, material: JSON.parse(this.secrets.decrypt(flow.privateEncrypted).material) as PrivateFlow };
     });
     const identity = FederationStableIdentitySchema.parse(await this.protocols.callbackIdentity(loaded.version, loaded.material, input));
+    if (identity.issuer !== loaded.version.issuer || identity.protocol !== loaded.version.protocol)
+      throw new UnauthorizedException("联邦回调不属于本次受信配置");
+    const subjectHash = this.secrets.fingerprint(JSON.stringify([loaded.flow.tenantId, providerId, identity]));
+    if (!loaded.material.bind) {
+      // 无效绑定不进入昂贵计算；这里只筛选，最终身份和流程仍在原锁下完整复读。
+      const eligible = await this.database.$transaction(async tx => tx.$queryRaw<Array<{ id: string }>>`
+        SELECT b.id FROM federation_bindings b JOIN User u ON u.tenantId=b.tenantId AND u.id=b.userId
+        JOIN Tenant t ON t.id=b.tenantId JOIN federation_providers p ON p.tenantId=b.tenantId AND p.id=b.providerId
+        JOIN federation_provider_versions v ON v.tenantId=p.tenantId AND v.providerId=p.id AND v.version=p.version
+        JOIN federation_flows f ON f.tenantId=b.tenantId AND f.providerId=b.providerId
+        WHERE b.tenantId=${loaded.flow.tenantId} AND b.providerId=${providerId} AND b.subjectHash=${subjectHash}
+        AND b.enabled=TRUE AND b.revokedAt IS NULL AND u.isActive=TRUE AND u.isSaasAdmin=FALSE AND u.mustChangePassword=FALSE
+        AND t.status='active' AND p.enabled=TRUE AND p.version=${loaded.flow.providerVersion} AND v.metadataExpiresAt>UTC_TIMESTAMP(3)
+        AND f.id=${id} AND f.consumedAt IS NOT NULL AND f.ticketConsumedAt IS NULL AND f.ticketHash IS NULL AND f.expiresAt>UTC_TIMESTAMP(3)`);
+      if (eligible.length !== 1) throw new UnauthorizedException("联邦登录流程或原绑定成员已不可用");
+    }
+    const ticket = loaded.material.bind ? null : randomBytes(48).toString("base64url");
+    const ticketHash = ticket ? await hashOpaqueTokenAsync(ticket) : null;
     return this.database.$transaction(async tx => {
       const tenantId = loaded.flow.tenantId;
       await lockFederationTenant(tx, tenantId);
@@ -271,12 +309,13 @@ export class FederationApplication {
       }
       const returnPath = loginCode ? `/login/${encodeURIComponent(loginCode)}` : "/login";
       if (loaded.flow.expiresAt <= now) throw new UnauthorizedException("联邦登录流程已到期");
-      const subjectHash = this.secrets.fingerprint(JSON.stringify([tenantId, providerId, identity]));
       const bindings = await tx.$queryRaw<StoredFederationBinding[]>`SELECT * FROM federation_bindings
         WHERE tenantId=${tenantId} AND providerId=${providerId} AND subjectHash=${subjectHash} FOR UPDATE`;
       let binding = bindings[0];
       const currentFlows = await tx.$queryRaw<StoredFederationFlow[]>`SELECT * FROM federation_flows WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
-      if (currentFlows.length !== 1 || !currentFlows[0].consumedAt || currentFlows[0].ticketConsumedAt)
+      if (currentFlows.length !== 1 || currentFlows[0].providerId !== providerId
+        || currentFlows[0].providerVersion !== loaded.flow.providerVersion || currentFlows[0].expiresAt <= now
+        || !currentFlows[0].consumedAt || currentFlows[0].ticketConsumedAt || currentFlows[0].ticketHash)
         throw new UnauthorizedException("联邦流程已撤销");
       if (loaded.material.bind) {
         const bind = loaded.material.bind;
@@ -301,7 +340,8 @@ export class FederationApplication {
       }
       if (!binding || !binding.enabled || binding.revokedAt) throw new UnauthorizedException("此企业身份尚未由原账号主动绑定，请先完成原身份或邀请流程");
       await assertFederationMember(tx, tenantId, binding.userId);
-      const ticket = randomBytes(48).toString("base64url"), ticketHash = hashOpaqueToken(ticket), expiresAt = new Date(now.getTime() + FEDERATION_POLICY.ticketSeconds * 1000);
+      if (!ticket || !ticketHash) throw new UnauthorizedException("联邦票据材料不可用");
+      const expiresAt = new Date(now.getTime() + FEDERATION_POLICY.ticketSeconds * 1000);
       const written = await tx.$executeRaw`UPDATE federation_flows SET ticketHash=${ticketHash},ticketExpiresAt=${expiresAt},privateEncrypted='',
         bindingId=${binding.id},authenticatedAt=${now} WHERE tenantId=${tenantId} AND id=${id} AND ticketHash IS NULL AND ticketConsumedAt IS NULL`;
       if (written !== 1) throw new UnauthorizedException("联邦流程已完成或撤销");
@@ -322,7 +362,7 @@ export class FederationApplication {
   /** 只核入口归属；票据消费和当前绑定复验仍在原Auth事务内完成。 */
   async assertTicketEntry(ticket: string, tenantCode?: string) {
     if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("登录票据无效");
-    const hash = hashOpaqueToken(ticket);
+    const hash = await hashOpaqueTokenAsync(ticket);
     const rows = await this.database.$transaction(async tx => tx.$queryRaw<Array<{ protocol: string; code: string }>>`
       SELECT p.protocol,t.code FROM federation_flows f JOIN federation_providers p ON p.id=f.providerId AND p.tenantId=f.tenantId
       JOIN Tenant t ON t.id=f.tenantId WHERE f.ticketHash=${hash}`);
