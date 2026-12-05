@@ -1,6 +1,6 @@
 /** 公共后台外壳组合。业务路由、菜单和面包屑来自同一受控注册表，当前使用权来自服务端目录。 */
 import { Breadcrumb } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { matchRoutes, useLocation, useNavigate } from "react-router-dom";
 import { coreBreadcrumbEntries, coreNavigationEntries, type CoreRegisteredPage } from "@rental-os/core-contracts";
 import { BusinessShell } from "./components/BusinessShell";
@@ -13,6 +13,7 @@ import { Empty } from "./components/ui/Empty";
 import { Button, Tabs, useFeedback } from "./components/ui";
 import { RightOutlined } from "./components/ui/icons";
 import { HeaderNotifications, type ShellNotifications } from "./features/notifications/HeaderNotifications";
+import { canReadPersonalInbox, PERSONAL_INBOX_PAGE_PATH } from "./features/notifications/personal-inbox";
 import { RestProvider } from "./features/rest/RestProvider";
 import { RestEntry } from "./features/rest/RestEntry";
 import { useAdminRuntime, useAdminSession } from "./runtime";
@@ -57,6 +58,8 @@ export interface PlatformShellProps {
   onSignOut: () => void | Promise<void>;
   notifications?: ShellNotifications;
   notificationDetails?: (id: string) => ReactNode;
+  /** Only the host's registered personal-inbox page enables this shared navigation. */
+  personalInboxAvailable?: boolean;
   panel?: ReactNode;
   layout?: Partial<PlatformShellLayout>;
   /** 只有实际装配公共工作中心的宿主才展示双模式；普通底座走明确的安装说明。 */
@@ -74,11 +77,23 @@ export function PlatformShell(props: PlatformShellProps) {
 }
 
 function ShellContents({ children, brandName, brand, publicSections, pages = noPages, onSignOut,
-  notifications = noMessages, notificationDetails, panel, contextSwitcher, coreWorkspaces, mapNavigation, layout, identity, agentAvailable }: PlatformShellProps & { identity: string }) {
+  notifications = noMessages, notificationDetails, personalInboxAvailable, panel, contextSwitcher, coreWorkspaces, mapNavigation, layout, identity, agentAvailable }: PlatformShellProps & { identity: string }) {
   const { t: translate, locale } = useLocale(), session = useAdminSession(), cores = useCoreSession();
   const runtime = useAdminRuntime(), { toast } = useFeedback();
   const t = (value: string) => locale === "en-US" ? shellMessages[value as keyof typeof shellMessages] ?? translate(value) : value;
   const location = useLocation(), navigate = useNavigate();
+  const epoch = runtime.currentSessionEpoch();
+  const personalInboxEnabled = Boolean(personalInboxAvailable && session.sessionVerified && canReadPersonalInbox(session.user));
+  const personalEntry = useMemo(() => ({ active: false }), [personalInboxEnabled, session, epoch]);
+  useLayoutEffect(() => {
+    personalEntry.active = personalInboxEnabled;
+    return () => { personalEntry.active = false; };
+  }, [personalEntry, personalInboxEnabled]);
+  const openPersonalInbox = personalInboxEnabled ? () => {
+    if (personalEntry.active && runtime.currentSessionEpoch() === epoch && runtime.getSession() === session
+      && !runtime.currentSessionSignal().aborted && session.sessionVerified && canReadPersonalInbox(session.user))
+      navigate(PERSONAL_INBOX_PAGE_PATH);
+  } : undefined;
   const agent = agentAvailable && !session.user?.isSaasAdmin && location.pathname === "/agent";
   const lastAdmin = useRef("/"), lastAgent = useRef("/agent");
   if (agent) lastAgent.current = location.pathname + location.search;
@@ -215,7 +230,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     contentClassName={layout?.contentClassName}
     headerTitleTarget={false} headerContext={layout?.headerContext ?? <Breadcrumb aria-label={t("面包屑")}
       separator={<RightOutlined size={13} className="workspace-breadcrumb-separator" />} items={items} />}
-    headerUtilities={<><RestEntry /><HeaderNotifications inbox={notifications} renderDetails={notificationDetails} /></>}
+    headerUtilities={<><RestEntry /><HeaderNotifications inbox={notifications} renderDetails={notificationDetails} onOpenPersonalInbox={openPersonalInbox} /></>}
     headerTime={<WorkspaceClock />}
     headerPanelControl={layout?.headerPanelControl ?? <WorkspacePanelToggle open={panelOpen} onChange={setPanelOpen} controls="platform-workspace-panel"
       label={t(panelOpen ? "收起面板" : "展开面板")} />}

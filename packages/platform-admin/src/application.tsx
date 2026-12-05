@@ -137,6 +137,7 @@ function ProtectedLayout() {
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
   return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={session.signOut}
     coreWorkspaces={coreWorkspaces}
+    personalInboxAvailable={Boolean(options.personalInboxPage)}
     agentAvailable={Boolean(options.agentPage)}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
     <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
