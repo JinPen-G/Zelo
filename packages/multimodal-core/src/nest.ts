@@ -19,6 +19,7 @@ import { createContainersHttpHandlers } from "./handovers/containers/http";
 import { invokeFinanceHttp } from "./finance-http";
 import { createPortalHttpHandlers } from "./portal/http";
 import { createProfileHttpHandlers } from "./customer-profile/http";
+import { createPublishingHttpHandlers, createPublishingClientHttpHandlers } from "./communications/publishing/http";
 export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
@@ -750,6 +751,54 @@ export class MultimodalController {
   portalClientCooperationProgress(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientCooperationProgress({ principal, params, query, body })); }
   @Get(HTTP.portalClientReceipt.path) @Header("Cache-Control", "no-store")
   portalClientReceipt(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalClientReceipt({ principal, params, query, body })); }
+  @Get(HTTP.notificationCatalog.path) @Header("Cache-Control", "no-store")
+  notificationCatalog(@Query() query: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notificationCatalog(who, query)); }
+  @Get(HTTP.notifications.path) @Header("Cache-Control", "no-store")
+  notifications(@Query() query: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notifications(who, query)); }
+  @Get(HTTP.notification.path) @Header("Cache-Control", "no-store")
+  notification(@Param() params: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notification(who, params)); }
+  @Post(HTTP.notificationSave.path) @HttpCode(200)
+  notificationSave(@Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notificationSave(who, body)); }
+  @Get(HTTP.notificationPreview.path) @Header("Cache-Control", "no-store")
+  notificationPreview(@Param() params: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notificationPreview(who, params)); }
+  @Post(HTTP.notificationReview.path) @HttpCode(200)
+  notificationReview(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notificationReview(who, params, body)); }
+  @Post(HTTP.notificationSend.path) @HttpCode(200)
+  notificationSend(@Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notificationSend(who, body)); }
+  @Post(HTTP.notificationWithdraw.path) @HttpCode(200)
+  notificationWithdraw(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).notificationWithdraw(who, params, body)); }
+  @Get(HTTP.reportSubscriptions.path) @Header("Cache-Control", "no-store")
+  reportSubscriptions() { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).reportSubscriptions(who)); }
+  @Get(HTTP.reportSubscriptionCatalog.path) @Header("Cache-Control", "no-store")
+  reportSubscriptionCatalog() { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).reportSubscriptionCatalog(who)); }
+  @Get(HTTP.newsSubscription.path) @Header("Cache-Control", "no-store")
+  newsSubscription() { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).newsSubscription(who)); }
+  @Post(HTTP.newsSubscriptionSave.path) @HttpCode(200)
+  newsSubscriptionSave(@Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).newsSubscriptionSave(who, body)); }
+  @Get(HTTP.reportSubscription.path) @Header("Cache-Control", "no-store")
+  reportSubscription(@Param() params: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).reportSubscription(who, params)); }
+  @Post(HTTP.reportSubscriptionSave.path) @HttpCode(200)
+  reportSubscriptionSave(@Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).reportSubscriptionSave(who, body)); }
+  @Post(HTTP.reportSubscriptionChange.path) @HttpCode(200)
+  reportSubscriptionChange(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).reportSubscriptionChange(who, params, body)); }
+  @Get(HTTP.publishingOperation.path) @Header("Cache-Control", "no-store")
+  publishingOperation(@Param() params: unknown) { return this.invoke(who => createPublishingHttpHandlers(this.service.publishing).publishingOperation(who, params)); }
+  @Get(HTTP.selfReportSubscriptions.path) @Header("Cache-Control", "no-store")
+  selfReportSubscriptions() { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).reportSubscriptions(who)); }
+  @Get(HTTP.selfReportSubscriptionCatalog.path) @Header("Cache-Control", "no-store")
+  selfReportSubscriptionCatalog() { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).reportSubscriptionCatalog(who)); }
+  @Get(HTTP.selfNewsSubscription.path) @Header("Cache-Control", "no-store")
+  selfNewsSubscription() { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).newsSubscription(who)); }
+  @Post(HTTP.selfNewsSubscriptionSave.path) @HttpCode(200)
+  selfNewsSubscriptionSave(@Body() body: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).newsSubscriptionSave(who, body)); }
+  @Get(HTTP.selfReportSubscription.path) @Header("Cache-Control", "no-store")
+  selfReportSubscription(@Param() params: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).reportSubscription(who, params)); }
+  @Post(HTTP.selfReportSubscriptionSave.path) @HttpCode(200)
+  selfReportSubscriptionSave(@Body() body: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).reportSubscriptionSave(who, body)); }
+  @Post(HTTP.selfReportSubscriptionChange.path) @HttpCode(200)
+  selfReportSubscriptionChange(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).reportSubscriptionChange(who, params, body)); }
+  @Get(HTTP.selfPublishingOperation.path) @Header("Cache-Control", "no-store")
+  selfPublishingOperation(@Param() params: unknown) { return this.invoke(who => createPublishingClientHttpHandlers(this.service.publishing).publishingOperation(who, params)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

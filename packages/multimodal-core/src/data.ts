@@ -23,6 +23,8 @@ export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransact
   if (!await readMultimodalPhysicalData(database)) return { blockers: [{ kind: "unknown", code: "multimodal_data_unavailable", message: "实际企业数据结构尚未核定" }] };
   const scope = tenantId === undefined ? empty : sql`WHERE tenant_id=${tenantId}`;
   const rows = await database.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT
+    (SELECT COUNT(*) FROM multimodal_notification_drafts ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_report_subscriptions ${scope}) +
     (SELECT COUNT(*) FROM multimodal_portal_records ${scope}) +
     (SELECT COUNT(*) FROM multimodal_enterprises ${scope}) +
     (SELECT COUNT(*) FROM multimodal_transport_records ${scope}) +

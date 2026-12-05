@@ -17,6 +17,7 @@ import { plansOpenApiSchema } from "./transport-plans/openapi";
 import { WaybillReceiptSchema } from "./waybills/contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 import { HandoversReceiptSchema } from "./handovers/contracts";
+import { PublishingReceipt, NotificationContent } from "./communications/publishing/contracts";
 import { PortalReceipt } from "./portal/contracts";
 import { ProfileReceipt } from "./customer-profile/contracts";
 import { profileOpenApiInput, profileOpenApiRefinements } from "./customer-profile/openapi";
@@ -37,11 +38,12 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
     ...profileOpenApiRefinements(),
+    [NotificationContent, { description: "validUntil为空或严格晚于validFrom；运行时校验两个完整时间值。", "x-multimodal-end-after-start": true }],
     [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
   ]);
   const project = (value: z.ZodTypeAny): z.ZodTypeAny => {

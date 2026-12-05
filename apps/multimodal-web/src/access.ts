@@ -5,6 +5,7 @@ import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/mul
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
+import { createMessagesPublishingAccess, createMessagesPublishingContribution } from "./messages";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileAccess, createCustomerProfileContribution } from "./profile";
@@ -42,9 +43,11 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     "transport-booking": booking(bookings.booking, ["accept-booking", "decline-booking", "cancel-booking"]),
     "transport-booking-request": booking(bookings.request, ["request-booking"])
   };
+  const messages = createMessagesPublishingAccess(http, session), messageRoutes = new Set(createMessagesPublishingContribution(http).routes.map(route => route.id));
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
   return { async authorize(request, lifetime) {
+    if (messageRoutes.has(request.routeId)) return messages.authorize(request, lifetime);
     if (profileRoutes.has(request.routeId)) return profile.authorize(request, lifetime);
     lifetime.assertCurrent();
     const active = session.getSnapshot(), policy = policies[request.routeId];

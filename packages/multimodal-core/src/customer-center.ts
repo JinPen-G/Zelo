@@ -33,6 +33,9 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   if (path.startsWith("/my/transport/")) return true;
   const id = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}",
     customer = `/enterprises/${id}/customers/${id}`;
+  const messages = method === "get" ? ["report-subscriptions", "report-subscription-catalog", `report-subscriptions/${id}`, "news-subscription", `publishing-operations/${id}`]
+    : ["report-subscription-drafts", `report-subscriptions/${id}/actions`, "news-subscription"];
+  if (messages.some(suffix => new RegExp(`^/my/messages/${suffix}$`, "u").test(path))) return true;
   const portal = method === "get" ? ["content", `content/${id}`, `content/${id}/comments`, `content/${id}/versions/[1-9][0-9]*/target`, "categories", "preferences", `records/(?:comment|report|cooperation)(?:/${id})?`, `cooperation/${id}/progress`, `operations/${id}`]
     : ["preferences", "reads", "comments", `comments/${id}/withdraw`, "reports", "cooperation", `cooperation/${id}`];
   if (portal.some(suffix => new RegExp(`^/my/portal/${suffix}$`, "u").test(path))) return true;

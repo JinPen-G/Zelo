@@ -32,6 +32,7 @@ export interface CommunicationRepository {
   stageEvent(value: CommunicationEvent): Promise<void>;
 }
 export interface CommunicationSources {
+  publishedMessage?(context: CommunicationContext, event: CoreEventEnvelope): Promise<import("./publishing/contracts").PublishedMessage | undefined>;
   /** 真实订单／服务当前范围；客户成员关系不能代替对象权威。 */
   business?(context: CommunicationContext, enterpriseId: string, customerId: string | null, source: NonNullable<SupportCase["source"]>): Promise<void>;
   event?(context: CommunicationContext, event: CoreEventEnvelope): Promise<void>;
@@ -39,7 +40,7 @@ export interface CommunicationSources {
   attachments?(context: CommunicationContext, value: SupportCase, fileIds: readonly string[]): Promise<void>;
   assignee?(context: CommunicationContext, enterpriseId: string | null, userId: string): Promise<void>;
 }
-export function communicationAuditProjection(receipt: StoredCommunicationReceipt) {
+export function communicationAuditProjection(receipt: StoredCommunicationReceipt | import("./publishing/ports").StoredPublishingReceipt) {
   return { coreId: "multimodal", tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
     targetType: `multimodal-${receipt.communications.kind}`, targetId: receipt.communications.id, revision: receipt.communications.revision,
     fingerprint: receipt.fingerprint, state: receipt.communications.action };

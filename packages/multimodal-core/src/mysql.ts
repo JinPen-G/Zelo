@@ -2,6 +2,9 @@
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, EnterpriseMemberSchema, MultimodalError, type Enterprise, type EnterpriseMember, type EnterpriseQuery } from "./contracts";
 import { MysqlDirectoryRepository } from "./directory-mysql";
+import { createPublishingRepository } from "./publishing-storage";
+import { decodePublishingReceipt } from "./communications/publishing/mysql";
+import type { PublishingEvent } from "./communications/publishing/contracts";
 import { decodePortalReceipt, MysqlPortalRepository } from "./portal/mysql";
 import { decodeProfileReceipt, MysqlCustomerProfileRepository } from "./customer-profile/mysql";
 import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema } from "./directory-contracts";
@@ -44,7 +47,13 @@ const columns = sql`e.id,e.tenant_id AS tenantId,e.legal_name AS legalName,e.cre
 const decode = (row: EnterpriseRow): Enterprise => EnterpriseSchema.parse({ ...row, revision: Number(row.revision),
   createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), reviewedAt: row.reviewedAt?.toISOString() ?? null });
 
+const repositoryNatives = new WeakMap<MultimodalRepository, MultimodalSqlTransaction>();
+/** 仅接受原执行器构建的仓储，供宿主同Native当前身份参加者使用。 */
+export function withMultimodalNative<T>(store: MultimodalRepository, work: (tx: MultimodalSqlTransaction) => Promise<T>): Promise<T> {
+  const native = repositoryNatives.get(store); if (!native) throw new MultimodalError("denied", "仓储不属于当前原事务"); return work(native);
+}
 class MysqlEnterpriseRepository implements MultimodalRepository {
+  readonly publishing: ReturnType<typeof createPublishingRepository>;
   readonly portal: MysqlPortalRepository;
   readonly customerProfile: MysqlCustomerProfileRepository;
   readonly settlements: MysqlSettlementRepository;
@@ -63,7 +72,9 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly containers: MysqlContainersRepository;
   readonly transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
-    private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>) {
+    private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>, appendPublishing?: (event: PublishingEvent) => Promise<void>) {
+    repositoryNatives.set(this, tx);
+    this.publishing = createPublishingRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, append: appendPublishing });
     this.portal = new MysqlPortalRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.customerProfile = new MysqlCustomerProfileRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.settlements = new MysqlSettlementRepository(tx, tenantId, writable);
@@ -185,7 +196,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     if (rows[0].communicationResult !== null) {
       if ([rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))
         throw new Error("原操作包含冲突的业务结果类型");
-      return decodeCommunicationReceipt(this.tenantId, operationId, rows[0]);
+      return decodePublishingReceipt(this.tenantId, operationId, rows[0]) ?? decodeCommunicationReceipt(this.tenantId, operationId, rows[0]);
     }
     if (rows[0].resourceSafetyResult !== null) {
       if ([rows[0].transportResult, rows[0].billingResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))
@@ -239,13 +250,14 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
 }
 /** 原宿主同事务读取器及事件下游使用同一仓储；未给审计的只读仓储不能保存原收据。 */
 export function createMysqlMultimodalRepository(tx: MultimodalSqlTransaction, tenantId: string, writable = false,
-  original: { audit?(receipt: StoredOperationReceipt): Promise<void>; append?(event: CommunicationEvent): Promise<void> } = {}) {
-  return new MysqlEnterpriseRepository(tx, tenantId, original.audit ?? (async () => { throw new Error("原审计参加者未装配"); }), writable, original.append);
+  original: { audit?(receipt: StoredOperationReceipt): Promise<void>; append?(event: CommunicationEvent): Promise<void>; appendPublishing?(event: PublishingEvent): Promise<void> } = {}) {
+  return new MysqlEnterpriseRepository(tx, tenantId, original.audit ?? (async () => { throw new Error("原审计参加者未装配"); }), writable, original.append, original.appendPublishing);
 }
 export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransaction>(database: MultimodalSqlClient<Tx>, authority: {
   authorize(tx: Tx, request: ExecutionRequest): Promise<MultimodalAccess & { revalidate(): Promise<void> }>;
   audit(tx: Tx, receipt: StoredOperationReceipt): Promise<void>;
   event?(tx: Tx, event: CommunicationEvent): Promise<void>;
+  publishingEvent?(tx: Tx, event: PublishingEvent): Promise<void>;
 }): MultimodalExecution {
   return { run: (request, work) => database.$transaction(async tx => {
     const access = await authority.authorize(tx, request);
@@ -259,7 +271,8 @@ export function createMysqlMultimodalExecution<Tx extends MultimodalSqlTransacti
       await tx.$queryRaw`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${access.tenantId} FOR SHARE`;
     }
     const repository = createMysqlMultimodalRepository(tx, access.tenantId, Boolean(request.write), { audit: receipt => authority.audit(tx, receipt),
-      ...(authority.event ? { append: event => authority.event!(tx, event) } : {}) });
+      ...(authority.event ? { append: event => authority.event!(tx, event) } : {}),
+      ...(authority.publishingEvent ? { appendPublishing: event => authority.publishingEvent!(tx, event) } : {}) });
     const result = await work(repository, { ...access, principal: request.principal });
     await repository.flushCommunications();
     await access.revalidate(); return result;

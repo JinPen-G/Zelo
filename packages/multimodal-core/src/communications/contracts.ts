@@ -55,7 +55,8 @@ export const SupportPage = z.object({ rows: z.array(SupportCase), total: z.numbe
 export const MessageQuery = CommunicationQuery.extend({ topic: MessageTopic.optional(), state: z.enum(["inbox", "unread", "archived"]).default("inbox") }).strict();
 export type MessageQuery = z.infer<typeof MessageQuery>;
 export const Message = z.object({ id: Id, eventId: z.string().min(1).max(128), title: z.string().min(1).max(160), topic: MessageTopic,
-  revision: Revision, source: z.object({ kind: CommunicationEvent.shape.record.shape.kind, id: Id, revision: Revision }).strict(),
+  text: z.string().max(5000).nullable().optional(), state: z.enum(["available", "withdrawn", "expired"]).optional(), category: z.string().max(191).optional(), importance: z.enum(["normal", "important"]).optional(),
+  revision: Revision, source: z.object({ kind: z.enum([...CommunicationEvent.shape.record.shape.kind.options, "notification", "report_subscription", "report", "notice", "enterprise"]), id: Id, revision: Revision }).strict(),
   enterpriseId: Id.nullable(), occurredAt: z.string().datetime(), receivedAt: z.string().datetime(), readAt: z.string().datetime().nullable(),
   archivedAt: z.string().datetime().nullable(), delivery: z.literal("in_app_recorded") }).strict();
 export type Message = z.infer<typeof Message>;

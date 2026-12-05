@@ -66,12 +66,12 @@ export class MultimodalCommunicationService {
     return "staff" as const;
   }
   private read<T>(principal: CorePrincipal, permission: CommunicationPermission, work: (context: CommunicationContext) => Promise<T>) {
-    return this.execution.run({ principal, permission, purpose: "business" }, (store, access) => work(this.context(principal, store, access)));
+    return this.execution.run({ principal, permission, purpose: "business", targetAudience: principal.audience === "client" ? "client" : "operator" }, (store, access) => work(this.context(principal, store, access)));
   }
   private change<T extends { operationId: string }>(principal: CorePrincipal, permission: CommunicationPermission, action: string, input: T,
     work: (context: CommunicationContext) => Promise<CommunicationReceipt>, startsNewBusiness = false) {
     const fingerprint = createHash("sha256").update(JSON.stringify([principal, permission, action, input])).digest("hex");
-    return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
+    return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness, targetAudience: principal.audience === "client" ? "client" : "operator" }, async (store, access) => {
       const context = this.context(principal, store, access); this.require(context, permission);
       const previous = await store.communications.operation(input.operationId);
       if (previous.status !== "absent") {
@@ -133,7 +133,11 @@ export class MultimodalCommunicationService {
       await this.assertSupport(context, value!);
     } else { if (!this.sources.event) denied("该业务的当前消息访问权威尚未接入"); await this.sources.event!(context, event); }
   }
-  private projection(row: InboxRecord) {
+  private async projection(context: CommunicationContext, row: InboxRecord) {
+    const publication = await this.sources.publishedMessage?.(context, row.event);
+    if (publication) return Message.parse({ id: row.id, eventId: row.event.id, title: publication.title, text: publication.text, state: publication.state, category: publication.category, importance: publication.importance,
+      topic: publication.topic, revision: row.revision, source: publication.source ?? { kind: row.event.object.objectType, id: row.event.object.objectId, revision: Number(row.event.object.revision) },
+      enterpriseId: row.event.payload.enterpriseId, occurredAt: row.event.occurredAt, receivedAt: row.receivedAt, readAt: row.readAt, archivedAt: row.archivedAt, delivery: "in_app_recorded" });
     const type = communicationEventType(row.event.type); if (!type) throw new Error("原消息类型未登记");
     const definition = communicationEvents[type];
     return Message.parse({ id: row.id, eventId: row.event.id, title: definition.title, topic: definition.topic, revision: row.revision,
@@ -147,7 +151,7 @@ export class MultimodalCommunicationService {
       for (const row of rows) {
         try { await this.assertMessage(context, row); }
         catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
-        const value = this.projection(row);
+        const value = await this.projection(context, row);
         if ((!query.topic || query.topic === value.topic) && (!query.search || value.title.includes(query.search))) visible.push(value);
       }
       return { rows: visible.slice(query.offset, query.offset + query.limit), total: visible.length };
@@ -157,7 +161,7 @@ export class MultimodalCommunicationService {
     return this.read(principal, "messages:read", async context => {
       const row = await context.store.communications.message(context.access.userId, this.audience(context), id);
       if (!row || row.clearedAt) throw new MultimodalError("not_found", "消息不存在或已个人清空");
-      await this.assertMessage(context, row); return this.projection(row);
+      await this.assertMessage(context, row); return this.projection(context, row);
     });
   }
   changeMessages(principal: CorePrincipal, input: unknown) {

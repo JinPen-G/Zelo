@@ -11,6 +11,8 @@ import { parseAutomationJson, readAutomationExecution, readAutomationVersion, wi
 import { MultimodalError } from "../contracts";
 import { CommunicationEvent, type CommunicationAudience } from "./contracts";
 import { communicationEnvelope, communicationEvents, communicationEventType, communicationEventFields, createCommunicationEventContribution } from "./events";
+import { PublishingEvent } from "./publishing/contracts";
+import { createPublishingEventContribution, readPublishingEvent, publishingEnvelope } from "./publishing/events";
 import { MysqlCommunicationRepository } from "./mysql";
 import type { CommunicationAccess, CommunicationContext, CommunicationStore } from "./ports";
 import type { MultimodalCommunicationService } from "./service";
@@ -24,7 +26,8 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
   additionalSource?: { confirm(transaction: Tx, event: CoreEventEnvelope, receiptReference: string): Promise<void>;
     recipients(transaction: Tx, event: CoreEventEnvelope): Promise<Array<{ userId: string; audience: CommunicationAudience }>> };
 }) {
-  const events = registerCoreEvents([{ manifest: input.manifest, contribution: createCommunicationEventContribution(input.manifest.version) }]);
+  const originalEvents = createCommunicationEventContribution(input.manifest.version), publishingEvents = createPublishingEventContribution(input.manifest.version);
+  const events = registerCoreEvents([{ manifest: input.manifest, contribution: { ...originalEvents, events: [...originalEvents.events, ...publishingEvents.events] } }]);
   const readSupportSource = async (tx: Tx, event: CoreEventEnvelope, reference: string) => {
     const repository = input.repository(tx, event.tenantId, false), operation = await repository.communications.operation(reference);
     if (operation.status !== "recorded" || operation.receipt.communications.kind !== "support") throw new Error("通知缺少同事务客服原收据");
@@ -39,7 +42,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     return value;
   };
   const authority = { async confirm(tx: Tx, event: Readonly<CoreEventEnvelope>, reference: string | null) {
-    if (event.coreId !== "multimodal" || reference === null || !communicationEventType(event.type)) throw new Error("通知缺少正式业务来源");
+    if (event.coreId !== "multimodal" || reference === null || !communicationEventType(event.type) && !readPublishingEvent(event)) throw new Error("通知缺少正式业务来源");
     if (event.object.objectType === "support") { await readSupportSource(tx, event, reference); return; }
     if (!input.additionalSource) throw new Error("通知对应的原业务事件权威尚未装配");
     await input.additionalSource.confirm(tx, event, reference);
@@ -49,6 +52,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
       const access = await input.accessForUser(tx, user, purpose), context: CommunicationContext = { store: input.repository(tx, actor.tenantId, false), access,
         principal: { tenantId: actor.tenantId, subjectId: actor.userId, audience: actor.audience } };
       await input.service.assertEvent(context, event);
+      const publishing = readPublishingEvent(event); if (publishing) { await input.accessForUser(tx, user, purpose); return ["operationId", "recordId", "revision", "state", "enterpriseId"]; }
       const type = communicationEventType(event.type); if (!type) throw new ForbiddenException("原消息类型未登记");
       await input.accessForUser(tx, user, purpose); return communicationEventFields(type);
     });
@@ -73,7 +77,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
   const outbound: AutomationOutboundHandoff<Tx> = { id: "multimodal.inbox", async append(tx, event, state) {
     if (event.format !== "zelo-core-event-1" || event.coreId !== "multimodal") return;
     if (state !== "recorded") throw new Error("原业务事件顺序待核，不能自动通知");
-    const type = communicationEventType(event.type); if (!type) throw new Error("未登记的多式联运通知类型");
+    const type = communicationEventType(event.type), publishing = readPublishingEvent(event); if (!type && !publishing) throw new Error("未登记的多式联运通知类型");
     const repository = input.repository(tx, event.tenantId, true), candidates: Array<{ userId: string; audience: CommunicationAudience }> = [];
     if (event.object.objectType === "support") {
       const value = await repository.communications.support(event.object.objectId); if (!value) throw new Error("客服通知缺少原业务");
@@ -92,8 +96,10 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
       const context = await input.recipient(tx, event.tenantId, receiver.userId, receiver.audience); if (!context) continue;
       try { await input.service.assertEvent(context, event); }
       catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
-      const preference = (await repository.communications.subscriptions(receiver.userId, receiver.audience)).find(row => row.topic === communicationEvents[type].topic);
-      if (preference ? !preference.enabled || !preference.channels.includes("in_app") : communicationEvents[type].topic === "news") continue;
+      if (!publishing) {
+        const preference = (await repository.communications.subscriptions(receiver.userId, receiver.audience)).find(row => row.topic === communicationEvents[type!].topic);
+        if (preference ? !preference.enabled || !preference.channels.includes("in_app") : communicationEvents[type!].topic === "news") continue;
+      }
       await repository.communications.receive(event, receiver.userId, receiver.audience);
     }
   } };
@@ -101,7 +107,9 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM multimodal_message_recipients WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`;
     return rows.length > 0;
   } };
-  return { cores, outbound, retention, async append(tx: Tx, inputEvent: CommunicationEvent) {
+  return { cores, outbound, retention, async appendPublishing(tx: Tx, inputEvent: PublishingEvent) {
+    const event = PublishingEvent.parse(inputEvent); await input.handoff().append(tx, publishingEnvelope(event, input.manifest.version), event.operationId);
+  }, async append(tx: Tx, inputEvent: CommunicationEvent) {
     const event = CommunicationEvent.parse(inputEvent);
     await input.handoff().append(tx, communicationEnvelope(event, input.manifest.version), event.operationId);
   } };

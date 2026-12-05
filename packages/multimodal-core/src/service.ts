@@ -58,6 +58,12 @@ import { createMultimodalReportingSources } from "./finance-reporting-sources";
 import { MultimodalCustomerProfileService } from "./customer-profile/service";
 import type { AccountView, ProfilePermission } from "./customer-profile/contracts";
 import type { CustomerProfileRepository, StoredProfileReceipt } from "./customer-profile/ports";
+import { MultimodalPublishingService } from "./communications/publishing/service";
+import type { PublishingRepository, PublishingContext, ReportJobs, StoredPublishingReceipt } from "./communications/publishing/ports";
+import type { PublishingPermission } from "./communications/publishing/contracts";
+import { createMultimodalPublishingSources, type PublishingRecipientAuthority } from "./publishing-sources";
+import { readPublishingEvent } from "./communications/publishing/events";
+import { createReportingSubscriptionSources } from "./reporting/subscriptions";
 import { MultimodalPortalService } from "./portal/service";
 import type { PortalPermission } from "./portal/contracts";
 import type { PortalRepository, PortalSources, StoredPortalReceipt } from "./portal/ports";
@@ -96,7 +102,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt;
+export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt;
+export function isPublishingOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPublishingReceipt {
+  return "communications" in receipt && ["notification", "report_subscription", "news_subscription"].includes(receipt.communications.kind);
+}
 export function isPortalOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPortalReceipt {
   return "domain" in receipt && receipt.domain === "portal";
 }
@@ -111,6 +120,7 @@ export function isWaybillOperationReceipt(receipt: StoredOperationReceipt): rece
   return "records" in receipt && WaybillReceiptSchema.shape.action.safeParse(receipt.action).success;
 }
 export interface MultimodalRepository extends EnterpriseRepository {
+  publishing: PublishingRepository;
   portal: PortalRepository;
   customerProfile: CustomerProfileRepository;
   settlements: SettlementRepository;
@@ -130,6 +140,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess {
+  publishingPermissions: readonly PublishingPermission[];
   portalPermissions: readonly PortalPermission[];
   profilePermissions: readonly ProfilePermission[];
   /** 仅由原宿主的当前client主体锁投影，不能从请求字段或客户缓存补入。 */
@@ -152,6 +163,7 @@ export interface MultimodalExecution {
 }
 
 export class MultimodalService {
+  readonly publishing: MultimodalPublishingService;
   readonly portal: MultimodalPortalService;
   readonly customerProfile: MultimodalCustomerProfileService;
   readonly settlements: MultimodalSettlementService;
@@ -168,7 +180,7 @@ export class MultimodalService {
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs } = {}) {
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
         if (Date.parse(event.effectiveAt) > clock().getTime()) throw new MultimodalError("state_conflict", "未来生效发布尚需原定时作业接点，请保留审核稿或到时发布");
@@ -181,13 +193,16 @@ export class MultimodalService {
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
     this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalReportingSources(() => this), clock);
     this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
+    this.publishing = new MultimodalPublishingService(execution, createMultimodalPublishingSources(() => this, publishingHost.recipientContext),
+      createReportingSubscriptionSources(this.reporting, context => ({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })), publishingHost.jobs, clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
     const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans),
       waybillCommunications = createWaybillCommunicationSource(() => this.waybills), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
     this.communications = new MultimodalCommunicationService(execution, { ...orderCommunications,
-      event: (context, event) => ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
+      publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
+      event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
         : ["grant", "binding", "seal", "tracking"].includes(event.object.objectType) ? containerCommunications(context, event)
         : ["handover", "quality", "task"].includes(event.object.objectType) ? handoverCommunications(context, event)
         : ["waybill", "booking"].includes(event.object.objectType) ? waybillCommunications(context, event)
@@ -265,6 +280,10 @@ export class MultimodalService {
         else await this.orders.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
         return { status: "recorded", receipt } as const;
+      }
+      if (isPublishingOperationReceipt(previous)) {
+        await this.publishing.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous; return { status: "recorded", receipt } as const;
       }
       if ("communications" in previous) {
         await this.communications.assertReceipt({ store, access, principal }, previous);

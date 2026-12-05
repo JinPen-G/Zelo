@@ -61,6 +61,9 @@ export function MessageDetailPage() {
     <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordFacts items={[{ key: "topic", label: "类别", value: topicLabels[value.topic] }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },
         { key: "received", label: "接收时间", value: at(value.receivedAt) }, { key: "read", label: "阅读状态", value: value.readAt ? `已读 · ${at(value.readAt)}` : "未读" },
+        ...(value.state ? [{ key: "publication", label: "内容状态", value: { available: "当前有效", withdrawn: "已撤回", expired: "已到期" }[value.state] }] : []),
+        ...(value.text ? [{ key: "text", label: "通知内容", value: value.text }] : []),
+        ...(value.importance ? [{ key: "importance", label: "重要程度", value: value.importance === "important" ? "重要" : "普通" }] : []),
         { key: "source", label: "原业务编号", value: value.source.id }, { key: "revision", label: "原业务版本", value: value.source.revision }]} />}
     </QueryState>
   </RecordDetailLayout>;
