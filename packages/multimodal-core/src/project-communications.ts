@@ -16,7 +16,7 @@ export function projectCommunicationEvent(event: ProjectEvent): CommunicationEve
   return CommunicationEvent.parse({ ...event, requesterUserId: null, record: { ...event.record, kind: "project_plan" } });
 }
 async function source(store: MultimodalRepository, event: CoreEventEnvelope) {
-  if (event.object.objectType !== "project_plan" || communicationEventType(event.type) !== "project_plan_confirmed") denied();
+  if (event.object.objectType !== "project-plan" || communicationEventType(event.type) !== "project_plan_confirmed") denied();
   const revision = Number(event.object.revision);
   if (!Number.isSafeInteger(revision) || revision < 1) denied();
   const version = await store.transportPlans.projects.version("plan", event.object.objectId, revision),

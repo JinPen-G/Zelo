@@ -171,12 +171,12 @@ export class MultimodalCommunicationService {
   private async projection(context: CommunicationContext, row: InboxRecord) {
     const publication = await this.sources.publishedMessage?.(context, row.event);
     if (publication) return Message.parse({ id: row.id, eventId: row.event.id, title: publication.title, text: publication.text, state: publication.state, category: publication.category, importance: publication.importance,
-      topic: publication.topic, revision: row.revision, source: publication.source ?? { kind: row.event.object.objectType, id: row.event.object.objectId, revision: Number(row.event.object.revision) },
+      topic: publication.topic, revision: row.revision, source: publication.source ?? { kind: row.event.object.objectType === "report-subscription" ? "report_subscription" : row.event.object.objectType, id: row.event.object.objectId, revision: Number(row.event.object.revision) },
       enterpriseId: row.event.payload.enterpriseId, occurredAt: row.event.occurredAt, receivedAt: row.receivedAt, readAt: row.readAt, archivedAt: row.archivedAt, delivery: "in_app_recorded" });
     const type = communicationEventType(row.event.type); if (!type) throw new Error("原消息类型未登记");
     const definition = communicationEvents[type];
     return Message.parse({ id: row.id, eventId: row.event.id, title: definition.title, topic: definition.topic, revision: row.revision,
-      source: { kind: row.event.object.objectType, id: row.event.object.objectId, revision: Number(row.event.object.revision) }, enterpriseId: row.event.payload.enterpriseId,
+      source: { kind: definition.kind, id: row.event.object.objectId, revision: Number(row.event.object.revision) }, enterpriseId: row.event.payload.enterpriseId,
       occurredAt: row.event.occurredAt, receivedAt: row.receivedAt, readAt: row.readAt, archivedAt: row.archivedAt, delivery: "in_app_recorded" });
   }
   messages(principal: CorePrincipal, input: unknown) {

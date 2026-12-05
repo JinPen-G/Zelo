@@ -79,7 +79,7 @@ export function communicationEventIdentity(value: CommunicationEvent): string {
 }
 export function createCommunicationEventContribution(version: string): CoreEventContribution {
   return { coreId: "multimodal", implementationVersion: version, events: Object.entries(communicationEvents).map(([type, value]) => ({
-    type: communicationEventName(type as CommunicationEvent["type"]), version: 1, objectType: value.kind, title: value.title, ordering: "unordered",
+    type: communicationEventName(type as CommunicationEvent["type"]), version: 1, objectType: value.kind.replaceAll("_", "-"), title: value.title, ordering: "unordered",
     readPermissions: [{ resource: "messages", action: "read" }], fields: [
       { id: "recordId", type: "text", maxLength: 36, required: true, nullable: false }, { id: "revision", type: "number", required: true, nullable: false },
       { id: "state", type: "text", maxLength: 40, required: true, nullable: false }, { id: "enterpriseId", type: "text", maxLength: 36, required: true, nullable: true },
@@ -111,7 +111,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
   // 原事件重放保留原键和原字段；新增运输事件可在一份整趟收据中对应多个业务对象。
   const id = `multimodal:${createHash("sha256").update(communicationEventIdentity(value)).digest("hex")}`;
   return { format: CORE_EVENT_FORMAT, id, tenantId: value.tenantId, coreId: "multimodal", coreVersion: version,
-    type: communicationEventName(value.type), version: 1, object: { coreId: "multimodal", tenantId: value.tenantId, objectType: value.record.kind,
+    type: communicationEventName(value.type), version: 1, object: { coreId: "multimodal", tenantId: value.tenantId, objectType: value.record.kind.replaceAll("_", "-"),
       objectId: value.record.id, revision: String(value.record.revision), sequence: null }, occurredAt: value.occurredAt,
     rootEventId: id, causeEventId: null, depth: 0, payload: { recordId: value.record.id, revision: value.record.revision, state: value.record.state,
       enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId, actorEnterpriseId: value.actorEnterpriseId ?? null,

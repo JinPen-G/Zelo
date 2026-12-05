@@ -18,7 +18,7 @@ export function publishingEnvelope(input: PublishingEvent, version: string): Cor
   const event = PublishingEvent.parse(input), id = publishingEventId(event);
   if (publishingEventDefinitions[event.type].kind !== event.record.kind) throw new Error("发布事件与对象类型不符");
   return CoreEventEnvelopeSchema.parse({ format: CORE_EVENT_FORMAT, id, tenantId: event.tenantId, coreId: "multimodal", coreVersion: version,
-    type: event.type.replaceAll("_", "."), version: 1, object: { coreId: "multimodal", tenantId: event.tenantId, objectType: event.record.kind,
+    type: event.type.replaceAll("_", "."), version: 1, object: { coreId: "multimodal", tenantId: event.tenantId, objectType: event.record.kind.replaceAll("_", "-"),
       objectId: event.record.id, revision: String(event.record.revision), sequence: null }, occurredAt: event.occurredAt,
     rootEventId: id, causeEventId: null, depth: 0, payload: { operationId: event.operationId, recordId: event.record.id,
       revision: event.record.revision, state: event.record.state, enterpriseId: event.enterpriseId } });
@@ -26,14 +26,16 @@ export function publishingEnvelope(input: PublishingEvent, version: string): Cor
 export function readPublishingEvent(input: CoreEventEnvelope): PublishingEvent | undefined {
   const type = Object.keys(publishingEventDefinitions).find(key => key.replaceAll("_", ".") === input.type);
   if (!type) return;
+  // 公共事件标识不接受下划线；按已登记类型还原领域kind，再由完整原信封比对拒绝错配。
+  const kind = publishingEventDefinitions[type as keyof typeof publishingEventDefinitions].kind;
   const event = PublishingEvent.parse({ tenantId: input.tenantId, operationId: input.payload.operationId, enterpriseId: input.payload.enterpriseId, type,
-    record: { kind: input.object.objectType, id: input.object.objectId, revision: Number(input.object.revision), state: input.payload.state }, occurredAt: input.occurredAt });
+    record: { kind, id: input.object.objectId, revision: Number(input.object.revision), state: input.payload.state }, occurredAt: input.occurredAt });
   if (requestFingerprint(publishingEnvelope(event, input.coreVersion)) !== requestFingerprint(input)) throw new Error("原发布事件字段不符");
   return event;
 }
 export function createPublishingEventContribution(version: string): CoreEventContribution {
   return { coreId: "multimodal", implementationVersion: version, events: Object.entries(publishingEventDefinitions).map(([type, definition]) => ({
-    type: type.replaceAll("_", "."), version: 1, objectType: definition.kind, title: definition.title, ordering: "unordered",
+    type: type.replaceAll("_", "."), version: 1, objectType: definition.kind.replaceAll("_", "-"), title: definition.title, ordering: "unordered",
     readPermissions: [{ resource: "messages", action: "read" }], fields: [
       { id: "operationId", type: "text", maxLength: 36, required: true, nullable: false },
       { id: "recordId", type: "text", maxLength: 36, required: true, nullable: false },
