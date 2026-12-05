@@ -4,10 +4,10 @@ import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { PersonalInboxPage } from "@rental-os/platform-contracts/automation";
 import { PersonalInboxPageSchema } from "@rental-os/core-contracts/automation/http";
-import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import type { AutomationIdentityTransaction } from "./authority";
 import type { AutomationRuleAccess } from "./rules";
-import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, type AutomationDatabase, type AutomationTransaction } from "./store";
+import { PlatformPersonalInboxState } from "./inbox-state";
+import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, type AutomationTransaction } from "./store";
 
 export async function readAutomationInbox<Tx extends AutomationTransaction>(transaction: Tx, user: SystemUserRow,
   access: Pick<AutomationRuleAccess<Tx>, "assertExecution">, cursor = "") {
@@ -28,9 +28,7 @@ export async function readAutomationInbox<Tx extends AutomationTransaction>(tran
   return { rows, nextCursor: scanned.length > 50 ? scanned[49].id : null };
 }
 
-export class PlatformPersonalInbox<Tx extends AutomationIdentityTransaction> {
-  constructor(private readonly database: AutomationDatabase<Tx>, private readonly principals: PlatformPrincipalAuthority<Tx>,
-    private readonly access: Pick<AutomationRuleAccess<Tx>, "assertExecution">) {}
+export class PlatformPersonalInbox<Tx extends AutomationIdentityTransaction> extends PlatformPersonalInboxState<Tx> {
   read(cursor = ""): Promise<PersonalInboxPage> {
     return this.database.$transaction(async transaction => {
       const principal = this.principals.current();
