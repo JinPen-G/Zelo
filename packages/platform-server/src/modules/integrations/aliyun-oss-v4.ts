@@ -11,6 +11,8 @@ export interface AliyunOssV4Input {
   method: OssMethod;
   storageKey: string;
   mimeType: string;
+  /** 浏览器以File/Blob的实际长度自动发送Content-Length，返回头不要求客户端设置这个禁用头。 */
+  sizeBytes?: number;
   expiresAt: Date;
   now?: Date;
 }
@@ -27,6 +29,8 @@ export function createAliyunOssV4Url(input: AliyunOssV4Input): { url: string; he
   const expires = Math.floor((input.expiresAt.getTime() - now.getTime()) / 1000);
   if (!Number.isInteger(expires) || expires < 1 || expires > 604_800) throw new Error("OSS V4 预签名有效期必须在 1 秒至 7 天之间");
   if (!Number.isFinite(now.getTime())) throw new Error("OSS V4 签名时间无效");
+  if (input.sizeBytes !== undefined && (input.method !== "PUT" || !Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > 20 * 1024 * 1024))
+    throw new Error("OSS V4 上传长度无效");
 
   const endpoint = new URL(input.base);
   const host = endpoint.host;
@@ -35,10 +39,9 @@ export function createAliyunOssV4Url(input: AliyunOssV4Input): { url: string; he
   const scope = `${date}/${input.region}/oss/aliyun_v4_request`;
   const accessKeyId = input.accessKeyId.trim();
   const credential = `${accessKeyId}/${scope}`;
-  const signedHeaderNames = input.method === "PUT" ? ["content-type", "host"] : ["host"];
-  const canonicalHeaders = input.method === "PUT"
-    ? `content-type:${input.mimeType.trim()}\nhost:${host}\n`
-    : `host:${host}\n`;
+  const signedHeaderNames = [...(input.sizeBytes !== undefined ? ["content-length"] : []), ...(input.method === "PUT" ? ["content-type", "host"] : ["host"])];
+  const canonicalHeaders = (input.sizeBytes !== undefined ? `content-length:${input.sizeBytes}\n` : "")
+    + (input.method === "PUT" ? `content-type:${input.mimeType.trim()}\nhost:${host}\n` : `host:${host}\n`);
   const additionalHeaders = signedHeaderNames.join(";");
   const parameters: Array<[string, string]> = [
     ["x-oss-additional-headers", additionalHeaders],

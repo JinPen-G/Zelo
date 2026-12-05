@@ -174,7 +174,7 @@ export class FileStorageApplication<Owner extends FileStorageOwner, Transaction 
       runtimeConfig: () => this.participants.runtimeConfig(tenantId, session.provider, { requireLiveTest: false }),
       readSession: () => this.files.findUploadSession(tenantId, { id: session.id }),
       readAsset: () => this.participants.store.fileAsset.findFirst({ where: { id: asset.id, tenantId } }),
-      signPendingPut: (config, key, mimeType, expiresAt) => this.presign(config, "PUT", key, mimeType, expiresAt)
+      signPendingPut: (config, key, mimeType, expiresAt, sizeBytes) => this.presign(config, "PUT", key, mimeType, expiresAt, sizeBytes)
     });
     const receipt = await (authority.readReceipt ? authority.readReceipt({ ...context, asset, session }, original) : original());
     if (receipt.uploadUrl) {
@@ -261,7 +261,7 @@ export class FileStorageApplication<Owner extends FileStorageOwner, Transaction 
         }),
         readContent: (current, key, mimeType, sizeBytes) => this.readObjectContent(current, key, mimeType, sizeBytes),
         writeContent: (current, key, mimeType, bytes) => {
-          const signed = this.presign(current, "PUT", key, mimeType, new Date(Date.now() + 60_000));
+          const signed = this.presign(current, "PUT", key, mimeType, new Date(Date.now() + 60_000), bytes.byteLength);
           return this.objectRequest(signed.url, { method: "PUT", headers: signed.headers, body: new Uint8Array(bytes) });
         },
         ...(authority.readPendingContent ? { readPendingContent: () => authority.readPendingContent!(context(snapshot)) } : {})

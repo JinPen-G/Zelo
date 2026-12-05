@@ -7,7 +7,7 @@ import type { FileUploadSessionSummary } from "@rental-os/platform-contracts/fil
 import type { TenantIntegrationRuntimeConfig } from "../integrations/tenant-integration.service";
 import type { FileStorageOwner, StoredFileAsset, StoredFileUploadSession } from "./file-storage.store";
 
-type ReceiptAsset = Pick<StoredFileAsset, "id" | "tenantId" | "businessType" | "status" | "storageProvider" | "storageKey" | "mimeType" | "metadata">;
+type ReceiptAsset = Pick<StoredFileAsset, "id" | "tenantId" | "businessType" | "status" | "storageProvider" | "storageKey" | "mimeType" | "sizeBytes" | "metadata">;
 type ReceiptSession = Pick<StoredFileUploadSession, "id" | "tenantId" | "fileAssetId" | "provider" | "storageKey" | "status" | "expiresAt">;
 
 export interface FileUploadReceiptParticipants<Asset, Session> {
@@ -17,7 +17,7 @@ export interface FileUploadReceiptParticipants<Asset, Session> {
   runtimeConfig(): Promise<TenantIntegrationRuntimeConfig | undefined>;
   readSession(): PromiseLike<Session | null>;
   readAsset(): PromiseLike<Asset | null>;
-  signPendingPut(config: TenantIntegrationRuntimeConfig, storageKey: string, mimeType: string, expiresAt: Date): {
+  signPendingPut(config: TenantIntegrationRuntimeConfig, storageKey: string, mimeType: string, expiresAt: Date, sizeBytes: number): {
     url: string;
     headers: Record<string, string>;
   };
@@ -48,7 +48,9 @@ export async function readOriginalFileUploadReceipt<Asset extends ReceiptAsset, 
     || metadata.uploadConfigHash !== requestFingerprint({ id: config.id, provider: config.provider, settings: config.settings, credentials: config.credentials })) {
     throw new ConflictException("文件平台配置已变化，不能续签原上传会话");
   }
-  const signed = participants.signPendingPut(config, `${asset.storageKey}.pending-upload`, asset.mimeType, session.expiresAt);
+  if (!Number.isSafeInteger(asset.sizeBytes) || asset.sizeBytes < 1 || asset.sizeBytes > 20 * 1024 * 1024)
+    throw new ConflictException("原上传缺少有效文件大小");
+  const signed = participants.signPendingPut(config, `${asset.storageKey}.pending-upload`, asset.mimeType, session.expiresAt, asset.sizeBytes);
   await participants.assertBusinessReference();
   const currentSession = await participants.readSession();
   const currentAsset = await participants.readAsset();

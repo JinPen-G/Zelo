@@ -529,7 +529,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
         readContent: (current, key, mimeType, sizeBytes) => this.readObjectContent(current, key, mimeType, sizeBytes),
         writeContent: async (current, key, mimeType, bytes) => {
           await this.assertUploadDispatch(tenantId, snapshot.session.id, snapshot.asset.id, owner, { storageKey: key, config: current });
-          const signed = this.presign(current, "PUT", key, mimeType, new Date(Date.now() + 60_000));
+          const signed = this.presign(current, "PUT", key, mimeType, new Date(Date.now() + 60_000), bytes.byteLength);
           return this.objectRequest(signed.url, { method: "PUT", headers: signed.headers, body: new Uint8Array(bytes) });
         },
         ...(knowledgeInput ? { readPendingContent: async () => {
@@ -677,7 +677,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
       throw new ServiceUnavailableException('知识文件原临时对象或配置依据不可用');
     }
     await this.authorizeKnowledgeUpload(tenantId, input, owner);
-    const signed = this.presign(config, 'PUT', this.pendingObjectKey(asset.storageKey), asset.mimeType, session.expiresAt);
+    const signed = this.presign(config, 'PUT', this.pendingObjectKey(asset.storageKey), asset.mimeType, session.expiresAt, asset.sizeBytes);
     const snapshot = structuredClone({ session, asset, config });
     const authorize = () => this.authorizeKnowledgeUpload(tenantId, input, owner);
     const changed = () => new ConflictException('知识原上传在签发期间已变化');
@@ -714,7 +714,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
       runtimeConfig: () => this.integrations.runtimeConfig("file", tenantId, session.provider as never, { requireLiveTest: false }),
       readSession: () => this.prisma.fileUploadSession.findFirst({ where: { id: session.id, tenantId } }),
       readAsset: () => this.prisma.fileAsset.findFirst({ where: { id: asset.id, tenantId } }),
-      signPendingPut: (config, storageKey, mimeType, expiresAt) => this.presign(config, "PUT", storageKey, mimeType, expiresAt)
+      signPendingPut: (config, storageKey, mimeType, expiresAt, sizeBytes) => this.presign(config, "PUT", storageKey, mimeType, expiresAt, sizeBytes)
     });
     if (!receipt.uploadUrl) return receipt;
     const changed = () => new ConflictException("原上传会话在续签期间已变化");
@@ -860,7 +860,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
         id: config.id, provider: config.provider, settings: config.settings, credentials: config.credentials }))
         throw new ConflictException("原上传配置已变化，不能派发旧对象请求");
       if (pending) {
-        const target = new URL(this.presign(config, "PUT", this.pendingObjectKey(asset.storageKey), asset.mimeType, session.expiresAt).url);
+        const target = new URL(this.presign(config, "PUT", this.pendingObjectKey(asset.storageKey), asset.mimeType, session.expiresAt, asset.sizeBytes).url);
         const originalTarget = new URL(pending.url);
         if (target.origin !== originalTarget.origin || target.pathname !== originalTarget.pathname
           || session.expiresAt.toISOString() !== pending.expiresAt || !this.matchesUploadRequest(asset, pending.request, pending.request.mimeType.trim().toLowerCase()))
