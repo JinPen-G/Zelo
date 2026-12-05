@@ -1,5 +1,9 @@
 /** 主体申请、审核与分步开通。复用宿主事务及当前身份；业务、原收据、平台审计一起提交。 */
 import { createHash, randomUUID } from "node:crypto";
+import type { PaymentIntegrationPermission } from "./integrations/payments/contracts";
+import type { PaymentIntegrationRepository, StoredPaymentIntegrationReceipt } from "./integrations/payments/ports";
+import type { MerchantVerificationRepository, StoredMerchantVerificationReceipt } from "./integrations/merchant-verification/ports";
+import { createPaymentManagement, type PaymentManagementHost } from "./payment-management";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ActivateEnterprise, EnterpriseQuery, Id, MultimodalError, ResubmitEnterprise, ReviewEnterprise, SetEnterpriseAvailability,
   SetEnterpriseMember, SubmitEnterprise, type Enterprise, type EnterpriseMember, type Permission, type Receipt } from "./contracts";
@@ -121,7 +125,7 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt;
+export type StoredOperationReceipt = StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt;
 export function isProjectPlansOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProjectPlansReceipt {
   return "projectId" in receipt && "records" in receipt;
 }
@@ -148,6 +152,8 @@ export function isWaybillOperationReceipt(receipt: StoredOperationReceipt): rece
   return "records" in receipt && WaybillReceiptSchema.shape.action.safeParse(receipt.action).success;
 }
 export interface MultimodalRepository extends EnterpriseRepository {
+  paymentIntegrations: PaymentIntegrationRepository;
+  merchantVerifications: MerchantVerificationRepository;
   operationsCases: OperationsCaseRepository;
   supportReplyDrafts: SupportReplyDraftRepository;
   publishing: PublishingRepository;
@@ -170,6 +176,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsReadAccess {
+  paymentIntegrationPermissions: readonly PaymentIntegrationPermission[];
   publishingPermissions: readonly PublishingPermission[];
   portalPermissions: readonly PortalPermission[];
   profilePermissions: readonly ProfilePermission[];
@@ -193,6 +200,9 @@ export interface MultimodalExecution {
 }
 
 export class MultimodalService {
+  private readonly paymentManagement?: ReturnType<typeof createPaymentManagement>;
+  get paymentIntegrations() { if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原支付配置参加者尚未装配"); return this.paymentManagement.payments; }
+  get merchantVerifications() { if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户核验参加者尚未装配"); return this.paymentManagement.merchants; }
   readonly operations: MultimodalOperationsReadService;
   readonly operationsCases: OperationsCaseService;
   readonly supportReplyDrafts: MultimodalSupportReplyDraftService;
@@ -214,7 +224,8 @@ export class MultimodalService {
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost) {
+    this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
         if (Date.parse(event.effectiveAt) > clock().getTime()) throw new MultimodalError("state_conflict", "未来生效发布尚需原定时作业接点，请保留审核稿或到时发布");
@@ -223,6 +234,7 @@ export class MultimodalService {
       } } }, clock);
     this.customerProfile = new MultimodalCustomerProfileService(execution, createMultimodalAccountSource(), undefined, clock);
     const financeSources = createMultimodalFinanceSources(() => this);
+    if (this.paymentManagement) financeSources.settlements.paymentOrders = { ...financeSources.settlements.paymentOrders, ...this.paymentManagement.paymentSources };
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
     this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalReportingSources(() => this), clock);
@@ -310,6 +322,10 @@ export class MultimodalService {
     return this.execution.run({ principal, permission: "operations:read", purpose: "original_receipt" }, async (store, access) => {
       const previous = await store.operationReceipt(operationId);
       if (!previous || previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if ("bindingId" in previous || "verificationReference" in previous) {
+        if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户结果读取参加者尚未装配");
+        return { status: "recorded", receipt: await this.paymentManagement.receiptIn({ store, access, principal }, previous) } as const;
+      }
       if (isProjectPlansOperationReceipt(previous)) {
         await this.transportPlans.projects.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;

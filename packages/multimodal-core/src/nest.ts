@@ -6,6 +6,8 @@ import { z } from "zod";
 import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
+import { createPaymentIntegrationHttpHandlers } from "./integrations/payments/http";
+import { createMerchantVerificationHttpHandlers } from "./integrations/merchant-verification/http";
 import { createSupportReplyDraftHttpHandlers } from "./communications/support-drafts/http";
 import { createCustomerCommunicationHttpHandlers } from "./communications/customer/http";
 import { createTransportHttpHandlers } from "./transport-resources/http";
@@ -30,6 +32,42 @@ const applicationToken = Symbol("multimodal.application"), principalToken = Symb
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
     @Inject(principalToken) private readonly principal: MultimodalHttpApplication["httpPrincipals"]) {}
+  @Get(HTTP.paymentMerchantBindings.path) @Header("Cache-Control", "no-store")
+  paymentMerchantBindings(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantBindings(who, params, query)); }
+  @Get(HTTP.paymentMerchantCatalog.path) @Header("Cache-Control", "no-store")
+  paymentMerchantCatalog(@Param() params: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantCatalog(who, params)); }
+  @Get(HTTP.paymentMerchantBinding.path) @Header("Cache-Control", "no-store")
+  paymentMerchantBinding(@Param() params: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantBinding(who, params)); }
+  @Post(HTTP.savePaymentMerchantBinding.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  savePaymentMerchantBinding(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).savePaymentMerchantBinding(who, params, body)); }
+  @Post(HTTP.activatePaymentMerchantBinding.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  activatePaymentMerchantBinding(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).activatePaymentMerchantBinding(who, params, body)); }
+  @Post(HTTP.disablePaymentMerchantBinding.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  disablePaymentMerchantBinding(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).disablePaymentMerchantBinding(who, params, body)); }
+  @Get(HTTP.paymentMerchantOriginal.path) @Header("Cache-Control", "no-store")
+  paymentMerchantOriginal(@Param() params: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantOriginal(who, params)); }
+  @Post(HTTP.recoverPaymentMerchantOriginal.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  recoverPaymentMerchantOriginal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).recoverPaymentMerchantOriginal(who, params, body)); }
+  @Get(HTTP.merchantVerifications.path) @Header("Cache-Control", "no-store")
+  merchantVerifications(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerifications(who, params, query)); }
+  @Get(HTTP.merchantVerification.path) @Header("Cache-Control", "no-store")
+  merchantVerification(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerification(who, params)); }
+  @Get(HTTP.merchantVerificationCatalog.path) @Header("Cache-Control", "no-store")
+  merchantVerificationCatalog(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationCatalog(who, params)); }
+  @Post(HTTP.saveMerchantVerification.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  saveMerchantVerification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).saveMerchantVerification(who, params, body)); }
+  @Post(HTTP.prepareMerchantVerification.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  prepareMerchantVerification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).prepareMerchantVerification(who, params, body)); }
+  @Post(HTTP.verifyMerchantIdentity.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  verifyMerchantIdentity(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).verifyMerchantIdentity(who, params, body)); }
+  @Post(HTTP.disableMerchantVerification.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  disableMerchantVerification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).disableMerchantVerification(who, params, body)); }
+  @Get(HTTP.merchantVerificationHistory.path) @Header("Cache-Control", "no-store")
+  merchantVerificationHistory(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationHistory(who, params)); }
+  @Get(HTTP.merchantVerificationEvidence.path) @Header("Cache-Control", "no-store")
+  merchantVerificationEvidence(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationEvidence(who, params)); }
+  @Get(HTTP.merchantVerificationOperation.path) @Header("Cache-Control", "no-store")
+  merchantVerificationOperation(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationOperation(who, params)); }
   @Post(HTTP.operationsAnalyze.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   operationsAnalyze(@Body() body: unknown) { return this.invoke(who => this.service.operations.analyze(who, body)); }
   @Post(HTTP.operationsStatistics.path) @HttpCode(200) @Header("Cache-Control", "no-store")
