@@ -279,6 +279,6 @@ export class CrmAgentGoalService<Tx extends PlatformCoreTransaction> {
       await this.sources(tx, who, current.definition);
     }
     const inputHash = requestFingerprint({ goalId: original.id, revision: original.revision, definitionHash: original.definitionHash, plan: original.plan });
-    await lease.revalidate(); return { ...request, inputHash };
+    await lease.revalidate(); return { ...request, inputHash, expiresAt: original.definition.deadline };
   }
 }

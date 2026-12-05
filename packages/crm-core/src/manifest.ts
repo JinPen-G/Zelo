@@ -85,9 +85,10 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0052-customer-maintenance", file: "migrations/052-customer-maintenance.sql", sha256: "8feeafaf5aa93f73cdc61139030141d7f22fe268ba1420b1bad4558fa5fd69c2" },
   { id: "crm.w0053-maintenance-actions", file: "migrations/053-maintenance-actions.sql", sha256: "77fee80ad33303562198fbb806fbc2e3fff37c15b2d9c9ed2424a1896f37755b" },
   { id: "crm.w0054-maintenance-takeover", file: "migrations/054-maintenance-takeover.sql", sha256: "480ecd5b4d339506a746b55e44b2cea187e9906f378b1ffc25007a77271c1faf" },
-  { id: "crm.w0055-agent-goals", file: "migrations/055-agent-goals.sql", sha256: "78df4dcd710edbfd25e5b79b4833c864b023a3aaa814e56550a4e904dfd0e84e" }
+  { id: "crm.w0055-agent-goals", file: "migrations/055-agent-goals.sql", sha256: "78df4dcd710edbfd25e5b79b4833c864b023a3aaa814e56550a4e904dfd0e84e" },
+  { id: "crm.w0056-agent-research-tasks", file: "migrations/056-agent-research-tasks.sql", sha256: "90f32dbb3fca92977b6c5900c74145b6d699aed2b7e0aaa9be53e6784e51de91" }
 ];
-const modules = ["agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-mysql", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
+const modules = ["agent-task-contracts", "agent-task-native", "agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-mysql", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "ai", "ai-research-contracts", "ai-research-input", "ai-research-mysql", "ai-research-native", "ai-research-platform",
   "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-mysql", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
   "maintenance-actions", "maintenance-effect-mysql", "maintenance-action-observation",

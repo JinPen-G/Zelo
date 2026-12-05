@@ -487,11 +487,14 @@ export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw"
   const goals = await reader.$queryRaw<Array<Record<string, bigint | number>>>(sql`SELECT
     (SELECT COUNT(*) FROM crm_agent_goals ${where}) AS goals,
     (SELECT COUNT(*) FROM crm_agent_goal_versions ${where}) AS versions,
-    (SELECT COUNT(*) FROM crm_agent_goal_operations ${where}) AS receipts`);
+    (SELECT COUNT(*) FROM crm_agent_goal_operations ${where}) AS receipts,
+    (SELECT COUNT(*) FROM crm_agent_research_tasks ${where}) AS researchTasks`);
   if (goals.length !== 1 || Object.values(goals[0]).some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0))
     throw new Error("CRM Agent目标依赖读取不完整");
   if (Object.values(goals[0]).some(value => Number(value) > 0)) blockers.push({ kind: "history", code: "crm_agent_goal_retained",
     message: "存在原Agent目标、候选计划版本或收据，须保留当前获权读取及原结果实现" });
+  if (Number(goals[0].researchTasks) > 0) blockers.push({ kind: "unknown", code: "crm_agent_research_task_unobserved",
+    message: "存在原公共研究Task关联，当前移除观察未核原AI运行及结果，不能推定已排空或删除恢复入口" });
   const automated = await reader.$queryRaw<Array<{ total: bigint | number; unresolved: bigint | number }>>(sql`SELECT COUNT(*) AS total,
     COALESCE(SUM(e.dispatchedAt IS NOT NULL),0) AS unresolved FROM automation_executions e
     JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id

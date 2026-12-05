@@ -4,3 +4,5 @@ export * from "./ai-research-input";
 export * from "./ai-research-mysql";
 export * from "./ai-research-platform";
 export * from "./ai-research-native";
+export * from "./agent-task-contracts";
+export * from "./agent-task-native";

@@ -1,5 +1,6 @@
 /** 原公共Task创建、原键核对与CRM引用同事务；只有元数据，没有模型、Runner或业务执行。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { HttpException } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { PlatformCoreBusinessAudit } from "@rental-os/platform-core-host";
 import type { createPublicTenantTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
@@ -7,6 +8,7 @@ import { createPublicAiTaskPersistence, type AiTaskRepositoryOperation } from "@
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary, type AiTaskTransactionReference } from "@rental-os/ai-native-server/task-transactions";
 import { AiTaskRepositoryError } from "@rental-os/ai-native-server/task-errors";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { CrmError } from "./contracts";
 import type { CrmAgentGoalService } from "./agent-goal-service";
 import { CRM_AI_RESEARCH_SCENE } from "./ai-research-contracts";
 import { CrmAgentResearchTaskRequestSchema, CrmAgentResearchTaskLinkSchema, crmAgentResearchTaskCommand,
@@ -15,7 +17,7 @@ import { CrmAgentResearchTaskRequestSchema, CrmAgentResearchTaskLinkSchema, crmA
 type Tx = Prisma.TransactionClient;
 type BoundTenant = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>["bind"]>>;
 type Context = Awaited<ReturnType<BoundTenant["principalOn"]>>;
-type Database = Pick<PrismaClient, "$transaction" | "aiScope" | "aiTask" | "aiRun" | "aiTaskActionPolicy">;
+type Database = Pick<PrismaClient, "$transaction" | "aiScope" | "aiTask" | "aiRun" | "aiTaskActionPolicy" | "aiStep" | "aiTaskResultArtifact">;
 const denied = () => new AiTaskRepositoryError("AI_ACCESS_DENIED");
 const principal = (context: Context): CorePrincipal => {
   if (context.scope.kind !== "tenant" || context.actor.kind !== "user" || context.audience !== "operator" || !("access" in context)) throw denied();
@@ -29,8 +31,15 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
     throw new AiTaskRepositoryError("AI_RESOURCE_UNAVAILABLE");
   const { db, transactions, goals, audit } = input, clock = input.clock ?? (() => new Date());
   const now = () => { const value = clock(); if (!Number.isFinite(value.getTime())) throw denied(); return value; };
-  const sourceOn = (tx: Tx, context: Context, request: CrmAgentResearchTaskRequest, purpose: "business" | "original_receipt") =>
-    goals.researchTaskSourceOn(tx, principal(context), request, purpose);
+  const authorityError = (error: unknown): never => {
+    if (error instanceof CrmError && ["denied", "not_found", "revision_conflict", "state_conflict", "not_initialized"].includes(error.code)
+      || error instanceof HttpException && [401, 403].includes(error.getStatus())) throw denied();
+    throw error;
+  };
+  const sourceOn = async (tx: Tx, context: Context, request: CrmAgentResearchTaskRequest, purpose: "business" | "original_receipt") => {
+    try { return await goals.researchTaskSourceOn(tx, principal(context), request, purpose); }
+    catch (error) { return authorityError(error); }
+  };
   const parse = (sceneCode: string, inputRef: string) => { try { return parseCrmAgentResearchTaskReference(sceneCode, inputRef); } catch { throw denied(); } };
   const readLinkOn = async (tx: Tx, context: Context, request: CrmAgentResearchTaskRequest) => {
     const who = principal(context), command = crmAgentResearchTaskCommand(who.tenantId, who.subjectId, request);
@@ -82,12 +91,17 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
           const context = await authority.principalOn(transaction), proof = await sourceOn(transaction, context, request, purpose);
           await authority.principalOn(transaction); authority.assertCurrent(); return { context, proof };
         };
-        if (purpose === "original_receipt") return db.$transaction(work, { isolationLevel: "ReadCommitted", maxWait: 2500, timeout: 5000 });
-        const reference = { kind: "creation" as const, inputRef: "crm-goal:" + request.goalId + ":" + request.expectedRevision + ":" + request.expectedPlanVersion,
-          sceneCode: CRM_AI_RESEARCH_SCENE.code };
-        if (tx) return transactions.withHeldAiTaskTransaction(tx, reference, () => work(tx));
-        return transactions.withAiTaskTransactionAuthority(authority.transaction, () => db.$transaction(transaction =>
-          transactions.withAiTaskTransaction(transaction, reference, () => work(transaction)), { isolationLevel: "ReadCommitted", maxWait: 2500, timeout: 5000 }));
+        try {
+          if (purpose === "original_receipt") return await db.$transaction(work, { isolationLevel: "ReadCommitted", maxWait: 2500, timeout: 5000 });
+          const reference = { kind: "creation" as const, inputRef: "crm-goal:" + request.goalId + ":" + request.expectedRevision + ":" + request.expectedPlanVersion,
+            sceneCode: CRM_AI_RESEARCH_SCENE.code };
+          if (tx) return await transactions.withHeldAiTaskTransaction(tx, reference, () => work(tx));
+          return await transactions.withAiTaskTransactionAuthority(authority.transaction, () => db.$transaction(transaction =>
+            transactions.withAiTaskTransaction(transaction, reference, () => work(transaction)), { isolationLevel: "ReadCommitted", maxWait: 2500, timeout: 5000 }));
+        } catch (error) {
+          // 原边界先复验身份，再进入来源回调；已知撤权在外围映射，不能误报为存储未知。
+          return authorityError(error);
+        }
       };
       const creation = {
         async resolve(sceneCode: string, inputRef: string, tx?: Tx) {
@@ -106,9 +120,12 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
             const task = await tx.aiTask.findFirst({ where: { id: created.taskId, scopeId: created.scopeId, scopeKind: "TENANT", audience: "OPERATOR",
               ownerKind: "USER", ownerId: who.subjectId, sceneCode: command.sceneCode, sceneVersion: CRM_AI_RESEARCH_SCENE.version,
               inputRef: command.inputRef, inputRevision: request.expectedRevision, inputHash: proof.inputHash, creationKey: command.creationKey,
-              status: "QUEUED", revision: 1, scope: { is: { kind: "TENANT", tenantId: who.tenantId, workspaceId: null } } }, select: { id: true } });
+              status: "QUEUED", revision: 1, archivedAt: null, cancelRequestedAt: null, resultRef: null,
+              scope: { is: { kind: "TENANT", tenantId: who.tenantId, workspaceId: null } } }, select: { id: true } });
             const run = await tx.aiRun.findFirst({ where: { id: created.runId, scopeId: created.scopeId, taskId: created.taskId,
-              actorKind: "USER", actorId: who.subjectId, sequence: 1, revision: 1, status: "QUEUED", leaseOwnerId: null, leaseExpiresAt: null }, select: { id: true } });
+              actorKind: "USER", actorId: who.subjectId, sequence: 1, revision: 1, status: "QUEUED", fencingToken: "0",
+              leaseOwnerId: null, leaseExpiresAt: null, startedAt: null, endedAt: null, gatewayRouteRef: null, promptVersion: null,
+              inputReceiptId: null, resourceOriginRunId: null }, select: { id: true } });
             if (!task || !run) throw denied();
           };
           await verify();
@@ -116,9 +133,11 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
             input_ref,input_hash,scope_id,task_id,run_id,created_at) VALUES (${who.tenantId},${request.goalId},${request.expectedRevision},
             ${request.expectedPlanVersion},${who.subjectId},${command.creationKey},${command.inputRef},${proof.inputHash},
             ${created.scopeId},${created.taskId},${created.runId},${now()})` !== 1) throw denied();
-          // 只允许读取元数据，未登记claim、transition、工具步骤或模型权限，不能启动这个Task。
+          const expiresAt = proof.expiresAt ? new Date(proof.expiresAt) : null;
+          if (!expiresAt || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= now().getTime()) throw denied();
+          // 元数据政策绑定原目标期限；到期后仅独立原收据可读，不续期或登记执行权限。
           await tx.aiTaskActionPolicy.create({ data: { scopeId: created.scopeId, taskId: created.taskId, operation: "read_metadata", revision: 1,
-            requiredPermissions: ["crm:agent:read"], expiresAt: now() } });
+            requiredPermissions: ["crm:agent:read"], expiresAt } });
           await audit.recordCoreBusinessReceipt(tx, { tenantId: who.tenantId, userId: who.subjectId, coreId: "crm", targetType: "crm-agent-research-task",
             targetId: request.goalId, operationId: created.taskId, revision: request.expectedRevision, fingerprint: proof.inputHash, state: "metadata_created" });
           await observe(request, "business", tx); await verify();

@@ -20,6 +20,8 @@
 
 `0.14.0` 的 [CRM Agent目标](../../packages/crm-core/README.md#agent-目标与候选计划)包含本人列表、新建、详情、明确对象/发现画像/本人分群、允许来源字段、复核周期、联系与人工处理表单、原问题补充、研究计划草稿、版本翻页及最小范围修复入口。来源失效不回读旧正文，原问题与修订变化后不能沿旧问题提交。所有正文、列表、保存/确认、unknown原操作和导航复用底座正式适配及同一会话；数据不兼容或未装配真实范围观察时禁用新边界编辑。模型规划、知识、原Task等待和执行仍未接通，当前候选未安装。
 
+`0.15.0` 的 [原公共研究Task](../../packages/crm-core/README.md#原公共研究-task)是服务端选装的元数据生产/恢复，本片未新增执行页面或更新运行包。目标草稿与不可用状态继续消费底座正式接入，不把queued元数据展示为执行成功。
+
 `0.12.0` 的 [Agent 研究工具](../../packages/crm-core/README.md#crm-agent-受控研究工具)是服务端选装贡献，本片未新增 Agent 工作台、会话或 UI 规范，也不改变运行包。完整目标/计划/等待及人工控制页面仍随原 Agent 切片开发，继续消费底座正式组件与唯一会话。
 
 - [main.tsx](src/main.tsx)：注册 CRM 页面贡献，并创建唯一公共浏览器会话与后台应用。当前 Core 提供客户、企业联系人、联系偏好、共享、商机、活动、待办、线索、本人线索联系点、活动/附件/待办及转化预览、查重、CSV 批次与预览、配置页面；宿主不复制页面或业务实现。查重只提示当前获权的候选，本人客户详情可进入[客户合并](../../packages/crm-core/README.md#本人客户合并预览)，核对字段、引用与严格联系限制，再通过原确认动作提交。旧ID定位最终客户后重核当前权限，unknown继续核原操作号。原表格、表单与动作生命周期由底座提供；候选页面贡献不代表运行包已经更新。
@@ -66,7 +68,7 @@ npm run dev -w @rental-os/crm-admin
 
 完成服务端准备后，依次由 SaaS 管理者登记部署准入并开通租户 CRM，由租户管理者分配 CRM 成员和业务角色。首次绑定要求租户管理者本人也有 CRM 成员分配；日常维护要求 `crm:settings:manage`。未分配时菜单与直接地址均受公共会话目录限制，服务端对每个操作重新核权。未知结果保留原操作键，仅通过原收据核对。
 
-从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent页面及真实触达仍待后续实现；持续执行的实际选装和验证范围见[API宿主](../crm-api/README.md)。
+从 `/cores/crm/customers` 查看客户，从 `/cores/crm/opportunities` 查看商机，从 `/cores/crm/settings` 进入配置。本人客户详情还提供[客户综合时间线](../../packages/crm-core/README.md#客户综合时间线)。`/cores/crm/task-reminders` 展示当前获权的本人待办提醒。Agent目标草稿页已提供，完整执行视图与真实触达仍待后续实现；持续执行的实际选装和验证范围见[API宿主](../crm-api/README.md)。
 
 线索详情可进入活动、附件和待办；转化预览展示完整未完待办去向、原截止和提醒时间，并可逐条交接选定活动版本与附件。未选历史留在原线索，客户详情及时间线可进入[交接记录页](../../packages/crm-core/admin/lead-record-history.tsx)，当前权限由服务端独立核定。标无效、分配、恢复和退公海也逐项处理未完待办，转派须核定接收人的当前权限。转化后新的销售记录在目标对象处理，明确保留的原待办仍可完成或取消。实际页面入口与权限来自当前所选 Core 包，不以源码版本代替已安装版本。Core UI 直接遵循本仓[公共组件规范](../../packages/platform-admin/AGENTS.md)、[UI/token 接入](../../packages/platform-admin/src/core/README.md#ui-与-token-接入)与[后台职责边界](../../packages/core-contracts/README.md#后台接入的职责边界)，本包不另立 UI 规范。
 
