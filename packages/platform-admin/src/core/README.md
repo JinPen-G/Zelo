@@ -45,6 +45,8 @@ const App = createPlatformAdminApplication({ brandName: "Zelo", brand: "Zelo", s
 
 当前接入 Rental 消息中心和会员审核，以及 CRM 待办提醒。Rental 个人已读/归档沿原本人、租户、空间的浏览器状态，不称为跨设备持久通知；CRM 提醒使用其原持久已读接口，要求绑定数据至少 `0.1.18`，未启用提醒执行器的状态仍由原页说明。平台集成管理通知日志保持原管理权限，不能用其填补普通成员通知来源。
 
+使用公共评论构件的 Core 可登记 `BusinessMentionsPage`（从 `@rental-os/platform-admin/business-components` 导入），传入 `objectType`、已登记的 `listPage`／`detailPage`，详情参数默认 `itemId`，可用 `objectParam` 指定。该普通路由声明 `workEntry: { kind: "notifications" }` 后自动出现在“通知与审批”；列表的 `routes.mentions` 可指向同一页面。实际示例见[记录 Core](../../../example-records-core/admin/index.tsx)。页面使用同版服务的 `mention-page`：每页复验当前收件人、对象ACL和评论版本，支持过滤后空页继续，失败隐藏旧正文；只打开当前获权、同容器的登记详情。正文和游标不持久保存，没有外发或已读状态副本。缺分页参加者时明确不可用；旧列表未声明 `routes.mentions` 时保持原嵌入入口。
+
 ## 页面只声明当前操作
 
 下面是页面代码的最小形态。`openEditor`由业务打开自己的编辑器，不会在打开时创建记录。
