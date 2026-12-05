@@ -44,7 +44,8 @@ export const PLATFORM_OPENAPI_SCHEMAS = {
   "Platform.Health": object({ service: string, status: string, time: date }, ["service", "status", "time"]),
   "Platform.OpenApi": { type: "object", additionalProperties: true },
   "Platform.LoginRequest": object({ tenantCode: string, account: string, password }, ["tenantCode", "account", "password"]),
-  "Platform.RefreshSessionRequest": object({ refreshToken: { type: "string", writeOnly: true } }, ["refreshToken"]),
+  "Platform.RefreshSessionRequest": object({ refreshToken: { type: "string", writeOnly: true,
+    minLength: 64, maxLength: 64, pattern: "^[A-Za-z0-9_-]{64}$(?![\\s\\S])" } }, ["refreshToken"]),
   "Platform.ChangePasswordRequest": object({
     currentPassword: { ...password, description: "本人的当前密码，由原账号校验。" },
     newPassword: { ...password, minLength: 8,

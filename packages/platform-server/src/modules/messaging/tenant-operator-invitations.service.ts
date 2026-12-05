@@ -7,7 +7,7 @@ import { isPrismaKnownRequestError } from "../../prisma-runtime";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AcceptTenantOperatorInvitationRequest, AcceptTenantOperatorInvitationResult, CheckTenantOperatorEmailResult,
   InviteTenantOperatorRequest, TenantDispatchStatus, TenantOperatorInvitationPreview, TenantOperatorInvitationRow, TenantOperatorInvitationMailPreview } from "@rental-os/platform-contracts/tenant-messaging";
-import { hashPassword } from "../../common/password";
+import { hashPasswordAsync } from "../../common/password";
 import { getRequestIdentity, requireRequestTenantId } from "../../common/request-identity";
 import type { TenantIntegrationService } from "../integrations/tenant-integration.service";
 import type { TenantEmailRuntimeService } from "../integrations/tenant-email.runtime.service";
@@ -250,7 +250,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     if (!displayName || displayName.length > 100 || /[\r\n\0]/u.test(displayName)) throw new BadRequestException("请输入有效的姓名");
     if (password.length < Math.max(8, security.passwordPolicy.minLength) || password.length > 128 || !/[A-Za-z]/u.test(password) || !/\d/u.test(password) || !/[^A-Za-z0-9]/u.test(password))
       throw new BadRequestException(`密码至少 ${Math.max(8, security.passwordPolicy.minLength)} 位，须包含字母、数字和特殊字符`);
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPasswordAsync(password);
     try {
       const tenantCode = await this.prisma.$transaction(async tx => {
         const tenant = (await tx.$queryRaw<Array<{ code: string; status: string }>>(Prisma.sql`SELECT code, status FROM Tenant WHERE id = ${row.tenantId} FOR UPDATE`))[0];

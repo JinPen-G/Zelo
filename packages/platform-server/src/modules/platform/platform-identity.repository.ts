@@ -10,7 +10,7 @@ import {
   type SystemDataScope,
   type PlatformTenantSummary,
 } from "@rental-os/platform-contracts";
-import { hashPassword, verifyPassword } from "../../common/password";
+import { hashPasswordAsync, verifyPasswordAsync } from "../../common/password";
 import { getRequestIdentity, type RequestIdentity } from "../../common/request-identity";
 import { PlatformPrincipalAuthority } from "./platform-principal.authority";
 import type { PlatformAuthDataStore, PlatformAuthTransaction, StoredPlatformUser,
@@ -19,7 +19,7 @@ import type { PlatformAuthDataStore, PlatformAuthTransaction, StoredPlatformUser
 import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
 import { isFederatedAuthSession } from "./platform-auth-data-store";
 
-type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding">;
+type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding" | "tokenVersion">;
 type MysqlIdentityRow = {
   id: string; tenantId: string; account: string; displayName: string; phone: string | null;
   organizationId: string | null; organizationRowId: string | null; organizationName: string | null; organizationType: string | null;
@@ -81,12 +81,12 @@ export class PlatformIdentityRepository {
       where: { tenantId: tenant.id, account, isActive: true },
       include: this.userInclude(),
     });
-    if (!user || !verifyPassword(user.passwordHash, password)) return undefined;
+    if (!user || !await verifyPasswordAsync(user.passwordHash, password)) return undefined;
+    if (!Number.isSafeInteger(user.tokenVersion) || user.tokenVersion < 1) throw new UnauthorizedException("账号密码版本不可用");
     const needsTenantOnboarding = Boolean(
       user.needsTenantOnboarding && user.mustChangePassword && user.isPlatformAdmin && !user.isSaasAdmin,
     );
-    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    return { tenant: this.toTenantIdentity(tenant), user: this.toUserRow(user), needsTenantOnboarding };
+    return { tenant: this.toTenantIdentity(tenant), user: this.toUserRow(user), needsTenantOnboarding, passwordVersion: user.tokenVersion };
   }
 
   protected toTenantIdentity(tenant: StoredPlatformTenant): PlatformTenantSummary {
@@ -300,7 +300,22 @@ export class PlatformIdentityRepository {
     assertSameIdentity();
   }
 
-  /** 改密回执的版本须在会话创建事务的用户行锁内核对，防止重置后继续签发。 */
+  /** 定位不是授权。按原Tenant→User锁序复核当前状态，避免派生等待后复活停用账号。 */
+  private async lockAuthenticationUser(transaction: PlatformAuthTransaction, userId: string, expectedVersion?: number) {
+    const located = await transaction.$queryRaw<Array<{ tenantId: string }>>`SELECT tenantId FROM User WHERE id=${userId}`;
+    if (located.length !== 1) throw new UnauthorizedException("账号已不可用");
+    const tenantId = located[0].tenantId;
+    const tenants = await transaction.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
+    if (tenants.length !== 1 || tenants[0].status.toLowerCase() !== "active") throw new UnauthorizedException("账号或租户已停用");
+    const users = await transaction.$queryRaw<Array<{ isActive: unknown; isSaasAdmin: unknown; tokenVersion: number }>>`
+      SELECT isActive,isSaasAdmin,tokenVersion FROM User WHERE id=${userId} AND tenantId=${tenantId} FOR UPDATE`;
+    if (users.length !== 1 || !mysqlBoolean(users[0].isActive)) throw new UnauthorizedException("账号或租户已停用");
+    if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1
+      || users[0].tokenVersion !== expectedVersion)) throw new ConflictException("密码已变化，请重新登录");
+    return users[0];
+  }
+
+  /** 登录与改密的原密码版本须在会话创建事务核对；计算只在事务外完成。 */
   async createAuthSession(input: {
     id: string;
     userId: string;
@@ -310,15 +325,14 @@ export class PlatformIdentityRepository {
     audience?: "operator" | "staff";
   }, expectedVersion?: number, passwordMode: "login" | "recovery" = "login") {
     if (isFederatedAuthSession(input.id)) throw new UnauthorizedException("普通登录不能创建联邦会话");
-    if (expectedVersion === undefined && !this.sessionExtension && passwordMode === "login") return this.prisma.authSession.create({ data: input });
     return this.prisma.$transaction(async transaction => {
+      const user = await this.lockAuthenticationUser(transaction, input.userId, expectedVersion);
+      if (input.audience === "staff" && mysqlBoolean(user.isSaasAdmin)) throw new UnauthorizedException("该账号不能登录租户员工端");
+      if (!(input.expiresAt instanceof Date) || !Number.isFinite(input.expiresAt.getTime()) || input.expiresAt <= new Date())
+        throw new UnauthorizedException("待签发会话已过期");
       if (passwordMode === "recovery" && !this.sessionExtension) throw new ForbiddenException("联邦恢复入口尚未装配");
       if (this.sessionExtension) await this.sessionExtension.assertPassword(transaction, input.userId, input.audience ?? "operator", passwordMode);
-      if (expectedVersion !== undefined) {
-        const users = await transaction.$queryRaw<Array<{ tokenVersion: number }>>`
-          SELECT tokenVersion FROM User WHERE id = ${input.userId} FOR UPDATE`;
-        if (users.length !== 1 || users[0].tokenVersion !== expectedVersion) throw new ConflictException("密码已变化，请重新登录");
-      }
+      await transaction.user.update({ where: { id: input.userId }, data: { lastLoginAt: new Date() } });
       return transaction.authSession.create({ data: input });
     });
   }
@@ -361,18 +375,22 @@ export class PlatformIdentityRepository {
     if (isFederatedAuthSession(previousSessionId) !== isFederatedAuthSession(input.id))
       throw new UnauthorizedException("刷新不能改变原会话认证来源");
     return this.prisma.$transaction(async (tx) => {
+      const user = await this.lockAuthenticationUser(tx, input.userId);
+      if (input.audience === "staff" && mysqlBoolean(user.isSaasAdmin)) throw new UnauthorizedException("该账号不能登录租户员工端");
+      const previous = await tx.authSession.findFirst({ where: { id: previousSessionId, userId: input.userId,
+        revokedAt: null, expiresAt: { gt: new Date() } } });
+      if (!previous || (previous.audience ?? "operator") !== (input.audience ?? "operator")) return false;
       let next = input;
       let associate: ((session: PlatformAuthenticationSession) => Promise<void>) | undefined;
       if (this.sessionExtension) {
-        const previous = await tx.authSession.findFirst({ where: { id: previousSessionId, userId: input.userId,
-          revokedAt: null, expiresAt: { gt: new Date() } } });
-        if (!previous) return false;
         await this.sessionExtension.assertSession(tx, previous);
         const rotation = await this.sessionExtension.rotate(tx, previous, input);
         next = rotation.input; associate = rotation.associate;
       }
+      if (!(next.expiresAt instanceof Date) || !Number.isFinite(next.expiresAt.getTime()) || next.expiresAt <= new Date())
+        throw new UnauthorizedException("待轮换会话已过期");
       const revoked = await tx.authSession.updateMany({
-        where: { id: previousSessionId, revokedAt: null, expiresAt: { gt: new Date() } },
+        where: { id: previousSessionId, userId: input.userId, revokedAt: null, expiresAt: { gt: new Date() } },
         data: { revokedAt: new Date() },
       });
       if (revoked.count !== 1) return false;
@@ -458,16 +476,19 @@ export class PlatformIdentityRepository {
 
   async changeUserPassword(userId: string, currentPassword: string, nextPassword: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !verifyPassword(user.passwordHash, currentPassword)) {
+    if (!user || !await verifyPasswordAsync(user.passwordHash, currentPassword)) {
       throw new BadRequestException("当前密码不正确");
     }
-    if (!Number.isSafeInteger(user.tokenVersion)) throw new ConflictException("密码版本不可用，请重新登录");
+    if (!Number.isSafeInteger(user.tokenVersion) || user.tokenVersion < 1 || user.tokenVersion >= Number.MAX_SAFE_INTEGER)
+      throw new ConflictException("密码版本不可用，请重新登录");
+    const passwordHash = await hashPasswordAsync(nextPassword);
     return this.prisma.$transaction(async transaction => {
+      await this.lockAuthenticationUser(transaction, userId, user.tokenVersion);
       // 旧密码在事务外校验，写入仍须匹配该次哈希和版本，防止并发旧校验覆盖。
       const changed = await transaction.user.updateMany({
         where: { id: userId, passwordHash: user.passwordHash, tokenVersion: user.tokenVersion },
         data: {
-          passwordHash: hashPassword(nextPassword),
+          passwordHash,
           mustChangePassword: false,
           needsTenantOnboarding: false,
           passwordChangedAt: new Date(),
