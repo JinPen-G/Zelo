@@ -1,7 +1,7 @@
 /** 联邦参加者只在原Auth事务内消费票据和关联会话；绝对期限不因refresh重置。
  * 平台停用/解绑沿原auth_sessions撤销；外部IdP无通知时只承诺到绝对期限重新认证。 */
 import { UnauthorizedException, ForbiddenException } from "@nestjs/common";
-import { hashOpaqueToken } from "../../common/password";
+import { hashOpaqueToken, hashOpaqueTokenAsync } from "../../common/password";
 import type { PlatformAuthSessionExtension, PlatformAuthTransaction, PlatformFederatedSessionGrant } from "../platform/platform-auth-data-store";
 import { isFederatedAuthSession } from "../platform/platform-auth-data-store";
 import type { AuthAudience, NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
@@ -35,10 +35,24 @@ export class FederationSessionAuthority implements PlatformAuthSessionExtension 
     }
   }
 
+  async prepareTicket(ticket: string) {
+    if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("联邦登录票据无效");
+    const hash = await hashOpaqueTokenAsync(ticket);
+    let used = false;
+    return (input: PlatformAuthTransaction) => {
+      if (used) throw new UnauthorizedException("联邦票据计算已使用");
+      used = true;
+      return this.consumeTicketHash(input, hash);
+    };
+  }
+  /** 兼容旧自定义宿主；标准仓储使用prepareTicket，不在持锁期间排队或派生。 */
   async consumeTicket(input: PlatformAuthTransaction, ticket: string): Promise<PlatformFederatedSessionGrant> {
     const tx = federationTransaction(input);
     if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("联邦登录票据无效");
-    const hash = hashOpaqueToken(ticket);
+    return this.consumeTicketHash(tx, hashOpaqueToken(ticket));
+  }
+  private async consumeTicketHash(input: PlatformAuthTransaction, hash: string): Promise<PlatformFederatedSessionGrant> {
+    const tx = federationTransaction(input);
     // 先只定位tenant；所有消费在该租户原锁后复读，不能把这次定位当授权。
     const lookup = await tx.$queryRaw<Array<{ tenantId: string; id: string }>>`SELECT tenantId,id FROM federation_flows WHERE ticketHash=${hash}`;
     if (lookup.length !== 1) throw new UnauthorizedException("联邦登录票据无效");

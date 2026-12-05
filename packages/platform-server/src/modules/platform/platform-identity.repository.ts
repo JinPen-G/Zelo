@@ -339,8 +339,16 @@ export class PlatformIdentityRepository {
     const extension = this.sessionExtension;
     if (!extension || !isFederatedAuthSession(input.id) || input.audience !== "operator" || input.currentWorkspaceId != null)
       throw new ForbiddenException("当前宿主未装配租户成员联邦登录");
+    if (!(input.expiresAt instanceof Date) || !Number.isFinite(input.expiresAt.getTime()) || input.expiresAt <= new Date())
+      throw new UnauthorizedException("待签发联邦会话已过期");
+    if (extension.prepareTicket !== undefined && typeof extension.prepareTicket !== "function")
+      throw new ForbiddenException("联邦票据参加者不可用");
+    const consume = extension.prepareTicket
+      ? await extension.prepareTicket(ticket)
+      : (tx: PlatformAuthTransaction) => extension.consumeTicket(tx, ticket);
+    if (typeof consume !== "function") throw new ForbiddenException("联邦票据参加者不可用");
     return this.prisma.$transaction(async tx => {
-      const grant = await extension.consumeTicket(tx, ticket);
+      const grant = await consume(tx);
       const user = await this.findUserByIdInMysqlTransaction(grant.userId, tx);
       if (!user || user.tenantId !== grant.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword)
         throw new UnauthorizedException("联邦绑定的租户成员已不可用");
@@ -349,7 +357,7 @@ export class PlatformIdentityRepository {
       if (tenants.length !== 1 || String(tenants[0].status).toLowerCase() !== "active")
         throw new UnauthorizedException("联邦绑定租户已不可用");
       const expiresAt = new Date(Math.min(input.expiresAt.getTime(), grant.expiresAt.getTime()));
-      if (expiresAt <= new Date()) throw new UnauthorizedException("联邦认证已到期");
+      if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= new Date()) throw new UnauthorizedException("联邦认证已到期");
       const session = await tx.authSession.create({ data: { ...input, userId: grant.userId, expiresAt } });
       await extension.associate(tx, grant, session);
       await extension.assertSession(tx, session);
