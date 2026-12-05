@@ -120,6 +120,8 @@ IMAP 使用 `EXAMINE` 和 `BODY.PEEK`。超过 1 MB 的邮件只读取最多 64 
 
 测试区分 `configuration` 和 `live`。占用、探针和结果均关联原配置内容与修订，迟到结果继续拒绝。短信探针查询模板，存储探针 HEAD 随机对象，支付探针由原宿主读取供应商接口。新业务默认要求当前配置通过 live 测试，原事实恢复可沿原调用使用 `requireLiveTest: false`，并保留业务权限和配置关联。
 
+配置缺项、配置校验失败及探针成功／失败都须通过同一原结果CAS后才能返回相应结论。CAS不匹配返回`ok:false`和“未采用旧测试结果”，不把旧缺项或供应商错误当成当前配置故障。探针结果只记录一次；落账异常返回503“无法确认连接检查结果”，保留原检查占用，不再次写入失败结论或重跑探针。调用方沿原目录读取`lastTestStatus/lastTestMode/lastTestAt/lastTestError`核对；`not_tested/live`只表示尚无已确认结果，不证明探针失败或尚未执行。此修复沿原响应字段、30秒占用及配置修订，不新增测试账。
+
 测试账通过窄存储的 `updateTestConfiguration` 核对租户、配置 ID、修订时间、启用与默认标志、设置、凭据密文和秘密字段。`integrationTestWhere` 将 JSON `null` 映射为当前宿主生成客户端的 `Prisma.JsonNull`，其余条件按原值传递。[公共数据库](../../../../../apps/platform-api/src/database.ts)与[Rental 兼容入口](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/tenant-integration.service.ts)分别使用自身客户端，空对象与空数组仍按原值比较。
 
 凭据使用原 `INTEGRATION_ENCRYPTION_KEY`、密钥 ID／历史环及稳定指纹设置。公共宿主只消费进程配置，密钥由部署人员维护。历史信封、存储前缀和 nonce 前缀沿原格式。
