@@ -25,6 +25,7 @@ export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransact
   const rows = await database.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT
     (SELECT COUNT(*) FROM multimodal_enterprises ${scope}) +
     (SELECT COUNT(*) FROM multimodal_transport_records ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_safety_records ${scope}) +
     (SELECT COUNT(*) FROM multimodal_charge_definitions ${scope}) +
     (SELECT COUNT(*) FROM multimodal_tax_profiles ${scope}) +
     (SELECT COUNT(*) FROM multimodal_pricing_rules ${scope}) +

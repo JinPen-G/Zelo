@@ -7,6 +7,7 @@ import type { EnterpriseAccess, MultimodalAccess, MultimodalExecution, Multimoda
 import { MysqlBillingRepository } from "./billing/mysql";
 import { decodeBillingResult } from "./billing/receipts";
 import { decodeTransportReceipt, MysqlTransportResourcesRepository } from "./transport-resources/mysql";
+import { decodeSafetyReceipt, MysqlResourceSafetyRepository } from "./resource-safety/mysql";
 
 export interface MultimodalSqlTransaction {
   $queryRaw<T>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T>;
@@ -28,11 +29,13 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly directory: MysqlDirectoryRepository;
   readonly billing: MysqlBillingRepository;
   readonly transportResources: MysqlTransportResourcesRepository;
+  readonly resourceSafety: MysqlResourceSafetyRepository;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
     private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean) {
     this.directory = new MysqlDirectoryRepository(tx, tenantId, writable);
     this.billing = new MysqlBillingRepository(tx, tenantId, writable);
     this.transportResources = new MysqlTransportResourcesRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.resourceSafety = new MysqlResourceSafetyRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
   }
   private write() { if (!this.writable) throw new MultimodalError("denied", "只读事务不能办理业务"); }
   private own(value: Enterprise) { if (value.tenantId !== this.tenantId) throw new MultimodalError("denied", "对象不属于当前租户"); }
@@ -113,15 +116,20 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && "record" in receipt) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && ("record" in receipt || "safety" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown }>>`
       SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
-      account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult FROM multimodal_operations
+      account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
     if (!rows[0]) return;
+    if (rows[0].resourceSafetyResult !== null) {
+      if ([rows[0].transportResult, rows[0].billingResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))
+        throw new Error("原操作包含冲突的业务结果类型");
+      return decodeSafetyReceipt(this.tenantId, operationId, rows[0]);
+    }
     if (rows[0].transportResult !== null) {
       if ([rows[0].billingResult, rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult].some(value => value !== null))
         throw new Error("原操作包含冲突的业务结果类型");

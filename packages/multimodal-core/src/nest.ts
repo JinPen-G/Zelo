@@ -7,6 +7,7 @@ import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
 import { createTransportHttpHandlers } from "./transport-resources/http";
+import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
 export interface MultimodalHttpApplication { service: MultimodalService; principals: { current(): CorePrincipal } }
 const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
 @Controller("cores/multimodal")
@@ -86,6 +87,23 @@ export class MultimodalController {
   transportDecideEnterprise(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.transport.transportDecideEnterprise(who, params, body)); }
   @Post(HTTP.transportReview.path) @HttpCode(200)
   transportReview(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.transport.transportReview(who, params, body)); }
+  private get safety() { return createResourceSafetyHttpHandlers(this.service.resourceSafety); }
+  @Get(HTTP.safetyPage.path) @Header("Cache-Control", "no-store")
+  safetyPage(@Query() query: unknown) { return this.invoke(who => this.safety.safetyPage(who, query)); }
+  @Get(HTTP.safetyGet.path) @Header("Cache-Control", "no-store")
+  safetyGet(@Param() params: unknown) { return this.invoke(who => this.safety.safetyGet(who, params)); }
+  @Get(HTTP.safetyHistory.path) @Header("Cache-Control", "no-store")
+  safetyHistory(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.safety.safetyHistory(who, params, query)); }
+  @Post(HTTP.safetySave.path) @HttpCode(200)
+  safetySave(@Body() body: unknown) { return this.invoke(who => this.safety.safetySave(who, body)); }
+  @Post(HTTP.safetyDecide.path) @HttpCode(200)
+  safetyDecide(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.safety.safetyDecide(who, params, body)); }
+  @Post(HTTP.safetyReview.path) @HttpCode(200)
+  safetyReview(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.safety.safetyReview(who, params, body)); }
+  @Post(HTTP.safetyReadiness.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  safetyReadiness(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.safety.safetyReadiness(who, params, body)); }
+  @Get(HTTP.safetyImpacts.path) @Header("Cache-Control", "no-store")
+  safetyImpacts(@Param() params: unknown) { return this.invoke(who => this.safety.safetyImpacts(who, params)); }
   private paging(query: Record<string, unknown>) {
     const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
     return { ...query, ...(query.offset !== undefined ? { offset: number(query.offset) } : {}),

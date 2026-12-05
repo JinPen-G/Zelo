@@ -25,7 +25,9 @@
 
 一次写入保存稳定操作号、请求摘要、对象修订、不可变原收据及平台审计。同号同内容返回原结果，同号不同内容冲突。网络失败保持未知，只核原收据；没有收据不证明未执行。停用企业不删除成员、历史或原责任。
 
-统一原操作查询要求`operations:read`，随后核本人、当前领域读取权限及原对象范围。配置新版本角色时须显式包含这项恢复权限；已有角色不自动获权。公共运输收据没有企业快照，统一入口在企业解析前按结果类型分派；企业及计费收据仍要求真实企业。运输、企业与计费动作共用唯一操作号空间，同号跨业务冲突。政府公共维护／审核要求完整数据范围和各自权限，不取得企业经营权。
+统一原操作查询要求`operations:read`，随后核本人、当前领域读取权限及原对象范围。配置新版本角色时须显式包含这项恢复权限；已有角色不自动获权。公共运输与安全收据没有企业快照，统一入口在企业解析前按结果类型分派；企业及计费收据仍要求真实企业。各业务动作共用唯一操作号空间，同号跨业务冲突。政府公共维护／审核要求完整数据范围和各自权限，不取得企业经营权。
+
+[资源安全维护](src/resource-safety/README.md)提供检查标准、场站设备、检查计划、实际检查、缺陷维修及复核、不可用限制、司机工作、培训与规则。通过同一原事务装配仓储和当前权限，确认事实追加不可变版本及原操作收据；公共场站不伪造企业。后台[安全维护入口](admin/resource-safety/index.tsx)使用公共列表、表单、详情和原操作恢复。安全检查只提供当前依据，正式运输占用还须在原调度事务复核；运单影响接点尚未集成时返回`not_connected`，不把无结果显示成没有在途任务。007迁移已纳入标准链，实际运行与跨模块验收仍须分别完成。
 
 收费项与科目、税务、规则版本沿企业管理员／财务岗位办理。试算只读取已发布版本，由[十进制定点计算](src/billing/calculation.ts)确定数量、金额和税额；未取得必要事实时金额为空并返回原因，不填零，也不自动生成实际应收应付。后台通过[公共页面贡献](admin/billing/index.tsx)与[运输资源贡献](admin/transport-resources/index.tsx)调用同一服务；这些API没有被自动发布为Agent工具。
 
@@ -41,7 +43,7 @@
 
 ## 数据和标准包
 
-[初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)及[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。数据版本为 `0.1.5`；追加三张运输表、三张计费表及唯一操作表的领域结果列，006将运输表的租户标识对齐公共191位不透明ID，不改前序SQL原文。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费和原操作历史同样参与移除阻断。
+[初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)、[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)及[安全维护迁移](migrations/007-resource-safety.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。数据版本为 `0.1.6`；包含三张运输表、三张计费表、三张安全版本／引用表及唯一操作表的领域结果列，006将运输表的租户标识对齐公共191位不透明ID，007扩展公共安全结果约束，不改前序SQL原文。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费、安全和原操作历史同样参与移除阻断。
 
 Node 22.12～24、底座 `0.3.x`、Core 协议 `0.1.1` 是本候选声明范围；npm 工作区包元数据版本与协议版本不同。编译使用工作区锁定依赖，不复制其他树生成物。
 

@@ -17,6 +17,8 @@ import { TRANSPORT_PERMISSIONS } from "./transport-resources/contracts";
 import { transportAuditProjection } from "./transport-resources/ports";
 import { BILLING_PERMISSIONS } from "./billing/contracts";
 import { billingAuditProjection } from "./billing/receipts";
+import { RESOURCE_SAFETY_PERMISSIONS } from "./resource-safety/contracts";
+import { safetyAuditProjection } from "./resource-safety/ports";
 
 const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
   "accounts:read", "accounts:manage", "customer-members:read", "customer-members:manage"];
@@ -42,10 +44,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
-        const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:");
+        const transport = request.permission.startsWith("transport"), billing = request.permission.startsWith("billing:"), safety = request.permission.startsWith("resource-safety:");
         if (!permitted(user, request.permission)
           || transport && !permitted(user, "transport:read") || billing && !permitted(user, "billing:read")
-          || !transport && !billing && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
+          || safety && !permitted(user, "resource-safety:read")
+          || !transport && !billing && !safety && request.permission !== "operations:read" && !permitted(user, "enterprise:read"))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -87,11 +90,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),
         transportPermissions: TRANSPORT_PERMISSIONS.filter(permission => permitted(user, permission)),
         billingPermissions: BILLING_PERMISSIONS.filter(permission => permitted(user, permission)),
+        resourceSafetyPermissions: RESOURCE_SAFETY_PERMISSIONS.filter(permission => permitted(user, permission)),
         enterpriseRead: permitted(user, "enterprise:read"),
         membersRead: permitted(user, "members:read"),
         authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
     },
     audit: (tx, receipt) => {
+      if ("safety" in receipt) return input.audit.recordCoreBusinessReceipt(tx, safetyAuditProjection(receipt));
       if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
       const billing = billingAuditProjection(receipt);
       if (billing) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,

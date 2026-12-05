@@ -8,9 +8,11 @@ export const MULTIMODAL_MIGRATIONS = [MULTIMODAL_MIGRATION, { id: "multimodal.me
   { id: "multimodal.w0003-directory", file: "migrations/003-directory.sql", sha256: "1b59f0366748f4abc9e387b6c61975098893f4eca9554c5b0ab7574f5ccb8c27" },
   { id: "multimodal.w0004-transport-resources", file: "migrations/004-transport-resources.sql", sha256: "0ac0aad0eaefbeae7a570bce5a746b5fad2b1741d01a6541e55983513eb3d565" },
   { id: "multimodal.w0005-billing", file: "migrations/005-billing.sql", sha256: "3b7ee1188985b87b85a61184ee7e4e8cb03ec012ac2d3e245232b3a01e122667" },
-  { id: "multimodal.w0006-platform-identifiers", file: "migrations/006-transport-platform-identifiers.sql", sha256: "3b9f5b759b34eb4bc2c6ea32cae533bbed5755b6110aae4cfe39284ea163edfb" }] as const;
+  { id: "multimodal.w0006-platform-identifiers", file: "migrations/006-transport-platform-identifiers.sql", sha256: "3b9f5b759b34eb4bc2c6ea32cae533bbed5755b6110aae4cfe39284ea163edfb" },
+  { id: "multimodal.w0007-resource-safety", file: "migrations/007-resource-safety.sql", sha256: "439dc12a1fbb06a16717a1cc4bea41edc5d35b32dac78c18d42783288bafdfd9" }] as const;
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
 const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
+const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules"].map(name => `resource-safety/${name}`);
 export function createMultimodalManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({ manifestVersion: 1, id: MULTIMODAL_CORE_ID, version: MULTIMODAL_CORE_VERSION,
     name: "多式联运", description: "市级多式联运平台的企业入驻、运输与财务业务Core", author: "Zelo contributors", source, license: "MIT",
@@ -35,6 +37,9 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       { resource: "billing", action: "manage", name: "维护本企业收费项与规则草稿" },
       { resource: "billing", action: "publish", name: "发布本企业计费与税务版本" },
       { resource: "billing", action: "calculate", name: "按发布版本试算销售及采购费用" },
+      { resource: "resource-safety", action: "read", name: "读取获权检查维护及当前安全依据" },
+      { resource: "resource-safety", action: "manage", name: "办理本企业或获权公共安全维护" },
+      { resource: "resource-safety", action: "review", name: "复核真实检查维修结果及安全限制" },
       { resource: "onboarding", action: "review", name: "政府审核企业资料" },
       { resource: "onboarding", action: "activate", name: "政府开通企业成员关系" },
       { resource: "onboarding", action: "suspend", name: "政府停用或恢复企业新增业务" },
@@ -44,7 +49,8 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
     assets: ["package.json", "admin/operations.ts", "admin/members.tsx", "admin/directory.tsx", "admin/directory-form.tsx", "admin/directory-shared.tsx",
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/transport-resources/${name}.tsx`), "admin/transport-resources/operation.ts",
       ...["index", "editor", "decision", "preview", "shared"].map(name => `admin/billing/${name}.tsx`),
-      ...[...transportModules, ...billingModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/resource-safety/${name}.tsx`),
+      ...[...transportModules, ...billingModules, ...safetyModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
       ...["index", "contracts", "directory-contracts", "directory", "directory-mysql", "directory-http", "service", "mysql", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
       .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])]
   });
