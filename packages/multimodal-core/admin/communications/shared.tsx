@@ -8,6 +8,7 @@ export const topicLabels = { quotation: "报价", orders: "需求与接单", dep
 export const supportCategories = { consultation: "咨询", complaint: "投诉", suggestion: "建议" };
 export const supportStates = { open: "待处理", processing: "处理中", awaiting_customer: "待客户答复", resolved: "已处理，待确认", closed: "已关闭" };
 export const actionLabels = { reply: "追加答复", assign: "转交责任", resolve: "登记处理结果", follow_up: "登记电话回访", close: "确认关闭", reopen: "重新开启",
+  accept_assignment: "确认接手", reject_assignment: "拒接并说明原因",
   approve_suggestion: "采纳建议", revoke_suggestion: "撤销采纳" };
 export const at = (value: string | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }) : "未记录";
 export function useCommunicationOperation(id?: string) {

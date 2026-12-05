@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { ChangeMessages, CommunicationEvent, CommunicationReceipt, CreateSupportCase, Message, MessageQuery, MessageSubscription, SaveMessageSubscription,
-  SupportAction, SupportCase, SupportEntry, SupportQuery, type CommunicationPermission } from "./contracts";
+  SupportAction, SupportCase, SupportClosure, SupportEntry, SupportQuery, type CommunicationPermission } from "./contracts";
 import { communicationEvents, communicationEventType } from "./events";
 import type { CommunicationAccess, CommunicationContext, CommunicationExecution, CommunicationSources, CommunicationStore, InboxRecord, StoredCommunicationReceipt } from "./ports";
 const denied = (message = "当前身份无权办理该消息或客服事项"): never => { throw new MultimodalError("denied", message); };
@@ -39,6 +39,19 @@ export class MultimodalCommunicationService {
     if (write && !["active", "suspended"].includes(value!.state)) conflict("责任企业尚未开通");
     return value!;
   }
+  /** 待接手只给目标方查看共享材料和确认权，不能借此办理原责任企业的业务。 */
+  async assertAssignmentTargetIn(context: CommunicationContext, value: SupportCase) {
+    const target = value.pendingAssignment;
+    if (value.tenantId !== context.access.tenantId || !target || context.principal.audience !== "operator" || context.access.supervisionRead
+      || target.assignedUserId && target.assignedUserId !== context.access.userId) denied();
+    this.require(context, "support:read"); this.require(context, "support:manage");
+    if (target!.enterpriseId) {
+      const enterprise = await this.enterprise(context, target!.enterpriseId, true);
+      if (enterprise.state !== "active") denied("待接手企业当前不可受理新责任");
+    } else if (context.access.dataScope !== "all" || !context.access.communicationPermissions.includes("support:assign")) denied();
+    if (!this.sources.assignee) conflict("原受权客服人员核验接点尚未装配");
+    await this.sources.assignee!(context, target!.enterpriseId, context.access.userId);
+  }
   async assertSupport(context: CommunicationContext, value: SupportCase, write = false) {
     this.require(context, "support:read");
     if (value.tenantId !== context.access.tenantId) denied();
@@ -60,8 +73,13 @@ export class MultimodalCommunicationService {
     // 公共运营只因明确的转交权限取得跨责任方读取；企业答复仍须原企业关系。
     if (!write && context.access.dataScope === "all" && context.access.communicationPermissions.includes("support:assign")) return "staff" as const;
     if (!write && context.access.supervisionRead && context.access.dataScope === "all") return "supervisor" as const;
-    if (value.enterpriseId) await this.enterprise(context, value.enterpriseId, write);
-    else if (context.access.dataScope !== "all" || !context.access.communicationPermissions.includes("support:assign")) denied();
+    try {
+      if (value.enterpriseId) await this.enterprise(context, value.enterpriseId, write);
+      else if (context.access.dataScope !== "all" || !context.access.communicationPermissions.includes("support:assign")) denied();
+    } catch (error) {
+      if (write || !value.pendingAssignment || !(error instanceof MultimodalError) || error.code !== "denied") throw error;
+      await this.assertAssignmentTargetIn(context, value); return "handoff" as const;
+    }
     if (write) this.require(context, "support:manage");
     return "staff" as const;
   }
@@ -92,6 +110,12 @@ export class MultimodalCommunicationService {
     if (receipt.tenantId !== context.access.tenantId || receipt.actorId !== context.access.userId || receipt.communications.actorAudience !== this.audience(context)) denied();
     if (receipt.communications.kind === "support") {
       const value = await context.store.communications.support(receipt.communications.id); if (!value) denied();
+      const original = await context.store.communications.supportVersion(receipt.communications.id, receipt.communications.revision);
+      if (!original || original.tenantId !== receipt.tenantId || original.enterpriseId !== receipt.enterpriseId) denied();
+      if (receipt.communications.action === "reject_assignment") {
+        const before = await context.store.communications.supportVersion(receipt.communications.id, receipt.communications.revision - 1);
+        if (!before) denied(); await this.assertAssignmentTargetIn(context, before!); return;
+      }
       await this.assertSupport(context, value!);
     } else {
       this.require(context, "messages:read");
@@ -195,11 +219,43 @@ export class MultimodalCommunicationService {
     return this.read(principal, "support:read", async context => {
       const value = await context.store.communications.support(id); if (!value) throw new MultimodalError("not_found", "客服工单不存在或不可见");
       const role = await this.assertSupport(context, value), entries = await context.store.communications.entries(id);
-      return { value, entries: entries.filter(entry => role !== "requester" || entry.visibility === "shared"),
+      const visible: SupportEntry[] = [];
+      for (const entry of entries) {
+        if (entry.visibility === "shared") { visible.push(entry); continue; }
+        if (role === "requester" || role === "handoff") continue;
+        // 内部意见留在发表时的责任范围；交给另一企业不会顺带释放旧企业内部材料。
+        const enterpriseId = entry.responsibilityEnterpriseId !== undefined ? entry.responsibilityEnterpriseId
+          : (await context.store.communications.supportVersion(id, entry.revision))?.enterpriseId;
+        if (enterpriseId === undefined) continue;
+        try {
+          if (enterpriseId) await this.enterprise(context, enterpriseId, false);
+          else if (context.access.dataScope !== "all" || !context.access.communicationPermissions.includes("support:assign")) continue;
+          visible.push(entry);
+        } catch (error) { if (!(error instanceof MultimodalError) || error.code !== "denied") throw error; }
+      }
+      let assignmentDecisionAllowed = false;
+      if (value.pendingAssignment && role !== "requester") {
+        try { await this.assertAssignmentTargetIn(context, value); assignmentDecisionAllowed = true; }
+        catch (error) { if (!(error instanceof MultimodalError) || !["denied", "state_conflict"].includes(error.code)) throw error; }
+      }
+      return { value, entries: visible, access: role, assignmentDecisionAllowed, closure: await this.closureIn(context, value, entries),
         followUpStatus: supportFollowUpStatus(value, entries),
         overdue: Boolean(value.dueAt && !["resolved", "closed"].includes(value.state) && Date.parse(value.dueAt) < this.clock().getTime()),
         attachmentsStatus: this.sources.attachments ? "available" as const : "not_connected" as const };
     });
+  }
+  async closureIn(context: CommunicationContext, value: SupportCase, entries: readonly SupportEntry[]): Promise<SupportClosure> {
+    const reasons: SupportClosure["reasons"] = [];
+    if (value.state !== "resolved" || !value.resolution) reasons.push("resolution_required");
+    if (value.pendingAssignment) reasons.push("assignment_pending");
+    if (supportFollowUpStatus(value, entries) === "pending") reasons.push("follow_up_pending");
+    if (value.source) {
+      const facts = this.sources.closure && await this.sources.closure(context, value);
+      if (!facts?.complete) reasons.push("business_unavailable");
+      if (facts?.disputed) reasons.push("business_dispute");
+      if (facts?.refundPending) reasons.push("refund_pending");
+    }
+    return SupportClosure.parse({ status: reasons.includes("business_unavailable") ? "unavailable" : reasons.length ? "blocked" : "ready", reasons });
   }
   createSupport(principal: CorePrincipal, input: unknown) {
     const parsed = CreateSupportCase.parse(input);
@@ -245,8 +301,10 @@ export class MultimodalCommunicationService {
     this.require(context, requested);
     const previous = await context.store.communications.support(id); if (!previous) throw new MultimodalError("not_found", "客服工单不存在或不可见");
     const assigning = parsed.action === "assign";
+    const deciding = parsed.action === "accept_assignment" || parsed.action === "reject_assignment";
     if (assigning && (context.principal.audience !== "operator" || context.access.dataScope !== "all")) denied();
-    const role = await this.assertSupport(context, previous, !assigning); expected(previous.revision, parsed.expectedRevision);
+    if (deciding) await this.assertAssignmentTargetIn(context, previous);
+    const role = deciding ? "handoff" : await this.assertSupport(context, previous, !assigning); expected(previous.revision, parsed.expectedRevision);
     const own = role === "requester";
     if (requesterAction && !own) denied("该入口仅办理本人发起的工单");
     if (own && !["reply", "close", "reopen"].includes(parsed.action) || context.principal.audience === "client" && parsed.visibility !== "shared") denied();
@@ -268,27 +326,40 @@ export class MultimodalCommunicationService {
         if (!this.sources.assignee) conflict("原受权客服人员核验接点尚未装配");
         await this.sources.assignee!(context, parsed.enterpriseId!, parsed.assignedUserId);
       }
-      value = { ...value, enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId!, dueAt: parsed.dueAt!, state: "processing" };
+      if (parsed.dueAt && Date.parse(parsed.dueAt) <= Date.parse(now)) conflict("转交响应期限须晚于当前时间");
+      value = { ...value, pendingAssignment: { enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId!, dueAt: parsed.dueAt!,
+        requestedBy: context.access.userId, requestedAt: now }, state: "processing", resolution: null };
       kind = "assignment"; type = "support_assigned";
-    } else if (parsed.action === "resolve") { value = { ...value, state: "resolved", resolution: parsed.text }; kind = "resolution"; type = "support_resolved"; }
+    } else if (deciding) {
+      const target = previous.pendingAssignment!;
+      if (parsed.action === "accept_assignment") {
+        value = { ...value, enterpriseId: target.enterpriseId, assignedUserId: context.access.userId, dueAt: target.dueAt };
+        kind = "assignment_accepted"; type = "support_assignment_accepted";
+      } else { kind = "assignment_rejected"; type = "support_assignment_rejected"; }
+      value = { ...value, pendingAssignment: null, state: "processing", resolution: null };
+    } else if (parsed.action === "resolve") {
+      if (previous.pendingAssignment) conflict("转交尚未确认接手，原责任方须继续协调");
+      value = { ...value, state: "resolved", resolution: parsed.text }; kind = "resolution"; type = "support_resolved";
+    }
     else if (parsed.action === "follow_up") {
       if (!parsed.occurredAt || !parsed.phoneOutcome || parsed.visibility !== "shared") conflict("电话回访须填写实际时间、接通结果及可回读依据");
       kind = "follow_up"; type = "support_followed_up";
     } else if (parsed.action === "close") {
-      if (previous.state !== "resolved") conflict("先登记处理结果，再确认关闭");
-      if (supportFollowUpStatus(previous, await context.store.communications.entries(id)) === "pending") conflict("电话回访尚待跟进，核实接通结果后才能关闭");
+      const closure = await this.closureIn(context, previous, await context.store.communications.entries(id));
+      if (closure.status !== "ready") conflict("处理结果、接手、回访或关联争议退款尚未核清，不能关闭工单");
       value.state = "closed"; kind = "closure"; type = "support_closed";
-    } else if (parsed.action === "reopen") { if (!["resolved", "closed"].includes(previous.state)) conflict("当前工单仍在办理"); value.state = "processing"; kind = "reopen"; type = "support_reopened"; }
+    } else if (parsed.action === "reopen") { if (!["resolved", "closed"].includes(previous.state)) conflict("当前工单仍在办理"); value.state = "processing"; value.resolution = null; kind = "reopen"; type = "support_reopened"; }
     else if (["approve_suggestion", "revoke_suggestion"].includes(parsed.action)) {
       if (previous.category !== "suggestion") conflict("仅建议工单可以登记采纳决定");
       value.suggestionDecision = parsed.action === "approve_suggestion" ? "approved" : "revoked"; value.decisionEvidence = parsed.evidence;
       kind = "suggestion_decision"; type = "suggestion_decided";
-    } else if (parsed.visibility === "shared") value.state = own ? "processing" : "awaiting_customer";
+    } else if (parsed.visibility === "shared") { value.state = own ? "processing" : "awaiting_customer"; value.resolution = null; }
     if (parsed.attachments.length) {
       if (!this.sources.attachments) conflict("原文件与客服对象权限接点尚未装配");
       await this.sources.attachments!(context, previous, parsed.attachments);
     }
     const entry = SupportEntry.parse({ id: randomUUID(), caseId: id, revision: value.revision, actorId: context.access.userId, audience: this.audience(context),
+      responsibilityEnterpriseId: previous.enterpriseId,
       kind, visibility: parsed.visibility, text: parsed.text, evidence: parsed.evidence, occurredAt, recordedAt: now,
       phoneOutcome: parsed.phoneOutcome ?? null, attachments: parsed.attachments });
     await context.store.communications.saveSupport(SupportCase.parse(value), previous.revision, entry);

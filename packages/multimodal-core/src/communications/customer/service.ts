@@ -15,7 +15,7 @@ function client(principal: CorePrincipal) { if (principal.audience !== "client")
 function caseProjection(principal: CorePrincipal, value: SupportCase) {
   if (value.tenantId !== principal.tenantId || value.requesterUserId !== principal.subjectId || value.requesterAudience !== "client") denied();
   return CustomerSupportCase.parse({ ...CustomerSupportCase.omit({ responsibility: true }).strip().parse(value),
-    responsibility: value.assignedUserId ? "assigned" : "awaiting_assignment" });
+    responsibility: value.pendingAssignment ? "handoff_pending" : value.assignedUserId ? "assigned" : "awaiting_assignment" });
 }
 function entryProjection(principal: CorePrincipal, entry: SupportEntry) {
   return CustomerSupportEntry.parse({ ...CustomerSupportEntry.omit({ author: true, attachmentCount: true }).strip().parse(entry),
@@ -53,11 +53,11 @@ export class MultimodalCustomerCommunicationService {
     const canRespond = await this.read(principal, "support:read", async context => context.access.communicationPermissions.includes("support:create"));
     const allowedActions: Array<z.infer<typeof CustomerSupportResponse>["action"]> = !canRespond ? [] : detail.value.state === "closed" ? ["reopen"] : ["reply"];
     if (canRespond && detail.value.state === "resolved") {
-      allowedActions.push("reopen"); if (detail.followUpStatus !== "pending") allowedActions.push("close");
+      allowedActions.push("reopen"); if (detail.closure.status === "ready") allowedActions.push("close");
     }
     return CustomerSupportDetail.parse({ value: caseProjection(principal, detail.value),
       entries: detail.entries.filter(entry => entry.visibility === "shared").map(entry => entryProjection(principal, entry)),
-      followUpStatus: detail.followUpStatus, overdue: detail.overdue, allowedActions, attachmentsStatus: "not_connected", rewardStatus: "not_connected" });
+      followUpStatus: detail.followUpStatus, closure: detail.closure, overdue: detail.overdue, allowedActions, attachmentsStatus: "not_connected", rewardStatus: "not_connected" });
   }
   createSupport(principal: CorePrincipal, input: unknown) {
     client(principal); const { subject, ...command } = CustomerCreateSupport.parse(input);

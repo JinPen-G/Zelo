@@ -22,7 +22,9 @@ export const MULTIMODAL_COMMUNICATION_HTTP = {
   supportAction: { ...business, method: "POST", path: "support/:recordId/actions", permission: "support:manage", summary: "责任方答复、登记处理及真实回访、确认建议采纳", params: record,
     body: SupportAction.extend({ action: z.enum(["reply", "resolve", "follow_up", "approve_suggestion", "revoke_suggestion"]) }), response: CommunicationReceipt },
   supportAssign: { ...business, method: "POST", path: "support/:recordId/assignment", permission: "support:assign", summary: "获权公共运营明确转交客服责任及响应期限", params: record,
-    body: SupportAction.extend({ action: z.literal("assign") }), response: CommunicationReceipt }
+    body: SupportAction.extend({ action: z.literal("assign") }), response: CommunicationReceipt },
+  supportAssignmentDecision: { ...business, method: "POST", path: "support/:recordId/assignment-decision", permission: "support:manage", summary: "目标责任方确认接手或据实拒接；确认前保留原责任", params: record,
+    body: SupportAction.extend({ action: z.enum(["accept_assignment", "reject_assignment"]) }), response: CommunicationReceipt }
 } as const;
 function paging(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
@@ -42,6 +44,7 @@ export function createCommunicationHttpHandlers(service: MultimodalCommunication
     supportCreate: (principal: CorePrincipal, input: unknown) => service.createSupport(principal, input),
     supportResponse: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportResponse.body.parse(input), true),
     supportAction: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAction.body.parse(input)),
-    supportAssign: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAssign.body.parse(input))
+    supportAssign: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAssign.body.parse(input)),
+    supportAssignmentDecision: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAssignmentDecision.body.parse(input))
   };
 }

@@ -52,7 +52,7 @@ const customerCommunications = new MultimodalCustomerCommunicationService(core.c
 
 - 原 `SupportDetail.attachmentsStatus` 只说明写入附件 ACL 存在，并不提供客户上传／下载合同。本片固定显示客户附件 `not_connected`，不返回附件ID、URL或内部记录；提交只允许文字。将来须提供原文件源的当前会话／工单／附件绑定和读取授权，再开放上传或下载。
 - 原 `CommunicationSource` 目前只有 order/service，没有账单引用；本片不把账单ID伪装为订单。账单关联需中心在原来源合同及原财务对象权威扩充后接入。
-- 当前客户详情有“已分配／待明确处理人”，不输出内部人员ID。处理人对客姓名／渠道尚无正式投影；若需显示姓名，应由原客服人员来源提供窄投影。
+- 当前客户详情有“已分配／待明确处理人／转交待接手”，不输出内部人员ID。待接手期间明确原受理方继续跟进；关闭动作采用原服务的当前结论、回访及关联账单/退款门槛。处理人对客姓名／渠道尚无正式投影；若需显示姓名，应由原客服人员来源提供窄投影。
 - 建议采纳与实发奖励分开；当前没有按本工单读取奖励承担方、规则和实发流水的正式来源，显示 `rewardStatus: not_connected`。原 MM10/MM11 来源装入前不显示已到账。
 - 现行公共 [Shell.tsx](../../../../platform-client-web/src/Shell.tsx) 在 `view.execute` 前 `form.reset()` 并折叠表单，失败输入保留仍是中心已接手的公共修复；本片不改 Shell，也不声称该异常门槛已通过。
 - 未启动页面／服务，未调用真实 HTTP／DB／短信或其他外部业务，未执行迁移。类型检查和短内存冒烟只证明本片源码及所核原服务行为，不证明真实宿主接线、页面、数据库事务或 MM20／整 Core 验收。

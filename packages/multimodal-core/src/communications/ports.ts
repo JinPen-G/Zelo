@@ -39,6 +39,8 @@ export interface CommunicationSources {
   /** 文件ID仍须原文件／对象ACL核权，不接任意URL或把文本当附件已上传。 */
   attachments?(context: CommunicationContext, value: SupportCase, fileIds: readonly string[]): Promise<void>;
   assignee?(context: CommunicationContext, enterpriseId: string | null, userId: string): Promise<void>;
+  /** 当前原业务的争议/退款事实；只有完整读取才能表示无阻断，不返回资金明细。 */
+  closure?(context: CommunicationContext, value: SupportCase): Promise<{ complete: boolean; disputed: boolean; refundPending: boolean }>;
 }
 export function communicationAuditProjection(receipt: StoredCommunicationReceipt | import("./publishing/ports").StoredPublishingReceipt) {
   return { coreId: "multimodal", tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,

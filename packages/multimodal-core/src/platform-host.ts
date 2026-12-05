@@ -228,9 +228,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, request.scope); await lease.revalidate(); return binding;
   }, { isolationLevel: "ReadCommitted" });
-  const accessForUser = async (tx: Tx, user: SystemUserRow, purpose: "business" | "original_receipt", audience: "operator" | "client" = "operator") => {
+  const accessForUser = async (tx: Tx, user: SystemUserRow, purpose: "business" | "original_receipt", audience: "operator" | "client" = "operator", permission = "messages:read") => {
       if (!user.isActive || user.isSaasAdmin || user.mustChangePassword || user.dataScope === "store" || user.locationScope?.mode === "selected"
-        || user.dataScope === "organization" && !user.organizationId || !permitted(user, "messages:read")) throw new ForbiddenException("当前通知主体不可用");
+        || user.dataScope === "organization" && !user.organizationId || !permitted(user, permission)) throw new ForbiddenException("当前业务主体不可用");
       if (purpose === "business") { await access.requireMember(tx, user, MULTIMODAL_CORE_ID); await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID); }
       const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: MULTIMODAL_CORE_ID });
       if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE)) throw new ForbiddenException("当前通知业务绑定不可读");
@@ -242,7 +242,23 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return { store: createMysqlMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
     catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
   };
-  const service = new MultimodalService(execution, undefined, {}, {}, {
+  const service = new MultimodalService(execution, undefined, {
+    assignee: (context, enterpriseId, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
+      const tx = native as Tx, user = await input.users.findUserById(userId, tx);
+      if (!user || user.tenantId !== context.access.tenantId) throw new MultimodalError("denied", "目标客服账号不可用");
+      let current: MultimodalAccess;
+      try { current = await accessForUser(tx, user, "business", "operator", "support:manage"); }
+      catch (error) { if (error instanceof ForbiddenException) throw new MultimodalError("denied", "目标客服当前授权不可用"); throw error; }
+      if (current.supervisionRead || !current.communicationPermissions.includes("support:read")) throw new MultimodalError("denied", "目标账号没有企业客服办理权");
+      if (enterpriseId) {
+        const enterprise = await context.store.find(enterpriseId), member = (await context.store.members(enterpriseId)).find(row => row.active && row.userId === userId);
+        const scoped = current.dataScope === "all" || current.dataScope === "own" && enterprise?.createdBy === userId
+          || current.dataScope === "organization" && current.organizationId !== null && enterprise?.organizationId === current.organizationId;
+        if (!enterprise || enterprise.tenantId !== current.tenantId || enterprise.state !== "active" || !scoped || !member
+          || !["administrator", "business", "operations"].includes(member.role)) throw new MultimodalError("denied", "目标客服不具备该企业当前受理关系");
+      } else if (current.dataScope !== "all" || !current.communicationPermissions.includes("support:assign")) throw new MultimodalError("denied", "目标账号没有公共客服受理权");
+    })
+  }, {}, {
     recipientContext: (context, recipient) => withMultimodalNative(context.store as import("./service").MultimodalRepository,
       tx => recipientContext(tx as Tx, context.access.tenantId, recipient.userId, recipient.audience))
   });

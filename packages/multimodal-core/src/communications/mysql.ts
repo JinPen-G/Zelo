@@ -18,7 +18,7 @@ export function decodeCommunicationReceipt(tenantId: string, operationId: string
   else { const enterprise = EnterpriseSchema.parse(row.result); if (enterprise.tenantId !== tenantId || enterprise.id !== row.enterpriseId) throw new Error("客服原收据的企业归属不符"); }
   return { ...receipt, actorId: row.actorId, fingerprint: row.fingerprint };
 }
-type CaseRow = { id: string; enterpriseId: string | null; revision: bigint | number; body: unknown };
+type CaseRow = { id: string; enterpriseId: string | null; pendingEnterpriseId?: string | null; pendingUserId?: string | null; revision: bigint | number; body: unknown };
 type InboxRow = { id: string; userId: string; audience: CommunicationAudience; eventId: string; revision: bigint | number; envelope: unknown;
   receivedAt: Date; readAt: Date | null; archivedAt: Date | null; clearedAt: Date | null };
 const inboxColumns = sql`i.id,i.user_id AS userId,i.audience,i.event_id AS eventId,i.revision,e.envelope,
@@ -33,10 +33,12 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
   private decodeCase(row: CaseRow) {
     const value = SupportCase.parse(row.body);
     if (value.tenantId !== this.tenantId || value.id !== row.id || value.revision !== Number(row.revision) || value.enterpriseId !== row.enterpriseId) throw new Error("客服原版本与索引不符");
+    if (row.pendingEnterpriseId !== undefined && row.pendingEnterpriseId !== (value.pendingAssignment?.enterpriseId ?? null)
+      || row.pendingUserId !== undefined && row.pendingUserId !== (value.pendingAssignment?.assignedUserId ?? null)) throw new Error("客服待接手范围与索引不符");
     return value;
   }
   async support(id: string) {
-    const rows = await this.tx.$queryRaw<CaseRow[]>`SELECT id,enterprise_id AS enterpriseId,revision,body FROM multimodal_support_cases WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<CaseRow[]>`SELECT id,enterprise_id AS enterpriseId,pending_enterprise_id AS pendingEnterpriseId,pending_assignee_user_id AS pendingUserId,revision,body FROM multimodal_support_cases WHERE tenant_id=${this.tenantId} AND id=${id}`;
     return rows[0] && this.decodeCase(rows[0]);
   }
   async supportVersion(id: string, revision: number) {
@@ -44,8 +46,8 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
     return rows[0] && this.decodeCase(rows[0]);
   }
   async supportCandidates(query: SupportQuery) {
-    const rows = await this.tx.$queryRaw<CaseRow[]>(sql`SELECT id,enterprise_id AS enterpriseId,revision,body FROM multimodal_support_cases WHERE tenant_id=${this.tenantId}
-      ${query.enterpriseId ? sql`AND enterprise_id=${query.enterpriseId}` : empty} ${query.category ? sql`AND category=${query.category}` : empty}
+    const rows = await this.tx.$queryRaw<CaseRow[]>(sql`SELECT id,enterprise_id AS enterpriseId,pending_enterprise_id AS pendingEnterpriseId,pending_assignee_user_id AS pendingUserId,revision,body FROM multimodal_support_cases WHERE tenant_id=${this.tenantId}
+      ${query.enterpriseId ? sql`AND (enterprise_id=${query.enterpriseId} OR pending_enterprise_id=${query.enterpriseId})` : empty} ${query.category ? sql`AND category=${query.category}` : empty}
       ${query.state ? sql`AND state=${query.state}` : empty} ${query.search ? sql`AND LOCATE(${query.search},title)>0` : empty}
       ${query.from ? sql`AND updated_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND updated_at<=${new Date(query.until)}` : empty}
       ORDER BY updated_at DESC,id DESC LIMIT 1001`);
@@ -59,10 +61,10 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
     this.write(value.tenantId); SupportCase.parse(value);
     if (value.revision !== expectedRevision + 1) throw new Error("客服修订不连续");
     if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_support_cases
-      (tenant_id,id,enterprise_id,requester_user_id,requester_audience,category,state,title,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.requesterUserId},${value.requesterAudience},${value.category},${value.state},${value.title},${value.revision},${new Date(value.updatedAt)},${JSON.stringify(value)})`;
+      (tenant_id,id,enterprise_id,pending_enterprise_id,pending_assignee_user_id,requester_user_id,requester_audience,category,state,title,revision,updated_at,body)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.pendingAssignment?.enterpriseId ?? null},${value.pendingAssignment?.assignedUserId ?? null},${value.requesterUserId},${value.requesterAudience},${value.category},${value.state},${value.title},${value.revision},${new Date(value.updatedAt)},${JSON.stringify(value)})`;
     else {
-      const changed = await this.tx.$executeRaw`UPDATE multimodal_support_cases SET enterprise_id=${value.enterpriseId},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=${JSON.stringify(value)}
+      const changed = await this.tx.$executeRaw`UPDATE multimodal_support_cases SET enterprise_id=${value.enterpriseId},pending_enterprise_id=${value.pendingAssignment?.enterpriseId ?? null},pending_assignee_user_id=${value.pendingAssignment?.assignedUserId ?? null},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=${JSON.stringify(value)}
         WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND requester_user_id=${value.requesterUserId} AND requester_audience=${value.requesterAudience}`;
       if (changed !== 1) throw new MultimodalError("revision_conflict", "客服工单已变化");
     }

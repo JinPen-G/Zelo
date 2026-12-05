@@ -24,9 +24,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.22";
+export const MULTIMODAL_DATA_VERSION = "0.1.23";
 /** 当前统一收据读取需要完整022结构；不能把旧绑定版本当作新列已经存在。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.22", maxExclusive: "0.1.23" } as const;
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.23", maxExclusive: "0.1.24" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

@@ -30,6 +30,7 @@ import { MultimodalOrdersService } from "./orders/service";
 import type { OrderPermission } from "./orders/contracts";
 import type { OrdersRepository, StoredOrdersReceipt } from "./orders/ports";
 import { createOrderCommunicationSources } from "./order-communications";
+import { createSupportClosureSource } from "./support-closure";
 import { MultimodalTransportPlansService } from "./transport-plans/service";
 import type { PlanPermission } from "./transport-plans/contracts";
 import type { StoredPlansReceipt, TransportPlansRepository } from "./transport-plans/ports";
@@ -212,6 +213,7 @@ export class MultimodalService {
     const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans),
       waybillCommunications = createWaybillCommunicationSource(() => this.waybills), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
     this.communications = new MultimodalCommunicationService(execution, { ...orderCommunications,
+      closure: createSupportClosureSource(orderCommunications.business!),
       publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
         : ["grant", "binding", "seal", "tracking"].includes(event.object.objectType) ? containerCommunications(context, event)

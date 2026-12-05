@@ -6,7 +6,7 @@ import { CustomerCreateSupport, CustomerSubject, CustomerSubjectPage, CustomerSu
 import { CUSTOMER_COMMUNICATION_ROUTES as routes, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";
 const categories = { consultation: "咨询", complaint: "投诉", suggestion: "建议" } as const;
 const states = { open: "待受理", processing: "处理中", awaiting_customer: "待您补充或反馈", resolved: "已有处理结果", closed: "已关闭" } as const;
-const entryKinds = { reply: "答复", assignment: "受理或转交", resolution: "处理结果", follow_up: "电话回访", closure: "确认关闭", reopen: "重新开启", suggestion_decision: "建议审核" } as const;
+const entryKinds = { reply: "答复", assignment: "请求转交", assignment_accepted: "确认接手", assignment_rejected: "未接手并说明原因", resolution: "处理结果", follow_up: "电话回访", closure: "确认关闭", reopen: "重新开启", suggestion_decision: "建议审核" } as const;
 const responses = { reply: "补充说明或回复", close: "确认处理结果并关闭", reopen: "补充异议并重开" } as const;
 const Basis = z.object({ id: z.string().uuid(), revision: z.number().int().min(1), action: CustomerSupportResponse.shape.action }).strict();
 const CreateBasis = z.object({ subject: CustomerSupportSubject, subjectRevision: z.string().min(1),
@@ -68,13 +68,16 @@ export function customerSupportRoutes(port: CustomerCommunicationTransport): Cli
       const result = await detail(request, scope, life), value = result.value;
       const items: ClientItem[] = [{ id: "id", title: "工单号", detail: value.id }, { id: "category", title: "事项类型", detail: categories[value.category] },
         { id: "description", title: "原问题描述", detail: value.description }, { id: "state", title: "当前办理进度", detail: states[value.state], status: result.overdue ? "已超响应期限" : undefined },
-        { id: "responsibility", title: "受理安排", detail: value.responsibility === "assigned" ? "客服已分配处理人" : "待客服明确处理人" },
+        { id: "responsibility", title: "受理安排", detail: value.responsibility === "handoff_pending" ? "正在转交，原受理方继续负责跟进" : value.responsibility === "assigned" ? "客服已分配处理人" : "待客服明确处理人" },
         { id: "due", title: "响应期限", detail: value.dueAt ?? "待客服明确" },
         { id: "resolution", title: "处理结论", detail: value.resolution ?? "尚未登记处理结论" },
         { id: "follow-up", title: "电话回访", detail: result.followUpStatus === "completed" ? "已登记实际接通结果" : result.followUpStatus === "pending" ? "待继续回访；未接通不代表办结" : "当前无必需回访" },
         { id: "attachments", title: "附件", detail: "客户附件上传和读取来源尚未接入。现有附件保留在原工单，当前不提供文件定位。" }];
       if (value.category === "suggestion") items.push({ id: "suggestion", title: "建议审核", detail: ({ pending: "待审核", approved: "已采纳", revoked: "采纳已撤回" })[value.suggestionDecision] },
         { id: "reward", title: "实际奖励", detail: "本工单奖励结果来源尚未接入；建议采纳不代表积分或券已到账。" });
+      if (value.state === "resolved" && result.closure.status !== "ready") items.push({ id: "closure", title: "关闭前待办", detail: result.closure.reasons.map(reason => ({
+        resolution_required: "待登记处理结论", assignment_pending: "待新责任方确认接手", follow_up_pending: "待回访接通", business_dispute: "关联账单仍有争议",
+        refund_pending: "关联退款尚未处理完毕", business_unavailable: "关联业务结果尚待核实" })[reason]).join("；") });
       for (const entry of [...result.entries].sort((a, b) => a.revision - b.revision)) items.push({ id: entry.id,
         title: `${entry.author === "me" ? "本人" : "客服"} · ${entryKinds[entry.kind]}`,
         detail: `${entry.occurredAt}\n${entry.text}${entry.evidence !== entry.text ? `\n办理依据：${entry.evidence}` : ""}${entry.attachmentCount ? `\n原记录有 ${entry.attachmentCount} 个附件，当前文件来源未接入。` : ""}`,

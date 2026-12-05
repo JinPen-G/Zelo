@@ -208,6 +208,8 @@ export class MultimodalController {
   supportAction(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAction(who, params, body)); }
   @Post(HTTP.supportAssign.path) @HttpCode(200)
   supportAssign(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAssign(who, params, body)); }
+  @Post(HTTP.supportAssignmentDecision.path) @HttpCode(200)
+  supportAssignmentDecision(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAssignmentDecision(who, params, body)); }
   private paging(query: Record<string, unknown>) {
     const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
     return { ...query, ...(query.offset !== undefined ? { offset: number(query.offset) } : {}),

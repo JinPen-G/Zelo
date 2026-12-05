@@ -32,7 +32,8 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     const repository = input.repository(tx, event.tenantId, false), operation = await repository.communications.operation(reference);
     if (operation.status !== "recorded" || operation.receipt.communications.kind !== "support") throw new Error("通知缺少同事务客服原收据");
     const receipt = operation.receipt, value = await repository.communications.supportVersion(receipt.communications.id, receipt.communications.revision);
-    const types: Record<string, CommunicationEvent["type"]> = { create: "support_opened", reply: "support_replied", assign: "support_assigned", resolve: "support_resolved",
+    const types: Record<string, CommunicationEvent["type"]> = { create: "support_opened", reply: "support_replied", assign: "support_assigned",
+      accept_assignment: "support_assignment_accepted", reject_assignment: "support_assignment_rejected", resolve: "support_resolved",
       follow_up: "support_followed_up", close: "support_closed", reopen: "support_reopened", approve_suggestion: "suggestion_decided", revoke_suggestion: "suggestion_decided" };
     const type = types[receipt.communications.action];
     if (!value || !type || receipt.tenantId !== event.tenantId || receipt.enterpriseId !== value.enterpriseId) throw new Error("客服原事件缺少对应业务版本");
@@ -86,6 +87,11 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
       else if (value.enterpriseId) for (const member of await repository.members(value.enterpriseId)) {
         if (member.active && ["administrator", "business", "operations"].includes(member.role)) candidates.push({ userId: member.userId, audience: "operator" });
       }
+      if (value.pendingAssignment?.assignedUserId) candidates.push({ userId: value.pendingAssignment.assignedUserId, audience: "operator" });
+      else if (value.pendingAssignment?.enterpriseId) for (const member of await repository.members(value.pendingAssignment.enterpriseId)) {
+        if (member.active && ["administrator", "business", "operations"].includes(member.role)) candidates.push({ userId: member.userId, audience: "operator" });
+      }
+      if (value.pendingAssignment) candidates.push({ userId: value.pendingAssignment.requestedBy, audience: "operator" });
     } else {
       if (!input.additionalSource) throw new Error("原业务通知接收范围尚未装配");
       candidates.push(...await input.additionalSource.recipients(tx, event));

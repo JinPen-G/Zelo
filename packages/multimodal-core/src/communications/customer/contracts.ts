@@ -1,7 +1,7 @@
 /** 本人消息和客服投影；沿原消息、订阅、工单及操作结果，不发布内部人员或附件定位。 */
 import { z } from "zod";
 import { ChangeMessages, CommunicationQuery, CommunicationSource, CreateSupportCase, MessageTopic, SaveMessageSubscription,
-  SupportAction, SupportCase, SupportEntry, SupportQuery } from "../contracts";
+  SupportAction, SupportCase, SupportClosure, SupportEntry, SupportQuery } from "../contracts";
 
 const Id = z.string().uuid();
 export const CustomerMessageTopic = MessageTopic.exclude(["news"]);
@@ -27,13 +27,14 @@ export const CustomerSupportResponse = SupportAction.pick({ operationId: true, e
 export const CustomerSupportCase = SupportCase.pick({ id: true, tenantId: true, requesterUserId: true, enterpriseId: true, customerId: true,
   source: true, category: true, title: true, description: true, severity: true, state: true, revision: true, dueAt: true,
   resolution: true, suggestionDecision: true, createdAt: true, updatedAt: true })
-  .extend({ responsibility: z.enum(["awaiting_assignment", "assigned"]) }).strict();
+  .extend({ responsibility: z.enum(["awaiting_assignment", "assigned", "handoff_pending"]) }).strict();
 export type CustomerSupportCase = z.infer<typeof CustomerSupportCase>;
 export const CustomerSupportEntry = SupportEntry.pick({ id: true, revision: true, kind: true, text: true, evidence: true,
   occurredAt: true, recordedAt: true, phoneOutcome: true }).extend({ author: z.enum(["me", "service"]),
     attachmentCount: z.number().int().min(0).max(10) }).strict();
 export const CustomerSupportPage = z.object({ rows: z.array(CustomerSupportCase), total: z.number().int().min(0) }).strict();
 export const CustomerSupportDetail = z.object({ value: CustomerSupportCase, entries: z.array(CustomerSupportEntry), overdue: z.boolean(),
+  closure: SupportClosure,
   followUpStatus: z.enum(["not_required", "pending", "completed"]), allowedActions: z.array(CustomerSupportResponse.shape.action),
   // 原 attachments 只证明写入ACL，不是客户可用的文件读取/上传来源。
   attachmentsStatus: z.literal("not_connected"), rewardStatus: z.literal("not_connected") }).strict();

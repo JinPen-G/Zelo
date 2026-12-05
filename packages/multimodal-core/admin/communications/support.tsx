@@ -59,7 +59,7 @@ function SupportEditor({ value, action, own, onClose }: { value: SupportCase; ac
       ...(action === "assign" ? { enterpriseId: values.enterpriseId ?? null, assignedUserId: values.assignedUserId || null,
         dueAt: values.dueAt ? (values.dueAt as Dayjs).toISOString() : null } : {}),
       ...(action === "follow_up" ? { occurredAt: values.occurredAt ? (values.occurredAt as Dayjs).toISOString() : undefined, phoneOutcome: values.phoneOutcome } : {}) });
-    const endpoint = action === "assign" ? "assignment" : own ? "responses" : "actions";
+    const endpoint = action === "assign" ? "assignment" : action === "accept_assignment" || action === "reject_assignment" ? "assignment-decision" : own ? "responses" : "actions";
     return operation.execute(`/support/${value.id}/${endpoint}`, body);
   } });
   const disabled = !operation.ready || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt);
@@ -90,18 +90,26 @@ export function SupportDetailPage() {
   const own = value?.requesterAudience === "operator" && value.requesterUserId === session.data?.subjectId;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回客服", slot: "navigation", to: destination("support") },
     { id: "refresh", kind: "command", label: "刷新", intent: "refresh", slot: "tools", disabled: Boolean(action), execute: () => query.refetch({ throwOnError: true }) }];
-  if (value && !own && !action && can("support:read")) actions.push(supportReplyDraftAction(value.id));
+  if (value && !own && !action && query.data?.access === "staff" && can("support:manage")) actions.push(supportReplyDraftAction(value.id));
   if (value && !action) for (const [id, label] of Object.entries(actionLabels) as Array<[keyof typeof actionLabels, string]>) {
+    const decision = id === "accept_assignment" || id === "reject_assignment";
+    if (decision && !query.data?.assignmentDecisionAllowed || query.data?.access === "handoff" && !decision || query.data?.access === "supervisor") continue;
     if (own && !["reply", "close", "reopen"].includes(id) || !own && ["close", "reopen"].includes(id)) continue;
     const permission = id === "assign" ? "support:assign" : own ? "support:create" : "support:manage";
     if (!can(permission) || value.state === "closed" && id !== "reopen" || value.category !== "suggestion" && id.includes("suggestion")) continue;
-    actions.push({ id, label, kind: "open", disabled: query.isFetching || id === "close" && query.data?.followUpStatus === "pending", open: () => setAction(id) });
+    actions.push({ id, label, kind: "open", disabled: query.isFetching || id === "close" && query.data?.closure.status !== "ready"
+      || id === "resolve" && Boolean(value.pendingAssignment), open: () => setAction(id) });
   }
   return <RecordDetailLayout title={value?.title ?? "客服工单"} onBack={() => navigate("support")} status={value && state(value.state)}
     header={<CorePage actions={actions}>{null}</CorePage>} facts={value ? [{ key: "category", label: "类别", value: supportCategories[value.category] }, { key: "revision", label: "修订", value: value.revision }] : undefined}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
       {query.data?.overdue && <Alert type="warning" title="已超过约定响应期限" />}
+      {value.pendingAssignment && <Alert type="info" title="转交待接手，原责任方继续跟进"
+        description={`目标：${value.pendingAssignment.assignedUserId ?? "目标责任范围人员"}；拟定响应期限：${at(value.pendingAssignment.dueAt)}。确认接手前不改变当前责任和期限。`} />}
       {query.data?.followUpStatus === "pending" && <Alert type="warning" title="电话回访待跟进" description="尚未登记有效接通结果，请继续联系并记录实际结果后再关闭。" />}
+      {value.state === "resolved" && query.data?.closure.status !== "ready" && <Alert type="warning" title="关闭前待核实"
+        description={query.data?.closure.reasons.map(reason => ({ resolution_required: "待登记处理结论", assignment_pending: "待确认接手", follow_up_pending: "待回访接通",
+          business_dispute: "关联账单仍有争议", refund_pending: "关联退款未完成", business_unavailable: "关联业务当前结果尚不可核实" })[reason]).join("；")} />}
       <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description, wide: true },
         { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
         { key: "owner", label: "责任人", value: value.assignedUserId ?? "责任范围受理" }, { key: "result", label: "处理结果", value: value.resolution ?? "尚未登记", wide: true }]} /></ListSection>
