@@ -332,6 +332,7 @@ const ENGLISH: Readonly<Record<string, string>> = {
   "展开导航": "Expand navigation",
   "收起导航": "Collapse navigation",
   "通知": "Notifications",
+  "我的通知": "My notifications",
   "页面说明": "Page information",
   "消息中心": "Messages",
   "退出登录": "Sign out",

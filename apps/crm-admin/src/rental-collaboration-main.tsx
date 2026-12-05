@@ -14,6 +14,7 @@ import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admi
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
 import { ExternalIntegrationsPage, FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
+import { PersonalInboxPage } from "@rental-os/platform-admin/notifications";
 import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin";
 import { createRentalAdminContribution, createRentalBrowserAdminHost, createRentalNavigation,
   createRentalNavigationPresentation, createRentalShell, rentalPublicManagement,
@@ -109,7 +110,7 @@ const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand:
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,
   getCorePageIcon: rentalCorePageIcon, useNavigationPresentation, useCoreWorkspaces, Shell,
   loginDisplay: session.loginDisplay, management: rentalPublicManagement, publicPageContent: rentalPublicPageContent,
-  messages: rentalAdminMessages, automationPage: AutomationPage, collaborationPage: CollaborationPage });
+  messages: rentalAdminMessages, automationPage: AutomationPage, personalInboxPage: PersonalInboxPage, collaborationPage: CollaborationPage });
 applyMotionPreference();
 MotionGlobalConfig.skipAnimations = isMotionReduced();
 const root = document.getElementById("root");

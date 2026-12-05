@@ -5,6 +5,7 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
 import type { AutomationManagementAuthority } from "./authority";
 import type { AutomationRuleAccess } from "./rules";
+import { readAutomationInbox } from "./inbox";
 import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, type AutomationDatabase, type AutomationTransaction,
   type StoredAutomationEvent, type StoredAutomationExecution } from "./store";
 
@@ -54,19 +55,6 @@ export class AutomationObservations<Tx extends AutomationTransaction = Automatio
     });
   }
   inbox(cursor = "") {
-    return this.run(async (transaction, user) => {
-      const scanned = await transaction.$queryRaw<Array<{ id: string; businessId: string; requestJson: unknown; sentAt: Date }>>`
-        SELECT id,businessId,requestJson,sentAt FROM NotificationSendLog WHERE tenantId=${user.tenantId}
-          AND targetType='user' AND targetName=${user.id} AND templateCode='automation-in-app-1' AND status='delivered'
-          AND id>${cursor} ORDER BY id LIMIT 51`;
-      const rows = [];
-      for (const row of scanned.slice(0, 50)) {
-        try { await this.rules.assertExecution(transaction, user, row.businessId); }
-        catch (error) { if (error instanceof ForbiddenException || error instanceof NotFoundException) continue; throw error; }
-        const content = parseAutomationJson<{ title: string; text: string }>(row.requestJson);
-        rows.push({ id: row.id, executionId: row.businessId, title: content.title, text: content.text, sentAt: row.sentAt.toISOString() });
-      }
-      return { rows, nextCursor: scanned.length > 50 ? scanned[49].id : null };
-    });
+    return this.run((transaction, user) => readAutomationInbox(transaction, user, this.rules, cursor));
   }
 }
