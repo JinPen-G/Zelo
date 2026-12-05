@@ -1,6 +1,6 @@
 /** API说明与受控路由使用同一schema；信封沿原平台。 */
 import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
-import { MULTIMODAL_HTTP } from "./http";
+import { MULTIMODAL_HTTP, multimodalHttpRouteId } from "./http";
 import { z } from "zod";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
 
@@ -47,7 +47,7 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
     const name = `multimodal.${id}`, parameters: unknown[] = [];
     schemas[`${name}.Response`] = { type: "object", required: ["data", "requestId"], properties: {
       data: multimodalOpenApiSchema(route.response), requestId: { type: "string" } } };
-    const operation: Record<string, unknown> = { operationId: name, summary: route.summary, security: [{ bearerAuth: [] }],
+    const operation: Record<string, unknown> = { operationId: `multimodal.${multimodalHttpRouteId(id)}`, summary: route.summary, security: [{ bearerAuth: [] }],
       "x-core-permissions": [`multimodal:${route.permission}`], "x-core-audiences": ["operator"],
       "x-core-purpose": route.purpose, "x-core-starts-new-business": route.startsNewBusiness,
       description: "原operator身份、Core授权及绑定后逐对象复权。政府开通不授予企业经营权。写入失应答须按原键读取收据。",

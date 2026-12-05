@@ -28,9 +28,11 @@ export const MULTIMODAL_HTTP = {
   setMember: { ...business, method: "POST", path: "enterprises/:enterpriseId/members", permission: "members:manage",
     summary: "按当前公共授权办理企业成员角色及撤销，保留历史", params, body: SetEnterpriseMember, response: ReceiptSchema }
 } as const;
+/** HTTP登记与OpenAPI共用规范操作名，避免不同命名使真实宿主拒绝固定包。 */
+export const multimodalHttpRouteId = (id: string) => id.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
 export function createMultimodalHttpContribution() {
   return CoreHttpContributionSchema.parse({ coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
     routes: Object.entries(MULTIMODAL_HTTP).map(([id, route]) => { const [resource, action] = route.permission.split(":");
-      return { id: id.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`), method: route.method, path: `/${route.path}`, audiences: ["operator"], permissions: [{ resource, action }],
+      return { id: multimodalHttpRouteId(id), method: route.method, path: `/${route.path}`, audiences: ["operator"], permissions: [{ resource, action }],
         purpose: route.purpose, startsNewBusiness: route.startsNewBusiness }; }) });
 }
