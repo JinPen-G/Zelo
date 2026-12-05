@@ -9,7 +9,7 @@ import { enterRequestIdentity, getRequestIdentity, runWithRequestIdentity } from
 import { matchableRequestPath } from "../../common/request-path";
 import { hasEffectivePermission } from "../../permission-match";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
-import type { ServiceIdentitiesApplication } from "./service";
+import type { PreparedServiceCredential, ServiceIdentitiesApplication } from "./service";
 import type { ServiceIdentityTransaction, ServiceIdentityDatabase } from "./store";
 import { firstValueFrom, isObservable } from "rxjs";
 
@@ -19,9 +19,27 @@ export interface ServiceHttpOperation<Tx extends ServiceIdentityTransaction> {
   parse(input: unknown): { target: Omit<CoreServiceOperationTarget, "coreId" | "operation" | "version">; value: unknown };
   invoke(transaction: Tx, lease: ServiceIdentityLease, value: unknown): Promise<unknown>;
 }
-interface ServiceRequest { method: string; url: string; headers: Record<string, string | string[] | undefined>; body?: unknown }
+interface ServiceRequest {
+  method: string; url: string; headers: Record<string, string | string[] | undefined>; body?: unknown;
+  rawHeaders?: readonly string[]; headersDistinct?: Readonly<Record<string, readonly string[] | undefined>>;
+}
+function assertUniqueServiceHeaders(request: ServiceRequest): void {
+  // Node会丢弃重复Authorization；必须看原始头，不能以规范化后的单字符串证明唯一。
+  for (const name of ["authorization", "x-zelo-tenant"]) {
+    const distinct = request.headersDistinct?.[name], normalized = request.headers[name];
+    let count = 0;
+    const raw = request.rawHeaders ?? [];
+    for (let index = 0; index + 1 < raw.length; index += 2) if (raw[index].toLowerCase() === name) count++;
+    if (count > 1 || distinct && distinct.length > 1 || Array.isArray(normalized))
+      throw new UnauthorizedException("认证请求头重复");
+  }
+}
 export class ServiceIdentityHttpApplication<Tx extends ServiceIdentityTransaction> {
   private readonly operations: ReadonlyMap<string, ServiceHttpOperation<Tx>>;
+  // 仅同一请求复用令牌计算；两次事务仍各自核对当前身份/凭据/范围，不缓存准入结果。
+  private readonly prepared = new WeakMap<ServiceRequest, {
+    authorization: string; tenantId: string; value: Promise<PreparedServiceCredential>;
+  }>();
   constructor(readonly management: ServiceIdentitiesApplication<Tx>, private readonly database: ServiceIdentityDatabase<Tx>,
     operations: readonly ServiceHttpOperation<Tx>[]) {
     if (operations.length > 100) throw new Error("service_http_registration_limit");
@@ -34,6 +52,7 @@ export class ServiceIdentityHttpApplication<Tx extends ServiceIdentityTransactio
   }
   registered(method: string, path: string) { return method === "POST" && this.operations.has(path); }
   private request(request: ServiceRequest) {
+    assertUniqueServiceHeaders(request);
     const path = matchableRequestPath(request.url), operation = this.operations.get(path), authorization = request.headers.authorization;
     const tenantId = request.headers["x-zelo-tenant"];
     if (request.method.toUpperCase() !== "POST" || !operation || typeof authorization !== "string" || typeof tenantId !== "string"
@@ -42,15 +61,26 @@ export class ServiceIdentityHttpApplication<Tx extends ServiceIdentityTransactio
     return { operation, authorization, tenantId, parsed, target };
   }
   async authenticate(request: ServiceRequest) {
-    const value = this.request(request);
-    return this.database.$transaction(tx => this.management.withCredential(tx, value.authorization, value.tenantId, value.target,
-      async lease => lease.principal));
+    try {
+      const value = this.request(request), prepared = await this.credential(request, value);
+      return await this.database.$transaction(tx => this.management.withPreparedCredential(tx, prepared, value.tenantId, value.target,
+        async lease => lease.principal));
+    } catch (error) { this.prepared.delete(request); throw error; }
   }
   async invoke(request: ServiceRequest) {
-    const value = this.request(request);
-    return this.database.$transaction(tx => this.management.withCredential(tx, value.authorization, value.tenantId, value.target,
+    let value: ReturnType<ServiceIdentityHttpApplication<Tx>["request"]>, prepared: PreparedServiceCredential;
+    try { value = this.request(request); prepared = await this.credential(request, value); }
+    finally { this.prepared.delete(request); }
+    return this.database.$transaction(tx => this.management.withPreparedCredential(tx, prepared, value.tenantId, value.target,
       lease => runWithRequestIdentity({ kind: "service", audience: "service", tenantId: lease.principal.tenantId,
         principal: lease.principal, isSaasAdmin: false }, () => value.operation.invoke(tx, lease, value.parsed.value))));
+  }
+  private credential(request: ServiceRequest, value: { authorization: string; tenantId: string }) {
+    const previous = this.prepared.get(request);
+    if (previous?.authorization === value.authorization && previous.tenantId === value.tenantId) return previous.value;
+    const prepared = this.management.prepareCredential(value.authorization, value.tenantId);
+    this.prepared.set(request, { authorization: value.authorization, tenantId: value.tenantId, value: prepared });
+    return prepared;
   }
 }
 export const PLATFORM_SERVICE_IDENTITIES = Symbol("platform.service-identities.runtime");
@@ -97,6 +127,7 @@ export class PlatformServiceIdentitiesModule {
 export function withServiceIdentityGuard<Tx extends ServiceIdentityTransaction>(previous: CanActivate, services: ServiceIdentityHttpApplication<Tx>): { canActivate(context: ExecutionContext): Promise<boolean> } {
   return { async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<ServiceRequest>(), path = matchableRequestPath(request.url);
+    assertUniqueServiceHeaders(request);
     if (!services.registered(request.method.toUpperCase(), path)) {
       const header = request.headers.authorization;
       if (typeof header === "string" && /^Bearer\s+zsi1\./iu.test(header)) throw new UnauthorizedException("服务凭据不能进入人类或SaaS入口");
