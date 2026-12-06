@@ -1,10 +1,12 @@
 # 承运商原出站双方结果
 
-本目录为原 [carriers/outbound.ts](../carriers/outbound.ts) 提供同事务结果生产者，并为 [carrier-logistics](../carrier-logistics/README.md) 提供已持久双方结果。它不发送业务、不创建作业或尝试，也不决定运输、费用、支付或客服状态。
+本目录为原 [carriers/outbound.ts](../carriers/outbound.ts) 提供同事务结果生产者和成组装配入口，并为 [carrier-logistics](../carrier-logistics/README.md) 提供已持久双方结果。它不创建作业、尝试或网络发送器，也不决定运输、费用、支付或客服状态；实际外发仍由原 automation 和已核静态适配器在原权限边界执行。
 
 ## 原来源与入口
 
 [createCarrierOutboundResults](service.ts) 返回原命令／事件准备、原结果生产、事件／命令读取和 automation 保留参加者。[createCarrierOutboundResultReader](reader.ts) 单独提供原请求及事件／命令结果读取，不要求业务执行器或注册生产参加者；完整生产者也复用同一读取实现。生产路径为原 automation prepare 固定请求 → 原派发标记 → 原动作和领域办理／收据 → [basis.ts](basis.ts) 的原作业与连接校验 → [mysql.ts](mysql.ts) 的不可变观察；读取路径为普通后台／服务身份先复核当前合同、委托与权限 → 原结果读取参加者 → 原请求／观察和原作业／收据。
+
+[createCarrierOutboundAssembly](assembly.ts) 经本目录 [index.ts](index.ts) 公开，将上述生产者与原动作参加者一次组合为固定实例。输入仍来自真实宿主权威、同 Native 来源、原领域办理／收据和静态适配器，不因装配入口存在而生成业务来源。返回值及安装要求见下方[成组装配](#成组装配)。
 
 只读工厂的 [OutboundResultReadOptions](ports.ts) 仅允许同 Native 仓储参加者，默认使用原 MySQL 仓储的只读模式。它返回六项运输查询读取及内部 `commandRequestIn`／`eventRequestIn` 恢复来源，不包含 `recordPreparedIn`、`applyResultIn` 或外发入口。缺观察或原操作索引继续缺失／待核，不从作业状态生成结果；独立读取不意味着原准备、业务执行或结果生产已接通。
 
@@ -30,8 +32,26 @@
 5. [schema.sql](schema.sql) 仅为正式迁移候选。中心负责迁移编号、登记、包清单、原宿主组合及实际执行授权。四张表分别保存原命令请求、原事件请求、固定结果关联和观察版本；准备及首次未知结果可能尚无本次出站的业务收据，因此不把 operationId 外键绑定成虚构的已完成业务，确定结果由写入和回读时的原索引检查保证。尚未安装的候选需整组采用，不执行历史请求回填。
 6. 将 `eventRetention`、`executionRetention` 加入原 automation 的保留参加者。只要原命令／事件请求或结果仍引用该事件／执行就阻止原清理器删其依据；本模块不启动清理器，也不删除原请求／观察或另行决定保留期限。该接点覆盖尚无结果的原请求。
 
+## 成组装配
+
+`createCarrierOutboundAssembly(options)` 接收固定 `actionId/version`、真实 `CarrierOutboundAuthority`、同 Native 的 `joinIn`、原 `domain.applyResultIn/readOriginalIn`、已核静态 `adapters` 及可选同源 `repositoryIn`，通过原 `composeAuthority` 与 `createCarrierAutomationParticipant` 成组组合。缺必要来源或静态适配器拒绝，不内置占位权威。原 `withCurrentAuthority/loadIn` 继续逐次核身份、连接、对象、字段、批准及租约。
+
+| 返回值 | 原宿主消费入口 |
+| --- | --- |
+| `action`、`authority` | 将同一 `action` 加入原 automation 静态动作集合，使用组合 authority 执行 prepare 原请求登记、execute 同 Native 原业务与观察、readOriginalResult 同号恢复。 |
+| `recovery` | 将 `commandRequestIn/eventRequestIn` 接原 `loadIn` 的固定请求恢复来源，原当前权限仍须复核。 |
+| `logistics` | 将六项 `outboundResultIn/outboundResultForIn/outboundRequestIn/commandResultsIn/commandResultIn/commandResultsForEventIn` 一并供原物流查询及差异关闭消费。 |
+| `eventRetention/executionRetention` | 分别加入原事件／执行保留集合；保留既有参加者，不启动清理器。多动作共用原保留 ID 时，中心核真实同源后去重，不重复注册同 ID。 |
+| `installationGaps(installed)` | 回读实际动作、物流、恢复及两类保留集合，按同一实例逐项列出缺口；同名另一实例不算本组已安装。 |
+
+仅安装六项查询时，仍会列出动作、两项恢复及两项保留共五个缺口。`installationGaps` 返回空列表只证明这些引用齐全，不证明持久来源、当前权限、实际外发、业务终态或正式验收；不能仅将工厂返回值填进检查来宣称宿主已接通。根宿主与包资产须显式消费这一公开入口，不能以查询装配代替完整出站安装。
+
+原权威已有 `recordPreparedIn` 时，组合在同一 Native 中先执行原准备参加者，再登记本目录固定请求；任一异常原样传回原事务，不捕获后提交。动作标识、回调引用、适配器声明及返回实例在构造时固定。不能把结果生产者再作为原领域或原权威；直接复用本工厂返回的写入函数会拒绝，包装函数及其他来源的真实性仍须宿主核定，不能用包装绕过原领域边界。
+
 ## 验证与剩余入口
 
 既有内存类型检查入口为本目录 [index.ts](index.ts) 与 `carrier-logistics/index.ts`。必要 stdin 冒烟使用实际 MySQL 仓储实现和内存 SQL 替身，经过原 automation 参加者，核 ACK 待核、同尝试迟来结果、终态重复去重、原业务索引缺失、换号／换尝试拒绝、持久消费者读取及原号缺写回恢复。没有新建测试脚本或运行器，未执行 SQL、启动 worker、访问厂商或创建临时环境。
+
+成组入口的必要类型检查沿原工具及本 Core tsconfig；短 stdin 冒烟只核实际工厂组合、同一实例、已有准备回调保留、安装缺口、固定动作及缺来源拒绝。内存宿主替身只证明装配和异常传播，不证明真实领域执行、事务回滚或厂商结果；既有生产者行为证据按固定源码复用。
 
 原准备及结果生产接入需要中心提供具体原领域的同 Native 办理和同号结果投影；独立读取只需正式持久来源，但也必须先由中心安装并核定正式迁移。未安装时不得供给默认 SQL 读取并把缺表异常当完整空窗口。本结果存储不生成运输状态。事件 outbox、原命令及无结果观察状态均已有运输范围的普通后台／服务身份消费者。首次准备仍须原 `CarrierOutboundAuthority.loadIn` 从原规则／业务生成并核准实际请求；后续可沿 `commandRequestIn`／`eventRequestIn` 读取固定原请求，不能借此省略当前权限。安装前既无原请求又无观察的历史出站仍缺准确原号或消息依据，不从 AsyncJob 数量、当前对象或人工说明回填；全量旧历史验收仍需其原来源。
