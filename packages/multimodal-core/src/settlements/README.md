@@ -8,6 +8,16 @@
 
 历史结单、导出和原收据重放通过 `business` 重新核当前原业务范围，通过 `attachment(store, access, enterpriseId, attachmentId)` 返回的租户、企业、文件ID与名称复核附件。不得用保存时的附件快照绕过当前公共文件ACL；复权不重算或替换原报告金额。
 
+## 结单附件
+
+[CreateCloseout](contracts.ts)增加可选`attachments`，复用`CloseoutDetails.attachments`的原引用合同；未传字段的旧命令及原操作指纹保持不变。[原结单保存](closeout.ts)将人工引用与本次真实来源附件按原文件ID合并，同ID异名或合计超过200项拒绝。缺原明细时不能仅凭人工附件补造报告；人工附件不参与原事实指纹，不改变金额、财务状态或旧版本。
+
+追加报告前调用现有`runner.assertCloseout(context, value, true)`，由原Native逐文件持有冻结版本；原收据和历史读取继续按当前业务及文件ACL复权，同号恢复不重读当前事实、不覆盖原报告。没有新增附件表、迁移、HTTP或中心接线。当前读取仍展示当前原事实；人工补充随其已保存报告版本和原收据保留。
+
+[结单原表单](../../admin/settlements/form.tsx)与[嵌入字段](../../admin/settlements/attachments.tsx)使用`CloseoutAttachments`、`useOriginalAttachmentConnection`及准确`closeout_business/enterpriseId`，proof只转为原引用。附件dirty/busy合入父表单，选择前后核寿命；业务变化后旧选择不能直接保存。人工附件随原保存动作持久，不把上传完成当作财务结清。
+
+必要stdin冒烟已调用真实`SettlementCloseoutService`和`SettlementContextRunner`，验证同事务逐文件持有后才追加、来源附件与人工附件合并、金额/状态/来源/旧版本不变、同号历史恢复、当前撤权拒绝、同号正文冲突、同ID异名及缺原明细拒绝。仅使用内存仓储，无实际HTTP/SQL/对象存储执行。[作者成果及中心验证边界](../invoices/README.md#原表单附件)与本节一并固定；中心已通过隔离其他WIP的前后端源码类型检查，实页和真实持久执行仍未验，不能据此提高整Core验收结论。
+
 ## 原合同净收款
 
 `service.payments.observeIn(context, order)` 不启新事务。`context` 为 `{ store: { settlements: SettlementRepository }, access: { tenantId: string } }`；`order` 为当前原订单服务已经复权取得的 `{ tenantId, enterpriseId, id, kind, currency, customerId }`。调用者在同一原订单事务传入真实仓储，订单参数不能来自未核权请求。

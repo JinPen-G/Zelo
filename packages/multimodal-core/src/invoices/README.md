@@ -1,5 +1,15 @@
 # 票据接点
 
+## 原表单附件
+
+[登记及更正表单](../../admin/invoices/form.tsx)通过[嵌入字段](../../admin/invoices/attachments.tsx)复用公共`InvoiceAttachments`与`useOriginalAttachmentConnection`。[归属读取](../../admin/invoices/attachment-targets.ts)沿原申请及费用详情读取准确业务，核企业与原记录ID，并包括申请带入的费用；选择范围为原申请、各原业务和已存在账簿。读取失败不回退成企业级附件。登记将冻结proof转换成原`attachments`，仍交`RegisterExternalInvoice`及原登记服务核金额、费用和文件权威；保存时不再另行发起旧的企业级上传。
+
+附件dirty/busy合入原表单及离页保护，选择回调前后核原页面寿命；身份或路由变化重建表单，申请、费用、对方或方向变化后旧引用须移除并重新核对。票面更正只查看原账簿和已保存的观察附件，不给更正命令增加附件字段，不改写观察原文。下载交公共原传输，页面不生成completed、签收或税务事实。批量登记的冻结候选及客户文件入口不在此表单窗口内。
+
+该切片与[结单附件](../settlements/README.md#结单附件)合为9文件作者成果，中心同时补齐3个新增后台文件的包清单。必要stdin冒烟已验证真实归属读取器的申请附带费用、错误企业/原ID拒绝、取消和范围变化；原结单服务的追加保存与原收据验证见结单说明。Impeccable detector返回空结果，两个表单的本包运行时依赖扫描未发现Node/Prisma导入。作者早期noEmit曾受公共文件出口和附件类型接线阻塞；中心接线固定后，以Git索引隔离其他WIP，前端4入口/2265源码、服务端2入口/1074源码均0诊断、0落盘。前端源码映射沿原服务端experimentalDecorators核传递的Nest声明，没有修改正式配置。未运行真实HTTP、SQL、对象存储或页面；没有新增测试脚本、临时文件或服务。
+
+## 票面与历史依据
+
 当前核心缺陷窄修文件集：本说明、[合同](contracts.ts)、[金额校验](ledger.ts)、[人工依据](basis.ts)、[申请](requests.ts)、[申请提交](submissions.ts)、[票面读取](documents.ts)、[登记](registry.ts)，以及直接依赖的[原票红冲申请](corrections.ts)、[录入更正](transcriptions.ts)、[仓储](mysql.ts)、[收据复权](context.ts)、[财务历史读取](../reporting/finance.ts)和[人工依据页面](../../admin/invoices/basis.tsx)。仅处理逐企业原文/历史/附件归属及原计价税基；`basis-scope.ts`和已固定纯合同import保持原字节。企业本方原文与税基使用现有对象JSON，不改正式迁移或中心装配。
 
 该窗口保存`InvoiceBasis.priceBasis`和`InvoiceBook.originalDocument`，后者包含本方实际提供的票面、附件、依据、登记人/时间及`registeredEnterpriseId`。租户唯一`invoice_documents`仍只查重；另一企业首次同号登记不再返回首录方的银行、地址、依据或登记人。账簿列表去掉完整原文；详情、当前票面、各更正及原收据分别核本方文件。旧记录没有本方来源时不猜归属：未更正账簿可沿原登记入口重新核实本方原票，已有待核观察先沿其原录入更正办理；已匹配账簿补录不能改变票面指纹。新增本方来源不倒填过去时间；历史报表缺该时点来源时票税为null，独立已知金额仍可读取。旧原收据不能证明票面归属时拒绝正文，不能借后来来源改写当次收据。

@@ -101,8 +101,20 @@ export class SettlementCloseoutService {
       if (parsed.confirmFinancialSettlement && current.financialBlockers.length) settlementConflict(current.financialBlockers.join("；"));
       if ((latest?.version ?? 0) >= Number.MAX_SAFE_INTEGER) settlementConflict("结单版本序号已达上限");
       const { financialBlockers: _blockers, ...facts } = current;
+      // 人工证据只补入本次报告；不补造缺失的原明细，也不改变原业务事实指纹或历史版本。
+      if (parsed.attachments?.length) {
+        if (!facts.details) settlementConflict("原结单明细尚未接入，不能单凭附件生成结单资料");
+        const attachments = new Map(facts.details!.attachments.map(item => [item.attachmentId, item]));
+        for (const attachment of parsed.attachments) {
+          const previous = attachments.get(attachment.attachmentId);
+          if (previous && previous.fileName !== attachment.fileName) settlementConflict("同一结单原文件的名称不一致，请重新核对");
+          attachments.set(attachment.attachmentId, attachment);
+        }
+        facts.details = CloseoutDetails.parse({ ...facts.details, attachments: [...attachments.values()] });
+      }
       const value = CloseoutSchema.parse({ ...this.runner.stamp(context), ...facts, version: (latest?.version ?? 0) + 1,
         financialState: parsed.confirmFinancialSettlement ? "settled" : "open", evidence: parsed.evidence });
+      await this.runner.assertCloseout(context, value, true);
       await context.store.settlements.appendCloseout(value); return { kind: "closeout", value };
     });
   }
