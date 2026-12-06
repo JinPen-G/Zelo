@@ -1,5 +1,6 @@
 /** 当前账号资格、原销售关系或真实受托段的交集；不把负责人转成operator，也不以项目协调权代合同。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { MultimodalError } from "../../contracts";
 import type { CarrierConnection, CarrierDomainScope } from "../carriers/contracts";
 import type { CarrierContext } from "../carriers/ports";
 import { fail } from "../carriers/rules";
@@ -8,10 +9,11 @@ import type { createCarrierSources } from "../carrier-sources/source";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { CommissionSchema, type Commission } from "../../transport-plans/contracts";
 import { contractFlowIds } from "../../transport-plans/project-rules";
-import type { Waybill } from "../../waybills/contracts";
+import { WaybillRecordKind, type Waybill } from "../../waybills/contracts";
 import { LogisticsAnchor, type LogisticsKind } from "./contracts";
 import { logisticsRepositoriesIn, type CarrierLogisticsOptions } from "./ports";
-import type { SourceRecord } from "./records";
+import { waybillResultRelationsIn, waybillResultEvidenceIn, type WaybillResultKind, type WaybillResultEvidence, type SourceRecord } from "./records";
+export type LogisticsWaybillResultAccess = WaybillResultEvidence | { status: "denied" };
 export function createLogisticsAuthority<Native extends CarrierSourceNative>(options: CarrierLogisticsOptions<Native>, base: ReturnType<typeof createCarrierSources<Native>>) {
   const anchorIn = async (context: CarrierContext<Native>, connection: CarrierConnection, input: LogisticsAnchor) => {
     const anchor = LogisticsAnchor.parse(input), source = await logisticsRepositoriesIn(options, context);
@@ -104,7 +106,18 @@ export function createLogisticsAuthority<Native extends CarrierSourceNative>(opt
       }
       return false;
     }
-    if (source.family === "waybills") return source.record.kind === "waybill" && billAllowed(facts, source.record.value);
+    if (source.family === "waybills") {
+      if (source.record.kind === "waybill") return billAllowed(facts, source.record.value);
+      const related = await waybillResultRelationsIn(facts.source, source.record);
+      if (!related) return false;
+      for (const bill of [...related.historical, ...related.current]) if (!await billAllowed(facts, bill)) return false;
+      if (source.record.kind === "booking" && source.record.value.requesterUserId !== facts.order.customerUserId) return false;
+      if (source.record.kind === "trip") {
+        const trip = source.record.value;
+        if (related.historical.some(bill => bill.mode !== trip.assignment.mode)) return false;
+      }
+      return true;
+    }
     if (source.family === "handovers") {
       const r = source.record;
       if (!["handover", "stay", "task"].includes(r.kind)) return false;
@@ -126,10 +139,38 @@ export function createLogisticsAuthority<Native extends CarrierSourceNative>(opt
     // 轨迹由tracking.ts按原保管/装拆区间单独证明，不能因为本企业有箱就释放所有轨迹。
     return false;
   };
-  return { anchorIn, billAllowed, recordAllowedIn, async memberIn(context: CarrierContext<Native>, enterpriseId: string, userId: string, kind: LogisticsKind) {
+  const authority = { anchorIn, billAllowed, recordAllowedIn, async memberIn(context: CarrierContext<Native>, enterpriseId: string, userId: string,
+    kind: LogisticsKind | SourceRecord["record"]["kind"], family?: SourceRecord["family"]) {
     await base.identity.memberIn(context, enterpriseId, userId, "carrier-integrations:read");
-    await base.identity.memberIn(context, enterpriseId, userId, kind === "waybill" ? "waybills:read" : ["handover", "stay", "task", "binding", "tracking"].includes(kind) ? "handovers:read" : "plans:read");
+    // 旧原操作读取器只传kind，document也可能是计划单证；它已先核family权限，保留两域原读权。
+    if (kind === "document" && !family) {
+      try { await base.identity.memberIn(context, enterpriseId, userId, "waybills:read"); }
+      catch (error) {
+        if (!(error instanceof MultimodalError) || error.code !== "denied") throw error;
+        await base.identity.memberIn(context, enterpriseId, userId, "plans:read");
+      }
+      return;
+    }
+    await base.identity.memberIn(context, enterpriseId, userId, family === "waybills" || ["trip", "waybill", "capacity", "booking"].includes(kind)
+      ? "waybills:read" : ["handover", "stay", "task", "binding", "tracking"].includes(kind) ? "handovers:read" : "plans:read");
   } };
+  return { ...authority,
+    /** 内部只读参加者；available只证明原版本可读，关闭仍须原交换、完整结果及当前对象核对。 */
+    async readWaybillResultIn(context: CarrierContext<Native>, connection: CarrierConnection, userId: string,
+      input: { anchor: LogisticsAnchor; kind: WaybillResultKind; id: string; revision: number }): Promise<LogisticsWaybillResultAccess> {
+      const kind = WaybillRecordKind.parse(input.kind);
+      if (kind === "waybill") return fail("denied", "此参加者只核趟次、容量、预订及承运单证原结果");
+      const facts = await anchorIn(context, connection, input.anchor);
+      await authority.memberIn(context, connection.enterpriseId, userId, kind, "waybills");
+      const original = await waybillResultEvidenceIn(facts.source, { kind, id: input.id, revision: input.revision });
+      const result: LogisticsWaybillResultAccess = original.status === "pending_authority" ? original
+        : await recordAllowedIn(facts, original.record) ? original : { status: "denied" };
+      await anchorIn(context, connection, input.anchor);
+      await authority.memberIn(context, connection.enterpriseId, userId, kind, "waybills");
+      // 释放前核当前历史起点；原版本的更新时间不能被本次读取或交换时间替代。
+      if (result.status === "available" && connection.historyFrom && Date.parse(result.record.record.value.updatedAt) < Date.parse(connection.historyFrom)) return { status: "denied" };
+      return result;
+    } };
 }
 export type LogisticsAuthority<Native extends CarrierSourceNative> = ReturnType<typeof createLogisticsAuthority<Native>>;
 export type LogisticsFacts<Native extends CarrierSourceNative> = Awaited<ReturnType<LogisticsAuthority<Native>["anchorIn"]>>;

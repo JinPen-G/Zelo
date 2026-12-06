@@ -14,9 +14,13 @@ export const LogisticsOriginalQuery = z.object({ anchor: LogisticsAnchor, operat
   family: z.enum(["plans", "project_plans", "waybills", "handovers", "containers"]),
   offset: z.number().int().min(0).max(2000).default(0), limit: z.number().int().min(1).max(99).default(20) }).strict();
 export type LogisticsOriginalQuery = z.infer<typeof LogisticsOriginalQuery>;
+export const WAYBILL_RESULT_FIELDS = ["booking_id", "offer_version", "accepted_offer_version", "offered_at", "offer_valid_until", "customer_decision", "customer_decided_at",
+  "external_status", "external_reference", "recorded_at", "issued_at", "document_type", "parent_document_id",
+  "mode", "observed_at", "departure_at", "arrival_at", "released_at"] as const;
 export const LOGISTICS_FIELDS = ["state", "number", "order_id", "project_id", "plan_id", "plan_version", "commission_id", "commission_version", "segment_id", "flow_id",
   "trip_id", "waybill_id", "station_id", "source_id", "source_revision", "line_id", "quantity", "unit", "process", "occurred_at", "received_at", "updated_at",
-  "from_at", "until_at", "departed_at", "arrived_at", "provider", "event_id", "quality", "source_method", "latitude", "longitude", "coordinate_system", "window", "result"] as const;
+  "from_at", "until_at", "departed_at", "arrived_at", "provider", "event_id", "quality", "source_method", "latitude", "longitude", "coordinate_system",
+  ...WAYBILL_RESULT_FIELDS, "window", "result"] as const;
 export const LogisticsField = z.enum(LOGISTICS_FIELDS);
 export type LogisticsField = z.infer<typeof LogisticsField>;
 export const LogisticsRecord = CarrierQueryResult.shape.records.element;
@@ -35,8 +39,8 @@ export type LogisticsOriginal = z.infer<typeof LogisticsOriginal>;
 /** 只投影原业务状态、时间、规则码及办理要求，不释放收据内其他合同或证据载荷。 */
 export const LogisticsBusinessResult = CarrierBusinessOutcome.innerType().pick({ state: true, acceptedAt: true, completedAt: true, code: true, next: true });
 export type LogisticsBusinessResult = z.infer<typeof LogisticsBusinessResult>;
-export const LogisticsRequest = z.object({ connectionRevision: Revision, fields: z.array(LogisticsField).min(1).max(35), query: LogisticsQuery }).strict();
-export const LogisticsResultRequest = z.object({ connectionRevision: Revision, fields: z.array(LogisticsField).min(1).max(35), query: LogisticsOriginalQuery }).strict();
+export const LogisticsRequest = z.object({ connectionRevision: Revision, fields: z.array(LogisticsField).min(1).max(LOGISTICS_FIELDS.length), query: LogisticsQuery }).strict();
+export const LogisticsResultRequest = z.object({ connectionRevision: Revision, fields: z.array(LogisticsField).min(1).max(LOGISTICS_FIELDS.length), query: LogisticsOriginalQuery }).strict();
 export const LogisticsChoicesQuery = z.object({ kind: z.enum(["sale", "commission"]), offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export const LogisticsChoices = z.object({ rows: z.array(z.object({ anchor: LogisticsAnchor, title: z.string(), orderId: Id, projectId: Id.nullable() }).strict()), total: z.number().int().min(0).nullable(), complete: z.boolean() }).strict();
 export type LogisticsChoices = z.infer<typeof LogisticsChoices>;

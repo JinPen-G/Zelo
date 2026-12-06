@@ -39,6 +39,29 @@ export function projectLogisticsRecord(source: SourceRecord, fields: readonly Lo
   if ("until" in v) values.until_at = v.until;
   if ("departedAt" in v) values.departed_at = v.departedAt;
   if ("arrivedAt" in v) values.arrived_at = v.arrivedAt;
+  if (source.family === "waybills") {
+    const r = source.record;
+    if (r.kind === "trip") {
+      const trip = r.value; values.trip_id = trip.id; values.mode = trip.assignment.mode;
+      values.from_at = trip.loadFrom; values.until_at = trip.releaseUntil; values.departure_at = trip.departureAt; values.arrival_at = trip.arrivalAt;
+      values.departed_at = trip.actualDepartureAt; values.arrived_at = trip.actualArrivalAt; values.observed_at = trip.observedAt;
+    } else if (r.kind === "capacity") {
+      const capacity = r.value; values.source_id = capacity.target.id; values.source_revision = capacity.target.version;
+      values.booking_id = capacity.bookingId; values.released_at = capacity.releasedAt;
+    } else if (r.kind === "booking") {
+      const booking = r.value, schedule = booking.offer?.schedule ?? booking.requestedSchedule, observed = booking.observations.at(-1);
+      values.booking_id = booking.id; values.waybill_id = booking.linkedWaybillId; values.mode = schedule.mode;
+      values.source_id = schedule.reference.id; values.source_revision = schedule.reference.version;
+      values.departure_at = schedule.departureAt; values.arrival_at = schedule.arrivalAt;
+      values.offer_version = booking.offer?.version ?? null; values.accepted_offer_version = booking.acceptedOfferVersion;
+      values.offered_at = booking.offer?.offeredAt ?? null; values.offer_valid_until = booking.offer?.validUntil ?? null;
+      values.customer_decision = booking.customerDecision?.decision ?? null; values.customer_decided_at = booking.customerDecision?.decidedAt ?? null;
+      values.external_status = observed?.status ?? null; values.external_reference = observed?.reference ?? null; values.provider = observed?.provider ?? null;
+      values.occurred_at = observed?.occurredAt ?? null; values.recorded_at = observed?.recordedAt ?? null;
+    } else if (r.kind === "document") {
+      values.mode = r.value.mode; values.document_type = r.value.documentType; values.issued_at = r.value.issuedAt; values.parent_document_id = r.value.parentDocumentId;
+    }
+  }
   if (record.kind === "plan" && "version" in v) values.plan_version = v.version;
   if (source.family === "plans" && source.record.kind === "commission") { values.commission_id = v.id; values.commission_version = source.record.value.version; }
   if (source.family === "plans" && source.record.kind === "movement" || source.family === "project_plans" && source.record.kind === "movement") {
@@ -74,8 +97,22 @@ export async function projectLogisticsRows<Native extends CarrierSourceNative>(s
   const primary = projectLogisticsRecord(source, fields), rows = [primary];
   const add = (suffix: string, values: Values) => rows.push({ ...primary, type: `${primary.type}.${suffix}`, values: { ...primary.values,
     ...Object.fromEntries(Object.entries(values).filter(([field]) => fields.includes(field as LogisticsField))) } });
-  if (!fields.some(field => ["quantity", "line_id", "flow_id", "unit"].includes(field))) return rows;
-  if (source.family === "plans" && source.record.kind === "commission" || source.family === "waybills" && source.record.kind === "waybill") {
+  const quantities = fields.some(field => ["quantity", "line_id", "flow_id", "unit"].includes(field)), observations = fields.some(field =>
+    ["external_status", "external_reference", "provider", "occurred_at", "recorded_at"].includes(field));
+  if (!quantities && !(source.family === "waybills" && source.record.kind === "booking" && observations)) return rows;
+  if (source.family === "waybills" && source.record.kind === "booking") {
+    const booking = source.record.value;
+    if (quantities) {
+      for (const line of booking.requested) add("requested", { source_id: booking.requestedSchedule.reference.id, source_revision: booking.requestedSchedule.reference.version,
+        departure_at: booking.requestedSchedule.departureAt, arrival_at: booking.requestedSchedule.arrivalAt, quantity: line.quantity, unit: line.unit });
+      for (const line of booking.offer?.capacities ?? []) add("offered", { quantity: line.quantity, unit: line.unit });
+    }
+    if (observations) for (const observation of booking.observations) add("observation", { external_status: observation.status, external_reference: observation.reference,
+      provider: observation.provider, occurred_at: observation.occurredAt, recorded_at: observation.recordedAt });
+  } else if (source.family === "waybills" && source.record.kind === "document") {
+    for (const allocation of source.record.value.allocations) for (const line of allocation.cargo)
+      add("allocation", { waybill_id: allocation.waybillId, line_id: line.lineId, quantity: line.quantity, unit: line.unit });
+  } else if (source.family === "plans" && source.record.kind === "commission" || source.family === "waybills" && source.record.kind === "waybill") {
     for (const line of source.record.value.cargo) add("cargo", { line_id: line.lineId, quantity: line.quantity, unit: line.unit });
   } else if ((source.family === "plans" || source.family === "project_plans") && source.record.kind === "plan") {
     // 同一段可有多份委托；其完整计划货量不是某一受托方货量，受托数量只读原委托/运单行。

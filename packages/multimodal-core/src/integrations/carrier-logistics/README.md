@@ -24,9 +24,40 @@
 
 [records.ts](records.ts) 逐项核对不可变原版本，保留五个领域 family。销售合同只观察本合同，受托方须有已签发的真实委托、供应商企业关系、对应计划与段。项目执行继续核真实合同和计划流，计划货量按本合同投影，受托方数量来自自己的委托／运单。[tracking.ts](tracking.ts) 复用原装拆箱与货物保管纯规则，当前已核的卸回、交接和拆箱终点继续约束历史位置释放。
 
+### 承运原结果对象
+
+原操作的 `family: waybills` 与原交换结果支持原 [WaybillRecordSchema](../../waybills/contracts.ts) 的五类对象。`trip`、`capacity`、`booking`、`document` 复用原对象和唯一操作收据；[record-access.ts](record-access.ts) 将裸原类型或 `waybills.<kind>` 映射到该领域，明确的 `plans.document` 保留原计划域及 `plans:read`，其他领域的同名 `document` 不作承运单证解释。
+
+| 原对象 | 可读取的合同／委托依据 |
+| --- | --- |
+| trip | 先有包含本趟次准确修订的唯一原操作收据，优先读取其中准确运单修订，再有界补核该版本时点的其他历史成员及完整当前成员。原 `finish_trip/cancel_trip` 收据不列运单时，只沿同号准确趟次终态读取严格早于关闭时点的完整成员版本，成员须已完成／取消／删除。全部须属于同一合同和实际承运企业，再逐条核本次销售合同或受托段。无成员、共享其他合同、缺原收据／版本、同毫秒成员变化或候选超过1000条时原结果不可用；无运单依据的保存／排程不借后来成员补历史。 |
+| capacity | 原容量版本的 `waybillId`；没有直接运单时只沿该版本时点的已关联预订或有原收据依据的完整趟次成员。同收据的运单引用优先于时间查找。只读这条原占用的数量、单位、目标版本、时段及释放时间，不将共享资源总容量当成本合同份额。 |
+| booking | 原预订版本明确的 `linkedWaybillId` 及原客户、本承运企业；原卸回／取消／删除草稿收据只有一个准确运单引用，且原前一预订版本确为该运单的 `allocated`、本次确为清空关联的 `confirmed` 时，可核恢复结果。容量另须有同收据中的准确预订引用及原容量关联。未形成合同关联的旧申请／提议不借当前转配补历史归属。提议、客户接受版本和原外部观察分别投影，unknown 不改为已确认。 |
+| document | 原单全部分配运单的准确历史版本及当前合同／委托权限；航空分单须明确关联真实原主单，再核其原登记收据及全部分配范围。缺主单号、任一其他合同、缺运单或缺主单依据时整条原结果保持不可用，不截取相符分配冒称完整原单。 |
+
+关联读取由 [records.ts](records.ts) 在同一 Native 反查包含本对象准确修订的唯一原 `waybill_result`，再由原仓储操作解码器核租户、企业、原号、主体、摘要和状态；缺失或多份收据均不释放。历史与当前趟次索引各取至多1001条，以超过1000条识别不完整，逐项回到原仓储准确版本。当前成员索引保留缺版本行，不能以联表过滤后的集合冒充完整范围。时间只补核已有原关系，不从当前配置或同毫秒的后来关联补造当次事实。[authority.ts](authority.ts) 同时核关联运单的历史与当前合同／委托范围，[record-access.ts](record-access.ts) 复核当前承运对象与不可变版本一致。新类型使用原 `waybills:read`；原计划单证仍沿 `plans:read`，没有新增业务或身份权限。
+
+按时间补查的预订、原主单及运单版本必须严格早于原结果；最新候选与原结果同毫秒时，无法仅凭时间证明操作先后，继续不可用，不回退更早修订冒充准确关联。趟次补查的其他成员沿同一门槛；同一原收据明确列出的准确运单修订仍按原引用读取，不受该时间补查门槛替代。
+
+原结果的办理人按 [WaybillsWorkflow.stamp/change](../../waybills/context.ts) 已有生产契约复核：对象准确版本的 `updatedBy` 须与原收据 `actorId` 相符，同收据中的准确运单及恢复预订引用也须相符。时间补查的更早关联、预订恢复的前一版本及当前复权对象各自保留原办理人，不要求与本次收据或当前读取人相同。缺失或不符时原结果不可用，不以当前账号替换历史办理人，也不向外投影这些身份字段。
+
+[authority.ts](authority.ts) 的 `readWaybillResultIn` 是四类原结果的内部只读参加者：从原 `anchorIn` 取得同 Native 来源，读取前后核当前成员及 `waybills:read`；准确原版本和完整关联缺失分别返回 `pending_authority`，不带原对象。来源完整但原合同／委托权限没有放行时返回 `denied`，只有获权时返回 `available` 和原记录，仍须由调用方按已授字段投影。释放前按原版本 `updatedAt` 核当前连接 `historyFrom`，早于历史起点不返回原对象，恰在起点允许；不以本次读取或交换时间替代原版本时间。`available` 不表示交换一致或工单可以关闭；原完整对象集合、双方业务终态和当前对象比较继续由原关闭参加者执行。
+
+原 [closure.ts](closure.ts) 的四类对象前置仍把 `originalRecordIn` 的缺源结果作为范围拒绝。接入 `readWaybillResultIn` 时，缺源须保持待核且不进入修复放行，未获权沿原拒绝，获权后继续原关闭检查；读取参加者不是新 HTTP 入口或工单关闭动作。
+
+[服务查询](queries.ts) 的前置复权按当前／历史请求的 `kind` 或原结果请求的 `family` 核原领域读权，与普通读取主体一致。只读运单不额外要求计划／交接读权；计划和交接／箱货仍核各自读权。原合同／委托、两版连接范围与字段、当前服务租约以及释放前的原结果复核继续执行，不因前置核权通过就跳过逐对象检查。
+
+[原趟次结束／取消](../../waybills/trips.ts) 只登记准确趟次及实际释放的容量。读取这类无运单引用的收据时，历史候选保留曾关联后移出的成员，按关闭时点的最后原版本判断范围；同毫秒的移入／移出继续待核。沿趟次的释放容量还须有同一操作收据中的准确趟次终态，不能用容量本身的时间或当前成员替代。该补查只证明原对象的获权范围，不向原收据增加运单引用，也不代表外部业务完成。
+
+[projections.ts](projections.ts) 只输出连接明确获权的原字段：计划发到与实际发到分开，容量数量沿原精度字符串，预订保留原提议／接受版本、提议时间／有效期、客户原接受／拒绝及决定时间，外部状态、原号和发生／记录时间分别输出。缺原提议或客户决定时对应字段为 `null`，不从预订状态、更新时间或外部确认推断客户接受。承运单证保留原号、类型和实际签发时间。原联系资料、账号、证据载荷和采购金额不在此投影。新增字段须同时得到当前连接、历史连接与服务租约授权。
+
+[原预订提议](../../waybills/bookings.ts) 会保存容量版本，但该操作收据只列预订单本体，`capacityReservationIds` 不是这些容量的准确收据引用。初始容量缺独立原收据或合同关联时仍不可用，不能借后来转配回填。[原运单转配](../../waybills/lifecycle.ts) 的收据才列本次运单及实际变更的容量、预订；它是后继原结果，不覆盖早期提议的收据范围。
+
+这些对象通过原操作／交换结果读取；普通 `current/history` 列表仍使用其已登记对象及原合同索引，不能据无 `order_id` 的对象扫描空页宣称完整枚举。原操作读取器保留每个原对象的主记录，预订观察／数量和单证分配明细投影函数不代表普通列表已能完整枚举这些对象。双方结果仍受原 `CarrierBusinessOutcome` 100项门槛及完整对象集合检查，原领域较大收据不得裁剪后关闭差异。关联缺源时原操作入口拒绝释放，交换与出站关闭依据继续 `pending_authority`，不能以已记录的原操作返回空成功。本读取不安装出站权威、执行命令或发送网络请求。
+
 ## 中心装配接点
 
-1. 原 [carrier-management.ts](../../carrier-management.ts) 的 `createCarrierManagement` 在同一 `repositoriesIn` 上供给 `plans: store.transportPlans`、`waybills: store.waybills`、`handovers: store.handovers`、`containers: store.containers`，并保留 `orders`、`directory`、`native` 与 `tenantId`。工厂继续核原事务实例和租户锁，仓储接口见 [ports.ts](ports.ts)。
+1. 原 [carrier-management.ts](../../carrier-management.ts) 的 `createCarrierManagement` 在同一 `repositoriesIn` 上供给 `plans: store.transportPlans`、`waybills: store.waybills`、`handovers: store.handovers`、`containers: store.containers`，并保留 `orders`、`directory`、`native` 与 `tenantId`。关联范围沿同一 Native 的原索引有界读取，原 `get/version/operation` 复核内容，无须新增根宿主仓储方法。工厂继续核原事务实例和租户锁，仓储接口见 [ports.ts](ports.ts)。
 2. 此工厂使用 `createCarrierLogisticsSources(options)` 的 `sources` 和 `operations` 构造原 `MultimodalCarrierService`，原 `assertServiceTransportIn` 宿主已挂载检查继续包裹 `assertConnectionIn`。`createCarrierSourceManagement` 消费同一 `prepared`，已有订单目录保持同源。`CarrierManagementHost.logistics` 仅供给六项原出站请求／结果读取及 `discrepancy`，不能替换本组合的身份或仓储；来源未装配时保留原不可用语义。
 3. 原争议客服来源先经 `createCarrierDelegatedSupportSource({ logistics: options, sources: originalCommunicationSources, joinIn })` 组合。此处 `joinIn` 从原 `CommunicationContext` 返回同一仓储／事务和真实 `CarrierManagementContext`，不得重建权限或更换企业号。返回的 `assertBasisIn` 同时供受理与关闭使用，准确核本次委托；普通 MM20 的 `business` 则在至多 1000 条原委托中确认当前合同确有本企业有效受托关系。
 4. `createCarrierManagement` 使用 `createCarrierExchangeClosure(prepared.logisticsAuthority, options)` 构造 `options.closure`，返回同一个 `exchangeClosure` 给中心组合；`options.outboundResultIn` 只能读取原出站权威已经持久的结果。再用 `createCarrierSupportClosure({ sources: delegated.sources, authority: prepared.logisticsAuthority, closure, logistics: options, joinIn, assertDelegatedBasisIn: delegated.assertBasisIn, delegatedBusinessClosure })` 组合 MM20 来源。`delegatedBusinessClosure` 只能来自受托责任方原争议／退款权威；未提供时关闭保持不完整。普通 MM20 和受理实例都消费同一组合，不能只给查询页装关闭检查。
@@ -83,10 +114,10 @@
 
 | 依赖 | 当前处理与下一入口 |
 | --- | --- |
-| 中心宿主、HTTP、公开包出口及页面注册 | 原 `createCarrierManagement` 提供物流管理、交换关闭依据、原 MM20 收据读取及同源服务身份组合入口；中心仍须在 `service.ts`、HTTP/Nest、OpenAPI、公开包及后台总入口消费，并核真实宿主。 |
-| 受托企业客服装配 | [support-participants.ts](support-participants.ts) 与 `createCarrierManagement.composeCommunicationSources` 提供同一来源、关闭及受理组合；中心仍须提供原双向上下文 join，并将返回的 sources 交给普通 MM20。[order-communications.ts](../../order-communications.ts) 保留销售方来源，不能换企业号借用。 |
-| 受托方原争议／退款关闭事实 | [support-closure.ts](../../support-closure.ts) 和 [finance-sources.ts](../../finance-sources.ts) 沿原销售订单财务来源。[RefundApplicationClosureReader](../../settlements/refund-applications/closure.ts) 也只接受本企业客户及原 `receivable` 业务，不能用供应商或受托企业替换客户范围；其不完整结果中的 `refundPending: null` 不代表无退款。最小接点为本模块 `delegatedBusinessClosure(context, support)`，须由原受托责任方财务域在同一 Native 下核当前委托／合同及责任主体，完整读取原争议、退款与申请，再返回 `{ complete, disputed, refundPending }`；任何缺源均不能返回 `complete: true`。该受托读取方尚缺，现阶段可受理但关闭待核，不用卖方无争议或空退款集合代替。 |
-| 原出站双方业务结果持久来源 | [carrier-outbound-results](../carrier-outbound-results/README.md) 提供真实仓储／生产服务、独立 `createCarrierOutboundResultReader` 及迁移候选。中心核定正式持久来源后可先向 `CarrierManagementHost.logistics` 供给六项只读参加者，无需占位业务执行器；准备及结果生产仍须原领域办理／收据和原宿主权限。公共 [automation/queue.ts](../../../../platform-server/src/modules/automation/queue.ts) 只保存原号引用，不替代双方结果。未装配或原证据缺失时本读取继续 unavailable／待核。 |
+| 中心宿主、HTTP、公开包出口及页面注册 | 原 `createCarrierManagement` 提供物流管理、交换关闭依据、原 MM20 收据读取及同源服务身份组合入口。[根服务](../../service.ts) 和[静态子域登记](../../subdomains/registry.ts) 已消费原服务工厂、物流 getter、HTTP／Controller 及描述贡献；实际 Core／数据安装、后台与服务身份宿主仍须按原门槛核收，静态登记不证明业务来源或迁移已就绪。 |
+| 受托企业客服装配 | [support-participants.ts](support-participants.ts) 与 `createCarrierManagement.composeCommunicationSources` 提供同一来源、关闭及受理组合。[原桥接](../carrier-communications.ts) 已以双向 join 复核同一 store／Native、原人工主体及完整权限，根服务将返回的 sources 交给普通 MM20。受托关闭还须独立供给真实财务来源；[order-communications.ts](../../order-communications.ts) 保留销售方来源，不能换企业号借用。 |
+| 受托方原争议／退款关闭事实 | [support-closure.ts](../../support-closure.ts)、[finance-sources.ts](../../finance-sources.ts) 及[原退款申请读取](../../settlements/refund-applications/closure.ts) 沿销售订单、本企业客户和原 `receivable` 业务，不能代替受托财务；不完整的 `refundPending: null` 不代表无退款。原财务作者已有 `createDelegatedSettlementClosureSource` 读取候选，实际未供给的是其 `financialScopeIn`：须从原采购责任方完整读取义务、变更／历史和本方预收映射，在同一 Native／store 下复核当前委托／合同及双方主体，再核原争议、退款与申请。根桥接的第四参数 `delegatedBusinessClosure` 须消费该真实来源，当前默认未供给；缺源继续 `{ complete: false }`，不以已有账行、货量调整、卖方无争议或空退款集合证明完整。 |
+| 原出站双方业务结果持久来源 | [carrier-outbound-results](../carrier-outbound-results/README.md) 提供真实仓储／生产服务、独立 `createCarrierOutboundResultReader` 及迁移候选。[根平台宿主](../../platform-host.ts) 已向 `CarrierManagementHost.logistics` 供给六项只读参加者。原准备／结果生产仍须真实 `authority.loadIn`、原领域同 Native 的 `applyResultIn/readOriginalIn`、准确原号／主体、静态适配器及完整宿主装配；查询接线不表示已外发或业务终态已齐。公共 [automation/queue.ts](../../../../platform-server/src/modules/automation/queue.ts) 只保存原号引用，不替代双方结果。缺正式持久来源或原证据时，本读取继续 unavailable／待核；迁移及真实安装未核时，不将查询源码视为可用宿主。 |
 | 历史修复的领域关联 | 已实现原交换／原收据／当前对象与修复关联检查；历史对象没有真实因果与修复引用时仍 pending_authority。现有事件常以自身为 root、`causeEventId: null`，不得由说明文字补造关联。 |
 | 尚无结果观察的命令清单 | [requests.ts](../carrier-outbound-results/requests.ts) 已沿原 prepare 事务保存已核命令；`composeAuthority` 一并装配准备／结果参加者，`commandRequestIn` 为原 `loadIn` 提供同 execution/actionKey 的固定请求。中心须安装该准备入口；安装前既无原请求又无观察的旧历史仍待原来源补证，不能倒填准备时间或虚构出站号。 |
 | 外发响应丢失的原事件号 | 同一 [requests.ts](../carrier-outbound-results/requests.ts) 已固定发送前事件投影；中心同时接入 `eventRequestIn` 到原恢复权威、`outboundRequestIn` 到本组查询，并安装事件请求迁移候选。只有 outbox／作业而缺原请求及观察的旧事件不能猜操作号，继续待核。 |

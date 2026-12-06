@@ -15,6 +15,7 @@ import { assertLogisticsFields } from "./queries";
 import { createCarrierOutboundClosure } from "./outbound-closure";
 import { createCarrierCommandClosure } from "./command-closure";
 import { OutboundCommandResult } from "../carrier-outbound-results/contracts";
+import { WaybillRecordKind } from "../../waybills/contracts";
 export function createCarrierExchangeClosure<Native extends CarrierSourceNative>(authority: LogisticsAuthority<Native>, options?: CarrierLogisticsOptions<Native>): NonNullable<CarrierLogisticsOptions<Native>["closure"]> {
   const outgoing = options && createCarrierOutboundClosure(options, authority);
   const outgoingCommand = options && createCarrierCommandClosure(options, authority);
@@ -73,12 +74,28 @@ export function createCarrierExchangeClosure<Native extends CarrierSourceNative>
     const original = await load(context, connection, query.exchangeOperationId);
     let state: ExchangeClosure["status"] = "pending_authority", reasons = ["原交换业务依据缺失"], current: ExchangeClosure["current"] = [], repairOperationId: string | null = null;
     const outboundProofs: Array<{ kind: string; id: string; digest: string | null }> = [];
+    const response = () => {
+      const value = { status: state, reasons, originalOperationId: query.exchangeOperationId, repairOperationId, current };
+      return ExchangeClosure.parse({ ...value, evidenceDigest: requestFingerprint({ value, query, connectionRevision: connection.revision, outboundProofs }) });
+    };
     if (original) {
       if (original.row.digest !== query.expectedDigest) return fail("revision_conflict", "原差异摘要已变化");
       assertConnectionScope(original.version, facts.scope);
       const ref = transportFamily(original.row.object.type, Boolean(facts.scope.projectId));
       if (!ref || ref.family !== query.family || !original.row.object.id || !original.row.object.expectedRevision) return fail("denied", "原差异没有明确运输对象");
-      const object = await originalRecordIn(facts.source, ref.family, ref.kind, original.row.object.id, original.row.object.expectedRevision);
+      const waybillKind = ref.family === "waybills" ? WaybillRecordKind.parse(ref.kind) : undefined;
+      let object: SourceRecord | undefined;
+      if (waybillKind && waybillKind !== "waybill") {
+        const access = await authority.readWaybillResultIn(context, connection, userId, { anchor: query.anchor, kind: waybillKind,
+          id: original.row.object.id, revision: original.row.object.expectedRevision });
+        // 缺准确版本或完整运输关系仍是待核；不得进入后继修复把缺证据变成关闭依据。
+        if (access.status === "pending_authority") {
+          reasons = [access.reason === "missing_original_version" ? "原差异对象准确版本缺失" : "原差异对象完整运输关系未核齐"];
+          return response();
+        }
+        if (access.status === "denied") return fail("denied", "原差异对象不在当前合同范围");
+        object = access.record;
+      } else object = await originalRecordIn(facts.source, ref.family, ref.kind, original.row.object.id, original.row.object.expectedRevision);
       if (!object || !await exchangeRecordAllowed(context, authority, facts, userId, object)) return fail("denied", "原差异对象不在当前合同范围");
       const result = await check(context, connection, userId, facts, original, query.family);
       state = result.status; reasons = [result.reason]; current = result.refs;
@@ -152,7 +169,6 @@ export function createCarrierExchangeClosure<Native extends CarrierSourceNative>
         }
       }
     }
-    const value = { status: state, reasons, originalOperationId: query.exchangeOperationId, repairOperationId, current };
-    return ExchangeClosure.parse({ ...value, evidenceDigest: requestFingerprint({ value, query, connectionRevision: connection.revision, outboundProofs }) });
+    return response();
   } };
 }

@@ -15,6 +15,7 @@ export interface ExchangeIntakeBasis {
 }
 export interface LogisticsRepositories<Native> extends CarrierSourceRepositories<Native> {
   plans: Pick<TransportPlansRepository, "get" | "version" | "operation" | "page" | "projects">;
+  /** 关联范围由同Native有界索引读取，内容及当前修订回到原version/get复核。 */
   waybills: Pick<WaybillsRepository, "get" | "version" | "operation">;
   handovers: Pick<HandoversRepository, "get" | "version" | "operation">;
   containers: Pick<ContainersRepository, "get" | "version" | "operation">;
