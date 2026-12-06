@@ -656,6 +656,10 @@ export class MultimodalController {
   resolveInvoiceObservation(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "resolveInvoiceObservation", who, params, body, undefined)); }
   @Get(HTTP.invoiceRequests.path) @Header("Cache-Control", "no-store")
   invoiceRequests(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequests", who, params, undefined, query)); }
+  @Post(HTTP.previewExternalInvoiceImport.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  previewExternalInvoiceImport(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "previewExternalInvoiceImport", who, params, body, undefined)); }
+  @Post(HTTP.saveImportedExternalInvoice.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  saveImportedExternalInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveImportedExternalInvoice", who, params, body, undefined)); }
   @Get(HTTP.invoiceRequest.path) @Header("Cache-Control", "no-store")
   invoiceRequest(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequest", who, params, undefined, undefined)); }
   @Post(HTTP.saveInvoiceRequest.path) @HttpCode(200)
