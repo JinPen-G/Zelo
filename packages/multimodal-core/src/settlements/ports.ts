@@ -4,12 +4,14 @@ import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredRe
 import type { BillingCalculatedLine, BillingTotals } from "../billing/contracts";
 import type { BenefitPreview } from "../benefits/contracts";
 import type { PaymentOrderRepository, PaymentOrderSources } from "./payment-orders/ports";
+import type { SettlementReadScope } from "./list-scope/contracts";
 import type { BusinessReference, Charge, ChargeAdjustment, Closeout, CloseoutDetails, CostAllocation, FeeSourceReference, LegalPartySnapshot,
   MoneyMovement, ReconciliationDraft, Refund, RevenueRecognition, SettlementAllocation, SettlementPermission, SettlementQuery, SettlementResult, Statement, TradeLink } from "./contracts";
 
 export interface SettlementRepository {
   paymentOrders: PaymentOrderRepository;
-  charges(enterpriseId: string, query: SettlementQuery): Promise<{ rows: Charge[]; total: number }>;
+  /** 无scope仅供已独立核完整企业读权的内部投影；营运列表必须传同事务readScope。 */
+  charges(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: Charge[]; total: number }>;
   charge(enterpriseId: string, id: string): Promise<Charge | undefined>;
   chargeBySource(enterpriseId: string, source: FeeSourceReference): Promise<Charge | undefined>;
   saveCharge(value: Charge, expectedRevision: number): Promise<void>;
@@ -21,24 +23,24 @@ export interface SettlementRepository {
   revenues(enterpriseId: string, chargeId: string): Promise<RevenueRecognition[]>;
   revenue(enterpriseId: string, id: string): Promise<RevenueRecognition | undefined>;
   appendRevenue(value: RevenueRecognition): Promise<void>;
-  movements(enterpriseId: string, query: SettlementQuery): Promise<{ rows: MoneyMovement[]; total: number }>;
+  movements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: MoneyMovement[]; total: number }>;
   movement(enterpriseId: string, id: string): Promise<MoneyMovement | undefined>;
   movementByBankReference(enterpriseId: string, accountId: string, kind: MoneyMovement["kind"], bankReference: string): Promise<MoneyMovement | undefined>;
   saveMovement(value: MoneyMovement, expectedRevision: number): Promise<void>;
   allocations(enterpriseId: string, filter: { movementId?: string; chargeId?: string }): Promise<SettlementAllocation[]>;
   allocation(enterpriseId: string, id: string): Promise<SettlementAllocation | undefined>;
   appendAllocation(value: SettlementAllocation): Promise<void>;
-  refunds(enterpriseId: string, query: SettlementQuery): Promise<{ rows: Refund[]; total: number }>;
+  refunds(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: Refund[]; total: number }>;
   movementRefunds(enterpriseId: string, movementId: string): Promise<Refund[]>;
   refundsBySource(enterpriseId: string, sourceId: string): Promise<Refund[]>;
   refund(enterpriseId: string, id: string): Promise<Refund | undefined>;
   refundByResult(enterpriseId: string, accountId: string, resultReference: string): Promise<Refund | undefined>;
   saveRefund(value: Refund, expectedRevision: number): Promise<void>;
-  statements(enterpriseId: string, query: SettlementQuery): Promise<{ rows: Statement[]; total: number }>;
+  statements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: Statement[]; total: number }>;
   statement(enterpriseId: string, id: string): Promise<Statement | undefined>;
   statementsForCharge(enterpriseId: string, chargeId: string): Promise<Statement[]>;
   saveStatement(value: Statement, expectedRevision: number): Promise<void>;
-  costs(enterpriseId: string, query: SettlementQuery): Promise<{ rows: CostAllocation[]; total: number }>;
+  costs(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: CostAllocation[]; total: number }>;
   cost(enterpriseId: string, id: string): Promise<CostAllocation | undefined>;
   costReplacement(enterpriseId: string, id: string): Promise<CostAllocation | undefined>;
   costBySource(enterpriseId: string, sourceId: string): Promise<CostAllocation | undefined>;
@@ -48,7 +50,7 @@ export interface SettlementRepository {
   businessCosts(enterpriseId: string, business: BusinessReference): Promise<CostAllocation[]>;
   closeouts(enterpriseId: string, business: BusinessReference): Promise<Closeout[]>;
   appendCloseout(value: Closeout): Promise<void>;
-  reconciliationDrafts(enterpriseId: string, query: SettlementQuery): Promise<{ rows: ReconciliationDraft[]; total: number }>;
+  reconciliationDrafts(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: ReconciliationDraft[]; total: number }>;
   reconciliationDraft(enterpriseId: string, id: string): Promise<ReconciliationDraft | undefined>;
   appendReconciliationDraft(value: ReconciliationDraft): Promise<void>;
 }
@@ -90,6 +92,8 @@ export interface SettlementCloseoutFact {
   details?: CloseoutDetails;
 }
 export interface SettlementSources {
+  /** 同Native当前原业务范围，完整性未知返回undefined，不用空集合或dataScope字段推定全企业授权。 */
+  readScope(store: SettlementStore, access: SettlementAccess, enterpriseId: string): Promise<SettlementReadScope | undefined>;
   paymentOrders?: Partial<PaymentOrderSources>;
   attachment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, attachmentId: string): Promise<{
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string } | undefined>;

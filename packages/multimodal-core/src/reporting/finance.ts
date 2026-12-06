@@ -1,6 +1,6 @@
 /** 财务报表读取原费用、收入与核销流水，快照保存后不重算历史；同期间补充资料须与原账指纹一致。 */
 import { createHash } from "node:crypto";
-import { invoiceBookDocument } from "../invoices/documents";
+import { InvoiceBookSourceMissingError, invoiceBookDocument, invoiceBookMatchAt } from "../invoices/documents";
 import { activeDirectCosts, chargeAmounts, moneyCents, netAllocated, signedMoney } from "../settlements/ledger";
 import type { CostAllocation } from "../settlements/contracts";
 import { CoreFinancialSummary, type CoreFinancialSummary as FinancialSummary, type ReportQuery, type ReportRow } from "./contracts";
@@ -93,9 +93,15 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
       const page = await store.invoices.books(enterpriseId, { offset, limit: 100 });
       for (const book of page.rows) {
         if (!knownBy(book.createdAt, query.cutoff)) continue;
-        const document = await invoiceBookDocument(store.invoices, book, query.cutoff);
+        let document;
+        try { document = await invoiceBookDocument(store.invoices, book, query.cutoff); }
+        catch (error) {
+          if (!(error instanceof InvoiceBookSourceMissingError)) throw error;
+          taxComplete = false; missing.push("期间票据缺少当时本企业票面来源，税额保持待核；不能套用其他企业原文或后继确认");
+          fingerprints.push(["invoice-source-missing", enterpriseId, book.id, book.revision]); continue;
+        }
         if (!document || !inside(document.issuedAt, query) || !knownBy(document.registeredAt, query.cutoff) || await store.invoices.documentVoided(document.id, query.cutoff)) continue;
-        const match = (await store.invoices.matches(enterpriseId, book.id)).filter(value => knownBy(value.createdAt, query.cutoff)).sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+        const match = await invoiceBookMatchAt(store.invoices, book, query.cutoff);
         if (!match) { taxComplete = false; missing.push("期间真实票据仍有未匹配事实，税额汇总不完整"); continue; }
         for (const allocation of match.allocations) {
           const business = businesses.get(businessKey(enterpriseId, allocation.basis.business));
@@ -105,7 +111,8 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           const amount = moneyCents(allocation.amounts.tax) * (document.colour === "red" ? -1n : 1n);
           if (book.direction === "outgoing") tax += amount;
           invoiceRows.push(reportRow(allocation.id, `${book.direction === "outgoing" ? "销项" : "进项"}真实${document.colour === "red" ? "红" : "蓝"}票税额`, signedMoney(amount), "CNY",
-            reportReference(enterpriseId, "invoice", book.id, book.revision), document.issuedAt, business?.originRegion ?? null));
+            reportReference(enterpriseId, "invoice", book.id, book.revision), document.issuedAt, business?.originRegion ?? null,
+            [{ label: "原匹配", value: match.id }, { label: "匹配记录版本", value: String(match.revision) }, { label: "匹配来源时间", value: match.createdAt }]));
         }
       }
       if (offset + page.rows.length >= page.total || !page.rows.length) break;

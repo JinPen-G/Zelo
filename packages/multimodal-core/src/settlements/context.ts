@@ -7,6 +7,7 @@ import type { SettlementAccess, SettlementEnterpriseReader, SettlementExecution,
 import { decodeSettlementResult, SettlementReceiptSchema, type SettlementReceipt } from "./receipts";
 import { settlementConflict } from "./ledger";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
+import { assertSettlementReceiptAuthority } from "./receipt-authority";
 export interface SettlementContext { store: SettlementStore; access: SettlementAccess; enterprise: Enterprise }
 export class SettlementContextRunner {
   constructor(private readonly execution: SettlementExecution, private readonly visible: SettlementEnterpriseReader,
@@ -86,5 +87,6 @@ export class SettlementContextRunner {
     if (result.kind === "payment_order" && access.operationsRead) assertOperationsEnterprises(access, result.value.items.map(item => item.enterpriseId));
     if (result.kind === "payment_order" && !access.supervisionRead && !access.operationsRead && result.value.items.some(item => item.enterpriseId !== context.enterprise.id)
       && !await this.sources.paymentOrders?.authorizeOrder?.(store, access, result.value)) throw new MultimodalError("denied", "当前身份不可回读原跨企业付款总单");
+    await assertSettlementReceiptAuthority(context, this.sources, result);
   }
 }

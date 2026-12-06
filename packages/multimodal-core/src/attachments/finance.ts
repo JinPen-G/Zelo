@@ -2,7 +2,7 @@
 import type { StoredFileAsset } from "@rental-os/platform-server/files";
 import type { InvoiceContextRunner } from "../invoices/context";
 import type { InvoiceBook, InvoiceTranscription } from "../invoices/contracts";
-import { assertInvoiceTranscriptionScope, invoiceBookDocumentSource } from "../invoices/documents";
+import { assertInvoiceTranscriptionScope, invoiceBookDocumentSource, originalInvoiceBookDocument } from "../invoices/documents";
 import type { InvoiceAccess, InvoiceSources, InvoiceStore } from "../invoices/ports";
 import type { SettlementContextRunner } from "../settlements/context";
 import type { BusinessReference } from "../settlements/contracts";
@@ -102,6 +102,7 @@ export function createFinanceAttachmentSources<Native>(files: AttachmentFiles<Na
     // 财务历史证据沿本企业原更正链保留；客户仍只获当前原票释放的版本。
     const raw = await context.store.invoices.document(book.documentId);
     if (!raw || raw.tenantId !== context.tenantId || raw.id !== book.documentId) return false;
+    const original = originalInvoiceBookDocument(book, raw);
     let id = book.activeTranscriptionId;
     let successor: InvoiceTranscription | undefined;
     const visited = new Set<string>();
@@ -115,8 +116,8 @@ export function createFinanceAttachmentSources<Native>(files: AttachmentFiles<Na
       if (contains(version.document.attachments)) return true;
       successor = version; id = version.previousId;
     }
-    if (successor && successor.previousFingerprint !== raw.fingerprint) return attachmentDenied("原更正链未关联首次原票");
-    return contains(book.attachments) || contains(raw.attachments);
+    if (successor && successor.previousFingerprint !== (original?.fingerprint ?? raw.fingerprint)) return attachmentDenied("原更正链未关联首次原票");
+    return contains(book.attachments) || contains(original?.attachments ?? []);
   }
   async function candidateBooks(context: AttachmentContext<Native>, target: FinanceTarget, owner?: AttachmentOwner) {
     const selected = owner?.invoiceBookId ?? context.selection?.invoiceBookId;

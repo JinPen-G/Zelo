@@ -7,24 +7,42 @@ import type { SettlementContext, SettlementContextRunner } from "./context";
 import type { SettlementChargeService } from "./charges";
 import type { SettlementMoneyService } from "./money";
 import { moneyCents, positiveMoney, settlementConflict } from "./ledger";
+import { allocationDebtHeld, paymentDebtHeld } from "./payment-orders/rules";
+import { assertSettlementReceiptAuthority } from "./receipt-authority";
+import { readSettlementScopeIn } from "./list-scope/service";
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class SettlementReconciliationService {
   constructor(private readonly runner: SettlementContextRunner, private readonly charges: SettlementChargeService, private readonly money: SettlementMoneyService) {}
   private async sources(context: SettlementContext, input: Pick<ReconciliationDraft, "movementId" | "chargeIds" | "statementId">) {
     const source = await this.money.detailIn(context, input.movementId), details = [];
-    for (const id of [...input.chargeIds].sort()) details.push(await this.charges.detailIn(context, id));
+    const repository = context.store.settlements.paymentOrders;
+    for (const id of [...input.chargeIds].sort()) {
+      const detail = await this.charges.detailIn(context, id), charge = detail.charge;
+      const orders = charge.direction === "receivable" ? await repository.debtOrders(context.enterprise.id, charge.business.id, charge.id) : [];
+      const plans = charge.direction === "payable" ? await repository.debtPlans(context.enterprise.id, charge.id) : [];
+      if (orders.some(value => value.tenantId !== context.access.tenantId) || plans.some(value => value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id))
+        throw new MultimodalError("denied", "对账债务占用越出原企业范围");
+      // 与正式核销使用同一占额算法；准备不占额，也不能建议侵占已确认待付或unknown的债务。
+      const held = charge.direction === "receivable" ? paymentDebtHeld(orders, context.enterprise.id, charge.business.id, charge.id) : allocationDebtHeld(plans, charge.id);
+      details.push({ ...detail, debtHeld: positiveMoney(held), debtSources: [...orders, ...plans]
+        .map(value => ({ id: value.id, revision: value.revision })).sort((left, right) => left.id.localeCompare(right.id)) });
+    }
     const statement = input.statementId ? await context.store.settlements.statement(context.enterprise.id, input.statementId) : undefined;
     return { source, details, statement, sourceFingerprint: fingerprint({ movement: { id: source.movement.id, revision: source.movement.revision,
       state: source.movement.state, balance: source.balance }, statement: statement ?? null,
-      charges: details.map(detail => ({ id: detail.charge.id, revision: detail.charge.revision, state: detail.charge.state, balance: detail.balance })) }) };
+      charges: details.map(detail => ({ id: detail.charge.id, revision: detail.charge.revision, state: detail.charge.state, balance: detail.balance,
+        debtHeld: detail.debtHeld, debtSources: detail.debtSources })) }) };
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, context => context.store.settlements.reconciliationDrafts(enterpriseId, query));
+    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
+      context.store.settlements.reconciliationDrafts(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
   }
   get(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); return this.runner.read(principal, enterpriseId, async context => {
       const draft = await context.store.settlements.reconciliationDraft(enterpriseId, id);
       if (!draft) throw new MultimodalError("not_found", "原对账建议草稿不存在或不可见");
+      if (draft.tenantId !== context.access.tenantId || draft.enterpriseId !== enterpriseId) throw new MultimodalError("denied", "对账建议越出当前企业范围");
+      await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "reconciliation", value: draft });
       const current = await this.sources(context, draft);
       return ReconciliationDraftView.parse({ draft, sourceChanged: current.sourceFingerprint !== draft.sourceFingerprint,
         currentSourceFingerprint: current.sourceFingerprint, humanAction: "核对到账及费用依据后到原财务页面办理" });
@@ -48,13 +66,17 @@ export class SettlementReconciliationService {
         const charge = detail.charge, statementLine = statement?.lines.find(line => line.chargeId === charge.id);
         if (charge.counterpartyId !== movement.counterpartyId || charge.direction !== direction || charge.currency !== movement.currency || charge.state !== "confirmed")
           settlementConflict("候选须为同主体同币种同方向的已确认实际费用");
+        if (movement.business && (charge.business.kind !== movement.business.kind || charge.business.id !== movement.business.id))
+          settlementConflict("绑定原合同的款项不能为另一合同费用准备核销建议");
         if (statement && !statementLine) settlementConflict("所选候选不属于原引用账单");
-        const outstanding = detail.balance.outstandingGross.startsWith("-") ? 0n : moneyCents(detail.balance.outstandingGross);
+        const unheld = (detail.balance.outstandingGross.startsWith("-") ? 0n : moneyCents(detail.balance.outstandingGross)) - moneyCents(detail.debtHeld);
+        const outstanding = unheld > 0n ? unheld : 0n;
         const ceiling = statementLine && moneyCents(statementLine.amount) < outstanding ? moneyCents(statementLine.amount) : outstanding;
         const proposed = ceiling < remaining ? ceiling : remaining;
         candidates.push({ chargeId: charge.id, chargeRevision: charge.revision, business: charge.business, outstandingAmount: detail.balance.outstandingGross,
           proposedAmount: positiveMoney(proposed), statementAmount: statementLine?.amount ?? null,
-          reason: movement.state !== "confirmed" ? "原款项尚未确认，无可核销资金，仅保留核对候选" : "同主体同币种，按稳定费用编号顺序且不超过原账单行及费用未清额；待人工核实" });
+          reason: movement.state !== "confirmed" ? "原款项尚未确认，无可核销资金，仅保留核对候选"
+            : `同主体同币种，已扣原待付或分配占用${detail.debtHeld}元，按稳定费用编号顺序且不超过原账单行及费用未清额；待人工核实` });
         remaining -= proposed;
       }
       const { operationId: _operationId, ...fields } = parsed;

@@ -242,7 +242,16 @@ export class MultimodalService {
           await portalCommunicationEvent(context.store as MultimodalRepository, event));
       } } }, clock);
     this.customerProfile = new MultimodalCustomerProfileService(execution, createMultimodalAccountSource(), undefined, clock);
-    const financeSources = createMultimodalFinanceSources(() => this);
+    const financeSources = createMultimodalFinanceSources(() => this, async (store, access, enterpriseId) => {
+      // 未绑定业务的款项仍由原财务入口单独授权，票据读权或合同集合本身不授予此权。
+      try {
+        await settlementAuthority.authorize(await settlementAuthority.context(store, access, enterpriseId), "settlements:read");
+        return true;
+      } catch (error) {
+        if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) return false;
+        throw error;
+      }
+    });
     if (this.paymentManagement) financeSources.settlements.paymentOrders = { ...financeSources.settlements.paymentOrders, ...this.paymentManagement.paymentSources };
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);

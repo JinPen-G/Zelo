@@ -31,9 +31,15 @@ import { PortalReceipt } from "./portal/contracts";
 import { ProfileReceipt } from "./customer-profile/contracts";
 import { profileOpenApiInput, profileOpenApiRefinements } from "./customer-profile/openapi";
 import { handoversOpenApiSchema } from "./handovers/openapi";
+import { PreviewInvoiceImport } from "./invoices/external-import/contracts";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  // 预检必须接收未校验的原始行，逐项返回问题；保存仍使用完整票据schema。
+  if (schema === PreviewInvoiceImport) return { type: "object", additionalProperties: false, required: ["rows"],
+    properties: { rows: { type: "array", minItems: PreviewInvoiceImport.shape.rows._def.minLength!.value,
+      maxItems: PreviewInvoiceImport.shape.rows._def.maxLength!.value,
+      items: { description: "待逐行校验的原始JSON；错误行返回预检问题，不作为真实票据保存。" } } } };
   const waybills = waybillsOpenApiSchema(schema);
   if (waybills) return waybills;
   const handovers = handoversOpenApiSchema(schema);

@@ -4,9 +4,9 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import type { Party } from "../directory-contracts";
 import { BusinessReference } from "../settlements/contracts";
-import { InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, type InvoiceBasis, type InvoiceResult } from "./contracts";
+import { InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, type InvoiceBasis, type InvoiceResult, type InvoiceRequest } from "./contracts";
 import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema,
-  RecordCustomerInvoiceDownload, SubmitCustomerInvoice } from "./customer-contracts";
+  DecideCustomerInvoiceRequest, RecordCustomerInvoiceDownload, ReviseCustomerInvoiceRequest, SubmitCustomerInvoice } from "./customer-contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import type { InvoiceAccess, InvoiceStore, InvoiceStoredReceipt } from "./ports";
 import type { InvoiceRequestService } from "./requests";
@@ -39,22 +39,29 @@ export class InvoiceCustomerService {
   }
   private async charge(context: CustomerContext, chargeId: string, optional = false) {
     const charge = await context.store.settlements.charge(context.enterprise.id, Id.parse(chargeId));
-    if (!charge || charge.tenantId !== context.access.tenantId || charge.direction !== "receivable" || charge.counterpartyId !== context.customer.id || charge.state !== "confirmed"
+    if (!charge || charge.id !== chargeId || charge.tenantId !== context.access.tenantId || charge.enterpriseId !== context.enterprise.id
+      || charge.direction !== "receivable" || charge.counterpartyId !== context.customer.id || charge.state !== "confirmed"
       || !await this.business(context, charge.business, optional)) { if (optional) return; unavailable(); }
     return charge;
   }
   private async request(context: CustomerContext, id: string, optional = false) {
     const value = await context.store.invoices.request(context.enterprise.id, Id.parse(id));
-    if (!value || value.counterpartyId !== context.customer.id || value.purpose !== "business") { if (optional) return; unavailable(); }
+    if (!value || value.id !== id) { if (optional) return; return unavailable(); }
+    return this.requestView(context, value, optional);
+  }
+  private async requestView(context: CustomerContext, value: InvoiceRequest, optional = false) {
+    if (value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id
+      || value.counterpartyId !== context.customer.id || value.purpose !== "business") { if (optional) return; return unavailable(); }
     const lines = [];
     for (const line of value!.lines) {
       const charge = await this.charge(context, line.chargeId, optional);
       if (!charge || !line.basis || line.rawOriginal || line.basis.chargeId !== line.chargeId) { if (optional) return; return unavailable(); }
-      lines.push({ chargeId: line.chargeId, business: line.basis.business, serviceName: line.basis.serviceName, amounts: line.amounts,
+      lines.push({ chargeId: line.chargeId, originalAllocationId: line.originalAllocationId, business: line.basis.business, serviceName: line.basis.serviceName, amounts: line.amounts,
         ...await this.basisSource(context, line.basis) });
     }
     return CustomerInvoiceRequestSchema.parse({ id: value!.id, revision: value!.revision, colour: value!.colour, header: value!.header, state: value!.state,
-      lines, amounts: value!.amounts, createdAt: value!.createdAt, sourceUpdatedAt: value!.updatedAt, documentId: value!.documentId });
+      lines, amounts: value!.amounts, createdAt: value!.createdAt, sourceUpdatedAt: value!.updatedAt, documentId: value!.documentId,
+      evidence: value.evidence, resultEvidence: value.resultEvidence });
   }
   private async basisSource(context: CustomerContext, basis: InvoiceBasis) {
     if (basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id || basis.counterpartyId !== context.customer.id || basis.direction !== "outgoing") unavailable();
@@ -123,9 +130,10 @@ export class InvoiceCustomerService {
     if (receipt.actorId !== context.access.userId) unavailable();
     const result = decodeInvoiceResult(receipt.invoice, context.access.tenantId, context.enterprise.id);
     if (result?.kind === "request") {
-      await this.request(context, result.value.id);
+      await this.request(context, result.value.id); await this.requestView(context, result.value);
       return CustomerInvoiceReceiptSchema.parse({ operationId: receipt.operationId, enterpriseId: context.enterprise.id, customerId: context.customer.id,
-        kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.state });
+        kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.state,
+        chargeIds: [...new Set(result.value.lines.map(line => line.chargeId))] });
     }
     if (result?.kind === "event" && result.value.kind === "download" && result.value.createdBy === context.access.userId) {
       await this.book(context, result.book.id);
@@ -153,6 +161,21 @@ export class InvoiceCustomerService {
   }
   saveDraft(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
     return this.createRequest(principal, enterpriseId, customerId, input, false);
+  }
+  reviseRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string, input: unknown) {
+    Id.parse(id); const parsed = ReviseCustomerInvoiceRequest.parse(input);
+    return this.change(principal, enterpriseId, customerId, `customer-invoice-revise:${id}`, parsed, true, async context => {
+      const previous = (await this.request(context, id))!;
+      for (const line of parsed.lines) await this.charge(context, line.chargeId);
+      return this.requests.saveIn(context, { ...parsed, id, colour: previous.colour });
+    });
+  }
+  decideRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string, input: unknown) {
+    Id.parse(id); const parsed = DecideCustomerInvoiceRequest.parse(input);
+    return this.change(principal, enterpriseId, customerId, `customer-invoice-${parsed.decision}:${id}`, parsed, true, async context => {
+      await this.request(context, id);
+      return this.requests.decideIn(context, id, { ...parsed, externalReference: null });
+    });
   }
   private createRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown, submit: boolean) {
     const parsed = SubmitCustomerInvoice.parse(input);

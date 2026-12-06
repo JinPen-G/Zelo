@@ -7,12 +7,16 @@ import { AllocateMoney, CancelRefundDraft, MoneyMovementSchema, MovementDetailSc
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, allocationRefundHeld, allocationRemaining, chargeAmounts, moneyCents, movementBalance, netAllocated, positiveMoney, requirePositiveAmount, settlementConflict } from "./ledger";
 import { paymentFunding } from "./payment-orders/funding";
-import { paymentDebtHeld } from "./payment-orders/rules";
+import { allocationDebtHeld, paymentDebtHeld } from "./payment-orders/rules";
+import { assertMovementDetailRead } from "./read-authority";
+import { readSettlementScopeIn } from "./list-scope/service";
+import { assertSettlementReceiptAuthority } from "./receipt-authority";
 
 export class SettlementMoneyService {
   constructor(private readonly runner: SettlementContextRunner) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, ({ store }) => store.settlements.movements(enterpriseId, query));
+    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
+      context.store.settlements.movements(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
   }
   async find(context: SettlementContext, id: string) {
     Id.parse(id); const value = await context.store.settlements.movement(context.enterprise.id, id);
@@ -24,7 +28,11 @@ export class SettlementMoneyService {
     return MovementDetailSchema.parse({ movement, allocations, refunds, balance: movementBalance(movement, allocations, refunds),
       funding: await paymentFunding(context, movement, allocations, refunds) });
   }
-  get(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, context => this.detailIn(context, id)); }
+  get(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.runner.read(principal, enterpriseId, async context => {
+      const detail = await this.detailIn(context, id); await assertMovementDetailRead(context, this.runner.sources, detail); return detail;
+    });
+  }
   private async account(context: SettlementContext, id: string) {
     const account = await context.store.directory.account(context.enterprise.id, id);
     if (!account || account.partyId !== null || account.state !== "verified" || account.currency !== "CNY") settlementConflict("须使用本企业已核实的人民币银行账户");
@@ -96,9 +104,7 @@ export class SettlementMoneyService {
         const outstanding = moneyCents(chargeAmounts(charge, adjustments).gross) - netAllocated(allocations);
         const reserved = charge.direction === "receivable" ? paymentDebtHeld(await context.store.settlements.paymentOrders.debtOrders(enterpriseId, charge.business.id, charge.id),
           enterpriseId, charge.business.id, charge.id, linked.paymentOrderId)
-          : (await context.store.settlements.paymentOrders.debtPlans(enterpriseId, charge.id)).filter(plan => plan.id !== linked.allocationPlanId).flatMap(plan => plan.items)
-            .filter(item => !["succeeded", "failed"].includes(item.state)).flatMap(item => item.debts).filter(debt => debt.chargeId === charge.id)
-            .reduce((sum, debt) => sum + moneyCents(debt.amount), 0n);
+          : allocationDebtHeld(await context.store.settlements.paymentOrders.debtPlans(enterpriseId, charge.id), charge.id, linked.allocationPlanId);
         if (moneyCents(line.amount) > outstanding - reserved) settlementConflict("核销超过原费用未清余额或占用其他待付交易金额");
         const value = SettlementAllocationSchema.parse({ ...this.runner.stamp(context), movementId: original.movement.id, chargeId: charge.id,
           amount: line.amount, kind: "allocate", originalId: null, refundId: null, evidence: parsed.evidence });
@@ -120,13 +126,20 @@ export class SettlementMoneyService {
     });
   }
   refundPage(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, ({ store }) => store.settlements.refunds(enterpriseId, query));
+    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
+      context.store.settlements.refunds(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
   }
   private async refund(context: SettlementContext, id: string) {
     Id.parse(id); const value = await context.store.settlements.refund(context.enterprise.id, id);
     if (!value) throw new MultimodalError("not_found", "退款记录不存在或不可见"); return value;
   }
-  getRefund(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, context => this.refund(context, id)); }
+  getRefund(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.runner.read(principal, enterpriseId, async context => {
+      const value = await this.refund(context, id);
+      if (value.tenantId !== context.access.tenantId || value.enterpriseId !== enterpriseId) throw new MultimodalError("denied", "退款记录越出当前企业范围");
+      await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "refund", value, reversals: [] }); return value;
+    });
+  }
   private async validateRefund(context: SettlementContext, refund: Pick<Refund, "id" | "movementId" | "allocations" | "unallocatedAmount" | "amount">) {
     const detail = await this.detailIn(context, refund.movementId), others = detail.refunds.filter(value => value.id !== refund.id), balance = movementBalance(detail.movement, detail.allocations, others);
     if (detail.movement.state !== "confirmed") settlementConflict("原款项尚未取得真实到账结果");
@@ -188,12 +201,17 @@ export class SettlementMoneyService {
     return this.runner.change(principal, enterpriseId, "settlements:refund", `refund-result:${id}`, parsed, async context => {
       const previous = await this.refund(context, id); this.runner.expected(previous, parsed.expectedRevision);
       if (!["reserved", "unknown"].includes(previous.state)) settlementConflict("原退款已取得终态或尚未正式占用");
+      if (previous.resultReference && parsed.resultReference && previous.resultReference !== parsed.resultReference)
+        settlementConflict("待核退款须核同一原结果号，不能换号登记为另一笔结果");
       const detail = await this.validateRefund(context, previous), reversals: SettlementAllocation[] = [];
-      if (parsed.result === "succeeded") {
-        if (!parsed.resultReference || !parsed.resultAt || Date.parse(parsed.resultAt) > this.runner.clock().getTime()
-          || Date.parse(parsed.resultAt) < Date.parse(detail.movement.occurredAt)) settlementConflict("成功退款须登记真实银行结果引用和发生时间");
+      if (parsed.result !== "unknown") {
+        if (!parsed.resultReference || !parsed.resultAt || !previous.reservedAt || Date.parse(parsed.resultAt) > this.runner.clock().getTime()
+          || Date.parse(parsed.resultAt) < Date.parse(detail.movement.occurredAt) || Date.parse(parsed.resultAt) < Date.parse(previous.reservedAt))
+          settlementConflict("退款终态须有真实结果号和时间，且不早于原款项及本次正式占用；旧结果或超时不能释放占用");
         const duplicate = await context.store.settlements.refundByResult(enterpriseId, previous.accountId, parsed.resultReference!);
         if (duplicate && duplicate.id !== previous.id) settlementConflict("该实际退款结果已用于其他请求");
+      }
+      if (parsed.result === "succeeded") {
         for (const selection of previous.allocations) {
           const original = detail.allocations.find(value => value.id === selection.allocationId)!;
           const reverse = SettlementAllocationSchema.parse({ ...this.runner.stamp(context), movementId: previous.movementId, chargeId: original.chargeId,
@@ -201,9 +219,8 @@ export class SettlementMoneyService {
           await context.store.settlements.appendAllocation(reverse); reversals.push(reverse);
         }
       }
-      if (parsed.result === "failed" && (!parsed.resultReference || !parsed.resultAt || Date.parse(parsed.resultAt) > this.runner.clock().getTime())) settlementConflict("释放占用须记录已核实的失败引用和时间，超时不能当作失败");
-      const value = RefundSchema.parse({ ...previous, ...this.runner.stamp(context, previous), state: parsed.result, resultReference: parsed.resultReference,
-        resultEvidence: parsed.evidence, resultAt: parsed.resultAt, resultBy: context.access.userId });
+      const value = RefundSchema.parse({ ...previous, ...this.runner.stamp(context, previous), state: parsed.result, resultReference: parsed.resultReference ?? previous.resultReference,
+        resultEvidence: parsed.evidence, resultAt: parsed.resultAt ?? previous.resultAt, resultBy: context.access.userId });
       await context.store.settlements.saveRefund(value, previous.revision);
       movementBalance(detail.movement, [...detail.allocations, ...reversals], [...detail.refunds.filter(refund => refund.id !== id), value]);
       return { kind: "refund", value, reversals };

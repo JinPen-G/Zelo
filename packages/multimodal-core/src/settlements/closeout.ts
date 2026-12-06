@@ -1,14 +1,17 @@
-/** 自营成本守恒分摊及财务结单版本；当前原账变化使旧结清状态失效，履约状态仍来自运输事实。 */
+/** 自营成本守恒分摊及财务结单版本；原账、付款分配及回退变化使旧结清失效，履约仍来自运输事实。 */
 import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { AllocateDirectCost, BusinessReference, CloseoutDetails, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
   type Closeout, type CostAllocation } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
+import { paymentCloseoutFacts } from "./payment-orders/closeout";
+import { readSettlementScopeIn } from "./list-scope/service";
 export class SettlementCloseoutService {
   constructor(private readonly runner: SettlementContextRunner) {}
   costs(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, ({ store }) => store.settlements.costs(enterpriseId, query));
+    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
+      context.store.settlements.costs(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
   }
   allocateCost(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = AllocateDirectCost.parse(input);
@@ -72,6 +75,8 @@ export class SettlementCloseoutService {
       if (balance.availableAmount !== "0.00") financialBlockers.push(`收付款${movement.id}仍有预收预付未分配余额${balance.availableAmount}`);
       if (refunds.some(value => activeRefund(value) || value.state === "draft")) financialBlockers.push(`收付款${movement.id}存在未处理退款`);
     }
+    const payment = await paymentCloseoutFacts(context, business, charges, movements);
+    financialBlockers.push(...payment.financialBlockers); if (payment.facts.length) financialFacts.push(payment.facts);
     const fingerprint = createHash("sha256").update(JSON.stringify({ source, financialFacts })).digest("hex");
     return { business, fulfillmentComplete: source!.fulfillmentComplete, documentsComplete: source!.documentsComplete, invoicesComplete: source!.invoicesComplete,
       details, reasons: [...new Set([...reasons, ...financialBlockers])], balances, movements: movementBalances, sourceFingerprint: fingerprint, financialBlockers };

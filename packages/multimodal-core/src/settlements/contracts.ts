@@ -90,7 +90,10 @@ export const StatementFields = z.object({ counterpartyId: SettlementId, directio
   replacesId: SettlementId.nullable(), evidence: BillingEvidence }).strict();
 export const StatementConfirmation = z.object({ method: z.enum(["member", "client_member", "external_evidence"]), userId: PlatformId.nullable(),
   name: z.string().trim().min(1).max(160), at: z.string().datetime(), evidence: BillingEvidence }).strict();
+export const StatementChargeSnapshot = z.object({ chargeId: SettlementId, revision: Revision, sourceUpdatedAt: z.string().datetime(),
+  business: BusinessReference, name: z.string().min(1), amounts: BillingTotals }).strict();
 export const StatementSchema = StatementFields.extend({ ...stamp, amount: BillingMoney, seller: LegalPartySnapshot, buyer: LegalPartySnapshot,
+  chargeSnapshots: z.array(StatementChargeSnapshot).max(200).default([]),
   state: z.enum(["draft", "pending", "disputed", "confirmed", "superseded"]), ownerConfirmation: StatementConfirmation.nullable(),
   counterpartyConfirmation: StatementConfirmation.nullable(), dispute: BillingEvidence.nullable() }).strict();
 export type Statement = z.infer<typeof StatementSchema>;

@@ -36,7 +36,7 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
   useEffect(() => {
     if (initialized.current || unavailable || !query.data) return; const data = query.data;
     // 上一版本只供历史核对；缺失的当前税务身份、票种、渠道不从旧配置或默认值推定。
-    form.setFieldsValue({ serviceName: data.serviceName, unit: data.unit ?? undefined, quantity: data.quantity ?? undefined, eligible: data.amounts, tax: data.tax ?? undefined,
+    form.setFieldsValue({ serviceName: data.serviceName, unit: data.unit ?? undefined, quantity: data.quantity ?? undefined, eligible: data.amounts, tax: data.tax ?? undefined, priceBasis: data.priceBasis ?? undefined,
       header: { currency: "CNY", agencyEvidence: null, seller: { ...data.seller, taxpayerIdentity: data.sellerTaxpayerIdentity ?? undefined, addressAndPhone: "", bankDetails: "" },
         buyer: { ...data.buyer, addressAndPhone: "", bankDetails: "" } } }); editor.markClean(); initialized.current = true;
   }, [query.data, unavailable, operation.receipt]);
@@ -61,6 +61,7 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
       <FormSection title="已核实业务与税目">{text(["serviceName"], "实际服务名称")}{text(["unit"], "原计量单位", true, query.data?.unit !== null)}{text(["quantity"], "原计费量", true, query.data?.quantity !== null)}
         {text(["tax", "category"], "税收分类", true, Boolean(query.data?.tax))}{select(["tax", "treatment"], "计税属性", { standard: "普通计税", exempt: "免税", external_only: "特殊方式，人工核实" }, Boolean(query.data?.tax))}
         {text(["tax", "rate"], "税率小数（免税或特殊方式留空）", false, Boolean(query.data?.tax))}{select(["tax", "rounding"], "税额舍入", { half_up: "四舍五入", half_even: "五成双", up: "向上进位", down: "向下截取" }, Boolean(query.data?.tax))}
+        {select(["priceBasis"], "原计价税基", { exclusive: "未税计价，加计税额", inclusive: "含税计价，反算未税额" }, Boolean(query.data?.priceBasis))}
         {text(["eligible", "net"], "本次已具备开票依据未税额（两位小数）")}{text(["eligible", "tax"], "税额（两位小数）")}{text(["eligible", "gross"], "含税额（两位小数）")}
       </FormSection>
       <FormSection title="实际票种与官方渠道">{select(["header", "invoiceType"], "票种", { digital_special: "数字化电子专用发票", digital_ordinary: "数字化电子普通发票", other_legal: "其他合法票种" })}
@@ -75,6 +76,7 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
       <ListSection title="不可变确认历史"><QueryState loading={history.isPending} error={history.error} onRetry={() => history.refetch({ throwOnError: true })}>
         <Table rowKey="id" pagination={false} dataSource={history.error ? [] : history.data ?? []} columns={[{ title: "版本", dataIndex: "version" }, { title: "确认时间", dataIndex: "createdAt", render: at },
           { title: "开票依据", key: "basis", render: (_, row) => <RecordFacts items={[{ key: "parties", label: "销购双方", value: `${row.basis.header.seller.legalName} → ${row.basis.header.buyer.legalName}` },
+            { key: "price-basis", label: "原计价税基", value: row.basis.priceBasis === "inclusive" ? "含税计价" : row.basis.priceBasis === "exclusive" ? "未税计价" : "历史未保存，待核实" },
             { key: "taxpayers", label: "双方纳税身份", value: `${row.basis.header.seller.taxpayerIdentity} / ${row.basis.header.buyer.taxpayerIdentity}` },
             { key: "channel", label: "票种与渠道", value: `${row.basis.header.invoiceType} · ${row.basis.header.channel}` }, { key: "amount", label: "可开含税额", value: `${row.basis.eligible.gross} 元` }, { key: "evidence", label: "核实依据", value: row.basis.evidence }]} />}]} />
       </QueryState></ListSection>

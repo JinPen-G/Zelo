@@ -17,8 +17,10 @@ export class InvoiceTranscriptionService {
         || observation.bookId !== null && observation.bookId !== book.id
         || book.counterpartyId !== observation.counterpartyId || book.direction !== observation.registration.direction
         || book.requestId !== observation.registration.requestId) invoiceConflict("录入更正须引用本企业同一待核票据及原申请，已匹配原票须走原业务纠错");
-      const previous = await invoiceBookDocument(repository, book), raw = await repository.document(book.documentId);
-      if (!raw || previous.fingerprint !== observation.originalFingerprint) invoiceConflict("该录入差异基于的原文版本已变化，请核对最新版本再登记");
+      const raw = await repository.document(book.documentId);
+      // 旧账簿的租户原文只作内部前驱校验；确认后返回的是本方观察与核实版本。
+      const previous = book.originalDocument || book.activeTranscriptionId ? await invoiceBookDocument(repository, book) : raw;
+      if (!raw || !previous || previous.fingerprint !== observation.originalFingerprint) return invoiceConflict("该录入差异基于的原文版本已变化，请核对最新版本再登记");
       if (await repository.documentVoided(previous.id) || await repository.documentHasRed(previous.id) || await repository.documentRedPending(previous.id)
         || (await repository.corrections(enterpriseId, book.id)).length || (await repository.matches(enterpriseId, book.id)).length)
         invoiceConflict("原票已有匹配、红冲或作废事实，不能通过录入更正改写其业务历史");
@@ -41,7 +43,9 @@ export class InvoiceTranscriptionService {
           invoiceConflict("核实原票附件已不可读或内容不符");
       }
       const history = await repository.transcriptions(enterpriseId, book.id), version = history.reduce((max, value) => Math.max(max, value.version), 0) + 1;
-      const document = InvoiceDocumentSchema.parse({ ...raw, identityNumber: fields.identityNumber, colour: fields.colour, header: fields.header, issuedAt: fields.issuedAt,
+      const document = InvoiceDocumentSchema.parse({ ...previous, registeredEnterpriseId: enterpriseId,
+        registeredBy: book.originalDocument?.registeredBy ?? context.access.userId, registeredAt: book.originalDocument?.registeredAt ?? this.runner.clock().toISOString(),
+        identityNumber: fields.identityNumber, colour: fields.colour, header: fields.header, issuedAt: fields.issuedAt,
         lines: fields.lines, amounts: fields.amounts, attachments: fields.attachments, evidence: fields.evidence, fingerprint: observation.fingerprint });
       const transcription = InvoiceTranscriptionSchema.parse({ ...this.runner.stamp(context), bookId: book.id, documentId: document.id, observationId, version,
         previousId: book.activeTranscriptionId, previousFingerprint: previous.fingerprint, document, externalReference: parsed.externalReference, evidence: parsed.evidence });

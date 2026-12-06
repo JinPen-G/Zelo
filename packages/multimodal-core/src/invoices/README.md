@@ -1,8 +1,30 @@
 # 票据接点
 
+当前核心缺陷窄修文件集：本说明、[合同](contracts.ts)、[金额校验](ledger.ts)、[人工依据](basis.ts)、[申请](requests.ts)、[申请提交](submissions.ts)、[票面读取](documents.ts)、[登记](registry.ts)，以及直接依赖的[原票红冲申请](corrections.ts)、[录入更正](transcriptions.ts)、[仓储](mysql.ts)、[收据复权](context.ts)、[财务历史读取](../reporting/finance.ts)和[人工依据页面](../../admin/invoices/basis.tsx)。仅处理逐企业原文/历史/附件归属及原计价税基；`basis-scope.ts`和已固定纯合同import保持原字节。企业本方原文与税基使用现有对象JSON，不改正式迁移或中心装配。
+
+该窗口保存`InvoiceBasis.priceBasis`和`InvoiceBook.originalDocument`，后者包含本方实际提供的票面、附件、依据、登记人/时间及`registeredEnterpriseId`。租户唯一`invoice_documents`仍只查重；另一企业首次同号登记不再返回首录方的银行、地址、依据或登记人。账簿列表去掉完整原文；详情、当前票面、各更正及原收据分别核本方文件。旧记录没有本方来源时不猜归属：未更正账簿可沿原登记入口重新核实本方原票，已有待核观察先沿其原录入更正办理；已匹配账簿补录不能改变票面指纹。新增本方来源不倒填过去时间；历史报表缺该时点来源时票税为null，独立已知金额仍可读取。旧原收据不能证明票面归属时拒绝正文，不能借后来来源改写当次收据。
+
+隔离原票的红冲申请也会保存票面抬头，因此`rawOriginal.registeredEnterpriseId`随原本方票面一并保存。申请列表、详情、导出、Agent提交材料及原收据统一核该归属；旧缺归属快照不得绕过账簿防护。尚未外发的原纠错草稿可在核实本方票面后沿同一申请重新准备，不换ID重发，也不改历史已外发金额。
+
+`priceBasis`由原Core费用快照取得；实际发生优惠抵扣的行沿原折后含税金额反算，未抵扣行保留原规则。外部核实金额须人工明确当次含税或未税依据；新确认版本保存该事实。标准计税申请只用保存的一种公式和原舍入：含税0.04、13%、四舍五入得到未税0.04/税0.00，不再错误按未税加税拒绝，也不任选两式放行。历史缺税基不得用当前配置补；红冲沿原真实蓝票分配的价税额度，继续核逐项额度，不重算官方原票。
+
+[财务附件来源](../attachments/finance.ts)沿[documents.ts](documents.ts)的`originalInvoiceBookDocument(book, raw)`读取本方首次原票。历史末端以本方指纹核更正链；旧链的raw指纹仅用于内部连续性校验。候选文件只来自本方当前票面、更正链、`book.attachments`及本方首次原文，不回退到租户首录方附件。缺本方来源不授予新文件，原Native和当前文件ACL保持；实际文件传输与宿主验收仍单独核收。
+
+本组必要检查：服务端9个相关入口与后台依据页noEmit均为0诊断；短stdin冒烟覆盖原含税/优惠税基、冲突公式拒绝、退款占用时间/原号、双企业原文隔离及合法第二方核实、历史截止、本方补录、撤权、旧收据及红冲申请票面归属。历史缺本方来源只使票税待核，不将已知独立金额一并补零。未新建测试脚本或临时产物；数据库、真实HTTP/页面、标准包及中心附件改动仍需统一候选核验。
+
 [入口](index.ts)导出 [合同](contracts.ts)、[服务](service.ts)、[HTTP贡献](http.ts)及原收据投影。[MySQL仓储](mysql.ts)只使用传入的企业原事务；[正式迁移](../../migrations/014-invoices.sql)已纳入中心迁移链，导入模块不执行迁移。
 
 `MultimodalInvoiceService(execution, visibleEnterprise, sources, clock)` 依赖真实费用、MM02主体和财务成员、原公共文件ACL与当前客户订单授权。原操作号、企业快照、`invoice_result` 和审计一起提交；开票申请、额度占用、真实票据、匹配版本及税务事实分开保存，没有税务或支付执行器。
+
+## 当前业务范围与历史读取
+
+[read-authority.ts](read-authority.ts)沿原费用、当前`InvoiceSources.business`及本企业申请/账簿复权。原收据保留当次金额、匹配和文件，仅重新检查当前全部关联业务和文件权威，不按当前税务配置重算，也不把当前状态当成新登记。申请详情/导出、同号差异、开票依据/额度和票据详情共用此检查；票据详情还核历史匹配、待核差异及蓝红关联，不能只核当前匹配。人工依据历史直接读已保存版本，原费用后来作废或配置变化不改写历史。
+
+申请、账簿、同号差异三类列表先在原事务取得[财务完整范围](../settlements/list-scope/README.md)，再由[分页前谓词](list-scope.ts)在原MySQL的`visible`查询内过滤，行与总数共用相同范围。跨多项业务的整张票必须全部获权；申请按原行号核费用，保留同一费用分多个原蓝票行的合法红冲。账簿和差异还核关联申请与本方账簿，历史依据里的业务引用也不得越界。未授权记录不靠当前页后过滤隐藏。
+
+本组接点为`InvoiceSources.readScope: SettlementSources["readScope"]`与原`business`来源；中心应复用同Native完整权威，不能从HTTP、`dataScope=all`或当前页拼成完整范围。仓储的`requests/books/observations`增加可选第三参数，普通服务始终传入；原独立运营全企业投影保留其已核完整权限的内部签名。`requests.ts/registry.ts/context.ts/read-authority.ts/basis.ts/ports.ts/mysql.ts/list-scope.ts`须一起核收；没有新增表或迁移。
+
+必要验证已通过：实际服务的申请/导出、历史依据、当前与历史匹配撤权、文件撤权；三类列表向原仓储传完整范围，缺范围拒绝；实际MySQL查询生成确认权限位于COUNT/LIMIT前、跨页保留总数、同费用多行仍按行号核对。服务端模块出口和仓储noEmit为0诊断。验证使用内存事务及查询生成，未连接数据库、真实HTTP或浏览器，尚未据此通过原验收。[真实票据批量登记](external-import/README.md)沿同一复权和原收据提供预检/逐票保存。
 
 ## 人工核实开票依据
 

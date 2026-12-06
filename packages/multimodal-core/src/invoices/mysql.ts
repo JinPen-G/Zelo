@@ -6,7 +6,9 @@ import type { MultimodalSqlTransaction } from "../mysql";
 import { InvoiceAllocationSchema, InvoiceBookSchema, InvoiceCorrectionSchema, InvoiceDocumentSchema, InvoiceEventSchema, InvoiceMatchSchema, InvoiceObservationSchema, InvoiceRequestSchema, InvoiceTranscriptionSchema, VerifiedInvoiceBasisSchema,
   type InvoiceBook, type InvoiceCorrection, type InvoiceDocument, type InvoiceEvent, type InvoiceMatch, type InvoiceObservation, type InvoiceQuery, type InvoiceRequest, type InvoiceTranscription, type VerifiedInvoiceBasis } from "./contracts";
 import type { InvoiceRepository } from "./ports";
-import { assertInvoiceTranscriptionScope, invoiceBookDocument } from "./documents";
+import type { SettlementReadScope } from "../settlements/list-scope/contracts";
+import { invoiceListPredicate } from "./list-scope";
+import { assertInvoiceTranscriptionScope, invoiceBookDocument, originalInvoiceBookDocument } from "./documents";
 import { assertVerifiedInvoiceBasis } from "./basis";
 type Value = InvoiceRequest | InvoiceBook | InvoiceMatch | InvoiceEvent | InvoiceCorrection | InvoiceObservation | InvoiceTranscription | VerifiedInvoiceBasis;
 type Row = { id: string; revision: number | bigint; body: unknown };
@@ -56,18 +58,19 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
     const content = (record: Value) => JSON.stringify(Object.fromEntries(Object.entries(record).filter(([key]) => !exclude.has(key))));
     if (content(previous) !== content(value)) throw new MultimodalError("state_conflict", "已确认原票据或外发依据不可覆盖");
   }
-  private async page<Result extends InvoiceRequest | InvoiceBook | InvoiceObservation>(kind: "request" | "book" | "observation", schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: InvoiceQuery, filter: Sql) {
-    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT * FROM ${tables[kind]}
+  private async page<Result extends InvoiceRequest | InvoiceBook | InvoiceObservation>(kind: "request" | "book" | "observation", schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: InvoiceQuery, filter: Sql, scope?: SettlementReadScope) {
+    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT invoice_row.* FROM ${tables[kind]} invoice_row
       WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter}
+      ${scope ? sql`AND ${invoiceListPredicate(kind, this.tenantId, enterpriseId, scope)}` : empty}
       ${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty} ${query.search ? sql`AND LOCATE(${query.search},id)>0` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.created_at DESC,page.id DESC`);
     if (!rows.length) throw new Error("票据分页缺少同范围总数");
     return { rows: rows.filter(row => row.id).map(row => this.decode(schema, row, enterpriseId)), total: Number(rows[0].total) };
   }
-  requests(enterpriseId: string, query: InvoiceQuery) {
+  requests(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope) {
     return this.page("request", InvoiceRequestSchema, enterpriseId, query, sql`${query.direction === "incoming" ? sql`AND 1=0` : empty}
-      ${query.chargeId ? sql`AND id IN (SELECT request_id FROM multimodal_invoice_request_lines WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`);
+      ${query.chargeId ? sql`AND id IN (SELECT request_id FROM multimodal_invoice_request_lines WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`, scope);
   }
   request(enterpriseId: string, id: string) { return this.find("request", InvoiceRequestSchema, enterpriseId, sql`id=${id}`); }
   chargeRequests(enterpriseId: string, chargeId: string) {
@@ -135,9 +138,9 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
     for (const line of value.lines) await this.tx.$executeRaw`INSERT INTO multimodal_invoice_document_lines (tenant_id,document_id,line_id,colour,original_document_id,original_line_id)
       VALUES (${this.tenantId},${value.id},${line.lineId},${value.colour},${line.originalDocumentId},${line.originalLineId})`;
   }
-  books(enterpriseId: string, query: InvoiceQuery) {
+  books(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope) {
     return this.page("book", InvoiceBookSchema, enterpriseId, query, sql`${query.direction ? sql`AND direction=${query.direction}` : empty}
-      ${query.chargeId ? sql`AND id IN (SELECT book_id FROM multimodal_invoice_book_charges WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`);
+      ${query.chargeId ? sql`AND id IN (SELECT book_id FROM multimodal_invoice_book_charges WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`, scope);
   }
   book(enterpriseId: string, id: string) { return this.find("book", InvoiceBookSchema, enterpriseId, sql`id=${id}`); }
   bookByDocument(enterpriseId: string, documentId: string) { return this.find("book", InvoiceBookSchema, enterpriseId, sql`document_id=${documentId}`); }
@@ -147,11 +150,22 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
   }
   async saveBook(value: InvoiceBook, expectedRevision: number) {
     InvoiceBookSchema.parse(value);
+    const raw = await this.document(value.documentId);
+    if (!raw || raw.tenantId !== this.tenantId) throw new MultimodalError("denied", "账簿原税票不属于当前租户");
+    if (value.originalDocument) originalInvoiceBookDocument(value, raw);
+    if (!expectedRevision && !value.originalDocument) throw new MultimodalError("state_conflict", "首次登记须保存本方原文来源");
     if (!expectedRevision && (value.state !== "quarantined" || value.activeMatchId !== null || value.activeTranscriptionId !== null)) throw new MultimodalError("state_conflict", "新真实票据须先保留为待核原文事实");
     if (expectedRevision) {
       const previous = await this.book(value.enterpriseId, value.id);
       if (!previous || previous.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "原账簿修订已变化");
-      this.immutable(previous, value, ["state", "activeMatchId", "activeTranscriptionId", "affectedChargeIds", "differences", "evidence"]);
+      if (JSON.stringify(previous.originalDocument) !== JSON.stringify(value.originalDocument)) {
+        if (previous.originalDocument || previous.activeTranscriptionId || !value.originalDocument
+          || previous.activeMatchId && value.originalDocument.fingerprint !== raw.fingerprint
+          || Date.parse(value.originalDocument.registeredAt) < Date.parse(previous.updatedAt)
+          || (await this.documentObservations(value.enterpriseId, value.documentId)).some(item => item.state === "pending"))
+          throw new MultimodalError("state_conflict", "本方首次来源不可覆盖；旧账簿补录须保留既有匹配和待核历史");
+      }
+      this.immutable(previous, value, ["state", "activeMatchId", "activeTranscriptionId", "affectedChargeIds", "differences", "evidence", "originalDocument"]);
       if (previous.activeTranscriptionId !== value.activeTranscriptionId) {
         const transcription = value.activeTranscriptionId ? await this.transcription(value.enterpriseId, value.activeTranscriptionId) : undefined;
         if (previous.state !== "quarantined" || value.state !== "quarantined" || previous.activeMatchId || value.activeMatchId || !transcription
@@ -206,9 +220,9 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
     return this.list("request", InvoiceRequestSchema, enterpriseId, sql`id IN (SELECT request_id FROM multimodal_invoice_request_lines
       WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND original_document_id=${documentId})`);
   }
-  observations(enterpriseId: string, query: InvoiceQuery) {
+  observations(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope) {
     return this.page("observation", InvoiceObservationSchema, enterpriseId, query, sql`${query.direction ? sql`AND direction=${query.direction}` : empty}
-      ${query.chargeId ? sql`AND id IN (SELECT observation_id FROM multimodal_invoice_observation_charges WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`);
+      ${query.chargeId ? sql`AND id IN (SELECT observation_id FROM multimodal_invoice_observation_charges WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`, scope);
   }
   observation(enterpriseId: string, id: string) { return this.find("observation", InvoiceObservationSchema, enterpriseId, sql`id=${id}`); }
   observationByKey(enterpriseId: string, key: string) { return this.find("observation", InvoiceObservationSchema, enterpriseId, sql`observation_key=${key}`); }
@@ -245,7 +259,8 @@ export class MysqlInvoiceRepository implements InvoiceRepository {
       || (await this.matches(value.enterpriseId, value.bookId)).length)
       throw new MultimodalError("state_conflict", "录入更正须承接本企业原账簿及待核差异");
     assertInvoiceTranscriptionScope(value, book, raw);
-    const previous = value.previousId ? await this.transcription(value.enterpriseId, value.previousId) : undefined, current = await invoiceBookDocument(this, book);
+    const previous = value.previousId ? await this.transcription(value.enterpriseId, value.previousId) : undefined,
+      current = book.originalDocument || book.activeTranscriptionId ? await invoiceBookDocument(this, book) : raw;
     if (value.version !== (previous?.version ?? 0) + 1 || current.fingerprint !== value.previousFingerprint
       || previous && Date.parse(previous.createdAt) > Date.parse(value.createdAt)) throw new MultimodalError("revision_conflict", "录入更正未承接当前原文版本");
     return this.save("transcription", value, 0, [[sql`book_id`, value.bookId], [sql`document_id`, value.documentId], [sql`observation_id`, value.observationId],

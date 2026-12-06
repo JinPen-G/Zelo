@@ -6,14 +6,16 @@ import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementMoneyService } from "../money";
 import { chargeAmounts, moneyCents, netAllocated, positiveMoney, requirePositiveAmount, settlementConflict } from "../ledger";
 import { customerFinanceSource } from "../customer-source";
-import { ConfirmPaymentOrder, LinkPaymentReceipt, ObservePaymentResult, PaymentChannel, PaymentContract, PaymentMerchant, PaymentObservationSchema,
-  PaymentOrderDecision, PaymentOrderDetail, PaymentOrderSchema, PaymentQuery, PaymentResultFact, PreparePaymentOrder,
+import { ConfirmPaymentOrder, LinkPaymentReceipt, ObservePaymentResult, PaymentChannel, PaymentContract, PaymentMerchant,
+  PaymentOrderDecision, PaymentOrderDetail, PaymentOrderSchema, PaymentQuery, PreparePaymentOrder,
   SellerPaymentItemSchema, RecordManualPaymentOutcome,
   type PaymentItem, type PaymentOrder } from "./contracts";
 import { assertPaymentTotal, paymentConfirmationFingerprint, paymentDebtHeld, paymentFingerprint, paymentOrderState } from "./rules";
 import type { PaymentOrderSources } from "./ports";
 import { assertPaymentIntegrationBinding } from "./binding";
 import { assertOperationsEnterprises } from "../../reporting/operations/access";
+import { applyVerifiedPaymentObservationIn, recordPaymentResultIn, type VerifiedPaymentObservationContext } from "./observations";
+export type { VerifiedPaymentObservationContext } from "./observations";
 
 export class SettlementPaymentOrderService {
   constructor(private readonly runner: SettlementContextRunner, private readonly sources: Partial<PaymentOrderSources>, private readonly money: SettlementMoneyService) {}
@@ -209,28 +211,23 @@ export class SettlementPaymentOrderService {
   }
   observe(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const parsed = ObservePaymentResult.parse(input);
-    return this.runner.change(principal, enterpriseId, "settlements:money", `payment-order-result:${id}`, parsed, async context => {
-      const repository = context.store.settlements.paymentOrders, previous = await this.find(context, id); this.runner.expected(previous, parsed.expectedRevision);
-      const raw = await this.sources.result?.(context.store, context.access, previous, parsed.resultReference);
-      if (!raw) settlementConflict("原渠道结果尚未取得，须沿原交易继续核对");
-      const fact = PaymentResultFact.parse(raw), item = previous.items.find(item => item.id === fact.itemId);
-      if (fact.tenantId !== context.access.tenantId || fact.orderId !== id || !item || fact.dispatchOperationId !== previous.dispatchOperationId || fact.channelId !== previous.channel?.id)
-        throw new MultimodalError("denied", "结果不属于原已外发付款及商户范围");
-      const sourceKey = paymentFingerprint([fact.channelId, fact.eventId, fact.itemId]), existing = await repository.observationBySource(sourceKey);
-      if (existing) { if (paymentFingerprint(existing.fact) !== paymentFingerprint(fact)) throw new MultimodalError("operation_conflict", "原支付事件号已用于不同结果"); return { kind: "payment_order", value: previous }; }
-      const mismatch = fact.amount !== item.amount || fact.merchantId !== item.merchant.merchantId || fact.currency !== previous.currency
-        || !item.integrationBinding || !fact.integrationBinding || paymentFingerprint(item.integrationBinding) !== paymentFingerprint(fact.integrationBinding)
-        || ["succeeded", "failed", "closed"].includes(item.state) && item.state !== fact.state || fact.state === "succeeded" && (!fact.occurredAt || Date.parse(fact.occurredAt) > this.runner.clock().getTime());
-      const observation = PaymentObservationSchema.parse({ ...this.runner.stamp(context), orderId: previous.id, itemId: item.id, sourceKey, fact,
-        outcome: mismatch ? "discrepancy" : "applied", reason: mismatch ? "原子交易金额、商户、时间或已核终态冲突，须核原渠道与责任企业" : null });
-      await repository.appendObservation(observation);
-      const updated = PaymentOrderSchema.parse({ ...previous, ...this.runner.stamp(context, previous), items: previous.items.map(candidate => candidate.id !== item.id ? candidate : {
-        ...candidate, state: mismatch ? candidate.state === "succeeded" ? "succeeded" : "unknown" : fact.state,
-        externalReference: mismatch ? candidate.externalReference : fact.externalReference,
-        paymentConfirmedAt: !mismatch && fact.state === "succeeded" ? fact.occurredAt : candidate.paymentConfirmedAt }) });
-      const value = PaymentOrderSchema.parse({ ...updated, state: paymentOrderState(updated) });
-      await repository.saveOrder(value, previous.revision); return { kind: "payment_order", value };
-    });
+    return this.runner.change(principal, enterpriseId, "settlements:money", `payment-order-result:${id}`, parsed, context => this.observeIn(context, id, parsed));
+  }
+  /** 人工观察沿当前原Auth/财务成员；外层原事务负责以人工操作号写收据。 */
+  async observeIn(context: SettlementContext, id: string, input: unknown): Promise<{ kind: "payment_order"; value: PaymentOrder }> {
+    const parsed = ObservePaymentResult.parse(input), principal = context.access.principal;
+    if (principal?.audience !== "operator" || principal.subjectId !== context.access.userId || principal.tenantId !== context.access.tenantId)
+      throw new MultimodalError("denied", "人工支付观察须使用原当前营运身份");
+    await this.runner.authorize(context, "settlements:money", true);
+    if (!["active", "suspended"].includes(context.enterprise.state)) settlementConflict("企业尚未开通，不能人工核实支付结果");
+    const previous = await this.find(context, id); this.runner.expected(previous, parsed.expectedRevision);
+    const raw = await this.sources.result?.(context.store, context.access, previous, parsed.resultReference);
+    if (!raw) settlementConflict("原渠道结果尚未取得，须沿原交易继续核对");
+    return { kind: "payment_order", value: await recordPaymentResultIn(context.store, previous, raw, context.access, this.runner.clock()) };
+  }
+  /** MM14已验回调/原worker入口：同Native读取证据原号并写唯一operations，不调用execution或伪造operator。 */
+  observeVerifiedIn(context: VerifiedPaymentObservationContext, evidenceId: string) {
+    return applyVerifiedPaymentObservationIn(context, evidenceId, this.runner.clock);
   }
   linkReceipt(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const parsed = LinkPaymentReceipt.parse(input);

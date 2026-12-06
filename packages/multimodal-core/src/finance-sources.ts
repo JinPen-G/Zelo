@@ -3,13 +3,14 @@ import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
 import type { EnterpriseAccess, EnterpriseRepository, MultimodalAccess, MultimodalRepository, MultimodalService } from "./service";
 import type { BusinessReference, FeeSourceReference } from "./settlements/contracts";
-import type { SettlementSources } from "./settlements/ports";
+import type { SettlementAccess, SettlementSources, SettlementStore } from "./settlements/ports";
 import type { InvoiceSources } from "./invoices/ports";
 import { chargeAmounts } from "./settlements/ledger";
 import { compare, decimal } from "./billing/decimal";
 import { readVerifiedInvoiceBasis } from "./invoices/basis";
 import { createMultimodalPaymentSources, financialProjectSnapshot } from "./finance-payment-sources";
 import { assertOperationsObject } from "./operations-sources";
+import { readFinanceBusinessScope } from "./finance-read-scope";
 
 /** 只能从原执行器取得当前主体；领域端口没有主体时不伪造 operator 或客户权限。 */
 export function financeContext(store: EnterpriseRepository, access: EnterpriseAccess) {
@@ -22,7 +23,8 @@ function tradeIdentity(tenantId: string, source: FeeSourceReference) {
   const hex = createHash("sha256").update(JSON.stringify(["multimodal-trade-v1", tenantId, source])).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
-export function createMultimodalFinanceSources(services: () => Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "settlements">) {
+export function createMultimodalFinanceSources(services: () => Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "settlements">,
+  readUnboundMoney: (store: SettlementStore, access: SettlementAccess, enterpriseId: string) => Promise<boolean>) {
   const readOrder = async (store: EnterpriseRepository, access: EnterpriseAccess, enterpriseId: string, business: BusinessReference, customer = false) => {
     const context = financeContext(store, access), order = await context.store.orders.get("order", business.id);
     if (!order || order.kind !== business.kind || order.enterpriseId !== enterpriseId || order.tenantId !== access.tenantId) return undefined;
@@ -37,13 +39,15 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
     if (!order || order.customerId !== customerId || order.customerUserId !== access.userId) return undefined;
     return { tenantId: access.tenantId, enterpriseId, customerId, userId: access.userId, business };
   };
-  const settlements: Partial<SettlementSources> = {
-    customerBusiness,
-    paymentOrders: createMultimodalPaymentSources(readOrder, () => services().settlements.payments),
-    async business(store, access, enterpriseId, business) {
+  const business: SettlementSources["business"] = async (store, access, enterpriseId, business) => {
       const order = await readOrder(store, access, enterpriseId, business);
       return order && { tenantId: access.tenantId, enterpriseId, business, counterpartyId: order.customerId, direction: "receivable" };
-    },
+  };
+  const readScope: SettlementSources["readScope"] = async (store, access, enterpriseId) =>
+    readFinanceBusinessScope(financeContext(store, access), services().orders, enterpriseId, await readUnboundMoney(store, access, enterpriseId));
+  const settlements: Partial<SettlementSources> = {
+    customerBusiness, business, readScope,
+    paymentOrders: createMultimodalPaymentSources(readOrder, () => services().settlements.payments),
     async fee(store, access, enterpriseId, source) {
       if (source.kind !== "order" && source.kind !== "service") return undefined;
       const business = { kind: source.kind === "order" ? "transport" : "service", id: source.id } as const;
@@ -91,6 +95,6 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
         completedAt: delivery.confirmedAt, evidence: delivery.customerEvidence };
     }
   };
-  const invoices: Partial<InvoiceSources> = { customerBusiness, basis: readVerifiedInvoiceBasis };
+  const invoices: Partial<InvoiceSources> = { customerBusiness, business, readScope, basis: readVerifiedInvoiceBasis };
   return { settlements, invoices, readOrder };
 }

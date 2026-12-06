@@ -2,11 +2,13 @@
 import type { Enterprise } from "../contracts";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "../service";
 import type { SettlementRepository, SettlementSources } from "../settlements/ports";
+import type { SettlementReadScope } from "../settlements/list-scope/contracts";
 import type { InvoiceAllocation, InvoiceBasis, InvoiceBook, InvoiceCorrection, InvoiceDocument, InvoiceEvent, InvoiceMatch, InvoiceObservation, InvoicePermission, InvoiceQuery, InvoiceRequest, InvoiceResult, InvoiceTranscription, VerifiedInvoiceBasis } from "./contracts";
 export interface InvoiceRepository {
   verifiedBases(enterpriseId: string, chargeId: string): Promise<VerifiedInvoiceBasis[]>;
   appendVerifiedBasis(value: VerifiedInvoiceBasis): Promise<void>;
-  requests(enterpriseId: string, query: InvoiceQuery): Promise<{ rows: InvoiceRequest[]; total: number }>;
+  /** 普通列表须提供同事务完整业务范围；无scope仅供已核独立全企业读权的内部投影。 */
+  requests(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope): Promise<{ rows: InvoiceRequest[]; total: number }>;
   request(enterpriseId: string, id: string): Promise<InvoiceRequest | undefined>;
   saveRequest(value: InvoiceRequest, expectedRevision: number): Promise<void>;
   chargeRequests(enterpriseId: string, chargeId: string): Promise<InvoiceRequest[]>;
@@ -17,7 +19,7 @@ export interface InvoiceRepository {
   documentRedIds(id: string): Promise<string[]>;
   documentRedPending(id: string): Promise<boolean>;
   appendDocument(value: InvoiceDocument): Promise<void>;
-  books(enterpriseId: string, query: InvoiceQuery): Promise<{ rows: InvoiceBook[]; total: number }>;
+  books(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope): Promise<{ rows: InvoiceBook[]; total: number }>;
   book(enterpriseId: string, id: string): Promise<InvoiceBook | undefined>;
   bookByDocument(enterpriseId: string, documentId: string): Promise<InvoiceBook | undefined>;
   bookByRequest(enterpriseId: string, requestId: string): Promise<InvoiceBook | undefined>;
@@ -32,7 +34,7 @@ export interface InvoiceRepository {
   corrections(enterpriseId: string, bookId: string): Promise<InvoiceCorrection[]>;
   appendCorrection(value: InvoiceCorrection): Promise<void>;
   rawRedRequests(enterpriseId: string, documentId: string): Promise<InvoiceRequest[]>;
-  observations(enterpriseId: string, query: InvoiceQuery): Promise<{ rows: InvoiceObservation[]; total: number }>;
+  observations(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope): Promise<{ rows: InvoiceObservation[]; total: number }>;
   observation(enterpriseId: string, id: string): Promise<InvoiceObservation | undefined>;
   observationByKey(enterpriseId: string, key: string): Promise<InvoiceObservation | undefined>;
   documentObservations(enterpriseId: string, documentId: string): Promise<InvoiceObservation[]>;
@@ -55,6 +57,10 @@ export interface InvoiceExecution {
 }
 export type InvoiceEnterpriseReader = (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => Promise<Enterprise>;
 export interface InvoiceSources {
+  /** 复用原财务完整范围来源，分页和总数在数据库内按同一范围计算。 */
+  readScope: SettlementSources["readScope"];
+  /** 原交易当前读写范围；真实票据登记不能以企业成员关系代替全部关联业务授权。 */
+  business: SettlementSources["business"];
   customerBusiness: SettlementSources["customerBusiness"];
   basis(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, chargeId: string): Promise<InvoiceBasis | undefined>;
   attachment(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, attachmentId: string): Promise<{ attachmentId: string; fileName: string; sha256: string } | undefined>;

@@ -10,6 +10,8 @@ import { ChargeAdjustmentSchema, ChargeSchema, CloseoutSchema, CostAllocationSch
 import type { SettlementRepository } from "./ports";
 import { requireBalancedAmounts, requirePositiveAmount } from "./ledger";
 import { MysqlPaymentOrderRepository } from "./payment-orders/mysql";
+import type { SettlementReadScope } from "./list-scope/contracts";
+import { settlementListPredicate, type SettlementListKind } from "./list-scope/mysql";
 const tables = { charge: sql`multimodal_charges`, adjustment: sql`multimodal_charge_adjustments`, revenue: sql`multimodal_revenue_recognitions`,
   movement: sql`multimodal_money_movements`, allocation: sql`multimodal_settlement_allocations`, refund: sql`multimodal_refunds`,
   statement: sql`multimodal_statements`, cost: sql`multimodal_cost_allocations`, closeout: sql`multimodal_closeouts`, reconciliation: sql`multimodal_reconciliation_drafts` };
@@ -22,10 +24,10 @@ export class MysqlSettlementRepository implements SettlementRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {
     this.paymentOrders = new MysqlPaymentOrderRepository(tx, tenantId, writable);
   }
-  reconciliationDrafts(enterpriseId: string, query: SettlementQuery) {
+  reconciliationDrafts(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("reconciliation", ReconciliationDraftSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
       ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND id IN (SELECT draft_id FROM multimodal_reconciliation_candidates
-        WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND business_id=${query.businessId})` : empty}`);
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND business_id=${query.businessId})` : empty}`, scope);
   }
   reconciliationDraft(enterpriseId: string, id: string) { return this.find("reconciliation", ReconciliationDraftSchema, enterpriseId, sql`id=${id}`); }
   async appendReconciliationDraft(value: ReconciliationDraft) {
@@ -35,21 +37,22 @@ export class MysqlSettlementRepository implements SettlementRepository {
     for (const candidate of value.candidates) await this.tx.$executeRaw`INSERT INTO multimodal_reconciliation_candidates (tenant_id,enterprise_id,draft_id,charge_id,business_kind,business_id)
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${candidate.chargeId},${candidate.business.kind},${candidate.business.id})`;
   }
-  private decode<Result extends Value>(schema: z.ZodType<Result>, row: Row, enterpriseId: string) {
+  private decode<Result extends Value>(schema: z.ZodType<Result, z.ZodTypeDef, unknown>, row: Row, enterpriseId: string) {
     const value = schema.parse(row.body);
     if (value.id !== row.id || value.revision !== Number(row.revision) || value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId) throw new Error("账务索引与正文范围或修订不符");
     return value;
   }
-  private async list<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, enterpriseId: string, predicate: Sql, suffix: Sql = sql`ORDER BY created_at,id`) {
+  private async list<Result extends Value>(kind: Kind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, predicate: Sql, suffix: Sql = sql`ORDER BY created_at,id`) {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND (${predicate}) ${suffix}`);
     return rows.map(row => this.decode(schema, row, enterpriseId));
   }
-  private async find<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, enterpriseId: string, predicate: Sql) {
+  private async find<Result extends Value>(kind: Kind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, predicate: Sql) {
     return (await this.list(kind, schema, enterpriseId, predicate, sql`LIMIT 1`))[0];
   }
-  private async page<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, enterpriseId: string, query: SettlementQuery, filter: Sql) {
+  private async page<Result extends Value>(kind: SettlementListKind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: SettlementQuery, filter: Sql, scope?: SettlementReadScope) {
     const rows = await this.tx.$queryRaw<Array<Row & { total: bigint | number }>>(sql`WITH visible AS (
-      SELECT * FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter}
+      SELECT * FROM ${tables[kind]} ledger WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter}
+      ${scope ? sql`AND (${settlementListPredicate(kind, this.tenantId, enterpriseId, scope)})` : empty}
       ${query.from ? sql`AND created_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND created_at<${new Date(query.until)}` : empty}
       ${query.search ? sql`AND LOCATE(${query.search},id)>0` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals
@@ -76,13 +79,13 @@ export class MysqlSettlementRepository implements SettlementRepository {
     const content = (record: Value) => JSON.stringify(Object.fromEntries(Object.entries(record).filter(([key]) => !excluded.has(key))));
     if (content(previous) !== content(value)) throw new MultimodalError("state_conflict", "原账金额、归属和历史依据不可覆盖");
   }
-  private async previous<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, value: Result, expectedRevision: number) {
+  private async previous<Result extends Value>(kind: Kind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, value: Result, expectedRevision: number) {
     const prior = await this.find(kind, schema, value.enterpriseId, sql`id=${value.id}`);
     if (!prior || prior.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "原账修订已变化"); return prior;
   }
-  charges(enterpriseId: string, query: SettlementQuery) {
+  charges(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("charge", ChargeSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
-      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND business_id=${query.businessId}` : empty}`);
+      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND business_id=${query.businessId}` : empty}`, scope);
   }
   charge(enterpriseId: string, id: string) { return this.find("charge", ChargeSchema, enterpriseId, sql`id=${id}`); }
   chargeBySource(enterpriseId: string, source: FeeSourceReference) { return this.find("charge", ChargeSchema, enterpriseId, sql`source_kind=${source.kind} AND source_id=${source.id} AND source_line=${source.lineId}`); }
@@ -129,9 +132,9 @@ export class MysqlSettlementRepository implements SettlementRepository {
     RevenueRecognitionSchema.parse(value); requirePositiveAmount(value.amountNet);
     return this.save("revenue", value, 0, [[sql`charge_id`, value.chargeId], [sql`performance_id`, value.performanceId], [sql`original_id`, value.originalId], [sql`kind`, value.kind], [sql`recognized_at`, new Date(value.recognizedAt)]]);
   }
-  movements(enterpriseId: string, query: SettlementQuery) {
+  movements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("movement", MoneyMovementSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
-      ${query.direction ? sql`AND kind=${query.direction === "receivable" ? "receipt" : "payment"}` : empty} ${query.businessId ? sql`AND business_id=${query.businessId}` : empty}`);
+      ${query.direction ? sql`AND kind=${query.direction === "receivable" ? "receipt" : "payment"}` : empty} ${query.businessId ? sql`AND business_id=${query.businessId}` : empty}`, scope);
   }
   movement(enterpriseId: string, id: string) { return this.find("movement", MoneyMovementSchema, enterpriseId, sql`id=${id}`); }
   movementByBankReference(enterpriseId: string, accountId: string, kind: MoneyMovement["kind"], bankReference: string) {
@@ -160,11 +163,11 @@ export class MysqlSettlementRepository implements SettlementRepository {
     return this.save("allocation", value, 0, [[sql`movement_id`, value.movementId], [sql`charge_id`, value.chargeId], [sql`original_id`, value.originalId],
       [sql`refund_id`, value.refundId], [sql`kind`, value.kind], [sql`amount`, value.amount]]);
   }
-  refunds(enterpriseId: string, query: SettlementQuery) {
+  refunds(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("refund", RefundSchema, enterpriseId, query, sql`${query.counterpartyId || query.direction || query.businessId ? sql`AND movement_id IN
       (SELECT id FROM multimodal_money_movements WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
       ${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty} ${query.direction ? sql`AND kind=${query.direction === "receivable" ? "receipt" : "payment"}` : empty}
-      ${query.businessId ? sql`AND business_id=${query.businessId}` : empty})` : empty}`);
+      ${query.businessId ? sql`AND business_id=${query.businessId}` : empty})` : empty}`, scope);
   }
   movementRefunds(enterpriseId: string, movementId: string) { return this.list("refund", RefundSchema, enterpriseId, sql`movement_id=${movementId}`); }
   refundsBySource(enterpriseId: string, sourceId: string) { return this.list("refund", RefundSchema, enterpriseId, sql`source_id=${sourceId}`); }
@@ -181,11 +184,11 @@ export class MysqlSettlementRepository implements SettlementRepository {
     await this.save("refund", value, expectedRevision, [[sql`movement_id`, value.movementId], [sql`account_id`, value.accountId], [sql`source_id`, value.changeSourceId],
       [sql`state`, value.state], [sql`amount`, value.amount], [sql`result_reference`, value.resultReference]]);
   }
-  statements(enterpriseId: string, query: SettlementQuery) {
+  statements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("statement", StatementSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
       ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND id IN (SELECT statement_id FROM multimodal_statement_items si
         INNER JOIN multimodal_charges c ON c.tenant_id=si.tenant_id AND c.enterprise_id=si.enterprise_id AND c.id=si.charge_id
-        WHERE si.tenant_id=${this.tenantId} AND si.enterprise_id=${enterpriseId} AND c.business_id=${query.businessId})` : empty}`);
+        WHERE si.tenant_id=${this.tenantId} AND si.enterprise_id=${enterpriseId} AND c.business_id=${query.businessId})` : empty}`, scope);
   }
   statement(enterpriseId: string, id: string) { return this.find("statement", StatementSchema, enterpriseId, sql`id=${id}`); }
   statementsForCharge(enterpriseId: string, chargeId: string) {
@@ -209,9 +212,9 @@ export class MysqlSettlementRepository implements SettlementRepository {
         VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.chargeId},${line.amount})`;
     }
   }
-  costs(enterpriseId: string, query: SettlementQuery) {
+  costs(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("cost", CostAllocationSchema, enterpriseId, query, sql`${query.businessId ? sql`AND id IN (SELECT cost_id FROM multimodal_cost_items
-      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND business_id=${query.businessId})` : empty}`);
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND business_id=${query.businessId})` : empty}`, scope);
   }
   costBySource(enterpriseId: string, sourceId: string) { return this.find("cost", CostAllocationSchema, enterpriseId, sql`source_id=${sourceId}`); }
   cost(enterpriseId: string, id: string) { return this.find("cost", CostAllocationSchema, enterpriseId, sql`id=${id}`); }
