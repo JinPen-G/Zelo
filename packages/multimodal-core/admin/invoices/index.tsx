@@ -10,6 +10,7 @@ import { InvoiceFormPage, invoiceAction } from "./form";
 import { InvoiceDetailPage, InvoiceQuotaPanel } from "./detail";
 import { InvoiceBasisLaunch, InvoiceBasisPage } from "./basis";
 import { ExternalInvoiceImportPanel } from "./external-import";
+import { invoiceRedCorrectionTaskAction } from "./red-correction-tasks";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 export type { InvoiceAdminFiles } from "./shared";
 function InvoiceHome() {
@@ -31,7 +32,8 @@ function InvoiceWorkspace({ files }: { files?: InvoiceAdminFiles }) {
   } });
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("invoices") },
     { id: "prepare", kind: "navigate", label: "准备开票／红冲", emphasis: "primary", permissions: permit("invoices:prepare"), to: invoiceAction(enterpriseId, "request") },
-    { id: "register", kind: "navigate", label: "登记真实外部票", permissions: permit("invoices:register"), to: invoiceAction(enterpriseId, "register") }];
+    { id: "register", kind: "navigate", label: "登记真实外部票", permissions: permit("invoices:register"), to: invoiceAction(enterpriseId, "register") },
+    invoiceRedCorrectionTaskAction(enterpriseId)];
   return <CorePage actions={actions} view={<Tabs activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setTab(value); setOffset(0); }} />}>
     <CoreList<InvoiceRequest | InvoiceBook | InvoiceObservation> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><Input value={search} allowClear placeholder="原记录编号" aria-label="搜索票据记录" onChange={event => { setSearch(event.target.value); setOffset(0); }} />

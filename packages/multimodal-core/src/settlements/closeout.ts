@@ -42,13 +42,21 @@ export class SettlementCloseoutService {
   }
   private async current(context: SettlementContext, business: BusinessReference) {
     const repository = context.store.settlements, enterpriseId = context.enterprise.id, reasons: string[] = [], financialBlockers: string[] = [];
-    const source = this.runner.sources.closeout ? await this.runner.sources.closeout(context.store, context.access, enterpriseId, business) : undefined;
-    if (!source || source.tenantId !== context.access.tenantId || source.enterpriseId !== enterpriseId || source.business.kind !== business.kind || source.business.id !== business.id) settlementConflict("尚未取得原订单或独立服务的结单范围与完整性依据");
+    const original = this.runner.sources.closeout ? await this.runner.sources.closeout(context.store, context.access, enterpriseId, business) : undefined;
+    if (!original || original.tenantId !== context.access.tenantId || original.enterpriseId !== enterpriseId || original.business.kind !== business.kind || original.business.id !== business.id) settlementConflict("尚未取得原订单或独立服务的结单范围与完整性依据");
+    const source = this.runner.sources.invoiceCloseout ? await this.runner.sources.invoiceCloseout(context.store, context.access, enterpriseId, business, original!) : original!;
+    if (source.tenantId !== original!.tenantId || source.enterpriseId !== original!.enterpriseId || source.business.kind !== business.kind || source.business.id !== business.id
+      || !original!.financialSourceComplete && source.financialSourceComplete || source.fulfillmentComplete !== original!.fulfillmentComplete
+      || source.documentsComplete !== original!.documentsComplete || source.invoicesComplete !== original!.invoicesComplete)
+      settlementConflict("票据结单参加者不能改写原业务范围或补造完整性");
     reasons.push(...source!.reasons);
     const details = source!.details ? CloseoutDetails.parse(source!.details) : null;
     if (!details) reasons.push("原数量、单证、异常、票据义务及附件明细尚未接入，结单资料不完整");
     if (details && details.sourceVersion !== source!.sourceVersion) settlementConflict("结单明细与原来源版本不一致");
-    if (!source!.financialSourceComplete) financialBlockers.push("原业务实际应收应付及迟来费用尚未确认齐备");
+    if (!source!.financialSourceComplete) {
+      financialBlockers.push("原业务实际应收应付及迟来费用尚未确认齐备");
+      financialBlockers.push(...source.reasons.filter(reason => !original!.reasons.includes(reason)));
+    }
     if (source!.fulfillmentComplete !== true) reasons.push(source!.fulfillmentComplete === null ? "履约状态待核" : "履约尚未完成");
     if (source!.documentsComplete !== true) reasons.push("履约单证待齐");
     if (source!.invoicesComplete !== true) reasons.push(source!.invoicesComplete === null ? "票据状态待核，未消除原开票义务" : "尚有未开销项或未收供应商票，保留后续义务");

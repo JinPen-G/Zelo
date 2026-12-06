@@ -30,9 +30,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.33";
-/** 完整034结构增加退款申请及独立收据；旧数据绑定不能放行新增表查询。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.33", maxExclusive: "0.1.34" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.34";
+/** 完整035结构增加原费用红冲待办及历史；旧数据绑定不能放行新增表查询。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.34", maxExclusive: "0.1.35" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

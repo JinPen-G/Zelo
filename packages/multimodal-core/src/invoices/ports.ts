@@ -3,6 +3,7 @@ import type { Enterprise } from "../contracts";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "../service";
 import type { SettlementRepository, SettlementSources } from "../settlements/ports";
 import type { SettlementReadScope } from "../settlements/list-scope/contracts";
+import type { InvoiceContext } from "./context";
 import type { InvoiceAllocation, InvoiceBasis, InvoiceBook, InvoiceCorrection, InvoiceDocument, InvoiceEvent, InvoiceMatch, InvoiceObservation, InvoicePermission, InvoiceQuery, InvoiceRequest, InvoiceResult, InvoiceTranscription, VerifiedInvoiceBasis } from "./contracts";
 /** 仅由原领域已核申请、账簿及费用产生；写入引用须持有文件版本至原事务提交。 */
 export interface InvoiceAttachmentUse {
@@ -61,7 +62,13 @@ export interface InvoiceExecution {
   run<Result>(request: Omit<ExecutionRequest, "permission"> & { permission: InvoicePermission }, work: (store: InvoiceStore, access: InvoiceAccess) => Promise<Result>): Promise<Result>;
 }
 export type InvoiceEnterpriseReader = (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => Promise<Enterprise>;
+/** 只参加新获权写入；旧收据回放不再观察。前驱费用用于保留被草稿改版移出的原范围。 */
+export interface InvoiceChangeParticipant {
+  beforeIn?(context: InvoiceContext, change: { permission: InvoicePermission; action: string; input: unknown }): Promise<readonly string[]>;
+  afterIn(context: InvoiceContext, change: { permission: InvoicePermission; action: string; receipt: InvoiceStoredReceipt; previousChargeIds: readonly string[] }): Promise<void>;
+}
 export interface InvoiceSources {
+  changes?: InvoiceChangeParticipant;
   /** 复用原财务完整范围来源，分页和总数在数据库内按同一范围计算。 */
   readScope: SettlementSources["readScope"];
   /** 原交易当前读写范围；真实票据登记不能以企业成员关系代替全部关联业务授权。 */

@@ -96,7 +96,9 @@ export class InvoiceExternalImportService {
       const invoice = await this.registry.registerIn(context, { ...parsed.row, operationId: original.operationId }, parsed.sourceFingerprint);
       const receipt = InvoiceReceiptSchema.parse({ operationId: original.operationId, enterprise: context.enterprise, invoice });
       const stored = { ...receipt, actorId: context.access.userId, fingerprint: original.fingerprint };
-      await this.runner.assertReceipt(context.store, context.access, stored); await context.store.saveReceipt(stored); return receipt;
+      await this.runner.assertReceipt(context.store, context.access, stored); await context.store.saveReceipt(stored);
+      await this.runner.sources.changes?.afterIn(context, { permission: "invoices:register", action: "invoice-external-import", receipt: stored, previousChargeIds: [] });
+      return receipt;
     });
   }
 }

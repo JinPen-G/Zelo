@@ -3,10 +3,12 @@ import { createCarrierLogisticsServices, type CarrierLogisticsModuleContext,
   type CarrierLogisticsModuleServices } from "../integrations/carrier-logistics/services";
 import { createRefundApplicationServices, type RefundApplicationModuleContext,
   type RefundApplicationModuleServices } from "../settlements/refund-applications/services";
+import { createInvoiceRedCorrectionServices, type InvoiceRedCorrectionModuleContext,
+  type InvoiceRedCorrectionModuleServices } from "../invoices/red-correction-tasks/services";
 
-export const MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES = [createCarrierLogisticsServices, createRefundApplicationServices] as const;
-export type MultimodalSubdomainContext = CarrierLogisticsModuleContext & RefundApplicationModuleContext;
-export type MultimodalSubdomainServices = CarrierLogisticsModuleServices & RefundApplicationModuleServices;
+export const MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES = [createCarrierLogisticsServices, createRefundApplicationServices, createInvoiceRedCorrectionServices] as const;
+export type MultimodalSubdomainContext = CarrierLogisticsModuleContext & RefundApplicationModuleContext & InvoiceRedCorrectionModuleContext;
+export type MultimodalSubdomainServices = CarrierLogisticsModuleServices & RefundApplicationModuleServices & InvoiceRedCorrectionModuleServices;
 export function createMultimodalSubdomainServices(context: MultimodalSubdomainContext): MultimodalSubdomainServices {
   return Object.assign({}, ...MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES.map(create => create(context)));
 }

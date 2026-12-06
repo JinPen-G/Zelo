@@ -5,6 +5,7 @@ import type { BillingCalculatedLine, BillingTotals } from "../billing/contracts"
 import type { BenefitPreview } from "../benefits/contracts";
 import type { PaymentOrderRepository, PaymentOrderSources } from "./payment-orders/ports";
 import type { SettlementReadScope } from "./list-scope/contracts";
+import type { SettlementContext } from "./context";
 import type { BusinessReference, Charge, ChargeAdjustment, Closeout, CloseoutDetails, CostAllocation, FeeSourceReference, LegalPartySnapshot,
   MoneyMovement, ReconciliationDraft, Refund, RevenueRecognition, SettlementAllocation, SettlementPermission, SettlementQuery, SettlementResult, Statement, TradeLink } from "./contracts";
 
@@ -92,6 +93,11 @@ export interface SettlementCloseoutFact {
   details?: CloseoutDetails;
 }
 export interface SettlementSources {
+  /** 新原动作已落业务及唯一收据后、原事务提交前执行；重放原收据不重复调用。 */
+  changedIn?(context: SettlementContext, change: { permission: SettlementPermission; action: string; receipt: SettlementStoredReceipt }): Promise<void>;
+  /** 原完整来源存在后只追加票据阻断与来源版本，不补造履约、采购或资金完整性。 */
+  invoiceCloseout?(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference,
+    original: SettlementCloseoutFact): Promise<SettlementCloseoutFact>;
   /** 同Native当前原业务范围，完整性未知返回undefined，不用空集合或dataScope字段推定全企业授权。 */
   readScope(store: SettlementStore, access: SettlementAccess, enterpriseId: string): Promise<SettlementReadScope | undefined>;
   paymentOrders?: Partial<PaymentOrderSources>;

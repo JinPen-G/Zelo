@@ -32,6 +32,7 @@ import { createRefundApplicationOperations, decodeIndependentRefundApplicationRe
   type RefundApplicationReceiptRow } from "./settlements/refund-applications/operations";
 import { decodeSettlementResult } from "./settlements/receipts";
 import { MysqlInvoiceRepository } from "./invoices/mysql";
+import { MysqlInvoiceRedTaskRepository } from "./invoices/red-correction-tasks/mysql";
 import { decodeInvoiceResult } from "./invoices/receipts";
 import { MysqlReportingRepository } from "./reporting/mysql";
 import { decodeReportingResult } from "./reporting/receipts";
@@ -81,6 +82,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly settlements: MysqlSettlementRepository;
   readonly refundApplications: MysqlRefundApplicationRepository;
   readonly invoices: MysqlInvoiceRepository;
+  readonly invoiceRedTasks: MysqlInvoiceRedTaskRepository;
   readonly reporting: MysqlReportingRepository;
   readonly directory: MysqlDirectoryRepository;
   readonly billing: MysqlBillingRepository;
@@ -110,6 +112,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.refundApplications = new MysqlRefundApplicationRepository(tx, tenantId, writable,
       createRefundApplicationOperations(tx, tenantId, writable, { operation: id => this.operationReceipt(id), audit }));
     this.invoices = new MysqlInvoiceRepository(tx, tenantId, writable);
+    this.invoiceRedTasks = new MysqlInvoiceRedTaskRepository(tx, tenantId, writable);
     this.reporting = new MysqlReportingRepository(tx, tenantId, writable);
     this.directory = new MysqlDirectoryRepository(tx, tenantId, writable);
     this.billing = new MysqlBillingRepository(tx, tenantId, writable);

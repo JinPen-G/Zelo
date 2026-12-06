@@ -74,6 +74,7 @@ import { isRefundApplicationOperationReceipt } from "./settlements/refund-applic
 import { MultimodalInvoiceService } from "./invoices/service";
 import type { InvoicePermission } from "./invoices/contracts";
 import type { InvoiceRepository } from "./invoices/ports";
+import type { InvoiceRedTaskRepository } from "./invoices/red-correction-tasks/ports";
 import { MultimodalReportingService } from "./reporting/service";
 import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
@@ -178,6 +179,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   settlements: SettlementRepository;
   refundApplications: RefundApplicationRepository;
   invoices: InvoiceRepository;
+  invoiceRedTasks: InvoiceRedTaskRepository;
   reporting: ReportingRepository;
   billing: BillingRepository;
   transportResources: TransportResourcesRepository;
@@ -248,6 +250,7 @@ export class MultimodalService {
   readonly settlements: MultimodalSettlementService;
   readonly refundApplications: MultimodalSubdomainServices["refundApplications"];
   readonly invoices: MultimodalInvoiceService;
+  readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
   readonly directory: MultimodalDirectoryService;
   readonly billing: MultimodalBillingService;
@@ -281,16 +284,22 @@ export class MultimodalService {
     });
     this.financeSources = financeSources;
     if (this.paymentManagement) financeSources.settlements.paymentOrders = { ...financeSources.settlements.paymentOrders, ...this.paymentManagement.paymentSources };
-    const settlementAuthority = new SettlementContextRunner(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
-    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, clock, settlementRunner: settlementAuthority, settlementSources: financeSources.settlements });
+    const visible = async (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => this.visible(store, await store.find(id), access);
+    const settlementAuthority = new SettlementContextRunner(execution, visible, financeSources.settlements, clock);
+    const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
+    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, clock, visible,
+      settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices });
     this.carrierManagement = subdomains.carrierManagement;
     this.refundApplications = subdomains.refundApplications;
+    this.invoiceRedCorrectionTasks = subdomains.invoiceRedCorrectionTasks;
+    financeSources.invoices.changes = subdomains.invoiceRedCorrectionParticipants.invoiceChanges;
+    financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
+    financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
     this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalReportingSources(() => this), clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
-    const invoiceAuthority = new InvoiceContextRunner(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,
       financeRead: async (context, enterpriseId, domain) => {
         if (domain === "settlements") await settlementAuthority.authorize(await settlementAuthority.context(context.store, context.access, enterpriseId), "settlements:read");

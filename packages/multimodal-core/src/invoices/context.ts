@@ -49,9 +49,13 @@ export class InvoiceContextRunner {
         return InvoiceReceiptSchema.parse({ operationId: previous.operationId, enterprise: previous.enterprise, invoice: decodeInvoiceResult(previous.invoice, access.tenantId, enterpriseId) });
       }
       if (!["active", "suspended"].includes(context.enterprise.state)) invoiceConflict("企业尚未开通票据业务");
+      const previousChargeIds = await this.sources.changes?.beforeIn?.(context, { permission, action, input }) ?? [];
       const receipt = InvoiceReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, invoice: await work(context) });
       await this.assertResultAccess(context, receipt.invoice);
-      await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      const stored = { ...receipt, actorId: access.userId, fingerprint };
+      await store.saveReceipt(stored);
+      await this.sources.changes?.afterIn(context, { permission, action, receipt: stored, previousChargeIds });
+      return receipt;
     });
   }
   expected(value: { revision: number } | undefined, expected: number) {

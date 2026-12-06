@@ -51,7 +51,10 @@ export class SettlementContextRunner {
       if (!["active", "suspended"].includes(context.enterprise.state)) settlementConflict("企业尚未开通，不能确认实际账务");
       const receipt = SettlementReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, settlement: await work(context) });
       if (receipt.settlement.kind === "closeout") await this.assertCloseout(context, receipt.settlement.value, true);
-      await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      const stored = { ...receipt, actorId: access.userId, fingerprint };
+      await store.saveReceipt(stored);
+      await this.sources.changedIn?.(context, { permission, action, receipt: stored });
+      return receipt;
     });
   }
   expected(previous: { revision: number } | undefined, expected: number) {
