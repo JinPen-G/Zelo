@@ -1,11 +1,12 @@
 /** 各类内容共用草稿编辑；企业稿只保存自身归属，审核和发布由详情页独立办理。 */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, RichTextEditor } from "@rental-os/platform-admin/ui";
 import { PortalContent, PortalPage, SaveContentDraft } from "../../src/portal/contracts";
 import { bool, choose, ContactFields, field, lines, MediaFields, number, timestamp } from "./fields";
 import { destination, kinds, options, permit, PortalOperationState, usePortalNavigation, usePortalOperation } from "./shared";
+import { PortalMediaAttachments, type AttachmentActivity } from "../attachments";
 type Values = Record<string, unknown>;
 const toISO = (input: unknown) => typeof input === "string" && input ? new Date(input).toISOString() : input;
 export function PortalEditorPage() {
@@ -13,13 +14,15 @@ export function PortalEditorPage() {
 }
 function Editor({ id }: { id: string }) {
   const isNew = id === "new", { request, queryKey } = useCoreRequest(), { can, params } = usePortalNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false);
+  const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false });
   const query = useQuery({ queryKey: [...queryKey, "portal-editor", id], enabled: !isNew, meta: { liveRefresh: false }, queryFn: async ({ signal }) => PortalContent.parse(await request(`/portal/records/content/${id}`, { signal })) });
   const categories = useQuery({ queryKey: [...queryKey, "portal-categories"], queryFn: async ({ signal }) => PortalPage.parse(await request("/portal/records/category", { params: { limit: 100 }, signal })) });
   const operation = usePortalOperation(isNew ? undefined : id), previous = query.error ? undefined : query.data;
   const kind = Form.useWatch(["data", "kind"], form) as keyof typeof kinds | undefined, audience = Form.useWatch(["audience", "kind"], form), price = Form.useWatch(["data", "price", "kind"], form);
   const enterprise = kind === "enterprise" || kind === "service", permission = enterprise ? "portal-enterprise:manage" : "portal:manage";
   const disabled = !can(permission) || !isNew && (!previous || query.isFetching || previous.state === "in_review" || previous.state === "deleted") || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
-  const editor = useCoreForm({ form, permissions: permit(permission), disabled, onSave: async (values: Values) => {
+  const editor = useCoreForm({ form, permissions: permit(permission), disabled: disabled || attachmentActivity.busy, onSave: async (values: Values) => {
+    if (disabled || attachmentActivity.busy) throw new Error("当前内容不可保存");
     const data = values.data as Record<string, unknown>, clean: Record<string, unknown> = { ...data, ...(kind === "opportunity" ? { deadline: toISO(data.deadline) } : {}) };
     const audience = values.audience as { kind: string }, price = clean.price as { kind: string } | undefined;
     if (price?.kind === "inquiry") clean.price = { kind: "inquiry" };
@@ -38,8 +41,8 @@ function Editor({ id }: { id: string }) {
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "内容管理", slot: "navigation", to: destination("portal", { kind: "content" }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: () => operation.reconcile() });
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", to: destination("portal-detail", { kind: "content", id: operation.receipt.records[0].id }) });
-  else actions.push({ id: "save", kind: "save", label: "保存内容草稿", emphasis: "primary", intent: "save", form, onSave: editor.submit, disabled });
-  return <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+  else actions.push({ id: "save", kind: "save", label: "保存内容草稿", emphasis: "primary", intent: "save", form, onSave: editor.submit, disabled: disabled || attachmentActivity.busy });
+  return <Form form={form} layout="vertical" disabled={disabled || editor.busy || attachmentActivity.busy} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentActivity.dirty} busy={editor.busy || operation.busy || attachmentActivity.busy} />
     <CorePage<Values> title={isNew ? "新建官网内容" : "修订官网内容"} summary="保存后提交审核，审核通过后再发布。" actions={actions}>
       <PortalOperationState operation={operation} error={editor.error} /><QueryState loading={!isNew && query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>
       <FormSection title="内容资料"><Form.Item name={["data", "kind"]} label="内容类型" rules={[{ required: true }]}><Select disabled={!isNew || disabled} options={options(kinds)} onChange={next => {
@@ -60,6 +63,13 @@ function Editor({ id }: { id: string }) {
         <Form.List name={["data", "permissions"]}>{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`应用权限 ${item.name + 1}`}>{field([item.name, "name"], "权限名称", 160)}{field([item.name, "purpose"], "用途", 500)}<Button onClick={() => remove(item.name)}>移除权限</Button></FormSection>)}<Button onClick={() => add({ name: "", purpose: "" })}>添加应用权限</Button></>}</Form.List>
       </FormSection>}
       {kind === "external_link" && <FormSection title="友情链接">{field(["data", "provider"], "提供方", 160)}{field(["data", "targetId"], "已核准目标标识", 191)}</FormSection>}
+      {isNew ? <Alert type="info" title="先保存内容草稿，再上传正文媒体" /> : <PortalMediaAttachments contentId={id} disabled={disabled || editor.busy}
+        onActivityChange={setAttachmentActivity} onSelect={async (reference, life) => {
+          life.assertCurrent(); if (disabled || editor.busy) throw new Error("当前内容不可编辑");
+          const current = PortalContent.shape.media.parse(form.getFieldValue("media") ?? []);
+          const media = PortalContent.shape.media.parse([...current.filter(value => value.fileId !== reference.fileId), reference]);
+          life.assertCurrent(); form.setFieldValue("media", media); editor.formProps.onValuesChange?.({ media }, form.getFieldsValue(true));
+        }} />}
       <MediaFields name={["media"]} label="正文媒体" />
       <FormSection title="发布范围与来源">{choose(["audience", "kind"], "受众", { public: "所有访客", clients: "登录客户", customers: "指定企业客户" })}
         {audience === "customers" && <>{field(["audience", "enterpriseId"], "客户所属企业", 36)}{lines(["audience", "customerIds"], "客户标识")}</>}

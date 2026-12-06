@@ -67,6 +67,12 @@
       ],
       "client-communications": [
         "dist/communications/customer/client.d.ts"
+      ],
+      "client-attachments": [
+        "dist/attachments/browser.d.ts"
+      ],
+      "admin/attachments": [
+        "admin/attachments/index.ts"
       ]
     }
   },
@@ -152,7 +158,12 @@
     "./client-communications": {
       "types": "./dist/communications/customer/client.d.ts",
       "default": "./dist/communications/customer/client.js"
-    }
+    },
+    "./client-attachments": {
+      "types": "./dist/attachments/browser.d.ts",
+      "default": "./dist/attachments/browser.js"
+    },
+    "./admin/attachments": "./admin/attachments/index.ts"
   },
   "scripts": {
     "prebuild": "npm run build -w @rental-os/platform-core-host && npm run build -w @rental-os/platform-client-contracts",

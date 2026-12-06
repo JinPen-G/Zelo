@@ -8,4 +8,4 @@
 
 普通 HTTP 均为 `/enterprises/:enterpriseId/merchant-verifications` 系列，目录为 `/enterprises/:enterpriseId/merchant-verification-catalog`；原路由定义见 [http.ts](../../../src/integrations/merchant-verification/http.ts)。核验操作只消费原 payment-integrations read/manage/verify 权限，不赋权客户/政府。
 
-公共文件未装配时草稿可保存，核验/查看按真实状态拒绝；本页面不自建上传 SDK，现接受本企业已归档文件 ID，原上传选择入口仍需中心接现有文件应用。没有私有样式、token、QueryClient、登录逻辑或业务金额计算。必要类型检查和短服务冒烟详见领域说明；未启浏览器或验证实际页面，不据静态结果声称前后台验收通过。
+公共文件未装配时草稿可保存，核验/查看按真实状态拒绝；编辑页已嵌入[原材料上传与选择](../../attachments/README.md)，消费公共原会话/传输；当前草稿可选入本人新材料，原审核人按原创建者及准确记录读取。详情沿同一文件参加者和当前页面寿命下载，原文件ID不按UUID截断。没有私有样式、token、QueryClient、登录逻辑或业务金额计算。必要类型检查和短服务冒烟详见领域说明；未启浏览器或验证实际页面，不据静态结果声称前后台验收通过。

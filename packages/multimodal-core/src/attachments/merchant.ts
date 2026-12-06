@@ -21,9 +21,13 @@ export function createMerchantAttachmentParticipants<Native>(contexts: Attachmen
       return;
     }
     const value = await context.store.merchantVerifications.get(recordId);
-    if (!value || value.id !== recordId || value.tenantId !== context.tenantId || value.enterpriseId !== asset.businessId
-      || !value.files.some(file => file.fileId === asset.id)) return attachmentDenied();
+    if (!value || value.id !== recordId || value.tenantId !== context.tenantId || value.enterpriseId !== asset.businessId) return attachmentDenied();
     assertMerchantRecord(value);
+    if (!value.files.some(file => file.fileId === asset.id)) {
+      // 当前制单人可先核对自己新上传的材料再选入草稿；已核原记录仍只读其固定文件。
+      if (value.state === "draft" && asset.uploadedBy === context.access.userId) return;
+      return attachmentDenied();
+    }
     // 草稿中的客户端文件ID不能授予同事读取权；未核材料须出自原制单人或当前上传人。
     if (!value.verification && asset.uploadedBy !== value.createdBy && asset.uploadedBy !== context.access.userId) return attachmentDenied("原草稿尚未证明该上传材料的归属");
     const frozen = value.verification?.files.find(file => file.fileId === asset.id), proof = frozenAttachmentProof(asset);

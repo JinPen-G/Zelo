@@ -2,7 +2,7 @@
 
 本目录消费正式 `@rental-os/platform-server/files` 与 `@rental-os/platform-contracts/files`。FileAsset、上传会话、冻结摘要和下载审计仍属公共文件应用；本 Core 只拥有原业务对象的权限与引用，不另建文件账、存储 SDK、迁移或扫描器。
 
-入口 [正式宿主](../attachment-platform.ts) → [场景工厂](participants.ts) → [公共文件权威](authority.ts) / [普通办理](application.ts) → [商户](merchant.ts)、[账票与结单](finance.ts)、[门户](portal.ts)。[HTTP](http.ts) 与实际 [Nest 控制器](../nest.ts) 共用 [根 HTTP 贡献](../http.ts)，[浏览器映射](client-routes.ts) 不导入服务端。
+入口 [正式宿主](../attachment-platform.ts) → [场景工厂](participants.ts) → [公共文件权威](authority.ts) / [普通办理](application.ts) → [商户](merchant.ts)、[账票与结单](finance.ts)、[门户](portal.ts)。[HTTP](http.ts) 与实际 [Nest 控制器](../nest.ts) 共用 [根 HTTP 贡献](../http.ts)，[浏览器映射](client-routes.ts) 不导入服务端。公开 `/client-attachments` 与 `/admin/attachments` 接原商户/门户编辑页，具体传输和表单接线见[后台说明](../../admin/attachments/README.md)。
 
 ## 原对象与释放范围
 
@@ -48,6 +48,6 @@
 
 票据实际下载完成收据尚无真实生产者。`file.download-url.issue` 只证明签发，不证明完成交付；InvoiceSources.downloadReceipt 继续缺省，不能以客户端声明、HEAD 或签发时间补造完成事实。
 
-正式宿主 HTTP 已装配；前后台页面嵌入、公共上传运输、客户字段槽、门户受控传输和实际下载完成仍须逐链接入。
+正式宿主HTTP、商户草稿/详情、门户稿件媒体字段及公共浏览器上传已装配；账票/结单页面、客户字段槽、门户受控传输和实际下载完成仍须逐链接入。
 
 必要源码检查复用 `scripts/check-selected-prisma-types.cjs`，入口为原 platform-host、nest、两个实际宿主和标准包；短 stdin 冒烟核同 Native 版本持有、准确对象、原号观察、客户受众及审核/发布权限。源码、类型和内存冒烟不代替真实 SQL 锁、HTTP、存储或实页验收。

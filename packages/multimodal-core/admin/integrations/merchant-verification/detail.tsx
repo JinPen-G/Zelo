@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, CorePage, Form, ListSection, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ActionButton, RecordDetailLayout, RecordDetailStack } from "@rental-os/platform-admin/ui";
-import { DisableMerchantVerification, Id, MerchantEvidenceDownload, MerchantVerificationDetail, MerchantVerificationPreview, MerchantVerificationRecord, VerifyMerchantIdentity } from "../../../src/integrations/merchant-verification/contracts";
+import { DisableMerchantVerification, Id, MerchantVerificationDetail, MerchantVerificationPreview, MerchantVerificationRecord, VerifyMerchantIdentity } from "../../../src/integrations/merchant-verification/contracts";
+import { useAdminAttachmentBrowser, useOriginalAttachmentConnection } from "../../attachments";
 import { at, destination, evidencePurposes, noteField, permit, useMerchantVerificationNavigation, useMerchantVerificationOperation, VerificationFeedback,
   verificationPath, verificationProviders, verificationStates } from "./shared";
 type Values = { evidence?: string };
@@ -15,12 +16,15 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useMerchantVerificationNavigation(), [form] = Form.useForm<Values>();
   const [basis, setBasis] = useState<number>(), [preview, setPreview] = useState<MerchantVerificationPreview>(), operation = useMerchantVerificationOperation(enterpriseId, id);
   const [previewBusy, setPreviewBusy] = useState(false), [previewError, setPreviewError] = useState<unknown>(), previewFlight = useRef(false);
+  const [downloadBusy, setDownloadBusy] = useState(false);
+  const connection = useOriginalAttachmentConnection({ scene: "merchant", id: enterpriseId });
+  const files = useAdminAttachmentBrowser({ target: { scene: "merchant", id: enterpriseId }, selection: { merchantRecordId: id } }, connection);
   const query = useQuery({ queryKey: [...queryKey, "merchant-verification-detail", enterpriseId, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const detail = MerchantVerificationDetail.parse(await request(verificationPath(enterpriseId, id), { signal }));
     if (detail.value.enterpriseId !== enterpriseId || detail.value.id !== id) throw new Error("原核验资料不匹配"); return detail;
   } });
   const detail = query.error || query.isFetching ? undefined : query.data, value = detail?.value, changed = Boolean(value && basis !== undefined && basis !== value.revision);
-  const disabled = !value || changed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || previewBusy;
+  const disabled = !value || changed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || previewBusy || downloadBusy;
   const editor = useCoreForm({ form, permissions: permit("payment-integrations:verify"), disabled: disabled || !can("payment-integrations:verify"), onSave: async (values: Values) => {
     if (!value || !detail || disabled) throw new Error("当前资料不可办理");
     if (value.state === "draft") {
@@ -57,7 +61,7 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
     }
   }
   return <Form form={form} layout="vertical" disabled={disabled || editor.busy} onValuesChange={(...args) => { setBasis(current => current ?? value?.revision); editor.formProps.onValuesChange?.(...args); }}>
-    <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy || previewBusy} />
+    <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy || previewBusy || downloadBusy} />
     <RecordDetailLayout title={value?.name ?? "商户人工核验"} status={value ? verificationStates[value.state] : undefined} onBack={() => navigate("merchant-verifications", { enterpriseId })}
       header={<CorePage<Values> title={value?.name ?? "商户人工核验"} actions={actions}>{null}</CorePage>}>
       <VerificationFeedback operation={operation} error={editor.error || previewError} />{changed && <Alert type="warning" title="原资料已变化" description="请重新读取材料后办理。" />}
@@ -67,9 +71,7 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
         <VerificationFacts value={value} />
         <ListSection title="查阅原文件">{detail.downloadsStatus === "not_connected" ? <p>原文件受保护下载尚未接入，不能通过私有地址替代。</p> : value.files.map(file => <p key={file.fileId}>
           {file.purposes.map(purpose => evidencePurposes[purpose]).join("、")} · {file.fileId} <ActionButton label="查阅证据" intent="download" disabled={disabled || editor.busy}
-            onAction={async () => { const result = MerchantEvidenceDownload.parse(await request(`${verificationPath(enterpriseId, id)}/files/${Id.parse(file.fileId)}`));
-              if (result.fileAssetId !== file.fileId || Date.parse(result.expiresAt) <= Date.now()) throw new Error("原证据下载引用已失效");
-              const anchor = document.createElement("a"); anchor.href = result.downloadUrl; anchor.target = "_blank"; anchor.rel = "noopener noreferrer"; anchor.click(); }} />
+            onAction={async () => { setDownloadBusy(true); try { await files.download(file.fileId); } finally { setDownloadBusy(false); } }} />
         </p>)}</ListSection>
         {preview && value.state === "draft" && <ListSection title="本次待确认的原材料"><IdentityFacts value={preview.identity} /><EvidenceFacts files={preview.files} /><p>材料摘要 {preview.materialHash}</p></ListSection>}
       </RecordDetailStack>}</QueryState>
