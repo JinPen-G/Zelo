@@ -218,6 +218,38 @@ export class FileStorageApplication<Owner extends FileStorageOwner, Transaction 
     return this.receipt(context, authority, { asset, session });
   }
 
+  /** 失应答后只读原会话或原创建键；不创建、续签PUT、读配置或触发对象存储。 */
+  async observeUpload(tenantId: string, locator: { sessionId: string; idempotencyKey?: never } | { idempotencyKey: string; sessionId?: never }, owner?: Owner): Promise<FileUploadSessionSummary | undefined> {
+    owner = structuredClone(owner);
+    const input = structuredClone(locator);
+    const keys = Object.keys(input);
+    if (!tenantId?.trim() || keys.length !== 1 || !["sessionId", "idempotencyKey"].includes(keys[0]))
+      throw new ConflictException("须提供唯一原上传定位");
+    const key = input.sessionId ?? input.idempotencyKey;
+    if (typeof key !== "string" || !key.trim() || key !== key.trim() || key.length > 191)
+      throw new ConflictException("原上传定位无效");
+    const where = "sessionId" in input ? { id: key } : { idempotencyKey: key };
+    const session = structuredClone(await this.files.findUploadSession(tenantId, where));
+    if (!session) return undefined;
+    const asset = structuredClone(await this.participants.store.fileAsset.findFirst({ where: { id: session.fileAssetId, tenantId } }));
+    if (!asset || asset.tenantId !== tenantId || session.tenantId !== tenantId || session.fileAssetId !== asset.id
+      || session.provider !== asset.storageProvider || session.storageKey !== asset.storageKey)
+      throw new ConflictException("原上传会话与文件绑定不一致");
+    this.assertOwner(asset, owner);
+    const authority = this.authority(tenantId, asset), authorityKey = authority.authorityKey(tenantId);
+    const authorize = () => authority.assertAsset({ tenantId, asset, owner, operation: "receipt" });
+    await authorize();
+    const currentSession = await this.files.findUploadSession(tenantId, where);
+    const currentAsset = await this.participants.store.fileAsset.findFirst({ where: { id: asset.id, tenantId } });
+    if (snapshotFingerprint(currentSession) !== snapshotFingerprint(session) || snapshotFingerprint(currentAsset) !== snapshotFingerprint(asset))
+      throw new ConflictException("原上传状态已变化，请核对原结果");
+    await authorize();
+    if (authority.authorityKey(tenantId) !== authorityKey) throw new ConflictException("原上传读取权限已变化");
+    return { sessionId: session.id, fileAssetId: asset.id, provider: session.provider,
+      mode: (asset.metadata as Record<string, unknown> | null)?.uploadMode === "provider" ? "provider" : "simulation",
+      status: session.status, expiresAt: session.expiresAt.toISOString() };
+  }
+
   async completeUpload(tenantId: string, sessionId: string, request: CompleteFileUploadRequest, owner?: Owner) {
     request = structuredClone(request); owner = structuredClone(owner);
     if (!tenantId?.trim()) throw new ConflictException("文件操作缺少当前租户");

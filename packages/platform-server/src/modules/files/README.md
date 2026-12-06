@@ -2,6 +2,10 @@
 
 本模块提供公共文件应用、字节处理、格式校验、元数据、上传会话及原回执。Core通过受控宿主登记自己的真实业务权威，再调用同一创建、完成、下载、删除和清理实现。原组合继续提供当前身份、业务授权及专用资料裁定。[模块出口](index.ts) · [原消费者](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/file-storage.runtime.service.ts)
 
+业务保存附件引用时，可在已授权的原事务调用 [holdActiveFileVersionIn](file-active-version.ts)。它按原 Session→File 顺序持有共享锁，核 completed 原会话及完整 active 冻结版本，直到外层事务提交；不授权业务、不修改文件状态、不调用对象存储。调用前仍须完成当前主体/Core/业务对象授权。
+
+创建响应丢失时，公共应用的 `observeUpload(tenantId,{idempotencyKey}|{sessionId},owner)` 只读取原定位和当前权威下的状态；缺原键返回 undefined，返回值不含上传地址，不签名、续期、重放创建或访问存储配置。原 `readUploadReceipt` 保留有效 pending 会话续签 PUT 的既有语义，需要纯观察的消费者须使用 `observeUpload`。
+
 ## 阅读路径
 
 | 源码 | 职责及直接消费者 |

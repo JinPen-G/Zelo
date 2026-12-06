@@ -1,7 +1,7 @@
 /** 普通文件办理薄入口：只委托公共上传/冻结/原号/审计下载。unknown不自动换session或幂等键。 */
 import type { FileStorageAuthority } from "@rental-os/platform-server/files";
 import type { FileDownloadUrlSummary, FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
-import { ATTACHMENT_BINDINGS, AttachmentCompletion, AttachmentDownload, AttachmentOriginalUpload, AttachmentUpload, attachmentBusinessId, type AttachmentTarget } from "./contracts";
+import { ATTACHMENT_BINDINGS, AttachmentCompletion, AttachmentDownload, AttachmentOriginalUpload, AttachmentOriginalUploadKey, AttachmentUpload, attachmentBusinessId, type AttachmentTarget } from "./contracts";
 import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner } from "./ports";
 import { attachmentDenied, attachmentSnapshot, attachmentTarget, attachmentUnavailable, currentAttachmentActor, inspectAttachmentIn } from "./shared";
 
@@ -45,7 +45,17 @@ export class MultimodalAttachmentApplication<Native> {
       currentAttachmentActor(context); this.authority(target);
       return { tenantId: context.tenantId, owner: { ...this.owner(target), actorUserId: context.access.userId } };
     });
-    return receipt(await this.application.readUploadReceipt(prepared.tenantId, sessionId, prepared.owner));
+    const original = await this.application.observeUpload(prepared.tenantId, { sessionId }, prepared.owner);
+    return original ? receipt(original) : attachmentDenied("原上传会话不存在或不可见");
+  }
+  async readUploadKey(input: unknown) {
+    const { target, idempotencyKey } = AttachmentOriginalUploadKey.parse(input);
+    const prepared = await this.contexts.withActor(undefined, false, async context => {
+      currentAttachmentActor(context); this.authority(target);
+      return { tenantId: context.tenantId, owner: { ...this.owner(target), actorUserId: context.access.userId } };
+    });
+    const original = await this.application.observeUpload(prepared.tenantId, { idempotencyKey }, prepared.owner);
+    return original ? receipt(original) : undefined;
   }
   async completeUpload(input: unknown) {
     const { target, sessionId, checksum } = AttachmentCompletion.parse(input);

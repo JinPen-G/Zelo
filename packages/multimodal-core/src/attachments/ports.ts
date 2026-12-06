@@ -30,4 +30,4 @@ export interface AttachmentFiles<Native> {
   /** 公共拥有者须实现准确active版本原锁序持有，直至原Native提交；禁止传无操作或同值UPDATE。 */
   holdActiveFileVersionIn?(native: Native, tenantId: string, expected: StoredFileAsset): Promise<void>;
 }
-export type AttachmentFileApplication = Pick<FileStorageApplication<AttachmentOwner, FileStorageApplicationTransaction>, "createUploadSession" | "readUploadReceipt" | "completeUpload" | "downloadUrl">;
+export type AttachmentFileApplication = Pick<FileStorageApplication<AttachmentOwner, FileStorageApplicationTransaction>, "createUploadSession" | "observeUpload" | "completeUpload" | "downloadUrl">;

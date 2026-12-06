@@ -52,7 +52,8 @@
 | 方法 | 输入与结果 |
 | --- | --- |
 | `createUpload(input)` | `AttachmentUpload`：target、文件名、MIME、大小、原幂等键；返回公共原上传收据。对象必须已存在。 |
-| `readUpload(input)` | `AttachmentOriginalUpload`：target、原 sessionId；保留原状态/有效期，freeze_pending 不补造 PUT、不换号重传。 |
+| `readUpload(input)` | `AttachmentOriginalUpload`：target、原 sessionId；经公共 observeUpload 只读原状态/有效期，不签发 PUT。 |
+| `readUploadKey(input)` | `AttachmentOriginalUploadKey`：target、原 idempotencyKey；创建响应丢失时只观察原键，缺原会话返回 undefined，不重放创建。 |
 | `completeUpload(input)` | `AttachmentCompletion`：上述字段和可选 SHA-256 断言；实际冻结由公共服务读取字节决定，返回 active 原文件 proof。 |
 | `inspect(input)` | `AttachmentDownload` 同形输入；只返回当前获权准确 fileId/version/摘要/文件信息，供选择已有媒体和证据，不签发下载。 |
 | `download(input)` | `AttachmentDownload`：target、fileId、可选原记录 selection；再次核权、冻结摘要、原绑定与签发后状态，只返回公共成功审计后的 HTTPS 引用。 |
@@ -63,9 +64,9 @@
 
 ## 公共接点与未接边界
 
-**准确 active 版本原子持有仍缺正式出口。** 已核 [公共应用事务](../../../platform-server/src/modules/files/file-storage.application-store.ts)、[激活](../../../platform-server/src/modules/files/file-upload-activation.ts) 和 [清理事务](../../../platform-server/src/modules/files/file-cleanup-transactions.ts)。激活 CAS 只服务 pending→active；Session→File 的读写锁在原清理算法私有闭包内，不是可供业务引用调用的 active hold。不能借清理 phase、同值 UPDATE、重读比较或无操作函数冒充持有。
+**准确 active 版本持有由正式文件出口供给。** [公共持有入口](../../../platform-server/src/modules/files/file-active-version.ts) 沿原 Session→File 共享锁和完整冻结快照，直到原业务 Native 提交；不是激活 CAS、清理 phase、同值 UPDATE 或无操作回调。
 
-最小所需公共合同是 `holdActiveFileVersionIn(native, tenantId, expected: StoredFileAsset): Promise<void>`：按公共原锁序锁住该 active 文件的准确原会话/文件与完整冻结快照，核租户、场景、版本、状态、摘要/对象键，拒绝已删除/清理/换版，直至外层原 Native 提交。该实现及正式出口由公共拥有者供给。本目录的可选同名端口缺失时，商户 `merchantFiles` 为 undefined，财务/门户持久引用明确未接；普通公共上传、原号恢复和已有关联的只读校验可以继续。
+公共合同为 `holdActiveFileVersionIn(native, tenantId, expected: StoredFileAsset): Promise<void>`。宿主须传同一原事务并先核业务授权；缺装配时商户 `merchantFiles` 仍为 undefined，财务/门户持久引用明确未接。普通原号/原键恢复走公共 `observeUpload`，不调用会续签 PUT 的 `readUploadReceipt`。
 
 **门户受保护字节传输尚未注册。** 公共 `FileStorageApplication.downloadUrl` 是五分钟 GET 签名；它不能保证已签地址在撤回后立即失效。[字节读取](../../../platform-server/src/modules/files/file-storage-primitives.ts) 为 protected 方法，公开 `s3ObjectReadRequest` 只构造签名，未提供完整当前 ACL/审计/受控传输入口。本模块不绕过这些限制、不发布存储地址。缺 `portal.delivery` 时 `files.readIn` 返回 unavailable。
 

@@ -35,5 +35,6 @@ export type AttachmentProof = z.infer<typeof AttachmentProof>;
 export const attachmentBusinessId = (target: AttachmentTarget) => "enterpriseId" in target ? `${target.enterpriseId}/${target.id}` : target.id;
 export const AttachmentSelection = z.object({ merchantRecordId: ObjectId.optional(), invoiceBookId: ObjectId.optional(), cooperationId: ObjectId.optional() }).strict();
 export const AttachmentOriginalUpload = z.object({ target: AttachmentTarget, sessionId: z.string().trim().min(1).max(191) }).strict();
+export const AttachmentOriginalUploadKey = z.object({ target: AttachmentTarget, idempotencyKey: z.string().trim().min(1).max(191) }).strict();
 export const AttachmentCompletion = AttachmentOriginalUpload.extend({ checksum: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 export const AttachmentDownload = z.object({ target: AttachmentTarget, fileId: AttachmentId, selection: AttachmentSelection.optional() }).strict();

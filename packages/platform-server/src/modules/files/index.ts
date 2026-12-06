@@ -25,6 +25,8 @@ export type { FileDownloadAsset, FileDownloadAccess, FileDownloadAudit, FileDown
 export { FileStorageApplication } from "./file-storage.application";
 export type { FileStorageApplicationParticipants } from "./file-storage.application";
 export type { FileStorageApplicationTransaction, FileActivationTransaction } from "./file-storage.application-store";
+export { holdActiveFileVersionIn } from "./file-active-version";
+export type { FileActiveVersionTransaction } from "./file-active-version";
 export type { FileStorageAuthority, FileStorageBinding, FileUploadAuthorityContext, FileAssetAuthorityContext, FileCompletionAuthorityContext } from "./file-storage-authority";
 export { FileLedgerApplication, createSimulationFileAsset } from "./file-ledger";
 export type { FileLedgerAuthority, FileLedgerStorage, FileLedgerParticipants, FileLedgerMetadataStore } from "./file-ledger";
