@@ -73,6 +73,37 @@ async function ensureClient(mode) {
     await run(['node_modules/prisma/build/index.js', 'generate', '--schema', path.join(directory, 'schema.prisma')], offline);
   return path.join(client, 'index.d.ts');
 }
+/** 只为所选Core编译正式知识SDK；完整公共AI Client声明只驻内存，不选择运行数据或加载C06。 */
+function compileMultimodalKnowledgeSdk(deps = path.join(root, 'node_modules')) {
+  const { createBuild } = require('./check-rental-package-build.cjs');
+  const { generatePrismaDeclarations } = require('./verify-rental-distribution.cjs');
+  const { assemblePublicAiPackage, publicAiClientPaths } = require('../packages/ai-native-server/public-package.cjs');
+  const build = createBuild(deps, { quiet: true });
+  const publicSchema = fs.readFileSync(path.join(root, 'apps/platform-api/prisma/schema.prisma'), 'utf8');
+  const client = slash(path.join(root, 'apps/platform-api/generated/client/index.d.ts'));
+  generatePrismaDeclarations(build, [['public', publicSchema]]);
+  const publicPaths = { '@prisma/client': [client] };
+  // 原构建器拒绝旧dist；公共前置和数据出口也从本次源码在内存编译，不读取先前生成物。
+  for (const name of ['platform-contracts', 'core-contracts', 'core-host', 'platform-server', 'platform-core-host'])
+    build.compile('packages/' + name + '/tsconfig.json', { paths: publicPaths });
+  const dataRoot = path.join(root, 'packages/ai-native-data'), dataPrefix = slash(path.join(dataRoot, 'dist-public')) + '/';
+  for (const [file, text] of build.compile('packages/ai-native-data/tsconfig.public.json', { paths: publicPaths }).emitted)
+    if (file.startsWith(dataPrefix)) build.outputs.set(slash(path.join(dataRoot, 'dist', file.slice(dataPrefix.length))), text);
+  const data = build.load(build.exported('@rental-os/ai-native-data/public-data', true));
+  const contribution = data.createPublicAiDataContribution(new Map(data.PUBLIC_AI_DATA_FILES.map(asset =>
+    [asset.file, fs.readFileSync(path.join(dataRoot, asset.file))])));
+  const selectedSchema = data.composePublicAiPrismaSchema(publicSchema, contribution);
+  generatePrismaDeclarations(build, [['public', selectedSchema]]);
+  const paths = publicAiClientPaths(build.ts, client, selectedSchema, file => build.virtual.get(slash(file)));
+  const serverRoot = path.join(root, 'packages/ai-native-server'), prefix = slash(path.join(serverRoot, 'dist-public')) + '/';
+  const emitted = new Map([...build.compile('packages/ai-native-server/tsconfig.public.json', { paths }).emitted]
+    .filter(([file]) => file.startsWith(prefix)).map(([file, text]) => [file.slice(prefix.length), Buffer.from(text)]));
+  const sources = new Map(['package.public.json', 'README.public.md', 'LICENSE'].map(file =>
+    [file, fs.readFileSync(path.join(serverRoot, file))]));
+  const files = assemblePublicAiPackage('server', sources, emitted, build.ts);
+  return { files: new Map([...files].filter(([file]) => file.startsWith('dist/'))), stages: build.stages,
+    publicSchemaSha256: hash(publicSchema), schemaSha256: hash(selectedSchema) };
+}
 const multimodalSelected = json(path.join(root, 'package.json')).workspaces.includes('packages/multimodal-core');
 const stages = [
   ['packages/platform-contracts'], ['packages/core-contracts'], ['packages/core-host'],
@@ -81,7 +112,8 @@ const stages = [
   ['packages/shared', 'tsconfig.agent-desktop.json'], ['packages/rental-legacy-ai-data'],
   ['packages/rental-core'], ['packages/rental-core', 'tsconfig.native-clients.json'],
   ['apps/rental-api'], ['packages/crm-core'],
-  ...multimodalSelected ? [['packages/platform-client-contracts'], ['packages/multimodal-core']] : [],
+  ...multimodalSelected ? [['packages/platform-client-contracts'], ['packages/ai-native-server', 'tsconfig.public.json'],
+    ['packages/multimodal-core']] : [],
   ['apps/crm-api', 'tsconfig.rental-collaboration.json'],
 ];
 async function build() {
@@ -90,7 +122,10 @@ async function build() {
   for (const [directory, config = 'tsconfig.json'] of stages) {
     console.log('[源码构建] ' + directory + '/' + config);
     const project = path.join(directory, config);
-    if (directory === 'packages/rental-core' && config === 'tsconfig.json' || directory === 'apps/rental-api' || directory === 'apps/crm-api')
+    if (directory === 'packages/ai-native-server') {
+      const sdk = compileMultimodalKnowledgeSdk();
+      for (const [file, bytes] of sdk.files) write(path.join(root, directory, file), bytes);
+    } else if (directory === 'packages/rental-core' && config === 'tsconfig.json' || directory === 'apps/rental-api' || directory === 'apps/crm-api')
       await run(['scripts/build-selected-prisma.cjs', '--project', project, '--mode', 'rental', '--client', rentalClient], offline);
     else if (['packages/platform-server', 'packages/platform-core-host', 'apps/platform-api'].includes(directory))
       await run(['scripts/build-selected-prisma.cjs', '--project', project, '--mode', 'platform', '--client', publicClient], offline);
@@ -232,7 +267,9 @@ async function develop(command) {
       path.join(directory, 'src'), path.join(directory, 'package.json'),
       ...fs.readdirSync(path.join(root, directory)).filter(name => /^tsconfig.*\.json$/.test(name)).map(name => path.join(directory, name))]);
     inputs.push('packages/crm-core/migrations', 'packages/rental-core/prisma', 'apps/platform-api/prisma',
-      ...multimodalSelected ? ['packages/multimodal-core/migrations'] : []);
+      ...multimodalSelected ? ['packages/multimodal-core/migrations', 'packages/ai-native-data/src',
+        'packages/ai-native-data/package.json', 'packages/ai-native-data/tsconfig.public.json',
+        'packages/ai-native-data/prisma-public', 'packages/ai-native-server/package.public.json'] : []);
     const signature = () => hash(inputs.map(input => {
       const source = path.join(root, input);
       if (!fs.existsSync(source)) return input + '\0missing';
@@ -291,4 +328,4 @@ async function main() {
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void shutdown(0));
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { dependencies, preparePackages };
+module.exports = { dependencies, preparePackages, compileMultimodalKnowledgeSdk };
