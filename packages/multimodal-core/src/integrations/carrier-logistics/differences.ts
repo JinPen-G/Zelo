@@ -69,7 +69,9 @@ export function createLogisticsDifferences<Native extends CarrierSourceNative>(o
       if (original.nextOffset !== null) reasons.push("原结果超过单次核对范围，继续分页查看，不能标为一致");
       if (row.disposition !== "applied") reasons.push("原交换仍需核对或已抑制回环，不能据此重做业务");
       if (!business || !["accepted", "completed", "rejected"].includes(business.state)) reasons.push("原交换没有确定的业务接受、完成或拒绝依据");
-      const originalKeys = original.rows.map(record => requestFingerprint([query.original.family, record.type.split(".").at(-1), record.id, record.revision]));
+      // 展开的数量行携同一原对象号；只用主记录比较对象集合，明细不能冒充另一业务对象。
+      const originalKeys = original.rows.filter(record => record.type.startsWith(`${query.original.family}.`) && record.type.split(".").length === 2)
+        .map(record => requestFingerprint([query.original.family, record.type.split(".")[1], record.id, record.revision]));
       const businessKeys: string[] = [];
       let completeEvidence = Boolean(business && ["accepted", "completed", "rejected"].includes(business.state)), businessVisible = true;
       // 原结果逐对象投影可能只留下本合同的一部分；不能据此核定整份交换或释放综合业务状态。

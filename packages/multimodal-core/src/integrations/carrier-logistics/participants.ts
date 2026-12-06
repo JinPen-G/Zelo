@@ -11,7 +11,7 @@ import type { MultimodalCarrierService } from "../carriers/service";
 import { createCarrierServiceParticipants } from "../carriers/participants";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail } from "../carriers/rules";
-import { LogisticsField, LogisticsOriginalQuery } from "./contracts";
+import { LogisticsField, LogisticsOriginalQuery, LogisticsResultRequest } from "./contracts";
 import type { LogisticsAuthority } from "./authority";
 import { createLogisticsOriginalReader } from "./results";
 import { assertLogisticsFields } from "./queries";
@@ -22,7 +22,7 @@ import { createCarrierCommandReader } from "./command-reads";
 import { OutboundCommandOriginal, OutboundCommandOriginalQuery, OutboundCommandPage, OutboundCommandQuery } from "./command-contracts";
 import type { CarrierLogisticsOptions } from "./ports";
 export const CarrierLogisticsOriginalRequest = z.object({ connectionId: Id, connectionVersion: Revision,
-  fields: z.array(LogisticsField).min(1).max(35), query: LogisticsOriginalQuery }).strict();
+  fields: LogisticsResultRequest.shape.fields, query: LogisticsOriginalQuery }).strict();
 export const CARRIER_LOGISTICS_SERVICE_HTTP = { method: "POST", path: "/api/integrations/services/multimodal/carrier.logistics.original/v1",
   body: CarrierLogisticsOriginalRequest, response: CarrierQueryResult } as const;
 export const CarrierOutboundServiceRequest = z.object({ connectionId: Id, connectionVersion: Revision,

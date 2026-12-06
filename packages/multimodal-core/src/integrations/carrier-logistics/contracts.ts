@@ -10,9 +10,11 @@ export type LogisticsKind = z.infer<typeof LogisticsKind>;
 export const LogisticsQuery = z.object({ anchor: LogisticsAnchor, kind: LogisticsKind, mode: z.enum(["current", "history"]),
   id: Id.optional(), from: at.optional(), cutoffAt: at.optional(), cursor: z.string().max(160).optional(), limit: z.number().int().min(1).max(99).default(20) }).strict();
 export type LogisticsQuery = z.infer<typeof LogisticsQuery>;
+// 偏移按投影行计；原计划收据500对象×(主行+500流×100货物)覆盖最大有界展开，不扩大原收据或单页。
+export const LOGISTICS_ORIGINAL_ROW_LIMIT = 25_000_500;
 export const LogisticsOriginalQuery = z.object({ anchor: LogisticsAnchor, operationId: Id,
   family: z.enum(["plans", "project_plans", "waybills", "handovers", "containers"]),
-  offset: z.number().int().min(0).max(2000).default(0), limit: z.number().int().min(1).max(99).default(20) }).strict();
+  offset: z.number().int().min(0).max(LOGISTICS_ORIGINAL_ROW_LIMIT).default(0), limit: z.number().int().min(1).max(99).default(20) }).strict();
 export type LogisticsOriginalQuery = z.infer<typeof LogisticsOriginalQuery>;
 export const WAYBILL_RESULT_FIELDS = ["booking_id", "offer_version", "accepted_offer_version", "offered_at", "offer_valid_until", "customer_decision", "customer_decided_at",
   "external_status", "external_reference", "recorded_at", "issued_at", "document_type", "parent_document_id",
@@ -34,7 +36,8 @@ export const LogisticsPage = z.object({ rows: z.array(LogisticsRecord).max(99), 
 export type LogisticsPage = z.infer<typeof LogisticsPage>;
 export const LogisticsOriginal = z.object({ operationId: Id, status: z.enum(["recorded", "unavailable"]), action: z.string().nullable(),
   technical: z.enum(["recorded", "unavailable"]), business: z.enum(["original_action_recorded", "unavailable"]),
-  recordedAt: at.nullable(), rows: z.array(LogisticsRecord).max(99), total: z.number().int().min(0), nextOffset: z.number().int().nullable() }).strict();
+  recordedAt: at.nullable(), rows: z.array(LogisticsRecord).max(99), total: z.number().int().min(0).max(LOGISTICS_ORIGINAL_ROW_LIMIT),
+  nextOffset: z.number().int().min(0).max(LOGISTICS_ORIGINAL_ROW_LIMIT).nullable() }).strict();
 export type LogisticsOriginal = z.infer<typeof LogisticsOriginal>;
 /** 只投影原业务状态、时间、规则码及办理要求，不释放收据内其他合同或证据载荷。 */
 export const LogisticsBusinessResult = CarrierBusinessOutcome.innerType().pick({ state: true, acceptedAt: true, completedAt: true, code: true, next: true });

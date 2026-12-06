@@ -1,7 +1,7 @@
 /** 只列公开的运输事实字段。无客户联系地址、采购计价、个人账号、任意证据URL或他企经营字段。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CarrierQueryResult, type CarrierBusinessOutcome } from "../carriers/contracts";
-import { LogisticsBusinessResult, LogisticsPage, LogisticsOriginal, type LogisticsField, type LogisticsRecord } from "./contracts";
+import { LOGISTICS_ORIGINAL_ROW_LIMIT, LogisticsBusinessResult, LogisticsPage, LogisticsOriginal, LogisticsOriginalQuery, type LogisticsField, type LogisticsRecord } from "./contracts";
 import type { SourceRecord } from "./records";
 import { contractFlowIds } from "../../transport-plans/project-rules";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
@@ -91,6 +91,15 @@ export function encodeLogisticsOriginal(input: LogisticsOriginal, anchor: { id: 
   return CarrierQueryResult.parse({ records: [{ type: "logistics.result", id: anchor.id, revision: anchor.revision, values: { result: JSON.stringify(meta) } }, ...rows],
     cutoffAt, scopeDigest, total: input.total, cursor: input.nextOffset === null ? null : String(input.nextOffset) });
 }
+const originalPageQuery = LogisticsOriginalQuery.pick({ offset: true, limit: true }),
+  originalRowsPage = LogisticsOriginal.pick({ rows: true, total: true, nextOffset: true });
+/** 调用方须先核完整原对象及字段；仅按完整投影行分页，不裁剪原收据或赋予关闭权。 */
+export function pageLogisticsRows(rows: readonly LogisticsRecord[], input: Pick<LogisticsOriginalQuery, "offset" | "limit">) {
+  const { offset, limit } = originalPageQuery.parse(input), total = rows.length;
+  if (total > LOGISTICS_ORIGINAL_ROW_LIMIT) return fail("state_conflict", "原结果投影超过有界来源，不能发布完整原结果页");
+  return originalRowsPage.parse({ rows: rows.slice(offset, offset + limit), total,
+    nextOffset: offset + limit < total ? offset + limit : null });
+}
 export const recordDigest = (value: SourceRecord) => requestFingerprint(value);
 /** 数量按原行输出，不聚合、不改精度；每行仍携同一真实源ID/修订，类型与行号区分明细。 */
 export async function projectLogisticsRows<Native extends CarrierSourceNative>(source: SourceRecord, fields: readonly LogisticsField[], facts: LogisticsFacts<Native>): Promise<LogisticsRecord[]> {
@@ -99,19 +108,26 @@ export async function projectLogisticsRows<Native extends CarrierSourceNative>(s
     ...Object.fromEntries(Object.entries(values).filter(([field]) => fields.includes(field as LogisticsField))) } });
   const quantities = fields.some(field => ["quantity", "line_id", "flow_id", "unit"].includes(field)), observations = fields.some(field =>
     ["external_status", "external_reference", "provider", "occurred_at", "recorded_at"].includes(field));
-  if (!quantities && !(source.family === "waybills" && source.record.kind === "booking" && observations)) return rows;
+  const bookingSchedule = source.family === "waybills" && source.record.kind === "booking" && fields.some(field =>
+    ["mode", "source_id", "source_revision", "departure_at", "arrival_at"].includes(field));
+  const documentWaybills = source.family === "waybills" && source.record.kind === "document" && fields.includes("waybill_id");
+  if (!quantities && !(source.family === "waybills" && source.record.kind === "booking" && observations) && !bookingSchedule && !documentWaybills) return rows;
   if (source.family === "waybills" && source.record.kind === "booking") {
-    const booking = source.record.value;
+    const booking = source.record.value, requestedSchedule: Values = { mode: booking.requestedSchedule.mode,
+      source_id: booking.requestedSchedule.reference.id, source_revision: booking.requestedSchedule.reference.version,
+      departure_at: booking.requestedSchedule.departureAt, arrival_at: booking.requestedSchedule.arrivalAt };
     if (quantities) {
-      for (const line of booking.requested) add("requested", { source_id: booking.requestedSchedule.reference.id, source_revision: booking.requestedSchedule.reference.version,
-        departure_at: booking.requestedSchedule.departureAt, arrival_at: booking.requestedSchedule.arrivalAt, quantity: line.quantity, unit: line.unit });
+      for (const line of booking.requested) add("requested", { ...requestedSchedule, quantity: line.quantity, unit: line.unit });
       for (const line of booking.offer?.capacities ?? []) add("offered", { quantity: line.quantity, unit: line.unit });
-    }
+    } else if (bookingSchedule) add("requested", requestedSchedule);
     if (observations) for (const observation of booking.observations) add("observation", { external_status: observation.status, external_reference: observation.reference,
       provider: observation.provider, occurred_at: observation.occurredAt, recorded_at: observation.recordedAt });
   } else if (source.family === "waybills" && source.record.kind === "document") {
-    for (const allocation of source.record.value.allocations) for (const line of allocation.cargo)
-      add("allocation", { waybill_id: allocation.waybillId, line_id: line.lineId, quantity: line.quantity, unit: line.unit });
+    for (const allocation of source.record.value.allocations) {
+      // 单独获权运单号也须保留原分配；未获权货量时不按货物行重复输出运单号。
+      if (quantities) for (const line of allocation.cargo) add("allocation", { waybill_id: allocation.waybillId, line_id: line.lineId, quantity: line.quantity, unit: line.unit });
+      else add("allocation", { waybill_id: allocation.waybillId });
+    }
   } else if (source.family === "plans" && source.record.kind === "commission" || source.family === "waybills" && source.record.kind === "waybill") {
     for (const line of source.record.value.cargo) add("cargo", { line_id: line.lineId, quantity: line.quantity, unit: line.unit });
   } else if ((source.family === "plans" || source.family === "project_plans") && source.record.kind === "plan") {
