@@ -40,9 +40,14 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
     : ["preferences", "reads", "comments", `comments/${id}/withdraw`, "reports", "cooperation", `cooperation/${id}`];
   if (portal.some(suffix => new RegExp(`^/my/portal/${suffix}$`, "u").test(path))) return true;
   const reads = ["finance", `finance/statements/${id}(?:/export)?`, `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
+    "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/${id}(?:/history)?`,
+    "finance/refund-applications", `finance/refund-applications/drafts/${id}`, `finance/refund-applications/operations/${id}`, `finance/refund-applications/${id}`,
     "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
     "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`];
-  const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`, "invoices/requests", `invoices/books/${id}/downloads`];
+  const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`,
+    "finance/prepaid-balances", "finance/prepaid-balances/refund-drafts", `finance/prepaid-balances/${id}/(?:confirm|cancel)`,
+    "finance/refund-applications", "finance/refund-applications/preview", `finance/refund-applications/${id}/withdraw`,
+    "invoices/requests", `invoices/books/${id}/downloads`];
   const profile = method === "get" ? ["address-books", "addresses", `addresses/${id}`, `address-operations/${id}`, "account", `account-operations/${id}`]
     : ["addresses", "address-actions", "account"];
   if (profile.some(suffix => new RegExp(`^/my/profile/${suffix}$`, "u").test(path))) return true;

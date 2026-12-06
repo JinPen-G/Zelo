@@ -17,12 +17,13 @@ export class MultimodalSettlementService {
   readonly closeout: SettlementCloseoutService;
   readonly customer: SettlementCustomerService;
   readonly reconciliation: SettlementReconciliationService;
-  readonly payments = new SettlementPaymentObservationService();
+  readonly payments: SettlementPaymentObservationService;
   readonly paymentOrders: SettlementPaymentOrderService;
   readonly paymentAllocations: SettlementPaymentAllocationService;
   private readonly runner: SettlementContextRunner;
   constructor(execution: SettlementExecution, visible: SettlementEnterpriseReader, sources: Partial<SettlementSources> = {}, clock: () => Date = () => new Date()) {
     this.runner = new SettlementContextRunner(execution, visible, sources, clock);
+    this.payments = new SettlementPaymentObservationService(sources);
     this.charges = new SettlementChargeService(this.runner); this.money = new SettlementMoneyService(this.runner);
     this.statements = new SettlementStatementService(this.runner); this.closeout = new SettlementCloseoutService(this.runner);
     this.reconciliation = new SettlementReconciliationService(this.runner, this.charges, this.money);

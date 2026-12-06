@@ -3,13 +3,14 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
-import { Button, CoreList, CorePage, DataTableText, Input, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Button, CoreList, CorePage, CorePageActions, DataTableText, Input, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { ChargePage, CostAllocationPage, MovementPage, ReconciliationDraftPage, RefundPage, StatementPage, type Charge, type CostAllocation, type MoneyMovement, type ReconciliationDraft, type Refund, type Statement } from "../../src/settlements/contracts";
 import { actionDestination } from "./form-definition";
 import { SettlementFormPage } from "./form";
 import { SettlementDetailPage, SettlementCloseoutPage } from "./detail";
 import { settlementPaymentPages } from "./payments";
+import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
 type Row = Charge | MoneyMovement | Refund | Statement | CostAllocation | ReconciliationDraft;
 function SettlementsHome() {
@@ -37,6 +38,15 @@ function SettlementsWorkspace() {
     { id: "payments", kind: "navigate", label: "付款与受益分配", slot: "tools", to: destination("settlement-payments", { enterpriseId }) },
     { id: "new", kind: "navigate", label: tab === "charges" ? "准备实际费用" : tab === "movements" ? "登记收付凭证" : tab === "refunds" ? "准备退款申请" : tab === "statements" ? "编制对账单" : tab === "reconciliations" ? "保存对账建议" : "分摊自营成本", emphasis: "primary", permissions: permit(permission), to: actionDestination(enterpriseId, action) },
     { id: "closeout", kind: "navigate", label: "结单报告", slot: "tools", to: destination("settlement-closeout", { enterpriseId }) }];
+  if (!query.error && query.data) for (const row of query.data.rows) {
+    if (row.enterpriseId !== enterpriseId) continue;
+    const originals = tab === "charges" && "chargeName" in row && row.direction === "receivable"
+      ? [prepaidCarryoverListAction(row.enterpriseId, row.counterpartyId, row.business)]
+      : tab === "movements" && "actualPayer" in row && row.kind === "receipt" && row.business
+        ? [prepaidSurplusAction(row.enterpriseId, row.counterpartyId, row.business, row.id), prepaidCarryoverListAction(row.enterpriseId, row.counterpartyId, row.business)] : [];
+    actions.push(...originals.map(targetAction => ({ ...targetAction, id: `${targetAction.id}:${row.id}`,
+      slot: `content:prepaid-${row.id}` as const, disabled: query.isFetching })));
+  }
   return <CorePage actions={actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
     onChange={value => { setTab(value as SettlementTab); setOffset(0); }} />}>
     <CoreList<Row> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
@@ -50,7 +60,7 @@ function SettlementsWorkspace() {
         { title: "登记时间", dataIndex: "createdAt", render: value => at(value) },
         { title: "操作", key: "actions", render: (_, row) => tab === "costs" ? <RecordFacts items={(row as CostAllocation).allocations.map(line => ({ key: line.business.id,
           label: line.business.id, value: <DataTableMoney formatted={`CNY ${line.amount}`} /> }))} />
-          : <Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: tab, recordId: row.id })}>查看办理</Button> }
+          : <><Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: tab, recordId: row.id })}>查看办理</Button><CorePageActions slot={`content:prepaid-${row.id}`} /></> }
       ]} />
   </CorePage>;
 }

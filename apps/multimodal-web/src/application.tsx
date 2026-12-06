@@ -10,6 +10,7 @@ import { transportClientRoutes } from "./transport";
 import { bookingClientRoutes } from "./transport/bookings";
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
+import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
@@ -22,7 +23,7 @@ import "@rental-os/platform-client-web/styles.css";
 export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientContribution {
   const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http);
   const financeRoutes = [...createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, business.invoices),
-    ...refundApplicationsClientRoutes(business.refundApplications)]
+    ...refundApplicationsClientRoutes(business.refundApplications), ...prepaidBalancesClientRoutes(business.prepaidBalances)]
     .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: [
     ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http), session).contribution.routes,

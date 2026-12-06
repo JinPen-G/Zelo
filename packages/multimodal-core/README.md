@@ -14,6 +14,8 @@
 
 [红冲待办子域](src/invoices/red-correction-tasks/README.md)在原费用和票据获权写入后、同一事务提交前核对已开蓝票超额，保存当前待办及不可变历史；原操作重放只读原收据。企业票据工作台和企业资料可进入队列与原差额历史，三项普通读取沿原财务、监管和独立运营范围。原结单来源包装只追加票据阻断与版本，红冲核平后仍须满足原资金、对账、退款及分配门槛；缺完整义务来源不放行。035登记两张独立领域表，不增加操作宽表结果列，实际SQL、页面和税务渠道仍须另行核验。
 
+[预收余款子域](src/settlements/prepaid-balances/README.md)复用原款项、核销、退款与同一事务，提供余款方案、双方确认、财务结转和同主体后续核销。结转后的用途占额同时约束普通核销、退款和受益分配；订单实收区分原合同与后续用途，结单显示原银行余额并核未处置额。20项HTTP、三页后台、七项官网路由及原号恢复使用同源合同，客户不执行结转或后续核销。宿主须以`PrepaidFinalBasisHost`提供原计量、全部义务、变更与迟来费用的不可变确认依据；两个现有宿主尚未提供这一完整来源，缺源保持金额待核，不能据接口登记宣称可实际结转。036登记用途、历史和独立收据三表，未执行SQL。
+
 [运营查询](src/operations-sources.ts)以独立 `platform-operations:read` 和当前全平台范围读取已登记原对象；统计仍使用原报表算法与历史截止，缺来源明确返回缺项。当前已接企业、客户、合作关系、合同、运单、客服及账票付款投影，项目货物、异常、集成及自动化目录待原领域接入。[治理事项](src/communications/governance-intake/README.md)保存原材料和责任草稿，提交后交原客服待接手；拟接收人未确认前保持平台当前责任。运营、政府双角色按动作核独立权限，均不取得企业经营写权。
 
 [询价、报价与合同](src/orders/README.md)已接中心原事务、计价、权益占用、不可变原收据及消息来源。后台提供需求池分派、企业受理、报价版本审核和合同办理；客户合同显式登记`client`，只投影本人需求、已发布销售报价与合同。客户专用`my/transport/operations/:operationId`只读本人订单收据。010迁移保存当前对象、不可变版本和关系，并以唯一需求份额约束成交；原数据链及实际身份仍须核定后启用。
@@ -78,7 +80,7 @@
 
 ## 数据和标准包
 
-完整迁移链以[清单](src/manifest.ts)为准，现已登记至034：013结算、014票据、015报告、016交接场站、017人工核实开票依据、018箱货轨迹、019客户资料、020门户、021通知发布、022逐合同付款、023客服答复草稿、024客服待接手查询索引、025运营治理草稿及026～029项目、共同计划、运单和跨合同交接。[030检查约束兼容](migrations/030-canonical-checks.sql)保留原NULL和拒绝语义；[031商户与支付管理](migrations/031-payment-merchant-management.sql)追加商户归属、绑定、人工核验、已验入站证据和原收据列，[032承运商连接](migrations/032-carrier-connections.sql)追加连接、版本、映射、交换引用和唯一操作投影。[033原出站请求与结果](migrations/033-carrier-outbound-results.sql)增加四张独立表，[034退款申请](migrations/034-refund-applications.sql)增加申请及独立申请收据两表，均不扩原操作宽表或重写旧CHECK，JSON由同源领域合同在读写边界校验。当前数据版本为`0.1.33`，不改001～033；登记、类型检查及结构解析不执行SQL。仅有旧迁移的环境须完成原账、备份和正式升级后才能准入新版本。
+完整迁移链以[清单](src/manifest.ts)为准，现已登记至036：013结算、014票据、015报告、016交接场站、017人工核实开票依据、018箱货轨迹、019客户资料、020门户、021通知发布、022逐合同付款、023客服答复草稿、024客服待接手查询索引、025运营治理草稿及026～029项目、共同计划、运单和跨合同交接。[030检查约束兼容](migrations/030-canonical-checks.sql)保留原NULL和拒绝语义；[031商户与支付管理](migrations/031-payment-merchant-management.sql)追加商户归属、绑定、人工核验、已验入站证据和原收据列，[032承运商连接](migrations/032-carrier-connections.sql)追加连接、版本、映射、交换引用和唯一操作投影。[033原出站请求与结果](migrations/033-carrier-outbound-results.sql)增加四张独立表，[034退款申请](migrations/034-refund-applications.sql)增加申请及独立申请收据两表，[035红冲待办](migrations/035-invoice-red-correction-tasks.sql)增加待办与历史两表，[036预收用途](migrations/036-prepaid-balances.sql)增加用途、历史与独立收据三表；033以后均不扩原操作宽表或重写旧CHECK，JSON由同源领域合同在读写边界校验。当前数据版本为`0.1.35`，可读范围`[0.1.35,0.1.36)`，001～035原文不改；登记、类型检查及结构解析不执行SQL。仅有旧迁移的环境须完成原账、备份和正式升级后才能准入新版本。
 
 [初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)、[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)、[安全维护迁移](migrations/007-resource-safety.sql)及[消息客服迁移](migrations/008-communications.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。008追加客服当前／版本／记录、订阅和收件关系五表及唯一操作结果列，保留007公共安全结果约束。006将运输表的租户标识对齐公共191位不透明ID；前序SQL原文不改。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费、安全、客服、收件关系和原操作历史同样参与移除阻断。
 

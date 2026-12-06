@@ -80,8 +80,17 @@ export class SettlementCloseoutService {
       const allocations = await repository.allocations(enterpriseId, { movementId: movement.id }), refunds = await repository.movementRefunds(enterpriseId, movement.id);
       const balance = movementBalance(movement, allocations, refunds); movementBalances.push(balance); financialFacts.push(movement, allocations, refunds);
       if (movement.state === "pending" || movement.state === "unknown") financialBlockers.push(`收付款${movement.id}结果待核`);
-      if (balance.availableAmount !== "0.00") financialBlockers.push(`收付款${movement.id}仍有预收预付未分配余额${balance.availableAmount}`);
-      if (refunds.some(value => activeRefund(value) || value.state === "draft")) financialBlockers.push(`收付款${movement.id}存在未处理退款`);
+      const purpose = await this.runner.sources.prepaid?.closeoutMovement(context, movement.id, business);
+      if (purpose && (purpose.movementId !== movement.id || purpose.business.kind !== business.kind || purpose.business.id !== business.id
+        || purpose.bankAvailableAmount !== balance.availableAmount)) settlementConflict("结单资金用途与原银行余额或本合同不符");
+      if (purpose) financialFacts.push(purpose);
+      // 银行余额继续展示；已执行结转的用途不再算本合同未处置余款，其他财务门槛仍逐项核验。
+      const undisposed = purpose?.undisposedAmount ?? balance.availableAmount;
+      if (undisposed !== "0.00") financialBlockers.push(`收付款${movement.id}仍有预收预付未处置余额${undisposed}`);
+      const chargeIds = new Set(charges.map(charge => charge.id)), sourceBound = movement.business?.kind === business.kind && movement.business.id === business.id;
+      const relevantRefunds = refunds.filter(refund => sourceBound && moneyCents(refund.unallocatedAmount) > 0n
+        || refund.allocations.some(line => allocations.some(allocation => allocation.id === line.allocationId && chargeIds.has(allocation.chargeId))));
+      if (relevantRefunds.some(value => activeRefund(value) || value.state === "draft")) financialBlockers.push(`收付款${movement.id}存在本合同未处理退款`);
     }
     const payment = await paymentCloseoutFacts(context, business, charges, movements);
     financialBlockers.push(...payment.financialBlockers); if (payment.facts.length) financialFacts.push(payment.facts);

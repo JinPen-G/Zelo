@@ -92,6 +92,20 @@ export interface SettlementCloseoutFact {
   reasons: string[]; sourceVersion: string;
   details?: CloseoutDetails;
 }
+/** 同一原银行款项的用途投影；消费者保留银行余额，只按已执行结转限制本合同可用资金。 */
+export interface SettlementPrepaidSources {
+  funding(context: SettlementContext, movementId: string, excludingRefundId?: string): Promise<{
+    movementId: string; purposeHeldAmount: string; availableUnallocatedAmount: string; availableForRefund: string; sourceFingerprint: string;
+  } | null>;
+  paymentPurpose(context: SettlementContext, movementId: string, business: BusinessReference): Promise<{
+    movementId: string; business: BusinessReference; mode: "original_contract" | "prepaid_use" | "none"; status: "known" | "unknown";
+    confirmedNetReceived: string | null; refundPending: boolean; sourceFingerprint: string;
+  }>;
+  closeoutMovement(context: SettlementContext, movementId: string, business: BusinessReference): Promise<{
+    movementId: string; business: BusinessReference; bankAvailableAmount: string; undisposedAmount: string;
+    purposeHeldAmount: string; sourceFingerprint: string;
+  } | null>;
+}
 export interface SettlementSources {
   /** 新原动作已落业务及唯一收据后、原事务提交前执行；重放原收据不重复调用。 */
   changedIn?(context: SettlementContext, change: { permission: SettlementPermission; action: string; receipt: SettlementStoredReceipt }): Promise<void>;
@@ -101,6 +115,8 @@ export interface SettlementSources {
   /** 同Native当前原业务范围，完整性未知返回undefined，不用空集合或dataScope字段推定全企业授权。 */
   readScope(store: SettlementStore, access: SettlementAccess, enterpriseId: string): Promise<SettlementReadScope | undefined>;
   paymentOrders?: Partial<PaymentOrderSources>;
+  /** 原核销、退款、分配、支付与结单共用；不能在基础paymentFunding内回调造成递归。 */
+  prepaid?: SettlementPrepaidSources;
   attachment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, attachmentId: string, use?: { business: BusinessReference; write: boolean }): Promise<{
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string } | undefined>;
   customerBusiness(store: SettlementStore, access: SettlementAccess, enterpriseId: string, customerId: string, business: BusinessReference): Promise<{

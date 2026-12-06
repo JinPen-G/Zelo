@@ -45,6 +45,9 @@ export class SettlementPaymentAllocationService {
       const repo = context.store.settlements, source = await this.money.detailIn(context, parsed.sourceMovementId);
       if (source.movement.state !== "confirmed" || source.movement.kind !== "receipt") settlementConflict("分配须有本企业真实已确认的原收款");
       if (!source.movement.business) settlementConflict("受益分配须先明确原客户收款的合同归属");
+      const funding = await this.money.prepaidFundingIn(context, source);
+      const requested = parsed.items.reduce((sum, item) => sum + item.debts.reduce((subtotal, line) => subtotal + moneyCents(line.amount), 0n), 0n);
+      if (requested > moneyCents(funding.availableForRefund)) settlementConflict("受益计划不能侵占已结转预收用途或原退款、分配共同占额");
       if ((parsed.paymentOrderId === null) !== (parsed.paymentItemId === null)) settlementConflict("付款总单与子交易须成对关联");
       if (parsed.paymentOrderId) {
         const linked = await repo.paymentOrders.movementOrder(enterpriseId, source.movement.id);
@@ -75,7 +78,7 @@ export class SettlementPaymentAllocationService {
           debts, amount: positiveMoney(debts.reduce((sum, line) => sum + moneyCents(line.amount), 0n)), condition: inputItem.condition, notBefore: inputItem.notBefore,
           state: "waiting_conditions", operationId: randomUUID(), paymentMovementId: null, externalReference: null, resultAt: null, resultEvidence: null });
       }
-      const amount = positiveMoney(items.reduce((sum, item) => sum + moneyCents(item.amount), 0n)), funding = await paymentFunding(context, source.movement, source.allocations, source.refunds);
+      const amount = positiveMoney(items.reduce((sum, item) => sum + moneyCents(item.amount), 0n));
       if (moneyCents(amount) > moneyCents(funding.availableForRefund)) settlementConflict("受益计划与原退款共同占用超过真实原款项资金");
       if (channel && (items.length > channel.maximumItems || moneyCents(amount) > moneyCents(channel.maximumAmount))) settlementConflict("受益计划超过原渠道已核限制");
       const value = PaymentAllocationPlanSchema.parse({ ...this.runner.stamp(context), sourceMovementId: parsed.sourceMovementId, paymentOrderId: parsed.paymentOrderId,
@@ -96,6 +99,10 @@ export class SettlementPaymentAllocationService {
         for (const line of item!.debts) { const current = await this.debt(context, item!.counterpartyId, line, id); if (current.sourceVersion !== line.sourceVersion) settlementConflict("原供应商债务已变化，须核原计划与当前应付"); }
       } else if (parsed.decision === "start" && item!.state !== "ready") settlementConflict("须先核实原分配条件再登记外发");
       else if (["unknown", "succeeded"].includes(parsed.decision) && !["processing", "unknown"].includes(item!.state)) settlementConflict("只有原已开始分配才能核实在途结果");
+      if (["ready", "start", "unknown", "succeeded", "failed"].includes(parsed.decision)) {
+        // 本计划已在基础分配占额内；核共同余额即可，不能将其金额再次从剩余额度扣除。
+        await this.money.prepaidFundingIn(context, await this.money.detailIn(context, previous.sourceMovementId));
+      }
       const isResult = ["succeeded", "failed"].includes(parsed.decision);
       if (isResult && (!parsed.externalReference || !parsed.occurredAt || Date.parse(parsed.occurredAt) > this.runner.clock().getTime())) settlementConflict("分配终态须有真实原结果引用及发生时间");
       if (previous.channelId && isResult) {

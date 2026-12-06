@@ -13,6 +13,8 @@ import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contrac
 import { merchantVerificationAuditProjection } from "./integrations/merchant-verification/mysql";
 import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
 import { refundApplicationAuditProjection } from "./settlements/refund-applications/receipts";
+import type { PrepaidFinalBasisHost } from "./settlements/prepaid-balances/services";
+export type { PrepaidFinalBasisHost } from "./settlements/prepaid-balances/services";
 import { isCoreVersionSupported, type CoreManifest, type CoreScopeRequest } from "@rental-os/core-contracts";
 import { ForbiddenException } from "@nestjs/common";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
@@ -26,7 +28,7 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
-import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
@@ -136,6 +138,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
   files?: MultimodalFileHost;
+  prepaid?: PrepaidFinalBasisHost;
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users);
@@ -245,6 +248,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if ("communications" in receipt) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if ("safety" in receipt) return input.audit.recordCoreBusinessReceipt(tx, safetyAuditProjection(receipt));
       if ("record" in receipt) return input.audit.recordCoreBusinessReceipt(tx, transportAuditProjection(receipt));
+      if (isPrepaidOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
+        tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
+        targetType: "multimodal-prepaid-carryover", targetId: receipt.prepaid.record.id,
+        revision: receipt.prepaid.record.revision, state: receipt.prepaid.record.state });
       const finance = settlementAuditProjection(receipt) ?? invoiceAuditProjection(receipt) ?? reportingAuditProjection(receipt);
       if (finance) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
         userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...finance });
@@ -346,7 +353,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (!input.serviceIdentityHttp?.().registered("POST", "/integrations/services/multimodal/carrier.query/v1"))
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
-  });
+  }, input.prepaid);
   const carrierServiceIdentities = service.carrierServiceIdentityParticipants<Tx>(async (tx, tenantId) => {
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });

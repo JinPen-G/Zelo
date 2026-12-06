@@ -44,6 +44,9 @@
       "client-refund-applications": [
         "dist/settlements/refund-applications/client.d.ts"
       ],
+      "client-prepaid-balances": [
+        "dist/settlements/prepaid-balances/client.d.ts"
+      ],
       "client-benefits": [
         "dist/benefits/client.d.ts"
       ],
@@ -128,6 +131,10 @@
     "./client-refund-applications": {
       "types": "./dist/settlements/refund-applications/client.d.ts",
       "default": "./dist/settlements/refund-applications/client.js"
+    },
+    "./client-prepaid-balances": {
+      "types": "./dist/settlements/prepaid-balances/client.d.ts",
+      "default": "./dist/settlements/prepaid-balances/client.js"
     },
     "./client-benefits": {
       "types": "./dist/benefits/client.d.ts",

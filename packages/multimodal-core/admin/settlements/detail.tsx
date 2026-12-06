@@ -7,6 +7,7 @@ import { DataTableMoney, FormSection, RecordDetailLayout, RecordDetailStack, Rec
 import { BusinessReference, ChargeDetailSchema, CloseoutViewSchema, MovementDetailSchema, ReconciliationDraftView, RefundSchema, SettlementExportSchema, StatementSchema } from "../../src/settlements/contracts";
 import { actionDestination, settlementForms, type SettlementFormKind } from "./form-definition";
 import { enterpriseOperationFailure } from "../operations";
+import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
@@ -27,6 +28,8 @@ export function SettlementDetailPage() {
   const action = (id: SettlementFormKind, target = recordId) => actions.push({ id, kind: "navigate", label: settlementForms[id].title, permissions: permit(settlementForms[id].permission), disabled: blocked, to: actionDestination(enterpriseId, id, target) });
   const go = (id: SettlementFormKind, target: string) => navigate("settlement-form", { enterpriseId, action: id, recordId: target });
   if (value?.kind === "charges") {
+    if (value.data.charge.enterpriseId === enterpriseId && value.data.charge.id === recordId && value.data.charge.direction === "receivable") actions.push({
+      ...prepaidCarryoverListAction(value.data.charge.enterpriseId, value.data.charge.counterpartyId, value.data.charge.business), disabled: blocked, slot: "tools" });
     if (value.data.charge.state === "draft") action("decide-charge");
     if (value.data.charge.state !== "confirmed") action("refresh-charge");
     if (value.data.charge.state === "confirmed") {
@@ -34,6 +37,10 @@ export function SettlementDetailPage() {
       if (value.data.charge.direction === "receivable") action("recognize-revenue"); else action("deductible-tax");
     }
   } else if (value?.kind === "movements") {
+    const original = value.data.movement;
+    if (original.enterpriseId === enterpriseId && original.id === recordId && original.kind === "receipt" && original.business) actions.push(
+      { ...prepaidSurplusAction(original.enterpriseId, original.counterpartyId, original.business, original.id), disabled: blocked, slot: "tools" },
+      { ...prepaidCarryoverListAction(original.enterpriseId, original.counterpartyId, original.business), disabled: blocked, slot: "tools" });
     if (value.data.movement.state === "pending") action("save-movement");
     if (["pending", "unknown"].includes(value.data.movement.state)) action("verify-movement");
     if (value.data.movement.state === "confirmed") { action("allocate-money"); action("save-refund", "new"); }

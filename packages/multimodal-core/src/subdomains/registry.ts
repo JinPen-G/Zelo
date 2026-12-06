@@ -4,8 +4,9 @@ import type { z } from "zod";
 import { carrierLogisticsModule } from "../integrations/carrier-logistics/module";
 import { refundApplicationModule } from "../settlements/refund-applications/module";
 import { invoiceRedCorrectionModule } from "../invoices/red-correction-tasks/module";
+import { prepaidBalanceModule } from "../settlements/prepaid-balances/module";
 
-export const MULTIMODAL_SUBDOMAIN_MODULES = [carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule] as const;
+export const MULTIMODAL_SUBDOMAIN_MODULES = [carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule] as const;
 export { MULTIMODAL_SUBDOMAIN_HTTP } from "./http";
 export const MULTIMODAL_SUBDOMAIN_PERMISSIONS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.permissions);
 export const MULTIMODAL_SUBDOMAIN_CONTROLLERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap<Type<unknown>>(module => module.controllers);

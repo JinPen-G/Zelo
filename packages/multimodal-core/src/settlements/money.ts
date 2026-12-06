@@ -28,6 +28,25 @@ export class SettlementMoneyService {
     return MovementDetailSchema.parse({ movement, allocations, refunds, balance: movementBalance(movement, allocations, refunds),
       funding: await paymentFunding(context, movement, allocations, refunds) });
   }
+  /** 原资金计算后限制已结转用途；不改银行余额，原在途退款只排除自身，基础资金函数不反向调用本接点。 */
+  async prepaidFundingIn(context: SettlementContext, detail: Awaited<ReturnType<SettlementMoneyService["detailIn"]>>, excludingRefundId?: string) {
+    const refunds = detail.refunds.filter(value => value.id !== excludingRefundId);
+    const balance = excludingRefundId ? movementBalance(detail.movement, detail.allocations, refunds) : detail.balance;
+    const funding = excludingRefundId ? await paymentFunding(context, detail.movement, detail.allocations, refunds) : detail.funding;
+    const original = { balance, funding, purposeHeldAmount: "0.00", availableUnallocatedAmount: balance.availableAmount,
+      availableForRefund: funding.availableForRefund };
+    if (detail.movement.kind !== "receipt") return original;
+    const prepaid = this.runner.sources.prepaid;
+    if (!prepaid) settlementConflict("尚未接入原预收用途，不能确认该收款仍可核销、退款或分配");
+    const current = await prepaid!.funding(context, detail.movement.id, excludingRefundId);
+    if (!current || current.movementId !== detail.movement.id || !/^[a-f0-9]{64}$/.test(current.sourceFingerprint))
+      settlementConflict("未取得该原收款的准确预收用途依据");
+    const held = moneyCents(current!.purposeHeldAmount), unallocated = moneyCents(current!.availableUnallocatedAmount), refundable = moneyCents(current!.availableForRefund);
+    if (unallocated + held !== moneyCents(balance.availableAmount) || refundable + held !== moneyCents(funding.availableForRefund))
+      settlementConflict("预收用途与原核销、退款及分配共同余额不一致，须核原账");
+    return { ...original, purposeHeldAmount: current!.purposeHeldAmount, availableUnallocatedAmount: current!.availableUnallocatedAmount,
+      availableForRefund: current!.availableForRefund };
+  }
   get(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.runner.read(principal, enterpriseId, async context => {
       const detail = await this.detailIn(context, id); await assertMovementDetailRead(context, this.runner.sources, detail); return detail;
@@ -97,6 +116,8 @@ export class SettlementMoneyService {
       if (new Set(parsed.lines.map(value => value.chargeId)).size !== parsed.lines.length) settlementConflict("同次核销费用行不能重复");
       const total = parsed.lines.reduce((sum, line) => { requirePositiveAmount(line.amount); return sum + moneyCents(line.amount); }, 0n);
       if (total > moneyCents(original.balance.availableAmount)) settlementConflict("核销总额超过该款项当前可分配余额");
+      const funding = await this.prepaidFundingIn(context, original);
+      if (total > moneyCents(funding.availableUnallocatedAmount)) settlementConflict("核销不能占用已结转的通用预收余额，须从原预收用途办理");
       const values: SettlementAllocation[] = [];
       for (const line of parsed.lines) {
         const charge = await this.chargeForAllocation(context, original.movement, line.chargeId), adjustments = await context.store.settlements.adjustments(enterpriseId, charge.id),
@@ -141,14 +162,14 @@ export class SettlementMoneyService {
     });
   }
   private async validateRefund(context: SettlementContext, refund: Pick<Refund, "id" | "movementId" | "allocations" | "unallocatedAmount" | "amount">) {
-    const detail = await this.detailIn(context, refund.movementId), others = detail.refunds.filter(value => value.id !== refund.id), balance = movementBalance(detail.movement, detail.allocations, others);
+    const detail = await this.detailIn(context, refund.movementId), others = detail.refunds.filter(value => value.id !== refund.id);
     if (detail.movement.state !== "confirmed") settlementConflict("原款项尚未取得真实到账结果");
     if (new Set(refund.allocations.map(value => value.allocationId)).size !== refund.allocations.length) settlementConflict("退款不能重复选择同一核销");
     const total = refund.allocations.reduce((sum, line) => { requirePositiveAmount(line.amount); return sum + moneyCents(line.amount); }, moneyCents(refund.unallocatedAmount));
-    const funding = await paymentFunding(context, detail.movement, detail.allocations, others);
-    if (total > moneyCents(funding.availableForRefund)) settlementConflict("原款项正在分配或已分配，退款须先核实回退或补足责任企业出资");
-    if (total === 0n || total !== moneyCents(refund.amount) || total > moneyCents(balance.refundableAmount)) settlementConflict("退款超过原款项可退余额或选行不平");
-    if (moneyCents(refund.unallocatedAmount) > moneyCents(balance.availableAmount)) settlementConflict("未核销预收预付退款超过可分配余额");
+    const funding = await this.prepaidFundingIn(context, detail, refund.id);
+    if (total > moneyCents(funding.availableForRefund)) settlementConflict("原款项已被分配、退款或通用预收用途占用，须核原回退及责任企业出资");
+    if (total === 0n || total !== moneyCents(refund.amount) || total > moneyCents(funding.balance.refundableAmount)) settlementConflict("退款超过原款项可退余额或选行不平");
+    if (moneyCents(refund.unallocatedAmount) > moneyCents(funding.availableUnallocatedAmount)) settlementConflict("未核销预收预付退款超过可用余额或侵占已结转用途");
     for (const line of refund.allocations) {
       const allocation = detail.allocations.find(value => value.id === line.allocationId && value.kind === "allocate");
       if (!allocation || moneyCents(line.amount) > allocationRemaining(allocation, detail.allocations) - allocationRefundHeld(allocation.id, others)) settlementConflict("退款选择超出原正向核销的可退范围");

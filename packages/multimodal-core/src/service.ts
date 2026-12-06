@@ -71,6 +71,8 @@ import type { SettlementPermission } from "./settlements/contracts";
 import type { SettlementRepository } from "./settlements/ports";
 import type { RefundApplicationRepository, StoredRefundApplicationReceipt } from "./settlements/refund-applications/ports";
 import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
+import type { PrepaidRepository, StoredPrepaidReceipt } from "./settlements/prepaid-balances/ports";
+import type { PrepaidFinalBasisHost } from "./settlements/prepaid-balances/services";
 import { MultimodalInvoiceService } from "./invoices/service";
 import type { InvoicePermission } from "./invoices/contracts";
 import type { InvoiceRepository } from "./invoices/ports";
@@ -141,7 +143,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt;
+export function isPrepaidOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPrepaidReceipt {
+  return "prepaid" in receipt && receipt.prepaid.kind === "prepaid_carryover";
+}
 export function isProjectPlansOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProjectPlansReceipt {
   return "projectId" in receipt && "records" in receipt;
 }
@@ -178,6 +183,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   customerProfile: CustomerProfileRepository;
   settlements: SettlementRepository;
   refundApplications: RefundApplicationRepository;
+  prepaidBalances: PrepaidRepository;
   invoices: InvoiceRepository;
   invoiceRedTasks: InvoiceRedTaskRepository;
   reporting: ReportingRepository;
@@ -249,6 +255,7 @@ export class MultimodalService {
   readonly customerProfile: MultimodalCustomerProfileService;
   readonly settlements: MultimodalSettlementService;
   readonly refundApplications: MultimodalSubdomainServices["refundApplications"];
+  readonly prepaidBalances: MultimodalSubdomainServices["prepaidBalances"];
   readonly invoices: MultimodalInvoiceService;
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
@@ -263,7 +270,7 @@ export class MultimodalService {
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost) {
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -287,10 +294,14 @@ export class MultimodalService {
     const visible = async (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => this.visible(store, await store.find(id), access);
     const settlementAuthority = new SettlementContextRunner(execution, visible, financeSources.settlements, clock);
     const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
-    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, clock, visible,
-      settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices });
+    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible,
+      settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
+      invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices });
     this.carrierManagement = subdomains.carrierManagement;
     this.refundApplications = subdomains.refundApplications;
+    this.prepaidBalances = subdomains.prepaidBalances;
+    financeSources.settlements.prepaid = subdomains.prepaidBalanceParticipants.sources;
+    financeSources.settlements.refund = subdomains.prepaidBalanceParticipants.refund;
     this.invoiceRedCorrectionTasks = subdomains.invoiceRedCorrectionTasks;
     financeSources.invoices.changes = subdomains.invoiceRedCorrectionParticipants.invoiceChanges;
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
@@ -415,6 +426,7 @@ export class MultimodalService {
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
       if (isRefundApplicationOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundApplications.receiptIn(principal, store, access, previous) } as const;
+      if (isPrepaidOperationReceipt(previous)) return { status: "recorded", receipt: await this.prepaidBalances.receiptIn(principal, store, access, previous) } as const;
       if ("bindingId" in previous || "verificationReference" in previous) {
         if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户结果读取参加者尚未装配");
         return { status: "recorded", receipt: await this.paymentManagement.receiptIn({ store, access, principal }, previous) } as const;
