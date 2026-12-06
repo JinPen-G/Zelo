@@ -74,7 +74,25 @@ export function createFinanceAttachmentSources<Native>(files: AttachmentFiles<Na
   }
   async function authorizeTargetIn(context: AttachmentContext<Native>, target: AttachmentTarget, write: boolean) {
     currentAttachmentActor(context);
-    if (!("enterpriseId" in target) || context.principal.audience !== "operator") return attachmentDenied();
+    if (!("enterpriseId" in target)) return attachmentDenied();
+    if (context.principal.audience === "client" && !write && target.scene !== "closeout_business") {
+      for (const candidate of await candidateBooks(context, target)) {
+        if (target.scene === "invoice_book" && candidate.id !== target.id || target.scene === "invoice_request" && candidate.requestId !== target.id) continue;
+        if (target.scene === "invoice_business") {
+          let linked = false;
+          for (const chargeId of candidate.affectedChargeIds) {
+            const charge = await context.store.settlements.charge(target.enterpriseId, chargeId);
+            if (charge?.tenantId === context.tenantId && charge.enterpriseId === target.enterpriseId && charge.business.id === target.id) linked = true;
+          }
+          if (!linked) continue;
+        }
+        if (candidate.direction !== "outgoing" || !candidate.activeMatchId || !["matched", "voided"].includes(candidate.state)) continue;
+        if (!(await context.store.directory.customerMembers(target.enterpriseId, candidate.counterpartyId)).some(m => m.active && m.userId === context.access.userId)) continue;
+        await customerBook(context, target, candidate.id); return;
+      }
+      return attachmentDenied("当前客户无该原对象的已释放票据");
+    }
+    if (context.principal.audience !== "operator") return attachmentDenied();
     if (target.scene === "closeout_business") {
       const domain = await input.settlements.context(context.store, context.access, target.enterpriseId);
       await input.settlements.authorize(domain, write ? "settlements:close" : "settlements:read", write);

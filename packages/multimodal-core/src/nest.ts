@@ -1014,6 +1014,18 @@ export class MultimodalController {
   customerSubscriptionOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSubscriptionOperation(who, params)); }
   @Get(HTTP.customerSupportOperation.path) @Header("Cache-Control", "no-store")
   customerSupportOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportOperation(who, params)); }
+  @Post(HTTP.attachmentInvoiceList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceList", body)); }
+  @Post(HTTP.attachmentCloseoutList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutList", body)); }
+  @Post(HTTP.attachmentMerchantList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantList", body)); }
+  @Post(HTTP.attachmentPortalList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalList", body)); }
+  @Post(HTTP.attachmentClientPortalList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalList", body)); }
+  @Post(HTTP.attachmentClientInvoiceList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientInvoiceList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceList", body)); }
   @Post(HTTP.attachmentInvoiceCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
   attachmentInvoiceCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceCreateUpload", body)); }
   @Post(HTTP.attachmentInvoiceReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")

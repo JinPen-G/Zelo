@@ -25,15 +25,16 @@
 - `portal.contextIn(original, use)` 保留原 store/access/principal，原已解析内容/机会/申请通过 `PortalSources.files.assertIn` 明确传入 use。审核核原在审稿，发布核原已审稿，不把审核权限当发布权限。
 - 写入引用调用公共 [holdActiveFileVersionIn](../../../platform-server/src/modules/files/file-active-version.ts)，按原 Session→File 共享锁持有完整 active 冻结快照直到业务 Native 提交。缺持有口拒绝持久引用，不用同值 UPDATE 或无操作替代。
 - 原文件生命周期仍使用公共短事务；对象存储等待不包在长业务事务中，不把 Native 保存到后续请求。
-- `ledgerAuthority` 可接原 FileLedgerApplication，逐 ID 回读并过滤；当前普通分页选择器尚未装配，不返回伪造的全量或分页总数。
+- `ledgerAuthority` 接原 FileLedgerApplication，逐 ID 回读并过滤。[列表](ledger.ts) 在同一原只读 Native 中，先按 ID 递增读取完整候选、逐文件复权，再计算可读总数和分页。授权变化、重复游标或不完整范围均拒绝；响应不包含存储键或对象地址。
 - `assertAttachmentCleanupRetention` 是公共清理的附加保留条件，不授予删除权。现有仓储不能完整证明全部历史引用释放，因此拒绝已有业务文件的新 pending_delete；原暂存清理继续公共算法。本模块不开放清理 HTTP。
 
 ## 普通办理
 
-32 个固定 POST 入口按商户、票据、结单、门户及两类客户受众分别登记原业务读权限，再逐对象复权。新上传同时检查当前办理权限，客户票据只有 inspect/download，不开放上传。
+38 个固定 POST 入口按商户、票据、结单、门户及两类客户受众分别登记原业务读权限，再逐对象复权。新上传同时检查当前办理权限，客户票据只有 list/inspect/download，不开放上传。
 
 | 方法 | 语义 |
 | --- | --- |
+| list | 按原对象与选择范围返回当前可读 active 文件；完整复权后返回 rows/total/offset/limit，客户票据须仍有本人的已释放原账簿。 |
 | createUpload | 绑定已经存在的原对象和原幂等键，返回公共上传会话。 |
 | readUpload / readUploadKey | 通过公共 observeUpload 纯观察原会话或原键；缺键返回空，不创建、不续签 PUT。 |
 | completeUpload | 原公共服务读取字节并一次冻结，返回 active proof；客户端 checksum 只是断言。 |

@@ -38,3 +38,7 @@ export const AttachmentOriginalUpload = z.object({ target: AttachmentTarget, ses
 export const AttachmentOriginalUploadKey = z.object({ target: AttachmentTarget, idempotencyKey: z.string().trim().min(1).max(191) }).strict();
 export const AttachmentCompletion = AttachmentOriginalUpload.extend({ checksum: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 export const AttachmentDownload = z.object({ target: AttachmentTarget, fileId: AttachmentId, selection: AttachmentSelection.optional() }).strict();
+export const AttachmentList = AttachmentDownload.omit({ fileId: true }).extend({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(10) }).strict();
+export const AttachmentFilePage = z.object({ target: AttachmentTarget, offset: z.number().int().nonnegative(), limit: z.number().int().positive(), total: z.number().int().nonnegative(),
+  rows: z.array(z.object({ id: AttachmentId, businessModule: z.literal("multimodal"), businessType: z.string(), businessId: z.string(), fileName: z.string(), fileExt: z.string().optional(),
+    mimeType: z.string(), sizeBytes: z.number().int().positive(), storageProvider: z.string(), uploadScene: z.string(), status: z.literal("active"), uploadedBy: z.string().optional(), createdAt: z.string().datetime() }).strict()) }).strict();

@@ -2,6 +2,7 @@
 import type { FileStorageAuthority } from "@rental-os/platform-server/files";
 import type { FileDownloadUrlSummary, FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
 import { ATTACHMENT_BINDINGS, AttachmentCompletion, AttachmentDownload, AttachmentOriginalUpload, AttachmentOriginalUploadKey, AttachmentUpload, attachmentBusinessId, type AttachmentTarget } from "./contracts";
+import type { createAttachmentListReader } from "./ledger";
 import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner } from "./ports";
 import { attachmentDenied, attachmentSnapshot, attachmentTarget, attachmentUnavailable, currentAttachmentActor, inspectAttachmentIn } from "./shared";
 
@@ -18,7 +19,9 @@ function receipt(value: FileUploadSessionSummary) {
 }
 export class MultimodalAttachmentApplication<Native> {
   constructor(readonly contexts: AttachmentContexts<Native>, readonly files: AttachmentFiles<Native>,
-    readonly application: AttachmentFileApplication, readonly authorities: readonly FileStorageAuthority<AttachmentOwner, Native>[], readonly clock = () => new Date()) {}
+    readonly application: AttachmentFileApplication, readonly authorities: readonly FileStorageAuthority<AttachmentOwner, Native>[], readonly clock = () => new Date(),
+    readonly listFiles?: ReturnType<typeof createAttachmentListReader<Native>>) {}
+  list(input: unknown) { return this.listFiles ? this.listFiles(input) : attachmentUnavailable("原文件完整范围分页"); }
   private authority(target: AttachmentTarget) {
     const binding = ATTACHMENT_BINDINGS[target.scene], authority = this.authorities.find(a => attachmentSnapshot(a.binding) === attachmentSnapshot(binding));
     if (!authority) return attachmentUnavailable(`文件场景 ${target.scene}`);

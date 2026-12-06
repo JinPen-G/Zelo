@@ -56,6 +56,8 @@ await files.downloadUrl(tenantId, fileAssetId, owner);
 
 需要文件目录时，从同一 `/files` 出口使用 `FileLedgerApplication`，给它提供 `storage`、实际 `authority`、存储模式和原创建日志回调，然后调用 `listFiles(query)`。当前租户从同一ALS读取，存储等待后复核权限范围；缺业务权威时拒绝读取。`excludedScene` 只供所属业务明确排除自己的专用来源，公共模块没有Rental场景枚举。
 
+需要准确分页和可读总数时，使用 `listFilePage(query, { offset, limit })`。宿主为可选 `storage.scanFiles` 供给同一原事务/快照；公共仓储按 ID 升序每批 200 条读取原 FileAsset。应用完整枚举并逐批调用原权威过滤，再分页，不能先截断候选。权限范围变化、重复/乱序游标、不完整或过大的候选范围直接拒绝，不返回部分总数；公共返回仍剔除存储键和公开地址。
+
 `createFile` 与配套存储函数 `createSimulationFileAsset` 只登记原开发模拟元数据，不上传对象。普通Core附件使用前面的原键上传链；模拟创建在应用入口继续拒绝生产模式，日志失败向上返回并保留已经写入的原台账事实。列表和应用返回投影不包含存储键或公开地址。原[服务](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/integrations.service.ts)与[存储](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/integrations.repository.ts)继续在公共调用前处理Rental专用场景。
 
 ## 业务与字节边界

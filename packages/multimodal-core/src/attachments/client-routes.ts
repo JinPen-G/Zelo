@@ -6,7 +6,7 @@ export function attachmentHttpRoutes(target: AttachmentTarget, audience: "operat
   if (audience === "client" && !["invoices", "portal"].includes(scope) || audience === "client" && target.scene === "portal_content"
     || audience === "operator" && target.scene === "portal_application") return {};
   const base = "/attachments/" + (audience === "client" ? "my/" : "") + scope;
-  const read = { inspect: { path: base + "/inspect", method: "post" as const }, download: { path: base + "/download", method: "post" as const } };
+  const read = { list: { path: base + "/files", method: "post" as const }, inspect: { path: base + "/inspect", method: "post" as const }, download: { path: base + "/download", method: "post" as const } };
   if (audience === "client" && scope === "invoices") return read;
   return { ...read, createUpload: { path: base + "/uploads", method: "post" },
     readUpload: { path: base + "/upload-observation", method: "post" }, readUploadKey: { path: base + "/upload-key-observation", method: "post" },

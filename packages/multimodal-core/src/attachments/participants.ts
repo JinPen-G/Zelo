@@ -7,7 +7,8 @@ import { createPortalAttachmentSources, type PortalAttachmentDependencies } from
 import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner } from "./ports";
 import { MERCHANT_VERIFICATION_FILE_BINDING } from "../integrations/merchant-verification/files";
 import { attachmentDenied, attachmentUnavailable, currentAttachmentActor } from "./shared";
-import { createAttachmentLedgerAuthority } from "./ledger";
+import { createAttachmentLedgerAuthority, createAttachmentListReader } from "./ledger";
+import { assertMerchantEnterprise } from "../integrations/merchant-verification/rules";
 export function createMultimodalAttachmentParticipants<Native>(input: {
   contexts: AttachmentContexts<Native>; files: AttachmentFiles<Native>;
   finance: FinanceAttachmentDependencies<Native>; portal: PortalAttachmentDependencies<Native>;
@@ -17,7 +18,10 @@ export function createMultimodalAttachmentParticipants<Native>(input: {
   const authorities = [merchant.authority,
     ...(["invoice_business", "invoice_request", "invoice_book", "closeout_business"] as const).map(scene => createAttachmentAuthority(scene, input.contexts, finance)),
     ...(["portal_content", "portal_application", "portal_cooperation"] as const).map(scene => createAttachmentAuthority(scene, input.contexts, portal))];
-  const application = (value: AttachmentFileApplication) => new MultimodalAttachmentApplication(input.contexts, input.files, value, authorities);
+  const listFiles = createAttachmentListReader(input.contexts, input.files, authorities, (context, target) => target.scene === "merchant"
+    ? assertMerchantEnterprise(context, target.id, "payment-integrations:read")
+    : target.scene.startsWith("invoice_") || target.scene === "closeout_business" ? finance.authorizeTargetIn(context, target, false) : portal.authorizeTargetIn(context, target, false));
+  const application = (value: AttachmentFileApplication) => new MultimodalAttachmentApplication(input.contexts, input.files, value, authorities, undefined, listFiles);
   return { authorities, ledgerAuthority: createAttachmentLedgerAuthority(input.contexts, input.files, authorities), merchantFiles: merchant.source,
     invoiceSources: { attachment: finance.invoiceAttachment }, settlementSources: { attachment: finance.settlementAttachment }, portalFiles: portal.source,
     /** 公共Application完成场景登记后再传回原实例；此处没有另一个上传器。 */

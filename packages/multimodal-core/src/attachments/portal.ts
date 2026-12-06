@@ -38,6 +38,13 @@ export function createPortalAttachmentSources<Native>(files: AttachmentFiles<Nat
       return;
     }
     if (target.scene === "portal_application") {
+      // 已提交申请的材料读取沿原申请；机会撤回不切断申请人自己的历史材料。
+      if (!write && context.selection?.cooperationId) {
+        input.runtime.require(context, context.principal.audience === "client" ? "portal:self" : "portal-cooperation:manage");
+        const cooperation = await input.runtime.get(context, "cooperation", context.selection.cooperationId);
+        if (cooperation.opportunity.id !== target.id) return attachmentDenied();
+        return;
+      }
       input.runtime.require(context, "portal:self");
       const { content } = await input.publicContent.currentIn({ tenantId: context.tenantId, store: context.store, actor: context }, target.id);
       if (content.data.kind !== "opportunity" || write && Date.parse(content.data.deadline) <= Date.parse(input.runtime.now())) return attachmentDenied();

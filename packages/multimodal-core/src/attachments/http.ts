@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { MultimodalService } from "../service";
 import { MultimodalError } from "../contracts";
-import { AttachmentUpload, AttachmentOriginalUpload, AttachmentOriginalUploadKey, AttachmentCompletion, AttachmentDownload, AttachmentProof } from "./contracts";
+import { AttachmentUpload, AttachmentOriginalUpload, AttachmentOriginalUploadKey, AttachmentCompletion, AttachmentDownload, AttachmentProof, AttachmentList, AttachmentFilePage } from "./contracts";
 export const AttachmentUploadReceipt = z.object({ sessionId: z.string(), fileAssetId: z.string(), provider: z.string(), mode: z.literal("provider"),
   status: z.enum(["pending_upload", "freeze_pending", "completed", "failed"]), expiresAt: z.string().datetime(),
   uploadUrl: z.string().url().optional(), uploadHeaders: z.record(z.string()).optional() }).strict();
@@ -11,6 +11,18 @@ export const AttachmentUploadLookup = AttachmentUploadReceipt.nullable();
 const DownloadReference = z.object({ fileAssetId: z.string(), provider: z.string(), mode: z.literal("provider"),
   downloadUrl: z.string().url(), expiresAt: z.string().datetime() }).strict();
 export const MULTIMODAL_ATTACHMENT_HTTP = {
+  attachmentInvoiceList: { method: "POST", path: "attachments/invoices/files", audience: "operator", permission: "invoices:read", purpose: "business",
+    startsNewBusiness: false, summary: "读取当前对象获权文件列表", body: AttachmentList, response: AttachmentFilePage, action: "list", scenes: ["invoice_business","invoice_request","invoice_book"] },
+  attachmentCloseoutList: { method: "POST", path: "attachments/closeouts/files", audience: "operator", permission: "settlements:read", purpose: "business",
+    startsNewBusiness: false, summary: "读取当前对象获权文件列表", body: AttachmentList, response: AttachmentFilePage, action: "list", scenes: ["closeout_business"] },
+  attachmentMerchantList: { method: "POST", path: "attachments/merchants/files", audience: "operator", permission: "payment-integrations:read", purpose: "business",
+    startsNewBusiness: false, summary: "读取当前对象获权文件列表", body: AttachmentList, response: AttachmentFilePage, action: "list", scenes: ["merchant"] },
+  attachmentPortalList: { method: "POST", path: "attachments/portal/files", audience: "operator", permission: "portal:read", purpose: "business",
+    startsNewBusiness: false, summary: "读取当前对象获权文件列表", body: AttachmentList, response: AttachmentFilePage, action: "list", scenes: ["portal_content","portal_cooperation"] },
+  attachmentClientPortalList: { method: "POST", path: "attachments/my/portal/files", audience: "client", permission: "portal:self", purpose: "business",
+    startsNewBusiness: false, summary: "读取当前对象获权文件列表", body: AttachmentList, response: AttachmentFilePage, action: "list", scenes: ["portal_application","portal_cooperation"] },
+  attachmentClientInvoiceList: { method: "POST", path: "attachments/my/invoices/files", audience: "client", permission: "invoices:self", purpose: "business",
+    startsNewBusiness: false, summary: "读取当前对象获权文件列表", body: AttachmentList, response: AttachmentFilePage, action: "list", scenes: ["invoice_business","invoice_request","invoice_book"] },
   attachmentInvoiceCreateUpload: { method: "POST", path: "attachments/invoices/uploads", audience: "operator", permission: "invoices:read", purpose: "business",
     startsNewBusiness: true, summary: "创建原对象文件上传", body: AttachmentUpload, response: AttachmentUploadReceipt,
     action: "createUpload", scenes: ["invoice_business","invoice_request","invoice_book"] },

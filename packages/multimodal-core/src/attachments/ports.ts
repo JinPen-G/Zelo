@@ -1,5 +1,6 @@
 /** 只加入调用方已有Native和Auth/站点上下文；不创建身份、文件账、审批或事务运行器。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { FileAssetQuery, FileAssetSummary } from "@rental-os/platform-contracts/files";
 import type { FileActivationTransaction, FileStorageApplication, FileStorageApplicationTransaction, FileStorageOwner, StoredFileAsset } from "@rental-os/platform-server/files";
 import type { InvoiceAccess, InvoiceStore } from "../invoices/ports";
 import type { SettlementAccess, SettlementStore } from "../settlements/ports";
@@ -27,6 +28,7 @@ export interface AttachmentContexts<Native> {
 }
 export interface AttachmentFiles<Native> {
   transaction(native: Native): Pick<FileActivationTransaction, "fileAsset">;
+  scanFilesIn?(native: Native, tenantId: string, query: FileAssetQuery, afterId?: string): Promise<FileAssetSummary[]>;
   /** 公共拥有者须实现准确active版本原锁序持有，直至原Native提交；禁止传无操作或同值UPDATE。 */
   holdActiveFileVersionIn?(native: Native, tenantId: string, expected: StoredFileAsset): Promise<void>;
 }

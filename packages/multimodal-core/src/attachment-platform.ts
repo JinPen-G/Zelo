@@ -1,5 +1,5 @@
 /** 唯一宿主文件装配：复用公共原上传/冻结/观察/审计和原Native；本模块不拥有存储配置或业务文件账。 */
-import { FileStorageApplication, holdActiveFileVersionIn, type FileStorageApplicationParticipants,
+import { FileStorageApplication, FileStorageRepository, holdActiveFileVersionIn, type FileStorageApplicationParticipants,
   type FileStorageApplicationTransaction, type FileActiveVersionTransaction } from "@rental-os/platform-server/files";
 import type { MultimodalService, MultimodalRepository, MultimodalAccess } from "./service";
 import { multimodalNative, type MultimodalSqlTransaction } from "./mysql";
@@ -46,6 +46,7 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
     return { native: multimodalNative(store), tenantId: access.tenantId, principal: access.principal, store, access, write };
   };
   return service.connectAttachments({ contexts, files: { transaction,
+      scanFilesIn: (native, tenantId, query, afterId) => new FileStorageRepository(transaction(native)).scanFiles(tenantId, query, afterId),
       holdActiveFileVersionIn: (native, tenantId, expected) => holdActiveFileVersionIn(transaction(native), tenantId, expected) },
     financeContextIn: (store, access, write) => domainContext(store as MultimodalRepository, access as MultimodalAccess, write),
     portalContextIn: (context, use) => ({ ...domainContext(context.store as MultimodalRepository, context.access as MultimodalAccess, true), principal: context.principal, use }),
