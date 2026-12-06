@@ -48,6 +48,10 @@ import { safetyAuditProjection } from "./resource-safety/ports";
 import { COMMUNICATION_PERMISSIONS } from "./communications/contracts";
 import { communicationAuditProjection } from "./communications/ports";
 import { supportReplyDraftAuditProjection } from "./communications/support-drafts/ports";
+import { smsAuditProjection } from "./communications/delivery/ports";
+import type { SmsDeliveryHost } from "./communications/delivery/services";
+export type { SmsDeliveryHost, SmsDeliveryHostSources } from "./communications/delivery/services";
+import { isSmsOperationReceipt } from "./service";
 import { createMultimodalCommunicationPlatform } from "./communications/platform";
 import { BENEFITS_PERMISSIONS } from "./benefits/contracts";
 import { benefitsAuditProjection } from "./benefits/receipts";
@@ -139,6 +143,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
   files?: MultimodalFileHost;
   prepaid?: PrepaidFinalBasisHost;
+  sms?: SmsDeliveryHost;
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users);
@@ -220,7 +225,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     },
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
-    audit: (tx, receipt) => {
+    audit: async (tx, receipt) => {
       if ("actor" in receipt) {
         if (receipt.actor.kind === "service") return serviceAudit(tx, receipt.tenantId, null, "core.multimodal.carrier", receipt.actor.id, {
           serviceId: receipt.actor.id, credentialId: receipt.actor.credentialId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
@@ -237,6 +242,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (isOperationsCaseReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
         userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...operationsCaseDraftAuditProjection(receipt) });
       if (isSupportDraftOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, supportReplyDraftAuditProjection(receipt));
+      if (isSmsOperationReceipt(receipt)) {
+        // prepare含多个独立投递版本；逐条审计原ID和真实修订，不给事件批次编造一个修订号。
+        const projection = smsAuditProjection(receipt);
+        for (const delivery of receipt.communications.deliveries)
+          await input.audit.recordCoreBusinessReceipt(tx, { ...projection, targetId: delivery.id, revision: delivery.revision });
+        return;
+      }
       if (isPublishingOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if (isPortalOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, portalAuditProjection(receipt));
       if ("profile" in receipt) return input.audit.recordCoreBusinessReceipt(tx, profileAuditProjection(receipt));
@@ -353,7 +365,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (!input.serviceIdentityHttp?.().registered("POST", "/integrations/services/multimodal/carrier.query/v1"))
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
-  }, input.prepaid);
+  }, input.prepaid, input.sms);
   const carrierServiceIdentities = service.carrierServiceIdentityParticipants<Tx>(async (tx, tenantId) => {
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });

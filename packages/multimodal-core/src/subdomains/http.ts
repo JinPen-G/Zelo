@@ -4,6 +4,8 @@ import { MULTIMODAL_REFUND_APPLICATION_HTTP } from "../settlements/refund-applic
 import { INVOICE_RED_CORRECTION_TASK_HTTP } from "../invoices/red-correction-tasks/http";
 import { MULTIMODAL_PREPAID_BALANCE_HTTP } from "../settlements/prepaid-balances/module-http";
 import { MULTIMODAL_PUBLISHING_READ_HTTP } from "../communications/publishing/module-http";
+import { MULTIMODAL_SMS_DELIVERY_HTTP } from "../communications/delivery/module-http";
+import { MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP } from "../communications/support-drafts/module-http";
 
 const carrierLogisticsHttp = {
   id: "carrier-logistics", http: MULTIMODAL_CARRIER_LOGISTICS_HTTP
@@ -12,9 +14,11 @@ const refundApplicationHttp = { id: "finance-refund-applications", http: MULTIMO
 const invoiceRedCorrectionHttp = { id: "finance-invoice-red-correction-tasks", http: INVOICE_RED_CORRECTION_TASK_HTTP } as const;
 const prepaidBalanceHttp = { id: "finance-prepaid-balances", http: MULTIMODAL_PREPAID_BALANCE_HTTP } as const;
 const publishingReadHttp = { id: "communications-publishing-reads", http: MULTIMODAL_PUBLISHING_READ_HTTP } as const;
+const smsDeliveryHttp = { id: "communications-sms-delivery", http: MULTIMODAL_SMS_DELIVERY_HTTP } as const;
+const supportReplyDraftHttp = { id: "communications-support-reply-drafts", http: MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP } as const;
 export const MULTIMODAL_SUBDOMAIN_HTTP_MODULES: readonly [
   typeof carrierLogisticsHttp, typeof refundApplicationHttp, typeof invoiceRedCorrectionHttp,
-  typeof prepaidBalanceHttp, typeof publishingReadHttp
-] = [carrierLogisticsHttp, refundApplicationHttp, invoiceRedCorrectionHttp, prepaidBalanceHttp, publishingReadHttp];
-export const MULTIMODAL_SUBDOMAIN_HTTP: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP & typeof MULTIMODAL_REFUND_APPLICATION_HTTP & typeof INVOICE_RED_CORRECTION_TASK_HTTP & typeof MULTIMODAL_PREPAID_BALANCE_HTTP & typeof MULTIMODAL_PUBLISHING_READ_HTTP = Object.assign({},
+  typeof prepaidBalanceHttp, typeof publishingReadHttp, typeof smsDeliveryHttp, typeof supportReplyDraftHttp
+] = [carrierLogisticsHttp, refundApplicationHttp, invoiceRedCorrectionHttp, prepaidBalanceHttp, publishingReadHttp, smsDeliveryHttp, supportReplyDraftHttp];
+export const MULTIMODAL_SUBDOMAIN_HTTP: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP & typeof MULTIMODAL_REFUND_APPLICATION_HTTP & typeof INVOICE_RED_CORRECTION_TASK_HTTP & typeof MULTIMODAL_PREPAID_BALANCE_HTTP & typeof MULTIMODAL_PUBLISHING_READ_HTTP & typeof MULTIMODAL_SMS_DELIVERY_HTTP & typeof MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP = Object.assign({},
   ...MULTIMODAL_SUBDOMAIN_HTTP_MODULES.map(module => module.http));

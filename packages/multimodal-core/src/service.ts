@@ -32,6 +32,9 @@ import { MultimodalResourceSafetyService } from "./resource-safety/service";
 import type { ResourceSafetyPermission } from "./resource-safety/contracts";
 import type { ResourceSafetyRepository, StoredSafetyReceipt } from "./resource-safety/ports";
 import { MultimodalCommunicationService } from "./communications/service";
+import { createSmsDeliveryServices, type SmsDeliveryHost } from "./communications/delivery/services";
+import type { SmsRepository, StoredSmsReceipt } from "./communications/delivery/ports";
+export type { SmsDeliveryHost, SmsDeliveryHostSources } from "./communications/delivery/services";
 import { MultimodalSupportReplyDraftService } from "./communications/support-drafts/service";
 import type { SupportReplyDraftRepository, StoredSupportReplyDraftReceipt } from "./communications/support-drafts/ports";
 import { createSupportReplyDraftSender } from "./support-reply";
@@ -143,7 +146,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt;
+export function isSmsOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredSmsReceipt {
+  return "communications" in receipt && receipt.communications.kind === "sms_delivery";
+}
 export function isPrepaidOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPrepaidReceipt {
   return "prepaid" in receipt && receipt.prepaid.kind === "prepaid_carryover";
 }
@@ -191,6 +197,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   transportResources: TransportResourcesRepository;
   resourceSafety: ResourceSafetyRepository;
   communications: CommunicationRepository;
+  smsDelivery: SmsRepository;
   benefits: BenefitsRepository;
   orders: OrdersRepository;
   transportPlans: TransportPlansRepository;
@@ -264,13 +271,15 @@ export class MultimodalService {
   readonly transportResources: MultimodalTransportResourcesService;
   readonly resourceSafety: MultimodalResourceSafetyService;
   readonly communications: MultimodalCommunicationService;
+  private readonly smsDeliveryService: ReturnType<typeof createSmsDeliveryServices>["smsDelivery"];
+  get smsDelivery() { if (!this.smsDeliveryService) throw new MultimodalError("state_conflict", "原短信手机号、许可及模板来源尚未装配"); return this.smsDeliveryService; }
   readonly benefits: MultimodalBenefitsService;
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost) {
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -372,6 +381,7 @@ export class MultimodalService {
       createSupportReplyDraftSender(execution, this.communications, () => this.supportReplyDrafts), clock);
     this.customerCommunications = new MultimodalCustomerCommunicationService(this.communications, execution,
       createCustomerCommunicationSources(this.orders, context => customerSupportOrganizationsIn((context.store as MultimodalRepository).customerProfile, context)));
+    this.smsDeliveryService = createSmsDeliveryServices({ execution, authority: this.communications, host: smsHost, clock }).smsDelivery;
   }
   /** 由唯一宿主装配一次；领域服务继续引用原来源对象，不另建账务或官网服务。 */
   connectAttachments(input: {
@@ -473,6 +483,9 @@ export class MultimodalService {
       }
       if (isSupportDraftOperationReceipt(previous)) {
         return { status: "recorded", receipt: await this.supportReplyDrafts.receiptIn({ store, access, principal }, previous) } as const;
+      }
+      if (isSmsOperationReceipt(previous)) {
+        return { status: "recorded", receipt: await this.smsDelivery.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (isPublishingOperationReceipt(previous)) {
         await this.publishing.assertReceipt({ store, access, principal }, previous);

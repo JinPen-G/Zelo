@@ -74,6 +74,9 @@
       "client-communications": [
         "dist/communications/customer/client.d.ts"
       ],
+      "sms-delivery": [
+        "dist/communications/delivery/index.d.ts"
+      ],
       "client-attachments": [
         "dist/attachments/browser.d.ts"
       ],
@@ -172,6 +175,10 @@
     "./client-communications": {
       "types": "./dist/communications/customer/client.d.ts",
       "default": "./dist/communications/customer/client.js"
+    },
+    "./sms-delivery": {
+      "types": "./dist/communications/delivery/index.d.ts",
+      "default": "./dist/communications/delivery/index.js"
     },
     "./client-attachments": {
       "types": "./dist/attachments/browser.d.ts",

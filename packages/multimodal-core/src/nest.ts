@@ -9,7 +9,6 @@ import { createCarrierHttpHandlers } from "./integrations/carriers/http";
 import { createCarrierSourceHttpHandlers } from "./integrations/carrier-sources/http";
 import { createPaymentIntegrationHttpHandlers } from "./integrations/payments/http";
 import { createMerchantVerificationHttpHandlers } from "./integrations/merchant-verification/http";
-import { createSupportReplyDraftHttpHandlers } from "./communications/support-drafts/http";
 import { createCustomerCommunicationHttpHandlers } from "./communications/customer/http";
 import { createTransportHttpHandlers } from "./transport-resources/http";
 import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
@@ -977,16 +976,6 @@ export class MultimodalController {
   prepareCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareCustomerPaymentOrder", who, params, body, query)); }
   @Post(HTTP.confirmCustomerPaymentOrder.path) @HttpCode(200)
   confirmCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmCustomerPaymentOrder", who, params, body, query)); }
-  @Get(HTTP.supportReplyDraftContext.path) @Header("Cache-Control", "no-store")
-  supportReplyDraftContext(@Param() params: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).context(who, params)); }
-  @Get(HTTP.supportReplyDraftPage.path) @Header("Cache-Control", "no-store")
-  supportReplyDraftPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).page(who, params, query)); }
-  @Get(HTTP.supportReplyDraftDetail.path) @Header("Cache-Control", "no-store")
-  supportReplyDraftDetail(@Param() params: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).detail(who, params)); }
-  @Post(HTTP.saveSupportReplyDraft.path) @HttpCode(200)
-  saveSupportReplyDraft(@Body() body: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).save(who, body)); }
-  @Post(HTTP.sendSupportReplyDraft.path) @HttpCode(200)
-  sendSupportReplyDraft(@Body() body: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).send(who, body)); }
   @Get(HTTP.customerMessages.path) @Header("Cache-Control", "no-store")
   customerMessages(@Query() query: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerMessages(who, query)); }
   @Get(HTTP.customerMessage.path) @Header("Cache-Control", "no-store")

@@ -4,6 +4,7 @@ import { CoreList, CorePage, Input, QueryState, Select, useCoreRequest, type Cor
 import { ActionButton, Button, DataTableText, DataTableStatus, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { Message, MessagePage, MessageTopic } from "../../src/communications/contracts";
 import { MessageSubscriptionsView } from "../../src/communications/http";
+import { smsDeliveryAction } from "./delivery";
 import { at, CommunicationFeedback, destination, options, permit, topicLabels, useCommunicationNavigation, useCommunicationOperation } from "./shared";
 export function MessagesPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = useCommunicationNavigation();
@@ -57,6 +58,7 @@ export function MessageDetailPage() {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { await operation.reconcile(); await query.refetch({ throwOnError: true }); } });
   else if (value && !value.readAt && operation.failure && !operation.receipt) actions.push({ id: "read", kind: "command", label: "标为已读", permissions: permit("messages:manage"), disabled: operation.busy, execute: markRead });
   if (value?.source.kind === "support") actions.push({ id: "source", kind: "navigate", label: "查看原工单", to: destination("support-detail", { recordId: value.source.id }) });
+  if (value) actions.push(smsDeliveryAction(value.eventId));
   return <RecordDetailLayout title={value?.title ?? "消息详情"} onBack={() => navigate("messages")} header={<CorePage actions={actions}>{null}</CorePage>}>
     <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordFacts items={[{ key: "topic", label: "类别", value: topicLabels[value.topic] }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },
