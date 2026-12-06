@@ -10,7 +10,7 @@ import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
 import { EnterpriseMembersPage } from "./members";
 import { carrierPages } from "./integrations/carriers";
-import { createMultimodalSubdomainPages } from "./subdomains";
+import { createMultimodalSubdomainPages, createMultimodalSubdomainEnterpriseActions } from "./subdomains";
 import { paymentIntegrationPages } from "./integrations/payments";
 import { merchantVerificationPages } from "./integrations/merchant-verification";
 import { directoryPages } from "./directory";
@@ -74,6 +74,7 @@ function EnterpriseDetailPage() {
   const value = query.error ? undefined : query.data;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回企业列表", slot: "navigation", to: page("enterprises") }];
   if (value && !query.error && !query.isFetching) {
+    if (["active", "suspended"].includes(value.state)) actions.push(...createMultimodalSubdomainEnterpriseActions(value.id));
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "members", kind: "navigate", label: "企业成员", permissions: permissions("members:read"), to: page("members", id) });
     if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "审核企业资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
     if (value.state === "rejected" && value.createdBy === session.data?.subjectId) actions.push({ id: "resubmit", kind: "navigate", label: "补充资料并重提", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("resubmit", id) });

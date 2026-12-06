@@ -11,6 +11,8 @@ import type { TenantIntegrationService } from "@rental-os/platform-server/tenant
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contracts";
 import { merchantVerificationAuditProjection } from "./integrations/merchant-verification/mysql";
+import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
+import { refundApplicationAuditProjection } from "./settlements/refund-applications/receipts";
 import { isCoreVersionSupported, type CoreManifest, type CoreScopeRequest } from "@rental-os/core-contracts";
 import { ForbiddenException } from "@nestjs/common";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
@@ -226,6 +228,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if ("bindingId" in receipt) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId,
         operationId: receipt.operationId, fingerprint: receipt.fingerprint, targetType: "multimodal-payment-merchant", targetId: receipt.bindingId, revision: receipt.revision, state: receipt.action });
       if ("verificationReference" in receipt) return input.audit.recordCoreBusinessReceipt(tx, merchantVerificationAuditProjection(receipt));
+      if (isRefundApplicationOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
+        tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
+        ...refundApplicationAuditProjection(receipt) });
       if (isOperationsCaseReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
         userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...operationsCaseDraftAuditProjection(receipt) });
       if (isSupportDraftOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, supportReplyDraftAuditProjection(receipt));

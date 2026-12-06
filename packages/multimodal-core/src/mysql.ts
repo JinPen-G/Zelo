@@ -27,6 +27,9 @@ import { decodeContainerReceipt, MysqlContainersRepository } from "./handovers/c
 import { createWaybillSafetyImpacts } from "./waybills/facts";
 
 import { MysqlSettlementRepository } from "./settlements/mysql";
+import { MysqlRefundApplicationRepository } from "./settlements/refund-applications/mysql";
+import { createRefundApplicationOperations, decodeIndependentRefundApplicationReceipt, isRefundApplicationOperationReceipt,
+  type RefundApplicationReceiptRow } from "./settlements/refund-applications/operations";
 import { decodeSettlementResult } from "./settlements/receipts";
 import { MysqlInvoiceRepository } from "./invoices/mysql";
 import { decodeInvoiceResult } from "./invoices/receipts";
@@ -76,6 +79,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly portal: MysqlPortalRepository;
   readonly customerProfile: MysqlCustomerProfileRepository;
   readonly settlements: MysqlSettlementRepository;
+  readonly refundApplications: MysqlRefundApplicationRepository;
   readonly invoices: MysqlInvoiceRepository;
   readonly reporting: MysqlReportingRepository;
   readonly directory: MysqlDirectoryRepository;
@@ -103,6 +107,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.portal = new MysqlPortalRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.customerProfile = new MysqlCustomerProfileRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.settlements = new MysqlSettlementRepository(tx, tenantId, writable);
+    this.refundApplications = new MysqlRefundApplicationRepository(tx, tenantId, writable,
+      createRefundApplicationOperations(tx, tenantId, writable, { operation: id => this.operationReceipt(id), audit }));
     this.invoices = new MysqlInvoiceRepository(tx, tenantId, writable);
     this.reporting = new MysqlReportingRepository(tx, tenantId, writable);
     this.directory = new MysqlDirectoryRepository(tx, tenantId, writable);
@@ -198,19 +204,29 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && ("bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && (isRefundApplicationOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
-      SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
+    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & { memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
+      SELECT actor_id AS actorId,fingerprint,operation_row.enterprise_id AS enterpriseId,result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
-      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult,customer_profile_result AS profileResult,portal_result AS portalResult,payment_integration_result AS paymentIntegrationResult,merchant_verification_result AS merchantVerificationResult,carrier_result AS carrierResult FROM multimodal_operations
-      WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+      communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult,customer_profile_result AS profileResult,portal_result AS portalResult,payment_integration_result AS paymentIntegrationResult,merchant_verification_result AS merchantVerificationResult,carrier_result AS carrierResult,
+      application_row.operation_id AS applicationOperationId,application_row.enterprise_id AS applicationEnterpriseId,application_row.application_id AS applicationId,
+      application_row.action AS applicationAction,application_row.application_revision AS applicationRevision,application_row.schema_version AS applicationSchemaVersion,
+      application_row.recorded_at AS applicationRecordedAt,application_row.result_json AS applicationResult
+      FROM multimodal_operations operation_row LEFT JOIN multimodal_refund_application_receipts application_row
+        ON application_row.tenant_id=operation_row.tenant_id AND application_row.operation_id=operation_row.operation_id
+      WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`;
     if (!rows[0]) return;
     const domainResults = [rows[0].carrierResult, rows[0].paymentIntegrationResult, rows[0].merchantVerificationResult, rows[0].portalResult, rows[0].profileResult, rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
+    const applicationReceipt = decodeIndependentRefundApplicationReceipt(this.tenantId, operationId, rows[0]);
+    if (applicationReceipt) {
+      if (domainResults.some(value => value !== null)) throw new Error("原申请操作包含其他领域结果");
+      return applicationReceipt;
+    }
     if (rows[0].carrierResult !== null) return decodeCarrierReceipt(this.tenantId, operationId, { ...rows[0], enterpriseId: rows[0].enterpriseId ?? "" });
     if (rows[0].paymentIntegrationResult !== null) return decodePaymentIntegrationReceipt(this.tenantId, operationId, { ...rows[0], enterpriseId: rows[0].enterpriseId ?? "" });
     if (rows[0].merchantVerificationResult !== null) return decodeMerchantVerificationReceipt(this.tenantId, operationId, rows[0]);

@@ -1,11 +1,13 @@
 /** 已登记子域的静态装配；不扫描文件、不动态加载厂商或替换原领域实例。 */
+import type { Type } from "@nestjs/common";
 import type { z } from "zod";
 import { carrierLogisticsModule } from "../integrations/carrier-logistics/module";
+import { refundApplicationModule } from "../settlements/refund-applications/module";
 
-export const MULTIMODAL_SUBDOMAIN_MODULES = [carrierLogisticsModule] as const;
+export const MULTIMODAL_SUBDOMAIN_MODULES = [carrierLogisticsModule, refundApplicationModule] as const;
 export { MULTIMODAL_SUBDOMAIN_HTTP } from "./http";
 export const MULTIMODAL_SUBDOMAIN_PERMISSIONS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.permissions);
-export const MULTIMODAL_SUBDOMAIN_CONTROLLERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.controllers);
+export const MULTIMODAL_SUBDOMAIN_CONTROLLERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap<Type<unknown>>(module => module.controllers);
 export const MULTIMODAL_SUBDOMAIN_PROVIDERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.providers);
 export const MULTIMODAL_SUBDOMAIN_ASSETS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.assets);
 export function multimodalSubdomainOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {

@@ -45,7 +45,7 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
   };
   const readScope: SettlementSources["readScope"] = async (store, access, enterpriseId) =>
     readFinanceBusinessScope(financeContext(store, access), services().orders, enterpriseId, await readUnboundMoney(store, access, enterpriseId));
-  const settlements: Partial<SettlementSources> = {
+  const settlements: Partial<SettlementSources> & Pick<SettlementSources, "business" | "customerBusiness"> = {
     customerBusiness, business, readScope,
     paymentOrders: createMultimodalPaymentSources(readOrder, () => services().settlements.payments),
     async fee(store, access, enterpriseId, source) {

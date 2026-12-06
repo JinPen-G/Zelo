@@ -11,13 +11,14 @@ import { createMessagesPublishingAccess, createMessagesPublishingContribution } 
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileAccess, createCustomerProfileContribution } from "./profile";
+import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 
 export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientAccessPort {
   const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http), session),
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
-  const { settlements, benefits, invoices, financeHub } = createCustomerBusinessPorts(http, files);
+  const { settlements, refundApplications, benefits, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
   const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
@@ -57,6 +58,11 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const messages = createMessagesPublishingAccess(http, session), messageRoutes = new Set(createMessagesPublishingContribution(http).routes.map(route => route.id));
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
+  for (const route of refundApplicationsClientRoutes(refundApplications)) (policies as Record<string, Policy>)[route.id] = {
+    read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
+      const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
+      return action.readReceipt(reference, scope, life);
+    } };
   return { async authorize(request, lifetime) {
     if (customerMessageRoutes.has(request.routeId)) return customerMessages.access.authorize(request, lifetime);
     if (messageRoutes.has(request.routeId)) return messages.authorize(request, lifetime);

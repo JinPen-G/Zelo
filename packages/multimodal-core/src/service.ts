@@ -69,6 +69,8 @@ import { containerCommunicationEvent, createContainerCommunicationSource } from 
 import { MultimodalSettlementService } from "./settlements/service";
 import type { SettlementPermission } from "./settlements/contracts";
 import type { SettlementRepository } from "./settlements/ports";
+import type { RefundApplicationRepository, StoredRefundApplicationReceipt } from "./settlements/refund-applications/ports";
+import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
 import { MultimodalInvoiceService } from "./invoices/service";
 import type { InvoicePermission } from "./invoices/contracts";
 import type { InvoiceRepository } from "./invoices/ports";
@@ -138,7 +140,7 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt;
 export function isProjectPlansOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProjectPlansReceipt {
   return "projectId" in receipt && "records" in receipt;
 }
@@ -174,6 +176,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   portal: PortalRepository;
   customerProfile: CustomerProfileRepository;
   settlements: SettlementRepository;
+  refundApplications: RefundApplicationRepository;
   invoices: InvoiceRepository;
   reporting: ReportingRepository;
   billing: BillingRepository;
@@ -243,6 +246,7 @@ export class MultimodalService {
   readonly portal: MultimodalPortalService;
   readonly customerProfile: MultimodalCustomerProfileService;
   readonly settlements: MultimodalSettlementService;
+  readonly refundApplications: MultimodalSubdomainServices["refundApplications"];
   readonly invoices: MultimodalInvoiceService;
   readonly reporting: MultimodalReportingService;
   readonly directory: MultimodalDirectoryService;
@@ -257,7 +261,6 @@ export class MultimodalService {
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
   constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost) {
-    this.carrierManagement = createMultimodalSubdomainServices({ execution, carrierHost, clock }).carrierManagement;
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -278,12 +281,15 @@ export class MultimodalService {
     });
     this.financeSources = financeSources;
     if (this.paymentManagement) financeSources.settlements.paymentOrders = { ...financeSources.settlements.paymentOrders, ...this.paymentManagement.paymentSources };
+    const settlementAuthority = new SettlementContextRunner(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
+    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, clock, settlementRunner: settlementAuthority, settlementSources: financeSources.settlements });
+    this.carrierManagement = subdomains.carrierManagement;
+    this.refundApplications = subdomains.refundApplications;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
     this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalReportingSources(() => this), clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
-    const settlementAuthority = new SettlementContextRunner(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     const invoiceAuthority = new InvoiceContextRunner(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,
       financeRead: async (context, enterpriseId, domain) => {
@@ -300,7 +306,7 @@ export class MultimodalService {
       waybillCommunications = createWaybillCommunicationSource(() => this.waybills), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
     this.communications = new MultimodalCommunicationService(execution, createCarrierCommunicationSources(this.carrierManagement, { ...orderCommunications,
       governance: governance.governance,
-      closure: createSupportClosureSource(orderCommunications.business!),
+      closure: createSupportClosureSource(orderCommunications.business!, subdomains.refundApplicationClosure),
       publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : event.object.objectType === "project-plan" ? createProjectCommunicationSource(() => this.transportPlans.projects, () => this.orders)(context, event)
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
@@ -399,6 +405,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isRefundApplicationOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundApplications.receiptIn(principal, store, access, previous) } as const;
       if ("bindingId" in previous || "verificationReference" in previous) {
         if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户结果读取参加者尚未装配");
         return { status: "recorded", receipt: await this.paymentManagement.receiptIn({ store, access, principal }, previous) } as const;

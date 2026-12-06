@@ -2,6 +2,7 @@
 import { ClientError } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createSettlementsClientPort } from "@rental-os/multimodal-core/client-settlements";
+import { createRefundApplicationsClientPort } from "@rental-os/multimodal-core/client-refund-applications";
 import { createBenefitsClientPort } from "@rental-os/multimodal-core/client-benefits";
 import { createInvoicesClientPort, type InvoiceClientFiles } from "@rental-os/multimodal-core/client-invoices";
 import { createCustomerFinanceHub } from "@rental-os/multimodal-core/client-customer";
@@ -9,5 +10,6 @@ export type { InvoiceClientFiles } from "@rental-os/multimodal-core/client-invoi
 
 export function createCustomerBusinessPorts(http: OrdersClientRequest, files?: InvoiceClientFiles) {
   const invoices = createInvoicesClientPort(http, files ?? { async prepare() { throw new ClientError("unavailable"); } });
-  return { settlements: createSettlementsClientPort(http), benefits: createBenefitsClientPort(http), invoices, financeHub: createCustomerFinanceHub(http) };
+  return { settlements: createSettlementsClientPort(http), refundApplications: createRefundApplicationsClientPort(http),
+    benefits: createBenefitsClientPort(http), invoices, financeHub: createCustomerFinanceHub(http) };
 }

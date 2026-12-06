@@ -41,6 +41,9 @@
       "client-settlements": [
         "dist/settlements/client.d.ts"
       ],
+      "client-refund-applications": [
+        "dist/settlements/refund-applications/client.d.ts"
+      ],
       "client-benefits": [
         "dist/benefits/client.d.ts"
       ],
@@ -121,6 +124,10 @@
     "./client-settlements": {
       "types": "./dist/settlements/client.d.ts",
       "default": "./dist/settlements/client.js"
+    },
+    "./client-refund-applications": {
+      "types": "./dist/settlements/refund-applications/client.d.ts",
+      "default": "./dist/settlements/refund-applications/client.js"
     },
     "./client-benefits": {
       "types": "./dist/benefits/client.d.ts",
