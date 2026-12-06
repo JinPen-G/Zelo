@@ -18,6 +18,8 @@ import { decodeSafetyReceipt, MysqlResourceSafetyRepository } from "./resource-s
 import { decodeCommunicationReceipt, MysqlCommunicationRepository } from "./communications/mysql";
 import { createSmsDeliveryRepository } from "./communications/delivery/storage";
 import { decodeIndependentSmsReceipt, type SmsReceiptRow } from "./communications/delivery/operations";
+import { createKnowledgeBindingStorageOperations } from "./knowledge-bindings/storage";
+import { decodeIndependentKnowledgeBindingReceipt, type KnowledgeBindingReceiptRow } from "./knowledge-bindings/operations";
 import type { CommunicationEvent } from "./communications/contracts";
 import { MysqlBenefitsRepository } from "./benefits/mysql";
 import { decodeBenefitsResult } from "./benefits/receipts";
@@ -42,7 +44,7 @@ import { MysqlReportingRepository } from "./reporting/mysql";
 import { decodeReportingResult } from "./reporting/receipts";
 import { createOperationsCaseRepository, decodeOperationsCaseReceipt } from "./operations-storage";
 import { platformOperationsAuthority } from "./operations-sources";
-import { isOperationsCaseReceipt, isPrepaidOperationReceipt } from "./service";
+import { isKnowledgeBindingOperationReceipt, isOperationsCaseReceipt, isPrepaidOperationReceipt } from "./service";
 import { MysqlPaymentIntegrationRepository, decodePaymentIntegrationReceipt } from "./integrations/payments/mysql";
 import { decodeCarrierReceipt, MysqlCarrierRepository } from "./integrations/carriers/mysql";
 import { decodeMerchantVerificationReceipt } from "./integrations/merchant-verification/mysql";
@@ -95,6 +97,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly resourceSafety: MysqlResourceSafetyRepository;
   readonly communications: MysqlCommunicationRepository;
   readonly smsDelivery: ReturnType<typeof createSmsDeliveryRepository>;
+  readonly knowledgeBindingOperations: ReturnType<typeof createKnowledgeBindingStorageOperations>;
   readonly benefits: MysqlBenefitsRepository;
   readonly orders: MysqlOrdersRepository;
   readonly transportPlans: MysqlTransportPlansRepository;
@@ -127,6 +130,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.resourceSafety = new MysqlResourceSafetyRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.communications = new MysqlCommunicationRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, append });
     this.smsDelivery = createSmsDeliveryRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.knowledgeBindingOperations = createKnowledgeBindingStorageOperations(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.benefits = new MysqlBenefitsRepository(tx, tenantId, writable);
     this.orders = new MysqlOrdersRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.transportPlans = new MysqlTransportPlansRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, projectAudit: audit });
@@ -215,11 +219,11 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && (isRefundApplicationOperationReceipt(receipt) || isPrepaidOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && (isKnowledgeBindingOperationReceipt(receipt) || isRefundApplicationOperationReceipt(receipt) || isPrepaidOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & { memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & { memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
       SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
       operation_row.actor_id AS actorId,operation_row.fingerprint,operation_row.enterprise_id AS enterpriseId,operation_row.result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
@@ -234,13 +238,22 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
       sms_row.actor_id AS smsActorId,sms_row.fingerprint AS smsFingerprint,sms_row.target_id AS smsTargetId,
       sms_row.event_id AS smsEventId,sms_row.action AS smsAction,sms_row.audience AS smsAudience,
       sms_row.delivery_count AS smsDeliveryCount,sms_row.deliveries_sha256 AS smsDeliveriesHash,
-      sms_row.schema_version AS smsSchemaVersion,sms_row.recorded_at AS smsRecordedAt,sms_row.result_json AS smsResult
+      sms_row.schema_version AS smsSchemaVersion,sms_row.recorded_at AS smsRecordedAt,sms_row.result_json AS smsResult,
+      knowledge_row.tenant_id AS knowledgeBindingTenantId,knowledge_row.operation_id AS knowledgeBindingOperationId,
+      knowledge_row.enterprise_id AS knowledgeBindingEnterpriseId,knowledge_row.actor_id AS knowledgeBindingActorId,
+      knowledge_row.fingerprint AS knowledgeBindingFingerprint,knowledge_row.binding_id AS knowledgeBindingId,
+      knowledge_row.binding_revision AS knowledgeBindingRevision,knowledge_row.action AS knowledgeBindingAction,
+      knowledge_row.state AS knowledgeBindingState,knowledge_row.audience AS knowledgeBindingAudience,
+      knowledge_row.schema_version AS knowledgeBindingSchemaVersion,knowledge_row.recorded_at AS knowledgeBindingRecordedAt,
+      knowledge_row.result_json AS knowledgeBindingResult
       FROM multimodal_operations operation_row LEFT JOIN multimodal_refund_application_receipts application_row
         ON application_row.tenant_id=operation_row.tenant_id AND application_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_prepaid_receipts prepaid_row
         ON prepaid_row.tenant_id=operation_row.tenant_id AND prepaid_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_sms_delivery_receipts sms_row
         ON sms_row.tenant_id=operation_row.tenant_id AND sms_row.operation_id=operation_row.operation_id
+      LEFT JOIN multimodal_knowledge_binding_receipts knowledge_row
+        ON knowledge_row.tenant_id=operation_row.tenant_id AND knowledge_row.operation_id=operation_row.operation_id
       WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`;
     if (rows.length > 1) throw new Error("原操作索引重复或领域关联不唯一");
     if (!rows[0]) return;
@@ -250,7 +263,12 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const applicationReceipt = decodeIndependentRefundApplicationReceipt(this.tenantId, operationId, rows[0]);
     const prepaidReceipt = decodeIndependentPrepaidReceipt(this.tenantId, operationId, { ...rows[0], enterprise: rows[0].result });
     const smsReceipt = decodeIndependentSmsReceipt(this.tenantId, operationId, rows[0]);
-    if ([applicationReceipt, prepaidReceipt, smsReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    const knowledgeReceipt = decodeIndependentKnowledgeBindingReceipt(this.tenantId, operationId, rows[0]);
+    if ([applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    if (knowledgeReceipt) {
+      if (domainResults.some(value => value !== null)) throw new Error("原知识绑定操作包含其他领域结果");
+      return knowledgeReceipt;
+    }
     if (smsReceipt) {
       if (domainResults.some(value => value !== null)) throw new Error("原短信操作包含其他领域结果");
       return smsReceipt;

@@ -82,6 +82,9 @@
       ],
       "admin/attachments": [
         "admin/attachments/index.ts"
+      ],
+      "knowledge-bindings": [
+        "dist/knowledge-bindings/index.d.ts"
       ]
     }
   },
@@ -184,7 +187,11 @@
       "types": "./dist/attachments/browser.d.ts",
       "default": "./dist/attachments/browser.js"
     },
-    "./admin/attachments": "./admin/attachments/index.ts"
+    "./admin/attachments": "./admin/attachments/index.ts",
+    "./knowledge-bindings": {
+      "types": "./dist/knowledge-bindings/index.d.ts",
+      "default": "./dist/knowledge-bindings/index.js"
+    }
   },
   "scripts": {
     "prebuild": "npm run build -w @rental-os/platform-core-host && npm run build -w @rental-os/platform-client-contracts",
@@ -215,7 +222,8 @@
     "@rental-os/core-host": "0.1.0",
     "@rental-os/platform-admin": "0.1.0",
     "@rental-os/platform-client-contracts": "0.1.0",
-    "dayjs": "1.11.21"
+    "dayjs": "1.11.21",
+    "@rental-os/ai-native-server": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@prisma/client": {
@@ -249,6 +257,9 @@
       "optional": true
     },
     "dayjs": {
+      "optional": true
+    },
+    "@rental-os/ai-native-server": {
       "optional": true
     }
   }

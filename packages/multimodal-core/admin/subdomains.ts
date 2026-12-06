@@ -7,13 +7,15 @@ import { refundApplicationPages, refundApplicationEnterpriseActions } from "./se
 import { invoiceRedCorrectionTaskPages, invoiceRedCorrectionTaskAction } from "./invoices/red-correction-tasks";
 import { prepaidBalancePages } from "./settlements/prepaid-balances";
 import { smsDeliveryPages } from "./communications/delivery";
+import { knowledgeBindingPages } from "./knowledge-bindings";
 
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [{ id: "carrier-logistics", createPages: carrierLogisticsPages },
   { id: "finance-refund-applications", createPages: refundApplicationPages, enterpriseActions: refundApplicationEnterpriseActions },
   { id: "finance-invoice-red-correction-tasks", createPages: invoiceRedCorrectionTaskPages,
     enterpriseActions: (enterpriseId: string) => [invoiceRedCorrectionTaskAction(enterpriseId)] },
   { id: "finance-prepaid-balances", createPages: prepaidBalancePages },
-  { id: "communications-sms-delivery", createPages: smsDeliveryPages }] as const;
+  { id: "communications-sms-delivery", createPages: smsDeliveryPages },
+  { id: "knowledge-bindings", createPages: knowledgeBindingPages }] as const;
 export function createMultimodalSubdomainPages(): CoreAdminContribution<ComponentType>["pages"] {
   return MULTIMODAL_SUBDOMAIN_ADMIN.flatMap(module => module.createPages());
 }

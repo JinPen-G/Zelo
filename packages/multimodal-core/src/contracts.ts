@@ -6,6 +6,7 @@ import { MerchantVerificationReceipt } from "./integrations/merchant-verificatio
 import { PublishingReceipt, type PublishingPermission } from "./communications/publishing/contracts";
 import { SupportReplyDraftReceipt } from "./communications/support-drafts/contracts";
 import { SmsReceipt } from "./communications/delivery/contracts";
+import { BindingReceipt } from "./knowledge-bindings/contracts";
 import { PortalReceipt, type PortalPermission } from "./portal/contracts";
 import { ProfileReceipt, type ProfilePermission } from "./customer-profile/contracts";
 import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema } from "./directory-contracts";
@@ -32,9 +33,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.36";
-/** 完整037结构增加独立短信原收据；旧数据绑定不能放行统一原号查询中的新增表关联。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.36", maxExclusive: "0.1.37" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.37";
+/** 完整038结构增加知识绑定及独立收据；旧数据绑定不能放行新增表关联。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.37", maxExclusive: "0.1.38" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
@@ -64,7 +65,7 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
-const operationReceiptSchemas = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt] as const;
+const operationReceiptSchemas = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt, BindingReceipt] as const;
 type OperationReceipt = z.infer<(typeof operationReceiptSchemas)[number]>;
 export const OperationReceiptLookup: z.ZodType<{ status: "recorded"; receipt: OperationReceipt } | { status: "unavailable" }, z.ZodTypeDef, unknown> = z.discriminatedUnion("status", [
    z.object({ status: z.literal("recorded"), receipt: z.union(operationReceiptSchemas) }).strict(),

@@ -35,6 +35,10 @@ import { MultimodalCommunicationService } from "./communications/service";
 import { createSmsDeliveryServices, type SmsDeliveryHost } from "./communications/delivery/services";
 import type { SmsRepository, StoredSmsReceipt } from "./communications/delivery/ports";
 export type { SmsDeliveryHost, SmsDeliveryHostSources } from "./communications/delivery/services";
+import { createKnowledgeBindingAssembly } from "./knowledge-bindings/assembly";
+import type { KnowledgeBindingHost } from "./knowledge-bindings/host";
+import type { BindingOperations, StoredBindingReceipt } from "./knowledge-bindings/ports";
+export type { KnowledgeBindingHost } from "./knowledge-bindings/host";
 import { MultimodalSupportReplyDraftService } from "./communications/support-drafts/service";
 import type { SupportReplyDraftRepository, StoredSupportReplyDraftReceipt } from "./communications/support-drafts/ports";
 import { createSupportReplyDraftSender } from "./support-reply";
@@ -146,7 +150,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt;
+export function isKnowledgeBindingOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredBindingReceipt {
+  return "domain" in receipt && receipt.domain === "knowledge_binding";
+}
 export function isSmsOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredSmsReceipt {
   return "communications" in receipt && receipt.communications.kind === "sms_delivery";
 }
@@ -198,6 +205,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   resourceSafety: ResourceSafetyRepository;
   communications: CommunicationRepository;
   smsDelivery: SmsRepository;
+  knowledgeBindingOperations: BindingOperations;
   benefits: BenefitsRepository;
   orders: OrdersRepository;
   transportPlans: TransportPlansRepository;
@@ -273,13 +281,15 @@ export class MultimodalService {
   readonly communications: MultimodalCommunicationService;
   private readonly smsDeliveryService: ReturnType<typeof createSmsDeliveryServices>["smsDelivery"];
   get smsDelivery() { if (!this.smsDeliveryService) throw new MultimodalError("state_conflict", "原短信手机号、许可及模板来源尚未装配"); return this.smsDeliveryService; }
+  private readonly knowledgeBindingParticipants: ReturnType<typeof createKnowledgeBindingAssembly>;
+  get knowledgeBindings() { return this.knowledgeBindingParticipants.knowledgeBindings; }
   readonly benefits: MultimodalBenefitsService;
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -382,6 +392,7 @@ export class MultimodalService {
     this.customerCommunications = new MultimodalCustomerCommunicationService(this.communications, execution,
       createCustomerCommunicationSources(this.orders, context => customerSupportOrganizationsIn((context.store as MultimodalRepository).customerProfile, context)));
     this.smsDeliveryService = createSmsDeliveryServices({ execution, authority: this.communications, host: smsHost, clock }).smsDelivery;
+    this.knowledgeBindingParticipants = createKnowledgeBindingAssembly({ execution, portal: this.portal, host: knowledgeHost, clock });
   }
   /** 由唯一宿主装配一次；领域服务继续引用原来源对象，不另建账务或官网服务。 */
   connectAttachments(input: {
@@ -435,6 +446,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isKnowledgeBindingOperationReceipt(previous)) return { status: "recorded", receipt: await this.knowledgeBindingParticipants.receiptIn(principal, store, access, previous) } as const;
       if (isRefundApplicationOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundApplications.receiptIn(principal, store, access, previous) } as const;
       if (isPrepaidOperationReceipt(previous)) return { status: "recorded", receipt: await this.prepaidBalances.receiptIn(principal, store, access, previous) } as const;
       if ("bindingId" in previous || "verificationReference" in previous) {

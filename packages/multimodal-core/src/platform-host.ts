@@ -52,6 +52,10 @@ import { smsAuditProjection } from "./communications/delivery/ports";
 import type { SmsDeliveryHost } from "./communications/delivery/services";
 export type { SmsDeliveryHost, SmsDeliveryHostSources } from "./communications/delivery/services";
 import { isSmsOperationReceipt } from "./service";
+import { isKnowledgeBindingOperationReceipt } from "./service";
+import { knowledgeBindingAuditProjection } from "./knowledge-bindings/operations";
+import type { KnowledgeBindingHost } from "./knowledge-bindings/host";
+export type { KnowledgeBindingHost } from "./knowledge-bindings/host";
 import { createMultimodalCommunicationPlatform } from "./communications/platform";
 import { BENEFITS_PERMISSIONS } from "./benefits/contracts";
 import { benefitsAuditProjection } from "./benefits/receipts";
@@ -144,6 +148,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   files?: MultimodalFileHost;
   prepaid?: PrepaidFinalBasisHost;
   sms?: SmsDeliveryHost;
+  knowledge?: KnowledgeBindingHost;
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users);
@@ -242,6 +247,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (isOperationsCaseReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
         userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...operationsCaseDraftAuditProjection(receipt) });
       if (isSupportDraftOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, supportReplyDraftAuditProjection(receipt));
+      if (isKnowledgeBindingOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, knowledgeBindingAuditProjection(receipt));
       if (isSmsOperationReceipt(receipt)) {
         // prepare含多个独立投递版本；逐条审计原ID和真实修订，不给事件批次编造一个修订号。
         const projection = smsAuditProjection(receipt);
@@ -365,7 +371,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (!input.serviceIdentityHttp?.().registered("POST", "/integrations/services/multimodal/carrier.query/v1"))
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
-  }, input.prepaid, input.sms);
+  }, input.prepaid, input.sms, input.knowledge);
   const carrierServiceIdentities = service.carrierServiceIdentityParticipants<Tx>(async (tx, tenantId) => {
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });
