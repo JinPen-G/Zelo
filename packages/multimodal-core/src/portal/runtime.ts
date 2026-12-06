@@ -83,9 +83,9 @@ export class PortalRuntime {
       const receipt = await work(context); await store.portal.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
     });
   }
-  async files(context: PortalContext, media: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[1], purpose: "draft" | "publish" | "cooperation", audience?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[3]) {
+  async files(context: PortalContext, media: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[1], purpose: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[2], audience?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[3], use?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[4]) {
     if (!media.length) return;
     if (!this.sources.files) conflict("公共文件 ACL 接点 PortalSources.files 未接入");
-    await this.sources.files!.assertIn(context, media, purpose, audience);
+    await this.sources.files!.assertIn(context, media, purpose, audience, use);
   }
 }

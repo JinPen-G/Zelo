@@ -4,13 +4,13 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError, type Enterprise } from "../contracts";
 import { chargeAmounts } from "../settlements/ledger";
 import { InvoiceBasisSchema, type InvoicePermission, type InvoiceResult, type InvoiceDocument } from "./contracts";
-import type { InvoiceAccess, InvoiceEnterpriseReader, InvoiceExecution, InvoiceSources, InvoiceStore, InvoiceStoredReceipt } from "./ports";
+import type { InvoiceAccess, InvoiceAttachmentUse, InvoiceEnterpriseReader, InvoiceExecution, InvoiceSources, InvoiceStore, InvoiceStoredReceipt } from "./ports";
 import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
 import { invoiceConflict, withinInvoiceAmounts } from "./ledger";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { assertInvoiceRequestOriginalScope } from "./documents";
 import { assertInvoiceReceiptAuthority } from "./read-authority";
-export interface InvoiceContext { store: InvoiceStore; access: InvoiceAccess; enterprise: Enterprise }
+export interface InvoiceContext { store: InvoiceStore; access: InvoiceAccess; enterprise: Enterprise; write?: boolean }
 export class InvoiceContextRunner {
   constructor(readonly execution: InvoiceExecution, private readonly visible: InvoiceEnterpriseReader,
     readonly sources: Partial<InvoiceSources>, readonly clock: () => Date) {}
@@ -41,7 +41,7 @@ export class InvoiceContextRunner {
     if (principal.audience !== "operator") throw new MultimodalError("denied", "票据财务确认须由当前获权人工入口办理");
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, enterpriseId, permission, action, input])).digest("hex");
     return this.execution.run({ principal, permission, purpose: "business", write: true }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, permission, true);
+      const context = await this.context(store, access, enterpriseId); context.write = true; await this.authorize(context, permission, true);
       const previous = await store.receipt(input.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.invoice) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
@@ -90,10 +90,10 @@ export class InvoiceContextRunner {
     return { allocations: await repository.chargeAllocations(enterpriseId, chargeId), requests: await repository.chargeRequests(enterpriseId, chargeId), books: await repository.chargeBooks(enterpriseId, chargeId),
       observations: await repository.chargeObservations(enterpriseId, chargeId) };
   }
-  async assertFiles(context: InvoiceContext, attachments: InvoiceDocument["attachments"]) {
+  async assertFiles(context: InvoiceContext, attachments: InvoiceDocument["attachments"], use?: InvoiceAttachmentUse) {
     if (attachments.length && !this.sources.attachment) throw new MultimodalError("denied", "当前票据文件权限尚未接入");
     for (const attachment of attachments) {
-      const current = await this.sources.attachment!(context.store, context.access, context.enterprise.id, attachment.attachmentId);
+      const current = await this.sources.attachment!(context.store, context.access, context.enterprise.id, attachment.attachmentId, use);
       if (!current || current.attachmentId !== attachment.attachmentId || current.sha256 !== attachment.sha256 || current.fileName !== attachment.fileName)
         throw new MultimodalError("denied", "当前身份不可读取原票据文件或文件内容已变化");
     }

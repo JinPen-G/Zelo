@@ -17,7 +17,7 @@ export interface FinanceAttachmentDependencies<Native> {
   business: SettlementSources["business"];
   customerBusiness: SettlementSources["customerBusiness"];
   /** 原领域执行闭包取同一Native，不能另开事务或根据access补造operator。 */
-  contextIn(store: InvoiceStore | SettlementStore, access: InvoiceAccess | SettlementAccess): AttachmentContext<Native>;
+  contextIn(store: InvoiceStore | SettlementStore, access: InvoiceAccess | SettlementAccess, write: boolean): AttachmentContext<Native>;
 }
 type FinanceTarget = Extract<AttachmentTarget, { enterpriseId: string }>;
 export function createFinanceAttachmentSources<Native>(files: AttachmentFiles<Native>, input: FinanceAttachmentDependencies<Native>) {
@@ -116,7 +116,7 @@ export function createFinanceAttachmentSources<Native>(files: AttachmentFiles<Na
       if (contains(version.document.attachments)) return true;
       successor = version; id = version.previousId;
     }
-    if (successor && successor.previousFingerprint !== (original?.fingerprint ?? raw.fingerprint)) return attachmentDenied("原更正链未关联首次原票");
+    if (successor && (!original || successor.previousFingerprint !== original.fingerprint)) return attachmentDenied("原更正链未关联本企业首次原票");
     return contains(book.attachments) || contains(original?.attachments ?? []);
   }
   async function candidateBooks(context: AttachmentContext<Native>, target: FinanceTarget, owner?: AttachmentOwner) {
@@ -167,27 +167,28 @@ export function createFinanceAttachmentSources<Native>(files: AttachmentFiles<Na
     }
     return attachmentDenied("文件未释放给当前原业务对象");
   }
-  function inContext(store: InvoiceStore | SettlementStore, access: InvoiceAccess | SettlementAccess) {
-    const context = input.contextIn(store, access);
-    if (context.store !== store || context.access !== access) return attachmentDenied("附件必须使用原领域事务和当前范围");
+  function inContext(store: InvoiceStore | SettlementStore, access: InvoiceAccess | SettlementAccess, write: boolean) {
+    const context = input.contextIn(store, access, write);
+    if (context.store !== store || context.access !== access || context.write !== write) return attachmentDenied("附件必须使用原领域事务、读写用途和当前范围");
     return context;
   }
-  async function inspect(context: AttachmentContext<Native>, enterpriseId: string, id: string, scene: "invoice" | "closeout") {
+  async function inspect(context: AttachmentContext<Native>, enterpriseId: string, id: string, scene: "invoice" | "closeout", targets?: readonly AttachmentTarget[]) {
     if (context.write && (context.access.supervisionRead || context.access.operationsRead)) return attachmentDenied("监管或独立运营读权不能绑定经营文件");
     return inspectAttachmentIn(files, context, id, async asset => {
       const target = attachmentTarget(asset);
       if (!("enterpriseId" in target) || target.enterpriseId !== enterpriseId || (scene === "closeout") !== (target.scene === "closeout_business")) return attachmentDenied();
-      if (context.use && (context.use.scene !== target.scene || context.use.id !== target.id || !("enterpriseId" in context.use) || context.use.enterpriseId !== enterpriseId)) return attachmentDenied("文件绑定不是本次原业务对象");
-      if (context.write && !context.use) return attachmentUnavailable("原财务调用的准确附件使用对象 context.use");
+      const uses = targets ?? (context.use ? [context.use] : undefined);
+      if (uses && !uses.some(use => use.scene === target.scene && use.id === target.id && "enterpriseId" in use && use.enterpriseId === enterpriseId)) return attachmentDenied("文件绑定不是本次原业务对象");
+      if (context.write && !uses?.length) return attachmentUnavailable("原财务调用的准确附件使用对象");
       await assertAssetIn(context, asset, "receipt");
     }, context.write);
   }
-  const invoiceAttachment: InvoiceSources["attachment"] = async (store, access, enterpriseId, id) => {
-    const { proof } = await inspect(inContext(store, access), enterpriseId, id, "invoice");
+  const invoiceAttachment: InvoiceSources["attachment"] = async (store, access, enterpriseId, id, use) => {
+    const { proof } = await inspect(inContext(store, access, use?.write === true), enterpriseId, id, "invoice", use?.targets.map(target => ({ ...target, enterpriseId })));
     return { attachmentId: proof.fileId, fileName: proof.fileName, sha256: proof.sha256 };
   };
-  const settlementAttachment: SettlementSources["attachment"] = async (store, access, enterpriseId, id) => {
-    const { proof } = await inspect(inContext(store, access), enterpriseId, id, "closeout");
+  const settlementAttachment: SettlementSources["attachment"] = async (store, access, enterpriseId, id, use) => {
+    const { proof } = await inspect(inContext(store, access, use?.write === true), enterpriseId, id, "closeout", use ? [{ scene: "closeout_business", enterpriseId, id: use.business.id }] : undefined);
     return { tenantId: access.tenantId, enterpriseId, attachmentId: proof.fileId, fileName: proof.fileName };
   };
   return { authorizeTargetIn, assertAssetIn, invoiceAttachment, settlementAttachment };

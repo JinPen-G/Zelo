@@ -26,7 +26,7 @@ export function createPaymentManagement(execution: MultimodalExecution, services
   const participant: PaymentIntegrationExecution<MultimodalSqlTransaction> & MerchantVerificationExecution<MultimodalSqlTransaction> = {
     run: (request, work) => execution.run(request, (store, access) => work(context(store, access, request.principal)))
   };
-  const merchants = new MerchantVerificationService(participant,
+  let merchants = new MerchantVerificationService(participant,
     new MerchantVerificationConfigurations(host.integration, native => host.transaction(native)), undefined, clock);
   const identity = { contextIn: (current: Parameters<PaymentIntegrationSources<MultimodalSqlTransaction>["verifiedMerchantIn"]>[0]) => {
     const store = current.store as MultimodalRepository;
@@ -58,7 +58,11 @@ export function createPaymentManagement(execution: MultimodalExecution, services
     const repository = store as MultimodalRepository;
     return { native: multimodalNative(repository), tenantId: access.tenantId, store: repository };
   } });
-  return { payments, merchants, paymentSources,
+  return { payments, get merchants() { return merchants; }, paymentSources,
+    connectFiles(files: NonNullable<MerchantVerificationService<MultimodalSqlTransaction>["files"]>, downloads: NonNullable<MerchantVerificationService<MultimodalSqlTransaction>["downloads"]>) {
+      if (merchants.files) throw new MultimodalError("state_conflict", "商户原文件来源不可重复登记");
+      merchants = new MerchantVerificationService(participant, merchants.configurations, files, clock, downloads);
+    },
     receiptIn(current: { store: MultimodalRepository; access: MultimodalAccess; principal: CorePrincipal },
       receipt: StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt) {
       const bound = context(current.store, current.access, current.principal);

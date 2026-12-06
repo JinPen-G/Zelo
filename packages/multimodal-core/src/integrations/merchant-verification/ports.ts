@@ -21,5 +21,5 @@ export interface MerchantVerificationExecution<Native> {
   run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: PaymentIntegrationPermission }, work: (context: MerchantVerificationManagementContext<Native>) => Promise<T>): Promise<T>;
 }
 export interface MerchantVerificationFileSource<Native> {
-  inspectIn(context: MerchantVerificationManagementContext<Native>, enterpriseId: string, files: MerchantVerificationFields["files"]): Promise<MerchantEvidenceProof[]>;
+  inspectIn(context: MerchantVerificationManagementContext<Native>, enterpriseId: string, files: MerchantVerificationFields["files"], merchantRecordId?: string): Promise<MerchantEvidenceProof[]>;
 }

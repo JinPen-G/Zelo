@@ -1,7 +1,7 @@
 /** 官网文件沿原当前发布指针/客户范围；私有合作材料不因同一合作机会而向其他申请人开放。 */
 import type { StoredFileAsset } from "@rental-os/platform-server/files";
 import type { PortalContent, PortalMedia } from "../portal/contracts";
-import type { PortalContext, PortalReadContext, PortalSources } from "../portal/ports";
+import type { PortalContext, PortalFileUse, PortalReadContext, PortalSources } from "../portal/ports";
 import type { PortalPublicService } from "../portal/public";
 import type { PortalRuntime } from "../portal/runtime";
 import type { AttachmentProof, AttachmentTarget } from "./contracts";
@@ -16,7 +16,7 @@ export interface PortalAttachmentDelivery<Native> {
 export interface PortalAttachmentDependencies<Native> {
   runtime: Pick<PortalRuntime, "require" | "enterprise" | "get" | "now">;
   publicContent: Pick<PortalPublicService, "currentIn">;
-  contextIn(context: PortalContext): AttachmentContext<Native>;
+  contextIn(context: PortalContext, use: PortalFileUse): AttachmentContext<Native>;
   readContextIn(context: PortalReadContext): AttachmentPortalContext<Native>;
   delivery?: PortalAttachmentDelivery<Native>;
 }
@@ -90,18 +90,21 @@ export function createPortalAttachmentSources<Native>(files: AttachmentFiles<Nat
     return proof;
   }
   const source: NonNullable<PortalSources["files"]> = {
-    async assertIn(original, media, purpose, audience) {
-      const context = input.contextIn(original);
-      if (context.store !== original.store || context.access !== original.access || context.principal !== original.principal) return attachmentDenied("官网文件须参加原对象调用");
+    async assertIn(original, media, purpose, audience, requestedUse) {
+      if (!requestedUse) return attachmentUnavailable("原官网调用的准确文件使用对象");
+      const context = input.contextIn(original, requestedUse);
+      if (context.store !== original.store || context.access !== original.access || context.principal !== original.principal || !context.write
+        || attachmentSnapshot(context.use) !== attachmentSnapshot(requestedUse)) return attachmentDenied("官网文件须参加原对象写入调用");
       currentAttachmentActor(context);
       const use = context.use;
       if (!use || purpose === "cooperation" && !["portal_application", "portal_cooperation"].includes(use.scene)
         || purpose !== "cooperation" && use.scene !== "portal_content") return attachmentUnavailable("原官网调用的准确文件使用对象 context.use");
-      if (purpose === "publish") {
-        input.runtime.require(context, "portal:publish");
+      if (purpose === "publish" || purpose === "review") {
+        input.runtime.require(context, purpose === "review" ? "portal:review" : "portal:publish");
         if (context.access.supervisionRead) return attachmentDenied();
         const content = await input.runtime.get(context, "content", use.id);
-        if (!audience || attachmentSnapshot(audience) !== attachmentSnapshot(content.audience) || !["approved", "published"].includes(content.state)) return attachmentDenied("发布文件须匹配原已审受众");
+        if (!audience || attachmentSnapshot(audience) !== attachmentSnapshot(content.audience)
+          || !(purpose === "review" ? ["in_review"] : ["approved", "published"]).includes(content.state)) return attachmentDenied("文件须匹配当前审核或发布阶段的原稿与受众");
       } else await authorizeTargetIn(context, use, true);
       for (const item of media) {
         await inspectAttachmentIn(files, context, item.fileId, async asset => {
@@ -110,7 +113,7 @@ export function createPortalAttachmentSources<Native>(files: AttachmentFiles<Nat
             && await cooperationMedia(context, use.id, asset);
           if (attachmentSnapshot(target) !== attachmentSnapshot(use) && !priorApplication || asset.updatedAt.toISOString() !== item.version || !matchesKind(asset, item)) return attachmentDenied("媒体不是本次原对象的准确版本");
           // 发布引用必须已在已审稿中；不能仅凭发布权限向原稿注入新文件。
-          if (purpose === "publish") {
+          if (purpose === "publish" || purpose === "review") {
             const content = await input.runtime.get(context, "content", use.id);
             if (!content.media.some(m => sameMedia(m, item))) return attachmentDenied();
           } else await assertAssetIn(context, asset, "receipt", priorApplication ? { cooperationId: use.id } : undefined);

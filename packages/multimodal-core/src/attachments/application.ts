@@ -41,7 +41,7 @@ export class MultimodalAttachmentApplication<Native> {
   }
   async readUpload(input: unknown) {
     const { target, sessionId } = AttachmentOriginalUpload.parse(input);
-    const prepared = await this.contexts.withActor(undefined, true, async context => {
+    const prepared = await this.contexts.withActor(undefined, false, async context => {
       currentAttachmentActor(context); this.authority(target);
       return { tenantId: context.tenantId, owner: { ...this.owner(target), actorUserId: context.access.userId } };
     });

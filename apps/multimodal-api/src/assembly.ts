@@ -12,12 +12,14 @@ import { createPublicCoreDependencies } from "@rental-os/platform-api/core-depen
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createMultimodalHttpContribution } from "@rental-os/multimodal-core";
-import { composeMultimodalPlatformHost } from "@rental-os/multimodal-core/platform-host";
+import { composeMultimodalPlatformHost, createMultimodalFileHost } from "@rental-os/multimodal-core/platform-host";
+import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
 import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 
 export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
-  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean }) {
+  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean },
+  integrations?: () => TenantIntegrationService) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0];
   if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || lock.dataCapabilities?.length)
     throw new Error("本宿主只装配已核多式联运标准包，未选装AI能力");
@@ -35,6 +37,8 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
   const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, serviceIdentityHttp,
+    ...(integrations ? { integrations: { service: { assertEnabledInTransaction: (...args) => integrations().assertEnabledInTransaction(...args) }, transaction: (tx: PublicDatabaseTransaction) => tx },
+      files: createMultimodalFileHost<PublicDatabaseTransaction>(database, integrations) } : {}),
     communications: { manifest, handoff: () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; } }, deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)

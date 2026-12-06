@@ -1,5 +1,9 @@
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit } from "@rental-os/platform-server/service-identities";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { connectMultimodalFileHost, type MultimodalFileHost } from "./attachment-platform";
+export { createMultimodalFileHost } from "./attachment-platform";
+import { platformOperationsAuthority } from "./operations-sources";
 import { CARRIER_PERMISSIONS } from "./integrations/carriers/contracts";
 import { createCarrierServiceIdentityParticipants } from "./carrier-management";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
@@ -18,7 +22,7 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
-import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative } from "./mysql";
+import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
 import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
@@ -128,6 +132,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   serviceIdentityHttp?: () => { registered(method: string, path: string): boolean };
   integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
+  files?: MultimodalFileHost;
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users);
@@ -363,6 +368,38 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
       }, handoff: input.communications.handoff });
   }
-  return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities,
+  const attachments = input.files ? connectMultimodalFileHost(service, {
+    authorityKey(tenantId) {
+      const who = httpPrincipals.current(), identity = getRequestIdentity();
+      if (who.tenantId !== tenantId) throw new MultimodalError("denied", "附件租户与当前原会话不符");
+      return requestFingerprint({ principal: who, session: identity?.accessSession ?? null, permissions: identity?.permissions ?? [],
+        workspaceId: identity?.workspaceId ?? null, locationScope: identity?.locationScope ?? null,
+        dataScope: identity?.dataScope ?? null, organizationId: identity?.organizationId ?? null });
+    },
+    async withActor<T>(native: MultimodalSqlTransaction | undefined, write: boolean, work: (context: import("./attachments/ports").AttachmentContext<MultimodalSqlTransaction>) => Promise<T>, startsNewBusiness = false) {
+      const principal = httpPrincipals.current();
+      const run = async (tx: Tx) => {
+        const lease = await (principal.audience === "client" ? clientPrincipals : principals).lock(tx, principal, principal.tenantId);
+        const revalidate = async () => {
+          const user = await lease.revalidate(); requireTenantScope(user);
+          await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
+          await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
+          if (startsNewBusiness) await access.requireNewBusiness(tx, principal.tenantId);
+          const binding = await access.binding(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: principal.tenantId });
+          if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE)) throw new MultimodalError("denied", "附件业务绑定不可读");
+          return user;
+        };
+        const user = await revalidate();
+        await lockMultimodalTenant(tx, principal.tenantId, write);
+        const store = createMysqlMultimodalRepository(tx, principal.tenantId, write);
+        const current = { ...projectUser(user, principal.audience === "client" ? "client" : "operator"), principal };
+        const operationsEnterpriseIds = current.operationsRead ? (await platformOperationsAuthority(store, current)).enterpriseIds : undefined;
+        const result = await work({ native: tx, tenantId: principal.tenantId, write, principal, store, access: { ...current, operationsEnterpriseIds } });
+        await revalidate(); return result;
+      };
+      return native ? run(native as Tx) : input.database.$transaction(run, { isolationLevel: "ReadCommitted" });
+    }
+  }, input.files) : undefined;
+  return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities, attachments,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };
 }

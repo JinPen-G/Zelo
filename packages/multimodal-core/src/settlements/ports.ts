@@ -95,7 +95,7 @@ export interface SettlementSources {
   /** 同Native当前原业务范围，完整性未知返回undefined，不用空集合或dataScope字段推定全企业授权。 */
   readScope(store: SettlementStore, access: SettlementAccess, enterpriseId: string): Promise<SettlementReadScope | undefined>;
   paymentOrders?: Partial<PaymentOrderSources>;
-  attachment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, attachmentId: string): Promise<{
+  attachment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, attachmentId: string, use?: { business: BusinessReference; write: boolean }): Promise<{
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string } | undefined>;
   customerBusiness(store: SettlementStore, access: SettlementAccess, enterpriseId: string, customerId: string, business: BusinessReference): Promise<{
     tenantId: string; enterpriseId: string; customerId: string; userId: string; business: BusinessReference } | undefined>;

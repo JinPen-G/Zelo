@@ -16,7 +16,7 @@ import { MERCHANT_VERIFICATION_FILE_BINDING } from "./files";
 export class MerchantVerificationService<Native> {
   constructor(readonly execution: MerchantVerificationExecution<Native>, readonly configurations: MerchantVerificationConfigurations<Native>,
     readonly files?: MerchantVerificationFileSource<Native>, readonly clock = () => new Date(),
-    readonly downloads?: Pick<FileStorageApplication<FileStorageOwner, FileStorageApplicationTransaction>, "downloadUrl">) {}
+    readonly downloads?: Pick<FileStorageApplication<FileStorageOwner & { merchantRecordId?: string }, FileStorageApplicationTransaction>, "downloadUrl">) {}
   private async record(context: MerchantVerificationManagementContext<Native>, enterpriseId: string, id: string) {
     const value = await context.store.merchantVerifications.get(Id.parse(id));
     if (!value || value.tenantId !== context.tenantId || value.enterpriseId !== enterpriseId) return merchantFail("not_found", "商户核验资料不存在或不可见");
@@ -110,7 +110,7 @@ export class MerchantVerificationService<Native> {
       return merchantFail("state_conflict", "证据须覆盖法律主体、商户签约、收款账户及收款限额");
     const identity = await currentMerchantIdentityIn(context, enterpriseId, value);
     await this.configurations.assertCurrentIn(context, value);
-    const files = await this.files.inspectIn(context, enterpriseId, value.files);
+    const files = await this.files.inspectIn(context, enterpriseId, value.files, value.id);
     if (requestFingerprint(files.map(({ fileId, purposes }) => ({ fileId, purposes }))) !== requestFingerprint(value.files)) return merchantFail("state_conflict", "原文件证据集合不完整");
     if (Date.parse(identity.accountVerifiedAt) > this.clock().getTime() || files.some(file => Date.parse(file.version) > this.clock().getTime()))
       return merchantFail("state_conflict", "原账户或文件证据时间在未来，须先核清原来源");
@@ -169,7 +169,7 @@ export class MerchantVerificationService<Native> {
     const inspect = () => this.execution.run({ principal, permission: "payment-integrations:read", purpose: "original_receipt" }, async context => {
       await assertMerchantEnterprise(context, enterpriseId, "payment-integrations:read"); const value = await this.record(context, enterpriseId, id);
       const selected = value.files.find(file => file.fileId === fileId); if (!selected) return merchantFail("denied", "该文件不属于原核验资料");
-      const proofs = await this.files!.inspectIn(context, enterpriseId, [selected]);
+      const proofs = await this.files!.inspectIn(context, enterpriseId, [selected], value.id);
       const frozen = value.verification?.files.find(file => file.fileId === fileId);
       if (proofs.length !== 1 || frozen && requestFingerprint(frozen) !== requestFingerprint(proofs[0])) return merchantFail("revision_conflict", "原核验文件版本已经变化");
       return requestFingerprint({ value, proof: proofs[0] });
@@ -177,7 +177,7 @@ export class MerchantVerificationService<Native> {
     const original = await inspect();
     const reference = MerchantEvidenceDownload.parse(await this.downloads.downloadUrl(principal.tenantId, fileId, {
       businessType: MERCHANT_VERIFICATION_FILE_BINDING.businessType, businessId: enterpriseId,
-      uploadScene: MERCHANT_VERIFICATION_FILE_BINDING.uploadScene, actorUserId: principal.subjectId }));
+      uploadScene: MERCHANT_VERIFICATION_FILE_BINDING.uploadScene, actorUserId: principal.subjectId, merchantRecordId: id }));
     if (reference.fileAssetId !== fileId || Date.parse(reference.expiresAt) <= this.clock().getTime() || await inspect() !== original)
       return merchantFail("revision_conflict", "文件读取期间原核验资料或下载引用已变化");
     return reference;

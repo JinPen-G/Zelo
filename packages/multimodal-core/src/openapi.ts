@@ -1,3 +1,4 @@
+import { AttachmentUploadReceipt, AttachmentUploadLookup } from "./attachments/http";
 /** API说明与受控路由使用同一schema；信封沿原平台。 */
 import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { MULTIMODAL_HTTP, multimodalHttpRouteId } from "./http";
@@ -35,6 +36,11 @@ import { PreviewInvoiceImport } from "./invoices/external-import/contracts";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  if (schema === AttachmentUploadReceipt || schema === AttachmentUploadLookup) {
+    const value = coreOpenApiSchema(AttachmentUploadReceipt.omit({ uploadHeaders: true }));
+    (value.properties as Record<string, unknown>).uploadHeaders = { type: "object", additionalProperties: { type: "string" } };
+    return schema === AttachmentUploadLookup ? { anyOf: [value, { type: "null" }] } : value;
+  }
   // 预检必须接收未校验的原始行，逐项返回问题；保存仍使用完整票据schema。
   if (schema === PreviewInvoiceImport) return { type: "object", additionalProperties: false, required: ["rows"],
     properties: { rows: { type: "array", minItems: PreviewInvoiceImport.shape.rows._def.minLength!.value,

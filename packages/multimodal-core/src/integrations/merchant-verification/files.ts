@@ -8,12 +8,12 @@ import { assertMerchantEnterprise, merchantFail } from "./rules";
 export const MERCHANT_VERIFICATION_FILE_BINDING = { businessModule: "multimodal", businessType: "merchant_verification", uploadScene: "merchant_verification_evidence" } as const;
 export function createMerchantVerificationFiles<Native>(input: {
   transaction(native: Native): Pick<FileActivationTransaction, "fileAsset">;
-  authority: FileStorageAuthority<FileStorageOwner, Native>;
+  authority: FileStorageAuthority<FileStorageOwner & { merchantRecordId?: string }, Native>;
   /** 公共文件拥有者在相同 Native 持有原行版本至提交；仅发送前/保存前再比一次不满足此约定。 */
   holdIn(context: MerchantVerificationManagementContext<Native>, asset: StoredFileAsset): Promise<void>;
 }): MerchantVerificationFileSource<Native> {
   if (requestFingerprint(input.authority.binding) !== requestFingerprint(MERCHANT_VERIFICATION_FILE_BINDING)) throw new Error("商户证据须登记固定公共文件场景");
-  return { async inspectIn(context, enterpriseId, raw) {
+  return { async inspectIn(context, enterpriseId, raw, merchantRecordId) {
     await assertMerchantEnterprise(context, enterpriseId, "payment-integrations:read");
     const files = MerchantEvidenceReferences.parse(raw), result: MerchantEvidenceProof[] = [], tx = input.transaction(context.native);
     const authorityKey = input.authority.authorityKey(context.tenantId);
@@ -23,7 +23,8 @@ export function createMerchantVerificationFiles<Native>(input: {
         || asset.businessModule !== MERCHANT_VERIFICATION_FILE_BINDING.businessModule || asset.businessType !== MERCHANT_VERIFICATION_FILE_BINDING.businessType
         || asset.uploadScene !== MERCHANT_VERIFICATION_FILE_BINDING.uploadScene) return merchantFail("denied", "证据未完成真实归档或不属于本企业商户资料");
       await input.authority.assertAsset({ tenantId: context.tenantId, asset, operation: "receipt", owner: { businessType: asset.businessType,
-        businessId: enterpriseId, uploadScene: asset.uploadScene, actorUserId: context.access.userId } }, context.native);
+        businessId: enterpriseId, uploadScene: asset.uploadScene,
+        ...(merchantRecordId ? { merchantRecordId } : { actorUserId: context.access.userId }) } }, context.native);
       await input.holdIn(context, asset);
       const hash = frozenFileContentHash(asset);
       if (!hash) return merchantFail("state_conflict", "原证据缺少公共文件冻结内容摘要");

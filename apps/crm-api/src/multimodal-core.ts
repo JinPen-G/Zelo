@@ -29,6 +29,7 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
     bind(context) {
       if (!context.deploymentForTransaction) throw new Error("多式联运缺少原事务内的当前部署准入");
       const host = adapter.composeMultimodalPlatformHost<Tx>({ ...context, serviceIdentityHttp,
+        ...(context.integrations ? { files: adapter.createMultimodalFileHost<Tx>(context.database, () => context.integrations!.service) } : {}),
         deploymentForTransaction: context.deploymentForTransaction,
         ...(handoff ? { communications: { manifest: fixed.manifest, handoff } } : {}),
         users: { findUserById(id, tx) {

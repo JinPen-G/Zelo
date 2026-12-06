@@ -16,12 +16,14 @@ import { MultimodalHttpModule } from "@rental-os/multimodal-core/nest";
 import { createMultimodalOpenApi, createMultimodalServiceOpenApi } from "@rental-os/multimodal-core";
 import { composeMultimodalApplication } from "./assembly";
 import { MultimodalApplicationLifecycle } from "./lifecycle";
+import { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 export function multimodalApplicationModule(input: CoreDeploymentLock) {
   const lock = CoreDeploymentLockSchema.parse(input), token = Symbol("multimodal.host");
   type Assembly = ReturnType<typeof composeMultimodalApplication>;
   @Module({ imports: [PlatformDatabaseModule], providers: [{ provide: token, inject: [PlatformDatabaseClient, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, modules: ModuleRef) => composeMultimodalApplication(database, lock,
-      () => modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false })) }], exports: [token] })
+      () => modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }),
+      () => modules.get(TenantIntegrationService, { strict: false })) }], exports: [token] })
   class Dependencies {}
   const core = CoreHostModule.register({ imports: [Dependencies], inject: [token], useFactory: (value: Assembly) => value.application,
     permissions: { inject: [token, PlatformDatabaseClient], useFactory: (_value: Assembly, database: PlatformDatabaseClient) =>

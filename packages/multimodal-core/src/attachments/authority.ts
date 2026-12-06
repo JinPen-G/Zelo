@@ -20,7 +20,7 @@ export function createAttachmentAuthority<Native>(scene: Exclude<AttachmentScene
         currentAttachmentActor(context);
         if (context.tenantId !== tenantId || native !== undefined && context.native !== native || !owner?.actorUserId || owner.actorUserId !== context.access.userId) return attachmentDenied("上传须由原会话绑定原上传人");
         await domain.authorizeTargetIn(context, target, true);
-      });
+      }, true);
     },
     async assertAsset({ tenantId, asset, operation, owner }, native) {
       if (attachmentTarget(asset).scene !== scene || asset.tenantId !== tenantId) return attachmentDenied();

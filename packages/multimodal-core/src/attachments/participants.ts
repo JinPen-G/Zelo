@@ -4,9 +4,8 @@ import { createAttachmentAuthority } from "./authority";
 import { createFinanceAttachmentSources, type FinanceAttachmentDependencies } from "./finance";
 import { createMerchantAttachmentParticipants } from "./merchant";
 import { createPortalAttachmentSources, type PortalAttachmentDependencies } from "./portal";
-import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles } from "./ports";
+import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner } from "./ports";
 import { MERCHANT_VERIFICATION_FILE_BINDING } from "../integrations/merchant-verification/files";
-import type { FileStorageOwner } from "@rental-os/platform-server/files";
 import { attachmentDenied, attachmentUnavailable, currentAttachmentActor } from "./shared";
 import { createAttachmentLedgerAuthority } from "./ledger";
 export function createMultimodalAttachmentParticipants<Native>(input: {
@@ -26,13 +25,13 @@ export function createMultimodalAttachmentParticipants<Native>(input: {
     /** 供原MerchantVerificationService.downloads使用；先核原资料引用，授权同事不冒充上传人。 */
     merchantDownloads(value: AttachmentFileApplication) {
       const app = application(value);
-      return { async downloadUrl(tenantId: string, fileId: string, owner?: FileStorageOwner) {
+      return { async downloadUrl(tenantId: string, fileId: string, owner?: AttachmentOwner) {
         const command = await input.contexts.withActor(undefined, false, async context => {
           currentAttachmentActor(context);
           if (context.tenantId !== tenantId || owner?.businessType !== MERCHANT_VERIFICATION_FILE_BINDING.businessType
             || owner.uploadScene !== MERCHANT_VERIFICATION_FILE_BINDING.uploadScene || !owner.businessId
             || owner.actorUserId && owner.actorUserId !== context.access.userId) return attachmentDenied();
-          const merchantRecordId = context.selection?.merchantRecordId;
+          const merchantRecordId = owner?.merchantRecordId;
           if (!merchantRecordId) return attachmentUnavailable("原商户下载调用的准确核验资料 selection.merchantRecordId");
           return { target: { scene: "merchant" as const, id: owner.businessId }, fileId, selection: { merchantRecordId } };
         });

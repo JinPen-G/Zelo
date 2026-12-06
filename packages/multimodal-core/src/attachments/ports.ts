@@ -23,7 +23,7 @@ export interface AttachmentContext<Native> {
 export interface AttachmentPortalContext<Native> { native: Native; read: PortalReadContext }
 export interface AttachmentContexts<Native> {
   authorityKey(tenantId: string): string;
-  withActor<T>(native: Native | undefined, write: boolean, work: (context: AttachmentContext<Native>) => Promise<T>): Promise<T>;
+  withActor<T>(native: Native | undefined, write: boolean, work: (context: AttachmentContext<Native>) => Promise<T>, startsNewBusiness?: boolean): Promise<T>;
 }
 export interface AttachmentFiles<Native> {
   transaction(native: Native): Pick<FileActivationTransaction, "fileAsset">;

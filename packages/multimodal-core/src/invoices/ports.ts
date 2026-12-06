@@ -4,6 +4,11 @@ import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredRe
 import type { SettlementRepository, SettlementSources } from "../settlements/ports";
 import type { SettlementReadScope } from "../settlements/list-scope/contracts";
 import type { InvoiceAllocation, InvoiceBasis, InvoiceBook, InvoiceCorrection, InvoiceDocument, InvoiceEvent, InvoiceMatch, InvoiceObservation, InvoicePermission, InvoiceQuery, InvoiceRequest, InvoiceResult, InvoiceTranscription, VerifiedInvoiceBasis } from "./contracts";
+/** 仅由原领域已核申请、账簿及费用产生；写入引用须持有文件版本至原事务提交。 */
+export interface InvoiceAttachmentUse {
+  write: boolean;
+  targets: readonly { scene: "invoice_business" | "invoice_request" | "invoice_book"; id: string }[];
+}
 export interface InvoiceRepository {
   verifiedBases(enterpriseId: string, chargeId: string): Promise<VerifiedInvoiceBasis[]>;
   appendVerifiedBasis(value: VerifiedInvoiceBasis): Promise<void>;
@@ -63,7 +68,7 @@ export interface InvoiceSources {
   business: SettlementSources["business"];
   customerBusiness: SettlementSources["customerBusiness"];
   basis(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, chargeId: string): Promise<InvoiceBasis | undefined>;
-  attachment(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, attachmentId: string): Promise<{ attachmentId: string; fileName: string; sha256: string } | undefined>;
+  attachment(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, attachmentId: string, use?: InvoiceAttachmentUse): Promise<{ attachmentId: string; fileName: string; sha256: string } | undefined>;
   downloadReceipt(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, reference: string): Promise<{
     tenantId: string; enterpriseId: string; userId: string; attachmentId: string; reference: string; completedAt: string; status: "completed"
   } | undefined>;

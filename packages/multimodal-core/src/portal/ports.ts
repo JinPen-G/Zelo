@@ -36,10 +36,12 @@ export interface PortalPublicationEvent {
   categoryId: string | null; audience: PortalAudience | { kind: "applicant"; userId: string };
   previousPublishedRevision: number | null; effectiveAt: string; occurredAt: string;
 }
+export type PortalFileUse = { scene: "portal_content" | "portal_cooperation" | "portal_application"; id: string };
+export type PortalFilePurpose = "draft" | "review" | "publish" | "cooperation";
 export interface PortalSources {
   /** 原文件服务在同一业务权限下核当前绑定/版本/公开许可。它不能把私有文件地址当获权结果。 */
   files?: {
-    assertIn(context: PortalContext, media: readonly PortalMedia[], purpose: "draft" | "publish" | "cooperation", audience?: PortalAudience): Promise<void>;
+    assertIn(context: PortalContext, media: readonly PortalMedia[], purpose: PortalFilePurpose, audience?: PortalAudience, use?: PortalFileUse): Promise<void>;
     readIn(context: PortalReadContext, content: PortalContent, media: PortalMedia): Promise<{ status: "available"; path: string } | { status: "unavailable" }>;
   };
   targets?: { assertIn(context: PortalContext, targetId: string, purpose: "download" | "external_link"): Promise<void>;

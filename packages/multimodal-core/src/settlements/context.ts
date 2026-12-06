@@ -50,7 +50,7 @@ export class SettlementContextRunner {
       }
       if (!["active", "suspended"].includes(context.enterprise.state)) settlementConflict("企业尚未开通，不能确认实际账务");
       const receipt = SettlementReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, settlement: await work(context) });
-      if (receipt.settlement.kind === "closeout") await this.assertCloseout(context, receipt.settlement.value);
+      if (receipt.settlement.kind === "closeout") await this.assertCloseout(context, receipt.settlement.value, true);
       await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
     });
   }
@@ -63,7 +63,7 @@ export class SettlementContextRunner {
     return { id: previous?.id ?? randomUUID(), tenantId: context.access.tenantId, enterpriseId: context.enterprise.id, revision: (previous?.revision ?? 0) + 1,
       createdBy: previous?.createdBy ?? context.access.userId, createdAt: previous?.createdAt ?? now, updatedBy: context.access.userId, updatedAt: now };
   }
-  async assertCloseout(context: SettlementContext, value: Closeout) {
+  async assertCloseout(context: SettlementContext, value: Closeout, write = false) {
     const { store, access, enterprise } = context;
     const source = await this.sources.business?.(store, access, enterprise.id, value.business);
     if (value.tenantId !== access.tenantId || value.enterpriseId !== enterprise.id || !source || source.tenantId !== access.tenantId || source.enterpriseId !== enterprise.id
@@ -74,7 +74,7 @@ export class SettlementContextRunner {
         throw new MultimodalError("denied", "原结单费用越出当前业务范围");
     }
     for (const attachment of value.details?.attachments ?? []) {
-      const current = await this.sources.attachment?.(store, access, enterprise.id, attachment.attachmentId);
+      const current = await this.sources.attachment?.(store, access, enterprise.id, attachment.attachmentId, { business: value.business, write });
       if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== enterprise.id || current.attachmentId !== attachment.attachmentId || current.fileName !== attachment.fileName)
         throw new MultimodalError("denied", "当前身份不可读取原结单文件");
     }

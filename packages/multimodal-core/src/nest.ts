@@ -25,6 +25,7 @@ import { createHandoversHttpHandlers } from "./handovers/http";
 import { createStationsHttpHandlers } from "./handovers/station-http";
 import { createContainersHttpHandlers } from "./handovers/containers/http";
 import { invokeFinanceHttp } from "./finance-http";
+import { invokeAttachmentHttp } from "./attachments/http";
 import { createPortalHttpHandlers } from "./portal/http";
 import { createProfileHttpHandlers } from "./customer-profile/http";
 import { createPublishingHttpHandlers, createPublishingClientHttpHandlers } from "./communications/publishing/http";
@@ -1013,6 +1014,70 @@ export class MultimodalController {
   customerSubscriptionOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSubscriptionOperation(who, params)); }
   @Get(HTTP.customerSupportOperation.path) @Header("Cache-Control", "no-store")
   customerSupportOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportOperation(who, params)); }
+  @Post(HTTP.attachmentInvoiceCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceCreateUpload", body)); }
+  @Post(HTTP.attachmentInvoiceReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceReadUpload", body)); }
+  @Post(HTTP.attachmentInvoiceReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceReadUploadKey", body)); }
+  @Post(HTTP.attachmentInvoiceCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceCompleteUpload", body)); }
+  @Post(HTTP.attachmentInvoiceInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceInspect", body)); }
+  @Post(HTTP.attachmentInvoiceDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceDownload", body)); }
+  @Post(HTTP.attachmentCloseoutCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutCreateUpload", body)); }
+  @Post(HTTP.attachmentCloseoutReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutReadUpload", body)); }
+  @Post(HTTP.attachmentCloseoutReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutReadUploadKey", body)); }
+  @Post(HTTP.attachmentCloseoutCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutCompleteUpload", body)); }
+  @Post(HTTP.attachmentCloseoutInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutInspect", body)); }
+  @Post(HTTP.attachmentCloseoutDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutDownload", body)); }
+  @Post(HTTP.attachmentMerchantCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantCreateUpload", body)); }
+  @Post(HTTP.attachmentMerchantReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantReadUpload", body)); }
+  @Post(HTTP.attachmentMerchantReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantReadUploadKey", body)); }
+  @Post(HTTP.attachmentMerchantCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantCompleteUpload", body)); }
+  @Post(HTTP.attachmentMerchantInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantInspect", body)); }
+  @Post(HTTP.attachmentMerchantDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantDownload", body)); }
+  @Post(HTTP.attachmentPortalCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalCreateUpload", body)); }
+  @Post(HTTP.attachmentPortalReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalReadUpload", body)); }
+  @Post(HTTP.attachmentPortalReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalReadUploadKey", body)); }
+  @Post(HTTP.attachmentPortalCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalCompleteUpload", body)); }
+  @Post(HTTP.attachmentPortalInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalInspect", body)); }
+  @Post(HTTP.attachmentPortalDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalDownload", body)); }
+  @Post(HTTP.attachmentClientPortalCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalCreateUpload", body)); }
+  @Post(HTTP.attachmentClientPortalReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalReadUpload", body)); }
+  @Post(HTTP.attachmentClientPortalReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalReadUploadKey", body)); }
+  @Post(HTTP.attachmentClientPortalCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalCompleteUpload", body)); }
+  @Post(HTTP.attachmentClientPortalInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalInspect", body)); }
+  @Post(HTTP.attachmentClientPortalDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalDownload", body)); }
+  @Post(HTTP.attachmentClientInvoiceInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientInvoiceInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceInspect", body)); }
+  @Post(HTTP.attachmentClientInvoiceDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientInvoiceDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceDownload", body)); }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

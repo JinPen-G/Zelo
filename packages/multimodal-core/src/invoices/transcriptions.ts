@@ -4,6 +4,7 @@ import { Id, MultimodalError } from "../contracts";
 import { InvoiceBookSchema, InvoiceDocumentSchema, InvoiceObservationSchema, InvoiceTranscriptionSchema, ResolveInvoiceObservation } from "./contracts";
 import type { InvoiceContextRunner } from "./context";
 import { invoiceBookDocument } from "./documents";
+import { readInvoiceChargesIn } from "./read-authority";
 import { invoiceConflict, sameInvoiceAmounts, sumInvoiceAmounts, validateInvoiceAmounts } from "./ledger";
 export class InvoiceTranscriptionService {
   constructor(private readonly runner: InvoiceContextRunner) {}
@@ -36,12 +37,10 @@ export class InvoiceTranscriptionService {
       }))) invoiceConflict("红票原行关联改变时，须先核清原官方蓝红票据关系，不能静默转接");
       for (const line of fields.lines) validateInvoiceAmounts(line.amounts, line.tax, true);
       if (!sameInvoiceAmounts(sumInvoiceAmounts(fields.lines.map(line => line.amounts)), fields.amounts)) invoiceConflict("核实后的原票行及票面价税须完整守恒");
-      if (!this.runner.sources.attachment) invoiceConflict("公共文件ACL尚未接入");
-      for (const attachment of fields.attachments) {
-        const current = await this.runner.sources.attachment!(context.store, context.access, enterpriseId, attachment.attachmentId);
-        if (!current || current.attachmentId !== attachment.attachmentId || current.fileName !== attachment.fileName || current.sha256 !== attachment.sha256)
-          invoiceConflict("核实原票附件已不可读或内容不符");
-      }
+      const charges = await readInvoiceChargesIn(context, this.runner.sources, { ...fields, affectedChargeIds: [...new Set([...book.affectedChargeIds, ...fields.affectedChargeIds])] });
+      await this.runner.assertFiles(context, fields.attachments, { write: true,
+        targets: [{ scene: "invoice_book", id: book.id }, ...(book.requestId ? [{ scene: "invoice_request" as const, id: book.requestId }] : []),
+          ...charges.map(charge => ({ scene: "invoice_business" as const, id: charge.business.id }))] });
       const history = await repository.transcriptions(enterpriseId, book.id), version = history.reduce((max, value) => Math.max(max, value.version), 0) + 1;
       const document = InvoiceDocumentSchema.parse({ ...previous, registeredEnterpriseId: enterpriseId,
         registeredBy: book.originalDocument?.registeredBy ?? context.access.userId, registeredAt: book.originalDocument?.registeredAt ?? this.runner.clock().toISOString(),

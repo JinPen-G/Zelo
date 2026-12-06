@@ -28,7 +28,7 @@ export class InvoiceExternalImportService {
       if (access.userId !== principal.subjectId || access.tenantId !== principal.tenantId || access.principal?.subjectId !== principal.subjectId
         || access.principal.tenantId !== principal.tenantId || access.principal.audience !== "operator")
         throw new MultimodalError("denied", "原票据导入事务身份与当前请求不一致");
-      const context = await this.runner.context(store, access, enterpriseId); await this.runner.authorize(context, "invoices:register", true);
+      const context = await this.runner.context(store, access, enterpriseId); context.write = write; await this.runner.authorize(context, "invoices:register", true);
       return work(context);
     });
   }

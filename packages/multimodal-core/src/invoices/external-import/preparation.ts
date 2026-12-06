@@ -40,7 +40,6 @@ export async function prepareInvoiceRegistrationIn(context: InvoiceContext, runn
   if (moneyCents(parsed.amounts.net) + moneyCents(parsed.amounts.tax) !== moneyCents(parsed.amounts.gross)) differences.push("真实票面价税不平，需核原票记录");
   if (["net", "tax", "gross"].some(field => parsed.lines.reduce((sum, line) => sum + moneyCents(line.amounts[field as keyof typeof line.amounts]), 0n)
     !== moneyCents(parsed.amounts[field as keyof typeof parsed.amounts]))) differences.push("真实票据行合计与票面总额不一致，需核原票");
-  await runner.assertFiles(context, parsed.attachments);
   const fields = ExternalInvoiceFields.strip().parse(parsed), identityKey = invoiceImportIdentity(parsed);
   const fingerprint = hash({ identityNumber: fields.identityNumber, colour: fields.colour, header: { seller: fields.header.seller, buyer: fields.header.buyer,
     currency: fields.header.currency, invoiceType: fields.header.invoiceType, channel: fields.header.channel }, issuedAt: fields.issuedAt, lines: fields.lines, amounts: fields.amounts });
@@ -50,6 +49,10 @@ export async function prepareInvoiceRegistrationIn(context: InvoiceContext, runn
   // 租户首录文档仅用于查重，返回与附件检查始终使用本方已有原文。
   const hasOwnDocument = existingBook && (existingBook.originalDocument || existingBook.activeTranscriptionId || existing?.registeredEnterpriseId === enterpriseId);
   const currentDocument = hasOwnDocument ? await invoiceBookDocument(repository, existingBook) : existing;
+  await runner.assertFiles(context, parsed.attachments, { write: context.write === true,
+    targets: [...charges.map(charge => ({ scene: "invoice_business" as const, id: charge.business.id })),
+      ...(request ? [{ scene: "invoice_request" as const, id: request.id }] : []),
+      ...(existingBook ? [{ scene: "invoice_book" as const, id: existingBook.id }] : [])] });
   if (hasOwnDocument && currentDocument) await runner.assertFiles(context, [...existingBook.attachments, ...currentDocument.attachments]);
   if (existingBook) {
     if (existingBook.direction !== parsed.direction || existingBook.counterpartyId !== parsed.counterpartyId || existingBook.requestId !== parsed.requestId)

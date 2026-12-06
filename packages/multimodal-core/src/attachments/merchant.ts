@@ -24,6 +24,8 @@ export function createMerchantAttachmentParticipants<Native>(contexts: Attachmen
     if (!value || value.id !== recordId || value.tenantId !== context.tenantId || value.enterpriseId !== asset.businessId
       || !value.files.some(file => file.fileId === asset.id)) return attachmentDenied();
     assertMerchantRecord(value);
+    // 草稿中的客户端文件ID不能授予同事读取权；未核材料须出自原制单人或当前上传人。
+    if (!value.verification && asset.uploadedBy !== value.createdBy && asset.uploadedBy !== context.access.userId) return attachmentDenied("原草稿尚未证明该上传材料的归属");
     const frozen = value.verification?.files.find(file => file.fileId === asset.id), proof = frozenAttachmentProof(asset);
     if (value.verification && (!frozen || frozen.contentHash !== proof.sha256 || frozen.version !== proof.version || frozen.fileName !== proof.fileName
       || frozen.mimeType !== proof.mimeType || frozen.sizeBytes !== proof.sizeBytes)) return attachmentDenied("原核验记录与冻结文件不符");
@@ -39,7 +41,7 @@ export function createMerchantAttachmentParticipants<Native>(contexts: Attachmen
         currentAttachmentActor(context);
         if (context.tenantId !== input.tenantId || native !== undefined && context.native !== native
           || !input.owner?.actorUserId || input.owner.actorUserId !== context.access.userId) return attachmentDenied("上传须绑定当前真实人工身份");
-      });
+      }, true);
     },
     async assertAsset(input, native) {
       if (input.asset.storageProvider === "local_mock") return attachmentUnavailable("真实商户文件原收据");
