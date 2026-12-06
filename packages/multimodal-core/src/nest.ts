@@ -1,8 +1,9 @@
 /** 原全局Guard建立身份，本适配仅解析业务合同并调用同一服务；导入不启动或连接数据库。 */
-import { Body, Controller, Get, Header, HttpCode, HttpException, Inject, Module, Param, Post, Query,
+import { Body, Controller, Get, Header, HttpCode, HttpException, Inject, Module, Param, Post, Query, SetMetadata, StreamableFile,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { z } from "zod";
+import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
 import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
@@ -1090,6 +1091,16 @@ export class MultimodalController {
   attachmentClientInvoiceInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceInspect", body)); }
   @Post(HTTP.attachmentClientInvoiceDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
   attachmentClientInvoiceDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceDownload", body)); }
+  @Get(HTTP.portalClientMedia.path) @Header("Cache-Control", "private, no-store")
+  @Header("X-Content-Type-Options", "nosniff") @Header("Cross-Origin-Resource-Policy", "same-origin")
+  @SetMetadata(RAW_HTTP_RESPONSE, true)
+  portalClientMedia(@Param() params: unknown) {
+    return this.invoke(async who => {
+      const file = await this.service.readPortalMedia(who, params);
+      return new StreamableFile(file.content, { type: file.mimeType, length: file.sizeBytes,
+        disposition: `inline; filename*=UTF-8''${encodeURIComponent(file.fileName).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}` });
+    });
+  }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
     try { return await work(this.principal.current()); }
     catch (error) {

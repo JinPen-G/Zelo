@@ -8,6 +8,7 @@ import { attachmentDenied } from "./attachments/shared";
 import { PlatformOperationLogService, type PlatformOperationLogStorage } from "@rental-os/platform-server/operation-log";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
+import { createPortalMediaTransport } from "./attachments/media";
 
 type FileNative = MultimodalSqlTransaction & FileStorageApplicationTransaction & FileActiveVersionTransaction;
 export interface MultimodalFileHost {
@@ -45,7 +46,10 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
     if (!access.principal) return attachmentDenied("原领域文件缺少当前主体");
     return { native: multimodalNative(store), tenantId: access.tenantId, principal: access.principal, store, access, write };
   };
-  return service.connectAttachments({ contexts, files: { transaction,
+  let connected: ReturnType<MultimodalService["connectAttachments"]>;
+  const portal = createPortalMediaTransport({ contexts, host, publicContent: service.portal.publicContent,
+    currentMediaIn: (context, content, media) => connected.portal.currentMediaIn(context, content, media) });
+  connected = service.connectAttachments({ contexts, portalDelivery: portal.delivery, readPortalMedia: portal.read, files: { transaction,
       scanFilesIn: (native, tenantId, query, afterId) => new FileStorageRepository(transaction(native)).scanFiles(tenantId, query, afterId),
       holdActiveFileVersionIn: (native, tenantId, expected) => holdActiveFileVersionIn(transaction(native), tenantId, expected) },
     financeContextIn: (store, access, write) => domainContext(store as MultimodalRepository, access as MultimodalAccess, write),
@@ -56,4 +60,5 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
       runtimeConfig: host.runtimeConfig, assertEnabled: host.assertEnabled, recordAudit: host.recordAudit,
       isUniqueConflict: host.isUniqueConflict, allowSimulation: false, excludedUploadScene: undefined
     }, authorities) });
+  return connected;
 }

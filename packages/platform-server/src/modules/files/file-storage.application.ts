@@ -15,6 +15,7 @@ import { FileStorageCleanup, type FileCleanupParticipants, type FileCleanupBound
 import { assertOriginalFileUploadSnapshot, createOriginalFileUploadSession, completeOriginalFileUpload, type FileUploadCompletionSnapshot } from "./file-upload-workflow";
 import { activateOriginalFileUpload } from "./file-upload-activation";
 import { issueFileDownloadReference, type FileDownloadAudit } from "./file-download";
+import type { FileContentReadAudit } from "./file-content-reader";
 import type { FileStorageApplicationTransaction } from "./file-storage.application-store";
 import type { FileStorageAuthority, FileStorageBinding, FileUploadAuthorityContext, FileCompletionAuthorityContext } from "./file-storage-authority";
 
@@ -31,7 +32,7 @@ export interface FileStorageApplicationParticipants<Transaction extends FileStor
   allowSimulation: boolean;
   isUniqueConflict(error: unknown): boolean;
   excludedUploadScene: string | undefined;
-  recordAudit?(input: FileDownloadAudit | CleanupAudit): Promise<unknown>;
+  recordAudit?(input: FileDownloadAudit | FileContentReadAudit | CleanupAudit): Promise<unknown>;
 }
 
 const bindingKey = (binding: FileStorageBinding) => JSON.stringify([

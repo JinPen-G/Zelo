@@ -161,6 +161,12 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
         400: { description: "输入无效" }, 401: { description: "原会话无效" }, 403: { description: "授权不足" },
         404: { description: "对象不存在或不可见" }, 409: { description: "修订、状态或操作键冲突" },
         500: { description: "结果未知，核对原收据" } } };
+    if ("delivery" in route && route.delivery === "host_file_stream") {
+      (operation.responses as Record<string, unknown>)["200"] = { description: "当前授权的原冻结文件字节；private, no-store，不重定向对象地址", content: {
+        "application/octet-stream": { schema: { type: "string", format: "binary" } } } };
+      operation["x-core-delivery"] = "host_file_stream";
+      delete schemas[`${name}.Response`];
+    }
     if ("body" in route && route.body) { schemas[`${name}.Request`] = share(multimodalOpenApiSchema(route.body));
       operation.requestBody = { required: true, content: content(`${name}.Request`) }; }
     for (const kind of ["params", "query"] as const) {

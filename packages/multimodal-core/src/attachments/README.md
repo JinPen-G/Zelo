@@ -43,12 +43,12 @@
 
 财务的 businessId 为 `enterpriseId/id`；其余场景为原对象 ID。字符串只定位，不能授权。创建门户媒体须先保存空媒体稿取得 contentId，再上传并按完成回显修订。仅允许已核公共格式，门户呈现限 JPEG/PNG/GIF/WebP、MP4/WebM、PDF，不接受 HTML/SVG/脚本或任意 URL。
 
-## 尚未接通的传输边界
+## 受控媒体与未验传输边界
 
-门户文件必须每次请求重核当前发布/受众/完整 proof，经公共受控读取与成功审计后释放字节，响应 private/no-store，不重定向对象地址，也不复用旧请求事务。通用 downloadUrl 无法保证撤回后立即失效，所以 portal_content 的通用下载拒绝。当前未装配 `PortalAttachmentDelivery.referenceIn`，公开媒体保持 unavailable。
+门户文件必须每次请求重核当前发布/受众/完整 proof，经公共受控读取与成功审计后释放字节，响应 private/no-store，不重定向对象地址，也不复用旧请求事务。通用 downloadUrl 无法保证撤回后立即失效，所以 portal_content 的通用下载拒绝。[媒体装配](media.ts) 已为当前 client 登记 `PortalAttachmentDelivery.referenceIn`，沿[媒体 HTTP](media-http.ts)和原 Nest/Guard 读取当前发布版本的准确媒体。公共 `FileContentReader` 核对冻结摘要，在读取前后及成功审计后独立复权；匿名主体尚未装配，仍保持 unavailable。
 
 票据实际下载完成收据尚无真实生产者。`file.download-url.issue` 只证明签发，不证明完成交付；InvoiceSources.downloadReceipt 继续缺省，不能以客户端声明、HEAD 或签发时间补造完成事实。
 
-正式宿主HTTP、商户草稿/详情、门户稿件媒体字段及公共浏览器上传已装配；账票/结单页面、客户字段槽、门户受控传输和实际下载完成仍须逐链接入。
+正式宿主HTTP、商户草稿/详情、门户稿件媒体字段、公共浏览器上传及当前 client 媒体字节入口已装配；账票/结单页面、客户字段槽、匿名媒体和实际下载完成仍须逐链接入。当前媒体实现的源码检查与内存冒烟不代替真实 HTTP、对象存储和浏览器验收。
 
 必要源码检查复用 `scripts/check-selected-prisma-types.cjs`，入口为原 platform-host、nest、两个实际宿主和标准包；短 stdin 冒烟核同 Native 版本持有、准确对象、原号观察、客户受众及审核/发布权限。源码、类型和内存冒烟不代替真实 SQL 锁、HTTP、存储或实页验收。

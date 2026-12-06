@@ -5,7 +5,7 @@ import type { MultimodalAttachmentApplication } from "./attachments/application"
 import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner } from "./attachments/ports";
 import type { FinanceAttachmentDependencies } from "./attachments/finance";
 import type { PortalAttachmentDependencies } from "./attachments/portal";
-import type { FileStorageAuthority } from "@rental-os/platform-server/files";
+import type { FileStorageAuthority, FileContentReadResult } from "@rental-os/platform-server/files";
 import type { MultimodalSqlTransaction } from "./mysql";
 import { createCarrierManagement, type CarrierManagementHost } from "./carrier-management";
 import type { CarrierPermission } from "./integrations/carriers/contracts";
@@ -214,6 +214,11 @@ export interface MultimodalExecution {
 export class MultimodalService {
   private attachmentConnected = false;
   private attachmentApplication?: MultimodalAttachmentApplication<MultimodalSqlTransaction>;
+  private portalMediaReader?: (principal: CorePrincipal, input: unknown) => Promise<FileContentReadResult>;
+  readPortalMedia(principal: CorePrincipal, input: unknown) {
+    if (!this.portalMediaReader) throw new MultimodalError("state_conflict", "门户原文件字节读取尚未装配");
+    return this.portalMediaReader(principal, input);
+  }
   get attachments() { if (!this.attachmentApplication) throw new MultimodalError("state_conflict", "原文件宿主尚未装配"); return this.attachmentApplication; }
   private readonly financeSources: ReturnType<typeof createMultimodalFinanceSources>;
   private readonly carrierManagement?: ReturnType<typeof createCarrierManagement>;
@@ -340,6 +345,8 @@ export class MultimodalService {
     financeContextIn: FinanceAttachmentDependencies<MultimodalSqlTransaction>["contextIn"];
     portalContextIn: PortalAttachmentDependencies<MultimodalSqlTransaction>["contextIn"];
     portalReadContextIn: PortalAttachmentDependencies<MultimodalSqlTransaction>["readContextIn"];
+    portalDelivery?: PortalAttachmentDependencies<MultimodalSqlTransaction>["delivery"];
+    readPortalMedia?: (principal: CorePrincipal, input: unknown) => Promise<FileContentReadResult>;
     application(authorities: readonly FileStorageAuthority<AttachmentOwner, MultimodalSqlTransaction>[]): AttachmentFileApplication;
   }) {
     if (this.attachmentConnected) throw new MultimodalError("state_conflict", "原附件参加者不可重复登记");
@@ -348,7 +355,7 @@ export class MultimodalService {
       finance: { invoices: new InvoiceContextRunner(this.execution, visible, this.financeSources.invoices, this.clock),
         settlements: new SettlementContextRunner(this.execution, visible, this.financeSources.settlements, this.clock),
         business: this.financeSources.settlements.business!, customerBusiness: this.financeSources.settlements.customerBusiness!, contextIn: input.financeContextIn },
-      portal: { runtime: this.portal.runtime, publicContent: this.portal.publicContent, contextIn: input.portalContextIn, readContextIn: input.portalReadContextIn } });
+      portal: { runtime: this.portal.runtime, publicContent: this.portal.publicContent, contextIn: input.portalContextIn, readContextIn: input.portalReadContextIn, delivery: input.portalDelivery } });
     const original = input.application(participants.authorities);
     Object.assign(this.financeSources.invoices, participants.invoiceSources);
     Object.assign(this.financeSources.settlements, participants.settlementSources);
@@ -357,6 +364,7 @@ export class MultimodalService {
       this.paymentManagement.connectFiles(participants.merchantFiles, participants.merchantDownloads(original));
     this.attachmentConnected = true;
     this.attachmentApplication = participants.application(original);
+    this.portalMediaReader = input.readPortalMedia;
     return { ...participants, ordinary: this.attachmentApplication };
   }
   page(principal: CorePrincipal, input: unknown) {
