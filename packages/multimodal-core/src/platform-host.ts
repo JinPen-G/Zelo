@@ -5,7 +5,8 @@ import { connectMultimodalFileHost, type MultimodalFileHost } from "./attachment
 export { createMultimodalFileHost } from "./attachment-platform";
 import { platformOperationsAuthority } from "./operations-sources";
 import { CARRIER_PERMISSIONS } from "./integrations/carriers/contracts";
-import { createCarrierServiceIdentityParticipants } from "./carrier-management";
+import { createCarrierOutboundResultReader } from "./integrations/carrier-outbound-results/reader";
+import { createCarrierOutboundRetention } from "./integrations/carrier-outbound-retention";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contracts";
@@ -335,12 +336,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return user;
     } },
     transaction: native => native as Tx,
+    logistics: createCarrierOutboundResultReader<Tx>(),
     async assertServiceTransportIn() {
       if (!input.serviceIdentityHttp?.().registered("POST", "/integrations/services/multimodal/carrier.query/v1"))
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
   });
-  const carrierServiceIdentities = createCarrierServiceIdentityParticipants<Tx>(service.carriers, async (tx, tenantId) => {
+  const carrierServiceIdentities = service.carrierServiceIdentityParticipants<Tx>(async (tx, tenantId) => {
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });
     if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
@@ -400,6 +402,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return native ? run(native as Tx) : input.database.$transaction(run, { isolationLevel: "ReadCommitted" });
     }
   }, input.files) : undefined;
-  return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities, attachments,
+  return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities,
+    carrierResultRetention: createCarrierOutboundRetention<Tx>(), attachments,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };
 }

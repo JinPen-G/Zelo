@@ -18,7 +18,9 @@
 
 - [HTTP 合同](src/http.ts) → [Nest 适配](src/nest.ts) → [领域服务](src/service.ts) → [MySQL 仓储](src/mysql.ts)。输入、API 文档和原 Guard 登记来自同一合同。
 - [正式宿主适配](src/platform-host.ts)复用原 `PlatformPrincipalAuthority`、`PlatformCoreAccess`、Auth／ALS、权限及租户绑定。每次业务事务先核身份、租户授权、成员分配、部署准入、绑定和数据范围，再核企业关系；提交前复权。
-- [承运商服务接线](src/carrier-management.ts)在原Native中复用当前绑定、租户锁及只读仓储，通过正式service-identities挂载`carrier.query` v1。三项合同/项目/原结果能力与[输入合同](src/integrations/carrier-sources/queries.ts)同源；连接启用须验证宿主真实路由，原服务主体不转换为负责人会话。服务写入、完整历史增量及厂商适配另按原领域参加者接入。
+- [承运商服务接线](src/carrier-management.ts)在原Native中复用当前绑定、租户锁及只读仓储，通过正式service-identities挂载`carrier.query` v1以及`carrier.logistics.original`／`carrier.logistics.outbound` v1。合同、项目和运输执行共用[原来源](src/integrations/carrier-logistics/README.md)，普通后台从连接详情进入运输查询、历史原号与双方结果核对；连接启用须验证宿主真实路由，原服务主体不转换为负责人会话。服务写入和厂商适配另按原领域参加者接入，技术ACK、作业成功或缺失结果均不表示业务已完成。
+- [子域声明](src/subdomains/contracts.ts)由[静态模块聚合](src/subdomains/registry.ts)贡献权限、OpenAPI和控制器；[普通HTTP聚合](src/subdomains/http.ts)只消费同源路由，不向浏览器引入Nest、服务工厂或仓储。[服务工厂聚合](src/subdomains/services.ts)独立于接口声明，复用同一领域实例，避免原仓储回读服务时产生初始化循环。[后台贡献](admin/subdomains.ts)只加载浏览器入口，不导入服务端或第二套Shell。原有子域继续沿原入口，新增模块逐域采用此接点。
+- [承运客服桥接](src/integrations/carrier-communications.ts)把真实受托范围和历史差异关闭依据装到普通MM20及差异受理的同一来源，工单、事件和收据仍由原MM20提交。差异核齐不能代替受托方原争议、退款及未结申请；缺其完整财务来源时保持未完成。[原出站结果读取](src/integrations/carrier-outbound-results/reader.ts)只查已存请求和双方观察；[原automation保留参加者](src/integrations/carrier-outbound-retention.ts)保护其引用的事件与执行，查询失败不能判为可删除，不启动清理器或生产替身。
 - [主体目录](src/directory.ts)沿[目录合同](src/directory-contracts.ts)和[目录仓储](src/directory-mysql.ts)办理客户、承运商、资格、账户与客户成员，显式[目录路由](src/directory-http.ts)消费同一服务。
 - [运输资源](src/transport-resources/README.md)维护公共节点／参考线路与企业服务、资源、班期的原版本；[计费服务](src/billing/service.ts)维护收费项、税务、规则发布快照及确定性试算。两者由原[服务入口](src/service.ts)装配到同一[MySQL事务](src/mysql.ts)，运输服务对计费规则的引用也从该事务读取，不另建业务账或执行器。
 - [后台贡献](admin/index.tsx)通过 `@rental-os/platform-admin/core` 使用原页面、列表、表单、请求及未保存保护；主题、登录、路由和 QueryClient 由底座管理。
@@ -72,7 +74,7 @@
 
 ## 数据和标准包
 
-完整迁移链以[清单](src/manifest.ts)为准，现已登记至032：013结算、014票据、015报告、016交接场站、017人工核实开票依据、018箱货轨迹、019客户资料、020门户、021通知发布、022逐合同付款、023客服答复草稿、024客服待接手查询索引、025运营治理草稿及026～029项目、共同计划、运单和跨合同交接。[030检查约束兼容](migrations/030-canonical-checks.sql)保留原NULL和拒绝语义；[031商户与支付管理](migrations/031-payment-merchant-management.sql)追加商户归属、绑定、人工核验、已验入站证据和原收据列，[032承运商连接](migrations/032-carrier-connections.sql)追加连接、版本、映射、交换引用和唯一操作投影，数据版本为`0.1.31`，不改前序迁移。登记、类型检查及结构解析不执行SQL。仅有旧迁移的环境须完成原账、备份和正式升级后才能准入新版本。
+完整迁移链以[清单](src/manifest.ts)为准，现已登记至033：013结算、014票据、015报告、016交接场站、017人工核实开票依据、018箱货轨迹、019客户资料、020门户、021通知发布、022逐合同付款、023客服答复草稿、024客服待接手查询索引、025运营治理草稿及026～029项目、共同计划、运单和跨合同交接。[030检查约束兼容](migrations/030-canonical-checks.sql)保留原NULL和拒绝语义；[031商户与支付管理](migrations/031-payment-merchant-management.sql)追加商户归属、绑定、人工核验、已验入站证据和原收据列，[032承运商连接](migrations/032-carrier-connections.sql)追加连接、版本、映射、交换引用和唯一操作投影。[033原出站请求与结果](migrations/033-carrier-outbound-results.sql)只增加四张独立表，不扩原操作宽表或重写旧CHECK，JSON由同源领域合同在读写边界校验。当前数据版本为`0.1.32`，不改001～032；登记、类型检查及结构解析不执行SQL。仅有旧迁移的环境须完成原账、备份和正式升级后才能准入新版本。
 
 [初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)、[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)、[安全维护迁移](migrations/007-resource-safety.sql)及[消息客服迁移](migrations/008-communications.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。008追加客服当前／版本／记录、订阅和收件关系五表及唯一操作结果列，保留007公共安全结果约束。006将运输表的租户标识对齐公共191位不透明ID；前序SQL原文不改。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费、安全、客服、收件关系和原操作历史同样参与移除阻断。
 

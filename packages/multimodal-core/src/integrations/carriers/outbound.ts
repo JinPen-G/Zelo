@@ -32,12 +32,16 @@ export interface CarrierOutboundContext {
   connection: CarrierConnection; message: CarrierOutboundMessage;
   executionId: string; actionKey: string; approval: { state: "ready" | "waiting"; reference: string | null };
 }
+export type CarrierOutboundObservation = { purpose: "execute" | "read_original_result" };
 export interface CarrierOutboundAuthority<Native extends AutomationTransaction> {
   withCurrentAuthority: CoreAutomationActionParticipant<Native>["withCurrentAuthority"];
   /** 来源、范围、字段、企业关系、原批准及原派发围栏逐次核验；原事件事务已提交才允许execute。 */
   loadIn(native: Native, invocation: AutomationActionInvocation, purpose: "prepare" | "execute" | "read_original_result"): Promise<CarrierOutboundContext>;
+  /** 原prepare事务提交前固定已核命令/事件；派发后的prepare只能校验既有请求，不能补造发送前依据。 */
+  recordPreparedIn?(native: Native, context: CarrierOutboundContext, invocation: AutomationActionInvocation,
+    prepared: { preparationHash: string; approvalReference: string | null }): Promise<void>;
   /** 回执参加原领域服务及原operations，外部已付/已签收不能直接覆盖本地状态。 */
-  applyResultIn(native: Native, context: CarrierOutboundContext, invocation: AutomationActionInvocation, result: CarrierRemoteResult): Promise<CarrierBusinessOutcome>;
+  applyResultIn(native: Native, context: CarrierOutboundContext, invocation: AutomationActionInvocation, result: CarrierRemoteResult, observation: CarrierOutboundObservation): Promise<CarrierBusinessOutcome>;
 }
 function identity(message: CarrierOutboundMessage) {
   if (message.kind === "command") { const value = CarrierCommand.parse(message.value);
@@ -79,12 +83,12 @@ export function createCarrierAutomationParticipant<Native extends AutomationTran
     const policy: CarrierVendorPolicy = { tenantId: connection.tenantId, enterpriseId: connection.enterpriseId, target: connection.target, credentialReference: connection.credentialReference, timeoutSeconds: connection.timeoutSeconds, perMinute: connection.perMinute };
     return { adapter, policy, operationId: message.operationId, hash: requestFingerprint({ message: context.message, connection, executionId: context.executionId, actionKey: context.actionKey, approval: context.approval }) };
   };
-  const outcome = async (native: Native, context: CarrierOutboundContext, invocation: AutomationActionInvocation, raw: unknown): Promise<AutomationActionOutcome> => {
+  const outcome = async (native: Native, context: CarrierOutboundContext, invocation: AutomationActionInvocation, raw: unknown, purpose: CarrierOutboundObservation["purpose"]): Promise<AutomationActionOutcome> => {
     const result = CarrierRemoteResult.parse(raw), operationId = identity(context.message).operationId;
     if (result.operationId !== operationId || result.business && result.business.originalOperationId !== operationId) fail("operation_conflict", "对方原收据与原操作不符");
     const reference = { type: "carrier-operation", id: operationId };
     // 技术ACK与业务受理仍须原结果核对；只有原领域参加者能核定本平台最终业务结果。
-    const business = CarrierBusinessOutcome.parse(await options.authority.applyResultIn(native, context, invocation, result));
+    const business = CarrierBusinessOutcome.parse(await options.authority.applyResultIn(native, context, invocation, result, { purpose }));
     if (business.originalOperationId !== operationId) fail("operation_conflict", "原领域返回了其他操作结果");
     if (business.state === "completed" && result.technical === "received" && result.evidenceReference && result.business?.state === "completed") return { state: "succeeded", reference };
     if (business.state === "rejected" && result.technical === "received" && result.evidenceReference && result.business?.state === "rejected") return { state: "failed", reference, code: business.code ?? "carrier-business-rejected" };
@@ -96,18 +100,21 @@ export function createCarrierAutomationParticipant<Native extends AutomationTran
       const context = await options.authority.loadIn(native, invocation, "prepare"), item = inspect(context, invocation, false);
       if (!item) return { state: "rejected", code: "carrier-not-connected" };
       if (context.approval.state === "waiting") { if (!context.approval.reference) fail("state_conflict", "缺少原批准引用"); return { state: "waiting_approval", approvalReference: context.approval.reference!, code: "carrier-original-approval-required" }; }
-      return { state: "ready", preparationHash: item.hash, approvalReference: context.approval.reference };
+      const prepared = { preparationHash: item.hash, approvalReference: context.approval.reference };
+      await options.authority.recordPreparedIn?.(native, context, invocation, prepared);
+      return { state: "ready", ...prepared };
     },
     async execute(native, invocation, prepared) {
       const context = await options.authority.loadIn(native, invocation, "execute"), item = inspect(context, invocation, false);
       if (!item) return unavailable("原静态厂商适配");
       if (context.approval.state !== "ready" || item.hash !== prepared.preparationHash || context.approval.reference !== prepared.approvalReference) fail("state_conflict", "派发前原内容或批准已变化");
-      return outcome(native, context, invocation, await item.adapter.send(context.message, item.policy));
+      await options.authority.recordPreparedIn?.(native, context, invocation, { preparationHash: item.hash, approvalReference: context.approval.reference });
+      return outcome(native, context, invocation, await item.adapter.send(context.message, item.policy), "execute");
     },
     async readOriginalResult(native, invocation) {
       const context = await options.authority.loadIn(native, invocation, "read_original_result"), item = inspect(context, invocation, true);
       if (!item) return { state: "unknown", reference: { type: "carrier-operation", id: identity(context.message).operationId } };
-      return outcome(native, context, invocation, await item.adapter.readOriginal({ operationId: item.operationId, connection: { id: context.connection.id, version: context.connection.revision } }, item.policy));
+      return outcome(native, context, invocation, await item.adapter.readOriginal({ operationId: item.operationId, connection: { id: context.connection.id, version: context.connection.revision } }, item.policy), "read_original_result");
     }
   };
 }

@@ -2,6 +2,8 @@ import { AttachmentUploadReceipt, AttachmentUploadLookup } from "./attachments/h
 /** API说明与受控路由使用同一schema；信封沿原平台。 */
 import { coreOpenApiSchema, CoreOpenApiContributionSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { MULTIMODAL_HTTP, multimodalHttpRouteId } from "./http";
+import { MULTIMODAL_SUBDOMAIN_MODULES, multimodalSubdomainOpenApiSchema } from "./subdomains/registry";
+import { appendSubdomainServiceOpenApi } from "./subdomains/service-openapi";
 import { z } from "zod";
 import { CarrierReceipt, CarrierBusinessOutcome, CarrierDomainScope, CarrierQueryResult } from "./integrations/carriers/contracts";
 import { MULTIMODAL_CARRIERS_SERVICE_HTTP } from "./integrations/carriers/participants";
@@ -36,6 +38,8 @@ import { PreviewInvoiceImport } from "./invoices/external-import/contracts";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
 function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const subdomain = multimodalSubdomainOpenApiSchema(schema);
+  if (subdomain) return subdomain;
   if (schema === AttachmentUploadReceipt || schema === AttachmentUploadLookup) {
     const value = coreOpenApiSchema(AttachmentUploadReceipt.omit({ uploadHeaders: true }));
     (value.properties as Record<string, unknown>).uploadHeaders = { type: "object", additionalProperties: { type: "string" } };
@@ -209,5 +213,5 @@ export function createMultimodalServiceOpenApi<T extends { paths: Record<string,
       type: "object", required: ["data", "requestId"], properties: { data: response, requestId: { type: "string" } } } } } },
       400: { description: "输入不符合原合同" }, 401: { description: "原服务凭据无效" }, 403: { description: "当前Core、负责人、连接、对象或字段未获权" },
       409: { description: "映射或原版本已变化" }, 503: { description: "正式能力或权益未就绪" } } } };
-  return result;
+  return appendSubdomainServiceOpenApi(result, MULTIMODAL_SUBDOMAIN_MODULES);
 }

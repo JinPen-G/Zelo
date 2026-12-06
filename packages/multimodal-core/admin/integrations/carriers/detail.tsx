@@ -30,7 +30,14 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
     if (values.manual) return operation.execute(`${connectionPath(enterpriseId, id)}/adopt-manual`, CarrierAdoptManual.parse({ operationId: crypto.randomUUID(), expectedRevision: connection.revision, evidence: values.evidence, switchProof: values.switchProof }));
     return operation.execute(`${connectionPath(enterpriseId, id)}/${active ? "disable" : "enable"}`, CarrierConnectionAction.parse({ operationId: crypto.randomUUID(), expectedRevision: connection.revision, evidence: values.evidence }));
   } });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "企业连接", slot: "navigation", to: destination("carrier-enterprise", { enterpriseId }) }];
+  const readDisabled = !detail || query.isFetching || operation.busy || editor.busy || editor.dirty || operation.unknown || changed;
+  const actions: CoreAdminPageAction<Values>[] = [
+    { id: "back", kind: "navigate", label: "企业连接", slot: "navigation", to: destination("carrier-enterprise", { enterpriseId }) },
+    { id: "logistics", kind: "navigate", label: "运输执行", slot: "navigation", permissions: permit("carrier-integrations:read"), disabled: readDisabled,
+      to: destination("carrier-logistics", { enterpriseId, connectionId: id }) },
+    { id: "exchange-review", kind: "navigate", label: "差异核对", slot: "navigation", permissions: permit("carrier-integrations:read"), disabled: readDisabled,
+      to: destination("carrier-logistics-review", { enterpriseId, connectionId: id }) }
+  ];
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原办理", disabled: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else {
     actions.push({ id: "refresh", kind: "command", label: "读取当前连接", disabled: operation.busy || editor.busy || editor.dirty || !operation.ready,

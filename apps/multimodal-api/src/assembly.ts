@@ -47,7 +47,9 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   if (!multimodal.communications) throw new Error("客服与消息原事件参加者未装配");
   automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
     findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
-  }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound], eventRetention: [multimodal.communications.retention] });
+  }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound],
+    eventRetention: [multimodal.communications.retention, multimodal.carrierResultRetention.event],
+    executionRetention: [multimodal.carrierResultRetention.execution] });
   return { multimodal, automation,
     clientHttp: composePlatformClientCoreHttpAccess<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),
     application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };

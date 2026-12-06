@@ -1,0 +1,28 @@
+# 承运运输查询与原号核对页面
+
+[index.tsx](index.tsx) 导出 `carrierLogisticsPages()`、`CarrierLogisticsPanel` 和 `CarrierLogisticsReviewPanel`。中心将页面贡献并入原 `carrierPages`，由原父页面 `carriers` 管理导航与权限。
+
+| 页面 | 路径与入口 |
+| --- | --- |
+| `carrier-logistics` | `/carrier-integrations/enterprises/:enterpriseId/:connectionId/logistics`，实现见 [query.tsx](query.tsx) |
+| `carrier-logistics-review` | `/carrier-integrations/enterprises/:enterpriseId/:connectionId/logistics/review`，实现见 [review.tsx](review.tsx) |
+
+两个面板都接收 `{ enterpriseId, connectionId, anchor? }`，`anchor` 为原合同或真实委托的 `{ kind, id, revision }`。中心可在原连接详情注册导航动作，或由原业务页提供准确引用进入。HTTP 与领域装配见[服务端说明](../../../../src/integrations/carrier-logistics/README.md)。
+
+页面沿公共 CorePage、RecordDetailLayout、Form、QueryState、Table、SaveButton、ActionButton 与 useCoreForm。请求、查询键、原会话及权限来自宿主，原号恢复复用 [useMultimodalOriginalOperation](../../../transport-resources/operation.ts) 和 `/operations/:operationId`。
+
+[shared.tsx](shared.tsx) 提供真实合同／委托分页选择、窗口说明和获权事实表格。[query.tsx](query.tsx) 显示十种记录查询和历史窗口，保留原截止及游标；修改查询范围清除旧结果。[review.tsx](review.tsx) 显示原结果、交换历史、关闭核对依据及差异受理，保存失败保留输入，未知结果只查询已保存的原号。查询和受理权限由服务端再次复核。
+
+受理按钮须具备 `carrier-integrations:operate`、`support:create` 和 `support:read`，且服务端确认原业务来源可用。中心装配受托客服参加者后，真实有效委托可使用受托企业自身的原 MM20 来源；缺来源时显示当前范围暂不能受理。受理成功显示原客服工单。关闭依据分别显示原差异相符、仍有差异或待核，并保留原因；最终工单关闭仍由 MM20 核原争议／退款和其他门槛。
+
+[outbound.tsx](outbound.tsx) 的 `CarrierOutboundPanel` 嵌入核对页，独立使用公共 Form，接收 `{ enterpriseId, connectionId, revision, anchor? }`。沿 `outbound` 和 `outbound-original` 只读入口提供最多 31 日的原出站窗口、原截止／游标及按原出站号恢复。作业状态、技术接收、业务状态分列；缺原事件或超过扫描上限时显示窗口不完整，缺业务收据不会显示完成。保留原作业号、原操作号和缺证原因，只回读原结果。
+
+核对页和出站详情通过 `LogisticsBusinessResultView` 显示原业务受理／完成时间、拒绝规则码及原处理要求。出站的远端原结果、本地原结果和综合核对状态分开；unknown 仍只能查询原结果。缺时间或结果如实标缺失，不填当前时间，不把原处理要求变成自动重发按钮。
+
+当作业结果引用缺失而原出站结果已经持久，详情保留从准确 outbox／execution 绑定恢复的原操作号并注明来源，继续显示原作业的实际状态；不以补回原号宣称作业完成。
+
+事件出站已在发送前保存原请求但尚无结果时，同一详情仍显示准确原号及其准备来源。原准备不证明已经发送，技术与业务状态保持缺失；恢复入口只回读原号，不能触发厂商调用或新尝试。
+
+同一公共面板以 `mode: commands` 呈现原命令及结果，使用 `outbound-commands`／`outbound-command-original`。按原命令操作号恢复，不要求伪造出站事件号。已登记但无结果的原命令仍显示原号及实际作业状态，技术与业务结果保持缺失；界面明确已保存不代表已发送。当前合同／委托、历史服务身份和每个原结果对象继续由服务端核权。
+
+本目录为五个实现文件及本说明。类型检查与短冒烟入口见[服务端说明](../../../../src/integrations/carrier-logistics/README.md#文件与验证入口)，实际页面和宿主验收随中心装配核收。

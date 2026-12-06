@@ -1,10 +1,8 @@
 /** 原全局Guard建立身份，本适配仅解析业务合同并调用同一服务；导入不启动或连接数据库。 */
-import { Body, Controller, Get, Header, HttpCode, HttpException, Inject, Module, Param, Post, Query, SetMetadata, StreamableFile,
+import { Body, Controller, Get, Header, HttpCode, Inject, Module, Param, Post, Query, SetMetadata, StreamableFile,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { z } from "zod";
 import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
-import { MultimodalError } from "./contracts";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
 import { createCarrierHttpHandlers } from "./integrations/carriers/http";
@@ -30,8 +28,10 @@ import { invokeAttachmentHttp } from "./attachments/http";
 import { createPortalHttpHandlers } from "./portal/http";
 import { createProfileHttpHandlers } from "./customer-profile/http";
 import { createPublishingHttpHandlers, createPublishingClientHttpHandlers } from "./communications/publishing/http";
-export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
-const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
+import { MULTIMODAL_SUBDOMAIN_CONTROLLERS, MULTIMODAL_SUBDOMAIN_PROVIDERS } from "./subdomains/registry";
+import { MULTIMODAL_HTTP_APPLICATION as applicationToken, MULTIMODAL_HTTP_PRINCIPAL as principalToken,
+  MULTIMODAL_HTTP_SERVICE, invokeMultimodalHttp, type MultimodalHttpApplication } from "./subdomains/http-runtime";
+export type { MultimodalHttpApplication } from "./subdomains/http-runtime";
 @Controller("cores/multimodal")
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
@@ -1102,22 +1102,18 @@ export class MultimodalController {
     });
   }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
-    try { return await work(this.principal.current()); }
-    catch (error) {
-      if (error instanceof z.ZodError) throw new HttpException({ code: "input_invalid", message: "请核对业务资料、日期及必填项" }, 400);
-      if (error instanceof MultimodalError) throw new HttpException({ code: error.code, message: error.message },
-        error.code === "denied" ? 403 : error.code === "not_found" ? 404 : 409);
-      throw error;
-    }
+    return invokeMultimodalHttp(this.principal, work);
   }
 }
 @Module({})
 export class MultimodalHttpModule {
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<MultimodalHttpApplication>, "inject" | "useFactory">): DynamicModule {
-    return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController], providers: [
+    return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController, ...MULTIMODAL_SUBDOMAIN_CONTROLLERS], providers: [
       { provide: applicationToken, inject: options.inject ?? [], useFactory: options.useFactory },
       { provide: MultimodalService, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.service },
-      { provide: principalToken, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.httpPrincipals }
+      { provide: MULTIMODAL_HTTP_SERVICE, useExisting: MultimodalService },
+      { provide: principalToken, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.httpPrincipals },
+      ...MULTIMODAL_SUBDOMAIN_PROVIDERS
     ] };
   }
 }

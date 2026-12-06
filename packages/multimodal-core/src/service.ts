@@ -7,7 +7,10 @@ import type { FinanceAttachmentDependencies } from "./attachments/finance";
 import type { PortalAttachmentDependencies } from "./attachments/portal";
 import type { FileStorageAuthority, FileContentReadResult } from "@rental-os/platform-server/files";
 import type { MultimodalSqlTransaction } from "./mysql";
-import { createCarrierManagement, type CarrierManagementHost } from "./carrier-management";
+import type { CarrierManagementHost } from "./carrier-management";
+import type { CarrierSourceNative } from "./integrations/carrier-sources/ports";
+import { createCarrierCommunicationSources } from "./integrations/carrier-communications";
+import { createMultimodalSubdomainServices, type MultimodalSubdomainServices } from "./subdomains/services";
 import type { CarrierPermission } from "./integrations/carriers/contracts";
 import type { CarrierRepository, StoredCarrierReceipt } from "./integrations/carriers/ports";
 import type { PaymentIntegrationPermission } from "./integrations/payments/contracts";
@@ -221,9 +224,14 @@ export class MultimodalService {
   }
   get attachments() { if (!this.attachmentApplication) throw new MultimodalError("state_conflict", "原文件宿主尚未装配"); return this.attachmentApplication; }
   private readonly financeSources: ReturnType<typeof createMultimodalFinanceSources>;
-  private readonly carrierManagement?: ReturnType<typeof createCarrierManagement>;
+  private readonly carrierManagement: MultimodalSubdomainServices["carrierManagement"];
   get carriers() { if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运商身份来源未装配"); return this.carrierManagement.service; }
   get carrierChoices() { if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运商对象来源未装配"); return this.carrierManagement.choices; }
+  get carrierLogistics() { if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运物流来源未装配"); return this.carrierManagement.logistics; }
+  carrierServiceIdentityParticipants<Tx extends CarrierSourceNative & MultimodalSqlTransaction>(assertBoundIn: (native: Tx, tenantId: string) => Promise<void>) {
+    if (!this.carrierManagement) throw new MultimodalError("state_conflict", "原承运商服务身份来源未装配");
+    return this.carrierManagement.serviceIdentityParticipants<Tx>(assertBoundIn);
+  }
   private readonly paymentManagement?: ReturnType<typeof createPaymentManagement>;
   get paymentIntegrations() { if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原支付配置参加者尚未装配"); return this.paymentManagement.payments; }
   get merchantVerifications() { if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户核验参加者尚未装配"); return this.paymentManagement.merchants; }
@@ -249,7 +257,7 @@ export class MultimodalService {
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
   constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost) {
-    this.carrierManagement = carrierHost ? createCarrierManagement(execution, carrierHost, clock) : undefined;
+    this.carrierManagement = createMultimodalSubdomainServices({ execution, carrierHost, clock }).carrierManagement;
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -290,7 +298,7 @@ export class MultimodalService {
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
     const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans),
       waybillCommunications = createWaybillCommunicationSource(() => this.waybills), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
-    this.communications = new MultimodalCommunicationService(execution, { ...orderCommunications,
+    this.communications = new MultimodalCommunicationService(execution, createCarrierCommunicationSources(this.carrierManagement, { ...orderCommunications,
       governance: governance.governance,
       closure: createSupportClosureSource(orderCommunications.business!),
       publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
@@ -300,7 +308,7 @@ export class MultimodalService {
         : ["handover", "quality", "task"].includes(event.object.objectType) ? handoverCommunications(context, event)
         : ["waybill", "booking"].includes(event.object.objectType) ? waybillCommunications(context, event)
         : ["plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
-      ...communicationSources }, clock);
+      ...communicationSources }, carrierHost), clock);
     this.operationsCases = new OperationsCaseService(execution, createGovernanceIntakeSources({ operations: operationsSources, authorities: governance.authorities,
       communication: this.communications, producer: this.communications, clock }), clock);
     this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(), clock);

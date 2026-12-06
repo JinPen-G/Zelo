@@ -131,7 +131,9 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
     principals: source.principals, cores: multimodal?.communications && multimodalSetup ? multimodalSetup.combineAutomation(connection.cores, multimodal.communications.cores) : connection.cores,
     diagnostics: input.diagnostics, outbound: [...input.outbound ?? [], ...multimodal?.communications ? [multimodal.communications.outbound] : []],
-    executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? [], ...multimodal?.communications ? [multimodal.communications.retention] : []] });
+    executionRetention: [retention.execution, ...multimodal ? [multimodal.carrierResultRetention.execution] : []],
+    eventRetention: [retention.event, ...input.eventRetention ?? [], ...multimodal?.communications ? [multimodal.communications.retention] : [],
+      ...multimodal ? [multimodal.carrierResultRetention.event] : []] });
   collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
     automation, cores: connection.collaboration });
   // 默认worker关闭，用户沿原受权advance推进；不建立第二计时器或后台管理员。
