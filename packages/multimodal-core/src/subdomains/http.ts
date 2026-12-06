@@ -3,6 +3,7 @@ import { MULTIMODAL_CARRIER_LOGISTICS_HTTP } from "../integrations/carrier-logis
 import { MULTIMODAL_REFUND_APPLICATION_HTTP } from "../settlements/refund-applications/module-http";
 import { INVOICE_RED_CORRECTION_TASK_HTTP } from "../invoices/red-correction-tasks/http";
 import { MULTIMODAL_PREPAID_BALANCE_HTTP } from "../settlements/prepaid-balances/module-http";
+import { MULTIMODAL_PUBLISHING_READ_HTTP } from "../communications/publishing/module-http";
 
 const carrierLogisticsHttp = {
   id: "carrier-logistics", http: MULTIMODAL_CARRIER_LOGISTICS_HTTP
@@ -10,6 +11,10 @@ const carrierLogisticsHttp = {
 const refundApplicationHttp = { id: "finance-refund-applications", http: MULTIMODAL_REFUND_APPLICATION_HTTP } as const;
 const invoiceRedCorrectionHttp = { id: "finance-invoice-red-correction-tasks", http: INVOICE_RED_CORRECTION_TASK_HTTP } as const;
 const prepaidBalanceHttp = { id: "finance-prepaid-balances", http: MULTIMODAL_PREPAID_BALANCE_HTTP } as const;
-export const MULTIMODAL_SUBDOMAIN_HTTP_MODULES = [carrierLogisticsHttp, refundApplicationHttp, invoiceRedCorrectionHttp, prepaidBalanceHttp] as const;
-export const MULTIMODAL_SUBDOMAIN_HTTP: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP & typeof MULTIMODAL_REFUND_APPLICATION_HTTP & typeof INVOICE_RED_CORRECTION_TASK_HTTP & typeof MULTIMODAL_PREPAID_BALANCE_HTTP = Object.assign({},
+const publishingReadHttp = { id: "communications-publishing-reads", http: MULTIMODAL_PUBLISHING_READ_HTTP } as const;
+export const MULTIMODAL_SUBDOMAIN_HTTP_MODULES: readonly [
+  typeof carrierLogisticsHttp, typeof refundApplicationHttp, typeof invoiceRedCorrectionHttp,
+  typeof prepaidBalanceHttp, typeof publishingReadHttp
+] = [carrierLogisticsHttp, refundApplicationHttp, invoiceRedCorrectionHttp, prepaidBalanceHttp, publishingReadHttp];
+export const MULTIMODAL_SUBDOMAIN_HTTP: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP & typeof MULTIMODAL_REFUND_APPLICATION_HTTP & typeof INVOICE_RED_CORRECTION_TASK_HTTP & typeof MULTIMODAL_PREPAID_BALANCE_HTTP & typeof MULTIMODAL_PUBLISHING_READ_HTTP = Object.assign({},
   ...MULTIMODAL_SUBDOMAIN_HTTP_MODULES.map(module => module.http));

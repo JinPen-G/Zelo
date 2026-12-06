@@ -5,8 +5,12 @@ import { carrierLogisticsModule } from "../integrations/carrier-logistics/module
 import { refundApplicationModule } from "../settlements/refund-applications/module";
 import { invoiceRedCorrectionModule } from "../invoices/red-correction-tasks/module";
 import { prepaidBalanceModule } from "../settlements/prepaid-balances/module";
+import { publishingReadModule } from "../communications/publishing/module";
 
-export const MULTIMODAL_SUBDOMAIN_MODULES = [carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule] as const;
+export const MULTIMODAL_SUBDOMAIN_MODULES: readonly [
+  typeof carrierLogisticsModule, typeof refundApplicationModule, typeof invoiceRedCorrectionModule,
+  typeof prepaidBalanceModule, typeof publishingReadModule
+] = [carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule, publishingReadModule];
 export { MULTIMODAL_SUBDOMAIN_HTTP } from "./http";
 export const MULTIMODAL_SUBDOMAIN_PERMISSIONS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.permissions);
 export const MULTIMODAL_SUBDOMAIN_CONTROLLERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap<Type<unknown>>(module => module.controllers);

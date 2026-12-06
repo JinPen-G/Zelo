@@ -6,3 +6,5 @@ export * from "./events";
 export * from "./http";
 export * from "./consumers";
 export * from "./portal";
+export * from "./approval";
+export * from "./notice-recipients";

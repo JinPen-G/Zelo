@@ -1,15 +1,20 @@
 /** 本人周期订阅沿原消息和MM13报告；确认后才由原作业参加者启用。 */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CoreList, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Button, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordFacts, Table } from "@rental-os/platform-admin/ui";
-import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionPage, ReportSubscriptionPreview } from "../../../src/communications/publishing/contracts";
-import { at, destination, options, periods, permit, PublishingFeedback, reportKinds, usePublishingNavigation, usePublishingOperation } from "./shared";
+import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
+  parseReportSubscriptionControlPage, parseReportSubscriptionCriteria, reportSubscriptionModeIssue } from "../../../src/communications/publishing/contracts";
+import { at, destination, options, periods, permit, PublishingFeedback, reportKinds, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
+import { ReportSubscriptionPlan } from "./plan";
+import { ReportSubscriptionOriginalReceipt, ReportSubscriptionPauseReceipt } from "./receipt";
+import { ReportSubscriptionDeliveries } from "./deliveries";
 const states = { draft: "待确认", active: "已启用", paused: "已暂停" };
 export function ReportSubscriptionsPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation(), key = [...queryKey, "report-subscriptions"];
   const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => ReportSubscriptionPage.parse(await request("/report-subscriptions", { signal })) });
-  return <CorePage actions={[{ id: "create", label: "订阅周期报告", kind: "navigate", permissions: permit("messages:manage"), emphasis: "primary", to: destination("report-subscription-create") }]}>
+  return <CorePage actions={[{ id: "create", label: "订阅周期报告", kind: "navigate", permissions: permit("messages:manage"), emphasis: "primary", to: destination("report-subscription-create") },
+    { id: "controls", label: "管理本人订阅", kind: "navigate", to: destination("report-subscription-controls") }]}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><ListSection title="本人订阅"><Table<ReportSubscription> dataSource={query.data?.rows} loading={query.isFetching} rowKey="id" pagination={{ pageSize: 20 }} columns={[
       { title: "报告", key: "report", render: (_, row) => <DataTableText primary={reportKinds[row.criteria.kind]} secondary={`${periods[row.criteria.period]} · 上一完整期间 · Asia/Shanghai`} /> },
       { title: "状态", dataIndex: "state", render: value => states[value as ReportSubscription["state"]] },
@@ -17,20 +22,84 @@ export function ReportSubscriptionsPage() {
     ]} /></ListSection></QueryState>
   </CorePage>;
 }
-type Values = { enterpriseId: string; kind: string; period: string; region?: string };
+export function ReportSubscriptionControlsPage() {
+  const { request, queryKey } = useCoreRequest(), { navigate } = usePublishingNavigation(), key = [...queryKey, "report-subscription-controls"];
+  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => parseReportSubscriptionControlPage(await request("/report-subscription-controls", { signal })) });
+  // 原仓储返回最多1000条完整本人设置；这里只分页该已核集合，不读取报告或拿一页行数冒充总数。
+  const data = !query.error && !query.isFetching && query.data ? { rows: query.data.rows.slice(offset, offset + limit), total: query.data.total } : undefined;
+  return <CorePage actions={[{ id: "reports", label: "获权报告订阅", kind: "navigate", to: destination("report-subscriptions") }]}>
+    <CoreList<ReportSubscriptionControl> query={{ ...query, data }} queryKey={[...key, offset, limit]} rowKey="id"
+      pagination={{ offset, limit, onChange: (nextOffset, nextLimit) => { setOffset(nextOffset); setLimit(nextLimit); } }} columns={[
+        { title: "报告设置", key: "report", render: (_, row) => <DataTableText primary={reportKinds[row.kind]} secondary={periods[row.period]} /> },
+        { title: "状态", dataIndex: "state", render: value => states[value as ReportSubscriptionControl["state"]] },
+        { title: "最近更新", dataIndex: "updatedAt", render: at },
+        { title: "操作", key: "action", render: (_, row) => <Button disabled={query.isFetching} onClick={() => navigate("report-subscription-control-detail", { recordId: row.id })}>管理订阅</Button> }
+      ]} />
+  </CorePage>;
+}
+export function ReportSubscriptionControlDetailPage() {
+  const { params, navigate } = usePublishingNavigation(), id = params.recordId, { request, queryKey } = useCoreRequest();
+  const [checkingOriginal, setCheckingOriginal] = useState(false);
+  const query = useQuery({ queryKey: [...queryKey, "report-subscription-control", id], queryFn: async ({ signal }) => {
+    const value = ReportSubscriptionControl.parse(await request(`/report-subscription-controls/${id}`, { signal }));
+    if (value.id !== id || value.audience !== "operator") throw new Error("本人订阅设置与当前对象或端不一致");
+    return value;
+  } });
+  const operation = usePublishingOperation(id, query.data?.enterpriseId), value = query.error ? undefined : query.data;
+  const refresh = async () => {
+    const result = await query.refetch({ throwOnError: true });
+    if (operation.ready && !operation.unknown && !operation.busy) operation.prepareNext();
+    return result;
+  };
+  const disabled = !value || query.isFetching || Boolean(query.error) || checkingOriginal || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
+  const actions: CoreAdminPageAction<unknown>[] = [
+    { id: "back", label: "返回本人订阅", kind: "navigate", slot: "navigation", to: destination("report-subscription-controls") },
+    { id: "refresh", label: "刷新", kind: "command", intent: "refresh", disabled: operation.busy || checkingOriginal, execute: refresh }
+  ];
+  if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", disabled: checkingOriginal, execute: operation.reconcile });
+  if (value) {
+    actions.push({ id: "details", label: "查看获权报告范围", kind: "navigate", disabled: operation.busy,
+      to: destination("report-subscription-detail", { recordId: id }) });
+    if (value.state === "active") actions.push({ id: "pause", label: "暂停本人订阅", kind: "command", permissions: permit("messages:manage"),
+      disabled: disabled || !value.hasRule, confirmation: "暂停后停止新增周期任务，原报告及消息仍保留。确认暂停本人这项订阅？",
+      execute: () => operation.execute(`/report-subscriptions/${id}/actions`, { expectedRevision: value.revision, previewHash: value.previewHash, action: "pause" }) });
+  }
+  return <RecordDetailLayout title="本人订阅设置" onBack={() => navigate("report-subscription-controls")} header={<CorePage actions={actions}>{null}</CorePage>}>
+    <PublishingFeedback operation={operation} />
+    <QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <RecordFacts items={[
+      { key: "enterprise", label: "原订阅企业", value: value.enterpriseId }, { key: "report", label: "报告设置", value: `${reportKinds[value.kind]} · ${periods[value.period]}` },
+      { key: "state", label: "订阅状态", value: states[value.state] }, { key: "updated", label: "最近更新", value: at(value.updatedAt) },
+      { key: "rule", label: "周期计划关联", value: value.hasRule ? "原订阅保留计划关联；实际运行状态须核对原作业" : "尚无周期计划关联" },
+      { key: "operation", label: "原订阅操作", value: value.operationId },
+      { key: "scope", label: "报告读取", value: "打开报告、调整或重新启用订阅，均按当前报告权限办理" }
+    ]} />}</QueryState>
+    {value?.state === "paused" && <ReportSubscriptionPauseReceipt control={value} disabled={query.isFetching || operation.busy} onBusyChange={setCheckingOriginal} />}
+  </RecordDetailLayout>;
+}
+type Values = { enterpriseId: string; kind: ReportSubscription["criteria"]["kind"]; period: ReportSubscription["criteria"]["period"];
+  mode?: ReportSubscription["criteria"]["filter"]["mode"]; region?: string };
 export function ReportSubscriptionEditorPage() {
   const { params } = usePublishingNavigation(), id = params.recordId, { request, queryKey } = useCoreRequest(), operation = usePublishingOperation(id), [form] = Form.useForm<Values>();
   const opened = useRef<ReportSubscription | undefined>(undefined);
-  const enterpriseId = Form.useWatch("enterpriseId", form);
+  const enterpriseId = Form.useWatch("enterpriseId", form), kind = Form.useWatch("kind", form), period = Form.useWatch("period", form), mode = Form.useWatch("mode", form);
+  const modeIssue = reportSubscriptionModeIssue(kind, mode);
   const query = useQuery({ queryKey: [...queryKey, "report-subscription", id], enabled: Boolean(id), queryFn: async ({ signal }) => ReportSubscriptionPreview.parse(await request(`/report-subscriptions/${id}`, { signal })) });
   const enterprises = useQuery({ queryKey: [...queryKey, "report-subscription-catalog"], queryFn: async ({ signal }) => ReportSubscriptionCatalog.parse(await request("/report-subscription-catalog", { signal })) });
-  useEffect(() => { const value = query.data?.subscription; if (value && !editor.dirty && !operation.busy && !operation.unknown) { opened.current = value; form.setFieldsValue({ ...value.criteria, region: value.criteria.filter.region }); } }, [query.data, form]);
+  useEffect(() => { const value = query.data?.subscription; if (value && !editor.dirty && !operation.busy && !operation.unknown) { opened.current = value;
+    form.setFieldsValue({ ...value.criteria, mode: value.criteria.filter.mode ?? (value.criteria.kind === "overview" ? undefined : value.criteria.kind), region: value.criteria.filter.region });
+  } }, [query.data, form]);
   const disabled = !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !enterprises.data || enterprises.isFetching || Boolean(enterprises.error)
     || Boolean(id && (!query.data || query.isFetching || query.error));
-  const editor = useCoreForm({ form, permissions: permit("messages:manage"), disabled, onSave: values => operation.execute("/report-subscription-drafts", {
-    subscriptionId: id, expectedRevision: opened.current?.revision ?? 0, enterpriseId: values.enterpriseId, kind: values.kind, period: values.period,
-    timeZone: "Asia/Shanghai", templateId: "multimodal.previous-period.v1", channel: "in_app", filter: { ...(opened.current?.criteria.filter ?? {}), ...(values.region?.trim() ? { region: values.region.trim() } : { region: undefined }) }
-  }) });
+  const editor = usePublishingDraftForm({ form, operation, permissions: permit("messages:manage"), disabled,
+    receiptBasis: values => ({ action: "report.saved", id, enterpriseId: values.enterpriseId, revision: (opened.current?.revision ?? 0) + 1 }),
+    onSave: values => {
+      const criteria = parseReportSubscriptionCriteria({ enterpriseId: values.enterpriseId, kind: values.kind, period: values.period,
+        timeZone: "Asia/Shanghai", templateId: "multimodal.previous-period.v1", channel: "in_app",
+        // 不覆盖表单中的冲突方式；旧客户/线路筛选保留，原操作号仍由execute一次分配。
+        filter: { ...(opened.current?.criteria.filter ?? {}), mode: values.mode ?? (values.kind === "overview" ? undefined : values.kind), region: values.region?.trim() || undefined } });
+      return operation.execute("/report-subscription-drafts", { subscriptionId: id, expectedRevision: opened.current?.revision ?? 0, ...criteria });
+    } });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", label: "返回订阅", kind: "navigate", slot: "navigation", to: destination("report-subscriptions") }];
   if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", execute: operation.reconcile });
   else if (operation.receipt) actions.push({ id: "result", label: "查看确认预览", kind: "navigate", to: destination("report-subscription-detail", { recordId: operation.receipt.communications.id }) });
@@ -39,35 +108,59 @@ export function ReportSubscriptionEditorPage() {
     <PublishingFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy || operation.busy} />
     <QueryState loading={enterprises.isPending || Boolean(id && query.isPending)} error={enterprises.error ?? query.error} onRetry={async () => { await enterprises.refetch({ throwOnError: true }); if (id) await query.refetch({ throwOnError: true }); }}>
       <FormSection title="本人报告范围"><Form.Item name="enterpriseId" label="获权企业" rules={[{ required: true }]}><Select disabled={Boolean(id)} options={(enterprises.data?.enterprises ?? []).map(row => ({ value: row.enterpriseId, label: row.label }))}
-        onChange={() => form.setFieldsValue({ kind: undefined })} /></Form.Item>
-        <Form.Item name="kind" label="报告类型" rules={[{ required: true }]}><Select options={(enterprises.data?.enterprises.find(row => row.enterpriseId === enterpriseId)?.kinds ?? []).map(kind => ({ value: kind, label: reportKinds[kind] }))} /></Form.Item>
+        onChange={() => form.setFieldsValue({ kind: undefined, mode: undefined })} /></Form.Item>
+        <Form.Item name="kind" label="报告类型" rules={[{ required: true }]}><Select options={(enterprises.data?.enterprises.find(row => row.enterpriseId === enterpriseId)?.kinds ?? []).map(kind => ({ value: kind, label: reportKinds[kind] }))}
+          onChange={value => { if (value !== "overview") form.setFieldsValue({ mode: value as Values["mode"] }); }} /></Form.Item>
         <Form.Item name="period" label="周期" rules={[{ required: true }]}><Select options={options(periods)} /></Form.Item>
+        <Form.Item name="mode" label="运输方式" dependencies={["kind"]} extra={kind === "overview" ? "留空表示全部方式。" : "按所选报告类型确定。"}
+          rules={[{ async validator(_, value) { const issue = reportSubscriptionModeIssue(form.getFieldValue("kind"), value); if (issue) throw new Error(issue); } }]}><Select allowClear disabled={operation.busy || operation.unknown || Boolean(operation.receipt) || (kind !== "overview" && !modeIssue)}
+          options={options({ road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" })} /></Form.Item>
+        {modeIssue && <Alert type="warning" title="订阅设置需要修正" description={modeIssue} />}
         <Form.Item name="region" label="区域筛选" rules={[{ max: 160 }]}><Input maxLength={160} /></Form.Item>
-        <RecordFacts items={[{ key: "window", label: "查询模板", value: "上一完整期间，以原计划时间作为数据截止" }, { key: "channel", label: "接收方式", value: "本人站内消息" },
-          { key: "zone", label: "时区", value: "Asia/Shanghai" }]} />
+        <RecordFacts items={[{ key: "channel", label: "接收方式", value: "本人站内消息" }]} />
+        {period && <ReportSubscriptionPlan period={period} job={opened.current?.job} />}
       </FormSection>
     </QueryState>
   </CorePage></Form>;
 }
 export function ReportSubscriptionDetailPage() {
   const { params, navigate } = usePublishingNavigation(), id = params.recordId, { request, queryKey } = useCoreRequest(), operation = usePublishingOperation(id);
-  const query = useQuery({ queryKey: [...queryKey, "report-subscription", id], queryFn: async ({ signal }) => ReportSubscriptionPreview.parse(await request(`/report-subscriptions/${id}`, { signal })) });
+  const [checkingOriginal, setCheckingOriginal] = useState(false), [checkingDeliveries, setCheckingDeliveries] = useState(false);
+  const query = useQuery({ queryKey: [...queryKey, "report-subscription", id], queryFn: async ({ signal }) => {
+    const value = ReportSubscriptionPreview.parse(await request(`/report-subscriptions/${id}`, { signal }));
+    if (value.subscription.id !== id || value.subscription.audience !== "operator") throw new Error("原订阅与当前详情对象或端不一致");
+    return value;
+  } });
   const value = query.error ? undefined : query.data?.subscription;
-  const refresh = async () => { const result = await query.refetch({ throwOnError: true }); if (!operation.unknown) operation.prepareNext(); return result; };
-  const disabled = !value || query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
+  const modeIssue = value ? reportSubscriptionModeIssue(value.criteria.kind, value.criteria.filter.mode) : null;
+  const refresh = async () => {
+    if (query.isFetching || checkingOriginal || checkingDeliveries || operation.busy) throw new Error("订阅或原结果正在读取，请稍后刷新");
+    const result = await query.refetch({ throwOnError: true });
+    if (!result.data) throw new Error("尚未取得原订阅状态");
+    if (operation.ready && !operation.unknown && !operation.busy) operation.prepareNext();
+    return result;
+  };
+  const disabled = !value || query.isFetching || Boolean(query.error) || checkingOriginal || checkingDeliveries || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", label: "返回订阅", kind: "navigate", slot: "navigation", to: destination("report-subscriptions") },
-    { id: "refresh", label: "刷新", kind: "command", intent: "refresh", execute: refresh }];
-  if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", execute: operation.reconcile });
+    { id: "controls", label: "管理本人订阅", kind: "navigate", to: destination("report-subscription-control-detail", { recordId: id }) },
+    { id: "refresh", label: "刷新", kind: "command", intent: "refresh", disabled: query.isFetching || checkingOriginal || checkingDeliveries || operation.busy, execute: refresh }];
+  if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", disabled: query.isFetching || checkingOriginal || checkingDeliveries || operation.busy, execute: operation.reconcile });
   if (value) actions.push({ id: "edit", label: "调整订阅", kind: "navigate", permissions: permit("messages:manage"), disabled, to: destination("report-subscription-edit", { recordId: id }) },
-    { id: "change", label: value.state === "active" ? "暂停订阅" : "确认订阅", kind: "command", permissions: permit("messages:manage"), disabled,
+    { id: "change", label: value.state === "active" ? "暂停订阅" : "确认订阅", kind: "command", permissions: permit("messages:manage"), disabled: disabled || (value.state !== "active" && Boolean(modeIssue)),
       confirmation: value.state === "active" ? "暂停后停止新增周期任务，原报告及消息仍保留。" : "确认按当前企业、报告类型、周期与筛选生成报告并投递到本人站内消息？",
       execute: () => operation.execute(`/report-subscriptions/${id}/actions`, { expectedRevision: value.revision, previewHash: query.data!.previewHash, action: value.state === "active" ? "pause" : "confirm" }) });
   return <RecordDetailLayout title="周期报告订阅" onBack={() => navigate("report-subscriptions")} header={<CorePage actions={actions}>{null}</CorePage>}>
-    <PublishingFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <RecordFacts items={[
+    <PublishingFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <>
+      {modeIssue && <Alert type="warning" title="订阅设置需要修正" description={`${modeIssue}请调整原订阅后重新确认。`} />}
+      <RecordFacts items={[
       { key: "enterprise", label: "企业", value: value.criteria.enterpriseId }, { key: "kind", label: "报告", value: reportKinds[value.criteria.kind] },
       { key: "period", label: "周期", value: periods[value.criteria.period] }, { key: "query", label: "查询范围", value: "上一完整期间；数据截止固定为原计划时间" },
       { key: "filters", label: "筛选", value: JSON.stringify(value.criteria.filter) }, { key: "state", label: "状态", value: states[value.state] },
-      { key: "channel", label: "渠道", value: "本人站内消息；短信、邮件和App推送未接入" }, { key: "operation", label: "原操作", value: value.operationId }
-    ]} />}</QueryState>
+      { key: "channel", label: "渠道", value: "本人站内消息；短信、邮件和App推送未接入" }
+    ]} /></>}</QueryState>
+    {value && <><ReportSubscriptionPlan period={value.criteria.period} job={value.job} />
+      <ReportSubscriptionOriginalReceipt subscription={value} disabled={query.isFetching || checkingDeliveries || operation.busy || operation.unknown} onBusyChange={setCheckingOriginal} />
+      <ReportSubscriptionDeliveries key={`${value.id}:${value.revision}`} subscription={value}
+        disabled={query.isFetching || checkingOriginal || operation.busy || operation.unknown} onBusyChange={setCheckingDeliveries} /></>}
   </RecordDetailLayout>;
 }

@@ -11,8 +11,11 @@ export const NotificationSource = z.object({ kind: z.enum(["enterprise", "order"
 export type NotificationSource = z.infer<typeof NotificationSource>;
 export const NotificationRecipient = z.object({ userId: key, audience: CommunicationAudience }).strict();
 export type NotificationRecipient = z.infer<typeof NotificationRecipient>;
+export const NotificationExclusion = z.object({ userId: key,
+  reason: z.enum(["not_authorized", "projection_mismatch", "not_subscribed", "channel_disabled", "category_not_subscribed"]) }).strict();
+export type NotificationExclusion = z.infer<typeof NotificationExclusion>;
 export const NotificationContent = z.object({ title: z.string().trim().min(1).max(160), text: z.string().trim().min(1).max(5000),
-  importance: z.enum(["normal", "important"]), validFrom: timestamp, validUntil: timestamp.nullable() }).strict()
+  importance: z.enum(["normal", "important"]), validFrom: timestamp, validUntil: timestamp.nullable(), categoryId: id.optional() }).strict()
   .refine(value => value.validUntil === null || value.validUntil > value.validFrom, "结束时间须晚于开始时间");
 export const NotificationSelection = z.object({ enterpriseId: id.nullable(), source: NotificationSource.nullable(),
   recipientIds: z.array(key).min(1).max(50), templateId: z.enum(["multimodal.business-update", "multimodal.news", "multimodal.notice", "multimodal.report-ready"]),
@@ -33,7 +36,7 @@ export const NotificationSourceSnapshot = z.object({ source: NotificationSource,
   validFrom: timestamp, validUntil: timestamp.nullable() }).strict();
 export type NotificationSourceSnapshot = z.infer<typeof NotificationSourceSnapshot>;
 export const NotificationReview = z.object({ preview: NotificationPreview, previewHash: hash, source: NotificationSourceSnapshot,
-  recipients: z.array(NotificationRecipient).min(1).max(50), reviewedBy: key, reviewedAt: timestamp }).strict();
+  recipients: z.array(NotificationRecipient).min(1).max(50), excludedRecipients: z.array(NotificationExclusion).max(50).optional(), reviewedBy: key, reviewedAt: timestamp }).strict();
 export type NotificationReview = z.infer<typeof NotificationReview>;
 export const NotificationPublication = z.object({ operationId: id, revision, review: NotificationReview,
   state: z.enum(["published", "withdrawn"]), publishedAt: timestamp, withdrawnAt: timestamp.nullable(), reason: z.string().max(1000).nullable() }).strict();
@@ -45,9 +48,84 @@ export const NotificationDraft = z.object({ id, tenantId: key, enterpriseId: id.
 export type NotificationDraft = z.infer<typeof NotificationDraft>;
 export const NotificationQuery = CommunicationQuery.extend({ enterpriseId: id.optional(), state: NotificationDraft.shape.state.optional() });
 export type NotificationQuery = z.infer<typeof NotificationQuery>;
+/** 原字段schema保留；普通列表和同Native仓储共用更新时间范围校验，反向范围不能冒充空结果。 */
+export function parseNotificationQuery(input: unknown): NotificationQuery {
+  const value = NotificationQuery.parse(input);
+  if (value.from && value.until && Date.parse(value.from) > Date.parse(value.until))
+    throw new z.ZodError([{ code: z.ZodIssueCode.custom, path: ["until"], message: "更新终点不能早于更新起点" }]);
+  return value;
+}
 export const NotificationPage = z.object({ rows: z.array(NotificationDraft), total: z.number().int().min(0) }).strict();
+/** 发布者原状态投影，供受限来源的撤回办理；不返回标题、正文、来源、受众或更正材料。 */
+export const NotificationControl = NotificationDraft.pick({ id: true, tenantId: true, enterpriseId: true, revision: true, state: true, updatedAt: true }).extend({
+  publication: NotificationPublication.pick({ operationId: true, revision: true, state: true, publishedAt: true, withdrawnAt: true }).nullable()
+}).strict();
+export type NotificationControl = z.infer<typeof NotificationControl>;
+/** 不接受标题搜索，避免通过受限正文的匹配结果扩大元数据读取。 */
+export const NotificationControlQuery = CommunicationQuery.pick({ offset: true, limit: true, from: true, until: true }).extend({
+  enterpriseId: id.optional(), state: NotificationDraft.shape.state.optional()
+}).strict();
+export type NotificationControlQuery = z.infer<typeof NotificationControlQuery>;
+export const NotificationControlPage = z.object({ rows: z.array(NotificationControl).max(100), total: z.number().int().min(0).max(1000) }).strict();
+export type NotificationControlPage = z.infer<typeof NotificationControlPage>;
+export function parseNotificationControl(input: unknown): NotificationControl {
+  const value = NotificationControl.parse(input), publication = value.publication;
+  if (!publication && ["published", "withdrawn"].includes(value.state) || value.state === "deleted" && publication !== null
+    || publication && (publication.revision > value.revision || value.state === "published" && (publication.state !== "published" || publication.revision !== value.revision)
+      || value.state === "withdrawn" && (publication.state !== "withdrawn" || publication.revision >= value.revision)
+      || (publication.state === "published" ? publication.withdrawnAt !== null : publication.withdrawnAt === null)))
+    throw new Error("通知原状态与发布版本引用不一致，请重新读取");
+  return value;
+}
+export function notificationControlOf(value: NotificationDraft): NotificationControl {
+  const publication = value.publication;
+  return parseNotificationControl({ id: value.id, tenantId: value.tenantId, enterpriseId: value.enterpriseId,
+    revision: value.revision, state: value.state, updatedAt: value.updatedAt,
+    publication: publication ? { operationId: publication.operationId, revision: publication.revision, state: publication.state,
+      publishedAt: publication.publishedAt, withdrawnAt: publication.withdrawnAt } : null });
+}
+export function parseNotificationControlPage(input: unknown): NotificationControlPage {
+  const value = NotificationControlPage.parse(input);
+  if (value.total < value.rows.length || new Set(value.rows.map(row => row.id)).size !== value.rows.length)
+    throw new Error("通知原状态列表的数量或标识不一致");
+  return { ...value, rows: value.rows.map(parseNotificationControl) };
+}
+/** 历史只读查询固定已读当前修订；翻页不追活动版本，不用当前配置替代旧审核材料。 */
+export const NotificationVersionQuery = CommunicationQuery.pick({ offset: true, limit: true }).extend({
+  currentRevision: revision, limit: z.number().int().min(1).max(100).default(10)
+});
+export type NotificationVersionQuery = z.infer<typeof NotificationVersionQuery>;
+export const NotificationVersionPage = z.object({ id, currentRevision: revision, rows: z.array(NotificationDraft).max(100),
+  total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
+export type NotificationVersionPage = z.infer<typeof NotificationVersionPage>;
+export function parseNotificationVersionPage(notification: NotificationDraft, input: unknown): NotificationVersionPage {
+  const page = NotificationVersionPage.parse(input);
+  if (page.id !== notification.id || page.currentRevision !== notification.revision || page.total < page.rows.length
+    || page.rows.some((value, index) => value.id !== notification.id || value.tenantId !== notification.tenantId || value.enterpriseId !== notification.enterpriseId
+      || value.revision > notification.revision || index > 0 && value.revision >= page.rows[index - 1].revision))
+    throw new Error("通知历史与已读对象或版本不一致，请重新读取通知");
+  return page;
+}
 export const PreviewView = z.object({ lifecycle: z.enum(["draft", "reviewed"]), preview: NotificationPreview, previewHash: hash, recipients: z.array(NotificationRecipient),
+  excludedRecipients: z.array(NotificationExclusion).max(50).default([]),
   topic: MessageTopic, category: key, importance: z.enum(["normal", "important"]), validFrom: timestamp, validUntil: timestamp.nullable() }).strict();
+export type PreviewView = z.infer<typeof PreviewView>;
+/** 普通页面及T23/T30共用已固化材料核对；结构正确的其他通知/版本不能冒充当前审核预览。 */
+export function parseNotificationPreviewView(notification: NotificationDraft, input: unknown): PreviewView {
+  const value = PreviewView.parse(input), snapshot = notification.state === "draft" ? notification.prepared
+    : notification.state === "reviewed" ? notification.review : null;
+  if (!snapshot || snapshot.preview.draftId !== notification.id || snapshot.preview.enterpriseId !== notification.enterpriseId
+    || snapshot.preview.revision !== notification.revision)
+    throw new Error("当前通知没有对应的固化预览，请重新读取原通知");
+  const original = PreviewView.parse({ lifecycle: notification.state === "draft" ? "draft" : "reviewed",
+    preview: snapshot.preview, previewHash: snapshot.previewHash, recipients: snapshot.recipients,
+    excludedRecipients: snapshot.excludedRecipients, topic: snapshot.source.topic, category: snapshot.source.category,
+    importance: snapshot.source.importance, validFrom: snapshot.source.validFrom, validUntil: snapshot.source.validUntil });
+  // 两份材料先由同一schema规范化键和默认值；接收人顺序也是原摘要的一部分，不排序或删改来迁就响应。
+  if (JSON.stringify(value) !== JSON.stringify(original))
+    throw new Error("审核预览与当前通知的原版本、正文或接收范围不一致，请重新读取");
+  return value;
+}
 export const PublishingCatalog = z.object({ sources: z.array(z.object({ enterpriseId: id.nullable(), source: NotificationSource, label: key }).strict()).max(100),
   recipients: z.array(NotificationRecipient.extend({ label: key })).max(100),
   templates: z.array(z.object({ id: NotificationSelection.shape.templateId, label: key, revision }).strict()).max(4) }).strict();
@@ -56,7 +134,29 @@ export type PublishingCatalog = z.infer<typeof PublishingCatalog>;
 export const NewsSubscription = MessageSubscription.extend({ topic: z.literal("news"), categoryIds: z.array(id).min(1).max(30).nullable().default(null) });
 export type NewsSubscription = z.infer<typeof NewsSubscription>;
 export const NewsCategory = z.object({ id, label: key }).strict();
+/** 公告分类及接收候选是普通只读准备；不能代替原通知草稿的固化预览、审核或批准。 */
+export const NoticeCategoryQuery = z.object({ enterpriseId: id.optional() }).strict();
+export const NoticeCategoryCatalog = z.object({ enterpriseId: id.nullable(), categories: z.array(NewsCategory).max(100) }).strict();
+export type NoticeCategoryCatalog = z.infer<typeof NoticeCategoryCatalog>;
+export const NoticeRecipientQuery = NoticeCategoryQuery.extend({ categoryId: id, offset: z.number().int().min(0).max(500).default(0),
+  limit: z.number().int().min(1).max(100).default(50) });
+export type NoticeRecipientQuery = z.infer<typeof NoticeRecipientQuery>;
+export const NoticeRecipientPage = z.object({ enterpriseId: id.nullable(), categoryId: id, offset: z.number().int().min(0).max(500),
+  limit: z.number().int().min(1).max(100), rows: z.array(NotificationRecipient.extend({ label: key })).max(100),
+  total: z.number().int().min(0).max(500) }).strict();
+export type NoticeRecipientPage = z.infer<typeof NoticeRecipientPage>;
+export function parseNoticeRecipientPage(input: unknown, query: NoticeRecipientQuery): NoticeRecipientPage {
+  const value = NoticeRecipientPage.parse(input);
+  if (value.enterpriseId !== (query.enterpriseId ?? null) || value.categoryId !== query.categoryId || value.offset !== query.offset || value.limit !== query.limit
+    || value.rows.length > value.limit || value.total < value.rows.length || value.rows.length > 0 && value.total < value.offset + value.rows.length
+    || new Set(value.rows.map(row => row.userId)).size !== value.rows.length)
+    throw new Error("公告接收候选与当前分类、主体或分页不一致，请重新读取");
+  return value;
+}
 export const NewsSubscriptionView = z.object({ subscription: NewsSubscription.nullable(), categories: z.array(NewsCategory).max(100) }).strict();
+/** 本人原偏好只读投影；不读分类名或内容，不由已存分类ID授予重新启用权限。 */
+export const NewsSubscriptionControl = z.object({ subscription: NewsSubscription.nullable() }).strict();
+export type NewsSubscriptionControl = z.infer<typeof NewsSubscriptionControl>;
 export const SaveNewsSubscription = z.object({ operationId: id, expectedRevision: z.number().int().min(0), enabled: z.boolean(), categoryIds: z.array(id).min(1).max(30).nullable() }).strict();
 
 export const ReportSubscriptionCriteria = z.object({ enterpriseId: id, kind: z.enum(["overview", "road", "rail", "water", "air", "transfer"]),
@@ -67,6 +167,21 @@ export const ReportSubscriptionCatalog = z.object({ enterprises: z.array(z.objec
   kinds: z.array(ReportSubscriptionCriteria.shape.kind).min(1).max(6) }).strict()).max(100) }).strict();
 export type ReportSubscriptionCatalog = z.infer<typeof ReportSubscriptionCatalog>;
 export const SaveReportSubscription = ReportSubscriptionCriteria.extend({ operationId: id, subscriptionId: id.optional(), expectedRevision: z.number().int().min(0) });
+/** 原字段schema保留供既有shape消费者与历史读取；新增办理不能静默覆盖与报告类型冲突的筛选。 */
+export function reportSubscriptionModeIssue(kind: ReportSubscriptionCriteria["kind"] | undefined, mode: ReportSubscriptionCriteria["filter"]["mode"]): string | null {
+  return kind && kind !== "overview" && mode !== undefined && mode !== kind ? "运输方式必须与报告类型一致，请核对运输方式或重新选择报告类型。" : null;
+}
+export function parseReportSubscriptionCriteria(input: unknown): ReportSubscriptionCriteria {
+  const value = ReportSubscriptionCriteria.parse(input), issue = reportSubscriptionModeIssue(value.kind, value.filter.mode);
+  if (issue) throw new z.ZodError([{ code: z.ZodIssueCode.custom, path: ["filter", "mode"], message: issue }]);
+  return value;
+}
+export function parseSaveReportSubscription(input: unknown) {
+  const value = SaveReportSubscription.parse(input);
+  const { operationId: _operation, subscriptionId: _subscription, expectedRevision: _revision, ...criteria } = value;
+  parseReportSubscriptionCriteria(criteria);
+  return value;
+}
 export const ReportJobBinding = z.object({ kind: z.literal("automation"), ruleId: key, revision }).strict();
 export type ReportJobBinding = z.infer<typeof ReportJobBinding>;
 export const ReportSubscription = z.object({ id, tenantId: key, userId: key, audience: CommunicationAudience, revision,
@@ -74,11 +189,36 @@ export const ReportSubscription = z.object({ id, tenantId: key, userId: key, aud
   operationId: id, createdAt: timestamp, updatedAt: timestamp }).strict();
 export type ReportSubscription = z.infer<typeof ReportSubscription>;
 export const ReportSubscriptionPage = z.object({ rows: z.array(ReportSubscription), total: z.number().int().min(0) }).strict();
+/** 本人订阅控制只投影已存设置及暂停摘要；企业引用不授予报告权，不返回原筛选或业务正文。 */
+export const ReportSubscriptionControl = ReportSubscription.pick({ id: true, tenantId: true, userId: true, audience: true, revision: true,
+  state: true, operationId: true, updatedAt: true }).extend({ enterpriseId: ReportSubscriptionCriteria.shape.enterpriseId,
+  kind: ReportSubscriptionCriteria.shape.kind, period: ReportSubscriptionCriteria.shape.period, previewHash: hash, hasRule: z.boolean() }).strict();
+export type ReportSubscriptionControl = z.infer<typeof ReportSubscriptionControl>;
+export const ReportSubscriptionControlPage = z.object({ rows: z.array(ReportSubscriptionControl).max(1000),
+  total: z.number().int().min(0).max(1000) }).strict();
+export type ReportSubscriptionControlPage = z.infer<typeof ReportSubscriptionControlPage>;
+export function parseReportSubscriptionControlPage(input: unknown): ReportSubscriptionControlPage {
+  const value = ReportSubscriptionControlPage.parse(input);
+  if (value.total !== value.rows.length || new Set(value.rows.map(row => row.id)).size !== value.rows.length)
+    throw new Error("本人订阅设置的原记录数量或标识不一致，请重新读取");
+  return value;
+}
 export const ReportSubscriptionPreview = z.object({ subscription: ReportSubscription, previewHash: hash,
   channels: z.array(z.object({ id: NotificationChannel, status: z.enum(["available", "not_connected"]) }).strict()) }).strict();
 export const ChangeReportSubscription = z.object({ operationId: id, expectedRevision: revision, previewHash: hash, action: z.enum(["confirm", "pause"]) }).strict();
 export const ReportRun = z.object({ operationId: id, subscriptionId: id, subscriptionRevision: revision, jobId: key, ruleId: key, scheduledFor: timestamp }).strict();
 export type ReportRun = z.infer<typeof ReportRun>;
+/** 查询原已生成报告的投递结果；截止筛选不改变原报告期间，翻页固定已读订阅修订。 */
+export const ReportDeliveryQuery = CommunicationQuery.pick({ offset: true, limit: true, from: true, until: true }).extend({
+  subscriptionRevision: revision, limit: z.number().int().min(1).max(100).default(10)
+}).strict();
+export type ReportDeliveryQuery = z.infer<typeof ReportDeliveryQuery>;
+export function parseReportDeliveryQuery(input: unknown): ReportDeliveryQuery {
+  const value = ReportDeliveryQuery.parse(input);
+  if (value.from && value.until && Date.parse(value.from) > Date.parse(value.until))
+    throw new z.ZodError([{ code: z.ZodIssueCode.custom, path: ["until"], message: "报告截止筛选的起点不能晚于终点" }]);
+  return value;
+}
 export const GeneratedReport = z.object({ source: NotificationSource.extend({ kind: z.literal("report") }), enterpriseId: id, query: ReportQuery,
   sourceVersion: key, title: z.string().min(1).max(160), summary: z.string().min(1).max(5000) }).strict();
 export type GeneratedReport = z.infer<typeof GeneratedReport>;
@@ -91,7 +231,99 @@ export const PublishingReceipt = z.object({ operationId: id, tenantId: key, ente
   report: GeneratedReport.nullable(), sourceVersion: key.nullable()
 }).strict() }).strict();
 export type PublishingReceipt = z.infer<typeof PublishingReceipt>;
+/** 原服务、仓储和业务消费者显式核收据自洽；OpenAPI沿原字段schema，跨字段业务约束不伪装成已登记的schema效果。 */
+export function parsePublishingReceipt(input: unknown): PublishingReceipt {
+  const receipt = PublishingReceipt.parse(input);
+  const value = receipt.communications;
+  const invalid = (message: string): never => { throw new Error(message); };
+  const kind = value.action.startsWith("notification.") ? "notification" : value.action === "news.saved" ? "news_subscription" : "report_subscription";
+  const state: string | readonly string[] = {
+    "notification.saved": "draft", "notification.reviewed": "reviewed", "notification.sent": "in_app_recorded",
+    "notification.withdrawn": "withdrawn", "notification.deleted": "deleted", "report.saved": "draft",
+    "report.confirmed": "active", "report.paused": "paused", "report.generated": "in_app_recorded", "news.saved": ["active", "paused"]
+  }[value.action];
+  // 收据自身须与原业务动作一致；这些字段校验不替代来源、本人权限、Native或原接收行核收。
+  if (value.kind !== kind) invalid("原收据的业务类别与动作不一致");
+  if (typeof state === "string" ? value.state !== state : !state.includes(value.state)) invalid("原收据的实际状态与动作不一致");
+  if (kind === "news_subscription") {
+    if (value.id !== "news" || receipt.enterpriseId !== null) invalid("新闻订阅收据的原对象或企业范围不符");
+  } else if (!id.safeParse(value.id).success) invalid("原发布或报告订阅对象标识不符");
+  if (kind === "notification" && value.actorAudience !== "operator") invalid("通知发布收据不能替换为客户身份");
+  if (kind === "report_subscription" && receipt.enterpriseId === null) invalid("报告订阅收据缺少原企业");
+  const delivered = value.action === "notification.sent" || value.action === "report.generated";
+  if (delivered) {
+    if (!value.eventId || value.recipients < 1 || value.channel !== "in_app") invalid("站内记录收据缺少原事件、实际接收数或站内渠道");
+    if (value.action === "report.generated" && (!value.report || value.report.enterpriseId !== receipt.enterpriseId || value.recipients !== 1))
+      invalid("周期报告收据缺少同企业原报告或本人唯一接收记录");
+    if (value.action === "notification.sent" && value.report !== null) invalid("通知投递收据不能替代周期报告生成结果");
+  } else if (value.eventId !== null || value.recipients !== 0 || value.channel !== null || value.report !== null)
+    invalid("尚未投递的原动作不能附带站内发送或报告生成结果");
+  return receipt;
+}
+/** 仅列原报告生成及站内接收事实，不把订阅确认、当前配置或人工报告当作周期投递。 */
+export function parseReportDeliveryReceipt(subscription: ReportSubscription, input: unknown): PublishingReceipt {
+  const receipt = parsePublishingReceipt(input), value = receipt.communications, report = value.report;
+  if (receipt.tenantId !== subscription.tenantId || receipt.enterpriseId !== subscription.criteria.enterpriseId
+    || value.kind !== "report_subscription" || value.id !== subscription.id || value.actorAudience !== subscription.audience
+    || value.action !== "report.generated" || value.revision > subscription.revision || !report
+    || report.query.timeZone !== subscription.criteria.timeZone || report.query.comparison !== null
+    || Date.parse(report.query.from) >= Date.parse(report.query.until) || Date.parse(report.query.cutoff) < Date.parse(report.query.until))
+    throw new Error("原报告投递收据与本人订阅、修订或报告期间不一致");
+  return receipt;
+}
+export const ReportDeliveryPage = z.object({ subscriptionId: id, subscriptionRevision: revision,
+  rows: z.array(PublishingReceipt).max(100), total: z.number().int().min(0).max(1000) }).strict();
+export type ReportDeliveryPage = z.infer<typeof ReportDeliveryPage>;
+export function parseReportDeliveryPage(subscription: ReportSubscription, input: unknown, inputQuery: ReportDeliveryQuery): ReportDeliveryPage {
+  const query = parseReportDeliveryQuery(inputQuery), value = ReportDeliveryPage.parse(input), rows = value.rows.map(row => parseReportDeliveryReceipt(subscription, row));
+  if (value.subscriptionId !== subscription.id || value.subscriptionRevision !== subscription.revision || value.total < rows.length
+    || query.subscriptionRevision !== value.subscriptionRevision || rows.length !== Math.min(query.limit, Math.max(value.total - query.offset, 0))
+    || rows.some(row => query.from && Date.parse(row.communications.report!.query.cutoff) < Date.parse(query.from)
+      || query.until && Date.parse(row.communications.report!.query.cutoff) > Date.parse(query.until))
+    || new Set(rows.map(row => row.operationId)).size !== rows.length
+    || new Set(rows.map(row => row.communications.eventId)).size !== rows.length
+    || new Set(rows.map(row => JSON.stringify([row.communications.report!.query.from, row.communications.report!.query.until]))).size !== rows.length)
+    throw new Error("原报告投递列表的对象、版本、数量或周期不一致，请重新读取订阅");
+  return { ...value, rows };
+}
 export const PublishingReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: PublishingReceipt }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);
+/** 前后台核对本人已读订阅的最近原操作；不把保存/确认/暂停收据当成报告已生成或消息已投递。 */
+export function parseReportSubscriptionOriginalReceipt(subscription: ReportSubscription, input: unknown): z.infer<typeof PublishingReceiptLookup> {
+  return subscriptionOriginalReceipt({ ...subscription, enterpriseId: subscription.criteria.enterpriseId }, input);
+}
+/** 控制页仅核原暂停事实；保存/确认收据仍随完整报告详情复核当前报告权。 */
+export function parseReportSubscriptionPauseReceipt(subscription: ReportSubscriptionControl, input: unknown): z.infer<typeof PublishingReceiptLookup> {
+  if (subscription.state !== "paused") throw new Error("该订阅尚无当前暂停结果");
+  return subscriptionOriginalReceipt(subscription, input);
+}
+function subscriptionOriginalReceipt(subscription: Pick<ReportSubscriptionControl, "id" | "tenantId" | "enterpriseId" | "operationId" | "revision" | "audience" | "state">,
+  input: unknown): z.infer<typeof PublishingReceiptLookup> {
+  const result = PublishingReceiptLookup.parse(input);
+  if (result.status !== "recorded") return result;
+  const receipt = parsePublishingReceipt(result.receipt), value = receipt.communications;
+  const action = subscription.state === "draft" ? "report.saved" : subscription.state === "active" ? "report.confirmed" : "report.paused";
+  if (receipt.operationId !== subscription.operationId || receipt.tenantId !== subscription.tenantId || receipt.enterpriseId !== subscription.enterpriseId
+    || value.kind !== "report_subscription" || value.id !== subscription.id || value.revision !== subscription.revision
+    || value.actorAudience !== subscription.audience || value.action !== action || value.state !== subscription.state)
+    throw new Error("原操作收据与当前订阅版本不一致，请重新读取订阅");
+  return { status: "recorded", receipt };
+}
+/** 核对已读通知的原投递收据；更正和撤回后的当前修订不能替代原发布版，不据此重发或授予收据读取权。 */
+export function parseNotificationPublicationReceipt(notification: NotificationDraft, input: unknown): z.infer<typeof PublishingReceiptLookup> {
+  const publication = notification.publication;
+  if (!publication) throw new Error("该通知尚无原投递记录");
+  const result = PublishingReceiptLookup.parse(input);
+  if (result.status !== "recorded") return result;
+  const receipt = parsePublishingReceipt(result.receipt), value = receipt.communications, preview = publication.review.preview;
+  if (receipt.operationId !== publication.operationId || receipt.tenantId !== notification.tenantId || receipt.enterpriseId !== notification.enterpriseId
+    || value.kind !== "notification" || value.id !== notification.id || value.revision !== publication.revision
+    || value.actorAudience !== "operator" || value.action !== "notification.sent" || value.state !== "in_app_recorded"
+    || value.channel !== "in_app" || value.sourceVersion !== preview.sourceVersion || value.recipients !== publication.review.recipients.length
+    || preview.draftId !== notification.id || preview.enterpriseId !== notification.enterpriseId || preview.revision + 1 !== publication.revision
+    || preview.channel !== "in_app" || preview.channelStatus !== "available" || notification.revision < publication.revision)
+    throw new Error("原投递收据与通知的发布版本不一致，请重新读取通知");
+  return { status: "recorded", receipt };
+}
 export const PublishingEvent = z.object({ tenantId: key, enterpriseId: id.nullable(), operationId: id,
   type: z.enum(["notification_published", "notification_withdrawn", "report_ready"]),
   record: z.object({ kind: z.enum(["notification", "report_subscription"]), id, revision, state: key }).strict(), occurredAt: timestamp }).strict();

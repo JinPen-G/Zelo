@@ -5,13 +5,16 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { AI_PROPOSAL_DRAFT_VERSION } from "@rental-os/platform-contracts";
 import { MultimodalError } from "../../contracts";
 import { ReportQuery } from "../../reporting/contracts";
-import { ChangeReportSubscription, GeneratedReport, NotificationDraft, NotificationPage, NotificationPreview, NotificationQuery, NotificationReview,
-  NotificationSelection, NotificationSourceSnapshot, PreviewView, PublishedMessage, PublishingCatalog, PublishingEvent, PublishingReceipt,
-  ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionCriteria, ReviewNotification, SaveNotificationDraft, SaveReportSubscription, SendNotification, WithdrawNotification,
-  NewsSubscription, NewsSubscriptionView, SaveNewsSubscription, ReportSubscriptionCatalog, type NotificationRecipient, type PublishingPermission } from "./contracts";
+import { ChangeReportSubscription, GeneratedReport, NotificationDraft, NotificationControlQuery, NotificationPage, NotificationPreview, NotificationVersionQuery, NotificationReview,
+  NotificationSelection, NotificationSourceSnapshot, NoticeCategoryCatalog, NoticeCategoryQuery, NoticeRecipientQuery, NotificationRecipient, PreviewView, PublishedMessage, PublishingCatalog, PublishingEvent, PublishingReceipt,
+  ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionControl, ReportSubscriptionCriteria, ReviewNotification, SaveNotificationDraft, SaveReportSubscription, SendNotification, WithdrawNotification,
+  NewsSubscription, NewsSubscriptionControl, NewsSubscriptionView, SaveNewsSubscription, ReportSubscriptionCatalog, notificationControlOf, parseNotificationControlPage, parseNotificationPreviewView, parseNotificationVersionPage,
+  parsePublishingReceipt, parseReportDeliveryQuery, parseReportDeliveryReceipt, parseReportDeliveryPage, parseReportSubscriptionControlPage, parseNoticeRecipientPage, parseReportSubscriptionCriteria, parseNotificationQuery,
+  type NotificationControl, type NotificationExclusion, type PublishingPermission } from "./contracts";
 import type { PublishingAccess, PublishingApprovedCall, PublishingContext, PublishingExecution, PublishingRepository, PublishingSources, PublishingStore,
   ReportingSources, ReportJobs, StoredPublishingReceipt } from "./ports";
 import { publishingEventId } from "./events";
+import { readRegisteredPublishingApprovedCall } from "./approved-call";
 const denied = (message = "当前身份无权办理该通知"): never => { throw new MultimodalError("denied", message); };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const expected = (actual: number, value: number) => { if (actual !== value) throw new MultimodalError("revision_conflict", "资料已变化，请重新预览"); };
@@ -24,10 +27,11 @@ export const reportSubscriptionHash = (value: ReportSubscription) => requestFing
 export const publishingChannels = () => ([{ id: "in_app", status: "available" }, { id: "email", status: "not_connected" },
   { id: "sms", status: "not_connected" }, { id: "push", status: "not_connected" }] as const);
 type Result = { receipt: PublishingReceipt; event?: PublishingEvent; recipients?: NotificationRecipient[] };
+const reportSubscriptionFilter = (criteria: ReportSubscriptionCriteria) => ({ ...criteria.filter, ...(criteria.kind === "overview" ? {} : { mode: criteria.kind }) });
 
 /** 受控模板只取前一完整期间。由原作业决定触发，不轮询、不计算金额、不用当前时间替换原截止。 */
 export function reportSubscriptionQuery(criteria: ReportSubscriptionCriteria, scheduledFor: string): ReportQuery {
-  const valid = ReportSubscriptionCriteria.parse(criteria), at = new Date(scheduledFor), local = new Date(at.getTime() + 8 * 3_600_000);
+  const valid = parseReportSubscriptionCriteria(criteria), at = new Date(scheduledFor), local = new Date(at.getTime() + 8 * 3_600_000);
   if (!Number.isFinite(at.getTime())) conflict("报告计划时间无效");
   const day = local.getUTCDay(), date = local.getUTCDate();
   if (valid.period === "weekly" && day !== 1 || valid.period === "monthly" && date !== 1) conflict("本次不是该周期的原计划触发日");
@@ -35,7 +39,7 @@ export function reportSubscriptionQuery(criteria: ReportSubscriptionCriteria, sc
   const from = valid.period === "monthly" ? Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - 1, 1) - 8 * 3_600_000
     : until - (valid.period === "weekly" ? 7 : 1) * 86_400_000;
   return ReportQuery.parse({ from: new Date(from).toISOString(), until: new Date(until).toISOString(), timeZone: valid.timeZone,
-    cutoff: at.toISOString(), comparison: null, filter: { ...valid.filter, ...(valid.kind === "overview" ? {} : { mode: valid.kind }) } });
+    cutoff: at.toISOString(), comparison: null, filter: reportSubscriptionFilter(valid) });
 }
 export class MultimodalPublishingService {
   constructor(private readonly execution: PublishingExecution, readonly sources: PublishingSources = {},
@@ -86,7 +90,7 @@ export class MultimodalPublishingService {
           await this.assertReceipt(context, previous.receipt);
           const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return receipt;
         }
-        const result = await work(context), receipt = PublishingReceipt.parse(result.receipt);
+        const result = await work(context), receipt = parsePublishingReceipt(result.receipt);
         await store.publishing.saveReceipt({ ...receipt, actorId: access.userId, fingerprint });
         if (result.event) {
           if (!result.recipients?.length || receipt.communications.eventId !== publishingEventId(result.event)) return conflict("通知原事件与接收范围不符");
@@ -118,7 +122,7 @@ export class MultimodalPublishingService {
   }
   private receipt(context: PublishingContext, operationId: string, enterpriseId: string | null, id: string, revision: number,
     action: PublishingReceipt["communications"]["action"], state: PublishingReceipt["communications"]["state"], extra: Partial<PublishingReceipt["communications"]> = {}): PublishingReceipt {
-    return PublishingReceipt.parse({ operationId, tenantId: context.access.tenantId, enterpriseId,
+    return parsePublishingReceipt({ operationId, tenantId: context.access.tenantId, enterpriseId,
       communications: { kind: action.startsWith("notification.") ? "notification" : action === "news.saved" ? "news_subscription" : "report_subscription", id, revision, action, actorAudience: audience(context),
         targets: [], state, eventId: null, recipients: 0, channel: null, report: null, sourceVersion: null, ...extra } });
   }
@@ -146,8 +150,11 @@ export class MultimodalPublishingService {
     const selection = value.selection;
     if (selection.content) {
       if (selection.source !== null || selection.templateId !== "multimodal.notice") conflict("人工公告不能带入外部来源或业务模板");
-      return NotificationSourceSnapshot.parse({ ...selection.content, source: { kind: "notice", id: value.id, revision: value.revision },
-        sourceVersion: requestFingerprint(selection.content), status: "available", topic: "news", category: "notice" });
+      const { categoryId, ...content } = selection.content;
+      if (categoryId) await this.noticeCategoryIn(context, categoryId);
+      // 旧公告不补默认categoryId，保持原内容摘要；新分类仍进入原source及固化预览摘要。
+      return NotificationSourceSnapshot.parse({ ...content, source: { kind: "notice", id: value.id, revision: value.revision },
+        sourceVersion: requestFingerprint(selection.content), status: "available", topic: "news", category: categoryId ?? "notice" });
     }
     if (!selection.source || !this.sources.source) conflict("原业务通知来源未接入");
     const source = NotificationSourceSnapshot.parse(await this.sources.source!(context, value.enterpriseId, selection.source!));
@@ -164,27 +171,36 @@ export class MultimodalPublishingService {
     if (new Set(selection.recipientIds).size !== selection.recipientIds.length) conflict("接收对象不能重复");
     const candidates = await this.sources.recipients!(context, selection, source);
     if (candidates.length > 100 || new Set(candidates.map(recipientKey)).size !== candidates.length) conflict("接收候选超过范围或重复");
-    const recipients: NotificationRecipient[] = [];
+    const recipients: NotificationRecipient[] = [], excludedRecipients: NotificationExclusion[] = [];
     for (const userId of [...selection.recipientIds].sort()) {
       const matches = candidates.filter(value => value.userId === userId);
-      if (matches.length !== 1) denied("接收对象已失权或存在不同受众，请重新选择");
-      const recipient = matches[0], projection = NotificationSourceSnapshot.parse(await this.sources.recipient!(context, recipient, value.enterpriseId, source));
-      if (!same(projection, source)) denied("接收对象的可见字段与预览不同，请按授权投影分别准备通知");
+      // 只报告本次已选ID的排除结果；缺当前身份和对象权时不泄露该人的其他范围或偏好。
+      if (matches.length !== 1) { excludedRecipients.push({ userId, reason: "not_authorized" }); continue; }
+      const recipient = matches[0]; let projection: NotificationSourceSnapshot;
+      try { projection = NotificationSourceSnapshot.parse(await this.sources.recipient!(context, recipient, value.enterpriseId, source)); }
+      catch (error) {
+        if (!(error instanceof MultimodalError && ["denied", "not_found"].includes(error.code))) throw error;
+        excludedRecipients.push({ userId, reason: "not_authorized" }); continue;
+      }
+      if (!same(projection, source)) { excludedRecipients.push({ userId, reason: "projection_mismatch" }); continue; }
       const preference = source.topic === "news" ? await context.store.publishing.newsSubscription(recipient.userId, recipient.audience)
         : (await context.store.communications.subscriptions(recipient.userId, recipient.audience)).find(row => row.topic === source.topic);
-      if (preference ? !preference.enabled || !preference.channels.includes("in_app") : source.topic === "news") conflict("接收对象未订阅该类别，请重新选择有限受众");
+      if (preference ? !preference.enabled : source.topic === "news") { excludedRecipients.push({ userId, reason: "not_subscribed" }); continue; }
+      if (preference && !preference.channels.includes("in_app")) { excludedRecipients.push({ userId, reason: "channel_disabled" }); continue; }
       if (source.topic === "news" && preference && "categoryIds" in preference && preference.categoryIds !== null
-        && !(preference.categoryIds as string[]).includes(source.category)) conflict("接收对象未订阅该新闻分类");
+        && !(preference.categoryIds as string[]).includes(source.category)) { excludedRecipients.push({ userId, reason: "category_not_subscribed" }); continue; }
       recipients.push(recipient);
     }
+    if (!recipients.length) conflict("所选对象均已失权或未订阅，未生成可投递预览，请重新选择接收对象");
     const preview = NotificationPreview.parse({ enterpriseId: value.enterpriseId, draftId: value.id, revision: value.revision,
       recipientIds: recipients.map(row => row.userId), templateId: selection.templateId, templateRevision: 1, channel: selection.channel,
-      title: source.title, text: source.text, sourceVersion: requestFingerprint({ source, recipients, templateId: selection.templateId, templateRevision: 1 }),
+      title: source.title, text: source.text, sourceVersion: requestFingerprint({ source, recipients, templateId: selection.templateId, templateRevision: 1,
+        ...(excludedRecipients.length ? { excludedRecipients } : {}) }),
       channelStatus: selection.channel === "in_app" ? "available" : "not_connected", state: "reviewed" });
-    return { preview, previewHash: requestFingerprint(preview), source, recipients, reviewedBy: context.access.userId, reviewedAt: this.clock().toISOString() };
+    return { preview, previewHash: requestFingerprint(preview), source, recipients, excludedRecipients, reviewedBy: context.access.userId, reviewedAt: this.clock().toISOString() };
   }
   private view(review: NotificationReview, lifecycle: "draft" | "reviewed") {
-    return PreviewView.parse({ lifecycle, preview: review.preview, previewHash: review.previewHash, recipients: review.recipients,
+    return PreviewView.parse({ lifecycle, preview: review.preview, previewHash: review.previewHash, recipients: review.recipients, excludedRecipients: review.excludedRecipients,
       topic: review.source.topic, category: review.source.category, importance: review.source.importance, validFrom: review.source.validFrom, validUntil: review.source.validUntil });
   }
   catalog(principal: CorePrincipal, enterpriseId: string | null) {
@@ -193,8 +209,48 @@ export class MultimodalPublishingService {
       return PublishingCatalog.parse(await this.sources.catalog!(context, enterpriseId));
     });
   }
+  private async noticeCategoriesIn(context: PublishingContext) {
+    if (!this.sources.newsCategories) conflict("原公告分类目录未接入");
+    const categories = NoticeCategoryCatalog.shape.categories.parse(await this.sources.newsCategories!(context));
+    if (new Set(categories.map(value => value.id)).size !== categories.length) conflict("原公告分类目录存在重复标识");
+    return categories;
+  }
+  private async noticeCategoryIn(context: PublishingContext, categoryId: string) {
+    if (!(await this.noticeCategoriesIn(context)).some(value => value.id === categoryId)) denied("公告分类已失效或不可见");
+  }
+  noticeCategories(principal: CorePrincipal, input: unknown) {
+    const parsed = NoticeCategoryQuery.parse(input);
+    return this.read(principal, "notifications:manage", async context => {
+      const enterpriseId = parsed.enterpriseId ?? null; await this.publisher(context, enterpriseId, true);
+      return NoticeCategoryCatalog.parse({ enterpriseId, categories: await this.noticeCategoriesIn(context) });
+    });
+  }
+  readNoticeRecipients(principal: CorePrincipal, input: unknown) {
+    const parsed = NoticeRecipientQuery.parse(input);
+    return this.read(principal, "notifications:manage", async context => {
+      const enterpriseId = parsed.enterpriseId ?? null; await this.publisher(context, enterpriseId, true);
+      await this.noticeCategoryIn(context, parsed.categoryId);
+      if (!this.sources.noticeRecipient) conflict("人工公告接收候选的原当前身份权威未接入");
+      const candidates = (await context.store.publishing.newsSubscribers(parsed.categoryId)).map(value => NotificationRecipient.parse(value));
+      if (candidates.length > 500) conflict("公告订阅超过原单次候选上限，需由原作业分批办理");
+      const unique = [...new Map(candidates.map(value => [recipientKey(value), value])).values()];
+      const authorized: NotificationRecipient[] = [];
+      for (const recipient of unique) {
+        try { await this.sources.noticeRecipient!(context, recipient, enterpriseId); }
+        catch (error) { if (!(error instanceof MultimodalError && ["denied", "not_found"].includes(error.code))) throw error; continue; }
+        const preference = await context.store.publishing.newsSubscription(recipient.userId, recipient.audience);
+        if (!preference?.enabled || !preference.channels.includes("in_app") || preference.categoryIds !== null && !preference.categoryIds.includes(parsed.categoryId)) continue;
+        authorized.push(recipient);
+      }
+      // 原recipientIds只绑定一个当前受众；双身份对象不能在候选页冒充可发送对象。
+      const rows = authorized.filter(value => authorized.filter(other => other.userId === value.userId).length === 1)
+        .sort((a, b) => a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0);
+      return parseNoticeRecipientPage({ enterpriseId, categoryId: parsed.categoryId, offset: parsed.offset, limit: parsed.limit,
+        rows: rows.slice(parsed.offset, parsed.offset + parsed.limit).map(value => ({ ...value, label: value.userId })), total: rows.length }, parsed);
+    });
+  }
   notifications(principal: CorePrincipal, input: unknown) {
-    const query = NotificationQuery.parse(input);
+    const query = parseNotificationQuery(input);
     return this.read(principal, "notifications:read", async context => {
       const rows: NotificationDraft[] = [];
       for (const value of await context.store.publishing.notifications(query)) {
@@ -207,6 +263,35 @@ export class MultimodalPublishingService {
   }
   notification(principal: CorePrincipal, id: string) {
     return this.read(principal, "notifications:read", async context => this.readable(context, await this.load(context, id, false)));
+  }
+  notificationControls(principal: CorePrincipal, input: unknown) {
+    const query = parseNotificationQuery(NotificationControlQuery.parse(input));
+    return this.read(principal, "notifications:read", async context => {
+      const rows: NotificationControl[] = [];
+      for (const value of await context.store.publishing.notifications(query)) {
+        if (value.tenantId !== context.access.tenantId) denied();
+        try { await this.publisher(context, value.enterpriseId, false); }
+        catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
+        rows.push(notificationControlOf(value));
+      }
+      return parseNotificationControlPage({ rows: rows.slice(query.offset, query.offset + query.limit), total: rows.length });
+    });
+  }
+  notificationControl(principal: CorePrincipal, id: string) {
+    return this.read(principal, "notifications:read", async context => notificationControlOf(await this.load(context, id, false)));
+  }
+  notificationVersions(principal: CorePrincipal, id: string, input: unknown) {
+    const query = NotificationVersionQuery.parse(input);
+    return this.read(principal, "notifications:read", async context => {
+      const current = await this.load(context, id, false); expected(current.revision, query.currentRevision);
+      const result = await context.store.publishing.notificationVersions(id, query);
+      const page = parseNotificationVersionPage(current, { id, currentRevision: current.revision, ...result });
+      if (!page.total || page.rows.length > query.limit || !page.rows.length && query.offset < page.total)
+        conflict("原通知版本记录不完整，请核对原保存结果");
+      // 当前发布者能读通知，不代表能继续读旧业务来源；任何历史正文仍按原来源和当前字段权核对。
+      for (const value of page.rows) await this.readable(context, value);
+      return page;
+    });
   }
   saveNotificationDraft(principal: CorePrincipal, input: unknown) {
     const parsed = SaveNotificationDraft.parse(input);
@@ -235,7 +320,7 @@ export class MultimodalPublishingService {
       const review = await this.review(context, value);
       if (value.state === "draft" && value.prepared?.previewHash !== review.previewHash) conflict("草稿预览的来源或受众已变化，请保存新版本");
       if (value.review && value.review.previewHash !== review.previewHash) conflict("当前来源、受众或订阅已变化，请保存新版本重新审核");
-      return this.view(value.review ?? review, value.state === "reviewed" ? "reviewed" : "draft");
+      return parseNotificationPreviewView(value, this.view(value.review ?? review, value.state === "reviewed" ? "reviewed" : "draft"));
     });
   }
   reviewNotification(principal: CorePrincipal, id: string, input: unknown) {
@@ -253,9 +338,7 @@ export class MultimodalPublishingService {
   }
   sendNotificationManually(principal: CorePrincipal, input: unknown) { return this.send(principal, SendNotification.parse(input)); }
   sendApprovedNotification(principal: CorePrincipal, input: PublishingApprovedCall) {
-    if (!input || typeof input.inTransaction !== "function") denied("原C05批准消费器尚未接入");
-    const call: PublishingApprovedCall = { context: structuredClone(input.context), proposal: structuredClone(input.proposal),
-      command: SendNotification.parse(input.command), inTransaction: input.inTransaction.bind(input) };
+    const call = readRegisteredPublishingApprovedCall(input);
     return this.send(principal, call.command, call);
   }
   private send(principal: CorePrincipal, command: SendNotification, approval?: PublishingApprovedCall) {
@@ -297,21 +380,35 @@ export class MultimodalPublishingService {
     if (!value || value.tenantId !== context.access.tenantId || value.userId !== context.access.userId || value.audience !== audience(context)) denied("只能办理本人的周期报告订阅");
     return value!;
   }
+  private reportSources(context: PublishingContext): ReportingSources {
+    if (!this.reporting) return conflict("MM13周期报告来源未接入");
+    if (!(this.reporting.audiences ?? ["operator"]).includes(audience(context)))
+      return conflict("当前端的周期报告范围与字段投影尚未接入");
+    return this.reporting;
+  }
   private async reportAuthority(context: PublishingContext, criteria: ReportSubscriptionCriteria) {
-    if (!this.reporting) conflict("MM13周期报告授权来源未接入");
+    const reporting = this.reportSources(context);
     const enterprise = await context.store.find(criteria.enterpriseId); if (!enterprise || enterprise.tenantId !== context.access.tenantId) denied();
-    await this.reporting!.authorizeSubscriptionIn(context, criteria);
+    await reporting.authorizeSubscriptionIn(context, criteria);
+  }
+  private async uniqueReportSubscription(context: PublishingContext, criteria: ReportSubscriptionCriteria, id?: string, activeOnly = false) {
+    const selection = { ...criteria, filter: reportSubscriptionFilter(criteria) };
+    const subscriptions = await context.store.publishing.subscriptions(context.access.userId, audience(context));
+    // 专类报告的省略方式与显式同方式生成同一查询；沿原查询投影查重，不改旧订阅或批准摘要。
+    if (subscriptions.some(value => value.id !== id && (!activeOnly || value.state === "active")
+      && same({ ...value.criteria, filter: reportSubscriptionFilter(value.criteria) }, selection)))
+      conflict("本人已保存同一范围和周期的报告订阅，请办理原订阅");
   }
   private async reportProjection(context: PublishingContext, report: GeneratedReport) {
-    if (!this.reporting) return conflict("原报告读取未接入");
-    const projection = GeneratedReport.parse(await this.reporting.readIn(context, report));
+    const projection = GeneratedReport.parse(await this.reportSources(context).readIn(context, report));
     if (!same(projection, report)) denied("原报告当前可见字段已变化");
     return projection;
   }
   reportSubscriptionCatalog(principal: CorePrincipal) {
     return this.read(principal, "messages:read", async context => {
-      if (!this.reporting?.catalogIn) return conflict("本人报告候选权威未接入");
-      return ReportSubscriptionCatalog.parse(await this.reporting.catalogIn(context));
+      const reporting = this.reportSources(context);
+      if (!reporting.catalogIn) return conflict("本人报告候选权威未接入");
+      return ReportSubscriptionCatalog.parse(await reporting.catalogIn(context));
     });
   }
   newsSubscription(principal: CorePrincipal) {
@@ -321,16 +418,23 @@ export class MultimodalPublishingService {
         categories: await this.sources.newsCategories(context) });
     });
   }
+  newsSubscriptionControl(principal: CorePrincipal) {
+    return this.read(principal, "messages:read", async context => NewsSubscriptionControl.parse({
+      subscription: await context.store.publishing.newsSubscription(context.access.userId, audience(context)) ?? null
+    }));
+  }
   saveNewsSubscription(principal: CorePrincipal, input: unknown) {
     const parsed = SaveNewsSubscription.parse(input);
     return this.change(principal, "messages:manage", "news.saved", parsed, async context => {
       const previous = await context.store.publishing.newsSubscription(context.access.userId, audience(context)); expected(previous?.revision ?? 0, parsed.expectedRevision);
-      if (parsed.enabled && parsed.categoryIds !== null) {
+      if (parsed.enabled) {
         if (!this.sources.newsCategories) return conflict("当前新闻分类来源未接入");
-        const categories = await this.sources.newsCategories(context);
-        if (new Set(parsed.categoryIds).size !== parsed.categoryIds.length || parsed.categoryIds.some(id => !categories.some(value => value.id === id))) denied("新闻分类已失效或不可见");
+        const { categories } = NewsSubscriptionView.parse({ subscription: previous ?? null, categories: await this.sources.newsCategories(context) });
+        if (parsed.categoryIds !== null && (new Set(parsed.categoryIds).size !== parsed.categoryIds.length
+          || parsed.categoryIds.some(id => !categories.some(value => value.id === id)))) denied("新闻分类已失效或不可见");
       }
-      const value = NewsSubscription.parse({ topic: "news", enabled: parsed.enabled, categoryIds: parsed.categoryIds, channels: parsed.enabled ? ["in_app"] : [],
+      // 停用只改变启停；原行保留分类，不能由停用输入扩大后续重新启用的范围。
+      const value = NewsSubscription.parse({ topic: "news", enabled: parsed.enabled, categoryIds: parsed.enabled ? parsed.categoryIds : previous?.categoryIds ?? null, channels: parsed.enabled ? ["in_app"] : [],
         revision: parsed.expectedRevision + 1, updatedAt: this.clock().toISOString() });
       await context.store.publishing.saveNewsSubscription(context.access.userId, audience(context), value, parsed.expectedRevision);
       return { receipt: this.receipt(context, parsed.operationId, null, "news", value.revision, "news.saved", parsed.enabled ? "active" : "paused") };
@@ -338,6 +442,7 @@ export class MultimodalPublishingService {
   }
   reportSubscriptions(principal: CorePrincipal) {
     return this.read(principal, "messages:read", async context => {
+      this.reportSources(context);
       const rows: ReportSubscription[] = [];
       for (const value of await context.store.publishing.subscriptions(context.access.userId, audience(context))) {
         try { await this.reportAuthority(context, value.criteria); }
@@ -347,24 +452,71 @@ export class MultimodalPublishingService {
       return { rows, total: rows.length };
     });
   }
+  private subscriptionControl(context: PublishingContext, input: ReportSubscription): ReportSubscriptionControl {
+    const value = ReportSubscription.parse(input);
+    if (value.tenantId !== context.access.tenantId || value.userId !== context.access.userId || value.audience !== audience(context))
+      denied("只能读取本人的周期报告订阅设置");
+    // 暂停不需要再次读取报告。只给原设置和原暂停摘要，关联规则不证明其已接入或正在运行。
+    return ReportSubscriptionControl.parse({ id: value.id, tenantId: value.tenantId, userId: value.userId, audience: value.audience,
+      revision: value.revision, state: value.state, operationId: value.operationId, updatedAt: value.updatedAt,
+      enterpriseId: value.criteria.enterpriseId, kind: value.criteria.kind, period: value.criteria.period,
+      previewHash: reportSubscriptionHash(value), hasRule: value.job !== null });
+  }
+  reportSubscriptionControls(principal: CorePrincipal) {
+    return this.read(principal, "messages:read", async context => {
+      const rows = (await context.store.publishing.subscriptions(context.access.userId, audience(context))).map(value => this.subscriptionControl(context, value));
+      return parseReportSubscriptionControlPage({ rows, total: rows.length });
+    });
+  }
+  reportSubscriptionControl(principal: CorePrincipal, id: string) {
+    return this.read(principal, "messages:read", async context => this.subscriptionControl(context, await this.ownSubscription(context, id)));
+  }
   reportSubscription(principal: CorePrincipal, id: string) {
     return this.read(principal, "messages:read", async context => {
       const value = await this.ownSubscription(context, id); await this.reportAuthority(context, value.criteria);
       return { subscription: value, previewHash: reportSubscriptionHash(value), channels: publishingChannels() };
     });
   }
+  reportDeliveries(principal: CorePrincipal, id: string, input: unknown) {
+    const query = parseReportDeliveryQuery(input);
+    return this.read(principal, "messages:read", async context => {
+      const subscription = await this.ownSubscription(context, id); expected(subscription.revision, query.subscriptionRevision);
+      await this.reportAuthority(context, subscription.criteria);
+      const candidates = await context.store.publishing.reportDeliveryOperations(id, context.access.userId, audience(context), query);
+      if (candidates.length > 1000 || new Set(candidates).size !== candidates.length) conflict("原报告投递候选超过可核范围或重复，请缩小截止条件");
+      const rows: PublishingReceipt[] = [];
+      for (const operationId of candidates) {
+        const original = await context.store.publishing.operation(operationId);
+        if (original.status !== "recorded") return conflict("原周期报告投递结果缺失，请核对原操作");
+        const { actorId, fingerprint: _fingerprint, ...receipt } = original.receipt;
+        if (actorId !== context.access.userId || receipt.operationId !== operationId) denied("原周期报告结果不属于本人操作");
+        const value = parseReportDeliveryReceipt(subscription, receipt), report = value.communications.report!;
+        if (query.from && Date.parse(report.query.cutoff) < Date.parse(query.from) || query.until && Date.parse(report.query.cutoff) > Date.parse(query.until))
+          conflict("原报告投递与截止筛选不一致");
+        // 改订阅不改旧报告查询；旧报告仍逐份读取原MM13当前投影，失权项不进入本次可读总数。
+        try { await this.reportProjection(context, report); }
+        catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
+        await context.store.publishing.assertReceived(value.communications.eventId!, [{ userId: subscription.userId, audience: subscription.audience }]);
+        rows.push(value);
+      }
+      if (new Set(rows.map(row => JSON.stringify([row.communications.report!.query.from, row.communications.report!.query.until]))).size !== rows.length)
+        conflict("同一订阅周期存在重复原投递结果，请核对原操作");
+      return parseReportDeliveryPage(subscription, { subscriptionId: id, subscriptionRevision: subscription.revision,
+        rows: rows.slice(query.offset, query.offset + query.limit), total: rows.length }, query);
+    });
+  }
   saveReportSubscription(principal: CorePrincipal, input: unknown) {
     const parsed = SaveReportSubscription.parse(input);
     return this.change(principal, "messages:manage", "report.saved", parsed, async context => {
-      const { operationId, subscriptionId, expectedRevision, ...criteria } = parsed;
+      const { operationId, subscriptionId, expectedRevision, ...selection } = parsed;
+      const criteria = parseReportSubscriptionCriteria(selection);
       await this.reportAuthority(context, criteria);
       const previous = subscriptionId ? await this.ownSubscription(context, subscriptionId) : undefined; expected(previous?.revision ?? 0, expectedRevision);
       if (previous && previous.criteria.enterpriseId !== criteria.enterpriseId) conflict("订阅企业不能变更");
-      const duplicates = await context.store.publishing.subscriptions(context.access.userId, audience(context));
-      if (duplicates.some(value => value.id !== previous?.id && same(value.criteria, criteria))) conflict("本人已保存同一范围和周期的报告订阅，请办理原订阅");
+      await this.uniqueReportSubscription(context, criteria, previous?.id);
       if (previous?.state === "active") { if (!this.jobs) conflict("原周期作业未接入，不能替换活动订阅"); await this.jobs!.pauseIn(context, previous); }
       const now = this.clock().toISOString(), value = ReportSubscription.parse({ id: previous?.id ?? randomUUID(), tenantId: context.access.tenantId,
-        userId: context.access.userId, audience: audience(context), revision: expectedRevision + 1, criteria, state: "draft", job: null,
+        userId: context.access.userId, audience: audience(context), revision: expectedRevision + 1, criteria, state: "draft", job: previous?.job ?? null,
         operationId, createdAt: previous?.createdAt ?? now, updatedAt: now });
       await context.store.publishing.saveReportSubscription(value, expectedRevision);
       return { receipt: this.receipt(context, operationId, criteria.enterpriseId, value.id, value.revision, "report.saved", "draft") };
@@ -380,7 +532,9 @@ export class MultimodalPublishingService {
       const value = ReportSubscription.parse({ ...previous, revision: previous.revision + 1, state: parsed.action === "confirm" ? "active" : "paused",
         operationId: parsed.operationId, updatedAt: this.clock().toISOString() });
       if (parsed.action === "confirm") {
+        parseReportSubscriptionCriteria(value.criteria);
         await this.reportAuthority(context, value.criteria);
+        await this.uniqueReportSubscription(context, value.criteria, value.id, true);
         value.job = ReportJobBinding.parse(await this.jobs!.confirmIn(context, value));
       } else await this.jobs!.pauseIn(context, previous);
       await context.store.publishing.saveReportSubscription(value, previous.revision);
@@ -394,12 +548,14 @@ export class MultimodalPublishingService {
     return this.change(principal, "messages:manage", "report.generated", run, async context => {
       const value = await this.ownSubscription(context, run.subscriptionId); expected(value.revision, run.subscriptionRevision);
       if (value.state !== "active" || !value.job || value.job.ruleId !== run.ruleId || !this.jobs) conflict("原报告订阅或周期作业已变化");
+      parseReportSubscriptionCriteria(value.criteria);
       await this.jobs!.authorizeRunIn(context, value, run); await this.reportAuthority(context, value.criteria);
+      await this.uniqueReportSubscription(context, value.criteria, value.id, true);
       if (run.scheduledFor > this.clock().toISOString()) conflict("报告计划尚未到期");
       const query = reportSubscriptionQuery(value.criteria, run.scheduledFor);
       const previous = await context.store.publishing.reportPeriodOperation(value.id, query.from, query.until);
       if (previous) conflict(`本周期已由原操作 ${previous} 办理，请核对原结果`);
-      const report = GeneratedReport.parse(await this.reporting!.generateIn(context, { operationId: run.operationId, subscription: value, query }));
+      const report = GeneratedReport.parse(await this.reportSources(context).generateIn(context, { operationId: run.operationId, subscription: value, query }));
       if (report.enterpriseId !== value.criteria.enterpriseId || !same(report.query, query)) conflict("MM13报告与原订阅查询不符");
       await this.reportProjection(context, report);
       const event = PublishingEvent.parse({ tenantId: context.access.tenantId, enterpriseId: value.criteria.enterpriseId, operationId: run.operationId,
@@ -410,10 +566,16 @@ export class MultimodalPublishingService {
     });
   }
   async assertReceipt(context: PublishingContext, receipt: StoredPublishingReceipt) {
-    if (receipt.tenantId !== context.access.tenantId || receipt.actorId !== context.access.userId || receipt.communications.actorAudience !== audience(context)) denied();
-    if (receipt.communications.kind === "notification") await this.load(context, receipt.communications.id, false);
-    else if (receipt.communications.kind === "report_subscription") { const subscription = await this.ownSubscription(context, receipt.communications.id); await this.reportAuthority(context, subscription.criteria); }
-    if (receipt.communications.report) await this.reportProjection(context, receipt.communications.report);
+    const { actorId: _actor, fingerprint: _fingerprint, ...original } = receipt, value = parsePublishingReceipt(original);
+    if (value.tenantId !== context.access.tenantId || receipt.actorId !== context.access.userId || value.communications.actorAudience !== audience(context)) denied();
+    if (value.communications.kind === "notification") await this.load(context, value.communications.id, false);
+    else if (value.communications.kind === "report_subscription") {
+      const subscription = await this.ownSubscription(context, value.communications.id);
+      if (value.enterpriseId !== subscription.criteria.enterpriseId) denied("原收据与本人订阅企业不符");
+      // 暂停只停止本人规则；报告权变化不能使已持久暂停的原结果无法核对。原收据解析已禁止它携带报告/投递数据。
+      if (value.communications.action !== "report.paused") await this.reportAuthority(context, subscription.criteria);
+    }
+    if (value.communications.report) await this.reportProjection(context, value.communications.report);
   }
   originalReceipt(principal: CorePrincipal, operationId: string) {
     return this.read(principal, "messages:read", async context => {
@@ -450,7 +612,10 @@ export class MultimodalPublishingService {
     if (!historical?.publication || !current?.publication || !this.sources.recipient) conflict("原发布版本或接收权限来源不存在");
     const publication = historical!.publication!, original = publication.review.source;
     const projection = NotificationSourceSnapshot.parse(await this.sources.recipient!(context, { userId: context.access.userId, audience: audience(context) }, current!.enterpriseId, original));
-    let state: PublishedMessage["state"] = current!.publication!.state === "withdrawn" ? "withdrawn" : "available";
+    // 撤回覆盖当时已发布的各版；重新发布只开放新版本，不能让旧收件恢复正文。
+    const withdrawn = current!.publication!.state === "withdrawn" || current!.publication!.revision !== publication.revision
+      && await context.store.publishing.notificationWasWithdrawn(current!.id, publication.revision);
+    let state: PublishedMessage["state"] = withdrawn ? "withdrawn" : "available";
     if (state === "available" && original.validUntil && original.validUntil <= this.clock().toISOString()) state = "expired";
     if (state === "available" && projection.status !== "available") state = projection.status;
     if (state === "available" && !same(projection, original)) denied("原消息字段的当前可见范围已变化");
