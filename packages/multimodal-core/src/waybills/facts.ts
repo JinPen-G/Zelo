@@ -18,6 +18,20 @@ export function createWaybillExecutionFacts(resolve: (context: PlansContext) => 
       if (bills.some(value => value.tenantId !== plan.tenantId || value.enterpriseId !== plan.enterpriseId || value.orderId !== plan.orderId)) planConflict("运单观察与原计划关系不符");
       return { ...basis, status: "known", executedSegmentIds: [...new Set(bills.filter(value => value.occurrences.length > 0 && plan.segments.some(segment => segment.id === value.segmentId)).map(value => value.segmentId))] };
     },
+    async reversePlanIn(context, plan) {
+      if (context.access.tenantId !== plan.tenantId) planConflict("原逆向执行观察范围不符");
+      const repository = resolve(context)?.waybills, basis = { tenantId: plan.tenantId, orderId: plan.orderId, planId: plan.id };
+      if (!repository) return { ...basis, status: "not_connected", hasExecution: false, hasReservations: false };
+      const bills = await repository.waybills({ planId: plan.id });
+      if (bills.some(value => value.tenantId !== plan.tenantId || value.orderId !== plan.orderId || value.enterpriseId !== plan.enterpriseId
+        || value.reverseExecution?.planId !== plan.id || value.reverseExecution.pickupId !== plan.source.pickupId
+        || value.reverseExecution.sourceHash !== plan.source.sourceHash)) planConflict("逆向运单观察与原计划及接回来源不符");
+      const cargo = plan.source.projectId ? await context.store.transportPlans.projects.records(plan.source.projectId, "reservation")
+        : await context.store.transportPlans.records(plan.orderId, "reservation");
+      const capacities = (await Promise.all(bills.map(value => repository.capacities({ waybillId: value.id })))).flat();
+      return { ...basis, status: "known", hasExecution: bills.some(value => value.occurrences.length > 0),
+        hasReservations: cargo.some(value => value.planId === plan.id && value.state === "reserved") || capacities.some(value => value.state !== "released") };
+    },
     async commissionIn(context, commission) {
       if (context.access.tenantId !== commission.tenantId) planConflict("原委托执行观察范围不符");
       const repository = resolve(context)?.waybills, basis = { tenantId: commission.tenantId, commissionId: commission.id };
@@ -38,8 +52,8 @@ export function createProjectWaybillExecutionFacts(resolve: (context: PlansConte
     const repository = resolve(context)?.waybills, basis = { tenantId: plan.tenantId, projectId: plan.projectId, planId: plan.id };
     if (!repository) return { ...basis, status: "not_connected", executedSegmentIds: [] };
     const bills = await repository.waybills({ projectId: plan.projectId });
-    if (bills.some(value => value.tenantId !== plan.tenantId || value.projectExecution?.projectId !== plan.projectId)) planConflict("项目运单观察范围不符");
-    return { ...basis, status: "known", executedSegmentIds: [...new Set(bills.filter(value => value.occurrences.length > 0
+    if (bills.some(value => value.tenantId !== plan.tenantId || (value.projectExecution?.projectId ?? value.reverseExecution?.projectId) !== plan.projectId)) planConflict("项目运单观察范围不符");
+    return { ...basis, status: "known", executedSegmentIds: [...new Set(bills.filter(value => !value.reverseExecution && value.occurrences.length > 0
       && plan.segments.some(segment => segment.id === value.segmentId)).map(value => value.segmentId))] };
   } };
 }

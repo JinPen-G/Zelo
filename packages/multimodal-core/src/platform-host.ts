@@ -85,6 +85,10 @@ import { projectPlansAuditProjection } from "./transport-plans/project-ports";
 import { HANDOVERS_PERMISSIONS } from "./handovers/contracts";
 import { handoversAuditProjection } from "./handovers/ports";
 import { createHandoverEventSource } from "./handover-communications";
+import { EXCEPTION_PERMISSIONS } from "./exceptions/contracts";
+import { exceptionsAuditProjection } from "./exceptions/ports";
+import { isExceptionOperationReceipt } from "./service";
+import { createExceptionEventSource, isExceptionEventKind } from "./exception-communications";
 import { createContainerEventSource } from "./container-communications";
 import { containersAuditProjection } from "./handovers/containers/ports";
 import { SETTLEMENT_PERMISSIONS } from "./settlements/contracts";
@@ -109,7 +113,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     globalRead: false, supervisionRead: false, operationsRead: false, operationsPermissions: [], enterpriseRead: false, membersRead: false, directoryPermissions: [],
     settlementPermissions: permitted(user, "settlements:self") ? ["settlements:self"] : [],
     invoicePermissions: permitted(user, "invoices:self") ? ["invoices:self"] : [], reportingPermissions: [],
-    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [],
+    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [], exceptionPermissions: [],
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => clientPermissions.includes(permission) && permitted(user, permission)),
     benefitsPermissions: permitted(user, "benefits:self") ? ["benefits:self"] : [],
     orderPermissions: permitted(user, "orders:self") ? ["orders:self"] : [],
@@ -137,6 +141,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     orderPermissions: ORDER_PERMISSIONS.filter(permission => permitted(user, permission)),
     planPermissions: PLAN_PERMISSIONS.filter(permission => permitted(user, permission)),
     handoverPermissions: HANDOVERS_PERMISSIONS.filter(permission => permitted(user, permission)),
+    exceptionPermissions: EXCEPTION_PERMISSIONS.filter(permission => permitted(user, permission)),
     waybillPermissions: WAYBILL_PERMISSIONS.filter(permission => permitted(user, permission)),
     enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
 }
@@ -187,7 +192,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           communication = request.permission.startsWith("messages:") || request.permission.startsWith("support:"), benefits = request.permission.startsWith("benefits:"),
           orders = request.permission.startsWith("orders:") || request.permission.startsWith("inquiries:"),
           plans = request.permission.startsWith("plans:") || request.permission.startsWith("commissions:"), waybills = request.permission.startsWith("waybills:"),
-          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:"), operations = request.permission === "platform-operations:read";
+          settlements = request.permission.startsWith("settlements:"), invoices = request.permission.startsWith("invoices:"), reporting = request.permission.startsWith("reporting:"), handovers = request.permission.startsWith("handovers:"), exceptions = request.permission.startsWith("exceptions:"), operations = request.permission === "platform-operations:read";
         if (!permitted(user, request.permission)
           || carrier && !permitted(user, "carrier-integrations:read")
           || paymentIntegration && !permitted(user, "payment-integrations:read")
@@ -202,9 +207,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || plans && !permitted(user, "plans:read")
           || waybills && request.principal.audience === "operator" && !permitted(user, "waybills:read")
           || settlements && !permitted(user, "settlements:read") || invoices && !permitted(user, "invoices:read") || reporting && !permitted(user, "reporting:read")
-          || handovers && !permitted(user, "handovers:read")
+          || handovers && !permitted(user, "handovers:read") || exceptions && !permitted(user, "exceptions:read")
           || operations && user.dataScope !== "all"
-          || !carrier && !paymentIntegration && !operations && !publishing && !portal && !profile && !handovers && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
+          || !carrier && !paymentIntegration && !operations && !publishing && !portal && !profile && !handovers && !exceptions && !settlements && !invoices && !reporting && !transport && !billing && !safety && !communication && !benefits && !orders && !plans && !waybills && request.permission !== "operations:read" && !permitted(user, "enterprise:read")))
           throw new MultimodalError("denied", "缺少当前多式联运业务权限");
         if (directoryPermissions.includes(request.permission) && request.permission.endsWith(":manage")
           && !permitted(user, request.permission.replace(":manage", ":read"))) throw new MultimodalError("denied", "办理前须具备当前资料读取权限");
@@ -279,6 +284,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (isPublishingOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, communicationAuditProjection(receipt));
       if (isPortalOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, portalAuditProjection(receipt));
       if ("profile" in receipt) return input.audit.recordCoreBusinessReceipt(tx, profileAuditProjection(receipt));
+      if (isExceptionOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, exceptionsAuditProjection(receipt));
       if (isContainerOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, containersAuditProjection(receipt));
       if (isHandoverOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, handoversAuditProjection(receipt));
       if (isProjectPlansOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, projectPlansAuditProjection(receipt));
@@ -433,11 +439,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const carrierServiceIdentities = carrierWebhooks.participants;
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput);
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
     const eventSource = (kind: string) => ["notification", "report-subscription"].includes(kind) ? {
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
-    } : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    } : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
     if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation || !portalScheduling) throw new MultimodalError("state_conflict", "原报告、内容发布作业及目录未完成根装配");
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       catalog: communicationCatalog, reporting: { participant: reportServices.participant, access: reportAccess, delegation: reportDelegation },

@@ -30,7 +30,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
     if (record.kind !== row.kind || value.id !== row.id || value.revision !== Number(row.revision) || value.tenantId !== this.tenantId
       || value.enterpriseId !== row.enterpriseId || operator !== row.operatorEnterpriseId) throw new Error("运单对象与原版本索引不符");
     if (record.kind === "waybill" ? record.value.orderId !== row.orderId || record.value.planId !== row.planId || record.value.commissionId !== row.commissionId
-      || (record.value.projectExecution?.projectId ?? null) !== row.projectId || (record.value.projectExecution?.basis.kind ?? null) !== row.executionBasis
+      || (record.value.reverseExecution?.projectId ?? record.value.projectExecution?.projectId ?? null) !== row.projectId
+      || (record.value.reverseExecution ? "reverse" : record.value.projectExecution?.basis.kind ?? null) !== row.executionBasis
       : [row.orderId,row.planId,row.commissionId,row.projectId,row.executionBasis].some(value => value !== null)) throw new Error("运单准确执行依据与原索引不符"); return record;
   }
   async get<Kind extends WaybillRecordKind>(kind: Kind, id: string): Promise<WaybillRecordOf<Kind> | undefined> {
@@ -104,7 +105,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
     const operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
     const orderId = kind === "waybill" ? record.value.orderId : null, orderNumber = kind === "waybill" ? record.value.orderNumber : null;
     const planId = kind === "waybill" ? record.value.planId : null, commissionId = kind === "waybill" ? record.value.commissionId : null;
-    const projectId = kind === "waybill" ? record.value.projectExecution?.projectId ?? null : null, executionBasis = kind === "waybill" ? record.value.projectExecution?.basis.kind ?? null : null;
+    const projectId = kind === "waybill" ? record.value.reverseExecution?.projectId ?? record.value.projectExecution?.projectId ?? null : null,
+      executionBasis = kind === "waybill" ? record.value.reverseExecution ? "reverse" : record.value.projectExecution?.basis.kind ?? null : null;
     const tripId = "tripId" in value ? value.tripId : null, waybillId = kind === "capacity" ? record.value.waybillId : null, targetId = kind === "capacity" ? record.value.target.id : null;
     const bookingId = kind === "capacity" ? record.value.bookingId : null, requesterUserId = kind === "booking" ? record.value.requesterUserId : null;
     const mode = kind === "trip" ? record.value.assignment.mode : kind === "booking" ? (record.value.offer?.schedule ?? record.value.requestedSchedule).mode : "mode" in value ? value.mode : null;

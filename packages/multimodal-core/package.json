@@ -103,6 +103,9 @@
       ],
       "client-benefit-returns": [
         "dist/benefits/customer-returns/client.d.ts"
+      ],
+      "client-exceptions": [
+        "dist/exceptions/client.d.ts"
       ]
     }
   },
@@ -233,6 +236,10 @@
     "./client-benefit-returns": {
       "types": "./dist/benefits/customer-returns/client.d.ts",
       "default": "./dist/benefits/customer-returns/client.js"
+    },
+    "./client-exceptions": {
+      "types": "./dist/exceptions/client.d.ts",
+      "default": "./dist/exceptions/client.js"
     }
   },
   "scripts": {

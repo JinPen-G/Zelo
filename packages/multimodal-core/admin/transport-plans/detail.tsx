@@ -6,10 +6,13 @@ import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { CancelCommission, ConfirmTransportPlan, EndCargoReservation, IssueCommission, PlanRecordSchema, ReleaseCargoHold, RespondCommission } from "../../src/transport-plans/contracts";
 import { SupplierCommission } from "../../src/transport-plans/projections";
 import { dateField, destination, noteField, options, permit, PlanRecordFacts, PlansFeedback, planStates, textField, usePlanOperation, usePlansNavigation } from "./shared";
+import { ReversePlanDetailPage } from "./reverse";
 
 type Values = Record<string, unknown>;
 export function PlanDetailPage({ supplier = false }: { supplier?: boolean }) {
-  const { params } = usePlansNavigation(); return <PlanDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${supplier}`} supplier={supplier} />;
+  const { params } = usePlansNavigation();
+  if (!supplier && params.kind === "reverse_plan") return <ReversePlanDetailPage />;
+  return <PlanDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${supplier}`} supplier={supplier} />;
 }
 function PlanDetail({ supplier }: { supplier: boolean }) {
   const { params, can, navigate } = usePlansNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();

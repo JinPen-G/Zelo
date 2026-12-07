@@ -17,6 +17,7 @@ import { ProjectPlanEditorPage } from "./project-editor";
 import { ProjectDirectorySection } from "./project-directory";
 import { ProjectCoordinationPage } from "./project-coordination";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
+import { ReversePlanDetailPage, ReversePlanEditorPage, ReversePlansPage } from "./reverse";
 import type { z } from "zod";
 
 function PlansHome() {
@@ -34,7 +35,8 @@ function EnterprisePlans() {
   const key = [...queryKey, "received-commissions", enterpriseId, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => SupplierCommissionPage.parse(await request(`/enterprises/${enterpriseId}/received-commissions`, { signal, params: { kind: "commission", offset, limit } })) });
   return <CorePage title="企业运输组织" actions={[{ id: "back", kind: "navigate", label: "运输组织", slot: "navigation", to: destination("transport-plans") }]}>
     <ProjectDirectorySection key={enterpriseId} enterpriseId={enterpriseId} />
-    <ListSection title="原整单合同"><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button></ListSection>
+    <ListSection title="原整单合同"><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button>
+      <Button disabled={!orderId} onClick={() => orderId && navigate("transport-reverse-plans", { enterpriseId, orderId })}>原合同逆向运输</Button></ListSection>
     <ListSection title="本企业受托任务"><CoreList<z.infer<typeof SupplierCommission>> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "任务", key: "name", render: (_, value) => <DataTableText primary={value.segment.title} secondary={`委托版本 ${value.version}`} /> }, { title: "状态", key: "state", render: (_, value) => planStates[value.state] },
       { title: "本方承运量", key: "cargo", render: (_, value) => value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
@@ -81,6 +83,9 @@ export function transportPlansPages(): CoreAdminContribution<ComponentType>["pag
     { id: "transport-project-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/plans/:recordId/:mode", title: "准备共同计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ProjectPlanEditorPage },
     { id: "transport-plans-enterprise", path: "/transport-plans/enterprises/:enterpriseId", title: "企业运输组织", parent: "transport-plans", permissions: permit("plans:read"), component: EnterprisePlans },
     { id: "transport-plans-order", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId", title: "合同运输工作台", parent: "transport-plans", permissions: permit("plans:read"), component: OrderPlans },
+    { id: "transport-reverse-plans", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse", title: "原合同逆向运输", parent: "transport-plans", permissions: permit("plans:read"), component: ReversePlansPage },
+    { id: "transport-reverse-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/pickups/:pickupId/plans/:recordId/:mode", title: "准备原同批逆向计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ReversePlanEditorPage },
+    { id: "transport-reverse-plan-detail", path: "/transport-plans/enterprises/:enterpriseId/reverse/plans/:recordId", title: "原逆向运输计划", parent: "transport-plans", permissions: permit("plans:read"), component: ReversePlanDetailPage },
     { id: "transport-plans-detail", path: "/transport-plans/enterprises/:enterpriseId/records/:kind/:recordId", title: "运输办理", parent: "transport-plans", permissions: permit("plans:read"), component: PlanDetailPage },
     { id: "transport-plans-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/plan/:recordId/:mode", title: "准备运输计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: TransportPlanEditorPage },
     { id: "transport-plans-cargo", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/cargo", title: "货物与单证办理", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: CargoActionPage },

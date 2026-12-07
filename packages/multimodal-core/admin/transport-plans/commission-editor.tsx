@@ -5,6 +5,7 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { PricingRulePage } from "../../src/billing/contracts";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
+import { activeOrderAllocations } from "../../src/orders/contract-obligations";
 import { PlanRecordSchema, SaveCommission } from "../../src/transport-plans/contracts";
 import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import { DirectorySelect } from "../transport-resources/fields";
@@ -41,11 +42,14 @@ function CommissionEditor() {
     const record = PlanRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-plans/plan/${planId}`, { signal }));
     if (record.kind !== "plan" || record.value.orderId !== orderId || record.value.state !== "confirmed") throw new Error("原确认计划不符"); return record.value;
   } });
-  const selectedProjectPlan = projectPlans.data?.plans.find(value => value.id === planId && value.state === "confirmed" && value.bindings.some(binding => binding.orderId === orderId)),
+  const selectedProjectPlan = projectPlans.data?.plans.find(value => value.id === planId && value.state === "confirmed" && value.contractBasisCurrent && value.bindings.some(binding => binding.orderId === orderId)),
     projectScope = orderQuery.data?.projectScope?.service,
     plan = projectId ? { ...projectPlans, data: selectedProjectPlan ? { ...selectedProjectPlan,
       segments: selectedProjectPlan.segments.filter(segment => projectScope?.category === "full_transport" || segment.id === projectScope?.segmentId) } : undefined } : legacyPlan;
-  const previous = original.data, unavailable = !orderQuery.data || Boolean(orderQuery.error) || orderQuery.isFetching || recordId !== "new" && (!previous || Boolean(original.error) || original.isFetching);
+  const previous = original.data, invalidOriginal = Boolean(previous && (editing ? previous.state !== "draft"
+    : !["rejected", "change_requested", "cancelled"].includes(previous.state))),
+    unavailable = !orderQuery.data || !activeOrderAllocations(orderQuery.data).length || Boolean(orderQuery.error) || orderQuery.isFetching || invalidOriginal
+      || recordId !== "new" && (!previous || Boolean(original.error) || original.isFetching);
   const editor = useCoreForm({ form, permissions: permit("plans:manage"), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || !plan.data || plan.isFetching || plan.error || editing && previous?.state !== "draft") throw new Error("原委托或当前计划不可办理");
     const values = form.getFieldsValue(true);
@@ -68,6 +72,8 @@ function CommissionEditor() {
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title="准备分段委托" summary="自营不生成采购应付；外委保存明确版本价格，发出后仍须对方接受。" actions={actions}>
       <QueryState loading={orderQuery.isPending || recordId !== "new" && original.isPending} error={orderQuery.error || original.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); if (recordId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
+      {invalidOriginal && <Alert type="warning" title={editing ? "当前委托不是可编辑草稿" : "原委托尚不可准备后继"}
+        description="请先核原委托状态；待对方确认取消不表示已经解除。" />}
       <PlansFeedback operation={operation} error={editor.error} />
       <FormSection title="承运范围"><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}>{projectId
         ? <Select disabled={disabled || projectPlans.isFetching || Boolean(projectPlans.error)} options={projectPlans.data?.plans.filter(value => value.state === "confirmed" && value.bindings.some(binding => binding.orderId === orderId)).map(value => ({ value: value.id, label: `项目共同计划 ${value.version}` }))} />

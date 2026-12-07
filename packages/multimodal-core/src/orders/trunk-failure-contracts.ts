@@ -19,8 +19,20 @@ export const TrunkFailureChoices = z.object({ orderId: Id, orderRevision: Transp
 export type TrunkFailureChoices = z.infer<typeof TrunkFailureChoices>;
 export const TrunkReleaseAction = z.object({ domain: z.enum(["waybills", "plans"]), operationId: Id,
   kind: z.enum(["waybill", "trip", "commission"]), id: Id, sourceRevision: TransportRevision, resultRevision: TransportRevision }).strict();
+/** 只引用货主实际收回的原异常收据；逐行量用于核对历史累计首接，不再次移动货物。 */
+export const TrunkOriginReturn = z.object({ dispositionId: Id, dispositionRevision: TransportRevision,
+  operationId: Id, movementId: Id, cargo: Cargo }).strict();
+export type TrunkOriginReturn = z.infer<typeof TrunkOriginReturn>;
+export const TrunkPhysicalDisposition = z.enum(["unstarted_no_custody", "origin_returned_before_departure"]);
 export const TrunkTransportRelease = z.object({ actions: z.array(TrunkReleaseAction).max(2000),
-  preservedTripIds: z.array(Id).max(1000), physicalDisposition: z.literal("unstarted_no_custody") }).strict();
+  preservedTripIds: z.array(Id).max(1000), physicalDisposition: TrunkPhysicalDisposition,
+  originReturns: z.array(TrunkOriginReturn).min(1).max(1000).optional() }).strict().superRefine((value, context) => {
+    const returned = value.originReturns;
+    if ((value.physicalDisposition === "origin_returned_before_departure") !== Boolean(returned?.length)
+      || returned && ["dispositionId", "operationId", "movementId"].some(key =>
+        new Set(returned.map(item => item[key as keyof TrunkOriginReturn])).size !== returned.length))
+      context.addIssue({ code: "custom", message: "原实物退还须有准确且不重复的原收据，未开始分支不能夹带退还量" });
+  });
 export type TrunkTransportRelease = z.infer<typeof TrunkTransportRelease>;
 export const ReleasedTrunkConditionReference = z.object({ operationId: Id, orderId: Id, orderRevision: TransportRevision,
   projectId: Id, projectRevision: TransportRevision, shareId: Id, shareRevision: z.literal(1) }).strict();

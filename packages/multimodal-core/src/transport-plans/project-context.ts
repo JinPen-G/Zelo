@@ -36,7 +36,8 @@ export class ProjectPlansWorkflow {
     if (result.length !== project.contractIds.length) planConflict("项目缺少原已成立合同"); return result;
   }
   coordinator(project: TransportProject, enterpriseId: string, orders: readonly Order[], at = this.clock()) {
-    return project.mode === "SINGLE_LEAD" ? orders.length === 1 && orders[0].enterpriseId === enterpriseId : acceptedProjectCoordinator(project, enterpriseId, at);
+    const active = orders.filter(value => activeOrderAllocations(value).length > 0);
+    return project.mode === "SINGLE_LEAD" ? active.length === 1 && active[0].enterpriseId === enterpriseId : acceptedProjectCoordinator(project, enterpriseId, at);
   }
   async assertAcceptedCoordinatorIn(context: PlansContext, project: TransportProject) {
     const response = project.coordinator?.response;
@@ -56,6 +57,7 @@ export class ProjectPlansWorkflow {
   }
   async effective(context: PlansContext, order: Order, enterpriseId: string) {
     if (order.enterpriseId !== enterpriseId) planDenied("不能替其他企业确认合同或领取其货物");
+    if (!activeOrderAllocations(order).length) planConflict("本合同有效待运义务已全部解除；历史责任保留，新执行须沿重订合同及后继计划");
     const seller = await context.store.find(enterpriseId), customer = await context.store.directory.party(enterpriseId, order.customerId);
     if (!seller || seller.tenantId !== context.access.tenantId || seller.state !== "active" || !customer || customer.kind !== "customer"
       || customer.tenantId !== context.access.tenantId || customer.enterpriseId !== enterpriseId || customer.state !== "active") planConflict("原合同经营主体或客户当前不可履行");

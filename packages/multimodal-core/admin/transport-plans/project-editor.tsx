@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import type { PlanFlow, PlanSegment } from "../../src/transport-plans/contracts";
+import { compare, decimal, exact } from "../../src/billing/decimal";
 import { ProjectPlanPreparation, ProjectPlanSchema, ProjectPlansOverview, ProjectPlansReceiptLookup, ProjectPlansReceiptSchema, SaveProjectPlan } from "../../src/transport-plans/project-contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { CargoLinesEditor, dateField, destination, noteField, permit, textField, usePlansNavigation } from "./shared";
@@ -19,16 +20,22 @@ function ProjectPlanEditor() {
   const source = useQuery({ queryKey: [...queryKey, "project-plan-editor", enterpriseId, projectId, recordId, mode], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const overview = ProjectPlansOverview.parse(await request(`${prefix}/transport-projects/${projectId}/plans`, { signal }));
     if (overview.projectId !== projectId || overview.visibility !== "coordination") throw new Error("当前没有共同计划维护范围");
-    if (recordId === "new") return { overview, original: null, preparation: ProjectPlanPreparation.parse(await request(`${prefix}/transport-projects/${projectId}/plan-preparation`, { signal })) };
+    if (recordId === "new") {
+      const preparation = ProjectPlanPreparation.parse(await request(`${prefix}/transport-projects/${projectId}/plan-preparation`, { signal }));
+      if (preparation.expectedProjectRevision !== overview.projectRevision || preparation.basePlanId !== null) throw new Error("原项目及首版计划来源已变化，请重读");
+      return { overview, original: null, preparation };
+    }
     const original = ProjectPlanSchema.parse(await request(`${prefix}/project-plans/${recordId}`, { signal }));
     if (original.projectId !== projectId || (editing ? original.state !== "draft" : original.state !== "confirmed")) throw new Error("原共同计划已变化");
-    return { overview, original, preparation: null };
+    const preparation = editing ? null : ProjectPlanPreparation.parse(await request(`${prefix}/transport-projects/${projectId}/plan-preparation`, { signal }));
+    if (preparation && (preparation.expectedProjectRevision !== overview.projectRevision || preparation.basePlanId !== original.id)) throw new Error("原项目及后继计划来源已变化，请重读");
+    return { overview, original, preparation };
   } });
   const data = source.data, unavailable = !data || Boolean(source.error) || source.isFetching;
   const editor = useCoreForm({ form, permissions: permit("plans:manage"), disabled: unavailable || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (!data || unavailable) throw new Error("原计划来源待核");
     const values = form.getFieldsValue(true), flows = values.flows as PlanFlow[], flowContracts = values.flowContracts as Record<string, string> ?? {};
-    const bindings = data.overview.contracts.flatMap(contract => {
+    const bindings = data.overview.contracts.filter(contract => contract.cargo.some(line => compare(decimal(line.quantity), exact(0n)) > 0)).flatMap(contract => {
       const flowIds = flows.filter(flow => flowContracts[flow.id] === contract.orderId).map(flow => flow.id);
       return flowIds.length ? [{ orderId: contract.orderId, orderRevision: contract.orderRevision, quoteId: contract.quoteId, quoteVersion: contract.quoteVersion,
         scopeId: contract.scopeId, scopeRevision: contract.scopeRevision, flowIds }] : [];
@@ -41,12 +48,13 @@ function ProjectPlanEditor() {
   const disabled = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !can("plans:manage");
   useEffect(() => {
     if (initialized.current || !data || unavailable) return;
-    const original = data.original ?? data.preparation!;
+    const original = editing ? data.original! : data.preparation!;
     form.setFieldsValue({ segments: original.segments, flows: original.flows, flowContracts: Object.fromEntries(original.bindings.flatMap(binding => binding.flowIds.map(id => [id, binding.orderId]))),
       evidence: "evidence" in original ? original.evidence : "" }); initialized.current = true; editor.markClean();
   }, [unavailable, data, form]);
   const segments = (Form.useWatch("segments", form) ?? []) as PlanSegment[], flows = (Form.useWatch("flows", form) ?? []) as PlanFlow[], assignments = (Form.useWatch("flowContracts", { form, preserve: true }) ?? {}) as Record<string, string>;
-  const cargo = [...new Map((data?.overview.contracts.flatMap(contract => contract.cargo) ?? []).map(line => [line.lineId, line])).values()];
+  const activeContracts = data?.overview.contracts.filter(contract => contract.cargo.some(line => compare(decimal(line.quantity), exact(0n)) > 0)) ?? [],
+    cargo = [...new Map(activeContracts.flatMap(contract => contract.cargo).map(line => [line.lineId, line])).values()];
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "项目工作台", slot: "navigation", to: destination("transport-project-plans", { enterpriseId, projectId }) }];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原保存", execute: async () => { const value = await operation.reconcile(); if (value) editor.markClean(); return value; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看计划并逐方确认", to: destination("transport-project-plans", { enterpriseId, projectId }) });
@@ -63,7 +71,7 @@ function ProjectPlanEditor() {
       <FormSection title="本次批次与前序来源"><Form.List name="flows">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`计划批次 ${field.name + 1}`}>
         <Form.Item hidden name={[field.name, "id"]}><Input /></Form.Item>{textField([field.name, "title"], "批次名称", 160, disabled)}
         <Form.Item name={[field.name, "segmentId"]} label="原运输段" rules={[{ required: true }]}><Select disabled={disabled} options={segments.map(segment => ({ value: segment.id, label: segment.title }))} /></Form.Item>
-        <Select aria-label={`批次 ${field.name + 1} 承接合同`} disabled={disabled} value={assignments[flows[field.name]?.id]} options={data?.overview.contracts.map(contract => ({ value: contract.orderId, label: `${contract.number} · ${contract.scopeTitle}` }))}
+        <Select aria-label={`批次 ${field.name + 1} 承接合同`} disabled={disabled} value={assignments[flows[field.name]?.id]} options={activeContracts.map(contract => ({ value: contract.orderId, label: `${contract.number} · ${contract.scopeTitle}` }))}
           onChange={value => { form.setFieldValue(["flowContracts", flows[field.name].id], value); editor.formProps.onValuesChange?.({}, form.getFieldsValue(true)); }} />
         <Form.Item name={[field.name, "cargo"]} label="本批货物数量" rules={[{ required: true }]}><CargoLinesEditor source={cargo} disabled={disabled} /></Form.Item>
         <Form.List name={[field.name, "sources"]}>{(sources, controls) => <>{sources.map(source => <FormSection key={source.key} title={`前序来源 ${source.name + 1}`}>

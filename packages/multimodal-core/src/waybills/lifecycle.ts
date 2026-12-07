@@ -37,7 +37,8 @@ export class WaybillLifecycle {
         previous = command.id ? await workflow.get(context, "waybill", command.id) : undefined;
       expectPlanRevision(previous, command.expectedRevision);
       if (previous && (previous.operatorEnterpriseId !== enterpriseId || previous.orderId !== order.id || previous.commissionId !== (commission?.id ?? null)
-        || previous.planId !== plan.id || previous.projectExecution?.projectId !== command.projectExecution?.projectId || previous.state !== "draft")) planConflict("只能编辑原执行关系下尚未分派的运单草稿");
+        || previous.planId !== plan.id || previous.projectExecution?.projectId !== command.projectExecution?.projectId
+        || JSON.stringify(previous.reverseExecution) !== JSON.stringify(command.reverseExecution) || previous.state !== "draft")) planConflict("只能编辑原执行关系下尚未分派的运单草稿");
       if (command.sender.node?.id !== segment.from.id || command.sender.node.version !== segment.from.version
         || command.receiver.node?.id !== segment.to.id || command.receiver.node.version !== segment.to.version) planConflict("运单装卸联系人须关联原段起讫节点版本");
       if (segment.mode === "air" ? command.airChargeableWeightKg === null || !command.chargeableWeightEvidence : command.airChargeableWeightKg !== null || command.chargeableWeightEvidence !== null) planConflict("航空计费重量单独留依据，其他方式不能伪填航空计费重");
@@ -51,6 +52,7 @@ export class WaybillLifecycle {
       const value = WaybillSchema.parse({ ...workflow.stamp(context, order.enterpriseId, previous), operatorEnterpriseId: enterpriseId, orderId: order.id, orderNumber: order.internalNumber,
         planId: plan.id, segmentId: segment.id, flowId: command.flowId, commissionId: commission?.id ?? null, commissionVersion: commission?.version ?? null, number: command.number,
         ...(command.projectExecution ? { projectExecution: command.projectExecution } : {}),
+        ...(command.reverseExecution ? { reverseExecution: command.reverseExecution } : {}),
         mode: segment.mode, state: "draft", tripId: null, cargo: command.cargo, sender: command.sender, receiver: command.receiver,
         airChargeableWeightKg: command.airChargeableWeightKg, chargeableWeightEvidence: command.chargeableWeightEvidence,
         cargoReservationIds: [], custodyPositionIds: [], assignedAt: null, acceptedBy: null, acceptedAt: null, loadedAt: null, departedAt: null, arrivedAt: null,
@@ -73,7 +75,8 @@ export class WaybillLifecycle {
       await this.quantities(context, previous);
       for (const line of previous.cargo) if (compare(sumQuantity(command.allocations.filter(value => value.lineId === line.lineId), value => value.quantity), decimal(line.quantity)) !== 0) planConflict("节点领用须完整覆盖本运单货物数量");
       if (command.allocations.some(value => !previous.cargo.some(line => line.lineId === value.lineId))) planConflict("领用包含本运单之外的货物");
-      const reservations = scope.project ? await workflow.projects().execution.reserveIn(context, enterpriseId, scope.project.reference, id, command.allocations, command.evidence)
+      const reservations = scope.reverse ? await workflow.reverses().reverseExecution.reserveIn(context, enterpriseId, scope.reverse.reference, id, command.allocations, command.evidence)
+        : scope.project ? await workflow.projects().execution.reserveIn(context, enterpriseId, scope.project.reference, id, command.allocations, command.evidence)
         : await this.cargo.reserveIn(this.cargoContext(context), scope.order, scope.plan, previous.segmentId, id, command.allocations, command.evidence);
       const capacities = await this.resources.reserveCargoIn(context, previous, trip, command.capacities, command.evidence, command.operationId, command.bookingId), now = workflow.clock().toISOString();
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "planned", tripId: trip.id,
@@ -108,7 +111,9 @@ export class WaybillLifecycle {
       await workflow.dependencies.handovers.assertLoadIn(context, previous, command.occurrence.occurredAt);
       if (!workflow.dependencies.containers) planConflict("原箱货参加者尚未接入，不能核实本次实装货物");
       await workflow.dependencies.containers!.assertLoadIn(context, previous, command.occurrence.occurredAt);
-      const custody = scope.project ? await workflow.projects().execution.loadIn(context, enterpriseId, scope.project.reference, id, previous.revision + 1,
+      const custody = scope.reverse ? await workflow.reverses().reverseExecution.loadIn(context, enterpriseId, scope.reverse.reference, id, previous.revision + 1,
+        previous.cargoReservationIds, command.operationId, command.occurrence.occurredAt, command.evidence)
+        : scope.project ? await workflow.projects().execution.loadIn(context, enterpriseId, scope.project.reference, id, previous.revision + 1,
         previous.cargoReservationIds, command.operationId, command.occurrence.occurredAt, command.evidence)
         : await this.cargo.loadIn(this.cargoContext(context), scope.order, id, previous.revision + 1, previous.cargoReservationIds, command.operationId, command.occurrence.occurredAt, command.evidence);
       const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id }, "occupied", command.evidence);
@@ -127,7 +132,8 @@ export class WaybillLifecycle {
       const scope = await workflow.basis(context, previous, "release"), trip = await workflow.get(context, "trip", previous.tripId);
       if (trip.state !== "scheduled") planConflict("已发运货物须按原异常处置，不能直接卸回起点");
       const occurrence = this.occurrence(previous, "unload", command.occurrence);
-      if (scope.project) await workflow.projects().execution.unloadIn(context, enterpriseId, scope.project.reference, id, previous.revision + 1, command.operationId, command.occurrence.occurredAt, command.evidence);
+      if (scope.reverse) await workflow.reverses().reverseExecution.unloadIn(context, enterpriseId, scope.reverse.reference, id, previous.revision + 1, command.operationId, command.occurrence.occurredAt, command.evidence);
+      else if (scope.project) await workflow.projects().execution.unloadIn(context, enterpriseId, scope.project.reference, id, previous.revision + 1, command.operationId, command.occurrence.occurredAt, command.evidence);
       else await this.cargo.unloadIn(this.cargoContext(context), scope.order, id, previous.revision + 1, command.operationId, command.occurrence.occurredAt, command.evidence);
       const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id }, "released", command.evidence, command.operationId);
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "draft", tripId: null, loadedAt: null,
@@ -143,7 +149,8 @@ export class WaybillLifecycle {
       const records: WaybillRecord[] = [];
       if (previous.state === "planned") {
         const scope = await workflow.basis(context, previous, "release");
-        if (scope.project) await workflow.projects().execution.releaseIn(context, enterpriseId, scope.project.reference, id, previous.cargoReservationIds, command.evidence);
+        if (scope.reverse) await workflow.reverses().reverseExecution.releaseIn(context, enterpriseId, scope.reverse.reference, id, previous.cargoReservationIds, command.evidence);
+        else if (scope.project) await workflow.projects().execution.releaseIn(context, enterpriseId, scope.project.reference, id, previous.cargoReservationIds, command.evidence);
         else await this.cargo.releaseIn(this.cargoContext(context), scope.order, id, previous.cargoReservationIds, command.evidence);
         records.push(...await this.resources.setCapacityStateIn(context, { waybillId: id }, "released", command.evidence, command.operationId));
       }

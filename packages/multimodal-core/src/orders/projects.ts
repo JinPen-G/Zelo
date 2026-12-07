@@ -149,9 +149,12 @@ export class OrdersProjects {
   }
   private async assertShareTreeIn(context: OrdersContext, project: TransportProject, share: DemandShare) {
     const shares = await context.store.orders.projectShares(project.id);
+    const released = shares.filter(value => value.releasedContract);
+    if (released.length && !this.workflow.dependencies.contractChanges?.assertReleaseIn) orderConflict("原解除收据参加者未接，不能使用重订份额");
+    for (const child of released) await this.workflow.dependencies.contractChanges!.assertReleaseIn!(context, child.releasedContract!);
     const conditional = shares.filter(value => value.releasedTrunkCondition);
-    for (const child of conditional) await assertTrunkFailureReleaseIn(context, child.releasedTrunkCondition!);
-    validateProjectShareTree(project, shares, conditional.length ? await context.store.orders.projectOrders(project.id) : []);
+    for (const child of conditional) await assertTrunkFailureReleaseIn(context, child.releasedTrunkCondition!, undefined, this.workflow.dependencies.trunkFailures);
+    validateProjectShareTree(project, shares, released.length || conditional.length ? await context.store.orders.projectOrders(project.id) : []);
     if (!shares.some(value => value.id === share.id && value.revision === share.revision)) orderConflict("原项目份额不是当前持久版本");
   }
   async lockForAcceptanceIn(context: OrdersContext, quote: Quote, share: DemandShare, order: Order) {

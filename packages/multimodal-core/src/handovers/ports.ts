@@ -5,6 +5,7 @@ import type { WaybillsAccess, WaybillsStore } from "../waybills/ports";
 import type { Handover, HandoverPermission, HandoverRecord, HandoverRecordKind, HandoverRecordOf, HandoversQuery, HandoversReceipt } from "./contracts";
 import type { WaybillsWorkflow } from "../waybills/context";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
+import type { MultimodalTransportPlansService } from "../transport-plans/service";
 export type HandoversAccess = WaybillsAccess & { handoverPermissions: readonly HandoverPermission[] };
 export type HandoversStore = WaybillsStore & { handovers: HandoversRepository };
 export interface HandoversContext { store: HandoversStore; access: HandoversAccess; principal: CorePrincipal }
@@ -31,6 +32,7 @@ export interface HandoverEvent { tenantId: string; enterpriseId: string; actorEn
 export interface HandoversDependencies {
   waybills?: Pick<WaybillsWorkflow, "basis">;
   projects?: Pick<MultimodalProjectPlansService, "execution" | "handovers" | "workflow">;
+  reverseTransport?: Pick<MultimodalTransportPlansService, "reverseExecution">;
   events?: { appendIn(context: HandoversContext, event: HandoverEvent): Promise<void> };
 }
 export function handoversAuditProjection(receipt: StoredHandoversReceipt) {

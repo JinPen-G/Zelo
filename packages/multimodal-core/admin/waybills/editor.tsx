@@ -75,7 +75,7 @@ function DocumentFields({ enterpriseId, disabled }: { enterpriseId: string; disa
       <DocumentAllocation enterpriseId={enterpriseId} index={field.name} disabled={disabled} /><Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>移除此运单</Button>
     </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ waybillId: undefined, cargo: [] })}>关联另一张运单</Button></>}</Form.List></FormSection></>;
 }
-export function WaybillEditorPage() { const { params } = useWaybillsNavigation(); return <WaybillEditor key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${params.commissionId}:${params.orderId}:${params.planId}:${params.segmentId}`} />; }
+export function WaybillEditorPage() { const { params } = useWaybillsNavigation(); return <WaybillEditor key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${params.commissionId}:${params.orderId}:${params.planId}:${params.reversePlanId}:${params.segmentId}`} />; }
 function WaybillEditor() {
   const { params, can } = useWaybillsNavigation(), { enterpriseId, commissionId } = params, kind = params.kind ?? "waybill", recordId = params.recordId ?? "new", { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), initialized = useRef(false);
   const editing = recordId !== "new", operation = useWaybillOperation(editing ? recordId : undefined, enterpriseId), permission = kind === "document" ? "waybills:execute" : "waybills:manage";
@@ -84,14 +84,15 @@ function WaybillEditor() {
     if (record.kind !== kind || record.value.id !== recordId || ("operatorEnterpriseId" in record.value ? record.value.operatorEnterpriseId : record.value.enterpriseId) !== enterpriseId) throw new Error("原编辑对象范围不符"); return record;
   } });
   const taskId = original.data?.kind === "waybill" ? original.data.value.commissionId : commissionId;
-  const direct = original.data?.kind === "waybill" ? original.data.value.commissionId === null : Boolean(params.orderId),
+  const reverse = original.data?.kind === "waybill" ? Boolean(original.data.value.reverseExecution) : Boolean(params.reversePlanId),
+    direct = !reverse && (original.data?.kind === "waybill" ? original.data.value.commissionId === null : Boolean(params.orderId)),
     contractId = original.data?.kind === "waybill" ? original.data.value.orderId : params.orderId,
-    planId = original.data?.kind === "waybill" ? original.data.value.planId : params.planId,
+    planId = original.data?.kind === "waybill" ? original.data.value.planId : params.reversePlanId ?? params.planId,
     segmentId = original.data?.kind === "waybill" ? original.data.value.segmentId : params.segmentId;
-  const task = useQuery({ queryKey: [...queryKey, "waybill-edit-task", enterpriseId, taskId, direct, contractId, planId, segmentId],
-    enabled: kind === "waybill" && (direct ? Boolean(contractId && planId && segmentId) : Boolean(taskId && taskId !== "none")), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-      WaybillExecutionTaskSchema.parse(await request(direct ? `/enterprises/${enterpriseId}/transport-contract-tasks/${contractId}` : `/enterprises/${enterpriseId}/transport-tasks/${taskId}`,
-        { signal, ...(direct ? { params: { planId, segmentId } } : {}) })) });
+  const task = useQuery({ queryKey: [...queryKey, "waybill-edit-task", enterpriseId, taskId, reverse, direct, contractId, planId, segmentId],
+    enabled: kind === "waybill" && (reverse ? Boolean(planId && segmentId) : direct ? Boolean(contractId && planId && segmentId) : Boolean(taskId && taskId !== "none")), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
+      WaybillExecutionTaskSchema.parse(await request(reverse ? `/enterprises/${enterpriseId}/reverse-transport-tasks/${planId}` : direct ? `/enterprises/${enterpriseId}/transport-contract-tasks/${contractId}` : `/enterprises/${enterpriseId}/transport-tasks/${taskId}`,
+        { signal, ...(reverse ? { params: { segmentId } } : direct ? { params: { planId, segmentId } } : {}) })) });
   const unavailable = editing && (!original.data || Boolean(original.error) || original.isFetching) || kind === "waybill" && (!task.data || Boolean(task.error) || task.isFetching);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || editing && original.data?.value.state !== "draft") throw new Error("原对象不可编辑，请重新读取");
@@ -101,7 +102,7 @@ function WaybillEditor() {
       const flow = task.data?.flows.find(value => value.id === values.flowId);
       if (!flow) throw new Error("请选择当前执行依据中的原批次");
       return operation.execute(`/enterprises/${enterpriseId}/waybills`, SaveWaybill.parse({ ...values, ...base, orderId: task.data!.orderId, commissionId: task.data!.commissionId,
-        ...(flow.projectExecution ? { projectExecution: flow.projectExecution } : {}) }));
+        ...("reverseExecution" in flow ? { reverseExecution: flow.reverseExecution } : flow.projectExecution ? { projectExecution: flow.projectExecution } : {}) }));
     }
     if (kind === "document" && !editing) return operation.execute(`/enterprises/${enterpriseId}/carrier-documents`, RegisterCarrierDocument.parse({ ...values, operationId: base.operationId }));
     throw new Error("当前对象不可用此入口编辑");
@@ -132,7 +133,7 @@ function WaybillEditor() {
     execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   else actions.push({ id: "save", kind: "save", label: "保存草稿", intent: "save", form, onSave: editor.submit, disabled, permissions: permit(permission), emphasis: "primary" });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={kind === "trip" ? "安排运输趟次" : kind === "waybill" ? "准备内部运单" : "登记承运原单"} actions={actions}>
+    <CorePage<Values> title={kind === "trip" ? "安排运输趟次" : kind === "waybill" ? reverse ? "准备逆向运单" : "准备内部运单" : "登记承运原单"} actions={actions}>
       <QueryState loading={editing && original.isPending || kind === "waybill" && task.isPending} error={original.error || task.error} onRetry={async () => { if (editing) await original.refetch({ throwOnError: true }); if (kind === "waybill") await task.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <WaybillFeedback operation={operation} error={editor.error} />
       {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields disabled={disabled} task={task.data} />}

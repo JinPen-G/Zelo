@@ -43,7 +43,8 @@ export class WaybillTrips {
       await this.resources.checkTripIn(context, previous, true, true); const changed: WaybillRecord[] = [];
       for (const original of bills) {
         const scope = await this.lifecycle.scope(context, enterpriseId, original, true), occurrence = this.lifecycle.occurrence(original, "depart", command.occurrence);
-        if (scope.project) await workflow.projects().execution.phaseIn(context, enterpriseId, scope.project.reference, original.id, "loaded", "in_transit");
+        if (scope.reverse) await workflow.reverses().reverseExecution.phaseIn(context, enterpriseId, scope.reverse.reference, original.id, "loaded", "in_transit");
+        else if (scope.project) await workflow.projects().execution.phaseIn(context, enterpriseId, scope.project.reference, original.id, "loaded", "in_transit");
         else await this.lifecycle.cargo.phaseIn(this.lifecycle.cargoContext(context), scope.order, original.id, "loaded", "in_transit");
         const value: Waybill = { ...original, ...workflow.stamp(context, original.enterpriseId, original), state: "departed", departedAt: command.occurrence.occurredAt,
           occurrences: [...original.occurrences, occurrence], evidence: command.evidence };
@@ -65,7 +66,8 @@ export class WaybillTrips {
       const bills = (await context.store.waybills.waybills({ tripId: id })).filter(value => value.state === "departed"), changed: WaybillRecord[] = [];
       for (const original of bills) {
         const scope = await workflow.basis(context, original, "progress"), occurrence = this.lifecycle.occurrence(original, "arrive", command.occurrence);
-        if (scope.project) await workflow.projects().execution.phaseIn(context, enterpriseId, scope.project.reference, original.id, "in_transit", "arrived");
+        if (scope.reverse) await workflow.reverses().reverseExecution.phaseIn(context, enterpriseId, scope.reverse.reference, original.id, "in_transit", "arrived");
+        else if (scope.project) await workflow.projects().execution.phaseIn(context, enterpriseId, scope.project.reference, original.id, "in_transit", "arrived");
         else await this.lifecycle.cargo.phaseIn(this.lifecycle.cargoContext(context), scope.order, original.id, "in_transit", "arrived");
         const value: Waybill = { ...original, ...workflow.stamp(context, original.enterpriseId, original), state: "arrived", arrivedAt: command.occurrence.occurredAt,
           occurrences: [...original.occurrences, occurrence], evidence: command.evidence };
@@ -85,7 +87,8 @@ export class WaybillTrips {
       const bills = await context.store.waybills.waybills({ tripId: id });
       if (bills.some(value => !["completed", "cancelled", "deleted"].includes(value.state))) planConflict("尚有未结束运单，须先完成实际卸货交接或原取消");
       for (const bill of bills) {
-        const scope = await workflow.basis(context, bill, "read"), positions = scope.project
+        const scope = await workflow.basis(context, bill, "read"), positions = scope.reverse
+          ? (await workflow.reverses().reverseExecution.factsIn(context, scope.reverse)).positions : scope.project
           ? await context.store.transportPlans.projects.records(scope.project.project.id, "position")
           : await context.store.transportPlans.records(bill.orderId, "position");
         if (positions.some(value => value.location.kind === "waybill" && value.location.waybillId === bill.id && value.quantity !== "0")) planConflict("尚有运单保管货物，不能释放资源");

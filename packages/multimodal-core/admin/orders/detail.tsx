@@ -95,7 +95,7 @@ function OrderDetail() {
         <Select aria-label="选择办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
         {action && <>{noteField(["evidence"], "办理依据", disabled)}
           {action === "trunk_failure_release" && <QueryState loading={failures.isPending} error={failures.error} onRetry={() => failures.refetch({ throwOnError: true })}>
-            <Alert type="warning" title="沿原条件解除未开始合同" description="仅解除本合同可核范围，独立合同继续保留。已接货、外委和未决订舱须先处理；预付款另核原路退款，不代表已退款。" />
+            <Alert type="warning" title="沿原条件解除未发运合同" description="已首接散货须全部实际交还并核原货主收回凭据；装卸、外委和未决订舱须另行核清。独立合同保留，预付款另核原路退款结果。" />
             {failures.data && <><Form.Item name="failureOperationId" label="原干线失败依据" rules={[{ required: true }]}>
               <Select disabled={disabled || failures.isFetching || failures.data.orderRevision !== value?.revision} options={failures.data.rows.map(row => ({ value: row.failure.operationId,
                 label: `${row.reason === "carrier_rejected" ? "承运方拒绝" : "外部订舱拒绝"} · ${row.occurredAt}` }))} />

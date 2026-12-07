@@ -15,14 +15,16 @@ export class HandoverStationTasks {
   private async source(context: HandoversContext, task: StationTask, revision: boolean, recording = false) {
     const stay = await this.stations.stay(context, task.stayId, task.operatorEnterpriseId);
     if (stay.orderId !== task.orderId || stay.stationId !== task.stationId || stay.enterpriseId !== task.enterpriseId || !["reserved", "received"].includes(stay.state)
-      || JSON.stringify(task.projectTransfer) !== JSON.stringify(stay.projectTransfer)) planConflict("作业须沿本订单同场站及准确接收依据的有效存储任务");
+      || JSON.stringify(task.projectTransfer) !== JSON.stringify(stay.projectTransfer)
+      || JSON.stringify(task.reverseTransfer) !== JSON.stringify(stay.reverseTransfer)) planConflict("作业须沿本订单同场站及准确接收依据的有效存储任务");
     const { positions, reservations, holds } = await this.workflow.cargoFacts(context, task.orderId);
     if (task.process === "load") {
       if (!task.outboundWaybillId) planConflict("装车作业须关联原下一段运单");
       const outbound = await this.workflow.waybill(context, task.outboundWaybillId);
-      if (outbound.waybill.orderId !== (stay.projectTransfer?.receiver.orderId ?? task.orderId) || outbound.waybill.operatorEnterpriseId !== task.operatorEnterpriseId || outbound.waybill.state !== "planned"
+      if (outbound.waybill.orderId !== (stay.reverseTransfer?.receiver.orderId ?? stay.projectTransfer?.receiver.orderId ?? task.orderId) || outbound.waybill.operatorEnterpriseId !== task.operatorEnterpriseId || outbound.waybill.state !== "planned"
         || outbound.segment.from.id !== stay.node.id || outbound.segment.from.version !== stay.node.version
-        || stay.projectTransfer && (outbound.project?.project.id !== stay.projectTransfer.receiver.projectId || outbound.project.flow.id !== stay.projectTransfer.receiver.flowId)) planConflict("装车须沿本企业本节点本接收合同已分派运单和原领用预留");
+        || stay.projectTransfer && (outbound.project?.project.id !== stay.projectTransfer.receiver.projectId || outbound.project.flow.id !== stay.projectTransfer.receiver.flowId)
+        || stay.reverseTransfer && JSON.stringify(outbound.waybill.reverseExecution) !== JSON.stringify(stay.reverseTransfer.receiver)) planConflict("装车须沿本企业本节点本接收合同已分派运单和原领用预留");
     } else if (task.outboundWaybillId) planConflict("只有装车任务可关联下一段运单");
     const quality = task.qualityId ? await this.workflow.get(context, "quality", task.qualityId) : null;
     if (task.process === "rework" ? !quality || quality.operatorEnterpriseId !== task.operatorEnterpriseId || quality.state !== "recorded" || quality.evaluation?.outcome === "passed" : quality !== null) planConflict("返工须关联本企业尚未通过的原检验，其他工序不混用检验来源");
@@ -30,7 +32,7 @@ export class HandoverStationTasks {
       const position = positions.find(value => value.id === line.positionId); if (revision) expectPlanRevision(position, line.expectedRevision);
       if (!position || position.unit !== task.unit || position.tenantId !== task.tenantId) handoverDenied("作业货物原位置、计量单位或范围不符");
       if ("projectId" in position) {
-        const transfer = stay.projectTransfer, incoming = task.process === "unload";
+        const transfer = stay.reverseTransfer ?? stay.projectTransfer, incoming = task.process === "unload";
         if (!transfer || position.projectId !== transfer.source.projectId || position.contractId !== (incoming ? transfer.source.orderId : transfer.receiver.orderId)
           || position.custodianEnterpriseId !== (incoming ? transfer.sourceEnterpriseId : transfer.receiverEnterpriseId)) handoverDenied("作业不属于本次原项目交出或接收保管关系");
       } else if (position.enterpriseId !== task.enterpriseId) handoverDenied("作业货物不属于原单合同企业");
@@ -86,7 +88,8 @@ export class HandoverStationTasks {
       if (previous && (previous.state !== "draft" || previous.stayId !== stay.id || previous.operatorEnterpriseId !== enterpriseId)) planConflict("只能编辑本企业同份存储的作业草稿");
       const { operationId: _operation, id: _id, expectedRevision: _expected, ...fields } = command;
       const value = StationTaskSchema.parse({ ...fields, ...workflow.stamp(context, previous), enterpriseId: stay.enterpriseId, operatorEnterpriseId: enterpriseId,
-        orderId: stay.orderId, stationId: station.id, stationRevision: station.revision, ...(stay.projectTransfer ? { projectTransfer: stay.projectTransfer } : {}),
+        orderId: stay.orderId, stationId: station.id, stationRevision: station.revision,
+        ...(stay.projectTransfer ? { projectTransfer: stay.projectTransfer } : {}), ...(stay.reverseTransfer ? { reverseTransfer: stay.reverseTransfer } : {}),
         state: "draft", completed: [], occurrences: [], scheduleStatus: "within_window", scheduleIssues: [], safetyReview: null });
       await this.source(context, value, true); await this.dependencies(context, value, false);
       checkStationTasks(station, [], value, workflow.clock());

@@ -107,7 +107,7 @@ export class OrdersWorkflow {
     if (receipt.action === "release_trunk_failure") {
       const reference = receipt.records.find(value => value.kind === "order"), order = reference ? await context.store.orders.version("order", reference.id, reference.revision) : undefined;
       if (!order?.trunkFailureRelease) return orderConflict("原成团解除缺少准确合同结果");
-      await assertTrunkFailureReleaseIn(context, order.trunkFailureRelease.releasedShare, receipt);
+      await assertTrunkFailureReleaseIn(context, order.trunkFailureRelease.releasedShare, receipt, this.dependencies.trunkFailures);
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,

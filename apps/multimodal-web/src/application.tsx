@@ -1,6 +1,6 @@
 /** 新货主官网的正式客户端装配。身份/准入由真实client权威注入；不提供operator或恒真后备。 */
 import { createClientRuntime, createClientView, type ClientAccessPort, type ClientContribution,
-  type ClientOperationStore, type ClientSessionPort } from "@rental-os/platform-client-contracts";
+  type ClientOperationStore, type ClientSessionPort, type ClientRoute } from "@rental-os/platform-client-contracts";
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
@@ -9,6 +9,8 @@ import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/cl
 import { transportTrackingClientRoutes, orderWithTracking } from "./transport/tracking";
 import { transportClientRoutes } from "./transport";
 import { bookingClientRoutes } from "./transport/bookings";
+import { createExceptionsClientPort, EXCEPTIONS_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-exceptions";
+import { exceptionsClientRoutes } from "./transport/exceptions";
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
@@ -40,8 +42,17 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...portalClientRoutes(createPortalClientPort(http)),
     ...createCustomerProfileContribution(http, session).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
-    ...transportClientRoutes({ ...orders, order: orderWithTracking(orders.order) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), business.financeHub, ...financeRoutes
+    ...transportClientRoutes({ ...orders, order: orderWithTracking(orderWithExceptions(orders.order)) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), ...exceptionsClientRoutes(createExceptionsClientPort(http)), business.financeHub, ...financeRoutes
   ] };
+}
+/** 先取得本人原合同，再提供该合同的签收、异常与履约导航。 */
+function orderWithExceptions(load: ClientRoute["load"]): ClientRoute["load"] {
+  return async (request, scope, lifetime) => {
+    const page = await load(request, scope, lifetime); lifetime.assertCurrent();
+    return { ...page, items: [...page.items,
+      { id: "transport-exceptions", title: "办理本合同签收与异常", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.workspace, params: { id: request.params.id } } },
+      { id: "transport-fulfillment", title: "查看本合同履约数量", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.fulfillment, params: { id: request.params.id } } }] };
+  };
 }
 export function createMultimodalWebsite(input: {
   session: ClientSessionPort; access: ClientAccessPort; operations: ClientOperationStore;

@@ -12,8 +12,9 @@ import type { TransportProject } from "./project-contracts";
 import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 import type { ProfileAccess, ProfileStore } from "../customer-profile/ports";
 import type { MultimodalCustomerProfileService } from "../customer-profile/service";
-import type { TrunkFailureBasis, TrunkFailureReference, TrunkFailureChoices, TrunkTransportRelease } from "./trunk-failure-contracts";
+import type { ConfirmedContractQuantityChange, ContractQuantityChangeReference, ProjectReleasedContractReference } from "./contract-adjustment-contracts";
 import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
+import type { TrunkFailureBasis, TrunkFailureReference, TrunkFailureChoices, TrunkTransportRelease } from "./trunk-failure-contracts";
 
 export type OrdersAccess = BillingAccess & BenefitsAccess & ProfileAccess & { orderPermissions: readonly OrderPermission[] };
 export type OrdersStore = BillingStore & BenefitsStore & ProfileStore & { orders: OrdersRepository; transportResources: TransportResourcesRepository };
@@ -58,9 +59,15 @@ export interface OrdersDependencies {
     choicesIn?(context: OrdersContext, order: Order): Promise<TrunkFailureChoices>;
     readIn(context: OrdersContext, order: Order, reference: TrunkFailureReference): Promise<TrunkFailureBasis>;
     releaseIn(context: OrdersContext, order: Order, operationId: string, evidence: string): Promise<TrunkTransportRelease>;
+    /** 有原退还历史的解除，在恢复和重订时继续核同次原货主收据；缺参加者拒绝。 */
+    assertPhysicalIn?(context: OrdersContext, order: Order, transport: TrunkTransportRelease): Promise<void>;
   };
   /** 原订单条件参加者的只读观察；计划／发运在同一Native消费，缺接点保持待成团。 */
   trunkFormation?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalTrunkFormationFacts | null> };
+  /** 原异常域读取双方已确认方案及当前事实；只能沿调用者同一Native，未供给不可实施。 */
+  contractChanges?: { readIn(context: OrdersContext, reference: ContractQuantityChangeReference): Promise<ConfirmedContractQuantityChange>;
+    /** 只核原解除及其唯一收据；重订仍由原询报价办理，缺此原证据不能使用释放份额。 */
+    assertReleaseIn?(context: OrdersContext, reference: ProjectReleasedContractReference): Promise<void> };
   addresses?: Pick<MultimodalCustomerProfileService, "defaultAddressReferenceIn" | "addressSnapshotIn">;
   billing: Pick<MultimodalBillingService, "calculateIn">;
   benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">

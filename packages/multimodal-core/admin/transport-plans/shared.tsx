@@ -4,13 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, ListSection, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { OrdersPage, type Order } from "../../src/orders/contracts";
-import { PlansPage, PlansReceiptLookup, PlansReceiptSchema, type CargoLine, type PlanRecord, type PlanRecordKind, type TransportPlan } from "../../src/transport-plans/contracts";
+import { activeOrderAllocations } from "../../src/orders/contract-obligations";
+import { CargoLine, PlansPage, PlansReceiptLookup, PlansReceiptSchema, type PlanRecord, type PlanRecordKind, type TransportPlan } from "../../src/transport-plans/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, modeLabels, useTransportNavigation } from "../transport-resources/shared";
 export { at, destination, modeLabels, options, permit, unitLabels } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, textField, ReferenceSelect } from "../transport-resources/fields";
 export const usePlansNavigation = useTransportNavigation;
-export const planKinds: Record<PlanRecordKind, string> = { plan: "运输计划", batch: "货物批次", position: "货物位置", movement: "货物移动", reservation: "出库预留", hold: "货物隔离", commission: "分段委托", document: "联运单证草稿" };
+export const planKinds: Record<PlanRecordKind, string> = { plan: "运输计划", reverse_plan: "逆向运输计划", batch: "货物批次", position: "货物位置", movement: "货物移动", reservation: "出库预留", hold: "货物隔离", commission: "分段委托", document: "联运单证草稿" };
 export const planStates: Record<string, string> = { draft: "草稿", confirmed: "已确认", superseded: "历史计划", recorded: "已登记", reserved: "有效预留", released: "已解除", consumed: "已转装载", frozen: "已隔离",
   pending: "待对方接受", accepted: "已接受", rejected: "已拒绝", change_requested: "对方建议变更", cancel_pending: "取消待确认", cancelled: "已取消" };
 export function usePlanOperation(recordId?: string, enterpriseId?: string) {
@@ -42,7 +43,9 @@ export function PlanRecordChoice({ enterpriseId, orderId, kind, value, onChange,
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
 export function CargoLinesEditor({ value = [], onChange, order, source, disabled }: { value?: CargoLine[]; onChange?: (value: CargoLine[]) => void; order?: Order; source?: readonly (CargoLine & { title: string })[]; disabled: boolean }) {
-  const cargo = source ?? (order?.payload.kind === "transport" ? order.payload.cargo : []);
+  const payload = order?.payload;
+  const cargo = source ?? (order && payload?.kind === "transport" ? activeOrderAllocations(order).map(line => ({ ...CargoLine.parse(line),
+    title: payload.cargo.find(original => original.lineId === line.lineId)?.title ?? "原货物名称待核" })) : []);
   return <>{value.map((line, index) => <ListSection key={index} title={`货物 ${index + 1}`}>
     <Select aria-label={`货物 ${index + 1}`} value={line.lineId || undefined} disabled={disabled} options={cargo.map(item => ({ value: item.lineId, label: `${item.title} · ${item.quantity} ${item.unit}` }))}
       onChange={lineId => onChange?.(value.map((item, current) => current === index ? { ...item, lineId, unit: cargo.find(source => source.lineId === lineId)!.unit } : item))} />
@@ -51,7 +54,7 @@ export function CargoLinesEditor({ value = [], onChange, order, source, disabled
     <Button disabled={disabled} onClick={() => onChange?.(value.filter((_, current) => current !== index))}>移除本行</Button>
   </ListSection>)}<Button disabled={disabled || !cargo.length || value.length >= 100} onClick={() => onChange?.([...value, { lineId: cargo[0].lineId, unit: cargo[0].unit, quantity: "" }])}>添加合同货物</Button></>;
 }
-export function PlanFacts({ plan }: { plan: TransportPlan }) {
+export function PlanFacts({ plan, origin = "原合同首发量" }: { plan: Pick<TransportPlan, "segments" | "flows">; origin?: string }) {
   return <RecordDetailStack><ListSection title="计划运输段"><Table rowKey="id" dataSource={plan.segments} pagination={false} columns={[
     { title: "运输段", dataIndex: "title" }, { title: "方式", key: "mode", render: (_, value) => modeLabels[value.mode] },
     { title: "节点版本", key: "nodes", render: (_, value) => `${value.from.id} v${value.from.version} → ${value.to.id} v${value.to.version}` },
@@ -59,7 +62,7 @@ export function PlanFacts({ plan }: { plan: TransportPlan }) {
   ]} /></ListSection><ListSection title="拆合与批次来源"><Table rowKey="id" dataSource={plan.flows} pagination={false} columns={[
     { title: "批次", dataIndex: "title" }, { title: "运输段", key: "segment", render: (_, value) => plan.segments.find(segment => segment.id === value.segmentId)?.title },
     { title: "数量", key: "quantity", render: (_, value) => value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
-    { title: "来源", key: "sources", render: (_, value) => value.sources.length ? value.sources.map(source => `${plan.flows.find(flow => flow.id === source.flowId)?.title ?? source.flowId}：${source.cargo.map(line => `${line.quantity} ${line.unit}`).join("、")}`).join("；") : "原合同首发量" }
+    { title: "来源", key: "sources", render: (_, value) => value.sources.length ? value.sources.map(source => `${plan.flows.find(flow => flow.id === source.flowId)?.title ?? source.flowId}：${source.cargo.map(line => `${line.quantity} ${line.unit}`).join("、")}`).join("；") : origin }
   ]} /></ListSection></RecordDetailStack>;
 }
 export function PlanRecordFacts({ record }: { record: PlanRecord }) {
@@ -67,6 +70,13 @@ export function PlanRecordFacts({ record }: { record: PlanRecord }) {
   return <RecordDetailStack><ListSection title="原业务事实"><RecordFacts items={[{ key: "kind", label: "类型", value: planKinds[record.kind] }, { key: "state", label: "状态", value: planStates[value.state] },
     { key: "id", label: "原对象", value: value.id }, { key: "revision", label: "修订", value: value.revision }, { key: "updated", label: "更新时间", value: at(value.updatedAt) }]} /></ListSection>
     {record.kind === "plan" && <PlanFacts plan={record.value} />}
+    {record.kind === "reverse_plan" && <><ListSection title="原实际接回与最终接收"><RecordFacts items={[
+      { key: "pickup", label: "原接回处置", value: record.value.source.pickupId }, { key: "time", label: "实际接回", value: at(record.value.source.occurredAt) },
+      { key: "carrier", label: "逆向承运人", value: record.value.source.carrier.legalName }, { key: "receiver", label: "最终接收人", value: record.value.source.receiver.name },
+      { key: "fees", label: "费用承担", value: record.value.source.fees.payer === "customer" ? "客户承担" : "原合同承运方承担" },
+      { key: "basis", label: "费用依据", value: record.value.source.fees.basis, wide: true },
+      { key: "order", label: "原货物账", value: record.value.source.projectId ? "原项目唯一位置账" : "原合同位置账" }
+    ]} /></ListSection><PlanFacts plan={record.value} origin="原实际接回量，不计新首接" /></>}
     {record.kind === "commission" && <ListSection title="委托与责任"><RecordFacts items={[{ key: "supplier", label: "直接受托方", value: record.value.supplier?.legalName ?? "本企业自营" },
       { key: "segment", label: "运输段", value: record.value.segment.title }, { key: "price", label: "原采购含税价", value: record.value.arrangement === "self" ? "自营不生成采购应付" : record.value.calculation?.totals?.gross ?? "待核" },
       { key: "cargo", label: "委托量", value: record.value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") }, { key: "response", label: "对方应答", value: record.value.responseEvidence ?? "尚无对方接受", wide: true },

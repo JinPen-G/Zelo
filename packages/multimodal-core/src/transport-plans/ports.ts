@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { ExecutionRequest } from "../service";
 import type { OrdersAccess, OrdersDependencies, OrdersStore } from "../orders/ports";
-import type { Commission, PlanPermission, PlanRecord, PlanRecordKind, PlanRecordOf, PlansQuery, PlansReceipt, TransportPlan } from "./contracts";
+import type { Commission, PlanPermission, PlanRecord, PlanRecordKind, PlanRecordOf, PlansQuery, PlansReceipt, ReversePlanAvailability, ReversePlanSource, ReverseTransportPlan, TransportPlan } from "./contracts";
 import type { ProjectPlansDependencies, ProjectPlansRepository } from "./project-ports";
 
 export type PlansAccess = OrdersAccess & { planPermissions: readonly PlanPermission[] };
@@ -25,14 +25,21 @@ export interface TransportPlansRepository {
   saveReceipt(receipt: StoredPlansReceipt): Promise<void>;
 }
 export interface PlansEvent { tenantId: string; enterpriseId: string; actorEnterpriseId: string; supplierEnterpriseId: string | null; orderId: string;
-  operationId: string; type: "plan_confirmed" | "commission_issued" | "commission_responded" | "commission_cancel_requested";
+  operationId: string; type: "plan_confirmed" | "reverse_plan_confirmed" | "commission_issued" | "commission_responded" | "commission_cancel_requested";
   record: PlansReceipt["records"][number]; evidence: string; occurredAt: string }
 export interface PlansDependencies extends Pick<OrdersDependencies, "billing" | "payments" | "trunkFormation"> {
   projects?: ProjectPlansDependencies;
+  /** 中心转换同一Native视图后读取原MM09接回；来源读取不移动量，可用量仍来自原合同或项目账。 */
+  reverseTransport?: {
+    sourceIn(context: PlansContext, pickupId: string): Promise<ReversePlanSource>;
+    availabilityIn(context: PlansContext, source: ReversePlanSource): Promise<ReversePlanAvailability>;
+  };
   events?: { appendIn(context: PlansContext, event: PlansEvent): Promise<void> };
   executionFacts?: {
     planIn(context: PlansContext, plan: TransportPlan): Promise<{ tenantId: string; orderId: string; planId: string; status: "known" | "not_connected"; executedSegmentIds: string[] }>;
     commissionIn(context: PlansContext, commission: Commission): Promise<{ tenantId: string; commissionId: string; status: "known" | "not_connected"; hasExecution: boolean; hasReservations: boolean }>;
+    reversePlanIn?(context: PlansContext, plan: ReverseTransportPlan): Promise<{ tenantId: string; orderId: string; planId: string;
+      status: "known" | "not_connected"; hasExecution: boolean; hasReservations: boolean }>;
   };
 }
 export function plansAuditProjection(receipt: StoredPlansReceipt) {

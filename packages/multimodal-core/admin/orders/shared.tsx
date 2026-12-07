@@ -9,9 +9,9 @@ import { PricingRulePage } from "../../src/billing/contracts";
 import { CouponIssuePage } from "../../src/benefits/contracts";
 import { OrdersReceiptLookup, OrdersReceiptSchema, type DemandPayload, type OrderDocument } from "../../src/orders/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
-import { effectiveOrderAllocations } from "../../src/orders/contract-obligations";
 import { at, useTransportNavigation } from "../transport-resources/shared";
 import type { DemandAddressSnapshots } from "../../src/orders/address-selection";
+import { effectiveOrderAllocations } from "../../src/orders/contract-obligations";
 export { at, destination, options, permit } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, textField } from "../transport-resources/fields";
 export const useOrdersNavigation = useTransportNavigation;
@@ -101,17 +101,22 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
     {document.kind === "order" && document.value.trunkFailureRelease && <ListSection title="原成团条件解除"><RecordFacts items={[
       { key: "released", label: "解除结果", value: "已按原条件无责解除；原份额可重新询价" },
       { key: "at", label: "办理时间", value: at(document.value.trunkFailureRelease.appliedAt) },
+      { key: "physical", label: "实物处置", value: document.value.trunkFailureRelease.transport.physicalDisposition === "origin_returned_before_departure"
+        ? "原首接货物已全部实际交还，原收回凭据已核；累计首接保留" : "原合同未开始且无实物保管" },
       { key: "basis", label: "原依据", value: document.value.trunkFailureRelease.evidence, wide: true },
       { key: "refund", label: "预付款", value: "待核原付款及原路可退金额，未记为已退款", wide: true },
       { key: "transport", label: "原运输处置", value: `${document.value.trunkFailureRelease.transport.actions.length}项原取消结果；仍有其他运单的共享趟次保持` }
     ]} /></ListSection>}
-    {document.kind === "order" && Boolean(document.value.trunkFailureRelease) && <><ListSection title="原签约量与当前有效义务">
+    {document.kind === "order" && Boolean(document.value.contractAdjustments?.length || document.value.trunkFailureRelease) && <><ListSection title="原签约量与当前有效义务">
       <Table rowKey="lineId" dataSource={effectiveOrderAllocations(document.value)} pagination={false} columns={[
         { title: "货物行", dataIndex: "lineId" }, { title: "单位", dataIndex: "unit" },
         { title: "原签约量", key: "original", render: (_, line) => document.value.allocations.find(value => value.lineId === line.lineId)?.quantity },
         { title: "调整后有效义务", dataIndex: "quantity" }
       ]} />
-    </ListSection></>}
+    </ListSection>{Boolean(document.value.contractAdjustments?.length) && <ListSection title="原合同调整记录"><Table rowKey="id" dataSource={document.value.contractAdjustments} pagination={false} columns={[
+      { title: "实施时间", key: "at", render: (_, value) => at(value.appliedAt) }, { title: "合同结果修订", dataIndex: "resultOrderRevision" },
+      { title: "原实施依据", dataIndex: "evidence" }, { title: "后续安排", dataIndex: "implementationBasis" }
+    ]} /></ListSection>}</>}
     {document.kind === "delivery" && <ListSection title="服务回执"><RecordFacts items={[{ key: "evidence", label: "完成依据", value: document.value.evidence, wide: true },
       { key: "customer", label: "客户确认或争议", value: document.value.customerEvidence ?? "待客户确认", wide: true }]} /></ListSection>}
   </RecordDetailStack>;

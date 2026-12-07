@@ -72,6 +72,15 @@ import { createWaybillCommunicationSource } from "./waybill-communications";
 import { HandoversReceiptSchema, type HandoverPermission } from "./handovers/contracts";
 import type { HandoversRepository, StoredHandoversReceipt } from "./handovers/ports";
 import { MultimodalHandoversService } from "./handovers/service";
+import { ExceptionsReceiptSchema, type ExceptionPermission } from "./exceptions/contracts";
+import type { ExceptionsRepository, StoredExceptionsReceipt } from "./exceptions/ports";
+import { createExceptionsServices, type ExceptionsModuleServices } from "./subdomains/services";
+import { createOriginReturnCargoParticipant } from "./exceptions/origin-return-source";
+import { createOriginReturnReleaseParticipant } from "./exceptions/origin-return-release";
+import { createTransportContractChangesSource } from "./exceptions/change-contract-execution";
+import { createReverseTransportPlanSource } from "./exceptions/reverse-plan-sources";
+import { createReverseTransportArrangementsSource } from "./exceptions/reverse-arrangements";
+import { createExceptionCommunicationSource, exceptionCommunicationEvent, isExceptionEventKind } from "./exception-communications";
 import { createHandoverCommunicationSource } from "./handover-communications";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 import { MultimodalContainersService } from "./handovers/containers/service";
@@ -157,7 +166,11 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt;
+export function isExceptionOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredExceptionsReceipt {
+  return "requesterUserId" in receipt && "actorEnterpriseId" in receipt && "records" in receipt
+    && ExceptionsReceiptSchema.shape.action.safeParse(receipt.action).success;
+}
 export function isStatementDisputeOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredStatementDisputeReceipt {
   return "record" in receipt && "basis" in receipt.record && "lastOperationId" in receipt.record;
 }
@@ -222,6 +235,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   transportPlans: TransportPlansRepository;
   waybills: WaybillsRepository;
   handovers: HandoversRepository;
+  exceptions: ExceptionsRepository;
   containers: ContainersRepository;
   transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
@@ -246,6 +260,7 @@ export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsRe
   planPermissions: readonly PlanPermission[];
   waybillPermissions: readonly WaybillPermission[];
   handoverPermissions: readonly HandoverPermission[];
+  exceptionPermissions: readonly ExceptionPermission[];
 }
 export interface MultimodalExecution {
   run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
@@ -304,6 +319,7 @@ export class MultimodalService {
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
+  readonly exceptions: ExceptionsModuleServices["exceptions"];
   readonly containers: MultimodalContainersService;
   private readonly scheduledPublishingService?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent">;
   get scheduledPublishing() {
@@ -384,9 +400,10 @@ export class MultimodalService {
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : event.object.objectType === "project-plan" ? createProjectCommunicationSource(() => this.transportPlans.projects, () => this.orders)(context, event)
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
         : ["grant", "binding", "seal", "tracking"].includes(event.object.objectType) ? containerCommunications(context, event)
+        : isExceptionEventKind(event.object.objectType) ? createExceptionCommunicationSource(() => this.exceptions)(context, event)
         : ["handover", "quality", "task"].includes(event.object.objectType) ? handoverCommunications(context, event)
         : ["waybill", "booking"].includes(event.object.objectType) ? waybillCommunications(context, event)
-        : ["plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
+        : ["plan", "reverse-plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
       ...communicationSources }, carrierHost), clock);
     this.operationsCases = new OperationsCaseService(execution, createGovernanceIntakeSources({ operations: operationsSources, authorities: governance.authorities,
       communication: this.communications, producer: this.communications, clock }), clock);
@@ -396,7 +413,8 @@ export class MultimodalService {
     this.customerSuggestionRewards = customerBenefitReads.customerSuggestionRewards;
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
       trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
-        context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),
+        context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }),
+        createOriginReturnReleaseParticipant(() => this.exceptions, context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }))),
       payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) },
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) } }, clock);
     this.transportPlans = new MultimodalTransportPlansService(execution, { billing: this.billing, payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) }, executionFacts: createWaybillExecutionFacts(context => context.store as MultimodalRepository),
@@ -406,7 +424,7 @@ export class MultimodalService {
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) } }, clock);
     this.waybills = new MultimodalWaybillsService(execution, {
-      projects: this.transportPlans.projects,
+      projects: this.transportPlans.projects, reverseTransport: this.transportPlans,
       trunkFormation: { observeIn: (context, order) => this.orders.trunkFormation.observeIn(context, order) },
       containers: { assertLoadIn: (context, waybill, occurredAt) => this.containers.assertLoadIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, waybill, occurredAt),
         assertDepartIn: (context, trip) => this.containers.assertDepartIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, trip) },
@@ -418,7 +436,7 @@ export class MultimodalService {
       bookingEvents: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) }
     }, clock);
     this.handovers = new MultimodalHandoversService(execution, {
-      waybills: this.waybills.workflow, projects: this.transportPlans.projects,
+      waybills: this.waybills.workflow, projects: this.transportPlans.projects, reverseTransport: this.transportPlans,
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) }
     }, clock);
@@ -428,6 +446,15 @@ export class MultimodalService {
     // 箱货继续复用原交接权威；项目散货也须通过实际预留和场站装载门槛。
     this.containers.workflow.authority.dependencies.waybills = this.waybills.workflow;
     this.containers.workflow.authority.dependencies.projects = this.transportPlans.projects;
+    this.exceptions = createExceptionsServices({ execution, clock, dependencies: {
+      orders: this.orders, waybills: this.waybills.workflow, transportPlans: this.transportPlans,
+      originReturnCargo: createOriginReturnCargoParticipant(context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),
+      reverseTransport: createReverseTransportArrangementsSource(() => this.exceptions.reverseArrangements),
+      events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, exceptionCommunicationEvent(event)) }
+    } }).exceptions;
+    this.orders.workflow.dependencies.contractChanges = createTransportContractChangesSource(() => this.exceptions.changes);
+    this.transportPlans.workflow.dependencies.reverseTransport = createReverseTransportPlanSource(() => this.exceptions.reversePlanSources,
+      context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }));
     this.supportReplyDrafts = new MultimodalSupportReplyDraftService(execution, this.communications,
       createSupportReplyDraftSender(execution, this.communications, () => this.supportReplyDrafts), clock);
     this.customerCommunications = new MultimodalCustomerCommunicationService(this.communications, execution,
@@ -495,6 +522,11 @@ export class MultimodalService {
       if ("bindingId" in previous || "verificationReference" in previous) {
         if (!this.paymentManagement) throw new MultimodalError("state_conflict", "原商户结果读取参加者尚未装配");
         return { status: "recorded", receipt: await this.paymentManagement.receiptIn({ store, access, principal }, previous) } as const;
+      }
+      if (isExceptionOperationReceipt(previous)) {
+        await this.exceptions.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
       }
       if (isProjectPlansOperationReceipt(previous)) {
         await this.transportPlans.projects.assertReceipt({ store, access, principal }, previous);

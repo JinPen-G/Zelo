@@ -26,7 +26,8 @@ export class MysqlHandoversRepository implements HandoversRepository {
     const record = HandoverRecordSchema.parse(row.body), value = record.value;
     if (record.kind !== row.kind || value.id !== row.id || value.tenantId !== this.tenantId || value.revision !== Number(row.revision)
       || value.enterpriseId !== row.enterpriseId || value.operatorEnterpriseId !== row.operatorEnterpriseId || value.orderId !== row.orderId) throw new Error("交接原版本与当前身份索引不符");
-    const transfer = "projectTransfer" in value ? value.projectTransfer : undefined;
+    const project = "projectTransfer" in value ? value.projectTransfer : undefined, reverse = "reverseTransfer" in value ? value.reverseTransfer : undefined, transfer = reverse ?? project;
+    if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
     if ((transfer?.source.projectId ?? null) !== row.projectId || (transfer?.receiver.orderId ?? null) !== row.receiverOrderId
       || transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("原项目交接来源与接收合同索引不符");
     return record;
@@ -46,7 +47,7 @@ export class MysqlHandoversRepository implements HandoversRepository {
       FROM multimodal_handover_records c JOIN multimodal_handover_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind}
         AND (c.operator_enterprise_id=${enterpriseId} OR c.state<>'draft' AND (c.enterprise_id=${enterpriseId} OR c.receiver_enterprise_id=${enterpriseId}))
-        ${query.orderId ? sql`AND (c.order_id=${query.orderId} OR c.receiver_order_id=${query.orderId})` : empty} ${query.waybillId ? sql`AND c.waybill_id=${query.waybillId}` : empty} ${query.stationId ? sql`AND c.station_id=${query.stationId}` : empty} ${query.state ? sql`AND c.state=${query.state}` : empty})
+        ${query.orderId ? sql`AND (c.order_id=${query.orderId} OR c.receiver_order_id=${query.orderId})` : empty} ${query.waybillId ? sql`AND c.waybill_id=${query.waybillId}` : empty} ${query.stationId ? sql`AND c.station_id=${query.stationId}` : empty} ${query.stayId ? sql`AND c.stay_id=${query.stayId}` : empty} ${query.state ? sql`AND c.state=${query.state}` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);
     if (!rows.length) throw new Error("交接分页缺少原总数观察"); return { total: Number(rows[0].total), rows: rows.filter(row => row.id).map(row => this.decode(row)) };
@@ -77,7 +78,9 @@ export class MysqlHandoversRepository implements HandoversRepository {
     const receiver = kind === "handover" ? record.value.receiverEnterpriseId : null, waybillId = kind === "handover" || kind === "stay" ? record.value.waybillId : null,
       positionId = kind === "quality" ? record.value.positionId : null, stationId = kind === "stay" || kind === "task" ? record.value.stationId : null,
       stayId = kind === "handover" ? record.value.stationStayId : kind === "task" ? record.value.stayId : null;
-    const transfer = "projectTransfer" in value ? value.projectTransfer : undefined, projectId = transfer?.source.projectId ?? null, receiverOrderId = transfer?.receiver.orderId ?? null;
+    const project = "projectTransfer" in value ? value.projectTransfer : undefined, reverse = "reverseTransfer" in value ? value.reverseTransfer : undefined, transfer = reverse ?? project,
+      projectId = transfer?.source.projectId ?? null, receiverOrderId = transfer?.receiver.orderId ?? null;
+    if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
     if (transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("项目交接须沿真实同项目来源");
     if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_handover_records
       (tenant_id,id,kind,enterprise_id,operator_enterprise_id,receiver_enterprise_id,order_id,waybill_id,position_id,station_id,stay_id,state,revision,updated_at,project_id,receiver_order_id)

@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { add, compare, decimal, exact, multiply, subtract } from "../billing/decimal";
+import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import { ProjectCargoLedger, ReceiveProjectCargo, ReserveProjectCargo, type ProjectBatch, type ProjectMovement, type ProjectPlanRecord, type ProjectPosition, type ProjectReservation } from "./project-contracts";
 import type { PlansContext } from "./ports";
 import { expectPlanRevision } from "./context";
@@ -29,7 +30,7 @@ export class ProjectPlansCargo {
       if (!order) planConflict("原项目合同缺失"); expectPlanRevision(order, command.expectedOrderRevision); await workflow.effective(context, order, enterpriseId);
       const plan = await workflow.get(context, "plan", command.planId);
       if (plan.projectId !== project.id || plan.state !== "confirmed") planConflict("首接须沿本项目全部所需合同已确认的共同计划");
-      validateProjectPlan(plan, project, orders); assertCargoAgainst(project.cargo, [command.cargo]); assertCargoAgainst(order.projectScope!.cargo, [command.cargo]);
+      validateProjectPlan(plan, project, orders); assertCargoAgainst(project.cargo, [command.cargo]); assertCargoAgainst(effectiveOrderAllocations(order), [command.cargo]);
       const ownFlows = contractFlowIds(plan, order.id), roots = plan.flows.filter(value => !value.sources.length && ownFlows.includes(value.id)
         && value.cargo.some(line => line.lineId === command.cargo.lineId && line.unit === command.cargo.unit));
       if (!roots.some(value => { const segment = plan.segments.find(segment => segment.id === value.segmentId)!; return segment.from.id === command.node.id && segment.from.version === command.node.version; }))

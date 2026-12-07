@@ -4,7 +4,7 @@ import { BillingMoney, BillingTotals, BillingUnit, PricingRuleFields, BillingMea
 import { DemandPayload, DemandSchema, DemandShareSchema, OrderSchema, QuoteSchema, RecurringDemandSchema, ServiceDelivery, type Demand, type DemandShare, type Quote } from "./contracts";
 import { MultimodalError } from "../contracts";
 import { payloadForShare, quoteAcceptedTotals } from "./rules";
-import { TrunkFailureRelease } from "./trunk-failure-contracts";
+import { TrunkFailureRelease, TrunkPhysicalDisposition } from "./trunk-failure-contracts";
 
 export const CustomerQuoteLine = z.object({ lineId: z.string(), title: z.string(), demandLineIds: z.array(z.string().uuid()), ruleId: z.string().uuid(), ruleVersion: z.number().int().min(1),
   unit: BillingUnit, quantity: z.string(), measurements: BillingMeasurements.omit({ evidence: true }),
@@ -17,9 +17,11 @@ export const CustomerQuoteSchema = QuoteSchema.pick({ id: true, tenantId: true, 
     collectionAccount: QuoteSchema.shape.collectionAccount.pick({ id: true, accountName: true, bankName: true, accountNumber: true, currency: true, channelStatus: true }),
     payload: DemandPayload, shareRevision: z.number().int().min(1), lines: z.array(CustomerQuoteLine), totals: BillingTotals }).strict();
 export const CustomerConditionalRelease = TrunkFailureRelease.pick({ operationId: true, appliedAt: true, evidence: true, liability: true,
-  refundObligation: true, releasedShare: true }).extend({ releasedCargo: TrunkFailureRelease.shape.source.shape.cargo }).strict();
+  refundObligation: true, releasedShare: true }).extend({ releasedCargo: TrunkFailureRelease.shape.source.shape.cargo,
+    physicalDisposition: TrunkPhysicalDisposition.optional() }).strict();
 export function customerConditionalRelease(value: TrunkFailureRelease | undefined) {
-  return value ? CustomerConditionalRelease.parse({ ...CustomerConditionalRelease.omit({ releasedCargo: true }).strip().parse(value), releasedCargo: value.source.cargo }) : undefined;
+  return value ? CustomerConditionalRelease.parse({ ...CustomerConditionalRelease.omit({ releasedCargo: true }).strip().parse(value), releasedCargo: value.source.cargo,
+    physicalDisposition: value.transport.physicalDisposition }) : undefined;
 }
 export const CustomerOrderSchema = OrderSchema.omit({ acceptedQuote: true, benefitReservation: true, createdBy: true, updatedBy: true, trunkFailureRelease: true })
   .extend({ acceptedQuote: CustomerQuoteSchema.nullable(), benefitReservationId: z.string().uuid().nullable(), conditionalRelease: CustomerConditionalRelease.optional() }).strict();

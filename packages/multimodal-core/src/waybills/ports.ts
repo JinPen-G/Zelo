@@ -7,6 +7,7 @@ import type { ResourceSafetyRepository } from "../resource-safety/ports";
 import type { CapacityReservation, CarrierDocument, Trip, Waybill, WaybillPermission, WaybillReceipt, WaybillRecord, WaybillRecordKind, WaybillRecordOf, WaybillsQuery } from "./contracts";
 import type { Booking, BookingQuery } from "./booking-contracts";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
+import type { MultimodalTransportPlansService } from "../transport-plans/service";
 
 export type WaybillsStore = PlansStore & { waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository };
 export type WaybillsAccess = PlansAccess & { waybillPermissions: readonly WaybillPermission[] };
@@ -34,6 +35,7 @@ export interface WaybillsEvent { tenantId: string; enterpriseId: string; actorEn
   record: { kind: "waybill"; id: string; revision: number; state: string }; evidence: string; occurredAt: string }
 export interface WaybillsDependencies extends Pick<OrdersDependencies, "payments" | "trunkFormation"> {
   projects?: Pick<MultimodalProjectPlansService, "execution" | "workflow">;
+  reverseTransport?: Pick<MultimodalTransportPlansService, "reverseExecution">;
   events?: { appendIn(context: WaybillsContext, event: WaybillsEvent): Promise<void> };
   /** MM08沿同一原事务核场站交接及作业实绩；无场站实收的首接货物仍由既有数量门槛管理。 */
   handovers?: { assertLoadIn(context: WaybillsContext, waybill: Waybill, occurredAt: string): Promise<void> };

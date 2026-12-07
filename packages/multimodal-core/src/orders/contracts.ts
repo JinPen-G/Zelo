@@ -9,7 +9,7 @@ import { ContractProjectSnapshot, ProjectCoordinationResponse, ProjectResultRefe
 import { DemandAddress } from "./address-contracts";
 export { DemandAddress } from "./address-contracts";
 import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
-import { OrderContractAdjustment } from "./contract-adjustment-contracts";
+import { OrderContractAdjustment, ProjectReleasedContractReference } from "./contract-adjustment-contracts";
 import { ReleasedTrunkConditionReference, TrunkFailureRelease } from "./trunk-failure-contracts";
 import { TrunkFormationCondition, TrunkFormationRecord } from "./trunk-formation-contracts";
 
@@ -40,7 +40,7 @@ export type Demand = z.infer<typeof DemandSchema>;
 export const DemandAllocation = z.object({ lineId: Id, unit: z.string().trim().min(1).max(40), quantity: TransportQuantity }).strict();
 export type DemandAllocation = z.infer<typeof DemandAllocation>;
 export const DemandShareSchema = z.object({ ...stamp, demandId: Id, parentShareId: Id.nullable(), allocations: z.array(DemandAllocation).min(1).max(100),
-  projectScope: ProjectShareReference.optional(), releasedTrunkCondition: ReleasedTrunkConditionReference.optional(),
+  projectScope: ProjectShareReference.optional(), releasedContract: ProjectReleasedContractReference.optional(), releasedTrunkCondition: ReleasedTrunkConditionReference.optional(),
   state: z.enum(["open", "split", "accepted", "withdrawn"]), acceptedQuoteId: Id.nullable(), orderId: Id.nullable(),
   confirmedBy: PlatformId, confirmationEvidence: TransportEvidence }).strict();
 export type DemandShare = z.infer<typeof DemandShareSchema>;

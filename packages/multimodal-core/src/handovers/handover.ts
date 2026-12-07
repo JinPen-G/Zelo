@@ -14,7 +14,7 @@ export class HandoversLifecycle {
   private sender(value: Handover, enterpriseId: string) { if (value.operatorEnterpriseId !== enterpriseId) handoverDenied("只有原交出企业可提交或撤回交接"); }
   private async receiver(context: HandoversContext, value: Handover, enterpriseId: string, signature: Handover["externalSignature"], mode: "confirm" | "reject" | "reverse" = "confirm") {
     if (enterpriseId !== value.receiverEnterpriseId) handoverDenied("只有原接收方或其真实外部代录企业可确认交接");
-    const receiver = await this.workflow.receiver(context, value.orderId, value.node, value.receiverEnterpriseId, value.receiverCommissionId, mode === "confirm", value.projectTransfer?.receiver, "load");
+    const receiver = await this.workflow.receiver(context, value.orderId, value.node, value.receiverEnterpriseId, value.receiverCommissionId, mode === "confirm", value.reverseTransfer?.receiver ?? value.projectTransfer?.receiver, "load");
     if (receiver.receiverPartyId !== value.receiverPartyId) planConflict("原接收主体关系已变化");
     if (value.receiverPartyId) {
       if (!signature || Date.parse(signature.signedAt) > this.workflow.clock().getTime() || Date.parse(signature.signedAt) < Date.parse(mode === "reverse" ? value.receivedAt! : value.occurredAt)) planConflict("未入驻接收方须有本次真实签署凭证及时间");
@@ -22,7 +22,7 @@ export class HandoversLifecycle {
   }
   /** 下一委托按原货物行累计已收和待收，不能借不同交接号突破接受范围。 */
   private async receiverCargo(context: HandoversContext, value: Handover, accepted?: Handover["accepted"]) {
-    if (value.projectTransfer) return; // 项目参加者按真实上下段flow、合同及原委托累计已收/待收，不能用上段旧合同账重复核算。
+    if (value.projectTransfer || value.reverseTransfer) return; // 对应参加者按真实上下段flow累计已收/待收，不能用正向旧委托重复核算。
     if (!value.receiverCommissionId) return;
     const commission = await context.store.transportPlans.get("commission", value.receiverCommissionId);
     if (!commission || commission.orderId !== value.orderId || commission.tenantId !== value.tenantId) handoverDenied("原接收委托不符");
@@ -54,18 +54,21 @@ export class HandoversLifecycle {
       if (Date.parse(command.occurredAt) < Date.parse(waybill.arrivedAt!) || Date.parse(command.occurredAt) > workflow.clock().getTime()) planConflict("交接时间须在原实际到达之后且不能在未来");
       const receiver = await workflow.receiver(context, order.id, segment.to, command.receiverEnterpriseId, command.receiverCommissionId, true, command.receiverExecution),
         projectTransfer = await workflow.transfer(context, waybill, command.receiverEnterpriseId, command.receiverCommissionId, command.receiverExecution),
+        reverseTransfer = await workflow.reverseTransfer(context, waybill, command.receiverEnterpriseId, command.receiverCommissionId, command.receiverExecution),
         previous = command.id ? await workflow.get(context, "handover", command.id) : undefined;
       expectPlanRevision(previous, command.expectedRevision);
       if (previous && (previous.state !== "draft" || previous.waybillId !== waybill.id || previous.stationStayId !== command.stationStayId || previous.operatorEnterpriseId !== enterpriseId)) planConflict("只能编辑本企业同运单及存储预留尚未提交的交接草稿");
       const value = HandoverSchema.parse({ ...workflow.stamp(context, previous), enterpriseId: order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: order.id,
-        state: "draft", waybillId: waybill.id, waybillRevision: waybill.revision, node: segment.to, stationStayId: command.stationStayId, ...receiver, ...(projectTransfer ? { projectTransfer } : {}), lines: command.lines,
+        state: "draft", waybillId: waybill.id, waybillRevision: waybill.revision, node: segment.to, stationStayId: command.stationStayId, ...receiver,
+        ...(projectTransfer ? { projectTransfer } : {}), ...(reverseTransfer ? { reverseTransfer } : {}), lines: command.lines,
         occurredAt: command.occurredAt, evidence: command.evidence, photos: command.photos, submittedBy: null, submittedAt: null, decidedBy: null, decidedAt: null,
         receivedAt: null, decisionEvidence: null, externalSignature: null, accepted: [], holdIds: [], movementId: null, destinationPositionIds: [],
         reversedMovementId: null, reversalEvidence: null, reversalRequestedBy: null, reversalRequestedAt: null, reversalDecision: null, reversalSignature: null, resultWaybillRevision: null, externalConnection: "not_connected" });
       const facts = await workflow.cargoFacts(context, order.id);
       const stay = await this.stations.stay(context, value.stationStayId, value.receiverEnterpriseId);
       if (stay.state !== "reserved" || stay.waybillId !== waybill.id || stay.receiverCommissionId !== value.receiverCommissionId
-        || JSON.stringify(stay.projectTransfer) !== JSON.stringify(projectTransfer)) planConflict("交接须关联接收方同运单与准确执行依据的原存储预留");
+        || JSON.stringify(stay.projectTransfer) !== JSON.stringify(projectTransfer)
+        || JSON.stringify(stay.reverseTransfer) !== JSON.stringify(reverseTransfer)) planConflict("交接须关联接收方同运单与准确执行依据的原存储预留");
       for (const line of value.lines) {
         const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
         if (!position || position.location.kind !== "waybill" || position.location.waybillId !== waybill.id || position.location.phase !== "arrived") planConflict("交接行须来自本运单到达保管量");
@@ -83,7 +86,7 @@ export class HandoversLifecycle {
       if (previous.state !== "draft" || waybill.state !== "arrived" || waybill.revision !== previous.waybillRevision) planConflict("交接草稿或原运单版本已变化");
       const stay = await this.stations.stay(context, previous.stationStayId, previous.receiverEnterpriseId);
       if (stay.state !== "reserved" || (await context.store.handovers.records(order.id, "handover")).some(value => value.id !== previous.id && value.stationStayId === stay.id && value.state === "submitted")) planConflict("原存储预留已变化或已用于另一待确认交接");
-      await workflow.receiver(context, order.id, previous.node, previous.receiverEnterpriseId, previous.receiverCommissionId, true, previous.projectTransfer?.receiver);
+      await workflow.receiver(context, order.id, previous.node, previous.receiverEnterpriseId, previous.receiverCommissionId, true, previous.reverseTransfer?.receiver ?? previous.projectTransfer?.receiver);
       await this.receiverCargo(context, previous);
       const holdIds = await this.cargo.submitIn(context, order, previous), value: Handover = { ...previous, ...workflow.stamp(context, previous), state: "submitted", holdIds,
         submittedBy: context.access.userId, submittedAt: workflow.clock().toISOString(), evidence: command.evidence };

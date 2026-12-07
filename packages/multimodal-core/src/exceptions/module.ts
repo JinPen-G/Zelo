@@ -1,0 +1,34 @@
+/** 签收异常的静态子域贡献；根负责原仓储、Guard和真实参加者，缺源动作保持不可用。 */
+import type { SubdomainModuleContribution } from "../subdomains/contracts";
+import type { z } from "zod";
+import { MULTIMODAL_HTTP_SERVICE } from "../subdomains/http-runtime";
+import { EXCEPTIONS_MODULE_HTTP } from "./module-http";
+import { EXCEPTIONS_SERVICE, ExceptionsController } from "./nest";
+import { EXCEPTION_EXECUTION_SERVICE, ExceptionExecutionController } from "./execution-nest";
+import type { ExceptionExecutionServices } from "./execution-http";
+import { createExceptionsServices, type ExceptionsModuleContext, type ExceptionsModuleServices } from "./services";
+const routes = EXCEPTIONS_MODULE_HTTP;
+const files = ["cargo-scope","change-agreements","change-commission-contracts","change-commission-execution","change-commission-results","change-confirmation","change-contract-execution","change-contracts","change-http","changes","claim-contracts","claim-http","claims","client","client-input","context","contracts","deliveries","delivery-confirmation","delivery-proxies","disposition-supersession","emergency","emergency-contracts","emergency-http","fulfillment","http","incident-draft-http","incident-drafts","incidents","index","insurance","insurance-contracts","insurance-http","ledger","module","mysql","nest","operations","origin-return","origin-return-contracts","origin-return-receipts","origin-return-release","origin-return-source","ports","project-release-source","reverse-arrangement-contracts","reverse-arrangements","reverse-plan-sources","reverse-return","reverse-return-contracts","service","services"];
+const admin = ["change-agreement.tsx","change-commissions.tsx","change-contract.tsx","claims.tsx","create.tsx","detail.tsx","disposition-replacement.tsx","emergency.tsx","fields.tsx","incident-drafts.tsx","index.tsx","insurance.tsx","proxy-verification.tsx","reverse-arrangement.tsx","reverse-receiving.tsx","reverse-return.tsx","reverse-station-task.tsx","reverse-transfer-operation.ts","reverse-transfer-source.ts","shared.tsx","supplier-change.tsx"];
+export const exceptionsModule = {
+  id: "waybills-handovers-exceptions", createServices: createExceptionsServices,
+  http: routes, serviceHttp: {},
+  permissions: [
+    { resource: "exceptions", action: "read", name: "读取签收与异常" },
+    { resource: "exceptions", action: "manage", name: "办理签收与异常" },
+    { resource: "exceptions", action: "confirm", name: "确认签收与处置" }
+  ],
+  openApiSchema: (_schema: z.ZodTypeAny) => undefined, controllers: [ExceptionsController, ExceptionExecutionController],
+  providers: [{ provide: EXCEPTIONS_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],
+    useFactory(service: ExceptionsModuleServices) {
+      if (!service.exceptions) throw new Error("原企业服务尚未装配签收异常子域"); return service.exceptions;
+    } }, { provide: EXCEPTION_EXECUTION_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],
+    useFactory(service: ExceptionExecutionServices) {
+      if (!service.transportPlans?.reversePlans || !service.waybills?.reverseTask || !service.handovers?.reverseReceiving
+        || !service.handovers.reverseStationTaskPreparation) throw new Error("原同企业逆向执行参加者尚未装配");
+      return { transportPlans: service.transportPlans, waybills: service.waybills, handovers: service.handovers };
+    } }],
+  adminEntry: "admin/exceptions/index.tsx",
+  assets: ["src/exceptions/README.md", ...admin.map(name => `admin/exceptions/${name}`),
+    ...[...files, "execution-http", "execution-nest", "module-http"].flatMap(name => [`src/exceptions/${name}.ts`, `dist/exceptions/${name}.js`, `dist/exceptions/${name}.d.ts`])]
+} as const satisfies SubdomainModuleContribution<ExceptionsModuleContext, ExceptionsModuleServices, typeof routes>;

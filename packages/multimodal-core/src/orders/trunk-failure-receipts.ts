@@ -1,14 +1,14 @@
 /** 只核原解除的订单、份额、项目及唯一收据；后继订舱或重订不重写当时失败，也不换号补做。 */
 import { createHash } from "node:crypto";
 import { MultimodalError } from "../contracts";
-import type { OrdersContext } from "./ports";
+import type { OrdersContext, OrdersDependencies } from "./ports";
 import type { OrdersReceipt } from "./contracts";
 import { ReleaseTrunkFailure, type ReleasedTrunkConditionReference } from "./trunk-failure-contracts";
 import { assertTrunkReleasedShare } from "./trunk-failure-share";
 import type { WaybillsStore } from "../waybills/ports";
 
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
-export async function assertTrunkFailureReleaseIn(context: OrdersContext, reference: ReleasedTrunkConditionReference, receipt?: OrdersReceipt) {
+export async function assertTrunkFailureReleaseIn(context: OrdersContext, reference: ReleasedTrunkConditionReference, receipt?: OrdersReceipt, participant?: OrdersDependencies["trunkFailures"]) {
   const operation = await context.store.orders.operation(reference.operationId),
     order = await context.store.orders.version("order", reference.orderId, reference.orderRevision), release = order?.trunkFailureRelease;
   if (operation.status !== "recorded" || !order || !release) return conflict("原成团解除收据或准确订单历史缺失");
@@ -35,6 +35,10 @@ export async function assertTrunkFailureReleaseIn(context: OrdersContext, refere
       || JSON.stringify(receipt.records) !== JSON.stringify(stored.records) || JSON.stringify(receipt.projects) !== JSON.stringify(stored.projects)))
     conflict("原成团解除的指纹、份额、合同及项目结果不一致");
   assertTrunkReleasedShare(project!, parent!, child!, [order]);
+  if (release.transport.physicalDisposition === "origin_returned_before_departure") {
+    if (!participant?.assertPhysicalIn) return conflict("原实际退还参加者未接，不能据此恢复解除或重新成交");
+    await participant.assertPhysicalIn(context, order, release.transport);
+  }
   const stores = context.store as Partial<WaybillsStore>, seen = new Set<string>([release.operationId]);
   for (const action of release.transport.actions) {
     const expected = `cancel_${action.kind}`, permission = action.kind === "commission" ? "plans:confirm" : action.kind === "trip" ? "waybills:execute" : "waybills:manage",

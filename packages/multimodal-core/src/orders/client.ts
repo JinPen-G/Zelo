@@ -4,6 +4,7 @@ import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, t
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import { AcceptQuote, ConfirmServiceDelivery, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
+import { effectiveOrderAllocations } from "./contract-obligations";
 import { customerBenefitReturnDestination } from "../benefits/customer-returns/client";
 import { createOrdersProjectClient, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
 import { ADDRESS_CLIENT_ROUTES, addressSnapshotItems, createOrdersAddressClient, draftAddressInput } from "./address-client";
@@ -115,10 +116,16 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
       items.push({ id: "contract", title: "合同及付款条件", detail: record.value.gateProjection?.reasons.join("；") || "请按合同办理签署及履行；付款不代表已发运。" });
       if (record.value.conditionalRelease) {
         const release = record.value.conditionalRelease;
+        if (release.physicalDisposition === "origin_returned_before_departure")
+          items.push({ id: "condition-returned", title: "原首接货物已实际交还", detail: "本次解除已核原收回凭据；累计首接与实际退回记录保留，预付款退还另行核对。" });
         items.push({ id: "condition-release", title: "已按原成团条件无责解除", detail: `${release.appliedAt}；${release.evidence}。原服务份额可重新询价，其他独立合同继续保留。` },
           { id: "condition-refund", title: "预付款原路退款待核", detail: "待核原付款及可退金额，尚未发起或完成退款。" },
           ...release.releasedCargo.map(line => ({ id: `condition-cargo-${line.lineId}`, title: "本次解除量", detail: `${line.quantity} ${line.unit}；本合同当前待履行量为0。` })));
       }
+      if (record.value.contractAdjustments?.length) items.push(...effectiveOrderAllocations(record.value).map(line => ({ id: `effective-${line.lineId}`,
+        title: record.value.payload.kind === "transport" ? record.value.payload.cargo.find(value => value.lineId === line.lineId)?.title ?? "本合同货物" : "本合同服务",
+        detail: `原签约 ${record.value.allocations.find(value => value.lineId === line.lineId)?.quantity}；当前有效义务 ${line.quantity} ${line.unit}。已实收责任保留，运输及资金事项分别办理。` })),
+        ...record.value.contractAdjustments.map(value => ({ id: `adjustment-${value.id}`, title: "原合同减量依据", detail: `${value.appliedAt}；${value.evidence}` })));
       if (record.value.kind === "service") {
         const deliveries = CustomerOrdersPage.parse(await read("/my/transport/records", scope, lifetime, { kind: "delivery", orderId: record.value.id, offset: 0, limit: 100 }));
         for (const delivery of deliveries.rows) items.push({ id: `service-${delivery.value.id}`, title: "服务完成回执", status: visibleState[delivery.value.state], destination: { routeId: routes.delivery, params: { id: delivery.value.id } } });

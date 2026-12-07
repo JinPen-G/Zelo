@@ -29,6 +29,7 @@ import { decodeOrdersReceipt, MysqlOrdersRepository } from "./orders/mysql";
 import { decodePlansReceipt, MysqlTransportPlansRepository } from "./transport-plans/mysql";
 import { decodeWaybillReceipt, MysqlWaybillsRepository } from "./waybills/mysql";
 import { decodeHandoversReceipt, MysqlHandoversRepository } from "./handovers/mysql";
+import { MysqlExceptionsRepository, decodeIndependentExceptionReceipt, type ExceptionOperationRow } from "./exceptions/mysql";
 import { decodeContainerReceipt, MysqlContainersRepository } from "./handovers/containers/mysql";
 import { createWaybillSafetyImpacts } from "./waybills/facts";
 
@@ -108,6 +109,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly transportPlans: MysqlTransportPlansRepository;
   readonly waybills: MysqlWaybillsRepository;
   readonly handovers: MysqlHandoversRepository;
+  readonly exceptions: MysqlExceptionsRepository;
   readonly containers: MysqlContainersRepository;
   readonly transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
@@ -142,6 +144,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.transportPlans = new MysqlTransportPlansRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit, projectAudit: audit });
     this.waybills = new MysqlWaybillsRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.handovers = new MysqlHandoversRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
+    this.exceptions = new MysqlExceptionsRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.containers = new MysqlContainersRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.transportImpacts = createWaybillSafetyImpacts(this);
   }
@@ -229,7 +232,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & {
+    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & ExceptionOperationRow & {
       storageKind: string; legacyOperationId: string | null; legacyActorId: string | null; legacyFingerprint: string | null; legacyEnterpriseId: string | null; legacyResult: unknown;
       memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
       SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
@@ -262,7 +265,10 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
       review_row.enterprise_id AS statementDisputeEnterpriseId,review_row.statement_id AS statementDisputeStatementId,
       review_row.revision AS statementDisputeRevision,review_row.action AS statementDisputeAction,review_row.audience AS statementDisputeAudience,
       review_row.recorded_at AS statementDisputeRecordedAt,review_row.schema_version AS statementDisputeSchemaVersion,
-      review_row.result_json AS statementDisputeResult
+      review_row.result_json AS statementDisputeResult,
+      exception_row.tenant_id AS exceptionTenantId,exception_row.operation_id AS exceptionOperationId,
+      exception_row.enterprise_id AS exceptionEnterpriseId,exception_row.order_id AS exceptionOrderId,
+      exception_row.action AS exceptionAction,exception_row.schema_version AS exceptionSchemaVersion,exception_row.result_json AS exceptionResult
       FROM multimodal_operation_index operation_row LEFT JOIN multimodal_operations legacy_row
         ON legacy_row.tenant_id=operation_row.tenant_id AND legacy_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_refund_application_receipts application_row
@@ -275,6 +281,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
         ON knowledge_row.tenant_id=operation_row.tenant_id AND knowledge_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_statement_review_receipts review_row
         ON review_row.tenant_id=operation_row.tenant_id AND review_row.operation_id=operation_row.operation_id
+      LEFT JOIN multimodal_exception_receipts exception_row
+        ON exception_row.tenant_id=operation_row.tenant_id AND exception_row.operation_id=operation_row.operation_id
       WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`;
     if (rows.length > 1) throw new Error("原操作索引重复或领域关联不唯一");
     if (!rows[0]) return;
@@ -295,7 +303,12 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const smsReceipt = decodeIndependentSmsReceipt(this.tenantId, operationId, rows[0]);
     const knowledgeReceipt = decodeIndependentKnowledgeBindingReceipt(this.tenantId, operationId, rows[0]);
     const statementDisputeReceipt = decodeIndependentStatementDisputeReceipt(this.tenantId, operationId, rows[0]);
-    if ([applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    const exceptionReceipt = decodeIndependentExceptionReceipt(this.tenantId, operationId, rows[0]);
+    if ([applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    if (exceptionReceipt) {
+      if (domainResults.some(value => value !== null)) throw new Error("原异常操作包含其他领域结果");
+      return exceptionReceipt;
+    }
     if (statementDisputeReceipt) {
       if (domainResults.some(value => value !== null)) throw new Error("原逐行对账操作包含其他领域结果");
       return statementDisputeReceipt;

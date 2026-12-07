@@ -3,6 +3,7 @@ import { MultimodalError } from "../contracts";
 import { add, compare, decimal, exact } from "../billing/decimal";
 import type { Demand, DemandShare, Order } from "./contracts";
 import { ContractProjectSnapshot, LegacyProjectView, type ProjectSegment, type ProjectServiceFields, type TransportProject } from "./project-contracts";
+import { assertReleasedProjectShare } from "./project-contract-release";
 import { assertTrunkReleasedShare } from "./trunk-failure-share";
 function conflict(message: string): never { throw new MultimodalError("state_conflict", message); }
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
@@ -69,6 +70,11 @@ export function validateProjectShareTree(project: TransportProject, input: reado
     if (!parent) conflict("重订份额的原成交来源缺失");
     assertTrunkReleasedShare(project, parent!, child, orders);
   }
+  for (const child of shares.filter(value => value.releasedContract)) {
+    const parent = shares.find(value => value.id === child.parentShareId);
+    if (!parent) conflict("重订份额的原成交来源缺失");
+    assertReleasedProjectShare(project, parent!, child, orders);
+  }
   const sameCargo = (parent: DemandShare["allocations"], children: DemandShare["allocations"][]) => {
     for (const values of [parent, ...children]) if (new Set(values.map(value => value.lineId)).size !== values.length
       || values.some(value => compare(decimal(value.quantity), exact(0n)) <= 0)) conflict("项目份额货物行须唯一且数量大于零");
@@ -91,7 +97,7 @@ export function validateProjectShareTree(project: TransportProject, input: reado
         if (!children.length || value.orderId || value.acceptedQuoteId) conflict("拆分后的原份额不能另行成交");
         sameCargo(value.allocations, children.map(child => child.allocations)); pending.push(...children);
       } else if (value.state === "accepted" && children.length) {
-        if (!value.orderId || !value.acceptedQuoteId || children.length !== 1 || !children[0].releasedTrunkCondition)
+        if (!value.orderId || !value.acceptedQuoteId || children.length !== 1 || !(children[0].releasedContract || children[0].releasedTrunkCondition))
           conflict("已成交父份额仅能延续本合同已核解除的唯一重订份额");
         sameCargo(value.allocations, children.map(child => child.allocations)); pending.push(...children);
       } else if (children.length || (value.state === "accepted") !== Boolean(value.orderId && value.acceptedQuoteId)) conflict("原项目叶份额与成交关系不一致");

@@ -5,7 +5,7 @@ import { Id, MultimodalError } from "../contracts";
 import { qualificationValidity } from "../directory";
 import { compare, decimal } from "../billing/decimal";
 import { evaluateContractGates } from "../orders/rules";
-import { PlansReceiptSchema, type Commission, type PlanPermission, type PlanRecord, type PlanRecordKind, type PlanRecordOf, type PlansReceipt, type TransportPlan } from "./contracts";
+import { PlansReceiptSchema, ReversePlanSourceSchema, type Commission, type PlanPermission, type PlanRecord, type PlanRecordKind, type PlanRecordOf, type PlansReceipt, type TransportPlan } from "./contracts";
 import type { PlansContext, PlansDependencies, PlansEvent, PlansExecution } from "./ports";
 import { planConflict } from "./rules";
 
@@ -13,6 +13,10 @@ export const planDenied = (message: string): never => { throw new MultimodalErro
 export function expectPlanRevision(value: { revision: number } | undefined, revision: number) {
   if ((value?.revision ?? 0) !== revision) throw new MultimodalError("revision_conflict", "运输对象已变化，请重新读取");
   if (revision >= Number.MAX_SAFE_INTEGER - 1) planConflict("运输对象修订已到上限");
+}
+export function plansOperationFingerprint(principal: CorePrincipal, enterpriseId: string, permission: PlanPermission,
+  action: PlansReceipt["action"], targetId: string | null, input: unknown) {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, targetId, input])).digest("hex");
 }
 export class PlansWorkflow {
   constructor(readonly execution: PlansExecution, readonly dependencies: PlansDependencies, readonly clock: () => Date) {}
@@ -73,11 +77,17 @@ export class PlansWorkflow {
       const value = await this.get(context, reference.kind, reference.id);
       if (value.orderId !== receipt.orderId || value.enterpriseId !== receipt.enterpriseId && !(reference.kind === "commission"
         && (value as Commission).supplierEnterpriseId === receipt.enterpriseId && (value as Commission).issuedAt)) planDenied("原收据不属于当前企业的合法运输关系");
+      if (reference.kind === "reverse_plan") {
+        if (!this.dependencies.reverseTransport) planConflict("原逆向计划历史来源或读取参加者尚未接通");
+        const reverse = await this.get(context, "reverse_plan", reference.id);
+        const source = ReversePlanSourceSchema.parse(await this.dependencies.reverseTransport!.sourceIn(context, reverse.source.pickupId));
+        if (JSON.stringify(source) !== JSON.stringify(reverse.source)) planDenied("当前原接回范围不能读取此逆向计划收据");
+      }
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: PlanPermission, action: PlansReceipt["action"],
     targetId: string | null, input: Input, startsNewBusiness: boolean, work: (context: PlansContext) => Promise<PlansReceipt>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, targetId, input])).digest("hex");
+    const fingerprint = plansOperationFingerprint(principal, enterpriseId, permission, action, targetId, input);
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = this.context(principal, { store, access }); await this.enterprise(context, enterpriseId, permission, true, startsNewBusiness);
       const existing = await store.transportPlans.operation(input.operationId);

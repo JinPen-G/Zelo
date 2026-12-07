@@ -6,6 +6,8 @@ import { InspectionEvaluation, InspectionObservation } from "../resource-safety/
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { StationSchema, StationStaySchema, StationTaskSchema, type Station, type StationStay, type StationTask } from "./station-contracts";
 import { ProjectExecutionReference, ProjectTransferSnapshot } from "../transport-plans/project-execution-contracts";
+import { ReverseExecutionReference, ReverseTransferSnapshot } from "../transport-plans/reverse-execution-contracts";
+import { HandoverExecutionReference } from "./execution-contracts";
 
 const At = z.string().datetime(), title = z.string().trim().min(1).max(160), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 const stamp = { id: Id, tenantId: PlatformId, enterpriseId: Id, orderId: Id, operatorEnterpriseId: Id, revision: TransportRevision,
@@ -22,7 +24,7 @@ export const ExternalHandoverSignature = z.object({ signedBy: title, signedAt: A
 export const HandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "submitted", "confirmed", "rejected", "withdrawn", "correction_requested", "reversed"]),
   waybillId: Id, waybillRevision: TransportRevision, node: TransportReference, stationStayId: Id,
   receiverEnterpriseId: Id, receiverCommissionId: Id.nullable(), receiverPartyId: Id.nullable(), receiverLegalName: title,
-  projectTransfer: ProjectTransferSnapshot.optional(),
+  projectTransfer: ProjectTransferSnapshot.optional(), reverseTransfer: ReverseTransferSnapshot.optional(),
   lines: z.array(HandoverLine).min(1).max(100), occurredAt: At, evidence: TransportEvidence,
   photos: z.array(TransportEvidence).max(30), submittedBy: PlatformId.nullable(), submittedAt: At.nullable(),
   decidedBy: PlatformId.nullable(), decidedAt: At.nullable(), receivedAt: At.nullable(), decisionEvidence: TransportEvidence.nullable(),
@@ -34,7 +36,7 @@ export const HandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "subm
 export type Handover = z.infer<typeof HandoverSchema>;
 export const SaveHandover = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected, waybillId: Id,
   expectedWaybillRevision: TransportRevision, receiverEnterpriseId: Id, receiverCommissionId: Id.nullable(), stationStayId: Id,
-  receiverExecution: ProjectExecutionReference.optional(),
+  receiverExecution: HandoverExecutionReference.optional(),
   lines: z.array(HandoverLine).min(1).max(100), occurredAt: At, evidence: TransportEvidence, photos: z.array(TransportEvidence).max(30) }).strict();
 export const HandoverAction = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const ConfirmHandover = HandoverAction.extend({ lines: z.array(HandoverAcceptedLine).min(1).max(100),
@@ -57,7 +59,7 @@ export type HandoverRecord = z.infer<typeof HandoverRecordSchema>;
 export type HandoverRecordKind = z.infer<typeof HandoverRecordKind>;
 export interface HandoverRecordMap { handover: Handover; quality: Quality; station: Station; stay: StationStay; task: StationTask }
 export type HandoverRecordOf<Kind extends HandoverRecordKind> = HandoverRecordMap[Kind];
-export const HandoversQuery = z.object({ kind: HandoverRecordKind, orderId: Id.optional(), waybillId: Id.optional(), stationId: Id.optional(), state: title.optional(),
+export const HandoversQuery = z.object({ kind: HandoverRecordKind, orderId: Id.optional(), waybillId: Id.optional(), stationId: Id.optional(), stayId: Id.optional(), state: title.optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type HandoversQuery = z.infer<typeof HandoversQuery>;
 export const ProjectReceivingQuery = z.object({ orderId: Id, planId: Id, flowId: Id, commissionId: Id.optional(),
@@ -68,6 +70,20 @@ export const ProjectReceivingOptions = z.object({ receiverExecution: ProjectExec
     cargo: z.array(z.object({ lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity }).strict()),
     positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, quantity: TransportQuantity, available: TransportQuantity }).strict())
   }).strict()) }).strict();
+export const ReverseReceivingQuery = z.object({ flowId: Id, waybillId: Id.optional(), offset: HandoversQuery.shape.offset, limit: HandoversQuery.shape.limit }).strict();
+export const ReverseReceivingOptions = z.object({ receiverExecution: ReverseExecutionReference, node: TransportReference, total: z.number().int().min(0),
+  rows: z.array(z.object({ waybillId: Id, waybillRevision: TransportRevision, number: title, state: title, arrivedAt: At.nullable(),
+    sourceExecution: ReverseExecutionReference, sourceEnterpriseId: Id, sourceLegalName: title,
+    cargo: z.array(z.object({ lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity }).strict()),
+    positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, quantity: TransportQuantity, available: TransportQuantity }).strict())
+  }).strict()) }).strict();
+export const ReverseStationTaskQuery = z.object({ process: z.enum(["unload", "load"]), outboundWaybillId: Id.optional() }).strict();
+export const ReverseStationTaskPreparation = z.object({ stayId: Id, stayRevision: TransportRevision, stationId: Id, stationRevision: TransportRevision,
+  orderId: Id, node: TransportReference, sourceExecution: ReverseExecutionReference, receiverExecution: ReverseExecutionReference,
+  process: ReverseStationTaskQuery.shape.process, outboundWaybillId: Id.nullable(),
+  outboundWaybills: z.array(z.object({ id: Id, revision: TransportRevision, number: title }).strict()),
+  positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, title, unit: CargoLine.shape.unit,
+    quantity: TransportQuantity, available: TransportQuantity }).strict()) }).strict();
 export const HandoversPage = z.object({ rows: z.array(HandoverRecordSchema), total: z.number().int().min(0) }).strict();
 export const HandoversReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, orderId: Id.nullable(),
   action: z.enum(["save_handover", "submit_handover", "confirm_handover", "reject_handover", "withdraw_handover", "request_handover_reversal", "reject_handover_reversal", "withdraw_handover_reversal", "reverse_handover", "save_quality", "record_quality",

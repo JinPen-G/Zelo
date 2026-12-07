@@ -4,6 +4,7 @@ import { BillingCalculationLine, BillingCalculationSchema } from "../billing/con
 import { CargoQuantityUnit, DemandAllocation } from "../orders/contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { ProjectShareReference } from "../orders/project-contracts";
+import { ReverseExecutionReference } from "./reverse-execution-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 const title = z.string().trim().min(1).max(160), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
@@ -23,6 +24,30 @@ export const TransportPlanSchema = z.object({ ...stamp, state: z.enum(["draft", 
   segments: z.array(PlanSegment).min(1).max(100), flows: z.array(PlanFlow).min(1).max(500), evidence: TransportEvidence,
   confirmedBy: PlatformId.nullable(), confirmedAt: At.nullable(), confirmationEvidence: TransportEvidence.nullable() }).strict();
 export type TransportPlan = z.infer<typeof TransportPlanSchema>;
+/** 逆向组织只引用原实际接回及其唯一收据；原签收和项目首接不重建。 */
+export const ReversePlanSourceSchema = z.object({ tenantId: PlatformId, enterpriseId: Id, orderId: Id, projectId: Id.nullable(),
+  pickupId: Id, pickupRevision: TransportRevision, pickupOperationId: Id, pickupMovementId: Id, incidentId: Id, occurredAt: At,
+  customerDecision: z.object({ operationId: Id, revision: TransportRevision, userId: PlatformId, decidedAt: At }).strict(),
+  arrangementHash: z.string().regex(/^[a-f0-9]{64}$/), carrier: z.object({ enterpriseId: Id, revision: TransportRevision, legalName: title }).strict(),
+  pickupNode: TransportReference,
+  receiver: z.object({ node: TransportReference, name: title, authorityEvidence: TransportEvidence }).strict(),
+  fees: z.object({ payer: z.enum(["customer", "contract_carrier"]), basis: TransportEvidence }).strict(),
+  nodes: z.array(z.object({ reference: TransportReference, title, address: TransportEvidence }).strict()).min(2).max(200),
+  segments: z.array(PlanSegment).min(1).max(100), flows: z.array(PlanFlow).min(1).max(500),
+  origins: z.array(CargoLine.extend({ positionId: Id, positionRevision: TransportRevision, batchId: Id,
+    deliveredPositionId: Id, deliveredPositionRevision: TransportRevision, deliveryId: Id, deliveryRevision: TransportRevision,
+    deliveryMovementId: Id, deliveryOperationId: Id }).strict()).min(1).max(100),
+  sourceHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export type ReversePlanSource = z.infer<typeof ReversePlanSourceSchema>;
+export const ReversePlanAvailabilitySchema = z.object({ orderRevision: TransportRevision, projectRevision: TransportRevision.nullable(),
+  positions: z.array(z.object({ positionId: Id, revision: TransportRevision, quantity: TransportQuantity, available: TransportQuantity }).strict()).min(1).max(100) }).strict();
+export type ReversePlanAvailability = z.infer<typeof ReversePlanAvailabilitySchema>;
+export const ReverseTransportPlanSchema = TransportPlanSchema.omit({ quoteId: true, quoteVersion: true }).extend({
+  direction: z.literal("reverse"), source: ReversePlanSourceSchema, availability: ReversePlanAvailabilitySchema, confirmedOperationId: Id.nullable() }).strict();
+export type ReverseTransportPlan = z.infer<typeof ReverseTransportPlanSchema>;
+export const SaveReverseTransportPlan = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected,
+  pickupId: Id, sourceHash: z.string().regex(/^[a-f0-9]{64}$/), basePlanId: Id.nullable(), evidence: TransportEvidence }).strict();
+export const ReversePlanPreparation = z.object({ source: ReversePlanSourceSchema, availability: ReversePlanAvailabilitySchema }).strict();
 export const SaveTransportPlan = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected, orderId: Id,
   basePlanId: Id.nullable(), segments: z.array(PlanSegment).min(1).max(100), flows: z.array(PlanFlow).min(1).max(500), evidence: TransportEvidence }).strict();
 export const ConfirmTransportPlan = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
@@ -53,7 +78,7 @@ export const CargoMovementSchema = z.object({ ...stamp, state: z.literal("record
 export type CargoMovement = z.infer<typeof CargoMovementSchema>;
 export const CargoReservationSchema = z.object({ ...stamp, state: z.enum(["reserved", "released", "consumed"]), positionId: Id, batchId: Id,
   lineId: Id, unit: CargoQuantityUnit, quantity: TransportQuantity, planId: Id, segmentId: Id, waybillId: Id.nullable(),
-  evidence: TransportEvidence, endedAt: At.nullable() }).strict();
+  reverseExecution: ReverseExecutionReference.optional(), evidence: TransportEvidence, endedAt: At.nullable() }).strict();
 export type CargoReservation = z.infer<typeof CargoReservationSchema>;
 export const CargoHoldSchema = z.object({ ...stamp, state: z.enum(["frozen", "released"]), positionId: Id, lineId: Id, unit: CargoQuantityUnit,
   quantity: TransportQuantity, reason: TransportEvidence, sourceId: Id.nullable(), releaseEvidence: TransportEvidence.nullable(), releasedAt: At.nullable() }).strict();
@@ -95,16 +120,17 @@ export const TransportDocumentDraftSchema = z.object({ ...stamp, state: z.litera
 export type TransportDocumentDraft = z.infer<typeof TransportDocumentDraftSchema>;
 export const SaveTransportDocumentDraft = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected, orderId: Id, planId: Id,
   proposedNumber: z.string().trim().max(80), evidence: TransportEvidence }).strict();
-export const PlanRecordKind = z.enum(["plan", "batch", "position", "movement", "reservation", "hold", "commission", "document"]);
+export const PlanRecordKind = z.enum(["plan", "reverse_plan", "batch", "position", "movement", "reservation", "hold", "commission", "document"]);
 export type PlanRecordKind = z.infer<typeof PlanRecordKind>;
 export const PlanRecordSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("plan"), value: TransportPlanSchema }).strict(), z.object({ kind: z.literal("batch"), value: CargoBatchSchema }).strict(),
+  z.object({ kind: z.literal("reverse_plan"), value: ReverseTransportPlanSchema }).strict(),
   z.object({ kind: z.literal("position"), value: CargoPositionSchema }).strict(), z.object({ kind: z.literal("movement"), value: CargoMovementSchema }).strict(),
   z.object({ kind: z.literal("reservation"), value: CargoReservationSchema }).strict(), z.object({ kind: z.literal("hold"), value: CargoHoldSchema }).strict(),
   z.object({ kind: z.literal("commission"), value: CommissionSchema }).strict(), z.object({ kind: z.literal("document"), value: TransportDocumentDraftSchema }).strict()
 ]);
 export type PlanRecord = z.infer<typeof PlanRecordSchema>;
-export interface PlanRecordMap { plan: TransportPlan; batch: CargoBatch; position: CargoPosition; movement: CargoMovement;
+export interface PlanRecordMap { plan: TransportPlan; reverse_plan: ReverseTransportPlan; batch: CargoBatch; position: CargoPosition; movement: CargoMovement;
   reservation: CargoReservation; hold: CargoHold; commission: Commission; document: TransportDocumentDraft }
 export type PlanRecordOf<Kind extends PlanRecordKind> = PlanRecordMap[Kind];
 export const PlansQuery = z.object({ kind: PlanRecordKind, orderId: Id.optional(), state: z.string().regex(/^[a-z_]+$/).max(32).optional(),
@@ -118,10 +144,14 @@ export const CargoBalance = z.object({ lineId: Id, unit: CargoQuantityUnit, cont
 export const CargoLedger = z.object({ orderId: Id, orderRevision: TransportRevision, balances: z.array(CargoBalance),
   positions: z.array(CargoPositionSchema), reservations: z.array(CargoReservationSchema), holds: z.array(CargoHoldSchema) }).strict();
 export const PlansReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, orderId: Id,
-  action: z.enum(["save_plan", "confirm_plan", "receive_cargo", "restructure_cargo", "reserve_cargo", "release_reservation", "freeze_cargo", "release_hold",
+  action: z.enum(["save_plan", "confirm_plan", "save_reverse_plan", "confirm_reverse_plan", "receive_cargo", "restructure_cargo", "reserve_cargo", "release_reservation", "freeze_cargo", "release_hold",
     "save_commission", "issue_commission", "respond_commission", "cancel_commission", "save_document"]),
   records: z.array(z.object({ kind: PlanRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict()).min(1).max(500) }).strict();
 export type PlansReceipt = z.infer<typeof PlansReceiptSchema>;
 export const PlansReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: PlansReceiptSchema }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);
+export const ObserveReverseTransportPlan = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("save_reverse_plan"), command: SaveReverseTransportPlan }).strict(),
+  z.object({ action: z.literal("confirm_reverse_plan"), id: Id, command: ConfirmTransportPlan }).strict()
+]);
 export const PLAN_PERMISSIONS = ["plans:read", "plans:manage", "plans:confirm", "commissions:respond"] as const;
 export type PlanPermission = typeof PLAN_PERMISSIONS[number];

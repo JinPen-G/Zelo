@@ -4,6 +4,8 @@ import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessio
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
+import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
+import { exceptionsClientRoutes } from "./transport/exceptions";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
 import { createCustomerMessagesConsumer } from "./messages/customer";
@@ -15,6 +17,8 @@ import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
 import { benefitReturnClientRoutes } from "./finance/benefit-returns";
+import { createStatementDisputeClientPort } from "@rental-os/multimodal-core/client-statement-disputes";
+import { statementDisputeClientRoutes } from "./finance/statement-disputes";
 import { createCustomerAttachmentAccess } from "./attachments/access";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
 
@@ -65,11 +69,15 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
   // 动作与原收据沿实际财务贡献，避免字段装配和已登记动作在两张手写表中漂移。
-  for (const route of [...createMultimodalFinanceRoutes({ ...settlements, ...benefits }, invoices), ...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances), ...benefitReturnClientRoutes(benefitReturns.benefitReturns)]) (policies as Record<string, Policy>)[route.id] = {
+  for (const route of [...createMultimodalFinanceRoutes({ ...settlements, ...benefits }, invoices), ...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances), ...benefitReturnClientRoutes(benefitReturns.benefitReturns), ...statementDisputeClientRoutes(createStatementDisputeClientPort(http))]) (policies as Record<string, Policy>)[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);
     } };
+  const exceptions = createExceptionsClientPort(http);
+  for (const route of exceptionsClientRoutes(exceptions)) (policies as Record<string, Policy>)[route.id] = {
+    read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: exceptions.readReceipt
+  };
   const attachmentAccess = attachments && createCustomerAttachmentAccess(attachments, (routeId, request, scope, life) => {
     const policy = policies[routeId]; if (!policy) throw new ClientError("denied"); return policy.read(request, scope, life);
   });

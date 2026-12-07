@@ -1,6 +1,7 @@
 /** 交接/检验模块入口；分页与消息复权消费同一当前关系，普通页面不绕过原Core事务。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { HandoverRecordSchema, HandoversQuery, ProjectReceivingQuery, ProjectReceivingOptions, type HandoverRecordKind, type HandoversReceipt } from "./contracts";
+import { HandoverRecordSchema, HandoversQuery, ProjectReceivingQuery, ProjectReceivingOptions, ReverseReceivingQuery, ReverseReceivingOptions,
+  ReverseStationTaskQuery, ReverseStationTaskPreparation, type HandoverRecordKind, type HandoversReceipt } from "./contracts";
 import { HandoversWorkflow } from "./context";
 import { HandoverCargoTransactions } from "./ledger";
 import { HandoversLifecycle } from "./handover";
@@ -10,9 +11,11 @@ import { HandoverStationTasks } from "./station-tasks";
 import { assertHandoverDepartureIn } from "./departure";
 import type { HandoversContext, HandoversDependencies, HandoversExecution } from "./ports";
 import { Id } from "../enterprise-contracts";
-import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
+import { planConflict, positionAvailability, quantity, sumQuantity } from "../transport-plans/rules";
 import { assertProjectFlowsPreserved } from "../transport-plans/project-continuation";
 import type { ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
+import { reverseExecutionReference } from "../transport-plans/reverse-execution-scope";
+import { compare, decimal, exact } from "../billing/decimal";
 export class MultimodalHandoversService {
   readonly workflow: HandoversWorkflow;
   readonly cargo: HandoverCargoTransactions;
@@ -56,6 +59,63 @@ export class MultimodalHandoversService {
             .map(value => ({ id: value.id, revision: value.revision, lineId: value.lineId, quantity: value.quantity, available: quantity(positionAvailability(value, reservations, holds).free) })) });
       }
       return ProjectReceivingOptions.parse({ receiverExecution: reference, node: receiver.segment.from, total: candidates.length, rows });
+    });
+  }
+  reverseReceiving(principal: CorePrincipal, enterpriseId: string, planId: string, input: unknown) {
+    const query = ReverseReceivingQuery.parse(input); Id.parse(planId);
+    return this.workflow.execution.run({ principal, permission: "handovers:read", purpose: "business", write: false }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "handovers:read");
+      const plan = await store.transportPlans.get("reverse_plan", planId);
+      if (!plan || plan.tenantId !== access.tenantId || plan.enterpriseId !== enterpriseId || plan.state !== "confirmed") planConflict("须选择本企业原已确认逆向计划");
+      const reference = reverseExecutionReference(plan, query.flowId), execution = this.workflow.reverses().reverseExecution,
+        receiver = await execution.readIn(context, enterpriseId, reference), facts = await execution.factsIn(context, receiver);
+      if (!receiver.flow.sources.length) planConflict("原逆向首段没有上段待接收，须沿实际接回办理");
+      const candidates = (await store.waybills.waybills({ orderId: receiver.order.id })).filter(bill => bill.reverseExecution?.planId === plan.id
+        && bill.reverseExecution.planVersion === plan.version && bill.reverseExecution.pickupId === reference.pickupId
+        && ["planned", "loaded", "departed", "arrived"].includes(bill.state) && receiver.flow.sources.some(source => source.flowId === bill.flowId)
+        && (!query.waybillId || bill.id === query.waybillId))
+        .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0), rows = [];
+      for (const bill of candidates.slice(query.offset, query.offset + query.limit)) {
+        const source = await this.workflow.waybill(context, bill.id), sender = await store.find(bill.operatorEnterpriseId);
+        if (!source.reverse || source.order.id !== receiver.order.id || source.reverse.reference.sourceHash !== reference.sourceHash
+          || source.segment.to.id !== receiver.segment.from.id || source.segment.to.version !== receiver.segment.from.version
+          || !sender || sender.tenantId !== access.tenantId) planConflict("原逆向上段运单、交接节点或责任企业不符");
+        rows.push({ waybillId: bill.id, waybillRevision: bill.revision, number: bill.number, state: bill.state, arrivedAt: bill.arrivedAt,
+          sourceExecution: source.reverse.reference, sourceEnterpriseId: bill.operatorEnterpriseId, sourceLegalName: sender.legalName,
+          cargo: bill.cargo.map(({ lineId, title, unit, quantity }) => ({ lineId, title, unit, quantity })),
+          positions: facts.positions.filter(value => execution.belongs(receiver, value) && value.location.kind === "waybill" && value.location.waybillId === bill.id
+            && value.location.phase === "arrived" && compare(decimal(value.quantity), exact(0n)) > 0)
+            .map(value => ({ id: value.id, revision: value.revision, lineId: value.lineId, quantity: value.quantity, available: quantity(positionAvailability(value, facts.reservations, facts.holds).free) })) });
+      }
+      return ReverseReceivingOptions.parse({ receiverExecution: reference, node: receiver.segment.from, total: candidates.length, rows });
+    });
+  }
+  reverseStationTaskPreparation(principal: CorePrincipal, enterpriseId: string, stayId: string, input: unknown) {
+    const query = ReverseStationTaskQuery.parse(input); Id.parse(stayId);
+    return this.workflow.execution.run({ principal, permission: "handovers:read", purpose: "business", write: false }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "handovers:read");
+      const stay = await this.stations.stay(context, stayId, enterpriseId), station = await this.stations.station(context, stay.stationId, enterpriseId), transfer = stay.reverseTransfer;
+      if (!transfer || stay.projectTransfer || stay.stationRevision !== station.revision || stay.state !== (query.process === "unload" ? "reserved" : "received")
+        || query.process === "unload" && query.outboundWaybillId) planConflict("原逆向作业须沿相符的存储、真实卸货或已实收装车阶段");
+      const execution = this.workflow.reverses().reverseExecution, reference = query.process === "unload" ? transfer.source : transfer.receiver,
+        scope = await execution.readIn(context, query.process === "unload" ? transfer.sourceEnterpriseId : transfer.receiverEnterpriseId, reference),
+        facts = await execution.factsIn(context, scope), lineage = await execution.lineageIn(context, scope, facts),
+        outboundWaybills = query.process === "load" ? (await store.waybills.waybills({ orderId: stay.orderId })).filter(bill => bill.state === "planned"
+          && bill.operatorEnterpriseId === enterpriseId && JSON.stringify(bill.reverseExecution) === JSON.stringify(transfer.receiver)) : [],
+        outbound = query.outboundWaybillId ? outboundWaybills.find(bill => bill.id === query.outboundWaybillId) : null;
+      if (query.outboundWaybillId && !outbound) planConflict("请选择本次逆向下段已分派的原运单");
+      const positions = facts.positions.filter(value => execution.belongs(scope, value) && lineage.has(value.id) && compare(decimal(value.quantity), exact(0n)) > 0
+        && (query.process === "unload" ? value.location.kind === "waybill" && value.location.waybillId === stay.waybillId && value.location.phase === "arrived"
+          : value.location.kind === "node" && value.location.node.id === stay.node.id && value.location.node.version === stay.node.version && stay.positionIds.includes(value.id)));
+      if (scope.order.payload.kind !== "transport" || positions.some(value => scope.order.payload.kind !== "transport"
+        || !scope.order.payload.cargo.some(line => line.lineId === value.lineId && line.unit === value.unit))) planConflict("原逆向作业货物行与合同不符");
+      return ReverseStationTaskPreparation.parse({ stayId: stay.id, stayRevision: stay.revision, stationId: station.id, stationRevision: station.revision,
+        orderId: stay.orderId, node: stay.node, sourceExecution: transfer.source, receiverExecution: transfer.receiver, process: query.process,
+        outboundWaybillId: outbound?.id ?? null, outboundWaybills: outboundWaybills.map(({ id, revision, number }) => ({ id, revision, number })),
+        positions: positions.map(value => ({ id: value.id, revision: value.revision, lineId: value.lineId,
+          title: scope.order.payload.kind === "transport" ? scope.order.payload.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit)!.title : "",
+          unit: value.unit, quantity: value.quantity, available: query.process === "unload" ? value.quantity : quantity(sumQuantity(facts.reservations
+            .filter(reservation => reservation.positionId === value.id && reservation.state === "reserved" && reservation.waybillId === outbound?.id), reservation => reservation.quantity)) })) });
     });
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {

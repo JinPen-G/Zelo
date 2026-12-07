@@ -1,7 +1,7 @@
 /** 显式业务事件目录；稳定操作号生成事件ID，正文只在原对象保存。不是API扫描或第二事件账。 */
 import { createHash } from "node:crypto";
 import { CORE_EVENT_FORMAT, type CoreEventContribution, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
-import { CommunicationEvent, type MessageTopic } from "./contracts";
+import { CommunicationEvent, ExceptionCommunicationRecordKind, type MessageTopic } from "./contracts";
 export const communicationEvents: Record<CommunicationEvent["type"], { topic: MessageTopic; title: string; kind: CommunicationEvent["record"]["kind"] }> = {
   demand_submitted: { topic: "orders", title: "运输或服务需求已提交", kind: "demand" },
   inquiry_assigned: { topic: "quotation", title: "询价对象已分派", kind: "share" },
@@ -10,6 +10,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   service_submitted: { topic: "delivery", title: "服务回执已提交", kind: "delivery" },
   service_confirmed: { topic: "delivery", title: "服务回执已确认", kind: "delivery" },
   plan_confirmed: { topic: "orders", title: "运输计划已确认", kind: "plan" },
+  reverse_plan_confirmed: { topic: "orders", title: "原退回来源的逆向运输计划已确认", kind: "reverse_plan" },
   project_plan_confirmed: { topic: "orders", title: "共同运输计划已由合同各方确认", kind: "project_plan" },
   commission_issued: { topic: "orders", title: "分段承运委托已发出", kind: "commission" },
   commission_responded: { topic: "orders", title: "分段承运委托已答复", kind: "commission" },
@@ -58,18 +59,46 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   support_followed_up: { topic: "support", title: "客服工单已登记实际回访", kind: "support" },
   support_closed: { topic: "support", title: "客服工单已关闭", kind: "support" },
   support_reopened: { topic: "support", title: "客服工单已重新开启", kind: "support" },
-  suggestion_decided: { topic: "support", title: "建议采纳结果已更新", kind: "support" }
+  suggestion_decided: { topic: "support", title: "建议采纳结果已更新", kind: "support" },
+  delivery_offered: { topic: "delivery", title: "本批最终交付已提出，待原收货人确认", kind: "exception_delivery" },
+  delivery_proxy_recorded: { topic: "delivery", title: "原纸签已代录，仍待独立核验", kind: "exception_delivery" },
+  delivery_proxy_disputed: { topic: "delivery", title: "原纸签核验存在争议，尚未最终签收", kind: "exception_delivery" },
+  delivery_confirmed: { topic: "delivery", title: "本批签收结果已确认，交付差异沿原记录处理", kind: "exception_delivery" },
+  delivery_cancelled: { topic: "delivery", title: "原待签交付已撤回", kind: "exception_delivery" },
+  incident_reported: { topic: "delivery", title: "原运输异常已报告", kind: "exception_incident" },
+  incident_resolved: { topic: "delivery", title: "原运输异常已登记办结依据", kind: "exception_incident" },
+  disposition_proposed: { topic: "delivery", title: "原异常处置提案待客户确认", kind: "exception_disposition" },
+  disposition_withdrawn: { topic: "delivery", title: "原未确认处置提案已撤回", kind: "exception_disposition" },
+  disposition_decided: { topic: "delivery", title: "原异常处置提案已由客户答复", kind: "exception_disposition" },
+  disposition_executed: { topic: "delivery", title: "原异常处置实际结果已登记", kind: "exception_disposition" },
+  change_submitted: { topic: "orders", title: "原运输变更申请已提交", kind: "exception_change_request" },
+  change_withdrawn: { topic: "orders", title: "原已提交运输变更申请已撤回", kind: "exception_change_request" },
+  change_responded: { topic: "orders", title: "原运输变更申请已有办理答复", kind: "exception_change_request" },
+  change_agreement_offered: { topic: "orders", title: "原运输变更方案待对应方确认", kind: "exception_change_request" },
+  change_agreement_decided: { topic: "orders", title: "原运输变更方案已有对应方答复", kind: "exception_change_request" },
+  change_contract_applied: { topic: "orders", title: "原已确认运输变更已实施合同调整", kind: "exception_change_request" },
+  change_commissions_applied: { topic: "orders", title: "原运输变更的委托取消结果已登记", kind: "exception_change_request" },
+  policy_documented: { topic: "delivery", title: "原保单凭据已核验登记", kind: "exception_policy" },
+  policy_cancelled: { topic: "delivery", title: "原保险人撤保凭据已登记", kind: "exception_policy" },
+  claim_submitted: { topic: "delivery", title: "原运输索赔申请已提交", kind: "exception_claim" },
+  claim_offered: { topic: "delivery", title: "原运输索赔方案待对应方确认", kind: "exception_claim" },
+  claim_decided: { topic: "delivery", title: "原运输索赔方案已有对应方答复", kind: "exception_claim" },
+  claim_closed: { topic: "delivery", title: "原运输索赔申请已登记终止依据", kind: "exception_claim" },
+  emergency_recorded: { topic: "delivery", title: "原应急保全措施已登记，待客户后补确认", kind: "exception_emergency" },
+  emergency_decided: { topic: "delivery", title: "原应急保全措施已有客户后补答复", kind: "exception_emergency" },
+  emergency_closed: { topic: "delivery", title: "原已确认保全措施已登记完成依据", kind: "exception_emergency" }
 };
 export const communicationEventName = (type: CommunicationEvent["type"]) => type.replaceAll("_", ".");
 export const communicationEventType = (name: string) => Object.keys(communicationEvents).find(type => communicationEventName(type as CommunicationEvent["type"]) === name) as CommunicationEvent["type"] | undefined;
 export const COMMUNICATION_EVENT_FIELDS = ["recordId", "revision", "state", "enterpriseId", "requesterUserId", "actorEnterpriseId", "supplierEnterpriseId", "orderId"] as const;
 const isContainerKind = (kind: string) => ["grant", "binding", "seal", "tracking"].includes(kind);
 const isHandoverKind = (kind: string) => ["handover", "quality", "task"].includes(kind);
+const isExceptionKind = (kind: string) => ExceptionCommunicationRecordKind.safeParse(kind).success;
 export function communicationEventFields(type: CommunicationEvent["type"]) {
   const kind = communicationEvents[type].kind;
   return isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
     : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"]
-    : kind === "project_plan" ? [...COMMUNICATION_EVENT_FIELDS, "projectId"] : [...COMMUNICATION_EVENT_FIELDS];
+    : kind === "project_plan" || isExceptionKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "projectId"] : [...COMMUNICATION_EVENT_FIELDS];
 }
 /** 原事件保持旧身份；同一运输操作可产生多个对象事件，暂存与持久投递必须使用同一键。 */
 export function communicationEventIdentity(value: CommunicationEvent): string {
@@ -86,6 +115,7 @@ export function createCommunicationEventContribution(version: string): CoreEvent
       { id: "requesterUserId", type: "text", maxLength: 191, required: true, nullable: true },
       ...["actorEnterpriseId", "supplierEnterpriseId", "orderId"].map(id => ({ id, type: "text" as const, maxLength: 36, required: true, nullable: true })),
       ...(value.kind === "project_plan" ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
+      ...(isExceptionKind(value.kind) ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: true }] : []),
       ...(value.kind === "waybill" || isHandoverKind(value.kind) ? [{ id: "operatorEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(isHandoverKind(value.kind) ? [{ id: "receiverEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: true }] : [])
     ] })) };
@@ -93,11 +123,13 @@ export function createCommunicationEventContribution(version: string): CoreEvent
 export function communicationEnvelope(input: CommunicationEvent, version: string): CoreEventEnvelope {
   const value = CommunicationEvent.parse(input), definition = communicationEvents[value.type];
   if (value.record.kind !== definition.kind) throw new Error("通知类型与原业务对象不符");
-  const plan = value.record.kind === "plan" || value.record.kind === "commission";
+  const plan = value.record.kind === "plan" || value.record.kind === "reverse_plan" || value.record.kind === "commission";
   const container = isContainerKind(value.record.kind), project = value.record.kind === "project_plan";
-  const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind);
-  if (!project && value.projectId !== undefined || !handover && value.receiverEnterpriseId !== undefined || (project
+  const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind), exception = isExceptionKind(value.record.kind);
+  if (!project && !exception && value.projectId !== undefined || !handover && value.receiverEnterpriseId !== undefined || (project
     ? !value.projectId || !value.enterpriseId || value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined
+    : exception ? !value.enterpriseId || !value.orderId || value.actorEnterpriseId === undefined || value.requesterUserId === null
+      || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
     : handover
     ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
       || (value.record.kind === "handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
@@ -117,6 +149,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
       enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId, actorEnterpriseId: value.actorEnterpriseId ?? null,
       supplierEnterpriseId: value.supplierEnterpriseId ?? null, orderId: value.orderId ?? null,
       ...(project ? { projectId: value.projectId! } : {}),
+      ...(exception ? { projectId: value.projectId ?? null } : {}),
       ...(waybill || handover ? { operatorEnterpriseId: value.operatorEnterpriseId! } : {}),
       ...(handover ? { receiverEnterpriseId: value.receiverEnterpriseId! } : {}) } };
 }

@@ -45,6 +45,7 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
   return <RecordDetailStack><ListSection title="原办理事实"><RecordFacts items={[{ key: "number", label: "编号", value: "number" in value ? value.number : value.id },
     { key: "revision", label: "当前修订", value: value.revision }, { key: "time", label: "登记时间", value: at(value.updatedAt) }, { key: "connection", label: "外部连接", value: "未接入；依据原人工凭证办理" }]} /></ListSection>
     {record.kind === "waybill" && <><ListSection title="承运范围"><RecordFacts items={[{ key: "order", label: "原主订单", value: record.value.orderNumber }, { key: "mode", label: "运输方式", value: modeLabels[record.value.mode] },
+      { key: "direction", label: "履约方向", value: record.value.reverseExecution ? "原同批货物逆向运输" : "正向运输" },
       { key: "from", label: "装货", value: `${record.value.sender.region} ${record.value.sender.address} · ${record.value.sender.contactName} ${record.value.sender.contactPhone}`, wide: true },
       { key: "to", label: "卸货", value: `${record.value.receiver.region} ${record.value.receiver.address} · ${record.value.receiver.contactName} ${record.value.receiver.contactPhone}`, wide: true },
       { key: "departure", label: "实际发运", value: at(record.value.departedAt) }, { key: "arrival", label: "实际到达", value: at(record.value.arrivedAt) }]} /></ListSection>
