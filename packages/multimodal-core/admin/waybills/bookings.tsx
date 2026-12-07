@@ -43,6 +43,10 @@ export function BookingDetailPage() {
         <ListSection title="客户原申请"><RecordFacts items={[{ key: "schedule", label: "原班次", value: `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` }, { key: "time", label: "原发到时间", value: `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` },
           { key: "quantities", label: "原申请量", value: value.requested.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "contact", label: "联系人", value: `${value.contactName} · ${value.contactPhone}` },
           { key: "cargo", label: "货物", value: value.cargoDescription, wide: true }, { key: "requirements", label: "客户要求", value: value.customerRequirements, wide: true }]} /></ListSection>
+        {value.contractSource && <ListSection title="客户关联的干线合同"><RecordFacts items={[
+          { key: "order", label: "合同", value: value.contractSource.orderNumber }, { key: "project", label: "联运项目", value: value.contractSource.projectNumber },
+          { key: "scope", label: "服务范围", value: value.contractSource.scopeTitle }, { key: "period", label: "约定时段", value: `${at(value.contractSource.fromAt)} → ${at(value.contractSource.untilAt)}` }
+        ]} /></ListSection>}
         {value.offer && <ListSection title="企业提议与客户决定"><RecordFacts items={[{ key: "offer", label: "提议版本", value: value.offer.version }, { key: "schedule", label: "提议班次", value: `${value.offer.schedule.title} · ${value.offer.schedule.code}` },
           { key: "time", label: "提议发到时间", value: `${at(value.offer.schedule.departureAt)} → ${at(value.offer.schedule.arrivalAt)}` }, { key: "valid", label: "提议有效至", value: at(value.offer.validUntil) },
           { key: "capacity", label: "可供份额", value: value.offer.capacities.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "gap", label: "申请余量缺口", value: gaps.length ? gaps.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") : "本次提议覆盖原申请维度" },

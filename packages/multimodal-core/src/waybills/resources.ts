@@ -8,6 +8,7 @@ import type { CapacityReservation, CapacityUse, Trip, Waybill, WaybillRecord } f
 import type { WaybillsContext } from "./ports";
 import type { Booking } from "./booking-contracts";
 import { WaybillsWorkflow } from "./context";
+import { BookingContracts } from "./booking-contract-source";
 
 export class WaybillResources {
   constructor(readonly workflow: WaybillsWorkflow) {}
@@ -81,6 +82,7 @@ export class WaybillResources {
         || !booking.offer || booking.acceptedOfferVersion !== booking.offer.version || !schedule || schedule.id !== booking.offer.schedule.reference.id
         || schedule.version !== booking.offer.schedule.reference.version || !booked.length || booked.length !== booking.capacityReservationIds.length
         || booked.some(value => !booking.capacityReservationIds.includes(value.id) || value.tripId || value.waybillId || value.state !== "reserved")) planConflict("须使用本客户、本承运企业和本班准确版本尚未转配的已确认预订");
+      await new BookingContracts(this.workflow).assertAllocationIn(context, booking, waybill, task.order);
       const assigned = uses.filter(value => value.target.id === schedule!.id);
       if (assigned.length !== booked.length || assigned.some(use => !booked.some(value => value.target.id === use.target.id && value.target.version === use.target.version
         && value.unit === use.unit && compare(decimal(value.quantity), decimal(use.quantity)) === 0))) planConflict("转配须完整沿用客户已确认份额，改量须先取得原申请的新确认");

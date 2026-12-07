@@ -27,6 +27,7 @@ import { ProjectPlansReceiptSchema } from "./transport-plans/project-contracts";
 import { waybillsOpenApiSchema } from "./waybills/openapi";
 import { plansOpenApiSchema } from "./transport-plans/openapi";
 import { WaybillReceiptSchema } from "./waybills/contracts";
+import { BookingPreviewQuery } from "./waybills/booking-contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 import { HandoversReceiptSchema } from "./handovers/contracts";
 import { PublishingReceipt, NotificationContent } from "./communications/publishing/contracts";
@@ -72,6 +73,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
+    [BookingPreviewQuery, { description: "关联干线合同与合同修订必须同时提供或同时省略。", "x-multimodal-paired-fields": ["orderId", "orderRevision"] }],
     [CarrierBusinessOutcome, { description: "业务受理须原对象和受理时间；完成须原记录和完成时间，且不得早于受理。技术ACK不表示业务完成。", "x-multimodal-original-business-result": true }],
     [CarrierDomainScope, { description: "MULTI_DIRECT必须指向原项目及服务份额，范围由原领域对象回读。", "x-multimodal-domain-scope": true }],
     [MerchantEvidenceReference.shape.purposes, { uniqueItems: true }],
@@ -182,6 +184,10 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
       const schema = kind === "params" && "params" in route ? route.params : kind === "query" && "query" in route ? route.query : undefined;
       if (!schema) continue;
       const converted = multimodalOpenApiSchema(schema), required = new Set(converted.required as string[] | undefined);
+      if (schema === BookingPreviewQuery) {
+        operation["x-multimodal-paired-query-fields"] = ["orderId", "orderRevision"];
+        operation.description += " 关联干线合同orderId与合同修订orderRevision须同时提供或同时省略。";
+      }
       for (const [key, value] of Object.entries(converted.properties as Record<string, unknown>))
         parameters.push({ name: key, in: kind === "params" ? "path" : "query", required: kind === "params" || required.has(key), schema: share(value as Record<string, unknown>) });
     }

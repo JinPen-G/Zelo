@@ -2,13 +2,13 @@
 import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult, type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "../orders/client";
-import { BookingAction, BookingPreview, BookingSchema, CustomerBooking, CustomerBookingReceipt, CustomerBookingReceiptLookup, CustomerBookingsPage, RequestBooking, RespondBooking } from "./booking-contracts";
+import { BookingAction, BookingContractReference, BookingPreview, BookingPreviewQuery, BookingSchema, CustomerBooking, CustomerBookingReceipt, CustomerBookingReceiptLookup, CustomerBookingsPage, RequestBooking, RespondBooking } from "./booking-contracts";
 
 const routes = { bookings: "transport-bookings", booking: "transport-booking", request: "transport-booking-request" } as const;
 const labels = { submitted: "待受理", offered: "待您确认", accepted: "您已接受，待外部确认", pending_external: "外部处理中", unknown: "外部结果未知", confirmed: "已确认份额", rejected: "已拒绝", cancel_requested: "取消待核", cancelled: "已取消", allocated: "已安排运单" };
 const units = { tonne: "吨", kg: "千克", m3: "立方米", teu: "标准箱位（TEU）", wagon: "车皮", piece: "件", vehicle: "车" };
 const Basis = z.object({ id: z.string().uuid(), revision: z.number().int().min(1), state: BookingSchema.shape.state, offerVersion: z.number().int().min(1).nullable() }).strict();
-const ScheduleBasis = BookingPreview.pick({ schedule: true }).strict();
+const ScheduleBasis = BookingPreview.pick({ schedule: true }).extend({ contract: BookingContractReference.nullable().optional() }).strict();
 function current(scope: ClientScope, lifetime: ClientLifetime) { lifetime.assertCurrent(); if (scope.principal.audience !== "client") throw new ClientError("denied"); }
 function basis(request: ClientPageRequest) {
   if (!request.actionBasis) throw new ClientError("unavailable"); const value = Basis.parse(JSON.parse(request.actionBasis));
@@ -59,6 +59,7 @@ export function createBookingsClientPort(http: OrdersClientRequest) {
     if (value.id !== id || value.tenantId !== scope.principal.tenantId || value.requesterUserId !== scope.principal.subjectId) throw new ClientError("unavailable");
     const items: ClientItem[] = [{ id: "state", title: "当前状态", detail: labels[value.state] }, { id: "original", title: "原申请班次", detail: `${value.requestedSchedule.title} · ${value.requestedSchedule.code} · ${value.requestedSchedule.departureAt} → ${value.requestedSchedule.arrivalAt}` },
       { id: "requested", title: "原申请量", detail: value.requested.map(line => `${line.quantity} ${units[line.unit]}`).join("、") }, { id: "cargo", title: "货物与要求", detail: `${value.cargoDescription}；${value.customerRequirements}` }];
+    if (value.contractSource) items.push({ id: "contract", title: "本次关联的干线合同", detail: `${value.contractSource.orderNumber} · ${value.contractSource.projectNumber} · ${value.contractSource.scopeTitle}` });
     if (value.offer) items.push({ id: "offer", title: `待核对的提议版本 ${value.offer.version}`, detail: `${value.offer.schedule.title} · ${value.offer.schedule.code} · ${value.offer.schedule.departureAt} → ${value.offer.schedule.arrivalAt}` },
       { id: "capacity", title: "企业本次可供量", detail: value.offer.capacities.map(line => `${line.quantity} ${units[line.unit]}`).join("、") },
       { id: "gap", title: "仍需另行安排的余量", detail: value.unfulfilled.length ? value.unfulfilled.map(line => `${line.quantity} ${units[line.unit]}`).join("、") : "本提议覆盖原申请维度" },
@@ -71,11 +72,26 @@ export function createBookingsClientPort(http: OrdersClientRequest) {
   };
   const request: ClientRoute["load"] = async (request, scope, lifetime) => {
     const id = z.string().uuid().parse(request.params.id), version = z.number().int().min(1).parse(Number(request.params.version));
-    const value = BookingPreview.parse(await read(`/my/transport/booking-schedules/${id}`, scope, lifetime, { version }));
+    const selected = BookingPreviewQuery.parse({ version, ...(request.params.orderId ? { orderId: request.params.orderId, orderRevision: Number(request.params.orderRevision) } : {}),
+      offset: Number(request.params.offset ?? 0) });
+    const value = BookingPreview.parse(await read(`/my/transport/booking-schedules/${id}`, scope, lifetime, selected));
     if (value.schedule.reference.id !== id || value.schedule.reference.version !== version) throw new ClientError("unavailable");
+    if (selected.orderId ? value.contract?.orderId !== selected.orderId || value.contract.orderRevision !== selected.orderRevision : Boolean(value.contract)) throw new ClientError("unavailable");
+    const contractItems: ClientItem[] = value.contract ? [{ id: "contract", title: "本次关联的干线合同", detail: `${value.contract.orderNumber} · ${value.contract.projectNumber} · ${value.contract.scopeTitle}` },
+      { id: "unselect-contract", title: "改为独立班期申请", destination: { routeId: routes.request, params: { id, version: String(version) } } }]
+      : [{ id: "contract", title: "当前为独立班期申请", detail: "如用于已签项目，请先选择下列对应干线合同。" }];
+    for (const choice of value.contractChoices?.rows ?? []) contractItems.push({ id: `contract-${choice.orderId}`, title: `选择合同 ${choice.orderNumber}`,
+      detail: `${choice.projectNumber} · ${choice.scopeTitle}`, destination: { routeId: routes.request, params: { id, version: String(version), orderId: choice.orderId, orderRevision: String(choice.orderRevision) } } });
+    value.contractChoices?.reasons.forEach((reason, index) => contractItems.push({ id: `contract-reason-${index}`, title: "关联合同", detail: reason }));
+    if (value.contractChoices) {
+      const { offset, total } = value.contractChoices, params = { id, version: String(version), ...(selected.orderId ? { orderId: selected.orderId, orderRevision: String(selected.orderRevision) } : {}) };
+      if (offset > 0) contractItems.push({ id: "contracts-previous", title: "上一页本人合同", destination: { routeId: routes.request, params: { ...params, offset: String(Math.max(0, offset - 20)) } } });
+      if (offset + 20 < total) contractItems.push({ id: "contracts-next", title: "更多本人合同", destination: { routeId: routes.request, params: { ...params, offset: String(offset + 20) } } });
+    }
     return { title: "申请所选班期", description: "提交后由企业核实真实份额；申请量不足时由您确认明确提议。", items: [{ id: "schedule", title: value.schedule.title, detail: `${value.schedule.code} · ${value.schedule.departureAt} → ${value.schedule.arrivalAt}` },
       { id: "enterprise", title: "受理企业", detail: value.enterpriseName }, { id: "source", title: "来源与时间", detail: `${value.source.provider} · ${value.source.observedAt} · ${value.source.confirmation === "confirmed" ? "原资料已确认" : "原资料待核"}；外部未接入` },
-      ...value.capacities.map(line => ({ id: line.unit, title: units[line.unit], detail: `已确认 ${line.confirmed ?? "未知"}，申报 ${line.declared ?? "未知"}；不是当前可售余量` }))], emptyText: "班期资料不可用。", actionBasis: JSON.stringify({ schedule: value.schedule }) };
+      ...contractItems, ...value.capacities.map(line => ({ id: line.unit, title: units[line.unit], detail: `已确认 ${line.confirmed ?? "未知"}，申报 ${line.declared ?? "未知"}；不是当前可售余量` }))], emptyText: "班期资料不可用。",
+      actionBasis: JSON.stringify({ schedule: value.schedule, contract: value.contract ? { orderId: value.contract.orderId, orderRevision: value.contract.orderRevision } : null }) };
   };
   const respond = (decision: "accept" | "decline") => prepare(routes.booking, decision === "accept" ? "accept-booking" : "decline-booking", (request, fields, operationId) => {
     const observed = basis(request); if (observed.state !== "offered" || !observed.offerVersion) throw new ClientError("unavailable");
@@ -88,7 +104,9 @@ export function createBookingsClientPort(http: OrdersClientRequest) {
     }), prepareRequest: prepare(routes.request, "request-booking", (request, fields, operationId) => {
       if (!request.actionBasis) throw new ClientError("unavailable"); const observed = ScheduleBasis.parse(JSON.parse(request.actionBasis));
       if (observed.schedule.reference.id !== request.params.id || observed.schedule.reference.version !== Number(request.params.version)) throw new ClientError("unavailable");
+      if (request.params.orderId ? observed.contract?.orderId !== request.params.orderId || observed.contract.orderRevision !== Number(request.params.orderRevision) : Boolean(observed.contract)) throw new ClientError("unavailable");
       return { path: "/my/transport/bookings", body: RequestBooking.parse({ operationId, schedule: observed.schedule.reference,
+        ...(observed.contract ? { contract: observed.contract } : {}),
         requested: Object.keys(units).flatMap(unit => fields[unit]?.trim() ? [{ unit, quantity: fields[unit].trim() }] : []), cargoDescription: fields.cargoDescription,
         customerRequirements: fields.customerRequirements, contactName: fields.contactName, contactPhone: fields.contactPhone, evidence: fields.evidence }) };
     }) };
