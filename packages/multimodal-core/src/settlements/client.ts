@@ -40,7 +40,12 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
     const target = referenceTarget(reference), receipt = CustomerSettlementReceiptSchema.parse(raw); sameFinanceScope(receipt, target);
     const kind = target.kind === "statement" ? "statement" : target.kind === "business" ? "movement" : "refund";
     if (receipt.operationId !== reference.operationKey || receipt.kind !== kind || kind === "statement" && receipt.recordId !== target.id
-      || kind === "movement" && receipt.business?.id !== target.id || kind === "refund" && receipt.movementId !== target.id) throw new ClientError("unavailable");
+      || kind === "movement" && (receipt.business?.id !== target.id || target.businessKind && receipt.business?.kind !== target.businessKind)
+      || kind === "refund" && receipt.movementId !== target.id) throw new ClientError("unavailable");
+    const matchesAction = reference.actionId === "confirm-statement" ? ["pending", "confirmed"].includes(receipt.state) && receipt.customerConfirmed
+      : reference.actionId === "dispute-statement" ? receipt.state === "disputed"
+      : reference.actionId === "submit-transfer" ? receipt.state === "pending" : receipt.state === "draft";
+    if (!matchesAction) throw new ClientError("unavailable");
     return { status: "recorded", reference, message: kind === "refund" ? "退款申请已保存；未占用额度、未执行退款。" : kind === "movement" ? "转账凭证已提交，实际到账仍须原财务核实。" : "本方对账办理结果已记录。" };
   };
   const readSettlementReceipt: ClientAction["readReceipt"] = async (reference, scope, lifetime) => {
@@ -59,8 +64,11 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
         { id: "source", title: "账单资料", detail: financeSourceLabel(value) },
         { id: "owner", title: "企业确认", detail: value.ownerConfirmation ? `${value.ownerConfirmation.name} · ${value.ownerConfirmation.at}` : "尚未确认" },
         { id: "customer", title: "本方确认", detail: value.customerConfirmation ? `${value.customerConfirmation.name} · ${value.customerConfirmation.at}` : "尚未确认" },
-        ...value.lines.map(line => ({ id: line.chargeId, title: line.chargeName, detail: money(line.amount), destination: { routeId: routes.business,
-          params: { ...target, businessKind: line.business.kind, businessId: line.business.id } } }))] };
+        ...(value.dispute ? [{ id: "dispute", title: "原账单异议", detail: value.dispute }] : []),
+        ...value.lines.map(line => ({ id: line.chargeId, title: line.chargeName ?? "费用名称未记录",
+          detail: `${money(line.amount)}；${line.chargeRevision === null ? "原费用依据未记录" : `费用依据${financeSourceLabel({ revision: line.chargeRevision, sourceUpdatedAt: line.chargeSourceUpdatedAt })}`}`,
+          ...(line.business ? { destination: { routeId: routes.business,
+            params: { ...target, businessKind: line.business.kind, businessId: line.business.id } } } : {}) }))] };
   };
   const business: ClientRoute["load"] = async (request, scope, lifetime) => {
     const value = await finance(request, scope, lifetime), target = financeScope(request), params = { ...target, businessKind: value.business.kind, businessId: value.business.id };
@@ -117,7 +125,7 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
       const target = financeScope(request), basis = observedFinance(request, TransferBasis); sameFinanceScope(basis, target);
       const business = businessReference(request);
       if (basis.accountId !== request.params.accountId || basis.business.id !== business.id || basis.business.kind !== business.kind) throw new ClientError("unavailable");
-      return { target: { ...target, kind: "business", id: business.id }, path: `${customerPath(target)}/finance/transfers`,
+      return { target: { ...target, kind: "business", id: business.id, businessKind: business.kind }, path: `${customerPath(target)}/finance/transfers`,
         body: SubmitCustomerTransfer.parse({ operationId, business, accountId: basis.accountId, amount: values.amount, actualPayer: values.actualPayer,
           occurredAt: financeTimestamp(values.occurredAt), voucherEvidence: values.voucherEvidence }) };
     }, project, readSettlementReceipt),

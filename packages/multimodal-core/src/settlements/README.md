@@ -34,6 +34,8 @@
 
 `createSettlementsClientPort(http)` 位于[客户适配](client.ts)，消费宿主原请求端口及 `ClientLifetime`。费用、原账户、对账、收款和退款草稿使用客户HTTP；核销行的 `availableRefundAmount` 由原账减去冲回和在途占用，前端不重算。安全操作定位只保留企业、客户、原业务引用；原收据带回 `business/movementId` 核对原目标。失应答、重复执行和未知结果只查询原操作，不换号重发。
 
+[客户读取](customer.ts)在同一事务内记录本次已核准的企业、客户与原业务引用，返回前逐项重核当前业务及客户成员；空结果也复核原客户范围，付款总单涵盖每个原参与方。原收据和同号恢复同时核当前对象与当次结果的历史业务范围，结束复权不重算金额、不读取当前可退资格、不要求新办理岗位，也不覆盖当次版本。
+
 客户投影的 `revision/sourceUpdatedAt` 只表示该原对象；费用和款项的 `balanceSource` 另标原调整、核销及退款构成的来源指纹与最后记录时间。原收据始终投影当次结果的版本和时间。历史账单行未保存费用修订、款项账户快照未保存来源时间时返回 `null`，不取当前配置或读取时间替代。客户导出的费用余额也标注独立来源，与原账单归集金额区分。
 
 [退款关闭观察](refund-applications/closure.ts) 的 `RefundApplicationClosureReader(sources).observeIn({ principal, store, access }, { enterpriseId, customerId, business })` 供原客服事务调用。`sources` 消费本域原 `business/customerBusiness` 权威；`store` 是同一 Native 的 `RefundApplicationStore`，`access.communicationPermissions` 须含 `support:read`。每次前后核当前客户成员和精确 `business.kind/id`，仓储 `closureCandidates` 只从原款项／核销／费用与申请快照定位来源，不另开事务、不写资金。
