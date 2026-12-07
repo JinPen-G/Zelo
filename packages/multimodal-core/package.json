@@ -71,6 +71,9 @@
       "portal-contracts": [
         "dist/portal/contracts.d.ts"
       ],
+      "portal-public-contracts": [
+        "dist/portal/public-handler-contracts.d.ts"
+      ],
       "client-publishing": [
         "dist/communications/publishing/client.d.ts"
       ],
@@ -183,6 +186,10 @@
     "./portal-contracts": {
       "types": "./dist/portal/contracts.d.ts",
       "default": "./dist/portal/contracts.js"
+    },
+    "./portal-public-contracts": {
+      "types": "./dist/portal/public-handler-contracts.d.ts",
+      "default": "./dist/portal/public-handler-contracts.js"
     },
     "./client-publishing": {
       "types": "./dist/communications/publishing/client.d.ts",
