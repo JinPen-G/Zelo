@@ -7,6 +7,7 @@ import { DataTableMoney, RecordDetailLayout, RecordDetailStack, RecordFacts } fr
 import { InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceRequestExportSchema, InvoiceRequestSchema, RedInvoiceQuotaSchema } from "../../src/invoices/contracts";
 import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts";
 import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
+import { invoiceRequestSplitAction } from "./request-splits";
 import { enterpriseOperationFailure } from "../operations";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
@@ -31,6 +32,10 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     { id: "refresh", kind: "command", label: "刷新原记录", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: InvoiceFormKind) => actions.push({ id, kind: "navigate", label: invoiceForms[id].title, permissions: permit(invoiceForms[id].permission), disabled: blocked, to: invoiceAction(enterpriseId, id, recordId) });
   if (value?.kind === "requests") {
+    if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+      const split = invoiceRequestSplitAction(enterpriseId, value.value);
+      if (split) actions.push({ ...split, disabled: blocked || split.disabled });
+    }
     if (["draft", "returned"].includes(value.value.state)) action(value.value.purpose === "correction" ? "correction-request" : "request");
     if (["draft", "returned", "submitted", "approved"].includes(value.value.state)) action("prepare-decision");
     if (!["completed", "failed", "withdrawn"].includes(value.value.state)) action("decision");

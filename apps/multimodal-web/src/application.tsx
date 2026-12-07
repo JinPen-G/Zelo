@@ -18,6 +18,8 @@ import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
 import { benefitReturnClientRoutes } from "./finance/benefit-returns";
 import { statementDisputeClientRoutes } from "./finance/statement-disputes";
 import { createStatementDisputeClientPort } from "@rental-os/multimodal-core/client-statement-disputes";
+import { createInvoiceRequestSplitClientPort } from "@rental-os/multimodal-core/client-invoice-splits";
+import { invoiceRequestSplitClientRoutes } from "./finance/invoice-splits";
 import { createCustomerBusinessPorts, namespaceMultimodalWebsite, type InvoiceClientFiles } from "./client-business";
 import { attachmentClientRoutes } from "./attachments/routes";
 import { createCustomerAttachmentSlots } from "./attachments/assembly";
@@ -33,8 +35,9 @@ import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
 export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles, attachments?: CustomerAttachmentServices): ClientContribution {
-  const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http);
-  const financeRoutes = [...createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, business.invoices),
+  const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http), invoiceSplits = createInvoiceRequestSplitClientPort(http);
+  const financeRoutes = [...createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, { ...business.invoices, request: invoiceSplits.withRequestSplitEntry(business.invoices.request) }),
+    ...invoiceRequestSplitClientRoutes(invoiceSplits.family),
     ...refundApplicationsClientRoutes(business.refundApplications), ...prepaidBalancesClientRoutes(business.prepaidBalances),
     ...statementDisputeClientRoutes(createStatementDisputeClientPort(http)), ...benefitReturnClientRoutes(business.benefitReturns.benefitReturns)]
     .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });

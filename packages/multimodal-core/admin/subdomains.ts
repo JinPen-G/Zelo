@@ -10,10 +10,11 @@ import { smsDeliveryPages } from "./communications/delivery";
 import { knowledgeBindingPages } from "./knowledge-bindings";
 import { statementDisputePages } from "./settlements/statement-disputes";
 import { claimAccountingPages } from "./settlements/claim-accounting";
+import { invoiceRequestSplitPages } from "./invoices/request-splits";
 
 import { exceptionsPages } from "./exceptions";
 
-export const MULTIMODAL_SUBDOMAIN_ADMIN = [{ id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },
+export const MULTIMODAL_SUBDOMAIN_ADMIN = [{ id: "finance-invoice-request-splits", createPages: invoiceRequestSplitPages }, { id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },
   { id: "finance-refund-applications", createPages: refundApplicationPages, enterpriseActions: refundApplicationEnterpriseActions },
   { id: "finance-invoice-red-correction-tasks", createPages: invoiceRedCorrectionTaskPages,
     enterpriseActions: (enterpriseId: string) => [invoiceRedCorrectionTaskAction(enterpriseId)] },

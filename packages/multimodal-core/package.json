@@ -56,6 +56,9 @@
       "client-invoices": [
         "dist/invoices/client.d.ts"
       ],
+      "client-invoice-splits": [
+        "dist/invoices/request-splits/client.d.ts"
+      ],
       "client-customer": [
         "dist/customer-center.d.ts"
       ],
@@ -174,6 +177,10 @@
     "./client-invoices": {
       "types": "./dist/invoices/client.d.ts",
       "default": "./dist/invoices/client.js"
+    },
+    "./client-invoice-splits": {
+      "types": "./dist/invoices/request-splits/client.d.ts",
+      "default": "./dist/invoices/request-splits/client.js"
     },
     "./client-customer": {
       "types": "./dist/customer-center.d.ts",

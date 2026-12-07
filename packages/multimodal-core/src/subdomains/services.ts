@@ -23,9 +23,21 @@ export { createTransportEventDraftServices, type TransportEventDraftModuleServic
 
 export { createBenefitCustomerReadServices, type BenefitCustomerReadServices } from "../benefits/customer-reads/services";
 
-export const MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES = [createCarrierLogisticsServices, createRefundApplicationServices, createInvoiceRedCorrectionServices, createPrepaidBalanceServices, createStatementDisputeServices, createCustomerBenefitReturnServices, createClaimAccountingServices, createSettlementMovementFundingServices, createSettlementMovementImportServices] as const;
-export type MultimodalSubdomainContext = CarrierLogisticsModuleContext & RefundApplicationModuleContext & InvoiceRedCorrectionModuleContext & PrepaidBalanceModuleContext & StatementDisputeModuleContext & CustomerBenefitReturnContext & ClaimAccountingModuleContext & SettlementMovementFundingContext & SettlementMovementImportContext;
-export type MultimodalSubdomainServices = CarrierLogisticsModuleServices & RefundApplicationModuleServices & InvoiceRedCorrectionModuleServices & PrepaidBalanceModuleServices & StatementDisputeModuleServices & CustomerBenefitReturnServices & ClaimAccountingModuleServices & SettlementMovementFundingServices & SettlementMovementImportServices;
+import { createInvoiceRequestSplitServices, type InvoiceRequestSplitModuleContext, type InvoiceRequestSplitModuleServices } from "../invoices/request-splits/services";
+type InvoiceRequestSplitRootContext = Omit<InvoiceRequestSplitModuleContext, "visibleEnterprise" | "quotaSources" | "afterSplitIn"> & {
+  visible: InvoiceRequestSplitModuleContext["visibleEnterprise"];
+  invoiceSplitQuotaSources: InvoiceRequestSplitModuleContext["quotaSources"];
+  invoiceSplitAfterIn: InvoiceRequestSplitModuleContext["afterSplitIn"];
+};
+/** 只映射根的原票据来源和逐行争议参加者，不另建审批或业务执行器。 */
+function createInvoiceRequestSplitRootServices(context: InvoiceRequestSplitRootContext): InvoiceRequestSplitModuleServices {
+  return createInvoiceRequestSplitServices({ execution: context.execution, visibleEnterprise: context.visible,
+    invoiceSources: context.invoiceSources, quotaSources: context.invoiceSplitQuotaSources, clock: context.clock,
+    afterSplitIn: context.invoiceSplitAfterIn });
+}
+export const MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES = [createInvoiceRequestSplitRootServices, createCarrierLogisticsServices, createRefundApplicationServices, createInvoiceRedCorrectionServices, createPrepaidBalanceServices, createStatementDisputeServices, createCustomerBenefitReturnServices, createClaimAccountingServices, createSettlementMovementFundingServices, createSettlementMovementImportServices] as const;
+export type MultimodalSubdomainContext = CarrierLogisticsModuleContext & RefundApplicationModuleContext & InvoiceRedCorrectionModuleContext & PrepaidBalanceModuleContext & StatementDisputeModuleContext & CustomerBenefitReturnContext & ClaimAccountingModuleContext & SettlementMovementFundingContext & SettlementMovementImportContext & InvoiceRequestSplitRootContext;
+export type MultimodalSubdomainServices = CarrierLogisticsModuleServices & RefundApplicationModuleServices & InvoiceRedCorrectionModuleServices & PrepaidBalanceModuleServices & StatementDisputeModuleServices & CustomerBenefitReturnServices & ClaimAccountingModuleServices & SettlementMovementFundingServices & SettlementMovementImportServices & InvoiceRequestSplitModuleServices;
 export function createMultimodalSubdomainServices(context: MultimodalSubdomainContext): MultimodalSubdomainServices {
   return Object.assign({}, ...MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES.map(create => create(context)));
 }

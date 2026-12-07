@@ -108,6 +108,8 @@ import { MultimodalInvoiceService } from "./invoices/service";
 import type { InvoicePermission } from "./invoices/contracts";
 import type { InvoiceRepository } from "./invoices/ports";
 import type { InvoiceRedTaskRepository } from "./invoices/red-correction-tasks/ports";
+import { StoredInvoiceRequestSplitReceipt as InvoiceRequestSplitReceiptSchema, type StoredInvoiceRequestSplitReceipt } from "./invoices/request-splits/contracts";
+import type { InvoiceRequestSplitRepository, InvoiceRequestSplitOptions } from "./invoices/request-splits/ports";
 import { MultimodalReportingService } from "./reporting/service";
 import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
@@ -174,7 +176,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt;
+export function isInvoiceRequestSplitOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredInvoiceRequestSplitReceipt {
+  return InvoiceRequestSplitReceiptSchema.safeParse(receipt).success;
+}
 export function isCarrierConnectionScopeOperationReceipt(receipt: StoredOperationReceipt): receipt is CarrierConnectionScopeReceipt {
   return "domain" in receipt && receipt.domain === CARRIER_CONNECTION_SCOPE_STORAGE;
 }
@@ -240,6 +245,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   prepaidBalances: PrepaidRepository;
   statementDisputes: StatementDisputeRepository;
   invoices: InvoiceRepository;
+  invoiceRequestSplits: InvoiceRequestSplitRepository;
   invoiceRedTasks: InvoiceRedTaskRepository;
   reporting: ReportingRepository;
   billing: BillingRepository;
@@ -323,6 +329,7 @@ export class MultimodalService {
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
   readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
   readonly invoices: MultimodalInvoiceService;
+  readonly invoiceRequestSplits: MultimodalSubdomainServices["invoiceRequestSplits"];
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
   readonly directory: MultimodalDirectoryService;
@@ -357,7 +364,7 @@ export class MultimodalService {
     if (!this.scheduledPublishingService) throw new MultimodalError("state_conflict", "原定时发布宿主未装配");
     return this.scheduledPublishingService;
   }
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices" | "scheduledPublishing"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority; scheduledPublishing?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent"> } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices" | "scheduledPublishing"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority; invoiceSplitAfterIn?: InvoiceRequestSplitOptions["afterSplitIn"]; scheduledPublishing?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent"> } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
     this.scheduledPublishingService = publishingHost.scheduledPublishing;
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
@@ -384,9 +391,15 @@ export class MultimodalService {
     const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     const benefitSources = createMultimodalBenefitSources(() => this.orders);
-    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources,
+    const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
-      invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing });
+      invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing,
+      invoiceSplitQuotaSources: { disputeExposureIn: (context, chargeId, excludingRequestId, excludingBookId) =>
+        subdomains.statementDisputeParticipants.invoiceExposureIn(context, chargeId, excludingRequestId, excludingBookId) },
+      invoiceSplitAfterIn: (context, receipt) => {
+        if (!publishingHost.invoiceSplitAfterIn) throw new MultimodalError("state_conflict", "原分票结果的同事务事件及领域来源尚未装配");
+        return publishingHost.invoiceSplitAfterIn(context, receipt);
+      } });
     this.carrierManagement = subdomains.carrierManagement;
     this.refundApplications = subdomains.refundApplications;
     this.prepaidBalances = subdomains.prepaidBalances;
@@ -414,6 +427,7 @@ export class MultimodalService {
     financeSources.settlements.prepaid = subdomains.prepaidBalanceParticipants.sources;
     financeSources.settlements.refund = subdomains.prepaidBalanceParticipants.refund;
     this.invoiceRedCorrectionTasks = subdomains.invoiceRedCorrectionTasks;
+    this.invoiceRequestSplits = subdomains.invoiceRequestSplits;
     financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
     if (financeSources.settlements.closeout)
       financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(financeSources.settlements.closeout);
@@ -579,6 +593,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isInvoiceRequestSplitOperationReceipt(previous)) return { status: "recorded", receipt: await this.invoiceRequestSplits.receiptIn(principal, store, access, previous) } as const;
       if (isCarrierConnectionScopeOperationReceipt(previous)) {
         if (!this.carrierConnectionScopeParticipants) throw new MultimodalError("state_conflict", "原人工企业范围收据参加者尚未装配");
         const original = await this.carrierConnectionScopeParticipants.receiptIn({ store, access, principal }, previous);
