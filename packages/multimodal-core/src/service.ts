@@ -471,7 +471,7 @@ export class MultimodalService {
         : ["handover", "quality", "task"].includes(event.object.objectType) ? handoverCommunications(context, event)
         : ["waybill", "booking"].includes(event.object.objectType) ? waybillCommunications(context, event)
         : ["plan", "reverse-plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
-      ...communicationSources }, carrierHost), clock);
+      ...communicationSources }, carrierHost, undefined, () => this.communications), clock);
     this.operationsCases = new OperationsCaseService(execution, createGovernanceIntakeSources({ operations: operationsSources, authorities: governance.authorities,
       communication: this.communications, producer: this.communications, clock }), clock);
     this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), benefitSources, clock);

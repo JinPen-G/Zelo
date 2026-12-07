@@ -10,11 +10,14 @@ import { exchangeMaterial } from "./closure-contracts";
 import { transportFamily } from "./record-access";
 import { withCarrierExchangeClosure } from "./intake";
 import { logisticsRepositoriesIn } from "./ports";
+import type { CarrierSupportCreationLookupEvidence } from "./support-creation-lookup";
 export function createCarrierSupportClosure<Native extends CarrierSourceNative>(options: {
   sources: CommunicationSources; authority: LogisticsAuthority<Native>; closure: NonNullable<CarrierLogisticsOptions<Native>["closure"]>;
   logistics: CarrierLogisticsOptions<Native>;
   joinIn(context: CommunicationContext): Promise<CarrierManagementContext<Native>>;
   assertDelegatedBasisIn?: ReturnType<typeof import("./support-sources").createCarrierDelegatedSupportSource<Native>>["assertBasisIn"];
+  /** 原最终MM20实例的唯一创建号读取；缺源继续待核，不由本模块补建收据。 */
+  supportCreationIn?(context: CommunicationContext, supportId: string): Promise<CarrierSupportCreationLookupEvidence>;
   /** 原受托责任方争议/退款完整读取；不把卖方账当作受托方无资金争议。 */
   delegatedBusinessClosure?: NonNullable<CommunicationSources["closure"]>;
 }): CommunicationSources {
@@ -29,12 +32,15 @@ export function createCarrierSupportClosure<Native extends CarrierSourceNative>(
       const initial = await context.store.communications.supportVersion(value.id, 1), connection = await current.store.carriers.connection(material.connectionId);
       if (!initial || initial.tenantId !== value.tenantId || initial.enterpriseId !== value.enterpriseId || initial.description !== value.description
         || requestFingerprint(initial.source) !== requestFingerprint(value.source) || !connection || connection.tenantId !== value.tenantId || connection.enterpriseId !== value.enterpriseId) return pending;
-      if (material.intakeOperationId) {
-        const created = await context.store.communications.operation(material.intakeOperationId);
-        if (created.status !== "recorded" || created.receipt.tenantId !== value.tenantId || created.receipt.enterpriseId !== value.enterpriseId
-          || created.receipt.actorId !== initial.requesterUserId || created.receipt.communications.action !== "create"
-          || created.receipt.communications.id !== value.id || created.receipt.communications.revision !== 1) return pending;
-      }
+      // v1没有材料创建号也须核真实唯一创建收据；当前版本/描述不能代替原索引依据。
+      if (!options.supportCreationIn) return pending;
+      const created = await options.supportCreationIn(context, value.id);
+      if (created.availability !== "available" || requestFingerprint(created.current) !== requestFingerprint(value)
+        || requestFingerprint(created.initial) !== requestFingerprint(initial) || created.creationOperationId !== created.receipt.operationId
+        || created.receipt.tenantId !== value.tenantId || created.receipt.enterpriseId !== value.enterpriseId
+        || created.receipt.actorId !== initial.requesterUserId || created.receipt.communications.action !== "create"
+        || created.receipt.communications.kind !== "support" || created.receipt.communications.id !== value.id || created.receipt.communications.revision !== 1
+        || material.intakeOperationId && material.intakeOperationId !== created.creationOperationId) return pending;
       const source = await logisticsRepositoriesIn(options.logistics, current);
       const historical = material.anchor.kind === "commission" ? await source.plans.version("commission", material.anchor.id, material.anchor.revision)
         : await source.orders.version("order", material.anchor.id, material.anchor.revision);
