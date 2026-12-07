@@ -37,6 +37,7 @@ import { ProfileReceipt } from "./customer-profile/contracts";
 import { profileOpenApiInput, profileOpenApiRefinements } from "./customer-profile/openapi";
 import { handoversOpenApiSchema } from "./handovers/openapi";
 import { PreviewInvoiceImport } from "./invoices/external-import/contracts";
+import { InvoiceDisputeQuotaSchema } from "./invoices/quota-read-contracts";
 import { RefundApplicationReceiptView } from "./settlements/refund-applications/contracts";
 import { DecideStatementLines, StatementDisputePublicReceipt } from "./settlements/statement-disputes/contracts";
 import { PrepaidReceipt } from "./settlements/prepaid-balances/contracts";
@@ -89,7 +90,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
     // 仅移除原HTTP数字字符串归一；公开版本仍沿同一个非负安全整数合同。
     if (value === MULTIMODAL_PORTAL_PUBLIC_HTTP.target.params.shape.revision) return PortalRevision;
     // 本域指纹只含ASCII十六进制；文档用等价无flags模式，运行时保留原schema。
-    if (value === DecideStatementLines.shape.sourceFingerprint) return z.string().regex(/^[a-f0-9]{64}$/);
+    if (value === DecideStatementLines.shape.sourceFingerprint || value === InvoiceDisputeQuotaSchema.shape.sourceFingerprint) return z.string().regex(/^[a-f0-9]{64}$/);
     const profile = profileOpenApiInput(value); if (profile) return profile;
     if (value === BillingCalculatedLine) return BillingCalculatedLine.options[0];
     if (refinements.has(value) && value instanceof z.ZodEffects) return project(value.innerType());

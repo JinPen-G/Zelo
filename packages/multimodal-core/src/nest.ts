@@ -713,6 +713,10 @@ export class MultimodalController {
   customerInvoiceRequest(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceRequest", who, params, undefined, undefined)); }
   @Get(HTTP.customerInvoiceBook.path) @Header("Cache-Control", "no-store")
   customerInvoiceBook(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "customerInvoiceBook", who, params, undefined, undefined)); }
+  @Post(HTTP.reviseCustomerInvoiceRequest.path) @HttpCode(200)
+  reviseCustomerInvoiceRequest(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reviseCustomerInvoiceRequest", who, params, body, undefined)); }
+  @Post(HTTP.decideCustomerInvoiceRequest.path) @HttpCode(200)
+  decideCustomerInvoiceRequest(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "decideCustomerInvoiceRequest", who, params, body, undefined)); }
   @Post(HTTP.submitCustomerInvoice.path) @HttpCode(200)
   submitCustomerInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "submitCustomerInvoice", who, params, body, undefined)); }
   @Get(HTTP.customerInvoiceDownloadAccess.path) @Header("Cache-Control", "no-store")

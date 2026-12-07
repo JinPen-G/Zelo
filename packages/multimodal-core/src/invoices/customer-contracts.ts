@@ -4,7 +4,8 @@ import type { AttachmentTarget } from "../attachments/client";
 import { BillingEvidence, BillingTotals } from "../billing/contracts";
 import { BusinessReference, FinancialProjectSnapshot } from "../settlements/contracts";
 import { CustomerFinanceSourceSchema, CustomerFinanceTarget } from "../settlements/customer-contracts";
-import { ExternalInvoiceLine, InvoiceAttachment, InvoiceBookSchema, InvoiceColour, InvoiceHeader, InvoiceId, InvoiceQuotaSchema, InvoiceRequestSchema, InvoiceRequestSelection } from "./contracts";
+import { ExternalInvoiceLine, InvoiceAttachment, InvoiceBookSchema, InvoiceColour, InvoiceHeader, InvoiceId, InvoiceRequestSchema, InvoiceRequestSelection } from "./contracts";
+import { InvoiceQuotaReadSchema } from "./quota-read-contracts";
 const SourceUpdatedAt = z.string().datetime().nullable();
 export const CustomerInvoiceBasisSource = z.object({ chargeRevision: z.number().int().min(1), sourceVersion: z.string().min(1).max(191),
   sourceUpdatedAt: SourceUpdatedAt, project: FinancialProjectSnapshot.nullable().default(null) }).strict();
@@ -26,7 +27,7 @@ export const CustomerBusinessInvoicesSchema = CustomerFinanceTarget.extend({ bus
   requests: z.array(CustomerInvoiceRequestSchema), invoices: z.array(CustomerInvoiceBookSchema) }).strict();
 export const CustomerInvoiceOptionsSchema = CustomerFinanceTarget.extend({ business: BusinessReference,
   charges: z.array(CustomerInvoiceBasisSource.extend({ chargeId: InvoiceId, serviceName: z.string(), header: CustomerInvoiceHeader,
-    quota: InvoiceQuotaSchema, quotaSource: CustomerFinanceSourceSchema }).strict()) }).strict();
+    quota: InvoiceQuotaReadSchema, quotaSource: CustomerFinanceSourceSchema }).strict()) }).strict();
 export const SubmitCustomerInvoice = z.object({ operationId: InvoiceId,
   lines: z.array(z.object({ chargeId: InvoiceId, amounts: BillingTotals }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
 export const ReviseCustomerInvoiceRequest = z.object({ operationId: InvoiceId, expectedRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1),

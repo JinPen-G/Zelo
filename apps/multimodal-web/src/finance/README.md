@@ -16,3 +16,13 @@ createMultimodalFinanceRoutes(
 付款集中在 `finance-payment-prepare` 和 `finance-payment-order`：前者从当前费用和已核账户准备本合同付款，参数为原业务定位加 `chargeId`、可选 `accountId`；后者用 `enterpriseId/customerId/id` 核对原总子单。确认带已查看的原修订和明细指纹，服务端逐合同重核成员/付款权及金额。显示“付款”“企业到账”“债务已登记清偿”三个事实，不把确认方案说成已付款。新client HTTP为 `customerPaymentOrder/prepareCustomerPaymentOrder/confirmCustomerPaymentOrder`，由中心登记同一客户准入及原收据路由；跨合同合并选择由原项目入口供给已获权合同，普通页面先支持逐企业办理。
 
 当前宿主装配还须登记客户财务、权益、发票HTTP及独立的页面/动作/原收据准入，并接公共文件真实下载。`files.prepare` 不执行下载，执行不自动重试，原文件完成事实由服务端复核；原文件恢复未连接不能宣称实际下载链路完成。页面贡献不等于真实宿主、数据库或浏览器验收。
+
+## 原开票申请的退回、修订与撤回
+
+首次申请页`finance-invoice-submit`支持填写所选原费用的本次未税额、税额与含税额，并列显示原价税余额、对账争议冻结含税额和本次新增蓝票含税上限。争议使上限低于原余额时，三项均须明确填写；其他情况各项留空沿所见原金额。缺争议来源时明确未核实，不提供新的申请依据；上限负值原样保留。与原修订页共用十进制输入规范，不在客户端计算税额、放大额度或改费用ID。当前成员、原业务、价税平衡和逐行争议仍由原`InvoiceCustomerService.submit`及其同Native参加者复核；该申请不是已开票。确认前只准备原命令，失应答继续按同一原操作号读取，不自动重发。中心已将`InvoiceQuotaReadSources.disputeExposureIn`绑定原逐行对账读取参加者，并作为原票据服务第五构造参数提供；读取源与写入changes门槛均已实际装配；运行环境及页面验收仍另行核定。
+
+`finance-invoice-request`集中显示原申请依据、退回／办理说明和原行快照，并消费`createInvoicesClientPort`提供的`prepareRevision/prepareRequestSubmit/prepareWithdrawal/readRequestReceipt`。选择原费用行后仅修改实际输入的价税字段，留空沿所见原值；客户端不重算税额或额度。修订仍保存同一申请ID，成为草稿后再提交；原收据保留原版本和当次结果。
+
+中心须并入[两个HTTP贡献](../../../../packages/multimodal-core/src/invoices/customer-maintenance-http.ts)：`reviseCustomerInvoiceRequest`调用`service.invoices.customer.reviseRequest(principal,enterpriseId,customerId,recordId,body)`，`decideCustomerInvoiceRequest`调用`customer.decideRequest`同签名。两者用原`invoices:self`、client受众和当前客户财务成员；后者只允许submit/withdraw，禁止把approve、外发或失败确认映射给客户。根HTTP、Nest、准入白名单与正式包由中心统一接线。
+
+修订与撤回复用原`requests.saveIn/decideIn`、唯一invoice_result及同事务审计；无新表或迁移。已外发、unknown或已关联真实票据不能据此释放额度。历史收据回读同时核当前申请和当次保存的原业务范围，不能借后来修订的费用行绕开撤权。客户原收据的`chargeIds`来自当次申请行，用来核恢复目标；不从当前配置补历史金额。

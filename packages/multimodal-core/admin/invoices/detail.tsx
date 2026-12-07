@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, RecordDetailLayout, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
-import { InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceQuotaSchema, InvoiceRequestExportSchema, InvoiceRequestSchema, RedInvoiceQuotaSchema } from "../../src/invoices/contracts";
+import { InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceRequestExportSchema, InvoiceRequestSchema, RedInvoiceQuotaSchema } from "../../src/invoices/contracts";
+import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts";
 import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
 import { enterpriseOperationFailure } from "../operations";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
@@ -141,19 +142,33 @@ export function InvoiceQuotaPanel({ enterpriseId }: { enterpriseId: string }) {
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: string; id: string }>(), [target, setTarget] = useState<{ kind: string; id: string }>();
   const query = useQuery({ queryKey: [...queryKey, "invoice-quota", enterpriseId, target], enabled: Boolean(target), queryFn: async ({ signal }) => {
     const value = await request(invoicePath(enterpriseId, `${target!.kind}/${target!.id}`), { signal });
-    return target!.kind === "quotas" ? InvoiceQuotaSchema.parse(value) : RedInvoiceQuotaSchema.parse(value);
+    const quota = target!.kind === "quotas" ? InvoiceQuotaReadSchema.parse(value) : RedInvoiceQuotaSchema.parse(value);
+    if (("chargeId" in quota ? quota.chargeId : quota.allocationId) !== target!.id) throw new Error("票据额度与原费用或蓝票分配不一致");
+    return quota;
   } });
-  const editor = useCoreForm({ form, permissions: permit("invoices:read"), onSave: async values => { InvoiceId.parse(values.id); if (!["quotas", "red-quotas"].includes(values.kind)) throw new Error("额度类型无效"); setTarget(values); } });
-  const value = query.error ? undefined : query.data;
+  const editor = useCoreForm({ form, permissions: permit("invoices:read"), onSave: async values => {
+    const id = InvoiceId.parse(values.id); if (!["quotas", "red-quotas"].includes(values.kind)) throw new Error("额度类型无效");
+    if (target?.kind === values.kind && target.id === id) await query.refetch({ throwOnError: true });
+    else setTarget({ kind: values.kind, id });
+  } });
+  const value = query.isSuccess && !query.error && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle" ? query.data : undefined;
   return <ListSection title="蓝票与红冲额度核对"><Form form={form} layout="vertical" {...editor.formProps}>
     <Form.Item name="kind" label="额度类型" rules={[{ required: true }]}><Select options={[{ value: "quotas", label: "费用可开蓝票额度" }, { value: "red-quotas", label: "原蓝票分配可红冲额度" }]} /></Form.Item>
     <Form.Item name="id" label="原实际费用或蓝票分配编号" rules={[{ required: true }]}><Input /></Form.Item>
-    <Button onClick={async () => editor.submit(await form.validateFields())}>核对原额度</Button>
+    <Button disabled={editor.busy} onClick={async () => editor.submit(await form.validateFields())}>核对原额度</Button>
     {Boolean(editor.error) && <Alert type="error" title="请核对原记录编号及额度类型" />}
-    {target && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordFacts items={[
-      { key: "base", label: "原业务或蓝票含税额", value: money("eligible" in value ? value.eligible.gross : value.original.gross) }, { key: "red", label: "实际已红冲", value: money(value.red.gross) },
-      { key: "reserved", label: "在途占用", value: money(value.reserved.gross) }, { key: "net", label: "可申请未税额", value: money(value.available.net) }, { key: "tax", label: "可申请税额", value: money(value.available.tax) },
-      { key: "available", label: "可申请含税额／负值差异", value: money(value.available.gross) }, ...( "reasons" in value ? [{ key: "reason", label: "待处理说明", value: value.reasons.join("；") || "无已知额度差异", wide: true }] : [])
+    {target && query.fetchStatus === "paused" && <Alert type="warning" title="额度尚未重新核实" description="当前读取已暂停，请恢复连接后重试。" />}
+    {target && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordFacts items={[
+      { key: "source", label: "chargeId" in value ? "本次核对费用" : "本次核对蓝票分配", value: "chargeId" in value ? value.chargeId : value.allocationId },
+      { key: "base", label: "原业务或蓝票含税额", value: money("eligible" in value ? value.eligible.gross : value.original.gross) },
+      ...("blue" in value ? [{ key: "blue", label: "有效蓝票原含税额", value: money(value.blue.gross) }] : []), { key: "red", label: "实际已红冲", value: money(value.red.gross) },
+      { key: "reserved", label: "在途占用", value: money(value.reserved.gross) }, { key: "net", label: "原价税余额·未税额", value: money(value.available.net) }, { key: "tax", label: "原价税余额·税额", value: money(value.available.tax) },
+      { key: "available", label: "原含税余额／负值差异", value: money(value.available.gross) },
+      ...("dispute" in value ? [
+        { key: "disputed", label: "对账争议冻结含税额", value: value.dispute ? money(value.dispute.disputedGross) : "争议来源尚未核实" },
+        { key: "dispute-available", label: "扣除争议后新增蓝票含税上限", value: value.dispute ? money(value.dispute.availableGross) : "尚未核实，不能作为可开额" },
+        { key: "resolution", label: "对账往返", value: value.dispute ? value.dispute.resolutionPending ? "尚未办结" : "无未结往返" : "尚未核实" }
+      ] : []), ...( "reasons" in value ? [{ key: "reason", label: "原票据待处理说明", value: value.reasons.join("；") || "无已知原票据差异", wide: true }] : [])
     ]} />}</QueryState>}
   </Form></ListSection>;
 }

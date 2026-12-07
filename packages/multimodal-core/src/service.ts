@@ -339,7 +339,8 @@ export class MultimodalService {
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
-    this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock);
+    this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock,
+      { disputeExposureIn: subdomains.statementDisputeParticipants.invoiceExposureIn });
     this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalReportingSources(() => this), clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);

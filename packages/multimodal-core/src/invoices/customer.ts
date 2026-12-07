@@ -15,10 +15,12 @@ import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
 import { invoiceBookDocumentSource } from "./documents";
 import { assertVerifiedInvoiceBasis } from "./basis";
 import { customerFinanceSource } from "../settlements/customer-source";
+import { readInvoiceDisputeQuotaIn, type InvoiceQuotaReadSources } from "./quota-read";
 type CustomerContext = InvoiceContext & { customer: Party };
 const unavailable = (): never => { throw new MultimodalError("not_found", "当前客户票据资料不存在或不可见"); };
 export class InvoiceCustomerService {
-  constructor(private readonly runner: InvoiceContextRunner, private readonly requests: InvoiceRequestService) {}
+  constructor(private readonly runner: InvoiceContextRunner, private readonly requests: InvoiceRequestService,
+    private readonly quotaSources: InvoiceQuotaReadSources = {}) {}
   private async context(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, customerId: string, write = false): Promise<CustomerContext> {
     Id.parse(enterpriseId); Id.parse(customerId);
     if (!access.invoicePermissions?.includes("invoices:self")) throw new MultimodalError("denied", "缺少当前客户票据权限");
@@ -125,10 +127,14 @@ export class InvoiceCustomerService {
         const basis = await this.runner.basis(context, candidate.id), facts = await this.runner.facts(context, candidate.id);
         const source = await this.basisSource(context, basis);
         const matches = (await Promise.all(facts.books.map(book => context.store.invoices.matches(enterpriseId, book.id)))).flat();
+        const quota = await readInvoiceDisputeQuotaIn(context,
+          invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations), this.quotaSources);
         charges.push({ chargeId: candidate.id, serviceName: basis.serviceName, header: basis.header, ...source,
-          quota: invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations),
+          quota,
           quotaSource: customerFinanceSource({ basis: [{ id: source.sourceVersion, updatedAt: source.sourceUpdatedAt }],
-            requests: facts.requests, books: facts.books, matches, observations: facts.observations }) });
+            requests: facts.requests, books: facts.books, matches, observations: facts.observations,
+            // 原争议源只有指纹，不能以票据更新时间冒充其发生时间。
+            dispute: quota.dispute ? [{ id: quota.dispute.sourceFingerprint, updatedAt: null }] : [] }) });
       }
       return CustomerInvoiceOptionsSchema.parse({ enterpriseId, customerId, business, charges });
     });
@@ -155,13 +161,15 @@ export class InvoiceCustomerService {
     if (principal.audience !== "client") throw new MultimodalError("denied", "须由原客户身份办理");
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, enterpriseId, customerId, "invoices:self", action, input])).digest("hex");
     return this.runner.execution.run({ principal, permission: "invoices:self", purpose: "business", write: true }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId, customerId, finance), previous = await store.receipt(input.operationId);
+      const context = await this.context(store, access, enterpriseId, customerId), previous = await store.receipt(input.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.invoice) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
         return this.projectReceipt(context, previous);
       }
-      const receipt = { ...InvoiceReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, invoice: await work(context) }), actorId: access.userId, fingerprint };
-      await store.saveReceipt(receipt); return this.projectReceipt(context, receipt);
+      // 同号沿当前读取权限恢复原结果；只有新办理才要求当前财务岗位及企业可写状态。
+      const writable = await this.context(store, access, enterpriseId, customerId, finance);
+      const receipt = { ...InvoiceReceiptSchema.parse({ operationId: input.operationId, enterprise: writable.enterprise, invoice: await work(writable) }), actorId: access.userId, fingerprint };
+      await store.saveReceipt(receipt); return this.projectReceipt(writable, receipt);
     });
   }
   submit(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {

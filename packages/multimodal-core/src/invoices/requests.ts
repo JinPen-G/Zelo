@@ -11,8 +11,10 @@ import { assertInvoiceQuota, invoiceConflict, invoiceQuota, redInvoiceQuota, sum
 import { assertInvoiceRequestOriginalScope } from "./documents";
 import { readSettlementScopeIn } from "../settlements/list-scope/service";
 import { readInvoiceChargeIn } from "./read-authority";
+import { readInvoiceDisputeQuotaIn, type InvoiceQuotaReadSources } from "./quota-read";
 export class InvoiceRequestService {
-  constructor(private readonly runner: InvoiceContextRunner, private readonly corrections: InvoiceCorrectionService) {}
+  constructor(private readonly runner: InvoiceContextRunner, private readonly corrections: InvoiceCorrectionService,
+    private readonly quotaSources: InvoiceQuotaReadSources = {}) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
       const page = await context.store.invoices.requests(enterpriseId, query, await readSettlementScopeIn(context, { readScope: this.runner.sources.readScope }));
@@ -137,7 +139,7 @@ export class InvoiceRequestService {
     return this.runner.read(principal, enterpriseId, async context => {
       await readInvoiceChargeIn(context, this.runner.sources, chargeId);
       const basis = await this.runner.basis(context, chargeId), facts = await this.runner.facts(context, chargeId);
-      return invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations);
+      return readInvoiceDisputeQuotaIn(context, invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations), this.quotaSources);
     });
   }
   redQuota(principal: CorePrincipal, enterpriseId: string, allocationId: string) {
