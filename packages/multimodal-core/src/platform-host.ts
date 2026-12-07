@@ -56,7 +56,13 @@ import { isKnowledgeBindingOperationReceipt } from "./service";
 import { knowledgeBindingAuditProjection } from "./knowledge-bindings/operations";
 import type { KnowledgeBindingHost } from "./knowledge-bindings/host";
 export type { KnowledgeBindingHost } from "./knowledge-bindings/host";
-import { createMultimodalCommunicationPlatform } from "./communications/platform";
+import { createMultimodalCommunicationCatalog, createMultimodalCommunicationPlatform } from "./communications/platform";
+import { createReportJobNativeSource, createReportCoreContext } from "./report-jobs-host";
+import { createReportJobAccess } from "./communications/report-jobs/access";
+import { createReportJobAuthority } from "./communications/report-jobs/platform";
+import { createReportRuleCommands } from "./communications/report-jobs/rule-commands";
+import { createReportJobsServices, REPORT_JOBS_AUTOMATION_ACTIONS } from "./communications/report-jobs/module";
+import { REPORT_SUBSCRIPTION_ACTION } from "./communications/report-jobs/plan";
 import { BENEFITS_PERMISSIONS } from "./benefits/contracts";
 import { benefitsAuditProjection } from "./benefits/receipts";
 import { ORDER_PERMISSIONS } from "./orders/contracts";
@@ -83,7 +89,7 @@ import { invoiceAuditProjection } from "./invoices/receipts";
 import { REPORTING_PERMISSIONS } from "./reporting/contracts";
 import { reportingAuditProjection } from "./reporting/receipts";
 import { operationsCaseDraftAuditProjection } from "./reporting/operations-cases/receipts";
-import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
+import { createCoreAutomationDelegation, type CoreAutomationDelegation, type AutomationEventHandoff, type AutomationIdentityReader } from "@rental-os/platform-server/automation";
 export { combineMultimodalAutomation } from "./communications/platform";
 
 const directoryPermissions: Permission[] = ["parties:read", "parties:manage", "qualifications:read", "qualifications:manage",
@@ -155,7 +161,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const httpPrincipals = { current: () => getRequestIdentity()?.audience === "client" ? clientPrincipals.current() : principals.current() };
   const access = new PlatformCoreAccess(input.term, input.deployment, input.deploymentForTransaction);
   let communicationPlatform: ReturnType<typeof createMultimodalCommunicationPlatform<Tx>> | undefined;
-  const execution = createMysqlMultimodalExecution<Tx>(input.database, {
+  const reportNativeSource = createReportJobNativeSource(input.database);
+  const communicationCatalog = input.communications ? createMultimodalCommunicationCatalog(input.communications.manifest, REPORT_JOBS_AUTOMATION_ACTIONS) : undefined;
+  const identities: AutomationIdentityReader<Tx> = {
+    findUserById: (id, native) => input.users.findUserById(id, native),
+    findUserByIdInMysqlTransaction: (id, native) => input.users.findUserById(id, native)
+  };
+  const executionAuthority: Parameters<typeof createMysqlMultimodalExecution<Tx>>[1] = {
     async authorize(tx, request) {
       const client = request.principal.audience === "client";
       if (client && (!clientPermissions.includes(request.permission) || request.administratorId))
@@ -289,7 +301,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         operationId: receipt.operationId, revision: detail?.revision ?? receipt.enterprise.revision, fingerprint: receipt.fingerprint,
         state: detail && "state" in detail ? detail.state : detail && "active" in detail ? detail.active ? "member_active" : "member_revoked" : receipt.enterprise.state });
     }
-  });
+  };
+  const execution = createMysqlMultimodalExecution<Tx>(reportNativeSource.database, executionAuthority);
   const resolveAuthorizedBinding = (request: CoreScopeRequest) => input.database.$transaction(async tx => {
     const lease = await (request.principal.audience === "client" ? clientPrincipals : principals).lock(tx, request.principal, request.scope.tenantId);
     requireTenantScope(lease.user);
@@ -312,7 +325,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return { store: createMysqlMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
     catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
   };
-  const service = new MultimodalService(execution, undefined, {
+  const withReportContextIn = createReportCoreContext({ identities, accessForUser, original: executionAuthority });
+  let reportServices: ReturnType<typeof createReportJobsServices<Tx>> | undefined;
+  let reportAccess: ReturnType<typeof createReportJobAccess<Tx>> | undefined;
+  let reportDelegation: CoreAutomationDelegation<Tx> | undefined;
+  const service: MultimodalService = new MultimodalService(execution, undefined, {
     assignee: (context, enterpriseId, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
       const tx = native as Tx, user = await input.users.findUserById(userId, tx);
       if (!user || user.tenantId !== context.access.tenantId) throw new MultimodalError("denied", "目标客服账号不可用");
@@ -330,6 +347,26 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       } else if (current.dataScope !== "all" || !current.communicationPermissions.includes("support:assign")) throw new MultimodalError("denied", "目标账号没有公共客服受理权");
     })
   }, {}, {
+    createReportJobs: communicationCatalog ? reporting => {
+      if (reportServices) throw new MultimodalError("state_conflict", "原周期报告只能装配一次");
+      reportDelegation = createCoreAutomationDelegation({ actions: communicationCatalog.actions,
+        coreId: MULTIMODAL_CORE_ID, actionId: REPORT_SUBSCRIPTION_ACTION.id, version: REPORT_SUBSCRIPTION_ACTION.version,
+        originalResultPermissionCodes: ["multimodal:messages:read", "multimodal:reporting:read"],
+        disablePermissionCodes: ["multimodal:messages:read", "multimodal:messages:manage"],
+        authorizeCurrent: async (native, user, purpose) => {
+          await accessForUser(native, user, purpose, "operator", purpose === "original_receipt" ? "messages:read" : "messages:manage");
+        } });
+      reportAccess = createReportJobAccess({ reporting, withContextIn: withReportContextIn,
+        assertReadIn: (context, criteria) => withMultimodalNative(context.store as import("./service").MultimodalRepository,
+          async () => { await service.reporting.authorizeReportIn(context.store as import("./service").MultimodalRepository,
+            context.access as MultimodalAccess, context.principal, criteria.enterpriseId, false); }) });
+      const authority = createReportJobAuthority({ database: reportNativeSource.database, identities,
+        delegation: reportDelegation, core: { withCurrentIn: (native, user, _invocation, purpose, work) => withReportContextIn(native, user, purpose, work) } });
+      const commands = createReportRuleCommands({ authority: reportDelegation.management(principals),
+        events: communicationCatalog.ruleEvents, actions: communicationCatalog.actions, access: reportAccess.scoped });
+      reportServices = createReportJobsServices({ natives: reportNativeSource.natives, commands, reporting, authority, clock: () => new Date() });
+      return reportServices.jobs;
+    } : undefined,
     governanceSubject: (context, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
       const tx = native as Tx, user = await input.users.findUserById(userId, tx);
       if (!user || user.tenantId !== context.access.tenantId) return undefined;
@@ -385,12 +422,14 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
     } : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation) throw new MultimodalError("state_conflict", "原报告作业及目录未完成根装配");
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
+      catalog: communicationCatalog, reporting: { participant: reportServices.participant, access: reportAccess, delegation: reportDelegation },
       additionalSource: {
         confirm: (tx, event, reference) => eventSource(event.object.objectType).confirm(tx, event, reference),
         recipients: (tx, event) => eventSource(event.object.objectType).recipients(tx, event)
       },
-      identities: { findUserById: (id, tx) => input.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => input.users.findUserById(id, tx) },
+      identities,
       repository: (tx, tenantId, writable) => createMysqlMultimodalRepository(tx, tenantId, writable), accessForUser,
       async recipient(tx, tenantId, userId, audience) {
         if (audience !== "operator" && audience !== "client") return undefined;

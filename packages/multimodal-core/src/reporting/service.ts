@@ -239,7 +239,7 @@ export class MultimodalReportingService {
     const context = await this.context(store, access, enterpriseId); await this.authorize(context, write ? "reporting:reports" : "reporting:read", write); return context;
   }
   async saveReportIn(store: ReportingStore, access: ReportingAccess, principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const parsed = SaveReport.parse(input), context = await this.authorizeReportIn(store, access, principal, enterpriseId, true);
+    const parsed = SaveReport.parse(input), context = await this.authorizeReportIn(store, access, principal, enterpriseId);
     // 订阅原operationId同时定位本次报告，重放只读已保存快照；原操作冲突仍由调用方唯一操作账检查。
     const previous = await store.reporting.report(enterpriseId, parsed.operationId);
     if (previous) {
@@ -248,6 +248,8 @@ export class MultimodalReportingService {
         || JSON.stringify(previous.query) !== JSON.stringify(query)) throw new MultimodalError("operation_conflict", "该原操作已有不同报告快照");
       await this.assertReportReferences(context, previous); return previous;
     }
+    // 原号只回读获权快照；首次生成才要求当前报告保存权及财务岗位。
+    await this.authorize(context, "reporting:reports", true);
     return this.appendReportIn(context, parsed, parsed.operationId);
   }
   async readReportIn(store: ReportingStore, access: ReportingAccess, principal: CorePrincipal, enterpriseId: string, id: string) {

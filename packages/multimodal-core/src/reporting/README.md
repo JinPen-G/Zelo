@@ -55,3 +55,5 @@ T43 原提交收据必须是 `support/create_assign/operator` 且 targets 为空
 `createReportingSubscriptionSources(service, bind)` 位于[周期参加者](subscriptions.ts)，实现MM20原 `ReportingSources.catalogIn/authorizeSubscriptionIn/generateIn/readIn`。`bind(PublishingContext)` 必须返回同一原事务的 `{store: ReportingStore, access: ReportingAccess}`；准入复用当前企业范围、财务成员和 `reporting:reports`。没有客户报表投影时不向client开放后台财务快照。
 
 `saveReportIn(store, access, principal, enterpriseId, input)` 共用原报告计算，不另开事务或写第二操作收据。订阅原 `operationId` 固定报告ID，重复只读原快照，查询变化拒绝。MM20继续负责唯一操作、原作业、周期去重和同事务通知；订阅类型、半开期间与截止采用其原模板。`readReportIn` 每次复权原明细；通知携带报告查询与完整快照指纹，不能以页面当前结果代替历史报告。此接点不启动调度器，正式作业与消息接线仍由中心处理。
+
+同号报告恢复先核当前读取权、原办理人、固定输入与每份原明细，再返回当时快照；首次生成才核 `reporting:reports` 和财务岗位。周期参加者的 `generateIn` 保留原活动订阅、本人、固定周期与方式校验，并由原保存服务区分首次写入和已存报告回读。订阅启用及新作业准入仍归MM20；外层原消息收据恢复须沿已保存报告的只读 `readIn`，不能以新报告生成资格替代原结果复权。

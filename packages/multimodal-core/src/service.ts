@@ -94,7 +94,7 @@ import { MultimodalCustomerProfileService } from "./customer-profile/service";
 import type { AccountView, ProfilePermission } from "./customer-profile/contracts";
 import type { CustomerProfileRepository, StoredProfileReceipt } from "./customer-profile/ports";
 import { MultimodalPublishingService } from "./communications/publishing/service";
-import type { PublishingRepository, PublishingContext, ReportJobs, StoredPublishingReceipt } from "./communications/publishing/ports";
+import type { PublishingRepository, PublishingContext, ReportJobs, ReportingSources as PublishingReportSources, StoredPublishingReceipt } from "./communications/publishing/ports";
 import type { PublishingPermission } from "./communications/publishing/contracts";
 import { createMultimodalPublishingSources, type PublishingRecipientAuthority } from "./publishing-sources";
 import { readPublishingEvent } from "./communications/publishing/events";
@@ -289,7 +289,7 @@ export class MultimodalService {
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {
@@ -336,8 +336,14 @@ export class MultimodalService {
         else await invoiceAuthority.authorize(await invoiceAuthority.context(context.store, context.access, enterpriseId), "invoices:read");
       } });
     this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
+    const publishingReports = createReportingSubscriptionSources(this.reporting,
+      context => ({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }));
+    if (publishingHost.jobs && publishingHost.createReportJobs)
+      throw new MultimodalError("state_conflict", "报告作业只能由一份原宿主装配提供");
+    // MM13就绪后只创建一次；Publishing和原自动化参加者消费同一报告适配与jobs。
+    const reportJobs = publishingHost.createReportJobs?.(publishingReports) ?? publishingHost.jobs;
     this.publishing = new MultimodalPublishingService(execution, createMultimodalPublishingSources(() => this, publishingHost.recipientContext),
-      createReportingSubscriptionSources(this.reporting, context => ({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })), publishingHost.jobs, clock);
+      publishingReports, reportJobs, clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
