@@ -9,6 +9,7 @@ import { PlatformOperationLogService, type PlatformOperationLogStorage } from "@
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { createPortalMediaTransport } from "./attachments/media";
+import { createPortalPublicMediaSource } from "./portal/public-media-source";
 
 type FileNative = MultimodalSqlTransaction & FileStorageApplicationTransaction & FileActiveVersionTransaction;
 export interface MultimodalFileHost {
@@ -60,5 +61,6 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
       runtimeConfig: host.runtimeConfig, assertEnabled: host.assertEnabled, recordAudit: host.recordAudit,
       isUniqueConflict: host.isUniqueConflict, allowSimulation: false, excludedUploadScene: undefined
     }, authorities) });
-  return connected;
+  return { ...connected, publicMedia: createPortalPublicMediaSource({ publicContent: service.portal.publicContent,
+    currentMediaIn: (context, content, media) => connected.portal.currentMediaIn(context, content, media) }) };
 }

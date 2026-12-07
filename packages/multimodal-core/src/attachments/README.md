@@ -49,6 +49,8 @@
 
 媒体路径的 `revision` 复用原 `PortalReference` 非负版本合同，零版本仍定位原内容；HTTP 仅转换数字串，不把空值或布尔值转成零。版本通过校验不代表可读，原传输仍核准确当前发布版本、客户受众和文件证明。
 
+原文件宿主另提供 `attachments.publicMedia`，使用同一个门户服务和 `currentMediaIn` 核匿名发布及原文件绑定，公开服务端出口为 `@rental-os/multimodal-core/portal-public-media`。来源的 `readProofIn` 返回完整原证明，`resolvePublishedIn` 只给原文件ID与原文件版本；都要求调用方已核真实站点、tenant、Core准入和数据版本，并提供无 actor 的原仓储／Native。来源不建立匿名身份，不读取配置或文件字节；公共门户 SDK 上下文转换、Guard、限流、原 `FileContentReader` 配置／成功审计及受控流尚须正式宿主接线，不能将来源出口当作匿名媒体 HTTP 已开放。
+
 票据实际下载完成收据尚无真实生产者。`file.download-url.issue` 只证明签发，不证明完成交付；InvoiceSources.downloadReceipt 继续缺省，不能以客户端声明、HEAD 或签发时间补造完成事实。
 
 正式宿主HTTP、商户草稿/详情、门户稿件媒体字段、公共浏览器上传及当前 client 媒体字节入口已装配；账票/结单页面、客户字段槽、匿名媒体和实际下载完成仍须逐链接入。当前媒体实现的源码检查与内存冒烟不代替真实 HTTP、对象存储和浏览器验收。
