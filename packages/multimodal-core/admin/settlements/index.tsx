@@ -11,6 +11,7 @@ import { SettlementFormPage } from "./form";
 import { SettlementDetailPage, SettlementCloseoutPage } from "./detail";
 import { settlementPaymentPages } from "./payments";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
+import { MovementImportPanel } from "./movement-import";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
 type Row = Charge | MoneyMovement | Refund | Statement | CostAllocation | ReconciliationDraft;
 function SettlementsHome() {
@@ -62,6 +63,7 @@ function SettlementsWorkspace() {
           label: line.business.id, value: <DataTableMoney formatted={`CNY ${line.amount}`} /> }))} />
           : <><Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: tab, recordId: row.id })}>查看办理</Button><CorePageActions slot={`content:prepaid-${row.id}`} /></> }
       ]} />
+    {tab === "movements" && <MovementImportPanel key={JSON.stringify([...queryKey, enterpriseId])} enterpriseId={enterpriseId} />}
   </CorePage>;
 }
 export function settlementPages(): CoreAdminContribution<ComponentType>["pages"] {

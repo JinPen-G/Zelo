@@ -9,19 +9,26 @@ import { actionDestination, settlementForms, type SettlementFormKind } from "./f
 import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { statementDisputeAction } from "./statement-disputes";
+import { SettlementMovementFundingPanel } from "./movement-funding";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
   | { kind: "reconciliations"; data: z.infer<typeof ReconciliationDraftView> };
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
+const confirmedMoney = (value: string, state: z.infer<typeof MovementDetailSchema>["movement"]["state"]) =>
+  state === "confirmed" ? money(value) : state === "rejected" ? "凭证未通过核实" : "尚待核实";
 export function SettlementDetailPage() {
   const { params, navigate } = useSettlementNavigation(), { enterpriseId, recordId, kind } = params, { request, queryKey } = useCoreRequest();
   const query = useQuery<Detail>({ queryKey: [...queryKey, "settlement-detail", enterpriseId, kind, recordId], queryFn: async ({ signal }) => {
     if (!["charges", "movements", "refunds", "statements", "reconciliations"].includes(kind)) throw new Error("账务详情类型无效");
     const result = await request(settlementPath(enterpriseId, `${kind}/${recordId}`), { signal });
-    return kind === "charges" ? { kind, data: ChargeDetailSchema.parse(result) } : kind === "movements" ? { kind, data: MovementDetailSchema.parse(result) }
+    const detail: Detail = kind === "charges" ? { kind, data: ChargeDetailSchema.parse(result) } : kind === "movements" ? { kind, data: MovementDetailSchema.parse(result) }
       : kind === "refunds" ? { kind, data: RefundSchema.parse(result) } : kind === "reconciliations" ? { kind, data: ReconciliationDraftView.parse(result) }
         : { kind: "statements", data: StatementSchema.parse(result) };
+    const original = detail.kind === "charges" ? detail.data.charge : detail.kind === "movements" ? detail.data.movement
+      : detail.kind === "reconciliations" ? detail.data.draft : detail.data;
+    if (original.enterpriseId !== enterpriseId || original.id !== recordId) throw new Error("账务详情与原企业或记录不一致");
+    return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
@@ -106,11 +113,14 @@ export function SettlementDetailPage() {
           { key: "parties", label: "实际收付人", value: `${value.data.movement.actualPayer} → ${value.data.movement.actualPayee}` },
           { key: "account", label: "原企业账户", value: `${value.data.movement.accountSnapshot.accountName} · 尾号${value.data.movement.accountSnapshot.accountNumber.slice(-4)}` },
           { key: "reference", label: "银行原引用", value: value.data.movement.bankReference ?? "尚未取得核实引用" },
-          { key: "confirmed", label: "确认款项", value: money(value.data.balance.confirmedAmount) }, { key: "refund", label: "实际退款", value: money(value.data.balance.refundedAmount) },
-          { key: "net", label: "净核销金额", value: money(value.data.balance.allocatedAmount) }, { key: "available", label: "可分配余额", value: money(value.data.balance.availableAmount) },
-          { key: "held", label: "退款在途占用", value: money(value.data.balance.reservedRefundAmount) }, { key: "refundable", label: "当前可申请退款", value: money(value.data.balance.refundableAmount) },
+          { key: "confirmed", label: "确认款项", value: confirmedMoney(value.data.balance.confirmedAmount, value.data.movement.state) }, { key: "refund", label: "实际退款", value: confirmedMoney(value.data.balance.refundedAmount, value.data.movement.state) },
+          { key: "net", label: "净核销金额", value: confirmedMoney(value.data.balance.allocatedAmount, value.data.movement.state) }, { key: "available", label: "银行账未核销余额", value: confirmedMoney(value.data.balance.availableAmount, value.data.movement.state) },
+          { key: "held", label: "退款在途占用", value: confirmedMoney(value.data.balance.reservedRefundAmount, value.data.movement.state) }, { key: "refundable", label: "银行账可退余额", value: confirmedMoney(value.data.balance.refundableAmount, value.data.movement.state) },
           { key: "evidence", label: "原凭证", value: value.data.movement.voucherEvidence, wide: true }, { key: "verification", label: "核实依据", value: value.data.movement.verificationEvidence ?? "尚待核实", wide: true }
         ]} /></ListSection>
+        <ListSection title="当前资金上限"><SettlementMovementFundingPanel enterpriseId={enterpriseId}
+          movementId={value.data.movement.id} movementRevision={value.data.movement.revision} bankFundingFingerprint={value.data.funding.fingerprint}
+          disabled={blocked || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle"} /></ListSection>
         <ListSection title="逐笔正反核销"><Table rowKey="id" pagination={false} dataSource={value.data.allocations} columns={[
           { title: "核销编号", dataIndex: "id" }, { title: "费用编号", dataIndex: "chargeId" }, { title: "方向", dataIndex: "kind", render: state => state === "allocate" ? "正向核销" : state === "refund" ? "退款反向" : "错配冲销" },
           { title: "金额", key: "amount", render: (_, row) => money(row.amount) }, { title: "原核销", dataIndex: "originalId" },

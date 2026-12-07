@@ -312,6 +312,8 @@ export class MultimodalService {
   readonly prepaidBalances: MultimodalSubdomainServices["prepaidBalances"];
   readonly statementDisputes: MultimodalSubdomainServices["statementDisputes"];
   readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
+  readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
+  readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
   readonly invoices: MultimodalInvoiceService;
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
@@ -377,6 +379,8 @@ export class MultimodalService {
     this.prepaidBalances = subdomains.prepaidBalances;
     this.statementDisputes = subdomains.statementDisputes;
     this.claimAccounting = subdomains.claimAccounting;
+    this.settlementMovementFunding = subdomains.settlementMovementFunding;
+    this.settlementMovementImport = subdomains.settlementMovementImport;
     const claimParticipants = createSettlementClaimParticipants<MultimodalSqlTransaction>({
       nativeIn: context => multimodalNative(context.store as MultimodalRepository),
       async repositoriesIn(input, native) {
