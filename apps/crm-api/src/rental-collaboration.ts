@@ -57,7 +57,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   diagnostics?: PlatformDiagnosticRecorder;
   externalHttp?: Parameters<typeof composeRentalApplication>[0]["externalHttp"];
   externalIntegrations?: boolean;
-  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean };
+  serviceIdentityHttp?: () => Pick<ServiceIdentityHttpApplication<Tx>, "registered" | "management">;
   federation?: { publicOrigin: string; localBrowserOrigin?: string; sessions: FederationSessionAuthority };
 }) {
   const { lock, crm: pin, rental: rentalPin } = selection(input.lock), entry = require.resolve("@rental-os/crm-core");

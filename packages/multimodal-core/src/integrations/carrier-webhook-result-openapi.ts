@@ -1,7 +1,7 @@
 /** 只转换原Webhook结果中已知的字段选择及标量字典；运行时仍使用原严格schema。 */
 import { coreOpenApiSchema } from "@rental-os/core-contracts";
 import { z } from "zod";
-import { CARRIER_WEBHOOK_SUBSCRIPTION } from "./carrier-webhooks/contracts";
+import { CARRIER_WEBHOOK_SUBSCRIPTION } from "./carrier-webhooks/subscription";
 import { CarrierWebhookOriginalResult, CarrierWebhookResultRequest } from "./carrier-webhook-results/contracts";
 
 export function carrierWebhookResultOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {

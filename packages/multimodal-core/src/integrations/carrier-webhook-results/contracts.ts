@@ -4,7 +4,7 @@ import { CoreEventIdSchema } from "@rental-os/core-contracts/events";
 import { WebhookIdSchema, WebhookReceiptSchema, WebhookPayloadValueSchema, WebhookCoreSubscriptionSchema } from "@rental-os/core-contracts/external-webhooks";
 import { WEBHOOK_DELIVERY_STATES } from "@rental-os/platform-contracts/external-webhooks";
 import { Id } from "../../enterprise-contracts";
-import { CARRIER_WEBHOOK_SUBSCRIPTION } from "../carrier-webhooks/contracts";
+import { CARRIER_WEBHOOK_SUBSCRIPTION } from "../carrier-webhooks/subscription";
 
 const version = z.number().int().positive().safe();
 export const CarrierWebhookResultReference = z.object({ deliveryId: WebhookIdSchema, eventId: CoreEventIdSchema,

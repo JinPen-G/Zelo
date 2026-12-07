@@ -12,14 +12,14 @@ import { createPublicCoreDependencies } from "@rental-os/platform-api/core-depen
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createMultimodalHttpContribution } from "@rental-os/multimodal-core";
-import { composeMultimodalPlatformHost, createMultimodalFileHost } from "@rental-os/multimodal-core/platform-host";
+import { composeMultimodalPlatformHost, createMultimodalFileHost, type MultimodalServiceIdentityHost } from "@rental-os/multimodal-core/platform-host";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
 import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 import type { WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 
 export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
-  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean },
+  serviceIdentityHttp?: () => MultimodalServiceIdentityHost<PublicDatabaseTransaction>,
   integrations?: () => TenantIntegrationService,
   webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0];

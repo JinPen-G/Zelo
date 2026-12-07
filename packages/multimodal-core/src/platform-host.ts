@@ -1,5 +1,5 @@
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
-import { serviceAudit } from "@rental-os/platform-server/service-identities";
+import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { connectMultimodalFileHost, type MultimodalFileHost } from "./attachment-platform";
 export { createMultimodalFileHost } from "./attachment-platform";
@@ -156,12 +156,13 @@ function requireTenantScope(user: SystemUserRow) {
     || user.dataScope === "organization" && !user.organizationId)
     throw new MultimodalError("denied", "当前身份范围不能进入市级多式联运业务");
 }
+export type MultimodalServiceIdentityHost<Tx extends PlatformCoreTransaction> = Pick<ServiceIdentityHttpApplication<Tx>, "registered" | "management">;
 export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">; users: PlatformCoreUsers<Tx>;
   audit: PlatformCoreBusinessAudit<Tx>; term: PlatformCoreTermPolicy<Tx>; deployment: CoreDeploymentAvailability;
   deploymentForTransaction: (transaction: Tx) => CoreDeploymentAvailability;
-  /** 只读取本宿主实际唯一公共服务身份实例的静态路由，缺省不开放连接启用。 */
-  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean };
+  /** 读取本宿主唯一公共服务身份实例的路由及原租约；缺省不开放连接启用或结果读取。 */
+  serviceIdentityHttp?: () => MultimodalServiceIdentityHost<Tx>;
   integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
   files?: MultimodalFileHost;
@@ -473,6 +474,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     auditIn: (native, receipt) => executionAuthority.audit(native, receipt) });
   const carrierWebhooks = composeCarrierWebhookHost<Tx>({ authentication: carrierAuthentication, assertBoundIn: assertCarrierBoundIn,
     participants: service.carrierServiceIdentityParticipants<Tx>(assertCarrierBoundIn) });
+  service.connectCarrierWebhookReads<Tx>({ principals, authentication: carrierAuthentication,
+    nativeForStore: store => multimodalNative(store) as Tx, source: carrierWebhooks.source,
+    services: () => input.serviceIdentityHttp?.().management,
+    connectionScopes: carrierConnectionScopes.connectionScopes, communication: service.communications, plans: service.transportPlans });
   const carrierServiceIdentities = carrierWebhooks.participants;
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };

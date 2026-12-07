@@ -70,6 +70,8 @@ import type { TransportEventDraftRepository, StoredTransportEventDraftReceipt } 
 import { createTransportEventDraftServices, type TransportEventDraftModuleServices } from "./subdomains/services";
 import { createCarrierConnectionScopeAssembly, type CarrierConnectionScopeAssemblyHost,
   type CarrierConnectionScopeApi } from "./subdomains/carrier-connection-scopes-services";
+import { createCarrierWebhookReadAssembly, type CarrierWebhookReadAssemblyHost,
+  type CarrierWebhookReadApi } from "./subdomains/carrier-webhook-reads-services";
 import { CARRIER_CONNECTION_SCOPE_STORAGE, type CarrierConnectionScopeReceipt } from "./integrations/carrier-webhook-management/connection-scopes/contracts";
 import { createTrunkFailureReleaseParticipant } from "./waybills/trunk-failure-release";
 import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
@@ -345,6 +347,11 @@ export class MultimodalService {
     if (!this.carrierConnectionScopeParticipants) throw new MultimodalError("state_conflict", "原人工企业范围宿主尚未装配");
     return this.carrierConnectionScopeParticipants.carrierConnectionScopes;
   }
+  private carrierWebhookReadParticipants?: CarrierWebhookReadApi;
+  get carrierWebhookReads(): CarrierWebhookReadApi {
+    if (!this.carrierWebhookReadParticipants) throw new MultimodalError("state_conflict", "原Webhook普通读取宿主尚未装配");
+    return this.carrierWebhookReadParticipants;
+  }
   get smsDelivery() { if (!this.smsDeliveryService) throw new MultimodalError("state_conflict", "原短信手机号、许可及模板来源尚未装配"); return this.smsDeliveryService; }
   private readonly knowledgeBindingParticipants: ReturnType<typeof createKnowledgeBindingAssembly>;
   get knowledgeBindings() { return this.knowledgeBindingParticipants.knowledgeBindings; }
@@ -542,6 +549,12 @@ export class MultimodalService {
     const participants = createCarrierConnectionScopeAssembly({ ...host, execution: this.execution });
     this.carrierConnectionScopeParticipants = participants;
     return participants;
+  }
+  /** 普通结果及历史复用原公共连接器与服务身份；同一根服务只装配一次。 */
+  connectCarrierWebhookReads<Native extends CarrierSourceNative>(host: CarrierWebhookReadAssemblyHost<Native>) {
+    if (this.carrierWebhookReadParticipants) throw new MultimodalError("state_conflict", "原Webhook读取参加者不可重复登记");
+    this.carrierWebhookReadParticipants = createCarrierWebhookReadAssembly({ ...host, execution: this.execution });
+    return this.carrierWebhookReadParticipants;
   }
   /** 由唯一宿主装配一次；领域服务继续引用原来源对象，不另建账务或官网服务。 */
   connectAttachments(input: {

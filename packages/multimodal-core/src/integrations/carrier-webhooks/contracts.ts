@@ -1,17 +1,10 @@
 /** 首片只登记原委托发出事件；授权对象是原合同ID，orderId用于同一合同范围定位。 */
 import { CoreServiceOperationScopeSchema, type CoreServiceOperationTarget } from "@rental-os/core-contracts/service-identities";
-import { WebhookCoreSubscriptionSchema } from "@rental-os/core-contracts/external-webhooks";
-import { communicationEventFields, communicationEventName } from "../../communications/events";
 import { Id } from "../../enterprise-contracts";
 import { fail } from "../carriers/rules";
+import { CARRIER_WEBHOOK_SUBSCRIPTION, CARRIER_WEBHOOK_OPERATION } from "./subscription";
+export { CARRIER_WEBHOOK_CONNECTOR_ID, CARRIER_WEBHOOK_SUBSCRIPTION, CARRIER_WEBHOOK_OPERATION } from "./subscription";
 
-export const CARRIER_WEBHOOK_CONNECTOR_ID = "multimodal.events";
-const subscription = WebhookCoreSubscriptionSchema.parse({ coreId: "multimodal",
-  type: communicationEventName("commission_issued"), version: 1, fields: communicationEventFields("commission_issued") });
-Object.freeze(subscription.fields);
-export const CARRIER_WEBHOOK_SUBSCRIPTION = Object.freeze(subscription);
-export const CARRIER_WEBHOOK_OPERATION = Object.freeze({ id: CARRIER_WEBHOOK_SUBSCRIPTION.type, version: CARRIER_WEBHOOK_SUBSCRIPTION.version,
-  fields: Object.freeze([...CARRIER_WEBHOOK_SUBSCRIPTION.fields]) });
 export function carrierWebhookFields(fields: readonly string[]) {
   if (!fields.includes("orderId") || new Set(fields).size !== fields.length
     || fields.some(field => !CARRIER_WEBHOOK_SUBSCRIPTION.fields.includes(field))) return fail("denied", "委托Webhook须保留原合同定位且只选择登记字段");

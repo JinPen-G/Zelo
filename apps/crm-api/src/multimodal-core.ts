@@ -4,7 +4,7 @@ import { coreDeploymentHostVersions, registerCoreHttpRoutes, type CoreDeployment
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import type { RentalHostCoreContext, RentalHostCoreSetup } from "@rental-os/rental-api/additional-cores";
-import type { composeMultimodalPlatformHost } from "@rental-os/multimodal-core/platform-host";
+import type { composeMultimodalPlatformHost, MultimodalServiceIdentityHost } from "@rental-os/multimodal-core/platform-host";
 import type { MultimodalHttpModule } from "@rental-os/multimodal-core/nest";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 import { PLATFORM_CLIENT_AUTH_HTTP } from "@rental-os/platform-server/client-auth";
@@ -13,7 +13,7 @@ type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction
 export type MultimodalHost = ReturnType<typeof composeMultimodalPlatformHost<Tx>>;
 export type MultimodalBinding = { coreId: "multimodal"; host: MultimodalHost };
 export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => Pick<AutomationEventHandoff<Tx>, "append">,
-  serviceIdentityHttp?: () => { registered(method: string, path: string): boolean }) {
+  serviceIdentityHttp?: () => MultimodalServiceIdentityHost<Tx>) {
   const pin = lock.cores.find(value => value.manifest.id === "multimodal");
   if (!pin) return undefined;
   const entry = require.resolve("@rental-os/multimodal-core");
