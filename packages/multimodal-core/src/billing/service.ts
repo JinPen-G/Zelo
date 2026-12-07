@@ -39,7 +39,9 @@ export class MultimodalBillingService {
   private read<T>(principal: CorePrincipal, enterpriseId: string, permission: BillingPermission, work: (context: Context) => Promise<T>) {
     Id.parse(enterpriseId);
     return this.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, permission); return work(context);
+      const context = await this.context(store, access, enterpriseId); await this.authorize(context, permission);
+      const result = await work(context);
+      await this.authorize(await this.context(store, access, enterpriseId), permission); return result;
     });
   }
   private expected(previous: { revision: number } | undefined, expected: number) {
@@ -241,8 +243,9 @@ export class MultimodalBillingService {
       }
       const knownTotals = totalAmounts(lines.flatMap(line => line.status === "ready" ? [line.amounts] : []));
       const complete = lines.every(line => line.status === "ready");
-      return BillingCalculationSchema.parse({ format: "multimodal-billing-v1", tenantId: context.access.tenantId, enterpriseId,
+      const result = BillingCalculationSchema.parse({ format: "multimodal-billing-v1", tenantId: context.access.tenantId, enterpriseId,
         direction: parsed.direction, currency: "CNY", calculatedAt: now.toISOString(), status: complete ? "ready" : "incomplete", lines,
         totals: complete ? knownTotals : null, knownTotals });
+      await this.authorize(await this.context(store, access, enterpriseId), "billing:calculate"); return result;
   }
 }
