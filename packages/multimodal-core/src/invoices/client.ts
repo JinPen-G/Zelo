@@ -18,7 +18,9 @@ export interface InvoiceClientFiles {
 const routes = INVOICE_CLIENT_ROUTES, businessReference = (request: ClientPageRequest) => BusinessReference.parse({ kind: request.params.businessKind, id: request.params.businessId });
 const SubmissionBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference,
   lines: SubmitCustomerInvoice.shape.lines }).strict();
-const DownloadBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, bookId: ClientRecordId, attachment: InvoiceAttachment }).strict();
+export const CustomerInvoiceFileBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, bookId: ClientRecordId, attachment: InvoiceAttachment,
+  attachmentTargets: CustomerInvoiceBookSchema.shape.attachmentTargets }).strict();
+const DownloadBasis = CustomerInvoiceFileBasis;
 const amounts = (value: { net: string; tax: string; gross: string }) => `含税 ${value.gross} 元；未税 ${value.net} 元；税额 ${value.tax} 元`;
 const status: Record<string, string> = { draft: "草稿", submitted: "待审核", returned: "已退回", approved: "已批准", issuing: "外部办理中", unknown: "原结果待核", completed: "已完成", failed: "确定失败", withdrawn: "已撤回", matched: "已匹配", voided: "已作废", quarantined: "差异待核", corrected: "已更正" };
 export function createInvoicesClientPort(http: FinanceClientRequest, files: InvoiceClientFiles) {
@@ -65,7 +67,7 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
     const attachment = request.params.attachmentId ? value.attachments.find(item => item.attachmentId === request.params.attachmentId) : undefined;
     if (request.params.attachmentId && !attachment) throw new ClientError("unavailable");
     return { title: `真实发票 · ${value.identityNumber}`, description: `${value.header.seller.legalName} → ${value.header.buyer.legalName}；${amounts(value.amounts)}`,
-      ...(attachment ? { actionBasis: JSON.stringify({ ...target, bookId: id, attachment }) } : {}), emptyText: "暂无获权原文件。",
+      ...(attachment ? { actionBasis: JSON.stringify({ ...target, bookId: id, attachment, ...(value.attachmentTargets ? { attachmentTargets: value.attachmentTargets } : {}) }) } : {}), emptyText: "暂无获权原文件。",
       items: [{ id: "state", title: value.colour === "blue" ? "蓝票" : "红票", detail: `${value.issuedAt}；${value.legallyVoided ? "已依法作废" : status[value.state] ?? value.state}` },
         { id: "verification", title: "登记来源", detail: "人工登记的真实外部票据；自动税务查验尚未接入。" },
         { id: "source", title: "账簿资料", detail: financeSourceLabel(value) },

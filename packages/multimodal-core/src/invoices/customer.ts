@@ -77,13 +77,21 @@ export class InvoiceCustomerService {
   private async book(context: CustomerContext, id: string, optional = false) {
     const repository = context.store.invoices, book = await repository.book(context.enterprise.id, Id.parse(id));
     if (!book || book.direction !== "outgoing" || book.counterpartyId !== context.customer.id || !book.activeMatchId || !["matched", "voided"].includes(book.state)) { if (optional) return; unavailable(); }
-    for (const chargeId of book!.affectedChargeIds) if (!await this.charge(context, chargeId, optional)) return;
+    const attachmentTargets: { scene: "invoice_book" | "invoice_request" | "invoice_business"; id: string; enterpriseId: string }[] = [
+      { scene: "invoice_book", id: book!.id, enterpriseId: context.enterprise.id },
+      ...(book!.requestId ? [{ scene: "invoice_request" as const, id: book!.requestId, enterpriseId: context.enterprise.id }] : [])
+    ];
+    for (const chargeId of book!.affectedChargeIds) {
+      const charge = await this.charge(context, chargeId, optional); if (!charge) return;
+      if (!attachmentTargets.some(target => target.scene === "invoice_business" && target.id === charge.business.id))
+        attachmentTargets.push({ scene: "invoice_business", id: charge.business.id, enterpriseId: context.enterprise.id });
+    }
     const { document, source: documentSource } = await invoiceBookDocumentSource(repository, book!);
     if (!document || document.tenantId !== context.access.tenantId) unavailable();
     await this.runner.assertFiles(context, document.attachments);
     return CustomerInvoiceBookSchema.parse({ id: book!.id, revision: book!.revision, documentId: document!.id, identityNumber: document!.identityNumber, colour: document!.colour,
       sourceUpdatedAt: book!.updatedAt, documentSource,
-      header: document!.header, issuedAt: document!.issuedAt, lines: document!.lines, amounts: document!.amounts, attachments: document!.attachments,
+      header: document!.header, issuedAt: document!.issuedAt, lines: document!.lines, amounts: document!.amounts, attachments: document!.attachments, attachmentTargets,
       state: book!.state, legallyVoided: await repository.documentVoided(document!.id), automaticVerification: "not_connected" });
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, customerId: string, work: (context: CustomerContext) => Promise<Result>) {

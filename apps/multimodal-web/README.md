@@ -10,6 +10,8 @@
 
 [财务贡献](src/finance/README.md)经`/client-customer`、`/client-settlements`、`/client-benefits`和`/client-invoices`正式出口装配。从本人订单进入费用、账单、原款项、转账凭证、退款草稿、优惠积分及开票申请；所有页面、动作与原收据分别进入同一ClientAccessPort。[共用业务端口](src/client-business.ts)不创建第二会话。公共文件能力由宿主传入`invoiceFiles`；缺失时原票资料可按权限读取，下载动作不提供，不把请求成功当文件下载完成。
 
+[本人附件](src/attachments/README.md)已在原 CustomerWebsite 可选字段槽接入合作申请/补件，并在原票页面核对、打开当前本人已匹配文件。浏览器复用同一客户会话、正式附件 HTTP 和公共文件传输，选入材料只填原草稿，原上传失应答只读同一 key/session。票据读取使用原服务投影的有限文件来源，不产生下载完成收据；原 `invoiceFiles` 完成能力仍单独核实。唯一官网装配将原短业务路由映射成 `multimodal.*`，原业务动作、操作号和存储保持同一来源。
+
 浏览器消费同版`@rental-os/platform-client-auth-web`的`createBrowserClientSession`，使用原`/api/platform/client-auth`登录、刷新、改密及撤销。身份和待核原操作按客户受众与站点隔离，未建第二套token存储。[准入](src/access.ts)在请求前后调用原Core本人读取；新草稿也先核当前需求入口，原结果只查原操作号。它不把页面准入当作业务批准，实际金额、数量、客户成员、报价与履约状态仍由原服务决定。
 
 构建前由受信宿主显式设置`MULTIMODAL_WEB_TENANT_CODE`，例如专用本地测试租户`demo`；站点不从URL选择租户。已有锁定依赖与同版Core正式产物后，运行本包`build`生成站点；`dev`仅监听`127.0.0.1:5189`，可由进程环境`API_PROXY_TARGET`接同一已授权API。配置不读`.env`，不启动API、迁移或分配权限。原公共外壳承担登录、改密、主题、加载与确认，未添加私有样式。

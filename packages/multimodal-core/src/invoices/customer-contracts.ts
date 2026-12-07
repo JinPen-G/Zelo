@@ -1,5 +1,6 @@
 /** 客户票据只投影当前获权销售业务与真实已匹配原票，不开放企业审批、税务事实或供应商资料。 */
 import { z } from "zod";
+import type { AttachmentTarget } from "../attachments/client";
 import { BillingEvidence, BillingTotals } from "../billing/contracts";
 import { BusinessReference, FinancialProjectSnapshot } from "../settlements/contracts";
 import { CustomerFinanceSourceSchema, CustomerFinanceTarget } from "../settlements/customer-contracts";
@@ -12,10 +13,14 @@ export const CustomerInvoiceHeader = InvoiceHeader.omit({ mergeBasis: true, agen
 export const CustomerInvoiceRequestSchema = z.object({ id: InvoiceId, revision: z.number().int().min(1), colour: InvoiceColour, header: CustomerInvoiceHeader,
   sourceUpdatedAt: SourceUpdatedAt, evidence: BillingEvidence, resultEvidence: BillingEvidence.nullable(),
   state: InvoiceRequestSchema.shape.state, lines: z.array(CustomerInvoiceLine), amounts: BillingTotals, createdAt: z.string().datetime(), documentId: InvoiceId.nullable() }).strict();
+/** 原获权账簿/申请/费用给出的有限文件来源；具体file的归属和版本仍由原附件权威确认。 */
+export const CustomerInvoiceAttachmentTarget = z.object({ scene: z.enum(["invoice_business", "invoice_request", "invoice_book"]), id: InvoiceId, enterpriseId: InvoiceId }).strict() satisfies
+  z.ZodType<Extract<AttachmentTarget, { scene: "invoice_business" | "invoice_request" | "invoice_book" }>>;
 export const CustomerInvoiceBookSchema = z.object({ id: InvoiceId, revision: z.number().int().min(1), documentId: InvoiceId, identityNumber: z.string(), colour: InvoiceColour,
   sourceUpdatedAt: SourceUpdatedAt, documentSource: z.object({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/), registeredAt: z.string().datetime(),
     sourceUpdatedAt: SourceUpdatedAt, transcriptionId: InvoiceId.nullable(), transcriptionVersion: z.number().int().min(1).nullable() }).strict(),
   header: CustomerInvoiceHeader, issuedAt: z.string().datetime(), lines: z.array(ExternalInvoiceLine), amounts: BillingTotals, attachments: z.array(InvoiceAttachment),
+  attachmentTargets: z.array(CustomerInvoiceAttachmentTarget).min(1).max(102).optional(),
   state: InvoiceBookSchema.shape.state, legallyVoided: z.boolean(), automaticVerification: z.literal("not_connected") }).strict();
 export const CustomerBusinessInvoicesSchema = CustomerFinanceTarget.extend({ business: BusinessReference,
   requests: z.array(CustomerInvoiceRequestSchema), invoices: z.array(CustomerInvoiceBookSchema) }).strict();

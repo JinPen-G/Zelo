@@ -2,6 +2,7 @@
 import { createClientRuntime, createClientView, type ClientAccessPort, type ClientContribution,
   type ClientOperationStore, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
+import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
@@ -12,6 +13,9 @@ import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
 import { createCustomerBusinessPorts, namespaceMultimodalWebsite, type InvoiceClientFiles } from "./client-business";
+import { attachmentClientRoutes } from "./attachments/routes";
+import { createCustomerAttachmentSlots } from "./attachments/assembly";
+import type { CustomerAttachmentServices } from "./attachments/runtime";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
 import { createCustomerMessagesConsumer } from "./messages/customer";
@@ -21,7 +25,7 @@ import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
-export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientContribution {
+export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles, attachments?: CustomerAttachmentServices): ClientContribution {
   const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http);
   const financeRoutes = [...createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, business.invoices),
     ...refundApplicationsClientRoutes(business.refundApplications), ...prepaidBalancesClientRoutes(business.prepaidBalances)]
@@ -31,12 +35,14 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...createMessagesPublishingContribution(http).routes,
     ...portalClientRoutes(createPortalClientPort(http)),
     ...createCustomerProfileContribution(http, session).routes,
+    ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
     ...transportClientRoutes({ ...orders, order: orderWithTracking(orders.order) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), business.financeHub, ...financeRoutes
   ] };
 }
 export function createMultimodalWebsite(input: {
   session: ClientSessionPort; access: ClientAccessPort; operations: ClientOperationStore;
   contribution: ClientContribution;
+  attachments?: CustomerAttachmentServices;
   messageWorkItems?: OrdersClientRequest;
 }) {
   if (input.contribution.coreId !== "multimodal" || input.contribution.audience !== "client")
@@ -45,7 +51,10 @@ export function createMultimodalWebsite(input: {
   const runtime = createClientRuntime({ surface: "customer-web", session: input.session, access: registered.access,
     contributions: [registered.contribution] });
   const view = createClientView(runtime, registered.operations);
-  const slots = input.messageWorkItems ? createCustomerEventWorkItemsSlots(input.messageWorkItems) : {};
+  const attachmentSlots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = input.attachments ? createCustomerAttachmentSlots(input.attachments) : {};
+  const messageSlots: Pick<ClientShellProps, "renderPageSupplement"> = input.messageWorkItems ? createCustomerEventWorkItemsSlots(input.messageWorkItems) : {};
+  const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
+    renderPageSupplement: context => messageSlots.renderPageSupplement?.(context) ?? attachmentSlots.renderPageSupplement?.(context) };
   const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

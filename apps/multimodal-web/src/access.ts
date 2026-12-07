@@ -11,10 +11,14 @@ import { createMessagesPublishingAccess, createMessagesPublishingContribution } 
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileAccess, createCustomerProfileContribution } from "./profile";
+import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
+import { createCustomerAttachmentAccess } from "./attachments/access";
+import type { CustomerAttachmentServices } from "./attachments/runtime";
 
-export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles): ClientAccessPort {
+export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles,
+  attachments?: CustomerAttachmentServices): ClientAccessPort {
   const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http), session),
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
@@ -59,32 +63,36 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const messages = createMessagesPublishingAccess(http, session), messageRoutes = new Set(createMessagesPublishingContribution(http).routes.map(route => route.id));
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
-  for (const route of [...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances)]) (policies as Record<string, Policy>)[route.id] = {
+  // 动作与原收据沿实际财务贡献，避免字段装配和已登记动作在两张手写表中漂移。
+  for (const route of [...createMultimodalFinanceRoutes({ ...settlements, ...benefits }, invoices), ...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances)]) (policies as Record<string, Policy>)[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);
     } };
+  const attachmentAccess = attachments && createCustomerAttachmentAccess(attachments, (routeId, request, scope, life) => {
+    const policy = policies[routeId]; if (!policy) throw new ClientError("denied"); return policy.read(request, scope, life);
+  });
   return { async authorize(request, lifetime) {
     if (customerMessageRoutes.has(request.routeId)) return customerMessages.access.authorize(request, lifetime);
     if (messageRoutes.has(request.routeId)) return messages.authorize(request, lifetime);
     if (profileRoutes.has(request.routeId)) return profile.authorize(request, lifetime);
     lifetime.assertCurrent();
     const active = session.getSnapshot(), policy = policies[request.routeId];
-    if (request.coreId !== "multimodal" || !policy || request.scope.principal.audience !== "client"
+    if (request.coreId !== "multimodal" || request.scope.principal.audience !== "client"
       || active.status !== "authenticated" || active.scope.principal.audience !== "client"
       || active.scope.principal.tenantId !== request.scope.principal.tenantId || active.scope.principal.subjectId !== request.scope.principal.subjectId
       || active.scope.sessionRevision !== request.scope.sessionRevision || active.scope.authorizationRevision !== request.scope.authorizationRevision
       || request.scope.workspaceId !== active.scope.workspaceId || request.scope.locationId !== active.scope.locationId)
       return { status: "denied" };
-    if (request.actionId && !policy.actions.includes(request.actionId)
-      || request.purpose !== "page" && !request.actionId) return { status: "denied" };
     try {
+      if (attachmentAccess && await attachmentAccess(request, lifetime) === "allowed") return { status: "allowed" };
+      if (!policy || request.actionId && !policy.actions.includes(request.actionId)) return { status: "denied" };
       if (request.purpose === "original_receipt") {
         const ref = request.reference;
-        if (!ref || ref.coreId !== request.coreId || ref.routeId !== request.routeId || ref.actionId !== request.actionId)
-          return { status: "denied" };
+        if (!ref || ref.coreId !== request.coreId || ref.routeId !== request.routeId || ref.actionId !== request.actionId) return { status: "denied" };
         await policy.receipt(ref, request.scope, lifetime);
       } else {
+        if (request.purpose !== "page" && !request.actionId) return { status: "denied" };
         const page = request.request ?? { params: {}, search: "" };
         if (["transport-draft", "service-draft"].includes(request.routeId) && page.params.id) return { status: "denied" };
         await policy.read(page, request.scope, lifetime);

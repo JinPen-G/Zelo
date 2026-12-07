@@ -4,9 +4,13 @@ import { createBrowserOperationStore } from "@rental-os/platform-client-web";
 import { ClientError } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { isMultimodalCustomerPath } from "@rental-os/multimodal-core/client-customer";
+import { attachmentHttpRoutes } from "@rental-os/multimodal-core/client-attachments";
 import type { InvoiceClientFiles } from "./client-business";
 import { createMultimodalClientAccess } from "./access";
 import { createMultimodalCustomerContribution, createMultimodalWebsite } from "./application";
+import { customerAttachmentBridge } from "./attachments/bridge";
+import { createCustomerAttachmentHttp, createCustomerAttachmentOriginals, customerAttachmentTransfer } from "./attachments/http";
+import type { CustomerAttachmentServices } from "./attachments/runtime";
 
 export function createMultimodalBrowserWebsite(input: { tenantCode: string; invoiceFiles?: InvoiceClientFiles }) {
   const identity = createBrowserClientSession({ baseURL: "/api", tenantCode: input.tenantCode, namespace: "multimodal-customer" });
@@ -14,8 +18,12 @@ export function createMultimodalBrowserWebsite(input: { tenantCode: string; invo
     if (!isMultimodalCustomerPath(path, request.method)) throw new ClientError("denied");
     return identity.request(`/cores/multimodal${path}`, lifetime, { method: request.method, data: request.body, params: request.query });
   } };
-  const website = createMultimodalWebsite({ session: identity.session, access: createMultimodalClientAccess(http, identity.session, input.invoiceFiles),
-    operations: createBrowserOperationStore(window.localStorage, `${input.tenantCode.toLowerCase()}:multimodal-customer`),
-    contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles), messageWorkItems: http });
+  const storage = window.localStorage, operations = createBrowserOperationStore(storage, `${input.tenantCode.toLowerCase()}:multimodal-customer`);
+  const attachments: CustomerAttachmentServices = { bridge: customerAttachmentBridge, transfer: customerAttachmentTransfer,
+    api: (scope, locator) => createCustomerAttachmentHttp(customerAttachmentBridge, identity, attachmentHttpRoutes(locator.target, "client"), scope),
+    originals: scope => createCustomerAttachmentOriginals(customerAttachmentBridge, identity.session, scope, storage) };
+  const website = createMultimodalWebsite({ session: identity.session,
+    access: createMultimodalClientAccess(http, identity.session, input.invoiceFiles, attachments), operations, attachments, messageWorkItems: http,
+    contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles, attachments) });
   return { ...website, refresh: () => website.view.refreshSession(), dispose() { website.dispose(); identity.dispose(); } };
 }
