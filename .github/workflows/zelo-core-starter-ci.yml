@@ -786,6 +786,9 @@ jobs:
             }
             text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+/giu, '$1[redacted]');
             console.error(name + '\n' + text.slice(-6000));
+             // 日志读取可能截去整个失败步骤；短批注保留原脱敏异常，仍由原退出码阻断。
+             const annotation = text.slice(-2400).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+             console.error('::error title=' + name + '::' + annotation);
           }
           NODE
           }
