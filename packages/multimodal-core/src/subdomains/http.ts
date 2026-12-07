@@ -15,13 +15,14 @@ import { MULTIMODAL_TRUNK_FAILURE_HTTP } from "../orders/trunk-failure-http";
 import { CUSTOMER_BENEFIT_RETURN_HTTP } from "../benefits/customer-returns/http";
 
 import { PORTAL_SCHEDULING_HTTP } from "../portal-scheduling-http";
-const portalSchedulingHttp = { id: "portal-scheduled-publishing", http: PORTAL_SCHEDULING_HTTP } as const;
+// 显式引用各模块原HTTP类型，避免声明重复展开Zod契约而耗尽宿主编译内存。
+const portalSchedulingHttp: { readonly id: "portal-scheduled-publishing"; readonly http: typeof PORTAL_SCHEDULING_HTTP } = { id: "portal-scheduled-publishing", http: PORTAL_SCHEDULING_HTTP };
 import { MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } from "../benefits/customer-reads/module-http";
-const benefitCustomerReadHttp = { id: "benefits-customer-reads", http: MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } as const;
+const benefitCustomerReadHttp: { readonly id: "benefits-customer-reads"; readonly http: typeof MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } = { id: "benefits-customer-reads", http: MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP };
 
 import { EXCEPTIONS_MODULE_HTTP } from "../exceptions/module-http";
 import { DELIVERY_ATTACHMENT_HTTP } from "../attachments/delivery-http";
-const deliveryAttachmentHttp = { id: "attachments-delivery-receipts", http: DELIVERY_ATTACHMENT_HTTP } as const;
+const deliveryAttachmentHttp: { readonly id: "attachments-delivery-receipts"; readonly http: typeof DELIVERY_ATTACHMENT_HTTP } = { id: "attachments-delivery-receipts", http: DELIVERY_ATTACHMENT_HTTP };
 import { CLAIM_ACCOUNTING_HTTP } from "../settlements/claim-accounting/http";
 const claimAccountingHttp: { readonly id: "finance-claim-accounting"; readonly http: typeof CLAIM_ACCOUNTING_HTTP } = { id: "finance-claim-accounting", http: CLAIM_ACCOUNTING_HTTP };
 import { MULTIMODAL_TRANSPORT_EVENT_DRAFT_HTTP } from "../waybills/event-drafts/http-contracts";
@@ -29,29 +30,29 @@ import { SETTLEMENT_MOVEMENT_FUNDING_HTTP } from "../settlements/movement-fundin
 import { SETTLEMENT_MOVEMENT_IMPORT_HTTP } from "./movement-import-http";
 import { CARRIER_CONNECTION_SCOPE_HTTP } from "../integrations/carrier-webhook-management/connection-scopes/http";
 import { INVOICE_REQUEST_SPLIT_HTTP } from "../invoices/request-splits/http";
-const invoiceRequestSplitHttp = { id: "finance-invoice-request-splits", http: INVOICE_REQUEST_SPLIT_HTTP } as const;
-const carrierConnectionScopeHttp = { id: "carrier-connection-scopes", http: CARRIER_CONNECTION_SCOPE_HTTP } as const;
-const settlementMovementFundingHttp = { id: "finance-movement-funding", http: SETTLEMENT_MOVEMENT_FUNDING_HTTP } as const;
-const settlementMovementImportHttp = { id: "finance-bank-voucher-import", http: SETTLEMENT_MOVEMENT_IMPORT_HTTP } as const;
+const invoiceRequestSplitHttp: { readonly id: "finance-invoice-request-splits"; readonly http: typeof INVOICE_REQUEST_SPLIT_HTTP } = { id: "finance-invoice-request-splits", http: INVOICE_REQUEST_SPLIT_HTTP };
+const carrierConnectionScopeHttp: { readonly id: "carrier-connection-scopes"; readonly http: typeof CARRIER_CONNECTION_SCOPE_HTTP } = { id: "carrier-connection-scopes", http: CARRIER_CONNECTION_SCOPE_HTTP };
+const settlementMovementFundingHttp: { readonly id: "finance-movement-funding"; readonly http: typeof SETTLEMENT_MOVEMENT_FUNDING_HTTP } = { id: "finance-movement-funding", http: SETTLEMENT_MOVEMENT_FUNDING_HTTP };
+const settlementMovementImportHttp: { readonly id: "finance-bank-voucher-import"; readonly http: typeof SETTLEMENT_MOVEMENT_IMPORT_HTTP } = { id: "finance-bank-voucher-import", http: SETTLEMENT_MOVEMENT_IMPORT_HTTP };
 const transportEventDraftHttp: { readonly id: "transport-event-drafts"; readonly http: typeof MULTIMODAL_TRANSPORT_EVENT_DRAFT_HTTP } = { id: "transport-event-drafts", http: MULTIMODAL_TRANSPORT_EVENT_DRAFT_HTTP };
 
 const exceptionsHttp: { readonly id: "waybills-handovers-exceptions"; readonly http: typeof EXCEPTIONS_MODULE_HTTP } = { id: "waybills-handovers-exceptions", http: EXCEPTIONS_MODULE_HTTP } as const;
 
-const carrierLogisticsHttp = {
+const carrierLogisticsHttp: { readonly id: "carrier-logistics"; readonly http: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP } = {
   id: "carrier-logistics", http: MULTIMODAL_CARRIER_LOGISTICS_HTTP
-} as const;
-const refundApplicationHttp = { id: "finance-refund-applications", http: MULTIMODAL_REFUND_APPLICATION_HTTP } as const;
-const invoiceRedCorrectionHttp = { id: "finance-invoice-red-correction-tasks", http: INVOICE_RED_CORRECTION_TASK_HTTP } as const;
-const prepaidBalanceHttp = { id: "finance-prepaid-balances", http: MULTIMODAL_PREPAID_BALANCE_HTTP } as const;
-const publishingReadHttp = { id: "communications-publishing-reads", http: MULTIMODAL_PUBLISHING_READ_HTTP } as const;
-const smsDeliveryHttp = { id: "communications-sms-delivery", http: MULTIMODAL_SMS_DELIVERY_HTTP } as const;
-const supportReplyDraftHttp = { id: "communications-support-reply-drafts", http: MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP } as const;
-const knowledgeBindingHttp = { id: "knowledge-bindings", http: MULTIMODAL_KNOWLEDGE_BINDING_HTTP } as const;
-const eventWorkItemsHttp = { id: "communications-work-items", http: MULTIMODAL_EVENT_WORK_ITEMS_HTTP } as const;
-const statementDisputeHttp = { id: "finance-statement-disputes", http: STATEMENT_DISPUTE_HTTP } as const;
-const invoiceMaintenanceHttp = { id: "invoices-customer-maintenance", http: INVOICE_MAINTENANCE_HTTP } as const;
-const trunkFailureHttp = { id: "orders-trunk-failure", http: MULTIMODAL_TRUNK_FAILURE_HTTP } as const;
-const customerBenefitReturnHttp = { id: "benefits-customer-returns", http: CUSTOMER_BENEFIT_RETURN_HTTP } as const;
+};
+const refundApplicationHttp: { readonly id: "finance-refund-applications"; readonly http: typeof MULTIMODAL_REFUND_APPLICATION_HTTP } = { id: "finance-refund-applications", http: MULTIMODAL_REFUND_APPLICATION_HTTP };
+const invoiceRedCorrectionHttp: { readonly id: "finance-invoice-red-correction-tasks"; readonly http: typeof INVOICE_RED_CORRECTION_TASK_HTTP } = { id: "finance-invoice-red-correction-tasks", http: INVOICE_RED_CORRECTION_TASK_HTTP };
+const prepaidBalanceHttp: { readonly id: "finance-prepaid-balances"; readonly http: typeof MULTIMODAL_PREPAID_BALANCE_HTTP } = { id: "finance-prepaid-balances", http: MULTIMODAL_PREPAID_BALANCE_HTTP };
+const publishingReadHttp: { readonly id: "communications-publishing-reads"; readonly http: typeof MULTIMODAL_PUBLISHING_READ_HTTP } = { id: "communications-publishing-reads", http: MULTIMODAL_PUBLISHING_READ_HTTP };
+const smsDeliveryHttp: { readonly id: "communications-sms-delivery"; readonly http: typeof MULTIMODAL_SMS_DELIVERY_HTTP } = { id: "communications-sms-delivery", http: MULTIMODAL_SMS_DELIVERY_HTTP };
+const supportReplyDraftHttp: { readonly id: "communications-support-reply-drafts"; readonly http: typeof MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP } = { id: "communications-support-reply-drafts", http: MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP };
+const knowledgeBindingHttp: { readonly id: "knowledge-bindings"; readonly http: typeof MULTIMODAL_KNOWLEDGE_BINDING_HTTP } = { id: "knowledge-bindings", http: MULTIMODAL_KNOWLEDGE_BINDING_HTTP };
+const eventWorkItemsHttp: { readonly id: "communications-work-items"; readonly http: typeof MULTIMODAL_EVENT_WORK_ITEMS_HTTP } = { id: "communications-work-items", http: MULTIMODAL_EVENT_WORK_ITEMS_HTTP };
+const statementDisputeHttp: { readonly id: "finance-statement-disputes"; readonly http: typeof STATEMENT_DISPUTE_HTTP } = { id: "finance-statement-disputes", http: STATEMENT_DISPUTE_HTTP };
+const invoiceMaintenanceHttp: { readonly id: "invoices-customer-maintenance"; readonly http: typeof INVOICE_MAINTENANCE_HTTP } = { id: "invoices-customer-maintenance", http: INVOICE_MAINTENANCE_HTTP };
+const trunkFailureHttp: { readonly id: "orders-trunk-failure"; readonly http: typeof MULTIMODAL_TRUNK_FAILURE_HTTP } = { id: "orders-trunk-failure", http: MULTIMODAL_TRUNK_FAILURE_HTTP };
+const customerBenefitReturnHttp: { readonly id: "benefits-customer-returns"; readonly http: typeof CUSTOMER_BENEFIT_RETURN_HTTP } = { id: "benefits-customer-returns", http: CUSTOMER_BENEFIT_RETURN_HTTP };
 export const MULTIMODAL_SUBDOMAIN_HTTP_MODULES: readonly [
   typeof invoiceRequestSplitHttp, typeof carrierConnectionScopeHttp, typeof settlementMovementImportHttp, typeof settlementMovementFundingHttp, typeof transportEventDraftHttp, typeof claimAccountingHttp, typeof deliveryAttachmentHttp, typeof exceptionsHttp, typeof carrierLogisticsHttp, typeof refundApplicationHttp, typeof invoiceRedCorrectionHttp,
   typeof prepaidBalanceHttp, typeof publishingReadHttp, typeof smsDeliveryHttp, typeof supportReplyDraftHttp, typeof knowledgeBindingHttp, typeof eventWorkItemsHttp, typeof statementDisputeHttp, typeof invoiceMaintenanceHttp, typeof trunkFailureHttp, typeof customerBenefitReturnHttp, typeof portalSchedulingHttp, typeof benefitCustomerReadHttp
