@@ -3,6 +3,7 @@ import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../mysql";
 import type { StoredOperationReceipt } from "../../service";
+import { saveMultimodalOperationIndex } from "../../operation-index";
 import { RefundApplicationReceipt } from "./contracts";
 import type { RefundApplicationOperations, StoredRefundApplicationReceipt } from "./ports";
 import { decodeRefundApplicationReceipt, refundApplicationAuditProjection } from "./receipts";
@@ -43,6 +44,7 @@ export function createRefundApplicationOperations(tx: MultimodalSqlTransaction, 
   if (!tx || "$transaction" in tx) throw new MultimodalError("denied", "申请收据只能加入原Native事务");
   return {
     async operation(id) {
+      // 原根回读已从全域索引核原身份和领域定位；这里不再次查询或另行解码其他领域。
       const receipt = await original.operation(id);
       if (!receipt) return { status: "absent" };
       return isRefundApplicationOperationReceipt(receipt) ? { status: "recorded", receipt } : { status: "other" };
@@ -54,6 +56,8 @@ export function createRefundApplicationOperations(tx: MultimodalSqlTransaction, 
       const enterprise = EnterpriseSchema.parse(stored.enterprise), value = receipt.settlement.value;
       PlatformId.parse(stored.actorId); refundApplicationAuditProjection(stored);
       // 原索引保留唯一操作号和办理人；结果只进入独立表，任一步失败交原事务整体回滚。
+      await saveMultimodalOperationIndex(tx, tenantId, "legacy", { operationId: stored.operationId, actorId: stored.actorId,
+        fingerprint: stored.fingerprint, enterpriseId: stored.enterpriseId, enterprise });
       await tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
         VALUES (${tenantId},${stored.operationId},${stored.actorId},${stored.fingerprint},${enterprise.id},${JSON.stringify(enterprise)})`;
       await tx.$executeRaw`INSERT INTO multimodal_refund_application_receipts

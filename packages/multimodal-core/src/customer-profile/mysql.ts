@@ -3,6 +3,7 @@ import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { Address, AddressBook, AddressBookReference, ProfileReceipt, type AddressQuery } from "./contracts";
 import type { CustomerProfileRepository, StoredProfileReceipt } from "./ports";
 import { bookId } from "./rules";
@@ -84,7 +85,11 @@ export class MysqlCustomerProfileRepository implements CustomerProfileRepository
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<ReceiptRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,customer_profile_result AS profileResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows[0]) return { status: "absent" as const };
+    if (!rows[0]) {
+      if (await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId)) return { status: "other" as const };
+      return { status: "absent" as const };
+    }
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeProfileReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded" as const, receipt } : { status: "other" as const };
   }
@@ -92,6 +97,8 @@ export class MysqlCustomerProfileRepository implements CustomerProfileRepository
     this.write(value.tenantId); const { actorId, fingerprint, ...receipt } = value; ProfileReceipt.parse(receipt);
     const enterprise = value.enterpriseId ? await this.original.enterprise(value.enterpriseId) : null;
     if (value.enterpriseId && (!enterprise || enterprise.tenantId !== this.tenantId || enterprise.id !== value.enterpriseId)) throw new Error("原资料企业快照不可用");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
+      actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,customer_profile_result)
       VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null},${JSON.stringify(receipt)})`;
     await this.original.audit(value);

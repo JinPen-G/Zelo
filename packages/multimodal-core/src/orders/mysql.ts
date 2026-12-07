@@ -1,7 +1,8 @@
-/** 需求、询价、合同版本和唯一份额成交的原事务仓储；业务历史与原操作收据分开，收据只写multimodal_operations。 */
+/** 需求、询价、合同版本和唯一份额成交的原仓储；业务历史与原收据分开，全域操作号索引与收据同事务。 */
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderRecordKind, type OrderRecordOf, type OrdersQuery } from "./contracts";
 import type { OrdersReadScope, OrdersRepository, StoredOrdersReceipt } from "./ports";
 import { OrderProjectsMysql } from "./project-mysql";
@@ -139,7 +140,8 @@ export class MysqlOrdersRepository implements OrdersRepository {
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<OrdersOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,orders_result AS ordersResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
@@ -156,6 +158,8 @@ export class MysqlOrdersRepository implements OrdersRepository {
       if (!project || project.revision !== reference.revision || project.requesterUserId !== receipt.requesterUserId) throw new Error("订单收据缺少同事务项目结果");
     }
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
+      enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try {
       await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,orders_result)
         VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null},${JSON.stringify(receipt)})`;

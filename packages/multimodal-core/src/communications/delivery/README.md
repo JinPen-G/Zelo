@@ -45,13 +45,13 @@
 
 `createSmsOperations(native, tenantId, writable, original)` 满足原 `SmsOperations`，直接交给 `MysqlSmsRepository` 的 `original` 参数。`SmsOperationsSources.enterprise(native, tenantId, enterpriseId)`须沿传入同一Native查真实企业；`audit(native, stored)`须参加原审计。没有默认企业、缺失审计后备或新事务。根PrismaClient被拒绝，原只读事务只可查询，保存在任何查询或写入前拒绝只读及错租户输入。
 
-保存先用原 `SmsReceipt` 强校验完整脱敏正文、原办理人／指纹和operator受众。prepare的对象是原eventId，包含1～100条不重复投递；dispatch/query只包含与对象相同的一条投递。每条原版本须可安全表示，状态、原因、preparedHash和原查询状态保留；不读当前日志补造历史结果。企业范围从同Native依赖读取并核原tenant／id后，只将原企业快照写入 `multimodal_operations.result`；公共范围保持 `enterprise_id/result` 为SQL NULL，不调用企业查找或伪造主体。
+保存先用原 `SmsReceipt` 强校验完整脱敏正文、原办理人／指纹和operator受众。prepare的对象是原eventId，包含1～100条不重复投递；dispatch/query只包含与对象相同的一条投递。每条原版本须可安全表示，状态、原因、preparedHash和原查询状态保留；不读当前日志补造历史结果。企业范围从同Native依赖读取并核原tenant／id后，只将原企业快照交[统一操作索引](../../operation-index.ts)保存为 `enterprise_snapshot`；公共范围保持企业与快照为SQL NULL，不调用企业查找或伪造主体。
 
-写入顺序为原 `multimodal_operations` 唯一索引→`multimodal_sms_delivery_receipts`→原审计，全部使用传入Native。独立表的 `result_json` 严格只有既有 `SmsReceipt`，没有手机号、模板变量、加密载荷或企业快照；索引保存原tenant／operation／actor／fingerprint、对象／事件／动作／audience、投递数量／完整投递行SHA-256、schema_version=1及保存时间。两次INSERT均须影响一行；唯一键、SQL或审计失败原样传播到外层事务，不回收原号或另开事务补写。
+写入顺序为原 `saveMultimodalOperationIndex(..., "sms_delivery", ...)`→`multimodal_sms_delivery_receipts`→原审计，全部使用传入Native；本域不再INSERT旧 `multimodal_operations`。统一索引只保存原tenant／operation／actor／request_sha256、真实企业快照及storage_kind，不保存业务状态。独立表的 `result_json` 严格只有既有 `SmsReceipt`，没有手机号、模板变量、加密载荷或企业快照；本域独立列保存对象／事件／动作／audience、投递数量／完整投递行SHA-256、schema_version=1及保存时间。统一索引与独立INSERT均须影响一行；唯一键、SQL或审计失败原样传播到外层事务，不回收原号或另开事务补写。
 
-`operation(id)`按原tenant／operation唯一号LEFT JOIN独立表，返回absent／other／recorded；重复原索引拒绝。`decodeIndependentSmsReceipt`使用 `SmsReceiptRow` 的独立sms别名，核两侧完整索引、原企业快照和全部JSON投递行。无本域关联仅允许所有sms字段均NULL；局部空值、错域、错tenant／操作／办理人／指纹、错动作／事件／对象／数量／完整摘要、结构版本或无效保存时间均拒绝，不降为other。JSON可为原驱动的对象或字符串；公共企业值必须是SQL NULL。历史正文不调用当前企业查找，当前对象／岗位复权仍由原 `receiptIn` 负责。
+`operation(id)`从 `multimodal_operation_index` 按原tenant／operation唯一号LEFT JOIN独立表，以request_sha256 AS fingerprint、enterprise_snapshot AS result保留原解码别名，并带storage_kind。`decodeIndependentSmsReceipt`先消费原统一索引解码，再核完整独立sms列、企业快照及JSON投递行。已登记storage_kind=sms_delivery却无正文拒绝；legacy历史登记行仅有相符本域正文才能recorded，其他领域定位无本域关联且所有sms列均NULL时为other。局部空值、混域、错tenant／操作／办理人／指纹、错动作／事件／对象／数量／完整摘要、结构版本或无效保存时间均拒绝，不降为成功。缺索引为absent，不能据此重发。JSON可为原驱动对象或字符串；公共企业值必须为SQL NULL。历史正文不调用当前企业查找，当前对象／岗位复权仍由原 `receiptIn` 负责。
 
-[schema.sql](schema.sql)只声明这一张14列收据表、原tenant／operation主键、原事件历史索引和指向原operations的RESTRICT外键，沿utf8mb4_bin；没有公共短信表副本、旧表ALTER或旧CHECK改写。当前已提交[030原索引约束](../../../migrations/030-canonical-checks.sql)的公共范围仍要求受支持的原结果分支，因此仅公共NULL索引加新独立表尚未获实际DDL放行。此真实兼容入口由中心处理，不能写旧communications_result、伪造企业或以参数冒烟宣称公共范围已经持久可办。
+[schema.sql](schema.sql)及[037首次迁移](../../../migrations/037-sms-delivery-receipts.sql)保留原14列、索引及首次创建时指向operations的外键，不改历史SQL或[030旧CHECK](../../../migrations/030-canonical-checks.sql)。统一索引创建、旧键回填及独立表FK改接由中心039前进迁移处理；未安装对应数据版本的宿主须由根拒绝准入，不能仅凭源码或参数冒烟宣称公共范围已经持久可办。不得写旧communications_result或伪造企业。
 
 本目录[index.ts](index.ts)导出两个运行时接点及 `SmsOperationsSources`／`SmsReceiptRow` 类型，并公开原薄模块与服务／仓储工厂。根清单已登记operations源码／JS／声明、[037正式迁移](../../../migrations/037-sms-delivery-receipts.sql)、原operationReceipt的sms JOIN及同一根smsDelivery；037的CREATE TABLE与本目录schema候选同字节，未执行SQL。旧公共投影解码器不作为新收据写入参加者。
 
@@ -70,7 +70,7 @@
 
 ## 同事务准备与当前授权
 
-根仓储通过[storage.ts](storage.ts)把 `store.smsDelivery` 挂到原 `createMysqlMultimodalExecution`，原Native的企业查询、`createSmsOperations`和审计交同一 `MysqlSmsRepository`。原 `smsAuditProjection`、`receiptIn` 继续使用；新增原号解码走 `decodeIndependentSmsReceipt`。旧 `decodeSmsReceipt` 仍保留 `communicationResult` 投影兼容，但新增参加者不写 `communications_result`。原 `operationReceipt` JOIN及统一 `/operations/:id` 已接完整独立收据并重新核当前对象读权；旧030公共NULL索引尚未兼容，仓储在任何收据查询或写入前明确拒绝公共NULL保存，不追加宽表结果列或改历史迁移。
+根仓储通过[storage.ts](storage.ts)把 `store.smsDelivery` 挂到原 `createMysqlMultimodalExecution`，原Native的企业查询、`createSmsOperations`和审计交同一 `MysqlSmsRepository`。原 `smsAuditProjection`、`receiptIn` 继续使用；新增原号解码走 `decodeIndependentSmsReceipt`。旧 `decodeSmsReceipt` 保留 `communicationResult` 投影兼容，新增参加者不写communications_result或旧operations。本包装移除公共NULL特设拒绝，仍保留原只读／租户／Native围栏；统一原号、039安装与宿主数据版本准入由根处理，不追加宽表结果列、不改历史迁移，也不以本包装可调用证明真实公共发送已通过。
 
 普通准备先核 `messages:manage`、原事件/对象读权和 `SmsSources.assertSenderIn`。企业是租户内业务主体，必须来自原事件及当前成员岗位；监管全量读不取得企业发送权。`assertObserverIn` 单独处理获权监管/业务查看，`recipientIn` 必须取得真实 client/operator 当前身份，不能转换受众或从用户ID自授权。根审计适配按独立收据中的每条投递ID及真实修订逐条写入原业务审计，并共用保存收据的Native事务；准备批次不取最大修订或伪造一个事件版本，任一审计失败由原事务整体回滚。
 

@@ -1,5 +1,6 @@
 /** 商户核验参加唯一操作账和原审计；保存企业快照，跨领域操作号不能复用。 */
 import { MultimodalError } from "./contracts";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "./operation-index";
 import type { MultimodalSqlTransaction } from "./mysql";
 import type { Enterprise } from "./enterprise-contracts";
 import type { StoredOperationReceipt } from "./service";
@@ -11,7 +12,9 @@ export function createMerchantVerificationRepository(tx: MultimodalSqlTransactio
     const rows = await tx.$queryRaw<Row[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,
       merchant_verification_result AS merchantVerificationResult FROM multimodal_operations
       WHERE tenant_id=${tenantId} AND operation_id=${operationId}`;
-    if (!rows[0]) return { status: "absent" as const };
+    if (rows.length > 1) throw new MultimodalError("state_conflict", "商户核验原操作索引重复");
+    if (!rows[0]) return { status: await hasIndependentMultimodalOperation(tx, tenantId, operationId) ? "other" as const : "absent" as const };
+    await assertLegacyMultimodalOperation(tx, tenantId, operationId, rows[0]);
     const receipt = decodeMerchantVerificationReceipt(tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded" as const, receipt } : { status: "other" as const };
   };
@@ -22,6 +25,8 @@ export function createMerchantVerificationRepository(tx: MultimodalSqlTransactio
     decodeMerchantVerificationReceipt(tenantId, value.operationId, { actorId: value.actorId, fingerprint: value.fingerprint,
       enterpriseId: enterprise.id, result: enterprise, merchantVerificationResult: value });
     if ((await operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
+    await saveMultimodalOperationIndex(tx, tenantId, "legacy", { operationId: value.operationId, actorId: value.actorId,
+      fingerprint: value.fingerprint, enterpriseId: enterprise.id, enterprise });
     await tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,merchant_verification_result)
       VALUES (${tenantId},${value.operationId},${value.actorId},${value.fingerprint},${enterprise.id},${JSON.stringify(enterprise)},${JSON.stringify(value)})`;
     await original.audit(value);

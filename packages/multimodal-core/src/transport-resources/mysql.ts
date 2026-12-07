@@ -1,7 +1,8 @@
-/** 使用宿主传入的原事务和原操作表；版本追加不可覆盖，权限和租户写锁由Core执行器承担。 */
+/** 使用宿主原事务和原收据表；全域操作号索引同次保存，版本不可覆盖，权限和租户写锁由Core执行器承担。 */
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { RESOURCE_MODES, TransportRecordSchema, TransportReceiptSchema, type TransportQuery, type TransportRecord, type TransportReference } from "./contracts";
 import type { StoredTransportReceipt, TransportResourcesRepository, TransportReadView } from "./ports";
 
@@ -143,7 +144,8 @@ export class MysqlTransportResourcesRepository implements TransportResourcesRepo
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<TransportOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,transport_result AS transportResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeTransportReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
@@ -156,6 +158,8 @@ export class MysqlTransportResourcesRepository implements TransportResourcesRepo
       throw new MultimodalError("denied", "运输原收据缺少真实企业关系");
     decodeTransportReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.record.enterpriseId, result: enterprise, transportResult: receipt });
     if ((await this.operation(value.operationId)).status !== "absent") conflict("原操作号已存在，不能覆盖或另记一次");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
+      enterpriseId: value.record.enterpriseId, enterprise: enterprise ?? null });
     try {
       await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,transport_result)
         VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.record.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null},${JSON.stringify(receipt)})`;

@@ -1,5 +1,6 @@
 /** 原Native中的商户版本与证据；不启事务、不执行DDL，不维护第二支付/作业/操作账。 */
 import { z } from "zod";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../../operation-index";
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import type { MultimodalSqlTransaction } from "../../mysql";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
@@ -82,13 +83,17 @@ export class MysqlPaymentIntegrationRepository implements PaymentIntegrationRepo
   }
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<PaymentIntegrationOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,payment_integration_result AS paymentIntegrationResult FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (rows.length > 1) fail("state_conflict", "商户原操作索引重复");
+    if (!rows.length) return { status: await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? "other" as const : "absent" as const };
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodePaymentIntegrationReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
   async saveReceipt(raw: StoredPaymentIntegrationReceipt) {
     const receipt = StoredReceipt.parse(raw); this.write(receipt.tenantId);
     const enterprise = await this.original.enterprise(receipt.enterpriseId); if (!enterprise || enterprise.tenantId !== this.tenantId) fail("not_found", "原企业不存在");
     if ((await this.operation(receipt.operationId)).status !== "absent") fail("operation_conflict", "原操作号已经存在");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: receipt.operationId,
+      actorId: receipt.actorId, fingerprint: receipt.fingerprint, enterpriseId: receipt.enterpriseId, enterprise: EnterpriseSchema.parse(enterprise) });
     await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,payment_integration_result)
       VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterpriseId},${JSON.stringify(enterprise)},${JSON.stringify(receipt)})`;
     await this.original.audit(receipt);

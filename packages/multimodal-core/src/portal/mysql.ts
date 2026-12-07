@@ -6,6 +6,7 @@ import { MultimodalError } from "../contracts";
 import { TransportRecordSchema, type TransportQuery } from "../transport-resources/contracts";
 import { PortalReceipt, PortalRecord, type PortalPageQuery, type PortalRecordOf } from "./contracts";
 import type { PortalRepository, PortalScope, StoredPortalReceipt } from "./ports";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 type Row = { id: string; tenantId: string; kind: string; revision: number | bigint; ownerId: string; enterpriseId: string | null; state: string; categoryId: string | null; contentKind: string | null; body: unknown };
 type OperationRow = { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; portalResult: unknown };
 const columns = sql`v.id,v.tenant_id AS tenantId,v.kind,v.revision,v.owner_id AS ownerId,v.enterprise_id AS enterpriseId,v.state,v.category_id AS categoryId,v.content_kind AS contentKind,v.body`;
@@ -169,7 +170,11 @@ export class MysqlPortalRepository implements PortalRepository {
   }
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<OperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,portal_result AS portalResult FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (!rows.length) {
+      if (await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId)) return { status: "other" } as const;
+      return { status: "absent" } as const;
+    }
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodePortalReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
   async saveReceipt(value: StoredPortalReceipt) {
@@ -177,6 +182,8 @@ export class MysqlPortalRepository implements PortalRepository {
     const enterprise = value.enterpriseId ? await this.original.enterprise(value.enterpriseId) : null;
     decodePortalReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.enterpriseId, result: enterprise, portalResult: receipt });
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已存在");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
+      actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try { await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,portal_result)
       VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null},${JSON.stringify(receipt)})`; }
     catch (error) { const known = error as { code?: string; meta?: { code?: string } }; if (known.code === "P2002" || known.code === "P2010" && known.meta?.code === "1062") throw new MultimodalError("operation_conflict", "原操作号已用于其他请求"); throw error; }

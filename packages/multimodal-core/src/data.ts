@@ -3,16 +3,23 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
-import { mysqlStructureFromMigrations, readMysqlPhysicalData } from "@rental-os/platform-core-host";
+import { mysqlMigrationStatements, mysqlStructureFromMigrations, readMysqlPhysicalData } from "@rental-os/platform-core-host";
 import type { CoreRemovalAssessment } from "@rental-os/core-contracts";
 import type { MultimodalSqlTransaction } from "./mysql";
 import { PlatformId, MULTIMODAL_DATA_VERSION } from "./contracts";
 import { MULTIMODAL_MIGRATIONS } from "./manifest";
+// 公共结构解释器只接DDL；唯一已登记回填逐字复制旧键，不能将任意DML默认为可忽略。
+const operationIndexBackfill = "INSERT INTO `multimodal_operation_index` (`tenant_id`,`operation_id`,`storage_kind`,`actor_id`,`request_sha256`,`enterprise_id`,`enterprise_snapshot`) SELECT `tenant_id`,`operation_id`,'legacy',`actor_id`,`fingerprint`,`enterprise_id`,`result` FROM `multimodal_operations`";
 export function multimodalStructure() {
   return mysqlStructureFromMigrations(MULTIMODAL_MIGRATIONS.map(migration => {
     const bytes = readFileSync(resolve(__dirname, "..", migration.file));
     if (createHash("sha256").update(bytes).digest("hex") !== migration.sha256) throw new Error("多式联运迁移原文摘要不符");
-    return bytes.toString("utf8");
+    const text = bytes.toString("utf8");
+    if (migration.id !== "multimodal.w0039-operation-index") return text;
+    const statements = mysqlMigrationStatements(text);
+    const backfills = statements.filter(statement => statement.replace(/\s+/gu, " ").trim() === operationIndexBackfill);
+    if (backfills.length !== 1) throw new Error("全域操作号迁移缺少唯一原键回填");
+    return statements.filter(statement => !backfills.includes(statement)).join(";\n") + ";";
   }));
 }
 export function readMultimodalPhysicalData(database: Pick<MultimodalSqlTransaction, "$queryRaw">) {
@@ -39,6 +46,7 @@ export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransact
     (SELECT COUNT(*) FROM multimodal_knowledge_bindings ${scope}) +
     (SELECT COUNT(*) FROM multimodal_knowledge_binding_versions ${scope}) +
     (SELECT COUNT(*) FROM multimodal_knowledge_binding_receipts ${scope}) +
+    (SELECT COUNT(*) FROM multimodal_operation_index ${scope}) +
     (SELECT COUNT(*) FROM multimodal_payment_merchant_bindings ${scope}) +
     (SELECT COUNT(*) FROM multimodal_merchant_verifications ${scope}) +
     (SELECT COUNT(*) FROM multimodal_payment_evidence ${scope}) +

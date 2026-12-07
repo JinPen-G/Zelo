@@ -33,9 +33,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.37";
-/** 完整038结构增加知识绑定及独立收据；旧数据绑定不能放行新增表关联。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.37", maxExclusive: "0.1.38" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.38";
+/** 完整039结构统一操作号键并保留旧结果；旧数据绑定不能放行独立公共收据。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.38", maxExclusive: "0.1.39" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

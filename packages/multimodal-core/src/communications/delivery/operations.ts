@@ -1,15 +1,14 @@
-/** 原operations唯一号、独立短信收据和审计共用同一Native；仅保存脱敏投影，不开事务或发送短信。 */
+/** 统一操作号索引、独立短信收据和审计共用同一Native；仅保存脱敏投影，不开事务或发送短信。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { EnterpriseSchema, PlatformId, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../mysql";
+import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../../operation-index";
 import { SmsReceipt } from "./contracts";
 import type { SmsOperations, StoredSmsReceipt } from "./ports";
 
 /** 根原操作查询可按这些独立别名加入同一LEFT JOIN，不能复用其他领域的action/result别名。 */
-export interface SmsReceiptRow {
-  operationTenantId: string; operationId: string; actorId: string; fingerprint: string;
-  enterpriseId: string | null; result: unknown;
+export interface SmsReceiptRow extends MultimodalOperationIndexRow {
   smsTenantId: string | null; smsOperationId: string | null; smsEnterpriseId: string | null;
   smsActorId: string | null; smsFingerprint: string | null; smsTargetId: string | null;
   smsEventId: string | null; smsAction: string | null; smsAudience: string | null;
@@ -17,7 +16,7 @@ export interface SmsReceiptRow {
   smsSchemaVersion: number | bigint | null; smsRecordedAt: Date | null; smsResult: unknown;
 }
 export interface SmsOperationsSources {
-  /** 调用方沿传入的原Native查真实企业；返回快照只进入原operations.result。 */
+  /** 调用方沿传入的原Native查真实企业；返回快照只进入统一索引enterprise_snapshot。 */
   enterprise(tx: MultimodalSqlTransaction, tenantId: string, enterpriseId: string): Promise<Enterprise | undefined>;
   audit(tx: MultimodalSqlTransaction, receipt: StoredSmsReceipt): Promise<void>;
 }
@@ -40,15 +39,15 @@ const equalNumber = (value: number | bigint | null, expected: number) =>
   (typeof value === "number" || typeof value === "bigint") && Number.isSafeInteger(Number(value)) && Number(value) === expected;
 
 export function decodeIndependentSmsReceipt(tenantId: string, operationId: string, row: SmsReceiptRow): StoredSmsReceipt | undefined {
-  PlatformId.parse(tenantId); SmsReceipt.shape.operationId.parse(operationId);
-  PlatformId.parse(row.actorId); assertFingerprint(row.fingerprint);
-  if (row.operationTenantId !== tenantId || row.operationId !== operationId) throw new Error("短信原操作索引与查询范围不一致");
+  const index = decodeMultimodalOperationIndex(tenantId, operationId, row);
   if (row.smsOperationId === null) {
     if ([row.smsTenantId, row.smsEnterpriseId, row.smsActorId, row.smsFingerprint, row.smsTargetId, row.smsEventId,
       row.smsAction, row.smsAudience, row.smsDeliveryCount, row.smsDeliveriesHash, row.smsSchemaVersion, row.smsRecordedAt, row.smsResult]
       .some(value => value !== null)) throw new Error("短信独立收据的关联或空值不一致");
+    if (index.storageKind === "sms_delivery") throw new Error("短信原操作索引存在但独立收据缺失");
     return;
   }
+  if (index.storageKind !== "legacy" && index.storageKind !== "sms_delivery") throw new Error("短信独立收据与原操作号定位不符");
   // 有本域关联时必须完整解码；错域或损坏JSON不能降为other/absent。
   const receipt = SmsReceipt.parse(json(row.smsResult));
   if (row.smsTenantId !== tenantId || row.smsOperationId !== operationId || receipt.tenantId !== tenantId || receipt.operationId !== operationId
@@ -80,13 +79,14 @@ export function createSmsOperations(tx: MultimodalSqlTransaction, tenantId: stri
     async operation(id) {
       SmsReceipt.shape.operationId.parse(id);
       const rows = await tx.$queryRaw<SmsReceiptRow[]>`SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
-        operation_row.actor_id AS actorId,operation_row.fingerprint,operation_row.enterprise_id AS enterpriseId,operation_row.result,
+        operation_row.actor_id AS actorId,operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS enterpriseId,
+        operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS storageKind,
         receipt_row.tenant_id AS smsTenantId,receipt_row.operation_id AS smsOperationId,receipt_row.enterprise_id AS smsEnterpriseId,
         receipt_row.actor_id AS smsActorId,receipt_row.fingerprint AS smsFingerprint,receipt_row.target_id AS smsTargetId,
         receipt_row.event_id AS smsEventId,receipt_row.action AS smsAction,receipt_row.audience AS smsAudience,
         receipt_row.delivery_count AS smsDeliveryCount,receipt_row.deliveries_sha256 AS smsDeliveriesHash,
         receipt_row.schema_version AS smsSchemaVersion,receipt_row.recorded_at AS smsRecordedAt,receipt_row.result_json AS smsResult
-        FROM multimodal_operations operation_row LEFT JOIN multimodal_sms_delivery_receipts receipt_row
+        FROM multimodal_operation_index operation_row LEFT JOIN multimodal_sms_delivery_receipts receipt_row
           ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
         WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`;
       if (rows.length > 1) throw new Error("短信原操作索引重复");
@@ -106,9 +106,9 @@ export function createSmsOperations(tx: MultimodalSqlTransaction, tenantId: stri
           throw new MultimodalError("denied", "原短信企业不属于当前操作范围");
       }
       // 先占用原唯一号，再写独立投影及原审计；不捕获失败，全部由外层原事务回滚。
-      const indexed = await tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
-        VALUES (${tenantId},${receipt.operationId},${actorId},${fingerprint},${receipt.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null})`;
-      if (indexed !== 1) throw new Error("短信原操作索引未完整保存");
+      await saveMultimodalOperationIndex(tx, tenantId, "sms_delivery", {
+        operationId: receipt.operationId, actorId, fingerprint, enterpriseId: receipt.enterpriseId, enterprise
+      });
       const saved = await tx.$executeRaw`INSERT INTO multimodal_sms_delivery_receipts
         (tenant_id,operation_id,enterprise_id,actor_id,fingerprint,target_id,event_id,action,audience,delivery_count,deliveries_sha256,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${receipt.operationId},${receipt.enterpriseId},${actorId},${fingerprint},${receipt.communications.id},${receipt.communications.eventId},

@@ -1,8 +1,9 @@
-/** 四类运单、趟次与资源占用使用同一租户原事务；操作号仍以multimodal_operations唯一约束防跨模块重做。 */
+/** 四类运单、趟次与资源占用使用同一租户原事务；全域操作号索引与原收据共同防跨模块重做。 */
 import { createHash } from "node:crypto";
 import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { WaybillRecordSchema, WaybillReceiptSchema, type WaybillRecord, type WaybillRecordKind, type WaybillRecordOf, type WaybillsQuery } from "./contracts";
 import type { StoredWaybillReceipt, WaybillsRepository } from "./ports";
 import type { BookingQuery } from "./booking-contracts";
@@ -126,7 +127,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<WaybillOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,waybill_result AS waybillResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeWaybillReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
   async saveReceipt(value: StoredWaybillReceipt) {
@@ -137,6 +139,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
       if (!saved || owner !== value.enterpriseId || saved.revision !== reference.revision || saved.state !== reference.state) throw new Error("原收据缺少本次同事务保存的运输结果");
     }
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
+      enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try {
       await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,waybill_result)
         VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${JSON.stringify(enterprise)},${JSON.stringify(receipt)})`;

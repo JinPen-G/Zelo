@@ -1,5 +1,7 @@
 /** MySQL私有仓储只访问multimodal表；原宿主先锁主体与授权，再锁本Core租户，提交前复权。 */
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex } from "./operation-index";
 import { EnterpriseSchema, EnterpriseMemberSchema, MultimodalError, type Enterprise, type EnterpriseMember, type EnterpriseQuery } from "./contracts";
 import { MysqlDirectoryRepository } from "./directory-mysql";
 import { createPublishingRepository } from "./publishing-storage";
@@ -223,9 +225,15 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & { memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & {
+      storageKind: string; legacyOperationId: string | null; legacyActorId: string | null; legacyFingerprint: string | null; legacyEnterpriseId: string | null; legacyResult: unknown;
+      memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
       SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
-      operation_row.actor_id AS actorId,operation_row.fingerprint,operation_row.enterprise_id AS enterpriseId,operation_row.result,member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
+      operation_row.actor_id AS actorId,operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS enterpriseId,
+      operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS storageKind,
+      legacy_row.operation_id AS legacyOperationId,legacy_row.actor_id AS legacyActorId,legacy_row.fingerprint AS legacyFingerprint,
+      legacy_row.enterprise_id AS legacyEnterpriseId,legacy_row.result AS legacyResult,
+      member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
       account_result AS accountResult,customer_member_result AS customerMemberResult,transport_result AS transportResult,billing_result AS billingResult,resource_safety_result AS resourceSafetyResult,
       communications_result AS communicationResult,benefits_result AS benefitsResult,orders_result AS ordersResult,plans_result AS plansResult,waybill_result AS waybillResult,settlement_result AS settlementResult,invoice_result AS invoiceResult,reporting_result AS reportingResult,handover_result AS handoverResult,container_result AS containerResult,customer_profile_result AS profileResult,portal_result AS portalResult,payment_integration_result AS paymentIntegrationResult,merchant_verification_result AS merchantVerificationResult,carrier_result AS carrierResult,
       application_row.operation_id AS applicationOperationId,application_row.enterprise_id AS applicationEnterpriseId,application_row.application_id AS applicationId,
@@ -246,7 +254,9 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
       knowledge_row.state AS knowledgeBindingState,knowledge_row.audience AS knowledgeBindingAudience,
       knowledge_row.schema_version AS knowledgeBindingSchemaVersion,knowledge_row.recorded_at AS knowledgeBindingRecordedAt,
       knowledge_row.result_json AS knowledgeBindingResult
-      FROM multimodal_operations operation_row LEFT JOIN multimodal_refund_application_receipts application_row
+      FROM multimodal_operation_index operation_row LEFT JOIN multimodal_operations legacy_row
+        ON legacy_row.tenant_id=operation_row.tenant_id AND legacy_row.operation_id=operation_row.operation_id
+      LEFT JOIN multimodal_refund_application_receipts application_row
         ON application_row.tenant_id=operation_row.tenant_id AND application_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_prepaid_receipts prepaid_row
         ON prepaid_row.tenant_id=operation_row.tenant_id AND prepaid_row.operation_id=operation_row.operation_id
@@ -257,6 +267,15 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
       WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`;
     if (rows.length > 1) throw new Error("原操作索引重复或领域关联不唯一");
     if (!rows[0]) return;
+    const index = decodeMultimodalOperationIndex(this.tenantId, operationId, rows[0]);
+    const legacyResult = typeof rows[0].legacyResult === "string" ? JSON.parse(rows[0].legacyResult) : rows[0].legacyResult;
+    if (index.storageKind === "legacy") {
+      if (rows[0].legacyOperationId !== operationId || rows[0].legacyActorId !== index.actorId
+        || rows[0].legacyFingerprint !== index.fingerprint || rows[0].legacyEnterpriseId !== index.enterpriseId
+        || requestFingerprint(legacyResult) !== requestFingerprint(index.result))
+        throw new MultimodalError("state_conflict", "历史收据与统一操作号索引不一致");
+    } else if ([rows[0].legacyOperationId, rows[0].legacyActorId, rows[0].legacyFingerprint, rows[0].legacyEnterpriseId, rows[0].legacyResult]
+      .some(value => value !== null)) throw new MultimodalError("state_conflict", "独立领域操作号混入旧表结果");
     const domainResults = [rows[0].carrierResult, rows[0].paymentIntegrationResult, rows[0].merchantVerificationResult, rows[0].portalResult, rows[0].profileResult, rows[0].containerResult, rows[0].handoverResult, rows[0].settlementResult, rows[0].invoiceResult, rows[0].reportingResult, rows[0].transportResult, rows[0].billingResult, rows[0].resourceSafetyResult, rows[0].communicationResult, rows[0].benefitsResult, rows[0].ordersResult, rows[0].plansResult, rows[0].waybillResult,
       rows[0].memberResult, rows[0].partyResult, rows[0].qualificationResult, rows[0].accountResult, rows[0].customerMemberResult];
     if (domainResults.filter(value => value !== null).length > 1) throw new Error("原操作包含冲突的业务结果类型");
@@ -266,21 +285,26 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const knowledgeReceipt = decodeIndependentKnowledgeBindingReceipt(this.tenantId, operationId, rows[0]);
     if ([applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
     if (knowledgeReceipt) {
+      if (index.storageKind !== "legacy" && index.storageKind !== "knowledge_binding") throw new Error("知识绑定收据与原操作号定位不符");
       if (domainResults.some(value => value !== null)) throw new Error("原知识绑定操作包含其他领域结果");
       return knowledgeReceipt;
     }
     if (smsReceipt) {
+      if (index.storageKind !== "legacy" && index.storageKind !== "sms_delivery") throw new Error("短信收据与原操作号定位不符");
       if (domainResults.some(value => value !== null)) throw new Error("原短信操作包含其他领域结果");
       return smsReceipt;
     }
     if (applicationReceipt) {
+      if (index.storageKind !== "legacy") throw new Error("退款申请收据与原操作号定位不符");
       if (domainResults.some(value => value !== null)) throw new Error("原申请操作包含其他领域结果");
       return applicationReceipt;
     }
     if (prepaidReceipt) {
+      if (index.storageKind !== "legacy") throw new Error("预收用途收据与原操作号定位不符");
       if (domainResults.some(value => value !== null)) throw new Error("原预收操作包含其他领域结果");
       return prepaidReceipt;
     }
+    if (index.storageKind !== "legacy") throw new MultimodalError("state_conflict", "独立领域原收据缺失，不能推断业务结果");
     if (rows[0].carrierResult !== null) return decodeCarrierReceipt(this.tenantId, operationId, { ...rows[0], enterpriseId: rows[0].enterpriseId ?? "" });
     if (rows[0].paymentIntegrationResult !== null) return decodePaymentIntegrationReceipt(this.tenantId, operationId, { ...rows[0], enterpriseId: rows[0].enterpriseId ?? "" });
     if (rows[0].merchantVerificationResult !== null) return decodeMerchantVerificationReceipt(this.tenantId, operationId, rows[0]);
@@ -336,6 +360,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async saveReceipt(receipt: StoredReceipt) {
     this.write(); this.own(receipt.enterprise);
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: receipt.operationId, actorId: receipt.actorId,
+      fingerprint: receipt.fingerprint, enterpriseId: receipt.enterprise.id, enterprise: receipt.enterprise });
     await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,member_result,party_result,qualification_result,account_result,customer_member_result,billing_result,benefits_result,settlement_result,invoice_result,reporting_result)
       VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterprise.id},${JSON.stringify(receipt.enterprise)},
         ${receipt.member ? JSON.stringify(receipt.member) : null},${receipt.party ? JSON.stringify(receipt.party) : null},

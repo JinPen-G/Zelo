@@ -1,4 +1,4 @@
-/** 原绑定收据参加者的同Native包装；公共NULL索引未兼容时拒绝保存，不创建仓储、连接或事务。 */
+/** 统一索引与原绑定收据的同Native包装；数据版本准入由根处理，不创建仓储、连接或事务。 */
 import { MultimodalError } from "../contracts";
 import type { Enterprise } from "../enterprise-contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
@@ -22,9 +22,6 @@ export function createKnowledgeBindingStorageOperations(native: MultimodalSqlTra
   return {
     operation: id => operations.operation(id),
     saveReceipt: receipt => {
-      // 只读沿原参加者拒绝；可写公共收据先拦下，不能靠伪造企业或旧域结果通过030。
-      if (writable && receipt.enterpriseId === null)
-        throw new MultimodalError("state_conflict", "公共知识绑定原操作索引尚未兼容独立收据，请按原操作号核对");
       return operations.saveReceipt(receipt);
     }
   };

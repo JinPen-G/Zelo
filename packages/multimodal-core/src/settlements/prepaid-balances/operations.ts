@@ -2,6 +2,7 @@
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../mysql";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../../operation-index";
 import { PrepaidReceipt, PrepaidAction } from "./contracts";
 import type { PrepaidOperations, StoredPrepaidReceipt } from "./ports";
 import { assertPrepaidIntegrity, prepaidConflict } from "./integrity";
@@ -54,13 +55,18 @@ export function createPrepaidOperations(tx: MultimodalSqlTransaction, tenantId: 
         receipt_row.recorded_at AS recordedAt,receipt_row.result_json AS receipt FROM multimodal_operations operation_row
         LEFT JOIN multimodal_prepaid_receipts receipt_row ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
         WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`;
-      if (rows.length > 1) throw new Error("原预收操作索引重复"); if (!rows.length) return { status: "absent" };
+      if (rows.length > 1) throw new Error("原预收操作索引重复");
+      if (!rows.length) return { status: await hasIndependentMultimodalOperation(tx, tenantId, id) ? "other" : "absent" };
+      await assertLegacyMultimodalOperation(tx, tenantId, id, { actorId: rows[0].actorId, fingerprint: rows[0].fingerprint,
+        enterpriseId: rows[0].enterpriseId, result: rows[0].enterprise });
       const receipt = decodeIndependentPrepaidReceipt(tenantId, id, rows[0]); return receipt ? { status: "recorded", receipt } : { status: "other" };
     },
     async saveReceipt(stored) {
       if (!writable || stored.tenantId !== tenantId) throw new MultimodalError("denied", "当前原事务不可保存预收收据");
       const receipt = assertPrepaidReceipt(stored), enterprise = EnterpriseSchema.parse(stored.enterprise), record = receipt.prepaid.record;
       PrepaidAction.parse(receipt.prepaid.action);
+      await saveMultimodalOperationIndex(tx, tenantId, "legacy", { operationId: stored.operationId, actorId: stored.actorId,
+        fingerprint: stored.fingerprint, enterpriseId: stored.enterpriseId, enterprise });
       await tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
         VALUES (${tenantId},${stored.operationId},${stored.actorId},${stored.fingerprint},${enterprise.id},${JSON.stringify(enterprise)})`;
       await tx.$executeRaw`INSERT INTO multimodal_prepaid_receipts

@@ -7,6 +7,7 @@ import type { MultimodalSqlTransaction } from "../mysql";
 import { CommunicationEvent, CommunicationReceipt, MessageSubscription, SupportCase, SupportEntry, type CommunicationAudience, type MessageQuery, type SupportQuery } from "./contracts";
 import type { CommunicationRepository, InboxRecord, StoredCommunicationReceipt } from "./ports";
 import { communicationEventIdentity } from "./events";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 export interface CommunicationOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; communicationResult: unknown }
 export function decodeCommunicationReceipt(tenantId: string, operationId: string, row: CommunicationOperationRow): StoredCommunicationReceipt | undefined {
   if (row.communicationResult === null) return;
@@ -134,7 +135,11 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<CommunicationOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,communications_result AS communicationResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (!rows.length) {
+      if (await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId)) return { status: "other" } as const;
+      return { status: "absent" } as const;
+    }
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeCommunicationReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
@@ -143,6 +148,8 @@ export class MysqlCommunicationRepository implements CommunicationRepository {
     const enterprise = value.enterpriseId ? await this.original.enterprise(value.enterpriseId) : null;
     decodeCommunicationReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.enterpriseId, result: enterprise, communicationResult: receipt });
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "操作号已用于其他办理");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
+      actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: value.enterpriseId ? EnterpriseSchema.parse(enterprise) : null });
     await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,communications_result)
       VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null},${JSON.stringify(receipt)})`;
     await this.original.audit(value);

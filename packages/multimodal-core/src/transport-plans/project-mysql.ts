@@ -1,9 +1,10 @@
-/** 项目对象仍存原plan_records/versions，原plans_result只增加闭合投影；不建立第二本操作或货物账。 */
+/** 项目对象仍存原plan_records/versions；原plans_result与全域操作号索引同事务，不建立第二本货物账。 */
 import { createHash } from "node:crypto";
 import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
+import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import type { PlansOperationRow } from "./mysql";
 import { ProjectPlanRecordSchema, ProjectPlansReceiptSchema, type ProjectPlanRecord, type ProjectPlanRecordKind, type ProjectPlanRecordOf } from "./project-contracts";
 import type { ProjectPlansRepository, StoredProjectPlansReceipt } from "./project-ports";
@@ -73,7 +74,8 @@ export class MysqlProjectPlansRepository implements ProjectPlansRepository {
   async operation(operationId: string) {
     const rows = await this.tx.$queryRaw<PlansOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,plans_result AS plansResult
       FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
-    if (!rows.length) return { status: "absent" } as const;
+    if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeProjectPlansReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
   async saveReceipt(value: StoredProjectPlansReceipt) {
@@ -86,6 +88,8 @@ export class MysqlProjectPlansRepository implements ProjectPlansRepository {
       if (!record || record.projectId !== receipt.projectId || record.revision !== reference.revision || record.state !== reference.state) throw new Error("项目收据缺少本事务准确结果");
     }
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用");
+    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
+      enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try { await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,plans_result)
       VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${JSON.stringify(enterprise)},${JSON.stringify(receipt)})`; }
     catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用"); throw error; }

@@ -7,7 +7,9 @@ import { NewsSubscription, NotificationDraft, NotificationVersionQuery, Publishi
   type ReportDeliveryQuery, type NotificationQuery, type NotificationRecipient, type NotificationSourceSnapshot } from "./contracts";
 import type { PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, StoredPublishingReceipt } from "./ports";
 import { registerPublishingApprovedCall } from "./approved-call";
+import { assertLegacyMultimodalOperation } from "../../operation-index";
 type Row = { id: string; revision: number | bigint; body: unknown };
+type LegacyOperation = Parameters<typeof assertLegacyMultimodalOperation>[3];
 const natives = new WeakMap<PublishingRepository, MultimodalSqlTransaction>();
 function assertNotification(value: NotificationDraft) {
   for (const review of [value.prepared, value.review, value.publication?.review]) if (review) {
@@ -113,7 +115,8 @@ export class MysqlPublishingRepository implements PublishingRepository {
     await this.tx.$executeRaw`INSERT INTO multimodal_notification_versions (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},${JSON.stringify(value)})`;
   }
   async notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT v.id,v.revision,v.body FROM multimodal_notification_versions v
+    const rows = await this.tx.$queryRaw<Array<Row & LegacyOperation & { operationId: string }>>`SELECT v.id,v.revision,v.body,
+      o.operation_id AS operationId,o.actor_id AS actorId,o.fingerprint,o.enterprise_id AS enterpriseId,o.result FROM multimodal_notification_versions v
       JOIN multimodal_operations o ON o.tenant_id=v.tenant_id AND o.operation_id=JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.operationId'))
       WHERE v.tenant_id=${this.tenantId}
       AND JSON_UNQUOTE(JSON_EXTRACT(o.communications_result,'$.communications.action'))='notification.sent'
@@ -125,6 +128,7 @@ export class MysqlPublishingRepository implements PublishingRepository {
       AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.publication.review.preview.templateId'))=${templateId} LIMIT 1001`;
     const keys = new Set(recipients.map(row => JSON.stringify([row.userId, row.audience]))), fingerprint = requestFingerprint(source);
     for (const row of bounded(rows)) {
+      await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.operationId, row);
       const publication = this.notificationRow(row).publication;
       if (publication && requestFingerprint(publication.review.source) === fingerprint
         && publication.review.recipients.some(recipient => keys.has(JSON.stringify([recipient.userId, recipient.audience])))) return publication.operationId;
@@ -154,17 +158,20 @@ export class MysqlPublishingRepository implements PublishingRepository {
   }
   async reportPeriodOperation(subscriptionId: string, from: string, until: string) {
     // 原租户写锁串行围栏下查询唯一操作账，不增加第二份报告发送/操作台账。
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT operation_id AS id FROM multimodal_operations WHERE tenant_id=${this.tenantId}
+    const rows = await this.tx.$queryRaw<Array<{ id: string } & LegacyOperation>>`SELECT operation_id AS id,actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result
+      FROM multimodal_operations WHERE tenant_id=${this.tenantId}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.action'))='report.generated'
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.id'))=${subscriptionId}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.from'))=${from}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.until'))=${until} LIMIT 2`;
-    if (rows.length > 1) throw new Error("同一订阅周期存在重复原结果"); return rows[0]?.id;
+    if (rows.length > 1) throw new Error("同一订阅周期存在重复原结果");
+    if (rows[0]) await assertLegacyMultimodalOperation(this.tx, this.tenantId, rows[0].id, rows[0]);
+    return rows[0]?.id;
   }
   async reportDeliveryOperations(subscriptionId: string, userId: string, audience: "operator" | "client", input: ReportDeliveryQuery) {
     const query = parseReportDeliveryQuery(input);
     // 先读有界候选，再按每份原报告的当前字段权限分页；SQL计数不能冒充当前可读报告数量。
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT operation_id AS id FROM multimodal_operations
+    const rows = await this.tx.$queryRaw<Array<{ id: string } & LegacyOperation>>(sql`SELECT operation_id AS id,actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result FROM multimodal_operations
       WHERE tenant_id=${this.tenantId} AND actor_id=${userId}
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.action'))='report.generated'
       AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.id'))=${subscriptionId}
@@ -172,7 +179,9 @@ export class MysqlPublishingRepository implements PublishingRepository {
       ${query.from ? sql`AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.cutoff'))>=${new Date(query.from).toISOString()}` : empty}
       ${query.until ? sql`AND JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.cutoff'))<=${new Date(query.until).toISOString()}` : empty}
       ORDER BY JSON_UNQUOTE(JSON_EXTRACT(communications_result,'$.communications.report.query.cutoff')) DESC,operation_id DESC LIMIT 1001`);
-    return bounded(rows).map(row => row.id);
+    const candidates = bounded(rows);
+    for (const row of candidates) await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.id, row);
+    return candidates.map(row => row.id);
   }
   async newsSubscription(userId: string, audience: "operator" | "client") {
     const rows = await this.tx.$queryRaw<Array<{ revision: bigint | number; body: unknown }>>`SELECT revision,body FROM multimodal_message_subscriptions
