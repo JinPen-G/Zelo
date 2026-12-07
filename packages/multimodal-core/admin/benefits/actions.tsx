@@ -13,10 +13,21 @@ export const actionPermission = (kind: BenefitsAction["kind"]) => kind === "rule
 function BeneficiarySelect({ enterpriseId, customerId, value, onChange, disabled }: { enterpriseId: string; customerId?: string; value?: string | null; onChange?: (value: string | null) => void; disabled: boolean }) {
   const { request, queryKey } = useCoreRequest(), { can } = useBenefitsNavigation(), allowed = can("customer-members:read");
   const query = useQuery({ queryKey: [...queryKey, "benefits-customer-member", enterpriseId, customerId], enabled: Boolean(customerId) && allowed,
-    queryFn: async ({ signal }) => z.array(CustomerMemberSchema).parse(await request(`/enterprises/${enterpriseId}/parties/${customerId}/members`, { signal })) });
-  return <><Select value={value ?? undefined} onChange={next => onChange?.(next ?? null)} allowClear disabled={disabled || !customerId || !allowed || Boolean(query.error)}
-    options={query.data?.filter(member => member.active).map(member => ({ value: member.userId, label: member.userId }))} />
-    {customerId && allowed && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}</>;
+    queryFn: async ({ signal }) => {
+      const members = z.array(CustomerMemberSchema).parse(await request(`/enterprises/${enterpriseId}/parties/${customerId}/members`, { signal }));
+      if (members.some(member => member.enterpriseId !== enterpriseId || member.partyId !== customerId))
+        throw new Error("成员资料与当前企业客户不一致，请重新读取");
+      return members;
+    } });
+  const ready = Boolean(customerId) && allowed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
+  const choices = (ready ? query.data!.filter(member => member.active) : []).map(member => ({ value: member.userId, label: member.userId, disabled: false }));
+  if (value && !choices.some(option => option.value === value)) choices.push({ value, label: `已保存成员 · ${value}`, disabled: true });
+  return <><Select value={value ?? undefined} allowClear disabled={disabled || !ready} options={choices}
+    onChange={next => { if (!disabled && ready && (next == null || choices.some(option => option.value === next && !option.disabled))) onChange?.(next ?? null); }} />
+    {customerId && allowed && <QueryState loading={query.fetchStatus !== "paused" && (query.isPending || query.isFetching || query.isPlaceholderData)} error={query.error}
+      transitionKey={JSON.stringify([queryKey, enterpriseId, customerId, query.fetchStatus, query.isPlaceholderData])} onRetry={() => query.refetch({ throwOnError: true })}>
+      {query.fetchStatus === "paused" ? <Alert type="warning" title="客户成员查询已暂停" description="连接恢复后重新读取，再指定当前客户成员。" /> : null}
+    </QueryState>}</>;
 }
 type Values = { ruleId: string; customerId: string; recipientId: string | null; suggestionId: string; rewardKind: "coupon" | "points"; decision: "publish" | "retire" | "delete"; evidence: string };
 export function BenefitsActionDialog({ enterpriseId, action, operation, onClosed }: { enterpriseId: string; action: BenefitsAction; operation: ReturnType<typeof useEnterpriseOperation>; onClosed: () => void }) {

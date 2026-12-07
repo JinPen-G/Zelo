@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Button, DatePicker, FormSection } from "@rental-os/platform-admin/ui";
 import { EnterpriseSchema } from "@rental-os/multimodal-core/contracts";
 import { ChargeDefinitionFields, ChargeDefinitionSchema, PricingRuleFields, PricingRuleSchema, SaveChargeDefinition, SavePricingRule,
@@ -11,22 +11,43 @@ import { MULTIMODAL_BILLING_HTTP as HTTP } from "../../src/billing/http";
 import { BillingReceiptSchema } from "../../src/billing/receipts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { scopeLabels } from "../directory-shared";
-import { at, billingPath, categoryLabels, destination, directionLabels, kindLabels, options, permit, roundingLabels, treatmentLabels, unitLabels, useBillingNavigation, type BillingKind } from "./shared";
+import { at, billingPath, categoryLabels, destination, directionLabels, kindLabels, options, permit, roundingLabels, stateLabels, treatmentLabels, unitLabels, useBillingNavigation, type BillingKind } from "./shared";
 
 type Values = Record<string, unknown>;
 type RecordValue = ChargeDefinition | TaxProfile | PricingRule;
 export const billingRecordSchema = { charges: ChargeDefinitionSchema, taxes: TaxProfileSchema, rules: PricingRuleSchema };
-export function BillingLookup({ enterpriseId, kind, value, onChange, disabled }: { enterpriseId: string; kind: "charges" | "taxes";
-  value?: string; onChange?: (value: string) => void; disabled?: boolean }) {
-  const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState("");
-  const query = useQuery({ queryKey: [...queryKey, "billing-lookup", enterpriseId, kind, search],
+type BillingLookupProps = { enterpriseId: string; kind: "charges" | "taxes";
+  value?: string; onChange?: (value: string) => void; disabled?: boolean };
+export function BillingLookup(props: BillingLookupProps) {
+  const { queryKey } = useCoreRequest();
+  return <BillingLookupOptions key={JSON.stringify([queryKey, props.enterpriseId, props.kind])} {...props} />;
+}
+function BillingLookupOptions({ enterpriseId, kind, value, onChange, disabled }: BillingLookupProps) {
+  const { request, queryKey } = useCoreRequest(), { can } = useBillingNavigation(), session = useCoreSession();
+  const [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
+  const allowed = Boolean(session.data?.tenantId) && can("billing:read");
+  const query = useQuery({ queryKey: [...queryKey, "billing-lookup", enterpriseId, kind, search, offset], enabled: allowed,
     queryFn: async ({ signal }) => {
-      const result = await request(billingPath(enterpriseId, kind), { params: { search, offset: 0, limit: 20 }, signal });
-      return kind === "charges" ? HTTP.billingCharges.response.parse(result) : HTTP.billingTaxes.response.parse(result);
+      const result = await request(billingPath(enterpriseId, kind), { params: { search, offset, limit: 20 }, signal });
+      const page = kind === "charges" ? HTTP.billingCharges.response.parse(result) : HTTP.billingTaxes.response.parse(result);
+      if (page.rows.some(row => row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId || row.state === "deleted"))
+        throw new Error("计费资料与当前企业范围不一致，请重新读取");
+      return page;
     } });
-  return <><Select value={value} onChange={onChange} disabled={disabled || Boolean(query.error)} showSearch filterOption={false} onSearch={setSearch}
-    loading={query.isFetching} options={query.data?.rows.map(row => ({ value: row.id, label: `${row.name} · ${row.code}${"version" in row ? ` · v${row.version}` : ""}` }))} />
-    <QueryState loading={false} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
+  const ready = allowed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
+  const choices = (ready ? query.data.rows : []).map(row => ({ value: row.id,
+    label: `${row.name} · ${row.code}${"version" in row ? ` · v${row.version}` : ""} · ${stateLabels[row.state]}`, disabled: false }));
+  if (value && !choices.some(option => option.value === value)) choices.push({ value, label: `已保存关联 · ${value}`, disabled: true });
+  return <><Select value={value} disabled={disabled || !ready} showSearch filterOption={false}
+    onChange={(next: string) => { if (!disabled && ready && query.data.rows.some(row => row.id === next)) onChange?.(next); }}
+    onSearch={next => { setSearch(next); setOffset(0); }} loading={query.isFetching} options={choices}
+    placeholder={allowed ? "按名称或编码搜索" : "当前账号缺少计费读取权限"} />
+    <Button disabled={disabled || !ready || offset === 0} onClick={() => setOffset(offset - 20)}>上一页</Button>
+    <Button disabled={disabled || !ready || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button>
+    {allowed && <QueryState loading={query.fetchStatus !== "paused" && (query.isPending || query.isFetching || query.isPlaceholderData)} error={query.error}
+      transitionKey={JSON.stringify([queryKey, enterpriseId, kind, search, offset, query.fetchStatus, query.isPlaceholderData])} onRetry={() => query.refetch({ throwOnError: true })}>
+      {query.fetchStatus === "paused" ? <Alert type="warning" title="计费资料查询已暂停" description="连接恢复后重新读取，再选择当前资料。" /> : null}
+    </QueryState>}</>;
 }
 export function BillingEditorPage({ kind }: { kind: BillingKind }) {
   const { params, can } = useBillingNavigation(), { enterpriseId, recordId } = params;
