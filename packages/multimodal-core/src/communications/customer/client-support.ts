@@ -1,7 +1,7 @@
 /** 客户咨询、投诉、建议与原共享历史；奖励只导航原读取页，不执行内部回复、指派、发奖或代客户经营。 */
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientPageRequest, type ClientRoute, type ClientScope, type ClientLifetime } from "@rental-os/platform-client-contracts";
-import type { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
+import type { suggestionRewardDestination } from "../../benefits/client";
 import { CustomerCreateSupport, CustomerSubject, CustomerSubjectPage, CustomerSupportDetail, CustomerSupportPage, CustomerSupportQuery,
   CustomerSupportResponse, CustomerSupportSubject } from "./contracts";
 import { CUSTOMER_COMMUNICATION_ROUTES as routes, current, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";

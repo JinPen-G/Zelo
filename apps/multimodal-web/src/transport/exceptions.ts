@@ -7,6 +7,7 @@ export interface MultimodalExceptionsClientPort {
   prepareReport: ClientAction["prepare"]; prepareAuthority: ClientAction["prepare"]; prepareRevoke: ClientAction["prepare"];
   prepareConfirm: ClientAction["prepare"]; prepareAccept: ClientAction["prepare"]; prepareReject: ClientAction["prepare"]; readReceipt: ClientAction["readReceipt"];
   originReturn: ClientRoute["load"]; prepareOriginReturn: ClientAction["prepare"];
+  reverseReturn: ClientRoute["load"]; prepareReverseReturn: ClientAction["prepare"];
   proxyVerify: ClientRoute["load"]; prepareProxyVerify: ClientAction["prepare"]; prepareProxyDispute: ClientAction["prepare"];
   changeDraft: ClientRoute["load"]; changeSubmit: ClientRoute["load"]; changeWithdraw: ClientRoute["load"];
   changeAgreement: ClientRoute["load"]; prepareChangeAgreementAccept: ClientAction["prepare"]; prepareChangeAgreementReject: ClientAction["prepare"];
@@ -154,6 +155,19 @@ export function exceptionsClientRoutes(port: MultimodalExceptionsClientPort): Cl
         field("receivedBy", "本人实际收货姓名", "Actual recipient name"),
         field("identityEvidence", "本人收回身份依据", "Recipient identity evidence", true, true), evidence
       ], port.prepareOriginReturn, port)
+    ]),
+    route("transport-reverse-return-confirm", text("核实最终接收人已收回货物", "Confirm the final receiver has received returned cargo"), port.reverseReturn, false, [
+      action("transport-reverse-return-confirm", "confirm-reverse-return", text("确认本批已实际收回", "Confirm actual return receipt"), [
+        field("returnLines", "逐行填写：序号｜实际收回量｜实测净重｜实测体积｜货况依据。每行一条；未测净重或体积填-。", "One line each: number | actual returned quantity | measured net weight | volume m3 | cargo evidence. Use - for unmeasured dimensions.", true, true, 18000),
+        field("weightUnit", "计量重量单位（kg／tonne）", "Weight unit: kg / tonne"),
+        field("measuredAt", "实际计量时间（含时区）", "Measurement time with timezone"),
+        field("measurementSource", "计量来源", "Measurement source", true, false, 160),
+        field("measurementReference", "原计量凭证号", "Original measurement reference", true, false, 160),
+        field("measurementEvidence", "本批计量凭证", "Measurement evidence", true, true),
+        field("occurredAt", "实际收回时间（含时区）", "Actual receipt time with timezone"),
+        field("receivedBy", "上方指定接收人的实际姓名", "Actual designated recipient name"),
+        field("identityEvidence", "货主核实接收人的身份依据", "Customer verification of receiver identity", true, true), evidence
+      ], port.prepareReverseReturn, port)
     ]),
     route("transport-disposition-decide", text("确认数量处置", "Decide on cargo disposition"), port.decide, false, [
       action("transport-disposition-decide", "accept-transport-disposition", text("同意此版本处置，待企业实际办理", "Accept this disposition for enterprise execution"), [evidence], port.prepareAccept, port),

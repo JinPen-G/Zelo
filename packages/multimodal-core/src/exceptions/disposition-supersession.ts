@@ -17,7 +17,8 @@ function sameScope(previous: Disposition, next: Pick<Disposition, "incidentId" |
 }
 function unexecuted(previous: Disposition) {
   if (previous.state !== "accepted" || previous.customerDecision?.decision !== "accept" || previous.movementId || previous.occurredAt
-    || previous.targetPositionIds.length || previous.executionEvidence || previous.counterpartyReceipt || previous.withdrawal || previous.supersededBy)
+    || previous.targetPositionIds.length || previous.executionEvidence || previous.counterpartyReceipt || previous.reverseReturnHandover
+    || previous.reverseReturnConfirmation || previous.withdrawal || previous.supersededBy)
     planConflict("仅原客户已接受、尚无实际处置结果且未被接续的方案可准备替换");
 }
 export async function dispositionReplacementIn(workflow: ExceptionsWorkflow, context: ExceptionsContext, order: Order,

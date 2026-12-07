@@ -68,6 +68,8 @@ function WaybillDetail() {
     if (record.value.enterpriseId === enterpriseId) actions.push({ id: "order", kind: "navigate", label: "原主合同", permissions: permit("orders:read"), to: destination("orders-detail", { enterpriseId, kind: "order", recordId: record.value.orderId }) },
       { id: "plan", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"), to: record.value.projectExecution
         ? destination("transport-project-plans", { enterpriseId, projectId: record.value.projectExecution.projectId }) : destination("transport-plans-order", { enterpriseId, orderId: record.value.orderId }) });
+    if (operator && record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "reverse-return-handover", kind: "navigate", label: "最终退回交出",
+      permissions: permit("exceptions:read"), to: destination("exceptions-reverse-return-handover", { enterpriseId, waybillId: recordId }) });
     if (record.value.commissionId) actions.push({ id: "commission", kind: "navigate", label: "原分段委托", permissions: permit("plans:read"), to: destination(record.value.enterpriseId === enterpriseId ? "transport-plans-detail" : "transport-plans-received", { enterpriseId, kind: "commission", recordId: record.value.commissionId }) });
     if (operator && record.value.tripId) actions.push({ id: "trip", kind: "navigate", label: "本趟发到办理", to: destination("waybills-detail", { enterpriseId, kind: "trip", recordId: record.value.tripId }) });
   }

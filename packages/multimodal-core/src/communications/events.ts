@@ -70,6 +70,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   disposition_proposed: { topic: "delivery", title: "原异常处置提案待客户确认", kind: "exception_disposition" },
   disposition_withdrawn: { topic: "delivery", title: "原未确认处置提案已撤回", kind: "exception_disposition" },
   disposition_decided: { topic: "delivery", title: "原异常处置提案已由客户答复", kind: "exception_disposition" },
+  reverse_return_handed_over: { topic: "delivery", title: "本批退回货物已交出，待原货主实收确认", kind: "exception_disposition" },
   disposition_executed: { topic: "delivery", title: "原异常处置实际结果已登记", kind: "exception_disposition" },
   change_submitted: { topic: "orders", title: "原运输变更申请已提交", kind: "exception_change_request" },
   change_withdrawn: { topic: "orders", title: "原已提交运输变更申请已撤回", kind: "exception_change_request" },

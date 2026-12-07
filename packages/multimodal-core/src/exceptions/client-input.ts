@@ -11,7 +11,7 @@ export const ExceptionClientBasis = z.object({ id: Id, orderId: Id, revision: z.
   lines: DeliveryPreparationSchema.shape.lines.optional(), impactHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), insurance: InsuranceOptionsSchema.optional(), insuranceScope: z.enum(["contract", "project"]).optional(),
   claimPreparation: ClaimPreparationSchema.optional(), incidentDraft: IncidentDraftSchema.optional(), incidentSource: IncidentDraftSource.optional(),
   incidentPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), proxyPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  originReturn: z.literal(true).optional(),
+  originReturn: z.literal(true).optional(), reverseReturn: z.literal(true).optional(),
   agreementHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   proxyAuthorities: z.array(z.object({ id: Id, revision: z.number().int().min(1) }).strict()).optional() }).strict();
 export type ExceptionClientBasis = z.infer<typeof ExceptionClientBasis>;
@@ -50,7 +50,7 @@ export function clientActualLines(basis: ExceptionClientBasis, fields: Readonly<
 
 /** 客户显式填写实际收回量；不把方案量或原计量默认当成本次实收。 */
 export function clientOriginReturnLines(basis: ExceptionClientBasis, fields: Readonly<Record<string, string>>) {
-  if (!basis.originReturn || !basis.lines) throw new ClientError("unavailable");
+  if ((!basis.originReturn && !basis.reverseReturn) || !basis.lines) throw new ClientError("unavailable");
   const rows = (fields.returnLines ?? "").trim().split(/\r?\n/).filter(line => line.trim()).map(line => line.split(/[|｜]/).map(value => value.trim()));
   const indexed = new Map<number, string[]>();
   for (const row of rows) {

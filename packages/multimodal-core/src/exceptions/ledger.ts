@@ -5,6 +5,7 @@ import type { CargoMovement } from "../transport-plans/contracts";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict, positive, positionAvailability, quantity, validateMeasurement } from "../transport-plans/rules";
 import type { Delivery, DeliveryActualLine, Disposition, Incident } from "./contracts";
+import type { ConfirmReverseReturn } from "./reverse-return-contracts";
 import type { ConfirmOriginReturn } from "./origin-return-contracts";
 import type { ExceptionsContext } from "./ports";
 import { ExceptionCargoScope, type ExceptionCargoRecord, type ExceptionMovement, type ExceptionPosition } from "./cargo-scope";
@@ -111,6 +112,12 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
   async confirmOriginReturnIn(context: ExceptionsContext, order: Order, incident: Incident, disposition: Disposition, command: ConfirmOriginReturn) {
     if (disposition.kind !== "origin_return" || new Set(command.lines.map(line => line.positionId)).size !== command.lines.length
       || command.lines.length !== disposition.lines.length) return planConflict("须逐行确认本批准确原退还量与真实计量");
+    return this.confirmMeasuredReturnIn(context, order, incident, disposition, command);
+  }
+  /** 实收计量共用原主辅单位规则；最终退回和起点退还各自由本域先核原来源。 */
+  async confirmMeasuredReturnIn(context: ExceptionsContext, order: Order, incident: Incident, disposition: Disposition, command: ConfirmOriginReturn | ConfirmReverseReturn) {
+    if (!["origin_return", "confirmed_return"].includes(disposition.kind) || new Set(command.lines.map(line => line.positionId)).size !== command.lines.length
+      || command.lines.length !== disposition.lines.length) return planConflict("须逐行确认本批准确原退回量与真实计量");
     const facts = await this.facts(context, order);
     for (const line of disposition.lines) {
       const actual = command.lines.find(value => value.positionId === line.positionId), position = facts.positions.find(value => value.id === line.positionId);

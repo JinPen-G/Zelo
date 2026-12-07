@@ -87,7 +87,7 @@ function Detail() {
     if (record?.kind === "authority" && record.value.state === "active") available.revoke = "撤销收货授权";
     if (record?.kind === "incident" && record.value.state === "open") Object.assign(available, { propose: "提出数量处置待客户确认", resolve: "核实办结异常" });
     if (record?.kind === "disposition" && record.value.state === "proposed") available.dispositionWithdraw = "撤回未确认处置提案";
-    if (record?.kind === "disposition" && record.value.state === "accepted" && record.value.kind !== "origin_return") available.execute = "登记实际处置";
+    if (record?.kind === "disposition" && record.value.state === "accepted" && !["origin_return", "confirmed_return"].includes(record.value.kind)) available.execute = "登记实际处置";
   }
   const permission = ["cancel", "proxyRecord", "changeSubmit", "changeWithdraw", "changeRefresh", "policyEdit", "policyWithdraw", "claimSubmit", "claimRecovery", "claimWithdraw", "emergencyRecord", "emergencyPlanEdit"].includes(action ?? "") ? "exceptions:manage" : "exceptions:confirm", source = action === "proxyRecord" ? preparation : action === "propose" ? ledger : action === "execute" ? disposition : null;
   const unavailable = !value || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt)

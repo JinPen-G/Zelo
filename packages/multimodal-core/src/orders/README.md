@@ -1,5 +1,7 @@
 # 询价、报价和合同
 
+[客户适配](client.ts)的每次prepare只允许派发一次写请求；首次发出后，无论响应丢失或再次点击，execute保持原reference并只调用本人原号读取。结果未找到继续unknown，不能换号重发；页面寿命和当前本人身份仍在每次调用前后核对。
+
 原成团失败解除在保存根收据后、同一Native提交前处理原已消费权益：仅`unstarted_no_custody`调用`benefits.returnForCancellation(store, access, enterpriseId, reservationId, operationId)`。原解除操作号作为取消来源，结果须回链同一租户、企业、订单和占用；参加者缺失、来源不符或返还失败均回滚原解除、重订份额、运输取消、索引及权益。普通同号恢复只读原结果，不再次返还。
 
 [原工作流](context.ts)的提交前参加者只在新办理且根收据已保存后调用，便于[真实权益来源](../benefits/trunk-failure-source.ts)复核原取消；不新开事务或独立操作账。`OrdersDependencies.benefits`显式声明可选`returnForCancellation`，有实际消费记录时缺此方法即拒绝。已首接退回且仍有已消费权益的合同，当前取消来源未接，整笔解除保持拒绝；不能冒用完全未履行来源返还。实际退款仍是独立原路待核义务。

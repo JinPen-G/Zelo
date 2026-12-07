@@ -18,6 +18,7 @@ import { ChangeAgreementPage } from "./change-agreement";
 import { ChangeContractPage } from "./change-contract";
 import { ChangeCommissionsPage } from "./change-commissions";
 import { DispositionReplacementPage } from "./disposition-replacement";
+import { ReverseReturnHandoverPage, ReverseReturnHandoverDetailPage } from "./reverse-return-handover";
 import { ReverseReturnPage } from "./reverse-return";
 import { ReverseReceivingPage, ReverseReceivingWaybillPage, ReverseTransferEditorPage } from "./reverse-receiving";
 import { ReverseStationTaskPage } from "./reverse-station-task";
@@ -95,6 +96,8 @@ export function exceptionsPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "exceptions-incident-draft-edit", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/drafts/:recordId/edit", title: "编辑异常草稿", parent: "exceptions", permissions: permit("exceptions:manage"), component: IncidentDraftEditorPage },
     { id: "exceptions-detail", path: "/exceptions/enterprises/:enterpriseId/records/:kind/:recordId", title: "签收与异常办理", parent: "exceptions", permissions: permit("exceptions:read"), component: ExceptionDetailPage },
     { id: "exceptions-disposition-replacement", path: "/exceptions/enterprises/:enterpriseId/dispositions/:recordId/replacement", title: "重新协商同批处置", parent: "exceptions", permissions: permit("exceptions:confirm"), component: DispositionReplacementPage },
+    { id: "exceptions-reverse-return-handover-detail", path: "/exceptions/enterprises/:enterpriseId/reverse-return-waybills/:waybillId/records/:recordId", title: "核对实际交出", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseReturnHandoverDetailPage },
+    { id: "exceptions-reverse-return-handover", path: "/exceptions/enterprises/:enterpriseId/reverse-return-waybills/:waybillId", title: "最终退回交出", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseReturnHandoverPage },
     { id: "exceptions-reverse-return", path: "/exceptions/enterprises/:enterpriseId/reverse-returns/:pickupId", title: "准备最终退回", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ReverseReturnPage },
     { id: "exceptions-reverse-commission-receiving", path: "/exceptions/enterprises/:enterpriseId/reverse-plans/:planId/flows/:flowId/commissions/:receiverCommissionId/receiving", title: "逆向受托中转接收", parent: "exceptions", permissions: permit("handovers:read"), component: ReverseReceivingPage },
     { id: "exceptions-reverse-commission-receiving-waybill", path: "/exceptions/enterprises/:enterpriseId/reverse-plans/:planId/flows/:flowId/commissions/:receiverCommissionId/waybills/:waybillId", title: "逆向受托存储与交接", parent: "exceptions", permissions: permit("handovers:read"), component: ReverseReceivingWaybillPage },

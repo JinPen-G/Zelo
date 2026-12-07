@@ -8,7 +8,7 @@ export const CommunicationAudience = z.enum(["operator", "client"]);
 export const MessageTopic = z.enum(["quotation", "orders", "departure", "arrival", "handover", "delay", "delivery", "payment_due", "invoice", "support", "news"]);
 /** MM09只登记原生产者已有事件；独立对象名避免将最终签收误当原服务回执delivery。 */
 export const ExceptionCommunicationEventType = z.enum(["delivery_offered", "delivery_proxy_recorded", "delivery_proxy_disputed", "delivery_confirmed", "delivery_cancelled",
-  "incident_reported", "incident_resolved", "disposition_proposed", "disposition_withdrawn", "disposition_decided", "disposition_executed",
+  "incident_reported", "incident_resolved", "disposition_proposed", "disposition_withdrawn", "disposition_decided", "reverse_return_handed_over", "disposition_executed",
   "change_submitted", "change_withdrawn", "change_responded", "change_agreement_offered", "change_agreement_decided", "change_contract_applied", "change_commissions_applied",
   "policy_documented", "policy_cancelled", "claim_submitted", "claim_offered", "claim_decided", "claim_closed", "emergency_recorded", "emergency_decided", "emergency_closed"]) satisfies z.ZodType<ExceptionEvent["type"]>;
 export type ExceptionCommunicationEventType = z.infer<typeof ExceptionCommunicationEventType>;

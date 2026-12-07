@@ -1,5 +1,7 @@
 # 运输执行接点
 
+[订舱客户适配](client-bookings.ts)的每次prepare只派发一次申请／决定／取消请求；后续execute沿原reference只读booking-operations结果。失应答保持unknown，不能再次POST或换申请号；本人权限与页面寿命继续沿原客户边界。
+
 ## 关联短驳的原条件解除参加者
 
 [trunk-failure-release.ts](trunk-failure-release.ts)提供`createTrunkFailureReleaseParticipant(getWaybills,getPlans,scope)`，交原`orders.dependencies.trunkFailures`同Native消费。[bookings.ts](bookings.ts)的`failureForConditionIn`只向有本合同当前权限的企业返回关联失败最小投影；不开放干线联系人、外部原件或报价。原申请须覆盖该干线整份同单位货量，不累加重试、不换算箱／TEU；仍有其他干线合同、未决订舱或无法归属的同区间申请时拒绝解除。原拒绝／外部结果与关联合同请求沿相同项目锁串行核对。

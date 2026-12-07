@@ -80,13 +80,13 @@ function ReturnEditor() {
     confirmation: editor.dirty ? "放弃本次尚未提交的退回量和依据，重新选择原实到运单。" : undefined,
     execute: async () => { form.resetFields(); editor.markClean(); setSelected(undefined); } },
     { id: "save", kind: "command", label: "提交退回提案", permissions: permit("exceptions:confirm"), disabled, pending: editor.busy, emphasis: "primary",
-      confirmation: "本次只提出实际退回方案。原客户确认后，再按最终接收人的实际签署登记退回量。",
+      confirmation: "本次只提出实际退回方案。原客户接受后，实际保管企业记录交出，再由货主核实最终接收人已收回货物。",
       execute: () => form.validateFields().then(editor.submit) });
   else actions.push({ id: "refresh", kind: "command", label: "重读实到运单", intent: "refresh", disabled: blocked || editor.dirty,
     execute: () => query.refetch({ throwOnError: true }) });
   return <Form form={form} layout="vertical" disabled={disabled} onValuesChange={editor.formProps.onValuesChange} onFinish={editor.formProps.onFinish}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title="准备最终退回" summary="客户确认方案后，再据实登记最终接收人的签署。" actions={actions}>
+    <CorePage<Values> title="准备最终退回" summary="货主接受方案、保管企业交出、货主实收确认分别办理。" actions={actions}>
       <ExceptionsFeedback operation={operation} error={editor.error} />
       {!can("exceptions:read") && <Alert type="info" title="需要原异常读取权限" />}
       {!selected && !operation.unknown && !operation.receipt && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>

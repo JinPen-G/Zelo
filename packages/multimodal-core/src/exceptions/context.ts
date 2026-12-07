@@ -11,6 +11,7 @@ import { ExceptionsReceiptSchema, type ExceptionPermission, type ExceptionRecord
 import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
 import { assertContractAdjustmentResultIn } from "./change-contract-execution";
 import { assertChangeCommissionCancellationIn } from "./change-commission-results";
+import { assertReverseReturnReceiptIn } from "./reverse-return-receipts";
 import { assertOriginReturnReceiptIn } from "./origin-return-receipts";
 import { assertDispositionDecisionReceiptIn } from "./disposition-supersession";
 
@@ -135,6 +136,14 @@ export class ExceptionsWorkflow {
   }
   async assertReceipt(context: ExceptionsContext, receipt: ExceptionsReceipt) {
     await this.assertReceiptFactsIn(context, receipt);
+    if (receipt.action === "handover_reverse_return") {
+      if (!receipt.actorEnterpriseId) exceptionDenied("原交出缺少实际保管企业");
+      await this.enterprise(context, receipt.actorEnterpriseId!, "exceptions:read");
+      const saved = await context.store.exceptions.version("disposition", receipt.records[0].id, receipt.records[0].revision);
+      const scope = saved?.reverseWaybillId ? await this.waybill(context, saved.reverseWaybillId) : null;
+      if (!scope?.reverse || scope.waybill.operatorEnterpriseId !== receipt.actorEnterpriseId) exceptionDenied("原交出不属于当前企业的准确逆向运单");
+      return;
+    }
     for (const reference of receipt.records) {
       const current = await this.get(context, reference.kind, reference.id);
       await this.assertReadIn(context, { kind: reference.kind, value: current } as ExceptionRecord, receipt.actorEnterpriseId ?? receipt.enterpriseId);
@@ -148,6 +157,7 @@ export class ExceptionsWorkflow {
     if (order.enterpriseId !== receipt.enterpriseId || order.customerUserId !== receipt.requesterUserId) exceptionDenied("原收据与合同主体不符");
     await assertDispositionDecisionReceiptIn(context, receipt);
     await assertOriginReturnReceiptIn(context, receipt);
+    await assertReverseReturnReceiptIn(context, receipt);
     if (receipt.action === "apply_change_contract") {
       const result = receipt.contractAdjustment;
       if (!result || result.orderId !== order.id || receipt.records.length !== 1 || receipt.records[0].kind !== "change_request"
@@ -170,10 +180,10 @@ export class ExceptionsWorkflow {
         exceptionDenied("原操作缺少相符的历史业务版本");
       if (["claim", "emergency"].includes(reference.kind) && (!receipt.incidentId || !("incidentId" in saved) || saved.incidentId !== receipt.incidentId)) exceptionDenied("原办理收据与异常来源不符");
       if ("resultWaybill" in saved && saved.resultWaybill) {
-        if (reference.kind !== "disposition" || receipt.action !== "execute_disposition" || saved.kind !== "confirmed_return" || saved.state !== "executed"
+        if (reference.kind !== "disposition" || !["execute_disposition", "confirm_reverse_return"].includes(receipt.action) || saved.kind !== "confirmed_return" || saved.state !== "executed"
           || !saved.reverseWaybillId || saved.resultWaybill.id !== saved.reverseWaybillId) exceptionDenied("原退回运单结果不属于本次实际处置");
         const bill = await context.store.waybills.version("waybill", saved.resultWaybill.id, saved.resultWaybill.revision);
-        if (!bill || !bill.reverseExecution || bill.orderId !== order.id || bill.enterpriseId !== order.enterpriseId || bill.operatorEnterpriseId !== receipt.actorEnterpriseId
+        if (!bill || !bill.reverseExecution || bill.orderId !== order.id || bill.enterpriseId !== order.enterpriseId || bill.operatorEnterpriseId !== (receipt.action === "confirm_reverse_return" ? saved.reverseReturnHandover?.enterpriseId : receipt.actorEnterpriseId)
           || bill.revision !== saved.resultWaybill.revision || bill.state !== saved.resultWaybill.state || bill.updatedBy !== saved.updatedBy
           || Date.parse(bill.updatedAt) !== Date.parse(saved.updatedAt)) exceptionDenied("原退回收据缺少同次准确运单结束历史");
       }

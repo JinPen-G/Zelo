@@ -18,13 +18,13 @@
 
 此19窗口是原未集成异常模块上的增量，前态为95347bebd4a79e40f9f126ddbf5fb165341171f5时的本人WIP字节，不能直接当作该HEAD可应用候选。新增四个origin-return源码文件，其余既有WIP保留。正式异常迁移、039操作索引适配、originReturnCargo同Native装配、HTTP子域与客户壳由PM核接；内存仓储索引证据不代表实际SQL已接通。没有新增落盘测试、临时目录、编译产物或后台服务。
 
-[service.ts](service.ts)提供MM09同事务服务，[contracts.ts](contracts.ts)是普通接口与消费者的闭合合同，[http.ts](http.ts)提供103条显式路由；[module-http.ts](module-http.ts)合并原同企业逆向七项执行接点及双边委托只读恢复为111条静态贡献。当前切片实现收货授权、逐批签收、纸签代录与异体核验、拒收/短少冻结、异常准备材料/确认报告、处置提案撤回与客户确认同批接续、逆向安排与实际接回、实际数量处置、变更申请及双方方案确认、旧合同未履行数量调整、整份未开始项目合同解除/重订、原未执行委托取消及双方后继状态读取、保单覆盖、客户赔付/供应商追偿确认、应急预案/实际保全/后补确认和未完事项投影，并提供相应普通前后台贡献。旧合同和项目直接合同/真实委托共用原签收/异常动作，项目末端签收只移动唯一项目货物量。项目部分改约、完整取消收尾、逆向版本接续、索赔费用/收付及真实集成验收仍未完成，不能将本切片计为MM09验收通过。
+[service.ts](service.ts)提供MM09同事务服务，[contracts.ts](contracts.ts)是普通接口与消费者的闭合合同，[http.ts](http.ts)提供103条显式路由；[module-http.ts](module-http.ts)合并原逆向九项接点及最终退回六项接点为118条静态贡献。当前切片实现收货授权、逐批签收、纸签代录与异体核验、拒收/短少冻结、异常准备材料/确认报告、处置提案撤回与客户确认同批接续、逆向安排与实际接回、实际数量处置、变更申请及双方方案确认、旧合同未履行数量调整、整份未开始项目合同解除/重订、原未执行委托取消及双方后继状态读取、保单覆盖、客户赔付/供应商追偿确认、应急预案/实际保全/后补确认和未完事项投影，并提供相应普通前后台贡献。旧合同和项目直接合同/真实委托共用原签收/异常动作，项目末端签收只移动唯一项目货物量。项目部分改约、完整取消收尾、逆向版本接续、索赔费用/收付及真实集成验收仍未完成，不能将本切片计为MM09验收通过。
 
 ## 原事务与接线
 
 [module.ts](module.ts)是本域`SubdomainModuleContribution`，[services.ts](services.ts)接原执行器和真实参加者创建唯一实例；[nest.ts](nest.ts)及[execution-nest.ts](execution-nest.ts)只转交同源handler和当前主体。根只静态聚合路由、控制器、provider及资产；[execution-http.ts](execution-http.ts)提供原计划／运单／交接七个已有同企业逆向接点，另加原委托完整命令只读观察；源服务须提供`transportPlans.commissions.observe`。不能同时再收三个旧HTTP活动文件中的重复增量。原读取、保存、批准与执行权限仍各自由原服务核对。
 
-独立收据适配使用原`MysqlExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的112项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
+独立收据适配使用原`MysqlExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的118项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
 
 
 `MultimodalExceptionsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`ExceptionsExecution.run`：原`HandoversStore & { exceptions: ExceptionsRepository }`，原`HandoversAccess & { exceptionPermissions: readonly ExceptionPermission[] }`。新增企业权限为`exceptions:read/manage/confirm`，客户沿原`orders:self`；写入拒绝监管身份，企业须当前成员、岗位和数据范围，客户继续原`orders.assertReadIn`及`workflow.customerParty`。`confirm`岗位为administrator/business，`manage`另允许dispatch/operations。中心负责根权限、当前授权投影和Guard装配。
@@ -101,7 +101,7 @@
 
 [fulfillment.ts](fulfillment.ts)从首接及原双边交接移动计算本合同净实收与后继实收，逆向更正扣回原移交量；在库、运单保管、净交付、退回、损失仍是原互斥位置。中间合同已将100吨交下段可按本范围完成，项目最终交付仍为0；不靠把三个合同的received相加生成300吨项目量。实际签收须原共同计划末端flow和项目终点，中间合同自己的服务终点不代替项目终点。
 
-[incidents.ts](incidents.ts)的处置先由合同企业提出，再由客户确认，实际执行另外留证。带结构化`reverseArrangement`的已交付接回由本服务的`reverseArrangements`直接核对；其他历史接法仍须真实`dependencies.reverseTransport`，缺供给拒绝。数量只由原cargo移动，不能仅凭退回申请或对方签署减少净交付。确认最终退回还须原逆向计划/运单、到达保管量、准确接回来源和对方签署，不能把中段到达或在库重收当退回完成。原计划服务暂未接完整逆向计划/运单，普通后台继续隐藏`confirmed_return`。计量调整仍需原数量账合同扩展，不能绕过守恒补量。
+[incidents.ts](incidents.ts)的处置先由合同企业提出，再由客户确认，实际执行另外留证。带结构化`reverseArrangement`的已交付接回由本服务的`reverseArrangements`直接核对；其他历史接法仍须真实`dependencies.reverseTransport`，缺供给拒绝。数量只由原cargo移动，不能仅凭退回申请或对方签署减少净交付。确认最终退回还须原逆向计划/运单、到达保管量、准确接回来源和对方签署，不能把中段到达或在库重收当退回完成。普通最终退回沿下述原逆向计划、实际交出及货主逐行核实办理；旧企业`execute_disposition`不能代货主确认。计量调整仍需原数量账合同扩展，不能绕过守恒补量。
 
 ### 未确认撤回与同批接续
 
@@ -125,7 +125,19 @@
 
 中心使用`createReverseTransportPlanSource`转换同一Native视图，保留原principal/store/access对象，并同时满足原异常读取、合同/项目权威和计划权限；不能制造一个获权视图或另开执行。逆向计划保存和确认仍只使用原`PlansReceipt`，路径/费用/接收人取原双方安排，正式迁移与逆向事件接线见[计划模块](../transport-plans/README.md#原实际接回的逆向计划)。原实际接回详情新增本合同逆向计划入口；最终`confirmed_return`须沿下述准确运单和实际最终接收办理，缺来源保持拒绝。
 
-[reverse-return.ts](reverse-return.ts)的`service.reverseReturns.preparation`只读同次接回的最终arrived逆向运单及其原位置/冻结。普通[退回准备页](../../admin/exceptions/reverse-return.tsx)使用原`ProposeDisposition`提出准确planId/waybillId/pickupId的confirmed_return提案，再由原客户确认及实际最终接收人的签署执行；不拿到达或同意方案替代实物接收。[中转接收页](../../admin/exceptions/reverse-receiving.tsx)与[作业准备页](../../admin/exceptions/reverse-station-task.tsx)沿原Handovers服务保存，后续预留、实卸/装、双签和作业均到原详情独立办理，不修改冻结交接根页或增加操作账。
+[reverse-return.ts](reverse-return.ts)的`service.reverseReturns.preparation`只读同次接回的最终arrived逆向运单及其原位置/冻结。普通[退回准备页](../../admin/exceptions/reverse-return.tsx)使用原`ProposeDisposition`提出准确planId/waybillId/pickupId的confirmed_return提案，再由原货主接受方案、实际保管企业交出和货主逐行核实指定接收人实收；不拿到达或同意方案替代实物接收。[中转接收页](../../admin/exceptions/reverse-receiving.tsx)与[作业准备页](../../admin/exceptions/reverse-station-task.tsx)沿原Handovers服务保存，后续预留、实卸/装、双签和作业均到原详情独立办理，不修改冻结交接根页或增加操作账。
+
+### 实际保管企业交出与货主最终收回
+
+[reverse-return-execution.ts](reverse-return-execution.ts)沿原已接受方案、原接回来源及最终实到运单办理。责任企业保留提案权；实际执行企业须是原自营方或项目内已接受逆向委托方，逐位置核真实保管企业及`receivingCommissionId`。交出仅保存准确运单版本、办理企业、本人、实际发生时间和原件依据，不结转退回量；货主沿本人入口逐行填写实际数量与主辅计量，核指定接收人后，原位置、returned位置、运单、异常、事件和唯一收据同Native提交。承运企业同人或当前成员不能自审；差异未核时不能按方案量自动完成。
+
+[reverse-return-receipts.ts](reverse-return-receipts.ts)核原客户决定、交出命令指纹、历史运单及最终数量移动；同号恢复只读，不重做货物移动。受托方只取得本份运单的最小交出准备与本次收据，不能读取整单处置或合同内部资料。交出后尚未最终核实的量保留最后可核保管状态；已有交出或确认的方案不能当未执行方案替换。旧`execute_disposition`的`confirmed_return`入口拒绝，缺结构化原接回关系的旧方案须另核来源，不能解析纸签文字代最终实收。
+
+[reverse-return-http.ts](reverse-return-http.ts)及[薄控制器](reverse-return-nest.ts)提供企业列表、固定准备、交出和原完整命令观察，以及本人准备和确认六条静态路由。[普通交出页](../../admin/exceptions/reverse-return-handover.tsx)有固定办理地址，unknown时先恢复原完整命令，只读核原号；当前准备已不能加载也不换号重发。客户`transport-reverse-return-confirm`消费`reverseReturn/prepareReverseReturn`和原五列实收输入。官网路由、动作和表单贡献仍待宿主接入。原普通签收保留`confirm-receipt`路径，避免与旧独立服务回执冲突。
+
+生产消息参加者尚须为`reverse_return_handed_over`及`handover_reverse_return`接准确accepted历史和真实接收方，并将`confirm_reverse_return`接既有`disposition_executed`。缺映射时提交拒绝并回滚。本模块未改公共消息、根Guard/装配或正式SQL；确认方式`customer_platform`只表示原登录货主本人核实，不代表手机OTP/H5或外部收货人鉴权已交付。实物退回不自动解除合同、核费用或产生退款成功。
+
+固定源码必要证据：五入口及十一份后台声明noEmit，2506源码、完整0诊断；118条声明method/path无重复，新增六条与handler/薄控制器对应，十六个接口schema经正式转换器通过。原服务内存链保留首接10吨、净交付4吨；受托企业交出6吨时returned仍0，货主真实计量确认后returned为6、保管为0。原号只读恢复及当前成员/客户撤权核对通过，事件或收据保存失败整体回滚。仓储、串行Native、原计划/委托/运单readBasis及资格关系为明确夹具；未验真实SQL锁、HTTP/Guard、浏览器、公共消息来源、OTP/H5或完整跨企业端到端。未新增落盘测试脚本、编译物或后台服务。
 
 ## 待核异常材料与正式报告
 

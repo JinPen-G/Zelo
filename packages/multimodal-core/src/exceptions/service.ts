@@ -21,6 +21,7 @@ import { ReverseTransportArrangements } from "./reverse-arrangements";
 import { ReverseTransportPlanSources } from "./reverse-plan-sources";
 import { OriginCargoReturns } from "./origin-return";
 import { ReverseTransportReturns } from "./reverse-return";
+import { ReverseReturnExecution } from "./reverse-return-execution";
 
 export class MultimodalExceptionsService {
   readonly workflow: ExceptionsWorkflow; readonly cargo: ExceptionCargoTransactions; readonly deliveries: DeliveryTransactions; readonly incidents: IncidentTransactions;
@@ -32,12 +33,14 @@ export class MultimodalExceptionsService {
   readonly reverseArrangements: ReverseTransportArrangements;
   readonly reversePlanSources: ReverseTransportPlanSources;
   readonly reverseReturns: ReverseTransportReturns;
+  readonly reverseReturnExecution: ReverseReturnExecution;
   readonly originReturns: OriginCargoReturns;
   constructor(execution: ExceptionsExecution, dependencies: ExceptionsDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new ExceptionsWorkflow(execution, dependencies, clock); this.cargo = new ExceptionCargoTransactions(this.workflow);
     this.reverseArrangements = new ReverseTransportArrangements(this.workflow, this.cargo);
     this.reversePlanSources = new ReverseTransportPlanSources(this.workflow, this.cargo, this.reverseArrangements);
     this.reverseReturns = new ReverseTransportReturns(this.workflow, this.reverseArrangements);
+    this.reverseReturnExecution = new ReverseReturnExecution(this.workflow, this.cargo, this.reverseArrangements);
     this.originReturns = new OriginCargoReturns(this.workflow, this.cargo);
     this.deliveries = new DeliveryTransactions(this.workflow, this.cargo); this.incidents = new IncidentTransactions(this.workflow, this.cargo, this.reverseArrangements);
     this.changes = new TransportChangeRequests(this.workflow, this.cargo);

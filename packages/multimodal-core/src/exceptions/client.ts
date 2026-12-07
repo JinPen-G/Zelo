@@ -1,5 +1,6 @@
 /** 签收异常客户适配沿宿主HTTP、当前寿命与本人原收据；纯浏览器入口不导入事务、Node或另建身份与缓存。 */
 import { z } from "zod";
+import { ConfirmReverseReturn, ReverseReturnCustomerPreparation } from "./reverse-return-contracts";
 import { ConfirmOriginReturn } from "./origin-return-contracts";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
@@ -19,7 +20,7 @@ import { DecideEmergency, EMERGENCY_MEASURES, EMERGENCY_SCENARIOS } from "./emer
 
 export const EXCEPTIONS_CLIENT_ROUTES = { home: "transport-exception-orders", workspace: "transport-exceptions", record: "transport-exception",
   fulfillment: "transport-fulfillment", report: "transport-exception-report", authority: "transport-receipt-authority", revoke: "transport-receipt-revoke",
-  originReturn: "transport-origin-return-confirm", confirm: "transport-delivery-confirm", proxyVerify: "transport-delivery-proxy-verify", decide: "transport-disposition-decide", changeDraft: "transport-change-draft", changeSubmit: "transport-change-submit", changeWithdraw: "transport-change-withdraw",
+  reverseReturn: "transport-reverse-return-confirm", originReturn: "transport-origin-return-confirm", confirm: "transport-delivery-confirm", proxyVerify: "transport-delivery-proxy-verify", decide: "transport-disposition-decide", changeDraft: "transport-change-draft", changeSubmit: "transport-change-submit", changeWithdraw: "transport-change-withdraw",
   changeAgreement: "transport-change-agreement",
   insuranceDraft: "transport-insurance-draft", insuranceCoverage: "transport-insurance-coverage", insuranceWithdraw: "transport-insurance-withdraw",
   claimSubmit: "transport-claim-submit", claimDecide: "transport-claim-decide", claimWithdraw: "transport-claim-withdraw", emergencyDecide: "transport-emergency-decide",
@@ -30,6 +31,7 @@ export interface ExceptionsClientPort {
   prepareReport: ClientAction["prepare"]; prepareAuthority: ClientAction["prepare"]; prepareRevoke: ClientAction["prepare"];
   prepareConfirm: ClientAction["prepare"]; prepareAccept: ClientAction["prepare"]; prepareReject: ClientAction["prepare"]; readReceipt: ClientAction["readReceipt"];
   originReturn: ClientRoute["load"]; prepareOriginReturn: ClientAction["prepare"];
+  reverseReturn: ClientRoute["load"]; prepareReverseReturn: ClientAction["prepare"];
   proxyVerify: ClientRoute["load"]; prepareProxyVerify: ClientAction["prepare"]; prepareProxyDispute: ClientAction["prepare"];
   changeDraft: ClientRoute["load"]; changeSubmit: ClientRoute["load"]; changeWithdraw: ClientRoute["load"];
   prepareChangeSave: ClientAction["prepare"]; prepareChangeSubmit: ClientAction["prepare"]; prepareChangeRefresh: ClientAction["prepare"]; prepareChangeWithdraw: ClientAction["prepare"];
@@ -71,6 +73,7 @@ const actions = {
   "report-transport-incident": { route: routes.report, action: "report_incident", orderTarget: true },
   "grant-receipt-authority": { route: routes.authority, action: "grant_authority", orderTarget: true },
   "revoke-receipt-authority": { route: routes.revoke, action: "revoke_authority", orderTarget: false },
+  "confirm-reverse-return": { route: routes.reverseReturn, action: "confirm_reverse_return", orderTarget: false },
   "confirm-origin-return": { route: routes.originReturn, action: "confirm_origin_return", orderTarget: false },
   "confirm-transport-delivery": { route: routes.confirm, action: "confirm_delivery", orderTarget: false },
   "verify-transport-delivery-proxy": { route: routes.proxyVerify, action: "verify_delivery_proxy", orderTarget: false },
@@ -95,6 +98,8 @@ function rejected(error: unknown) {
     || response?.status === 404 && response.data?.code === "not_found" || response?.status === 409 && ["revision_conflict", "state_conflict"].includes(response.data?.code ?? "");
 }
 function recordState(record: ExceptionRecord) {
+  if (record.kind === "disposition" && record.value.kind === "confirmed_return" && record.value.state === "accepted")
+    return record.value.reverseReturnHandover ? "企业已交出，待您核实收回" : "待实际保管企业交出";
   if (record.kind === "disposition" && record.value.kind === "origin_return" && record.value.state === "accepted") return "待货主确认实际收回";
   return record.kind === "claim" && record.value.state === "confirmed" ? "赔付方案已双方确认" : record.kind === "claim" && record.value.state === "offered" ? "金额方案待您确认"
     : record.kind === "emergency" ? ({ pending_confirmation: "待您后补确认", confirmed: "已确认，待企业核结", disputed: "已登记争议，待核实", closed: "保全已核结" }[record.value.state])
@@ -184,6 +189,8 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
     { id: "source", title: "保存时原来源", detail: `合同修订 ${record.value.source.orderRevision}；${record.value.source.waybillRevision === null ? "未关联运单" : `原运单修订 ${record.value.source.waybillRevision}`}` },
     { id: "submission", title: "原确认", detail: record.value.submissionEvidence ?? record.value.withdrawalEvidence ?? "尚未提交；材料不冻结货物或裁定责任。" });
   if (record.kind === "disposition") {
+    if (record.value.reverseReturnHandover) items.push({ id: "reverse-handover", title: "实际保管企业交出依据",
+      detail: `${record.value.reverseReturnHandover.actual.handedOverBy} · ${record.value.reverseReturnHandover.actual.occurredAt}；${record.value.reverseReturnHandover.actual.evidence}` });
     items.push({ id: "proposal", title: dispositions[record.value.kind], detail: `${record.value.reason}；${record.value.evidence}` });
     if (record.value.withdrawal) items.push({ id: "withdrawal", title: "责任企业已撤回本项未确认提案",
       detail: `${record.value.withdrawal.at}；${record.value.withdrawal.evidence}。原异常继续保留待处理。` });
@@ -255,8 +262,12 @@ export function createExceptionsClientPort(http: OrdersClientRequest): Exception
   const prepare = (actionId: ActionId, build: (request: ClientPageRequest, fields: Readonly<Record<string, string>>, operationId: string) => { path: string; body: unknown }): ClientAction["prepare"] => async (request, fields, scope, lifetime) => {
     current(scope, lifetime); const operationId = crypto.randomUUID(), command = build(request, fields, operationId), body = JSON.parse(JSON.stringify(command.body));
     const reference: ClientOperationReference = Object.freeze({ coreId: "multimodal", routeId: actions[actionId].route, actionId, operationKey: operationId, targetId: Id.parse(request.params.id) });
+    let dispatched = false;
     return { reference, execute: async executionLifetime => {
       current(scope, executionLifetime);
+      // 同一准备只派发一次；失应答或重复点击只按原号核对，不能重发POST。
+      if (dispatched) return readReceipt(reference, scope, executionLifetime);
+      dispatched = true;
       try { const result = await http.request(command.path, { method: "post", body, retryAuthentication: false }, executionLifetime); current(scope, executionLifetime); return receiptResult(result, reference, scope); }
       catch (error) { current(scope, executionLifetime); return rejected(error) ? { status: "rejected", reference, message: "当前版本或办理条件已变化，请重新读取原记录后办理。" } : { status: "unknown", reference }; }
     } };
@@ -344,6 +355,8 @@ export function createExceptionsClientPort(http: OrdersClientRequest): Exception
     if (value.kind === "change_request" && value.value.state === "agreement_offered" && value.value.agreement)
       items.push({ id: "decide-change-agreement", title: "核对并决定企业变更方案", destination: { routeId: routes.changeAgreement, params: { id: value.value.id } } });
     if (value.kind === "authority" && value.value.state === "active") items.push({ id: "revoke", title: "撤销本项收货授权", destination: { routeId: routes.revoke, params: { id: value.value.id } } });
+    if (value.kind === "disposition" && value.value.kind === "confirmed_return" && value.value.state === "accepted" && value.value.reverseReturnHandover)
+      items.push({ id: "reverse-return", title: "核实最终接收人已收回本批货物", destination: { routeId: routes.reverseReturn, params: { id: value.value.id } } });
     if (value.kind === "disposition" && value.value.kind === "origin_return" && value.value.state === "accepted")
       items.push({ id: "origin-return", title: "逐行确认本批已实际收回", destination: { routeId: routes.originReturn, params: { id: value.value.id } } });
     if (value.kind === "disposition" && value.value.state === "proposed") items.push({ id: "decide", title: "核对并决定本项处置", destination: { routeId: routes.decide, params: { id: value.value.id } } });
@@ -408,6 +421,16 @@ export function createExceptionsClientPort(http: OrdersClientRequest): Exception
       emptyText: "没有本批可退还货物。", actionBasis: JSON.stringify(ExceptionClientBasis.parse({ id: value.value.id, orderId: value.value.orderId,
         revision: value.value.revision, kind: "disposition", state: "accepted", lines: details.lines, originReturn: true })) };
   };
+  const reverseReturn: ClientRoute["load"] = async (request, scope, lifetime) => {
+    const value = await get(request, scope, lifetime, "disposition");
+    if (value.kind !== "disposition" || value.value.kind !== "confirmed_return" || value.value.state !== "accepted" || !value.value.reverseReturnHandover)
+      throw new ClientError("unavailable");
+    const details = ReverseReturnCustomerPreparation.parse(await read("/my/transport/dispositions/" + value.value.id + "/reverse-return-preparation", scope, lifetime));
+    if (details.id !== value.value.id || details.orderId !== value.value.orderId || details.revision !== value.value.revision || !details.handover) throw new ClientError("unavailable");
+    return { title: "核实逆向货物实际收回", description: "核对指定接收人已实际收回本批货物后确认；有差异先联系责任企业处理，费用与退款分别核定。",
+      items: [{ id: "receiver", title: "指定接收人：" + details.receiver, detail: details.authorityEvidence }, ...recordItems(value, details.lines)], emptyText: "没有本批可确认货物。", actionBasis: JSON.stringify(ExceptionClientBasis.parse({
+        id: value.value.id, orderId: value.value.orderId, revision: value.value.revision, kind: "disposition", state: "accepted", lines: details.lines, reverseReturn: true })) };
+  };
   const proxyVerify: ClientRoute["load"] = async (request, scope, lifetime) => {
     const id = Id.parse(request.params.id), preview = DeliveryProxyVerificationPreview.parse(await read(`/my/transport/deliveries/${id}/proxy-verification`, scope, lifetime));
     verifyRecord({ kind: "delivery", value: preview.delivery }, scope);
@@ -461,7 +484,14 @@ export function createExceptionsClientPort(http: OrdersClientRequest): Exception
       expectedWaybillRevision: source.waybillRevision, category, occurredAt: fields.occurredAt?.trim() ? exceptionClientTime(fields.occurredAt) : previous?.occurredAt,
       description: fields.description?.trim() ? fields.description : previous?.description, evidence: fields.evidence?.trim() ? fields.evidence : previous?.evidence }) };
   });
-  return { home, workspace, record, fulfillment, originReturn,
+  return { home, workspace, record, fulfillment, originReturn, reverseReturn,
+    prepareReverseReturn: prepare("confirm-reverse-return", (request, fields, operationId) => {
+      const basis = exceptionClientBasis(request, "disposition", "accepted");
+      if (!basis.reverseReturn) throw new ClientError("unavailable");
+      return { path: `/my/transport/dispositions/${basis.id}/confirm-reverse-return`, body: ConfirmReverseReturn.parse({ operationId, expectedRevision: basis.revision,
+        occurredAt: exceptionClientTime(fields.occurredAt), receivedBy: fields.receivedBy, identityEvidence: fields.identityEvidence, evidence: fields.evidence,
+        lines: clientOriginReturnLines(basis, fields) }) };
+    }),
     prepareOriginReturn: prepare("confirm-origin-return", (request, fields, operationId) => {
       const basis = exceptionClientBasis(request, "disposition", "accepted");
       if (!basis.originReturn) throw new ClientError("unavailable");

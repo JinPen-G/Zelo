@@ -85,7 +85,8 @@ export class ExceptionCargoScope {
   protected position(context: ExceptionsContext, order: Order, source: ExceptionPosition, quantity: string, location: CargoPosition["location"]): ExceptionPosition {
     const value = { ...this.stamp(context, order), state: "recorded" as const, batchId: source.batchId, lineId: source.lineId, unit: source.unit, quantity, location };
     return "projectId" in source ? { ...value, projectId: source.projectId, contractId: source.contractId, custodianEnterpriseId: source.custodianEnterpriseId,
-      sourceFlowId: source.sourceFlowId, ...(source.receivingFlowId ? { receivingFlowId: source.receivingFlowId } : {}) }
+      sourceFlowId: source.sourceFlowId, ...(source.receivingFlowId ? { receivingFlowId: source.receivingFlowId } : {}),
+      ...(source.receivingCommissionId ? { receivingCommissionId: source.receivingCommissionId } : {}) }
       : { ...value, enterpriseId: order.enterpriseId, orderId: order.id };
   }
   protected movement(context: ExceptionsContext, order: Order, facts: MovementFacts): ExceptionMovement {

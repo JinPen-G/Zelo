@@ -20,7 +20,7 @@ import { MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } from "../benefits/customer-read
 const benefitCustomerReadHttp = { id: "benefits-customer-reads", http: MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } as const;
 
 import { EXCEPTIONS_MODULE_HTTP } from "../exceptions/module-http";
-const exceptionsHttp = { id: "waybills-handovers-exceptions", http: EXCEPTIONS_MODULE_HTTP } as const;
+const exceptionsHttp: { readonly id: "waybills-handovers-exceptions"; readonly http: typeof EXCEPTIONS_MODULE_HTTP } = { id: "waybills-handovers-exceptions", http: EXCEPTIONS_MODULE_HTTP } as const;
 
 const carrierLogisticsHttp = {
   id: "carrier-logistics", http: MULTIMODAL_CARRIER_LOGISTICS_HTTP

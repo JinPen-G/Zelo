@@ -12,7 +12,6 @@ import type { ExceptionsContext } from "./ports";
 import type { ReverseTransportArrangements } from "./reverse-arrangements";
 import { assertOriginReturnIn } from "./origin-return-source";
 import { dispositionReplacementIn } from "./disposition-supersession";
-import { WaybillSchema, type Waybill } from "../waybills/contracts";
 
 export class IncidentTransactions {
   constructor(readonly workflow: ExceptionsWorkflow, readonly cargo: ExceptionCargoTransactions, readonly reverseArrangements?: ReverseTransportArrangements) {}
@@ -155,6 +154,7 @@ export class IncidentTransactions {
       const previous = await this.workflow.get(context, "disposition", id), order = await this.workflow.order(context, previous.orderId); expectPlanRevision(previous, command.expectedRevision);
       await this.workflow.owner(context, order, enterpriseId, "exceptions:confirm", true);
       const incident = await this.workflow.get(context, "incident", previous.incidentId);
+      if (previous.kind === "confirmed_return") return planConflict("最终退回须由实际保管企业交出、原货主确认实收，企业不得单方代确认");
       if (previous.kind === "origin_return") return planConflict("起点退还须由原货主本人确认实际收回，企业不得代确认");
       if (previous.state !== "accepted" || !previous.customerDecision || previous.customerDecision.decision !== "accept" || incident.state !== "open") planConflict("原处置须先由原客户确认，且异常尚未办结");
       if (Date.parse(command.occurredAt) > this.workflow.clock().getTime() || Date.parse(command.occurredAt) < Date.parse(incident.occurredAt)) planConflict("处置实际时间不符");
@@ -177,35 +177,9 @@ export class IncidentTransactions {
             planConflict("逆向重收须沿原签收分配、实际交付节点与后续时间，不能凭退回申请瞬移货物");
         }
       }
-      let returnedWaybill: Waybill | undefined;
-      if (previous.kind === "confirmed_return") {
-        const reverse = previous.reversePickupDispositionId ? this.reverseArrangements : this.workflow.dependencies.reverseTransport;
-        if (!reverse) planConflict("原逆向计划/运单绑定参加者尚未接通，不能提前确认退回");
-        const scope = await this.workflow.waybill(context, previous.reverseWaybillId!);
-        if (scope.order.id !== order.id || scope.plan.id !== previous.reversePlanId || scope.waybill.state !== "arrived" || !scope.waybill.arrivedAt
-          || Date.parse(scope.waybill.arrivedAt) > Date.parse(command.occurredAt) || !scope.waybill.receiver.node || scope.waybill.receiver.node.id !== previous.node?.id || scope.waybill.receiver.node.version !== previous.node?.version)
-          planConflict("原逆向运单未实际到达本处置确认节点");
-        const facts = await this.cargo.facts(context, order);
-        if (previous.lines.some(line => { const value = facts.positions.find(position => position.id === line.positionId); return !value || value.location.kind !== "waybill" || value.location.waybillId !== scope.waybill.id || value.location.phase !== "arrived"; }))
-          planConflict("确认退回须来自原逆向运单实际保管量");
-        await reverse!.assertReturnIn(context, previous, command.occurredAt, command.counterpartyReceipt!);
-        returnedWaybill = scope.waybill;
-      }
       const result = await this.cargo.dispositionIn(context, order, incident, previous, command.operationId, command.occurredAt, command.evidence);
-      let resultWaybill;
-      if (returnedWaybill) {
-        // 最终实物签收与原位置退回同事务收口；仍有保管量时保留arrived，不提前释放整趟资源。
-        const facts = await this.cargo.facts(context, order), remaining = facts.positions.some(position => position.location.kind === "waybill"
-          && position.location.waybillId === returnedWaybill!.id && compare(decimal(position.quantity), exact(0n)) > 0);
-        expectPlanRevision(returnedWaybill, returnedWaybill.revision);
-        const bill = WaybillSchema.parse({ ...returnedWaybill, revision: returnedWaybill.revision + 1, state: remaining ? "arrived" : "completed",
-          updatedBy: context.access.userId, updatedAt: this.workflow.clock().toISOString() });
-        await context.store.waybills.save({ kind: "waybill", value: bill }, returnedWaybill.revision);
-        resultWaybill = { id: bill.id, revision: bill.revision, state: bill.state };
-      }
       const value = DispositionSchema.parse({ ...previous, ...this.workflow.stamp(context, order, previous.operatorEnterpriseId, previous), state: "executed",
-        occurredAt: command.occurredAt, executionEvidence: command.evidence, counterpartyReceipt: command.counterpartyReceipt, ...result,
-        ...(resultWaybill ? { resultWaybill } : {}) });
+        occurredAt: command.occurredAt, executionEvidence: command.evidence, counterpartyReceipt: command.counterpartyReceipt, ...result });
       await context.store.exceptions.save({ kind: "disposition", value }, previous.revision);
       const receipt = this.workflow.result(context, order, enterpriseId, command.operationId, "execute_disposition", [{ kind: "disposition", value }]);
       await this.workflow.event(context, receipt, "disposition_executed", command.evidence); return receipt;

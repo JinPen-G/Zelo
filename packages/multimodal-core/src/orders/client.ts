@@ -55,8 +55,12 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
       current(scope, lifetime); const operationId = crypto.randomUUID(), command = await build(request, values, operationId, scope, lifetime); current(scope, lifetime);
       const reference: ClientOperationReference = Object.freeze({ coreId: "multimodal", routeId, actionId, operationKey: operationId, targetId: referenceTarget(request) });
       const body = JSON.parse(JSON.stringify(command.body));
+      let dispatched = false;
       return { reference, execute: async currentLifetime => {
         current(scope, currentLifetime);
+        // 原准备只允许一次派发；后续调用只读同号结果。
+        if (dispatched) return readReceipt(reference, scope, currentLifetime);
+        dispatched = true;
         try { const result = await http.request(command.path, { method: "post", body, retryAuthentication: false }, currentLifetime); current(scope, currentLifetime); return receiptResult(result, reference, scope); }
         catch (error) { current(scope, currentLifetime); return rejected(error) ? { status: "rejected", reference, message: "原服务拒绝本次办理，请重新读取当前版本、权限与业务条件。" } : { status: "unknown", reference }; }
       } };

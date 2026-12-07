@@ -38,8 +38,12 @@ export function createBookingsClientPort(http: OrdersClientRequest) {
     current(scope, lifetime); const operationId = crypto.randomUUID(), command = build(request, fields, operationId);
     const reference: ClientOperationReference = Object.freeze({ coreId: "multimodal", routeId, actionId, operationKey: operationId, targetId: routeId === routes.request ? "new-booking" : z.string().uuid().parse(request.params.id) });
     const body = JSON.parse(JSON.stringify(command.body));
+    let dispatched = false;
     return { reference, execute: async executionLifetime => {
       current(scope, executionLifetime);
+      // 原准备只允许一次派发；后续调用只读同号结果。
+      if (dispatched) return readReceipt(reference, scope, executionLifetime);
+      dispatched = true;
       try { const result = await http.request(command.path, { method: "post", body, retryAuthentication: false }, executionLifetime); current(scope, executionLifetime); return receiptResult(result, reference, scope); }
       catch (error) { current(scope, executionLifetime); return rejected(error) ? { status: "rejected", reference, message: "当前版本或业务条件已变化，请重新读取原申请后办理。" } : { status: "unknown", reference }; }
     } };

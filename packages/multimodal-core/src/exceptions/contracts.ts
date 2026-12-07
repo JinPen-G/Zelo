@@ -1,5 +1,6 @@
 /** 签收与异常的闭合合同；纸签代录与异体核验分开，数量沿原位置账，收货授权不扩展客户/企业身份。 */
 import { z } from "zod";
+import { ReverseReturnHandover, ReverseReturnConfirmation } from "./reverse-return-contracts";
 import { OriginReturnConfirmation } from "./origin-return-contracts";
 import { ContractAdjustmentResultReference } from "../orders/contract-adjustment-contracts";
 import { TransportChangeCommissionCancellation } from "./change-commission-contracts";
@@ -108,6 +109,7 @@ export const DispositionSchema = z.object({ ...stamp, state: z.enum(["proposed",
   node: TransportReference.nullable(), reversePlanId: Id.nullable(), reverseWaybillId: Id.nullable(),
   reverseArrangement: ReverseTransportArrangementSchema.optional(), reversePickupDispositionId: Id.optional(),
   originReturnConfirmation: OriginReturnConfirmation.optional(),
+  reverseReturnHandover: ReverseReturnHandover.optional(), reverseReturnConfirmation: ReverseReturnConfirmation.optional(),
   resultWaybill: z.object({ id: Id, revision: Revision, state: z.enum(["arrived", "completed"]) }).strict().optional(),
   customerDecision: z.object({ decision: z.enum(["accept", "reject"]), userId: PlatformId, decidedAt: At, evidence: Evidence, operationId: Id.optional() }).strict().nullable(),
   occurredAt: At.nullable(), movementId: Id.nullable(), targetPositionIds: z.array(Id).max(100),
@@ -145,7 +147,7 @@ export type ExceptionsQuery = z.infer<typeof ExceptionsQuery>;
 export const ExceptionsPage = z.object({ rows: z.array(ExceptionRecordSchema), total: z.number().int().min(0) }).strict();
 export const ExceptionsReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, actorEnterpriseId: Id.nullable(),
   orderId: Id, requesterUserId: PlatformId, incidentId: Id.optional(), action: z.enum(["grant_authority", "revoke_authority", "offer_delivery", "confirm_delivery", "cancel_delivery", "record_delivery_proxy", "verify_delivery_proxy",
-    "report_incident", "save_incident_draft", "submit_incident_draft", "withdraw_incident_draft", "propose_disposition", "withdraw_disposition", "decide_disposition", "execute_disposition", "confirm_origin_return", "resolve_incident", "save_change_request", "submit_change_request", "withdraw_change_request", "respond_change_request", "offer_change_agreement", "decide_change_agreement", "apply_change_contract", "apply_change_commissions",
+    "report_incident", "save_incident_draft", "submit_incident_draft", "withdraw_incident_draft", "propose_disposition", "withdraw_disposition", "decide_disposition", "execute_disposition", "confirm_origin_return", "handover_reverse_return", "confirm_reverse_return", "resolve_incident", "save_change_request", "submit_change_request", "withdraw_change_request", "respond_change_request", "offer_change_agreement", "decide_change_agreement", "apply_change_contract", "apply_change_commissions",
     "save_policy", "verify_policy", "cancel_policy", "withdraw_policy", "submit_claim", "offer_claim", "decide_claim", "withdraw_claim", "reject_claim",
     "save_emergency_plan", "activate_emergency_plan", "retire_emergency_plan", "record_emergency", "decide_emergency", "close_emergency"]),
   contractAdjustment: ContractAdjustmentResultReference.optional(),

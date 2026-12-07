@@ -157,13 +157,20 @@ export class ReverseTransportArrangements {
   async returnBasisIn(context: ExceptionsContext, pickupId: string, waybillId: string) {
     const pickup = await this.workflow.get(context, "disposition", pickupId);
     await this.workflow.assertReadIn(context, { kind: "disposition", value: pickup }, pickup.enterpriseId);
+    return this.returnBasisFactsIn(context, pickupId, waybillId);
+  }
+  /** 同Native事实核对；调用方单独核本企业实际保管权或货主权，不授整单读取。 */
+  async returnBasisFactsIn(context: ExceptionsContext, pickupId: string, waybillId: string) {
+    this.workflow.context(context.principal, context);
+    const pickup = await this.workflow.get(context, "disposition", pickupId);
     if (pickup.kind !== "reverse_delivery" || pickup.state !== "executed" || pickup.customerDecision?.decision !== "accept"
       || !pickup.movementId || !pickup.occurredAt) planConflict("最终退回须关联客户已确认且实际完成的原接回");
     const arrangement = this.historical(pickup);
     const scope = await this.workflow.waybill(context, waybillId);
     if (!scope.reverse || scope.reverse.reference.pickupId !== pickup.id || scope.plan.id !== scope.reverse.reference.planId
       || scope.reverse.plan.source.arrangementHash !== arrangement.basisHash || scope.reverse.plan.source.pickupMovementId !== pickup.movementId
-      || scope.order.id !== pickup.orderId || scope.waybill.operatorEnterpriseId !== arrangement.carrier.enterpriseId
+      || scope.order.id !== pickup.orderId || scope.reverse.executorEnterpriseId !== scope.waybill.operatorEnterpriseId
+      || (scope.waybill.operatorEnterpriseId !== arrangement.carrier.enterpriseId && (!scope.reverse.commission || !pickup.projectId))
       || scope.waybill.state !== "arrived" || !scope.waybill.arrivedAt || Date.parse(scope.waybill.arrivedAt) < Date.parse(pickup.occurredAt!)
       || !scope.waybill.receiver.node || !sameNode(scope.waybill.receiver.node, arrangement.receiver.node)
       || JSON.stringify(scope.plan.segments) !== JSON.stringify(arrangement.segments) || JSON.stringify(scope.plan.flows) !== JSON.stringify(arrangement.flows)
@@ -180,7 +187,7 @@ export class ReverseTransportArrangements {
       || original.receipt.records.length !== 1 || original.receipt.records[0].kind !== "disposition" || original.receipt.records[0].id !== pickup.id
       || original.receipt.records[0].revision !== pickup.revision || original.receipt.records[0].state !== "executed")
       planConflict("原逆向接回缺少同次唯一处置收据，不能凭申请或草稿移动量");
-    await this.workflow.assertReceipt(context, original.receipt);
+    await this.workflow.assertReceiptFactsIn(context, original.receipt);
     let changed = true;
     while (changed) { changed = false; for (const movement of facts.movements) if (movement.from.some(line => related.has(line.positionId))) {
       if (movement.from.some(line => !related.has(line.positionId))) planConflict("逆向货物混入其他来源，须先核完整分配");
@@ -189,9 +196,13 @@ export class ReverseTransportArrangements {
     return { pickup, arrangement, scope, order, facts, related };
   }
   async assertReturnProposalIn(context: ExceptionsContext, disposition: Disposition) {
+    await this.workflow.assertReadIn(context, { kind: "disposition", value: disposition }, disposition.enterpriseId);
+    return this.assertReturnProposalFactsIn(context, disposition);
+  }
+  async assertReturnProposalFactsIn(context: ExceptionsContext, disposition: Disposition) {
     if (!disposition.reversePickupDispositionId || !disposition.reversePlanId || !disposition.reverseWaybillId || !disposition.node)
       planConflict("退回提案须有原实际接回、逆向计划、已到达运单和最终接收节点");
-    const basis = await this.returnBasisIn(context, disposition.reversePickupDispositionId!, disposition.reverseWaybillId!),
+    const basis = await this.returnBasisFactsIn(context, disposition.reversePickupDispositionId!, disposition.reverseWaybillId!),
       { pickup, arrangement, scope, facts, related } = basis;
     if (pickup.orderId !== disposition.orderId || pickup.incidentId !== disposition.incidentId || pickup.tenantId !== disposition.tenantId
       || pickup.enterpriseId !== disposition.enterpriseId || pickup.projectId !== disposition.projectId
@@ -200,6 +211,8 @@ export class ReverseTransportArrangements {
     for (const line of disposition.lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || !related.has(position.id) || position.location.kind !== "waybill" || position.location.waybillId !== scope.waybill.id
+        || "projectId" in position && (position.custodianEnterpriseId !== scope.waybill.operatorEnterpriseId
+          || (position.receivingCommissionId ?? null) !== (scope.reverse!.commission?.id ?? null))
         || position.location.phase !== "arrived" || !scope.waybill.cargo.some(value => value.lineId === position.lineId && value.unit === position.unit)
         || compare(positive(line.quantity, position.unit), decimal(position.quantity)) > 0)
         planConflict("退回数量须来自本次接回的最终运单实到保管量，不能选原签收或其他批次");
