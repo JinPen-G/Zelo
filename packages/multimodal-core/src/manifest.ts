@@ -75,7 +75,7 @@ const paymentModules = ["closeout", "observations", "binding", "allocations", "c
 const settlementsModules = ["list-scope/contracts", "list-scope/service", "list-scope/mysql", "read-authority/index", "receipt-authority/index", "charge-import/contracts", "charge-import/service", "charge-import/http", "charge-import/index", "customer-source", "charges", "client", "client-shared", "closeout", "context", "contracts", "customer", "customer-contracts", "customer-http", "http", "index", "ledger", "money", "mysql", "openapi", "payments", "ports", "receipt-contracts", "receipts", "reconciliation", "service", "statements"].map(name => `settlements/${name}`);
 const invoicesModules = ["external-import/contracts", "external-import/http", "external-import/index", "external-import/preparation", "external-import/service", "read-authority", "list-scope", "submissions", "submission-contracts", "customer-maintenance-http", "basis", "basis-scope", "client", "context", "contracts", "corrected-match", "corrections", "customer", "customer-contracts", "customer-http", "documents", "http", "index", "ledger", "matching", "mysql", "ports", "receipts", "registry", "requests", "service", "transcriptions"].map(name => `invoices/${name}`);
 const publishingParticipantModules = ["contracts", "ports", "service", "events", "client", "consumers", "http", "index", "mysql", "portal", "approval", "approved-call", "notice-recipients"].map(name => `communications/publishing/${name}`);
-const reportingModules = ["granularity", "subscriptions", "aggregates", "contracts", "finance", "governance", "http", "index", "mysql", "ports", "receipts", "rules", "service", "sources", "time-window"].map(name => `reporting/${name}`);
+const reportingModules = ["granularity", "subscriptions", "aggregates", "contracts", "finance", "governance", "http", "index", "mysql", "ports", "receipts", "references", "rules", "service", "sources", "time-window"].map(name => `reporting/${name}`);
 const operationsModules = ["access", "contracts", "finance", "http", "index", "service"].map(name => `reporting/operations/${name}`);
 const operationsCaseModules = ["contracts", "http", "index", "mysql", "ports", "receipts", "service"].map(name => `reporting/operations-cases/${name}`);
 const governanceModules = ["contracts", "ports", "authority", "participant", "index"].map(name => `communications/governance-intake/${name}`);
@@ -172,7 +172,8 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/transport-resources/${name}.tsx`), "admin/transport-resources/operation.ts",
       ...["index", "editor", "decision", "preview", "shared"].map(name => `admin/billing/${name}.tsx`),
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/resource-safety/${name}.tsx`),
-      ...["index", "messages", "support", "shared"].map(name => `admin/communications/${name}.tsx`),
+      ...["index", "messages", "support", "shared", "work-items"].map(name => `admin/communications/${name}.tsx`),
+      "admin/assistant/event-work-items.tsx", "admin/assistant/event-work-items-view.ts",
       ...["index", "editor", "actions", "shared"].map(name => `admin/benefits/${name}.tsx`),
       ...["index", "editor", "detail", "shared"].map(name => `admin/orders/${name}.tsx`),
       ...["index", "editor", "detail", "commission-editor", "cargo", "shared", "project-directory", "project-editor", "project"].map(name => `admin/transport-plans/${name}.tsx`),

@@ -34,6 +34,12 @@ const view = createClientView(runtime, store);
 
 公共账号客户网站可单独选择[公共客户浏览器会话](../platform-client-auth-web/README.md)，使用同版正式 Auth 与共享 HTTP；原 Rental 模板继续使用其原客户/员工适配。`password_required` 状态显示公共改密表单并阻止加载业务，确认不一致时定位确认字段；采用前和提交前仍核原寿命。密码只留本次表单／请求，不写业务缓存。账号错误、限流、改密未确认和退出撤销未确认分别提供恢复提示。只有服务端确认改密并返回有效会话才进入业务；失应答要求重新登录核对，不自动重发。
 
+## 只读页面补充
+
+CustomerWebsite／ClientShell 可选 renderPageSupplement(context)，供原业务页面展示已获权结果。上下文包含原 view、routeId、generation、request、page、locale 和 disabled；只在当前已登录的 ready 页面提供，刷新、失败或身份代次变化会退出旧补充视图。消费者须沿原 Runtime.withAccess 和 ClientLifetime 核当前范围、取消迟到响应，并只使用已登记导航。
+
+本入口不提交业务、不提供授权或改变原动作表单。多式联运的[本人消息待办](../../apps/multimodal-web/src/messages/work-items.tsx)从同一原客户会话读取当前报价投影；源码接线与类型通过不代替实际HTTP或页面核收。
+
 ## 构建与实际边界
 
 准备锁定依赖后运行 `npm run build -w @rental-os/platform-client-web`（源码包类型检查），实际浏览器制品由所选 Web 模板的 Vite build 生成。根 `build` 不自动选择客户端。只读依赖类型核对和进程内冒烟不代表真实 Rental 服务接通，也不替代微信开发者工具和真机证据。

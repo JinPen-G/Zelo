@@ -5,6 +5,7 @@ import { ActionButton, Button, DataTableText, DataTableStatus, ListSection, Reco
 import { Message, MessagePage, MessageTopic } from "../../src/communications/contracts";
 import { MessageSubscriptionsView } from "../../src/communications/http";
 import { smsDeliveryAction } from "./delivery";
+import { OriginalEventWorkItems } from "./work-items";
 import { at, CommunicationFeedback, destination, options, permit, topicLabels, useCommunicationNavigation, useCommunicationOperation } from "./shared";
 export function MessagesPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = useCommunicationNavigation();
@@ -68,6 +69,8 @@ export function MessageDetailPage() {
         ...(value.importance ? [{ key: "importance", label: "重要程度", value: value.importance === "important" ? "重要" : "普通" }] : []),
         { key: "source", label: "原业务编号", value: value.source.id }, { key: "revision", label: "原业务版本", value: value.source.revision }]} />}
     </QueryState>
+    {value && !query.isFetching && <OriginalEventWorkItems origin={{ kind: "message", recordId: value.id, revision: value.revision }}
+      disabled={operation.busy || operation.unknown} />}
   </RecordDetailLayout>;
 }
 export function SubscriptionsPage() {

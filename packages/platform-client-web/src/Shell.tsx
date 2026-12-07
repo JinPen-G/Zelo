@@ -1,10 +1,10 @@
 /** 可选客户端视图。公共 UIArc 主题/语言沿正式出口复用，客户/员工认证仍由原宿主注入。 */
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { getArcPalette } from "@rental-os/platform-admin/source/app/arcTokens";
 import { ADMIN_FONT_FAMILY } from "@rental-os/platform-admin/source/app/designTokens";
 import { translateAdminText } from "@rental-os/platform-admin/locale";
 import { CLIENT_ENGLISH, ClientError, clientErrorText, type ClientAction, type ClientLocale,
-  type ClientMessage, type ClientView } from "@rental-os/platform-client-contracts";
+  type ClientMessage, type ClientPageData, type ClientPageRequest, type ClientView } from "@rental-os/platform-client-contracts";
 import { bindClientBrowser, clientHash } from "./browser";
 
 export interface ClientShellProps {
@@ -12,6 +12,17 @@ export interface ClientShellProps {
   readonly brand: { readonly name: string; readonly primaryColor?: string };
   readonly initialLocale?: ClientLocale;
   readonly initialDark?: boolean;
+  /** 只读业务补充沿当前页面寿命消费原结果；业务提交继续走原动作。 */
+  readonly renderPageSupplement?: (context: ClientPageSupplementContext) => ReactNode;
+}
+export interface ClientPageSupplementContext {
+  readonly view: ClientView;
+  readonly routeId: string;
+  readonly generation: number;
+  readonly request: ClientPageRequest;
+  readonly page: ClientPageData;
+  readonly locale: ClientLocale;
+  readonly disabled: boolean;
 }
 const values = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form)].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 
@@ -58,7 +69,7 @@ function ActionForm({ action, view, locale, disabled }: { action: ClientAction; 
   </section>;
 }
 
-export function ClientShell({ view, brand, initialLocale = "zh-CN", initialDark = false }: ClientShellProps) {
+export function ClientShell({ view, brand, initialLocale = "zh-CN", initialDark = false, renderPageSupplement }: ClientShellProps) {
   const state = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
   const [locale, setLocale] = useState<ClientLocale>(initialLocale), [dark, setDark] = useState(initialDark);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -117,6 +128,8 @@ export function ClientShell({ view, brand, initialLocale = "zh-CN", initialDark 
             <div><h2>{item.destination ? <a href={clientHash(item.destination)}>{item.title}</a> : item.title}</h2>{item.detail && <p>{item.detail}</p>}</div>
             {item.status && <span className="zc-item-status">{item.status}</span>}
           </li>)}</ul> : <p className="zc-status">{state.page.data?.emptyText}</p>}
+          {route && state.page.data && renderPageSupplement?.({ view, routeId: route.id, generation: state.generation,
+            request: state.request, page: state.page.data, locale, disabled: state.busy || Boolean(state.receiptError) })}
           {!!route?.actions?.length && <section className="zc-actions" aria-label={t("操作")}>
             {!view.writable && <p role="status">{t("当前设备无法保留操作定位，暂不能提交。")}</p>}
             {route.actions.map(action => <ActionForm key={action.id} action={action} view={view} locale={locale}

@@ -16,6 +16,7 @@ import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
 import { createCustomerMessagesConsumer } from "./messages/customer";
 import { createMessagesPublishingContribution } from "./messages";
+import { createCustomerEventWorkItemsSlots } from "./messages/work-items";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
@@ -36,12 +37,14 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
 export function createMultimodalWebsite(input: {
   session: ClientSessionPort; access: ClientAccessPort; operations: ClientOperationStore;
   contribution: ClientContribution;
+  messageWorkItems?: OrdersClientRequest;
 }) {
   if (input.contribution.coreId !== "multimodal" || input.contribution.audience !== "client")
     throw new Error("多式联运官网只接受本Core的正式货主贡献");
   const runtime = createClientRuntime({ surface: "customer-web", session: input.session, access: input.access,
     contributions: [input.contribution] });
   const view = createClientView(runtime, input.operations);
-  const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" />;
+  const slots = input.messageWorkItems ? createCustomerEventWorkItemsSlots(input.messageWorkItems) : {};
+  const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

@@ -16,6 +16,6 @@ export function createMultimodalBrowserWebsite(input: { tenantCode: string; invo
   } };
   const website = createMultimodalWebsite({ session: identity.session, access: createMultimodalClientAccess(http, identity.session, input.invoiceFiles),
     operations: createBrowserOperationStore(window.localStorage, `${input.tenantCode.toLowerCase()}:multimodal-customer`),
-    contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles) });
+    contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles), messageWorkItems: http });
   return { ...website, refresh: () => website.view.refreshSession(), dispose() { website.dispose(); identity.dispose(); } };
 }

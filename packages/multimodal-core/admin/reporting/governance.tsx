@@ -48,6 +48,11 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
     permissions: permit(permission), disabled: disabled || !operation.ready });
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原办理结果", intent: "review", execute: () => operation.reconcile() });
   const locked = disabled || editor.busy;
+  // 原结果可能先于详情刷新返回；旧修订不能挂载当前待办。
+  const supplementCurrent = query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle"
+    && value?.record.id === recordId && value.record.enterpriseId === enterpriseId
+    && (!receipt || receipt.reporting.kind === "supervision_case" && receipt.reporting.value.id === recordId
+      && value.record.revision >= receipt.reporting.value.revision);
   return <Form form={form} layout="vertical" initialValues={{ corrections: [] }} {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown || files.length > 0 && !receipt} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title="监管说明事项" onBack={() => navigate("reporting-records", { enterpriseId, kind: "supervision-cases" })} header={<CorePage actions={actions}>{null}</CorePage>}>
@@ -58,6 +63,8 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
           { key: "question", label: "待说明事项", value: value.record.question, wide: true }, { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
           { key: "source", label: "原关联记录", value: <Button onClick={() => navigate("reporting-reference", { enterpriseId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</Button> }
         ]} /></ListSection>
+        {supplementCurrent && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
+          caseId: value.record.id, revision: value.record.revision, disabled: locked || !operation.ready })}
         <ListSection title="双方往返依据"><Table rowKey="id" pagination={{ pageSize: 10 }} dataSource={value.events} columns={[
           { title: "次序", dataIndex: "caseRevision" }, { title: "办理方", dataIndex: "actorKind", render: actor => actor === "government" ? "政府监管" : "责任企业" },
           { title: "说明与意见", dataIndex: "text" }, { title: "依据", dataIndex: "evidence" }, { title: "办理时间", dataIndex: "createdAt", render: at },

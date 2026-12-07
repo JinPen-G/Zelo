@@ -8,6 +8,7 @@ import { DataTableStatus, FormSection, RecordDetailLayout, RecordDetailStack, Re
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
+import { OriginalEventWorkItems } from "./communications/work-items";
 import { EnterpriseMembersPage } from "./members";
 import { carrierPages } from "./integrations/carriers";
 import { createMultimodalSubdomainPages, createMultimodalSubdomainEnterpriseActions } from "./subdomains";
@@ -184,6 +185,9 @@ function SetupPage() {
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }
 export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}): CoreAdminContribution<ComponentType> {
+  const reporting: ReportingAdminContext = { timeZone: "Asia/Shanghai", ...input.reporting,
+    renderSupervisionSupplement: value => <OriginalEventWorkItems origin={{ kind: "supervision", enterpriseId: value.enterpriseId,
+      caseId: value.caseId, revision: value.revision }} disabled={value.disabled} /> };
   return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: [
     ...carrierPages().map(page => page.id === "carriers" ? { ...page, menu: { order: 65 } } : page),
     ...createMultimodalSubdomainPages(),
@@ -200,7 +204,7 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
     ...publishingPages(), ...portalPages(), ...handoverPages(), ...customerProfilePages(),
     ...settlementPages(),
     ...invoicePages(input.invoiceFiles),
-    ...reportingPages(input.reporting),
+    ...reportingPages(reporting),
     { id: "enterprises", path: "/enterprises", title: "企业入驻", menu: {}, permissions: permissions("enterprise:read"), component: EnterprisesPage },
     { id: "setup", path: "/setup", title: "多式联运设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: SetupPage },
     { id: "detail", path: "/enterprises/:enterpriseId", title: "企业资料", parent: "enterprises", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },

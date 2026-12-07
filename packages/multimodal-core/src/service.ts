@@ -11,6 +11,8 @@ import type { CarrierManagementHost } from "./carrier-management";
 import type { CarrierSourceNative } from "./integrations/carrier-sources/ports";
 import { createCarrierCommunicationSources } from "./integrations/carrier-communications";
 import { createMultimodalSubdomainServices, type MultimodalSubdomainServices } from "./subdomains/services";
+import { createMysqlEventConsumerServices } from "./communications/work-items/services";
+import type { MultimodalEventConsumerService } from "./communications/work-items/service";
 import type { CarrierPermission } from "./integrations/carriers/contracts";
 import type { CarrierRepository, StoredCarrierReceipt } from "./integrations/carriers/ports";
 import type { PaymentIntegrationPermission } from "./integrations/payments/contracts";
@@ -279,6 +281,7 @@ export class MultimodalService {
   readonly transportResources: MultimodalTransportResourcesService;
   readonly resourceSafety: MultimodalResourceSafetyService;
   readonly communications: MultimodalCommunicationService;
+  readonly eventConsumers: MultimodalEventConsumerService;
   private readonly smsDeliveryService: ReturnType<typeof createSmsDeliveryServices>["smsDelivery"];
   get smsDelivery() { if (!this.smsDeliveryService) throw new MultimodalError("state_conflict", "原短信手机号、许可及模板来源尚未装配"); return this.smsDeliveryService; }
   private readonly knowledgeBindingParticipants: ReturnType<typeof createKnowledgeBindingAssembly>;
@@ -399,6 +402,7 @@ export class MultimodalService {
       createCustomerCommunicationSources(this.orders, context => customerSupportOrganizationsIn((context.store as MultimodalRepository).customerProfile, context)));
     this.smsDeliveryService = createSmsDeliveryServices({ execution, authority: this.communications, host: smsHost, clock }).smsDelivery;
     this.knowledgeBindingParticipants = createKnowledgeBindingAssembly({ execution, portal: this.portal, host: knowledgeHost, clock });
+    this.eventConsumers = createMysqlEventConsumerServices({ execution, core: this, clock }).eventConsumers;
   }
   /** 由唯一宿主装配一次；领域服务继续引用原来源对象，不另建账务或官网服务。 */
   connectAttachments(input: {

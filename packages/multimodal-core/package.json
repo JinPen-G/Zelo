@@ -85,6 +85,9 @@
       ],
       "knowledge-bindings": [
         "dist/knowledge-bindings/index.d.ts"
+      ],
+      "event-work-items": [
+        "dist/communications/work-items/contracts.d.ts"
       ]
     }
   },
@@ -191,6 +194,10 @@
     "./knowledge-bindings": {
       "types": "./dist/knowledge-bindings/index.d.ts",
       "default": "./dist/knowledge-bindings/index.js"
+    },
+    "./event-work-items": {
+      "types": "./dist/communications/work-items/contracts.d.ts",
+      "default": "./dist/communications/work-items/contracts.js"
     }
   },
   "scripts": {
