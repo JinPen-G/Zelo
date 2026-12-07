@@ -11,6 +11,7 @@ import { destination, directionLabels, options, permit, SettlementDirectorySelec
 import { settlementForms, type SettlementFormKind } from "./form-definition";
 import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachments";
 import { CloseoutFormAttachments } from "./attachments";
+import { ClaimMovementSelector } from "./claim-movement";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
   if (["amount", "amountNet", "deductibleTax", "unallocatedAmount"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value))
@@ -28,6 +29,8 @@ function SettlementForm() {
   const definition = settlementForms[kind], { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values } | undefined }>();
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false }), [attachmentScope, setAttachmentScope] = useState<string>();
+  const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">("trade");
+  const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
   const businessValue = Form.useWatch("business", form), attachmentBusiness = BusinessReference.safeParse(businessValue);
   const currentAttachmentScope = JSON.stringify(businessValue), changedAttachmentScope = Boolean(attachmentScope && attachmentScope !== currentAttachmentScope);
   const loadsRecord = recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
@@ -51,6 +54,8 @@ function SettlementForm() {
       if (!baseline || unavailable || changed || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
       if (kind === "create-closeout" && changedAttachmentScope) throw new Error("原结单业务已变化，请按当前业务重新选入附件");
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
+      if (kind === "save-movement" && movementPurpose === "claim" && !MoneyMovementFields.shape.claim.unwrap().safeParse(fields.claim).success)
+        throw new Error("请先读取并选入本企业的原理赔费用引用");
       if (kind === "save-movement" || kind === "save-statement") fields.currency = "CNY";
       if (kind === "save-movement" && !((fields.business as { kind?: string } | null)?.kind)) fields.business = null;
       if (kind === "allocate-cost") fields.replacesId ||= null;
@@ -73,6 +78,7 @@ function SettlementForm() {
       : kind === "recognize-revenue" ? { chargeId: recordId === "new" ? undefined : recordId } : kind === "reverse-revenue" || kind === "reverse-allocation" ? { originalId: recordId === "new" ? undefined : recordId }
       : kind === "verify-movement" ? { bankReference: null } : kind === "refund-result" ? { resultReference: null, resultAt: null } : kind === "allocate-cost" ? { items: [] } : {});
     form.setFieldsValue(initial); setBaseline({ value: query.data }); editor.markClean();
+    if (kind === "save-movement" && initial.claim) setMovementPurpose("claim");
   }, [unavailable, query.data, baseline]);
   const baseLocked = !baseline || unavailable || changed || editor.busy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !can(definition?.permission ?? "settlements:read");
   const locked = baseLocked || attachmentActivity.busy;
@@ -122,10 +128,26 @@ function SettlementForm() {
         {kind === "recognize-revenue" && <>{text("chargeId", "原服务费用编号")}{text("performanceId", "实际履约节点编号")}{amount("amountNet", "本次确认收入净额（元）")}{date("recognizedAt", "收入确认日期")}</>}
         {kind === "reverse-revenue" && <>{text("originalId", "原收入确认编号")}{amount("amountNet", "本次冲减净额（元）")}{date("recognizedAt", "冲减日期")}</>}
         {kind === "save-movement" && <>
-          {select("kind", "款项方向", { receipt: "客户收款／预收", payment: "供应商付款／预付" })}
-          <Form.Item name="counterpartyId" label="原合同客户或供应商" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId} kind={movementKind === "payment" ? "carrier" : "customer"} disabled={locked} /></Form.Item>
+          <Form.Item label="款项用途"><Select value={movementPurpose} disabled={locked || Boolean(baseline?.value?.values?.claim)}
+            options={options({ trade: "运输或服务收付", claim: "原理赔赔付或追偿" })} onChange={purpose => {
+              if (purpose !== "trade" && purpose !== "claim" || purpose === movementPurpose) return;
+              setMovementPurpose(purpose); form.setFieldsValue({ claim: undefined, kind: undefined, counterpartyId: undefined, business: null });
+              editor.formProps.onValuesChange?.({ claim: undefined, kind: undefined, counterpartyId: undefined, business: null }, form.getFieldsValue(true));
+            }} /></Form.Item>
+          {movementPurpose === "claim" && !baseline?.value?.values?.claim && <ClaimMovementSelector enterpriseId={enterpriseId} disabled={locked} onSelect={source => {
+            form.setFieldsValue(source.fields); editor.formProps.onValuesChange?.(source.fields, form.getFieldsValue(true));
+          }} />}
+          <Form.Item name="kind" label="款项方向" rules={[{ required: true }]}><Select disabled={locked || movementPurpose === "claim"}
+            options={options(movementPurpose === "claim" ? { receipt: "供应商追偿收款", payment: "客户赔付付款" } : { receipt: "客户收款／预收", payment: "供应商付款／预付" })} /></Form.Item>
+          <Form.Item name="counterpartyId" label={movementPurpose === "claim" ? "原理赔往来主体" : "原合同客户或供应商"} rules={[{ required: true }]}>
+            {movementPurpose === "claim" ? <Input disabled /> : <SettlementDirectorySelect enterpriseId={enterpriseId} kind={movementKind === "payment" ? "carrier" : "customer"} disabled={locked} />}
+          </Form.Item>
+          {movementPurpose === "claim" && <><Form.Item name={["claim", "id"]} label="原理赔编号" rules={[{ required: true }]}><Input disabled /></Form.Item>
+            <Form.Item name={["claim", "revision"]} label="原理赔修订" rules={[{ required: true }]}><Input disabled /></Form.Item></>}
           <Form.Item name="accountId" label="本企业已核实账户" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId} kind="account" disabled={locked} /></Form.Item>
-          {business([], true)}{amount("amount", "款项金额（元）")}{text("actualPayer", "实际付款人")}{text("actualPayee", "实际收款人")}{date("occurredAt", "凭证发生时间")}
+          {movementPurpose === "claim" ? <><Form.Item name={["business", "kind"]} label="原业务类型" rules={[{ required: true }]}><Select disabled options={options({ transport: "运输主订单" })} /></Form.Item>
+            <Form.Item name={["business", "id"]} label="原理赔合同编号" rules={[{ required: true }]}><Input disabled /></Form.Item></> : business([], true)}
+          {amount("amount", "款项金额（元）")}{text("actualPayer", "实际付款人")}{text("actualPayee", "实际收款人")}{date("occurredAt", "凭证发生时间")}
           <Alert type="info" title="凭证保存为待核实" description="实际代付人不改变合同债务主体，须另由财务核实银行记录后确认。" />
         </>}
         {kind === "verify-movement" && <>{select("decision", "银行核实结论", { confirm: "已核实实际到账／付款", reject: "已核实拒绝该凭证", unknown: "结果尚未核明" })}{text("bankReference", "银行原流水或核实引用", false)}</>}
@@ -137,7 +159,12 @@ function SettlementForm() {
           <Alert type="info" title="草稿不占退款额" description="正式提交后占用原可退余额；unknown不释放占用，成功后只反向冲减一次原核销。" /></>}
         {kind === "refund-result" && <>{select("result", "真实退款结果", { unknown: "仍待核实", succeeded: "已核实实际退款", failed: "已核实确定失败" })}{text("resultReference", "银行原退款或失败回执", result !== "unknown")}{date("resultAt", "结果发生时间", result !== "unknown")}</>}
         {kind === "save-statement" && <>{select("direction", "账单方向", directionLabels)}
-          <Form.Item name="counterpartyId" label="对账客户或供应商" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId} kind={direction === "payable" ? "carrier" : "customer"} disabled={locked} /></Form.Item>
+          <Form.Item label="往来主体类型"><Select value={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked}
+            options={options({ customer: "客户", carrier: "供应商／承运商" })} onChange={partyKind => {
+              if (partyKind === "customer" || partyKind === "carrier") setStatementPartyKind(partyKind);
+            }} /></Form.Item>
+          <Form.Item name="counterpartyId" label="原费用的对账往来主体" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId}
+            kind={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked} /></Form.Item>
           {text("replacesId", "替代原账单编号", false, "更正已提交账单须关联原单；提交时同事务替代，原证据保留。")}</>}
         {kind === "confirm-statement" && <>{select("side", "确认来源", { owner: "本企业财务确认", counterparty_evidence: "登记对方真实确认凭据" })}{text("confirmedName", "确认人或签署方")}{date("confirmedAt", "真实确认时间")}</>}
         {kind === "allocate-cost" && <>{text("sourceId", "本次已核成本来源编号")}{text("replacesId", "暂估转实或更正的原分摊编号", false)}{select("category", "成本类别", { labour: "人工", fuel: "燃油", toll: "通行", handling: "装卸", other: "其他直接成本" })}

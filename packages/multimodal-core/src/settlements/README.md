@@ -82,3 +82,11 @@ operator定义在 [PAYMENT_ORDER_HTTP](payment-orders/http.ts)，client定义在
 - `allocationChannel/allocationResult/reversalResult`：原商户分配能力及确定结果，回退失败也要核原号才释放。渠道成功仍须匹配原真实供应商付款/退款。
 
 `integration-payment` 当前没有多商户合单、受益分配/回退方法，这些是MM14需协调的具体公共缺口；普通人工及逐企业付款路径继续可办。客户已付12000、渠道分给供应商9000、银行只入3000的场景，仍缺原渠道清偿与净到账分别入账的生产者；不能拿3000银行款项核销12000，也不能虚构12000银行到账。原服务现只接受金额一致的真实款项绑定，该场景未完成验收。渠道发送、回调、原收据恢复、支付卡及最终宿主装配由中心完成；本模块没有外部资金或模型执行器。
+
+## 理赔收付款与对账
+
+[原财务表单](../../admin/settlements/form.tsx)的“原理赔赔付或追偿”沿[来源选择](../../admin/settlements/claim-movement.tsx)读取已确认的原理赔费用，由[纯投影](../../admin/settlements/claim-movement-source.ts)核租户、企业、费用、原合同、债务主体及方向。客户赔付选入原`payment/customer`，供应商追偿选入原`receipt/carrier`；保存体只增加原`MoneyMovementFields.claim`的ID／修订及已有合同、对方和方向，不带页面用途或费用检索字段。实际凭证金额、付款人、收款人及账户仍由财务按原银行事实填写，不以理赔金额自动填到账或可退额。
+
+选入和显式切换用途沿公共表单`onValuesChange`标记未保存，切换只清原理赔／合同／对方／方向，保留已填凭证资料；已绑定理赔的原凭证继续显示原引用，不在页面改绑。读取刷新、占位、暂停、失败或失权时不提供旧来源选择；原表单／unknown／原号及离页保护保持。保存仍走原[money.saveIn](money.ts)和[理赔债务权威](claim-finance/authority.ts)，来源修订变化拒绝，成功保存仅为pending，银行核实与实际资金结果分别办理。
+
+对账单提供客户／供应商两种显式目录选择，沿既有`PartyQuery.kind`和同范围分页，不按应收／应付排除真实理赔主体，也不把页面类型写入账单。原费用行、对方、方向和历史主体仍由[账单服务](statements.ts)复核。[目录控件](../../admin/settlements/shared.tsx)按当前会话、企业和类型隔离检索，核返回范围，刷新期间保留原关联值但不提供缓存选项。两份新增后台助手须随原表单纳入中心包资产；没有新增HTTP、权限、资金账或迁移，真实HTTP／页面／银行核实仍待固定宿主验收。
