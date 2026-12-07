@@ -1,6 +1,7 @@
 /** 消费原成团失败条款及真实运输释放；同Native写原订单、唯一重订份额和退款待核义务，不冒充资金执行。 */
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { BenefitReturnSchema } from "../benefits/contracts";
 import { DemandSchema, DemandShareSchema, OrderSchema } from "./contracts";
 import { expectedOrderRevision, orderConflict, type OrdersWorkflow } from "./context";
 import { OrdersProjects } from "./projects";
@@ -73,6 +74,24 @@ export class OrdersTrunkFailureRelease {
       await context.store.orders.save({ kind: "demand", value: DemandSchema.parse({ ...demand, ...workflow.stamp(context, demand), state: "partially_accepted" }) }, demand.revision);
       return workflow.result(context, command.operationId, "release_trunk_failure", enterpriseId, order.customerUserId,
         [{ kind: "order", value }, { kind: "share", value: child }], [{ id: project.id, revision: nextProject.revision }]);
+    }, async (context, receipt) => {
+      const reference = receipt.records.find(value => value.kind === "order"),
+        order = reference ? await context.store.orders.version("order", reference.id, reference.revision) : undefined;
+      if (!order?.trunkFailureRelease || receipt.operationId !== command.operationId || order.id !== id)
+        return orderConflict("原解除保存后缺少准确合同结果，不能提交部分处置");
+      const reservation = order.benefitReservation;
+      if (!reservation) return;
+      if (reservation.state !== "consumed" || reservation.orderId !== id || reservation.enterpriseId !== enterpriseId
+        || reservation.tenantId !== context.access.tenantId || reservation.customerId !== order.customerId)
+        return orderConflict("原合同权益不是本次准确成交核销，须先核原来源");
+      if (order.trunkFailureRelease.transport.physicalDisposition !== "unstarted_no_custody")
+        return orderConflict("已实收退回的权益取消来源尚未接通，不能冒用完全未履行来源解除");
+      const benefits = workflow.dependencies.benefits;
+      if (!benefits.returnForCancellation) return orderConflict("原成交权益返还参加者未接，不能只解除合同而遗留权益");
+      const returned = BenefitReturnSchema.parse(await benefits.returnForCancellation(context.store, context.access, enterpriseId, reservation.id, command.operationId));
+      if (returned.tenantId !== order.tenantId || returned.enterpriseId !== enterpriseId || returned.reservationId !== reservation.id
+        || returned.orderId !== id || returned.sourceId !== command.operationId)
+        return orderConflict("原权益返还结果未回链同一解除、合同和成交占用");
     });
   }
 }

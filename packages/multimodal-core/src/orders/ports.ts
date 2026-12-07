@@ -63,7 +63,8 @@ export interface OrdersDependencies {
   trunkFormation?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalTrunkFormationFacts | null> };
   addresses?: Pick<MultimodalCustomerProfileService, "defaultAddressReferenceIn" | "addressSnapshotIn">;
   billing: Pick<MultimodalBillingService, "calculateIn">;
-  benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">;
+  benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">
+    & Partial<Pick<BenefitsTransactions, "returnForCancellation">>;
   events?: { appendIn(context: OrdersContext, event: OrdersEvent): Promise<void> };
   payments?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalPaymentGateFacts> };
 }

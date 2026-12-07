@@ -111,7 +111,8 @@ export class OrdersWorkflow {
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,
-    startsNewBusiness: boolean, work: (context: OrdersContext) => Promise<OrdersReceipt>) {
+    startsNewBusiness: boolean, work: (context: OrdersContext) => Promise<OrdersReceipt>,
+    afterReceipt?: (context: OrdersContext, receipt: OrdersReceipt) => Promise<void>) {
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, permission, action, target, input])).digest("hex");
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = this.context(principal, { store, access }); this.require(context, permission);
@@ -122,7 +123,10 @@ export class OrdersWorkflow {
         const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return receipt;
       }
       const receipt = await work(context);
-      await store.orders.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      await store.orders.saveReceipt({ ...receipt, actorId: access.userId, fingerprint });
+      // 原参加者有时必须消费已保存的根收据；仍在同一Native提交前，失败连根结果一起回滚。重放不再调用。
+      if (afterReceipt) await afterReceipt(context, receipt);
+      return receipt;
     });
   }
   async event(context: OrdersContext, receipt: OrdersReceipt, type: OrdersEvent["type"], evidence: string) {

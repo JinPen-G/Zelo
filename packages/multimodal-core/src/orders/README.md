@@ -1,5 +1,11 @@
 # 询价、报价和合同
 
+原成团失败解除在保存根收据后、同一Native提交前处理原已消费权益：仅`unstarted_no_custody`调用`benefits.returnForCancellation(store, access, enterpriseId, reservationId, operationId)`。原解除操作号作为取消来源，结果须回链同一租户、企业、订单和占用；参加者缺失、来源不符或返还失败均回滚原解除、重订份额、运输取消、索引及权益。普通同号恢复只读原结果，不再次返还。
+
+[原工作流](context.ts)的提交前参加者只在新办理且根收据已保存后调用，便于[真实权益来源](../benefits/trunk-failure-source.ts)复核原取消；不新开事务或独立操作账。`OrdersDependencies.benefits`显式声明可选`returnForCancellation`，有实际消费记录时缺此方法即拒绝。已首接退回且仍有已消费权益的合同，当前取消来源未接，整笔解除保持拒绝；不能冒用完全未履行来源返还。实际退款仍是独立原路待核义务。
+
+本消费必要验证使用原Orders、Waybills、Plans、BenefitsTransactions及原reservation/cancellation来源，在明确的已成交合同／券前态夹具上运行：真实计费100+9=109、10元券折后99；无实收解除同时返还该券，同源返还记录与根操作号一致，同号重放不再调用返还。券／返还写入失败时根收据、份额、原取消、索引和权益一起回滚；根收据失败先于权益调用，缺参加者拒绝。客户原号读取及已实收退回不误用来源已核。最新受影响3个服务／契约入口noEmit为1320源码、0诊断；仅内存与源码证据，真实SQL／HTTP／Guard、宿主、浏览器及退款未验。
+
 ## 原成团失败的条件解除
 
 [trunk-failure-release.ts](trunk-failure-release.ts)沿原报价已经接受的成团失败条款办理，不伪造事后双方确认。`orders.trunkFailureRelease.release`在项目／份额锁及原订单事务内消费[真实运输参加者](../waybills/trunk-failure-release.ts)，保存原合同取消、唯一重订子份额和原路退款待核义务；签约量、已接受父份额、项目货源及其他独立合同保留。[原收据校验](trunk-failure-receipts.ts)核父子操作指纹、合同／项目／份额历史，原号回查不重新读取当前失败或重发动作。
