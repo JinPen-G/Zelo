@@ -2,20 +2,22 @@
 import { randomUUID } from "node:crypto";
 import { compare, decimal, exact, subtract } from "../billing/decimal";
 import type { Order } from "../orders/contracts";
+import { activeOrderAllocations } from "../orders/contract-obligations";
 import type { TransportProject } from "../orders/project-contracts";
-import type { PlanFlow } from "./contracts";
+import { CargoLine, type PlanFlow } from "./contracts";
 import { ProjectPlanPreparation, type ProjectPlan } from "./project-contracts";
 import { quantity, planConflict } from "./rules";
 import { validateProjectPlan } from "./project-rules";
 export function prepareProjectPlan(project: TransportProject, orders: readonly Order[]) {
+  const active = orders.filter(value => activeOrderAllocations(value).length > 0);
   const flows: PlanFlow[] = [], bindings: ProjectPlan["bindings"] = [], priorFlows: PlanFlow[][] = [];
   const segments = project.segments.map(value => ({ id: value.id, title: value.title, from: value.from, to: value.to, mode: value.mode,
     departureFrom: value.fromAt, departureUntil: value.fromAt, arrivalUntil: value.untilAt, handlingEvidence: value.boundaryEvidence }));
   for (const [index, segment] of segments.entries()) {
-    const contracts = orders.filter(value => value.projectScope?.service.category === "full_transport" || value.projectScope?.service.segmentId === segment.id).sort((a, b) => a.id.localeCompare(b.id));
+    const contracts = active.filter(value => value.projectScope?.service.category === "full_transport" || value.projectScope?.service.segmentId === segment.id).sort((a, b) => a.id.localeCompare(b.id));
     const available = (priorFlows[index - 1] ?? []).flatMap(flow => flow.cargo.map(line => ({ flowId: flow.id, ...line, left: decimal(line.quantity) }))), current: PlanFlow[] = [];
     for (const order of contracts) {
-      const flow: PlanFlow = { id: randomUUID(), title: `${segment.title} · ${order.internalNumber}`.slice(0, 160), segmentId: segment.id, cargo: order.projectScope!.cargo, sources: [] };
+      const flow: PlanFlow = { id: randomUUID(), title: `${segment.title} · ${order.internalNumber}`.slice(0, 160), segmentId: segment.id, cargo: activeOrderAllocations(order).map(line => CargoLine.parse(line)), sources: [] };
       if (index) for (const line of flow.cargo) {
         let required = decimal(line.quantity);
         for (const source of available.filter(value => value.lineId === line.lineId && value.unit === line.unit)) {
@@ -42,5 +44,5 @@ export function prepareProjectPlan(project: TransportProject, orders: readonly O
     basePlanId: null, segments, flows, bindings, approvals: [], confirmedAt: null, evidence: project.evidence };
   validateProjectPlan(candidate, project, orders);
   return ProjectPlanPreparation.parse({ projectId: project.id, expectedProjectRevision: project.revision, expectedRevision: 0, basePlanId: null, segments, flows, bindings,
-    title: project.number, contractLabels: orders.map(value => ({ orderId: value.id, label: `${value.acceptedQuote!.seller.legalName} · ${value.internalNumber}` })) });
+    title: project.number, contractLabels: active.map(value => ({ orderId: value.id, label: `${value.acceptedQuote!.seller.legalName} · ${value.internalNumber}` })) });
 }

@@ -4,6 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { Id } from "../enterprise-contracts";
 import type { Order } from "../orders/contracts";
+import { activeOrderAllocations } from "../orders/contract-obligations";
 import type { TransportProject } from "../orders/project-contracts";
 import { acceptedProjectCoordinator } from "../orders/project-coordination-rules";
 import { assertProjectCoordinationReceiptIn } from "../orders/project-coordination-receipts";
@@ -25,7 +26,10 @@ export class ProjectPlansWorkflow {
   async orders(context: PlansContext, project: TransportProject, allowClosed = false) {
     const values = await context.store.orders.projectOrders(project.id), result: Order[] = [];
     for (const value of values.filter(value => project.contractIds.includes(value.id))) {
-      if (value.tenantId !== project.tenantId || value.kind !== "transport" || !(allowClosed ? ["customer_confirmed", "cancelled"].includes(value.state) : value.state === "customer_confirmed") || !value.acceptedQuote) planConflict("项目合同事实不完整");
+      // 已核条件解除保留项目历史；原订单份额参加者核收据，有效量为零，不阻断其他独立合同和后继计划。
+      const conditionReleased = value.state === "cancelled" && Boolean(value.trunkFailureRelease) && activeOrderAllocations(value).length === 0;
+      if (value.tenantId !== project.tenantId || value.kind !== "transport" || !(allowClosed ? ["customer_confirmed", "cancelled"].includes(value.state)
+        : value.state === "customer_confirmed" || conditionReleased) || !value.acceptedQuote) planConflict("项目合同事实不完整");
       const authority = await this.dependencies().orders.contractScopeIn(context, value);
       if (authority.source !== "customer_confirmed" || authority.project.id !== project.id) planConflict("合同与原项目关系不符"); result.push(value);
     }

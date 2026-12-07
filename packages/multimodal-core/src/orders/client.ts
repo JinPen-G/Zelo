@@ -110,6 +110,12 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
     }
     if (record.kind === "order") {
       items.push({ id: "contract", title: "合同及付款条件", detail: record.value.gateProjection?.reasons.join("；") || "请按合同办理签署及履行；付款不代表已发运。" });
+      if (record.value.conditionalRelease) {
+        const release = record.value.conditionalRelease;
+        items.push({ id: "condition-release", title: "已按原成团条件无责解除", detail: `${release.appliedAt}；${release.evidence}。原服务份额可重新询价，其他独立合同继续保留。` },
+          { id: "condition-refund", title: "预付款原路退款待核", detail: "待核原付款及可退金额，尚未发起或完成退款。" },
+          ...release.releasedCargo.map(line => ({ id: `condition-cargo-${line.lineId}`, title: "本次解除量", detail: `${line.quantity} ${line.unit}；本合同当前待履行量为0。` })));
+      }
       if (record.value.kind === "service") {
         const deliveries = CustomerOrdersPage.parse(await read("/my/transport/records", scope, lifetime, { kind: "delivery", orderId: record.value.id, offset: 0, limit: 100 }));
         for (const delivery of deliveries.rows) items.push({ id: `service-${delivery.value.id}`, title: "服务完成回执", status: visibleState[delivery.value.state], destination: { routeId: routes.delivery, params: { id: delivery.value.id } } });

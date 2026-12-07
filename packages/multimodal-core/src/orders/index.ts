@@ -19,3 +19,6 @@ export * from "./project-coordination";
 export * from "./project-coordination-rules";
 export * from "./trunk-formation-contracts";
 export * from "./trunk-formation";
+export * from "./trunk-failure-contracts";
+export * from "./trunk-failure-release";
+export * from "./trunk-failure-http";

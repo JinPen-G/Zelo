@@ -10,6 +10,7 @@ import { DemandAddress } from "./address-contracts";
 export { DemandAddress } from "./address-contracts";
 import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
 import { OrderContractAdjustment } from "./contract-adjustment-contracts";
+import { ReleasedTrunkConditionReference, TrunkFailureRelease } from "./trunk-failure-contracts";
 import { TrunkFormationCondition, TrunkFormationRecord } from "./trunk-formation-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
@@ -39,7 +40,7 @@ export type Demand = z.infer<typeof DemandSchema>;
 export const DemandAllocation = z.object({ lineId: Id, unit: z.string().trim().min(1).max(40), quantity: TransportQuantity }).strict();
 export type DemandAllocation = z.infer<typeof DemandAllocation>;
 export const DemandShareSchema = z.object({ ...stamp, demandId: Id, parentShareId: Id.nullable(), allocations: z.array(DemandAllocation).min(1).max(100),
-  projectScope: ProjectShareReference.optional(),
+  projectScope: ProjectShareReference.optional(), releasedTrunkCondition: ReleasedTrunkConditionReference.optional(),
   state: z.enum(["open", "split", "accepted", "withdrawn"]), acceptedQuoteId: Id.nullable(), orderId: Id.nullable(),
   confirmedBy: PlatformId, confirmationEvidence: TransportEvidence }).strict();
 export type DemandShare = z.infer<typeof DemandShareSchema>;
@@ -95,7 +96,7 @@ export const OrderSchema = z.object({ ...stamp, enterpriseId: Id, customerId: Id
   benefitReservation: BenefitReservationSchema.nullable(), signatures: z.array(ContractSignature).max(2),
   acceptedAt: At.nullable(), acceptedBy: PlatformId.nullable(), acceptanceEvidence: TransportEvidence.nullable(),
   externalSignatureConnection: z.literal("not_connected"), gateProjection: ContractGateProjection.nullable(),
-  contractAdjustments: z.array(OrderContractAdjustment).max(200).optional(), trunkFormation: TrunkFormationRecord.optional() }).strict();
+  contractAdjustments: z.array(OrderContractAdjustment).max(200).optional(), trunkFormation: TrunkFormationRecord.optional(), trunkFailureRelease: TrunkFailureRelease.optional() }).strict();
 export type Order = z.infer<typeof OrderSchema>;
 export const RegisterSignature = z.object({ operationId: Id, expectedRevision: TransportRevision,
   party: z.enum(["customer", "enterprise"]), signedBy: title, signedAt: At, method: z.enum(["paper", "external_electronic"]), evidence: TransportEvidence }).strict();
@@ -135,7 +136,7 @@ export const OrdersPage = z.object({ rows: z.array(OrderDocumentSchema), total: 
 export const OrderResultReference = z.object({ kind: OrderRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict();
 export const OrdersReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), requesterUserId: PlatformId,
   action: z.enum(["save_demand", "submit_demand", "withdraw_demand", "split_share", "assign_inquiry", "receive_inquiry", "save_quote", "submit_quote", "review_quote", "accept_quote",
-    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator", "respond_project_coordinator", "confirm_trunk_formation"]), records: z.array(OrderResultReference).min(1).max(201),
+    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator", "respond_project_coordinator", "confirm_trunk_formation", "release_trunk_failure"]), records: z.array(OrderResultReference).min(1).max(201),
   projects: z.array(ProjectResultReference).max(200).optional(), coordinationResponse: ProjectCoordinationResponse.optional() }).strict();
 export type OrdersReceipt = z.infer<typeof OrdersReceiptSchema>;
 export const OrdersReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: OrdersReceiptSchema }).strict(),

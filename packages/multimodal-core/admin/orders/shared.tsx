@@ -9,6 +9,7 @@ import { PricingRulePage } from "../../src/billing/contracts";
 import { CouponIssuePage } from "../../src/benefits/contracts";
 import { OrdersReceiptLookup, OrdersReceiptSchema, type DemandPayload, type OrderDocument } from "../../src/orders/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
+import { effectiveOrderAllocations } from "../../src/orders/contract-obligations";
 import { at, useTransportNavigation } from "../transport-resources/shared";
 import type { DemandAddressSnapshots } from "../../src/orders/address-selection";
 export { at, destination, options, permit } from "../transport-resources/shared";
@@ -97,6 +98,20 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
       { key: "dispatch", label: "发运", value: document.value.gateProjection?.dispatch ?? "尚未核对" }, { key: "reasons", label: "依据", value: document.value.gateProjection?.reasons.join("；") || "须继续核原履约与运力事实", wide: true },
       { key: "signature", label: "已登记签署", value: document.value.signatures.map(value => `${value.party === "customer" ? "客户" : "企业"}：${value.signedBy}，${at(value.signedAt)}`).join("；") || "尚未登记" }
     ]} /></ListSection>}
+    {document.kind === "order" && document.value.trunkFailureRelease && <ListSection title="原成团条件解除"><RecordFacts items={[
+      { key: "released", label: "解除结果", value: "已按原条件无责解除；原份额可重新询价" },
+      { key: "at", label: "办理时间", value: at(document.value.trunkFailureRelease.appliedAt) },
+      { key: "basis", label: "原依据", value: document.value.trunkFailureRelease.evidence, wide: true },
+      { key: "refund", label: "预付款", value: "待核原付款及原路可退金额，未记为已退款", wide: true },
+      { key: "transport", label: "原运输处置", value: `${document.value.trunkFailureRelease.transport.actions.length}项原取消结果；仍有其他运单的共享趟次保持` }
+    ]} /></ListSection>}
+    {document.kind === "order" && Boolean(document.value.trunkFailureRelease) && <><ListSection title="原签约量与当前有效义务">
+      <Table rowKey="lineId" dataSource={effectiveOrderAllocations(document.value)} pagination={false} columns={[
+        { title: "货物行", dataIndex: "lineId" }, { title: "单位", dataIndex: "unit" },
+        { title: "原签约量", key: "original", render: (_, line) => document.value.allocations.find(value => value.lineId === line.lineId)?.quantity },
+        { title: "调整后有效义务", dataIndex: "quantity" }
+      ]} />
+    </ListSection></>}
     {document.kind === "delivery" && <ListSection title="服务回执"><RecordFacts items={[{ key: "evidence", label: "完成依据", value: document.value.evidence, wide: true },
       { key: "customer", label: "客户确认或争议", value: document.value.customerEvidence ?? "待客户确认", wide: true }]} /></ListSection>}
   </RecordDetailStack>;

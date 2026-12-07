@@ -1,10 +1,18 @@
 # 运输执行接点
 
+## 关联短驳的原条件解除参加者
+
+[trunk-failure-release.ts](trunk-failure-release.ts)提供`createTrunkFailureReleaseParticipant(getWaybills,getPlans,scope)`，交原`orders.dependencies.trunkFailures`同Native消费。[bookings.ts](bookings.ts)的`failureForConditionIn`只向有本合同当前权限的企业返回关联失败最小投影；不开放干线联系人、外部原件或报价。原申请须覆盖该干线整份同单位货量，不累加重试、不换算箱／TEU；仍有其他干线合同、未决订舱或无法归属的同区间申请时拒绝解除。原拒绝／外部结果与关联合同请求沿相同项目锁串行核对。
+
+当前支持无实物责任的完整未开始合同；原运单／趟次／自营或未接受委托的取消保留各自原操作与收据，并绑定父事务。共享趟次有其他有效运单则保持，未决外部订舱不当作释放。已实收／装载、未释放货物预留、上下段交接承诺或已接受外委须先沿实际责任办理；缺来源不能放空成功。原订单负责唯一重订份额和退款待核义务，真实退款、事件自动派发与根HTTP／Guard装配另接。本参加者未进行真实SQL、HTTP、浏览器或完整配载释放验收。
+
+原明确拒绝在同一Booking历史版本保存可选`failureOperation`定位，仍只生成原运单收据；客户Booking投影移除此内部字段。`failureChoicesForConditionIn`只读本合同已接受条件下的最小原失败列表，沿当前订单／运输权限复核，不包含干线联系人或外部原件。旧历史缺原号、原结果未找到或范围不符时不造可选结果；选择不释放预留，原提交事务仍核全部未决承诺。普通入口见[原合同办理](../../admin/orders/detail.tsx)。
+
 [index.ts](index.ts)提供模块合同、服务、仓储、HTTP定义、审计投影和原计划／安全的事实参加者。入口为[service.ts](service.ts)，业务分别沿[lifecycle.ts](lifecycle.ts)、[trips.ts](trips.ts)、[resources.ts](resources.ts)与[documents.ts](documents.ts)办理；[mysql.ts](mysql.ts)使用原租户事务保存当前索引和不可变版本，所有动作仍写唯一`multimodal_operations`。
 
 ## 中心装配
 
-关联成团条件由原[订单参加者](../orders/README.md#关联干线成团条件)提供：向`dependencies.trunkFormation`注入真实`orders.trunkFormation`，在[context.ts](context.ts)的装载／发运门槛同Native观察。缺参加者、缺原确认或当前有效干线量不足保持阻断；配载、节点接收和原安全检查仍分别执行。流标后的关联合同自动解除、原预留释放及退款待办尚未由本片执行，不能从成团截止或原款项未知推成退款成功。
+关联成团条件由原[订单参加者](../orders/README.md#关联干线成团条件)提供：向`dependencies.trunkFormation`注入真实`orders.trunkFormation`，在[context.ts](context.ts)的装载／发运门槛同Native观察。缺参加者、缺原确认或当前有效干线量不足保持阻断；配载、节点接收和原安全检查仍分别执行。条件解除另沿上方原参加者办理，不能从成团截止或原款项未知推成解除或退款成功。
 
 - `MultimodalWaybillsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`WaybillsExecution`：request是`Omit<ExecutionRequest, "permission"> & {permission: WaybillPermission}`；work使用`PlansStore & {waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository}`和`PlansAccess & {waybillPermissions: readonly WaybillPermission[]}`。原Auth、Guard、ALS、tenant／workspace／location／dataScope／audience及唯一租户写锁不变。
 - `MysqlWaybillsRepository(tx, tenantId, writable, {enterprise, audit})`参加原事务；`enterprise`读取当前实际企业，`audit`消费`waybillAuditProjection`。`WAYBILL_PERMISSIONS`为`waybills:read/manage/execute/self`；`self`只用于client本人预订。政府全局监管仅可读，企业写入仍核当前成员和岗位。

@@ -12,6 +12,7 @@ import type { TransportProject } from "./project-contracts";
 import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 import type { ProfileAccess, ProfileStore } from "../customer-profile/ports";
 import type { MultimodalCustomerProfileService } from "../customer-profile/service";
+import type { TrunkFailureBasis, TrunkFailureReference, TrunkFailureChoices, TrunkTransportRelease } from "./trunk-failure-contracts";
 import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
 
 export type OrdersAccess = BillingAccess & BenefitsAccess & ProfileAccess & { orderPermissions: readonly OrderPermission[] };
@@ -52,6 +53,12 @@ export interface OrdersEvent {
   requesterUserId: string; record: OrdersReceipt["records"][number]; evidence: string; occurredAt: string;
 }
 export interface OrdersDependencies {
+  /** 同一Native内核原明确失败并调用原取消动作；没有真实运输参加者不能解除或重开份额。 */
+  trunkFailures?: {
+    choicesIn?(context: OrdersContext, order: Order): Promise<TrunkFailureChoices>;
+    readIn(context: OrdersContext, order: Order, reference: TrunkFailureReference): Promise<TrunkFailureBasis>;
+    releaseIn(context: OrdersContext, order: Order, operationId: string, evidence: string): Promise<TrunkTransportRelease>;
+  };
   /** 原订单条件参加者的只读观察；计划／发运在同一Native消费，缺接点保持待成团。 */
   trunkFormation?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalTrunkFormationFacts | null> };
   addresses?: Pick<MultimodalCustomerProfileService, "defaultAddressReferenceIn" | "addressSnapshotIn">;

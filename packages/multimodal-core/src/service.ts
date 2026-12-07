@@ -64,6 +64,7 @@ import { createPlanCommunicationSource } from "./plan-communications";
 import { WaybillReceiptSchema, type WaybillPermission } from "./waybills/contracts";
 import type { StoredWaybillReceipt, WaybillsRepository } from "./waybills/ports";
 import { MultimodalWaybillsService } from "./waybills/service";
+import { createTrunkFailureReleaseParticipant } from "./waybills/trunk-failure-release";
 import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
 import { createWaybillCommunicationSource } from "./waybill-communications";
 import { HandoversReceiptSchema, type HandoverPermission } from "./handovers/contracts";
@@ -378,6 +379,8 @@ export class MultimodalService {
       communication: this.communications, producer: this.communications, clock }), clock);
     this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(), clock);
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
+      trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
+        context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),
       payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) },
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) } }, clock);
     this.transportPlans = new MultimodalTransportPlansService(execution, { billing: this.billing, payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) }, executionFacts: createWaybillExecutionFacts(context => context.store as MultimodalRepository),

@@ -6,6 +6,7 @@ import { DemandSchema, DemandShareSchema, type DemandShare, type Order, type Ord
 import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, ProjectRouteQuery, TransportProjectSchema, type TransportProject } from "./project-contracts";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, orderDenied, type OrdersWorkflow } from "./context";
+import { assertTrunkFailureReleaseIn } from "./trunk-failure-receipts";
 import { legacyProject, projectSnapshot, validateProjectDefinition, validateProjectShareTree } from "./project-rules";
 import { retireShareQuotesIn } from "./quote-retirement";
 import { OrdersProjectCoordination } from "./project-coordination";
@@ -148,7 +149,9 @@ export class OrdersProjects {
   }
   private async assertShareTreeIn(context: OrdersContext, project: TransportProject, share: DemandShare) {
     const shares = await context.store.orders.projectShares(project.id);
-    validateProjectShareTree(project, shares);
+    const conditional = shares.filter(value => value.releasedTrunkCondition);
+    for (const child of conditional) await assertTrunkFailureReleaseIn(context, child.releasedTrunkCondition!);
+    validateProjectShareTree(project, shares, conditional.length ? await context.store.orders.projectOrders(project.id) : []);
     if (!shares.some(value => value.id === share.id && value.revision === share.revision)) orderConflict("原项目份额不是当前持久版本");
   }
   async lockForAcceptanceIn(context: OrdersContext, quote: Quote, share: DemandShare, order: Order) {

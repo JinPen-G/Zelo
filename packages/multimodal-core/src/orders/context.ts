@@ -7,6 +7,7 @@ import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type Orde
 import type { OrdersContext, OrdersDependencies, OrdersEvent, OrdersExecution } from "./ports";
 import { payloadForShare } from "./rules";
 import { assertProjectCoordinationReceiptIn } from "./project-coordination-receipts";
+import { assertTrunkFailureReleaseIn } from "./trunk-failure-receipts";
 
 export const orderConflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export const orderDenied = (message: string): never => { throw new MultimodalError("denied", message); };
@@ -102,6 +103,11 @@ export class OrdersWorkflow {
       if (!project || project.tenantId !== receipt.tenantId || project.requesterUserId !== receipt.requesterUserId) orderDenied("原收据缺少准确项目版本");
       if (context.principal.audience === "client") this.customer(context, project!.requesterUserId);
       else if (receipt.enterpriseId && !coordinationResponse && !receipt.records.some(value => value.kind === "order" || value.kind === "quote")) orderDenied("企业收据不能借项目引用取得其他合同范围");
+    }
+    if (receipt.action === "release_trunk_failure") {
+      const reference = receipt.records.find(value => value.kind === "order"), order = reference ? await context.store.orders.version("order", reference.id, reference.revision) : undefined;
+      if (!order?.trunkFailureRelease) return orderConflict("原成团解除缺少准确合同结果");
+      await assertTrunkFailureReleaseIn(context, order.trunkFailureRelease.releasedShare, receipt);
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,

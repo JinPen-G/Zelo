@@ -3,6 +3,7 @@ import { compare, decimal, exact } from "../billing/decimal";
 import { MultimodalError } from "../contracts";
 import type { DemandAllocation, Order } from "./contracts";
 import { OrderContractAdjustment } from "./contract-adjustment-contracts";
+import { TrunkFailureRelease } from "./trunk-failure-contracts";
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 
 export function reduceOrderAllocationLines(current: readonly DemandAllocation[], lines: OrderContractAdjustment["lines"]): DemandAllocation[] {
@@ -23,7 +24,7 @@ export function reduceOrderAllocationLines(current: readonly DemandAllocation[],
 }
 
 /** 历史订单只使用当时已有的调整；原签约量不覆盖，零义务行仍留在数量/完成投影中。 */
-type ObligationOrder = Pick<Order, "id" | "tenantId" | "enterpriseId" | "customerUserId" | "revision" | "allocations" | "contractAdjustments">;
+type ObligationOrder = Pick<Order, "id" | "tenantId" | "enterpriseId" | "customerUserId" | "revision" | "allocations" | "contractAdjustments" | "trunkFailureRelease" | "state">;
 export function effectiveOrderAllocations(order: ObligationOrder): DemandAllocation[] {
   let result = order.allocations.map(line => ({ ...line })), previousRevision = 0;
   const ids = new Set<string>(), requests = new Set<string>(), operations = new Set<string>();
@@ -36,6 +37,16 @@ export function effectiveOrderAllocations(order: ObligationOrder): DemandAllocat
       conflict("原合同调整的主体、来源、顺序或结果版本不完整");
     ids.add(adjustment.id); requests.add(adjustment.requestId); operations.add(adjustment.operationId); previousRevision = adjustment.resultOrderRevision;
     result = reduceOrderAllocationLines(result, adjustment.lines);
+  }
+  if (order.trunkFailureRelease) {
+    const release = TrunkFailureRelease.parse(order.trunkFailureRelease), source = release.source;
+    if (order.state !== "cancelled" || release.orderId !== order.id || source.orderId !== order.id || source.tenantId !== order.tenantId
+      || source.enterpriseId !== order.enterpriseId || source.orderRevision !== release.previousOrderRevision
+      || release.previousOrderRevision < previousRevision || release.resultOrderRevision !== release.previousOrderRevision + 1
+      || release.resultOrderRevision > order.revision || source.cargo.length !== result.length
+      || source.cargo.some(line => !result.some(value => value.lineId === line.lineId && value.unit === line.unit && compare(decimal(value.quantity), decimal(line.quantity)) === 0)))
+      conflict("成团解除缺少原合同完整有效量及连续结果版本，不能减少其他义务");
+    result = result.map(line => ({ ...line, quantity: "0" }));
   }
   return result;
 }

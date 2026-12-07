@@ -10,7 +10,8 @@ import { OrdersFulfillment } from "./fulfillment";
 import { OrdersRecurring } from "./recurring";
 import { OrdersProjects } from "./projects";
 import { OrdersTrunkFormation } from "./trunk-formation";
-import { CustomerOrderDocument, CustomerOrderSchema, customerQuote } from "./projections";
+import { OrdersTrunkFailureRelease } from "./trunk-failure-release";
+import { CustomerOrderDocument, CustomerOrderSchema, customerQuote, customerConditionalRelease } from "./projections";
 import { payloadForShare, repeatDemandDraft } from "./rules";
 import { randomUUID } from "node:crypto";
 
@@ -22,9 +23,11 @@ export class MultimodalOrdersService {
   readonly recurring: OrdersRecurring;
   readonly projects: OrdersProjects;
   readonly trunkFormation: OrdersTrunkFormation;
+  readonly trunkFailureRelease: OrdersTrunkFailureRelease;
   constructor(execution: OrdersExecution, dependencies: OrdersDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new OrdersWorkflow(execution, dependencies, clock); this.demands = new OrdersDemands(this.workflow);
     this.trunkFormation = new OrdersTrunkFormation(this.workflow);
+    this.trunkFailureRelease = new OrdersTrunkFailureRelease(this.workflow);
     this.projects = new OrdersProjects(this.workflow); this.quotes = new OrdersQuotes(this.workflow, this.projects); this.fulfillment = new OrdersFulfillment(this.workflow); this.recurring = new OrdersRecurring(this.workflow);
   }
   async assertReceipt(context: OrdersContext, receipt: Parameters<OrdersWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
@@ -62,6 +65,7 @@ export class MultimodalOrdersService {
       const order = document.value, acceptedQuote = order.acceptedQuote ? customerQuote(order.acceptedQuote,
         await this.workflow.get(context, "demand", order.demandId), await this.workflow.get(context, "share", order.shareId)) : null;
       return CustomerOrderDocument.parse({ kind: "order", value: { ...CustomerOrderSchema.omit({ acceptedQuote: true }).strip().parse(order), acceptedQuote,
+        ...(order.trunkFailureRelease ? { conditionalRelease: customerConditionalRelease(order.trunkFailureRelease) } : {}),
         gateProjection: await this.fulfillment.gatesIn(context, order) } });
     }
     return CustomerOrderDocument.parse(document);
