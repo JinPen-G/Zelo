@@ -53,6 +53,8 @@ npm run start:collaboration -w @rental-os/crm-api
 
 多式联运可通过同一协作宿主显式选装：[固定装配](src/multimodal-core.ts)只接受部署锁中已核完整的`multimodal`标准包，使用原租户身份读取、主体锁、事务内部署观察、Core授权与绑定。数据计划、HTTP、OpenAPI和Nest模块一起登记；缺少包或原事务观察即拒绝。未选择时不加载该包，也不改变原Rental与CRM服务协作。此接线不迁移数据、不授予demo或其他租户权限；仍需逐步完成原部署准入、租户授权、成员分配和多式联运业务绑定。
 
+同时选择多式联运与externalIntegrations时，原connectors数组加入multimodal.events的commission.issued/v1出站参加者；它与该Core组合后的唯一服务权威配对，共用本宿主原Webhook投递、事件保留、诊断和推进。只选择多式联运仍不启用外部Webhook。受托范围、原合同与源收据由Core复权，原委托pending不因远端技术接收而变更；真实外发与MM14企业范围的投递结果页面仍须另核。
+
 选择多式联运时另沿同一原公共账号仓储显式装配`PlatformClientAuthService`及客户Core准入，精确客户认证／业务路径进入原公共请求生命周期；不进入Rental自己的客户认证或空间权限。客户Guard、ALS及同事务主体锁使用固定client受众，普通operator入口保持原授权。客户页面与后台仍消费同一多式联运服务和原收据。
 
 选择多式联运同时将其`carrier.query` v1参加者加入唯一公共服务身份模块：沿`/api/platform/service-identities`管理原凭据，`POST /api/integrations/services/multimodal/carrier.query/v1`按获权连接读取本方合同、项目及原办理结果。未选择外部集成时仅发布这项多式联运查询，不启用Rental/CRM服务事实、Webhook或外发。选择原外部集成时合并同一身份实例与原经营占用；不另建凭据账。连接启用核实际已挂载路由、原企业/负责人Core成员、数据绑定、字段与映射，读操作保持service主体和同Native，未发布领域写命令。此源码接线不表示旧5175进程已加载新候选或完成真实厂商联调。

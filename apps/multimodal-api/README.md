@@ -16,3 +16,5 @@ node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <�
 客户入口显式选择同版公共`PlatformClientAuthModule`、`withPlatformClientGuard`及`composePlatformClientCoreHttpAccess`，复用同一账号仓储、数据库、Auth算法和生命周期。客户与operator仍使用各自的正式主体锁；客户仅取得本人业务权限，企业成员及对象范围由Core再次核验。仅签发会话不分配Core或企业权。原公开认证路径为`/api/platform/client-auth`，业务走已登记的client路由；参见[官网装配](../multimodal-web/README.md)。AI、支付、短信及真实外部系统未装配。
 
 承运商入站查询在[原模块](src/app.module.ts)消费公共`PlatformServiceIdentitiesModule`、原经营权益、Guard及唯一数据库。静态路由为`POST /api/integrations/services/multimodal/carrier.query/v1`，提供本方合同、项目摘要及原办理结果三项明确能力。服务身份管理沿`/api/platform/service-identities`；须先准备连接草稿，再授权原连接、绑定服务身份并核验启用。当前账号/Core成员/企业关系、连接范围、原映射版本和字段交集在原Native重新核定，保留真实service主体与公共审计。未登记服务写入，不能把负责人当人工执行人。文档与运行路由同源，未提供服务配额或配置不会自动获得权益；宿主构造不创建凭据或连接。
+
+原委托发出事件通过[Core参加者](../../packages/multimodal-core/src/integrations/carrier-webhooks/README.md)接入唯一公共Webhook实例。该实例与服务身份共用数据库、认证、经营权益和SecretBox；[事件装配](src/assembly.ts)将其outbound／retention接原自动化的同事务交接与保留。公共管理、手动advance、同号核对、Guard及OpenAPI沿正式出口登记，[启动入口](src/main.ts)保留签名所需rawBody。静态连接器仅允许commission.issued/v1出站；服务范围选择原合同及有限字段，不提供入站业务执行。默认没有worker，构造宿主不创建连接或外发；签名接收或远端accepted/pending不代表本平台委托已接受。真实凭据、SQL、投递和接收方回执仍须在获准环境核验。

@@ -7,6 +7,8 @@ import { platformOperationsAuthority } from "./operations-sources";
 import { CARRIER_PERMISSIONS } from "./integrations/carriers/contracts";
 import { createCarrierOutboundResultReader } from "./integrations/carrier-outbound-results/reader";
 import { createCarrierOutboundRetention } from "./integrations/carrier-outbound-retention";
+import { composeCarrierWebhookHost } from "./carrier-webhooks-host";
+import type { CarrierSourceOptions } from "./integrations/carrier-sources/ports";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contracts";
@@ -333,6 +335,20 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   let reportServices: ReturnType<typeof createReportJobsServices<Tx>> | undefined;
   let reportAccess: ReturnType<typeof createReportJobAccess<Tx>> | undefined;
   let reportDelegation: CoreAutomationDelegation<Tx> | undefined;
+  const assertCarrierBoundIn = async (tx: Tx, tenantId: string) => {
+    await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
+    const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });
+    if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
+      throw new MultimodalError("denied", "当前服务身份业务绑定不可读");
+  };
+  const carrierAuthentication: CarrierSourceOptions<Tx>["authentication"] = { async findUserByIdInMysqlTransaction(id, native) {
+    const tx = native as Tx, user = await input.users.findUserById(id, tx);
+    if (!user) return undefined;
+    // 企业成员关系不能代替负责人当前Core成员授权和已安装数据绑定。
+    await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
+    await assertCarrierBoundIn(tx, user.tenantId);
+    return user;
+  } };
   const service: MultimodalService = new MultimodalService(execution, undefined, {
     assignee: (context, enterpriseId, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
       const tx = native as Tx, user = await input.users.findUserById(userId, tx);
@@ -395,17 +411,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         revision: evidence.bindingRevision, state: evidence.fact?.state ?? "unresolved" });
     }
   } : undefined, {
-    authentication: { async findUserByIdInMysqlTransaction(id, native) {
-      const tx = native as Tx, user = await input.users.findUserById(id, tx);
-      if (!user) return undefined;
-      // 企业成员关系不能代替负责人当前Core成员授权和已安装数据绑定。
-      await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
-      await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
-      const binding = await access.binding(tx, { tenantId: user.tenantId, coreId: MULTIMODAL_CORE_ID });
-      if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
-        throw new MultimodalError("denied", "当前承运商责任人业务绑定不可读");
-      return user;
-    } },
+    authentication: carrierAuthentication,
     transaction: native => native as Tx,
     logistics: createCarrierOutboundResultReader<Tx>(),
     async assertServiceTransportIn() {
@@ -413,12 +419,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
   }, input.prepaid, input.sms, input.knowledge);
-  const carrierServiceIdentities = service.carrierServiceIdentityParticipants<Tx>(async (tx, tenantId) => {
-    await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
-    const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });
-    if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
-      throw new MultimodalError("denied", "当前服务身份业务绑定不可读");
-  });
+  const carrierWebhooks = composeCarrierWebhookHost<Tx>({ authentication: carrierAuthentication, assertBoundIn: assertCarrierBoundIn,
+    participants: service.carrierServiceIdentityParticipants<Tx>(assertCarrierBoundIn) });
+  const carrierServiceIdentities = carrierWebhooks.participants;
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
     const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput);
@@ -476,6 +479,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     }
   }, input.files) : undefined;
   return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities,
+    carrierWebhookConnector: carrierWebhooks.connector,
     carrierResultRetention: createCarrierOutboundRetention<Tx>(), attachments,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };
 }

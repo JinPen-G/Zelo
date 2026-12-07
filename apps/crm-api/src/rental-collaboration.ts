@@ -149,7 +149,7 @@ export function composeRentalCrmCollaboration(input: { database: RentalHostCoreC
   return { ...host, crm, multimodal, clientIdentity, automation, collaboration, federation, ruleDefinitions: connection.ruleDefinitions,
     serviceIntegration: { participants: { cores: [source.services.authority, connection.services.authority, ...multimodal?.carrierServiceIdentities.cores ?? []],
       operations: [...source.services.operations, ...connection.services.operations, ...multimodal?.carrierServiceIdentities.operations ?? []] },
-      connectors: [source.services.connector, connection.services.connector] } };
+      connectors: [source.services.connector, connection.services.connector, ...multimodal ? [multimodal.carrierWebhookConnector] : []] } };
 }
 type Host = ReturnType<typeof composeRentalCrmCollaboration>;
 export interface RentalCrmExternalIntegrationsOptions {

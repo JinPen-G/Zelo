@@ -16,10 +16,12 @@ import { composeMultimodalPlatformHost, createMultimodalFileHost } from "@rental
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
 import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
+import type { WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 
 export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   serviceIdentityHttp?: () => { registered(method: string, path: string): boolean },
-  integrations?: () => TenantIntegrationService) {
+  integrations?: () => TenantIntegrationService,
+  webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0];
   if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || lock.dataCapabilities?.length)
     throw new Error("本宿主只装配已核多式联运标准包，未选装AI能力");
@@ -47,8 +49,10 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   if (!multimodal.communications) throw new Error("客服与消息原事件参加者未装配");
   automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
     findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
-  }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound],
-    eventRetention: [multimodal.communications.retention, multimodal.carrierResultRetention.event],
+  }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound,
+    ...webhooks ? [{ id: "external.webhook", append: (...args: Parameters<WebhookHttpRuntime<PublicDatabaseTransaction>["application"]["outbound"]["append"]>) => webhooks().application.outbound.append(...args) }] : []],
+    eventRetention: [multimodal.communications.retention, multimodal.carrierResultRetention.event,
+      ...webhooks ? [{ id: "external.webhook", retain: (...args: Parameters<WebhookHttpRuntime<PublicDatabaseTransaction>["application"]["retention"]["retain"]>) => webhooks().application.retention.retain(...args) }] : []],
     executionRetention: [multimodal.carrierResultRetention.execution] });
   return { multimodal, automation,
     clientHttp: composePlatformClientCoreHttpAccess<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),

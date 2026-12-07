@@ -3,7 +3,9 @@ import { Module, type ExecutionContext } from "@nestjs/common";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
 import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
-import { PlatformAuthGuard, PlatformAuthenticationRepository, PlatformServerModule, createPlatformOpenApi } from "@rental-os/platform-server";
+import { PlatformAuthGuard, PlatformAuthenticationRepository, PlatformServerModule, SecretBox, createPlatformOpenApi } from "@rental-os/platform-server";
+import { createPlatformWebhooks, createWebhooksOpenApi, PlatformWebhooksModule, PLATFORM_WEBHOOKS, withWebhookGuard,
+  withWebhookHttpAccess, type WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClientAuthOpenApi, withPlatformClientGuard } from "@rental-os/platform-server/client-auth";
 import { PLATFORM_COMMERCE, type PlatformCommerceRuntime } from "@rental-os/platform-server/commerce";
 import { createPlatformServiceIdentities, createServiceIdentitiesOpenApi, serviceIdentityCommerceAuthority,
@@ -23,7 +25,8 @@ export function multimodalApplicationModule(input: CoreDeploymentLock) {
   @Module({ imports: [PlatformDatabaseModule], providers: [{ provide: token, inject: [PlatformDatabaseClient, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, modules: ModuleRef) => composeMultimodalApplication(database, lock,
       () => modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }),
-      () => modules.get(TenantIntegrationService, { strict: false })) }], exports: [token] })
+      () => modules.get(TenantIntegrationService, { strict: false }),
+      () => modules.get<WebhookHttpRuntime<PublicDatabaseTransaction>>(PLATFORM_WEBHOOKS, { strict: false })) }], exports: [token] })
   class Dependencies {}
   const core = CoreHostModule.register({ imports: [Dependencies], inject: [token], useFactory: (value: Assembly) => value.application,
     permissions: { inject: [token, PlatformDatabaseClient], useFactory: (_value: Assembly, database: PlatformDatabaseClient) =>
@@ -39,12 +42,12 @@ export function multimodalApplicationModule(input: CoreDeploymentLock) {
       useFactory: (guard: PlatformAuthGuard, lifecycle: MultimodalApplicationLifecycle, modules: ModuleRef, value: Assembly) => ({
         canActivate: (context: ExecutionContext) => lifecycle.runRequest(async () => {
           const ordinary = withPlatformClientGuard(guard, modules.get(PlatformClientAuthService, { strict: false }), value.clientHttp);
-          return withServiceIdentityGuard(ordinary,
-            modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false })).canActivate(context);
+          return withWebhookGuard(withServiceIdentityGuard(ordinary,
+            modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }))).canActivate(context);
         }) }) },
-    coreHttpProvider: { provide: "multimodal.http", inject: [CORE_HOST_APPLICATION], useFactory: (application: CoreHostHttpApplication) => withServiceIdentityHttpAccess(createPlatformCoreHttpAccess(application)) },
-    openApiDocument: createMultimodalServiceOpenApi(createServiceIdentitiesOpenApi(createPlatformClientAuthOpenApi(
-      createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: createMultimodalOpenApi() }])))) });
+    coreHttpProvider: { provide: "multimodal.http", inject: [CORE_HOST_APPLICATION], useFactory: (application: CoreHostHttpApplication) => withWebhookHttpAccess(withServiceIdentityHttpAccess(createPlatformCoreHttpAccess(application))) },
+    openApiDocument: createWebhooksOpenApi(createMultimodalServiceOpenApi(createServiceIdentitiesOpenApi(createPlatformClientAuthOpenApi(
+      createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: createMultimodalOpenApi() }]))))) });
   const clientIdentity = PlatformClientAuthModule.register({ imports: [platform, PlatformDatabaseModule],
     provider: { inject: [PlatformAuthenticationRepository, ConfigService, PlatformDatabaseClient],
       useFactory: (authentication: PlatformAuthenticationRepository, config: ConfigService, database: PlatformDatabaseClient) =>
@@ -54,7 +57,13 @@ export function multimodalApplicationModule(input: CoreDeploymentLock) {
     provider: { provide: "multimodal.service-identities", inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, PLATFORM_COMMERCE, token],
       useFactory: (database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository, commerce: PlatformCommerceRuntime, value: Assembly) =>
         createPlatformServiceIdentities({ database, authentication, commerce, participants: value.multimodal.carrierServiceIdentities }) } });
-  @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, business], providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle }] })
+  const webhooks = PlatformWebhooksModule.register<PublicDatabaseTransaction>({ imports: [platform, PlatformDatabaseModule, Dependencies, serviceIdentity],
+    provider: { provide: "multimodal.webhooks", inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, PLATFORM_SERVICE_IDENTITIES, SecretBox, token],
+      useFactory: (database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository,
+        services: ServiceIdentityHttpApplication<PublicDatabaseTransaction>, secrets: SecretBox, value: Assembly) =>
+        createPlatformWebhooks({ database, authentication, services: services.management, secrets,
+          connectors: [value.multimodal.carrierWebhookConnector] }) } });
+  @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, webhooks, business], providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle }] })
   class MultimodalApplicationModule {}
   return MultimodalApplicationModule;
 }
