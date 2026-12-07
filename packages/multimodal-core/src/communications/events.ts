@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { CORE_EVENT_FORMAT, type CoreEventContribution, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { CommunicationEvent, ExceptionCommunicationRecordKind, type MessageTopic } from "./contracts";
 export const communicationEvents: Record<CommunicationEvent["type"], { topic: MessageTopic; title: string; kind: CommunicationEvent["record"]["kind"] }> = {
+  invoice_request_split: { topic: "invoice", title: "开票申请已分票，子申请已审核待开具", kind: "invoice_request_split" },
   demand_submitted: { topic: "orders", title: "运输或服务需求已提交", kind: "demand" },
   inquiry_assigned: { topic: "quotation", title: "询价对象已分派", kind: "share" },
   quote_ready: { topic: "quotation", title: "报价已审核，可查看确认", kind: "quote" },
@@ -99,7 +100,8 @@ export function communicationEventFields(type: CommunicationEvent["type"]) {
   const kind = communicationEvents[type].kind;
   return isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
     : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"]
-    : kind === "project_plan" || isExceptionKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "projectId"] : [...COMMUNICATION_EVENT_FIELDS];
+    : kind === "project_plan" || isExceptionKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "projectId"]
+    : kind === "invoice_request_split" ? [...COMMUNICATION_EVENT_FIELDS, "operationId"] : [...COMMUNICATION_EVENT_FIELDS];
 }
 /** 原事件保持旧身份；同一运输操作可产生多个对象事件，暂存与持久投递必须使用同一键。 */
 export function communicationEventIdentity(value: CommunicationEvent): string {
@@ -115,6 +117,7 @@ export function createCommunicationEventContribution(version: string): CoreEvent
       { id: "state", type: "text", maxLength: 40, required: true, nullable: false }, { id: "enterpriseId", type: "text", maxLength: 36, required: true, nullable: true },
       { id: "requesterUserId", type: "text", maxLength: 191, required: true, nullable: true },
       ...["actorEnterpriseId", "supplierEnterpriseId", "orderId"].map(id => ({ id, type: "text" as const, maxLength: 36, required: true, nullable: true })),
+      ...(value.kind === "invoice_request_split" ? [{ id: "operationId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(value.kind === "project_plan" ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(isExceptionKind(value.kind) ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: true }] : []),
       ...(value.kind === "waybill" || isHandoverKind(value.kind) ? [{ id: "operatorEnterpriseId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
@@ -127,6 +130,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
   const plan = value.record.kind === "plan" || value.record.kind === "reverse_plan" || value.record.kind === "commission";
   const container = isContainerKind(value.record.kind), project = value.record.kind === "project_plan";
   const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind), exception = isExceptionKind(value.record.kind);
+  const invoiceSplit = value.record.kind === "invoice_request_split";
   if (!project && !exception && value.projectId !== undefined || !handover && value.receiverEnterpriseId !== undefined || (project
     ? !value.projectId || !value.enterpriseId || value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined
     : exception ? !value.enterpriseId || !value.orderId || value.actorEnterpriseId === undefined || value.requesterUserId === null
@@ -138,6 +142,8 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
       || (value.record.kind === "binding" ? !value.orderId : value.orderId !== null)
     : waybill ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || value.actorEnterpriseId !== value.operatorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
     : plan ? !value.enterpriseId || !value.orderId || !value.actorEnterpriseId || value.supplierEnterpriseId === undefined || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined
+    : invoiceSplit ? !value.enterpriseId || value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined
+      || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined || value.record.state !== "recorded"
     : value.record.kind === "content" ? value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined
     : value.requesterUserId === null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined || booking && !value.enterpriseId))
     throw new Error("通知缺少原业务参与主体或带入了其他领域身份");
@@ -149,6 +155,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
     rootEventId: id, causeEventId: null, depth: 0, payload: { recordId: value.record.id, revision: value.record.revision, state: value.record.state,
       enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId, actorEnterpriseId: value.actorEnterpriseId ?? null,
       supplierEnterpriseId: value.supplierEnterpriseId ?? null, orderId: value.orderId ?? null,
+      ...(invoiceSplit ? { operationId: value.operationId } : {}),
       ...(project ? { projectId: value.projectId! } : {}),
       ...(exception ? { projectId: value.projectId ?? null } : {}),
       ...(waybill || handover ? { operatorEnterpriseId: value.operatorEnterpriseId! } : {}),

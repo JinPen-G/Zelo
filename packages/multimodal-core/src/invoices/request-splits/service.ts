@@ -78,6 +78,19 @@ export class InvoiceRequestSplitService {
     await this.context(context.principal, context.store, context.access, context.enterprise.id, customerId);
     return { receipt, current };
   }
+  /** 通知按当前收件人读权核整票族；原办理人收据接口继续单独核actor。 */
+  async assertFamilyReadIn(principal: CorePrincipal, store: InvoiceStore, access: InvoiceAccess,
+    input: StoredInvoiceRequestSplitReceipt, customerId?: string): Promise<void> {
+    const receipt = assertStoredInvoiceRequestSplit(input);
+    if (receipt.tenantId !== principal.tenantId || principal.audience === "client" && customerId === undefined) return denied();
+    if (customerId !== undefined) InvoiceId.parse(customerId);
+    const context = await this.context(principal, store, access, receipt.enterpriseId, customerId), joined = this.joined(context),
+      original = await joined.repository.operation(receipt.operationId);
+    if (original.status !== "recorded" || requestFingerprint(assertStoredInvoiceRequestSplit(original.receipt)) !== requestFingerprint(receipt))
+      invoiceConflict("原分票独立收据未保存或与本次通知原文不一致");
+    await this.currentFamily(context, joined, receipt, customerId);
+    if (this.joined(context).native !== joined.native) return denied();
+  }
   async receiptIn(principal: CorePrincipal, store: InvoiceStore, access: InvoiceAccess, input: StoredInvoiceRequestSplitReceipt): Promise<InvoiceRequestSplitReceipt> {
     const receipt = assertStoredInvoiceRequestSplit(input);
     if (principal.audience !== "operator" || receipt.actorId !== principal.subjectId || receipt.tenantId !== principal.tenantId) return denied();

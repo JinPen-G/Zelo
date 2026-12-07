@@ -61,6 +61,8 @@ import { knowledgeBindingAuditProjection } from "./knowledge-bindings/operations
 import type { KnowledgeBindingHost } from "./knowledge-bindings/host";
 export type { KnowledgeBindingHost } from "./knowledge-bindings/host";
 import { createMultimodalCommunicationCatalog, createMultimodalCommunicationPlatform } from "./communications/platform";
+import { createInvoiceSplitEventSource, createInvoiceSplitFamilyReadPort } from "./invoice-split-communications";
+import { createInvoiceSplitCommunicationAfterSplitIn } from "./subdomains/invoice-split-communications";
 import { createReportJobNativeSource, createReportCoreContext } from "./report-jobs-host";
 import { createReportJobAccess } from "./communications/report-jobs/access";
 import { createReportJobAuthority } from "./communications/report-jobs/platform";
@@ -405,6 +407,14 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     throw new MultimodalError("state_conflict", "当前内容发布所需原自动化宿主未装配");
   } } }, {
     scheduledPublishing: portalScheduling?.scheduledPublishing,
+    invoiceSplitAfterIn: input.communications ? async (context, receipt) => {
+      if (!communicationPlatform) throw new MultimodalError("state_conflict", "原分票消息交接尚未装配");
+      await createInvoiceSplitCommunicationAfterSplitIn(input.communications!.manifest.version, service.invoiceRequestSplits,
+        async (native, event, reference) => {
+          const result = await input.communications!.handoff().append(native as Tx, event, reference);
+          if (result.state !== "recorded") throw new MultimodalError("state_conflict", "原分票通知事件尚未正式记录，办理未提交");
+        })(context, receipt);
+    } : undefined,
     createReportJobs: communicationCatalog ? reporting => {
       if (reportServices) throw new MultimodalError("state_conflict", "原周期报告只能装配一次");
       reportDelegation = createCoreAutomationDelegation({ actions: communicationCatalog.actions,
@@ -467,10 +477,14 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
     const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
+    const invoiceSplitSource = createInvoiceSplitEventSource<Tx>({ version: sourceInput.version,
+      repository: (tx, tenantId) => createMysqlMultimodalRepository(tx, tenantId, false),
+      nativeIn: store => multimodalNative(store as import("./service").MultimodalRepository) as Tx,
+      ...createInvoiceSplitFamilyReadPort(service.invoiceRequestSplits) });
     const eventSource = (kind: string) => ["notification", "report-subscription"].includes(kind) ? {
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
-    } : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    } : kind === "invoice-request-split" ? invoiceSplitSource : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
     if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation || !portalScheduling) throw new MultimodalError("state_conflict", "原报告、内容发布作业及目录未完成根装配");
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       catalog: communicationCatalog, reporting: { participant: reportServices.participant, access: reportAccess, delegation: reportDelegation },
