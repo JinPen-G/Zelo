@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ClientLifetime } from "@rental-os/platform-client-contracts";
 import { ActionButton, Alert, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
-import type { AttachmentProof } from "../../../../packages/multimodal-core/src/attachments/client";
+import type { AttachmentProof } from "@rental-os/multimodal-core/client-attachments";
 import type { AttachmentClientBridge } from "./bridge";
 export interface PublicAttachmentReference { contentId: string; revision: number; mediaIndex: number }
 export interface PublicPortalAttachmentPort {
