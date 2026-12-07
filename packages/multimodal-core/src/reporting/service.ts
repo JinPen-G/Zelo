@@ -179,7 +179,13 @@ export class MultimodalReportingService {
       const enterpriseIds = [...new Set(await this.sources.supervisionEnterprises!(context.store, context.access))];
       if (!enterpriseIds.length) reportingConflict("当前没有可读企业范围");
       for (const id of enterpriseIds) await this.context(context.store, context.access, id);
-      return this.output(context, enterpriseIds, query);
+      const result = await this.output(context, enterpriseIds, query);
+      // 发起企业的结束复权不能代替汇总中每个企业及完整监管范围的当前权威。
+      const currentEnterpriseIds = new Set(await this.sources.supervisionEnterprises!(context.store, context.access));
+      if (currentEnterpriseIds.size !== enterpriseIds.length || enterpriseIds.some(id => !currentEnterpriseIds.has(id)))
+        throw new MultimodalError("denied", "政府报表企业读取范围已变化，请重新查询");
+      for (const id of enterpriseIds) await this.authorize(await this.context(context.store, context.access, id), "reporting:read");
+      return result;
     });
   }
   periods(principal: CorePrincipal, enterpriseId: string, input: unknown) { const query = ReportingQuery.parse(input); return this.read(principal, enterpriseId, context => context.store.reporting.periods(enterpriseId, query)); }
