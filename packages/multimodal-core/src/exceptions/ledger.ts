@@ -148,7 +148,10 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
       const target = this.position(context, order, position, line.quantity, disposition.kind === "reverse_delivery" ? { kind: "node", node: disposition.node! }
         : { kind: disposition.kind === "confirmed_loss" ? "lost" : "returned", evidenceId: disposition.id });
       // 平台合同企业登记自己从收货人处实际重收；不得把此前承运企业继续写成重收后的保管方。
-      if (disposition.kind === "reverse_delivery" && "projectId" in target) target.custodianEnterpriseId = order.enterpriseId;
+      if (disposition.kind === "reverse_delivery") {
+        if ("projectId" in target) target.custodianEnterpriseId = order.enterpriseId;
+        else target.reverseCustody = { enterpriseId: order.enterpriseId, sourceFlowId: null, receivingFlowId: null, receivingCommissionId: null };
+      }
       changes.push({ kind: "position", value: target }, { kind: "position", value: { ...this.touch(context, order, position), quantity: quantity(subtract(decimal(position.quantity), decimal(line.quantity))) } });
       from.push(this.line(position, line.quantity)); to.push(this.line(target));
     }

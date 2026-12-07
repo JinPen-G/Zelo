@@ -18,13 +18,13 @@ export const SaveProjectPlan = z.object({ operationId: Id, projectId: Id, expect
   basePlanId: Id.nullable(), segments: ProjectPlanSchema.shape.segments, flows: ProjectPlanSchema.shape.flows, bindings: ProjectPlanSchema.shape.bindings, evidence: TransportEvidence }).strict();
 export const ConfirmProjectPlan = z.object({ operationId: Id, expectedRevision: TransportRevision, orderIds: z.array(Id).min(1).max(1000), evidence: TransportEvidence }).strict();
 export const ProjectBatchSchema = CargoBatchSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id }).strict();
-export const ProjectPositionSchema = CargoPositionSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, custodianEnterpriseId: Id, contractId: Id,
+export const ProjectPositionSchema = CargoPositionSchema.omit({ enterpriseId: true, orderId: true, reverseCustody: true }).extend({ projectId: Id, custodianEnterpriseId: Id, contractId: Id,
   sourceFlowId: Id.nullable(), receivingFlowId: Id.optional(), receivingCommissionId: Id.optional() }).strict();
-export const ProjectMovementSchema = CargoMovementSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, actorEnterpriseId: Id.nullable(), contractId: Id,
+export const ProjectMovementSchema = CargoMovementSchema.omit({ enterpriseId: true, orderId: true, reverseActorEnterpriseId: true }).extend({ projectId: Id, actorEnterpriseId: Id.nullable(), contractId: Id,
   projectTransfer: ProjectTransferSnapshot.optional() }).strict();
-export const ProjectReservationSchema = CargoReservationSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, executorEnterpriseId: Id, contractId: Id,
+export const ProjectReservationSchema = CargoReservationSchema.omit({ enterpriseId: true, orderId: true, reverseAllocation: true }).extend({ projectId: Id, executorEnterpriseId: Id, contractId: Id,
   flowId: Id.optional(), sourceFlowId: Id.nullable().optional(), commissionId: Id.nullable().optional() }).strict();
-export const ProjectHoldSchema = CargoHoldSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, responsibleEnterpriseId: Id, contractId: Id,
+export const ProjectHoldSchema = CargoHoldSchema.omit({ enterpriseId: true, orderId: true, reverseResponsibleEnterpriseId: true }).extend({ projectId: Id, responsibleEnterpriseId: Id, contractId: Id,
   projectTransfer: ProjectTransferSnapshot.optional() }).strict();
 export type ProjectBatch = z.infer<typeof ProjectBatchSchema>;
 export type ProjectPosition = z.infer<typeof ProjectPositionSchema>;

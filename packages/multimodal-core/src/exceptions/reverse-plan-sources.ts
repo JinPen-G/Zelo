@@ -9,6 +9,7 @@ import type { ExceptionsWorkflow } from "./context";
 import type { ExceptionCargoTransactions } from "./ledger";
 import type { ExceptionsContext } from "./ports";
 import type { ReverseTransportArrangements } from "./reverse-arrangements";
+import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
 
 const Basis = ReversePlanSourceSchema.omit({ sourceHash: true });
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
@@ -85,7 +86,7 @@ export class ReverseTransportPlanSources {
       if (!source || !before || !target || !this.cargo.belongs(order, before) || !this.cargo.belongs(order, target)
         || before.location.kind !== "delivered" || before.location.evidenceId !== source.deliveryId
         || target.location.kind !== "node" || !sameNode(target.location.node, arrangement.source.pickupNode)
-        || "projectId" in target && target.custodianEnterpriseId !== arrangement.carrier.enterpriseId
+        || reversePositionCustody(target).enterpriseId !== arrangement.carrier.enterpriseId
         || source.batchId !== from.batchId || source.lineId !== from.lineId || source.unit !== from.unit
         || before.batchId !== from.batchId || before.lineId !== from.lineId || before.unit !== from.unit
         || compare(decimal(source.quantity), decimal(from.quantity)) !== 0 || target.batchId !== to.batchId || target.lineId !== to.lineId
@@ -134,7 +135,7 @@ export class ReverseTransportPlanSources {
       const position = facts.positions.find(value => value.id === line.positionId);
       if (!position || !this.cargo.belongs(order, position) || position.location.kind !== "node" || !sameNode(position.location.node, source.pickupNode)
         || position.batchId !== line.batchId || position.lineId !== line.lineId || position.unit !== line.unit
-        || "projectId" in position && position.custodianEnterpriseId !== source.carrier.enterpriseId)
+        || reversePositionCustody(position).enterpriseId !== source.carrier.enterpriseId)
         planConflict("原实际接回货物已移动或保管来源已变化，不能再次组织同一批货物");
       if (!position) throw new Error("原接回可用位置未收窄");
       const free = positionAvailability(position, facts.reservations, facts.holds).free;

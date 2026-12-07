@@ -28,7 +28,7 @@ export class MysqlHandoversRepository implements HandoversRepository {
       || value.enterpriseId !== row.enterpriseId || value.operatorEnterpriseId !== row.operatorEnterpriseId || value.orderId !== row.orderId) throw new Error("交接原版本与当前身份索引不符");
     const project = "projectTransfer" in value ? value.projectTransfer : undefined, reverse = "reverseTransfer" in value ? value.reverseTransfer : undefined, transfer = reverse ?? project;
     if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
-    if ((transfer?.source.projectId ?? null) !== row.projectId || (transfer?.receiver.orderId ?? null) !== row.receiverOrderId
+    if ((transfer?.source.projectId ?? null) !== row.projectId || (transfer?.source.projectId ? transfer.receiver.orderId : null) !== row.receiverOrderId
       || transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("原项目交接来源与接收合同索引不符");
     return record;
   }
@@ -79,7 +79,7 @@ export class MysqlHandoversRepository implements HandoversRepository {
       positionId = kind === "quality" ? record.value.positionId : null, stationId = kind === "stay" || kind === "task" ? record.value.stationId : null,
       stayId = kind === "handover" ? record.value.stationStayId : kind === "task" ? record.value.stayId : null;
     const project = "projectTransfer" in value ? value.projectTransfer : undefined, reverse = "reverseTransfer" in value ? value.reverseTransfer : undefined, transfer = reverse ?? project,
-      projectId = transfer?.source.projectId ?? null, receiverOrderId = transfer?.receiver.orderId ?? null;
+      projectId = transfer?.source.projectId ?? null, receiverOrderId = projectId ? transfer!.receiver.orderId : null;
     if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
     if (transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("项目交接须沿真实同项目来源");
     if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_handover_records

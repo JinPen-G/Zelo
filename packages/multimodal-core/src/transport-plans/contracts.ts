@@ -5,6 +5,7 @@ import { CargoQuantityUnit, DemandAllocation } from "../orders/contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { ProjectShareReference } from "../orders/project-contracts";
 import { ReverseExecutionReference } from "./reverse-execution-contracts";
+import { ContractReverseAllocation, ContractReverseCustody } from "./contract-reverse-custody";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 const title = z.string().trim().min(1).max(160), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
@@ -63,13 +64,13 @@ export const CargoLocation = z.discriminatedUnion("kind", [
 ]);
 export type CargoLocation = z.infer<typeof CargoLocation>;
 export const CargoPositionSchema = z.object({ ...stamp, state: z.literal("recorded"), batchId: Id, lineId: Id, unit: CargoQuantityUnit,
-  quantity: TransportQuantity, location: CargoLocation }).strict();
+  quantity: TransportQuantity, location: CargoLocation, reverseCustody: ContractReverseCustody.optional() }).strict();
 export type CargoPosition = z.infer<typeof CargoPositionSchema>;
 export const CargoMeasurement = z.object({ gross: TransportQuantity.nullable(), tare: TransportQuantity.nullable(), net: TransportQuantity.nullable(),
   weightUnit: z.enum(["kg", "tonne"]), volumeM3: TransportQuantity.nullable(), measuredAt: At, source: title,
   externalReference: z.string().trim().min(1).max(160), evidence: TransportEvidence }).strict();
 export type CargoMeasurement = z.infer<typeof CargoMeasurement>;
-export const CargoMovementSchema = z.object({ ...stamp, state: z.literal("recorded"), operationId: Id,
+export const CargoMovementSchema = z.object({ ...stamp, state: z.literal("recorded"), operationId: Id, reverseActorEnterpriseId: Id.optional(),
   movementType: z.enum(["receive", "receive_reversal", "restructure", "load", "unload", "handover", "deliver", "reverse_delivery", "return", "loss"]),
   from: z.array(z.object({ positionId: Id, batchId: Id, lineId: Id, unit: CargoQuantityUnit, quantity: TransportQuantity }).strict()).max(100),
   to: z.array(z.object({ positionId: Id, batchId: Id, lineId: Id, unit: CargoQuantityUnit, quantity: TransportQuantity }).strict()).max(100),
@@ -78,10 +79,10 @@ export const CargoMovementSchema = z.object({ ...stamp, state: z.literal("record
 export type CargoMovement = z.infer<typeof CargoMovementSchema>;
 export const CargoReservationSchema = z.object({ ...stamp, state: z.enum(["reserved", "released", "consumed"]), positionId: Id, batchId: Id,
   lineId: Id, unit: CargoQuantityUnit, quantity: TransportQuantity, planId: Id, segmentId: Id, waybillId: Id.nullable(),
-  reverseExecution: ReverseExecutionReference.optional(), evidence: TransportEvidence, endedAt: At.nullable() }).strict();
+  reverseExecution: ReverseExecutionReference.optional(), reverseAllocation: ContractReverseAllocation.optional(), evidence: TransportEvidence, endedAt: At.nullable() }).strict();
 export type CargoReservation = z.infer<typeof CargoReservationSchema>;
 export const CargoHoldSchema = z.object({ ...stamp, state: z.enum(["frozen", "released"]), positionId: Id, lineId: Id, unit: CargoQuantityUnit,
-  quantity: TransportQuantity, reason: TransportEvidence, sourceId: Id.nullable(), releaseEvidence: TransportEvidence.nullable(), releasedAt: At.nullable() }).strict();
+  quantity: TransportQuantity, reverseResponsibleEnterpriseId: Id.optional(), reason: TransportEvidence, sourceId: Id.nullable(), releaseEvidence: TransportEvidence.nullable(), releasedAt: At.nullable() }).strict();
 export type CargoHold = z.infer<typeof CargoHoldSchema>;
 export const ReceiveCargo = z.object({ operationId: Id, orderId: Id, expectedOrderRevision: TransportRevision, planId: Id,
   node: TransportReference, cargo: CargoLine, batchTitle: title, receivedAt: At, measurement: CargoMeasurement, evidence: TransportEvidence }).strict();

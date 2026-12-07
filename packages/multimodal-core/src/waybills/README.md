@@ -22,7 +22,7 @@
 - 原operations读取应在企业旧收据解析前按`waybill_result`分派，调用`decodeWaybillReceipt(tenantId, operationId, row)`及`service.assertReceipt(context, receipt)`复权。`WaybillReceiptLookup`是本模块闭合合同；其他模块占用同一operationId返回`operation_conflict`。不开放此企业收据给普通客户。
 - 原MM20参加者实现`dependencies.events.appendIn(context, WaybillsEvent)`，支持`waybill_assigned/loaded/departed/arrived/cancelled`及record.kind=`waybill`。事件时间取已保存同revision对象的`updatedAt`，恢复读取`repository.version(kind,id,revision)`。整趟发到的一份收据可包含趟次及多个运单，须按事件record在原收据records中匹配，不假定事件必为第一对象。保留whole-order的enterpriseId与实际actor/operatorEnterpriseId，不能推造requesterUserId或另一套消息账。
 - `createWaybillExecutionFacts(context => 已装配的原store或undefined)`直接实现MM06的`executionFacts.planIn/commissionIn`；缺仓储返回`not_connected`。`createWaybillSafetyImpacts(store)`提供MM18的`transportImpacts`，除安全权限外还核当前`waybills:read`和企业范围；实体资源查询读取真实容量与趟次。节点作业影响仍须MM08来源，当前保持`not_connected`。
-- 逆向委托的[保管观察](commission-custody-facts.ts)同时读取本份原接受依据、双边交接、场站留位、项目位置、隔离和出库预留。尚无本方运单不表示尚未实收；待确认交接和未释放留位仍有承诺，实收或更正待确认仍有执行。已反向更正必须有同次反向移动、准确历史及唯一交接收据，并且没有剩余保管／占用。缺原`handovers.records/version/operation`保持`not_connected`，不按到期或撤回自动释放。
+- 逆向委托的[保管观察](commission-custody-facts.ts)同时读取本份原接受依据、双边交接、场站留位、项目或旧合同位置、隔离和出库预留。尚无本方运单不表示尚未实收；待确认交接和未释放留位仍有承诺，实收或更正待确认仍有执行。已反向更正必须有同次反向移动、准确历史及唯一交接收据，并且没有剩余保管／占用。缺原`handovers.records/version/operation`保持`not_connected`，不按到期或撤回自动释放。
 
 [012-waybills.sql](../../migrations/012-waybills.sql)是原001～011之后的正式迁移来源，已接原迁移链，尚未执行。模块草稿不作为运行依据。迁移只为原操作账增加结果列，并增加运输对象／不可变版本两表；资源锁定复用`multimodal_transport_records`。原单身份按运输方式、类型、签发方、单号去重，内部趟次／运单号在实际承运企业内唯一。
 
@@ -98,4 +98,10 @@
 
 [原逆向数量参加者](../transport-plans/reverse-execution.ts)供预留、实装、未发卸回、整趟发到和原号恢复使用。[原交接装载前置](../handovers/departure.ts)复核同批实际入库与完成的load作业；最终到达后由[原退回服务](../exceptions/reverse-return.ts)据真实接收签署登记returned，到达本身不完成退回。[后台](../../admin/waybills/editor.tsx)从确认逆向计划准备原运单，中转入口见[交接模块](../handovers/README.md#同次接回的逆向中转)。
 
-中心须给`WaybillsDependencies.reverseTransport`注入原计划服务，并将真实`createContainerLoadingParticipant(containers, handovers.workflow)`接入原装载/发运检查，使用调用者同一store/access。[reverse-execution-schema.sql](reverse-execution-schema.sql)描述原逆向依据，[reverse-commission-schema.sql](reverse-commission-schema.sql)在原041之后追加项目受托运单约束，正式定序由PM处理，没有执行SQL。受托执行还须接原来源assert及真实双边保管；缺依赖、旧合同跨企业或在箱来源保持拒绝。单段/双段原服务的内存证据和未验边界见[异常模块](../exceptions/README.md#当前验证与后续)，不代替SQL、Guard或页面验收。
+中心须给`WaybillsDependencies.reverseTransport`注入原计划服务，并将真实`createContainerLoadingParticipant(containers, handovers.workflow)`接入原装载/发运检查，使用调用者同一store/access。[reverse-execution-schema.sql](reverse-execution-schema.sql)描述原逆向依据，[reverse-commission-schema.sql](reverse-commission-schema.sql)在原041之后追加项目受托运单约束，正式定序由PM处理，没有执行SQL。受托执行还须接原来源assert及真实双边保管；缺依赖或在箱来源保持拒绝。单段/双段原服务的内存证据和未验边界见[异常模块](../exceptions/README.md#当前验证与后续)，不代替SQL、Guard或页面验收。
+
+### 旧合同受托逆向的原保管
+
+[原执行参加者](../transport-plans/reverse-execution.ts)复用原运单、资源和数量事务；[保管观察](commission-custody-facts.ts)也读取旧合同的位置、隔离与预留，不能因未开本方运单推定没有实收。原企业／合同索引保留，实际保管和本份接受引用见[原快照](../transport-plans/contract-reverse-custody.ts)。
+
+旧合同5吨双段跨企原服务内存冒烟已核接收后领用、实装发到及货主最终收回，原收据失败回滚和同号读取通过。节点、已发布采购快照、资源／司机工时、仓储及外层Native为明确夹具；原资源安全和作业门槛实际执行，缺前置继续拒绝。新JSON读取版本及[042后继约束草稿](contract-reverse-custody-schema.sql)仍由中心核收，未验真实SQL、HTTP、页面或迁移；不将本切片标作MM07完整验收。

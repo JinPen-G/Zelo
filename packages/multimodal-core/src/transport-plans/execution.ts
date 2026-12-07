@@ -34,7 +34,7 @@ export class CargoExecutionTransactions {
     const limits = segmentCargo(plan, segmentId), reservations: CargoReservation[] = [], changed: PlanRecord[] = [];
     for (const line of lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
-      if (!position || position.lineId !== line.lineId || position.location.kind !== "node" || position.location.node.id !== segment.from.id
+      if (!position || position.reverseCustody || position.lineId !== line.lineId || position.location.kind !== "node" || position.location.node.id !== segment.from.id
         || position.location.node.version !== segment.from.version) planConflict("货物尚未到原段起点版本或尚未由上段完成交接");
       if (!limits.some(value => value.lineId === position.lineId && value.unit === position.unit)) planConflict("预留货物不属于原计划段承运范围");
       if (compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0) planConflict("货物实际可用量不足，冻结和有效预留不能重复占用");
@@ -65,7 +65,7 @@ export class CargoExecutionTransactions {
     await context.repository.lockPositions(reservations.map(value => value!.positionId)); const changed: PlanRecord[] = [], custody: CargoPosition[] = [], from: CargoMovement["from"] = [];
     for (const reservation of reservations) {
       const reserved = reservation!, position = facts.positions.find(value => value.id === reserved.positionId)!;
-      if (!position || position.location.kind !== "node") planConflict("装载来源不是原节点实存");
+      if (!position || position.reverseCustody || position.location.kind !== "node") planConflict("装载来源须是原普通节点实存，逆向货物沿其原执行依据办理");
       positionAvailability(position, facts.reservations, facts.holds);
       const target: CargoPosition = { ...this.stamp(context, order), state: "recorded", batchId: position.batchId, lineId: position.lineId, unit: position.unit,
         quantity: reserved.quantity, location: { kind: "waybill", waybillId, phase: "loaded" } };
@@ -80,7 +80,7 @@ export class CargoExecutionTransactions {
   }
   async phaseIn(context: CargoExecutionContext, order: Order, waybillId: string, from: "loaded" | "in_transit", to: "in_transit" | "arrived") {
     const facts = await this.facts(context, order), custody = facts.positions.filter(value => value.location.kind === "waybill" && value.location.waybillId === waybillId && value.quantity !== "0");
-    if (!custody.length || custody.some(value => value.location.kind !== "waybill" || value.location.phase !== from)) planConflict("原运单保管阶段不符合本次发到动作");
+    if (!custody.length || custody.some(value => value.reverseCustody || value.location.kind !== "waybill" || value.location.phase !== from)) planConflict("原普通运单保管阶段不符，逆向货物须沿原逆向发到动作");
     await context.repository.lockPositions(custody.map(value => value.id));
     const changed: PlanRecord[] = custody.map(value => ({ kind: "position", value: { ...value, ...this.stamp(context, order, value), location: { kind: "waybill", waybillId, phase: to } } }));
     await this.save(context, order, changed);
@@ -90,7 +90,7 @@ export class CargoExecutionTransactions {
       && !facts.movements.some(reverse => reverse.reversedMovementId === value.id));
     if (loads.length !== 1) planConflict("缺少本次唯一未撤销装载原记录");
     const load = loads[0], custody = load.to.map(value => facts.positions.find(position => position.id === value.positionId));
-    if (custody.some((value, index) => !value || value.location.kind !== "waybill" || value.location.waybillId !== waybillId || value.location.phase !== "loaded"
+    if (custody.some((value, index) => !value || value.reverseCustody || value.location.kind !== "waybill" || value.location.waybillId !== waybillId || value.location.phase !== "loaded"
       || compare(decimal(value.quantity), decimal(load.to[index].quantity)) !== 0)) planConflict("货物已经发运或发生下游领用，不能按未发卸回");
     await context.repository.lockPositions([...load.from, ...load.to].map(value => value.positionId)); const changed: PlanRecord[] = [];
     for (const target of load.from) {

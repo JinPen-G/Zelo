@@ -48,7 +48,7 @@ export class HandoverCargoTransactions {
     await context.store.transportPlans.lockPositions(handover.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: PlanRecord[] = [], holdIds: string[] = [];
     for (const line of handover.lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
-      if (!position || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("交出数量须来自已到达待交接的原运单保管");
+      if (!position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("交出数量须来自原普通到达保管，逆向交接须给出原上下段依据");
       this.measure(position, line.quantity, line.measurement, handover.occurredAt);
       if (compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0) planConflict("本次交出量超过尚未交接且未冻结的保管量");
       const hold = this.hold(context, order, position, line.quantity, handover.id, "原交接已提交，待对方确认"); holdIds.push(hold.id);
@@ -77,7 +77,7 @@ export class HandoverCargoTransactions {
     await context.store.transportPlans.lockPositions(handover.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: PlanRecord[] = [], from: CargoMovement["from"] = [], to: CargoMovement["to"] = [], holdIds: string[] = [];
     for (const line of handover.lines) {
       const actual = accepted.find(value => value.positionId === line.positionId), position = facts.positions.find(value => value.id === line.positionId), hold = facts.holds.find(value => handover.holdIds.includes(value.id) && value.positionId === line.positionId);
-      if (!actual || !position || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived"
+      if (!actual || !position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived"
         || !hold || hold.state !== "frozen" || hold.sourceId !== handover.id || compare(decimal(hold.quantity), decimal(line.quantity)) !== 0) planConflict("原交接保管量或冻结依据不符");
       const received = decimal(actual.acceptedQuantity), difference = subtract(decimal(line.quantity), received);
       if (compare(difference, exact(0n)) < 0) planConflict("超收不能凭交接扩大合同，须先沿异常核实来源");
@@ -114,7 +114,7 @@ export class HandoverCargoTransactions {
     await context.store.transportPlans.lockPositions([...movement.from, ...movement.to].map(value => value.positionId)); const changes: PlanRecord[] = [];
     for (const destination of movement.to) {
       const position = facts.positions.find(value => value.id === destination.positionId);
-      if (!position || position.location.kind !== "node" || compare(decimal(position.quantity), decimal(destination.quantity)) !== 0
+      if (!position || position.reverseCustody || position.location.kind !== "node" || compare(decimal(position.quantity), decimal(destination.quantity)) !== 0
         || facts.reservations.some(value => value.positionId === position.id && value.state !== "released")
         || facts.movements.some(value => value.id !== movement.id && value.from.some(line => line.positionId === position.id))
         || facts.holds.some(value => value.positionId === position.id && value.state === "frozen" && value.sourceId !== handover.id)) planConflict("实收已有下游领用、预留或其他隔离，不能直接改小原交接");
@@ -122,7 +122,7 @@ export class HandoverCargoTransactions {
     }
     for (const source of movement.from) {
       const position = facts.positions.find(value => value.id === source.positionId);
-      if (!position || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("原交出保管位置已变化");
+      if (!position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("原交出保管位置已变化，逆向更正须沿原双签依据");
       changes.push({ kind: "position", value: { ...position, ...this.stamp(context, order, position), quantity: quantity(add(decimal(position.quantity), decimal(source.quantity))) } });
     }
     for (const hold of facts.holds.filter(value => value.sourceId === handover.id && value.state === "frozen")) changes.push({ kind: "hold", value: this.released(context, order, hold, evidence) });

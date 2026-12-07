@@ -1,6 +1,7 @@
 /** 原处置中的正式逆向安排复核原签收、路径和当前承运资格；数量只由原cargo移动，运单执行仍须真实原计划。 */
 import { createHash } from "node:crypto";
 import { compare, decimal } from "../billing/decimal";
+import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
 import type { Order } from "../orders/contracts";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict, positive, quantity, sumQuantity, validateCargoPath } from "../transport-plans/rules";
@@ -170,7 +171,7 @@ export class ReverseTransportArrangements {
     if (!scope.reverse || scope.reverse.reference.pickupId !== pickup.id || scope.plan.id !== scope.reverse.reference.planId
       || scope.reverse.plan.source.arrangementHash !== arrangement.basisHash || scope.reverse.plan.source.pickupMovementId !== pickup.movementId
       || scope.order.id !== pickup.orderId || scope.reverse.executorEnterpriseId !== scope.waybill.operatorEnterpriseId
-      || (scope.waybill.operatorEnterpriseId !== arrangement.carrier.enterpriseId && (!scope.reverse.commission || !pickup.projectId))
+      || (scope.waybill.operatorEnterpriseId !== arrangement.carrier.enterpriseId && !scope.reverse.commission)
       || scope.waybill.state !== "arrived" || !scope.waybill.arrivedAt || Date.parse(scope.waybill.arrivedAt) < Date.parse(pickup.occurredAt!)
       || !scope.waybill.receiver.node || !sameNode(scope.waybill.receiver.node, arrangement.receiver.node)
       || JSON.stringify(scope.plan.segments) !== JSON.stringify(arrangement.segments) || JSON.stringify(scope.plan.flows) !== JSON.stringify(arrangement.flows)
@@ -211,8 +212,8 @@ export class ReverseTransportArrangements {
     for (const line of disposition.lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || !related.has(position.id) || position.location.kind !== "waybill" || position.location.waybillId !== scope.waybill.id
-        || "projectId" in position && (position.custodianEnterpriseId !== scope.waybill.operatorEnterpriseId
-          || (position.receivingCommissionId ?? null) !== (scope.reverse!.commission?.id ?? null))
+        || reversePositionCustody(position).enterpriseId !== scope.waybill.operatorEnterpriseId
+        || ("projectId" in position || position.reverseCustody) && reversePositionCustody(position).receivingCommissionId !== (scope.reverse!.commission?.id ?? null)
         || position.location.phase !== "arrived" || !scope.waybill.cargo.some(value => value.lineId === position.lineId && value.unit === position.unit)
         || compare(positive(line.quantity, position.unit), decimal(position.quantity)) > 0)
         planConflict("退回数量须来自本次接回的最终运单实到保管量，不能选原签收或其他批次");

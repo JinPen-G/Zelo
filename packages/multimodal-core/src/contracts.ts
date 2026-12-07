@@ -37,9 +37,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.43";
-/** 完整044结构沿统一操作号保存本人物流材料、不可变版本及独立收据；旧数据绑定不得放行新增结构。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.43", maxExclusive: "0.1.44" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.44";
+/** 完整045结构允许旧合同的原逆向受托执行；独立保管与原双边实收仍须同源服务核验，旧结构不得准入。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.44", maxExclusive: "0.1.45" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

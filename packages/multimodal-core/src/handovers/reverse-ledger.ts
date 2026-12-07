@@ -8,6 +8,7 @@ import type { ReverseExecutionScope } from "../transport-plans/reverse-execution
 import { HandoverSchema, type Handover, type HandoverAcceptedLine } from "./contracts";
 import type { HandoversWorkflow } from "./context";
 import type { HandoversContext } from "./ports";
+import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
 
 const ReverseHandoverSchema = HandoverSchema.extend({ reverseTransfer: ReverseTransferSnapshot }).strict();
 type ReverseHandover = ReturnType<typeof ReverseHandoverSchema.parse>;
@@ -46,7 +47,8 @@ export class ReverseHandoverCargoTransactions {
     if (!value || value.location.kind !== "waybill" || value.location.waybillId !== scope.handover.waybillId || value.location.phase !== "arrived")
       planConflict("逆向交出量须来自本次原运单实际到达保管");
     this.execution().owns(scope.source, value);
-    if ("sourceFlowId" in value && value.sourceFlowId !== scope.source.flow.id) planConflict("逆向交出批次不属于该原运输段");
+    if (("projectId" in value || value.reverseCustody) && reversePositionCustody(value).sourceFlowId !== scope.source.flow.id)
+      planConflict("逆向交出批次不属于该原运输段");
     return value;
   }
   private released(context: HandoversContext, scope: TransferScopes, hold: ReverseHold, evidence: string): ReverseHold {
@@ -176,7 +178,7 @@ export class ReverseHandoverCargoTransactions {
     for (const destination of movement.to) {
       const position = facts.positions.find(value => value.id === destination.positionId);
       if (!position || position.location.kind !== "node" || !sameNode(position.location.node, handover.node) || compare(decimal(position.quantity), decimal(destination.quantity)) !== 0
-        || "receivingFlowId" in position && position.receivingFlowId !== scope.receiver.flow.id
+        || ("projectId" in position || position.reverseCustody) && reversePositionCustody(position).receivingFlowId !== scope.receiver.flow.id
         || facts.reservations.some(value => value.positionId === position.id && value.state !== "released")
         || facts.movements.some(value => value.id !== movement.id && value.from.some(line => line.positionId === position.id))
         || facts.holds.some(value => value.positionId === position.id && value.state === "frozen" && value.sourceId !== handover.id)) planConflict("逆向实收已有下游领用、作业来源或其他隔离，不能直接更正原交接");

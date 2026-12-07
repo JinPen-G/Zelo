@@ -42,7 +42,7 @@ export async function reverseExecutionScopeIn(plans: ReverseTransportPlans, cont
       || JSON.stringify(reverseCommissionExecutionReference(original)) !== JSON.stringify(reference))
       planConflict("逆向执行与本方原委托版本、接受修订或唯一操作号不符");
     await acceptedReverseCommissionIn(context, original, !historical); commission = original;
-    if (!reference.projectId) planConflict("旧合同尚无独立企业保管依据，不能按委托接受直接领用逆向货物");
+    // 接受只提供本方运输依据；领用还须原位置的独立保管及同份双签接收，缺旧字段仍只归合同企业。
   } else if (plan.enterpriseId !== executorEnterpriseId) planConflict("逆向执行缺少原责任企业的真实承接关系");
   const sourceReader = plans.workflow.dependencies.reverseTransport;
   if (!sourceReader) planConflict("原实际接回来源参加者尚未接通");

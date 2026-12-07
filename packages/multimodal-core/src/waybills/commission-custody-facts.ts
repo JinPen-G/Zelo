@@ -4,13 +4,14 @@ import { compare, decimal, exact } from "../billing/decimal";
 import { HandoverSchema, ReverseHandover, type Handover } from "../handovers/contracts";
 import type { HandoversRepository } from "../handovers/ports";
 import { StationStaySchema } from "../handovers/station-contracts";
-import type { CargoMovement, CargoReservation, Commission } from "../transport-plans/contracts";
+import type { CargoHold, CargoMovement, CargoPosition, CargoReservation, Commission } from "../transport-plans/contracts";
 import type { PlansContext } from "../transport-plans/ports";
-import type { ProjectMovement, ProjectReservation } from "../transport-plans/project-contracts";
+import type { ProjectHold, ProjectMovement, ProjectPosition, ProjectReservation } from "../transport-plans/project-contracts";
 import { acceptedReverseCommissionIn } from "../transport-plans/reverse-commissions";
 import { reverseCommissionExecutionReference } from "../transport-plans/reverse-execution-scope";
 import type { ReverseExecutionReference, ReverseTransferSnapshot } from "../transport-plans/reverse-execution-contracts";
 import { planConflict } from "../transport-plans/rules";
+import { reverseHoldEnterprise, reversePositionCustody, reverseReservationEnterprise } from "../transport-plans/contract-reverse-custody";
 
 export type CommissionCustodyRepository = Pick<HandoversRepository, "records" | "version" | "operation">;
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -23,8 +24,8 @@ export async function reverseCommissionCustodyIn(context: PlansContext, commissi
   const { flow } = await acceptedReverseCommissionIn(context, commission, false), reference = reverseCommissionExecutionReference(commission),
     handovers = await repository.records(commission.orderId, "handover"), stays = await repository.records(commission.orderId, "stay"),
     projectId = reference.projectId, plans = context.store.transportPlans,
-    positions = projectId ? await plans.projects.records(projectId, "position") : [],
-    holds = projectId ? await plans.projects.records(projectId, "hold") : [],
+    positions = projectId ? await plans.projects.records(projectId, "position") : await plans.records(commission.orderId, "position"),
+    holds = projectId ? await plans.projects.records(projectId, "hold") : await plans.records(commission.orderId, "hold"),
     movements: readonly (CargoMovement | ProjectMovement)[] = projectId ? await plans.projects.records(projectId, "movement")
       : await plans.records(commission.orderId, "movement");
   let hasExecution = false, hasReservations = false;
@@ -42,7 +43,7 @@ export async function reverseCommissionCustodyIn(context: PlansContext, commissi
       planConflict("原逆向接收观察与同次接回、确认计划或本份接受委托不符");
     return route!;
   };
-  const belongs = (value: CargoMovement | ProjectMovement) => value.tenantId === commission.tenantId && (projectId
+  const belongs = (value: CargoMovement | ProjectMovement | CargoPosition | ProjectPosition | CargoHold | ProjectHold) => value.tenantId === commission.tenantId && (projectId
     ? "projectId" in value && value.projectId === projectId && value.contractId === commission.orderId
     : "orderId" in value && value.orderId === commission.orderId && value.enterpriseId === commission.enterpriseId);
   const reversedIn = async (handover: Handover) => {
@@ -86,15 +87,15 @@ export async function reverseCommissionCustodyIn(context: PlansContext, commissi
   }
   const custodyIds = new Set<string>();
   for (const value of positions) {
-    if (value.receivingCommissionId !== commission.id) continue;
-    if (value.tenantId !== commission.tenantId || value.projectId !== projectId || value.contractId !== commission.orderId
-      || value.custodianEnterpriseId !== commission.supplierEnterpriseId) planConflict("原逆向位置的合同或实际保管企业不符");
+    const custody = reversePositionCustody(value);
+    if (custody.receivingCommissionId !== commission.id) continue;
+    if (!belongs(value) || custody.receivingFlowId && custody.receivingFlowId !== flow.id
+      || custody.enterpriseId !== commission.supplierEnterpriseId) planConflict("原逆向位置的合同、批次或实际保管企业不符");
     custodyIds.add(value.id); if (positive(value.quantity)) hasExecution = true;
   }
   for (const value of holds) {
     if (!custodyIds.has(value.positionId) || value.state !== "frozen") continue;
-    if (value.tenantId !== commission.tenantId || value.projectId !== projectId || value.contractId !== commission.orderId
-      || value.responsibleEnterpriseId !== commission.supplierEnterpriseId) planConflict("原逆向隔离责任与本份保管不符");
+    if (!belongs(value) || reverseHoldEnterprise(value) !== commission.supplierEnterpriseId) planConflict("原逆向隔离责任与本份保管不符");
     hasReservations = true;
   }
   for (const value of reservations) {
@@ -102,7 +103,9 @@ export async function reverseCommissionCustodyIn(context: PlansContext, commissi
     if (value.tenantId !== commission.tenantId || !same(value.reverseExecution, reference) || value.planId !== commission.planId
       || value.segmentId !== commission.segmentId || (projectId ? !("projectId" in value) || value.projectId !== projectId
         || value.contractId !== commission.orderId || value.executorEnterpriseId !== commission.supplierEnterpriseId
-        : !("orderId" in value) || value.orderId !== commission.orderId || value.enterpriseId !== commission.enterpriseId))
+        : !("orderId" in value) || value.orderId !== commission.orderId || value.enterpriseId !== commission.enterpriseId
+          || reverseReservationEnterprise(value) !== commission.supplierEnterpriseId || value.reverseAllocation && (value.reverseAllocation.flowId !== flow.id
+            || value.reverseAllocation.commissionId !== commission.id)))
       planConflict("原逆向预留与本份接受、批次或实际执行企业不符");
     if (value.state === "reserved") hasReservations = true;
     if (value.state === "consumed") hasExecution = true;

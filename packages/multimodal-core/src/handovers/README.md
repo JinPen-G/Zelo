@@ -45,10 +45,16 @@
 
 ### 同次接回的逆向中转
 
-[execution-contracts.ts](execution-contracts.ts)区分正向项目与原逆向执行引用；`Handover/StationStay/StationTask.reverseTransfer`保存同次接回、同合同及同确认计划的准确上下段。`SaveHandover/SaveStationStay.receiverExecution`可接原逆向引用，两种引用互斥。项目下段可用准确已接受逆向委托承接，引用绑定原接受版本与操作号；双方分别按真实当前成员及交出/接收关系办理，不能借正向委托承接逆向运输。旧单合同跨企业保管仍拒绝。
+[execution-contracts.ts](execution-contracts.ts)区分正向项目与原逆向执行引用；`Handover/StationStay/StationTask.reverseTransfer`保存同次接回、同合同及同确认计划的准确上下段。`SaveHandover/SaveStationStay.receiverExecution`可接原逆向引用，两种引用互斥。项目下段可用准确已接受逆向委托承接，引用绑定原接受版本与操作号；双方分别按真实当前成员及交出/接收关系办理，不能借正向委托承接逆向运输。旧合同沿[独立逆向保管快照](../transport-plans/contract-reverse-custody.ts)保留真实接收企业与本份委托，缺字段不能按接受推定实收；合同企业索引不随保管方转移。
 
 [reverse-ledger.ts](reverse-ledger.ts)由原交接数量参加者调用，使用原`transportPlans.reverseExecution`的位置锁、CAS、冻结、移动和守恒。提交只冻结，原实际卸货完成及不同办理人双签后才实收入库；下段领用必须匹配原receiverFlow、真实保管企业与receivingCommissionId；同一受托方的其他委托也不能借用。原flow与本份委托分别核接收累计量，实际装载仍核已完成原load作业。更正沿原双签历史、唯一收据和准确移动，有下游预留、领用或其他隔离时拒绝，不改写既成货物来源。
 
 `GET enterprises/:enterpriseId/reverse-receiving-options/:id`以确认逆向planId、下段flowId、可选receiverCommissionId和waybillId返回最小原上段来源及实到位置；`GET enterprises/:enterpriseId/reverse-station-task-preparation/:id`以原stayId、unload/load及可选outboundWaybillId返回真实卸货范围或该下段运单原预留量。[普通接收与草稿页](../../admin/exceptions/reverse-receiving.tsx)和[作业准备页](../../admin/exceptions/reverse-station-task.tsx)从[原逆向计划](../../admin/transport-plans/reverse.tsx)进入，保存后仍到原详情独立预留、提交、双签、排程和实际作业。页面采用版本须明确核对；unknown保留原号和最小来源定位，不缓存现场材料，不自动重办。[原交出表单](../../admin/handovers/editor.tsx)通过[原选择器](../../admin/handovers/project-sending.ts)消费`GET enterprises/:enterpriseId/reverse-handover-preparation/:id`，仅给当前交出企业返回本运单准确接收预留及可交位置；接收方不能代交出。
 
 中心须向`HandoversDependencies.reverseTransport`注入同一原计划服务，并供完整同事务handovers仓储；逆向后继位置的来源证明读取原运单及交接不可变历史和唯一收据，缺参加者或历史保持拒绝。上述三个逆向读口经原MM09子域贡献静态挂载，普通贡献和原装载参加者由PM核中心接线；验证与未验边界见[异常模块](../exceptions/README.md#当前验证与后续)，不以页面或参加者存在判MM08完成。
+
+### 旧合同逆向的实际接收
+
+[逆向双签](reverse-ledger.ts)使用[独立保管快照](../transport-plans/contract-reverse-custody.ts)保留真实接收企业、本份接受委托及上下段分配；[原仓储](mysql.ts)在旧合同逆向分支保持两个项目索引为NULL，完整接收引用留原不可变JSON，项目分支保留原索引。提交只冻结，实卸完成和不同办理人确认后才入库；下段装载继续消费原完成作业，不能以接受委托或到达替代实收。
+
+旧合同两段跨企原服务内存冒烟已核双边实卸／接收、独立保管、下段领用和装车、原号恢复；收据失败整体回滚，下游领用后拒绝减上游实收。原仓储、Native、资格及设备培训事实是明确夹具，未验真实SQL、HTTP或普通页面。新JSON字段、[042后继草稿](../waybills/contract-reverse-custody-schema.sql)及资产仍需中心核收；该结果不代替原MM08验收。

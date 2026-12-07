@@ -7,6 +7,7 @@ import type { ReverseExecutionReference } from "./reverse-execution-contracts";
 import type { ReverseExecutionScope } from "./reverse-execution-scope";
 import { reverseCommittedCommissionsIn } from "./reverse-commissions";
 import { planConflict, positive, positionAvailability, quantity, sumQuantity } from "./rules";
+import { reversePositionCustody } from "./contract-reverse-custody";
 
 const locationLine = (position: ReversePosition, amount = position.quantity) => ({ positionId: position.id, batchId: position.batchId,
   lineId: position.lineId, unit: position.unit, quantity: amount });
@@ -33,7 +34,9 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
       const value = { ...this.stampIn(context, scope), state: "reserved" as const, positionId: position.id, batchId: position.batchId, lineId: position.lineId,
         unit: position.unit, quantity: line.quantity, planId: scope.plan.id, segmentId: scope.segment.id, waybillId, reverseExecution: scope.reference, evidence, endedAt: null };
       const reservation: ReverseReservation = scope.project ? { ...value, projectId: scope.project.id, contractId: scope.order.id, executorEnterpriseId: enterpriseId,
-        flowId: scope.flow.id, sourceFlowId: sources[0], commissionId: scope.commission?.id ?? null } : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id };
+        flowId: scope.flow.id, sourceFlowId: sources[0], commissionId: scope.commission?.id ?? null }
+        : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id, reverseAllocation: {
+          enterpriseId, flowId: scope.flow.id, sourceFlowId: sources[0], commissionId: scope.commission?.id ?? null } };
       result.push(reservation); changes.push({ kind: "reservation", value: reservation }, { kind: "position", value: this.touchIn(context, scope, position) });
     }
     const occupied = facts.reservations.filter(value => value.planId === scope.plan.id && value.state !== "released" && value.reverseExecution?.flowId === scope.flow.id);
@@ -114,7 +117,8 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
       planConflict("逆向运单保管量不完整，须先核原处置，不能部分发运或冒充整趟到达");
     for (const value of custody) {
       this.owns(scope, value);
-      if ("sourceFlowId" in value && value.sourceFlowId !== scope.flow.id) planConflict("逆向运单保管不属于本批次");
+      if (("projectId" in value || value.reverseCustody) && reversePositionCustody(value).sourceFlowId !== scope.flow.id)
+        planConflict("逆向运单保管不属于本批次");
       if (to === "in_transit" && compare(positionAvailability(value, facts.reservations, facts.holds).frozen, exact(0n)) > 0) planConflict("原逆向货物存在冻结，须先处置再发运");
     }
     await this.saveIn(context, scope, custody.map(value => ({ kind: "position", value: { ...this.touchIn(context, scope, value), location: { kind: "waybill", waybillId, phase: to } } })));
