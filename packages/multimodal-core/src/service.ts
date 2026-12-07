@@ -295,6 +295,7 @@ export class MultimodalService {
   private readonly knowledgeBindingParticipants: ReturnType<typeof createKnowledgeBindingAssembly>;
   get knowledgeBindings() { return this.knowledgeBindingParticipants.knowledgeBindings; }
   readonly benefits: MultimodalBenefitsService;
+  readonly customerBenefitReturns: MultimodalSubdomainServices["customerBenefitReturns"];
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
@@ -324,13 +325,15 @@ export class MultimodalService {
     const visible = async (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => this.visible(store, await store.find(id), access);
     const settlementAuthority = new SettlementContextRunner(execution, visible, financeSources.settlements, clock);
     const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
-    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible,
+    const benefitSources = createMultimodalBenefitSources(() => this.orders);
+    const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
       invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices });
     this.carrierManagement = subdomains.carrierManagement;
     this.refundApplications = subdomains.refundApplications;
     this.prepaidBalances = subdomains.prepaidBalances;
     this.statementDisputes = subdomains.statementDisputes;
+    this.customerBenefitReturns = subdomains.customerBenefitReturns;
     financeSources.settlements.prepaid = subdomains.prepaidBalanceParticipants.sources;
     financeSources.settlements.refund = subdomains.prepaidBalanceParticipants.refund;
     this.invoiceRedCorrectionTasks = subdomains.invoiceRedCorrectionTasks;
@@ -377,7 +380,7 @@ export class MultimodalService {
       ...communicationSources }, carrierHost), clock);
     this.operationsCases = new OperationsCaseService(execution, createGovernanceIntakeSources({ operations: operationsSources, authorities: governance.authorities,
       communication: this.communications, producer: this.communications, clock }), clock);
-    this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(() => this.orders), clock);
+    this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), benefitSources, clock);
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
       trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
         context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),

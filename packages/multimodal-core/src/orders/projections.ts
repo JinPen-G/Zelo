@@ -22,7 +22,7 @@ export function customerConditionalRelease(value: TrunkFailureRelease | undefine
   return value ? CustomerConditionalRelease.parse({ ...CustomerConditionalRelease.omit({ releasedCargo: true }).strip().parse(value), releasedCargo: value.source.cargo }) : undefined;
 }
 export const CustomerOrderSchema = OrderSchema.omit({ acceptedQuote: true, benefitReservation: true, createdBy: true, updatedBy: true, trunkFailureRelease: true })
-  .extend({ acceptedQuote: CustomerQuoteSchema.nullable(), conditionalRelease: CustomerConditionalRelease.optional() }).strict();
+  .extend({ acceptedQuote: CustomerQuoteSchema.nullable(), benefitReservationId: z.string().uuid().nullable(), conditionalRelease: CustomerConditionalRelease.optional() }).strict();
 export const CustomerOrderDocument = z.discriminatedUnion("kind", [z.object({ kind: z.literal("demand"), value: DemandSchema }).strict(),
   z.object({ kind: z.literal("share"), value: DemandShareSchema }).strict(), z.object({ kind: z.literal("template"), value: RecurringDemandSchema }).strict(),
   z.object({ kind: z.literal("quote"), value: CustomerQuoteSchema }).strict(), z.object({ kind: z.literal("order"), value: CustomerOrderSchema }).strict(),

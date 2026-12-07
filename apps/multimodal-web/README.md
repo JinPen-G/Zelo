@@ -18,4 +18,6 @@
 
 同版[独立API](../multimodal-api/README.md)及显式选装本Core的[组合宿主](../crm-api/README.md)都登记正式客户Guard。需要原公共账号、租户Core授权、成员分配和业务绑定；进入已成交企业业务还须本Core客户成员关系。地址簿及本人账户经正式client-profile出口接入同一CustomerWebsite/Session/Access，原账户修改能力未接时不开放编辑。官网公共内容、完整履约、消息发布及Agent继续按原模块接入；已有客户端装配仍待实际宿主核验，不能当作整官网完成。
 
+[原优惠与取消返还](src/finance/benefit-returns.ts)通过正式 `client-benefit-returns` 出口读取原占用及已保存返还，页面和准入共用原客户服务。原合同只给最小占用定位，URL 不授读取权；当次券恢复与当前可用性、退费基数与资金退款分别展示，没有新增写动作。
+
 本人订单详情提供货物轨迹入口，消费正式 `@rental-os/multimodal-core/client-tracking`。服务端按原装拆及运单保管区间投影来源记录，不向客户开放原企业定位凭证；外部GPS仍为未连接。

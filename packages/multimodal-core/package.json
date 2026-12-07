@@ -100,6 +100,9 @@
       ],
       "knowledge-references": [
         "dist/knowledge-bindings/reference-types.d.ts"
+      ],
+      "client-benefit-returns": [
+        "dist/benefits/customer-returns/client.d.ts"
       ]
     }
   },
@@ -226,6 +229,10 @@
     "./knowledge-references": {
       "types": "./dist/knowledge-bindings/reference-types.d.ts",
       "default": "./dist/knowledge-bindings/reference-types.js"
+    },
+    "./client-benefit-returns": {
+      "types": "./dist/benefits/customer-returns/client.d.ts",
+      "default": "./dist/benefits/customer-returns/client.js"
     }
   },
   "scripts": {

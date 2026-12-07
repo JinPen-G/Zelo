@@ -4,6 +4,7 @@ import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, t
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import { AcceptQuote, ConfirmServiceDelivery, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
+import { customerBenefitReturnDestination } from "../benefits/customer-returns/client";
 import { createOrdersProjectClient, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
 import { ADDRESS_CLIENT_ROUTES, addressSnapshotItems, createOrdersAddressClient, draftAddressInput } from "./address-client";
 export interface OrdersClientRequest {
@@ -109,6 +110,8 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
       if (quote.terms.trunkFormation) items.push({ id: "trunk-formation", title: "待干线成团生效", detail: `成团截止 ${quote.terms.trunkFormation.deadline}；${quote.terms.trunkFormation.evidence}。未发运范围按原条件无责解除，预付款须另核原路退款结果。` });
     }
     if (record.kind === "order") {
+      if (record.value.benefitReservationId) items.push({ id: "benefit-returns", title: "原优惠与取消返还",
+        destination: customerBenefitReturnDestination({ enterpriseId: record.value.enterpriseId, customerId: record.value.customerId, reservationId: record.value.benefitReservationId }) });
       items.push({ id: "contract", title: "合同及付款条件", detail: record.value.gateProjection?.reasons.join("；") || "请按合同办理签署及履行；付款不代表已发运。" });
       if (record.value.conditionalRelease) {
         const release = record.value.conditionalRelease;

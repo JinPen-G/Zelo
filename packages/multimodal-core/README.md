@@ -4,6 +4,8 @@
 
 ## 接入与入口
 
+[客户原优惠与取消返还](src/benefits/customer-returns/README.md)使用原权益执行器、订单读取来源及同一业务账。根层登记唯一客户 GET、控制器、资产和 `client-benefit-returns` 出口；官网准入与页面共用该读取器。只显示已保存的原行取消金额、优惠撤销及当次券恢复，当前成员和原合同返回前复权；退费基数不代表资金已退。
+
 客户开票申请修订、重提与撤回由[票据子域贡献](src/invoices/customer-maintenance-module.ts)登记，同源额度响应的文档投影由[票据OpenAPI适配](src/invoices/quota-openapi.ts)维护。根层静态聚合控制器和资产，使用同一票据服务，不新增授权或执行器。
 
 [交接与场站](src/handovers/README.md)、[收付核销](src/settlements/README.md)、[票据](src/invoices/README.md)和[报表](src/reporting/README.md)共用中心原事务、当前权限与唯一操作收据。交接通知从原收据匹配每个准确对象版本，当前接收关系决定可见性；装载与发运前消费原货物、场站及箱货参加者。箱货基础参加者已装配，项目箱货及TEU容量仍待补齐，缺件不会放行。

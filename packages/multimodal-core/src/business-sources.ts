@@ -6,7 +6,7 @@ import { createBenefitOrderSources } from "./benefits/order-sources";
 import { createTrunkFailureBenefitCancellationSource } from "./benefits/trunk-failure-source";
 import type { MultimodalOrdersService } from "./orders/service";
 
-export function createMultimodalBenefitSources(getOrders: () => MultimodalOrdersService): Partial<BenefitsSources> {
+export function createMultimodalBenefitSources(getOrders: () => MultimodalOrdersService): BenefitsSources {
   return {
     ...createBenefitOrderSources(getOrders),
     cancellation: createTrunkFailureBenefitCancellationSource(getOrders),

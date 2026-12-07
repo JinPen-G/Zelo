@@ -14,6 +14,7 @@ import { createCustomerProfileAccess, createCustomerProfileContribution } from "
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
+import { benefitReturnClientRoutes } from "./finance/benefit-returns";
 import { createCustomerAttachmentAccess } from "./attachments/access";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
 
@@ -23,7 +24,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
-  const { settlements, refundApplications, prepaidBalances, benefits, invoices, financeHub } = createCustomerBusinessPorts(http, files);
+  const { settlements, refundApplications, prepaidBalances, benefits, benefitReturns, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
   const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
@@ -64,7 +65,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
   // 动作与原收据沿实际财务贡献，避免字段装配和已登记动作在两张手写表中漂移。
-  for (const route of [...createMultimodalFinanceRoutes({ ...settlements, ...benefits }, invoices), ...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances)]) (policies as Record<string, Policy>)[route.id] = {
+  for (const route of [...createMultimodalFinanceRoutes({ ...settlements, ...benefits }, invoices), ...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances), ...benefitReturnClientRoutes(benefitReturns.benefitReturns)]) (policies as Record<string, Policy>)[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);

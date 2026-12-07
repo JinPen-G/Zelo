@@ -64,7 +64,7 @@ export class MultimodalOrdersService {
     if (document.kind === "order") {
       const order = document.value, acceptedQuote = order.acceptedQuote ? customerQuote(order.acceptedQuote,
         await this.workflow.get(context, "demand", order.demandId), await this.workflow.get(context, "share", order.shareId)) : null;
-      return CustomerOrderDocument.parse({ kind: "order", value: { ...CustomerOrderSchema.omit({ acceptedQuote: true }).strip().parse(order), acceptedQuote,
+      return CustomerOrderDocument.parse({ kind: "order", value: { ...CustomerOrderSchema.omit({ acceptedQuote: true, benefitReservationId: true }).strip().parse(order), acceptedQuote, benefitReservationId: order.benefitReservation?.id ?? null,
         ...(order.trunkFailureRelease ? { conditionalRelease: customerConditionalRelease(order.trunkFailureRelease) } : {}),
         gateProjection: await this.fulfillment.gatesIn(context, order) } });
     }

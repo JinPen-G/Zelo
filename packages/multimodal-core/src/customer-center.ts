@@ -43,7 +43,7 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
     "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/${id}(?:/history)?`,
     "finance/refund-applications", `finance/refund-applications/drafts/${id}`, `finance/refund-applications/operations/${id}`, `finance/refund-applications/${id}`,
     "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
-    "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`];
+    "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`, `benefits/reservations/${id}/returns`];
   const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`,
     "finance/prepaid-balances", "finance/prepaid-balances/refund-drafts", `finance/prepaid-balances/${id}/(?:confirm|cancel)`,
     "finance/refund-applications", "finance/refund-applications/preview", `finance/refund-applications/${id}/withdraw`,
