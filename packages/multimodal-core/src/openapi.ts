@@ -31,7 +31,8 @@ import { BookingPreviewQuery } from "./waybills/booking-contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 import { HandoversReceiptSchema } from "./handovers/contracts";
 import { PublishingReceipt, NotificationContent } from "./communications/publishing/contracts";
-import { PortalReceipt } from "./portal/contracts";
+import { PortalReceipt, PortalRevision } from "./portal/contracts";
+import { MULTIMODAL_PORTAL_PUBLIC_HTTP } from "./portal/http";
 import { ProfileReceipt } from "./customer-profile/contracts";
 import { profileOpenApiInput, profileOpenApiRefinements } from "./customer-profile/openapi";
 import { handoversOpenApiSchema } from "./handovers/openapi";
@@ -85,6 +86,8 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
     [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
   ]);
   const project = (value: z.ZodTypeAny): z.ZodTypeAny => {
+    // 仅移除原HTTP数字字符串归一；公开版本仍沿同一个非负安全整数合同。
+    if (value === MULTIMODAL_PORTAL_PUBLIC_HTTP.target.params.shape.revision) return PortalRevision;
     // 本域指纹只含ASCII十六进制；文档用等价无flags模式，运行时保留原schema。
     if (value === DecideStatementLines.shape.sourceFingerprint) return z.string().regex(/^[a-f0-9]{64}$/);
     const profile = profileOpenApiInput(value); if (profile) return profile;
