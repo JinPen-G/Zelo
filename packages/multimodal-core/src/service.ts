@@ -377,7 +377,7 @@ export class MultimodalService {
       ...communicationSources }, carrierHost), clock);
     this.operationsCases = new OperationsCaseService(execution, createGovernanceIntakeSources({ operations: operationsSources, authorities: governance.authorities,
       communication: this.communications, producer: this.communications, clock }), clock);
-    this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(), clock);
+    this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalBenefitSources(() => this.orders), clock);
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
       trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
         context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),

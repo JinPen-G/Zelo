@@ -66,6 +66,11 @@ export interface BenefitSuggestionFacts {
   state: "approved" | "revoked"; evidence: string;
 }
 export interface BenefitsSources {
+  /** 原报价和已成交订单的当前读取权威；只核原身份关联，不重算历史金额或要求仍可新增业务。 */
+  reservation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string,
+    reference: Pick<BenefitReservation, "quoteId" | "customerId" | "orderId" | "orderKind">): Promise<{
+      tenantId: string; enterpriseId: string; quoteId: string; customerId: string; orderId: string | null; orderKind: BenefitReservation["orderKind"]
+    } | undefined>;
   eligibleRoute(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, routeId: string): Promise<boolean>;
   quote(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string): Promise<BenefitQuoteFacts | undefined>;
   acceptance(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string): Promise<BenefitAcceptanceFacts | undefined>;

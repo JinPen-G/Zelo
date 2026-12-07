@@ -1,8 +1,9 @@
-/** 报价权益事务参加者。由MM05在原提交/接受/取消事务内调用，不能注册独立接受或核销HTTP。 */
+/** 报价权益事务参加者。由MM05在原提交/接受/取消事务内调用；返还核当前订单权威并沿原成交快照，不注册独立接受或核销HTTP。 */
 import { Id, MultimodalError } from "../contracts";
-import { BillingMoney } from "../billing/contracts";
 import { BenefitReservationSchema, BenefitReturnSchema, CouponIssueSchema, PreviewBenefits, SuggestionRewardSchema, type BenefitReservation, type BenefitReturn } from "./contracts";
 import { benefitQuoteFingerprint, calculateBenefits, cents, fromCents } from "./calculation";
+import { calculateBenefitCancellation } from "./return-allocation";
+import { readBenefitReservationIn } from "./read-authority";
 import { authorizeBenefitCustomer, authorizeBenefits, benefitConflict, benefitCustomer, benefitStamp, requireNewBenefits, type BenefitsContext } from "./context";
 import type { BenefitQuoteFacts, BenefitsAccess, BenefitsEnterpriseReader, BenefitsSources, BenefitsStore } from "./ports";
 
@@ -123,43 +124,21 @@ export class BenefitsTransactions {
   }
   async returnForCancellation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, reservationId: string, sourceId: string): Promise<BenefitReturn> {
     Id.parse(reservationId); Id.parse(sourceId);
-    const context = await this.context(store, access, enterpriseId), reservation = await store.benefits.reservation(enterpriseId, reservationId);
-    if (!reservation || reservation.state !== "consumed") benefitConflict("须引用原订单已成交权益");
-    await this.quote(context, reservation!.quoteId, true, false);
-    const prior = await store.benefits.returns(enterpriseId, reservationId), existing = prior.find(value => value.sourceId === sourceId);
+    const context = await this.context(store, access, enterpriseId);
+    if (access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业占用、核销或返还权益");
+    const { reservation, returns: prior } = await readBenefitReservationIn(context, this.sources, reservationId);
+    if (reservation.state !== "consumed" || reservation.orderId === null || reservation.orderKind === null) benefitConflict("须引用原订单已成交权益");
+    if (access.benefitsPermissions?.includes("benefits:preview")) await authorizeBenefits(context, "benefits:preview");
+    else await authorizeBenefitCustomer(context, reservation.customerId, false);
+    await benefitCustomer(context, reservation.customerId, undefined, false);
+    // 原号先按当前订单与客户复权再回读；不让后续报价金额或取消状态改变当时的返还。
+    const existing = prior.find(value => value.sourceId === sourceId);
     if (existing) return existing;
     if (!this.sources.cancellation) benefitConflict("尚未接入原订单确认取消或减量事实");
     const cancelled = await this.sources.cancellation!(store, access, enterpriseId, sourceId);
     if (!cancelled || cancelled.tenantId !== access.tenantId || cancelled.enterpriseId !== enterpriseId || cancelled.sourceId !== sourceId
       || cancelled.state !== "confirmed" || cancelled.orderId !== reservation!.orderId || cancelled.customerId !== reservation!.customerId) benefitConflict("取消事实与原成交权益不符");
-    if (!cancelled!.lines.length || new Set(cancelled!.lines.map(line => line.lineId)).size !== cancelled!.lines.length) benefitConflict("取消费用行为空或重复");
-    const couponTotals = new Map<string, bigint>(), now = this.clock(), returnedAllocations: BenefitReturn["allocations"] = [];
-    const lines = cancelled!.lines.map(line => {
-      BillingMoney.parse(line.cancelledGross);
-      const original = reservation!.snapshot.lines.find(value => value.lineId === line.lineId);
-      if (!original) return benefitConflict("取消行未关联原优惠分摊");
-      const previousGross = prior.flatMap(value => value.lines).filter(value => value.lineId === line.lineId).reduce((sum, value) => sum + cents(value.cancelledGross), 0n);
-      const previousDiscount = prior.flatMap(value => value.lines).filter(value => value.lineId === line.lineId).reduce((sum, value) => sum + cents(value.removedDiscountGross), 0n);
-      const cumulative = previousGross + cents(line.cancelledGross), gross = cents(original.original.gross), discount = cents(original.discountGross);
-      if (cents(line.cancelledGross) <= 0n || cumulative > gross || gross === 0n) benefitConflict("取消金额超过原行可减量范围");
-      const target = cumulative === gross ? discount : discount * cumulative / gross;
-      const delta = target - previousDiscount;
-      const allocations = reservation!.snapshot.allocations.filter(value => value.lineId === line.lineId);
-      let unassigned = target;
-      const perCoupon = new Map([...allocations].sort((left, right) => left.couponId.localeCompare(right.couponId, "en")).map(value => {
-        const amount = cents(value.gross) < unassigned ? cents(value.gross) : unassigned;
-        unassigned -= amount; return [value.couponId, amount] as const;
-      }));
-      for (const [couponId, cumulativeAmount] of perCoupon) {
-        const already = prior.flatMap(value => value.allocations).filter(value => value.couponId === couponId && value.lineId === line.lineId)
-          .reduce((sum, value) => sum + cents(value.gross), 0n);
-        const amount = cumulativeAmount - already;
-        if (amount < 0n) benefitConflict("原优惠累计分摊不一致");
-        couponTotals.set(couponId, (couponTotals.get(couponId) ?? 0n) + amount);
-        if (amount > 0n) returnedAllocations.push({ couponId, lineId: line.lineId, gross: fromCents(amount) });
-      }
-      return { lineId: line.lineId, cancelledGross: line.cancelledGross, removedDiscountGross: fromCents(delta), refundBaseGross: fromCents(cents(line.cancelledGross) - delta) };
-    });
+    const { lines, allocations: returnedAllocations, couponTotals } = calculateBenefitCancellation(reservation!.snapshot, prior, cancelled!.lines), now = this.clock();
     const originalGross = cents(reservation!.snapshot.original.gross), cancelledGross = lines.reduce((sum, line) => sum + cents(line.cancelledGross), 0n);
     const restoredCouponIds: string[] = [];
     for (const original of reservation!.snapshot.couponSnapshots) {

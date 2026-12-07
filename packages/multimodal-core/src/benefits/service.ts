@@ -12,6 +12,7 @@ import type { BenefitsAccess, BenefitsEnterpriseReader, BenefitsExecution, Benef
 import { BenefitsReceiptSchema, CustomerPointsBalanceSchema, customerBenefitsReceipt, customerCoupon, decodeBenefitsResult, type BenefitsReceipt } from "./receipts";
 import { BenefitsTransactions } from "./transactions";
 import { CustomerBenefitOffer, CustomerBenefitOffers } from "./customer-contracts";
+import { readBenefitReservationIn } from "./read-authority";
 
 export class MultimodalBenefitsService {
   readonly transactions: BenefitsTransactions;
@@ -147,11 +148,7 @@ export class MultimodalBenefitsService {
     return customerBenefitsReceipt(receipt, principal.subjectId, parsed.customerId, this.clock());
   }
   reservation(principal: CorePrincipal, enterpriseId: string, id: string) {
-    Id.parse(id); return this.read(principal, enterpriseId, "benefits:read", async ({ store }) => {
-      const reservation = await store.benefits.reservation(enterpriseId, id);
-      if (!reservation) throw new MultimodalError("not_found", "原权益占用不存在或不可见");
-      return { reservation, returns: await store.benefits.returns(enterpriseId, id) };
-    });
+    Id.parse(id); return this.read(principal, enterpriseId, "benefits:read", context => readBenefitReservationIn(context, this.sources, id));
   }
   coupons(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = BenefitsQuery.parse(input); return this.read(principal, enterpriseId, "benefits:read", ({ store }) => store.benefits.coupons(enterpriseId, query));
