@@ -73,15 +73,33 @@ export class PortalRuntime {
   change<T extends { operationId: string }>(principal: CorePrincipal, permission: PortalPermission, action: string, input: T, work: (context: PortalContext) => Promise<PortalReceipt>, startsNewBusiness = false) {
     const fingerprint = requestFingerprint({ actor: principal.subjectId, permission, action, input });
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness, targetAudience: permission === "portal:self" ? "client" : "operator" }, async (store, access) => {
-      const context = { store, access, principal }; this.require(context, permission);
-      const previous = await store.portal.operation(input.operationId);
-      if (previous.status !== "absent") {
-        if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint) throw new MultimodalError("operation_conflict", "操作号已用于其他请求，须核对原结果");
-        await this.assertReceipt(context, previous.receipt);
-        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return PortalReceipt.parse(receipt);
-      }
-      const receipt = await work(context); await store.portal.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      return this.performChangeIn({ store, access, principal }, permission, action, input, work, fingerprint);
     });
+  }
+  /** 已受权的原Native参加者复用同一防重/收据，不调用会另开根事务的run。 */
+  changeIn<T extends { operationId: string }>(context: PortalContext, permission: PortalPermission, action: string, input: T,
+    work: (context: PortalContext) => Promise<PortalReceipt>) {
+    const fingerprint = requestFingerprint({ actor: context.principal.subjectId, permission, action, input });
+    return this.performChangeIn(context, permission, action, input, work, fingerprint);
+  }
+  private async performChangeIn<T extends { operationId: string }>(context: PortalContext, permission: PortalPermission, action: string,
+    input: T, work: (context: PortalContext) => Promise<PortalReceipt>, fingerprint: string) {
+    const { store, access, principal } = context, operationId = input.operationId;
+    const assertCurrent = () => {
+      this.require(context, permission);
+      if (context.store !== store || context.access !== access || context.principal !== principal || input.operationId !== operationId
+        || requestFingerprint({ actor: principal.subjectId, permission, action, input }) !== fingerprint)
+        throw new MultimodalError("operation_conflict", "原操作输入或事务主体已变化");
+    };
+    assertCurrent(); const previous = await store.portal.operation(operationId); assertCurrent();
+    if (previous.status !== "absent") {
+      if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint)
+        throw new MultimodalError("operation_conflict", "操作号已用于其他请求，须核对原结果");
+      await this.assertReceipt(context, previous.receipt); assertCurrent();
+      const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return PortalReceipt.parse(receipt);
+    }
+    const receipt = await work(context); assertCurrent();
+    await store.portal.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); assertCurrent(); return receipt;
   }
   async files(context: PortalContext, media: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[1], purpose: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[2], audience?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[3], use?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[4]) {
     if (!media.length) return;

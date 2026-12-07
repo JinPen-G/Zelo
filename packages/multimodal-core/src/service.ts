@@ -39,6 +39,8 @@ import type { SmsRepository, StoredSmsReceipt } from "./communications/delivery/
 export type { SmsDeliveryHost, SmsDeliveryHostSources } from "./communications/delivery/services";
 import { createKnowledgeBindingAssembly } from "./knowledge-bindings/assembly";
 import type { KnowledgeBindingHost } from "./knowledge-bindings/host";
+import type { MultimodalScheduledPublishing } from "./portal/scheduled-publishing/service";
+import type { AutomationTransaction } from "@rental-os/platform-server/automation";
 import type { BindingOperations, StoredBindingReceipt } from "./knowledge-bindings/ports";
 export type { KnowledgeBindingHost } from "./knowledge-bindings/host";
 import { MultimodalSupportReplyDraftService } from "./communications/support-drafts/service";
@@ -301,7 +303,13 @@ export class MultimodalService {
   readonly waybills: MultimodalWaybillsService;
   readonly handovers: MultimodalHandoversService;
   readonly containers: MultimodalContainersService;
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
+  private readonly scheduledPublishingService?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent">;
+  get scheduledPublishing() {
+    if (!this.scheduledPublishingService) throw new MultimodalError("state_conflict", "原定时发布宿主未装配");
+    return this.scheduledPublishingService;
+  }
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices" | "scheduledPublishing"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority; scheduledPublishing?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent"> } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
+    this.scheduledPublishingService = publishingHost.scheduledPublishing;
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
       events: { appendIn: async (context, event) => {

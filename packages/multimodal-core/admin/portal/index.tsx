@@ -9,6 +9,7 @@ import { PortalPage, type PortalRecord } from "../../src/portal/contracts";
 import { destination, kinds, options, permit, recordTitle, states, usePortalNavigation } from "./shared";
 import { PortalEditorPage } from "./editor";
 import { PortalDetailPage, PortalCategoryPage } from "./records";
+import { PortalSchedulesPage } from "./schedules";
 function PortalHome() {
   const { can, navigate } = usePortalNavigation(), { request, queryKey } = useCoreRequest();
   const [kind, setKind] = useState("content"), [contentKind, setContentKind] = useState<string>(), [state, setState] = useState<string>();
@@ -40,5 +41,6 @@ export function portalPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [{ id: "portal", path: "/portal", title: "官网内容与合作", menu: { order: 4 }, permissions: permit("portal:read"), component: PortalHome },
     { id: "portal-edit", path: "/portal/edit/:id", title: "编辑官网内容", parent: "portal", permissions: permit("portal:read"), component: PortalEditorPage },
     { id: "portal-detail", path: "/portal/records/:kind/:id", title: "官网资料与办理", parent: "portal", permissions: permit("portal:read"), component: PortalDetailPage },
+    { id: "portal-schedules", path: "/portal/content/:id/schedules", title: "定时发布", parent: "portal", permissions: permit("portal:read"), component: PortalSchedulesPage },
     { id: "portal-category", path: "/portal/categories/:id", title: "内容分类", parent: "portal", permissions: permit("portal:manage"), component: PortalCategoryPage }];
 }

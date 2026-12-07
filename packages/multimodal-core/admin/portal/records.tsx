@@ -93,6 +93,8 @@ function Detail({ kind, id }: { kind: string; id: string }) {
   else if (record?.kind === "report" && record.state === "pending") actionLabels = { dismiss: "驳回举报", withdraw_comment: "确认举报并撤回评论" };
   else if (record?.kind === "cooperation") actionLabels = cooperationActions;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回列表", slot: "navigation", to: destination("portal") }];
+  if (record?.kind === "content") actions.push({ id: "schedules", kind: "navigate", label: "定时发布", to: destination("portal-schedules", { id }),
+    permissions: permit("portal:read"), disabled: operation.unknown || operation.busy });
   if (record?.kind === "content" && !["in_review", "deleted"].includes(record.state)) actions.push({ id: "edit", kind: "navigate", label: "修订草稿", to: destination("portal-edit", { id }), permissions: permit(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage"), disabled: operation.unknown || operation.busy });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原操作", execute: () => operation.reconcile() });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); editor.markClean(); } });

@@ -1,9 +1,10 @@
 /** 仅参加宿主既有事务。公开范围必须由宿主解析绑定；没有独立运行器、通知账或身份适配。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { z } from "zod";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
 import type { TransportResourcesRepository } from "../transport-resources/ports";
 import type { TransportQuery, TransportRecord } from "../transport-resources/contracts";
-import type { PortalAudience, PortalContent, PortalMedia, PortalPageQuery, PortalPermission, PortalPreference, PortalReceipt, PortalRecord, PortalRecordOf } from "./contracts";
+import type { ContentDecision, PortalAudience, PortalContent, PortalMedia, PortalPageQuery, PortalPermission, PortalPreference, PortalReceipt, PortalRecord, PortalRecordOf } from "./contracts";
 export type PortalAccess = EnterpriseAccess & { portalPermissions: readonly PortalPermission[] };
 export interface PortalStore extends EnterpriseRepository { portal: PortalRepository; transportResources: TransportResourcesRepository }
 export interface PortalContext { principal: CorePrincipal; access: PortalAccess; store: PortalStore }
@@ -48,6 +49,8 @@ export interface PortalSources {
     readIn(context: PortalReadContext, content: PortalContent): Promise<{ status: "available"; url: string; provider: string } | { status: "unavailable" }> };
   /** 由MM20消费原事务事件；定时生效由既有作业处理，发布前不可提前投递。 */
   events?: { appendIn(context: PortalContext, event: PortalPublicationEvent): Promise<void> };
+  /** 安装定时发布参加者时必须同片接入；原规则/派发围栏阻止HTTP换号绕过待发布或unknown。 */
+  scheduledPublishing?: { assertPublishIn(context: PortalContext, id: string, command: z.infer<typeof ContentDecision>): Promise<void> };
   /** 当前客户关系投影取原客户成员权威；客户端不能提供名单。 */
   customers?: { currentIn(context: PortalContext): Promise<Array<{ enterpriseId: string; customerId: string }>> };
   audiences?: { assertIn(context: PortalContext, audience: Extract<PortalAudience, { kind: "customers" }>): Promise<void> };

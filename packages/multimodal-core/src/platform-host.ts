@@ -66,6 +66,8 @@ import { createReportJobAuthority } from "./communications/report-jobs/platform"
 import { createReportRuleCommands } from "./communications/report-jobs/rule-commands";
 import { createReportJobsServices, REPORT_JOBS_AUTOMATION_ACTIONS } from "./communications/report-jobs/module";
 import { REPORT_SUBSCRIPTION_ACTION } from "./communications/report-jobs/plan";
+import { createPortalSchedulingHost } from "./portal-scheduling-host";
+import { PORTAL_SCHEDULED_PUBLISHING_ACTIONS } from "./portal/scheduled-publishing/module";
 import { BENEFITS_PERMISSIONS } from "./benefits/contracts";
 import { benefitsAuditProjection } from "./benefits/receipts";
 import { ORDER_PERMISSIONS } from "./orders/contracts";
@@ -165,7 +167,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const access = new PlatformCoreAccess(input.term, input.deployment, input.deploymentForTransaction);
   let communicationPlatform: ReturnType<typeof createMultimodalCommunicationPlatform<Tx>> | undefined;
   const reportNativeSource = createReportJobNativeSource(input.database);
-  const communicationCatalog = input.communications ? createMultimodalCommunicationCatalog(input.communications.manifest, REPORT_JOBS_AUTOMATION_ACTIONS) : undefined;
+  const communicationCatalog = input.communications ? createMultimodalCommunicationCatalog(input.communications.manifest,
+    [...REPORT_JOBS_AUTOMATION_ACTIONS, ...PORTAL_SCHEDULED_PUBLISHING_ACTIONS]) : undefined;
   const identities: AutomationIdentityReader<Tx> = {
     findUserById: (id, native) => input.users.findUserById(id, native),
     findUserByIdInMysqlTransaction: (id, native) => input.users.findUserById(id, native)
@@ -335,6 +338,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   let reportServices: ReturnType<typeof createReportJobsServices<Tx>> | undefined;
   let reportAccess: ReturnType<typeof createReportJobAccess<Tx>> | undefined;
   let reportDelegation: CoreAutomationDelegation<Tx> | undefined;
+  const portalScheduling = communicationCatalog ? createPortalSchedulingHost({ source: reportNativeSource, identities, principals,
+    catalog: communicationCatalog, content: () => service.portal.content, accessForUser, original: executionAuthority }) : undefined;
   const assertCarrierBoundIn = async (tx: Tx, tenantId: string) => {
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, { tenantId, coreId: MULTIMODAL_CORE_ID });
@@ -366,7 +371,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || !["administrator", "business", "operations"].includes(member.role)) throw new MultimodalError("denied", "目标客服不具备该企业当前受理关系");
       } else if (current.dataScope !== "all" || !current.communicationPermissions.includes("support:assign")) throw new MultimodalError("denied", "目标账号没有公共客服受理权");
     })
-  }, {}, {
+  }, { scheduledPublishing: portalScheduling?.publishGuard ?? { async assertPublishIn() {
+    // 缺自动化装配也不能卸掉既有持久预约的发布围栏。
+    throw new MultimodalError("state_conflict", "当前内容发布所需原自动化宿主未装配");
+  } } }, {
+    scheduledPublishing: portalScheduling?.scheduledPublishing,
     createReportJobs: communicationCatalog ? reporting => {
       if (reportServices) throw new MultimodalError("state_conflict", "原周期报告只能装配一次");
       reportDelegation = createCoreAutomationDelegation({ actions: communicationCatalog.actions,
@@ -429,9 +438,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
     } : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : ["handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "commission"].includes(kind) ? plansSource : ordersSource;
-    if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation) throw new MultimodalError("state_conflict", "原报告作业及目录未完成根装配");
+    if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation || !portalScheduling) throw new MultimodalError("state_conflict", "原报告、内容发布作业及目录未完成根装配");
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       catalog: communicationCatalog, reporting: { participant: reportServices.participant, access: reportAccess, delegation: reportDelegation },
+      scheduledPublishing: { participant: portalScheduling.participant, access: portalScheduling.access, delegation: portalScheduling.delegation },
       additionalSource: {
         confirm: (tx, event, reference) => eventSource(event.object.objectType).confirm(tx, event, reference),
         recipients: (tx, event) => eventSource(event.object.objectType).recipients(tx, event)

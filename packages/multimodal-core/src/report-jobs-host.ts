@@ -1,4 +1,4 @@
-/** 周期报告加入原数据库和Core事务生命周期；只转交真实Native、当前身份及原收据/事件，不创建作业或授权。 */
+/** 报告与内容作业共用原数据库Native登记；报告上下文仍独立核消息权限，不创建作业或授权。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
@@ -30,7 +30,7 @@ export function createReportJobNativeSource<Native extends MultimodalSqlTransact
     }
   };
   const natives = createMysqlReportJobNatives<Native>({ nativeIn: async native => current.get(native) });
-  return { database, natives };
+  return { database, natives, nativeIn: async (native: MultimodalSqlTransaction) => current.get(native) };
 }
 
 export type ReportCoreCurrentAccess = MultimodalAccess & { principal: CorePrincipal };

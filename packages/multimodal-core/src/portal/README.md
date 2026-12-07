@@ -6,6 +6,7 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 
 - [index.ts](index.ts) → [service.ts](service.ts) / [runtime.ts](runtime.ts)：原 Auth / Guard / ALS 主体、当前受众、企业成员及原操作防重。
 - [content.ts](content.ts)：分类、草稿、提交审核、批准／退回、独立发布、撤回、归档；导出 `saveContentDraft`，保存不会发布。
+- [scheduled-publishing/module.ts](scheduled-publishing/module.ts) → [原定时发布参加者](scheduled-publishing/README.md)：预约只固定已审核版与本人持久委托；到时在同Native调用根已有 `content.decideIn`，不新建调度器或内容服务。
 - [public.ts](public.ts)：公开／本人受众投影、筛选排序、详情、媒体和目标重新核权；读取 MM03 实际发布的班期版本。
 - [community.ts](community.ts)：本人阅读、兴趣、评论／回复／举报及审核。
 - [cooperation.ts](cooperation.ts)：原申请补件、面谈、协议、任务／培训、反馈及进展汇总。
@@ -15,7 +16,9 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 
 ## 发布和读取约束
 
-编辑与发布指针分开，待审修订保留原发布版本和原联系方式。不同编辑人审核后，另行发布才更新发布指针。定时修订通过 `effectiveContent` 选取不晚于当前时间的最近发布版本；到期不会回退到更旧版本。撤回设置发布下界，后续定时再发布前也不会重新暴露撤回前正文。归档冻结当前已生效版本。
+编辑与发布指针分开，待审修订保留原发布版本和原联系方式。不同编辑人审核后，另行发布才更新发布指针。未来计划保留审核稿，通过原定时参加者确认；到时才按当前发布权限、准确审核快照、文件／受众及有效期执行原发布动作，不提前生成发布版或事件。原 `effectiveContent` 继续只选取不晚于当前时间的最近发布版本，到期不会回退到更旧版本。撤回设置发布下界，后续再发布前不会重新暴露撤回前正文。归档冻结当前已生效版本。
+
+定时参加者当前复用原每日合同的有限单次窗口，整分钟时刻不取整；秒／毫秒精度尚无正式 `once` 能力，明确拒绝。原公共 `skip` 补跑只接受最近60秒发生点，不继承周期报告168小时政策。取消只停原规则并保留审核稿，已经实际发布须走撤回；已派发unknown只查固定发布号。根未安装同一 `PortalSources.scheduledPublishing` 围栏时不能确认／执行预约，该围栏同时约束人工换号发布。原实际发布收据与当前内容状态分别回读，不将改版或取消当作未知执行已回滚。
 
 公开列表先按租户、受众、企业可经营状态、分类、有效期及撤回状态过滤，再计数分页；详情、分享、下载和媒体访问都重新核对同一当前版本。后台原版本只从获权历史入口读取。公共投影不带账号、审核备注、许可证据、客户名单、文件标识和原目标地址。正文使用公共安全富文本节点；任意 HTML 按文本处理，正文中的链接需改为单独核准目标。
 
@@ -44,13 +47,14 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 | `PortalSources.customers.currentIn` / `audiences.assertIn` | 原客户成员关系，分别核当前读者及编辑的受众名单。没有当前关系不返回定向客户正文。 |
 | `PortalSources.prices.readIn` | MM16 真实公开报价规则当前引用；未接或无有效公布价显示询价，不生成金额或价格规则。 |
 | `PortalSources.events.appendIn` | MM20 内容发布、修订、撤回、合作更新；`currentAudienceIn` 提供当前类别、发布版本和受众，投递前必须针对每位接收人再核。 |
+| `PortalSources.scheduledPublishing.assertPublishIn` | 根安装与原动作参加者同一份 `publishGuard`；按原规则／派发限制人工换号，不赋予发布权限。原Core自动化动作、持久委托、规则读权及原事件flush仍由根提供。 |
 | 分类订阅 | 现 MM20 [publishing](../communications/publishing/index.ts) 的 `message-news-subscription`，本模块只提供入口，不建订阅表或消息收据。 |
 | MM03 班期 → MM07 | 当前 `publishedVersion`，只取真实 published / public 班期；申请导航固定 `transport-booking-request` 并携准确 `{id,version}`，余量和预订规则全由 MM07。 |
 | T22 | 调用 `saveContentDraft(principal, SaveContentDraft)`，返回原 PortalReceipt；此方法不审核、不发布。MM23 当前 `ContentDraftInput` 的 `category/source/audience` 与此合同不同，必须由有权来源适配提供真实 categoryId、受众、来源/许可和有效期，不能填默认许可、猜客户名单或把 support_reply 伪造成公告。返回 `FinanceDraftReference` 须从原收据及持久草稿读取。 |
 
 ## 集成时仍需解决的业务边界
 
-- 根 [官网消息参加者](../portal-communications.ts) 将内容和合作事件送入原 MM20 队列，在原收据保存后核准确版本；内容收件来自原分类订阅，合作收件来自原申请人及实际办理人，投递和读取逐人重核当前权限。不得再把只支持内容的 `createPortalPublishingConsumer` 接到全部事件上。未来生效仍缺原定时作业参加者，当前保留审核稿或到时发布，不提前投递。
+- 根 [官网消息参加者](../portal-communications.ts) 将内容和合作事件送入原 MM20 队列，在原收据保存后核准确版本；内容收件来自原分类订阅，合作收件来自原申请人及实际办理人，投递和读取逐人重核当前权限。不得再把只支持内容的 `createPortalPublishingConsumer` 接到全部事件上。定时参加者已提供静态贡献和原号恢复；根唯一动作登记、真实发布者Core委托、当前Portal Native／规则权威、围栏、HTTP和实际调度仍须统一安装，原未来事件拒绝保留。未安装时保留审核稿或到时发布，不提前投递。
 - 已有 MM20 客服 `CommunicationSource` 只允许 order/service，service 指原服务委托，不是官网目录文章；当前无正式客户客服页面和目录 `{id,revision}` 关联合同。需要扩展原客服接点后提供咨询按钮，不把目录文章 ID 当服务委托 ID，不建另一工单账。
 - 已有 MM05 `createOrdersClientPort` 的 transport/service draft 准备器不消费传入的 `enterpriseId`；官网提供的是现有需求入口，**尚不证明选择目录后已绑定该企业与原目录版本**。需由 MM05 原合同接来源引用及当前企业选择，周期需求也仍沿该模块。
 - MM03 当前班期没有当地时区、实际离到、完整挂靠/经停及动态剩余配额字段，现页面仅展示已有事实并明示缺失；本模块没有补造这些数据或复制其修订/运力规则。
