@@ -33,7 +33,9 @@ export class InvoiceContextRunner {
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: InvoiceContext) => Promise<Result>) {
     if (principal.audience !== "operator") throw new MultimodalError("denied", "此票据入口仅供已授权财务、政府监管或独立运营读取");
     return this.execution.run({ principal, permission: "invoices:read", purpose: "business" }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, "invoices:read"); return work(context);
+      const context = await this.context(store, access, enterpriseId); await this.authorize(context, "invoices:read");
+      const result = await work(context);
+      await this.authorize(await this.context(store, access, enterpriseId), "invoices:read"); return result;
     });
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: InvoicePermission, action: string, input: Input,
@@ -46,6 +48,7 @@ export class InvoiceContextRunner {
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.invoice) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
         await this.assertResultAccess(context, decodeInvoiceResult(previous.invoice, access.tenantId, enterpriseId)!);
+        await this.authorize(await this.context(store, access, enterpriseId), permission, true);
         return InvoiceReceiptSchema.parse({ operationId: previous.operationId, enterprise: previous.enterprise, invoice: decodeInvoiceResult(previous.invoice, access.tenantId, enterpriseId) });
       }
       if (!["active", "suspended"].includes(context.enterprise.state)) invoiceConflict("企业尚未开通票据业务");
@@ -121,5 +124,6 @@ export class InvoiceContextRunner {
     if (!result) return;
     const context = await this.context(store, access, receipt.enterprise.id);
     await this.authorize(context, "invoices:read"); await this.assertResultAccess(context, result);
+    await this.authorize(await this.context(store, access, receipt.enterprise.id), "invoices:read");
   }
 }
