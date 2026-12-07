@@ -4,4 +4,5 @@ export * from "./ports";
 export * from "./mysql";
 export * from "./service";
 export * from "./reader";
+export * from "./original-domain";
 export * from "./assembly";
