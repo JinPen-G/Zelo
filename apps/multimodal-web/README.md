@@ -4,6 +4,8 @@
 
 `createMultimodalWebsite` 必须得到真实 `ClientSessionPort`、`ClientAccessPort`、原操作定位存储和本 Core 的 client 业务贡献，再通过原 `createClientRuntime`／`createClientView`／`CustomerWebsite` 工作。它不创建登录、token 存储、QueryClient 或业务规则，不提供恒真／模拟身份适配。
 
+[官网路由登记](src/route-registration.ts)在这一个装配处将原业务短名映射为公共Runtime要求的`multimodal.*`。页面目标、扫码和动作引用使用同一有限映射，业务端口及持久原号保留原定位；待核操作逐条交所属业务的当前原收据准入，重新登录后仍只查原号。未获权、无本页原定位或损坏引用不提供恢复权限。
+
 `createMultimodalCustomerContribution`消费`@rental-os/multimodal-core/client-orders`及`/client-bookings`正式出口，组合[班期申请贡献](src/transport/bookings.ts)，HTTP由宿主按当前会话及Core范围提供。客户动作和后台共用原订单、预订服务；失应答沿公共ClientOperations保留原键，只读取客户专用原收据。公开班期入口携准确班期ID和版本，申请、企业可供量提议、客户接受与外部确认分别记录。周期及多行需求等余项仍按原业务范围继续实现。
 
 [财务贡献](src/finance/README.md)经`/client-customer`、`/client-settlements`、`/client-benefits`和`/client-invoices`正式出口装配。从本人订单进入费用、账单、原款项、转账凭证、退款草稿、优惠积分及开票申请；所有页面、动作与原收据分别进入同一ClientAccessPort。[共用业务端口](src/client-business.ts)不创建第二会话。公共文件能力由宿主传入`invoiceFiles`；缺失时原票资料可按权限读取，下载动作不提供，不把请求成功当文件下载完成。

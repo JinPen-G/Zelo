@@ -14,3 +14,4 @@ export function createCustomerBusinessPorts(http: OrdersClientRequest, files?: I
   return { settlements: createSettlementsClientPort(http), refundApplications: createRefundApplicationsClientPort(http), prepaidBalances: createPrepaidBalancesClientPort(http),
     benefits: createBenefitsClientPort(http), invoices, financeHub: createCustomerFinanceHub(http) };
 }
+export { namespaceMultimodalWebsite } from "./route-registration";
