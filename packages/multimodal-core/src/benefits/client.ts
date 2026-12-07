@@ -18,6 +18,13 @@ export function createBenefitsClientPort(http: FinanceClientRequest) {
   const project = (raw: unknown, reference: ClientOperationReference): ClientOperationResult => {
     const target = targetOf(reference), value = CustomerBenefitsReceiptSchema.parse(raw); sameFinanceScope(value.coupon, target);
     if (value.operationId !== reference.operationKey || value.coupon.ruleId !== target.id) throw new ClientError("unavailable");
+    const exchange = value.coupon.pointsExchange;
+    if (reference.actionId === "exchange-points") {
+      if (!exchange) return { status: "unknown", reference };
+      if (exchange.pointsRuleId !== target.relatedId) throw new ClientError("unavailable");
+      return { status: "recorded", reference, message: `原兑换已记录，按当次积分规则 v${exchange.ruleVersion} 扣除 ${exchange.pointsSpent} 分。` };
+    }
+    if (exchange) throw new ClientError("unavailable");
     return { status: "recorded", reference, message: "原领取或积分兑换已记录，请重新读取券及积分的当前状态。" };
   };
   const readBenefitsReceipt: ClientAction["readReceipt"] = async (reference, scope, lifetime) => {
@@ -41,7 +48,7 @@ export function createBenefitsClientPort(http: FinanceClientRequest) {
     const params = { ...target, offset: String(offset), offerOffset: String(offerOffset) }, items: ClientItem[] = [
       { id: "points", title: "当前积分", detail: `可用 ${points.available} 分；已消费待追回 ${points.recoverable} 分` },
       ...points.grants.map(grant => ({ id: `grant-${grant.id}`, title: grant.name, detail: `可用 ${grant.available} 分；${grant.validUntil ? `有效至 ${grant.validUntil}` : "按原规则长期有效"}` })),
-      ...coupons.rows.map(coupon => ({ id: coupon.id, title: coupon.name, detail: `${discount(coupon.discount)}；门槛 ${coupon.minimumEligibleGross} 元；有效至 ${coupon.validUntil}`, status: state[coupon.state] })),
+      ...coupons.rows.map(coupon => ({ id: coupon.id, title: coupon.name, detail: `${discount(coupon.discount)}；门槛 ${coupon.minimumEligibleGross} 元；有效至 ${coupon.validUntil}${coupon.pointsExchange ? `；原兑换扣除 ${coupon.pointsExchange.pointsSpent} 分（积分规则 v${coupon.pointsExchange.ruleVersion}）` : ""}`, status: state[coupon.state] })),
       ...offers.rows.map((offer, index) => ({ id: `offer-${index}`, title: `${offer.kind === "claim" ? "领取" : `兑换（${offer.requiredPoints} 分）`} · ${offer.name}`,
         detail: `${discount(offer.discount)}；门槛 ${offer.minimumEligibleGross} 元；有效至 ${offer.validUntil}；每客户限领 ${offer.perCustomerLimit} 张；${offer.stacking === "exclusive" ? "不可叠加" : "可按规则叠加"}；${offer.routeIds.length ? `适用线路 ${offer.routeIds.length} 条` : "不限线路"}；${offer.chargeDefinitionIds.length ? `适用收费项 ${offer.chargeDefinitionIds.length} 项` : "不限收费项"}`,
         status: offer === selected ? "已选中" : "选择此规则", destination: { routeId: BENEFITS_CLIENT_ROUTE, params: { ...params, ruleId: offer.ruleId, offerKind: offer.kind,

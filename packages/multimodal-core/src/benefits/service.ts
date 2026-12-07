@@ -5,7 +5,7 @@ import { Id, MultimodalError } from "../contracts";
 import { AwardSuggestion, BenefitRuleSchema, BenefitsQuery, ChangeBenefitRule, ClaimCoupon, CouponIssueSchema,
   CouponRuleFields, ExchangePoints, ExpireBenefits, IssueCoupon, Points, PointsGrantSchema, PointsLedgerSchema, PointsRuleFields,
   RevokeCoupon, RevokeSuggestionReward, SaveBenefitRule, SuggestionRewardSchema,
-  type BenefitRule, type BenefitsPermission, type BenefitsResult, type CouponIssue, type PointsGrant, type PointsLedger } from "./contracts";
+  type BenefitRule, type BenefitsPermission, type BenefitsResult, type CouponIssue, type PointsExchangeSnapshot, type PointsGrant, type PointsLedger } from "./contracts";
 import { cents, fromCents, validateBenefitRule } from "./calculation";
 import { authorizeBenefitCustomer, authorizeBenefits, benefitConflict, benefitCustomer, benefitStamp, expectedBenefitRevision, requireNewBenefits, type BenefitsContext } from "./context";
 import type { BenefitsAccess, BenefitsEnterpriseReader, BenefitsExecution, BenefitsSources, BenefitsStore, BenefitsStoredReceipt } from "./ports";
@@ -125,7 +125,9 @@ export class MultimodalBenefitsService {
     if (latest?.id !== rule.id) benefitConflict("已有后继发布版本，请使用当前发行规则");
     return rule;
   }
-  private async issue(context: BenefitsContext, ruleId: string, customerId: string, recipientId: string | null, source: CouponIssue["source"], sourceId: string, evidence: string) {
+  private async issue(context: BenefitsContext, ruleId: string, customerId: string, recipientId: string | null, source: CouponIssue["source"], sourceId: string, evidence: string,
+    pointsExchange?: PointsExchangeSnapshot) {
+    if ((source === "exchange") !== Boolean(pointsExchange)) benefitConflict("积分兑换须保留当次规则版本和扣分依据");
     const rule = await this.published(context, ruleId); if (rule.kind !== "coupon") return benefitConflict("须选择优惠券规则");
     await benefitCustomer(context, customerId, recipientId ?? undefined);
     if (source === "claim" && !rule.claimable) benefitConflict("此券不开放自助领取");
@@ -135,7 +137,8 @@ export class MultimodalBenefitsService {
     const customer = await context.store.benefits.couponUsage(context.enterprise.id, rule.code, customerId, now.toISOString());
     if (usage.count >= rule.maximumIssues || customer.count >= rule.perCustomerLimit || cents(usage.budget) + cents(budget) > cents(rule.maximumBudget)) benefitConflict("发行数量、客户限领或预算不足");
     const value = CouponIssueSchema.parse({ ...benefitStamp(context, now), ruleId, ruleCode: rule.code, rule, customerId, recipientId,
-      state: "available", validUntil: rule.validUntil, reservationId: null, budgetAmount: budget, returnBlocked: false, source, sourceId, evidence });
+      state: "available", validUntil: rule.validUntil, reservationId: null, budgetAmount: budget, returnBlocked: false, source, sourceId,
+      ...(pointsExchange ? { pointsExchange } : {}), evidence });
     await context.store.benefits.saveCoupon(value, 0); return value;
   }
   issueCoupon(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -235,7 +238,8 @@ export class MultimodalBenefitsService {
       for (const grant of await context.store.benefits.grants(enterpriseId, parsed.customerId, context.access.userId)) grants.push(await this.expireGrant(context, grant, parsed.operationId));
       let remaining = BigInt(exchange.requiredPoints);
       if (grants.filter(grant => grant.state === "active").reduce((sum, grant) => sum + BigInt(grant.available), 0n) < remaining) benefitConflict("当前有效积分不足");
-      const coupon = await this.issue(context, parsed.couponRuleId, parsed.customerId, context.access.userId, "exchange", parsed.operationId, `按积分规则${rule.code} v${rule.version}兑换`);
+      const coupon = await this.issue(context, parsed.couponRuleId, parsed.customerId, context.access.userId, "exchange", parsed.operationId, `按积分规则${rule.code} v${rule.version}兑换`,
+        { pointsRuleId: rule.id, ruleVersion: rule.version, pointsSpent: exchange.requiredPoints });
       grants.sort((left, right) => (left.validUntil ?? "9999").localeCompare(right.validUntil ?? "9999") || left.id.localeCompare(right.id));
       for (const grant of grants) {
         if (remaining === 0n) break;

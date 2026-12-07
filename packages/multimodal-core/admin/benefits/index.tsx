@@ -49,7 +49,7 @@ function BenefitsWorkspace() {
       controls={tab === "rules" || tab === "coupons" ? <Input value={search} allowClear aria-label="搜索权益资料" placeholder={tab === "rules" ? "规则名称或编码" : "发行规则编码"} onChange={event => { setSearch(event.target.value); setOffset(0); }} /> : undefined}
       columns={[
         { title: "权益或来源", key: "name", render: (_, row) => "code" in row ? <DataTableText primary={row.name} secondary={`${row.code} · v${row.version}`} />
-          : "rule" in row ? <DataTableText primary={row.rule.name} secondary={row.customerId} /> : "assetId" in row ? <DataTableText primary={benefitKinds[row.kind]} secondary={`建议 ${row.suggestionId}`} />
+          : "rule" in row ? <DataTableText primary={row.rule.name} secondary={`${row.customerId}${row.source === "exchange" ? row.pointsExchange ? ` · 原兑换 ${row.pointsExchange.pointsSpent} 积分，积分规则 v${row.pointsExchange.ruleVersion}` : " · 原兑换扣分依据待核" : ""}`} /> : "assetId" in row ? <DataTableText primary={benefitKinds[row.kind]} secondary={`建议 ${row.suggestionId}`} />
           : <DataTableText primary={ledgerLabels[row.kind]} secondary={row.userId} /> },
         { title: "金额或积分", key: "amount", render: (_, row) => "code" in row ? row.kind === "coupon" ? <DataTableMoney formatted={`CNY ${row.discount.kind === "fixed" ? row.discount.amount : row.discount.maximumAmount}`} /> : `${row.suggestionPoints} 积分/建议`
           : "budgetAmount" in row ? <DataTableMoney formatted={`CNY ${row.budgetAmount}`} /> : "recoverableAmount" in row ? row.kind === "points" ? `${row.recoverablePoints} 积分待追回` : <DataTableMoney formatted={`待追回 CNY ${row.recoverableAmount}`} /> : `${row.points} 积分` },

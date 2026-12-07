@@ -87,6 +87,8 @@ export class MysqlBenefitsRepository implements BenefitsRepository {
   coupon(enterpriseId: string, id: string) { return this.find("coupon", CouponIssueSchema, enterpriseId, sql`id=${id}`); }
   async saveCoupon(value: CouponIssue, expectedRevision: number) {
     CouponIssueSchema.parse(value);
+    if (value.pointsExchange && value.source !== "exchange" || !expectedRevision && value.source === "exchange" && !value.pointsExchange)
+      throw new MultimodalError("state_conflict", "积分兑换原来源或扣分快照不完整");
     if (expectedRevision) this.unchanged(await this.previous("coupon", CouponIssueSchema, value, expectedRevision), value, ["state", "reservationId", "budgetAmount", "returnBlocked", "evidence"]);
     await this.save("coupon", value, expectedRevision, [[sql`rule_id`, value.ruleId], [sql`rule_code`, value.ruleCode], [sql`customer_id`, value.customerId],
       [sql`recipient_id`, value.recipientId], [sql`state`, value.state], [sql`valid_until`, new Date(value.validUntil)], [sql`budget_amount`, value.budgetAmount],
