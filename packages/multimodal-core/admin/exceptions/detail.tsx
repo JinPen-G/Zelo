@@ -13,6 +13,7 @@ import { CancelInsurancePolicy, VerifyInsurancePolicy } from "../../src/exceptio
 import { InsuranceEditor } from "./insurance";
 import { OfferTransportClaim, RegisterClaimDecision } from "../../src/exceptions/claim-contracts";
 import { ClaimEditor, ClaimFinancePanel } from "./claims";
+import { claimAccountingAction } from "../settlements/claim-accounting";
 import { CloseEmergency, RegisterEmergencyDecision } from "../../src/exceptions/emergency-contracts";
 import { EmergencyEditor } from "./emergency";
 import { IncidentDraftDetailPage } from "./incident-drafts";
@@ -152,6 +153,12 @@ function Detail() {
   } });
   const disabled = unavailable || editor.busy, back = value ? destination("exceptions-order", { enterpriseId, orderId: value.orderId, side: owner ? "owner" : "supplier" }) : destination("exceptions-enterprise", { enterpriseId });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "签收与异常", slot: "navigation", to: back }];
+  if (owner && record?.kind === "claim" && record.value.state === "confirmed" && record.value.offer && record.value.decision?.decision === "accept"
+    && !query.error && !query.isPlaceholderData && can("settlements:read")) {
+    const accounting = claimAccountingAction(enterpriseId, record.value.id);
+    if (accounting.kind === "navigate") actions.push({ ...accounting,
+      disabled: query.isFetching || operation.unknown || operation.busy || editor.busy || editor.dirty });
+  }
   if (owner && record?.kind === "disposition") {
     if (record.value.kind === "reverse_delivery" && record.value.state === "executed" && record.value.movementId && record.value.reverseArrangement)
       actions.push({ id: "reverse-plan", kind: "navigate", label: "原同批逆向运输", permissions: permit("plans:read"),

@@ -9,6 +9,7 @@ import { prepaidBalancePages } from "./settlements/prepaid-balances";
 import { smsDeliveryPages } from "./communications/delivery";
 import { knowledgeBindingPages } from "./knowledge-bindings";
 import { statementDisputePages } from "./settlements/statement-disputes";
+import { claimAccountingPages } from "./settlements/claim-accounting";
 
 import { exceptionsPages } from "./exceptions";
 
@@ -19,7 +20,8 @@ export const MULTIMODAL_SUBDOMAIN_ADMIN = [{ id: "waybills-handovers-exceptions"
   { id: "finance-prepaid-balances", createPages: prepaidBalancePages },
   { id: "communications-sms-delivery", createPages: smsDeliveryPages },
   { id: "knowledge-bindings", createPages: knowledgeBindingPages },
-  { id: "finance-statement-disputes", createPages: statementDisputePages }] as const;
+  { id: "finance-statement-disputes", createPages: statementDisputePages },
+  { id: "finance-claim-accounting", createPages: claimAccountingPages }] as const;
 export function createMultimodalSubdomainPages(): CoreAdminContribution<ComponentType>["pages"] {
   return MULTIMODAL_SUBDOMAIN_ADMIN.flatMap(module => module.createPages());
 }

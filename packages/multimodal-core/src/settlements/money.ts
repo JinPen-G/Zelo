@@ -11,6 +11,7 @@ import { allocationDebtHeld, paymentDebtHeld } from "./payment-orders/rules";
 import { assertMovementDetailRead } from "./read-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
+import { assertClaimChargeAuthority, assertClaimMovementAuthority } from "./claim-finance/authority";
 
 export class SettlementMoneyService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -36,6 +37,8 @@ export class SettlementMoneyService {
     const original = { balance, funding, purposeHeldAmount: "0.00", availableUnallocatedAmount: balance.availableAmount,
       availableForRefund: funding.availableForRefund };
     if (detail.movement.kind !== "receipt") return original;
+    // 已核原追偿收款属于该债务，不是客户通用预收；仍保留原退款及分配共同占额。
+    if (detail.movement.claim) { await assertClaimMovementAuthority(context, this.runner.sources, detail.movement); return original; }
     const prepaid = this.runner.sources.prepaid;
     if (!prepaid) settlementConflict("尚未接入原预收用途，不能确认该收款仍可核销、退款或分配");
     const current = await prepaid!.funding(context, detail.movement.id, excludingRefundId);
@@ -67,8 +70,14 @@ export class SettlementMoneyService {
       if (previous && previous.state !== "pending") settlementConflict("unknown或已核实款项不能覆盖，须核原交易后办理");
       requirePositiveAmount(parsed.amount);
       const account = await this.account(context, parsed.accountId), party = await context.store.directory.party(enterpriseId, parsed.counterpartyId);
-      if (!party || party.state === "deleted" || party.kind !== (parsed.kind === "receipt" ? "customer" : "carrier")) settlementConflict("款项须关联原合同客户或供应商，实际代付人不改变交易对方");
-      if (parsed.business) {
+      if (previous?.claim) {
+        await assertClaimMovementAuthority(context, this.runner.sources, previous);
+        if (JSON.stringify(previous.claim) !== JSON.stringify(parsed.claim)) settlementConflict("原理赔款项不能改绑其他债务或改为运输收付");
+      }
+      if (!party || party.tenantId !== context.access.tenantId || party.enterpriseId !== enterpriseId || party.state === "deleted") settlementConflict("款项须关联原往来主体");
+      if (parsed.claim) await assertClaimMovementAuthority(context, this.runner.sources, parsed, true);
+      else if (party!.kind !== (parsed.kind === "receipt" ? "customer" : "carrier")) settlementConflict("款项须关联原合同客户或供应商，实际代付人不改变交易对方");
+      if (parsed.business && !parsed.claim) {
         if (!this.runner.sources.business) settlementConflict("尚未接入原订单或服务归属核对");
         const source = await this.runner.sources.business!(context.store, context.access, enterpriseId, parsed.business);
         if (!source || source.tenantId !== context.access.tenantId || source.enterpriseId !== enterpriseId || source.business.kind !== parsed.business.kind
@@ -84,6 +93,7 @@ export class SettlementMoneyService {
     Id.parse(id); const parsed = VerifyMoneyMovement.parse(input);
     return this.runner.change(principal, enterpriseId, "settlements:money", `money-${parsed.decision}:${id}`, parsed, async context => {
       const previous = await this.find(context, id); this.runner.expected(previous, parsed.expectedRevision);
+      if (previous.claim) await assertClaimMovementAuthority(context, this.runner.sources, previous);
       if (!["pending", "unknown"].includes(previous.state)) settlementConflict("原收付款已确认或拒绝，不能再次登记结果");
       if (parsed.decision === "confirm") {
         if (!parsed.bankReference || Date.parse(previous.occurredAt) > this.runner.clock().getTime()) settlementConflict("确认到账须填写真实银行流水引用及已发生日期");
@@ -103,6 +113,12 @@ export class SettlementMoneyService {
     if (!charge || charge.state !== "confirmed" || charge.counterpartyId !== movement.counterpartyId || charge.currency !== movement.currency
       || charge.direction !== (movement.kind === "receipt" ? "receivable" : "payable")) settlementConflict("核销须属于同企业、客户、币种与收付方向");
     if (movement.business && (charge!.business.kind !== movement.business.kind || charge!.business.id !== movement.business.id)) settlementConflict("已指定订单的款项不能核销其他订单费用");
+    if (charge!.source.kind === "claim" || movement.claim) {
+      if (!movement.claim || charge!.source.kind !== "claim" || charge!.source.id !== movement.claim.id)
+        settlementConflict("理赔款项只能核销同一原赔付或追偿费用，不能冲抵运输价款");
+      await assertClaimChargeAuthority(context, this.runner.sources, charge!);
+      await assertClaimMovementAuthority(context, this.runner.sources, movement);
+    }
     return charge!;
   }
   allocate(principal: CorePrincipal, enterpriseId: string, input: unknown) {

@@ -4,6 +4,7 @@ import { SettlementResultSchema } from "./contracts";
 import type { SettlementStoredReceipt } from "./ports";
 import { assertBillingSnapshotScope } from "../billing/receipts";
 import { assertPaymentTotal } from "./payment-orders/rules";
+import { assertClaimChargeIdentity } from "./claim-finance/authority";
 export { SettlementReceiptSchema, type SettlementReceipt } from "./receipt-contracts";
 export function decodeSettlementResult(raw: unknown, tenantId: string, enterpriseId: string) {
   if (raw === null || raw === undefined) return;
@@ -12,6 +13,7 @@ export function decodeSettlementResult(raw: unknown, tenantId: string, enterpris
   const deny = () => { throw new MultimodalError("denied", "账务原收据的关联事实范围不符"); };
   const scoped = (value: { tenantId: string; enterpriseId: string }) => { if (value.tenantId !== tenantId || value.enterpriseId !== enterpriseId) deny(); };
   if (result.kind === "charge") {
+    assertClaimChargeIdentity(result.value);
     if (result.adjustment) { scoped(result.adjustment); if (result.adjustment.chargeId !== result.value.id) deny(); }
     if (result.value.billing.snapshot) assertBillingSnapshotScope(result.value.billing.snapshot, tenantId, enterpriseId);
     const benefits = result.value.benefits;

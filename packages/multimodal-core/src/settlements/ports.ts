@@ -74,6 +74,8 @@ export interface SettlementFeeFact {
   occurredAt: string; dueAt: string; evidence: string; contractEffective: boolean;
   /** 原Order.projectScope的窄快照；缺失不得用当前项目配置补写历史费用。 */
   project?: import("./contracts").FinancialProjectSnapshot | null;
+  /** 双方确认的理赔债务；历史销购主体仍单独保留，不按收付方向互换。 */
+  claim?: import("../exceptions/claim-contracts").ClaimFeeBasis;
 }
 export interface SettlementAdjustmentFact {
   tenantId: string; enterpriseId: string; sourceId: string; chargeId: string; kind: ChargeAdjustment["kind"];
@@ -124,6 +126,8 @@ export interface SettlementSources {
   business(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<{ tenantId: string; enterpriseId: string;
     business: BusinessReference; counterpartyId: string; direction: Charge["direction"] } | undefined>;
   fee(store: SettlementStore, access: SettlementAccess, enterpriseId: string, source: FeeSourceReference): Promise<SettlementFeeFact | undefined>;
+  /** 同Native原理赔及合同当前复权；读取不重算历史金额，确认新费用另比准确版本。 */
+  claimBasis?(store: SettlementStore, access: SettlementAccess, enterpriseId: string, claimId: string, revision?: number): Promise<import("../exceptions/claim-contracts").ClaimFeeBasis | undefined>;
   adjustment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, chargeId: string, sourceId: string): Promise<SettlementAdjustmentFact | undefined>;
   performance(store: SettlementStore, access: SettlementAccess, enterpriseId: string, chargeId: string, performanceId: string): Promise<SettlementPerformanceFact | undefined>;
   refund(store: SettlementStore, access: SettlementAccess, enterpriseId: string, movementId: string, sourceId: string): Promise<SettlementRefundFact | undefined>;

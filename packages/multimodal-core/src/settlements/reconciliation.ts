@@ -15,9 +15,11 @@ export class SettlementReconciliationService {
   constructor(private readonly runner: SettlementContextRunner, private readonly charges: SettlementChargeService, private readonly money: SettlementMoneyService) {}
   private async sources(context: SettlementContext, input: Pick<ReconciliationDraft, "movementId" | "chargeIds" | "statementId">) {
     const source = await this.money.detailIn(context, input.movementId), details = [];
+    if (source.movement.claim) await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "movement", value: source.movement, evidence: source.movement.voucherEvidence });
     const repository = context.store.settlements.paymentOrders;
     for (const id of [...input.chargeIds].sort()) {
       const detail = await this.charges.detailIn(context, id), charge = detail.charge;
+      if (charge.source.kind === "claim") await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "charge", value: charge, adjustment: null, evidence: charge.evidence });
       const orders = charge.direction === "receivable" ? await repository.debtOrders(context.enterprise.id, charge.business.id, charge.id) : [];
       const plans = charge.direction === "payable" ? await repository.debtPlans(context.enterprise.id, charge.id) : [];
       if (orders.some(value => value.tenantId !== context.access.tenantId) || plans.some(value => value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id))
@@ -68,6 +70,8 @@ export class SettlementReconciliationService {
           settlementConflict("候选须为同主体同币种同方向的已确认实际费用");
         if (movement.business && (charge.business.kind !== movement.business.kind || charge.business.id !== movement.business.id))
           settlementConflict("绑定原合同的款项不能为另一合同费用准备核销建议");
+        if ((charge.source.kind === "claim" || movement.claim) && (!movement.claim || charge.source.kind !== "claim" || charge.source.id !== movement.claim.id))
+          settlementConflict("理赔核对候选只能属于同一赔付或追偿，不能冲抵运输价款");
         if (statement && !statementLine) settlementConflict("所选候选不属于原引用账单");
         const unheld = (detail.balance.outstandingGross.startsWith("-") ? 0n : moneyCents(detail.balance.outstandingGross)) - moneyCents(detail.debtHeld);
         const outstanding = unheld > 0n ? unheld : 0n;

@@ -18,6 +18,7 @@ async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: 
   const enterprise = await store.find(enterpriseId), charge = await store.settlements.charge(enterpriseId, chargeId);
   if (!enterprise || enterprise.tenantId !== access.tenantId || !charge || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterpriseId || charge.state !== "confirmed")
     throw new MultimodalError("not_found", "须先取得当前企业已确认的实际费用");
+  if (charge.source.kind === "claim") invoiceConflict("赔付或追偿不是运输销购价款，须取得该理赔独立税票权威，不能按债务方向生成运输开票依据");
   const party = await store.directory.party(enterpriseId, charge.counterpartyId);
   if (!party || party.state === "deleted") throw new MultimodalError("not_found", "原实际交易主体不可见");
   const adjustments = await store.settlements.adjustments(enterpriseId, chargeId), amounts = chargeAmounts(charge, adjustments);

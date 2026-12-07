@@ -4,6 +4,7 @@ import type { BusinessReference, Charge, MoneyMovement, SettlementResult, Statem
 import type { SettlementContext } from "../context";
 import type { SettlementSources } from "../ports";
 import type { PaymentAllocationPlan } from "../payment-orders/contracts";
+import { assertClaimChargeAuthority, assertClaimMovementAuthority } from "../claim-finance/authority";
 
 export async function assertSettlementReceiptAuthority(context: SettlementContext, sources: Partial<SettlementSources>, result: SettlementResult) {
   const { store, access, enterprise } = context, repository = store.settlements;
@@ -27,10 +28,12 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
   };
   const charge = (id: string): Promise<Charge> => {
     let checked = charges.get(id);
-    if (!checked) { checked = (async () => { const value = scoped(await repository.charge(enterprise.id, id), id); await business(value.business, value); return value; })(); charges.set(id, checked); }
+    if (!checked) { checked = (async () => { const value = scoped(await repository.charge(enterprise.id, id), id);
+      if (value.source.kind === "claim") await assertClaimChargeAuthority(context, sources, value); else await business(value.business, value);
+      return value; })(); charges.set(id, checked); }
     return checked;
   };
-  const movementBusiness = (value: MoneyMovement) => value.business ? business(value.business, { counterpartyId: value.counterpartyId,
+  const movementBusiness = (value: MoneyMovement) => value.claim ? assertClaimMovementAuthority(context, sources, value) : value.business ? business(value.business, { counterpartyId: value.counterpartyId,
     direction: value.kind === "receipt" ? "receivable" : "payable" }) : Promise.resolve();
   const movement = (id: string): Promise<MoneyMovement> => {
     let checked = movements.get(id);
@@ -45,7 +48,10 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
     // 旧账单无行快照时只用原charge定位当前权威；不拿当前金额或时间补入历史。
     for (const original of value.chargeSnapshots) {
       if (!value.lines.some(line => line.chargeId === original.chargeId)) deny();
-      await business(original.business, value);
+      const current = await charge(original.chargeId);
+      if (current.source.kind === "claim") {
+        if (original.business.kind !== current.business.kind || original.business.id !== current.business.id) deny();
+      } else await business(original.business, value);
     }
   };
   const plan = async (value: PaymentAllocationPlan) => {
@@ -62,13 +68,16 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
     }
   };
   switch (result.kind) {
-    case "charge": await business(result.value.business, result.value); return;
+    case "charge":
+      if (result.value.source.kind === "claim") await assertClaimChargeAuthority(context, sources, result.value);
+      else await business(result.value.business, result.value); return;
     case "revenue": await charge(result.value.chargeId); return;
     case "movement": await movementBusiness(result.value); return;
     case "allocation":
       for (const allocation of result.values) {
         const originalCharge = await charge(allocation.chargeId), originalMovement = await movement(allocation.movementId);
         if (originalCharge.counterpartyId !== originalMovement.counterpartyId || originalCharge.direction !== (originalMovement.kind === "receipt" ? "receivable" : "payable")) deny();
+        if ((originalCharge.source.kind === "claim" || originalMovement.claim) && originalMovement.claim?.id !== originalCharge.claim?.claimId) deny();
       }
       return;
     case "refund":
@@ -86,7 +95,11 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
       for (const id of result.value.chargeIds) await charge(id);
       for (const candidate of result.value.candidates) {
         if (!result.value.chargeIds.includes(candidate.chargeId)) deny();
-        await business(candidate.business, { counterpartyId: result.value.counterpartyId, direction: result.value.direction });
+        const current = await charge(candidate.chargeId);
+        if (current.source.kind === "claim") {
+          if (candidate.business.kind !== current.business.kind || candidate.business.id !== current.business.id
+            || current.counterpartyId !== result.value.counterpartyId || current.direction !== result.value.direction) deny();
+        } else await business(candidate.business, { counterpartyId: result.value.counterpartyId, direction: result.value.direction });
       }
       if (result.value.statementId) await statement(scoped(await repository.statement(enterprise.id, result.value.statementId), result.value.statementId));
       return;

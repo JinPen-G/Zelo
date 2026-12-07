@@ -14,6 +14,8 @@ import { ChargePreparation } from "./charge-import/contracts";
 import { assertChargeDetailRead } from "./read-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 
+import { assertClaimChargeAuthority, assertClaimChargeIdentity, claimParties } from "./claim-finance/authority";
+
 export class SettlementChargeService {
   constructor(private readonly runner: SettlementContextRunner) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -53,13 +55,26 @@ export class SettlementChargeService {
       if (!expected || JSON.stringify(BillingTotals.parse(expected)) !== JSON.stringify(BillingTotals.parse(parsed.amounts))) settlementConflict("实际费用金额须采用原计算及原行优惠分摊快照");
     }
     if (!billing.snapshot || billing.snapshot.tenantId !== context.access.tenantId || billing.snapshot.enterpriseId !== context.enterprise.id
-      || billing.snapshot.rule.direction !== (parsed.direction === "receivable" ? "sales" : "purchase")) settlementConflict("实际费用的计费版本或方向不属于当前企业");
+      || source.kind !== "claim" && billing.snapshot.rule.direction !== (parsed.direction === "receivable" ? "sales" : "purchase")) settlementConflict("实际费用的计费版本或方向不属于当前企业");
     const counterparty = await context.store.directory.party(context.enterprise.id, parsed.counterpartyId);
-    if (!counterparty || counterparty.state === "deleted" || counterparty.kind !== (parsed.direction === "receivable" ? "customer" : "carrier")) settlementConflict("交易对方未关联本企业原客户或供应商");
-    const own = parsed.direction === "receivable" ? parsed.seller : parsed.buyer, other = parsed.direction === "receivable" ? parsed.buyer : parsed.seller;
-    if (own.enterpriseId !== context.enterprise.id || own.registrationCode !== context.enterprise.creditCode || own.directoryPartyId !== null
-      || other.directoryPartyId !== parsed.counterpartyId || other.registrationCode !== counterparty!.registrationCode || other.kind !== counterparty!.entityKind
-      || other.enterpriseId !== counterparty!.linkedEnterpriseId || other.enterpriseId === context.enterprise.id) settlementConflict("买卖双方与原法律主体关系不符，自营成本须单独分摊");
+    if (source.kind === "claim") {
+      const basis = assertClaimChargeIdentity(parsed)!;
+      await assertClaimChargeAuthority(context, this.runner.sources, parsed);
+      const current = await this.runner.sources.claimBasis!(context.store, context.access, context.enterprise.id, source.id);
+      if (JSON.stringify(current) !== JSON.stringify(basis)) settlementConflict("理赔原确认版本已变化，须重新读取费用依据");
+      if (!counterparty || counterparty.kind !== claimParties(basis).partyKind || billing.snapshot!.charge.category !== "compensation"
+        || parsed.amountAuthority !== "verified_external" || parsed.benefits !== null || billing.status !== "ready"
+        || JSON.stringify(billing.amounts) !== JSON.stringify(parsed.amounts)
+        || billing.snapshot!.rule.direction !== (basis.direction === "customer_compensation" ? "sales" : "purchase")
+        || billing.snapshot!.seller.registrationCode !== parsed.seller.registrationCode)
+        settlementConflict("理赔费用须使用独立核定的赔付科目和实际价税依据，不能套运输优惠或方向推定主体");
+    } else {
+      if (parsed.claim || !counterparty || counterparty.state === "deleted" || counterparty.kind !== (parsed.direction === "receivable" ? "customer" : "carrier")) settlementConflict("交易对方未关联本企业原客户或供应商");
+      const own = parsed.direction === "receivable" ? parsed.seller : parsed.buyer, other = parsed.direction === "receivable" ? parsed.buyer : parsed.seller;
+      if (own.enterpriseId !== context.enterprise.id || own.registrationCode !== context.enterprise.creditCode || own.directoryPartyId !== null
+        || other.directoryPartyId !== parsed.counterpartyId || other.registrationCode !== counterparty!.registrationCode || other.kind !== counterparty!.entityKind
+        || other.enterpriseId !== counterparty!.linkedEnterpriseId || other.enterpriseId === context.enterprise.id) settlementConflict("买卖双方与原法律主体关系不符，自营成本须单独分摊");
+    }
     return { ...parsed, ...(parsed.project ? { project: FinancialProjectSnapshot.parse(parsed.project) } : {}), source: FeeSourceReference.parse(parsed.source), business: BusinessReference.parse(parsed.business),
       seller: LegalPartySnapshot.parse(parsed.seller), buyer: LegalPartySnapshot.parse(parsed.buyer), billing, benefits, amounts: BillingTotals.parse(parsed.amounts) };
   }
@@ -67,6 +82,7 @@ export class SettlementChargeService {
     return createHash("sha256").update(JSON.stringify({ source: value.source, tradeId: value.tradeId, business: value.business, direction: value.direction,
       counterpartyId: value.counterpartyId, seller: value.seller, buyer: value.buyer, billing: value.billing, benefits: value.benefits, amounts: value.amounts,
       amountAuthority: value.amountAuthority, amountEvidence: value.amountEvidence, occurredAt: value.occurredAt, dueAt: value.dueAt,
+      ...(value.claim ? { claim: value.claim } : {}),
       segmentId: value.segmentId, waybillId: value.waybillId, jobId: value.jobId, ...(value.project ? { project: value.project } : {}) })).digest("hex");
   }
   private fields(source: SettlementFeeFact) {
@@ -75,6 +91,7 @@ export class SettlementChargeService {
       jobId: source.jobId, counterpartyId: source.counterpartyId, direction: source.direction, seller: source.seller, buyer: source.buyer, currency: "CNY",
       chargeDefinitionId: snapshot.charge.id, chargeName: snapshot.charge.name, accountCode: source.direction === "receivable" ? snapshot.charge.revenueAccount : snapshot.charge.expenseAccount,
       billing: source.billing, benefits: source.benefits, amounts: source.amounts, amountAuthority: source.amountAuthority, amountEvidence: source.amountEvidence,
+      ...(source.claim ? { claim: source.claim } : {}),
       sourceFingerprint: this.fingerprint(source), occurredAt: source.occurredAt, dueAt: source.dueAt };
   }
   private async confirmTrade(context: SettlementContext, source: SettlementFeeFact) {

@@ -6,7 +6,7 @@ import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, At
 import type { FinanceAttachmentDependencies } from "./attachments/finance";
 import type { PortalAttachmentDependencies } from "./attachments/portal";
 import type { FileStorageAuthority, FileContentReadResult } from "@rental-os/platform-server/files";
-import type { MultimodalSqlTransaction } from "./mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "./mysql";
 import type { CarrierManagementHost } from "./carrier-management";
 import type { CarrierSourceNative } from "./integrations/carrier-sources/ports";
 import { createCarrierCommunicationSources } from "./integrations/carrier-communications";
@@ -90,6 +90,9 @@ import { containerCommunicationEvent, createContainerCommunicationSource } from 
 import { MultimodalSettlementService } from "./settlements/service";
 import type { SettlementPermission } from "./settlements/contracts";
 import type { SettlementRepository } from "./settlements/ports";
+import { createSettlementClaimParticipants } from "./settlements/claim-finance";
+import type { ClaimAccountingRepository } from "./settlements/claim-accounting/ports";
+import { StoredClaimAccountingReceipt as ClaimAccountingReceiptSchema, type StoredClaimAccountingReceipt } from "./settlements/claim-accounting/contracts";
 import type { StatementDisputeRepository } from "./settlements/statement-disputes/ports";
 import type { StoredStatementDisputeReceipt } from "./settlements/statement-disputes/contracts";
 import type { RefundApplicationRepository, StoredRefundApplicationReceipt } from "./settlements/refund-applications/ports";
@@ -104,7 +107,7 @@ import { MultimodalReportingService } from "./reporting/service";
 import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
 
-import { createMultimodalFinanceSources } from "./finance-sources";
+import { createMultimodalFinanceSources, financeContext } from "./finance-sources";
 import { createMultimodalReportingSources } from "./finance-reporting-sources";
 import { MultimodalCustomerProfileService } from "./customer-profile/service";
 import type { AccountView, ProfilePermission } from "./customer-profile/contracts";
@@ -166,7 +169,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt;
+export function isClaimAccountingOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredClaimAccountingReceipt {
+  return ClaimAccountingReceiptSchema.safeParse(receipt).success;
+}
 export function isExceptionOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredExceptionsReceipt {
   return "requesterUserId" in receipt && "actorEnterpriseId" in receipt && "records" in receipt
     && ExceptionsReceiptSchema.shape.action.safeParse(receipt.action).success;
@@ -218,6 +224,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   portal: PortalRepository;
   customerProfile: CustomerProfileRepository;
   settlements: SettlementRepository;
+  claimAccounting: ClaimAccountingRepository;
   refundApplications: RefundApplicationRepository;
   prepaidBalances: PrepaidRepository;
   statementDisputes: StatementDisputeRepository;
@@ -298,6 +305,7 @@ export class MultimodalService {
   readonly refundApplications: MultimodalSubdomainServices["refundApplications"];
   readonly prepaidBalances: MultimodalSubdomainServices["prepaidBalances"];
   readonly statementDisputes: MultimodalSubdomainServices["statementDisputes"];
+  readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
   readonly invoices: MultimodalInvoiceService;
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
@@ -351,14 +359,32 @@ export class MultimodalService {
     const visible = async (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => this.visible(store, await store.find(id), access);
     const settlementAuthority = new SettlementContextRunner(execution, visible, financeSources.settlements, clock);
     const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
+    this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     const benefitSources = createMultimodalBenefitSources(() => this.orders);
     const subdomains = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
-      invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices });
+      invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing });
     this.carrierManagement = subdomains.carrierManagement;
     this.refundApplications = subdomains.refundApplications;
     this.prepaidBalances = subdomains.prepaidBalances;
     this.statementDisputes = subdomains.statementDisputes;
+    this.claimAccounting = subdomains.claimAccounting;
+    const claimParticipants = createSettlementClaimParticipants<MultimodalSqlTransaction>({
+      nativeIn: context => multimodalNative(context.store as MultimodalRepository),
+      async repositoriesIn(input, native) {
+        const context = financeContext(input.store, input.access);
+        if (multimodalNative(context.store) !== native || input.principal && input.principal !== context.principal)
+          throw new MultimodalError("denied", "理赔费用来源须保留原财务身份及同一Native");
+        return { native, context };
+      }, exceptions: () => this.exceptions, accountingIn: subdomains.claimAccountingIn
+    });
+    const originalFee = financeSources.settlements.fee;
+    financeSources.settlements.fee = async (store, access, enterpriseId, source) => {
+      if (source.kind === "claim") return claimParticipants.fee(store, access, enterpriseId, source);
+      if (!originalFee) throw new MultimodalError("state_conflict", "原运输费用来源尚未装配");
+      return originalFee(store, access, enterpriseId, source);
+    };
+    financeSources.settlements.claimBasis = claimParticipants.claimBasis;
     this.customerBenefitReturns = subdomains.customerBenefitReturns;
     financeSources.settlements.prepaid = subdomains.prepaidBalanceParticipants.sources;
     financeSources.settlements.refund = subdomains.prepaidBalanceParticipants.refund;
@@ -388,7 +414,6 @@ export class MultimodalService {
     const reportJobs = publishingHost.createReportJobs?.(publishingReports) ?? publishingHost.jobs;
     this.publishing = new MultimodalPublishingService(execution, createMultimodalPublishingSources(() => this, publishingHost.recipientContext),
       publishingReports, reportJobs, clock);
-    this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
     const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans),
@@ -452,6 +477,7 @@ export class MultimodalService {
       reverseTransport: createReverseTransportArrangementsSource(() => this.exceptions.reverseArrangements),
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, exceptionCommunicationEvent(event)) }
     } }).exceptions;
+    this.exceptions.workflow.dependencies.claimFinance = claimParticipants.claimFinance;
     this.orders.workflow.dependencies.contractChanges = createTransportContractChangesSource(() => this.exceptions.changes);
     this.transportPlans.workflow.dependencies.reverseTransport = createReverseTransportPlanSource(() => this.exceptions.reversePlanSources,
       context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }));
@@ -518,6 +544,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isClaimAccountingOperationReceipt(previous)) return { status: "recorded", receipt: await this.claimAccounting.receiptIn(principal, store, access, previous) } as const;
       if (isStatementDisputeOperationReceipt(previous)) return { status: "recorded", receipt: await this.statementDisputes.receiptIn(principal, store, access, previous) } as const;
       if (isKnowledgeBindingOperationReceipt(previous)) return { status: "recorded", receipt: await this.knowledgeBindingParticipants.receiptIn(principal, store, access, previous) } as const;
       if (isRefundApplicationOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundApplications.receiptIn(principal, store, access, previous) } as const;

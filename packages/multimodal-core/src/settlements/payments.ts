@@ -15,7 +15,8 @@ export class SettlementPaymentObservationService {
   async observeIn(context: { store: SettlementStore; access: SettlementAccess }, order: SettlementPaymentOrder): Promise<SettlementPaymentObservation> {
     if (context.access.tenantId !== order.tenantId) throw new MultimodalError("denied", "原收款观察越出当前订单租户");
     const business = BusinessReference.parse({ kind: order.kind, id: order.id }), repository = context.store.settlements;
-    const charges = await repository.businessCharges(order.enterpriseId, business), movements = await repository.businessMovements(order.enterpriseId, business);
+    const charges = (await repository.businessCharges(order.enterpriseId, business)).filter(value => value.source.kind !== "claim"),
+      movements = (await repository.businessMovements(order.enterpriseId, business)).filter(value => !value.claim);
     const chargeIds = new Set(charges.filter(value => value.direction === "receivable").map(value => value.id));
     if (charges.some(value => value.tenantId !== order.tenantId || value.enterpriseId !== order.enterpriseId || value.business.kind !== business.kind || value.business.id !== business.id
       || value.direction === "receivable" && value.counterpartyId !== order.customerId)) settlementConflict("原费用与合同收款范围不符");

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BillingCalculatedLine, BillingDecimal, BillingEvidence, BillingMoney, BillingTotals } from "../billing/contracts";
 import { BenefitPreviewSchema } from "../benefits/contracts";
 import { ContractProjectSnapshot } from "../orders/project-contracts";
+import { ClaimFeeBasisSchema } from "../exceptions/claim-contracts";
 import { AllocationReversalSchema, PaymentAllocationPlanSchema, PaymentFundingSchema, PaymentOrderSchema, SellerPaymentItemSchema } from "./payment-orders/contracts";
 
 export const SettlementId = z.string().uuid();
@@ -30,6 +31,7 @@ export const TradeLinkSchema = z.object({ id: SettlementId, tenantId: PlatformId
 export type TradeLink = z.infer<typeof TradeLinkSchema>;
 export const ChargeSchema = z.object({ ...stamp, tradeId: SettlementId, business: BusinessReference, source: FeeSourceReference,
   project: FinancialProjectSnapshot.nullable().optional(),
+  claim: ClaimFeeBasisSchema.optional(),
   segmentId: SettlementId.nullable(), waybillId: SettlementId.nullable(), jobId: SettlementId.nullable(), counterpartyId: SettlementId,
   direction: SettlementDirection, seller: LegalPartySnapshot, buyer: LegalPartySnapshot, currency: z.literal("CNY"),
   chargeDefinitionId: SettlementId, chargeName: z.string().min(1).max(160), accountCode: z.string().min(1).max(160),
@@ -57,6 +59,7 @@ export const ReverseRevenue = z.object({ operationId: SettlementId, originalId: 
   recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
 
 export const MoneyMovementFields = z.object({ counterpartyId: SettlementId, business: BusinessReference.nullable(), kind: z.enum(["receipt", "payment"]),
+  claim: z.object({ id: SettlementId, revision: Revision }).strict().optional(),
   accountId: SettlementId, currency: z.literal("CNY"), amount: BillingMoney, actualPayer: z.string().trim().min(1).max(160),
   actualPayee: z.string().trim().min(1).max(160), occurredAt: z.string().datetime(), voucherEvidence: BillingEvidence }).strict();
 export const MoneyMovementSchema = MoneyMovementFields.extend({ ...stamp, state: z.enum(["pending", "unknown", "confirmed", "rejected"]),
