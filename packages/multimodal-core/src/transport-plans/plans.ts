@@ -14,7 +14,7 @@ export class PlansVersions {
     const facts = await workflow.dependencies.executionFacts!.planIn(context, previous);
     if (facts.status !== "known" || facts.tenantId !== previous.tenantId || facts.orderId !== previous.orderId || facts.planId !== previous.id) planConflict("原计划执行事实待核，不能推定尚未执行");
     const records = context.store.transportPlans;
-    const commissions = (await records.records(previous.orderId, "commission")).filter(value => previous.segments.some(segment => segment.id === value.segmentId) && ["pending", "accepted", "cancel_pending"].includes(value.state));
+    const commissions = (await records.records(previous.orderId, "commission")).filter(value => !value.reverseExecution && previous.segments.some(segment => segment.id === value.segmentId) && ["pending", "accepted", "cancel_pending"].includes(value.state));
     const reservations = (await records.records(previous.orderId, "reservation")).filter(value => previous.segments.some(segment => segment.id === value.segmentId) && value.state !== "released");
     const protectedIds = [...new Set([...facts.executedSegmentIds, ...commissions.map(value => value.segmentId), ...reservations.map(value => value.segmentId)])];
     for (const segmentId of protectedIds) {

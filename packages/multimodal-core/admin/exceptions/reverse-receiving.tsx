@@ -16,6 +16,7 @@ import { assertReceivingUnchanged, readReverseReceiving, readReverseReceivingWay
 import { at, destination, permit, useExceptionsNavigation } from "./shared";
 
 type Values = Record<string, unknown>;
+const receivingRoute = (id: string, commissionId?: string) => commissionId ? id.replace("exceptions-reverse-", "exceptions-reverse-commission-") : id;
 function SourceFacts({ source }: { source: ReceivingSource }) {
   return <ListSection title="原同批逆向来源"><RecordFacts items={[
     { key: "waybill", label: "上段运单", value: source.waybill.number }, { key: "revision", label: "运单版本", value: source.waybill.waybillRevision },
@@ -29,18 +30,18 @@ export function ReverseReceivingPage() {
   return <ReceivingList key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} planId={Id.parse(params.planId)} flowId={Id.parse(params.flowId)} />;
 }
 function ReceivingList({ enterpriseId, planId, flowId }: { enterpriseId: string; planId: string; flowId: string }) {
-  const { request, queryKey } = useCoreRequest(), { can, navigate } = useExceptionsNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "reverse-receiving", enterpriseId, planId, flowId, offset, limit], query = useQuery({ queryKey: key,
-    enabled: can("handovers:read"), meta: { liveRefresh: false }, queryFn: ({ signal }) => readReverseReceiving(request, enterpriseId, planId, flowId, { offset, limit }, signal) });
+  const { request, queryKey } = useCoreRequest(), { can, navigate, params } = useExceptionsNavigation(), receiverCommissionId = params.receiverCommissionId, [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const key = [...queryKey, "reverse-receiving", enterpriseId, planId, flowId, receiverCommissionId, offset, limit], query = useQuery({ queryKey: key,
+    enabled: can("handovers:read"), meta: { liveRefresh: false }, queryFn: ({ signal }) => readReverseReceiving(request, enterpriseId, planId, flowId, { offset, limit, receiverCommissionId }, signal) });
   return <CorePage title="逆向中转接收" summary="先预留存储并完成实际卸货，再由不同办理人确认实收。" actions={[
-    { id: "back", kind: "navigate", label: "原逆向计划", slot: "navigation", permissions: permit("plans:read"), to: destination("transport-reverse-plan-detail", { enterpriseId, recordId: planId }) }
+    { id: "back", kind: "navigate", label: "原逆向计划", slot: "navigation", permissions: permit("plans:read"), to: receiverCommissionId ? destination("transport-plans-received", { enterpriseId, recordId: receiverCommissionId }) : destination("transport-reverse-plan-detail", { enterpriseId, recordId: planId }) }
   ]}><ListSection title="本接收段原上段运单"><CoreList query={query} queryKey={key} rowKey="waybillId"
     pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "原运单", key: "waybill", render: (_, row) => <DataTableText primary={row.number} secondary={`${row.sourceLegalName} · 版本 ${row.waybillRevision}`} /> },
       { title: "实际到达", key: "arrived", render: (_, row) => at(row.arrivedAt) },
       { title: "原货物", key: "cargo", render: (_, row) => row.cargo.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("；") },
-      { title: "办理", key: "action", render: (_, row) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("exceptions-reverse-receiving-waybill", {
-        enterpriseId, planId, flowId, waybillId: row.waybillId })}>存储与交接</Button> }
+      { title: "办理", key: "action", render: (_, row) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate(receivingRoute("exceptions-reverse-receiving-waybill", receiverCommissionId), {
+        enterpriseId, planId, flowId, ...(receiverCommissionId ? { receiverCommissionId } : {}), waybillId: row.waybillId })}>存储与交接</Button> }
     ]} /></ListSection></CorePage>;
 }
 export function ReverseReceivingWaybillPage() {
@@ -49,10 +50,10 @@ export function ReverseReceivingWaybillPage() {
     flowId={Id.parse(params.flowId)} waybillId={Id.parse(params.waybillId)} />;
 }
 function ReceivingWaybillWorkspace({ enterpriseId, planId, flowId, waybillId }: { enterpriseId: string; planId: string; flowId: string; waybillId: string }) {
-  const { request, queryKey } = useCoreRequest(), { can, navigate } = useExceptionsNavigation(), [stayOffset, setStayOffset] = useState(0), [handoverOffset, setHandoverOffset] = useState(0);
-  const sourceQuery = useQuery({ queryKey: [...queryKey, "reverse-receiving-waybill", enterpriseId, planId, flowId, waybillId], enabled: can("handovers:read"),
-    meta: { liveRefresh: false }, queryFn: ({ signal }) => readReverseReceivingWaybill(request, enterpriseId, planId, flowId, waybillId, signal) });
-  const source = sourceQuery.error || sourceQuery.isFetching ? undefined : sourceQuery.data, base = { enterpriseId, planId, flowId, waybillId };
+  const { request, queryKey } = useCoreRequest(), { can, navigate, params } = useExceptionsNavigation(), receiverCommissionId = params.receiverCommissionId, [stayOffset, setStayOffset] = useState(0), [handoverOffset, setHandoverOffset] = useState(0);
+  const sourceQuery = useQuery({ queryKey: [...queryKey, "reverse-receiving-waybill", enterpriseId, planId, flowId, waybillId, receiverCommissionId], enabled: can("handovers:read"),
+    meta: { liveRefresh: false }, queryFn: ({ signal }) => readReverseReceivingWaybill(request, enterpriseId, planId, flowId, waybillId, signal, receiverCommissionId) });
+  const source = sourceQuery.error || sourceQuery.isFetching ? undefined : sourceQuery.data, base = { enterpriseId, planId, flowId, waybillId, ...(receiverCommissionId ? { receiverCommissionId } : {}) };
   const stayKey = [...queryKey, "reverse-waybill-stays", enterpriseId, waybillId, stayOffset], stays = useQuery({ queryKey: stayKey, enabled: Boolean(source),
     meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const value = HandoversPage.parse(await request(`/enterprises/${enterpriseId}/handovers`, { signal, params: { kind: "stay", waybillId, offset: stayOffset, limit: 20 } }));
@@ -64,11 +65,11 @@ function ReceivingWaybillWorkspace({ enterpriseId, planId, flowId, waybillId }: 
       if (value.rows.some(row => row.kind !== "handover" || row.value.waybillId !== waybillId)) throw new Error("原交接列表不属于本上段运单"); return value;
     } });
   return <CorePage title="逆向存储与交接" summary="存储预留、实际作业和双签结果分别沿原记录核对。" actions={[
-    { id: "back", kind: "navigate", label: "本段接收运单", slot: "navigation", to: destination("exceptions-reverse-receiving", { enterpriseId, planId, flowId }) },
+    { id: "back", kind: "navigate", label: "本段接收运单", slot: "navigation", to: destination(receivingRoute("exceptions-reverse-receiving", receiverCommissionId), { enterpriseId, planId, flowId, ...(receiverCommissionId ? { receiverCommissionId } : {}) }) },
     { id: "stay", kind: "navigate", label: "准备存储草稿", permissions: permit("handovers:manage"), disabled: !source,
-      to: destination("exceptions-reverse-transfer-edit", { ...base, kind: "stay", recordId: "new" }) },
-    { id: "handover", kind: "navigate", label: "准备交出草稿", permissions: permit("handovers:manage"), disabled: !source || source.waybill.state !== "arrived",
-      to: destination("exceptions-reverse-transfer-edit", { ...base, kind: "handover", recordId: "new" }) }
+      to: destination(receivingRoute("exceptions-reverse-transfer-edit", receiverCommissionId), { ...base, kind: "stay", recordId: "new" }) },
+    { id: "handover", kind: "navigate", label: "准备交出草稿", permissions: permit("handovers:manage"), disabled: !source || source.waybill.state !== "arrived" || source.waybill.sourceEnterpriseId !== enterpriseId,
+      to: destination(receivingRoute("exceptions-reverse-transfer-edit", receiverCommissionId), { ...base, kind: "handover", recordId: "new" }) }
   ]}><QueryState loading={sourceQuery.isPending || sourceQuery.isFetching} error={sourceQuery.error} onRetry={() => sourceQuery.refetch({ throwOnError: true })}>
     {source && <><SourceFacts source={source} /><ListSection title="本运单原存储"><CoreList<HandoverRecord> query={stays} queryKey={stayKey} rowKey={row => row.value.id}
       pagination={{ offset: stayOffset, limit: 20, onChange: setStayOffset }} columns={[
@@ -78,7 +79,7 @@ function ReceivingWaybillWorkspace({ enterpriseId, planId, flowId, waybillId }: 
         { title: "办理", key: "action", render: (_, row) => {
           const matches = row.kind === "stay" && reverseStayMatches(row.value, source, enterpriseId);
           return <><Button onClick={() => navigate("handovers-detail", { enterpriseId, kind: "stay", recordId: row.value.id })}>原预留与实收</Button>
-            {matches && row.value.state === "draft" && <Button disabled={!can("handovers:manage")} onClick={() => navigate("exceptions-reverse-transfer-edit", { ...base, kind: "stay", recordId: row.value.id })}>修改草稿</Button>}
+            {matches && row.value.state === "draft" && <Button disabled={!can("handovers:manage")} onClick={() => navigate(receivingRoute("exceptions-reverse-transfer-edit", receiverCommissionId), { ...base, kind: "stay", recordId: row.value.id })}>修改草稿</Button>}
             {matches && ["reserved", "received"].includes(row.value.state) && <Button onClick={() => navigate("exceptions-reverse-station-task", {
               enterpriseId, stayId: row.value.id, process: row.value.state === "reserved" ? "unload" : "load", recordId: "new" })}>{row.value.state === "reserved" ? "卸货作业" : "下段装车作业"}</Button>}</>;
         } }
@@ -88,7 +89,7 @@ function ReceivingWaybillWorkspace({ enterpriseId, planId, flowId, waybillId }: 
           { title: "状态", key: "state", render: (_, row) => states[row.value.state] ?? row.value.state },
           { title: "办理", key: "action", render: (_, row) => <><Button onClick={() => navigate("handovers-detail", { enterpriseId, kind: "handover", recordId: row.value.id })}>提交与双签</Button>
             {row.kind === "handover" && row.value.state === "draft" && row.value.reverseTransfer && sameReverseExecution(row.value.reverseTransfer.receiver, source.options.receiverExecution)
-              && <Button disabled={!can("handovers:manage")} onClick={() => navigate("exceptions-reverse-transfer-edit", { ...base, kind: "handover", recordId: row.value.id })}>修改草稿</Button>}</> }
+              && <Button disabled={!can("handovers:manage")} onClick={() => navigate(receivingRoute("exceptions-reverse-transfer-edit", receiverCommissionId), { ...base, kind: "handover", recordId: row.value.id })}>修改草稿</Button>}</> }
         ]} /></ListSection></>}
   </QueryState></CorePage>;
 }
@@ -100,13 +101,13 @@ export function ReverseTransferEditorPage() {
     waybillId={Id.parse(params.waybillId)} kind={kind} id={params.recordId === "new" ? "new" : Id.parse(params.recordId)} />;
 }
 function TransferEditor({ enterpriseId, planId, flowId, waybillId, kind, id }: { enterpriseId: string; planId: string; flowId: string; waybillId: string; kind: "stay" | "handover"; id: string }) {
-  const { request, queryKey } = useCoreRequest(), { can } = useExceptionsNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false), [basisRevision, setBasisRevision] = useState<number>();
-  const isNew = id === "new", operation = useReverseDraftOperation({ enterpriseId, kind, planId, flowId, waybillId, recordId: isNew ? undefined : id });
+  const { request, queryKey } = useCoreRequest(), { can, params } = useExceptionsNavigation(), receiverCommissionId = params.receiverCommissionId, [form] = Form.useForm<Values>(), initialized = useRef(false), [basisRevision, setBasisRevision] = useState<number>();
+  const isNew = id === "new", operation = useReverseDraftOperation({ enterpriseId, kind, planId, flowId, waybillId, receiverCommissionId, recordId: isNew ? undefined : id });
   const body = kind === "stay" ? SaveStationStay : SaveHandover;
-  const query = useQuery({ queryKey: [...queryKey, "reverse-transfer-editor", enterpriseId, planId, flowId, waybillId, kind, id],
+  const query = useQuery({ queryKey: [...queryKey, "reverse-transfer-editor", enterpriseId, planId, flowId, waybillId, receiverCommissionId, kind, id],
     enabled: can("handovers:read") && operation.ready && !operation.unknown && !operation.receipt, meta: { liveRefresh: false }, staleTime: Infinity,
     refetchOnWindowFocus: false, refetchOnReconnect: false, queryFn: async ({ signal }) => {
-      const source = await readReverseReceivingWaybill(request, enterpriseId, planId, flowId, waybillId, signal);
+      const source = await readReverseReceivingWaybill(request, enterpriseId, planId, flowId, waybillId, signal, receiverCommissionId);
       const previous = isNew ? undefined : HandoverRecordSchema.parse(await request(recordPath(enterpriseId, kind, id), { signal }));
       if (previous && (previous.kind !== kind || previous.value.id !== id || previous.value.operatorEnterpriseId !== enterpriseId || previous.value.state !== "draft"
         || !("waybillId" in previous.value) || previous.value.waybillId !== waybillId
@@ -126,14 +127,14 @@ function TransferEditor({ enterpriseId, planId, flowId, waybillId, kind, id }: {
     || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled: unavailable, onSave: async values => {
     if (unavailable || !source || !selectedId || selected.error || selected.isFetching) throw new Error("请核对当前原逆向来源及接收场站");
-    const current = { ...form.getFieldsValue(true), ...values }, fresh = await readReverseReceivingWaybill(request, enterpriseId, planId, flowId, waybillId);
+    const current = { ...form.getFieldsValue(true), ...values }, fresh = await readReverseReceivingWaybill(request, enterpriseId, planId, flowId, waybillId, undefined, receiverCommissionId);
     assertReceivingUnchanged(source, fresh);
     if (current.expectedWaybillRevision !== fresh.waybill.waybillRevision || !sameReverseExecution(ReverseExecutionReference.parse(current.receiverExecution), fresh.options.receiverExecution))
       throw new Error("请明确核对并采用当前原运单与接收版本");
     const record = HandoverRecordSchema.parse(await request(recordPath(enterpriseId, selectedKind, selectedId)));
     const fields = Object.fromEntries(Object.keys(body.shape).filter(key => key in current).map(key => [key, current[key]]));
     const common = { operationId: crypto.randomUUID(), expectedRevision: isNew ? 0 : basisRevision, ...(isNew ? {} : { id }), waybillId,
-      receiverCommissionId: null, receiverExecution: current.receiverExecution };
+      receiverCommissionId: fresh.options.receiverExecution.commission?.id ?? null, receiverExecution: current.receiverExecution };
     if (kind === "stay") {
       if (record.kind !== "station" || record.value.id !== selectedId || record.value.operatorEnterpriseId !== enterpriseId || record.value.state !== "active"
         || record.value.revision !== current.expectedStationRevision || record.value.node.id !== fresh.options.node.id || record.value.node.version !== fresh.options.node.version)
@@ -142,7 +143,7 @@ function TransferEditor({ enterpriseId, planId, flowId, waybillId, kind, id }: {
     }
     if (fresh.waybill.state !== "arrived" || record.kind !== "stay" || record.value.id !== selectedId || record.value.state !== "reserved" || record.value.revision !== current.expectedStayRevision
       || !reverseStayMatches(record.value, fresh, enterpriseId)) throw new Error("须沿本段准确存储预留和实际到达运单准备交接");
-    const command = SaveHandover.parse({ ...fields, ...common, receiverEnterpriseId: enterpriseId, expectedWaybillRevision: current.expectedWaybillRevision });
+    const command = SaveHandover.parse({ ...fields, ...common, receiverEnterpriseId: fresh.options.receiverEnterpriseId, expectedWaybillRevision: current.expectedWaybillRevision });
     if (command.lines.some(line => !fresh.waybill.positions.some(position => position.id === line.positionId && position.revision === line.expectedRevision)))
       throw new Error("所选原保管位置或版本已变化，请保留数量与计量依据后重新核对");
     return operation.execute(`/enterprises/${enterpriseId}/handovers`, command);
@@ -160,7 +161,7 @@ function TransferEditor({ enterpriseId, planId, flowId, waybillId, kind, id }: {
   useEffect(() => { if (!initialized.current && data && !operation.unknown) populate(data); }, [data, operation.unknown]);
   const adoptPosition = (index: number, revision: number) => { form.setFieldValue(["lines", index, "expectedRevision"], revision); editor.formProps.onValuesChange?.({}, form.getFieldsValue()); };
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "原存储与交接", slot: "navigation",
-    to: destination("exceptions-reverse-receiving-waybill", { enterpriseId, planId, flowId, waybillId }) }];
+    to: destination(receivingRoute("exceptions-reverse-receiving-waybill", receiverCommissionId), { enterpriseId, planId, flowId, waybillId, ...(receiverCommissionId ? { receiverCommissionId } : {}) }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", pending: operation.busy,
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (!operation.receipt) {

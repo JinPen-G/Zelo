@@ -19,7 +19,7 @@ export const SaveProjectPlan = z.object({ operationId: Id, projectId: Id, expect
 export const ConfirmProjectPlan = z.object({ operationId: Id, expectedRevision: TransportRevision, orderIds: z.array(Id).min(1).max(1000), evidence: TransportEvidence }).strict();
 export const ProjectBatchSchema = CargoBatchSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id }).strict();
 export const ProjectPositionSchema = CargoPositionSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, custodianEnterpriseId: Id, contractId: Id,
-  sourceFlowId: Id.nullable(), receivingFlowId: Id.optional() }).strict();
+  sourceFlowId: Id.nullable(), receivingFlowId: Id.optional(), receivingCommissionId: Id.optional() }).strict();
 export const ProjectMovementSchema = CargoMovementSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, actorEnterpriseId: Id.nullable(), contractId: Id,
   projectTransfer: ProjectTransferSnapshot.optional() }).strict();
 export const ProjectReservationSchema = CargoReservationSchema.omit({ enterpriseId: true, orderId: true }).extend({ projectId: Id, executorEnterpriseId: Id, contractId: Id,

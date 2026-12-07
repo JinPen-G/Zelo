@@ -70,8 +70,13 @@ export const ProjectReceivingOptions = z.object({ receiverExecution: ProjectExec
     cargo: z.array(z.object({ lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity }).strict()),
     positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, quantity: TransportQuantity, available: TransportQuantity }).strict())
   }).strict()) }).strict();
-export const ReverseReceivingQuery = z.object({ flowId: Id, waybillId: Id.optional(), offset: HandoversQuery.shape.offset, limit: HandoversQuery.shape.limit }).strict();
-export const ReverseReceivingOptions = z.object({ receiverExecution: ReverseExecutionReference, node: TransportReference, total: z.number().int().min(0),
+export const ReverseSendingQuery = z.object({ offset: HandoversQuery.shape.offset, limit: HandoversQuery.shape.limit }).strict();
+export const ReverseSendingOptions = z.object({ waybillId: Id, waybillRevision: TransportRevision, total: z.number().int().min(0),
+  positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, available: TransportQuantity }).strict()),
+  rows: z.array(z.object({ id: Id, revision: TransportRevision, receiverEnterpriseId: Id, receiverLegalName: title,
+    receiverCommissionId: Id.nullable(), receiverExecution: ReverseExecutionReference, locationCode: title, from: At, until: At }).strict()) }).strict();
+export const ReverseReceivingQuery = z.object({ flowId: Id, receiverCommissionId: Id.optional(), waybillId: Id.optional(), offset: HandoversQuery.shape.offset, limit: HandoversQuery.shape.limit }).strict();
+export const ReverseReceivingOptions = z.object({ receiverExecution: ReverseExecutionReference, receiverEnterpriseId: Id, node: TransportReference, total: z.number().int().min(0),
   rows: z.array(z.object({ waybillId: Id, waybillRevision: TransportRevision, number: title, state: title, arrivedAt: At.nullable(),
     sourceExecution: ReverseExecutionReference, sourceEnterpriseId: Id, sourceLegalName: title,
     cargo: z.array(z.object({ lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity }).strict()),

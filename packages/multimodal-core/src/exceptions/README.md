@@ -18,13 +18,13 @@
 
 此19窗口是原未集成异常模块上的增量，前态为95347bebd4a79e40f9f126ddbf5fb165341171f5时的本人WIP字节，不能直接当作该HEAD可应用候选。新增四个origin-return源码文件，其余既有WIP保留。正式异常迁移、039操作索引适配、originReturnCargo同Native装配、HTTP子域与客户壳由PM核接；内存仓储索引证据不代表实际SQL已接通。没有新增落盘测试、临时目录、编译产物或后台服务。
 
-[service.ts](service.ts)提供MM09同事务服务，[contracts.ts](contracts.ts)是普通接口与消费者的闭合合同，[http.ts](http.ts)提供103条显式路由；[module-http.ts](module-http.ts)合并原同企业逆向七项执行接点为110条静态贡献。当前切片实现收货授权、逐批签收、纸签代录与异体核验、拒收/短少冻结、异常准备材料/确认报告、处置提案撤回与客户确认同批接续、逆向安排与实际接回、实际数量处置、变更申请及双方方案确认、旧合同未履行数量调整、整份未开始项目合同解除/重订、原未执行委托取消及双方后继状态读取、保单覆盖、客户赔付/供应商追偿确认、应急预案/实际保全/后补确认和未完事项投影，并提供相应普通前后台贡献。旧合同和项目直接合同/真实委托共用原签收/异常动作，项目末端签收只移动唯一项目货物量。项目部分改约、完整取消收尾、逆向版本接续、索赔费用/收付及真实集成验收仍未完成，不能将本切片计为MM09验收通过。
+[service.ts](service.ts)提供MM09同事务服务，[contracts.ts](contracts.ts)是普通接口与消费者的闭合合同，[http.ts](http.ts)提供103条显式路由；[module-http.ts](module-http.ts)合并原同企业逆向七项执行接点及双边委托只读恢复为111条静态贡献。当前切片实现收货授权、逐批签收、纸签代录与异体核验、拒收/短少冻结、异常准备材料/确认报告、处置提案撤回与客户确认同批接续、逆向安排与实际接回、实际数量处置、变更申请及双方方案确认、旧合同未履行数量调整、整份未开始项目合同解除/重订、原未执行委托取消及双方后继状态读取、保单覆盖、客户赔付/供应商追偿确认、应急预案/实际保全/后补确认和未完事项投影，并提供相应普通前后台贡献。旧合同和项目直接合同/真实委托共用原签收/异常动作，项目末端签收只移动唯一项目货物量。项目部分改约、完整取消收尾、逆向版本接续、索赔费用/收付及真实集成验收仍未完成，不能将本切片计为MM09验收通过。
 
 ## 原事务与接线
 
-[module.ts](module.ts)是本域`SubdomainModuleContribution`，[services.ts](services.ts)接原执行器和真实参加者创建唯一实例；[nest.ts](nest.ts)及[execution-nest.ts](execution-nest.ts)只转交同源handler和当前主体。根只静态聚合路由、控制器、provider及资产；[execution-http.ts](execution-http.ts)提供原计划／运单／交接七个已有同企业逆向接点，不能同时再收三个旧HTTP活动文件中的重复增量。原读取、保存、批准与执行权限仍各自由原服务核对。
+[module.ts](module.ts)是本域`SubdomainModuleContribution`，[services.ts](services.ts)接原执行器和真实参加者创建唯一实例；[nest.ts](nest.ts)及[execution-nest.ts](execution-nest.ts)只转交同源handler和当前主体。根只静态聚合路由、控制器、provider及资产；[execution-http.ts](execution-http.ts)提供原计划／运单／交接七个已有同企业逆向接点，另加原委托完整命令只读观察；源服务须提供`transportPlans.commissions.observe`。不能同时再收三个旧HTTP活动文件中的重复增量。原读取、保存、批准与执行权限仍各自由原服务核对。
 
-独立收据适配使用原`MysqlExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的110项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
+独立收据适配使用原`MysqlExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的112项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
 
 
 `MultimodalExceptionsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`ExceptionsExecution.run`：原`HandoversStore & { exceptions: ExceptionsRepository }`，原`HandoversAccess & { exceptionPermissions: readonly ExceptionPermission[] }`。新增企业权限为`exceptions:read/manage/confirm`，客户沿原`orders:self`；写入拒绝监管身份，企业须当前成员、岗位和数据范围，客户继续原`orders.assertReadIn`及`workflow.customerParty`。`confirm`岗位为administrator/business，`manage`另允许dispatch/operations。中心负责根权限、当前授权投影和Guard装配。
@@ -121,7 +121,7 @@
 
 [后台逆向表单](../../admin/exceptions/reverse-arrangement.tsx)复用原处置表单准备段/批次及原货量；企业和客户原详情展示节点实际地址、路径、费用承担及最终接收人。该表单不修改正向合同端点，不代表运输已执行。
 
-[reverse-plan-sources.ts](reverse-plan-sources.ts)经`service.reversePlanSources.sourceIn/availabilityIn`向[原计划服务](../transport-plans/reverse-plans.ts)提供只读来源。`sourceIn`核原客户接受版本/唯一收据、实际接回版本/唯一收据、接回前原签收分配与接回后初始位置，以及原交付移动/收据；不以状态字段或申请替代实物。来源保持准确历史，不随当前位置已领用而伪称原接回没发生。`availabilityIn`另读当前原合同或唯一项目账，已领用、冻结、预留或保管关系变化时拒绝重复承诺；它不保存计划、货物或收据。
+[reverse-plan-sources.ts](reverse-plan-sources.ts)经`service.reversePlanSources.sourceIn/availabilityIn`向[原计划服务](../transport-plans/reverse-plans.ts)提供只读来源。`sourceIn`核原客户接受版本/唯一收据、实际接回版本/唯一收据、接回前原签收分配与接回后初始位置，以及原交付移动/收据；不以状态字段或申请替代实物。来源保持准确历史，不随当前位置已领用而伪称原接回没发生。`availabilityIn`另读当前原合同或唯一项目账，已领用、冻结、预留或保管关系变化时拒绝重复承诺；它不保存计划、货物或收据。内部`assertExecutionSourceIn`沿相同事实核对准确来源，只返回void且保留调用者原principal/store/access；原三类历史收据通过`ExceptionsWorkflow.assertReceiptFactsIn`核准确业务版本和结果回链，公开收据读取仍由`assertReceipt`逐项重核当前权限；受托执行须先由原计划参加者核本份接受与当前企业关系，不能替换成责任方身份或借此取得异常整单读取权。
 
 中心使用`createReverseTransportPlanSource`转换同一Native视图，保留原principal/store/access对象，并同时满足原异常读取、合同/项目权威和计划权限；不能制造一个获权视图或另开执行。逆向计划保存和确认仍只使用原`PlansReceipt`，路径/费用/接收人取原双方安排，正式迁移与逆向事件接线见[计划模块](../transport-plans/README.md#原实际接回的逆向计划)。原实际接回详情新增本合同逆向计划入口；最终`confirmed_return`须沿下述准确运单和实际最终接收办理，缺来源保持拒绝。
 

@@ -14,21 +14,23 @@ export function sameReverseExecution(left: ReverseExecutionReference, right: Rev
   return JSON.stringify(ReverseExecutionReference.parse(left)) === JSON.stringify(ReverseExecutionReference.parse(right));
 }
 function sameReverseBatch(left: ReverseExecutionReference, right: ReverseExecutionReference) {
-  return sameReverseExecution({ ...left, flowId: right.flowId }, right);
+  const { commission: _left, ...leftPlan } = left, { commission: _right, ...rightPlan } = right;
+  return sameReverseExecution({ ...leftPlan, flowId: right.flowId }, rightPlan);
 }
 export async function readReverseReceiving(request: Request, enterpriseId: string, planId: string, flowId: string,
-  params: { waybillId?: string; offset?: number; limit?: number } = {}, signal?: AbortSignal) {
+  params: { waybillId?: string; receiverCommissionId?: string; offset?: number; limit?: number } = {}, signal?: AbortSignal) {
   const value = ReverseReceivingOptions.parse(await request(`/enterprises/${Id.parse(enterpriseId)}/reverse-receiving-options/${Id.parse(planId)}`,
-    { signal, params: { flowId: Id.parse(flowId), offset: params.offset ?? 0, limit: params.limit ?? 20, ...(params.waybillId ? { waybillId: Id.parse(params.waybillId) } : {}) } }));
-  if (value.receiverExecution.planId !== planId || value.receiverExecution.flowId !== flowId || value.rows.some(row =>
-    row.sourceEnterpriseId !== enterpriseId || !sameReverseBatch(row.sourceExecution, value.receiverExecution)
+    { signal, params: { flowId: Id.parse(flowId), offset: params.offset ?? 0, limit: params.limit ?? 20, ...(params.receiverCommissionId ? { receiverCommissionId: Id.parse(params.receiverCommissionId) } : {}), ...(params.waybillId ? { waybillId: Id.parse(params.waybillId) } : {}) } }));
+  if (value.receiverExecution.planId !== planId || value.receiverExecution.flowId !== flowId
+    || (value.receiverExecution.commission?.id ?? null) !== (params.receiverCommissionId ?? null) || value.rows.some(row =>
+    row.sourceEnterpriseId !== enterpriseId && value.receiverEnterpriseId !== enterpriseId || !sameReverseBatch(row.sourceExecution, value.receiverExecution)
     || row.sourceExecution.flowId === flowId || params.waybillId && row.waybillId !== params.waybillId
     || row.positions.some(position => !row.cargo.some(line => line.lineId === position.lineId))))
     throw new Error("原逆向接收来源、合同或货物行与当前段不符");
   return value;
 }
-export async function readReverseReceivingWaybill(request: Request, enterpriseId: string, planId: string, flowId: string, waybillId: string, signal?: AbortSignal): Promise<ReceivingSource> {
-  const options = await readReverseReceiving(request, enterpriseId, planId, flowId, { waybillId, limit: 1 }, signal);
+export async function readReverseReceivingWaybill(request: Request, enterpriseId: string, planId: string, flowId: string, waybillId: string, signal?: AbortSignal, receiverCommissionId?: string): Promise<ReceivingSource> {
+  const options = await readReverseReceiving(request, enterpriseId, planId, flowId, { waybillId, limit: 1, receiverCommissionId }, signal);
   if (options.total !== 1 || options.rows.length !== 1) throw new Error("原上段运单不在本段当前可接收范围中");
   return { options, waybill: options.rows[0] };
 }

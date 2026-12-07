@@ -65,7 +65,7 @@ export class ProjectCargoExecutionTransactions {
       result.push(value); changes.push({ kind: "reservation", value }, { kind: "position", value: { ...position, ...this.stamp(context, scope, position) } });
     }
     const occupied = facts.reservations.filter(value => value.contractId === scope.order.id && value.segmentId === scope.segment.id && value.state !== "released"),
-      commissions = (await context.store.transportPlans.records(scope.order.id, "commission")).filter(value => value.segmentId === scope.segment.id && ["pending", "accepted", "cancel_pending"].includes(value.state));
+      commissions = (await context.store.transportPlans.records(scope.order.id, "commission")).filter(value => !value.reverseExecution && value.segmentId === scope.segment.id && ["pending", "accepted", "cancel_pending"].includes(value.state));
     for (const line of contractSegmentCargo(scope.plan, scope.order.id, scope.segment.id)) {
       const total = sumQuantity([...occupied, ...result].filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity);
       if (compare(total, decimal(line.quantity)) > 0) planConflict("本合同本段累计预留/装载超过原共同计划");

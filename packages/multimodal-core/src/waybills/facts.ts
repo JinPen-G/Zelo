@@ -38,7 +38,8 @@ export function createWaybillExecutionFacts(resolve: (context: PlansContext) => 
       if (!repository) return { ...basis, status: "not_connected", hasExecution: false, hasReservations: false };
       const bills = await repository.waybills({ commissionId: commission.id });
       if (bills.some(value => value.tenantId !== commission.tenantId || value.enterpriseId !== commission.enterpriseId || value.commissionId !== commission.id || value.orderId !== commission.orderId)) planConflict("运单观察与原委托不符");
-      const cargo = commission.projectScope ? await context.store.transportPlans.projects.records(commission.projectScope.projectId, "reservation")
+      const projectId = commission.reverseExecution?.projectId ?? commission.projectScope?.projectId;
+      const cargo = projectId ? await context.store.transportPlans.projects.records(projectId, "reservation")
         : await context.store.transportPlans.records(commission.orderId, "reservation");
       const capacities = (await Promise.all(bills.map(value => repository.capacities({ waybillId: value.id })))).flat();
       return { ...basis, status: "known", hasExecution: bills.some(value => value.occurrences.length > 0),

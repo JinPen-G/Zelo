@@ -31,6 +31,12 @@ export class ReverseTransportArrangements {
       planConflict("原逆向安排缺少相符的处置、签收分配及不可变来源");
     return arrangement;
   }
+  /** 同Native内部事实核对；调用域先核当前业务权限，此处不开放客户决定或承运安排读权。 */
+  executionArrangementIn(context: ExceptionsContext, disposition: Disposition) {
+    this.workflow.context(context.principal, context);
+    if (disposition.tenantId !== context.access.tenantId) planConflict("原逆向安排不属于当前租户");
+    return this.historical(disposition);
+  }
   async planArrangementIn(context: ExceptionsContext, disposition: Disposition) {
     await this.workflow.assertReadIn(context, { kind: "disposition", value: disposition }, disposition.enterpriseId);
     return this.historical(disposition);

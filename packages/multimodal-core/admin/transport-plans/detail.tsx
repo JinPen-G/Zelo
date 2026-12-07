@@ -66,7 +66,15 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
     if (record?.kind === "plan" && ["draft", "confirmed"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑计划" : "准备后继计划", permissions: permit("plans:manage"),
       to: destination("transport-plans-edit", { enterpriseId, orderId: record.value.orderId, recordId, mode: record.value.state === "draft" ? "edit" : "successor" }) });
     if (record?.kind === "commission" && ["draft", "rejected", "change_requested", "cancelled"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑委托" : "准备后继委托", permissions: permit("plans:manage"),
-      to: destination("transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId, mode: record.value.state === "draft" ? "edit" : "successor" }) });
+      to: destination(record.value.reverseExecution ? "transport-reverse-commission-edit" : "transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId,
+        ...(record.value.reverseExecution ? { reversePlanId: record.value.reverseExecution.planId, flowId: record.value.reverseExecution.flowId } : {}), mode: record.value.state === "draft" ? "edit" : "successor" }) });
+    const received = query.data?.supplier ? query.data.commission : undefined;
+    if (received?.reverseExecution && received.state === "accepted" && can("handovers:read")) actions.push({
+      id: "reverse-receiving", kind: "navigate", label: "原上段接收与存储",
+      to: destination("exceptions-reverse-commission-receiving", { enterpriseId, planId: received.planId, flowId: received.reverseExecution.flowId, receiverCommissionId: received.id }) });
+    if (received?.reverseExecution && received.state === "accepted" && can("waybills:read") && can("waybills:manage")) actions.push({
+      id: "reverse-waybill", kind: "navigate", label: "准备逆向受托运单",
+      to: destination("waybills-reverse-commission-edit", { enterpriseId, kind: "waybill", recordId: "new", reversePlanId: received.planId, segmentId: received.segmentId, commissionId: received.id }) });
     if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], disabled: unavailable, pending: editor.busy, permissions: permit(permission), emphasis: "primary",
       confirmation: `确认${available[action]}？该动作按当前原版本记录，须有真实依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   }
@@ -79,6 +87,7 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {record && <PlanRecordFacts record={record} />}
         {query.data?.supplier && <ListSection title="双边委托事实"><RecordFacts items={[{ key: "version", label: "明确版本", value: query.data.commission.version },
+          { key: "direction", label: "承运范围", value: query.data.commission.reverseExecution ? "原逆向批次" : "原正向运输" },
           { key: "segment", label: "运输段", value: query.data.commission.segment.title }, { key: "cargo", label: "本方承运量", value: query.data.commission.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
           { key: "price", label: "双方约定含税价", value: query.data.commission.agreedPrice?.totals.gross ?? "尚无核明价格" }, { key: "responsibility", label: "双方责任", value: query.data.commission.responsibility, wide: true },
           { key: "evidence", label: "交接凭证要求", value: query.data.commission.evidenceRequirements, wide: true }, { key: "response", label: "原应答依据", value: query.data.commission.responseEvidence ?? "待本方确认", wide: true }]} /></ListSection>}

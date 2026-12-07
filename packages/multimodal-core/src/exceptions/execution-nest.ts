@@ -1,4 +1,4 @@
-/** 原同企业逆向接点的薄控制器，当前授权与事务仍由原计划、运单、交接服务执行。 */
+/** 原逆向双边接点的薄控制器，当前授权与事务仍由原计划、运单、交接服务执行。 */
 import { Body, Controller, Get, Header, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import { MULTIMODAL_HTTP_PRINCIPAL, invokeMultimodalHttp, type MultimodalHttpPrincipalSource } from "../subdomains/http-runtime";
 import { EXCEPTION_EXECUTION_HTTP as HTTP, createExceptionExecutionHandlers, type ExceptionExecutionServices } from "./execution-http";
@@ -26,6 +26,10 @@ export class ExceptionExecutionController {
   reversePlansObserve(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.reversePlansObserve(who, params, body));
   }
+  @Post(HTTP.commissionsObserve.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  commissionsObserve(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.commissionsObserve(who, params, body));
+  }
   @Get(HTTP.waybillsReverseTask.path) @Header("Cache-Control", "no-store")
   waybillsReverseTask(@Param() params: unknown, @Query() query: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.waybillsReverseTask(who, params, query));
@@ -33,6 +37,10 @@ export class ExceptionExecutionController {
   @Get(HTTP.handoversReverseReceiving.path) @Header("Cache-Control", "no-store")
   handoversReverseReceiving(@Param() params: unknown, @Query() query: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.handoversReverseReceiving(who, params, query));
+  }
+  @Get(HTTP.handoversReverseSending.path) @Header("Cache-Control", "no-store")
+  handoversReverseSending(@Param() params: unknown, @Query() query: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.handoversReverseSending(who, params, query));
   }
   @Get(HTTP.handoversReverseStationTask.path) @Header("Cache-Control", "no-store")
   handoversReverseStationTask(@Param() params: unknown, @Query() query: unknown) {

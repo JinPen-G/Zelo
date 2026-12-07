@@ -5,6 +5,7 @@ import { expectPlanRevision } from "./context";
 import { ReverseCargoLedger, type ReverseCargoContext, type ReverseCargoRecord, type ReversePosition, type ReverseReservation } from "./reverse-cargo";
 import type { ReverseExecutionReference } from "./reverse-execution-contracts";
 import type { ReverseExecutionScope } from "./reverse-execution-scope";
+import { reverseCommittedCommissionsIn } from "./reverse-commissions";
 import { planConflict, positive, positionAvailability, quantity, sumQuantity } from "./rules";
 
 const locationLine = (position: ReversePosition, amount = position.quantity) => ({ positionId: position.id, batchId: position.batchId,
@@ -32,11 +33,21 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
       const value = { ...this.stampIn(context, scope), state: "reserved" as const, positionId: position.id, batchId: position.batchId, lineId: position.lineId,
         unit: position.unit, quantity: line.quantity, planId: scope.plan.id, segmentId: scope.segment.id, waybillId, reverseExecution: scope.reference, evidence, endedAt: null };
       const reservation: ReverseReservation = scope.project ? { ...value, projectId: scope.project.id, contractId: scope.order.id, executorEnterpriseId: enterpriseId,
-        flowId: scope.flow.id, sourceFlowId: sources[0], commissionId: null } : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id };
+        flowId: scope.flow.id, sourceFlowId: sources[0], commissionId: scope.commission?.id ?? null } : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id };
       result.push(reservation); changes.push({ kind: "reservation", value: reservation }, { kind: "position", value: this.touchIn(context, scope, position) });
     }
     const occupied = facts.reservations.filter(value => value.planId === scope.plan.id && value.state !== "released" && value.reverseExecution?.flowId === scope.flow.id);
-    for (const line of scope.flow.cargo) if (compare(sumQuantity([...occupied, ...result].filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity), decimal(line.quantity)) > 0)
+    const commitments = await reverseCommittedCommissionsIn(context, scope.plan, scope.flow.id, scope.commission?.id),
+      uncommitted = occupied.filter(value => !commitments.some(commission => commission.id === value.reverseExecution?.commission?.id));
+    if (scope.commission) for (const line of scope.commission.cargo) {
+      const used = [...occupied.filter(value => value.reverseExecution?.commission?.id === scope.commission!.id), ...result];
+      if (compare(sumQuantity(used.filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity), decimal(line.quantity)) > 0)
+        planConflict("本逆向受托累计领用超过原明确接受量");
+    }
+    if (scope.commission && result.some(value => !scope.commission!.cargo.some(line => line.lineId === value.lineId && line.unit === value.unit)))
+      planConflict("逆向领用包含本委托之外的货物行");
+    // 同一委托的全额承诺与其下实物预留只占一次批次容量。
+    for (const line of scope.flow.cargo) if (compare(sumQuantity([...uncommitted, ...result, ...commitments.flatMap(value => value.cargo)].filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity), decimal(line.quantity)) > 0)
       planConflict("本逆向批次累计领用超过原客户确认及实际接回数量");
     for (const source of scope.flow.sources) for (const line of source.cargo) {
       const used = [...occupied, ...result].filter(value => value.lineId === line.lineId && value.unit === line.unit

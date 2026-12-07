@@ -61,7 +61,7 @@ export class MysqlTransportPlansRepository implements TransportPlansRepository {
       FROM multimodal_plan_records c JOIN multimodal_plan_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND ${scope} ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty}
         ${query.state ? sql`AND c.state=${query.state}` : empty}
-        ${executionOnly ? sql`AND c.kind='commission' AND COALESCE(c.supplier_enterprise_id,c.enterprise_id)=${enterpriseId}` : empty}) SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
+        ${executionOnly ? sql`AND c.kind='commission' AND JSON_EXTRACT(v.body,'$.value.reverseExecution') IS NULL AND COALESCE(c.supplier_enterprise_id,c.enterprise_id)=${enterpriseId}` : empty}) SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);
     if (!rows.length) throw new Error("运输分页缺少总数观察");
     return { rows: rows.filter(row => row.id).map(row => this.decode(row)), total: Number(rows[0].total) };

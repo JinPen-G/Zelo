@@ -45,14 +45,14 @@ const projectDirect = ProjectExecutionReference.extend({ basis: ProjectExecution
   projectCommission = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[1] }).strict();
 export const CommissionWaybillSchema = WaybillFields.extend({ commissionId: Id, commissionVersion: TransportRevision, projectExecution: projectCommission.optional(), reverseExecution: z.never().optional() }).strict();
 export const DirectContractWaybillSchema = WaybillFields.extend({ commissionId: z.null(), commissionVersion: z.null(), projectExecution: projectDirect, reverseExecution: z.never().optional() }).strict();
-export const ReverseWaybillSchema = WaybillFields.extend({ commissionId: z.null(), commissionVersion: z.null(), projectExecution: z.never().optional(), reverseExecution: ReverseExecutionReference }).strict();
+export const ReverseWaybillSchema = WaybillFields.extend({ commissionId: Id.nullable(), commissionVersion: TransportRevision.nullable(), projectExecution: z.never().optional(), reverseExecution: ReverseExecutionReference }).strict();
 export const WaybillSchema = z.union([CommissionWaybillSchema, DirectContractWaybillSchema, ReverseWaybillSchema]);
 export type Waybill = z.infer<typeof WaybillSchema>;
 const SaveWaybillFields = WaybillFields.pick({ orderId: true, flowId: true, number: true, cargo: true, sender: true, receiver: true,
   airChargeableWeightKg: true, chargeableWeightEvidence: true, evidence: true }).extend({ operationId: Id, id: Id.optional(), expectedRevision: expected }).strict();
 export const SaveWaybill = z.union([SaveWaybillFields.extend({ commissionId: Id, projectExecution: projectCommission.optional(), reverseExecution: z.never().optional() }).strict(),
   SaveWaybillFields.extend({ commissionId: z.null(), projectExecution: projectDirect, reverseExecution: z.never().optional() }).strict(),
-  SaveWaybillFields.extend({ commissionId: z.null(), projectExecution: z.never().optional(), reverseExecution: ReverseExecutionReference }).strict()]);
+  SaveWaybillFields.extend({ commissionId: Id.nullable(), projectExecution: z.never().optional(), reverseExecution: ReverseExecutionReference }).strict()]);
 export const CapacityUse = z.object({ target: TransportReference, unit: TransportCapacity.shape.unit, quantity: TransportQuantity }).strict();
 export type CapacityUse = z.infer<typeof CapacityUse>;
 export const CapacityReservationSchema = z.object({ ...stamp, state: z.enum(["reserved", "occupied", "released"]), tripId: Id.nullable(), waybillId: Id.nullable(), bookingId: Id.nullable(),
@@ -96,8 +96,8 @@ export const DirectContractTaskSchema = WaybillTaskSchema.omit({ commissionId: t
   commissionId: z.null(), commissionRevision: z.null(), commissionVersion: z.null(),
   flows: z.array(z.object({ id: Id, title, cargo: z.array(CargoLine), projectExecution: projectDirect }).strict()).min(1)
 }).strict();
-export const ReverseWaybillTaskQuery = z.object({ segmentId: Id }).strict();
-export const ReverseWaybillTaskSchema = DirectContractTaskSchema.omit({ flows: true }).extend({ direction: z.literal("reverse"), pickupId: Id,
+export const ReverseWaybillTaskQuery = z.object({ segmentId: Id, commissionId: Id.optional() }).strict();
+export const ReverseWaybillTaskSchema = DirectContractTaskSchema.omit({ flows: true }).extend({ commissionId: Id.nullable(), commissionRevision: TransportRevision.nullable(), commissionVersion: TransportRevision.nullable(), direction: z.literal("reverse"), pickupId: Id,
   flows: z.array(z.object({ id: Id, title, cargo: z.array(CargoLine), reverseExecution: ReverseExecutionReference }).strict()).min(1),
   receiver: z.object({ node: TransportReference, name: title, authorityEvidence: TransportEvidence }).strict() }).strict();
 export const WaybillExecutionTaskSchema = z.union([WaybillTaskSchema, DirectContractTaskSchema, ReverseWaybillTaskSchema]);

@@ -15,7 +15,7 @@ import { WaybillBookings } from "./bookings";
 import type { WaybillsContext, WaybillsDependencies, WaybillsExecution } from "./ports";
 import { contractFlowIds, contractSegmentCargo, projectCargoBalances } from "../transport-plans/project-rules";
 import { projectCommissionPlanIn } from "../transport-plans/project-commission";
-import { reverseExecutionReference } from "../transport-plans/reverse-execution-scope";
+import { reverseCommissionExecutionReference, reverseExecutionReference } from "../transport-plans/reverse-execution-scope";
 
 export class MultimodalWaybillsService {
   readonly workflow: WaybillsWorkflow;
@@ -107,25 +107,28 @@ export class MultimodalWaybillsService {
     return this.read(principal, enterpriseId, async context => {
       const plan = await context.store.transportPlans.get("reverse_plan", Id.parse(planId));
       if (!plan) throw new MultimodalError("not_found", "原逆向计划不存在或不可见");
-      if (plan.tenantId !== context.access.tenantId || plan.enterpriseId !== enterpriseId || plan.state !== "confirmed")
+      if (plan.tenantId !== context.access.tenantId || !query.commissionId && plan.enterpriseId !== enterpriseId || plan.state !== "confirmed")
         waybillDenied("仅可读取本企业已确认原逆向计划的执行任务");
-      const flows = plan.flows.filter(flow => flow.segmentId === query.segmentId);
+      const commission = query.commissionId ? await context.store.transportPlans.get("commission", query.commissionId) : undefined;
+      if (query.commissionId && (!commission || commission.supplierEnterpriseId !== enterpriseId || commission.state !== "accepted"
+        || commission.planId !== plan.id || commission.segmentId !== query.segmentId)) waybillDenied("须选择本企业原已接受逆向委托");
+      const flows = plan.flows.filter(flow => flow.segmentId === query.segmentId && (!commission || commission.reverseExecution?.flowId === flow.id));
       if (!flows.length) planConflict("本逆向计划没有该运输段");
-      const references = flows.map(flow => reverseExecutionReference(plan, flow.id)), scopes = [];
+      const references = flows.map(flow => commission ? reverseCommissionExecutionReference(commission) : reverseExecutionReference(plan, flow.id)), scopes = [];
       for (const reference of references) scopes.push(await this.workflow.reverses().reverseExecution.readIn(context, enterpriseId, reference));
       const { order, segment } = scopes[0];
-      return ReverseWaybillTaskSchema.parse({ tenantId: plan.tenantId, enterpriseId, ownerEnterpriseId: enterpriseId, orderId: order.id,
-        orderNumber: order.internalNumber, commissionId: null, commissionRevision: null, commissionVersion: null, planId: plan.id,
+      return ReverseWaybillTaskSchema.parse({ tenantId: plan.tenantId, enterpriseId, ownerEnterpriseId: plan.enterpriseId, orderId: order.id,
+        orderNumber: order.internalNumber, commissionId: commission?.id ?? null, commissionRevision: commission?.revision ?? null, commissionVersion: commission?.version ?? null, planId: plan.id,
         direction: "reverse", pickupId: plan.source.pickupId, segment, receiver: plan.source.receiver,
-        flows: flows.map((flow, index) => ({ id: flow.id, title: flow.title, cargo: flow.cargo, reverseExecution: references[index] })),
-        cargo: [...new Set(flows.flatMap(flow => flow.cargo.map(line => line.lineId)))].map(lineId => {
+        flows: flows.map((flow, index) => ({ id: flow.id, title: flow.title, cargo: commission?.cargo ?? flow.cargo, reverseExecution: references[index] })),
+        cargo: [...new Set((commission?.cargo ?? flows.flatMap(flow => flow.cargo)).map(line => line.lineId))].map(lineId => {
           const original = order.payload.kind === "transport" ? order.payload.cargo.find(line => line.lineId === lineId) : undefined;
           if (!original) planConflict("逆向任务货物与原合同不符");
           return { lineId: original.lineId, title: original.title, category: original.category,
-            quantity: quantity(sumQuantity(flows.flatMap(flow => flow.cargo).filter(line => line.lineId === lineId), line => line.quantity)),
+            quantity: quantity(sumQuantity((commission?.cargo ?? flows.flatMap(flow => flow.cargo)).filter(line => line.lineId === lineId), line => line.quantity)),
             unit: original.unit, dangerousGoods: original.dangerousGoods, coldChain: original.coldChain,
             oversize: original.oversize, specialRequirements: original.specialRequirements };
-        }), evidenceRequirements: plan.source.receiver.authorityEvidence, responsibility: plan.source.fees.basis });
+        }), evidenceRequirements: commission?.evidenceRequirements ?? plan.source.receiver.authorityEvidence, responsibility: commission?.responsibility ?? plan.source.fees.basis });
     });
   }
   tasks(principal: CorePrincipal, enterpriseId: string, input: unknown) {

@@ -41,8 +41,10 @@ export class ReverseCargoLedger {
   }
   owns(scope: ReverseExecutionScope, value: ReversePosition | ReverseReservation) {
     if (!this.belongs(scope, value) || "custodianEnterpriseId" in value && value.custodianEnterpriseId !== scope.executorEnterpriseId
-      || "executorEnterpriseId" in value && value.executorEnterpriseId !== scope.executorEnterpriseId)
-      planConflict("逆向实际保管或预留不属于原合同责任企业");
+      || "executorEnterpriseId" in value && value.executorEnterpriseId !== scope.executorEnterpriseId
+      || !scope.project && scope.executorEnterpriseId !== scope.order.enterpriseId
+      || "location" in value && "projectId" in value && (value.receivingCommissionId ?? null) !== (scope.commission?.id ?? null))
+      planConflict("逆向实际保管、受托接收或预留不属于本次执行企业及原接受依据");
     if ("positionId" in value && (value.planId !== scope.plan.id || value.segmentId !== scope.segment.id
       || JSON.stringify(value.reverseExecution) !== JSON.stringify(scope.reference))) planConflict("逆向预留与准确原计划、批次或确认依据不符");
   }
@@ -93,7 +95,7 @@ export class ReverseCargoLedger {
     flowId = "sourceFlowId" in source ? source.sourceFlowId : null, receivingFlowId?: string): ReversePosition {
     const value = { ...this.stampIn(context, scope), state: "recorded" as const, batchId: source.batchId, lineId: source.lineId, unit: source.unit, quantity, location };
     return scope.project ? { ...value, projectId: scope.project.id, contractId: scope.order.id, custodianEnterpriseId: scope.executorEnterpriseId,
-      sourceFlowId: flowId, ...(receivingFlowId ? { receivingFlowId } : {}) } : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id };
+      sourceFlowId: flowId, ...(receivingFlowId ? { receivingFlowId } : {}), ...(scope.commission ? { receivingCommissionId: scope.commission.id } : {}) } : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id };
   }
   movementIn(context: PlansContext, scope: ReverseExecutionScope, facts: MovementFacts): ReverseMovement {
     const value = { ...this.stampIn(context, scope), state: "recorded" as const, ...facts };
@@ -128,13 +130,18 @@ export class ReverseCargoLedger {
           const original = await context.store.waybills.operation(movement.operationId);
           if (!waybill || waybill.reverseExecution?.planId !== scope.plan.id || waybill.reverseExecution.pickupId !== scope.reference.pickupId
             || waybill.reverseExecution.planVersion !== scope.plan.version || waybill.reverseExecution.sourceHash !== scope.reference.sourceHash
-            || waybill.orderId !== scope.order.id || waybill.operatorEnterpriseId !== scope.executorEnterpriseId || waybill.state !== "loaded"
+            || waybill.orderId !== scope.order.id || waybill.state !== "loaded"
+            || "actorEnterpriseId" in movement && movement.actorEnterpriseId !== waybill.operatorEnterpriseId
             || Date.parse(waybill.loadedAt!) !== Date.parse(movement.occurredAt) || !scope.plan.flows.some(flow => flow.id === waybill.flowId)
             || original.status !== "recorded" || original.receipt.action !== "load_waybill" || original.receipt.tenantId !== scope.order.tenantId
             || original.receipt.enterpriseId !== waybill.operatorEnterpriseId || original.receipt.actorId !== waybill.updatedBy
             || !original.receipt.records.some(value => value.kind === "waybill" && value.id === waybill.id && value.revision === movement.source.revision && value.state === "loaded")
             || movement.to.length !== waybill.custodyPositionIds.length || movement.to.some(line => !waybill.custodyPositionIds.includes(line.positionId)))
             planConflict("逆向后继装载缺少本计划原运单、准确保管分配及同次唯一收据");
+          const executed = await this.readIn(context, waybill.operatorEnterpriseId, waybill.reverseExecution!);
+          if (executed.plan.id !== scope.plan.id || executed.flow.id !== waybill.flowId
+            || (executed.commission?.id ?? null) !== waybill.commissionId || (executed.commission?.version ?? null) !== waybill.commissionVersion)
+            planConflict("逆向历史装载的实际执行企业与原接受依据不符");
           sources.clear(); sources.add(waybill.flowId); receiverFlowId = null;
         } else if (movement.movementType === "handover") {
           const repository = context.store.handovers;
@@ -146,7 +153,9 @@ export class ReverseCargoLedger {
             || transfer.source.pickupId !== scope.reference.pickupId || transfer.receiver.pickupId !== scope.reference.pickupId
             || transfer.source.sourceHash !== scope.reference.sourceHash || transfer.receiver.sourceHash !== scope.reference.sourceHash
             || transfer.source.orderId !== scope.order.id || transfer.receiver.orderId !== scope.order.id
-            || transfer.sourceEnterpriseId !== scope.executorEnterpriseId || transfer.receiverEnterpriseId !== scope.executorEnterpriseId
+            || transfer.sourceEnterpriseId !== handover.operatorEnterpriseId || transfer.receiverEnterpriseId !== handover.receiverEnterpriseId
+            || (transfer.receiver.commission?.id ?? null) !== handover.receiverCommissionId
+            || "actorEnterpriseId" in movement && movement.actorEnterpriseId !== transfer.sourceEnterpriseId
             || !scope.plan.flows.some(flow => flow.id === transfer.receiver.flowId && flow.sources.some(source => source.flowId === transfer.source.flowId))
             || [...sources].some(flowId => flowId !== transfer.source.flowId) || handover.state !== (reversed ? "reversed" : "confirmed")
             || (reversed ? handover.reversedMovementId : handover.movementId) !== movement.id
@@ -156,6 +165,8 @@ export class ReverseCargoLedger {
               && value.revision === movement.source.revision && value.state === handover.state)
             || !reversed && (Date.parse(handover.receivedAt!) !== Date.parse(movement.occurredAt) || movement.to.length !== handover.destinationPositionIds.length
               || movement.to.some(line => !handover.destinationPositionIds.includes(line.positionId)))) planConflict("逆向后继缺少同次原双签、准确上下段分配或唯一交接收据");
+          await this.readIn(context, transfer.sourceEnterpriseId, transfer.source);
+          await this.readIn(context, transfer.receiverEnterpriseId, transfer.receiver);
           receiverFlowId = reversed ? null : transfer.receiver.flowId;
         } else if (!["unload", "handover", "restructure", "return", "loss"].includes(movement.movementType))
           planConflict("原逆向货物后继不是已核装卸、交接或处置");
@@ -170,7 +181,8 @@ export class ReverseCargoLedger {
     const facts = await this.factsIn(context, scope), lineage = await this.lineageIn(context, scope, facts);
     return { ...facts, positions: facts.positions.filter(position => {
       if (!this.belongs(scope, position) || position.location.kind !== "node" || position.location.node.id !== scope.segment.from.id
-        || position.location.node.version !== scope.segment.from.version || "custodianEnterpriseId" in position && position.custodianEnterpriseId !== scope.executorEnterpriseId) return false;
+        || position.location.node.version !== scope.segment.from.version || "custodianEnterpriseId" in position && position.custodianEnterpriseId !== scope.executorEnterpriseId
+        || "projectId" in position && (position.receivingCommissionId ?? null) !== (scope.commission?.id ?? null)) return false;
       const origin = lineage.get(position.id), sources = origin?.sources;
       return !!sources?.size && (!origin!.receiverFlowId || origin!.receiverFlowId === scope.flow.id)
         && (scope.flow.sources.length ? [...sources].every(id => id !== null && scope.flow.sources.some(source => source.flowId === id)) : [...sources].every(id => id === null))

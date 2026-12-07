@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { add, compare, decimal, exact, multiply } from "../billing/decimal";
 import { CargoExecutionTransactions } from "../transport-plans/execution";
 import { expectPlanRevision } from "../transport-plans/context";
-import { assertCargoLines, planConflict, positive, sumQuantity, validateMeasurement } from "../transport-plans/rules";
+import { assertCargoAgainst, assertCargoLines, planConflict, positive, sumQuantity, validateMeasurement } from "../transport-plans/rules";
 import { AssignWaybill, LoadWaybill, SaveWaybill, TripOccurrence, WaybillAction, WaybillSchema, type ExecutionOccurrence, type Waybill, type WaybillRecord } from "./contracts";
 import type { WaybillsContext } from "./ports";
 import { WaybillsWorkflow } from "./context";
@@ -18,10 +18,12 @@ export class WaybillLifecycle {
     return this.workflow.gates(context, value, dispatch);
   }
   private async quantities(context: WaybillsContext, value: Waybill) {
-    const { order, commission, plan } = await this.workflow.basis(context, value);
-    assertCargoLines(order, value.cargo); const flow = plan.flows.find(candidate => candidate.id === value.flowId);
+    const { order, commission, plan, reverse } = await this.workflow.basis(context, value);
+    if (reverse) assertCargoAgainst(reverse.flow.cargo, value.cargo); else assertCargoLines(order, value.cargo);
+    const flow = plan.flows.find(candidate => candidate.id === value.flowId);
     if (!flow || flow.segmentId !== value.segmentId) planConflict("运单批次不属于原计划段");
-    const other = (await context.store.waybills.waybills({ orderId: value.orderId })).filter(candidate => candidate.id !== value.id && !["draft", "cancelled", "deleted"].includes(candidate.state));
+    const other = (await context.store.waybills.waybills({ orderId: value.orderId })).filter(candidate => candidate.id !== value.id && (reverse ? candidate.reverseExecution?.pickupId === reverse.reference.pickupId
+      && candidate.reverseExecution.sourceHash === reverse.reference.sourceHash : !candidate.reverseExecution) && !["draft", "cancelled", "deleted"].includes(candidate.state));
     for (const line of value.cargo) {
       const commissionLine = commission?.cargo.find(candidate => candidate.lineId === line.lineId && candidate.unit === line.unit), flowLine = flow!.cargo.find(candidate => candidate.lineId === line.lineId && candidate.unit === line.unit);
       const commissioned = sumQuantity(other.filter(candidate => commission && candidate.commissionId === commission.id).flatMap(candidate => candidate.cargo).filter(candidate => candidate.lineId === line.lineId), candidate => candidate.quantity);

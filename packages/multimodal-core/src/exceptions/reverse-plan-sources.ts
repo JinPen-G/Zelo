@@ -18,7 +18,18 @@ export class ReverseTransportPlanSources {
     const pickup = await this.workflow.get(context, "disposition", pickupId), order = await this.workflow.order(context, pickup.orderId);
     if (context.principal.audience === "client") await this.workflow.customer(context, order);
     else await this.workflow.owner(context, order, pickup.enterpriseId, "exceptions:read");
-    const arrangement = await this.arrangements.planArrangementIn(context, pickup), decision = pickup.customerDecision;
+    return this.factsIn(context, pickup.id);
+  }
+  /** 执行参加者只核已取得的原计划来源，不投影整份异常材料或替换当前调用者。 */
+  async assertExecutionSourceIn(context: ExceptionsContext, input: ReversePlanSource): Promise<void> {
+    this.workflow.context(context.principal, context);
+    const source = ReversePlanSourceSchema.parse(input);
+    if (source.tenantId !== context.access.tenantId || JSON.stringify(await this.factsIn(context, source.pickupId)) !== JSON.stringify(source))
+      planConflict("原逆向执行来源与实际接回、客户决定或历史分配不符");
+  }
+  private async factsIn(context: ExceptionsContext, pickupId: string): Promise<ReversePlanSource> {
+    const pickup = await this.workflow.get(context, "disposition", pickupId), order = await this.workflow.order(context, pickup.orderId);
+    const arrangement = this.arrangements.executionArrangementIn(context, pickup), decision = pickup.customerDecision;
     if (pickup.kind !== "reverse_delivery" || pickup.state !== "executed" || !pickup.movementId || !pickup.occurredAt
       || !decision?.operationId || decision.decision !== "accept" || decision.userId !== order.customerUserId
       || !pickup.counterpartyReceipt || pickup.counterpartyReceipt.signedBy !== arrangement.pickupSignerName
@@ -42,7 +53,7 @@ export class ReverseTransportPlanSources {
         && value.id === pickup.id && value.revision === accepted!.revision && value.state === "accepted"))
       planConflict("实际接回缺少原客户确认唯一收据");
     if (approval.status !== "recorded") throw new Error("原决定收据未收窄");
-    await this.workflow.assertReceipt(context, approval.receipt);
+    await this.workflow.assertReceiptFactsIn(context, approval.receipt);
     const facts = await this.cargo.facts(context, order), movement = facts.movements.find(value => value.id === pickup.movementId);
     if (!movement || movement.tenantId !== order.tenantId || ("projectId" in movement
       ? movement.projectId !== order.projectScope?.projectId || movement.contractId !== order.id || movement.actorEnterpriseId !== order.enterpriseId
@@ -63,7 +74,7 @@ export class ReverseTransportPlanSources {
       || original.receipt.records[0].revision !== pickup.revision || original.receipt.records[0].state !== "executed")
       planConflict("逆向计划缺少同次实际接回唯一收据");
     if (original.status !== "recorded") throw new Error("原接回收据未收窄");
-    await this.workflow.assertReceipt(context, original.receipt);
+    await this.workflow.assertReceiptFactsIn(context, original.receipt);
     const positionVersion = (id: string, revision: number) => order.projectScope
       ? context.store.transportPlans.projects.version("position", id, revision) : context.store.transportPlans.version("position", id, revision);
     const origins: ReversePlanSource["origins"] = [];
@@ -101,7 +112,7 @@ export class ReverseTransportPlanSources {
           && value.revision === delivery.revision && value.state === "confirmed"))
         planConflict("逆向计划须保留同次原交付移动、签收及唯一收据");
       if (receipt.status !== "recorded") throw new Error("原签收收据未收窄");
-      await this.workflow.assertReceipt(context, receipt.receipt);
+      await this.workflow.assertReceiptFactsIn(context, receipt.receipt);
       origins.push({ positionId: target.id, positionRevision: target.revision, batchId: target.batchId, lineId: target.lineId, unit: target.unit, quantity: to.quantity,
         deliveredPositionId: source.positionId, deliveredPositionRevision: source.positionRevision, deliveryId: source.deliveryId,
         deliveryRevision: source.deliveryRevision, deliveryMovementId: source.deliveryMovementId, deliveryOperationId: source.deliveryOperationId });
@@ -143,5 +154,6 @@ export function createReverseTransportPlanSource(service: () => ReverseTransport
     return value;
   };
   return { sourceIn: (context, pickupId) => service().sourceIn(original(context), pickupId),
+    assertExecutionSourceIn: (context, source) => service().assertExecutionSourceIn(original(context), source),
     availabilityIn: (context, source) => service().availabilityIn(original(context), source) };
 }

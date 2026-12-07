@@ -76,3 +76,11 @@
 本框架尚未通过MM07或整Core验收。班期预订申请、企业改量提议、客户接受、外部原确认及原结果查询已提供模块实现，正式出口、客户贡献和菜单已由中心装配，真实持久链及页面仍待实际环境核收；部分执行后的改派与取消、客户运输投影仍需继续实施。箱型TEU及车皮维度分配、真实箱货装拆由MM08参加者供给；当前缺件明确拒绝，不填成功。到达后的实际交接、差异／隔离和运单结束由MM08／09接续，不能把到达当签收。迟到事件和超出原占用时间的更正尚需原异常流程。
 
 必要源检查为本模块服务与后台noEmit、导出合同和HTTP的原`coreOpenApiSchema`转换、正式`mysqlStructureFromMigrations`解析及外键结构核对。公开合同没有新增ZodEffects；语义在原服务保存时核验。包prelint/prebuild会构建其他包，不能当作只读入口。源检查不代表真实数据库并发、原迁移、HTTP／Guard或页面验收；这些环境操作由专项负责人负责。
+
+### 原同批逆向执行
+
+[service.ts](service.ts)的`reverseTask`只读取原已确认逆向计划及同次实际接回来源；任务货物按闭合运输合同显式投影；受托任务仅含本份已接受委托的货物行和数量，不把同flow其他货物、订单重量、货值或其他材料混入严格任务schema。`directTask`使用同样的最小字段规则。运单`reverseExecution`与正向项目引用互斥，保留原接回、来源摘要、确认收据和准确flow；受托运单额外绑定原commission版本和接受操作，不能借正向任务领用。逆向数量按原确认flow及本份委托核验，合同解除不抹掉已接回货物的履约责任；不创建新合同或首接量。
+
+[原逆向数量参加者](../transport-plans/reverse-execution.ts)供预留、实装、未发卸回、整趟发到和原号恢复使用。[原交接装载前置](../handovers/departure.ts)复核同批实际入库与完成的load作业；最终到达后由[原退回服务](../exceptions/reverse-return.ts)据真实接收签署登记returned，到达本身不完成退回。[后台](../../admin/waybills/editor.tsx)从确认逆向计划准备原运单，中转入口见[交接模块](../handovers/README.md#同次接回的逆向中转)。
+
+中心须给`WaybillsDependencies.reverseTransport`注入原计划服务，并将真实`createContainerLoadingParticipant(containers, handovers.workflow)`接入原装载/发运检查，使用调用者同一store/access。[reverse-execution-schema.sql](reverse-execution-schema.sql)描述原逆向依据，[reverse-commission-schema.sql](reverse-commission-schema.sql)在原041之后追加项目受托运单约束，正式定序由PM处理，没有执行SQL。受托执行还须接原来源assert及真实双边保管；缺依赖、旧合同跨企业或在箱来源保持拒绝。单段/双段原服务的内存证据和未验边界见[异常模块](../exceptions/README.md#当前验证与后续)，不代替SQL、Guard或页面验收。

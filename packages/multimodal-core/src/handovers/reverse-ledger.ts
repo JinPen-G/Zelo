@@ -24,7 +24,7 @@ export class ReverseHandoverCargoTransactions {
   private async scopes(context: HandoversContext, input: Handover, stage: "submit" | "confirm" | "restore"): Promise<TransferScopes> {
     this.workflow.context(context.principal, context);
     const handover = ReverseHandoverSchema.parse(input), route = handover.reverseTransfer;
-    if (context.access.supervisionRead || handover.projectTransfer || handover.tenantId !== context.access.tenantId || handover.receiverCommissionId
+    if (context.access.supervisionRead || handover.projectTransfer || handover.tenantId !== context.access.tenantId || handover.receiverCommissionId !== (route.receiver.commission?.id ?? null)
       || route.sourceEnterpriseId !== handover.operatorEnterpriseId || route.receiverEnterpriseId !== handover.receiverEnterpriseId
       || route.source.orderId !== route.receiver.orderId || route.source.projectId !== route.receiver.projectId
       || route.source.planId !== route.receiver.planId || route.source.planVersion !== route.receiver.planVersion
@@ -54,22 +54,29 @@ export class ReverseHandoverCargoTransactions {
   }
   private async receiverCargo(context: HandoversContext, scope: TransferScopes, accepted?: readonly HandoverAcceptedLine[]) {
     const facts = await this.execution().factsIn(context, scope.source), totals = new Map<string, ReturnType<typeof decimal>>(),
-      sourceTotals = new Map<string, ReturnType<typeof decimal>>();
+      sourceTotals = new Map<string, ReturnType<typeof decimal>>(), commissionTotals = new Map<string, ReturnType<typeof decimal>>();
     const count = (value: Handover, lines: readonly { positionId: string; quantity: string }[]) => {
       for (const line of lines) {
         const position = facts.positions.find(position => position.id === line.positionId);
         if (!position || !this.execution().belongs(scope.source, position)) planConflict("逆向累计交接缺少本合同原货物行");
         const key = `${position.lineId}:${position.unit}`;
         totals.set(key, add(totals.get(key) ?? exact(0n), decimal(line.quantity)));
+        if (value.receiverCommissionId === scope.receiver.commission?.id) commissionTotals.set(key, add(commissionTotals.get(key) ?? exact(0n), decimal(line.quantity)));
         if (value.reverseTransfer?.source.flowId === scope.source.flow.id) sourceTotals.set(key, add(sourceTotals.get(key) ?? exact(0n), decimal(line.quantity)));
       }
     };
     for (const other of await context.store.handovers.records(scope.handover.orderId, "handover")) {
-      if (other.id === scope.handover.id || !same(other.reverseTransfer?.receiver, scope.handover.reverseTransfer.receiver)) continue;
+      const target = other.reverseTransfer?.receiver;
+      if (other.id === scope.handover.id || !target || target.planId !== scope.receiver.plan.id || target.planVersion !== scope.receiver.plan.version
+        || target.pickupId !== scope.receiver.reference.pickupId || target.sourceHash !== scope.receiver.reference.sourceHash || target.flowId !== scope.receiver.flow.id) continue;
       if (other.state === "submitted") count(other, other.lines);
       else if (["confirmed", "correction_requested"].includes(other.state)) count(other, other.accepted.map(line => ({ positionId: line.positionId, quantity: line.acceptedQuantity })));
     }
     count(scope.handover, accepted ? accepted.map(line => ({ positionId: line.positionId, quantity: line.acceptedQuantity })) : scope.handover.lines);
+    if (scope.receiver.commission) for (const [key, amount] of commissionTotals) {
+      const line = scope.receiver.commission.cargo.find(line => `${line.lineId}:${line.unit}` === key);
+      if (!line || compare(amount, decimal(line.quantity)) > 0) planConflict("逆向本方累计接收超过原委托明确接受量");
+    }
     const original = scope.receiver.flow.sources.find(source => source.flowId === scope.source.flow.id)!;
     for (const [key, amount] of totals) {
       const line = scope.receiver.flow.cargo.find(line => `${line.lineId}:${line.unit}` === key);

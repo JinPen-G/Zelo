@@ -8,6 +8,7 @@ import { evaluateContractGates } from "../orders/rules";
 import { PlansReceiptSchema, ReversePlanSourceSchema, type Commission, type PlanPermission, type PlanRecord, type PlanRecordKind, type PlanRecordOf, type PlansReceipt, type TransportPlan } from "./contracts";
 import type { PlansContext, PlansDependencies, PlansEvent, PlansExecution } from "./ports";
 import { planConflict } from "./rules";
+import { acceptedReverseCommissionIn, reverseCommissionBasisIn } from "./reverse-commissions";
 
 export const planDenied = (message: string): never => { throw new MultimodalError("denied", message); };
 export function expectPlanRevision(value: { revision: number } | undefined, revision: number) {
@@ -77,6 +78,11 @@ export class PlansWorkflow {
       const value = await this.get(context, reference.kind, reference.id);
       if (value.orderId !== receipt.orderId || value.enterpriseId !== receipt.enterpriseId && !(reference.kind === "commission"
         && (value as Commission).supplierEnterpriseId === receipt.enterpriseId && (value as Commission).issuedAt)) planDenied("原收据不属于当前企业的合法运输关系");
+      if (reference.kind === "commission" && (value as Commission).reverseExecution) {
+        const commission = value as Commission;
+        await reverseCommissionBasisIn(context, commission, false);
+        if (commission.reverseAcceptance) await acceptedReverseCommissionIn(context, commission, false);
+      }
       if (reference.kind === "reverse_plan") {
         if (!this.dependencies.reverseTransport) planConflict("原逆向计划历史来源或读取参加者尚未接通");
         const reverse = await this.get(context, "reverse_plan", reference.id);

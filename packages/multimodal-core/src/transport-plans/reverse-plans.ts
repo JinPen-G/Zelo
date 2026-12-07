@@ -131,6 +131,9 @@ export class ReverseTransportPlans {
       const { confirmed } = await this.current(context, source);
       if (previous.basePlanId !== (confirmed?.id ?? null)) planConflict("当前逆向计划已变化，不能覆盖其后继关系");
       if (confirmed) {
+        const committed = (await context.store.transportPlans.records(source.orderId, "commission")).some(value => value.reverseExecution?.pickupId === source.pickupId
+          && ["pending", "accepted", "cancel_pending"].includes(value.state));
+        if (committed) planConflict("原逆向计划已有未解除的双边委托，须先核双方取消和原执行结果");
         const observer = workflow.dependencies.executionFacts?.reversePlanIn;
         if (!observer) planConflict("原逆向执行观察尚未接通，不能替换已确认计划");
         const facts = await observer!(context, confirmed);

@@ -32,6 +32,8 @@ export interface PlansDependencies extends Pick<OrdersDependencies, "billing" | 
   /** 中心转换同一Native视图后读取原MM09接回；来源读取不移动量，可用量仍来自原合同或项目账。 */
   reverseTransport?: {
     sourceIn(context: PlansContext, pickupId: string): Promise<ReversePlanSource>;
+    /** 原执行入口已核当前权限；只比对原接回事实，不授客户或责任企业的读取权。 */
+    assertExecutionSourceIn?(context: PlansContext, source: ReversePlanSource): Promise<void>;
     availabilityIn(context: PlansContext, source: ReversePlanSource): Promise<ReversePlanAvailability>;
   };
   events?: { appendIn(context: PlansContext, event: PlansEvent): Promise<void> };

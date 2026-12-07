@@ -16,7 +16,7 @@ import type { ReverseExecutionScope } from "../transport-plans/reverse-execution
 export const waybillDenied = (message: string): never => { throw new MultimodalError("denied", message); };
 export type WaybillExecutionScope = { order: Order; commission: Commission; segment: PlanSegment; plan: TransportPlan; project: null; reverse: null }
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ProjectExecutionScope["plan"]; project: ProjectExecutionScope; reverse: null }
-  | { order: Order; commission: null; segment: PlanSegment; plan: ReverseExecutionScope["plan"]; project: null; reverse: ReverseExecutionScope };
+  | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ReverseExecutionScope["plan"]; project: null; reverse: ReverseExecutionScope };
 export class WaybillsWorkflow {
   constructor(readonly execution: WaybillsExecution, readonly dependencies: WaybillsDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, scope: Omit<WaybillsContext, "principal">): WaybillsContext {
@@ -45,6 +45,7 @@ export class WaybillsWorkflow {
     const commission = await context.store.transportPlans.get("commission", Id.parse(commissionId)), order = await context.store.orders.get("order", Id.parse(orderId));
     if (!commission || !order || commission.tenantId !== context.access.tenantId || order.tenantId !== context.access.tenantId || commission.orderId !== order.id
       || commission.enterpriseId !== order.enterpriseId || (commission.supplierEnterpriseId ?? commission.enterpriseId) !== operatorEnterpriseId) waybillDenied("原任务关系不属于本次受权承运企业");
+    if (commission!.reverseExecution) planConflict("逆向受托任务须沿其准确逆向执行与双边实物交接，不能进入正向运单入口");
     if (execute && (commission!.state !== "accepted" || !commission!.respondedAt || order!.state !== "customer_confirmed" || order!.kind !== "transport")) planConflict("原委托尚未接受、已申请取消或合同当前不可执行");
     return { commission: commission!, order: order! };
   }
@@ -59,10 +60,10 @@ export class WaybillsWorkflow {
   async prepareBasis(context: WaybillsContext, enterpriseId: string, input: Pick<Waybill, "orderId" | "flowId" | "commissionId" | "projectExecution" | "reverseExecution">): Promise<WaybillExecutionScope> {
     if (input.reverseExecution) {
       const reference = input.reverseExecution;
-      if (reference.orderId !== input.orderId || reference.flowId !== input.flowId || input.commissionId !== null || input.projectExecution)
+      if (reference.orderId !== input.orderId || reference.flowId !== input.flowId || input.commissionId !== (reference.commission?.id ?? null) || input.projectExecution)
         planConflict("逆向运单草稿须引用准确原接回计划，不得混用正向执行依据");
       const reverse = await this.reverses().reverseExecution.scopeIn(context, enterpriseId, reference, "reserve");
-      return { order: reverse.order, commission: null, plan: reverse.plan, segment: reverse.segment, project: null, reverse };
+      return { order: reverse.order, commission: reverse.commission, plan: reverse.plan, segment: reverse.segment, project: null, reverse };
     }
     if (input.projectExecution) {
       const reference = input.projectExecution;
@@ -92,11 +93,11 @@ export class WaybillsWorkflow {
     if (waybill.reverseExecution) {
       const reference = waybill.reverseExecution;
       if (reference.orderId !== waybill.orderId || reference.planId !== waybill.planId || reference.flowId !== waybill.flowId
-        || waybill.commissionId !== null || waybill.commissionVersion !== null || waybill.projectExecution) planConflict("逆向运单与原确认计划执行引用不一致");
+        || waybill.commissionId !== (reference.commission?.id ?? null) || waybill.commissionVersion !== (reference.commission?.version ?? null) || waybill.projectExecution) planConflict("逆向运单与原确认计划执行引用不一致");
       const reverse = await this.reverses().reverseExecution.scopeIn(context, waybill.operatorEnterpriseId, reference, stage);
       if (reverse.order.enterpriseId !== waybill.enterpriseId || reverse.segment.id !== waybill.segmentId || reverse.segment.mode !== waybill.mode)
         planConflict("逆向运单责任企业、段或方式与原依据不符");
-      return { order: reverse.order, commission: null, segment: reverse.segment, plan: reverse.plan, project: null, reverse };
+      return { order: reverse.order, commission: reverse.commission, segment: reverse.segment, plan: reverse.plan, project: null, reverse };
     }
     if (waybill.projectExecution) {
       const reference = waybill.projectExecution;

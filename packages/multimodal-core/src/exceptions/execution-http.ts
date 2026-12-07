@@ -1,11 +1,11 @@
-/** 原同企业逆向的七项执行接点；静态贡献复用原计划、运单和交接实例，不在根新增办理实现。 */
+/** 原逆向及双边委托恢复的窄接点；静态贡献复用原计划、运单和交接实例，不在根新增办理实现。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ConfirmTransportPlan, ObserveReverseTransportPlan, PlansReceiptLookup, PlansReceiptSchema, ReversePlanPreparation, SaveReverseTransportPlan } from "../transport-plans/contracts";
+import { ConfirmTransportPlan, ObserveCommission, ObserveReverseTransportPlan, PlansReceiptLookup, PlansReceiptSchema, ReversePlanPreparation, SaveReverseTransportPlan } from "../transport-plans/contracts";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
 import { ReverseWaybillTaskQuery, ReverseWaybillTaskSchema } from "../waybills/contracts";
 import type { MultimodalWaybillsService } from "../waybills/service";
-import { ReverseReceivingOptions, ReverseReceivingQuery, ReverseStationTaskPreparation, ReverseStationTaskQuery } from "../handovers/contracts";
+import { ReverseSendingQuery, ReverseSendingOptions, ReverseReceivingOptions, ReverseReceivingQuery, ReverseStationTaskPreparation, ReverseStationTaskQuery } from "../handovers/contracts";
 import type { MultimodalHandoversService } from "../handovers/service";
 
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }).strict();
@@ -16,14 +16,16 @@ export const EXCEPTION_EXECUTION_HTTP = {
   reversePlansSave: { ...write, permission: "plans:manage", path: "enterprises/:enterpriseId/reverse-transport-plans", params: enterprise, body: SaveReverseTransportPlan, summary: "保存同次接回的原逆向计划草稿" },
   reversePlansConfirm: { ...write, permission: "plans:confirm", path: "enterprises/:enterpriseId/reverse-transport-plans/:id/confirm", params: owned, body: ConfirmTransportPlan, summary: "确认原路径及当前可用量的逆向计划" },
   reversePlansObserve: { ...read, method: "POST", permission: "plans:read", purpose: "original_receipt", path: "enterprises/:enterpriseId/reverse-transport-plans/observe", params: enterprise, body: ObserveReverseTransportPlan, response: PlansReceiptLookup, summary: "按原命令只读核对逆向计划结果" },
+  commissionsObserve: { ...read, method: "POST", permission: "plans:read", purpose: "original_receipt", path: "enterprises/:enterpriseId/commissions/observe", params: enterprise, body: ObserveCommission, response: PlansReceiptLookup, summary: "按完整原命令只读核对双边委托结果" },
   waybillsReverseTask: { ...read, permission: "waybills:read", path: "enterprises/:enterpriseId/reverse-transport-tasks/:id", params: owned, query: ReverseWaybillTaskQuery, response: ReverseWaybillTaskSchema, summary: "读取本企业原确认逆向执行任务" },
   handoversReverseReceiving: { ...read, permission: "handovers:read", path: "enterprises/:enterpriseId/reverse-receiving-options/:id", params: owned, query: ReverseReceivingQuery, response: ReverseReceivingOptions, summary: "读取同次接回原下段最小上段实到范围" },
+  handoversReverseSending: { ...read, permission: "handovers:read", path: "enterprises/:enterpriseId/reverse-handover-preparation/:id", params: owned, query: ReverseSendingQuery, response: ReverseSendingOptions, summary: "原交出方读取本逆向运单的接收预留与可交位置" },
   handoversReverseStationTask: { ...read, permission: "handovers:read", path: "enterprises/:enterpriseId/reverse-station-task-preparation/:id", params: owned, query: ReverseStationTaskQuery, response: ReverseStationTaskPreparation, summary: "核对原逆向存储的卸货及预留装车范围" }
 } as const;
 export interface ExceptionExecutionServices {
-  transportPlans: Pick<MultimodalTransportPlansService, "reversePlans">;
+  transportPlans: Pick<MultimodalTransportPlansService, "reversePlans" | "commissions">;
   waybills: Pick<MultimodalWaybillsService, "reverseTask">;
-  handovers: Pick<MultimodalHandoversService, "reverseReceiving" | "reverseStationTaskPreparation">;
+  handovers: Pick<MultimodalHandoversService, "reverseReceiving" | "reverseSending" | "reverseStationTaskPreparation">;
 }
 export function createExceptionExecutionHandlers(service: ExceptionExecutionServices) {
   return {
@@ -31,6 +33,7 @@ export function createExceptionExecutionHandlers(service: ExceptionExecutionServ
     reversePlansSave: (who: CorePrincipal, params: unknown, body: unknown) => service.transportPlans.reversePlans.save(who, enterprise.parse(params).enterpriseId, body),
     reversePlansConfirm: (who: CorePrincipal, params: unknown, body: unknown) => { const p = owned.parse(params); return service.transportPlans.reversePlans.confirm(who, p.enterpriseId, p.id, body); },
     reversePlansObserve: (who: CorePrincipal, params: unknown, body: unknown) => service.transportPlans.reversePlans.observe(who, enterprise.parse(params).enterpriseId, body),
+    commissionsObserve: (who: CorePrincipal, params: unknown, body: unknown) => service.transportPlans.commissions.observe(who, enterprise.parse(params).enterpriseId, body),
     waybillsReverseTask: (who: CorePrincipal, params: unknown, query: unknown) => { const p = owned.parse(params); return service.waybills.reverseTask(who, p.enterpriseId, p.id, query); },
     handoversReverseReceiving: (who: CorePrincipal, params: unknown, query: unknown) => {
       const p = owned.parse(params), input = query && typeof query === "object" && !Array.isArray(query) ? { ...query } as Record<string, unknown> : query;
@@ -39,6 +42,11 @@ export function createExceptionExecutionHandlers(service: ExceptionExecutionServ
         if (typeof values[key] === "string" && /^\d+$/.test(values[key] as string)) values[key] = Number(values[key]);
       }
       return service.handovers.reverseReceiving(who, p.enterpriseId, p.id, input);
+    },
+    handoversReverseSending: (who: CorePrincipal, params: unknown, query: unknown) => {
+      const p = owned.parse(params), input = z.record(z.unknown()).parse(query ?? {});
+      for (const key of ["offset", "limit"]) if (typeof input[key] === "string" && /^\d+$/.test(input[key] as string)) input[key] = Number(input[key]);
+      return service.handovers.reverseSending(who, p.enterpriseId, p.id, input);
     },
     handoversReverseStationTask: (who: CorePrincipal, params: unknown, query: unknown) => { const p = owned.parse(params); return service.handovers.reverseStationTaskPreparation(who, p.enterpriseId, p.id, query); }
   };

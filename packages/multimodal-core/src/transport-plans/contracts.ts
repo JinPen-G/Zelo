@@ -97,6 +97,8 @@ export const ReleaseCargoHold = z.object({ operationId: Id, expectedRevision: Tr
 export const CommissionParty = z.object({ id: Id, revision: TransportRevision, legalName: title, registrationCode: z.string().nullable(), linkedEnterpriseId: Id.nullable() }).strict();
 export const CommissionSchema = z.object({ ...stamp, state: z.enum(["draft", "pending", "accepted", "rejected", "change_requested", "cancel_pending", "cancelled"]),
   projectScope: ProjectShareReference.optional(),
+  reverseExecution: ReverseExecutionReference.optional(),
+  reverseAcceptance: z.object({ operationId: Id, revision: TransportRevision }).strict().optional(),
   planId: Id, segmentId: Id, arrangement: z.enum(["self", "delegated"]), supplier: CommissionParty.nullable(), supplierEnterpriseId: Id.nullable(),
   version: TransportRevision, baseCommissionId: Id.nullable(), cargo: z.array(CargoLine).min(1).max(100), segment: PlanSegment,
   pricingLines: z.array(BillingCalculationLine).max(100), calculation: BillingCalculationSchema.nullable(),
@@ -106,6 +108,7 @@ export const CommissionSchema = z.object({ ...stamp, state: z.enum(["draft", "pe
   externalResponse: z.object({ signedBy: title, signedAt: At, evidence: TransportEvidence }).strict().nullable(), externalConnection: z.literal("not_connected") }).strict();
 export type Commission = z.infer<typeof CommissionSchema>;
 export const SaveCommission = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected, orderId: Id, planId: Id, segmentId: Id,
+  reverseExecution: ReverseExecutionReference.optional(),
   arrangement: z.enum(["self", "delegated"]), supplierPartyId: Id.nullable(), baseCommissionId: Id.nullable(),
   cargo: z.array(CargoLine).min(1).max(100), pricingLines: z.array(BillingCalculationLine).max(100),
   evidenceRequirements: TransportEvidence, responsibility: TransportEvidence, evidence: TransportEvidence }).strict();
@@ -114,6 +117,12 @@ export const RespondCommission = z.object({ operationId: Id, expectedRevision: T
   decision: z.enum(["accept", "reject", "request_change", "confirm_cancel", "reject_cancel"]), evidence: TransportEvidence,
   signedBy: title.optional(), signedAt: At.optional() }).strict();
 export const CancelCommission = ConfirmTransportPlan;
+export const ObserveCommission = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("save_commission"), command: SaveCommission }).strict(),
+  z.object({ action: z.literal("issue_commission"), id: Id, command: IssueCommission }).strict(),
+  z.object({ action: z.literal("respond_commission"), id: Id, external: z.boolean(), command: RespondCommission }).strict(),
+  z.object({ action: z.literal("cancel_commission"), id: Id, command: CancelCommission }).strict()
+]);
 export const TransportDocumentDraftSchema = z.object({ ...stamp, state: z.literal("draft"), planId: Id, planRevision: TransportRevision,
   issuerLegalName: title, proposedNumber: z.string().trim().max(80), receivedCargo: z.array(CargoLine).max(100),
   receiptMovementIds: z.array(Id).max(10000), evidence: TransportEvidence, signatureConnection: z.literal("not_connected") }).strict();

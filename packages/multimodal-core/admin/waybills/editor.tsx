@@ -92,7 +92,7 @@ function WaybillEditor() {
   const task = useQuery({ queryKey: [...queryKey, "waybill-edit-task", enterpriseId, taskId, reverse, direct, contractId, planId, segmentId],
     enabled: kind === "waybill" && (reverse ? Boolean(planId && segmentId) : direct ? Boolean(contractId && planId && segmentId) : Boolean(taskId && taskId !== "none")), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
       WaybillExecutionTaskSchema.parse(await request(reverse ? `/enterprises/${enterpriseId}/reverse-transport-tasks/${planId}` : direct ? `/enterprises/${enterpriseId}/transport-contract-tasks/${contractId}` : `/enterprises/${enterpriseId}/transport-tasks/${taskId}`,
-        { signal, ...(reverse ? { params: { segmentId } } : direct ? { params: { planId, segmentId } } : {}) })) });
+        { signal, ...(reverse ? { params: { segmentId, ...(taskId && taskId !== "none" ? { commissionId: taskId } : {}) } } : direct ? { params: { planId, segmentId } } : {}) })) });
   const unavailable = editing && (!original.data || Boolean(original.error) || original.isFetching) || kind === "waybill" && (!task.data || Boolean(task.error) || task.isFetching);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || editing && original.data?.value.state !== "draft") throw new Error("原对象不可编辑，请重新读取");

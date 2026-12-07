@@ -50,7 +50,7 @@ export class HandoversWorkflow {
       if (!this.dependencies.waybills) planConflict("原逆向运单依据参加者尚未接入");
       const scope = await this.dependencies.waybills.basis(context, waybill!, "read");
       if (!scope.reverse || scope.order.id !== order.id) planConflict("逆向交接缺少原已确认计划和实际接回依据");
-      return { order, waybill: waybill!, commission: null, segment: scope.segment, project: null, reverse: scope.reverse };
+      return { order, waybill: waybill!, commission: scope.commission, segment: scope.segment, project: null, reverse: scope.reverse };
     }
     if (order.projectScope || waybill!.projectExecution) {
       if (!this.dependencies.waybills) planConflict("原项目运单依据参加者尚未接入");
@@ -72,9 +72,9 @@ export class HandoversWorkflow {
     const order = await this.order(context, orderId);
     if (isReverseHandoverExecution(reference)) {
       const scope = await this.reverses().reverseExecution.scopeIn(context, enterpriseId, reference, current ? stage : "read"), target = await context.store.find(enterpriseId);
-      if (scope.order.id !== order.id || commissionId || scope.segment.from.id !== node.id || scope.segment.from.version !== node.version
+      if (scope.order.id !== order.id || commissionId !== (scope.commission?.id ?? null) || scope.segment.from.id !== node.id || scope.segment.from.version !== node.version
         || !target || target.tenantId !== order.tenantId) handoverDenied("逆向接收须沿同合同原确认计划、真实下段节点和责任企业");
-      return { receiverEnterpriseId: enterpriseId, receiverCommissionId: null, receiverPartyId: null, receiverLegalName: target!.legalName };
+      return { receiverEnterpriseId: enterpriseId, receiverCommissionId: commissionId, receiverPartyId: null, receiverLegalName: target!.legalName };
     }
     if (order.projectScope) {
       if (!reference || reference.projectId !== order.projectScope.projectId) handoverDenied("项目接收须给出同一项目的真实下段合同或委托依据");
@@ -123,7 +123,7 @@ export class HandoversWorkflow {
   async reverseTransfer(context: HandoversContext, waybill: Waybill, enterpriseId: string, commissionId: string | null, reference?: HandoverExecutionReference) {
     const source = await this.waybill(context, waybill.id);
     if (!source.reverse) { if (isReverseHandoverExecution(reference)) handoverDenied("正向运单没有逆向交接依据"); return undefined; }
-    if (!isReverseHandoverExecution(reference) || commissionId) handoverDenied("逆向中转须给出真实下段原计划引用，不能借用正向委托");
+    if (!isReverseHandoverExecution(reference) || commissionId !== (reference.commission?.id ?? null)) handoverDenied("逆向中转须给出真实下段原计划引用，不能借用正向委托");
     await this.receiver(context, source.order.id, source.segment.to, enterpriseId, commissionId, true, reference);
     const receiver = await this.reverses().reverseExecution.readIn(context, enterpriseId, reference);
     if (receiver.plan.id !== source.reverse.plan.id || receiver.plan.version !== source.reverse.plan.version

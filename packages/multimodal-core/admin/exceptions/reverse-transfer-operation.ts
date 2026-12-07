@@ -5,7 +5,7 @@ import { SaveStationStay, SaveStationTask } from "../../src/handovers/station-co
 import { ReverseExecutionReference } from "../../src/transport-plans/reverse-execution-contracts";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
 
-export type ReverseDraftScope = ({ kind: "stay" | "handover"; planId: string; flowId: string; waybillId: string }
+export type ReverseDraftScope = ({ kind: "stay" | "handover"; planId: string; flowId: string; waybillId: string; receiverCommissionId?: string }
   | { kind: "task"; stayId: string; process: "unload" | "load" }) & { enterpriseId: string; recordId?: string };
 const locators = {
   stay: SaveStationStay.pick({ operationId: true, id: true, expectedRevision: true, waybillId: true, receiverExecution: true }),
@@ -24,13 +24,13 @@ export function reverseDraftLocator(input: unknown, scope: ReverseDraftScope) {
   } else {
     if (!("receiverExecution" in command) || !("waybillId" in command)) throw new Error("原保存缺少逆向接收引用");
     const reference = ReverseExecutionReference.parse(command.receiverExecution);
-    if (command.waybillId !== scope.waybillId || reference.planId !== scope.planId || reference.flowId !== scope.flowId) throw new Error("原保存来源不属于本逆向段或上段运单");
+    if (command.waybillId !== scope.waybillId || reference.planId !== scope.planId || reference.flowId !== scope.flowId || (reference.commission?.id ?? null) !== (scope.receiverCommissionId ?? null)) throw new Error("原保存来源不属于本逆向段或上段运单");
   }
   return command;
 }
 export function useReverseDraftOperation(scope: ReverseDraftScope) {
   const original = useRef<ReturnType<typeof reverseDraftLocator> | undefined>(undefined);
-  const source = scope.kind === "task" ? `${scope.stayId}:${scope.process}` : `${scope.planId}:${scope.flowId}:${scope.waybillId}`;
+  const source = scope.kind === "task" ? `${scope.stayId}:${scope.process}` : `${scope.planId}:${scope.flowId}:${scope.waybillId}:${scope.receiverCommissionId ?? "direct"}`;
   return useMultimodalOriginalOperation({ module: `reverse-${scope.kind}:${source}`, receipt: input => {
     const receipt = HandoversReceiptSchema.parse(input), command = original.current, record = receipt.records[0];
     if (!command || receipt.action !== actions[scope.kind] || receipt.records.length !== 1 || record.kind !== scope.kind

@@ -1,12 +1,16 @@
 /** 一份双边委托保留双方相同版本；采购沿原计费，外部凭证代录不冒充平台内接受。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { add, compare, decimal } from "../billing/decimal";
-import { CancelCommission, IssueCommission, RespondCommission, SaveCommission, type Commission } from "./contracts";
-import { expectPlanRevision, PlansWorkflow } from "./context";
+import { CancelCommission, IssueCommission, ObserveCommission, PlansReceiptLookup, RespondCommission, SaveCommission, type Commission } from "./contracts";
+import { expectPlanRevision, plansOperationFingerprint, PlansWorkflow } from "./context";
 import type { PlansContext } from "./ports";
 import { assertCargoLines, planConflict, segmentCargo, sumQuantity } from "./rules";
 import { ProjectPlansWorkflow } from "./project-context";
 import { projectCommissionCapacityIn, projectCommissionPlanIn } from "./project-commission";
+import { reverseCommissionBasisIn, reverseCommissionCapacityIn } from "./reverse-commissions";
+import { confirmedReversePlanIn } from "./reverse-plan-basis";
+import { ReverseTransportPlans } from "./reverse-plans";
+import { MultimodalError } from "../contracts";
 
 export class PlansCommissions {
   constructor(readonly workflow: PlansWorkflow) {}
@@ -18,14 +22,21 @@ export class PlansCommissions {
     } else if (effective) await this.workflow.effective(context, enterpriseId, orderId);
     return order;
   }
+  private async original(context: PlansContext, value: Commission, current = false) {
+    if (!value.reverseExecution) return this.contract(context, value.enterpriseId, value.orderId, current);
+    const basis = await reverseCommissionBasisIn(context, value, current);
+    if (current) await new ReverseTransportPlans(this.workflow).assertRouteIn(context, basis.plan.source);
+    return basis.order;
+  }
   private async capacity(context: PlansContext, value: Commission) {
+    if (value.reverseExecution) { await reverseCommissionCapacityIn(context, value); return; }
     const order = await this.contract(context, value.enterpriseId, value.orderId);
     if (order.projectScope) return projectCommissionCapacityIn(new ProjectPlansWorkflow(this.workflow), context, order, value);
     if (value.projectScope) planConflict("历史合同委托不能伪带项目归属");
     const plan = await this.workflow.get(context, "plan", value.planId);
     if (plan.orderId !== value.orderId || plan.enterpriseId !== value.enterpriseId || plan.state !== "confirmed" || JSON.stringify(plan.segments.find(segment => segment.id === value.segmentId)) !== JSON.stringify(value.segment)) planConflict("委托须引用当前已确认计划和明确运输段");
     assertCargoLines(order, value.cargo); const limit = segmentCargo(plan, value.segmentId);
-    const others = (await context.store.transportPlans.records(value.orderId, "commission")).filter(candidate => candidate.id !== value.id && candidate.segmentId === value.segmentId && ["pending", "accepted", "cancel_pending"].includes(candidate.state));
+    const others = (await context.store.transportPlans.records(value.orderId, "commission")).filter(candidate => candidate.id !== value.id && !candidate.reverseExecution && candidate.segmentId === value.segmentId && ["pending", "accepted", "cancel_pending"].includes(candidate.state));
     for (const line of value.cargo) {
       const allowed = limit.find(candidate => candidate.lineId === line.lineId && candidate.unit === line.unit);
       const occupied = sumQuantity(others.flatMap(candidate => candidate.cargo).filter(candidate => candidate.lineId === line.lineId), candidate => candidate.quantity);
@@ -59,19 +70,27 @@ export class PlansCommissions {
   save(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = SaveCommission.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "plans:manage", "save_commission", command.id ?? command.planId, command, true, async context => {
-      const order = await this.contract(context, enterpriseId, command.orderId), project = order.projectScope
+      const reverse = command.reverseExecution ? await confirmedReversePlanIn(context, command.reverseExecution, true) : null;
+      if (reverse && (reverse.plan.enterpriseId !== enterpriseId || reverse.plan.orderId !== command.orderId || reverse.plan.id !== command.planId
+        || reverse.segment.id !== command.segmentId)) planConflict("逆向委托草稿必须引用本企业原合同及准确已确认批次");
+      const order = reverse ? await new ReverseTransportPlans(workflow).originalContractIn(context, reverse.plan.source)
+        : await this.contract(context, enterpriseId, command.orderId), project = !reverse && order.projectScope
         ? await projectCommissionPlanIn(new ProjectPlansWorkflow(workflow), context, order, command.planId, command.segmentId) : null;
-      const plan = project?.plan ?? await workflow.get(context, "plan", command.planId), segment = plan.segments.find(value => value.id === command.segmentId);
+      const plan = reverse?.plan ?? project?.plan ?? await workflow.get(context, "plan", command.planId), segment = plan.segments.find(value => value.id === command.segmentId);
       if (!segment || !project && (!("orderId" in plan) || plan.orderId !== command.orderId || plan.enterpriseId !== enterpriseId) || plan.state !== "confirmed") planConflict("委托草稿须引用当前确认的本合同运输段");
       const previous = command.id ? await workflow.get(context, "commission", command.id) : undefined; expectPlanRevision(previous, command.expectedRevision);
-      if (previous && (previous.enterpriseId !== enterpriseId || previous.orderId !== command.orderId || previous.state !== "draft" || previous.baseCommissionId !== command.baseCommissionId)) planConflict("只能修改同一原合同的委托草稿");
+      if (previous && (previous.enterpriseId !== enterpriseId || previous.orderId !== command.orderId || previous.state !== "draft" || previous.baseCommissionId !== command.baseCommissionId
+        || JSON.stringify(previous.reverseExecution) !== JSON.stringify(command.reverseExecution))) planConflict("只能修改同一原合同的委托草稿");
       const base = command.baseCommissionId ? await workflow.get(context, "commission", command.baseCommissionId) : undefined;
-      if (base && (base.enterpriseId !== enterpriseId || base.orderId !== command.orderId || !["rejected", "change_requested", "cancelled"].includes(base.state))) planConflict("已接受或执行委托须先完成双方变更处置，不能直接覆盖价格");
+      if (base && (base.enterpriseId !== enterpriseId || base.orderId !== command.orderId || !["rejected", "change_requested", "cancelled"].includes(base.state)
+        || Boolean(base.reverseExecution) !== Boolean(command.reverseExecution)
+        || base.reverseExecution && (base.reverseExecution.pickupId !== command.reverseExecution?.pickupId || base.reverseExecution.flowId !== command.reverseExecution.flowId))) planConflict("已接受或执行委托须先完成双方变更处置，不能直接覆盖价格");
       if (base && (await context.store.transportPlans.records(command.orderId, "commission")).some(value => value.baseCommissionId === base.id && value.id !== previous?.id)) planConflict("原委托已有后继版本");
       const supplier = command.supplierPartyId ? await context.store.directory.party(enterpriseId, command.supplierPartyId) : null;
       if (command.arrangement === "self" ? Boolean(supplier || command.supplierPartyId || command.pricingLines.length) : !supplier || !command.pricingLines.length) planConflict("自营段不设采购；外委须选择原合作承运方和采购价格明细");
       const calculation = command.arrangement === "delegated" ? await workflow.dependencies.billing.calculateIn(context.store, context.access, enterpriseId, { direction: "purchase", lines: command.pricingLines }) : null;
-      const value: Commission = { ...workflow.stamp(context, enterpriseId, command.orderId, previous), ...(project ? { projectScope: project.projectScope } : {}), state: "draft", planId: plan.id, segmentId: segment!.id,
+      const value: Commission = { ...workflow.stamp(context, enterpriseId, command.orderId, previous), ...(project ? { projectScope: project.projectScope } : {}),
+        ...(reverse ? { reverseExecution: command.reverseExecution } : {}), state: "draft", planId: plan.id, segmentId: segment!.id,
         arrangement: command.arrangement, supplier: supplier ? { id: supplier.id, revision: supplier.revision, legalName: supplier.legalName, registrationCode: supplier.registrationCode, linkedEnterpriseId: supplier.linkedEnterpriseId } : null,
         supplierEnterpriseId: supplier?.linkedEnterpriseId ?? null, version: previous?.version ?? (base?.version ?? 0) + 1, baseCommissionId: command.baseCommissionId,
         cargo: command.cargo, segment: segment!, pricingLines: command.pricingLines, calculation,
@@ -86,7 +105,7 @@ export class PlansCommissions {
     return workflow.change(principal, enterpriseId, "plans:confirm", "issue_commission", id, command, true, async context => {
       const previous = await workflow.get(context, "commission", id); expectPlanRevision(previous, command.expectedRevision);
       if (previous.enterpriseId !== enterpriseId || previous.state !== "draft") planConflict("只可发出本企业的委托草稿");
-      await this.contract(context, enterpriseId, previous.orderId, true); await this.capacity(context, previous); await this.parties(context, previous);
+      await this.original(context, previous, true); await this.capacity(context, previous); await this.parties(context, previous);
       const self = previous.arrangement === "self", now = workflow.clock().toISOString();
       const value: Commission = { ...previous, ...workflow.stamp(context, enterpriseId, previous.orderId, previous), state: self ? "accepted" : "pending", issuedAt: now,
         respondedBy: self ? context.access.userId : null, respondedAt: self ? now : null, responseEvidence: self ? command.evidence : null, responseMethod: self ? "self_arrangement" : null, evidence: command.evidence };
@@ -104,16 +123,61 @@ export class PlansCommissions {
       if (!external && (command.signedBy || command.signedAt)) planConflict("平台内双方办理以原认证身份和服务端时间记录，不接受代录签署字段");
       const cancel = ["confirm_cancel", "reject_cancel"].includes(command.decision);
       if (previous.state !== (cancel ? "cancel_pending" : "pending")) planConflict("委托已变化，不处于本次应答状态");
-      await this.contract(context, previous.enterpriseId, previous.orderId);
-      if (command.decision === "accept") { await this.contract(context, previous.enterpriseId, previous.orderId, true); await this.capacity(context, previous); await this.parties(context, previous); }
+      await this.original(context, previous);
+      if (previous.reverseExecution && external) planConflict("本逆向委托须由入驻受托企业沿原身份应答，不能代录接受");
+      if (command.decision === "accept") { await this.original(context, previous, true); await this.capacity(context, previous); await this.parties(context, previous); }
       if (command.decision === "confirm_cancel") await this.noExecution(context, previous);
       const states = { accept: "accepted", reject: "rejected", request_change: "change_requested", confirm_cancel: "cancelled", reject_cancel: "accepted" } as const;
-      const value: Commission = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous.orderId, previous), state: states[command.decision], respondedBy: context.access.userId,
-        respondedAt: workflow.clock().toISOString(), responseEvidence: command.evidence, responseMethod: external ? "external_evidence" : "platform",
+      const stamp = workflow.stamp(context, previous.enterpriseId, previous.orderId, previous);
+      const value: Commission = { ...previous, ...stamp,
+        ...(previous.reverseExecution && command.decision === "accept" ? { reverseAcceptance: { operationId: command.operationId, revision: previous.revision + 1 } } : {}),
+        state: states[command.decision], respondedBy: context.access.userId,
+        respondedAt: stamp.updatedAt, responseEvidence: command.evidence, responseMethod: external ? "external_evidence" : "platform",
         externalResponse: external ? { signedBy: command.signedBy!, signedAt: command.signedAt!, evidence: command.evidence } : null };
       await context.store.transportPlans.save({ kind: "commission", value }, previous.revision);
       const receipt = workflow.result(context, command.operationId, "respond_commission", enterpriseId, [{ kind: "commission", value }]);
       await workflow.event(context, receipt, "commission_responded", command.evidence, value.supplierEnterpriseId); return receipt;
+    });
+  }
+  /** 恢复只读原操作和准确历史，不重新占量、发消息或请求对方接受。 */
+  observe(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    const request = ObserveCommission.parse(input), { workflow } = this, { action, command } = request;
+    const permission = action === "save_commission" ? "plans:manage" : action === "respond_commission" && !request.external ? "commissions:respond" : "plans:confirm",
+      target = request.action === "save_commission" ? request.command.id ?? request.command.planId : request.id,
+      fingerprint = plansOperationFingerprint(principal, enterpriseId, permission, action, target, command);
+    return workflow.execution.run({ principal, permission: "plans:read", purpose: "original_receipt", write: false }, async (store, access) => {
+      const context = workflow.context(principal, { store, access }); await workflow.enterprise(context, enterpriseId, "plans:read");
+      const original = await store.transportPlans.operation(command.operationId);
+      if (original.status === "absent") return PlansReceiptLookup.parse({ status: "unavailable" });
+      if (original.status !== "recorded" || original.receipt.fingerprint !== fingerprint || original.receipt.actorId !== access.userId
+        || original.receipt.enterpriseId !== enterpriseId || original.receipt.tenantId !== access.tenantId || original.receipt.action !== action)
+        throw new MultimodalError("operation_conflict", "原委托操作与完整命令或当前办理人不符");
+      await workflow.assertReceipt(context, original.receipt);
+      const first = original.receipt.records[0], saved = first?.kind === "commission" ? await store.transportPlans.version("commission", first.id, first.revision) : undefined;
+      if (original.receipt.records.length !== 1 || !saved || saved.revision !== command.expectedRevision + 1 || saved.revision !== first.revision
+        || saved.tenantId !== access.tenantId || saved.orderId !== original.receipt.orderId || saved.updatedBy !== access.userId || saved.state !== first.state
+        || request.action !== "save_commission" && first.id !== request.id)
+        planConflict("原委托操作缺少准确历史结果");
+      if (request.action === "save_commission") {
+        const value = request.command;
+        if (saved.enterpriseId !== enterpriseId || saved.state !== "draft" || value.id && saved.id !== value.id
+          || saved.orderId !== value.orderId || saved.planId !== value.planId || saved.segmentId !== value.segmentId
+          || JSON.stringify(saved.reverseExecution) !== JSON.stringify(value.reverseExecution) || saved.baseCommissionId !== value.baseCommissionId
+          || saved.arrangement !== value.arrangement || (saved.supplier?.id ?? null) !== value.supplierPartyId
+          || JSON.stringify(saved.cargo) !== JSON.stringify(value.cargo) || JSON.stringify(saved.pricingLines) !== JSON.stringify(value.pricingLines)
+          || saved.evidenceRequirements !== value.evidenceRequirements || saved.responsibility !== value.responsibility || saved.evidence !== value.evidence)
+          planConflict("原委托草稿历史与准备命令不符");
+      } else if (request.action === "respond_commission") {
+        const states = { accept: "accepted", reject: "rejected", request_change: "change_requested", confirm_cancel: "cancelled", reject_cancel: "accepted" } as const;
+        if (saved.state !== states[request.command.decision] || saved.responseEvidence !== request.command.evidence
+          || saved.respondedBy !== access.userId || saved.responseMethod !== (request.external ? "external_evidence" : "platform")
+          || (request.external ? saved.enterpriseId : saved.supplierEnterpriseId) !== enterpriseId)
+          planConflict("原委托应答与准确接受、拒绝或取消历史不符");
+      } else if (saved.enterpriseId !== enterpriseId || saved.evidence !== command.evidence
+        || (request.action === "issue_commission" ? saved.state !== (saved.arrangement === "self" ? "accepted" : "pending") || !saved.issuedAt
+          : !["cancel_pending", "cancelled"].includes(saved.state))) planConflict("原委托发出或取消历史与命令不符");
+      const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = original.receipt;
+      return PlansReceiptLookup.parse({ status: "recorded", receipt });
     });
   }
   cancel(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
@@ -121,7 +185,7 @@ export class PlansCommissions {
     return workflow.change(principal, enterpriseId, "plans:confirm", "cancel_commission", id, command, false, async context => {
       const previous = await workflow.get(context, "commission", id); expectPlanRevision(previous, command.expectedRevision);
       if (previous.enterpriseId !== enterpriseId || !["draft", "pending", "accepted", "rejected", "change_requested"].includes(previous.state)) planConflict("原委托当前不能撤回或申请取消");
-      await this.contract(context, enterpriseId, previous.orderId);
+      await this.original(context, previous);
       if (previous.state === "accepted") await this.noExecution(context, previous);
       const value: Commission = { ...previous, ...workflow.stamp(context, enterpriseId, previous.orderId, previous),
         state: previous.state === "accepted" && previous.arrangement === "delegated" ? "cancel_pending" : "cancelled", evidence: command.evidence };

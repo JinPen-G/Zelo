@@ -174,6 +174,12 @@ function ReversePlanDetail() {
         { title: "操作", key: "action", render: (_, segment) => <Button disabled={!can("waybills:manage") || !can("waybills:read")} onClick={() => navigate("waybills-reverse-edit", {
           enterpriseId, kind: "waybill", recordId: "new", reversePlanId: value.id, segmentId: segment.id })}>准备逆向运单</Button> }
       ]} /></ListSection>}
+      {value?.state === "confirmed" && <ListSection title="原逆向批次委托"><Table rowKey="id" dataSource={value.flows} pagination={false} columns={[
+        { title: "批次", dataIndex: "title" }, { title: "运输段", key: "segment", render: (_, flow) => value.segments.find(segment => segment.id === flow.segmentId)?.title },
+        { title: "数量", key: "cargo", render: (_, flow) => flow.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
+        { title: "办理", key: "action", render: (_, flow) => <Button disabled={!can("plans:manage")} onClick={() => navigate("transport-reverse-commission-edit", {
+          enterpriseId, orderId: value.orderId, reversePlanId: value.id, flowId: flow.id, recordId: "new", mode: "new" })}>准备本批次委托</Button> }
+      ]} /></ListSection>}
       {value?.state === "confirmed" && value.flows.some(flow => flow.sources.length) && <ListSection title="原逆向中转接收"><Table rowKey="id" dataSource={value.flows.filter(flow => flow.sources.length)} pagination={false} columns={[
         { title: "接收运输段", key: "segment", render: (_, flow) => value.segments.find(segment => segment.id === flow.segmentId)?.title ?? "原运输段名称未提供" },
         { title: "原货物流", dataIndex: "id" }, { title: "原上段来源", key: "sources", render: (_, flow) => flow.sources.map(source => source.flowId).join("；") },

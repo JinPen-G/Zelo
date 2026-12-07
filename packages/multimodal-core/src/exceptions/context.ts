@@ -134,6 +134,15 @@ export class ExceptionsWorkflow {
       records: records.map(record => ({ kind: record.kind, id: record.value.id, revision: record.value.revision, state: record.value.state })) });
   }
   async assertReceipt(context: ExceptionsContext, receipt: ExceptionsReceipt) {
+    await this.assertReceiptFactsIn(context, receipt);
+    for (const reference of receipt.records) {
+      const current = await this.get(context, reference.kind, reference.id);
+      await this.assertReadIn(context, { kind: reference.kind, value: current } as ExceptionRecord, receipt.actorEnterpriseId ?? receipt.enterpriseId);
+    }
+  }
+  /** 原同事务参加者核已持有收据的历史事实；不返回业务材料或授读取权，公开恢复仍逐项走assertReceipt。 */
+  async assertReceiptFactsIn(context: ExceptionsContext, receipt: ExceptionsReceipt) {
+    this.context(context.principal, context);
     if (receipt.tenantId !== context.access.tenantId) exceptionDenied("原操作收据不属于本租户");
     const order = await this.order(context, receipt.orderId);
     if (order.enterpriseId !== receipt.enterpriseId || order.customerUserId !== receipt.requesterUserId) exceptionDenied("原收据与合同主体不符");
@@ -155,7 +164,7 @@ export class ExceptionsWorkflow {
         exceptionDenied("原委托取消父收据缺少准确申请与原操作结果");
     } else if (receipt.commissionCancellations) exceptionDenied("其他动作不能夹带原委托取消结果");
     for (const reference of receipt.records) {
-      const current = await this.get(context, reference.kind, reference.id), saved = await context.store.exceptions.version(reference.kind, reference.id, reference.revision);
+      const saved = await context.store.exceptions.version(reference.kind, reference.id, reference.revision);
       if (!saved || saved.state !== reference.state || saved.orderId !== order.id || saved.enterpriseId !== order.enterpriseId || saved.tenantId !== order.tenantId
         || saved.projectId !== order.projectScope?.projectId)
         exceptionDenied("原操作缺少相符的历史业务版本");
@@ -194,7 +203,6 @@ export class ExceptionsWorkflow {
           await assertChangeCommissionCancellationIn(context, order, saved, cancellation);
         }
       }
-      await this.assertReadIn(context, { kind: reference.kind, value: current } as ExceptionRecord, receipt.actorEnterpriseId ?? receipt.enterpriseId);
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, actorEnterpriseId: string | null, permission: ExceptionPermission | "orders:self",

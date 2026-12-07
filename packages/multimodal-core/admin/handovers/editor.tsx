@@ -56,9 +56,9 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   const waybill = useQuery({ queryKey: [...queryKey, "handover-source-waybill", enterpriseId, waybillId], enabled: kind === "handover" && Boolean(waybillId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const row = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/waybill/${Id.parse(waybillId)}`, { signal })); if (row.kind !== "waybill" || row.value.id !== waybillId) throw new Error("原运单不符"); return row.value;
   } });
-  const projectSending = kind === "handover" && Boolean(waybill.data?.projectExecution);
+  const projectSending = kind === "handover" && Boolean(waybill.data?.projectExecution || waybill.data?.reverseExecution);
   const destinations = useQuery({ queryKey: [...queryKey, "project-handover-preparation", enterpriseId, waybillId, destinationOffset], enabled: projectSending, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    readProjectSending(request, enterpriseId, waybillId!, destinationOffset, signal) });
+    readProjectSending(request, enterpriseId, waybillId!, destinationOffset, signal, Boolean(waybill.data?.reverseExecution)) });
   const station = useQuery({ queryKey: [...queryKey, "handover-source-station", enterpriseId, stationId], enabled: kind === "stay" && Boolean(stationId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const row = HandoverRecordSchema.parse(await request(recordPath(enterpriseId, "station", stationId!), { signal })); if (row.kind !== "station" || row.value.id !== stationId) throw new Error("原场站不符"); return row.value;
   } });
@@ -163,7 +163,9 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
           <Form.Item name="stationStayId" label="本运单已获确认的接收预留" rules={[{ required: true }]}><Select disabled={disabled || destinations.isFetching || Boolean(destinations.error)}
             options={destinationOptions} /></Form.Item>
           {previous?.kind === "handover" && <p>原预留 {previous.value.stationStayId}；保存前须明确选择当前同一预留版本。</p>}
-          {selectedDestination && <ProjectExecutionFacts reference={selectedDestination.receiverExecution} title="原接收合同执行" />}
+          {selectedDestination && ("kind" in selectedDestination.receiverExecution
+            ? <p>逆向接收 · 委托 {selectedDestination.receiverCommissionId ?? "责任企业自接"} · 计划版本 {selectedDestination.receiverExecution.planVersion}</p>
+            : <ProjectExecutionFacts reference={selectedDestination.receiverExecution} title="原接收合同执行" />)}
           <Button disabled={disabled || !destinationOffset} onClick={() => setDestinationOffset(destinationOffset - 20)}>上一页预留</Button>
           <Button disabled={disabled || destinationOffset + 20 >= (destinations.data?.total ?? 0)} onClick={() => setDestinationOffset(destinationOffset + 20)}>下一页预留</Button>
         </QueryState> : <>{textField(["receiverEnterpriseId"], "原接收企业", 36, disabled)}{textField(["receiverCommissionId"], "下一段已接受委托（整单企业自行接收可留空）", 36, disabled, false)}

@@ -52,6 +52,7 @@ export function waybillsPages(): CoreAdminContribution<ComponentType>["pages"] {
     { id: "waybills-detail", path: "/waybills/enterprises/:enterpriseId/:kind/:recordId", title: "运输执行办理", parent: "waybills", permissions: permit("waybills:read"), component: WaybillDetailPage },
     { id: "waybills-edit", path: "/waybills/enterprises/:enterpriseId/edit/:kind/:recordId/:commissionId", title: "准备运输资料", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
     { id: "waybills-project-edit", path: "/waybills/enterprises/:enterpriseId/project-contract/:orderId/:planId/:segmentId/edit", title: "准备本合同运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
+    { id: "waybills-reverse-commission-edit", path: "/waybills/enterprises/:enterpriseId/reverse-plan/:reversePlanId/:segmentId/commissions/:commissionId/edit", title: "准备逆向受托运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
     { id: "waybills-reverse-edit", path: "/waybills/enterprises/:enterpriseId/reverse-plan/:reversePlanId/:segmentId/edit", title: "准备逆向运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage }
   ];
 }
