@@ -57,7 +57,11 @@ export function NotificationEditorPage() {
   const [recipientOffset, setRecipientOffset] = useState(0);
   const enterpriseId = Form.useWatch("enterpriseId", form), source = Form.useWatch("sourceKey", form), categoryId = Form.useWatch("categoryId", form);
   const specificNotice = source === "manual" && Boolean(categoryId);
-  const query = useQuery({ queryKey: [...queryKey, "notification", id], enabled: Boolean(id), queryFn: async ({ signal }) => NotificationDraft.parse(await request(`/notifications/${id}`, { signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "notification", id], enabled: Boolean(id), queryFn: async ({ signal }) => {
+    const value = NotificationDraft.parse(await request(`/notifications/${id}`, { signal }));
+    if (value.id !== id) throw new Error("通知与当前编辑对象不一致");
+    return value;
+  } });
   const enterprises = useQuery({ queryKey: [...queryKey, "publishing-enterprises"], enabled: canReadEnterprises,
     queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset: 0, limit: 100 }, signal })) });
   const catalog = useQuery({ queryKey: [...queryKey, "notification-catalog", enterpriseId], enabled: Boolean(enterpriseId),
