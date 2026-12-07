@@ -22,6 +22,7 @@
 - 原operations读取应在企业旧收据解析前按`waybill_result`分派，调用`decodeWaybillReceipt(tenantId, operationId, row)`及`service.assertReceipt(context, receipt)`复权。`WaybillReceiptLookup`是本模块闭合合同；其他模块占用同一operationId返回`operation_conflict`。不开放此企业收据给普通客户。
 - 原MM20参加者实现`dependencies.events.appendIn(context, WaybillsEvent)`，支持`waybill_assigned/loaded/departed/arrived/cancelled`及record.kind=`waybill`。事件时间取已保存同revision对象的`updatedAt`，恢复读取`repository.version(kind,id,revision)`。整趟发到的一份收据可包含趟次及多个运单，须按事件record在原收据records中匹配，不假定事件必为第一对象。保留whole-order的enterpriseId与实际actor/operatorEnterpriseId，不能推造requesterUserId或另一套消息账。
 - `createWaybillExecutionFacts(context => 已装配的原store或undefined)`直接实现MM06的`executionFacts.planIn/commissionIn`；缺仓储返回`not_connected`。`createWaybillSafetyImpacts(store)`提供MM18的`transportImpacts`，除安全权限外还核当前`waybills:read`和企业范围；实体资源查询读取真实容量与趟次。节点作业影响仍须MM08来源，当前保持`not_connected`。
+- 逆向委托的[保管观察](commission-custody-facts.ts)同时读取本份原接受依据、双边交接、场站留位、项目位置、隔离和出库预留。尚无本方运单不表示尚未实收；待确认交接和未释放留位仍有承诺，实收或更正待确认仍有执行。已反向更正必须有同次反向移动、准确历史及唯一交接收据，并且没有剩余保管／占用。缺原`handovers.records/version/operation`保持`not_connected`，不按到期或撤回自动释放。
 
 [012-waybills.sql](../../migrations/012-waybills.sql)是原001～011之后的正式迁移来源，已接原迁移链，尚未执行。模块草稿不作为运行依据。迁移只为原操作账增加结果列，并增加运输对象／不可变版本两表；资源锁定复用`multimodal_transport_records`。原单身份按运输方式、类型、签发方、单号去重，内部趟次／运单号在实际承运企业内唯一。
 

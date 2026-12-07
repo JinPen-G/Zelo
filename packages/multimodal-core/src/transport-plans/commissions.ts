@@ -64,6 +64,8 @@ export class PlansCommissions {
   }
   private async noExecution(context: PlansContext, value: Commission) {
     if (!this.workflow.dependencies.executionFacts) planConflict("原运单执行观察尚未接入，不能推定委托未执行或释放占用");
+    // 与受托接收、场站预留及装载使用同一项目锁，避免观察空闲后另一方同时接收货物。
+    if (value.reverseExecution?.projectId) await context.store.orders.lockProject(value.reverseExecution.projectId);
     const facts = await this.workflow.dependencies.executionFacts!.commissionIn(context, value);
     if (facts.status !== "known" || facts.tenantId !== value.tenantId || facts.commissionId !== value.id || facts.hasExecution || facts.hasReservations) planConflict("委托执行或预留待核，须先办理原运单取消或异常处置");
   }

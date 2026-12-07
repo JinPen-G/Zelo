@@ -30,6 +30,8 @@
 
 `dependencies.executionFacts.planIn(context,plan)`须返回同租户／订单／计划的`known`或`not_connected`及实际已执行段ID；`commissionIn(context,commission)`须返回真实执行与预留事实。它们只参加原事务，不开启第二次执行。MM07未接入前，新增首版计划与首次委托可准备，但替换计划／取消已接受委托不能被恒假或恒真适配放行。
 
+逆向委托申请取消和对方确认取消均在[原服务](commissions.ts)取得与受托接收、场站预留、装载相同的项目锁，再调用[运单及保管观察](../waybills/commission-custody-facts.ts)。观察绑定本份委托的原接受修订、操作号、同次接回及确认计划；实际实收、保管和未释放承诺须先沿各原动作处置。原号恢复继续只读既成收据及准确历史，不重新取得锁或执行解除。
+
 [正式011](../../migrations/011-transport-plans.sql)是原计划、货物、委托的索引／版本表及`plans_result`来源，中心已登记，未执行。项目后继使用[正式027](../../migrations/027-project-plans.sql)，已登记未执行；模块旧schema不作为正式运行来源，不复制或覆盖历史迁移。
 
 ## 验证与后续

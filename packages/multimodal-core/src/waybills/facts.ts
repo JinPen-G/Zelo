@@ -7,8 +7,9 @@ import { planConflict } from "../transport-plans/rules";
 import type { WaybillPermission } from "./contracts";
 import type { WaybillsStore } from "./ports";
 import type { ProjectPlansDependencies } from "../transport-plans/project-ports";
+import { reverseCommissionCustodyIn, type CommissionCustodyRepository } from "./commission-custody-facts";
 
-export function createWaybillExecutionFacts(resolve: (context: PlansContext) => Pick<WaybillsStore, "waybills"> | undefined): NonNullable<PlansDependencies["executionFacts"]> {
+export function createWaybillExecutionFacts(resolve: (context: PlansContext) => (Pick<WaybillsStore, "waybills"> & { handovers?: CommissionCustodyRepository }) | undefined): NonNullable<PlansDependencies["executionFacts"]> {
   return {
     async planIn(context, plan) {
       if (context.access.tenantId !== plan.tenantId) planConflict("原计划执行观察范围不符");
@@ -34,7 +35,7 @@ export function createWaybillExecutionFacts(resolve: (context: PlansContext) => 
     },
     async commissionIn(context, commission) {
       if (context.access.tenantId !== commission.tenantId) planConflict("原委托执行观察范围不符");
-      const repository = resolve(context)?.waybills, basis = { tenantId: commission.tenantId, commissionId: commission.id };
+      const store = resolve(context), repository = store?.waybills, basis = { tenantId: commission.tenantId, commissionId: commission.id };
       if (!repository) return { ...basis, status: "not_connected", hasExecution: false, hasReservations: false };
       const bills = await repository.waybills({ commissionId: commission.id });
       if (bills.some(value => value.tenantId !== commission.tenantId || value.enterpriseId !== commission.enterpriseId || value.commissionId !== commission.id || value.orderId !== commission.orderId)) planConflict("运单观察与原委托不符");
@@ -42,8 +43,11 @@ export function createWaybillExecutionFacts(resolve: (context: PlansContext) => 
       const cargo = projectId ? await context.store.transportPlans.projects.records(projectId, "reservation")
         : await context.store.transportPlans.records(commission.orderId, "reservation");
       const capacities = (await Promise.all(bills.map(value => repository.capacities({ waybillId: value.id })))).flat();
-      return { ...basis, status: "known", hasExecution: bills.some(value => value.occurrences.length > 0),
-        hasReservations: capacities.some(value => value.state !== "released") || cargo.some(value => value.state === "reserved" && bills.some(bill => bill.id === value.waybillId)) };
+      const custody = commission.reverseExecution ? await reverseCommissionCustodyIn(context, commission, store?.handovers, cargo)
+        : { status: "known" as const, hasExecution: false, hasReservations: false };
+      if (custody.status !== "known") return { ...basis, ...custody };
+      return { ...basis, status: "known", hasExecution: bills.some(value => value.occurrences.length > 0) || custody.hasExecution,
+        hasReservations: custody.hasReservations || capacities.some(value => value.state !== "released") || cargo.some(value => value.state === "reserved" && bills.some(bill => bill.id === value.waybillId)) };
     }
   };
 }
