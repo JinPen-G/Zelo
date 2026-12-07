@@ -3,6 +3,7 @@ import { MultimodalError } from "./contracts";
 import type { CommunicationSources } from "./communications/ports";
 import type { MultimodalAccess, MultimodalRepository } from "./service";
 import type { RefundApplicationClosureReader } from "./settlements/refund-applications/closure";
+import { readStatementDisputeExposureIn } from "./settlements/statement-disputes/exposure";
 
 export function createSupportClosureSource(business: NonNullable<CommunicationSources["business"]>, refunds: Pick<RefundApplicationClosureReader, "observeIn">): NonNullable<CommunicationSources["closure"]> {
   return async (context, support) => {
@@ -15,6 +16,9 @@ export function createSupportClosureSource(business: NonNullable<CommunicationSo
     const store = context.store as MultimodalRepository, repository = store.settlements;
     const order = await store.orders.get("order", support.source.id);
     if (!order || order.enterpriseId !== support.enterpriseId || order.tenantId !== context.access.tenantId) return { complete: false, disputed: false, refundPending: false };
+    const enterprise = await store.find(support.enterpriseId);
+    if (!enterprise || enterprise.id !== support.enterpriseId || enterprise.tenantId !== context.access.tenantId)
+      return { complete: false, disputed: false, refundPending: false };
     const reference = { kind: support.source.kind === "service" ? "service" as const : "transport" as const, id: support.source.id };
     const charges = (await repository.businessCharges(support.enterpriseId, reference))
       .filter(charge => charge.direction === "receivable" && charge.counterpartyId === order.customerId);
@@ -23,6 +27,8 @@ export function createSupportClosureSource(business: NonNullable<CommunicationSo
       if (charge.tenantId !== context.access.tenantId || charge.enterpriseId !== support.enterpriseId || charge.business.kind !== reference.kind || charge.business.id !== reference.id)
         throw new Error("客服关闭的原费用归属不符");
       if ((await repository.statementsForCharge(support.enterpriseId, charge.id)).some(statement => statement.state === "disputed")) disputed = true;
+      const review = await readStatementDisputeExposureIn({ store, access: context.access, enterprise }, store.statementDisputes, charge);
+      if (review.resolutionPending) disputed = true;
     }
     const access = context.access as MultimodalAccess, principal = access.principal;
     if (!principal) return { complete: false, disputed, refundPending: true };

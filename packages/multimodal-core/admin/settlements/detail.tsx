@@ -8,6 +8,7 @@ import { BusinessReference, ChargeDetailSchema, CloseoutViewSchema, MovementDeta
 import { actionDestination, settlementForms, type SettlementFormKind } from "./form-definition";
 import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
+import { statementDisputeAction } from "./statement-disputes";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
@@ -48,6 +49,7 @@ export function SettlementDetailPage() {
     if (value.data.state === "draft") { action("save-refund"); action("submit-refund"); action("cancel-refund"); }
     if (["reserved", "unknown"].includes(value.data.state)) action("refund-result");
   } else if (value?.kind === "statements") {
+    actions.push({ ...statementDisputeAction(enterpriseId, recordId), disabled: blocked, slot: "tools" });
     if (value.data.state === "draft") { action("save-statement"); action("submit-statement"); }
     if (value.data.state === "pending") { action("confirm-statement"); action("dispute-statement"); }
     if (["pending", "disputed", "confirmed"].includes(value.data.state)) action("save-statement", "new");

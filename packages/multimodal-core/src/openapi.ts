@@ -36,6 +36,7 @@ import { profileOpenApiInput, profileOpenApiRefinements } from "./customer-profi
 import { handoversOpenApiSchema } from "./handovers/openapi";
 import { PreviewInvoiceImport } from "./invoices/external-import/contracts";
 import { RefundApplicationReceiptView } from "./settlements/refund-applications/contracts";
+import { DecideStatementLines, StatementDisputePublicReceipt } from "./settlements/statement-disputes/contracts";
 import { PrepaidReceipt } from "./settlements/prepaid-balances/contracts";
 
 /** 公共转换器不解释任意refine；这里只显式投影本Core已知约束，运行时仍使用原schema完整校验。 */
@@ -67,7 +68,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt), coreOpenApiSchema(RefundApplicationReceiptView), multimodalOpenApiSchema(PrepaidReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt), coreOpenApiSchema(RefundApplicationReceiptView), multimodalOpenApiSchema(PrepaidReceipt), multimodalOpenApiSchema(StatementDisputePublicReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
@@ -82,6 +83,8 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
     [BusinessScopes, { uniqueItems: true }], [DateOnly, { format: "date", description: "有效公历日期，格式YYYY-MM-DD" }]
   ]);
   const project = (value: z.ZodTypeAny): z.ZodTypeAny => {
+    // 本域指纹只含ASCII十六进制；文档用等价无flags模式，运行时保留原schema。
+    if (value === DecideStatementLines.shape.sourceFingerprint) return z.string().regex(/^[a-f0-9]{64}$/);
     const profile = profileOpenApiInput(value); if (profile) return profile;
     if (value === BillingCalculatedLine) return BillingCalculatedLine.options[0];
     if (refinements.has(value) && value instanceof z.ZodEffects) return project(value.innerType());

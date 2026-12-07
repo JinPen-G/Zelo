@@ -1,5 +1,11 @@
 # 票据接点
 
+## 客户申请的争议额度
+
+[客户原申请](customer.ts)的新建、改版与提交，以及[原草稿提交参加者](submissions.ts)的实际提交，在原客户／企业授权后、原申请保存前调用现有 `InvoiceSources.changes.beforeIn`。动作名与企业入口一致，中心组合[逐行争议门槛](../settlements/statement-disputes/invoice-changes.ts)即可复用同一无争议额度检查；不借客户身份执行企业审核或红冲观察。原收据分支先回读并复权，不再套用后来变动的额度，也不生成第二笔动作。
+
+该门槛不修改原税务依据、申请快照或原额度公式。新增蓝票仍受原金额／税额及在途占用校验，撤回、红冲和原unknown结果核对保留原语义。中心尚须装配逐行争议仓储与参加者，以及准确额度展示；未装配时不能仅凭本接点声明争议闭环完成。
+
 ## 原表单附件
 
 [登记及更正表单](../../admin/invoices/form.tsx)通过[嵌入字段](../../admin/invoices/attachments.tsx)复用公共`InvoiceAttachments`与`useOriginalAttachmentConnection`。[归属读取](../../admin/invoices/attachment-targets.ts)沿原申请及费用详情读取准确业务，核企业与原记录ID，并包括申请带入的费用；选择范围为原申请、各原业务和已存在账簿。读取失败不回退成企业级附件。登记将冻结proof转换成原`attachments`，仍交`RegisterExternalInvoice`及原登记服务核金额、费用和文件权威；保存时不再另行发起旧的企业级上传。

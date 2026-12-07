@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import type { Party } from "../directory-contracts";
 import { BusinessReference } from "../settlements/contracts";
-import { InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, type InvoiceBasis, type InvoiceResult, type InvoiceRequest } from "./contracts";
+import { DecideInvoiceRequest, InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, SaveInvoiceRequest, type InvoiceBasis, type InvoiceResult, type InvoiceRequest } from "./contracts";
 import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema,
   DecideCustomerInvoiceRequest, RecordCustomerInvoiceDownload, ReviseCustomerInvoiceRequest, SubmitCustomerInvoice } from "./customer-contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
@@ -175,21 +175,28 @@ export class InvoiceCustomerService {
     return this.change(principal, enterpriseId, customerId, `customer-invoice-revise:${id}`, parsed, true, async context => {
       const previous = (await this.request(context, id))!;
       for (const line of parsed.lines) await this.charge(context, line.chargeId);
-      return this.requests.saveIn(context, { ...parsed, id, colour: previous.colour });
+      const command = SaveInvoiceRequest.parse({ ...parsed, id, colour: previous.colour });
+      await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: "invoice-request-save", input: command });
+      return this.requests.saveIn(context, command);
     });
   }
   decideRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = DecideCustomerInvoiceRequest.parse(input);
     return this.change(principal, enterpriseId, customerId, `customer-invoice-${parsed.decision}:${id}`, parsed, true, async context => {
       await this.request(context, id);
-      return this.requests.decideIn(context, id, { ...parsed, externalReference: null });
+      const command = DecideInvoiceRequest.parse({ ...parsed, externalReference: null });
+      await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: `invoice-request-${command.decision}:${id}`, input: command });
+      return this.requests.decideIn(context, id, command);
     });
   }
   private createRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown, submit: boolean) {
     const parsed = SubmitCustomerInvoice.parse(input);
     return this.change(principal, enterpriseId, customerId, submit ? "customer-invoice-submit" : "customer-invoice-draft", parsed, true, async context => {
       for (const line of parsed.lines) await this.charge(context, line.chargeId);
-      const prepared = await this.requests.saveIn(context, { ...parsed, expectedRevision: 0, colour: "blue", lines: parsed.lines.map(line => ({ ...line, originalAllocationId: null })) });
+      const command = SaveInvoiceRequest.parse({ ...parsed, expectedRevision: 0, colour: "blue", lines: parsed.lines.map(line => ({ ...line, originalAllocationId: null })) });
+      // 客户直接参加原申请事务，也须经过与企业入口相同的争议额度门槛。
+      await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: "invoice-request-save", input: command });
+      const prepared = await this.requests.saveIn(context, command);
       if (!submit) return prepared;
       const value = InvoiceRequestSchema.parse({ ...prepared.value, ...this.runner.stamp(context, prepared.value), state: "submitted" });
       await context.store.invoices.saveRequest(value, prepared.value.revision); return { kind: "request", value };

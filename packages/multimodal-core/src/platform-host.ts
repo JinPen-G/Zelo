@@ -13,6 +13,7 @@ import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contrac
 import { merchantVerificationAuditProjection } from "./integrations/merchant-verification/mysql";
 import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
 import { refundApplicationAuditProjection } from "./settlements/refund-applications/receipts";
+import { statementDisputeAuditProjection } from "./settlements/statement-disputes/operations";
 import type { PrepaidFinalBasisHost } from "./settlements/prepaid-balances/services";
 export type { PrepaidFinalBasisHost } from "./settlements/prepaid-balances/services";
 import { isCoreVersionSupported, type CoreManifest, type CoreScopeRequest } from "@rental-os/core-contracts";
@@ -28,7 +29,7 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
-import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, type MultimodalAccess } from "./service";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
@@ -259,6 +260,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (isOperationsCaseReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
         userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...operationsCaseDraftAuditProjection(receipt) });
       if (isSupportDraftOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, supportReplyDraftAuditProjection(receipt));
+      if (isStatementDisputeOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
+        tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
+        ...statementDisputeAuditProjection(receipt) });
       if (isKnowledgeBindingOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, knowledgeBindingAuditProjection(receipt));
       if (isSmsOperationReceipt(receipt)) {
         // prepare含多个独立投递版本；逐条审计原ID和真实修订，不给事件批次编造一个修订号。

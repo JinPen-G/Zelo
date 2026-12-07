@@ -1,5 +1,6 @@
 /** 本人财务页面与动作适配：金额及可退额来自原服务，准备不核销、不确认到账，不执行退款。 */
 import { z } from "zod";
+import { STATEMENT_DISPUTE_CLIENT_ROUTE } from "./statement-disputes/client";
 import { ClientError, type ClientAction, type ClientItem, type ClientOperationReference, type ClientOperationResult, type ClientPageRequest, type ClientRoute } from "@rental-os/platform-client-contracts";
 import { BusinessReference } from "./contracts";
 import { createPaymentOrdersClientPort, PAYMENT_CLIENT_ROUTES, paymentStateLabel } from "./payment-orders/client";
@@ -53,7 +54,8 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
     sameFinanceScope(value, target); if (value.id !== id) throw new ClientError("unavailable");
     return { title: "核对账单", description: `${value.sellerName} → ${value.buyerName}；账单金额 ${money(value.amount)}`,
       actionBasis: JSON.stringify({ ...target, recordId: id, revision: value.revision }), emptyText: "账单暂无费用。",
-      items: [{ id: "state", title: "当前状态", detail: state[value.state] ?? value.state },
+      items: [{ id: "line-review", title: "逐行认可与异议", destination: { routeId: STATEMENT_DISPUTE_CLIENT_ROUTE, params: { ...target, id } } },
+        { id: "state", title: "当前状态", detail: state[value.state] ?? value.state },
         { id: "source", title: "账单资料", detail: financeSourceLabel(value) },
         { id: "owner", title: "企业确认", detail: value.ownerConfirmation ? `${value.ownerConfirmation.name} · ${value.ownerConfirmation.at}` : "尚未确认" },
         { id: "customer", title: "本方确认", detail: value.customerConfirmation ? `${value.customerConfirmation.name} · ${value.customerConfirmation.at}` : "尚未确认" },

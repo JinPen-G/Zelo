@@ -88,6 +88,12 @@ export class InvoiceDraftSubmissionService {
       requestId: value.id, revision: value.revision, state: value.state, sourceUpdatedAt: value.updatedAt, amounts: value.amounts, draftHash: command.draftHash,
       receiptReference: `multimodal:operation:${command.operationId}`, financialExecution: false });
   }
+  private async beforeSubmit(context: InvoiceContext, command: SubmitExistingInvoiceDraft) {
+    await this.runner.sources.changes?.beforeIn?.(context, {
+      permission: command.customerId === null ? "invoices:prepare" : "invoices:self", action: `invoice-request-submit:${command.requestId}`,
+      input: { operationId: command.operationId, expectedRevision: command.expectedRevision, decision: "submit", externalReference: null, evidence: command.evidence }
+    });
+  }
   async prepareIn(principal: CorePrincipal, store: InvoiceStore, access: InvoiceAccess, input: unknown) {
     const command = SubmitExistingInvoiceDraft.parse(input), context = await this.context(principal, store, access, command, true), value = await this.current(context, command);
     this.expected(value, command); await this.revalidate(context, value);
@@ -145,6 +151,8 @@ export class InvoiceDraftSubmissionService {
     }
     if (!["active", "suspended"].includes(context.enterprise.state)) conflict("企业尚未开通申请办理");
     const value = await this.current(context, command); this.expected(value, command); await this.revalidate(context, value);
+    // 原号回读已在上方返回；只有本次新提交重核当前逐行争议，不改旧收据。
+    await this.beforeSubmit(context, command);
     const submitted = InvoiceRequestSchema.parse({ ...value, ...this.runner.stamp(context, value), state: "submitted", resultEvidence: command.evidence });
     await store.invoices.saveRequest(submitted, value.revision);
     await store.saveReceipt({ ...InvoiceReceiptSchema.parse({ operationId: command.operationId, enterprise: context.enterprise, invoice: { kind: "request", value: submitted } }), actorId: access.userId, fingerprint });

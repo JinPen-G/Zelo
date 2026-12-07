@@ -47,6 +47,9 @@
       "client-prepaid-balances": [
         "dist/settlements/prepaid-balances/client.d.ts"
       ],
+      "client-statement-disputes": [
+        "dist/settlements/statement-disputes/client.d.ts"
+      ],
       "client-benefits": [
         "dist/benefits/client.d.ts"
       ],
@@ -147,6 +150,10 @@
     "./client-prepaid-balances": {
       "types": "./dist/settlements/prepaid-balances/client.d.ts",
       "default": "./dist/settlements/prepaid-balances/client.js"
+    },
+    "./client-statement-disputes": {
+      "types": "./dist/settlements/statement-disputes/client.d.ts",
+      "default": "./dist/settlements/statement-disputes/client.js"
     },
     "./client-benefits": {
       "types": "./dist/benefits/client.d.ts",

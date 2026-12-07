@@ -77,9 +77,20 @@ export async function prepaidRefundSourceIn<Native extends object>(context: Prep
   const assessment = await assessPrepaidIn(context, joined, options, selection, sourceId);
   if (assessment.maximumAmount === null || assessment.status === "incomplete"
     || assessment.reasons.some(reason => reason !== "该原预付款没有尚可处置的正向余款")) return;
-  const succeeded = (await context.store.settlements.refundsBySource(context.enterprise.id, sourceId))
-    .filter(value => value.movementId === movementId && value.state === "succeeded");
-  for (const refund of succeeded) await assertRefundAuthority(context, options, selection, refund);
+  const refunds = (await context.store.settlements.refundsBySource(context.enterprise.id, sourceId)).filter(value => value.movementId === movementId);
+  for (const refund of refunds) {
+    await assertRefundAuthority(context, options, selection, refund);
+    if (refund.changeSourceId !== sourceId) return prepaidDenied();
+    // 通用草稿修订入口可以换账户；正式占额时须再次核原账户，不能只信余款准备时的检查。
+    if (["draft", "reserved", "unknown", "succeeded"].includes(refund.state) && refund.accountId !== movement.accountId)
+      prepaidConflict("余款退款账户已偏离原收款账户，须在原草稿更正后再办理");
+  }
+  const account = await context.store.directory.account(context.enterprise.id, movement.accountId);
+  if (!account || account.id !== movement.accountId || account.partyId !== null || account.state !== "verified" || account.currency !== "CNY"
+    || movement.accountSnapshot.id !== movement.accountId || account.accountName !== movement.accountSnapshot.accountName
+    || account.accountNumber !== movement.accountSnapshot.accountNumber || account.bankName !== movement.accountSnapshot.bankName)
+    prepaidConflict("原收款账户身份已变化，须核实原支付路径后办理余款退还");
+  const succeeded = refunds.filter(value => value.state === "succeeded");
   const maximum = moneyCents(assessment.maximumAmount) + succeeded.reduce((sum, value) => sum + moneyCents(value.amount), 0n);
   await assertPrepaidActor(context, options.runner); await assertPrepaidBusiness(context, options.runner, selection.customerId, selection.business);
   return { tenantId: context.access.tenantId, enterpriseId: context.enterprise.id, movementId, sourceId,

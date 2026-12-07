@@ -78,6 +78,8 @@ import { containerCommunicationEvent, createContainerCommunicationSource } from 
 import { MultimodalSettlementService } from "./settlements/service";
 import type { SettlementPermission } from "./settlements/contracts";
 import type { SettlementRepository } from "./settlements/ports";
+import type { StatementDisputeRepository } from "./settlements/statement-disputes/ports";
+import type { StoredStatementDisputeReceipt } from "./settlements/statement-disputes/contracts";
 import type { RefundApplicationRepository, StoredRefundApplicationReceipt } from "./settlements/refund-applications/ports";
 import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
 import type { PrepaidRepository, StoredPrepaidReceipt } from "./settlements/prepaid-balances/ports";
@@ -152,7 +154,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt;
+export function isStatementDisputeOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredStatementDisputeReceipt {
+  return "record" in receipt && "basis" in receipt.record && "lastOperationId" in receipt.record;
+}
 export function isKnowledgeBindingOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredBindingReceipt {
   return "domain" in receipt && receipt.domain === "knowledge_binding";
 }
@@ -199,6 +204,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   settlements: SettlementRepository;
   refundApplications: RefundApplicationRepository;
   prepaidBalances: PrepaidRepository;
+  statementDisputes: StatementDisputeRepository;
   invoices: InvoiceRepository;
   invoiceRedTasks: InvoiceRedTaskRepository;
   reporting: ReportingRepository;
@@ -273,6 +279,7 @@ export class MultimodalService {
   readonly settlements: MultimodalSettlementService;
   readonly refundApplications: MultimodalSubdomainServices["refundApplications"];
   readonly prepaidBalances: MultimodalSubdomainServices["prepaidBalances"];
+  readonly statementDisputes: MultimodalSubdomainServices["statementDisputes"];
   readonly invoices: MultimodalInvoiceService;
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
@@ -322,10 +329,13 @@ export class MultimodalService {
     this.carrierManagement = subdomains.carrierManagement;
     this.refundApplications = subdomains.refundApplications;
     this.prepaidBalances = subdomains.prepaidBalances;
+    this.statementDisputes = subdomains.statementDisputes;
     financeSources.settlements.prepaid = subdomains.prepaidBalanceParticipants.sources;
     financeSources.settlements.refund = subdomains.prepaidBalanceParticipants.refund;
     this.invoiceRedCorrectionTasks = subdomains.invoiceRedCorrectionTasks;
-    financeSources.invoices.changes = subdomains.invoiceRedCorrectionParticipants.invoiceChanges;
+    financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
+    if (financeSources.settlements.closeout)
+      financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(financeSources.settlements.closeout);
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
@@ -456,6 +466,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isStatementDisputeOperationReceipt(previous)) return { status: "recorded", receipt: await this.statementDisputes.receiptIn(principal, store, access, previous) } as const;
       if (isKnowledgeBindingOperationReceipt(previous)) return { status: "recorded", receipt: await this.knowledgeBindingParticipants.receiptIn(principal, store, access, previous) } as const;
       if (isRefundApplicationOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundApplications.receiptIn(principal, store, access, previous) } as const;
       if (isPrepaidOperationReceipt(previous)) return { status: "recorded", receipt: await this.prepaidBalances.receiptIn(principal, store, access, previous) } as const;

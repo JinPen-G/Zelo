@@ -16,6 +16,8 @@
 
 退余款沿 [原money.saveRefundIn](../money.ts) 保存原退款草稿，执行占额、unknown核对和成功的一次反向流水仍走原退款链。退款成功后原来源总额上界保持可证明的历史总额，供原used逻辑防重复使用。本模块不因草稿已保存而显示已退还，也不把本笔余款处置当作全部合同义务、红冲或争议已结清。
 
+原退款正式占额读取 `refundSourceIn` 时，重新核该来源下原款项的草稿、在途及成功退款仍使用原收款账户，并核当前账户的银行、户名、账号与原款项快照一致。通用退款草稿改换账户或目录同ID改换账号都不能沿旧余款依据批准；已确认失败或已取消的历史尝试不占额，原准备收据仍按历史返回。此核对只证明本方账户未换，原 `MoneyMovement`／`Refund` 尚无付款方原账号、原支付交易及实际退还收款账号的结构化映射，不能据此宣称外部执行已证实原路退还；该权威须由原银行／已配置支付来源供给，不能拿自由文本依据代替。
+
 ## 同 Native 和原操作
 
 [PrepaidOptions](ports.ts) 由中心供给原execution、settlement runner、money、nativeIn、repositoriesIn、finalBasisIn、assertWriteIn和assertConsumerIn。repositoriesIn必须返回同一Native、tenant、原store对象、本模块仓储及原退款申请仓储的closureCandidates／get窄口。根Prisma、新事务、复制store或把只读事务升级为资金写入均不允许。assertWriteIn须持有原执行器核准的准确操作和原写锁。
