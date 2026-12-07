@@ -88,6 +88,9 @@
       ],
       "event-work-items": [
         "dist/communications/work-items/contracts.d.ts"
+      ],
+      "knowledge-references": [
+        "dist/knowledge-bindings/reference-types.d.ts"
       ]
     }
   },
@@ -198,6 +201,10 @@
     "./event-work-items": {
       "types": "./dist/communications/work-items/contracts.d.ts",
       "default": "./dist/communications/work-items/contracts.js"
+    },
+    "./knowledge-references": {
+      "types": "./dist/knowledge-bindings/reference-types.d.ts",
+      "default": "./dist/knowledge-bindings/reference-types.js"
     }
   },
   "scripts": {

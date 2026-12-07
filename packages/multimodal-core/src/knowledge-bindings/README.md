@@ -13,6 +13,7 @@
 - [服务工厂](services.ts) 从原 `MultimodalExecution`、原适配器的 `bindIn` 和必需的原 `clock` 创建一份服务，并提供同Native `receiptIn`。[根装配](assembly.ts)在原portal建立后组合[宿主适配](host.ts)和根原操作账；普通入口、薄模块和统一原号恢复共用同一服务，不再次进入执行器。
 - [原号参加者](operations.ts) 提供 `createKnowledgeBindingOperations`、`decodeIndependentKnowledgeBindingReceipt`及脱敏审计投影，消费[唯一操作索引](../operation-index.ts)，在同一Native保存独立收据及原审计，不再INSERT旧multimodal_operations。[存储包装](storage.ts)保留根同Native的企业／审计及只读围栏，公共NULL不伪造企业或填旧域结果，迁移和数据版本准入由根处理。
 - [知识端口](ports.ts)提供原文档／ACL及来源证明引用；T01须经正式AI入口消费绑定，实际检索、片段与ACL仍由原C06执行。Task／工具消费者尚未在本阶段登记，来源选择须在检索前后复核，返回正文沿原`untrusted_data`契约。
+- [引用合同](reference-contracts.ts)是T01原知识请求、来源、结果及人工接续schema的唯一声明；原AI合同转出复用。浏览器通过`import type { KnowledgeSearchOutput, KnowledgeDocumentSource } from "@rental-os/multimodal-core/knowledge-references"`消费[纯类型出口](reference-types.ts)，不加载服务、原收据或C06。选择及原来源查看仍须宿主按当前身份、请求寿命和原ACL复权，类型可用不代表知识已经接通。
 
 ## 宿主接线
 
