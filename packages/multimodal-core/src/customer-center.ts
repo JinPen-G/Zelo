@@ -36,7 +36,7 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   const messages = method === "get" ? ["inbox", `inbox/${id}`, `inbox/${id}/work-items`, "subscriptions", "support", `support/${id}`, "support-subjects", "support-subject", `(?:inbox|subscription|support)-operations/${id}`, "report-subscriptions", "report-subscription-catalog", `report-subscriptions/${id}`, "report-subscription-controls", `report-subscription-controls/${id}`, `report-subscriptions/${id}/deliveries`, "news-subscription", "news-subscription-control", `publishing-operations/${id}`]
     : ["inbox/state", "subscriptions", "support", `support/${id}/responses`, "report-subscription-drafts", `report-subscriptions/${id}/actions`, "news-subscription"];
   if (messages.some(suffix => new RegExp(`^/my/messages/${suffix}$`, "u").test(path))) return true;
-  const portal = method === "get" ? ["content", `content/${id}`, `content/${id}/comments`, `content/${id}/versions/[1-9][0-9]*/target`, "categories", "preferences", `records/(?:comment|report|cooperation)(?:/${id})?`, `cooperation/${id}/progress`, `operations/${id}`]
+  const portal = method === "get" ? ["content", `content/${id}`, `content/${id}/comments`, `content/${id}/versions/(?:0|[1-9][0-9]*)/target`, "categories", "preferences", `records/(?:comment|report|cooperation)(?:/${id})?`, `cooperation/${id}/progress`, `operations/${id}`]
     : ["preferences", "reads", "comments", `comments/${id}/withdraw`, "reports", "cooperation", `cooperation/${id}`];
   if (portal.some(suffix => new RegExp(`^/my/portal/${suffix}$`, "u").test(path))) return true;
   const reads = ["finance", `finance/statements/${id}(?:/export)?`, `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
