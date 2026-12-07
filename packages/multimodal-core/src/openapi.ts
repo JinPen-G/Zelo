@@ -87,7 +87,8 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   ]);
   const project = (value: z.ZodTypeAny): z.ZodTypeAny => {
     // 仅移除原HTTP数字字符串归一；公开版本仍沿同一个非负安全整数合同。
-    if (value === MULTIMODAL_PORTAL_PUBLIC_HTTP.target.params.shape.revision) return PortalRevision;
+    if (value === MULTIMODAL_PORTAL_PUBLIC_HTTP.target.params.shape.revision
+      || value === MULTIMODAL_HTTP.portalClientMedia.params.shape.revision) return PortalRevision;
     // 本域指纹只含ASCII十六进制；文档用等价无flags模式，运行时保留原schema。
     if (value === DecideStatementLines.shape.sourceFingerprint) return z.string().regex(/^[a-f0-9]{64}$/);
     const profile = profileOpenApiInput(value); if (profile) return profile;

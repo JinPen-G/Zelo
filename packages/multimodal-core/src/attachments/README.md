@@ -47,6 +47,8 @@
 
 门户文件必须每次请求重核当前发布/受众/完整 proof，经公共受控读取与成功审计后释放字节，响应 private/no-store，不重定向对象地址，也不复用旧请求事务。通用 downloadUrl 无法保证撤回后立即失效，所以 portal_content 的通用下载拒绝。[媒体装配](media.ts) 已为当前 client 登记 `PortalAttachmentDelivery.referenceIn`，沿[媒体 HTTP](media-http.ts)和原 Nest/Guard 读取当前发布版本的准确媒体。公共 `FileContentReader` 核对冻结摘要，在读取前后及成功审计后独立复权；匿名主体尚未装配，仍保持 unavailable。
 
+媒体路径的 `revision` 复用原 `PortalReference` 非负版本合同，零版本仍定位原内容；HTTP 仅转换数字串，不把空值或布尔值转成零。版本通过校验不代表可读，原传输仍核准确当前发布版本、客户受众和文件证明。
+
 票据实际下载完成收据尚无真实生产者。`file.download-url.issue` 只证明签发，不证明完成交付；InvoiceSources.downloadReceipt 继续缺省，不能以客户端声明、HEAD 或签发时间补造完成事实。
 
 正式宿主HTTP、商户草稿/详情、门户稿件媒体字段、公共浏览器上传及当前 client 媒体字节入口已装配；账票/结单页面、客户字段槽、匿名媒体和实际下载完成仍须逐链接入。当前媒体实现的源码检查与内存冒烟不代替真实 HTTP、对象存储和浏览器验收。
