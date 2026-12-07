@@ -56,6 +56,15 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
     financeContextIn: (store, access, write) => domainContext(store as MultimodalRepository, access as MultimodalAccess, write),
     portalContextIn: (context, use) => ({ ...domainContext(context.store as MultimodalRepository, context.access as MultimodalAccess, true), principal: context.principal, use }),
     portalReadContextIn: read => ({ read, native: multimodalNative(read.store as MultimodalRepository) }),
+    delivery: {
+      nativeIn: original => multimodalNative(original.store as MultimodalRepository),
+      contextIn: (original, write) => {
+        // 两份领域窄视图保持原对象引用；主身份、权限和Native只能来自宿主原请求。
+        const store = original.store as MultimodalRepository, access = original.access as MultimodalAccess;
+        return { attachment: { ...domainContext(store, access, write), principal: original.principal },
+          delivery: { store, access, principal: original.principal } };
+      }
+    },
     application: authorities => new FileStorageApplication<AttachmentOwner, FileNative>({
       store: host.store, transaction: work => contexts.withActor(undefined, true, context => work(transaction(context.native))),
       runtimeConfig: host.runtimeConfig, assertEnabled: host.assertEnabled, recordAudit: host.recordAudit,

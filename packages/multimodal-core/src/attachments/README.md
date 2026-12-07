@@ -14,6 +14,7 @@
 | 结单 | 原 SettlementContextRunner 与订单/服务读权；文件绑定准确业务，非上传人须有原结单逐文件引用。客户结单文件尚无完整生产者，保持拒绝。 | SettlementSources.attachment |
 | 门户内容 | 编辑、审核、发布分别使用原管理、审核、发布权限；核当前稿件状态及准确 media。公开读取沿当前发布版本、分类、企业、有效期和受众。 | PortalSources.files |
 | 合作材料 | 机会上传仅本人；已有申请按原申请人/办理权与逐材料引用释放。补件可以保留该申请已经引用的机会材料，不因同一机会扩大范围。 | 合作提交、补件、协议、任务 |
+| 纸签回单 | 原deliveryId及真实录入企业复合绑定；上传/完成须原签收管理范围，原会话只由上传人观察。其他企业成员、当前客户或真实上游只读取本批明确receiptFileId，核验读取持有原active版本。 | [delivery.ts](delivery.ts) → 原 ExceptionsDependencies.deliveryDocuments |
 
 ## 同事务装配
 
@@ -30,7 +31,7 @@
 
 ## 普通办理
 
-38 个固定 POST 入口按商户、票据、结单、门户及两类客户受众分别登记原业务读权限，再逐对象复权。新上传同时检查当前办理权限，客户票据只有 list/inspect/download，不开放上传。
+原商户、票据、结单和门户的38个固定POST入口保持原受众和业务读权限，再逐对象复权。纸签回单另由[独立HTTP](delivery-http.ts)、[Nest](delivery-nest.ts)及[子域贡献](delivery-module.ts)登记10项入口：operator七项、client三项；客户只有list/inspect/download，不开放上传、完成或恢复。新上传仍检查当前原办理权限。
 
 | 方法 | 语义 |
 | --- | --- |
@@ -56,3 +57,13 @@
 正式宿主HTTP、商户草稿/详情、门户稿件媒体字段、公共浏览器上传及当前 client 媒体字节入口已装配；账票/结单页面、客户字段槽、匿名媒体和实际下载完成仍须逐链接入。当前媒体实现的源码检查与内存冒烟不代替真实 HTTP、对象存储和浏览器验收。
 
 必要源码检查复用 `scripts/check-selected-prisma-types.cjs`，入口为原 platform-host、nest、两个实际宿主和标准包；短 stdin 冒烟核同 Native 版本持有、准确对象、原号观察、客户受众及审核/发布权限。源码、类型和内存冒烟不代替真实 SQL 锁、HTTP、存储或实页验收。
+
+## 纸签回单参加者
+
+[createDeliveryAttachmentParticipants](delivery.ts)沿原公共文件应用登记delivery_receipt，只允许JPEG/PNG/PDF；target为scene、原delivery.id及recordedEnterpriseId，businessId为recordedEnterpriseId/deliveryId，不把合同销售企业当作实际录入企业。宿主提供原ExceptionsWorkflow、nativeIn和contextIn，后者返回保留同一store/access/principal的附件与签收窄视图。不能由客户端、整个企业或不同人员代拼权限；根装配及普通HTTP/UI另由宿主和运输域接入。
+
+普通上传/完成沿原待签批次或本人争议代录与exceptions:manage，观察原会话保留原上传人。已引用原件的读取按原签收读权、实际企业成员、当前客户或本批真实上游委托复权；同事不能凭企业读权读取未被该批引用的他人文件，客户不能上传企业代录原件。资料读取不替代异体核验。
+
+deliveryDocuments.readIn只取proxy的明确receiptFileId，不从signatureEvidence推断文件。新代录须原录入人且只能引用本人上传或本批已有原件；既存代录须与当前原批次相符。读取通过inspectAttachmentIn核active文件、当前ACL和准确复合绑定，并调用公共holdActiveFileVersionIn持有至原Native提交；返回原id/name/mime/size/version/SHA256，不签发URL或更改签收状态。旧记录缺引用返回unavailable，已核原件还须与原verification.document完全相符。
+
+场景工厂的delivery依赖未提供时，不登记该场景或补成功来源。[正式附件宿主](../attachment-platform.ts)已接原ExceptionsWorkflow、nativeIn/contextIn和原公共文件hold；根服务保留同一deliveryDocuments实例。运输域的新代理明确保存receiptFileId，旧历史可缺；未保存的新代理按本次readIn参数核文件，不以旧delivery.proxy的引用代替。普通录入/核验UI、官网原件入口及资产/清单由原作者接线；源码接点已存在，实际HTTP、文件存储、页面与SQL锁仍未验。

@@ -48,7 +48,8 @@ export const DeliveryProxyDocumentStatus = z.object({ tenantId: PlatformId, orde
   status: z.enum(["not_connected", "unavailable", "available"]), proof: DeliveryReceiptFileProof.nullable(), evidence: Evidence }).strict();
 export type DeliveryProxyDocumentStatus = z.infer<typeof DeliveryProxyDocumentStatus>;
 export const DeliveryProxySchema = z.object({ recordedOperationId: Id, recordedBy: PlatformId, recordedEnterpriseId: Id, recordedAt: At,
-  signedBy: title, signedAt: At, node: TransportReference, signatureEvidence: Evidence, identityEvidence: Evidence, authorityEvidence: Evidence,
+  signedBy: title, signedAt: At, node: TransportReference, receiptFileId: DeliveryReceiptFileProof.shape.fileId.optional(),
+  signatureEvidence: Evidence, identityEvidence: Evidence, authorityEvidence: Evidence,
   reason: Evidence, evidence: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100), verification: DeliveryProxyVerification.nullable() }).strict();
 export type DeliveryProxy = z.infer<typeof DeliveryProxySchema>;
 export const DeliverySchema = z.object({ ...stamp, state: z.enum(["offered", "proxy_pending_verify", "proxy_disputed", "confirmed", "cancelled"]), waybillId: Id, waybillRevision: Revision,
@@ -63,7 +64,7 @@ export const OfferDelivery = z.object({ operationId: Id, waybillId: Id, expected
   occurredAt: At, evidence: Evidence, lines: z.array(DeliveryOfferedLine).min(1).max(100) }).strict();
 export const ConfirmDelivery = ExceptionAction.extend({ authorityId: Id, expectedAuthorityRevision: Revision, signedAt: At,
   signatureEvidence: Evidence, identityEvidence: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100) }).strict();
-export const RecordDeliveryProxy = ExceptionAction.extend({ signedBy: title, signedAt: At, signatureEvidence: Evidence, identityEvidence: Evidence,
+export const RecordDeliveryProxy = ExceptionAction.extend({ receiptFileId: DeliveryReceiptFileProof.shape.fileId, signedBy: title, signedAt: At, signatureEvidence: Evidence, identityEvidence: Evidence,
   authorityEvidence: Evidence, reason: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100) }).strict();
 export const VerifyDeliveryProxy = ExceptionAction.extend({ decision: z.enum(["verify", "dispute"]), previewHash: z.string().regex(/^[a-f0-9]{64}$/),
   authorityId: Id.nullable(), expectedAuthorityRevision: Revision.nullable() }).strict();

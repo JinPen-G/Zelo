@@ -2,12 +2,12 @@
 import type { AttachmentHttpRoutes, AttachmentTarget } from "./client";
 export function attachmentHttpRoutes(target: AttachmentTarget, audience: "operator" | "client"): AttachmentHttpRoutes {
   const scope = target.scene.startsWith("invoice_") ? "invoices" : target.scene === "merchant" ? "merchants"
-    : target.scene === "closeout_business" ? "closeouts" : "portal";
-  if (audience === "client" && !["invoices", "portal"].includes(scope) || audience === "client" && target.scene === "portal_content"
+    : target.scene === "closeout_business" ? "closeouts" : target.scene === "delivery_receipt" ? "delivery-receipts" : "portal";
+  if (audience === "client" && !["invoices", "portal", "delivery-receipts"].includes(scope) || audience === "client" && target.scene === "portal_content"
     || audience === "operator" && target.scene === "portal_application") return {};
   const base = "/attachments/" + (audience === "client" ? "my/" : "") + scope;
   const read = { list: { path: base + "/files", method: "post" as const }, inspect: { path: base + "/inspect", method: "post" as const }, download: { path: base + "/download", method: "post" as const } };
-  if (audience === "client" && scope === "invoices") return read;
+  if (audience === "client" && ["invoices", "delivery-receipts"].includes(scope)) return read;
   return { ...read, createUpload: { path: base + "/uploads", method: "post" },
     readUpload: { path: base + "/upload-observation", method: "post" }, readUploadKey: { path: base + "/upload-key-observation", method: "post" },
     completeUpload: { path: base + "/upload-completion", method: "post" } };

@@ -137,7 +137,8 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       { key: "proof", label: "签收凭据", value: record.value.signature?.signatureEvidence ?? "尚无签署", wide: true }
     ]} /></ListSection>{record.value.proxy && <ListSection title="纸签代录及核验"><RecordFacts items={[
       { key: "proxySigner", label: "纸签实际收货人", value: record.value.proxy.signedBy }, { key: "proxyAt", label: "纸签时间", value: at(record.value.proxy.signedAt) },
-      { key: "proxyReason", label: "代录事由", value: record.value.proxy.reason, wide: true }, { key: "proxyProof", label: "纸签原件", value: record.value.proxy.signatureEvidence, wide: true },
+      { key: "proxyReason", label: "代录事由", value: record.value.proxy.reason, wide: true }, { key: "proxyProof", label: "纸签来源说明", value: record.value.proxy.signatureEvidence, wide: true },
+      { key: "proxyFile", label: "纸签原文件", value: record.value.proxy.receiptFileId ?? "原历史无明确文件引用，文件不可用", wide: true },
       { key: "proxyIdentity", label: "签署身份依据", value: record.value.proxy.identityEvidence, wide: true }, { key: "proxyAuthority", label: "原授权依据", value: record.value.proxy.authorityEvidence, wide: true },
       { key: "proxyRecorder", label: "原录入人", value: record.value.proxy.recordedBy },
       { key: "proxyVerification", label: "异体核验", value: record.value.proxy.verification ? `${record.value.proxy.verification.decision === "verify" ? "核验通过" : "有争议，原录入人须补证"} · ${record.value.proxy.verification.evidence}` : "待货主或真实上游核验；尚未计入交付", wide: true }

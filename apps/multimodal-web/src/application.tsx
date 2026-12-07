@@ -11,6 +11,7 @@ import { transportClientRoutes } from "./transport";
 import { bookingClientRoutes } from "./transport/bookings";
 import { createExceptionsClientPort, EXCEPTIONS_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-exceptions";
 import { exceptionsClientRoutes } from "./transport/exceptions";
+import { deliveryReceiptFileDestination } from "./transport/receipt-file";
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
 import { refundApplicationsClientRoutes } from "./finance/refund-applications";
 import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
@@ -43,7 +44,8 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...portalClientRoutes(createPortalClientPort(http)),
     ...createCustomerProfileContribution(http, session).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
-    ...transportClientRoutes({ ...orders, order: orderWithTracking(orderWithExceptions(orders.order)) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)), ...exceptionsClientRoutes(createExceptionsClientPort(http)), business.financeHub, ...financeRoutes
+    ...transportClientRoutes({ ...orders, order: orderWithTracking(orderWithExceptions(orders.order)) }), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)),
+    ...exceptionsClientRoutes(createExceptionsClientPort(http, attachments ? { deliveryReceiptFileDestination } : {})), business.financeHub, ...financeRoutes
   ] };
 }
 /** 先取得本人原合同，再提供该合同的签收、异常与履约导航。 */

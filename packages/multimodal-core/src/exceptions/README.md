@@ -20,6 +20,16 @@
 
 [service.ts](service.ts)提供MM09同事务服务，[contracts.ts](contracts.ts)是普通接口与消费者的闭合合同，[http.ts](http.ts)提供103条显式路由；[module-http.ts](module-http.ts)合并原逆向九项接点及最终退回六项接点为118条静态贡献。当前切片实现收货授权、逐批签收、纸签代录与异体核验、拒收/短少冻结、异常准备材料/确认报告、处置提案撤回与客户确认同批接续、逆向安排与实际接回、实际数量处置、变更申请及双方方案确认、旧合同未履行数量调整、整份未开始项目合同解除/重订、原未执行委托取消及双方后继状态读取、保单覆盖、客户赔付/供应商追偿确认、应急预案/实际保全/后补确认和未完事项投影，并提供相应普通前后台贡献。旧合同和项目直接合同/真实委托共用原签收/异常动作，项目末端签收只移动唯一项目货物量。项目部分改约、完整取消收尾、逆向版本接续、索赔费用/收付及真实集成验收仍未完成，不能将本切片计为MM09验收通过。
 
+### 纸签明确文件引用
+
+`RecordDeliveryProxy.receiptFileId`是新代录必填的原`FileAssetSummary.id`，保存到原`DeliveryProxy`；历史可选字段不补默认值，旧版本仍可解析。新代录在同Native调用`deliveryDocuments.readIn`核本批`delivery.id`、实际录入`proxy.recordedEnterpriseId`及该原file id的真实关系、当前ACL和active内容；返回proof.fileId必须与保存引用完全相同。缺参加者或文件不可用时不保存新代录，文件齐全也仅进入`proxy_pending_verify`，不结转净交付。
+
+原核验再次读取同一明确文件及原版本，文件／权限变化使preview失效；核验成功沿原`DeliveryProxyVerification.document`保存文件摘要。`signatureEvidence`继续为内容及来源说明，不解析其中的ID、URL或文字推断文件关系。旧无引用代录的文件状态固定`unavailable`且不调用参加者猜测，不能新确认交付；原已完成历史与原号结果保留，不回写或撤销既成事实。旧confirm-external仍仅保存未核事实，其无文件结果须原补证／异体核验。
+
+[普通纸签文件字段](../../admin/exceptions/delivery-receipt-file.tsx)嵌入原详情表单，复用原`AdminAttachmentField`及`useOriginalAttachmentConnection`，固定`delivery_receipt`场景、实际deliveryId与当前录入enterpriseId。上传或核对既有原file id后，明确选入才保存receiptFileId；附件活动并入原未保存／办理中保护。正式场景尚未提供时显示不可用，不能退到门户文件权限；实际附件HTTP与文件生产者由原附件域接入。
+
+此增量必要验证：四入口＋11份后台声明，2492源码完整0诊断、noEmit。原服务内存验证保存ID后6吨仍保管／冻结待核；沿原货主授权和异体核验后结转交付，原号恢复不再读文件或写量。代录／核验各自事件或收据失败整体回滚；错file id、文件不可用、文件参加者拒绝、同人／同企业自审及客户撤权均拒绝。旧历史无引用可读，即使说明含file文本仍不可用；新命令缺ID拒绝。83份真实源码的原服务运行器通过，文件ACL／真实关联、已确认计划／委托、会员与串行Native是明确夹具；未验真实文件上传下载、对象存储、SQL、HTTP/Guard、浏览器或OTP/H5。原客户通用prepare的一次派发修复另有独立固定补丁，不能因文件引用再次发送未知业务动作。
+
 ## 原事务与接线
 
 [module.ts](module.ts)是本域`SubdomainModuleContribution`，[services.ts](services.ts)接原执行器和真实参加者创建唯一实例；[nest.ts](nest.ts)及[execution-nest.ts](execution-nest.ts)只转交同源handler和当前主体。根只静态聚合路由、控制器、provider及资产；[execution-http.ts](execution-http.ts)提供原计划／运单／交接七个已有同企业逆向接点，另加原委托完整命令只读观察；源服务须提供`transportPlans.commissions.observe`。不能同时再收三个旧HTTP活动文件中的重复增量。原读取、保存、批准与执行权限仍各自由原服务核对。

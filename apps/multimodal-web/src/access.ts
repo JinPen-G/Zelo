@@ -6,6 +6,7 @@ import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/cl
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
 import { exceptionsClientRoutes } from "./transport/exceptions";
+import { deliveryReceiptFileDestination } from "./transport/receipt-file";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
 import { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
@@ -75,7 +76,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);
     } };
-  const exceptions = createExceptionsClientPort(http);
+  const exceptions = createExceptionsClientPort(http, attachments ? { deliveryReceiptFileDestination } : {});
   for (const route of exceptionsClientRoutes(exceptions)) (policies as Record<string, Policy>)[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: exceptions.readReceipt
   };

@@ -5,7 +5,8 @@ import type { FileActivationTransaction, FileStorageAuthority, FileStorageOwner,
 import { MerchantEvidenceProof, MerchantEvidenceReferences } from "./contracts";
 import type { MerchantVerificationFileSource, MerchantVerificationManagementContext } from "./ports";
 import { assertMerchantEnterprise, merchantFail } from "./rules";
-export const MERCHANT_VERIFICATION_FILE_BINDING = { businessModule: "multimodal", businessType: "merchant_verification", uploadScene: "merchant_verification_evidence" } as const;
+import { MERCHANT_VERIFICATION_FILE_BINDING } from "./binding";
+export { MERCHANT_VERIFICATION_FILE_BINDING } from "./binding";
 export function createMerchantVerificationFiles<Native>(input: {
   transaction(native: Native): Pick<FileActivationTransaction, "fileAsset">;
   authority: FileStorageAuthority<FileStorageOwner & { merchantRecordId?: string }, Native>;

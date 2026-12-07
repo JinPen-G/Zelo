@@ -1,10 +1,13 @@
 /** 原对象详情集中办理签收、撤回与处置；客户决定不在企业入口代办，实际处置另留时间及凭据。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, RecordDetailLayout } from "@rental-os/platform-admin/ui";
 import { DeliveryPreparationSchema, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionAction, ExceptionRecordSchema, ExecuteDisposition, ProposeDisposition, RecordDeliveryProxy } from "../../src/exceptions/contracts";
 import { ActualLineFields, actualLines } from "./fields";
+import { DeliveryReceiptFileProof } from "../../src/exceptions/contracts";
+import type { AttachmentActivity } from "../attachments";
+import { DeliveryReceiptFileField } from "./delivery-receipt-file";
 import { RespondTransportChange, SubmitTransportChange } from "../../src/exceptions/change-contracts";
 import { CancelInsurancePolicy, VerifyInsurancePolicy } from "../../src/exceptions/insurance-contracts";
 import { InsuranceEditor } from "./insurance";
@@ -21,6 +24,7 @@ type Values = Record<string, unknown>;
 export function ExceptionDetailPage() { const { params } = useExceptionsNavigation(); return params.kind === "incident_draft" ? <IncidentDraftDetailPage /> : <Detail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />; }
 function Detail() {
   const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false });
   const [action, setAction] = useState<string>(), operation = useExceptionOperation(recordId, enterpriseId), dispositionKind = Form.useWatch("dispositionKind", form) as string | undefined;
   const query = useQuery({ queryKey: [...queryKey, "exception-detail", enterpriseId, kind, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const record = ExceptionRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-exceptions/${kind}/${recordId}`, { signal }));
@@ -92,8 +96,8 @@ function Detail() {
   const permission = ["cancel", "proxyRecord", "changeSubmit", "changeWithdraw", "changeRefresh", "policyEdit", "policyWithdraw", "claimSubmit", "claimRecovery", "claimWithdraw", "emergencyRecord", "emergencyPlanEdit"].includes(action ?? "") ? "exceptions:manage" : "exceptions:confirm", source = action === "proxyRecord" ? preparation : action === "propose" ? ledger : action === "execute" ? disposition : null;
   const unavailable = !value || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt)
     || Boolean(source && (!source.data || source.error || source.isFetching));
-  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action, onSave: async values => {
-    if (unavailable || !record || !value || !action || !available[action]) throw new Error("当前原对象不可办理");
+  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action || attachmentActivity.busy, onSave: async values => {
+    if (unavailable || attachmentActivity.busy || !record || !value || !action || !available[action]) throw new Error("当前原对象不可办理");
     const base = { operationId: crypto.randomUUID(), expectedRevision: value.revision, evidence: values.evidence }, prefix = `/enterprises/${enterpriseId}`;
     if (record.kind === "emergency_plan" && ["emergencyPlanActivate", "emergencyPlanRetire"].includes(action))
       return operation.execute(`${prefix}/transport-emergency-plans/${recordId}/${action === "emergencyPlanActivate" ? "activate" : "retire"}`, ExceptionAction.parse(base));
@@ -129,7 +133,7 @@ function Detail() {
     if (action === "dispositionWithdraw" && record.kind === "disposition") return operation.execute(`${prefix}/transport-dispositions/${recordId}/withdraw`, ExceptionAction.parse(base));
     if (action === "proxyRecord") {
       return operation.execute(`${prefix}/transport-deliveries/${recordId}/proxy`, RecordDeliveryProxy.parse({ ...base,
-        signedBy: values.signedBy, signedAt: values.signedAt, signatureEvidence: values.signatureEvidence, identityEvidence: values.identityEvidence,
+        receiptFileId: values.receiptFileId, signedBy: values.signedBy, signedAt: values.signedAt, signatureEvidence: values.signatureEvidence, identityEvidence: values.identityEvidence,
         authorityEvidence: values.authorityEvidence, reason: values.reason, lines: actualLines(preparation.data!, values.actual) }));
     }
     if (action === "propose") {
@@ -188,7 +192,7 @@ function Detail() {
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => {
     await query.refetch({ throwOnError: true }); operation.prepareNext(); setAction(undefined); form.resetFields(); editor.markClean();
   } });
-  else if (action && available[action]) actions.push({ id: "save", kind: "command", label: available[action], permissions: permit(permission), disabled, pending: editor.busy, emphasis: "primary",
+  else if (action && available[action]) actions.push({ id: "save", kind: "command", label: available[action], permissions: permit(permission), disabled: disabled || attachmentActivity.busy, pending: editor.busy, emphasis: "primary",
     confirmation: action === "dispositionWithdraw" ? "撤回本版本未确认提案，保留原材料和异常待办；不撤销客户已确认方案或移动货物。"
       : "按本次显示的原版本及实际证据记录办理。客户确认、实际处置与资金处理分别保留结果。", execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   const positions = ledger.data?.positions.filter(position => !/^0(?:\.0+)?$/.test(position.quantity)
@@ -198,7 +202,7 @@ function Detail() {
   if (action === "policyEdit" && record?.kind === "policy" && available.policyEdit) return <InsuranceEditor policy={record.value} onBack={() => setAction(undefined)} />;
   if (action === "emergencyRecord" && record?.kind === "incident" && available.emergencyRecord) return <EmergencyEditor incidentId={recordId} onBack={() => setAction(undefined)} />;
   if (action === "emergencyPlanEdit" && record?.kind === "emergency_plan" && available.emergencyPlanEdit) return <EmergencyEditor plan={record.value} onBack={() => setAction(undefined)} />;
-  return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+  return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentActivity.dirty} busy={editor.busy || operation.busy || attachmentActivity.busy} />
     <RecordDetailLayout title="签收与异常办理" status={record ? exceptionState(record) : undefined}
       onBack={() => value ? navigate("exceptions-order", { enterpriseId, orderId: value.orderId, side: owner ? "owner" : "supplier" }) : navigate("exceptions-enterprise", { enterpriseId })}
       header={<CorePage<Values> title="签收与异常办理" actions={actions}>{null}</CorePage>}>
@@ -208,7 +212,7 @@ function Detail() {
       {record?.kind === "delivery" && <QueryState loading={preparation.isPending} error={preparation.error} onRetry={() => preparation.refetch({ throwOnError: true })}>{null}</QueryState>}
       {record?.kind === "disposition" && <QueryState loading={disposition.isPending} error={disposition.error} onRetry={() => disposition.refetch({ throwOnError: true })}>{null}</QueryState>}
       {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理">
-        <Select aria-label="签收异常办理动作" value={action} options={options(available)} disabled={operation.busy || operation.unknown || editor.busy || editor.dirty || query.isFetching}
+        <Select aria-label="签收异常办理动作" value={action} options={options(available)} disabled={operation.busy || operation.unknown || editor.busy || editor.dirty || attachmentActivity.busy || attachmentActivity.dirty || query.isFetching}
           onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
         {source && <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch({ throwOnError: true })}>{null}</QueryState>}
         {action === "emergencyClose" && dateField(["completedAt"], "保全措施实际完成时间", disabled)}
@@ -223,7 +227,16 @@ function Detail() {
         {action === "proxyRecord" && preparation.data && <>
           <Alert type="info" title="纸签代录仅为待核，暂不计入净交付" description="货主或真实上游异体核验通过后才登记实收；同一企业和同一录入人不能自审。" />
           {textField(["signedBy"], "纸签实际收货人", 160, disabled)}{noteField(["authorityEvidence"], "原签署人的收货授权依据", disabled)}{noteField(["reason"], "采用纸签代录的实际事由", disabled)}
-          {dateField(["signedAt"], "原件实际签收时间", disabled)}{noteField(["signatureEvidence"], "签收原件与来源", disabled)}{noteField(["identityEvidence"], "收货人身份凭据", disabled)}
+          {dateField(["signedAt"], "原件实际签收时间", disabled)}{noteField(["signatureEvidence"], "纸签内容及来源说明", disabled)}{noteField(["identityEvidence"], "收货人身份凭据", disabled)}
+          <Form.Item name="receiptFileId" label="已选纸签原文件" rules={[{ required: true, message: "请从本批附件中上传或核对后选入原文件" }]}><Input readOnly disabled={disabled} /></Form.Item>
+          <DeliveryReceiptFileField deliveryId={recordId} enterpriseId={enterpriseId} disabled={disabled} onActivityChange={setAttachmentActivity}
+            onSelect={async (input, life) => {
+              life.assertCurrent(); if (disabled || action !== "proxyRecord") throw new Error("本批代录表单已失效");
+              const proof = DeliveryReceiptFileProof.parse(input);
+              if (!["image/jpeg", "image/png", "application/pdf"].includes(proof.mimeType)) throw new Error("纸签原件须为清晰图片或PDF");
+              form.setFieldValue("receiptFileId", proof.fileId);
+              editor.formProps.onValuesChange?.({ receiptFileId: proof.fileId }, form.getFieldsValue());
+            }} />
           <ActualLineFields preparation={preparation.data} disabled={disabled} />
         </>}
         {action === "propose" && <>

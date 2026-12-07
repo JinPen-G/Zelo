@@ -50,9 +50,13 @@ export class AttachmentBrowserError extends Error {
 const unavailable = (name: string): never => { throw new AttachmentBrowserError("unavailable", `${name}尚未接入`); };
 const invalid = (message = "原文件引用与当前对象不一致"): never => { throw new AttachmentBrowserError("invalid", message); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const scenes = ["merchant", "invoice_business", "invoice_request", "invoice_book", "closeout_business", "portal_content", "portal_cooperation", "portal_application"] as const;
+const scenes = ["merchant", "invoice_business", "invoice_request", "invoice_book", "closeout_business", "delivery_receipt", "portal_content", "portal_cooperation", "portal_application"] as const;
 export function attachmentTargetKey(raw: AttachmentTarget): string {
   if (!raw || !scenes.includes(raw.scene) || !uuid.test(raw.id)) return invalid("须先保存原业务对象，再办理附件");
+  if (raw.scene === "delivery_receipt") {
+    if (!uuid.test(raw.recordedEnterpriseId) || "enterpriseId" in raw) return invalid("纸签须明确原录入企业，不能使用合同企业代替");
+    return JSON.stringify([raw.scene, raw.id, raw.recordedEnterpriseId]);
+  }
   const enterprise = ["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(raw.scene);
   if (enterprise !== ("enterpriseId" in raw) || enterprise && !("enterpriseId" in raw && uuid.test(raw.enterpriseId))) return invalid();
   return JSON.stringify([raw.scene, raw.id, "enterpriseId" in raw ? raw.enterpriseId : null]);
@@ -133,12 +137,13 @@ export function createAttachmentBrowser(options: AttachmentBrowserOptions) {
           || !Number.isSafeInteger(value.total) || value.total < 0 || !Array.isArray(value.rows) || value.rows.length > limit
           || value.rows.length > Math.max(0, value.total - offset)) return invalid("原文件列表范围不一致");
         const businessType = target.scene === "merchant" ? "merchant_verification" : target.scene;
-        const businessId = "enterpriseId" in target ? `${target.enterpriseId}/${target.id}` : target.id;
+        const businessId = target.scene === "delivery_receipt" ? `${target.recordedEnterpriseId}/${target.id}`
+          : "enterpriseId" in target ? `${target.enterpriseId}/${target.id}` : target.id;
         const ids = new Set<string>();
         const rows = value.rows.map(row => {
           attachmentFileId(row.id);
           const uploadScene = target.scene === "merchant" ? "merchant_verification_evidence" : target.scene.startsWith("invoice_") ? "invoice_evidence"
-            : target.scene === "closeout_business" ? "closeout_evidence" : target.scene === "portal_content" ? "portal_media" : "portal_material";
+            : target.scene === "closeout_business" ? "closeout_evidence" : target.scene === "delivery_receipt" ? "delivery_receipt" : target.scene === "portal_content" ? "portal_media" : "portal_material";
           if (ids.has(row.id) || row.businessModule !== "multimodal" || row.businessType !== businessType || row.businessId !== businessId || row.uploadScene !== uploadScene || row.status !== "active"
             || typeof row.fileName !== "string" || !row.fileName || typeof row.mimeType !== "string" || !row.mimeType || !Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1) return invalid();
           ids.add(row.id);
@@ -163,6 +168,8 @@ export function createAttachmentBrowser(options: AttachmentBrowserOptions) {
         if (!file || !file.name.trim() || file.name.trim().length > 180 || !file.type || file.type.length > 127
           || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 20 * 1024 * 1024
           || /(?:html|svg|javascript)/i.test(file.type)) return invalid("请选择有效文件（非 HTML、SVG 或脚本，最大20MiB）");
+        if (target.scene === "delivery_receipt" && !["image/jpeg", "image/png", "application/pdf"].includes(file.type))
+          return invalid("纸签回单仅接受 JPEG、PNG 或 PDF 原文件");
         return boundary.run("upload", async life => {
           const previous = await originals!.read(target); life.assertCurrent();
           if (previous) throw new AttachmentBrowserError("unknown", "请先核对并处理原上传会话");

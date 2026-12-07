@@ -8,6 +8,8 @@ import type { PortalAccess, PortalReadContext, PortalStore } from "../portal/por
 import type { OrdersRepository } from "../orders/ports";
 import type { MerchantVerificationAccess, MerchantVerificationRepository } from "../integrations/merchant-verification/ports";
 import type { AttachmentTarget } from "./contracts";
+import type { ExceptionsContext } from "../exceptions/ports";
+import type { ExceptionsWorkflow } from "../exceptions/context";
 export interface AttachmentOwner extends FileStorageOwner {
   /** 选择对象仍须原账核关联，不能仅凭此字段获权。 */
   merchantRecordId?: string; invoiceBookId?: string; cooperationId?: string;
@@ -33,3 +35,12 @@ export interface AttachmentFiles<Native> {
   holdActiveFileVersionIn?(native: Native, tenantId: string, expected: StoredFileAsset): Promise<void>;
 }
 export type AttachmentFileApplication = Pick<FileStorageApplication<AttachmentOwner, FileStorageApplicationTransaction>, "createUploadSession" | "observeUpload" | "completeUpload" | "downloadUrl">;
+
+/** 原签收服务和原执行上下文由宿主供给；两份窄视图保留同一主体、store/access和Native，不补角色或事务。 */
+export interface DeliveryAttachmentDependencies<Native> {
+  workflow: Pick<ExceptionsWorkflow, "get" | "order" | "waybill" | "assertReadIn" | "enterprise" | "owner" | "customer">;
+  nativeIn(original: AttachmentContext<Native> | ExceptionsContext): Native;
+  contextIn(original: AttachmentContext<Native> | ExceptionsContext, write: boolean): {
+    attachment: AttachmentContext<Native>; delivery: ExceptionsContext;
+  };
+}

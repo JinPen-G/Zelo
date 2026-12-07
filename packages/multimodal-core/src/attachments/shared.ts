@@ -12,7 +12,8 @@ export function attachmentTarget(asset: Pick<StoredFileAsset, "businessModule" |
   if (!match || !asset.businessId) return attachmentDenied("未登记的本Core附件场景");
   const composite = ["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(match[0]);
   const parts = asset.businessId.split("/");
-  const parsed = AttachmentTarget.safeParse(composite ? { scene: match[0], enterpriseId: parts[0], id: parts.length === 2 ? parts[1] : "" } : { scene: match[0], id: asset.businessId });
+  const parsed = AttachmentTarget.safeParse(match[0] === "delivery_receipt" ? { scene: match[0], recordedEnterpriseId: parts[0], id: parts.length === 2 ? parts[1] : "" }
+    : composite ? { scene: match[0], enterpriseId: parts[0], id: parts.length === 2 ? parts[1] : "" } : { scene: match[0], id: asset.businessId });
   if (!parsed.success) return attachmentDenied("原文件缺少准确业务对象绑定");
   return parsed.data;
 }

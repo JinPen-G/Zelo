@@ -4,6 +4,7 @@ import { ConfirmReverseReturn, ReverseReturnCustomerPreparation } from "./revers
 import { ConfirmOriginReturn } from "./origin-return-contracts";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
+import type { FileAssetSummary } from "@rental-os/platform-contracts/files";
 import { Id } from "../enterprise-contracts";
 import type { OrdersClientRequest } from "../orders/client";
 import { CustomerOrderDocument, CustomerOrdersPage } from "../orders/projections";
@@ -176,6 +177,7 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
     if (record.value.proxy) {
       const proxy = record.value.proxy;
       items.push({ id: "proxy-signature", title: `纸签实际收货人：${proxy.signedBy}`, detail: `${proxy.signedAt} · ${proxy.signatureEvidence}` },
+      { id: "proxy-file", title: "纸签原文件", detail: proxy.receiptFileId ?? "原历史无明确文件引用，文件不可用" },
         { id: "proxy-identity", title: "纸签身份及授权依据", detail: `${proxy.identityEvidence}；${proxy.authorityEvidence}` },
         { id: "proxy-reason", title: "代录事由", detail: proxy.reason },
         { id: "proxy-verification", title: "原纸签核验", detail: proxy.verification ? `${proxy.verification.decision === "verify" ? "核验通过" : "有争议，已要求原录入人补证"} · ${proxy.verification.evidence}` : "尚未核验，不计入最终净交付。" });
@@ -223,7 +225,11 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
   }
   return items;
 }
-export function createExceptionsClientPort(http: OrdersClientRequest): ExceptionsClientPort {
+/** 宿主仅在正式原件页已登记时注入；定位来自获权预览，文件打开及当前ACL仍由原附件入口核对。 */
+export interface ExceptionsClientNavigation {
+  deliveryReceiptFileDestination?(input: Readonly<{ receiptFileId: FileAssetSummary["id"]; deliveryId: string; enterpriseId: string }>): ClientItem["destination"];
+}
+export function createExceptionsClientPort(http: OrdersClientRequest, navigation: ExceptionsClientNavigation = {}): ExceptionsClientPort {
   const read = async (path: string, scope: ClientScope, lifetime: ClientLifetime, query?: Record<string, unknown>) => {
     current(scope, lifetime); const value = await http.request(path, { method: "get", query }, lifetime); current(scope, lifetime); return value;
   };
@@ -436,8 +442,22 @@ export function createExceptionsClientPort(http: OrdersClientRequest): Exception
     verifyRecord({ kind: "delivery", value: preview.delivery }, scope);
     if (preview.delivery.id !== id || preview.source.orderId !== preview.delivery.orderId || !preview.delivery.proxy
       || !["proxy_pending_verify", "proxy_disputed"].includes(preview.delivery.state)) throw new ClientError("unavailable");
+    let destination: ClientItem["destination"];
+    if (preview.document.status === "available" && preview.delivery.proxy.receiptFileId && navigation.deliveryReceiptFileDestination) {
+      const target = Object.freeze({ receiptFileId: preview.delivery.proxy.receiptFileId, deliveryId: preview.delivery.id,
+        enterpriseId: preview.delivery.proxy.recordedEnterpriseId });
+      if (preview.document.tenantId !== scope.principal.tenantId || preview.document.orderId !== preview.delivery.orderId
+        || preview.document.deliveryId !== target.deliveryId || preview.document.proof?.fileId !== target.receiptFileId) throw new ClientError("unavailable");
+      current(scope, lifetime); destination = navigation.deliveryReceiptFileDestination(target); current(scope, lifetime);
+      verifyRecord({ kind: "delivery", value: preview.delivery }, scope);
+      if (destination && (destination.routeId !== "multimodal.attachment-file" || !destination.params
+        || destination.params.attachmentScene !== "delivery_receipt" || destination.params.attachmentTargetId !== target.deliveryId
+        || destination.params.enterpriseId !== target.enterpriseId || destination.params.fileId !== target.receiptFileId
+        || Object.keys(destination.params).length !== 4)) throw new ClientError("unavailable");
+    }
     return { title: "核验原纸质回单", description: "核对原件、签署人、时间和逐行数量；确认通过才登记净交付，有争议则要求原录入人补证。",
-      items: [...recordItems({ kind: "delivery", value: preview.delivery }, preview.lines), { id: "proxy-document", title: preview.document.status === "available" ? "原纸签文件已核实" : "原纸签文件尚未核实", detail: preview.document.evidence },
+      items: [...recordItems({ kind: "delivery", value: preview.delivery }, preview.lines), { id: "proxy-document", title: preview.document.status === "available" ? "原纸签文件证明可用" : "原纸签文件尚未核实", detail: preview.document.evidence },
+        ...(destination ? [{ id: "proxy-original", title: "查看原件", detail: "打开原纸签文件后，请核对签署人、时间和逐行数量；文件证明可用不代表已阅或已确认签收。", destination }] : []),
         ...preview.authorities.map((authority, index) => ({ id: `authority-${authority.id}`,
         title: `授权 ${index + 1}：${authority.signerName}`, detail: `原有效期 ${authority.validFrom} → ${authority.validUntil}；${authority.authorityEvidence}` })),
         ...(!preview.authorities.length ? [{ id: "authority-missing", title: "缺少覆盖纸签的收货授权", detail: "可提出争议并要求补证，暂不能确认计入交付。" }] : [])],

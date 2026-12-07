@@ -23,10 +23,12 @@ import { benefitCustomerReadModule } from "../benefits/customer-reads/module";
 
 import { exceptionsModule } from "../exceptions/module";
 
+import { deliveryAttachmentModule } from "../attachments/delivery-module";
+
 export const MULTIMODAL_SUBDOMAIN_MODULES: readonly [
-  typeof exceptionsModule, typeof carrierLogisticsModule, typeof refundApplicationModule, typeof invoiceRedCorrectionModule,
+  typeof deliveryAttachmentModule, typeof exceptionsModule, typeof carrierLogisticsModule, typeof refundApplicationModule, typeof invoiceRedCorrectionModule,
   typeof prepaidBalanceModule, typeof publishingReadModule, typeof smsDeliveryModule, typeof supportReplyDraftModule, typeof knowledgeBindingsModule, typeof reportJobsModule, typeof eventWorkItemsModule, typeof statementDisputeModule, typeof invoiceCustomerMaintenanceModule, typeof trunkFailureModule, typeof carrierWebhooksModule, typeof customerBenefitReturnModule, typeof portalSchedulingModule, typeof benefitCustomerReadModule
-] = [exceptionsModule, carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule, publishingReadModule, smsDeliveryModule, supportReplyDraftModule, knowledgeBindingsModule, reportJobsModule, eventWorkItemsModule, statementDisputeModule, invoiceCustomerMaintenanceModule, trunkFailureModule, carrierWebhooksModule, customerBenefitReturnModule, portalSchedulingModule, benefitCustomerReadModule];
+] = [deliveryAttachmentModule, exceptionsModule, carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule, publishingReadModule, smsDeliveryModule, supportReplyDraftModule, knowledgeBindingsModule, reportJobsModule, eventWorkItemsModule, statementDisputeModule, invoiceCustomerMaintenanceModule, trunkFailureModule, carrierWebhooksModule, customerBenefitReturnModule, portalSchedulingModule, benefitCustomerReadModule];
 export { MULTIMODAL_SUBDOMAIN_HTTP } from "./http";
 export const MULTIMODAL_SUBDOMAIN_PERMISSIONS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.permissions);
 export const MULTIMODAL_SUBDOMAIN_CONTROLLERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap<Type<unknown>>(module => module.controllers);

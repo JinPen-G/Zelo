@@ -25,15 +25,18 @@ export interface CustomerAttachmentConnection {
 }
 export function customerAttachmentLocator(request: ClientPageRequest, bridge: AttachmentClientBridge): AttachmentLocator {
   const p = request.params, scene = p.attachmentScene;
-  if (!["invoice_business", "invoice_request", "invoice_book", "portal_cooperation", "portal_application"].includes(scene)) throw new ClientError("denied");
-  const target = { scene, id: p.attachmentTargetId, ...(["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(scene) ? { enterpriseId: p.enterpriseId } : {}) } as AttachmentLocator["target"];
+  if (!["invoice_business", "invoice_request", "invoice_book", "portal_cooperation", "portal_application", "delivery_receipt"].includes(scene)) throw new ClientError("denied");
+  const target = { scene, id: p.attachmentTargetId, ...(scene === "delivery_receipt" ? { recordedEnterpriseId: p.enterpriseId }
+    : ["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(scene) ? { enterpriseId: p.enterpriseId } : {}) } as AttachmentLocator["target"];
   bridge.targetKey(target);
-  if (p.merchantRecordId || scene.startsWith("invoice_") && p.cooperationId || scene.startsWith("portal_") && p.invoiceBookId) throw new ClientError("denied");
+  if (p.merchantRecordId || scene.startsWith("invoice_") && p.cooperationId || scene.startsWith("portal_") && p.invoiceBookId
+    || scene === "delivery_receipt" && (p.invoiceBookId || p.cooperationId)) throw new ClientError("denied");
   const selection = { ...(p.invoiceBookId ? { invoiceBookId: p.invoiceBookId } : {}), ...(p.cooperationId ? { cooperationId: p.cooperationId } : {}) };
   return { target, ...(Object.keys(selection).length ? { selection } : {}) };
 }
 export function attachmentClientParams(locator: AttachmentLocator): Record<string, string> {
-  return { attachmentScene: locator.target.scene, attachmentTargetId: locator.target.id, ...("enterpriseId" in locator.target ? { enterpriseId: locator.target.enterpriseId } : {}),
+  return { attachmentScene: locator.target.scene, attachmentTargetId: locator.target.id, ...(locator.target.scene === "delivery_receipt" ? { enterpriseId: locator.target.recordedEnterpriseId }
+    : "enterpriseId" in locator.target ? { enterpriseId: locator.target.enterpriseId } : {}),
     ...(locator.selection?.invoiceBookId ? { invoiceBookId: locator.selection.invoiceBookId } : {}), ...(locator.selection?.cooperationId ? { cooperationId: locator.selection.cooperationId } : {}) };
 }
 export function createCustomerAttachmentBrowser(input: CustomerAttachmentConnection) {

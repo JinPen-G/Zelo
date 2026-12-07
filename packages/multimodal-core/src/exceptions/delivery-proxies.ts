@@ -11,6 +11,9 @@ import { commitDeliveryConfirmationIn } from "./delivery-confirmation";
 import type { ExceptionCargoTransactions } from "./ledger";
 import type { ExceptionsContext } from "./ports";
 
+// 旧confirm-external没有文件字段，只能保留待核事实；不能把说明文字解析为文件关系。
+const LegacyDeliveryProxy = RecordDeliveryProxy.omit({ receiptFileId: true });
+type PendingProxyCommand = z.infer<typeof RecordDeliveryProxy> | z.infer<typeof LegacyDeliveryProxy>;
 const awaitingVerification = (delivery: Delivery) => ["proxy_pending_verify", "proxy_disputed"].includes(delivery.state) && Boolean(delivery.proxy);
 function authorityAtSignature(authority: ReceiptAuthority, signedAt: string) {
   const at = Date.parse(signedAt);
@@ -43,12 +46,12 @@ export class DeliveryProxyTransactions {
       const facts = await this.cargo.facts(work, order);
       if (previous.lines.some(line => !authority.lineIds.includes(facts.positions.find(position => position.id === line.positionId)?.lineId ?? "")))
         exceptionDenied("原授权未覆盖纸签本批货物");
-      return this.savePendingIn(work, enterpriseId, id, RecordDeliveryProxy.parse({ operationId: command.operationId, expectedRevision: command.expectedRevision,
+      return this.savePendingIn(work, enterpriseId, id, LegacyDeliveryProxy.parse({ operationId: command.operationId, expectedRevision: command.expectedRevision,
         signedBy: authority.signerName, signedAt: command.signedAt, signatureEvidence: command.signatureEvidence, identityEvidence: command.identityEvidence,
         authorityEvidence: authority.authorityEvidence, reason: command.evidence, evidence: command.evidence, lines: command.lines }));
     });
   }
-  private async savePendingIn(context: ExceptionsContext, enterpriseId: string, id: string, command: z.infer<typeof RecordDeliveryProxy>) {
+  private async savePendingIn(context: ExceptionsContext, enterpriseId: string, id: string, command: PendingProxyCommand) {
     const previous = await this.workflow.get(context, "delivery", id); expectPlanRevision(previous, command.expectedRevision);
     const { order, waybill } = await this.workflow.finalWaybill(context, previous.waybillId);
     if (previous.orderId !== order.id || previous.operatorEnterpriseId !== waybill.operatorEnterpriseId || previous.planId !== waybill.planId
@@ -65,12 +68,32 @@ export class DeliveryProxyTransactions {
     await this.cargo.confirmationLinesIn(context, order, previous, command.lines, command.signedAt);
     const proxy = DeliveryProxySchema.parse({ recordedOperationId: command.operationId, recordedBy: context.access.userId, recordedEnterpriseId: enterpriseId,
       recordedAt: this.workflow.clock().toISOString(), signedBy: command.signedBy, signedAt: command.signedAt, node: previous.node,
+      ...("receiptFileId" in command ? { receiptFileId: command.receiptFileId } : {}),
       signatureEvidence: command.signatureEvidence, identityEvidence: command.identityEvidence, authorityEvidence: command.authorityEvidence,
       reason: command.reason, evidence: command.evidence, lines: command.lines, verification: null });
+    if (proxy.receiptFileId) {
+      const document = await this.documentIn(context, previous, proxy);
+      if (document.status !== "available") planConflict(document.evidence);
+    }
     const value = DeliverySchema.parse({ ...previous, ...this.workflow.stamp(context, order, previous.operatorEnterpriseId, previous), state: "proxy_pending_verify", proxy });
     await context.store.exceptions.save({ kind: "delivery", value }, previous.revision);
     const receipt = this.workflow.result(context, order, enterpriseId, command.operationId, "record_delivery_proxy", [{ kind: "delivery", value }]);
     await this.workflow.event(context, receipt, "delivery_proxy_recorded", command.evidence); return receipt;
+  }
+  private async documentIn(context: ExceptionsContext, delivery: Delivery, proxy: NonNullable<Delivery["proxy"]>) {
+    const scope = { tenantId: context.access.tenantId, orderId: delivery.orderId, deliveryId: delivery.id };
+    // 旧历史可读，但无明确原file id时不调用参加者猜测或补造关联。
+    if (!proxy.receiptFileId) return DeliveryProxyDocumentStatus.parse({ ...scope, status: "unavailable", proof: null,
+      evidence: "原代录没有明确纸签文件引用，需原录入人补证；说明文字不能作为文件关系。" });
+    const document = DeliveryProxyDocumentStatus.parse(this.workflow.dependencies.deliveryDocuments
+      ? await this.workflow.dependencies.deliveryDocuments.readIn(context, delivery, proxy)
+      : { ...scope, status: "not_connected", proof: null, evidence: "原纸签附件核验尚未接通；材料保留待核，不能凭说明文字确认净交付。" });
+    if (document.tenantId !== scope.tenantId || document.orderId !== scope.orderId || document.deliveryId !== scope.deliveryId
+      || document.status === "available" && (!document.proof || document.proof.fileId !== proxy.receiptFileId
+        || !["image/jpeg", "image/png", "application/pdf"].includes(document.proof.mimeType)
+        || Date.parse(document.proof.version) > this.workflow.clock().getTime()) || document.status !== "available" && document.proof !== null)
+      planConflict("原纸签文件依据缺失、范围不符或尚未形成真实内容版本");
+    return document;
   }
   private async verificationBasisIn(context: ExceptionsContext, enterpriseId: string | null, id: string, write = false) {
     const delivery = await this.workflow.get(context, "delivery", id);
@@ -99,14 +122,7 @@ export class DeliveryProxyTransactions {
       waybillRevision: waybill.revision, planId: plan.id, planRevision: plan.revision, commissionId: commission?.id ?? null, commissionRevision: commission?.revision ?? null,
       positions: facts.positions.filter(position => delivery.lines.some(line => line.positionId === position.id)).map(({ id, revision }) => ({ id, revision })).sort((a, b) => a.id.localeCompare(b.id)),
       holds: facts.holds.filter(hold => delivery.holdIds.includes(hold.id)).map(({ id, revision }) => ({ id, revision })).sort((a, b) => a.id.localeCompare(b.id)) };
-    const document = DeliveryProxyDocumentStatus.parse(this.workflow.dependencies.deliveryDocuments
-      ? await this.workflow.dependencies.deliveryDocuments.readIn(context, delivery, proxy)
-      : { tenantId: context.access.tenantId, orderId: order.id, deliveryId: delivery.id, status: "not_connected", proof: null,
-        evidence: "原纸签附件核验尚未接通；材料保留待核，不能凭说明文字确认净交付。" });
-    if (document.tenantId !== context.access.tenantId || document.orderId !== order.id || document.deliveryId !== delivery.id
-      || document.status === "available" && (!document.proof || !["image/jpeg", "image/png", "application/pdf"].includes(document.proof.mimeType)
-        || Date.parse(document.proof.version) > this.workflow.clock().getTime()) || document.status !== "available" && document.proof !== null)
-      planConflict("原纸签文件依据缺失、范围不符或尚未形成真实内容版本");
+    const document = await this.documentIn(context, delivery, proxy);
     const previewHash = createHash("sha256").update(JSON.stringify({ delivery, source, lines, authorities, document })).digest("hex");
     const preview = DeliveryProxyVerificationPreview.parse({ delivery, source, lines, authorities, document, previewHash, businessEffect: "verify_original_proxy_before_delivery" });
     return { delivery, order, proxy, preview };
@@ -166,7 +182,8 @@ export class DeliveryProxyTransactions {
         || verification.previewHash !== command.previewHash || verification.by !== context.access.userId || verification.enterpriseId !== enterpriseId
         || verification.authorityId !== command.authorityId || verification.authorityRevision !== command.expectedAuthorityRevision)
         planConflict("原纸签核验缺少匹配的历史依据，不能重办或补认");
-      if (command.decision === "verify" && !verification.document || command.decision === "dispute" && verification.document !== null)
+      if (command.decision === "verify" && (!verification.document || saved?.proxy?.receiptFileId && verification.document.fileId !== saved.proxy.receiptFileId)
+        || command.decision === "dispute" && verification.document !== null)
         planConflict("原纸签核验收据缺少准确文件事实，不能补认交付");
     }
     return original;
