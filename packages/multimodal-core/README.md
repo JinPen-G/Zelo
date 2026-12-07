@@ -4,6 +4,8 @@
 
 ## 接入与入口
 
+客户开票申请修订、重提与撤回由[票据子域贡献](src/invoices/customer-maintenance-module.ts)登记，同源额度响应的文档投影由[票据OpenAPI适配](src/invoices/quota-openapi.ts)维护。根层静态聚合控制器和资产，使用同一票据服务，不新增授权或执行器。
+
 [交接与场站](src/handovers/README.md)、[收付核销](src/settlements/README.md)、[票据](src/invoices/README.md)和[报表](src/reporting/README.md)共用中心原事务、当前权限与唯一操作收据。交接通知从原收据匹配每个准确对象版本，当前接收关系决定可见性；装载与发运前消费原货物、场站及箱货参加者。箱货基础参加者已装配，项目箱货及TEU容量仍待补齐，缺件不会放行。
 
 财务原订单来源及净收款观察位于[业务参加者](src/finance-sources.ts)，人工开票依据保存不可变版本。现有源覆盖整单应收依据及完整独立服务回执；采购应付、部分履约、变更和成本等仍需对应原业务参加者。原[附件](src/attachments/README.md)已接公共文件宿主与对象权限，页面及实际传输继续沿各端接入。[报告来源](src/finance-reporting-sources.ts)按准确版本与截止时间读取已获权订单、运单和趟次，缺金额、里程、能耗或容量保留待核。

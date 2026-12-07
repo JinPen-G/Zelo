@@ -12,11 +12,12 @@ import { knowledgeBindingsModule } from "../knowledge-bindings/module";
 import { reportJobsModule } from "../communications/report-jobs/module";
 import { eventWorkItemsModule } from "../communications/work-items/module";
 import { statementDisputeModule } from "../settlements/statement-disputes/module";
+import { invoiceCustomerMaintenanceModule } from "../invoices/customer-maintenance-module";
 
 export const MULTIMODAL_SUBDOMAIN_MODULES: readonly [
   typeof carrierLogisticsModule, typeof refundApplicationModule, typeof invoiceRedCorrectionModule,
-  typeof prepaidBalanceModule, typeof publishingReadModule, typeof smsDeliveryModule, typeof supportReplyDraftModule, typeof knowledgeBindingsModule, typeof reportJobsModule, typeof eventWorkItemsModule, typeof statementDisputeModule
-] = [carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule, publishingReadModule, smsDeliveryModule, supportReplyDraftModule, knowledgeBindingsModule, reportJobsModule, eventWorkItemsModule, statementDisputeModule];
+  typeof prepaidBalanceModule, typeof publishingReadModule, typeof smsDeliveryModule, typeof supportReplyDraftModule, typeof knowledgeBindingsModule, typeof reportJobsModule, typeof eventWorkItemsModule, typeof statementDisputeModule, typeof invoiceCustomerMaintenanceModule
+] = [carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule, publishingReadModule, smsDeliveryModule, supportReplyDraftModule, knowledgeBindingsModule, reportJobsModule, eventWorkItemsModule, statementDisputeModule, invoiceCustomerMaintenanceModule];
 export { MULTIMODAL_SUBDOMAIN_HTTP } from "./http";
 export const MULTIMODAL_SUBDOMAIN_PERMISSIONS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.permissions);
 export const MULTIMODAL_SUBDOMAIN_CONTROLLERS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap<Type<unknown>>(module => module.controllers);
