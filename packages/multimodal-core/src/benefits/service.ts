@@ -31,7 +31,9 @@ export class MultimodalBenefitsService {
     return this.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
       const context = await this.context(store, access, enterpriseId, customerId);
       if (customerId) await authorizeBenefitCustomer(context, customerId, false); else await authorizeBenefits(context, permission);
-      return work(context);
+      const result = await work(context), current = await this.context(store, access, enterpriseId, customerId);
+      if (customerId) await authorizeBenefitCustomer(current, customerId, false); else await authorizeBenefits(current, permission);
+      return result;
     });
   }
   private change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: BenefitsPermission, action: string,
@@ -197,6 +199,7 @@ export class MultimodalBenefitsService {
       if (prior.enterprise.id !== enterpriseId || prior.enterprise.tenantId !== access.tenantId) throw new MultimodalError("denied", "原权益结果不属于当前范围");
       const receipt = BenefitsReceiptSchema.parse({ operationId: prior.operationId, enterprise: prior.enterprise, benefits: decodeBenefitsResult(prior.benefits, access.tenantId, enterpriseId) });
       const projected = customerBenefitsReceipt(receipt, access.userId, customerId, this.clock());
+      await this.assertReceipt(store, access, prior, principal.audience);
       return { status: "recorded", action: receipt.benefits.kind === "coupon" && receipt.benefits.action === "exchange" ? "exchange" : "claim", receipt: projected } as const;
     });
   }

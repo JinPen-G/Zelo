@@ -21,11 +21,13 @@ export function customerCoupon(value: CouponIssue, at: Date) {
     state: ["available", "reserved"].includes(value.state) && Date.parse(value.validUntil) <= at.getTime() ? "expired" : value.state,
     validFrom: value.rule.validFrom, validUntil: value.validUntil });
 }
-export function customerBenefitsReceipt(receipt: BenefitsReceipt, userId: string, customerId: string, at: Date) {
+export function customerBenefitsReceipt(receipt: BenefitsReceipt, userId: string, customerId: string, _at: Date) {
   const result = receipt.benefits;
   if (result.kind !== "coupon" || result.value.customerId !== customerId || result.value.recipientId !== userId
-    || !["claim", "exchange"].includes(result.action)) throw new MultimodalError("denied", "该权益收据不能向当前客户公开");
-  return CustomerBenefitsReceiptSchema.parse({ operationId: receipt.operationId, coupon: customerCoupon(result.value, at) });
+    || !["claim", "exchange"].includes(result.action) || result.value.source !== result.action || result.value.sourceId !== receipt.operationId)
+    throw new MultimodalError("denied", "该权益收据不能向当前客户公开");
+  // 原操作返回其当时快照，不能因读取日期推进而改写领取或兑换结果；当前有效性由本人券列表展示。
+  return CustomerBenefitsReceiptSchema.parse({ operationId: receipt.operationId, coupon: customerCoupon(result.value, new Date(result.value.updatedAt)) });
 }
 export function decodeBenefitsResult(raw: unknown, tenantId: string, enterpriseId: string) {
   if (raw === null || raw === undefined) return;
