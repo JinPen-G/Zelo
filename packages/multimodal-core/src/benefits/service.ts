@@ -5,7 +5,7 @@ import { Id, MultimodalError } from "../contracts";
 import { AwardSuggestion, BenefitRuleSchema, BenefitsQuery, ChangeBenefitRule, ClaimCoupon, CouponIssueSchema,
   CouponRuleFields, ExchangePoints, ExpireBenefits, IssueCoupon, Points, PointsGrantSchema, PointsLedgerSchema, PointsRuleFields,
   RevokeCoupon, RevokeSuggestionReward, SaveBenefitRule, SuggestionRewardSchema,
-  type BenefitRule, type BenefitsPermission, type BenefitsResult, type CouponIssue, type PointsExchangeSnapshot, type PointsGrant, type PointsLedger } from "./contracts";
+  type BenefitReservation, type BenefitRule, type BenefitsPermission, type BenefitsResult, type CouponIssue, type PointsExchangeSnapshot, type PointsGrant, type PointsLedger } from "./contracts";
 import { cents, fromCents, validateBenefitRule } from "./calculation";
 import { authorizeBenefitCustomer, authorizeBenefits, benefitConflict, benefitCustomer, benefitStamp, expectedBenefitRevision, requireNewBenefits, type BenefitsContext } from "./context";
 import type { BenefitsAccess, BenefitsEnterpriseReader, BenefitsExecution, BenefitsSources, BenefitsStore, BenefitsStoredReceipt } from "./ports";
@@ -45,12 +45,15 @@ export class MultimodalBenefitsService {
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, enterpriseId, permission, action, input])).digest("hex");
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = await this.context(store, access, enterpriseId, customerId);
-      if (customerId) await authorizeBenefitCustomer(context, customerId); else await authorizeBenefits(context, permission, true);
+      if (customerId) await authorizeBenefitCustomer(context, customerId, false); else await authorizeBenefits(context, permission);
       const prior = await store.receipt(input.operationId);
       if (prior) {
         if (prior.actorId !== access.userId || prior.fingerprint !== fingerprint || !prior.benefits) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
+        await this.assertReceipt(store, access, prior, principal.audience);
         return BenefitsReceiptSchema.parse({ operationId: prior.operationId, enterprise: prior.enterprise, benefits: decodeBenefitsResult(prior.benefits, access.tenantId, enterpriseId) });
       }
+      // 先恢复获权原收据；首次办理才要求当前写入岗位、有效客户及新增业务资格。
+      if (customerId) await authorizeBenefitCustomer(context, customerId); else await authorizeBenefits(context, permission, true);
       if (startsNewBusiness) requireNewBenefits(context);
       const receipt = BenefitsReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, benefits: await work(context) });
       await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
@@ -121,21 +124,21 @@ export class MultimodalBenefitsService {
       await context.store.benefits.saveRule(value, previous.revision); return { kind: "rule", action: parsed.decision, value, evidence: parsed.evidence };
     });
   }
-  private async published(context: BenefitsContext, id: string) {
-    const rule = await this.rule(context, id), now = this.clock();
+  private async published(context: BenefitsContext, id: string, now = this.clock()) {
+    const rule = await this.rule(context, id);
     if (rule.state !== "published" || Date.parse(rule.validFrom) > now.getTime() || Date.parse(rule.validUntil) <= now.getTime()) benefitConflict("权益规则尚未生效或已停止新发行");
-    const latest = await context.store.benefits.latestRule(context.enterprise.id, rule.code, true);
+    const latest = await context.store.benefits.latestRule(context.enterprise.id, rule.code, true, now);
     if (latest?.id !== rule.id) benefitConflict("已有后继发布版本，请使用当前发行规则");
     return rule;
   }
   private async issue(context: BenefitsContext, ruleId: string, customerId: string, recipientId: string | null, source: CouponIssue["source"], sourceId: string, evidence: string,
     pointsExchange?: PointsExchangeSnapshot) {
     if ((source === "exchange") !== Boolean(pointsExchange)) benefitConflict("积分兑换须保留当次规则版本和扣分依据");
-    const rule = await this.published(context, ruleId); if (rule.kind !== "coupon") return benefitConflict("须选择优惠券规则");
+    const now = this.clock(), rule = await this.published(context, ruleId, now); if (rule.kind !== "coupon") return benefitConflict("须选择优惠券规则");
     await benefitCustomer(context, customerId, recipientId ?? undefined);
     if (source === "claim" && !rule.claimable) benefitConflict("此券不开放自助领取");
     if (rule.customerIds.length && !rule.customerIds.includes(customerId)) benefitConflict("客户不在发行范围");
-    const now = this.clock(), budget = rule.discount.kind === "fixed" ? rule.discount.amount : rule.discount.maximumAmount;
+    const budget = rule.discount.kind === "fixed" ? rule.discount.amount : rule.discount.maximumAmount;
     const usage = await context.store.benefits.couponUsage(context.enterprise.id, rule.code, null, now.toISOString());
     const customer = await context.store.benefits.couponUsage(context.enterprise.id, rule.code, customerId, now.toISOString());
     if (usage.count >= rule.maximumIssues || customer.count >= rule.perCustomerLimit || cents(usage.budget) + cents(budget) > cents(rule.maximumBudget)) benefitConflict("发行数量、客户限领或预算不足");
@@ -173,11 +176,11 @@ export class MultimodalBenefitsService {
     return this.read(principal, enterpriseId, "benefits:self", async context => {
       const customer = await benefitCustomer(context, customerId, context.access.userId, false);
       if (context.enterprise.state !== "active" || customer.state !== "active") return CustomerBenefitOffers.parse({ enterpriseId, customerId, rows: [], total: 0 });
-      const now = this.clock().getTime(), current: BenefitRule[] = [];
+      const at = this.clock(), now = at.getTime(), current: BenefitRule[] = [];
       for (const rule of await context.store.benefits.publishedRules(enterpriseId)) {
         if (rule.tenantId !== context.access.tenantId || rule.enterpriseId !== enterpriseId || rule.state !== "published"
           || Date.parse(rule.validFrom) > now || Date.parse(rule.validUntil) <= now) continue;
-        if ((await context.store.benefits.latestRule(enterpriseId, rule.code, true))?.id === rule.id) current.push(rule);
+        if ((await context.store.benefits.latestRule(enterpriseId, rule.code, true, at))?.id === rule.id) current.push(rule);
       }
       const coupons = current.filter((rule): rule is Extract<BenefitRule, { kind: "coupon" }> => rule.kind === "coupon" && (!rule.customerIds.length || rule.customerIds.includes(customerId)));
       const rows = [];
@@ -338,21 +341,32 @@ export class MultimodalBenefitsService {
   expire(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = ExpireBenefits.parse(input);
     return this.change(principal, enterpriseId, "benefits:manage", "benefits-expire", parsed, false, async context => {
-      const now = this.clock(), couponIds: string[] = [], grantIds: string[] = [], reservationIds: string[] = [], handled = new Set<string>();
-      for (const original of await context.store.benefits.expiredReservations(enterpriseId, now.toISOString(), parsed.limit)) {
-        await this.transactions.expireReservation(context, original.id); handled.add(original.id); reservationIds.push(original.id);
-      }
+      const now = this.clock(), couponIds = new Set<string>(), grantIds: string[] = [], reservationIds: string[] = [], handled = new Set<string>();
+      const release = async (original: BenefitReservation) => {
+        if (handled.has(original.id)) return true;
+        const ids = original.snapshot.couponSnapshots.map(coupon => coupon.id);
+        // 一个报价占用必须整组释放；原收据容纳不了时留待下一批，不能先变更再漏报。
+        if (reservationIds.length >= parsed.limit || new Set([...couponIds, ...ids]).size > 200) return false;
+        await this.transactions.expireReservation(context, original.id);
+        handled.add(original.id); reservationIds.push(original.id); ids.forEach(id => couponIds.add(id)); return true;
+      };
+      for (const original of await context.store.benefits.expiredReservations(enterpriseId, now.toISOString(), parsed.limit)) await release(original);
       for (const original of await context.store.benefits.expiredCoupons(enterpriseId, now.toISOString(), parsed.limit)) {
         if (original.state === "reserved") {
           if (!original.reservationId) benefitConflict("已占用券缺少原报价引用");
-          if (!handled.has(original.reservationId!)) { await this.transactions.expireReservation(context, original.reservationId!); handled.add(original.reservationId!); }
-        } else await context.store.benefits.saveCoupon(CouponIssueSchema.parse({ ...original, ...benefitStamp(context, now, original), state: "expired", budgetAmount: "0.00", evidence: "原券有效期已结束" }), original.revision);
-        couponIds.push(original.id);
+          const reservation = await context.store.benefits.reservation(enterpriseId, original.reservationId!);
+          if (!reservation || !reservation.snapshot.couponSnapshots.some(coupon => coupon.id === original.id)) return benefitConflict("已占用券与原报价快照不一致");
+          await release(reservation);
+        } else {
+          if (couponIds.size >= 200) break;
+          await context.store.benefits.saveCoupon(CouponIssueSchema.parse({ ...original, ...benefitStamp(context, now, original), state: "expired", budgetAmount: "0.00", evidence: "原券有效期已结束" }), original.revision);
+          couponIds.add(original.id);
+        }
       }
       for (const original of await context.store.benefits.expiredGrants(enterpriseId, now.toISOString(), parsed.limit)) {
         await this.expireGrant(context, original, parsed.operationId); grantIds.push(original.id);
       }
-      return { kind: "expiry", action: "expire", couponIds, grantIds, reservationIds, at: now.toISOString() };
+      return { kind: "expiry", action: "expire", couponIds: [...couponIds], grantIds, reservationIds, at: now.toISOString() };
     });
   }
   preview(principal: CorePrincipal, enterpriseId: string, input: unknown) {

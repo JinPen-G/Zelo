@@ -63,7 +63,7 @@ export function BenefitsActionDialog({ enterpriseId, action, operation, onClosed
         {action.kind === "rule" && <Form.Item name="decision" label="处理方式" rules={[{ required: true }]}><Select disabled={locked} options={options(action.value.state === "draft"
           ? { publish: "发布当前规则", delete: "删除未发布草稿" } : { retire: "停止新发行，保留已发权益及原规则" })} /></Form.Item>}
         {action.kind === "reward" && <Alert type="warning" title="已消费奖励登记待追回" description="当前可用积分不减为负数；已消费奖励不会直接变成客户运费债务。" />}
-        {action.kind === "expire" ? <Alert type="info" title="每次分别处理最多100笔到期占用、券和积分" description="报价占用到期可释放尚未到期的券；结果不明时只核对原操作，不重复发起。" />
+        {action.kind === "expire" ? <Alert type="info" title="按原报价占用整组处理到期权益" description="占用到期可释放尚未到期的券，超出本批容量的留待下一批。结果不明时只核对原操作，不重复发起。" />
           : <Form.Item name="evidence" label="办理依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>}
       </Form>
     </Modal></>;

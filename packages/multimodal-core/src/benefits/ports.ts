@@ -10,7 +10,8 @@ export interface BenefitsRepository {
   rules(enterpriseId: string, query: BenefitsQuery): Promise<{ rows: BenefitRule[]; total: number }>;
   publishedRules(enterpriseId: string): Promise<BenefitRule[]>;
   rule(enterpriseId: string, id: string): Promise<BenefitRule | undefined>;
-  latestRule(enterpriseId: string, code: string, releasedOnly?: boolean): Promise<BenefitRule | undefined>;
+  /** releasedAt只用于已发布／停用版本的发行选择；未来版本不提前替代，已生效后继停用也不恢复旧发行。 */
+  latestRule(enterpriseId: string, code: string, releasedOnly?: boolean, releasedAt?: Date): Promise<BenefitRule | undefined>;
   saveRule(value: BenefitRule, expectedRevision: number): Promise<void>;
   coupons(enterpriseId: string, query: BenefitsQuery, recipientId?: string): Promise<{ rows: CouponIssue[]; total: number }>;
   coupon(enterpriseId: string, id: string): Promise<CouponIssue | undefined>;

@@ -64,8 +64,14 @@ export class MysqlBenefitsRepository implements BenefitsRepository {
   }
   publishedRules(enterpriseId: string) { return this.all("rule", BenefitRuleSchema, enterpriseId, sql`state='published'`, sql`ORDER BY created_at DESC,id DESC`); }
   rule(enterpriseId: string, id: string) { return this.find("rule", BenefitRuleSchema, enterpriseId, sql`id=${id}`); }
-  latestRule(enterpriseId: string, code: string, releasedOnly = false) {
-    return this.find("rule", BenefitRuleSchema, enterpriseId, sql`code=${code} ${releasedOnly ? sql`AND state IN ('published','retired')` : empty}`, sql`ORDER BY version DESC`);
+  async latestRule(enterpriseId: string, code: string, releasedOnly = false, releasedAt?: Date) {
+    const predicate = sql`code=${code} ${releasedOnly ? sql`AND state IN ('published','retired')` : empty}`;
+    if (!releasedAt) return this.find("rule", BenefitRuleSchema, enterpriseId, predicate, sql`ORDER BY version DESC`);
+    const at = releasedAt.getTime();
+    if (!releasedOnly || !Number.isFinite(at)) throw new MultimodalError("state_conflict", "发行版本须按明确办理时点读取已发布依据");
+    // 有效期保存在原JSON；完整读取同编码发布历史后按原日期选择，不以发布时间提前替代，也不改旧期间。
+    const versions = await this.all("rule", BenefitRuleSchema, enterpriseId, predicate, sql`ORDER BY version DESC`);
+    return versions.find(value => Date.parse(value.validFrom) <= at);
   }
   async saveRule(value: BenefitRule, expectedRevision: number) {
     BenefitRuleSchema.parse(value);
