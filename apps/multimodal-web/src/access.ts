@@ -8,6 +8,7 @@ import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-ex
 import { exceptionsClientRoutes } from "./transport/exceptions";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
+import { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
 import { createCustomerMessagesConsumer } from "./messages/customer";
 import { createMessagesPublishingAccess, createMessagesPublishingContribution } from "./messages";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
@@ -24,7 +25,7 @@ import type { CustomerAttachmentServices } from "./attachments/runtime";
 
 export function createMultimodalClientAccess(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles,
   attachments?: CustomerAttachmentServices): ClientAccessPort {
-  const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http), session),
+  const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, { suggestionRewardDestination }), session),
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);

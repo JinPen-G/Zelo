@@ -21,3 +21,5 @@
 [原优惠与取消返还](src/finance/benefit-returns.ts)通过正式 `client-benefit-returns` 出口读取原占用及已保存返还，页面和准入共用原客户服务。原合同只给最小占用定位，URL 不授读取权；当次券恢复与当前可用性、退费基数与资金退款分别展示，没有新增写动作。
 
 本人订单详情提供货物轨迹入口，消费正式 `@rental-os/multimodal-core/client-tracking`。服务端按原装拆及运单保管区间投影来源记录，不向客户开放原企业定位凭证；外部GPS仍为未连接。
+
+客服建议详情从原本人已获权工单的企业、客户和建议号导航到建议奖励页；[页面](src/application.tsx)与[准入](src/access.ts)消费同一个正式 `client-benefits` 目的地。奖励页仍重新核本人范围，建议采纳不代表积分或券已发放，导航不新增发奖动作。

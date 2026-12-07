@@ -1,9 +1,14 @@
-/** 客户咨询、投诉、建议与原共享历史；正文只交原客服动作，不允许内部回复、指派、奖励或代客户经营。 */
+/** 客户咨询、投诉、建议与原共享历史；奖励只导航原读取页，不执行内部回复、指派、发奖或代客户经营。 */
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientPageRequest, type ClientRoute, type ClientScope, type ClientLifetime } from "@rental-os/platform-client-contracts";
+import type { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
 import { CustomerCreateSupport, CustomerSubject, CustomerSubjectPage, CustomerSupportDetail, CustomerSupportPage, CustomerSupportQuery,
   CustomerSupportResponse, CustomerSupportSubject } from "./contracts";
-import { CUSTOMER_COMMUNICATION_ROUTES as routes, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";
+import { CUSTOMER_COMMUNICATION_ROUTES as routes, current, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";
+/** 根仅在本端奖励读取页已登记时注入原client-benefits目的地；未接入不生成可点击入口。 */
+export interface CustomerSupportNavigation {
+  suggestionRewardDestination?(input: Parameters<typeof suggestionRewardDestination>[0]): ReturnType<typeof suggestionRewardDestination> | undefined;
+}
 const categories = { consultation: "咨询", complaint: "投诉", suggestion: "建议" } as const;
 const states = { open: "待受理", processing: "处理中", awaiting_customer: "待您补充或反馈", resolved: "已有处理结果", closed: "已关闭" } as const;
 const entryKinds = { reply: "答复", assignment: "请求转交", assignment_accepted: "确认接手", assignment_rejected: "未接手并说明原因", resolution: "处理结果", follow_up: "电话回访", closure: "确认关闭", reopen: "重新开启", suggestion_decision: "建议审核" } as const;
@@ -20,7 +25,7 @@ function choices(request: ClientPageRequest) {
 function subjectOf(request: ClientPageRequest) { return CustomerSupportSubject.parse(JSON.parse(request.params.subject ?? "null")); }
 const field = (name: string, title: string, maxLength: number, required = true, multiline = false) => ({ name, label: label(title),
   kind: multiline ? "textarea" as const : "text" as const, maxLength, required });
-export function customerSupportRoutes(port: CustomerCommunicationTransport): ClientRoute[] {
+export function customerSupportRoutes(port: CustomerCommunicationTransport, navigation: CustomerSupportNavigation = {}): ClientRoute[] {
   const detail = async (request: ClientPageRequest, scope: ClientScope, life: ClientLifetime) => {
     const id = idOf(request), result = CustomerSupportDetail.parse(await port.read(`support/${id}`, scope, life));
     if (result.value.id !== id || result.value.tenantId !== scope.principal.tenantId || result.value.requesterUserId !== scope.principal.subjectId) throw new ClientError("denied");
@@ -73,8 +78,24 @@ export function customerSupportRoutes(port: CustomerCommunicationTransport): Cli
         { id: "resolution", title: "处理结论", detail: value.resolution ?? "尚未登记处理结论" },
         { id: "follow-up", title: "电话回访", detail: result.followUpStatus === "completed" ? "已登记实际接通结果" : result.followUpStatus === "pending" ? "待继续回访；未接通不代表办结" : "当前无必需回访" },
         { id: "attachments", title: "附件", detail: "客户附件上传和读取来源尚未接入。现有附件保留在原工单，当前不提供文件定位。" }];
-      if (value.category === "suggestion") items.push({ id: "suggestion", title: "建议审核", detail: ({ pending: "待审核", approved: "已采纳", revoked: "采纳已撤回" })[value.suggestionDecision] },
-        { id: "reward", title: "实际奖励", detail: "本工单奖励结果来源尚未接入；建议采纳不代表积分或券已到账。" });
+      if (value.category === "suggestion") {
+        items.push({ id: "suggestion", title: "建议审核", detail: ({ pending: "待审核", approved: "已采纳", revoked: "采纳已撤回" })[value.suggestionDecision] });
+        let destination: ReturnType<typeof suggestionRewardDestination> | undefined;
+        if (value.enterpriseId && value.customerId && navigation.suggestionRewardDestination) {
+          current(scope, life);
+          const target = Object.freeze({ enterpriseId: value.enterpriseId, customerId: value.customerId, suggestionId: value.id });
+          destination = navigation.suggestionRewardDestination(target); current(scope, life);
+          if (value.tenantId !== scope.principal.tenantId || value.requesterUserId !== scope.principal.subjectId) throw new ClientError("denied");
+          if (destination && (destination.routeId !== "finance-suggestion-rewards" || !destination.params
+            || destination.params.enterpriseId !== target.enterpriseId || destination.params.customerId !== target.customerId
+            || destination.params.suggestionId !== target.suggestionId || Object.keys(destination.params).length !== 3))
+            throw new ClientError("unavailable");
+        }
+        items.push(destination ? { id: "reward", title: "查看建议奖励记录", detail: "实发、撤回及当前积分／券以原奖励页为准；采纳不代表已到账。", destination }
+          : { id: "reward", title: "实际奖励", detail: !value.enterpriseId || !value.customerId
+            ? "本工单未具备准确企业客户关系，奖励读取当前不可用；采纳不代表已到账。"
+            : "原奖励详情入口尚未接入；建议采纳不代表积分或券已到账。" });
+      }
       if (value.state === "resolved" && result.closure.status !== "ready") items.push({ id: "closure", title: "关闭前待办", detail: result.closure.reasons.map(reason => ({
         resolution_required: "待登记处理结论", assignment_pending: "待新责任方确认接手", follow_up_pending: "待回访接通", business_dispute: "关联账单仍有争议",
         refund_pending: "关联退款尚未处理完毕", business_unavailable: "关联业务结果尚待核实" })[reason]).join("；") });

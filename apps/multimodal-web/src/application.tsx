@@ -23,6 +23,7 @@ import { createCustomerAttachmentSlots } from "./attachments/assembly";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
+import { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
 import { createCustomerMessagesConsumer } from "./messages/customer";
 import { createMessagesPublishingContribution } from "./messages";
 import { createCustomerEventWorkItemsSlots } from "./messages/work-items";
@@ -37,7 +38,7 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...statementDisputeClientRoutes(createStatementDisputeClientPort(http)), ...benefitReturnClientRoutes(business.benefitReturns.benefitReturns)]
     .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: [
-    ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http), session).contribution.routes,
+    ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, { suggestionRewardDestination }), session).contribution.routes,
     ...createMessagesPublishingContribution(http).routes,
     ...portalClientRoutes(createPortalClientPort(http)),
     ...createCustomerProfileContribution(http, session).routes,
