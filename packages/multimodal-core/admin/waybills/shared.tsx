@@ -22,12 +22,13 @@ export function WaybillFeedback({ operation, error }: { operation: ReturnType<ty
     {operation.unknown && <Alert type="warning" title="原结果待核对" description={`保留操作号 ${operation.operationId}，核清前不能重新提交。`} />}
     {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || error)} />}</>;
 }
-export function WaybillRecordChoice({ enterpriseId, kind, state, mode, value, onChange, disabled }: { enterpriseId: string; kind: WaybillRecordKind; state?: string; mode?: string;
-  value?: string | null; onChange?: (value: string | null) => void; disabled?: boolean }) {
+export function WaybillRecordChoice({ enterpriseId, kind, state, mode, value, onChange, disabled, selectable }: { enterpriseId: string; kind: WaybillRecordKind; state?: string; mode?: string;
+  value?: string | null; onChange?: (value: string | null) => void; disabled?: boolean; selectable?: (record: WaybillRecord) => boolean }) {
   const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
   const query = useQuery({ queryKey: [...queryKey, "waybill-choice", enterpriseId, kind, state, mode, search, offset], queryFn: async ({ signal }) =>
     WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind, state, mode, search, offset, limit: 20 } })) });
-  const choices = (query.error ? [] : query.data?.rows ?? []).map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.requestedSchedule.code} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
+  const choices = (query.error ? [] : query.data?.rows ?? []).filter(record => !selectable || selectable(record))
+    .map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.requestedSchedule.code} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
   if (value && !choices.some(option => option.value === value)) choices.push({ value, label: "已保存关联" });
   return <><Input aria-label={`搜索${waybillKinds[kind]}`} value={search} disabled={disabled} placeholder="按编号搜索" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
     <Select value={value ?? undefined} allowClear options={choices} disabled={disabled || Boolean(query.error)} onChange={next => onChange?.(next ?? null)} />

@@ -31,7 +31,8 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
-import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, type MultimodalAccess } from "./service";
+import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, isTransportEventDraftOperationReceipt, type MultimodalAccess } from "./service";
+import { transportEventDraftAuditProjection } from "./waybills/event-drafts/mysql";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
@@ -254,6 +255,12 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: async (tx, receipt) => {
+      if (isTransportEventDraftOperationReceipt(receipt)) {
+        const { objectId, revision, state } = transportEventDraftAuditProjection(receipt);
+        return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId,
+          userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
+          targetType: "multimodal-transport-event-draft", targetId: objectId, revision, state });
+      }
       if (isClaimAccountingOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId,
         operationId: receipt.operationId, fingerprint: receipt.fingerprint,

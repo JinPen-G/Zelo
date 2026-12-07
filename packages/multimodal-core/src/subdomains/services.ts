@@ -15,6 +15,7 @@ import { createClaimAccountingServices, type ClaimAccountingModuleContext,
 import { createCustomerBenefitReturnServices, type CustomerBenefitReturnContext, type CustomerBenefitReturnServices } from "../benefits/customer-returns/services";
 
 export { createExceptionsServices, type ExceptionsModuleServices } from "../exceptions/services";
+export { createTransportEventDraftServices, type TransportEventDraftModuleServices } from "../waybills/event-drafts/services";
 
 export { createBenefitCustomerReadServices, type BenefitCustomerReadServices } from "../benefits/customer-reads/services";
 

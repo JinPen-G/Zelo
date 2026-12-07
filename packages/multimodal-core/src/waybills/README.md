@@ -50,6 +50,18 @@
 
 本片在`b67daee102012f4cb4137ae7fafefcd11ebcaf01`加原24文件成团候选的固定源码上，三个直接入口及11份环境声明完整noEmit：TypeScript 5.9.3、2403源文件、0诊断。共享工作稿当次图有4项中心`mysql.ts/service.ts`结算装配诊断，不能将固定候选结果称为整个工作树通过；本片不修改中心或财务WIP。
 
+## 本人物流材料与整趟提交
+
+[event-drafts/index.ts](event-drafts/index.ts)提供本人待核材料服务、闭合合同、仓储和9个HTTP定义；[子域贡献](event-drafts/module.ts)静态登记原服务、薄Nest控制器及资产。保存和撤回均不推进运输；材料固定原趟次、全部有效运单及实际货量，逐对象核当前承运权，并保留原合同、项目、计划和委托修订。[完整性规则](event-drafts/rules.ts)核原来源摘要、连续修订和草稿／撤回／提交关联，编辑只限本人同一运单、趟次和事件类型。未来发生时间及偏离原节点的材料被拒绝。
+
+[event-drafts/submission.ts](event-drafts/submission.ts)的preview要求整趟来源与保存版本一致，全部运单满足发运或到达前置。submit绑定当前原事务调用`WaybillTrips.depart/arrive`，复用其资格、安全、资源、箱货、数量、消息和唯一运单收据，再在同事务保存草稿提交关联；没有另一操作账。observe只核原命令、原运单收据、草稿提交关联及准确历史发生证据，缺结果返回unknown，不能据此另号重发。
+
+[普通后台](../../admin/waybills/event-drafts.tsx)由`waybillsPages()`贡献列表、创建、编辑和详情四页，复用公共表单、确认动作和未保存保护；选择器只选本企业实际承运、已有原趟次且未取消／删除的运单，服务端继续重新核权。保存时整趟来源与提交时核定范围分别展示；正式提交只从人工确认动作进入，回车不绕过确认。unknown保留原操作号、版本、预览摘要和确认依据，由[原操作恢复](../../admin/waybills/event-operations.ts)以original_receipt只读本人草稿收据或POST observe，不自动重办。
+
+中心须在原store登记`transportEventDrafts`仓储，调用`createTransportEventDraftServices({execution,waybills})`并沿子域聚合9条HTTP／Nest；原操作号类型明确增加`transport_event_draft`后才启用本模块，缺登记保持拒绝。材料独立收据使用`multimodal_transport_event_draft_receipts`，与原统一索引、不可变材料版本及审计同Native；正式发到仍使用原WaybillReceipt。[结构草稿](event-drafts/schema.sql)为两张材料表及一张独立收据表，依赖原039，不向旧operations增加结果列，正式编号／迁移归中心。本模块没有执行SQL。T50仍须由原Task／C05批准与Runner消费本子域，当前批准链未核收。
+
+2026-12-07服务及Agent声明图1791源码、普通页面图2499源码完整noEmit通过。原服务内存冒烟经过2张运单／6吨：材料保存不改变装载，整趟发到保留6吨且到达仍为待交接；原号只读、来源修订及撤权拒绝，消息／运单收据／材料提交关联失败时整体回滚。原材料SQL仓储方法另核独立收据、统一键冲突、作者范围、不可变历史及审计失败回滚。合同、实装历史、当前权限、资源和检验为明确夹具，未连接真实SQL、HTTP／Guard、浏览器或Task/C05，不代表工具与整Core原验收通过。
+
 ## 当前业务边界
 
 一张内部运单绑定一个原合同、计划段、批次流及真实执行依据。历史无项目合同仍须已接受原委托；项目合同使用直接合同或原采购委托，`projectExecution`保存project/order/planVersion/flow和basis。直接合同的commissionId/commissionVersion必须同时为null且由真实卖方执行；协调授权不能代承运。外部承运仍使用原目录和真实授权凭证，平台内B不复制A的客户主订单。本合同卖方可读自己已安排的运单，但不能取得共享趟次其他客户资料；原单关联按本运单裁剪allocations。

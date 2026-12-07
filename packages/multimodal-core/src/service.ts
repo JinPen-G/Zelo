@@ -66,6 +66,8 @@ import { createPlanCommunicationSource } from "./plan-communications";
 import { WaybillReceiptSchema, type WaybillPermission } from "./waybills/contracts";
 import type { StoredWaybillReceipt, WaybillsRepository } from "./waybills/ports";
 import { MultimodalWaybillsService } from "./waybills/service";
+import type { TransportEventDraftRepository, StoredTransportEventDraftReceipt } from "./waybills/event-drafts/ports";
+import { createTransportEventDraftServices, type TransportEventDraftModuleServices } from "./subdomains/services";
 import { createTrunkFailureReleaseParticipant } from "./waybills/trunk-failure-release";
 import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
 import { createWaybillCommunicationSource } from "./waybill-communications";
@@ -169,7 +171,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt;
+export function isTransportEventDraftOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredTransportEventDraftReceipt {
+  return "domain" in receipt && receipt.domain === "transport_event_draft";
+}
 export function isClaimAccountingOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredClaimAccountingReceipt {
   return ClaimAccountingReceiptSchema.safeParse(receipt).success;
 }
@@ -241,6 +246,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   orders: OrdersRepository;
   transportPlans: TransportPlansRepository;
   waybills: WaybillsRepository;
+  transportEventDrafts: TransportEventDraftRepository;
   handovers: HandoversRepository;
   exceptions: ExceptionsRepository;
   containers: ContainersRepository;
@@ -326,6 +332,8 @@ export class MultimodalService {
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
+  readonly transportEventDrafts: TransportEventDraftModuleServices["transportEventDrafts"];
+  readonly transportEventSubmissions: TransportEventDraftModuleServices["transportEventSubmissions"];
   readonly handovers: MultimodalHandoversService;
   readonly exceptions: ExceptionsModuleServices["exceptions"];
   readonly containers: MultimodalContainersService;
@@ -460,6 +468,9 @@ export class MultimodalService {
         CommunicationEvent.parse({ ...event, requesterUserId: null })) },
       bookingEvents: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) }
     }, clock);
+    const transportEvents = createTransportEventDraftServices({ execution, waybills: this.waybills });
+    this.transportEventDrafts = transportEvents.transportEventDrafts;
+    this.transportEventSubmissions = transportEvents.transportEventSubmissions;
     this.handovers = new MultimodalHandoversService(execution, {
       waybills: this.waybills.workflow, projects: this.transportPlans.projects, reverseTransport: this.transportPlans,
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
@@ -544,6 +555,11 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isTransportEventDraftOperationReceipt(previous)) {
+        await this.transportEventDrafts.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
       if (isClaimAccountingOperationReceipt(previous)) return { status: "recorded", receipt: await this.claimAccounting.receiptIn(principal, store, access, previous) } as const;
       if (isStatementDisputeOperationReceipt(previous)) return { status: "recorded", receipt: await this.statementDisputes.receiptIn(principal, store, access, previous) } as const;
       if (isKnowledgeBindingOperationReceipt(previous)) return { status: "recorded", receipt: await this.knowledgeBindingParticipants.receiptIn(principal, store, access, previous) } as const;

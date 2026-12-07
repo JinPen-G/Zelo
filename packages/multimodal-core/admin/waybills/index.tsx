@@ -10,6 +10,7 @@ import type { z } from "zod";
 import { at, destination, modeLabels, options, permit, useWaybillsNavigation, waybillKinds, waybillStates } from "./shared";
 import { WaybillEditorPage } from "./editor";
 import { WaybillDetailPage } from "./detail";
+import { TransportEventDraftsPage, TransportEventDraftEditorPage, TransportEventDraftDetailPage } from "./event-drafts";
 
 function WaybillsHome() {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useWaybillsNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
@@ -34,6 +35,7 @@ function EnterpriseWaybills() {
     WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind: view, mode, search, offset, limit } })) });
   return <CorePage title="运单与调度" summary="共享趟次占用一次实体资源；装载、发运、到达和交接保留各自的真实依据。" actions={[
     { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("waybills") },
+    { id: "event-drafts", kind: "navigate", label: "本人物流材料", to: destination("transport-event-drafts", { enterpriseId }) },
     { id: "trip", kind: "navigate", label: "新建趟次", permissions: permit("waybills:manage"), to: destination("waybills-edit", { enterpriseId, kind: "trip", recordId: "new", commissionId: "none" }) },
     { id: "document", kind: "navigate", label: "登记承运原单", permissions: permit("waybills:execute"), to: destination("waybills-edit", { enterpriseId, kind: "document", recordId: "new", commissionId: "none" }) }
   ]}><Tabs activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => { setView(next as typeof view); setOffset(0); }} />
@@ -53,6 +55,10 @@ export function waybillsPages(): CoreAdminContribution<ComponentType>["pages"] {
     { id: "waybills-edit", path: "/waybills/enterprises/:enterpriseId/edit/:kind/:recordId/:commissionId", title: "准备运输资料", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
     { id: "waybills-project-edit", path: "/waybills/enterprises/:enterpriseId/project-contract/:orderId/:planId/:segmentId/edit", title: "准备本合同运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
     { id: "waybills-reverse-commission-edit", path: "/waybills/enterprises/:enterpriseId/reverse-plan/:reversePlanId/:segmentId/commissions/:commissionId/edit", title: "准备逆向受托运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
-    { id: "waybills-reverse-edit", path: "/waybills/enterprises/:enterpriseId/reverse-plan/:reversePlanId/:segmentId/edit", title: "准备逆向运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage }
+    { id: "waybills-reverse-edit", path: "/waybills/enterprises/:enterpriseId/reverse-plan/:reversePlanId/:segmentId/edit", title: "准备逆向运单", parent: "waybills", permissions: permit("waybills:read"), component: WaybillEditorPage },
+    { id: "transport-event-drafts", path: "/waybills/enterprises/:enterpriseId/event-drafts", title: "本人物流材料", parent: "waybills", permissions: permit("waybills:read"), component: TransportEventDraftsPage },
+    { id: "transport-event-draft-create", path: "/waybills/enterprises/:enterpriseId/event-drafts/create/:waybillId/:eventKind", title: "准备物流材料", parent: "waybills", permissions: permit("waybills:read"), component: TransportEventDraftEditorPage },
+    { id: "transport-event-draft-edit", path: "/waybills/enterprises/:enterpriseId/event-drafts/:draftId/edit", title: "编辑物流材料", parent: "waybills", permissions: permit("waybills:read"), component: TransportEventDraftEditorPage },
+    { id: "transport-event-draft-detail", path: "/waybills/enterprises/:enterpriseId/event-drafts/:draftId", title: "核对物流材料", parent: "waybills", permissions: permit("waybills:read"), component: TransportEventDraftDetailPage }
   ];
 }
