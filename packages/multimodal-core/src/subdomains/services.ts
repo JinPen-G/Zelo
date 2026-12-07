@@ -12,6 +12,8 @@ import { createStatementDisputeServices, type StatementDisputeModuleContext,
 
 import { createCustomerBenefitReturnServices, type CustomerBenefitReturnContext, type CustomerBenefitReturnServices } from "../benefits/customer-returns/services";
 
+export { createBenefitCustomerReadServices, type BenefitCustomerReadServices } from "../benefits/customer-reads/services";
+
 export const MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES = [createCarrierLogisticsServices, createRefundApplicationServices, createInvoiceRedCorrectionServices, createPrepaidBalanceServices, createStatementDisputeServices, createCustomerBenefitReturnServices] as const;
 export type MultimodalSubdomainContext = CarrierLogisticsModuleContext & RefundApplicationModuleContext & InvoiceRedCorrectionModuleContext & PrepaidBalanceModuleContext & StatementDisputeModuleContext & CustomerBenefitReturnContext;
 export type MultimodalSubdomainServices = CarrierLogisticsModuleServices & RefundApplicationModuleServices & InvoiceRedCorrectionModuleServices & PrepaidBalanceModuleServices & StatementDisputeModuleServices & CustomerBenefitReturnServices;

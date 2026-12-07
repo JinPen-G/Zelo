@@ -16,6 +16,8 @@ import { CUSTOMER_BENEFIT_RETURN_HTTP } from "../benefits/customer-returns/http"
 
 import { PORTAL_SCHEDULING_HTTP } from "../portal-scheduling-http";
 const portalSchedulingHttp = { id: "portal-scheduled-publishing", http: PORTAL_SCHEDULING_HTTP } as const;
+import { MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } from "../benefits/customer-reads/module-http";
+const benefitCustomerReadHttp = { id: "benefits-customer-reads", http: MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP } as const;
 
 const carrierLogisticsHttp = {
   id: "carrier-logistics", http: MULTIMODAL_CARRIER_LOGISTICS_HTTP
@@ -34,7 +36,7 @@ const trunkFailureHttp = { id: "orders-trunk-failure", http: MULTIMODAL_TRUNK_FA
 const customerBenefitReturnHttp = { id: "benefits-customer-returns", http: CUSTOMER_BENEFIT_RETURN_HTTP } as const;
 export const MULTIMODAL_SUBDOMAIN_HTTP_MODULES: readonly [
   typeof carrierLogisticsHttp, typeof refundApplicationHttp, typeof invoiceRedCorrectionHttp,
-  typeof prepaidBalanceHttp, typeof publishingReadHttp, typeof smsDeliveryHttp, typeof supportReplyDraftHttp, typeof knowledgeBindingHttp, typeof eventWorkItemsHttp, typeof statementDisputeHttp, typeof invoiceMaintenanceHttp, typeof trunkFailureHttp, typeof customerBenefitReturnHttp, typeof portalSchedulingHttp
-] = [carrierLogisticsHttp, refundApplicationHttp, invoiceRedCorrectionHttp, prepaidBalanceHttp, publishingReadHttp, smsDeliveryHttp, supportReplyDraftHttp, knowledgeBindingHttp, eventWorkItemsHttp, statementDisputeHttp, invoiceMaintenanceHttp, trunkFailureHttp, customerBenefitReturnHttp, portalSchedulingHttp];
-export const MULTIMODAL_SUBDOMAIN_HTTP: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP & typeof MULTIMODAL_REFUND_APPLICATION_HTTP & typeof INVOICE_RED_CORRECTION_TASK_HTTP & typeof MULTIMODAL_PREPAID_BALANCE_HTTP & typeof MULTIMODAL_PUBLISHING_READ_HTTP & typeof MULTIMODAL_SMS_DELIVERY_HTTP & typeof MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP & typeof MULTIMODAL_KNOWLEDGE_BINDING_HTTP & typeof MULTIMODAL_EVENT_WORK_ITEMS_HTTP & typeof STATEMENT_DISPUTE_HTTP & typeof INVOICE_MAINTENANCE_HTTP & typeof MULTIMODAL_TRUNK_FAILURE_HTTP & typeof CUSTOMER_BENEFIT_RETURN_HTTP & typeof PORTAL_SCHEDULING_HTTP = Object.assign({},
+  typeof prepaidBalanceHttp, typeof publishingReadHttp, typeof smsDeliveryHttp, typeof supportReplyDraftHttp, typeof knowledgeBindingHttp, typeof eventWorkItemsHttp, typeof statementDisputeHttp, typeof invoiceMaintenanceHttp, typeof trunkFailureHttp, typeof customerBenefitReturnHttp, typeof portalSchedulingHttp, typeof benefitCustomerReadHttp
+] = [carrierLogisticsHttp, refundApplicationHttp, invoiceRedCorrectionHttp, prepaidBalanceHttp, publishingReadHttp, smsDeliveryHttp, supportReplyDraftHttp, knowledgeBindingHttp, eventWorkItemsHttp, statementDisputeHttp, invoiceMaintenanceHttp, trunkFailureHttp, customerBenefitReturnHttp, portalSchedulingHttp, benefitCustomerReadHttp];
+export const MULTIMODAL_SUBDOMAIN_HTTP: typeof MULTIMODAL_CARRIER_LOGISTICS_HTTP & typeof MULTIMODAL_REFUND_APPLICATION_HTTP & typeof INVOICE_RED_CORRECTION_TASK_HTTP & typeof MULTIMODAL_PREPAID_BALANCE_HTTP & typeof MULTIMODAL_PUBLISHING_READ_HTTP & typeof MULTIMODAL_SMS_DELIVERY_HTTP & typeof MULTIMODAL_SUPPORT_REPLY_DRAFT_HTTP & typeof MULTIMODAL_KNOWLEDGE_BINDING_HTTP & typeof MULTIMODAL_EVENT_WORK_ITEMS_HTTP & typeof STATEMENT_DISPUTE_HTTP & typeof INVOICE_MAINTENANCE_HTTP & typeof MULTIMODAL_TRUNK_FAILURE_HTTP & typeof CUSTOMER_BENEFIT_RETURN_HTTP & typeof PORTAL_SCHEDULING_HTTP & typeof MULTIMODAL_BENEFIT_CUSTOMER_READ_HTTP = Object.assign({},
   ...MULTIMODAL_SUBDOMAIN_HTTP_MODULES.map(module => module.http));

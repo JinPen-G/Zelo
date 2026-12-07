@@ -13,12 +13,15 @@ import { BenefitsReceiptSchema, CustomerPointsBalanceSchema, customerBenefitsRec
 import { BenefitsTransactions } from "./transactions";
 import { CustomerBenefitOffer, CustomerBenefitOffers } from "./customer-contracts";
 import { readBenefitReservationIn } from "./read-authority";
+import { CustomerBenefitsLedgerService } from "./customer-ledger";
 
 export class MultimodalBenefitsService {
   readonly transactions: BenefitsTransactions;
+  readonly customerLedger: CustomerBenefitsLedgerService;
   constructor(private readonly execution: BenefitsExecution, private readonly visible: BenefitsEnterpriseReader,
     private readonly sources: Partial<BenefitsSources> = {}, private readonly clock: () => Date = () => new Date()) {
     this.transactions = new BenefitsTransactions(visible, sources, clock);
+    this.customerLedger = new CustomerBenefitsLedgerService(execution, clock);
   }
   private async context(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, customerId?: string) {
     Id.parse(enterpriseId);

@@ -10,7 +10,7 @@ import type { MultimodalSqlTransaction } from "./mysql";
 import type { CarrierManagementHost } from "./carrier-management";
 import type { CarrierSourceNative } from "./integrations/carrier-sources/ports";
 import { createCarrierCommunicationSources } from "./integrations/carrier-communications";
-import { createMultimodalSubdomainServices, type MultimodalSubdomainServices } from "./subdomains/services";
+import { createMultimodalSubdomainServices, type MultimodalSubdomainServices, createBenefitCustomerReadServices, type BenefitCustomerReadServices } from "./subdomains/services";
 import { createMysqlEventConsumerServices } from "./communications/work-items/services";
 import type { MultimodalEventConsumerService } from "./communications/work-items/service";
 import type { CarrierPermission } from "./integrations/carriers/contracts";
@@ -298,6 +298,8 @@ export class MultimodalService {
   get knowledgeBindings() { return this.knowledgeBindingParticipants.knowledgeBindings; }
   readonly benefits: MultimodalBenefitsService;
   readonly customerBenefitReturns: MultimodalSubdomainServices["customerBenefitReturns"];
+  readonly customerBenefitPointsLedger: BenefitCustomerReadServices["customerBenefitPointsLedger"];
+  readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
@@ -389,6 +391,9 @@ export class MultimodalService {
     this.operationsCases = new OperationsCaseService(execution, createGovernanceIntakeSources({ operations: operationsSources, authorities: governance.authorities,
       communication: this.communications, producer: this.communications, clock }), clock);
     this.benefits = new MultimodalBenefitsService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), benefitSources, clock);
+    const customerBenefitReads = createBenefitCustomerReadServices({ execution, benefits: this.benefits, communications: this.communications, clock });
+    this.customerBenefitPointsLedger = customerBenefitReads.customerBenefitPointsLedger;
+    this.customerSuggestionRewards = customerBenefitReads.customerSuggestionRewards;
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
       trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
         context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),

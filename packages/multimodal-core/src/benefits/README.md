@@ -19,3 +19,17 @@
 调用方必须在原解除Native保存根收据后、提交前消费返还，失败整体回滚；本来源和根装配本身不执行解除、不启用定时任务，也不说明原动作已完成该消费。普通读取沿原HTTP／Guard，原号恢复不能重新取消或返还。
 
 必要源码验证使用仓库已有check-selected-prisma-types入口；原方法内存核对不能替代真实SQL、HTTP、页面、退款及税务验收。
+
+## 本人积分流水
+
+[CustomerBenefitsLedgerService](customer-ledger.ts)读取原积分流水和对应批次，已由原权益服务的`customerLedger`属性使用同一`BenefitsExecution`和时钟构造，不增加表、写入或权限。`page(principal, enterpriseId, customerId, query)`走原只读事务；`pageIn(principal, store, access, enterpriseId, customerId, query)`供同Native参加者调用。查询只接offset/limit，原仓储在分页前同时限定企业、客户及当前userId；读取前后均沿MM02当前客户成员复权，停用新增业务不抹除获权历史。
+
+[纯投影合同](customer-ledger-contracts.ts)分别返回不可变发生额、当时本批次余量、原记录指纹/发生时间，以及当前批次修订、来源更新时间、可用/已消费/到期/撤回/待追回额。规则名称与版本读取原获奖批次快照，不读取当前配置。已到期但尚未登记到期流水的批次，可用积分为零并明确待登记；本入口不会为了展示补写到期流水。返回字段不含企业预算、内部依据、办理人或其他成员。
+
+中心装配接点：
+
+- 将[HTTP贡献](customer-ledger-http.ts)`MULTIMODAL_BENEFITS_LEDGER_CLIENT_HTTP`并入原client路由。`selfBenefitPointsLedger`调用`benefits.customerLedger.page`，沿原`benefits:self`、client受众及当前Native，不能映射为营运全量ledger方法。服务入口固定时须同时纳入`customer-ledger.ts`与`customer-ledger-contracts.ts`，不能只固定新增属性而遗漏直接依赖。
+- [客户端适配](customer-ledger-client.ts)`createBenefitsLedgerClientPort(http)`消费原公共请求端口；`pointsLedger`为只读load。以`withLedgerEntry(existingBenefitsLoad)`给原“我的优惠与积分”加入入口，原领取/兑换actionBasis及动作保持原样。
+- 将[官网页面贡献](../../../../apps/multimodal-web/src/finance/points-ledger.ts)`pointsLedgerClientRoutes(port.pointsLedger)`并入原ClientContribution。页面ID为`finance-points-ledger`，参数为当前获权`enterpriseId/customerId`及可选offset。正式包窄出口、client准入/缓存与宿主注册由中心维护。
+
+原后台积分流水仍使用`benefitPointsLedger`及其企业权限，本人投影没有经营写动作，也不替代建议工单的当前读取权。真实数据库、HTTP和官网入口须随中心固定候选验证，模块类型或内存冒烟不代表整Core验收。

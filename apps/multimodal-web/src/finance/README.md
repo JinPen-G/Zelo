@@ -11,6 +11,10 @@ createMultimodalFinanceRoutes(
 );
 ```
 
+原`createBenefitsClientPort`还提供`pointsLedger`、`suggestionRewards`及保留原领取／兑换材料的`benefitsWithLedger`。集中装配在这些读取器可用时登记[积分流水](points-ledger.ts)和[建议奖励](suggestion-rewards.ts)，仅在流水页同时登记时替换原权益页以加入入口；旧调用方继续使用原页。官网页面与原ClientAccessPort沿同一贡献获取load和空动作集合，不能把只读奖励页解释为发奖权。原客服可从已获权建议使用同一`client-benefits`出口的`suggestionRewardDestination`定位，不能从任意输入拼造奖励授权。
+
+两条读取依赖原[本人权益子域](../../../../packages/multimodal-core/src/benefits/customer-reads/module.ts)的客户GET及同Native成员／建议业务复权，使用既有`benefits:self`准入和公共请求／ClientLifetime。根HTTP／Guard及正式包由中心固定，未接通时保留原拒绝；本贡献不建立第二身份、操作收据或积分余额。
+
 企业、客户及业务引用只用于定位，原服务仍逐对象核权。费用入口参数为 `enterpriseId/customerId/businessKind/businessId`；账单及款项详情使用前两者加 `id`；权益使用前两者。订单详情提供已核范围的定位入口，不能让客户从URL自授权。账单保留原修订；转账从原账户列表选择；退款从原款项或原正向核销选择，提交只是退款草稿。开票从原当前费用额度选择，提交只进入审核。
 
 付款集中在 `finance-payment-prepare` 和 `finance-payment-order`：前者从当前费用和已核账户准备本合同付款，参数为原业务定位加 `chargeId`、可选 `accountId`；后者用 `enterpriseId/customerId/id` 核对原总子单。确认带已查看的原修订和明细指纹，服务端逐合同重核成员/付款权及金额。显示“付款”“企业到账”“债务已登记清偿”三个事实，不把确认方案说成已付款。新client HTTP为 `customerPaymentOrder/prepareCustomerPaymentOrder/confirmCustomerPaymentOrder`，由中心登记同一客户准入及原收据路由；跨合同合并选择由原项目入口供给已获权合同，普通页面先支持逐企业办理。

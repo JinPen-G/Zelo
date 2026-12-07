@@ -5,6 +5,9 @@ import { ClaimCoupon, ExchangePoints } from "./contracts";
 import { CustomerBenefitsReceiptSchema, CustomerCouponPage, CustomerPointsBalanceSchema } from "./receipts";
 import { CustomerBenefitOffer, CustomerBenefitOffers, CustomerBenefitsReceiptLookup } from "./customer-contracts";
 import { ClientRecordId, customerPath, financeScope, financeTarget, observedFinance, prepareFinance, readFinance, sameFinanceScope, type FinanceClientRequest } from "../settlements/client-shared";
+import { createBenefitsLedgerClientPort } from "./customer-ledger-client";
+import { createSuggestionRewardsClientPort } from "./customer-rewards/client";
+export { customerSuggestionRewardItems, suggestionRewardDestination } from "./customer-rewards/client";
 export const BENEFITS_CLIENT_ROUTE = "finance-benefits";
 const Basis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, offer: CustomerBenefitOffer }).strict();
 const state: Record<string, string> = { available: "可用", reserved: "报价占用中", consumed: "已使用", expired: "已到期", revoked: "已撤回" };
@@ -68,5 +71,7 @@ export function createBenefitsClientPort(http: FinanceClientRequest) {
       body: kind === "claim" ? ClaimCoupon.parse({ operationId, customerId: target.customerId, ruleId: offer.ruleId })
         : ExchangePoints.parse({ operationId, customerId: target.customerId, couponRuleId: offer.ruleId, pointsRuleId: offer.pointsRuleId }) };
   }, project, readBenefitsReceipt);
-  return { benefits, readBenefitsReceipt, prepareCouponClaim: prepare("claim"), preparePointsExchange: prepare("exchange") };
+  const ledger = createBenefitsLedgerClientPort(http), rewards = createSuggestionRewardsClientPort(http);
+  return { benefits, benefitsWithLedger: ledger.withLedgerEntry(benefits), pointsLedger: ledger.pointsLedger, suggestionRewards: rewards.suggestionRewards,
+    readBenefitsReceipt, prepareCouponClaim: prepare("claim"), preparePointsExchange: prepare("exchange") };
 }
