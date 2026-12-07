@@ -1,5 +1,7 @@
 # 报表、监管与绩效接点
 
+财务汇总的费用、成本版本和本企业票据页逐页核对稳定总数、完整页长、租户／企业范围及不重复的原对象。声明仍有记录却返回空页、缺页、重复或范围变化时拒绝本次汇总，不能提前结束并保存为完整零额；真实完整空范围仍可为零。原金额、时间口径和已保存报告不重算，也不由分页校验补造业务成本齐备事实。
+
 [入口](index.ts) → [应用服务](service.ts)及[监管／绩效服务](governance.ts) → [原事务仓储](mysql.ts)。[合同](contracts.ts)、[HTTP贡献](http.ts)与[后台贡献](../../admin/reporting/index.tsx)使用同一结构；[正式迁移](../../migrations/015-reporting.sql)已纳入中心迁移链，运行时不得扫描模块草稿。
 
 `MultimodalReportingService(execution, visibleEnterprise, sources, clock)` 使用原企业事务及唯一 `multimodal_operations.reporting_result`。新增结果种类为 `supervision_case`、`performance_policy`、`performance_review`，与 `period`、`report`、`supervision_note` 一起由原收据分派、当前复权和审计消费。不得用类型检查代替中心注册、真实持久化或页面验收。

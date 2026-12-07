@@ -1,13 +1,32 @@
 /** 财务报表读取原费用、收入与核销流水，快照保存后不重算历史；同期间补充资料须与原账指纹一致。 */
 import { createHash } from "node:crypto";
 import { InvoiceBookSourceMissingError, invoiceBookDocument, invoiceBookMatchAt } from "../invoices/documents";
-import { activeDirectCosts, chargeAmounts, moneyCents, netAllocated, signedMoney } from "../settlements/ledger";
+import { activeDirectCosts, chargeAmounts, moneyCents, netAllocated, settlementConflict, signedMoney } from "../settlements/ledger";
 import type { CostAllocation } from "../settlements/contracts";
 import { CoreFinancialSummary, type CoreFinancialSummary as FinancialSummary, type ReportQuery, type ReportRow } from "./contracts";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 import type { ReportingStore } from "./ports";
 import { businessKey, coverageMissing, inside, knownBy, matchesBusiness, reportReference, reportRow } from "./rules";
 export interface FinancialData { summary: FinancialSummary; revenueRows: ReportRow[]; receivableRows: ReportRow[]; costRows: ReportRow[]; invoiceRows: ReportRow[] }
+async function* financialPages<T extends { id: string; tenantId: string; enterpriseId: string }>(tenantId: string, enterpriseId: string,
+  read: (offset: number, limit: number) => Promise<{ rows: T[]; total: number }>) {
+  const limit = 100, seen = new Set<string>();
+  let total: number | undefined;
+  for (let offset = 0; ; offset += limit) {
+    const page = await read(offset, limit);
+    // 少读一页不能成为完整零额；同Native内总数与原对象身份必须连续且稳定。
+    if (!Number.isSafeInteger(page.total) || page.total < 0 || total !== undefined && page.total !== total
+      || page.rows.length !== Math.min(limit, page.total - offset)) settlementConflict("财务来源分页缺失或总数已变化，请重新读取");
+    total = page.total;
+    for (const row of page.rows) {
+      if (row.tenantId !== tenantId || row.enterpriseId !== enterpriseId || seen.has(row.id))
+        settlementConflict("财务来源分页包含重复记录或不属于当前企业范围");
+      seen.add(row.id);
+    }
+    yield page.rows;
+    if (offset + page.rows.length === total) return;
+  }
+}
 export async function collectFinancial(store: ReportingStore, enterpriseIds: readonly string[], query: ReportQuery, dataset: ReportingDataset): Promise<FinancialData> {
   const businesses = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value])), revenueRows: ReportRow[] = [], receivableRows: ReportRow[] = [],
     costRows: ReportRow[] = [], invoiceRows: ReportRow[] = [], missing = coverageMissing(dataset, "businesses"), fingerprints: unknown[] = [];
@@ -30,9 +49,8 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
   }
   for (const enterpriseId of enterpriseIds) {
     const repository = store.settlements;
-    for (let offset = 0; ; offset += 100) {
-      const page = await repository.charges(enterpriseId, { offset, limit: 100 });
-      for (const charge of page.rows) {
+    for await (const rows of financialPages(dataset.tenantId, enterpriseId, (offset, limit) => repository.charges(enterpriseId, { offset, limit }))) {
+      for (const charge of rows) {
         if (charge.state !== "confirmed" || !charge.confirmedAt || !knownBy(charge.createdAt, query.cutoff) || !knownBy(charge.confirmedAt, query.cutoff)) continue;
         const business = businesses.get(businessKey(enterpriseId, charge.business));
         if (!businessKnown(business)) continue;
@@ -69,13 +87,10 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
             [{ label: "税务成本口径", value: charge.deductibleTax === null ? "暂估含税" : "已核可抵税额" }]));
         }
       }
-      if (offset + page.rows.length >= page.total || !page.rows.length) break;
     }
     const costVersions: CostAllocation[] = [];
-    for (let offset = 0; ; offset += 100) {
-      const page = await repository.costs(enterpriseId, { offset, limit: 100 });
-      costVersions.push(...page.rows.filter(value => knownBy(value.createdAt, query.cutoff)));
-      if (offset + page.rows.length >= page.total || !page.rows.length) break;
+    for await (const rows of financialPages(dataset.tenantId, enterpriseId, (offset, limit) => repository.costs(enterpriseId, { offset, limit }))) {
+      costVersions.push(...rows.filter(value => knownBy(value.createdAt, query.cutoff)));
     }
     for (const entry of activeDirectCosts(costVersions)) {
         if (!inside(entry.occurredAt, query) || !knownBy(entry.createdAt, query.cutoff)) continue;
@@ -89,9 +104,8 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           costRows.push(reportRow(`${entry.id}:${allocation.business.id}`, entry.category, allocation.amount, "CNY", reportReference(enterpriseId, "cost", entry.id, entry.revision), entry.occurredAt, business?.originRegion ?? null));
         }
     }
-    for (let offset = 0; ; offset += 100) {
-      const page = await store.invoices.books(enterpriseId, { offset, limit: 100 });
-      for (const book of page.rows) {
+    for await (const rows of financialPages(dataset.tenantId, enterpriseId, (offset, limit) => store.invoices.books(enterpriseId, { offset, limit }))) {
+      for (const book of rows) {
         if (!knownBy(book.createdAt, query.cutoff)) continue;
         let document;
         try { document = await invoiceBookDocument(store.invoices, book, query.cutoff); }
@@ -115,7 +129,6 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
             [{ label: "原匹配", value: match.id }, { label: "匹配记录版本", value: String(match.revision) }, { label: "匹配来源时间", value: match.createdAt }]));
         }
       }
-      if (offset + page.rows.length >= page.total || !page.rows.length) break;
     }
   }
   if (Object.keys(query.filter).length && dataset.coverage.businesses !== "complete") missing.push("筛选范围所需订单维度未齐，已知行不代表全范围金额");
