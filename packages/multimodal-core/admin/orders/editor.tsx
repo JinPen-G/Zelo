@@ -5,6 +5,7 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FormSection, Switch } from "@rental-os/platform-admin/ui";
 import { BillingCalculationSchema, CalculateBilling, type BillingCalculation } from "../../src/billing/contracts";
 import { InquiryView, OrderDocumentSchema, SaveQuote } from "../../src/orders/contracts";
+import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
 import { dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
@@ -16,7 +17,10 @@ export function OrderQuoteEditorPage() {
 function QuoteEditor() {
   const { params, can } = useOrdersNavigation(), { enterpriseId, inquiryId, quoteId, mode } = params, { request, queryKey } = useCoreRequest();
   const [form] = Form.useForm<Values>(), initialized = useRef(false), [calculation, setCalculation] = useState<BillingCalculation>(), [previewError, setPreviewError] = useState<unknown>();
+  const hasTrunkFormation = Form.useWatch("hasTrunkFormation", form);
   const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, inquiryId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}`, { signal })) });
+  const formations = useQuery({ queryKey: [...queryKey, "orders-trunk-choices", enterpriseId, inquiryId], enabled: Boolean(inquiry.data?.share.projectScope), meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => TrunkFormationChoices.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}/trunk-formation-choices`, { signal })) });
   const original = useQuery({ queryKey: [...queryKey, "orders-quote-edit", enterpriseId, quoteId], enabled: quoteId !== "new", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const document = OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/quote/${quoteId}`, { signal }));
     if (document.kind !== "quote" || document.value.enterpriseId !== enterpriseId || document.value.inquiryId !== inquiryId) throw new Error("原报价关系不符"); return document.value;
@@ -25,9 +29,14 @@ function QuoteEditor() {
   const unavailable = !inquiry.data || Boolean(inquiry.error) || inquiry.isFetching || quoteId !== "new" && (!previous || Boolean(original.error) || original.isFetching);
   const editor = useCoreForm({ form, permissions: permit("orders:manage"), disabled: unavailable || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), onSave: async values => {
     if (!inquiry.data || unavailable || editing && previous?.state !== "draft") throw new Error("原询价或报价版本不可编辑");
-    const complete = form.getFieldsValue(true);
+    const { hasTrunkFormation: enabled, trunkFormationScopeId, trunkFormationDeadline, trunkFormationEvidence, ...complete } = form.getFieldsValue(true);
+    const { trunkFormation: _originalCondition, ...terms } = complete.terms as Record<string, unknown>;
+    const selected = formations.data?.choices.find(value => value.reference.scopeId === trunkFormationScopeId);
+    if (enabled && (!selected || formations.error || formations.isFetching)) throw new Error("请重新核对本询价可关联的原干线范围");
+    const condition = enabled ? TrunkFormationCondition.parse({ trunk: selected!.reference, deadline: trunkFormationDeadline,
+      failureDisposition: "release_unstarted_without_liability", prepaymentDisposition: "refund_original_payment", evidence: trunkFormationEvidence }) : undefined;
     const lines = (complete.lines as Array<Record<string, unknown>>).map(line => ({ ...line, routeReferences: line.routeReferences ?? [], billingInput: { ...line.billingInput as object, lineId: line.lineId } }));
-    const body = SaveQuote.parse({ ...complete, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
+    const body = SaveQuote.parse({ ...complete, terms: { ...terms, ...(condition ? { trunkFormation: condition } : {}) }, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
       operationId: crypto.randomUUID(), expectedRevision: editing ? previous!.revision : 0,
       ...(editing ? { id: previous!.id } : {}), baseQuoteId: editing ? previous!.baseQuoteId : previous?.id ?? null,
       inquiryId, customerId: inquiry.data.inquiry.customerPartyId, customerUserId: inquiry.data.requesterUserId });
@@ -37,13 +46,15 @@ function QuoteEditor() {
   useEffect(() => {
     if (initialized.current || unavailable || operation.unknown || !inquiry.data) return;
     const demandLines = inquiry.data.payload.kind === "transport" ? inquiry.data.payload.cargo : inquiry.data.payload.services;
-    form.setFieldsValue(previous ? { validUntil: previous.validUntil, planSummary: previous.planSummary, promisedArrivalAt: previous.promisedArrivalAt,
+    form.setFieldsValue({ hasTrunkFormation: Boolean(previous?.terms.trunkFormation), trunkFormationScopeId: previous?.terms.trunkFormation?.trunk.scopeId,
+      trunkFormationDeadline: previous?.terms.trunkFormation?.deadline ?? null, trunkFormationEvidence: previous?.terms.trunkFormation?.evidence ?? "",
+      ...(previous ? { validUntil: previous.validUntil, planSummary: previous.planSummary, promisedArrivalAt: previous.promisedArrivalAt,
       terms: previous.terms, lines: previous.lines, collectionAccountId: previous.collectionAccount.id } : {
       validUntil: null, planSummary: "", promisedArrivalAt: null, collectionAccountId: null,
       terms: { paymentMode: "monthly", paymentMilestones: [{ code: "balance", title: "合同尾款", gate: "due", amount: "", dueAt: null, terms: "" }],
         invoiceAgreement: "", lossAndCompensation: "", insuranceArrangement: "", customerSignatureRequired: true, enterpriseSignatureRequired: true, completionCondition: "" },
       lines: demandLines.map(line => ({ lineId: crypto.randomUUID(), title: line.title, demandLineIds: [line.lineId], routeReferences: [], billingInput: { ruleId: undefined, measurements: measurements() } }))
-    }); initialized.current = true; editor.markClean();
+    }) }); initialized.current = true; editor.markClean();
   }, [unavailable, previous, inquiry.data, operation.unknown]);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回询价", slot: "navigation", to: destination("orders-detail", { enterpriseId, kind: "inquiry", recordId: inquiryId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
@@ -81,6 +92,15 @@ function QuoteEditor() {
         <Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>移除费用行</Button>
       </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ lineId: crypto.randomUUID(), title: "", demandLineIds: [], routeReferences: [], billingInput: { ruleId: undefined, measurements: measurements() } })}>增加费用行</Button></>}</Form.List></FormSection>
       <FormSection title="合同条款"><Form.Item name={["terms", "paymentMode"]} label="付款方式" rules={[{ required: true }]}><Select disabled={disabled} options={options({ prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" })} /></Form.Item>
+        {Boolean(inquiry.data?.share.projectScope) && <><Form.Item name="hasTrunkFormation" label="等待关联干线成团后生效" valuePropName="checked">
+          <Switch disabled={disabled || formations.isFetching || Boolean(formations.error) || !formations.data?.choices.length} /></Form.Item>
+          <QueryState loading={formations.isPending} error={formations.error} onRetry={() => formations.refetch({ throwOnError: true })}>{null}</QueryState>
+          {hasTrunkFormation && <><Form.Item name="trunkFormationScopeId" label="关联干线范围" rules={[{ required: true }]}>
+            <Select disabled={disabled} options={formations.data?.choices.map(value => ({ value: value.reference.scopeId, label: value.title }))} /></Form.Item>
+            {dateField(["trunkFormationDeadline"], "成团截止时间", disabled)}{noteField(["trunkFormationEvidence"], "成团与失败处置约定", disabled)}
+            <Alert type="info" title="条款随报价由货主接受" description="未成团不放行；约定关联干线失败时，未发运短驳无责解除、释放预留并按原支付退预付款。实际解除和退款结果须分别核对。" />
+          </>}
+        </>}
         <Form.List name={["terms", "paymentMilestones"]}>{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`付款节点 ${field.name + 1}`}>
           {textField([field.name, "code"], "节点编号", 64, disabled)}{textField([field.name, "title"], "节点名称", 160, disabled)}
           <Form.Item name={[field.name, "gate"]} label="约定门槛" rules={[{ required: true }]}><Select disabled={disabled} options={options({ contract: "合同生效前", dispatch: "发运前", due: "到期应付" })} /></Form.Item>

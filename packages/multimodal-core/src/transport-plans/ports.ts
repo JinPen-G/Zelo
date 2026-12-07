@@ -27,7 +27,7 @@ export interface TransportPlansRepository {
 export interface PlansEvent { tenantId: string; enterpriseId: string; actorEnterpriseId: string; supplierEnterpriseId: string | null; orderId: string;
   operationId: string; type: "plan_confirmed" | "commission_issued" | "commission_responded" | "commission_cancel_requested";
   record: PlansReceipt["records"][number]; evidence: string; occurredAt: string }
-export interface PlansDependencies extends Pick<OrdersDependencies, "billing" | "payments"> {
+export interface PlansDependencies extends Pick<OrdersDependencies, "billing" | "payments" | "trunkFormation"> {
   projects?: ProjectPlansDependencies;
   events?: { appendIn(context: PlansContext, event: PlansEvent): Promise<void> };
   executionFacts?: {

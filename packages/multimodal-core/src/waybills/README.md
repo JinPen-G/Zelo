@@ -4,6 +4,8 @@
 
 ## 中心装配
 
+关联成团条件由原[订单参加者](../orders/README.md#关联干线成团条件)提供：向`dependencies.trunkFormation`注入真实`orders.trunkFormation`，在[context.ts](context.ts)的装载／发运门槛同Native观察。缺参加者、缺原确认或当前有效干线量不足保持阻断；配载、节点接收和原安全检查仍分别执行。流标后的关联合同自动解除、原预留释放及退款待办尚未由本片执行，不能从成团截止或原款项未知推成退款成功。
+
 - `MultimodalWaybillsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`WaybillsExecution`：request是`Omit<ExecutionRequest, "permission"> & {permission: WaybillPermission}`；work使用`PlansStore & {waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository}`和`PlansAccess & {waybillPermissions: readonly WaybillPermission[]}`。原Auth、Guard、ALS、tenant／workspace／location／dataScope／audience及唯一租户写锁不变。
 - `MysqlWaybillsRepository(tx, tenantId, writable, {enterprise, audit})`参加原事务；`enterprise`读取当前实际企业，`audit`消费`waybillAuditProjection`。`WAYBILL_PERMISSIONS`为`waybills:read/manage/execute/self`；`self`只用于client本人预订。政府全局监管仅可读，企业写入仍核当前成员和岗位。
 - [http.ts](http.ts)导出`MULTIMODAL_WAYBILLS_HTTP`及`createWaybillsHttpHandlers(service)`，所有入口为operator企业业务。`waybillsPages()`在[后台贡献](../../admin/waybills/index.tsx)提供模块入口、企业工作台、详情和共用编辑页，由原admin/index注册。页面不创建HTTP、QueryClient、令牌、宿主或私有主题。

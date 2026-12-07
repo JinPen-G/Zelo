@@ -12,6 +12,7 @@ import type { TransportProject } from "./project-contracts";
 import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 import type { ProfileAccess, ProfileStore } from "../customer-profile/ports";
 import type { MultimodalCustomerProfileService } from "../customer-profile/service";
+import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
 
 export type OrdersAccess = BillingAccess & BenefitsAccess & ProfileAccess & { orderPermissions: readonly OrderPermission[] };
 export type OrdersStore = BillingStore & BenefitsStore & ProfileStore & { orders: OrdersRepository; transportResources: TransportResourcesRepository };
@@ -51,6 +52,8 @@ export interface OrdersEvent {
   requesterUserId: string; record: OrdersReceipt["records"][number]; evidence: string; occurredAt: string;
 }
 export interface OrdersDependencies {
+  /** 原订单条件参加者的只读观察；计划／发运在同一Native消费，缺接点保持待成团。 */
+  trunkFormation?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalTrunkFormationFacts | null> };
   addresses?: Pick<MultimodalCustomerProfileService, "defaultAddressReferenceIn" | "addressSnapshotIn">;
   billing: Pick<MultimodalBillingService, "calculateIn">;
   benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">;

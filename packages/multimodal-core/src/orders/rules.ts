@@ -5,6 +5,7 @@ import { BenefitReservationSchema } from "../benefits/contracts";
 import { DemandPayload, SplitDemandShare, QuoteSchema, type ContractGateProjection, type Demand, type DemandAllocation, type DemandShare, type InquiryTarget, type Order, type Quote, type ServiceDelivery } from "./contracts";
 import type { BenefitQuoteFacts } from "../benefits/ports";
 import type { BillingTotals } from "../billing/contracts";
+import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
 
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const at = (value: string) => Date.parse(value);
@@ -123,7 +124,7 @@ export interface OriginalPaymentGateFacts {
   tenantId: string; enterpriseId: string; orderId: string; currency: "CNY";
   status: "known" | "unknown"; confirmedNetReceived: string | null; evidence: string[];
 }
-export function evaluateContractGates(order: Order, payment: OriginalPaymentGateFacts | null, now: Date): ContractGateProjection {
+export function evaluateContractGates(order: Order, payment: OriginalPaymentGateFacts | null, now: Date, formation: OriginalTrunkFormationFacts | null = null): ContractGateProjection {
   const evaluatedAt = now.toISOString(), dispatch = order.kind === "service" ? "not_applicable" as const : "contract_unavailable" as const;
   if (order.state === "cancelled") return { contract: "cancelled", dispatch, reasons: ["合同已取消，原费用、收款及争议责任仍按原事实核对"], evaluatedAt };
   if (order.state !== "customer_confirmed" || !order.acceptedQuote || !order.acceptedAt || !order.acceptedBy || !order.acceptanceEvidence)
@@ -134,6 +135,13 @@ export function evaluateContractGates(order: Order, payment: OriginalPaymentGate
   if (new Set(order.signatures.map(value => value.party)).size !== order.signatures.length) conflict("同一签署方不能重复登记合同签署");
   if (order.signatures.some(value => at(value.signedAt) > now.getTime())) conflict("不能使用未来签署事实使合同生效");
   if (required.some(party => !order.signatures.some(value => value.party === party))) return { contract: "pending_signature", dispatch, reasons: ["仍缺合同约定方的真实纸签或外部签署证据"], evaluatedAt };
+  if (quote.terms.trunkFormation) {
+    if (formation && (formation.tenantId !== order.tenantId || formation.enterpriseId !== order.enterpriseId || formation.orderId !== order.id
+      || formation.orderRevision !== order.revision)) conflict("干线成团观察不属于本合同当前修订");
+    if (!formation || formation.status !== "formed" || !order.trunkFormation || formation.operationId !== order.trunkFormation.operationId)
+      return { contract: formation?.status === "needs_reconciliation" ? "needs_reconciliation" : "pending_trunk_formation", dispatch,
+        reasons: formation?.reasons.length ? formation.reasons : ["待干线成团生效：须核原关联干线合同及成团确认收据；付款或协调授权不能替代"], evaluatedAt };
+  }
   const contractThreshold = quote.terms.paymentMilestones.filter(value => value.gate === "contract").reduce((sum, value) => add(sum, fromMoney(value.amount)), exact(0n));
   const dispatchThreshold = quote.terms.paymentMilestones.filter(value => value.gate !== "due").reduce((sum, value) => add(sum, fromMoney(value.amount)), exact(0n));
   if (payment && (payment.tenantId !== order.tenantId || payment.enterpriseId !== order.enterpriseId || payment.orderId !== order.id || payment.currency !== order.currency)) conflict("原收款事实不属于本合同及币种");

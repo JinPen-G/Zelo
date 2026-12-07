@@ -106,6 +106,7 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
         items.push({ id: `fee-${line.lineId}`, title: line.title, detail: `${line.basis.priceBasis === "inclusive" ? "含税口径" : "未税口径"}；${price}；计费量 ${line.quantity} ${line.unit}；原含税 ${line.original.gross}，优惠 ${line.discount}，应付 ${line.payable.gross} 元` });
       }
       for (const milestone of quote.terms.paymentMilestones) items.push({ id: `payment-${milestone.code}`, title: milestone.title, detail: `${milestone.amount} 元；${milestone.terms}` });
+      if (quote.terms.trunkFormation) items.push({ id: "trunk-formation", title: "待干线成团生效", detail: `成团截止 ${quote.terms.trunkFormation.deadline}；${quote.terms.trunkFormation.evidence}。未发运范围按原条件无责解除，预付款须另核原路退款结果。` });
     }
     if (record.kind === "order") {
       items.push({ id: "contract", title: "合同及付款条件", detail: record.value.gateProjection?.reasons.join("；") || "请按合同办理签署及履行；付款不代表已发运。" });

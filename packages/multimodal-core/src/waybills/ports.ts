@@ -32,7 +32,7 @@ export interface WaybillsRepository {
 export interface WaybillsEvent { tenantId: string; enterpriseId: string; actorEnterpriseId: string; operatorEnterpriseId: string; orderId: string;
   operationId: string; type: "waybill_assigned" | "waybill_loaded" | "waybill_departed" | "waybill_arrived" | "waybill_cancelled";
   record: { kind: "waybill"; id: string; revision: number; state: string }; evidence: string; occurredAt: string }
-export interface WaybillsDependencies extends Pick<OrdersDependencies, "payments"> {
+export interface WaybillsDependencies extends Pick<OrdersDependencies, "payments" | "trunkFormation"> {
   projects?: Pick<MultimodalProjectPlansService, "execution" | "workflow">;
   events?: { appendIn(context: WaybillsContext, event: WaybillsEvent): Promise<void> };
   /** MM08沿同一原事务核场站交接及作业实绩；无场站实收的首接货物仍由既有数量门槛管理。 */

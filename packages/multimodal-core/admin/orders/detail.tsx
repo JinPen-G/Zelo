@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
 import { InquiryView, OrderDocumentSchema, OrderRecordKind, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
+import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, stateLabels, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
 type Values = Record<string, unknown>;
@@ -19,6 +20,9 @@ function OrderDetail() {
   } });
   const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, recordId], enabled: kind === "inquiry", queryFn: async ({ signal }) => InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${recordId}`, { signal })) });
   const document = query.data, value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
+  const formation = useQuery({ queryKey: [...queryKey, "orders-trunk-preview", enterpriseId, recordId],
+    enabled: document?.kind === "order" && document.value.state === "customer_confirmed" && Boolean(document.value.acceptedQuote?.terms.trunkFormation), meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => TrunkFormationPreview.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/trunk-formation-preview`, { signal })) });
   const unavailable = !document || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action, onSave: async values => {
     if (!document || !action || unavailable) throw new Error("请选择当前可办理动作");
@@ -27,6 +31,10 @@ function OrderDetail() {
     if (action === "submit") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/submit`, SubmitQuote.parse({ ...base, couponIds: values.couponIds ?? [] }));
     if (action === "approve" || action === "reject") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/review`, ReviewQuote.parse({ ...base, decision: action === "approve" ? "approve" : "reject" }));
     if (action === "signature") return operation.execute(`/orders/${recordId}/signatures`, RegisterSignature.parse({ ...base, party: values.party, signedBy: values.signedBy, signedAt: values.signedAt, method: values.method }));
+    if (action === "trunk_formation") {
+      if (!formation.data?.canConfirm || formation.error || formation.isFetching || formation.data.orderRevision !== document.value.revision) throw new Error("请重新核对原成团条件及合同版本");
+      return operation.execute(`/enterprises/${enterpriseId}/orders/${recordId}/trunk-formation`, ConfirmTrunkFormation.parse(base));
+    }
     if (action === "delivery" && document.kind === "order" && document.value.payload.kind === "service") {
       const lines = (values.lines as Array<{ lineId: string; quantity: string }>).map(line => ({ ...line, unit: document.value.allocations.find(value => value.lineId === line.lineId)?.unit }));
       return operation.execute(`/enterprises/${enterpriseId}/service-orders/${recordId}/deliveries`, SubmitServiceDelivery.parse({ ...base, lines, performedAt: values.performedAt,
@@ -41,12 +49,14 @@ function OrderDetail() {
     if (document?.kind === "order" && document.value.state === "customer_confirmed") {
       if (document.value.signatures.length < 2) available.signature = "登记真实合同签署";
       if (document.value.kind === "service") available.delivery = "提交独立服务回执";
+      if (!document.value.trunkFormation && document.value.acceptedQuote?.terms.trunkFormation && formation.data?.canConfirm
+        && !formation.error && !formation.isFetching && formation.data.orderRevision === document.value.revision) available.trunk_formation = "确认原干线合同成团";
     }
   }
   if (can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "企业订单", slot: "navigation", to: destination("orders-enterprise", { enterpriseId, kind }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
-  else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
+  else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); if (formation.data) await formation.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
     if (document?.kind === "quote" && document.value.state !== "accepted") actions.push({ id: "edit", kind: "navigate", label: document.value.state === "draft" ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
       to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: document.value.state === "draft" ? "edit" : "successor" }) });
@@ -61,6 +71,10 @@ function OrderDetail() {
       header={<CorePage<Values> title="询价与合同办理" actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
+      {document?.kind === "order" && document.value.state === "customer_confirmed" && document.value.acceptedQuote?.terms.trunkFormation &&
+        <QueryState loading={formation.isPending} error={formation.error} onRetry={() => formation.refetch({ throwOnError: true })}>{formation.data &&
+          <Alert type={formation.data.status === "formed" ? "info" : "warning"} title={formation.data.status === "formed" ? "原干线合同已成团" : "待干线成团核对"}
+            description={`${formation.data.reasons.join("；")}。成团确认不代表配载、节点接收或发运完成。`} />}</QueryState>}
       {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>{inquiry.data && <DemandFacts payload={inquiry.data.payload} />}</QueryState>}
       {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理">
         <Select aria-label="选择办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />

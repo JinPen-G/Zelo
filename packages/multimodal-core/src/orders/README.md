@@ -43,6 +43,16 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 验证入口为本树原TypeScript源合同noEmit、全部导出schema及HTTP的原OpenAPI转换、正式mysqlStructureFromMigrations与所引外键类型核对。已有包prelint/prebuild会构建其他包，不能当作默认离线入口。未运行数据库迁移、真实HTTP或浏览器；类型／结构解释通过不代替并发持久化、撤权、通知及整Core业务验收。
 
+## 关联干线成团条件
+
+[trunk-formation-contracts.ts](trunk-formation-contracts.ts)把关联干线范围、成团截止和失败处置约定保存在原报价条款中，随原客户接受进入合同。[trunk-formation.ts](trunk-formation.ts)只允许同一多直接合同项目的道路短驳／独立场站范围关联铁路、水运或航空范围；保存、提交、审核和成交都重核原项目及截止。独立合同不增加这项门槛。
+
+`orders.trunkFormation.choices/preview/confirm`分别读取本询价的干线候选、核对本合同当前覆盖量、在截止前保存原成团确认。确认沿原项目锁、订单CAS、`orders_result`和审计；观察重核原命令指纹、准确订单／项目版本、当时干线合同和当前有效合同量。缺收据、缺量或关联干线失效时不放行；截止本身不代表解除或退款。已取消合同仍可读原历史。
+
+原[HTTP声明](http.ts)新增本企业询价的`trunk-formation-choices`、订单的`trunk-formation-preview`与`trunk-formation`三项入口。[原报价编辑](../../admin/orders/editor.tsx)可选择明确范围和截止，[原合同详情](../../admin/orders/detail.tsx)只在可确认时提供原动作；结果未知沿原操作号只读核对。[客户详情](client.ts)展示已接受条件。中心须将这些声明注册到原HTTP／Guard，并向MM06、MM07同Native注入真实`orders.trunkFormation`参加者；缺装配保持待成团。
+
+成团只确认原干线合同范围，不代表外部配车、订舱、节点接收或发运完成。干线流标／拒绝／订舱失败的原事实关联、未发运合同自动无责解除、原预留释放及原路退款待办尚待接续，未伪造双方变更确认或退款成功。提前进站的货主、首段和暂存场站共同授权也尚未实现，当前保持阻断。原服务内存冒烟已核足量成团、原号重放／读取、成员撤权、截止／缺干线、原收据／审计失败整体回滚；合同和Native仓储为明确快照夹具，真实SQL、HTTP／Guard、浏览器和宿主未验。
+
 ## 协调授权的企业确认
 
 [project-coordination.ts](project-coordination.ts)通过原 `orders.projects.coordination` 提供受邀范围读取、企业接受／拒绝／退出及本人原号查询。货主在 `configure/authorizeCoordinator` 保存准确授权操作号和项目修订；企业答复以原项目 CAS、订单收据和审计参加同一事务。退出或货主撤权停止新增协调，重新授权须重新答复；既有合同、计划、实物和账票不因此改写。

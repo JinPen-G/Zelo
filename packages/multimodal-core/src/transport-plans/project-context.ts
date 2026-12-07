@@ -56,7 +56,8 @@ export class ProjectPlansWorkflow {
     if (!seller || seller.tenantId !== context.access.tenantId || seller.state !== "active" || !customer || customer.kind !== "customer"
       || customer.tenantId !== context.access.tenantId || customer.enterpriseId !== enterpriseId || customer.state !== "active") planConflict("原合同经营主体或客户当前不可履行");
     const payment = this.original.dependencies.payments ? await this.original.dependencies.payments.observeIn(context, order) : null;
-    const gates = evaluateContractGates(order, payment, this.clock()); if (gates.contract !== "effective") planConflict(`本合同尚未生效：${gates.reasons.join("；")}`);
+    const formation = this.original.dependencies.trunkFormation ? await this.original.dependencies.trunkFormation.observeIn(context, order) : null;
+    const gates = evaluateContractGates(order, payment, this.clock(), formation); if (gates.contract !== "effective") planConflict(`本合同尚未生效：${gates.reasons.join("；")}`);
     return gates;
   }
   async get<Kind extends ProjectPlanRecordKind>(context: PlansContext, kind: Kind, id: string) {

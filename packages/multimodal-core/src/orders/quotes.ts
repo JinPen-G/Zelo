@@ -6,6 +6,7 @@ import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context"
 import { assertQuoteAcceptable, payloadForShare, validateQuoteForReview } from "./rules";
 import { OrdersProjects } from "./projects";
 import { retireShareQuotesIn } from "./quote-retirement";
+import { assertQuoteTrunkFormationIn } from "./trunk-formation";
 
 export class OrdersQuotes {
   constructor(private readonly workflow: OrdersWorkflow, private readonly projects: OrdersProjects = new OrdersProjects(workflow)) {}
@@ -64,6 +65,7 @@ export class OrdersQuotes {
         version: previous?.version ?? (latest?.version ?? 0) + 1, state: "draft", calculation: null, benefitReservation: null, seller,
         customer: QuoteSchema.shape.customer.strip().parse(customer), collectionAccount: account, reviewedBy: null, reviewedAt: null, reviewEvidence: null, releasedAt: null,
         acceptedBy: null, acceptedAt: null, acceptanceEvidence: null });
+      await assertQuoteTrunkFormationIn(context, value, workflow.clock());
       await context.store.orders.save({ kind: "quote", value }, parsed.expectedRevision);
       return workflow.result(context, parsed.operationId, "save_quote", enterpriseId, demand.requesterUserId, [{ kind: "quote", value }]);
     });
@@ -85,6 +87,7 @@ export class OrdersQuotes {
       const calculation = await workflow.dependencies.billing.calculateIn(context.store, context.access, enterpriseId, { direction: "sales", lines: previous.lines.map(line => line.billingInput) });
       if (calculation.status !== "ready") orderConflict("原计费依据不完整，不能提交确定金额报价");
       const calculated = QuoteSchema.parse({ ...previous, ...workflow.stamp(context, previous), calculation });
+      await assertQuoteTrunkFormationIn(context, calculated, workflow.clock());
       await workflow.currentQuoteParties(context, calculated);
       await context.store.orders.save({ kind: "quote", value: calculated }, previous.revision);
       const reservation = parsed.couponIds.length ? await workflow.dependencies.benefits.reserveForQuote(context.store, context.access, enterpriseId,
@@ -103,7 +106,8 @@ export class OrdersQuotes {
       if (previous.enterpriseId !== enterpriseId || previous.state !== "under_review") orderConflict("只有本企业待审核报价可审核");
       if (parsed.decision === "approve") {
         const { demand, share, inquiry } = await this.source(context, previous.inquiryId, enterpriseId);
-        validateQuoteForReview(previous, demand, share, inquiry, workflow.clock()); await workflow.currentQuoteParties(context, previous);
+        validateQuoteForReview(previous, demand, share, inquiry, workflow.clock());
+        await assertQuoteTrunkFormationIn(context, previous, workflow.clock()); await workflow.currentQuoteParties(context, previous);
         if (previous.benefitReservation && Date.parse(previous.benefitReservation.validUntil) <= workflow.clock().getTime()) orderConflict("原报价权益占用已过期");
       }
       const value = QuoteSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: parsed.decision === "approve" ? "approved" : "rejected",
@@ -126,7 +130,8 @@ export class OrdersQuotes {
       expectedOrderRevision(previous, parsed.expectedRevision); expectedOrderRevision(share, parsed.expectedShareRevision);
       assertQuoteAcceptable(previous, share, workflow.clock());
       const inquiry = await workflow.get(context, "inquiry", previous.inquiryId);
-      validateQuoteForReview(previous, demand, share, inquiry, workflow.clock()); await workflow.currentQuoteParties(context, previous);
+      validateQuoteForReview(previous, demand, share, inquiry, workflow.clock());
+      await assertQuoteTrunkFormationIn(context, previous, workflow.clock()); await workflow.currentQuoteParties(context, previous);
       if ((await context.store.orders.latestQuote(inquiry.id))?.id !== id || await context.store.orders.acceptedOrder(share.id)) orderConflict("该报价已替代或需求份额已成交");
       const received = await context.store.orders.orderForShare(previous.enterpriseId, share.id);
       if (!received || received.state !== "received" || received.customerId !== previous.customerId || received.customerUserId !== context.access.userId) orderConflict("缺少本客户原受理订单");

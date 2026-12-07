@@ -9,6 +9,8 @@ import { ContractProjectSnapshot, ProjectCoordinationResponse, ProjectResultRefe
 import { DemandAddress } from "./address-contracts";
 export { DemandAddress } from "./address-contracts";
 import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
+import { OrderContractAdjustment } from "./contract-adjustment-contracts";
+import { TrunkFormationCondition, TrunkFormationRecord } from "./trunk-formation-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 const title = z.string().trim().min(1).max(160);
@@ -56,7 +58,8 @@ export const PaymentMilestone = z.object({ code: z.string().trim().regex(/^[A-Za
   gate: z.enum(["contract", "dispatch", "due"]), amount: BillingMoney, dueAt: At.nullable(), terms: TransportEvidence }).strict();
 export const ContractTerms = z.object({ paymentMode: z.enum(["prepaid", "deposit_balance", "monthly"]), paymentMilestones: z.array(PaymentMilestone).min(1).max(20),
   invoiceAgreement: TransportEvidence, lossAndCompensation: TransportEvidence, insuranceArrangement: TransportEvidence,
-  customerSignatureRequired: z.boolean(), enterpriseSignatureRequired: z.boolean(), completionCondition: TransportEvidence }).strict();
+  customerSignatureRequired: z.boolean(), enterpriseSignatureRequired: z.boolean(), completionCondition: TransportEvidence,
+  trunkFormation: TrunkFormationCondition.optional() }).strict();
 export type ContractTerms = z.infer<typeof ContractTerms>;
 export const QuotedLine = z.object({ lineId: z.string().trim().min(1).max(80), title,
   demandLineIds: z.array(Id).min(1).max(100), routeReferences: z.array(TransportReference).max(30), billingInput: BillingCalculationLine }).strict();
@@ -79,7 +82,7 @@ export const ReviewQuote = z.object({ operationId: Id, expectedRevision: Transpo
 export const AcceptQuote = z.object({ operationId: Id, expectedRevision: TransportRevision, expectedShareRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const ContractSignature = z.object({ party: z.enum(["customer", "enterprise"]), signedBy: z.string().trim().min(1).max(160),
   signedAt: At, method: z.enum(["paper", "external_electronic"]), evidence: TransportEvidence, registeredBy: PlatformId, registeredAt: At }).strict();
-export const ContractGateProjection = z.object({ contract: z.enum(["pending_acceptance", "pending_signature", "pending_payment", "needs_reconciliation", "effective", "cancelled"]),
+export const ContractGateProjection = z.object({ contract: z.enum(["pending_acceptance", "pending_signature", "pending_payment", "pending_trunk_formation", "needs_reconciliation", "effective", "cancelled"]),
   dispatch: z.enum(["contract_unavailable", "pending_payment", "needs_reconciliation", "ready_for_transport_checks", "not_applicable"]),
   reasons: z.array(z.string()), evaluatedAt: At }).strict();
 export type ContractGateProjection = z.infer<typeof ContractGateProjection>;
@@ -91,7 +94,8 @@ export const OrderSchema = z.object({ ...stamp, enterpriseId: Id, customerId: Id
   payload: DemandPayload, allocations: z.array(DemandAllocation).min(1).max(100), acceptedQuote: QuoteSchema.nullable(),
   benefitReservation: BenefitReservationSchema.nullable(), signatures: z.array(ContractSignature).max(2),
   acceptedAt: At.nullable(), acceptedBy: PlatformId.nullable(), acceptanceEvidence: TransportEvidence.nullable(),
-  externalSignatureConnection: z.literal("not_connected"), gateProjection: ContractGateProjection.nullable() }).strict();
+  externalSignatureConnection: z.literal("not_connected"), gateProjection: ContractGateProjection.nullable(),
+  contractAdjustments: z.array(OrderContractAdjustment).max(200).optional(), trunkFormation: TrunkFormationRecord.optional() }).strict();
 export type Order = z.infer<typeof OrderSchema>;
 export const RegisterSignature = z.object({ operationId: Id, expectedRevision: TransportRevision,
   party: z.enum(["customer", "enterprise"]), signedBy: title, signedAt: At, method: z.enum(["paper", "external_electronic"]), evidence: TransportEvidence }).strict();
@@ -131,7 +135,7 @@ export const OrdersPage = z.object({ rows: z.array(OrderDocumentSchema), total: 
 export const OrderResultReference = z.object({ kind: OrderRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict();
 export const OrdersReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), requesterUserId: PlatformId,
   action: z.enum(["save_demand", "submit_demand", "withdraw_demand", "split_share", "assign_inquiry", "receive_inquiry", "save_quote", "submit_quote", "review_quote", "accept_quote",
-    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator", "respond_project_coordinator"]), records: z.array(OrderResultReference).min(1).max(201),
+    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator", "respond_project_coordinator", "confirm_trunk_formation"]), records: z.array(OrderResultReference).min(1).max(201),
   projects: z.array(ProjectResultReference).max(200).optional(), coordinationResponse: ProjectCoordinationResponse.optional() }).strict();
 export type OrdersReceipt = z.infer<typeof OrdersReceiptSchema>;
 export const OrdersReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: OrdersReceiptSchema }).strict(),

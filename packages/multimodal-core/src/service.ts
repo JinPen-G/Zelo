@@ -380,12 +380,14 @@ export class MultimodalService {
       payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) },
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) } }, clock);
     this.transportPlans = new MultimodalTransportPlansService(execution, { billing: this.billing, payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) }, executionFacts: createWaybillExecutionFacts(context => context.store as MultimodalRepository),
+      trunkFormation: { observeIn: (context, order) => this.orders.trunkFormation.observeIn(context, order) },
       projects: { orders: this.orders.projects, executionFacts: createProjectWaybillExecutionFacts(context => context.store as MultimodalRepository),
         events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, projectCommunicationEvent(event)) } },
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) } }, clock);
     this.waybills = new MultimodalWaybillsService(execution, {
       projects: this.transportPlans.projects,
+      trunkFormation: { observeIn: (context, order) => this.orders.trunkFormation.observeIn(context, order) },
       containers: { assertLoadIn: (context, waybill, occurredAt) => this.containers.assertLoadIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, waybill, occurredAt),
         assertDepartIn: (context, trip) => this.containers.assertDepartIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, trip) },
       handovers: { assertLoadIn: (context, waybill, occurredAt) => this.handovers.assertLoadIn({ ...context,

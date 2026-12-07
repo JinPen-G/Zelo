@@ -86,7 +86,14 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
     ]} /></ListSection><ListSection title="付款节点"><Table rowKey="code" dataSource={quote.terms.paymentMilestones} pagination={false} columns={[
       { title: "节点", dataIndex: "title" }, { title: "金额", dataIndex: "amount" }, { title: "门槛", key: "gate", render: (_, row) => ({ contract: "合同生效", dispatch: "发运前", due: "到期应付" })[row.gate] }, { title: "到期时间", key: "due", render: (_, row) => at(row.dueAt) }
     ]} /></ListSection></>}
-    {document.kind === "order" && <ListSection title="当前合同与发运门槛"><RecordFacts items={[{ key: "contract", label: "合同", value: document.value.gateProjection?.contract ?? "尚未核对" },
+    {quote?.terms.trunkFormation && <ListSection title="关联干线成团条件"><RecordFacts items={[
+      { key: "scope", label: "原干线范围", value: quote.terms.trunkFormation.trunk.scopeId },
+      { key: "deadline", label: "成团截止", value: at(quote.terms.trunkFormation.deadline) },
+      { key: "evidence", label: "原约定", value: quote.terms.trunkFormation.evidence, wide: true },
+      { key: "failure", label: "失败处置", value: "关联干线失败后，未发运短驳无责解除并释放预留；预付款沿原支付退款，实际结果分别核对", wide: true },
+      { key: "confirmed", label: "原成团确认", value: document.kind === "order" && document.value.trunkFormation ? at(document.value.trunkFormation.confirmedAt) : "尚无原确认" }
+    ]} /></ListSection>}
+    {document.kind === "order" && <ListSection title="当前合同与发运门槛"><RecordFacts items={[{ key: "contract", label: "合同", value: document.value.gateProjection?.contract === "pending_trunk_formation" ? "待干线成团生效" : document.value.gateProjection?.contract ?? "尚未核对" },
       { key: "dispatch", label: "发运", value: document.value.gateProjection?.dispatch ?? "尚未核对" }, { key: "reasons", label: "依据", value: document.value.gateProjection?.reasons.join("；") || "须继续核原履约与运力事实", wide: true },
       { key: "signature", label: "已登记签署", value: document.value.signatures.map(value => `${value.party === "customer" ? "客户" : "企业"}：${value.signedBy}，${at(value.signedAt)}`).join("；") || "尚未登记" }
     ]} /></ListSection>}

@@ -47,7 +47,8 @@ export class PlansWorkflow {
   }
   async effective(context: PlansContext, enterpriseId: string, orderId: string) {
     const order = await this.order(context, enterpriseId, orderId), payment = this.dependencies.payments ? await this.dependencies.payments.observeIn(context, order) : null;
-    const gate = evaluateContractGates(order, payment, this.clock());
+    const formation = this.dependencies.trunkFormation ? await this.dependencies.trunkFormation.observeIn(context, order) : null;
+    const gate = evaluateContractGates(order, payment, this.clock(), formation);
     if (gate.contract !== "effective") planConflict(`原运输合同尚未生效：${gate.reasons.join("；")}`);
     return order;
   }

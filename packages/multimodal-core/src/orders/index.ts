@@ -17,3 +17,5 @@ export * from "./address-selection";
 export * from "./addresses";
 export * from "./project-coordination";
 export * from "./project-coordination-rules";
+export * from "./trunk-formation-contracts";
+export * from "./trunk-formation";

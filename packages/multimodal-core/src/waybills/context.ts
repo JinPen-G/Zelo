@@ -99,7 +99,8 @@ export class WaybillsWorkflow {
   async gates(context: WaybillsContext, waybill: Waybill, dispatch: boolean) {
     const task = await this.basis(context, waybill, dispatch ? "depart" : "load");
     const payment = this.dependencies.payments ? await this.dependencies.payments.observeIn(context, task.order) : null;
-    const gates = evaluateContractGates(task.order, payment, this.clock());
+    const formation = this.dependencies.trunkFormation ? await this.dependencies.trunkFormation.observeIn(context, task.order) : null;
+    const gates = evaluateContractGates(task.order, payment, this.clock(), formation);
     if (gates.contract !== "effective" || dispatch && gates.dispatch !== "ready_for_transport_checks") planConflict(`原合同或付款门槛未满足：${gates.reasons.join("；")}`);
     const seller = await context.store.find(waybill.operatorEnterpriseId);
     if (!seller || !["active", "suspended"].includes(seller.state)) planConflict("当前承运主体不可办理");
