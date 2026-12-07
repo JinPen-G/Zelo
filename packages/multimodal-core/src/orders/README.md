@@ -43,6 +43,16 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 验证入口为本树原TypeScript源合同noEmit、全部导出schema及HTTP的原OpenAPI转换、正式mysqlStructureFromMigrations与所引外键类型核对。已有包prelint/prebuild会构建其他包，不能当作默认离线入口。未运行数据库迁移、真实HTTP或浏览器；类型／结构解释通过不代替并发持久化、撤权、通知及整Core业务验收。
 
+## 协调授权的企业确认
+
+[project-coordination.ts](project-coordination.ts)通过原 `orders.projects.coordination` 提供受邀范围读取、企业接受／拒绝／退出及本人原号查询。货主在 `configure/authorizeCoordinator` 保存准确授权操作号和项目修订；企业答复以原项目 CAS、订单收据和审计参加同一事务。退出或货主撤权停止新增协调，重新授权须重新答复；既有合同、计划、实物和账票不因此改写。
+
+[project-coordination-receipts.ts](project-coordination-receipts.ts)核原货主授权、企业答复收据及准确不可变项目版本；[project-coordination-rules.ts](project-coordination-rules.ts)判断接受关系和有效期。旧授权缺接受依据时保留历史读取，不补造企业接受。企业答复使用原 `orders_result`，不新增结果列或操作账，原成员、岗位、租户、数据范围和当前读取权限仍由原服务校验。
+
+原 [HTTP 声明](http.ts)增加 `enterprises/:enterpriseId/transport-projects/:projectId/coordination` 下的读取、`respond` 和 `operations/:operationId` 三入口；原订单 HTTP 聚合和 schema 导出消费相同定义。受邀企业可从[项目目录](../../admin/transport-plans/project-directory.tsx)进入[人工答复页](../../admin/transport-plans/project-coordination.tsx)，未接受只能看邀请范围。页面使用原持久操作恢复，保存完整原命令，结果未知时只按原号读取，不换号重发。客户项目页显示待接受、已拒绝、已退出和过期状态。
+
+本片原服务内存冒烟已核接受、拒绝、退出、货主撤权、重新授权、同号恢复和收据／审计失败整体回滚；成员、Native 与仓储为明确夹具。真实 SQL、HTTP／Guard、浏览器和宿主验收仍待完成。无销售合同协调方的客户选择、推荐协调方随报价／接单确认、未完事项移交和关键衔接无人接手时的发运门槛仍按原需求继续，不由本片答复记录冒充完成。
+
 ## 双模式项目与中心新增接点
 
 [projects.ts](projects.ts)公开`service.projects.configure/lookup/routes/prepare/authorizeCoordinator`；同事务`contractScopeIn(context, order)`读取真实项目、当前份额树及不可变合同范围，调用者先按原订单入口复权。`TransportProject`没有销售企业字段；协调方仅有`plan_and_progress`，不授签约或财务权限。`ContractProjectSnapshot`保存模式、项目配置版本、服务范围/段、期间、交接边界、货物份额及已包含服务。SINGLE_LEAD全程只成交一个主合同，MULTI_DIRECT各独立段分别成交，同段同份额互斥；跨段100吨不会变成300吨首接。[project-rules.ts](project-rules.ts)同时核每个服务的根份额、拆分谱系及数量守恒，接单不能借一个孤立scope引用绕过原来源。

@@ -5,11 +5,12 @@ import { Button, CoreList, DataTableText, ListSection, useCoreRequest } from "@r
 import { ListFilterItem, Select } from "@rental-os/platform-admin/ui";
 import { EnterpriseProjectPage, type EnterpriseProjectSummary, type ProjectDirectoryQuery } from "../../src/orders/project-directory-contracts";
 import { at, usePlansNavigation } from "./shared";
+import { coordinationStatusLabels } from "./project-coordination";
 
 const states = { inquiring: "询报价中", partially_contracted: "部分合同成立", contracted: "合同已落实", reconfigured: "范围已调整" };
-const relations = { lead: "主承运", coordinator: "获权协调", seller: "本方合同" };
+const relations = { lead: "主承运", coordinator: "获权协调", coordination_recipient: "协调受邀企业", seller: "本方合同" };
 export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string }) {
-  const { request, queryKey } = useCoreRequest(), { navigate } = usePlansNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20),
+  const { request, queryKey } = useCoreRequest(), { navigate, can } = usePlansNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20),
     [relation, setRelation] = useState<ProjectDirectoryQuery["relation"]>("all"), [mode, setMode] = useState<"all" | NonNullable<ProjectDirectoryQuery["mode"]>>("all");
   const key = [...queryKey, "transport-project-directory", enterpriseId, relation, mode, offset, limit],
     query = useQuery({ queryKey: key, queryFn: async ({ signal }) => EnterpriseProjectPage.parse(await request(`/enterprises/${enterpriseId}/transport-projects`, {
@@ -17,7 +18,7 @@ export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string
   return <ListSection title="本企业参与项目"><CoreList<EnterpriseProjectSummary> query={query} queryKey={key} rowKey="id"
     pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} controls={<>
       <ListFilterItem label="参与关系" active={relation !== "all"}><Select aria-label="参与关系" value={relation} options={[
-        { value: "all", label: "全部参与" }, { value: "coordinated", label: "获权协调" }, { value: "contract", label: "本方合同" }
+        { value: "all", label: "全部参与" }, { value: "coordinated", label: "获权协调" }, { value: "coordination_requests", label: "协调授权" }, { value: "contract", label: "本方合同" }
       ]} onChange={value => { setRelation(value); setOffset(0); }} /></ListFilterItem>
       <ListFilterItem label="交易模式" active={mode !== "all"}><Select aria-label="交易模式" value={mode} options={[
         { value: "all", label: "全部模式" }, { value: "SINGLE_LEAD", label: "单主承运" }, { value: "MULTI_DIRECT", label: "多直接合同" }
@@ -26,8 +27,11 @@ export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string
       { title: "项目", key: "number", render: (_, value) => <DataTableText primary={value.number} secondary={value.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同"} /> },
       { title: "合同落实", key: "state", render: (_, value) => states[value.state] },
       { title: "本企业关系", key: "relation", render: (_, value) => <DataTableText primary={value.relations.map(relation => relations[relation]).join("、")}
-        secondary={value.coordinationUntil ? `协调有效至 ${at(value.coordinationUntil)}` : `${value.ownContractCount} 份本方合同`} /> },
+        secondary={value.coordinationStatus ? `${coordinationStatusLabels[value.coordinationStatus]}；有效至 ${at(value.coordinationUntil!)}` : `${value.ownContractCount} 份本方合同`} /> },
       { title: "更新时间", key: "updated", render: (_, value) => at(value.updatedAt) },
-      { title: "办理", key: "actions", render: (_, value) => <Button onClick={() => navigate("transport-project-plans", { enterpriseId, projectId: value.id })}>项目计划与货物</Button> }
+      { title: "办理", key: "actions", render: (_, value) => <>
+        {value.relations.some(relation => relation !== "coordination_recipient") && <Button onClick={() => navigate("transport-project-plans", { enterpriseId, projectId: value.id })}>项目计划与货物</Button>}
+        {value.coordinationStatus && <Button disabled={!can("orders:read")} onClick={() => navigate("transport-project-coordination", { enterpriseId, projectId: value.id })}>协调授权</Button>}
+      </> }
     ]} /></ListSection>;
 }

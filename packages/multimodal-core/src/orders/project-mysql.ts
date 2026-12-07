@@ -30,8 +30,15 @@ export class OrderProjectsMysql {
     return rows[0] ? this.decode(rows[0]) : undefined;
   }
   async page(enterpriseId: string, query: ProjectDirectoryQuery, at: Date): Promise<{ rows: TransportProject[]; total: number }> {
-    const coordinate = sql`p.mode='MULTI_DIRECT' AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.enterpriseId'))=${enterpriseId}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.scope'))='plan_and_progress'
+    const recipient = sql`p.mode='MULTI_DIRECT' AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.enterpriseId'))=${enterpriseId}
+      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.scope'))='plan_and_progress'`,
+      coordinate = sql`(${recipient}) AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.response.decision'))='accept'
+      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.response.authorization.operationId'))=JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.authorization.operationId'))
+      AND JSON_EXTRACT(v.body,'$.coordinator.response.authorization.projectRevision')=JSON_EXTRACT(v.body,'$.coordinator.authorization.projectRevision')
+      AND JSON_EXTRACT(v.body,'$.coordinator.response.projectRevision')>JSON_EXTRACT(v.body,'$.coordinator.authorization.projectRevision')
+      AND JSON_EXTRACT(v.body,'$.coordinator.response.projectRevision')<=p.revision
+      AND CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.authorizedAt')),'T',' '),'Z','') AS DATETIME(3))<=CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.response.respondedAt')),'T',' '),'Z','') AS DATETIME(3))
+      AND CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.response.respondedAt')),'T',' '),'Z','') AS DATETIME(3))<=${at}
       AND CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.validFrom')),'T',' '),'Z','') AS DATETIME(3))<=${at}
       AND CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.coordinator.validUntil')),'T',' '),'Z','') AS DATETIME(3))>${at}`,
       contract = sql`EXISTS (SELECT 1 FROM multimodal_order_records c JOIN multimodal_order_versions cv
@@ -39,7 +46,8 @@ export class OrderProjectsMysql {
         AND c.enterprise_id=${enterpriseId} AND c.state IN ('customer_confirmed','cancelled')
         AND JSON_UNQUOTE(JSON_EXTRACT(cv.body,'$.value.projectScope.projectId'))=p.id
         AND JSON_CONTAINS(JSON_EXTRACT(v.body,'$.contractIds'),JSON_QUOTE(c.id)))`,
-      visibility = query.relation === "coordinated" ? coordinate : query.relation === "contract" ? contract : sql`(${coordinate}) OR (${contract})`;
+      visibility = query.relation === "coordinated" ? coordinate : query.relation === "coordination_requests" ? recipient
+        : query.relation === "contract" ? contract : sql`(${recipient}) OR (${contract})`;
     const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},p.updated_at AS updatedAt
       FROM multimodal_transport_projects p JOIN multimodal_transport_project_versions v
         ON v.tenant_id=p.tenant_id AND v.id=p.id AND v.revision=p.revision

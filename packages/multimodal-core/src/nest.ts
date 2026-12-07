@@ -428,6 +428,12 @@ export class MultimodalController {
   customerProjectConfigure(@Body() body: unknown) { return this.invoke(who => this.orders.customerProjectConfigure(who, body)); }
   @Post(HTTP.customerProjectCoordinator.path) @HttpCode(200)
   customerProjectCoordinator(@Body() body: unknown) { return this.invoke(who => this.orders.customerProjectCoordinator(who, body)); }
+  @Get(HTTP.ordersProjectCoordinationGet.path) @Header("Cache-Control", "no-store")
+  ordersProjectCoordinationGet(@Param() params: unknown) { return this.invoke(who => this.orders.ordersProjectCoordinationGet(who, params)); }
+  @Post(HTTP.ordersProjectCoordinationRespond.path) @HttpCode(200)
+  ordersProjectCoordinationRespond(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.orders.ordersProjectCoordinationRespond(who, params, body)); }
+  @Get(HTTP.ordersProjectCoordinationReceipt.path) @Header("Cache-Control", "no-store")
+  ordersProjectCoordinationReceipt(@Param() params: unknown) { return this.invoke(who => this.orders.ordersProjectCoordinationReceipt(who, params)); }
   @Get(HTTP.waybillsDirectTask.path) @Header("Cache-Control", "no-store")
   waybillsDirectTask(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsDirectTask(who, params, query)); }
   @Get(HTTP.projectHandoverPreparation.path) @Header("Cache-Control", "no-store")

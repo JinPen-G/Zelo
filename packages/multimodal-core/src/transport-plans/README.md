@@ -45,7 +45,7 @@
 
 [project-service.ts](project-service.ts)通过原服务`transportPlans.projects`提供共同计划，仍由原`PlansExecution`、权限、租户写锁及提交前复权执行；未新建运行器或货物表。[project-contracts.ts](project-contracts.ts)采用独立闭合项目合同，旧合同级`TransportPlan/PlanRecord`不全局放宽。项目业务对象保存在原`multimodal_plan_records/versions`，新增`project_id`与原enterprise/order归属互斥，位置保存实际`custodianEnterpriseId/contractId`，预留保存executor/contract，移动保存实际actor/contract。各合同共用该项目数量集合。
 
-`projects.plans.save/confirm`维护唯一草稿及确认计划。主承运或当前获授权协调方可以准备/编辑，企业只能确认自己的真实合同；完整确认前再次观察所有已确认合同的生效/资质。项目原段、货物源头、末端交付、已接受时限和每一合同的份额都须一致，逐批次拆合分别守恒。后继计划必须有真实执行观察，保留已执行/预留的段、绑定及前序来源。项目协调视图没有合同价格；本方合同视图仅列自己的段、确认和保管量，政府监管只能读。
+`projects.plans.save/confirm`维护唯一草稿及确认计划。主承运或当前获授权且已确认接受的协调企业可以准备/编辑；[project-context.ts](project-context.ts)在同一事务核原货主授权、企业接受收据和准确项目历史，缺接受或已退出/撤权/过期不能新增协调。企业只能确认自己的真实合同；完整确认前再次观察所有已确认合同的生效/资质。项目原段、货物源头、末端交付、已接受时限和每一合同的份额都须一致，逐批次拆合分别守恒。后继计划必须有真实执行观察，保留已执行/预留的段、绑定及前序来源。项目协调视图没有合同价格；本方合同视图仅列自己的段、确认和保管量，政府监管只能读。
 
 `projects.cargo.receive/reserve/release/ledgerIn`沿原数量算法和同事务存储。仅项目根flow的实际承接企业可以首接，同时受唯一项目未接量和本合同首段额度限制。中段没有新货源；须由真正双边交接改变保管关系。原净重、来源凭证、不可变批次和移动均保留。未交运单的预留可由本合同释放；已绑定运单或已装载必须回原运单办理。新项目合同在旧合同货物路径会拒绝，避免每个段各首接100吨，该拒绝是过渡围栏，不能代表项目执行闭环完成。
 
@@ -57,7 +57,7 @@
 - `projects.executionFacts.planIn(context,plan)`仅观察原执行事实，返回同tenant/project/plan的known或not_connected和实际已执行段；缺件不能替换计划。已有旧`dependencies.executionFacts`仍用于历史合同，不拿它的orderId冒充projectId。
 - 将[project-http.ts](project-http.ts)的`MULTIMODAL_PROJECT_PLANS_HTTP`与`createProjectPlansHttpHandlers(transportPlans.projects)`合入原Guard/HTTP。当前十路由：企业项目目录、项目overview、完整plan、ledger、prepare、save、confirm、receive、reserve、release；原plans权限未扩大。全部schema可由原公共转换器转换。
 - 后台`transportPlansPages()`已增加项目工作台及共同计划编辑路由；原订单工作台发现`projectScope`后进入项目。编辑器沿原CorePage/Form/未保存保护，提供真实合同绑定、批次/前序分合及同一原操作恢复；工作台逐合同确认、首接、预留/释放。宿主无需建立另一缓存或HTTP客户端。
-- 企业运输页的[项目目录](../../admin/transport-plans/project-directory.tsx)消费`GET enterprises/:enterpriseId/transport-projects`，当前协调方无需销售合同即可进入原项目。`OrdersRepository.projectPage(enterpriseId,query,at)`沿原项目/合同版本SQL先过滤当前协调有效期或本方真实合同再计数分页；服务在同事务复核关系，输出仅项目号、模式、合同落实状态及本企业关系，不输出其他合同价格/客户资料。撤权到期不因缓存续权，详情继续独立复权；历史已取消合同仍可读取项目现状，不能据此新增执行。
+- 企业运输页的[项目目录](../../admin/transport-plans/project-directory.tsx)消费`GET enterprises/:enterpriseId/transport-projects`；当前协调方无需销售合同即可进入原项目，受邀未接受企业只进入[原授权答复](../orders/README.md#协调授权的企业确认)。`OrdersRepository.projectPage(enterpriseId,query,at)`沿原项目/合同版本SQL先按已接受协调、协调邀请或本方真实合同关系过滤再计数分页；服务在同事务复核关系，输出仅项目号、模式、合同落实状态及本企业关系，不输出其他合同价格/客户资料。撤权到期不因缓存续权，详情继续独立复权；历史已取消合同仍可读取项目现状，不能据此新增执行。
 
 ### 直接合同及原采购委托执行
 

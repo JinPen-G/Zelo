@@ -6,6 +6,7 @@ import { qualificationValidity } from "../directory";
 import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderPermission, type OrderRecordKind, type OrderRecordOf, type OrdersReceipt, type Quote } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersEvent, OrdersExecution } from "./ports";
 import { payloadForShare } from "./rules";
+import { assertProjectCoordinationReceiptIn } from "./project-coordination-receipts";
 
 export const orderConflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export const orderDenied = (message: string): never => { throw new MultimodalError("denied", message); };
@@ -69,9 +70,12 @@ export class OrdersWorkflow {
   async assertReceipt(context: OrdersContext, receipt: OrdersReceipt, permission?: OrderPermission) {
     this.context(context.principal, context);
     if (receipt.tenantId !== context.access.tenantId) orderDenied("原订单收据范围不符");
+    const coordinationResponse = receipt.action === "respond_project_coordinator";
+    if (receipt.coordinationResponse && !coordinationResponse) orderDenied("协调答复不能附在其他订单动作收据中");
+    if (coordinationResponse) await assertProjectCoordinationReceiptIn(context, receipt);
     if (context.principal.audience === "client") {
       this.customer(context, receipt.requesterUserId);
-      if (receipt.enterpriseId) {
+      if (receipt.enterpriseId && !coordinationResponse) {
         const record = receipt.records.find(value => ["quote", "order", "delivery"].includes(value.kind));
         if (!record) orderDenied("该企业收据不是客户办理结果");
         const value = await this.get(context, record!.kind, record!.id);
@@ -97,7 +101,7 @@ export class OrdersWorkflow {
       const project = await context.store.orders.projectVersion(reference.id, reference.revision);
       if (!project || project.tenantId !== receipt.tenantId || project.requesterUserId !== receipt.requesterUserId) orderDenied("原收据缺少准确项目版本");
       if (context.principal.audience === "client") this.customer(context, project!.requesterUserId);
-      else if (receipt.enterpriseId && !receipt.records.some(value => value.kind === "order" || value.kind === "quote")) orderDenied("企业收据不能借项目引用取得其他合同范围");
+      else if (receipt.enterpriseId && !coordinationResponse && !receipt.records.some(value => value.kind === "order" || value.kind === "quote")) orderDenied("企业收据不能借项目引用取得其他合同范围");
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,

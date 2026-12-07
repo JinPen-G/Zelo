@@ -17,8 +17,18 @@ export type ProjectServiceFields = z.infer<typeof ProjectServiceFields>;
 export const ProjectServiceScope = ProjectServiceFields.extend({ revision: TransportRevision, rootShareId: Id.nullable(),
   sourceShareId: Id, cargo: z.array(ProjectCargo).min(1).max(100) }).strict();
 export type ProjectServiceScope = z.infer<typeof ProjectServiceScope>;
-export const ProjectCoordination = z.object({ enterpriseId: Id, scope: z.enum(["plan_and_progress"]), validFrom: At, validUntil: At,
-  authorizedBy: PlatformId, authorizedAt: At, evidence: TransportEvidence }).strict();
+export const ProjectCoordinationFields = z.object({ enterpriseId: Id, scope: z.enum(["plan_and_progress"]), validFrom: At, validUntil: At,
+  evidence: TransportEvidence }).strict();
+export const ProjectCoordinationAuthorization = z.object({ operationId: Id, projectRevision: TransportRevision }).strict();
+export const ProjectCoordinationResponse = z.object({ decision: z.enum(["accept", "decline", "withdraw"]), operationId: Id,
+  projectRevision: TransportRevision, authorization: ProjectCoordinationAuthorization,
+  respondedBy: PlatformId, respondedAt: At, evidence: TransportEvidence }).strict();
+export const ProjectCoordination = ProjectCoordinationFields.extend({ authorizedBy: PlatformId, authorizedAt: At,
+  // 旧授权缺原号或企业接受证据时仍可读历史，但不能由兼容默认值恢复协调写权。
+  authorization: ProjectCoordinationAuthorization.optional(), response: ProjectCoordinationResponse.nullable().optional() }).strict();
+export type ProjectCoordination = z.infer<typeof ProjectCoordination>;
+export const ProjectCoordinationStatus = z.enum(["unverified", "pending", "accepted", "declined", "withdrawn", "expired"]);
+export type ProjectCoordinationStatus = z.infer<typeof ProjectCoordinationStatus>;
 export const TransportProjectSchema = z.object({ id: Id, tenantId: PlatformId, revision: TransportRevision, demandId: Id, sourceShareId: Id,
   requesterUserId: PlatformId, number: title, mode: ProjectMode, configurationRevision: TransportRevision,
   state: z.enum(["inquiring", "partially_contracted", "contracted", "reconfigured"]), coordinator: ProjectCoordination.nullable(),
@@ -34,11 +44,16 @@ export const ContractProjectSnapshot = ProjectShareReference.extend({ mode: Proj
 export type ContractProjectSnapshot = z.infer<typeof ContractProjectSnapshot>;
 export const ConfigureTransportProject = z.object({ operationId: Id, demandId: Id, sourceShareId: Id, expectedDemandRevision: TransportRevision,
   expectedShareRevision: TransportRevision, expectedProjectRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2), mode: ProjectMode, segments: z.array(ProjectSegment).min(1).max(100),
-  services: z.array(ProjectServiceFields).min(1).max(200), coordinator: ProjectCoordination.omit({ authorizedBy: true, authorizedAt: true }).nullable(),
+  services: z.array(ProjectServiceFields).min(1).max(200), coordinator: ProjectCoordinationFields.nullable(),
   evidence: TransportEvidence }).strict();
 export const ProjectResultReference = z.object({ id: Id, revision: TransportRevision }).strict();
 export const AuthorizeProjectCoordinator = z.object({ operationId: Id, projectId: Id, expectedRevision: TransportRevision,
-  coordinator: ProjectCoordination.omit({ authorizedBy: true, authorizedAt: true }).nullable(), evidence: TransportEvidence }).strict();
+  coordinator: ProjectCoordinationFields.nullable(), evidence: TransportEvidence }).strict();
+export const RespondProjectCoordinator = z.object({ operationId: Id, expectedRevision: TransportRevision,
+  authorization: ProjectCoordinationAuthorization, decision: z.enum(["accept", "decline", "withdraw"]), evidence: TransportEvidence }).strict();
+export const ProjectCoordinationView = z.object({ projectId: Id, projectRevision: TransportRevision, number: title, mode: z.literal("MULTI_DIRECT"),
+  cargo: z.array(ProjectCargo.extend({ title })).min(1).max(100), segments: z.array(ProjectSegment).min(1).max(100),
+  coordinator: ProjectCoordination, status: ProjectCoordinationStatus, active: z.boolean() }).strict();
 export const LegacyProjectView = z.object({ id: Id, tenantId: PlatformId, number: title, mode: z.literal("SINGLE_LEAD"),
   source: z.literal("legacy_contract"), orderId: Id, orderRevision: TransportRevision, sourceShareId: Id,
   enterpriseId: Id, requesterUserId: PlatformId, cargo: z.array(ProjectCargo),

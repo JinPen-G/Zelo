@@ -15,3 +15,5 @@ export * from "./project-rules";
 export * from "./projects";
 export * from "./address-selection";
 export * from "./addresses";
+export * from "./project-coordination";
+export * from "./project-coordination-rules";

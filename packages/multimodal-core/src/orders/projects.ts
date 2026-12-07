@@ -8,9 +8,11 @@ import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, orderDenied, type OrdersWorkflow } from "./context";
 import { legacyProject, projectSnapshot, validateProjectDefinition, validateProjectShareTree } from "./project-rules";
 import { retireShareQuotesIn } from "./quote-retirement";
+import { OrdersProjectCoordination } from "./project-coordination";
 
 export class OrdersProjects {
-  constructor(readonly workflow: OrdersWorkflow) {}
+  readonly coordination: OrdersProjectCoordination;
+  constructor(readonly workflow: OrdersWorkflow) { this.coordination = new OrdersProjectCoordination(workflow); }
   authorizeCoordinator(principal: CorePrincipal, input: unknown) {
     const command = AuthorizeProjectCoordinator.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:self", "authorize_project_coordinator", command.projectId, command, false, async context => {
@@ -24,8 +26,9 @@ export class OrdersProjects {
         if (!enterprise || enterprise.tenantId !== context.access.tenantId || enterprise.state !== "active" || Date.parse(command.coordinator.validFrom) >= Date.parse(command.coordinator.validUntil)
           || Date.parse(command.coordinator.validUntil) <= workflow.clock().getTime()) orderConflict("协调授权须指向真实可经营企业和有效期间");
       }
-      const project = TransportProjectSchema.parse({ ...previous, ...workflow.stamp(context, previous), coordinator: command.coordinator
-        ? { ...command.coordinator, authorizedBy: context.access.userId, authorizedAt: workflow.clock().toISOString() } : null, evidence: command.evidence });
+      const stamp = workflow.stamp(context, previous), project = TransportProjectSchema.parse({ ...previous, ...stamp, coordinator: command.coordinator
+        ? { ...command.coordinator, authorizedBy: context.access.userId, authorizedAt: stamp.updatedAt,
+          authorization: { operationId: command.operationId, projectRevision: stamp.revision }, response: null } : null, evidence: command.evidence });
       await context.store.orders.saveProject(project, previous!.revision);
       const source = await workflow.get(context, "share", project.sourceShareId);
       return workflow.result(context, command.operationId, "authorize_project_coordinator", null, project.requesterUserId, [{ kind: "share", value: source }], [{ id: project.id, revision: project.revision }]);
@@ -75,7 +78,8 @@ export class OrdersProjects {
       const stamp = workflow.stamp(context, previous), configurationRevision = (previous?.configurationRevision ?? 0) + 1;
       const project = TransportProjectSchema.parse({ ...stamp, demandId: demand.id, sourceShareId: source.id, requesterUserId: demand.requesterUserId,
         number: previous?.number ?? `MMP-${stamp.id}`, mode: command.mode, configurationRevision, state: "inquiring", coordinator: command.coordinator
-          ? { ...command.coordinator, authorizedBy: context.access.userId, authorizedAt: workflow.clock().toISOString() } : null,
+          ? { ...command.coordinator, authorizedBy: context.access.userId, authorizedAt: stamp.updatedAt,
+            authorization: { operationId: command.operationId, projectRevision: stamp.revision }, response: null } : null,
         cargo: source.allocations, segments: command.segments, scopes: command.services.map(service => ({ ...service, revision: configurationRevision,
           rootShareId: service.includedInScopeId ? null : randomUUID(), sourceShareId: source.id, cargo: source.allocations })),
         contractIds: [], modeLockedAt: null, modeLockedBy: null, source: "customer_confirmed", evidence: command.evidence });

@@ -5,7 +5,7 @@ import { BenefitReservationSchema } from "../benefits/contracts";
 import { EnterpriseSchema } from "../enterprise-contracts";
 import { AccountSchema, PartySchema } from "../directory-contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
-import { ContractProjectSnapshot, ProjectResultReference, ProjectShareReference } from "./project-contracts";
+import { ContractProjectSnapshot, ProjectCoordinationResponse, ProjectResultReference, ProjectShareReference } from "./project-contracts";
 import { DemandAddress } from "./address-contracts";
 export { DemandAddress } from "./address-contracts";
 import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
@@ -131,8 +131,8 @@ export const OrdersPage = z.object({ rows: z.array(OrderDocumentSchema), total: 
 export const OrderResultReference = z.object({ kind: OrderRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict();
 export const OrdersReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), requesterUserId: PlatformId,
   action: z.enum(["save_demand", "submit_demand", "withdraw_demand", "split_share", "assign_inquiry", "receive_inquiry", "save_quote", "submit_quote", "review_quote", "accept_quote",
-    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator"]), records: z.array(OrderResultReference).min(1).max(201),
-  projects: z.array(ProjectResultReference).max(200).optional() }).strict();
+    "register_signature", "submit_delivery", "confirm_delivery", "save_template", "decide_template", "generate_demands", "configure_project", "authorize_project_coordinator", "respond_project_coordinator"]), records: z.array(OrderResultReference).min(1).max(201),
+  projects: z.array(ProjectResultReference).max(200).optional(), coordinationResponse: ProjectCoordinationResponse.optional() }).strict();
 export type OrdersReceipt = z.infer<typeof OrdersReceiptSchema>;
 export const OrdersReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: OrdersReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()]);

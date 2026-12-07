@@ -7,6 +7,7 @@ import { ProjectPlansWorkflow } from "./project-context";
 import { ProjectPlansVersions } from "./project-plans";
 import { ProjectPlansCargo } from "./project-cargo";
 import { prepareProjectPlan } from "./project-preparation";
+import { projectCoordinationStatus } from "../orders/project-coordination-rules";
 import { planConflict } from "./rules";
 import { ProjectCargoExecutionTransactions } from "./project-execution";
 import { ProjectHandoverCargoTransactions } from "./project-handover";
@@ -33,13 +34,17 @@ export class MultimodalProjectPlansService {
         if (project.tenantId !== context.access.tenantId) planDenied("项目目录不能跨当前租户读取");
         const orders = await this.workflow.orders(context, project, true), own = orders.filter(value => value.enterpriseId === enterpriseId),
           coordinates = this.workflow.coordinator(project, enterpriseId, orders, at), relations: EnterpriseProjectSummary["relations"] = [];
+        if (coordinates && project.mode === "MULTI_DIRECT") await this.workflow.assertAcceptedCoordinatorIn(context, project);
+        const recipient = project.mode === "MULTI_DIRECT" && project.coordinator?.enterpriseId === enterpriseId;
         if (coordinates) relations.push(project.mode === "SINGLE_LEAD" ? "lead" : "coordinator");
+        else if (recipient) relations.push("coordination_recipient");
         if (own.length) relations.push("seller");
         const explicitCoordination = coordinates && project.mode === "MULTI_DIRECT";
-        if (!relations.length || query.relation === "coordinated" && !explicitCoordination || query.relation === "contract" && !own.length)
+        if (!relations.length || query.relation === "coordinated" && !explicitCoordination || query.relation === "coordination_requests" && !recipient || query.relation === "contract" && !own.length)
           planDenied("当前企业的项目协调或原合同关系已变化，请刷新目录");
         rows.push(EnterpriseProjectSummary.parse({ id: project.id, number: project.number, mode: project.mode, state: project.state, revision: project.revision,
-          updatedAt: project.updatedAt, relations, ownContractCount: own.length, coordinationUntil: explicitCoordination ? project.coordinator!.validUntil : null }));
+          updatedAt: project.updatedAt, relations, ownContractCount: own.length, coordinationUntil: recipient ? project.coordinator!.validUntil : null,
+          coordinationStatus: recipient ? projectCoordinationStatus(project.coordinator!, at) : null }));
       }
       return EnterpriseProjectPage.parse({ rows, total: page.total });
     });

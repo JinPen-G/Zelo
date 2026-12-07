@@ -5,6 +5,9 @@ import { MultimodalError } from "../contracts";
 import { Id } from "../enterprise-contracts";
 import type { Order } from "../orders/contracts";
 import type { TransportProject } from "../orders/project-contracts";
+import { acceptedProjectCoordinator } from "../orders/project-coordination-rules";
+import { assertProjectCoordinationReceiptIn } from "../orders/project-coordination-receipts";
+import type { OrdersContext } from "../orders/ports";
 import { evaluateContractGates } from "../orders/rules";
 import { compare, decimal, exact, multiply } from "../billing/decimal";
 import { expectPlanRevision, planDenied, type PlansWorkflow } from "./context";
@@ -29,12 +32,20 @@ export class ProjectPlansWorkflow {
     if (result.length !== project.contractIds.length) planConflict("项目缺少原已成立合同"); return result;
   }
   coordinator(project: TransportProject, enterpriseId: string, orders: readonly Order[], at = this.clock()) {
-    return project.mode === "SINGLE_LEAD" ? orders.length === 1 && orders[0].enterpriseId === enterpriseId : Boolean(project.coordinator
-      && project.coordinator.enterpriseId === enterpriseId && project.coordinator.scope === "plan_and_progress"
-      && Date.parse(project.coordinator.validFrom) <= at.getTime() && Date.parse(project.coordinator.validUntil) > at.getTime());
+    return project.mode === "SINGLE_LEAD" ? orders.length === 1 && orders[0].enterpriseId === enterpriseId : acceptedProjectCoordinator(project, enterpriseId, at);
+  }
+  async assertAcceptedCoordinatorIn(context: PlansContext, project: TransportProject) {
+    const response = project.coordinator?.response;
+    if (project.mode !== "MULTI_DIRECT" || response?.decision !== "accept") planDenied("当前缺少企业原协调接受");
+    const operation = await context.store.orders.operation(response!.operationId);
+    if (operation.status !== "recorded") return planDenied("协调接受缺少本企业原操作收据");
+    if (operation.receipt.operationId !== response!.operationId
+      || operation.receipt.enterpriseId !== project.coordinator!.enterpriseId) planDenied("协调接受缺少本企业原操作收据");
+    await assertProjectCoordinationReceiptIn(context as OrdersContext, operation.receipt);
   }
   async authority(context: PlansContext, enterpriseId: string, projectId: string, coordinate = false, allowClosed = false) {
     const project = await this.project(context, projectId), orders = await this.orders(context, project, allowClosed), coordinates = this.coordinator(project, enterpriseId, orders);
+    if (coordinates && project.mode === "MULTI_DIRECT") await this.assertAcceptedCoordinatorIn(context, project);
     if (!(context.access.supervisionRead && context.access.dataScope === "all") && !coordinates && !orders.some(value => value.enterpriseId === enterpriseId)) planDenied("当前企业没有本项目合同或有效协调授权");
     if (coordinate && !coordinates) planDenied("维护共同计划须原主承运或客户明确的当前协调授权，不因承接一段取得其他企业经营权");
     return { project, orders, coordinates };

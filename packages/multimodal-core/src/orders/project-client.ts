@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, type ProjectMode } from "./project-contracts";
 import { CustomerOrderDocument } from "./projections";
+import { projectCoordinationStatus } from "./project-coordination-rules";
 export const PROJECT_CLIENT_ROUTES = { project: "transport-project", projectRoutes: "transport-project-routes", projectConfirm: "transport-project-confirm", projectCoordinator: "transport-project-coordinator" } as const;
 export type OrdersClientBuild = (request: ClientPageRequest, values: Readonly<Record<string, string>>, operationId: string, scope: ClientScope, lifetime: ClientLifetime) => { path: string; body: unknown } | Promise<{ path: string; body: unknown }>;
 export interface ProjectClientDependencies {
@@ -27,7 +28,10 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
       for (const service of value.scopes) items.push({ id: service.id, title: service.title, detail: `${service.fromAt} 至 ${service.untilAt}；${service.includedInScopeId ? "已包含于原合同范围" : "独立合同服务范围"}` });
       for (const orderId of value.contractIds) items.push({ id: orderId, title: "查看合同与生效条件", destination: { routeId: "transport-order", params: { id: orderId } } });
       if (value.mode === "MULTI_DIRECT") {
-        items.push({ id: "coordination", title: "当前协调授权", detail: value.coordinator ? `有效期 ${value.coordinator.validFrom} 至 ${value.coordinator.validUntil}；仅协调计划和进度。` : "尚未授权协调企业" });
+        const status = value.coordinator && projectCoordinationStatus(value.coordinator, new Date());
+        items.push({ id: "coordination", title: "当前协调授权", detail: value.coordinator
+          ? `${({ unverified: "原接受依据待核，须重新授权", pending: "待企业确认接受", accepted: "企业已接受，按有效期办理", declined: "企业已拒绝，请重新落实协调方", withdrawn: "企业已退出，请指定接手方", expired: "授权已过期，请重新落实协调方" })[status!] }；有效期 ${value.coordinator.validFrom} 至 ${value.coordinator.validUntil}。`
+          : "尚未落实协调企业，请指定协调方并由该企业确认接受。" });
         for (const orderId of value.contractIds) items.push({ id: `coordinate-${orderId}`, title: "选择该合同企业协调项目", destination: { routeId: ids.projectCoordinator, params: { id, orderId } } });
       }
       if (!value.modeLockedAt) items.push({ id: "configure", title: "重新选择线路并确认模式", destination: { routeId: ids.projectRoutes, params: { id } } });
@@ -59,7 +63,7 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
   };
   const projectCoordinator: ClientRoute["load"] = async (request, scope, lifetime) => {
     const { project, order } = await coordinatorSource(request, scope, lifetime);
-    return { title: "项目协调授权", description: "授权只覆盖共同计划和进度；各企业仍独立签约、收款、开票。", items: [{ id: order.id, title: order.acceptedQuote!.seller.legalName, detail: order.internalNumber }],
+    return { title: "项目协调授权", description: "授权经该企业确认接受后生效，只覆盖共同计划和进度；各企业仍独立签约、收款、开票。", items: [{ id: order.id, title: order.acceptedQuote!.seller.legalName, detail: order.internalNumber }],
       emptyText: "所选合同企业资料不可用。", actionBasis: JSON.stringify({ id: project.id, revision: project.revision, orderId: order.id, enterpriseId: order.enterpriseId }) };
   };
   const coordinate = (revoke: boolean) => prepare(ids.projectCoordinator, revoke ? "revoke-project-coordinator" : "authorize-project-coordinator", async (request, values, operationId, scope, lifetime) => {

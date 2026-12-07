@@ -15,6 +15,7 @@ import { PlanDetailPage } from "./detail";
 import { ProjectPlansPage } from "./project";
 import { ProjectPlanEditorPage } from "./project-editor";
 import { ProjectDirectorySection } from "./project-directory";
+import { ProjectCoordinationPage } from "./project-coordination";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import type { z } from "zod";
 
@@ -76,6 +77,7 @@ export function transportPlansPages(): CoreAdminContribution<ComponentType>["pag
   return [
     { id: "transport-plans", path: "/transport-plans", title: "运输组织", menu: { order: 6 }, permissions: permit("plans:read"), component: PlansHome },
     { id: "transport-project-plans", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId", title: "项目共同计划", parent: "transport-plans", permissions: permit("plans:read"), component: ProjectPlansPage },
+    { id: "transport-project-coordination", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/coordination", title: "项目协调授权", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("orders:read")], component: ProjectCoordinationPage },
     { id: "transport-project-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/plans/:recordId/:mode", title: "准备共同计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ProjectPlanEditorPage },
     { id: "transport-plans-enterprise", path: "/transport-plans/enterprises/:enterpriseId", title: "企业运输组织", parent: "transport-plans", permissions: permit("plans:read"), component: EnterprisePlans },
     { id: "transport-plans-order", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId", title: "合同运输工作台", parent: "transport-plans", permissions: permit("plans:read"), component: OrderPlans },
