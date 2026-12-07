@@ -29,7 +29,7 @@ function Connections({ enterpriseId }: { enterpriseId: string }) {
   const { request, queryKey } = useCoreRequest(), { navigate } = useCarrierNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [state, setState] = useState<string>();
   const key = [...queryKey, "carrier-connections", enterpriseId, state, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => CarrierConnectionPage.parse(await request(connectionPath(enterpriseId), { signal, params: { state, offset, limit } })) });
   return <CorePage title="企业承运商连接" actions={[
-    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("carriers") },
+    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("carrier-integrations") },
     { id: "new", kind: "navigate", label: "新建连接草稿", emphasis: "primary", permissions: permit("carrier-integrations:manage"), to: destination("carrier-edit", { enterpriseId, connectionId: "new" }) }
   ]} summary="启用前核当前服务身份、企业关系、静态目标和各业务能力。停用保留原操作及历史引用。">
     <CoreList<CarrierConnection> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} controls={<ListFilterBar><ListFilterItem label="状态"><Select aria-label="连接状态" value={state} allowClear options={options({ draft: states.draft, active: states.active, disabled: states.disabled })} onChange={next => { setState(next); setOffset(0); }} /></ListFilterItem></ListFilterBar>} columns={[
@@ -42,10 +42,10 @@ function Connections({ enterpriseId }: { enterpriseId: string }) {
 }
 export function carrierPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
-    { id: "carriers", path: "/carrier-integrations", title: "承运商连接", permissions: permit("carrier-integrations:read"), component: CarrierHomePage },
-    { id: "carrier-enterprise", path: "/carrier-integrations/enterprises/:enterpriseId", title: "企业承运商连接", parent: "carriers", permissions: permit("carrier-integrations:read"), component: CarrierEnterprisePage },
-    { id: "carrier-detail", path: "/carrier-integrations/enterprises/:enterpriseId/:connectionId", title: "连接办理", parent: "carriers", permissions: permit("carrier-integrations:read"), component: CarrierDetailPage },
-    { id: "carrier-edit", path: "/carrier-integrations/enterprises/:enterpriseId/edit/:connectionId", title: "连接草稿", parent: "carriers", permissions: permit("carrier-integrations:manage"), component: CarrierEditorPage },
-    { id: "carrier-mapping", path: "/carrier-integrations/enterprises/:enterpriseId/:connectionId/mappings/:mappingId", title: "对象映射", parent: "carriers", permissions: permit("carrier-integrations:manage"), component: CarrierMappingPage }
+    { id: "carrier-integrations", path: "/carrier-integrations", title: "承运商连接", permissions: permit("carrier-integrations:read"), component: CarrierHomePage },
+    { id: "carrier-enterprise", path: "/carrier-integrations/enterprises/:enterpriseId", title: "企业承运商连接", parent: "carrier-integrations", permissions: permit("carrier-integrations:read"), component: CarrierEnterprisePage },
+    { id: "carrier-detail", path: "/carrier-integrations/enterprises/:enterpriseId/:connectionId", title: "连接办理", parent: "carrier-integrations", permissions: permit("carrier-integrations:read"), component: CarrierDetailPage },
+    { id: "carrier-edit", path: "/carrier-integrations/enterprises/:enterpriseId/edit/:connectionId", title: "连接草稿", parent: "carrier-integrations", permissions: permit("carrier-integrations:manage"), component: CarrierEditorPage },
+    { id: "carrier-mapping", path: "/carrier-integrations/enterprises/:enterpriseId/:connectionId/mappings/:mappingId", title: "对象映射", parent: "carrier-integrations", permissions: permit("carrier-integrations:manage"), component: CarrierMappingPage }
   ];
 }

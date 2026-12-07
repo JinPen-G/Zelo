@@ -8,6 +8,7 @@ import { DataTableStatus, FormSection, RecordDetailLayout, RecordDetailStack, Re
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
+import { groupMultimodalAdminPages } from "./navigation";
 import { OriginalEventWorkItems } from "./communications/work-items";
 import { EnterpriseMembersPage } from "./members";
 import { carrierPages } from "./integrations/carriers";
@@ -188,8 +189,8 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
   const reporting: ReportingAdminContext = { timeZone: "Asia/Shanghai", ...input.reporting,
     renderSupervisionSupplement: value => <OriginalEventWorkItems origin={{ kind: "supervision", enterpriseId: value.enterpriseId,
       caseId: value.caseId, revision: value.revision }} disabled={value.disabled} /> };
-  return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: [
-    ...carrierPages().map(page => page.id === "carriers" ? { ...page, menu: { order: 65 } } : page),
+  return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: groupMultimodalAdminPages<ComponentType>([
+    ...carrierPages(),
     ...createMultimodalSubdomainPages(),
     ...directoryPages(), ...paymentIntegrationPages(), ...merchantVerificationPages(),
     ...transportResourcesPages(),
@@ -213,5 +214,5 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
       path: kind === "submit" ? "/enterprises/new" : `/enterprises/:enterpriseId/${kind}`,
       title: { submit: "登记企业申请", resubmit: "补充企业申请", review: "审核企业资料", activate: "开通企业", availability: "企业新增业务管理" }[kind], parent: "enterprises",
       permissions: [...permissions("enterprise:read"), ...permissions(HTTP[kind].permission)], component: () => <EnterpriseForm kind={kind} /> }))
-  ] };
+  ]) };
 }

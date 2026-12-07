@@ -154,7 +154,7 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       { resource: "supervision", action: "read", name: "政府读取本平台全部企业资料" }
     ], scope: { kind: "tenant" }, data: { version: MULTIMODAL_DATA_VERSION, readable: MULTIMODAL_DATA_READABLE,
       migrations: MULTIMODAL_MIGRATIONS }, requires: [],
-    assets: [...new Set([...MULTIMODAL_SUBDOMAIN_ASSETS, "admin/subdomains.ts", "src/integrations/carrier-logistics/README.md", "src/integrations/carrier-outbound-results/README.md", "src/integrations/carrier-outbound-results/schema.sql", "admin/integrations/carriers/logistics/README.md",
+    assets: [...new Set([...MULTIMODAL_SUBDOMAIN_ASSETS, "admin/subdomains.ts", "admin/navigation.ts", "src/integrations/carrier-logistics/README.md", "src/integrations/carrier-outbound-results/README.md", "src/integrations/carrier-outbound-results/schema.sql", "admin/integrations/carriers/logistics/README.md",
       ...["index", "outbound", "query", "review", "shared"].map(name => `admin/integrations/carriers/logistics/${name}.tsx`),
       ...["integrations/carrier-communications", "integrations/carrier-outbound-retention", ...subdomainModules, ...carrierLogisticsModules, ...carrierOutboundModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
       "src/benefits/README.md", "src/attachments/README.md", "admin/attachments/README.md", "admin/invoices/attachment-targets.ts", "admin/invoices/attachments.tsx", "admin/settlements/attachments.tsx", ...["connection.ts", "originals.ts", "panel.tsx", "runtime.tsx", "field.tsx", "scenes.tsx", "portal-media.tsx", "index.ts"].map(name => `admin/attachments/${name}`),
