@@ -54,7 +54,9 @@ export class MultimodalReportingService {
   private read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: Context) => Promise<Result>) {
     if (principal.audience !== "operator") throw new MultimodalError("denied", "企业与政府报表须经原后台权限入口");
     return this.execution.run({ principal, permission: "reporting:read", purpose: "business" }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, "reporting:read"); return work(context);
+      const context = await this.context(store, access, enterpriseId); await this.authorize(context, "reporting:read");
+      const result = await work(context);
+      await this.authorize(await this.context(store, access, enterpriseId), "reporting:read"); return result;
     });
   }
   private change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: ReportingPermission, action: string, input: Input,
@@ -66,7 +68,8 @@ export class MultimodalReportingService {
       const previous = await store.receipt(input.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.reporting) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
-        await this.assertReceipt(store, context.access, previous);
+        await this.assertReceipt(store, access, previous);
+        await this.authorize(await this.context(store, access, enterpriseId, permission), permission);
         return ReportingReceiptSchema.parse({ operationId: previous.operationId, enterprise: previous.enterprise, reporting: decodeReportingResult(previous.reporting, access.tenantId, enterpriseId) });
       }
       const receipt = ReportingReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, reporting: await work(context) });
@@ -164,7 +167,10 @@ export class MultimodalReportingService {
     for (const enterpriseId of enterpriseIds) {
       const current = await this.context(store, access, enterpriseId); await this.authorize(current, "reporting:read"); context ??= current;
     }
-    return this.output(context!, enterpriseIds, query);
+    const result = await this.output(context!, enterpriseIds, query);
+    assertOperationsEnterprises(access, enterpriseIds);
+    for (const enterpriseId of enterpriseIds) await this.authorize(await this.context(store, access, enterpriseId), "reporting:read");
+    return result;
   }
   supervision(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = ReportQuery.parse(input); return this.read(principal, enterpriseId, async context => {
@@ -246,7 +252,8 @@ export class MultimodalReportingService {
       const query = ReportQuery.parse({ ...parsed.query, filter: { ...parsed.query.filter, ...(parsed.kind === "overview" ? {} : { mode: parsed.kind }) } });
       if (previous.createdBy !== access.userId || previous.kind !== parsed.kind || previous.title !== parsed.title || previous.evidence !== parsed.evidence
         || JSON.stringify(previous.query) !== JSON.stringify(query)) throw new MultimodalError("operation_conflict", "该原操作已有不同报告快照");
-      await this.assertReportReferences(context, previous); return previous;
+      await this.assertReportReferences(context, previous);
+      await this.authorizeReportIn(store, access, principal, enterpriseId); return previous;
     }
     // 原号只回读获权快照；首次生成才要求当前报告保存权及财务岗位。
     await this.authorize(context, "reporting:reports", true);
@@ -255,7 +262,8 @@ export class MultimodalReportingService {
   async readReportIn(store: ReportingStore, access: ReportingAccess, principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); const context = await this.authorizeReportIn(store, access, principal, enterpriseId), value = await store.reporting.report(enterpriseId, id);
     if (!value) throw new MultimodalError("not_found", "原周期报告尚未持久保存或不可见");
-    await this.assertReportReferences(context, value); return value;
+    await this.assertReportReferences(context, value);
+    await this.authorizeReportIn(store, access, principal, enterpriseId); return value;
   }
   report(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); return this.read(principal, enterpriseId, async context => {
@@ -290,6 +298,7 @@ export class MultimodalReportingService {
       if (result.kind === "report") await this.assertReportReferences(context, result.value);
       if (result.kind === "supervision_case" || result.kind === "supervision_note") await this.referenceIn(context, result.value.reference);
       if (result.kind === "performance_review") for (const reference of result.value.snapshot.references) await this.referenceIn(context, reference);
+      await this.authorize(await this.context(store, access, receipt.enterprise.id), "reporting:read");
     }
   }
 }
