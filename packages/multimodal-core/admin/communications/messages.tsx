@@ -59,6 +59,11 @@ export function MessageDetailPage() {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { await operation.reconcile(); await query.refetch({ throwOnError: true }); } });
   else if (value && !value.readAt && operation.failure && !operation.receipt) actions.push({ id: "read", kind: "command", label: "标为已读", permissions: permit("messages:manage"), disabled: operation.busy, execute: markRead });
   if (value?.source.kind === "support") actions.push({ id: "source", kind: "navigate", label: "查看原工单", to: destination("support-detail", { recordId: value.source.id }) });
+  if (value && query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.fetchStatus === "idle"
+    && value.source.kind === "invoice_request_split" && value.enterpriseId) actions.push({
+      id: "invoice-split-source", kind: "navigate", label: "原开票申请与子申请", permissions: permit("invoices:read"),
+      to: destination("invoice-request-splits", { enterpriseId: value.enterpriseId, requestId: value.source.id })
+    });
   if (value) actions.push(smsDeliveryAction(value.eventId));
   return <RecordDetailLayout title={value?.title ?? "消息详情"} onBack={() => navigate("messages")} header={<CorePage actions={actions}>{null}</CorePage>}>
     <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>

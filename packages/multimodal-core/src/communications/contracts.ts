@@ -77,9 +77,15 @@ export type SupportQuery = z.infer<typeof SupportQuery>;
 export const SupportPage = z.object({ rows: z.array(SupportCase), total: z.number().int().min(0) }).strict();
 export const MessageQuery = CommunicationQuery.extend({ topic: MessageTopic.optional(), state: z.enum(["inbox", "unread", "archived"]).default("inbox") }).strict();
 export type MessageQuery = z.infer<typeof MessageQuery>;
+const MessageSourceReference = z.object({ kind: z.enum([...CommunicationEvent.shape.record.shape.kind.options, "notification", "report_subscription", "report", "notice", "enterprise"]), id: Id, revision: Revision }).strict();
+/** 仅分票分支可带获权客户定位；沿原字段schema声明有限联合，不添加任意refine或另造业务引用。 */
+export const MessageSource = z.union([
+  MessageSourceReference.extend({ kind: MessageSourceReference.shape.kind.exclude(["invoice_request_split"]) }),
+  MessageSourceReference.extend({ kind: z.literal("invoice_request_split"), customerId: Id.optional() })
+]);
 export const Message = z.object({ id: Id, eventId: z.string().min(1).max(128), title: z.string().min(1).max(160), topic: MessageTopic,
   text: z.string().max(5000).nullable().optional(), state: z.enum(["available", "withdrawn", "expired"]).optional(), category: z.string().max(191).optional(), importance: z.enum(["normal", "important"]).optional(),
-  revision: Revision, source: z.object({ kind: z.enum([...CommunicationEvent.shape.record.shape.kind.options, "notification", "report_subscription", "report", "notice", "enterprise"]), id: Id, revision: Revision }).strict(),
+  revision: Revision, source: MessageSource,
   enterpriseId: Id.nullable(), occurredAt: z.string().datetime(), receivedAt: z.string().datetime(), readAt: z.string().datetime().nullable(),
   archivedAt: z.string().datetime().nullable(), delivery: z.literal("in_app_recorded") }).strict();
 export type Message = z.infer<typeof Message>;

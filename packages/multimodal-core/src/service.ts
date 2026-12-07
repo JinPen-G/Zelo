@@ -110,7 +110,7 @@ import type { InvoiceRepository } from "./invoices/ports";
 import type { InvoiceRedTaskRepository } from "./invoices/red-correction-tasks/ports";
 import { StoredInvoiceRequestSplitReceipt as InvoiceRequestSplitReceiptSchema, type StoredInvoiceRequestSplitReceipt } from "./invoices/request-splits/contracts";
 import type { InvoiceRequestSplitRepository, InvoiceRequestSplitOptions } from "./invoices/request-splits/ports";
-import { createInvoiceSplitCommunicationReader } from "./subdomains/invoice-split-communications";
+import { createInvoiceSplitCommunicationReader, createInvoiceSplitCommunicationMessageSource } from "./subdomains/invoice-split-communications";
 import { MultimodalReportingService } from "./reporting/service";
 import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
@@ -430,6 +430,7 @@ export class MultimodalService {
     this.invoiceRedCorrectionTasks = subdomains.invoiceRedCorrectionTasks;
     this.invoiceRequestSplits = subdomains.invoiceRequestSplits;
     const invoiceSplitCommunication = createInvoiceSplitCommunicationReader(MULTIMODAL_CORE_VERSION, this.invoiceRequestSplits);
+    const invoiceSplitMessageSource = createInvoiceSplitCommunicationMessageSource(MULTIMODAL_CORE_VERSION, this.invoiceRequestSplits);
     financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
     if (financeSources.settlements.closeout)
       financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(financeSources.settlements.closeout);
@@ -463,6 +464,7 @@ export class MultimodalService {
       governance: governance.governance,
       closure: createSupportClosureSource(orderCommunications.business!, subdomains.refundApplicationClosure),
       publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
+      messageSource: invoiceSplitMessageSource,
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : event.object.objectType === "project-plan" ? createProjectCommunicationSource(() => this.transportPlans.projects, () => this.orders)(context, event)
         : event.object.objectType === "invoice-request-split" ? invoiceSplitCommunication(context, event)
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)

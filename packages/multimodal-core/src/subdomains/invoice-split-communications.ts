@@ -2,7 +2,7 @@
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { MultimodalError } from "../contracts";
 import type { CommunicationSources, CommunicationStore } from "../communications/ports";
-import { createInvoiceSplitAfterSplitIn, createInvoiceSplitCommunicationSource, createInvoiceSplitFamilyReadPort,
+import { createInvoiceSplitAfterSplitIn, createInvoiceSplitCommunicationSource, createInvoiceSplitFamilyReadPort, createInvoiceSplitMessageSource,
   type InvoiceSplitCommunicationBindings } from "../invoice-split-communications";
 import type { InvoiceStore } from "../invoices/ports";
 import type { InvoiceRequestSplitOptions } from "../invoices/request-splits/ports";
@@ -33,6 +33,11 @@ export function createInvoiceSplitCommunicationReader(version: string, service: 
   return async (context, event) => {
     await createInvoiceSplitCommunicationSource(bindingsFor(context.store, version, reader.assertFamilyReadIn))(context, event);
   };
+}
+
+export function createInvoiceSplitCommunicationMessageSource(version: string, service: FamilyReader): NonNullable<CommunicationSources["messageSource"]> {
+  const reader = createInvoiceSplitFamilyReadPort(service);
+  return async (context, event) => createInvoiceSplitMessageSource(bindingsFor(context.store, version, reader.assertFamilyReadIn))(context, event);
 }
 
 export function createInvoiceSplitCommunicationAfterSplitIn(version: string, service: FamilyReader,

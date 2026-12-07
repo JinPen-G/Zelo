@@ -5,7 +5,7 @@ import { MultimodalError } from "./contracts";
 import { Id, PlatformId } from "./enterprise-contracts";
 import { CommunicationEvent, type CommunicationAudience } from "./communications/contracts";
 import { communicationEnvelope } from "./communications/events";
-import type { CommunicationContext, CommunicationStore } from "./communications/ports";
+import type { CommunicationContext, CommunicationSources, CommunicationStore } from "./communications/ports";
 import type { MultimodalSqlTransaction } from "./mysql";
 import { InvoiceRequestSchema, type InvoiceRequest } from "./invoices/contracts";
 import type { InvoiceStore } from "./invoices/ports";
@@ -95,9 +95,7 @@ async function customerMembers(store: InvoiceSplitCommunicationStore, receipt: S
     return conflict("分票消息的当前客户成员范围不符");
   return members.filter(member => member.active);
 }
-export function createInvoiceSplitCommunicationSource<Native extends MultimodalSqlTransaction>(input: InvoiceSplitCommunicationBindings<Native>) {
-  if (typeof input.assertFamilyReadIn !== "function") return conflict("原分票全票族读参加者尚未接入");
-  return async (context: CommunicationContext, event: CoreEventEnvelope): Promise<void> => {
+async function readInvoiceSplitCommunicationIn<Native extends MultimodalSqlTransaction>(input: InvoiceSplitCommunicationBindings<Native>, context: CommunicationContext, event: CoreEventEnvelope) {
     if (!context.access.communicationPermissions.includes("messages:read") || context.principal.tenantId !== context.access.tenantId
       || context.principal.subjectId !== context.access.userId || !["operator", "client"].includes(context.principal.audience)) return denied();
     const contextStore = context.store, native = input.nativeIn(contextStore), original = await eventIn(input, native, event);
@@ -113,6 +111,22 @@ export function createInvoiceSplitCommunicationSource<Native extends MultimodalS
     await input.assertFamilyReadIn(principal, latest.store, access, latest.receipt, customerId);
     if (context.store !== contextStore || context.access !== access || context.principal !== principal || input.nativeIn(context.store) !== native
       || requestFingerprint({ principal, access }) !== fingerprint) return denied();
+    return latest.receipt;
+}
+export function createInvoiceSplitCommunicationSource<Native extends MultimodalSqlTransaction>(input: InvoiceSplitCommunicationBindings<Native>) {
+  if (typeof input.assertFamilyReadIn !== "function") return conflict("原分票全票族读参加者尚未接入");
+  return (context: CommunicationContext, event: CoreEventEnvelope): Promise<void> =>
+    readInvoiceSplitCommunicationIn(input, context, event).then(() => undefined);
+}
+/** 客户定位只从已核原分票收据派生；不输出actor、指纹、账行或其他当前客户的事实。 */
+export function createInvoiceSplitMessageSource<Native extends MultimodalSqlTransaction>(input: InvoiceSplitCommunicationBindings<Native>): NonNullable<CommunicationSources["messageSource"]> {
+  if (typeof input.assertFamilyReadIn !== "function") return conflict("原分票全票族读参加者尚未接入");
+  return async (context, event) => {
+    if (context.principal.audience !== "client") return denied();
+    const receipt = await readInvoiceSplitCommunicationIn(input, context, event), customerId = receipt.original.counterpartyId;
+    if (!customerId) return denied();
+    return { enterpriseId: receipt.enterpriseId,
+      source: { kind: "invoice_request_split", id: receipt.parentRequestId, revision: receipt.parent.revision, customerId } };
   };
 }
 export function createInvoiceSplitEventSource<Native extends MultimodalSqlTransaction>(input: InvoiceSplitCommunicationBindings<Native>) {

@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
-import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, MessageQuery, MessageSubscription, SupportCase, SupportEntry, SupportQuery } from "./contracts";
+import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, SupportCase, SupportEntry, SupportQuery } from "./contracts";
 export type CommunicationAccess = EnterpriseAccess & { communicationPermissions: readonly CommunicationPermission[] };
 export type CommunicationStore = EnterpriseRepository & { communications: CommunicationRepository };
 export interface CommunicationContext { store: CommunicationStore; access: CommunicationAccess; principal: CorePrincipal }
@@ -31,6 +31,10 @@ export interface CommunicationRepository {
   /** 只参加本次原事务，执行边界退出前必须完成原handoff；失败向业务传播。 */
   stageEvent(value: CommunicationEvent): Promise<void>;
 }
+export type InvoiceSplitMessageProjection = {
+  enterpriseId: NonNullable<Message["enterpriseId"]>;
+  source: Extract<Message["source"], { kind: "invoice_request_split" }> & { customerId: NonNullable<Extract<Message["source"], { kind: "invoice_request_split" }>["customerId"]> };
+};
 export interface CommunicationSources {
   governance?: {
     prepareIn(context: CommunicationContext, input: import("./governance-intake/ports").CreateAssignedGovernanceSupport): Promise<import("./governance-contracts").GovernanceSupportReference>;
@@ -39,6 +43,8 @@ export interface CommunicationSources {
     assignmentIn(context: CommunicationContext, value: SupportCase, target: { enterpriseId: string | null; assignedUserId: string | null }): Promise<void>;
   };
   publishedMessage?(context: CommunicationContext, event: CoreEventEnvelope): Promise<import("./publishing/contracts").PublishedMessage | undefined>;
+  /** 仅客户分票详情消费原收据及同Native票族读权的定位；列表、个人状态和消息事实不由此改写。 */
+  messageSource?(context: CommunicationContext, event: CoreEventEnvelope): Promise<InvoiceSplitMessageProjection>;
   /** 真实订单／服务当前范围；客户成员关系不能代替对象权威。 */
   business?(context: CommunicationContext, enterpriseId: string, customerId: string | null, source: NonNullable<SupportCase["source"]>): Promise<void>;
   event?(context: CommunicationContext, event: CoreEventEnvelope): Promise<void>;
