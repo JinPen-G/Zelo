@@ -79,7 +79,7 @@ export const MessageQuery = CommunicationQuery.extend({ topic: MessageTopic.opti
 export type MessageQuery = z.infer<typeof MessageQuery>;
 const MessageSourceReference = z.object({ kind: z.enum([...CommunicationEvent.shape.record.shape.kind.options, "notification", "report_subscription", "report", "notice", "enterprise"]), id: Id, revision: Revision }).strict();
 /** 仅分票分支可带获权客户定位；沿原字段schema声明有限联合，不添加任意refine或另造业务引用。 */
-export const MessageSource = z.union([
+export const MessageSource = z.discriminatedUnion("kind", [
   MessageSourceReference.extend({ kind: MessageSourceReference.shape.kind.exclude(["invoice_request_split"]) }),
   MessageSourceReference.extend({ kind: z.literal("invoice_request_split"), customerId: Id.optional() })
 ]);
