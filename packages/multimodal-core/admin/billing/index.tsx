@@ -111,6 +111,7 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
         <ListSection title="有效期与变更依据"><RecordFacts items={[
           ...("validFrom" in value ? [{ key: "period", label: "有效期间", value: `${at(value.validFrom)} 至 ${at(value.validUntil)}`, wide: true },
             { key: "published", label: "发布时间", value: value.publishedAt ? at(value.publishedAt) : "尚未发布" }] : []),
+          ...("pricing" in value && value.retireAt ? [{ key: "retirement", label: "排定停止新使用", value: at(value.retireAt) }] : []),
           { key: "evidence", label: "配置依据", value: value.evidence, wide: true }, { key: "updated", label: "最近修改", value: at(value.updatedAt) }
         ]} /></ListSection>
       </RecordDetailStack>}

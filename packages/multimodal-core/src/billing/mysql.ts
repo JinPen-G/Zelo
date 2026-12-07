@@ -5,6 +5,7 @@ import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { ChargeDefinitionSchema, PricingRuleSchema, TaxProfileSchema, type BillingQuery, type ChargeDefinition, type PricingRule, type TaxProfile } from "./contracts";
 import type { BillingRepository } from "./ports";
+import { assertScheduledRuleRetirement, pricingEffectiveUntil } from "./retirement";
 
 type Indexed = { id: string; revision: number | bigint; body: unknown };
 type RecordValue = ChargeDefinition | TaxProfile | PricingRule;
@@ -73,10 +74,18 @@ export class MysqlBillingRepository implements BillingRepository {
   rule(enterpriseId: string, id: string) { return this.find(tables.rule, PricingRuleSchema, enterpriseId, id); }
   latestRule(enterpriseId: string, code: string) { return this.latest("rule", PricingRuleSchema, enterpriseId, code); }
   private immutable(previous: TaxProfile | PricingRule, value: TaxProfile | PricingRule) {
-    const lifecycle = new Set(["state", "revision", "updatedAt", "updatedBy"]);
+    const lifecycle = new Set(["state", "revision", "updatedAt", "updatedBy", "retireAt"]);
     const body = (record: TaxProfile | PricingRule) => JSON.stringify(Object.fromEntries(Object.entries(record).filter(([key]) => !lifecycle.has(key))));
-    if (previous.state !== "draft" && (previous.state !== "published" || value.state !== "retired" || body(previous) !== body(value)))
-      throw new MultimodalError("state_conflict", "发布版本内容不可修改，停用须保留原快照");
+    if (previous.state !== "draft") {
+      if (previous.state !== "published" || body(previous) !== body(value))
+        throw new MultimodalError("state_conflict", "发布版本内容不可修改，停用须保留原快照");
+      if (value.state === "published" && "snapshot" in previous && "snapshot" in value) {
+        if (previous.retireAt === value.retireAt || value.retireAt === undefined)
+          throw new MultimodalError("state_conflict", "原发布版本只能修改明确的未生效停用计划");
+        assertScheduledRuleRetirement(previous, value.retireAt, value.updatedAt);
+      } else if (value.state !== "retired" || "snapshot" in previous && "snapshot" in value && previous.retireAt !== value.retireAt)
+        throw new MultimodalError("state_conflict", "停用须保留原版本及原排定记录");
+    }
     if (previous.code !== value.code || previous.version !== value.version) throw new MultimodalError("state_conflict", "版本身份不可修改");
   }
   private async publication(value: PricingRule) {
@@ -86,14 +95,16 @@ export class MysqlBillingRepository implements BillingRepository {
     const rows = await this.tx.$queryRaw<Indexed[]>`SELECT id,revision,body FROM multimodal_pricing_rules
       WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND state='published' AND id<>${value.id}
       AND (code=${value.code} OR (direction=${value.direction} AND charge_definition_id=${value.chargeDefinitionId}))`;
-    const start = Date.parse(value.validFrom), end = value.validUntil === null ? Infinity : Date.parse(value.validUntil);
+    const start = Date.parse(value.validFrom), end = pricingEffectiveUntil(value);
+    if (start >= end) return;
     for (const row of rows) {
       const other = this.decode(PricingRuleSchema, row, value.enterpriseId);
       if (!other.snapshot) throw new MultimodalError("state_conflict", "原已发布规则缺少适用依据，须先核对原版本");
       const sameScope = other.code === value.code || other.direction === value.direction && other.chargeDefinitionId === value.chargeDefinitionId
         && other.currency === value.currency && other.unit === value.unit && other.snapshot.seller.kind === value.snapshot.seller.kind
         && other.snapshot.seller.id === value.snapshot.seller.id;
-      if (sameScope && start < (other.validUntil === null ? Infinity : Date.parse(other.validUntil)) && Date.parse(other.validFrom) < end)
+      if (sameScope && Date.parse(other.validFrom) < pricingEffectiveUntil(other)
+        && start < pricingEffectiveUntil(other) && Date.parse(other.validFrom) < end)
         throw new MultimodalError("state_conflict", "同一适用范围已有生效期重叠的计费版本；请停用原版本或调整未发布版本的期间");
     }
   }

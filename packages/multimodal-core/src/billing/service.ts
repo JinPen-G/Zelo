@@ -1,22 +1,24 @@
-/** 计费设置和发布沿原企业事务、成员岗位与操作收据；主体、资格只读MM-02，政府监管不授企业写权。 */
+/** 计费设置和发布沿原企业事务；同号恢复核当前读取权，新动作另核写入岗位。主体、资格只读MM-02，政府监管不授企业写权。
+ * 发布快照与试算时点见[模块说明](README.md)。 */
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError, type Enterprise } from "../contracts";
 import { qualificationValidity } from "../directory";
 import { BillingCalculationSchema, BillingQuery, BillingResultSchema, BillingSellerSnapshot, CalculateBilling,
-  ChangeBillingVersionState, ChangeChargeState, ChargeDefinitionFields, PricingRuleFields, SaveChargeDefinition, SavePricingRule,
+  ChangeBillingVersionState, ChangePricingRuleVersionState, ChangeChargeState, ChargeDefinitionFields, PricingRuleFields, SaveChargeDefinition, SavePricingRule,
   SaveTaxProfile, TaxProfileFields, type BillingCalculatedLine, type BillingCalculation, type BillingPermission, type BillingResult,
   type ChargeDefinition, type PricingRule, type PricingSnapshot, type TaxProfile } from "./contracts";
 import { calculateBillingLine, validatePricingRule, validateTaxProfile } from "./calculation";
 import { totalAmounts } from "./decimal";
+import { assertScheduledRuleRetirement, pricingEffectiveUntil } from "./retirement";
 import type { BillingAccess, BillingEnterpriseReader, BillingExecution, BillingStore, BillingStoredReceipt } from "./ports";
 import { BillingReceiptSchema, decodeBillingResult, type BillingReceipt } from "./receipts";
 
 type Context = { store: BillingStore; access: BillingAccess; enterprise: Enterprise };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const requireValid = (errors: string[]) => { if (errors.length) conflict(errors.join("；")); };
-const activeAt = (value: { validFrom: string; validUntil: string | null }, now: Date) => Date.parse(value.validFrom) <= now.getTime()
-  && (value.validUntil === null || now.getTime() < Date.parse(value.validUntil));
+const activeAt = (value: { validFrom: string; validUntil: string | null; retireAt?: string | null }, now: Date) => Date.parse(value.validFrom) <= now.getTime()
+  && now.getTime() < pricingEffectiveUntil(value);
 
 export class MultimodalBillingService {
   constructor(private readonly execution: BillingExecution, private readonly visible: BillingEnterpriseReader,
@@ -58,14 +60,17 @@ export class MultimodalBillingService {
     Id.parse(enterpriseId);
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, enterpriseId, permission, action, input])).digest("hex");
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, permission, true);
+      const context = await this.context(store, access, enterpriseId); await this.authorize(context, permission);
       const previous = await store.receipt(input.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.billing)
           throw new MultimodalError("operation_conflict", "操作号已用于其他请求，请核对原结果");
+        await this.assertReceipt(store, access, previous);
         return BillingReceiptSchema.parse({ operationId: previous.operationId, enterprise: previous.enterprise,
           billing: decodeBillingResult(previous.billing, access.tenantId, enterpriseId) });
       }
+      // 岗位变化不改写获权历史；只有首次办理才进入当前写入资格和业务校验。
+      await this.authorize(context, permission, true);
       if (startsNewBusiness && context.enterprise.state !== "active") conflict("企业已暂停新增业务，不能新增或发布计费资料");
       const result = BillingReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, billing: BillingResultSchema.parse(await work(context)) });
       await store.saveReceipt({ ...result, actorId: access.userId, fingerprint }); return result;
@@ -141,13 +146,15 @@ export class MultimodalBillingService {
       await context.store.billing.saveTax(value, parsed.expectedRevision, previous?.state); return { kind: "tax", action: "save", value, evidence: parsed.evidence };
     });
   }
-  private async seller(context: Context, partyId: string | null, scope: ChargeDefinition["serviceScope"], verify: boolean) {
+  private async seller(context: Context, partyId: string | null, scope: ChargeDefinition["serviceScope"], verify: boolean, evaluatedAt?: Date) {
     const party = partyId === null ? undefined : await context.store.directory.party(context.enterprise.id, partyId);
     if (partyId !== null && (!party || party.kind !== "carrier" || party.state === "deleted")) conflict("采购销售方须为本企业目录中的合作承运商或服务供应商");
     if (party && !party.registrationCode) conflict("合作方法律主体代码尚未核实");
     if (verify && (party ? party.state !== "active" : context.enterprise.state !== "active")) conflict("销售方尚未启用新增业务");
     const qualifications = await context.store.directory.qualifications(context.enterprise.id, partyId);
-    const valid = qualifications.filter(value => qualificationValidity(value, this.clock()) === "valid");
+    // 试算资格与规则、税务共用结果记录时点，跨上海日期也不混用另一日的资格结论。
+    const now = evaluatedAt ?? this.clock();
+    const valid = qualifications.filter(value => qualificationValidity(value, now) === "valid");
     if (verify && (!valid.some(value => value.category === "business-license") || scope && !valid.some(value => value.scopes.includes(scope))))
       conflict("销售方主体证明或对应服务资格尚未核验有效");
     if (verify && party && scope && !party.serviceScopes.includes(scope)) conflict("合作方未登记对应服务经营范围");
@@ -192,7 +199,8 @@ export class MultimodalBillingService {
     });
   }
   changeRuleState(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
-    Id.parse(id); const parsed = ChangeBillingVersionState.parse(input);
+    Id.parse(id); const parsed = ChangePricingRuleVersionState.parse(input);
+    if (parsed.decision !== "retire" && parsed.retireAt !== undefined) conflict("只有计费版本停止新使用可以排定或撤销时间");
     return this.change(principal, enterpriseId, "billing:publish", `rule-${parsed.decision}:${id}`, parsed, parsed.decision === "publish", async context => {
       const previous = await this.rule(context, id); this.expected(previous, parsed.expectedRevision); this.transition(previous.state, parsed.decision);
       let snapshot = previous.snapshot;
@@ -209,8 +217,11 @@ export class MultimodalBillingService {
           publishedAt: this.clock().toISOString(), publishedBy: context.access.userId, tenantId: context.access.tenantId,
           enterpriseId, rule: PricingRuleFields.strip().parse(previous), charge, tax, seller };
       }
-      const value: PricingRule = { ...previous, ...this.stamp(context, previous), state: parsed.decision === "publish" ? "published" : parsed.decision === "retire" ? "retired" : "deleted",
+      const planned = parsed.decision === "retire" && parsed.retireAt !== undefined;
+      const value: PricingRule = { ...previous, ...this.stamp(context, previous), state: parsed.decision === "publish" || planned ? "published" : parsed.decision === "retire" ? "retired" : "deleted",
+        ...(planned ? { retireAt: parsed.retireAt } : {}),
         snapshot, publishedAt: snapshot?.publishedAt ?? null, publishedBy: snapshot?.publishedBy ?? null };
+      if (parsed.decision === "retire" && parsed.retireAt !== undefined) assertScheduledRuleRetirement(previous, parsed.retireAt, value.updatedAt);
       await context.store.billing.saveRule(value, parsed.expectedRevision, previous.state); return { kind: "rule", action: parsed.decision, value, evidence: parsed.evidence };
     });
   }
@@ -234,7 +245,7 @@ export class MultimodalBillingService {
           const charge = await this.charge(context, rule.chargeDefinitionId), tax = await this.tax(context, rule.taxProfileId);
           if (charge.state !== "active" || tax.state !== "published" || !activeAt(tax, now)) reasons.push("收费项或税务版本已停止新使用");
           try {
-            const seller = await this.seller(context, tax.sellerPartyId, rule.snapshot.charge.serviceScope, true);
+            const seller = await this.seller(context, tax.sellerPartyId, rule.snapshot.charge.serviceScope, true, now);
             if (seller.id !== rule.snapshot.seller.id || seller.legalName !== rule.snapshot.seller.legalName || seller.registrationCode !== rule.snapshot.seller.registrationCode) reasons.push("销售方身份与发布版本不符");
           } catch (error) { if (error instanceof MultimodalError && error.code === "state_conflict") reasons.push(error.message); else throw error; }
         }

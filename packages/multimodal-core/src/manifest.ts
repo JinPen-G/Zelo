@@ -64,7 +64,7 @@ const attachmentModules = ["media", "media-http", "contracts", "ports", "shared"
 const portalModules = ["client", "community", "content", "contracts", "cooperation", "http", "index", "mysql", "ports", "public", "public-handler-contracts", "public-media-source", "runtime", "service"].map(name => `portal/${name}`);
 const profileModules = ["client", "contracts", "http", "index", "mysql", "openapi", "platform", "ports", "rules", "service"].map(name => `customer-profile/${name}`);
 const transportModules = ["contracts", "ports", "service", "mysql", "http", "index"].map(name => `transport-resources/${name}`);
-const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "openapi"].map(name => `billing/${name}`);
+const billingModules = ["contracts", "ports", "service", "mysql", "http", "index", "receipts", "calculation", "decimal", "retirement", "openapi"].map(name => `billing/${name}`);
 const safetyModules = ["contracts", "ports", "service", "mysql", "http", "index", "rules", "readiness"].map(name => `resource-safety/${name}`);
 const supportDraftModules = ["contracts", "ports", "service", "rules", "http", "mysql", "index"].map(name => `communications/support-drafts/${name}`);
 const customerCommunicationModules = ["contracts", "service", "sources", "http", "client-common", "client-inbox", "client-support", "client", "index"].map(name => `communications/customer/${name}`);
