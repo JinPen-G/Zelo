@@ -30,8 +30,8 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
-import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
-import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, isTransportEventDraftOperationReceipt, type MultimodalAccess } from "./service";
+import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, multimodalNative, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
+import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, isTransportEventDraftOperationReceipt, isCarrierConnectionScopeOperationReceipt, type MultimodalAccess } from "./service";
 import { transportEventDraftAuditProjection } from "./waybills/event-drafts/mysql";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
@@ -255,6 +255,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: async (tx, receipt) => {
+      if (isCarrierConnectionScopeOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
+        coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
+        fingerprint: receipt.fingerprint, targetType: "multimodal-carrier-connection-scope", targetId: receipt.connectionId,
+        revision: receipt.revision, state: receipt.state
+      });
       if (isTransportEventDraftOperationReceipt(receipt)) {
         const { objectId, revision, state } = transportEventDraftAuditProjection(receipt);
         return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId,
@@ -447,6 +452,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
   }, input.prepaid, input.sms, input.knowledge);
+  const carrierConnectionScopes = service.connectCarrierConnectionScopes<Tx>({ principals,
+    authentication: { findUserByIdInMysqlTransaction: (id, native) => input.users.findUserById(id, native as Tx) },
+    nativeForStore: store => multimodalNative(store) as Tx,
+    auditIn: (native, receipt) => executionAuthority.audit(native, receipt) });
   const carrierWebhooks = composeCarrierWebhookHost<Tx>({ authentication: carrierAuthentication, assertBoundIn: assertCarrierBoundIn,
     participants: service.carrierServiceIdentityParticipants<Tx>(assertCarrierBoundIn) });
   const carrierServiceIdentities = carrierWebhooks.participants;
@@ -508,7 +517,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     }
   }, input.files) : undefined;
   return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities,
-    carrierWebhookConnector: carrierWebhooks.connector,
+    carrierWebhookConnector: carrierWebhooks.connector, carrierWebhookConnectionScopes: carrierConnectionScopes.connectionScopes,
     carrierResultRetention: createCarrierOutboundRetention<Tx>(), attachments,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };
 }

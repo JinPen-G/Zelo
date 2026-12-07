@@ -11,7 +11,7 @@ import { CARRIER_READ_CAPABILITIES, CARRIER_READ_INPUT_SCHEMAS } from "./integra
 import { PaymentIntegrationReceipt } from "./integrations/payments/contracts";
 import { MerchantVerificationReceipt, MerchantEvidenceReference, MerchantEvidenceReferences, MerchantEvidenceDownload } from "./integrations/merchant-verification/contracts";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
-import { OperationReceiptLookup, ReceiptLookup, ReceiptSchema } from "./contracts";
+import { OperationReceiptLookup, ReceiptLookup, ReceiptSchema, CarrierConnectionScopePublicReceipt } from "./contracts";
 import { TransportReceiptSchema } from "./transport-resources/contracts";
 import { BillingCalculatedLine, BillingCalculationSchema } from "./billing/contracts";
 import { billingOpenApiSchema } from "./billing/openapi";
@@ -81,7 +81,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt), coreOpenApiSchema(RefundApplicationReceiptView), multimodalOpenApiSchema(PrepaidReceipt), multimodalOpenApiSchema(StatementDisputePublicReceipt), multimodalOpenApiSchema(ExceptionsReceiptSchema), multimodalOpenApiSchema(ClaimAccountingReceipt), multimodalOpenApiSchema(TransportEventDraftReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt), coreOpenApiSchema(RefundApplicationReceiptView), multimodalOpenApiSchema(PrepaidReceipt), multimodalOpenApiSchema(StatementDisputePublicReceipt), multimodalOpenApiSchema(ExceptionsReceiptSchema), multimodalOpenApiSchema(ClaimAccountingReceipt), multimodalOpenApiSchema(TransportEventDraftReceipt), multimodalOpenApiSchema(CarrierConnectionScopePublicReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([

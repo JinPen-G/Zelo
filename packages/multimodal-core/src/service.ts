@@ -68,6 +68,9 @@ import type { StoredWaybillReceipt, WaybillsRepository } from "./waybills/ports"
 import { MultimodalWaybillsService } from "./waybills/service";
 import type { TransportEventDraftRepository, StoredTransportEventDraftReceipt } from "./waybills/event-drafts/ports";
 import { createTransportEventDraftServices, type TransportEventDraftModuleServices } from "./subdomains/services";
+import { createCarrierConnectionScopeAssembly, type CarrierConnectionScopeAssemblyHost,
+  type CarrierConnectionScopeApi } from "./subdomains/carrier-connection-scopes-services";
+import { CARRIER_CONNECTION_SCOPE_STORAGE, type CarrierConnectionScopeReceipt } from "./integrations/carrier-webhook-management/connection-scopes/contracts";
 import { createTrunkFailureReleaseParticipant } from "./waybills/trunk-failure-release";
 import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
 import { createWaybillCommunicationSource } from "./waybill-communications";
@@ -171,7 +174,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt;
+export function isCarrierConnectionScopeOperationReceipt(receipt: StoredOperationReceipt): receipt is CarrierConnectionScopeReceipt {
+  return "domain" in receipt && receipt.domain === CARRIER_CONNECTION_SCOPE_STORAGE;
+}
 export function isTransportEventDraftOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredTransportEventDraftReceipt {
   return "domain" in receipt && receipt.domain === "transport_event_draft";
 }
@@ -254,6 +260,8 @@ export interface MultimodalRepository extends EnterpriseRepository {
   operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined>;
 }
 export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsReadAccess {
+  /** 原执行器随当前权限交付的提交前复权，只在本次内存上下文内使用。 */
+  revalidate?(): Promise<void>;
   carrierPermissions: readonly CarrierPermission[];
   paymentIntegrationPermissions: readonly PaymentIntegrationPermission[];
   publishingPermissions: readonly PublishingPermission[];
@@ -324,6 +332,11 @@ export class MultimodalService {
   readonly communications: MultimodalCommunicationService;
   readonly eventConsumers: MultimodalEventConsumerService;
   private readonly smsDeliveryService: ReturnType<typeof createSmsDeliveryServices>["smsDelivery"];
+  private carrierConnectionScopeParticipants?: Pick<ReturnType<typeof createCarrierConnectionScopeAssembly>, "carrierConnectionScopes" | "receiptIn">;
+  get carrierConnectionScopes(): CarrierConnectionScopeApi {
+    if (!this.carrierConnectionScopeParticipants) throw new MultimodalError("state_conflict", "原人工企业范围宿主尚未装配");
+    return this.carrierConnectionScopeParticipants.carrierConnectionScopes;
+  }
   get smsDelivery() { if (!this.smsDeliveryService) throw new MultimodalError("state_conflict", "原短信手机号、许可及模板来源尚未装配"); return this.smsDeliveryService; }
   private readonly knowledgeBindingParticipants: ReturnType<typeof createKnowledgeBindingAssembly>;
   get knowledgeBindings() { return this.knowledgeBindingParticipants.knowledgeBindings; }
@@ -504,6 +517,13 @@ export class MultimodalService {
     this.knowledgeBindingParticipants = createKnowledgeBindingAssembly({ execution, portal: this.portal, host: knowledgeHost, clock });
     this.eventConsumers = createMysqlEventConsumerServices({ execution, core: this, clock }).eventConsumers;
   }
+  /** 人工范围沿本服务的原execution装配一次；真实服务租约的范围来源由同一参加者提供。 */
+  connectCarrierConnectionScopes<Native extends CarrierSourceNative>(host: CarrierConnectionScopeAssemblyHost<Native>) {
+    if (this.carrierConnectionScopeParticipants) throw new MultimodalError("state_conflict", "原人工企业范围参加者不可重复登记");
+    const participants = createCarrierConnectionScopeAssembly({ ...host, execution: this.execution });
+    this.carrierConnectionScopeParticipants = participants;
+    return participants;
+  }
   /** 由唯一宿主装配一次；领域服务继续引用原来源对象，不另建账务或官网服务。 */
   connectAttachments(input: {
     contexts: AttachmentContexts<MultimodalSqlTransaction>; files: AttachmentFiles<MultimodalSqlTransaction>;
@@ -559,6 +579,12 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isCarrierConnectionScopeOperationReceipt(previous)) {
+        if (!this.carrierConnectionScopeParticipants) throw new MultimodalError("state_conflict", "原人工企业范围收据参加者尚未装配");
+        const original = await this.carrierConnectionScopeParticipants.receiptIn({ store, access, principal }, previous);
+        const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = original;
+        return { status: "recorded", receipt } as const;
+      }
       if (isTransportEventDraftOperationReceipt(previous)) {
         await this.transportEventDrafts.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;

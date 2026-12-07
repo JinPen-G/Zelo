@@ -32,14 +32,15 @@ import { StatementDisputePublicReceipt } from "./settlements/statement-disputes/
 import { ExceptionsReceiptSchema, type ExceptionPermission } from "./exceptions/contracts";
 import { ClaimAccountingReceipt } from "./settlements/claim-accounting/contracts";
 import { TransportEventDraftReceipt } from "./waybills/event-drafts/contracts";
+import { CarrierConnectionScopeReceipt } from "./integrations/carrier-webhook-management/connection-scopes/contracts";
 export * from "./enterprise-contracts";
 export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.44";
-/** 完整045结构允许旧合同的原逆向受托执行；独立保管与原双边实收仍须同源服务核验，旧结构不得准入。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.44", maxExclusive: "0.1.45" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.45";
+/** 完整046结构保存人工企业范围的不可变批准、当前指针与独立原号；旧结构不得准入新增读取。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.45", maxExclusive: "0.1.46" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
@@ -68,6 +69,8 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: ReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
+/** 通用原号展示只去除内部办理人/请求指纹；人工范围仍由该域当前权限与批准来源核验。 */
+export const CarrierConnectionScopePublicReceipt = CarrierConnectionScopeReceipt.omit({ actorId: true, fingerprint: true });
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
 const operationReceiptSchemas: readonly [
   typeof CarrierReceipt, typeof PaymentIntegrationReceipt, typeof MerchantVerificationReceipt, typeof ReceiptSchema,
@@ -76,8 +79,8 @@ const operationReceiptSchemas: readonly [
   typeof ContainerReceiptSchema, typeof ProfileReceipt, typeof PortalReceipt, typeof PublishingReceipt,
   typeof SupportReplyDraftReceipt, typeof OperationsCaseDraftReceipt, typeof RefundApplicationReceiptView, typeof PrepaidReceipt,
   typeof SmsReceipt, typeof BindingReceipt, typeof StatementDisputePublicReceipt, typeof ExceptionsReceiptSchema,
-  typeof ClaimAccountingReceipt, typeof TransportEventDraftReceipt
-] = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt, BindingReceipt, StatementDisputePublicReceipt, ExceptionsReceiptSchema, ClaimAccountingReceipt, TransportEventDraftReceipt];
+  typeof ClaimAccountingReceipt, typeof TransportEventDraftReceipt, typeof CarrierConnectionScopePublicReceipt
+] = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt, BindingReceipt, StatementDisputePublicReceipt, ExceptionsReceiptSchema, ClaimAccountingReceipt, TransportEventDraftReceipt, CarrierConnectionScopePublicReceipt];
 type OperationReceipt = z.infer<(typeof operationReceiptSchemas)[number]>;
 export const OperationReceiptLookup: z.ZodType<{ status: "recorded"; receipt: OperationReceipt } | { status: "unavailable" }, z.ZodTypeDef, unknown> = z.discriminatedUnion("status", [
    z.object({ status: z.literal("recorded"), receipt: z.union(operationReceiptSchemas) }).strict(),
