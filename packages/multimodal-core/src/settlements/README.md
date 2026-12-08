@@ -1,5 +1,7 @@
 # 实际结算接点
 
+普通[费用准备表单](../../admin/settlements/form.tsx)通过[原合同费用选择](../../admin/settlements/charge-source.tsx)读取本企业已成交运输／服务合同及已接受报价，选入原来源与费用行，展示原价税快照；提交仍由原费用服务重新核定真实来源、生效条件和到期日，不把报价显示当入账。核销、对账与[开票申请](../../admin/invoices/form.tsx)共用[已确认费用选择](../../admin/settlements/charge-select.tsx)，沿原分页／当前详情读取，账单按原方向与往来主体筛选。展示的未清额不替代款项资金上限或发票额度；申请不代表到账或已开票。没有目录读权的原办理入口仍保留编号输入，服务端权限不放宽；采购委托的独立到期条款与真实费用权威缺口仍按下文处理。
+
 [入口](index.ts)导出合同、原收据投影、HTTP定义及[应用服务](service.ts)。[仓储](mysql.ts)使用传入的原 MySQL 事务；[正式迁移](../../migrations/013-settlements.sql)已纳入中心迁移链；这里只说明结构，导入模块不执行迁移。
 
 宿主构造 `MultimodalSettlementService(execution, visibleEnterprise, sources, clock)`，在同一 `EnterpriseExecution` 回调供给 `SettlementStore.settlements`、当前 `SettlementAccess` 和原企业成员。写入共用 `multimodal_operations.settlement_result`、原企业快照、操作号冲突判定和同事务审计。不能为财务增加另一操作账或嵌套事务。

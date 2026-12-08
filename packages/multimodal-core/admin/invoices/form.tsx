@@ -1,5 +1,6 @@
 /** 票据集中办理页：申请、外部登记、匹配及税务事实分别确认，金额只作十进制格式校验。 */
 import { useEffect, useRef, useState } from "react";
+import { ConfirmedChargeSelect } from "../settlements/charge-select";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
 import dayjs, { type Dayjs } from "dayjs";
@@ -220,7 +221,9 @@ function InvoiceForm() {
             {text([item.name, "tax", "category"], "税收分类")}{select([item.name, "tax", "treatment"], "计税属性", { standard: "普通计税", exempt: "免税", external_only: "特殊方式，外部核实" })}
             {text([item.name, "tax", "rate"], "税率小数", false)}{select([item.name, "tax", "rounding"], "实际渠道舍入", { half_up: "四舍五入", half_even: "五成双", up: "向上进位", down: "向下截取" })}
             {text([item.name, "originalDocumentId"], "红票关联原蓝票记录", colour === "red")}{text([item.name, "originalLineId"], "红票关联原蓝票行", colour === "red")}</>
-            : <>{["match", "correction-request", "corrected-match"].includes(kind) && text([item.name, "documentLineId"], "原票据行号")}{text([item.name, "chargeId"], "原实际费用编号")}
+            : <>{["match", "correction-request", "corrected-match"].includes(kind) && text([item.name, "documentLineId"], "原票据行号")}{kind === "request"
+              ? <Form.Item name={[item.name, "chargeId"]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} disabled={locked} /></Form.Item>
+              : text([item.name, "chargeId"], "原实际费用编号")}
               {!["correction-request", "corrected-match"].includes(kind) && text([item.name, "originalAllocationId"], "红冲对应原蓝票分配", kind === "request" && colour === "red")}</>}
           {amounts([item.name])}<Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}
         <Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>}

@@ -13,6 +13,9 @@ import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachmen
 import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
 import { CloseoutReview } from "./closeout-review";
+import { OrderFeeSourceFields } from "./charge-source";
+import { ConfirmedChargeSelect } from "./charge-select";
+import { FeeSourceReference, SettlementId } from "../../src/settlements/contracts";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
   if (["amount", "amountNet", "deductibleTax", "unallocatedAmount"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value))
@@ -32,6 +35,13 @@ function SettlementForm() {
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false }), [attachmentScope, setAttachmentScope] = useState<string>();
   const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">("trade");
   const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
+  const [selectedFeeSource, setSelectedFeeSource] = useState<FeeSourceReference>();
+  const sourceDraft = FeeSourceReference.partial().safeParse(Form.useWatch("source", form)), partyDraft = SettlementId.safeParse(Form.useWatch("counterpartyId", form));
+  const feeSource = sourceDraft.success ? sourceDraft.data : undefined, counterpartyId = partyDraft.success ? partyDraft.data : undefined;
+  const contractSourceKind = feeSource?.kind === "order" || feeSource?.kind === "service" ? feeSource.kind : undefined;
+  const selectsContract = kind === "prepare-charge" && can("orders:read") && Boolean(contractSourceKind);
+  const feeSourceReady = !selectsContract || Boolean(can("orders:read") && selectedFeeSource && feeSource?.kind === selectedFeeSource.kind
+    && feeSource?.id === selectedFeeSource.id && feeSource?.lineId === selectedFeeSource.lineId);
   const businessValue = Form.useWatch("business", form), attachmentBusiness = BusinessReference.safeParse(businessValue);
   const currentAttachmentScope = JSON.stringify(businessValue), changedAttachmentScope = Boolean(attachmentScope && attachmentScope !== currentAttachmentScope);
   const [reviewedCloseout, setReviewedCloseout] = useState<{ scope: string; fingerprint: string }>();
@@ -53,14 +63,15 @@ function SettlementForm() {
       setReviewedCloseout({ scope: currentAttachmentScope, fingerprint: closeoutValue.sourceFingerprint });
   }, [kind, closeoutValue, currentAttachmentScope, reviewedCloseout]);
   const loadsRecord = recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
-  const query = useQuery<{ revision: number; values?: Values }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId], enabled: loadsRecord, meta: { liveRefresh: false },
+  const query = useQuery<{ revision: number; values?: Values; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId], enabled: loadsRecord, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
       const result = await request(settlementPath(enterpriseId, `${definition.tab}/${recordId}`), { signal });
       const original = <T extends { id: string; enterpriseId: string }>(value: T): T => {
         if (value.enterpriseId !== enterpriseId || value.id !== recordId) throw new Error("财务资料与原企业记录不一致"); return value;
       };
       if (definition.tab === "charges") { const value = original(ChargeDetailSchema.parse(result).charge); return { revision: value.revision }; }
-      if (definition.tab === "movements") { const value = original(MovementDetailSchema.parse(result).movement); return { revision: value.revision, values: kind === "save-movement" ? MoneyMovementFields.strip().parse(value) : undefined }; }
+      if (definition.tab === "movements") { const value = original(MovementDetailSchema.parse(result).movement); return { revision: value.revision, values: kind === "save-movement" ? MoneyMovementFields.strip().parse(value) : undefined,
+        chargeScope: { counterpartyId: value.counterpartyId, direction: value.kind === "receipt" ? "receivable" : "payable" } }; }
       if (definition.tab === "refunds") { const value = original(RefundSchema.parse(result)); return { revision: value.revision, values: kind === "save-refund" ? RefundFields.strip().parse(value) : undefined }; }
       if (definition.tab === "reconciliations") { const value = original(ReconciliationDraftView.parse(result).draft); return { revision: value.revision,
         values: { ...ReconciliationDraftFields.strip().parse(value), replacesId: value.id } }; }
@@ -68,9 +79,10 @@ function SettlementForm() {
     } });
   const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error));
   const changed = Boolean(baseline?.value && query.data && baseline.value.revision !== query.data.revision);
-  const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
+  const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || !feeSourceReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
     onSave: async values => {
       if (!baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
+      if (!feeSourceReady) throw new Error("请先读取并选入原合同费用行");
       if (kind === "create-closeout" && changedAttachmentScope) throw new Error("原结单业务已变化，请按当前业务重新选入附件");
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
       if (kind === "create-closeout") {
@@ -101,7 +113,8 @@ function SettlementForm() {
     const initial: Values = query.data?.values ?? (kind === "save-reconciliation" ? { chargeIds: [], replacesId: null, statementId: null } : kind === "save-movement" ? { currency: "CNY", business: null } : kind === "save-refund" ? { allocations: [] }
       : kind === "save-statement" ? { currency: "CNY", replacesId: null, lines: [] } : kind === "allocate-money" ? { movementId: recordId === "new" ? undefined : recordId, lines: [] }
       : kind === "recognize-revenue" ? { chargeId: recordId === "new" ? undefined : recordId } : kind === "reverse-revenue" || kind === "reverse-allocation" ? { originalId: recordId === "new" ? undefined : recordId }
-      : kind === "verify-movement" ? { bankReference: null } : kind === "refund-result" ? { resultReference: null, resultAt: null } : kind === "allocate-cost" ? { items: [] } : {});
+      : kind === "verify-movement" ? { bankReference: null } : kind === "refund-result" ? { resultReference: null, resultAt: null } : kind === "allocate-cost" ? { items: [] }
+      : kind === "prepare-charge" ? { source: { kind: "order" } } : {});
     form.setFieldsValue(initial); setBaseline({ value: query.data }); editor.markClean();
     if (kind === "save-movement" && initial.claim) setMovementPurpose("claim");
   }, [unavailable, query.data, baseline]);
@@ -117,12 +130,16 @@ function SettlementForm() {
   const business = (base: (string | number)[] = [], optional = false) => <>{select([...base, "business", "kind"], "业务类型", { transport: "运输主订单", service: "独立服务委托" }, !optional)}{text([...base, "business", "id"], "业务单号", !optional)}</>;
   const evidence = <Form.Item name={kind === "save-movement" ? "voucherEvidence" : "evidence"} label="真实依据与处理说明" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea maxLength={2000} disabled={locked} /></Form.Item>;
   const list = (name: "lines" | "allocations", label: string, field: "chargeId" | "allocationId") => <Form.List name={name}>{(fields, controls) => <FormSection title={label}>
-    {fields.map(item => <FormSection key={item.key} title={`第${item.name + 1}行`}>{text([item.name, field], field === "chargeId" ? "原费用编号" : "原正向核销编号")}{amount([item.name, "amount"], "本次金额（元）")}
+    {fields.map(item => <FormSection key={item.key} title={`第${item.name + 1}行`}>{field === "chargeId"
+      ? <Form.Item name={[item.name, field]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} disabled={locked}
+        counterpartyId={kind === "save-statement" ? counterpartyId : query.data?.chargeScope?.counterpartyId}
+        direction={kind === "save-statement" ? direction === "receivable" || direction === "payable" ? direction : undefined : query.data?.chargeScope?.direction} /></Form.Item>
+      : text([item.name, field], "原正向核销编号")}{amount([item.name, "amount"], "本次金额（元）")}
       <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>;
   const receipt = operation.receipt ? SettlementReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
-  else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked || !closeoutReady, permissions: permit(definition?.permission ?? "settlements:read") });
+  else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked || !closeoutReady || !feeSourceReady, permissions: permit(definition?.permission ?? "settlements:read") });
   if (changed && !operation.unknown && !receipt) actions.push({ id: "current", kind: "navigate", label: "查看当前原记录",
     to: destination("settlement-detail", { enterpriseId, kind: definition.tab, recordId }) });
   if (receipt) {
@@ -146,7 +163,13 @@ function SettlementForm() {
       <FormSection title="办理内容">
         {kind === "save-reconciliation" && <>{text("movementId", "原收付款凭证编号")}{text("statementId", "原对账单编号（可选）", false)}{text("replacesId", "关联上一版建议（可选）", false)}
           <Alert type="info" title="只保存核对候选，不占用资金、不核销" description="建议核原合同、款项可分配余额及费用未清额，扣除原待付和分配占用；保存后可查看来源是否变化，实际办理仍走原财务核销入口。" /></>}
-        {kind === "prepare-charge" && <>{select(["source", "kind"], "实际交易来源", { order: "主订单", service: "服务委托", commission: "分段委托", job: "作业", claim: "已确认索赔" })}{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}
+        {kind === "prepare-charge" && <><Form.Item name={["source", "kind"]} label="实际交易来源" rules={[{ required: true }]}>
+          <Select disabled={locked} options={options({ order: "主订单", service: "服务委托", commission: "分段委托", job: "作业", claim: "已确认索赔" })}
+            onChange={() => { form.setFieldsValue({ source: { id: undefined, lineId: undefined } }); setSelectedFeeSource(undefined);
+              editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true)); }} /></Form.Item>
+          {selectsContract && contractSourceKind ? <OrderFeeSourceFields enterpriseId={enterpriseId} kind={contractSourceKind} disabled={locked} onReady={setSelectedFeeSource}
+            onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
+            : <>{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}</>}
         {kind === "decide-charge" && select("decision", "处理方式", { confirm: "确认实际应收应付", void: "作废尚未确认费用" })}
         {kind === "adjust-charge" && text("sourceId", "已确认费用变更编号", true, "变更金额从原已确认记录读取，保留原费用不覆盖。")}
         {kind === "deductible-tax" && amount("deductibleTax", "已核实可抵扣税额（元）")}
