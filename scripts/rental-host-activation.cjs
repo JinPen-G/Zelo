@@ -439,12 +439,15 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
     const extension = { source, files: new Map(RENTAL_AI_EXTENSION_FILES.map(({ file }) =>
       [file, get(seed, absolute('apps/rental-api/' + file))])) };
     prepared = createRentalAiActivationDeployment({ ...input.observed, previous: input.previous, ...deploymentInput, publicAi, extension });
-    if (prepared.schema !== expectedSchema) throw Error('原启用准备器与所选 Client 的固定输入未生成相同的完整 schema');
     for (const [file, bytes] of publicAi.files) files.set(`${publicDataDirectory}/${file}`, bytes);
     for (const [file, bytes] of extension.files) files.set(`apps/rental-api/${file}`, bytes);
     files.set(runtimeSource, json(prepared.runtimeSource));
   }
-  const clients = [clientRecord(build.ts, platformClient, 'platform', publicSchema), clientRecord(build.ts, rentalClient, rentalMode, prepared.schema)];
+  const rentalSchema = get(prepared.files, 'schema.prisma');
+  if (publicAiMode && !rentalSchema.equals(Buffer.from(expectedSchema)))
+    throw Error('原启用准备器与所选 Client 的固定输入未生成相同的完整 schema');
+  const clients = [clientRecord(build.ts, platformClient, 'platform', publicSchema),
+    clientRecord(build.ts, rentalClient, rentalMode, rentalSchema.toString('utf8'))];
 
   for (const directory of collaboration.workspaces.keys()) files.set(`${directory}/package.json`, get(seed, absolute(`${directory}/package.json`)));
   for (const [file, content] of build.outputs) {
