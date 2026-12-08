@@ -135,4 +135,6 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 [普通运输进度](customer-transport/service.ts)沿原本人合同读取，每张运单保留该票实际使用的计划段和装发到时间。可选 AI 宿主通过 `@rental-os/multimodal-core/agent-transport-progress` 取得 [T05 本人合同执行器](customer-transport/agent.ts)，使用原 Runner、当前 client Task、原输入记录和同一事务内的 `customerTransportIn`。原发布门禁、行数限制和成果用途须由选装宿主提供。本入口不公开 GPS、ETA 或签收结论，原订单详情保留普通办理入口。
 
+[T05 计划准备](customer-transport/agent-plan.ts)读取已发布的 `multimodal.shipper` 场景与本人原请求。原 Runner 保存计划时一并登记输入；已存计划的回读不会补写步骤输入。[可选 Runner 装配](customer-transport/agent-runner.ts)复用底座原步骤、资源计量和成果存储。宿主负责场景发布、原请求及任务创建、当前会话和成果用途门禁。T05 本人查运不调用模型网关。
+
 [财务原费用](../settlements/order-charge-pricing.ts)据已生效的同一成交修订及明确的逐行期限办理。按实重量必须能与原合同的重量单位、预估申报量、首接及生效减量交叉核对，已确认费用与旧收据保留原证据。
