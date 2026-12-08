@@ -1,6 +1,7 @@
 /** 实际业务账务合同。费用、收入、资金、核销、退款和结单分别保留事实，不生成总账或平台钱包。 */
 import { z } from "zod";
 import { BillingCalculatedLine, BillingDecimal, BillingEvidence, BillingMoney, BillingTotals } from "../billing/contracts";
+import { ContractChargePricing } from "../billing/contract-line-pricing";
 import { BenefitPreviewSchema } from "../benefits/contracts";
 import { ContractProjectSnapshot } from "../orders/project-contracts";
 import { ClaimFeeBasisSchema } from "../exceptions/claim-contracts";
@@ -32,6 +33,7 @@ export type TradeLink = z.infer<typeof TradeLinkSchema>;
 export const ChargeSchema = z.object({ ...stamp, tradeId: SettlementId, business: BusinessReference, source: FeeSourceReference,
   project: FinancialProjectSnapshot.nullable().optional(),
   claim: ClaimFeeBasisSchema.optional(),
+  contractPricing: ContractChargePricing.optional(),
   segmentId: SettlementId.nullable(), waybillId: SettlementId.nullable(), jobId: SettlementId.nullable(), counterpartyId: SettlementId,
   direction: SettlementDirection, seller: LegalPartySnapshot, buyer: LegalPartySnapshot, currency: z.literal("CNY"),
   chargeDefinitionId: SettlementId, chargeName: z.string().min(1).max(160), accountCode: z.string().min(1).max(160),

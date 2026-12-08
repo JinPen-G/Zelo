@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { BillingCalculatedLine, BillingTotals } from "../billing/contracts";
+import { ContractChargePricing } from "../billing/contract-line-pricing";
+import { compare, decimal } from "../billing/decimal";
 import { BenefitPreviewSchema } from "../benefits/contracts";
 import { FinancialProjectSnapshot } from "./contracts";
 import { AdjustCharge, BusinessReference, ChargeAdjustmentSchema, ChargeDetailSchema, ChargeSchema, DecideCharge, FeeSourceReference, LegalPartySnapshot, PrepareCharge, RecognizeRevenue, RefreshCharge, ReverseRevenue,
@@ -46,6 +48,15 @@ export class SettlementChargeService {
     const parsed = fact!; BillingTotals.parse(parsed.amounts); requireBalancedAmounts(parsed.amounts); requirePositiveAmount(parsed.amounts.gross);
     const billing = BillingCalculatedLine.parse(parsed.billing);
     const benefits = parsed.benefits === null ? null : BenefitPreviewSchema.parse(parsed.benefits);
+    const contractPricing = parsed.contractPricing ? ContractChargePricing.parse(parsed.contractPricing) : undefined;
+    if (contractPricing && (parsed.direction !== "receivable" || parsed.amountAuthority !== "core_calculation"
+      || contractPricing.lineId !== source.lineId || billing.lineId !== source.lineId || billing.status !== "ready"
+      || (contractPricing.kind === "fixed_total" ? !["order", "service"].includes(source.kind)
+        || JSON.stringify(contractPricing.originalAmounts) !== JSON.stringify(BillingTotals.parse(parsed.amounts))
+        : source.kind !== "order" || benefits !== null || billing.unit !== "tonne" || billing.measurements.weightTonnes !== contractPricing.actualTonnes
+        || contractPricing.projectId !== (parsed.project?.projectId ?? null)
+        || compare(decimal(contractPricing.actualTonnes), decimal(contractPricing.effectiveTonnes)) !== 0)))
+      settlementConflict("原合同价格性质、实测范围与本笔费用金额依据不一致");
     if (parsed.amountAuthority === "core_calculation" && billing.status !== "ready") settlementConflict("实际计费数量或税务金额尚未核明");
     if (!parsed.amountEvidence.trim()) settlementConflict("实际金额缺少原计算或合法外部核实依据");
     if (benefits && (benefits.tenantId !== context.access.tenantId || benefits.enterpriseId !== context.enterprise.id || parsed.direction !== "receivable"
@@ -75,13 +86,14 @@ export class SettlementChargeService {
         || other.directoryPartyId !== parsed.counterpartyId || other.registrationCode !== counterparty!.registrationCode || other.kind !== counterparty!.entityKind
         || other.enterpriseId !== counterparty!.linkedEnterpriseId || other.enterpriseId === context.enterprise.id) settlementConflict("买卖双方与原法律主体关系不符，自营成本须单独分摊");
     }
-    return { ...parsed, ...(parsed.project ? { project: FinancialProjectSnapshot.parse(parsed.project) } : {}), source: FeeSourceReference.parse(parsed.source), business: BusinessReference.parse(parsed.business),
+    return { ...parsed, ...(contractPricing ? { contractPricing } : {}), ...(parsed.project ? { project: FinancialProjectSnapshot.parse(parsed.project) } : {}), source: FeeSourceReference.parse(parsed.source), business: BusinessReference.parse(parsed.business),
       seller: LegalPartySnapshot.parse(parsed.seller), buyer: LegalPartySnapshot.parse(parsed.buyer), billing, benefits, amounts: BillingTotals.parse(parsed.amounts) };
   }
   private fingerprint(value: SettlementFeeFact) {
     return createHash("sha256").update(JSON.stringify({ source: value.source, tradeId: value.tradeId, business: value.business, direction: value.direction,
       counterpartyId: value.counterpartyId, seller: value.seller, buyer: value.buyer, billing: value.billing, benefits: value.benefits, amounts: value.amounts,
       amountAuthority: value.amountAuthority, amountEvidence: value.amountEvidence, occurredAt: value.occurredAt, dueAt: value.dueAt,
+      ...(value.contractPricing ? { contractPricing: value.contractPricing } : {}),
       ...(value.claim ? { claim: value.claim } : {}),
       segmentId: value.segmentId, waybillId: value.waybillId, jobId: value.jobId, ...(value.project ? { project: value.project } : {}) })).digest("hex");
   }
@@ -91,6 +103,7 @@ export class SettlementChargeService {
       jobId: source.jobId, counterpartyId: source.counterpartyId, direction: source.direction, seller: source.seller, buyer: source.buyer, currency: "CNY",
       chargeDefinitionId: snapshot.charge.id, chargeName: snapshot.charge.name, accountCode: source.direction === "receivable" ? snapshot.charge.revenueAccount : snapshot.charge.expenseAccount,
       billing: source.billing, benefits: source.benefits, amounts: source.amounts, amountAuthority: source.amountAuthority, amountEvidence: source.amountEvidence,
+      ...(source.contractPricing ? { contractPricing: source.contractPricing } : {}),
       ...(source.claim ? { claim: source.claim } : {}),
       sourceFingerprint: this.fingerprint(source), occurredAt: source.occurredAt, dueAt: source.dueAt };
   }

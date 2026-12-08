@@ -1,6 +1,7 @@
 /** 需求份额、报价与合同的闭合合同；计价和权益沿原MM16/MM19，独立服务不伪造运输主单。 */
 import { z } from "zod";
 import { BillingCalculationLine, BillingCalculationSchema, BillingMoney, BillingTotals } from "../billing/contracts";
+import { ContractLinePricing } from "../billing/contract-line-pricing";
 import { BenefitReservationSchema } from "../benefits/contracts";
 import { EnterpriseSchema } from "../enterprise-contracts";
 import { AccountSchema, PartySchema } from "../directory-contracts";
@@ -65,7 +66,8 @@ export const ContractTerms = z.object({ paymentMode: z.enum(["prepaid", "deposit
   trunkFormation: TrunkFormationCondition.optional(), measurementTolerances: z.array(ContractMeasurementTolerance).max(100).optional() }).strict();
 export type ContractTerms = z.infer<typeof ContractTerms>;
 export const QuotedLine = z.object({ lineId: z.string().trim().min(1).max(80), title,
-  demandLineIds: z.array(Id).min(1).max(100), routeReferences: z.array(TransportReference).max(30), billingInput: BillingCalculationLine }).strict();
+  demandLineIds: z.array(Id).min(1).max(100), routeReferences: z.array(TransportReference).max(30), billingInput: BillingCalculationLine,
+  contractPricing: ContractLinePricing.optional() }).strict();
 export const QuoteSchema = z.object({ ...stamp, enterpriseId: Id, demandId: Id, shareId: Id, inquiryId: Id, baseQuoteId: Id.nullable(), version: TransportRevision,
   addressSnapshots: DemandAddressSnapshots.optional(),
   projectScope: ContractProjectSnapshot.optional(),

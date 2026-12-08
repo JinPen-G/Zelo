@@ -6,7 +6,7 @@ import { roundingLabels, treatmentLabels, unitLabels } from "../billing/shared";
 import { at, directionLabels } from "./shared";
 
 export function SettlementChargeBasis({ charge }: { charge: Charge }) {
-  const line = charge.billing, snapshot = line.snapshot, input = line.measurements;
+  const line = charge.billing, snapshot = line.snapshot, input = line.measurements, pricing = charge.contractPricing;
   const measurements = [
     { key: "quantity", label: "原输入件／箱／车／趟数", value: input.quantity },
     { key: "tonnes", label: "原输入重量（吨）", value: input.weightTonnes },
@@ -28,6 +28,17 @@ export function SettlementChargeBasis({ charge }: { charge: Charge }) {
       { key: "authority", label: "金额来源", value: charge.amountAuthority === "verified_external" ? "已核准外部价税依据" : "原计费及优惠结果" },
       { key: "evidence", label: "原金额核定依据", value: charge.amountEvidence, wide: true },
       { key: "due", label: "原结算期限", value: at(charge.dueAt) },
+      ...(pricing ? [
+        { key: "contract-pricing", label: "合同价格性质", value: pricing.kind === "fixed_total" ? "固定包干" : "按首接实测净重计量" },
+        { key: "accepted-quote", label: "原成交报价", value: `v${pricing.quoteVersion} · 修订${pricing.quoteRevision}` },
+        { key: "terms-evidence", label: "原合同计费约定", value: pricing.termsEvidence, wide: true }
+      ] : []),
+      ...(pricing?.kind === "measured" ? [
+        { key: "estimate", label: "原报价预估含税额", value: money(pricing.originalAmounts.gross) },
+        { key: "declared-tonnes", label: "原申报重量", value: `${pricing.declaredTonnes} 吨` },
+        { key: "effective-tonnes", label: "有效合同重量", value: `${pricing.effectiveTonnes} 吨` },
+        { key: "actual-tonnes", label: "首接实测净重", value: `${pricing.actualTonnes} 吨` }
+      ] : []),
       { key: "measurement-evidence", label: "原计费输入依据", value: input.evidence, wide: true },
       ...measurements,
       { key: "calculated-quantity", label: "原规则计费量", value: line.status === "ready" ? `${line.quantity} ${unitLabels[line.unit]}` : "原核准依据未提供计算结果" },
@@ -40,6 +51,12 @@ export function SettlementChargeBasis({ charge }: { charge: Charge }) {
     ]} />
     {!measurements.length && <Alert type="info" title="原费用没有数量或期间输入" description="固定金额与核准外部金额沿各自原依据，不将缺少计量解释为零。" />}
     {charge.amountAuthority === "verified_external" && <Alert type="info" title="本费用以原核准价税为准" description="收费和税务配置只说明本企业映射口径；不按当前规则重新计算已核准金额。" />}
+    {pricing?.kind === "measured" && <Table rowKey="movementId" pagination={pricing.receipts.length > 10 ? { pageSize: 10 } : false}
+      dataSource={pricing.receipts} columns={[
+        { title: "原计量凭据", dataIndex: "reference" },
+        { title: "实际计量时间", render: (_, receipt) => at(receipt.measuredAt) },
+        { title: "原首接净重", render: (_, receipt) => `${receipt.net} ${receipt.unit === "kg" ? "千克" : "吨"}` }
+      ]} />}
     {line.status === "ready" && charge.amountAuthority === "core_calculation" && <Table rowKey={(_, index) => String(index)} pagination={false} dataSource={line.steps} columns={[
       { title: "原计算步骤", dataIndex: "label" }, { title: "原计算数量", dataIndex: "quantity" }, { title: "原单价／金额", dataIndex: "unitPrice" }
     ]} />}

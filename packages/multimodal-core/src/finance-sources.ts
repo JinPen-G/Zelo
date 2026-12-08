@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
 import type { EnterpriseAccess, EnterpriseRepository, MultimodalAccess, MultimodalRepository, MultimodalService } from "./service";
 import type { BusinessReference, FeeSourceReference } from "./settlements/contracts";
-import type { SettlementAccess, SettlementBusinessRelation, SettlementSources, SettlementStore } from "./settlements/ports";
+import type { SettlementAccess, SettlementBusinessRelation, SettlementFeeFact, SettlementSources, SettlementStore } from "./settlements/ports";
 import type { InvoiceSources } from "./invoices/ports";
 import { createServiceDeliveryPerformanceSource } from "./settlements/service-performance";
 import { compare, decimal } from "./billing/decimal";
@@ -12,6 +12,7 @@ import { createMultimodalPaymentSources, financialProjectSnapshot } from "./fina
 import { assertOperationsObject } from "./operations-sources";
 import { readFinanceBusinessScope } from "./finance-read-scope";
 import { procurementBusinessIn, procurementFeeIn, procurementReadScopeIn } from "./finance-procurement-sources";
+import { applyAcceptedOrderChargePricingIn } from "./settlements/order-charge-pricing";
 
 /** 只能从原执行器取得当前主体；领域端口没有主体时不伪造 operator 或客户权限。 */
 export function financeContext(store: EnterpriseRepository, access: EnterpriseAccess) {
@@ -62,25 +63,28 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
       if (!order || !quote || order.state !== "customer_confirmed" || !order.acceptedAt || !order.acceptanceEvidence) return undefined;
       const context = financeContext(store, access), gate = await services().orders.fulfillment.gatesIn(context, order);
       const calculation = quote.calculation, line = calculation?.lines.find(value => value.lineId === source.lineId);
+      const quotedLine = quote.lines.find(value => value.lineId === source.lineId);
       if (calculation?.status !== "ready" || calculation.direction !== "sales" || calculation.tenantId !== access.tenantId
-        || calculation.enterpriseId !== enterpriseId || line?.status !== "ready" || !quote.lines.some(value => value.lineId === source.lineId)) return undefined;
+        || calculation.enterpriseId !== enterpriseId || line?.status !== "ready" || !quotedLine) return undefined;
       const benefits = order.benefitReservation?.snapshot ?? null;
       const amounts = benefits ? benefits.lines.find(value => value.lineId === source.lineId)?.discounted : line.amounts;
       if (!amounts) return undefined;
-      // 多到期日必须由原合同给出逐费用映射；不能在财务接线里擅选最早/最晚一天。
-      const milestones = quote.terms.paymentMilestones.filter(value => compare(decimal(value.amount), decimal("0")) > 0);
-      const dates = [...new Set(milestones.map(value => value.dueAt))];
-      if (dates.length !== 1 || dates[0] === null)
-        throw new MultimodalError("state_conflict", "原合同尚未提供唯一费用到期日，请在原合同核实结算期限及分期费用依据");
       const party = await store.directory.party(enterpriseId, order.customerId);
       if (!party || party.state === "deleted" || party.kind !== "customer") return undefined;
-      return { tenantId: access.tenantId, enterpriseId, tradeId: tradeIdentity(access.tenantId, source), source, business, direction: "receivable", counterpartyId: order.customerId,
+      const fact: Omit<SettlementFeeFact, "dueAt"> = { tenantId: access.tenantId, enterpriseId, tradeId: tradeIdentity(access.tenantId, source), source, business, direction: "receivable", counterpartyId: order.customerId,
         seller: { kind: "organization", enterpriseId, directoryPartyId: null, legalName: quote.seller.legalName, registrationCode: quote.seller.creditCode, revision: quote.seller.revision },
         buyer: { kind: quote.customer.entityKind, enterpriseId: party.linkedEnterpriseId, directoryPartyId: quote.customer.id,
           legalName: quote.customer.legalName, registrationCode: quote.customer.registrationCode, revision: quote.customer.revision },
         segmentId: null, waybillId: null, jobId: null, billing: line, benefits, amounts, amountAuthority: "core_calculation",
-        amountEvidence: order.acceptanceEvidence, occurredAt: order.acceptedAt, dueAt: dates[0], evidence: order.acceptanceEvidence,
+        amountEvidence: order.acceptanceEvidence, occurredAt: order.acceptedAt, evidence: order.acceptanceEvidence,
         contractEffective: gate.contract === "effective", project: financialProjectSnapshot(order) };
+      if (quotedLine.contractPricing) return applyAcceptedOrderChargePricingIn(context, order, fact);
+      // 旧成交仍沿原唯一付款期限，不能补写未约定的价格性质或猜测分期归属。
+      const milestones = quote.terms.paymentMilestones.filter(value => compare(decimal(value.amount), decimal("0")) > 0);
+      const dates = [...new Set(milestones.map(value => value.dueAt))];
+      if (dates.length !== 1 || dates[0] === null)
+        throw new MultimodalError("state_conflict", "原合同尚未提供唯一费用到期日，请在原合同核实结算期限及分期费用依据");
+      return { ...fact, dueAt: dates[0] };
     },
     performance: createServiceDeliveryPerformanceSource({ contextIn: financeContext, orders: () => services().orders })
   };

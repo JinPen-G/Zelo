@@ -92,6 +92,9 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
       for (const line of payload.kind === "transport" ? payload.cargo : payload.services) items.push({ id: line.lineId, title: line.title, detail: `${line.quantity} ${line.unit}` });
     }
     const quote = record.kind === "quote" ? record.value : record.kind === "order" ? record.value.acceptedQuote : null;
+    const hasEstimate = quote?.lines.some(line => line.contractPricing?.kind === "reference_estimate") ?? false;
+    const provisionalPrice = hasEstimate || quote?.lines.some(line => line.contractPricing?.kind === "measured");
+    const mayAcceptQuote = record.kind === "quote" && record.value.state === "approved" && !hasEstimate;
     if (record.kind === "demand" && record.value.payload.kind === "transport" && record.value.state !== "draft") {
       const shares = z.array(DemandShareSchema).parse(await read(`/my/transport/demands/${record.value.id}/shares`, scope, lifetime));
       for (const share of shares.filter(value => !value.projectScope && value.state !== "withdrawn")) items.push({ id: `project-${share.id}`, title: "查看项目并确认交易模式",
@@ -105,14 +108,19 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     }
     if (quote) {
       items.push({ id: "seller", title: "签约企业", detail: quote.seller.legalName }, { id: "buyer", title: "合同客户", detail: quote.customer.legalName },
-        { id: "plan", title: "销售方案", detail: quote.planSummary }, { id: "total", title: "含税服务收费", detail: `${quote.totals.gross} 元（未税 ${quote.totals.net}，税额 ${quote.totals.tax}）` },
+        { id: "plan", title: "销售方案", detail: quote.planSummary }, { id: "total", title: provisionalPrice ? "本版本含税测算" : "含税服务收费", detail: `${quote.totals.gross} 元（未税 ${quote.totals.net}，税额 ${quote.totals.tax}）` },
         { id: "validity", title: "报价有效期", detail: quote.validUntil }, { id: "invoice", title: "开票约定", detail: quote.terms.invoiceAgreement },
         { id: "compensation", title: "损耗与赔偿", detail: quote.terms.lossAndCompensation }, { id: "insurance", title: "保险安排", detail: quote.terms.insuranceArrangement },
         { id: "account", title: "合同收款账户", detail: `${quote.collectionAccount.accountName} · ${quote.collectionAccount.bankName} · ${quote.collectionAccount.accountNumber}` });
       for (const line of quote.lines) {
         const price = line.basis.pricing.kind === "fixed" ? `固定 ${line.basis.pricing.amount} 元` : line.basis.pricing.kind === "unit" ? `单价 ${line.basis.pricing.unitPrice} 元`
           : `${line.basis.pricing.mode === "graduated" ? "累进分段" : "整量阶梯"}：${line.basis.pricing.tiers.map(value => `至${value.upTo ?? "以上"}，单价${value.unitPrice}`).join("；")}`;
-        items.push({ id: `fee-${line.lineId}`, title: line.title, detail: `${line.basis.priceBasis === "inclusive" ? "含税口径" : "未税口径"}；${price}；计费量 ${line.quantity} ${line.unit}；原含税 ${line.original.gross}，优惠 ${line.discount}，应付 ${line.payable.gross} 元` });
+        const terms = line.contractPricing;
+        const provisional = terms?.kind === "measured" || terms?.kind === "reference_estimate";
+        const agreement = !terms ? "" : terms.kind === "reference_estimate"
+          ? `；参考估价：${terms.unresolved}，由${terms.responsibleParty}在 ${terms.formalQuoteDueAt} 前提供正式报价；${terms.evidence}`
+          : `；${terms.kind === "measured" ? "按首接实测净重结算" : terms.quantityReduction === "review_price" ? "固定包干，减量另议总价" : "固定包干，按约定保留原总价"}，到期 ${terms.dueAt}；${terms.evidence}`;
+        items.push({ id: `fee-${line.lineId}`, title: line.title, detail: `${line.basis.priceBasis === "inclusive" ? "含税口径" : "未税口径"}；${price}；${provisional ? "本次测算量" : "计费量"} ${line.quantity} ${line.unit}；原含税 ${line.original.gross}，优惠 ${line.discount}，${provisional ? "测算金额" : "应付"} ${line.payable.gross} 元${agreement}` });
       }
       for (const milestone of quote.terms.paymentMilestones) items.push({ id: `payment-${milestone.code}`, title: milestone.title, detail: `${milestone.amount} 元；${milestone.terms}` });
       if (quote.terms.measurementTolerances?.length) for (const tolerance of quote.terms.measurementTolerances) items.push({ id: `measurement-tolerance-${tolerance.lineId}`,
@@ -147,7 +155,8 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
       { id: "confirmed", title: "客户确认或争议", detail: record.value.customerEvidence ?? "待您核对本次服务完成量" },
       ...record.value.lines.map(line => ({ id: line.lineId, title: "本次服务完成量", detail: `${line.quantity} ${line.unit}` })));
     return { title, items, emptyText: "尚无可见资料。", description: kind === "demand" ? request.params.targetEnterpriseId ? "本次提交将询价已选择的企业。" : "本次提交将进入待受理池，由获权人员联系候选企业。" : undefined,
-      actionBasis: JSON.stringify({ id: record.value.id, revision: record.value.revision, ...(record.kind === "quote" ? { shareRevision: record.value.shareRevision } : {}) }) };
+      ...(record.kind === "quote" ? { availableActionIds: mayAcceptQuote ? ["accept-quote"] : [] } : {}),
+      actionBasis: JSON.stringify({ id: record.value.id, revision: record.value.revision, ...(record.kind === "quote" && mayAcceptQuote ? { shareRevision: record.value.shareRevision } : {}) }) };
   };
   return {
     ...createOrdersProjectClient({ read, prepare }),
@@ -169,8 +178,12 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     prepareSubmitDemand: prepare(routes.demand, "submit-demand", (request, values, operationId) => ({ path: `/my/transport/demands/${observedBasis(request).id}/submit`, body: SubmitDemand.parse({ operationId, expectedRevision: observedBasis(request).revision,
       targetEnterpriseId: request.params.targetEnterpriseId ?? null, evidence: values.evidence }) })),
     prepareWithdrawDemand: prepare(routes.demand, "withdraw-demand", (request, values, operationId) => ({ path: `/my/transport/demands/${observedBasis(request).id}/withdraw`, body: WithdrawDemand.parse({ operationId, expectedRevision: observedBasis(request).revision, evidence: values.evidence }) })),
-    prepareAcceptQuote: prepare(routes.quote, "accept-quote", (request, values, operationId) => ({ path: `/my/transport/quotes/${observedBasis(request).id}/accept`, body: AcceptQuote.parse({ operationId, expectedRevision: observedBasis(request).revision,
-      expectedShareRevision: observedBasis(request).shareRevision, evidence: values.evidence }) })),
+    prepareAcceptQuote: prepare(routes.quote, "accept-quote", (request, values, operationId) => {
+      const basis = observedBasis(request);
+      if (basis.shareRevision === undefined) throw new ClientError("unavailable");
+      return { path: `/my/transport/quotes/${basis.id}/accept`, body: AcceptQuote.parse({ operationId, expectedRevision: basis.revision,
+        expectedShareRevision: basis.shareRevision, evidence: values.evidence }) };
+    }),
     prepareCustomerSignature: prepare(routes.order, "register-customer-signature", (request, values, operationId) => ({ path: `/my/transport/orders/${observedBasis(request).id}/signatures`, body: RegisterSignature.parse({ operationId, expectedRevision: observedBasis(request).revision,
       party: "customer", signedBy: values.signedBy, signedAt: timestamp(values.signedAt), method: ({ 纸签: "paper", 外部电子签: "external_electronic" } as Record<string, string>)[values.method] ?? values.method, evidence: values.evidence }) })),
     prepareConfirmService: prepare(routes.delivery, "confirm-service", (request, values, operationId) => ({ path: `/my/transport/deliveries/${observedBasis(request).id}/confirm`, body: ConfirmServiceDelivery.parse({ operationId, expectedRevision: observedBasis(request).revision, decision: "accept", evidence: values.evidence }) })),

@@ -178,6 +178,7 @@ export function ClientShell({ view, brand, initialLocale = "zh-CN", initialDark 
   }, [view]);
   useEffect(() => { if (state.page.status === "ready") heading.current?.focus(); }, [state.destination?.routeId, state.page.status]);
   const route = view.runtime.routes.find(item => item.id === state.destination?.routeId);
+  const pageActions = route?.actions?.filter(action => editorPage?.availableActionIds?.includes(action.id) !== false) ?? [];
   const session = state.session;
   const scanner = route && view.runtime.find(route.id).contribution.scan;
   const feedback = state.feedback;
@@ -226,10 +227,11 @@ export function ClientShell({ view, brand, initialLocale = "zh-CN", initialDark 
         </>}
         {route && editorPage && <div hidden={state.page.status !== "ready"}>{renderPageSupplement?.({ view, routeId: route.id, generation: state.generation, request: state.request,
           page: editorPage, locale, disabled: state.page.status !== "ready" || state.busy || otherBusy("page"), onActivityChange: value => report("page", value) })}</div>}
-          {editorPage && !!route?.actions?.length && <div hidden={state.page.status !== "ready"}><section className="zc-actions" aria-label={t("操作")}>
+          {route && editorPage && pageActions.length > 0 && <div hidden={state.page.status !== "ready"}><section className="zc-actions" aria-label={t("操作")}>
             {!view.writable && <p role="status">{t("当前设备无法保留操作定位，暂不能提交。")}</p>}
-            {route.actions.map(action => <ActionForm key={action.id} action={action} renderField={renderActionField} report={report}
+            {pageActions.map(action => <ActionForm key={action.id} action={action} renderField={renderActionField} report={report}
               blocked={() => { const current = view.getSnapshot(); return current.generation !== state.generation || current.page.status !== "ready" || !view.writable
+                || current.page.data?.availableActionIds?.includes(action.id) === false
                 || current.busy || !!current.receiptError || otherBusy(action.id) || current.pending.some(reference => reference.actionId === action.id); }}
               context={{ view, routeId: route.id, generation: state.generation, request: state.request, page: editorPage ?? { title: "", emptyText: "", items: [] }, locale,
                 disabled: state.page.status !== "ready" || !view.writable || state.busy || otherBusy(action.id) || !!state.receiptError || state.pending.some(reference => reference.actionId === action.id) }} />)}

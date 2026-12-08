@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, Switch } from "@rental-os/platform-admin/ui";
 import { BillingCalculationSchema, CalculateBilling, type BillingCalculation } from "../../src/billing/contracts";
+import { ContractLinePricing } from "../../src/billing/contract-line-pricing";
 import { InquiryView, OrderDocumentSchema, SaveQuote } from "../../src/orders/contracts";
 import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
@@ -12,6 +13,33 @@ import { MeasurementToleranceFields } from "./measurement-tolerances";
 
 type Values = Record<string, unknown>;
 const measurements = () => ({ quantity: null, weightTonnes: null, actualWeightKg: null, volumeCubicMetres: null, distanceKm: null, storageStart: null, storageEnd: null, evidence: "" });
+function pricingInput(input: unknown) {
+  const fields = input as Record<string, unknown> | undefined;
+  const { kind, evidence, dueAt, quantityReduction, unresolved, responsibleParty, formalQuoteDueAt } = fields ?? {};
+  if (kind === "fixed_total") return ContractLinePricing.parse({ kind, evidence, dueAt, quantityReduction });
+  if (kind === "measured") return ContractLinePricing.parse({ kind, evidence, dueAt, basis: "first_receipt_net_weight" });
+  return ContractLinePricing.parse({ kind, evidence, unresolved, responsibleParty, formalQuoteDueAt });
+}
+
+function QuotePricingFields({ index, transport, disabled }: { index: number; transport: boolean; disabled: boolean }) {
+  const name = [index, "contractPricing"] as const;
+  const kind = Form.useWatch(["lines", ...name, "kind"]);
+  return <>
+    <Form.Item name={[...name, "kind"]} label="结算价格类型" rules={[{ required: true }]}>
+      <Select disabled={disabled} options={options({ fixed_total: "固定包干", ...(transport ? { measured: "按首接实测净重计费" } : {}), reference_estimate: "待核参考估价" })} />
+    </Form.Item>
+    {(kind === "fixed_total" || kind === "measured") && dateField([...name, "dueAt"], "本费用到期时间", disabled)}
+    {kind === "fixed_total" && <Form.Item name={[...name, "quantityReduction"]} label="合同减量后的总价处理" rules={[{ required: true }]}>
+      <Select disabled={disabled} options={options({ keep_original_total: "按约定保留原包干价", review_price: "减量后双方另行核价" })} />
+    </Form.Item>}
+    {kind === "reference_estimate" && <>
+      {noteField([...name, "unresolved"], "仍需核实的价格事项", disabled)}
+      {textField([...name, "responsibleParty"], "正式报价责任方", 160, disabled)}
+      {dateField([...name, "formalQuoteDueAt"], "正式报价提供期限", disabled)}
+    </>}
+    {kind && noteField([...name, "evidence"], kind === "reference_estimate" ? "估价范围与依据" : "本费用定价范围与约定", disabled)}
+  </>;
+}
 export function OrderQuoteEditorPage() {
   const { params } = useOrdersNavigation(); return <QuoteEditor key={`${params.enterpriseId}:${params.inquiryId}:${params.quoteId}:${params.mode}`} />;
 }
@@ -40,7 +68,8 @@ function QuoteEditor() {
     if (enabled && (!selected || formations.error || formations.isFetching)) throw new Error("请重新核对本询价可关联的原干线范围");
     const condition = enabled ? TrunkFormationCondition.parse({ trunk: selected!.reference, deadline: trunkFormationDeadline,
       failureDisposition: "release_unstarted_without_liability", prepaymentDisposition: "refund_original_payment", evidence: trunkFormationEvidence }) : undefined;
-    const lines = (complete.lines as Array<Record<string, unknown>>).map(line => ({ ...line, routeReferences: line.routeReferences ?? [], billingInput: { ...line.billingInput as object, lineId: line.lineId } }));
+    const lines = (complete.lines as Array<Record<string, unknown>>).map(line => ({ ...line, contractPricing: pricingInput(line.contractPricing),
+      routeReferences: line.routeReferences ?? [], billingInput: { ...line.billingInput as object, lineId: line.lineId } }));
     const body = SaveQuote.parse({ ...complete, terms: { ...terms, ...(measurementTolerances ? { measurementTolerances } : {}), ...(condition ? { trunkFormation: condition } : {}) }, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
       operationId: crypto.randomUUID(), expectedRevision: editing ? previous!.revision : 0,
       ...(editing ? { id: previous!.id } : {}), baseQuoteId: editing ? previous!.baseQuoteId : previous?.id ?? null,
@@ -89,6 +118,7 @@ function QuoteEditor() {
         <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item>{textField([field.name, "title"], "费用名称", 160, disabled)}
         <Form.Item name={[field.name, "demandLineIds"]} label="对应货物或服务" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={demandLines.map(line => ({ value: line.lineId, label: `${line.title} · ${line.quantity} ${line.unit}` }))} /></Form.Item>
         <Form.Item name={[field.name, "billingInput", "ruleId"]} label="原已发布销售规则" rules={[{ required: true }]}><OrderChoice kind="rule" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
+        <QuotePricingFields index={field.name} transport={inquiry.data?.payload.kind === "transport"} disabled={disabled} />
         {[["quantity", "计费数量"], ["weightTonnes", "重量（吨）"], ["actualWeightKg", "实际重量（千克）"], ["volumeCubicMetres", "体积（立方米）"], ["distanceKm", "距离（千米）"]].map(([key, label]) => quantityField([field.name, "billingInput", "measurements", key], label, disabled))}
         {dateField([field.name, "billingInput", "measurements", "storageStart"], "仓储起算", disabled, false)}{dateField([field.name, "billingInput", "measurements", "storageEnd"], "仓储截止", disabled, false)}
         {noteField([field.name, "billingInput", "measurements", "evidence"], "计量依据", disabled)}

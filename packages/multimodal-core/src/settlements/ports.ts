@@ -72,6 +72,8 @@ export interface SettlementFeeFact {
   segmentId: string | null; waybillId: string | null; jobId: string | null; billing: BillingCalculatedLine; benefits: BenefitPreview | null;
   amounts: BillingTotals; amountAuthority: "core_calculation" | "verified_external"; amountEvidence: string;
   occurredAt: string; dueAt: string; evidence: string; contractEffective: boolean;
+  /** 仅由原成交合同与计量参加者供给；历史及其他费用没有此依据时不补写。 */
+  contractPricing?: import("../billing/contract-line-pricing").ContractChargePricing;
   /** 原Order.projectScope的窄快照；缺失不得用当前项目配置补写历史费用。 */
   project?: import("./contracts").FinancialProjectSnapshot | null;
   /** 双方确认的理赔债务；历史销购主体仍单独保留，不按收付方向互换。 */

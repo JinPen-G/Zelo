@@ -1,6 +1,6 @@
 /** 需求份额和合同门槛的确定性规则；不计算运价，不核销资金，不以客户点击替代当前授权或份额成交锁。 */
 import { MultimodalError } from "../contracts";
-import { add, compare, decimal, exact, fromMoney, totalAmounts } from "../billing/decimal";
+import { add, compare, decimal, divide, exact, fromMoney, totalAmounts } from "../billing/decimal";
 import { BenefitReservationSchema } from "../benefits/contracts";
 import { DemandPayload, SplitDemandShare, QuoteSchema, type ContractGateProjection, type Demand, type DemandAllocation, type DemandShare, type InquiryTarget, type Order, type Quote, type ServiceDelivery } from "./contracts";
 import type { BenefitQuoteFacts } from "../benefits/ports";
@@ -97,6 +97,18 @@ export function validateQuoteForReview(input: unknown, demand: Demand, share: De
     || line.snapshot.seller.legalName !== quote.seller.legalName || line.snapshot.seller.registrationCode !== quote.seller.creditCode))) conflict("销售报价税务主体须为本合同签约企业，不能套用供应商税务规则");
   if (calculation.lines.length !== quote.lines.length || quote.lines.some(line => !calculation.lines.some(value => value.lineId === line.lineId
     && value.ruleId === line.billingInput.ruleId && JSON.stringify(value.measurements) === JSON.stringify(line.billingInput.measurements)))) conflict("报价明细与原计费结果不一致");
+  for (const line of quote.lines) {
+    if (line.contractPricing?.kind !== "measured") continue;
+    const priced = calculation.lines.find(value => value.lineId === line.lineId);
+    const quantities = share.allocations.filter(value => line.demandLineIds.includes(value.lineId));
+    if (demand.payload.kind !== "transport" || !priced || priced.status !== "ready" || priced.unit !== "tonne"
+      || priced.snapshot.rule.pricing.kind === "fixed" || quantities.some(value => value.unit !== "tonne" && value.unit !== "kg"))
+      return conflict("首接净重计价须关联原重量货物及按吨计价规则");
+    const declared = quantities.reduce((sum, value) => add(sum, value.unit === "kg"
+      ? divide(decimal(value.quantity), exact(1000n)) : decimal(value.quantity)), exact(0n));
+    if (priced.measurements.weightTonnes === null || compare(declared, decimal(priced.measurements.weightTonnes)) !== 0)
+      conflict("按实报价的预估重量须与本合同货物的申报重量一致");
+  }
   const summed = totalAmounts(calculation.lines.flatMap(line => line.status === "ready" ? [line.amounts] : []));
   if (!summed || JSON.stringify(summed) !== JSON.stringify(calculation.totals)) conflict("原计费总额与明细不一致");
   const milestones = quote.terms.paymentMilestones;
@@ -113,6 +125,7 @@ export function validateQuoteForReview(input: unknown, demand: Demand, share: De
 export function assertQuoteAcceptable(quote: Quote, share: DemandShare, now: Date) {
   if (quote.tenantId !== share.tenantId || quote.shareId !== share.id || share.state !== "open" || share.acceptedQuoteId || share.orderId) conflict("该需求份额已成交、被拆分或已撤回");
   if (quote.state !== "approved" || !quote.reviewedAt || !quote.reviewedBy || !quote.reviewEvidence || !quote.releasedAt || at(quote.validUntil) <= now.getTime()) conflict("只能接受当前已审核发布且未过期的明确报价版本");
+  if (quote.lines.some(line => line.contractPricing?.kind === "reference_estimate")) conflict("报价仍有待核估价，请等待原责任方发布正式报价");
   if (quote.benefitReservation && (quote.benefitReservation.state !== "reserved" || at(quote.benefitReservation.validUntil) <= now.getTime())) conflict("原报价权益占用已失效");
   return quoteAcceptedTotals(quote);
 }

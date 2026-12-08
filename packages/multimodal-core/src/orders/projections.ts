@@ -10,7 +10,8 @@ export const CustomerQuoteLine = z.object({ lineId: z.string(), title: z.string(
   unit: BillingUnit, quantity: z.string(), measurements: BillingMeasurements.omit({ evidence: true }),
   basis: PricingRuleFields.pick({ unit: true, quantityScale: true, quantityRounding: true, quantityIncrement: true, volumetricKgPerCubicMetre: true,
     storage: true, pricing: true, minimumAmount: true, priceBasis: true, amountRounding: true }),
-  original: BillingTotals, discount: BillingMoney, payable: BillingTotals }).strict();
+  original: BillingTotals, discount: BillingMoney, payable: BillingTotals,
+  contractPricing: QuoteSchema.shape.lines.element.shape.contractPricing }).strict();
 export const CustomerQuoteSchema = QuoteSchema.pick({ id: true, tenantId: true, enterpriseId: true, revision: true, version: true, demandId: true, shareId: true, customerId: true,
   state: true, validUntil: true, planSummary: true, promisedArrivalAt: true, terms: true, customer: true, releasedAt: true, acceptedAt: true, projectScope: true, addressSnapshots: true })
   .extend({ seller: QuoteSchema.shape.seller.pick({ id: true, legalName: true, creditCode: true }),
@@ -42,6 +43,7 @@ export function customerQuote(quote: Quote, demand: Demand, share: DemandShare) 
       const discount = quote.benefitReservation?.snapshot.lines.find(value => value.lineId === line.lineId);
       return { lineId: line.lineId, title: line.title, demandLineIds: line.demandLineIds, ruleId: calculated.ruleId, ruleVersion: calculated.snapshot.ruleVersion,
         unit: calculated.unit, quantity: calculated.quantity, measurements: CustomerQuoteLine.shape.measurements.strip().parse(calculated.measurements),
-        basis: CustomerQuoteLine.shape.basis.strip().parse(calculated.snapshot.rule), original: calculated.amounts, discount: discount?.discountGross ?? "0.00", payable: discount?.discounted ?? calculated.amounts };
+        basis: CustomerQuoteLine.shape.basis.strip().parse(calculated.snapshot.rule), original: calculated.amounts, discount: discount?.discountGross ?? "0.00", payable: discount?.discounted ?? calculated.amounts,
+        ...(line.contractPricing ? { contractPricing: line.contractPricing } : {}) };
     }) });
 }

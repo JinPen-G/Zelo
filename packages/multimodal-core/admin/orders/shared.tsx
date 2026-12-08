@@ -84,7 +84,13 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
       { key: "gross", label: "含税销售报价", value: quote.benefitReservation?.snapshot.discounted.gross ?? quote.calculation?.totals?.gross ?? "尚未核价" },
       { key: "payment", label: "付款约定", value: { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" }[quote.terms.paymentMode] },
       { key: "invoice", label: "开票约定", value: quote.terms.invoiceAgreement }, { key: "loss", label: "损耗与赔偿", value: quote.terms.lossAndCompensation }, { key: "insurance", label: "保险安排", value: quote.terms.insuranceArrangement }
-    ]} /></ListSection><ListSection title="付款节点"><Table rowKey="code" dataSource={quote.terms.paymentMilestones} pagination={false} columns={[
+    ]} /></ListSection><ListSection title="费用定价条款"><RecordFacts items={quote.lines.map(line => {
+      const pricing = line.contractPricing;
+      const value = !pricing ? "原版本未记录价格类型" : pricing.kind === "reference_estimate"
+        ? `参考估价 · ${pricing.unresolved} · 由${pricing.responsibleParty}在 ${at(pricing.formalQuoteDueAt)} 前提供正式报价 · ${pricing.evidence}`
+        : `${pricing.kind === "fixed_total" ? `固定包干 · ${pricing.quantityReduction === "review_price" ? "减量另议总价" : "减量保持原总价"}` : "按首接实测净重计费"} · 到期 ${at(pricing.dueAt)} · ${pricing.evidence}`;
+      return { key: line.lineId, label: line.title, value, wide: true };
+    })} /></ListSection><ListSection title="付款节点"><Table rowKey="code" dataSource={quote.terms.paymentMilestones} pagination={false} columns={[
       { title: "节点", dataIndex: "title" }, { title: "金额", dataIndex: "amount" }, { title: "门槛", key: "gate", render: (_, row) => ({ contract: "合同生效", dispatch: "发运前", due: "到期应付" })[row.gate] }, { title: "到期时间", key: "due", render: (_, row) => at(row.dueAt) }
     ]} /></ListSection></>}
     {quote && (quote.terms.measurementTolerances?.length || document.kind === "order" && document.value.kind === "transport") && <ListSection title="原合同复磅容差">{quote.terms.measurementTolerances?.length ? <RecordFacts items={quote.terms.measurementTolerances.map(row => ({
