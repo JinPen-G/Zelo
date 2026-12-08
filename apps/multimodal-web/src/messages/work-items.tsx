@@ -1,13 +1,60 @@
 /** 原CustomerWebsite消息补充：同会话读取原待办，释放前复权，切页／撤权取消迟到结果。 */
 import { useEffect, useRef, useState } from "react";
-import { ClientError, clientScopeKey } from "@rental-os/platform-client-contracts";
+import { ClientError, clientScopeKey, type ClientItem } from "@rental-os/platform-client-contracts";
+import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
+import { CUSTOMER_COMMUNICATION_ROUTES as messages } from "@rental-os/multimodal-core/client-communications";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { EventWorkItems, type EventWorkItem } from "@rental-os/multimodal-core/event-work-items";
 import { CustomerEventWorkItems } from "../assistant/event-work-items";
+import { readCustomerMessageOrigins } from "./origins";
+import { CustomerSupportResult } from "./support-result";
+import { CustomerSupportLinks, customerSupportLinkRoutes } from "./support-links";
+import { CustomerMessageInitialRead } from "./initial-read";
+import { CustomerStatementOrderLinks, customerStatementOrderRoute } from "./statement-orders";
+import { CustomerUnreadCount } from "./unread-count";
 
 const localName = (routeId: string) => routeId.startsWith("multimodal.") ? routeId.slice("multimodal.".length) : routeId;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+function MessageOriginLinks({ context, http }: { context: ClientPageSupplementContext; http: OrdersClientRequest }) {
+  const { view, routeId, generation, request, page, disabled } = context;
+  const session = view.getSnapshot().session;
+  const scopeKey = session.status === "authenticated" ? clientScopeKey(session.scope) : "";
+  const key = JSON.stringify([scopeKey, generation, routeId, request.params.id, page.actionBasis]);
+  const live = useRef({ key, disabled }); live.current = { key, disabled };
+  const [result, setResult] = useState<{ key: string; items: ClientItem[] }>();
+  const current = () => {
+    const now = view.getSnapshot();
+    return live.current.key === key && !live.current.disabled && now.generation === generation && now.destination?.routeId === routeId
+      && now.page.status === "ready" && now.page.data?.actionBasis === page.actionBasis && now.session.status === "authenticated"
+      && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === scopeKey;
+  };
+  useEffect(() => {
+    if (disabled || !scopeKey || !page.actionBasis) return;
+    let active = true;
+    const slot = `ordinary-message-origin-links:${generation}`;
+    setResult(undefined);
+    const stop = view.subscribe(() => { if (!current()) view.runtime.cancel(slot); });
+    void view.runtime.withAccess(routeId, "page", slot, (scope, life) => readCustomerMessageOrigins(http, request, page, scope, life), undefined, { request })
+      .then(items => { if (active && current()) setResult({ key, items }); })
+      .catch(error => {
+        if (active && current() && !(error instanceof ClientError && error.code === "stale"))
+          setResult({ key, items: [{ id: "origin-read-unavailable", title: "暂时无法读取关联业务，请刷新消息后重试。" }] });
+      }).finally(stop);
+    return () => { active = false; stop(); view.runtime.cancel(slot); };
+  }, [key, disabled, view, http]);
+  if (result?.key !== key || !current()) return null;
+  const prefix = routeId.startsWith("multimodal.") ? "multimodal." : "";
+  const items = result.items.flatMap(item => {
+    if (!item.destination) return [item];
+    const destination = { ...item.destination, routeId: `${prefix}${item.destination.routeId}` };
+    return view.runtime.routes.some(target => target.id === destination.routeId) ? [{ ...item, destination }] : [];
+  });
+  return items.length ? <section aria-label="原业务详情"><h2>原业务详情</h2><ul>{items.map(item => <li key={item.id}>{item.destination
+    ? <a href={clientHash(item.destination)} onClick={event => { if (!current()) event.preventDefault(); }}>{item.title}</a> : item.title}
+    {item.detail && <p>{item.detail}</p>}</li>)}</ul></section> : null;
+}
+
 function MessageWorkItems({ context, http }: { context: ClientPageSupplementContext; http: OrdersClientRequest }) {
   const state = context.view.getSnapshot(), scopeKey = state.session.status === "authenticated" ? clientScopeKey(state.session.scope) : "";
   const tenantId = state.session.status === "authenticated" ? state.session.scope.principal.tenantId : "";
@@ -68,7 +115,17 @@ function MessageWorkItems({ context, http }: { context: ClientPageSupplementCont
 }
 export function createCustomerEventWorkItemsSlots(http: OrdersClientRequest): Pick<ClientShellProps, "renderPageSupplement"> {
   return { renderPageSupplement(context) {
-    if (localName(context.routeId) !== "customer-communications-message") return undefined;
-    return <MessageWorkItems key={JSON.stringify([context.generation, context.routeId, context.request.params.id])} context={context} http={http} />;
+    if (localName(context.routeId) === messages.inbox) return <CustomerUnreadCount context={context} http={http} />;
+    if (localName(context.routeId) === customerStatementOrderRoute) return <CustomerStatementOrderLinks context={context} http={http} />;
+    if (localName(context.routeId) === "customer-communications-support-create") return <CustomerSupportResult context={context} http={http} />;
+    if (customerSupportLinkRoutes.some(route => route === localName(context.routeId)))
+      return <CustomerSupportLinks context={context} http={http} />;
+    if (localName(context.routeId) !== messages.message) return undefined;
+    return <div key={JSON.stringify([context.generation, context.routeId, context.request.params.id])}>
+      <CustomerMessageInitialRead context={context} http={http} />
+      <CustomerUnreadCount context={context} http={http} />
+      <MessageOriginLinks context={context} http={http} />
+      <MessageWorkItems context={context} http={http} />
+    </div>;
   } };
 }

@@ -1,5 +1,12 @@
 /** 既有CustomerWebsite的消息/客服贡献；宿主注入正式Core Client路由，复用唯一会话和公共UI。 */
+import { z } from "zod";
 import { ClientError, type ClientAccessPort, type ClientContribution, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
+import { CUSTOMER_COMMUNICATION_ROUTES as support } from "@rental-os/multimodal-core/client-communications";
+import { INBOX_BATCH_ROUTE, inboxFilters } from "./inbox-batch";
+
+const responseActions = { [support.reply]: "reply", [support.close]: "close", [support.reopen]: "reopen" } as const;
+function responseAction(routeId: string) { return Object.hasOwn(responseActions, routeId) ? responseActions[routeId as keyof typeof responseActions] : undefined; }
+const supportId = z.string().uuid();
 
 // 装配层通过正式client-communications出口传入原路由，共用同一会话与准入。
 export function createCustomerMessagesConsumer(routes: readonly ClientRoute[], session: ClientSessionPort): {
@@ -7,7 +14,32 @@ export function createCustomerMessagesConsumer(routes: readonly ClientRoute[], s
 } {
   if (!routes.length || new Set(routes.map(route => route.id)).size !== routes.length
     || routes.some(route => !route.id.startsWith("customer-communications-"))) throw new Error("客户消息路由贡献不符");
-  const selected = [...routes];
+  const detail = routes.find(route => route.id === support.detail);
+  const selected = routes.map(route => {
+    if (route.id === support.inbox) return { ...route, async load(request, scope, lifetime) {
+      const page = await route.load(request, scope, lifetime); lifetime.assertCurrent();
+      return { ...page, items: [{ id: "batch", title: "批量管理当前页消息", destination: { routeId: INBOX_BATCH_ROUTE, params: inboxFilters(request) } }, ...page.items] };
+    } } satisfies ClientRoute;
+    if (route.id === support.message) return { ...route, async load(request, scope, lifetime) {
+      const page = await route.load(request, scope, lifetime); lifetime.assertCurrent();
+      return { ...page, description: "已读状态以服务端保存为准；个人清空不删除业务证据。" };
+    } } satisfies ClientRoute;
+    if (!detail || !responseAction(route.id)) return route;
+    return { ...route, async load(request, scope, lifetime) {
+      const back = { id: "original-support", title: "返回原工单进度", destination: { routeId: support.detail, params: { id: supportId.parse(request.params.id) } } };
+      try {
+        const page = await route.load(request, scope, lifetime); lifetime.assertCurrent();
+        return { ...page, items: [...page.items, back] };
+      } catch (error) {
+        lifetime.assertCurrent();
+        if (!(error instanceof ClientError) || error.code !== "unavailable") throw error;
+        // 关闭或重开后旧办理页不再适用，仍可从同一权威读到当前本人工单。
+        const original = await detail.load(request, scope, lifetime); lifetime.assertCurrent();
+        return { title: original.title, description: "当前工单状态不能办理此操作，请返回原工单查看进度。",
+          items: [back], emptyText: "原工单当前不可读。" };
+      }
+    } } satisfies ClientRoute;
+  });
   const contribution: ClientContribution = { coreId: "multimodal", version: "0.1.0", audience: "client", routes: selected };
   const access: ClientAccessPort = { async authorize(request, lifetime) {
     lifetime.assertCurrent(); const current = session.getSnapshot(), route = selected.find(value => value.id === request.routeId);
@@ -23,6 +55,17 @@ export function createCustomerMessagesConsumer(routes: readonly ClientRoute[], s
         const reference = request.reference;
         if (!reference || reference.coreId !== request.coreId || reference.routeId !== request.routeId || reference.actionId !== request.actionId) return { status: "denied" };
         await action!.readReceipt(reference, request.scope, lifetime);
+      } else if (detail && request.purpose === "action" && responseAction(route.id)) {
+        const page = request.request;
+        if (!page) return { status: "denied" };
+        if (request.reference) {
+          const reference = request.reference;
+          if (reference.coreId !== request.coreId || reference.routeId !== route.id || reference.actionId !== responseAction(route.id)
+            || reference.actionId !== request.actionId || reference.targetId !== supportId.parse(page.params.id) || !supportId.safeParse(reference.operationKey).success)
+            return { status: "denied" };
+          // 派发前后复核同一人、同一工单；原动作准备和服务端写入仍检查当前状态和版本。
+          await detail.load(page, request.scope, lifetime);
+        } else await routes.find(original => original.id === route.id)!.load(page, request.scope, lifetime);
       } else await route.load(request.request ?? { params: {}, search: "" }, request.scope, lifetime);
       lifetime.assertCurrent(); return { status: "allowed" };
     } catch (error) {
