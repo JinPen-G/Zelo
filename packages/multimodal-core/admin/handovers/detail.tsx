@@ -50,6 +50,15 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     to: destination("handovers-detail", { enterpriseId, kind: "handover", recordId: record.value.handoverId }) });
   if (record?.kind === "task") actions.push({ id: "task-stay", kind: "navigate", label: "原存储关系", disabled: editor.busy || operation.busy,
     to: destination("handovers-detail", { enterpriseId, kind: "stay", recordId: record.value.stayId }) });
+  const receiving = record?.kind === "handover" && record.value.state === "confirmed" && record.value.receiverEnterpriseId === enterpriseId ? record.value
+    : record?.kind === "stay" && record.value.state === "received" && record.value.operatorEnterpriseId === enterpriseId ? record.value : undefined;
+  if (receiving?.receiverCommissionId && !receiving.reverseTransfer && can("plans:read")) actions.push({
+    id: "receiving-commission", kind: "navigate", label: "接收段委托", permissions: permit("plans:read"), disabled: disabled || editor.busy || editor.dirty || attachments.busy || attachments.dirty,
+    to: destination(receiving.enterpriseId === enterpriseId ? "transport-plans-detail" : "transport-plans-received", { enterpriseId, kind: "commission", recordId: receiving.receiverCommissionId }) });
+  if (record?.kind === "task" && record.value.process === "load" && record.value.state === "completed" && record.value.outboundWaybillId
+    && !record.value.reverseTransfer && record.value.operatorEnterpriseId === enterpriseId && can("waybills:read")) actions.push({
+      id: "loaded-waybill", kind: "navigate", label: "本次装载运单", permissions: permit("waybills:read"), disabled: disabled || editor.busy || editor.dirty || attachments.busy || attachments.dirty,
+      to: destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: record.value.outboundWaybillId }) });
   const transfer = record && "projectTransfer" in record.value ? record.value.projectTransfer : undefined;
   if (transfer && (record!.value.enterpriseId === enterpriseId || transfer.receiverEnterpriseId === enterpriseId && transfer.receiver.basis.kind === "direct_contract"))
     actions.push({ id: "project", kind: "navigate", label: "本方项目计划", permissions: permit("plans:read"), disabled: editor.busy || operation.busy,

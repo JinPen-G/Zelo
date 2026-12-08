@@ -12,6 +12,7 @@ export const directoryForms = {
   "party-edit": { title: "客户与承运商资料", read: "parties:read", write: "parties:manage", route: "saveParty" },
   "party-state": { title: "主体状态管理", read: "parties:read", write: "parties:manage", route: "decideParty" },
   "carrier-link": { title: "核验入驻关联", read: "parties:read", write: "parties:manage", route: "linkCarrier" },
+  "customer-link": { title: "核验关联采购企业", read: "parties:read", write: "parties:manage", route: "linkCustomer" },
   "qualification-edit": { title: "资格凭证资料", read: "qualifications:read", write: "qualifications:manage", route: "saveQualification" },
   "qualification-review": { title: "资格人工核验", read: "qualifications:read", write: "qualifications:manage", route: "verifyQualification" },
   "account-edit": { title: "收付款账户资料", read: "accounts:read", write: "accounts:manage", route: "saveAccount" },
@@ -23,7 +24,8 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
   const { params, can } = useDirectoryNavigation(), { enterpriseId, subjectId, recordId } = params;
   const config = directoryForms[kind], definition = HTTP[config.route], { request, queryKey } = useCoreRequest();
   const [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), initialized = useRef(false);
-  const isNew = recordId === "new", partyForm = ["party-edit", "party-state", "carrier-link"].includes(kind);
+  const isNew = recordId === "new", customerLink = kind === "customer-link", linkForm = kind === "carrier-link" || customerLink;
+  const partyForm = kind === "party-edit" || kind === "party-state" || linkForm;
   const accountForm = kind.startsWith("account-"), qualificationForm = kind.startsWith("qualification-"), review = kind.endsWith("review");
   const partyId = subjectId === "enterprise" ? null : subjectId, base = `/enterprises/${enterpriseId}`;
   const subject = useQuery({ queryKey: [...queryKey, "form-subject", enterpriseId, subjectId, kind], queryFn: async ({ signal }) => {
@@ -41,7 +43,9 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
     }, meta: { liveRefresh: false } });
   const previous = query.data;
   const unavailable = !subject.data || subject.isFetching || Boolean(subject.error) || !isNew && (!previous || query.isFetching || Boolean(query.error));
-  const readOnly = !can(config.write) || !review && (accountForm || qualificationForm) && !isNew && previous?.state !== "draft";
+  const customerLinkUnavailable = customerLink && (previous?.kind !== "customer" || previous.entityKind !== "organization"
+    || !previous.registrationCode || Boolean(previous.linkedEnterpriseId));
+  const readOnly = !can(config.write) || customerLinkUnavailable || !review && (accountForm || qualificationForm) && !isNew && previous?.state !== "draft";
   const save = async (values: Values) => {
     if (unavailable || readOnly) throw new Error("请先读取当前可办理资料");
     const payload = { ...values, expectedRevision: isNew ? 0 : previous!.revision,
@@ -56,13 +60,13 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
     disabled: unavailable || readOnly || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) });
   const busy = editor.busy || operation.busy, disabled = unavailable || readOnly || busy || operation.unknown || Boolean(operation.receipt) || !operation.ready;
   const partyKind = isNew ? subjectId : previous?.kind;
-  const identityLocked = Boolean(previous?.activatedAt);
+  const identityLocked = Boolean(previous?.activatedAt || previous?.kind === "customer" && previous.linkedEnterpriseId);
   useEffect(() => {
     if (initialized.current || unavailable || operation.unknown) return;
     const values: Values = kind === "party-edit" ? Object.fromEntries(["kind", "entityKind", "legalName", "registrationCode", "contactName", "contactPhone", "address", "serviceScopes", "evidence"]
       .map(key => [key, previous?.[key] ?? ({ kind: partyKind, entityKind: "organization", registrationCode: null, serviceScopes: [] } as Values)[key]]))
       : kind === "party-state" ? { state: previous?.state === "active" ? "inactive" : "active", evidence: "" }
-      : kind === "carrier-link" ? { linkedEnterpriseId: "", evidence: "" }
+      : linkForm ? { linkedEnterpriseId: "", evidence: "" }
       : review ? { decision: previous?.state === "draft" ? "verify" : accountForm ? "disable" : "revoke", evidence: "" }
       : qualificationForm ? Object.fromEntries(["category", "title", "certificateNumber", "issuer", "scopes", "validFrom", "validUntil", "validityNote", "evidence"]
         .map(key => [key, previous?.[key] ?? ({ scopes: [], validUntil: null, validityNote: "" } as Values)[key]]))
@@ -77,11 +81,11 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
     execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "saved", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: operation.receipt.party
     ? destination("party-detail", { enterpriseId, partyId: operation.receipt.party.id }) : back });
-  else if (!readOnly) actions.push({ id: "save", kind: "save", intent: isNew ? "create" : "confirm", label: review || kind === "party-state" || kind === "carrier-link" ? "确认办理" : "保存资料",
+  else if (!readOnly) actions.push({ id: "save", kind: "save", intent: isNew ? "create" : "confirm", label: customerLink ? "确认关联" : review || kind === "party-state" || linkForm ? "确认办理" : "保存资料",
     emphasis: "primary", permissions: permit(config.write), disabled, form, onSave: editor.submit });
   const text = (name: string, label: string, max: number, required = true, locked = false) => <Form.Item key={name} name={name} label={label} rules={[{ required }, { max }]}>
     <Input disabled={disabled || locked} maxLength={max} /></Form.Item>;
-  const evidence = <Form.Item name="evidence" label={review ? "人工核验或撤销依据" : "登记或变更依据"} rules={[{ required: true }, { max: 2000 }]}>
+  const evidence = <Form.Item name="evidence" label={customerLink ? "人工关联核验依据" : review ? "人工核验或撤销依据" : "登记或变更依据"} rules={[{ required: true }, { max: 2000 }]}>
     <Input.TextArea disabled={disabled} placeholder="记录材料编号、提供方、核对结果与取得时间。" /></Form.Item>;
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={busy} />
@@ -108,6 +112,13 @@ export function DirectoryFormPage({ kind }: { kind: keyof typeof directoryForms 
           options={options(previous?.state === "active" ? { inactive: "停用新增业务，保留历史" } : previous?.state === "draft" && !previous.activatedAt
             ? { active: "启用", deleted: "删除无引用草稿" } : { active: "恢复新增业务" })} /></Form.Item>}
         {kind === "carrier-link" && <>{text("linkedEnterpriseId", "已开通企业编号", 36)}<Alert type="info" title="按法律主体核实关联" description="关联须具有相同信用代码及法定名称，并保留人工依据；不会合并历史档案或授予对方企业成员权。" /></>}
+        {customerLink && <>
+          {previous && <RecordFacts items={[{ key: "customer", label: "本企业原客户", value: String(previous.legalName) },
+            { key: "code", label: "登记信用代码", value: String(previous.registrationCode ?? "未登记") }]} />}
+          {text("linkedEnterpriseId", "已开通采购企业编号", 36)}
+          <Alert type="info" title="核对同一法律主体" description="仅确认本企业客户档案的采购方对应关系。须核对信用代码和法定名称并留存依据；关联不授予对方企业的成员权或资料访问权。" />
+          {customerLinkUnavailable && !unavailable && <Alert type="warning" title="当前客户档案不能关联" description="只接受已登记信用代码且尚未关联的组织客户。" />}
+        </>}
         {qualificationForm && !review && <>
           <Form.Item name="category" label="凭证类别" rules={[{ required: true }]}><Select disabled={disabled} options={options(qualificationLabels)} /></Form.Item>
           {text("title", "资格名称", 160)}{text("certificateNumber", "凭证编号", 160)}{text("issuer", "颁发或提供方", 160)}

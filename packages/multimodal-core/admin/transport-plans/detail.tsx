@@ -7,6 +7,7 @@ import { CancelCommission, ConfirmTransportPlan, EndCargoReservation, IssueCommi
 import { SupplierCommission } from "../../src/transport-plans/projections";
 import { at, dateField, destination, noteField, options, permit, PlanRecordFacts, PlansFeedback, planStates, textField, usePlanOperation, usePlansNavigation } from "./shared";
 import { ReversePlanDetailPage } from "./reverse";
+import { procurementReceivableActions } from "../settlements/procurement-receivables";
 import { ReverseCommissionCustodyFacts } from "./reverse-commission-custody";
 
 type Values = Record<string, unknown>;
@@ -73,6 +74,13 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       to: destination(record.value.reverseExecution ? "transport-reverse-commission-edit" : "transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId,
         ...(record.value.reverseExecution ? { reversePlanId: record.value.reverseExecution.planId, flowId: record.value.reverseExecution.flowId } : {}), mode: record.value.state === "draft" ? "edit" : "successor" }) });
     const received = query.data?.supplier ? query.data.commission : undefined;
+    if (received && !unavailable && can("settlements:read")) actions.push(...procurementReceivableActions(enterpriseId, received)
+      .filter(action => action.kind === "navigate"));
+    const executable = received ?? (record?.kind === "commission" ? record.value : undefined);
+    if (executable && !executable.reverseExecution && executable.state === "accepted"
+      && (executable.supplierEnterpriseId ?? executable.enterpriseId) === enterpriseId && can("waybills:read") && can("waybills:manage")) actions.push({
+      id: "prepare-waybill", kind: "navigate", label: "准备本段运单", permissions: permit("waybills:manage"), disabled: unavailable,
+      to: destination("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: executable.id }) });
     if (received?.reverseExecution && ["accepted", "cancel_pending"].includes(received.state) && can("exceptions:read")) actions.push({
       id: "reverse-custody", kind: "navigate", label: "本方保管接续", to: destination("exceptions-reverse-custody-choices", { enterpriseId, commissionId: received.id }) });
     if (received?.reverseExecution && received.state === "accepted" && can("handovers:read")) actions.push({

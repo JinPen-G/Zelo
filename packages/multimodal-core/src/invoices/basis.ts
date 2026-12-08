@@ -25,7 +25,8 @@ async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: 
   const own = { kind: "organization" as const, legalName: enterprise.legalName, taxId: enterprise.creditCode },
     other = { kind: party.entityKind, legalName: party.legalName, taxId: party.registrationCode },
     seller = charge.direction === "receivable" ? own : other, buyer = charge.direction === "receivable" ? other : own;
-  const snapshot = charge.billing.status === "ready" ? charge.billing.snapshot : null;
+  // 核准外部价税保留本企业收费/税务快照；没有计价试算不等于没有原税务依据。
+  const snapshot = charge.billing.status === "ready" || charge.amountAuthority === "verified_external" ? charge.billing.snapshot : null;
   const benefitLine = charge.benefits?.lines.find(value => value.lineId === charge.billing.lineId);
   if (charge.benefits && !benefitLine) invoiceConflict("原费用缺少对应优惠行，不能推定折后税基");
   // 原优惠按含税折后金额反算；未抵扣行仍保留原计价口径，不因当前券配置改变。

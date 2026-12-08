@@ -185,6 +185,8 @@ export class MultimodalController {
   decideParty(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.decideParty.params.parse(params); return this.service.directory.decideParty(who, p.enterpriseId, p.partyId, body); }); }
   @Post(HTTP.linkCarrier.path) @HttpCode(200)
   linkCarrier(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.linkCarrier.params.parse(params); return this.service.directory.linkCarrier(who, p.enterpriseId, p.partyId, body); }); }
+  @Post(HTTP.linkCustomer.path) @HttpCode(200)
+  linkCustomer(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.linkCustomer.params.parse(params); return this.service.directory.linkCustomer(who, p.enterpriseId, p.partyId, body); }); }
   @Get(HTTP.qualifications.path) @Header("Cache-Control", "no-store")
   qualifications(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.service.directory.qualifications(who,
     HTTP.qualifications.params.parse(params).enterpriseId, HTTP.qualifications.query.parse(query).partyId ?? null)); }

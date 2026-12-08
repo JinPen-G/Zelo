@@ -12,7 +12,7 @@ import { calculateBillingLine, validatePricingRule, validateTaxProfile } from ".
 import { totalAmounts } from "./decimal";
 import { assertScheduledRuleRetirement, pricingEffectiveUntil } from "./retirement";
 import type { BillingAccess, BillingEnterpriseReader, BillingExecution, BillingStore, BillingStoredReceipt } from "./ports";
-import { BillingReceiptSchema, decodeBillingResult, type BillingReceipt } from "./receipts";
+import { assertBillingSnapshotScope, BillingReceiptSchema, decodeBillingResult, type BillingReceipt } from "./receipts";
 
 type Context = { store: BillingStore; access: BillingAccess; enterprise: Enterprise };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
@@ -224,6 +224,33 @@ export class MultimodalBillingService {
       if (parsed.decision === "retire" && parsed.retireAt !== undefined) assertScheduledRuleRetirement(previous, parsed.retireAt, value.updatedAt);
       await context.store.billing.saveRule(value, parsed.expectedRevision, previous.state); return { kind: "rule", action: parsed.decision, value, evidence: parsed.evidence };
     });
+  }
+  /** 外部约定金额只借本企业发布快照核收费项与税务；不执行定价，也不产生sales试算。 */
+  async publishedSalesMappingIn(store: BillingStore, access: BillingAccess, enterpriseId: string, ruleId: string): Promise<PricingSnapshot> {
+    Id.parse(enterpriseId); Id.parse(ruleId);
+    const context = await this.context(store, access, enterpriseId);
+    await this.authorize(context, "billing:read");
+    const rule = await this.rule(context, ruleId), now = this.clock();
+    if (context.enterprise.state !== "active" || rule.state !== "published" || !rule.snapshot
+      || rule.direction !== "sales" || !activeAt(rule, now)
+      || rule.tenantId !== access.tenantId || rule.enterpriseId !== enterpriseId || rule.id !== ruleId) return conflict("本企业销售收费映射尚未配置为当前可用发布版本");
+    const charge = await this.charge(context, rule.chargeDefinitionId), tax = await this.tax(context, rule.taxProfileId);
+    if (charge.state !== "active" || tax.state !== "published" || !activeAt(tax, now) || tax.sellerPartyId !== null
+      || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterpriseId || charge.id !== rule.chargeDefinitionId
+      || tax.tenantId !== access.tenantId || tax.enterpriseId !== enterpriseId || tax.id !== rule.taxProfileId)
+      return conflict("本企业收费项或销售税务配置尚未可用");
+    const snapshot = rule.snapshot;
+    assertBillingSnapshotScope(snapshot, access.tenantId, enterpriseId);
+    const seller = await this.seller(context, null, snapshot.charge.serviceScope, true, now);
+    if (snapshot.ruleId !== ruleId || snapshot.ruleVersion !== rule.version
+      || snapshot.rule.chargeDefinitionId !== charge.id || snapshot.rule.taxProfileId !== tax.id
+      || seller.kind !== "enterprise" || seller.id !== enterpriseId || seller.legalName !== snapshot.seller.legalName
+      || seller.registrationCode !== snapshot.seller.registrationCode || snapshot.rule.direction !== "sales"
+      || snapshot.tax.version !== tax.version || snapshot.tax.taxCategory !== tax.taxCategory
+      || snapshot.tax.treatment !== tax.treatment || snapshot.tax.rate !== tax.rate || snapshot.tax.rounding !== tax.rounding)
+      return conflict("本企业销售主体或税务版本与原发布映射不一致");
+    await this.authorize(await this.context(store, access, enterpriseId), "billing:read");
+    return snapshot;
   }
   calculate(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     return this.execution.run({ principal, permission: "billing:calculate", purpose: "business" },

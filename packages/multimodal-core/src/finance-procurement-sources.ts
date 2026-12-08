@@ -131,3 +131,6 @@ export async function procurementFeeIn(context: Context, plans: MultimodalTransp
     amountEvidence: value.responseEvidence, occurredAt: value.externalResponse?.signedAt ?? value.respondedAt,
     dueAt: due[0].dueAt, evidence: value.responseEvidence, contractEffective: true, project: financialProjectSnapshot(order) };
 }
+
+/** 供应商核准依据复用同一委托授权和首次接受历史，避免另建不同的采购权威。 */
+export { assertCommission as assertProcurementCommissionIn, originalAcceptance as originalProcurementAcceptanceIn };

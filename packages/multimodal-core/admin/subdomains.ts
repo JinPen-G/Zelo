@@ -1,4 +1,5 @@
 /** 子域页面只静态聚合公开浏览器贡献；不加载服务端模块或建立第二套Shell与会话。 */
+import { procurementReceivablePages } from "./settlements/procurement-receivables";
 import type { ComponentType } from "react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import type { CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -20,6 +21,7 @@ import { costReversalPages } from "./settlements/cost-reversals";
 import { refundFollowupPages } from "./settlements/refund-followups";
 
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [
+  { id: "finance-procurement-receivables", createPages: procurementReceivablePages },
   { id: "finance-direct-cost-basis", createPages: directCostBasisPages, enterpriseActions: (enterpriseId: string) => [newDirectCostBasisAction(enterpriseId)] },
   { id: "finance-refund-followups", createPages: refundFollowupPages },
   { id: "finance-cost-reversals", createPages: costReversalPages }, { id: "project-quality", createPages: projectQualityPages }, { id: "finance-invoice-request-splits", createPages: invoiceRequestSplitPages }, { id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },

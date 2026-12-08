@@ -1,4 +1,7 @@
 /** 主体申请、审核与分步开通。复用宿主事务及当前身份；业务、原收据、平台审计一起提交。 */
+import { StoredProcurementReceivableReceipt as ProcurementReceivableStoredSchema, type StoredProcurementReceivableReceipt } from "./settlements/procurement-receivables/contracts";
+import type { ProcurementReceivableRepository } from "./settlements/procurement-receivables/ports";
+import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
 import { createMultimodalAttachmentParticipants } from "./attachments/participants";
 import type { MultimodalAttachmentApplication } from "./attachments/application";
@@ -194,7 +197,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt;
+export function isProcurementReceivableOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProcurementReceivableReceipt {
+  return ProcurementReceivableStoredSchema.safeParse(receipt).success;
+}
 export function isRefundFollowupOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRefundFollowupReceipt {
   return RefundFollowupStoredSchema.safeParse(receipt).success;
 }
@@ -266,6 +272,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   settlements: SettlementRepository;
   claimAccounting: ClaimAccountingRepository;
   directCostBasis: DirectCostBasisRepository;
+  procurementReceivables: ProcurementReceivableRepository;
   refundFollowups: RefundFollowupRepository;
   refundApplications: RefundApplicationRepository;
   prepaidBalances: PrepaidRepository;
@@ -353,6 +360,7 @@ export class MultimodalService {
   readonly statementDisputes: MultimodalSubdomainServices["statementDisputes"];
   readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
   readonly directCostBasis: MultimodalSubdomainServices["directCostBasis"];
+  readonly procurementReceivable: MultimodalSubdomainServices["procurementReceivable"];
   readonly refundFollowups: MultimodalSubdomainServices["refundFollowups"];
   readonly pickupHandovers: PickupHandoverModuleServices["pickupHandovers"];
   readonly costReversals: MultimodalSubdomainServices["costReversals"];
@@ -437,6 +445,7 @@ export class MultimodalService {
     const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
       invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing,
+      procurementAcceptanceIn: (context, reference) => createProcurementAcceptanceReader(this.transportPlans)(context, reference),
       invoiceSplitQuotaSources: { disputeExposureIn: (context, chargeId, excludingRequestId, excludingBookId) =>
         subdomains.statementDisputeParticipants.invoiceExposureIn(context, chargeId, excludingRequestId, excludingBookId) },
       invoiceSplitAfterIn: (context, receipt) => {
@@ -449,6 +458,7 @@ export class MultimodalService {
     this.statementDisputes = subdomains.statementDisputes;
     this.claimAccounting = subdomains.claimAccounting;
     this.directCostBasis = subdomains.directCostBasis;
+    this.procurementReceivable = subdomains.procurementReceivable;
     this.refundFollowups = subdomains.refundFollowups;
     this.costReversals = subdomains.costReversals;
     financeSources.settlements.directCost = subdomains.directCostSource;
@@ -466,6 +476,13 @@ export class MultimodalService {
     const originalFee = financeSources.settlements.fee;
     financeSources.settlements.fee = async (store, access, enterpriseId, source) => {
       if (source.kind === "claim") return claimParticipants.fee(store, access, enterpriseId, source);
+      if (source.kind === "commission") {
+        const context = financeContext(store, access), commission = await context.store.transportPlans.get("commission", source.id);
+        if (commission?.tenantId === access.tenantId && commission.enterpriseId !== enterpriseId && commission.supplierEnterpriseId === enterpriseId) {
+          if (!subdomains.procurementReceivableFeeIn) throw new MultimodalError("state_conflict", "原供应商应收核准来源尚未装配");
+          return subdomains.procurementReceivableFeeIn(store, access, enterpriseId, source);
+        }
+      }
       if (!originalFee) throw new MultimodalError("state_conflict", "原运输费用来源尚未装配");
       return originalFee(store, access, enterpriseId, source);
     };
@@ -669,6 +686,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isProcurementReceivableOperationReceipt(previous)) return { status: "recorded", receipt: await this.procurementReceivable.receiptIn(principal, store, access, previous) } as const;
       if (isRefundFollowupOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundFollowups.receiptIn(principal, store, access, previous) } as const;
       if (isDirectCostBasisOperationReceipt(previous)) return { status: "recorded", receipt: await this.directCostBasis.receiptIn(principal, store, access, previous) } as const;
       if (isInvoiceRequestSplitOperationReceipt(previous)) return { status: "recorded", receipt: await this.invoiceRequestSplits.receiptIn(principal, store, access, previous) } as const;

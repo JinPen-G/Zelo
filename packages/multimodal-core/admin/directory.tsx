@@ -54,6 +54,9 @@ function PartyDetailPage() {
     { id: "accounts", kind: "navigate" as const, label: "收付账户", permissions: permit("accounts:read"), to: destination("accounts", subject) },
     ...(value.kind === "customer" ? [{ id: "members", kind: "navigate" as const, label: "客户成员", permissions: permit("customer-members:read"), to: destination("customer-members", subject) }]
       : !value.linkedEnterpriseId ? [{ id: "link", kind: "navigate" as const, label: "关联入驻企业", permissions: permit("parties:manage"), to: destination("carrier-link", { ...subject, recordId: partyId }) }] : [])]);
+  if (value?.kind === "customer" && value.entityKind === "organization" && value.registrationCode && !value.linkedEnterpriseId)
+    actions.push({ id: "link-customer", kind: "navigate", label: "核验关联采购企业", permissions: permit("parties:manage"),
+      to: destination("customer-link", { ...subject, recordId: partyId }) });
   return <RecordDetailLayout title={value?.legalName ?? "主体资料"} onBack={() => navigate("directory")}
     header={<CorePage title={value?.legalName ?? "主体资料"} actions={actions}>{null}</CorePage>} status={value && <DirectoryStatus state={value.state} />}
     facts={value ? [{ key: "code", label: "信用代码", value: value.registrationCode ?? "自然人客户" }, { key: "contact", label: "联系人", value: value.contactName }, { key: "phone", label: "联系电话", value: value.contactPhone }] : undefined}>
