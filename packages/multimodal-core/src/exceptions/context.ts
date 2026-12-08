@@ -186,6 +186,17 @@ export class ExceptionsWorkflow {
         || saved.projectId !== order.projectScope?.projectId)
         exceptionDenied("原操作缺少相符的历史业务版本");
       if (["claim", "emergency"].includes(reference.kind) && (!receipt.incidentId || !("incidentId" in saved) || saved.incidentId !== receipt.incidentId)) exceptionDenied("原办理收据与异常来源不符");
+      if ("resultWaybillRevision" in saved && saved.resultWaybillRevision !== undefined) {
+        if (reference.kind !== "delivery" || !["confirm_delivery", "verify_delivery_proxy"].includes(receipt.action)
+          || saved.state !== "confirmed" || !saved.signature || saved.resultWaybillRevision <= saved.waybillRevision)
+          exceptionDenied("原签收结果缺少准确确认动作与运单版本");
+        const bill = await context.store.waybills.version("waybill", saved.waybillId, saved.resultWaybillRevision);
+        if (!bill || bill.reverseExecution || bill.tenantId !== order.tenantId || bill.orderId !== order.id || bill.enterpriseId !== order.enterpriseId
+          || bill.revision !== saved.resultWaybillRevision || bill.operatorEnterpriseId !== saved.operatorEnterpriseId || bill.planId !== saved.planId
+          || JSON.stringify(bill.projectExecution) !== JSON.stringify(saved.projectExecution) || !["arrived", "completed"].includes(bill.state)
+          || bill.updatedBy !== saved.updatedBy || Date.parse(bill.updatedAt) !== Date.parse(saved.updatedAt))
+          exceptionDenied("原签收收据缺少同次准确运单结果历史");
+      }
       if ("resultWaybill" in saved && saved.resultWaybill) {
         if (reference.kind !== "disposition" || !["execute_disposition", "confirm_reverse_return"].includes(receipt.action) || saved.kind !== "confirmed_return" || saved.state !== "executed"
           || !saved.reverseWaybillId || saved.resultWaybill.id !== saved.reverseWaybillId) exceptionDenied("原退回运单结果不属于本次实际处置");

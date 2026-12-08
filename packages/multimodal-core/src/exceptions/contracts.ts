@@ -58,6 +58,7 @@ export const DeliverySchema = z.object({ ...stamp, state: z.enum(["offered", "pr
   lines: z.array(DeliveryOfferedLine).min(1).max(100), holdIds: z.array(Id).max(100),
   actual: z.array(DeliveryActualLine).max(100), signature: DeliverySignature.nullable(), proxy: DeliveryProxySchema.nullable().optional(),
   movementId: Id.nullable(), deliveredPositionIds: z.array(Id).max(100), incidentIds: z.array(Id).max(300),
+  resultWaybillRevision: Revision.optional(),
   cancelledAt: At.nullable(), cancelEvidence: Evidence.nullable() }).strict();
 export type Delivery = z.infer<typeof DeliverySchema>;
 export const OfferDelivery = z.object({ operationId: Id, waybillId: Id, expectedWaybillRevision: Revision,
