@@ -16,7 +16,7 @@
 
 分票消息详情从已核原收据提供本人客户定位，货主可沿原Client入口查看父子申请，后台沿同一消息来源进入已登记的分票页。定位只在详情读取时投影，列表、个人消息状态及历史事实保持原语义；企业、父申请版本和当前票族读权仍须一致，不从用户ID或缓存猜客户，也不把导航当作新的审批或开具权限。
 
-[标准Webhook读取](src/subdomains/carrier-webhook-reads-http.ts)提供普通办理人的原投递结果和固定合同历史入口，复用[原成组读取器](src/integrations/carrier-logistics/webhook-read-participants.ts)、同一连接器／Native、公共服务租约、当前企业批准范围及原计划／消息权威。根服务每次只保留本次原execution的仓储、主体和权限，缺租约或原来源明确拒绝；内部源收据不通过HTTP释放。原服务`commission.issued/v1`继续接受原四引用，`kind: "history"`读取不超过31日、1000来源的固定窗口。历史完整性与委托完成分开，读取不重投或办理业务。普通页面注册、真实SQL／HTTP及宿主核验继续按模块收口。
+[标准Webhook读取](src/subdomains/carrier-webhook-reads-http.ts)提供普通办理人的原投递结果和固定合同历史入口，复用[原成组读取器](src/integrations/carrier-logistics/webhook-read-participants.ts)、同一连接器／Native、公共服务租约、当前企业批准范围及原计划／消息权威。根服务每次只保留本次原execution的仓储、主体和权限，缺租约或原来源明确拒绝；内部源收据不通过HTTP释放。原服务`commission.issued/v1`继续接受原四引用，`kind: "history"`读取不超过31日、1000来源的固定窗口。[普通页面](admin/integrations/carriers/logistics/README.md)从当前企业连接页进入，使用公共Webhook配置的准确原连接号；与运输业务连接号分别定位。历史完整性与委托完成分开，读取不重投或办理业务。真实SQL／HTTP及宿主核验继续按模块收口。
 
 [纯事件声明](src/communications/event-declarations.ts)及[静态订阅](src/integrations/carrier-webhooks/subscription.ts)为浏览器和服务提供同一名称、字段与版本；原签发、指纹及身份核验仍在服务实现中。历史[请求和结果](src/integrations/carrier-logistics/webhook-read-contracts.ts)沿该纯源消费，原事件目录和签发函数保持同源，避免浏览器加载服务验证或Node实现。
 

@@ -30,6 +30,7 @@ function Connections({ enterpriseId }: { enterpriseId: string }) {
   const key = [...queryKey, "carrier-connections", enterpriseId, state, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) => CarrierConnectionPage.parse(await request(connectionPath(enterpriseId), { signal, params: { state, offset, limit } })) });
   return <CorePage title="企业承运商连接" actions={[
     { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("carrier-integrations") },
+    { id: "standard-webhook", kind: "navigate", label: "标准Webhook核对", slot: "navigation", permissions: permit("carrier-integrations:read"), to: destination("carrier-standard-webhook-entry", { enterpriseId }) },
     { id: "new", kind: "navigate", label: "新建连接草稿", emphasis: "primary", permissions: permit("carrier-integrations:manage"), to: destination("carrier-edit", { enterpriseId, connectionId: "new" }) }
   ]} summary="启用前核当前服务身份、企业关系、静态目标和各业务能力。停用保留原操作及历史引用。">
     <CoreList<CarrierConnection> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} controls={<ListFilterBar><ListFilterItem label="状态"><Select aria-label="连接状态" value={state} allowClear options={options({ draft: states.draft, active: states.active, disabled: states.disabled })} onChange={next => { setState(next); setOffset(0); }} /></ListFilterItem></ListFilterBar>} columns={[

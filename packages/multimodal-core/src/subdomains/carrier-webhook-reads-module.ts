@@ -10,12 +10,15 @@ const rootFiles = ["carrier-webhook-reads-services", "carrier-webhook-reads-http
   "carrier-webhook-reads-openapi", "carrier-webhook-reads-module"];
 const readFiles = ["webhook-read-contracts", "webhook-read-participants", "webhook-history", "webhook-history-operator",
   "webhook-source-receipt", "webhook-source-receipt-operator"];
+const adminFiles = ["webhook-entry.tsx", "webhook-page.tsx", "webhook-result.tsx", "webhook-presentation.ts",
+  "webhook-history-view.tsx", "webhook-history-presentation.ts"];
 export const carrierWebhookReadsModule = {
   id: "carrier-webhook-reads", createServices: (context: Context): Context => context,
   http: CARRIER_WEBHOOK_READ_HTTP, serviceHttp: {}, permissions: [], openApiSchema: carrierWebhookReadOpenApiSchema,
   controllers: [CarrierWebhookReadsController], providers: [], adminEntry: "admin/integrations/carriers/logistics/index.tsx",
   assets: [
     ...rootFiles.flatMap(file => [`src/subdomains/${file}.ts`, `dist/subdomains/${file}.js`, `dist/subdomains/${file}.d.ts`]),
-    ...readFiles.flatMap(file => [`src/integrations/carrier-logistics/${file}.ts`, `dist/integrations/carrier-logistics/${file}.js`, `dist/integrations/carrier-logistics/${file}.d.ts`])
+    ...readFiles.flatMap(file => [`src/integrations/carrier-logistics/${file}.ts`, `dist/integrations/carrier-logistics/${file}.js`, `dist/integrations/carrier-logistics/${file}.d.ts`]),
+    ...adminFiles.map(file => `admin/integrations/carriers/logistics/${file}`)
   ]
 } as const satisfies SubdomainModuleContribution<Context, Context, typeof CARRIER_WEBHOOK_READ_HTTP>;

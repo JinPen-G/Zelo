@@ -1,11 +1,13 @@
 # 承运运输查询与原号核对页面
 
-[index.tsx](index.tsx) 导出 `carrierLogisticsPages()`、`CarrierLogisticsPanel` 和 `CarrierLogisticsReviewPanel`。中心将页面贡献并入原 `carrierPages`，由原父页面 `carriers` 管理导航与权限。
+[index.tsx](index.tsx) 导出 `carrierLogisticsPages()`、`CarrierLogisticsPanel` 和 `CarrierLogisticsReviewPanel`。中心将页面贡献并入原 `carrierPages`，由原父页面 `carrier-integrations` 管理导航与权限。
 
 | 页面 | 路径与入口 |
 | --- | --- |
 | `carrier-logistics` | `/carrier-integrations/enterprises/:enterpriseId/:connectionId/logistics`，实现见 [query.tsx](query.tsx) |
 | `carrier-logistics-review` | `/carrier-integrations/enterprises/:enterpriseId/:connectionId/logistics/review`，实现见 [review.tsx](review.tsx) |
+| `carrier-standard-webhook-entry` | `/carrier-integrations/enterprises/:enterpriseId/standard-webhooks`，从企业连接页进入，使用公共Webhook配置中的准确连接号；实现见 [webhook-entry.tsx](webhook-entry.tsx) |
+| `carrier-standard-webhook` | `/carrier-integrations/enterprises/:enterpriseId/standard-webhooks/:connectionId`，实现见 [webhook-page.tsx](webhook-page.tsx) |
 
 两个面板都接收 `{ enterpriseId, connectionId, anchor? }`，`anchor` 为原合同或真实委托的 `{ kind, id, revision }`。中心可在原连接详情注册导航动作，或由原业务页提供准确引用进入。HTTP 与领域装配见[服务端说明](../../../../src/integrations/carrier-logistics/README.md)。
 
@@ -25,4 +27,6 @@
 
 同一公共面板以 `mode: commands` 呈现原命令及结果，使用 `outbound-commands`／`outbound-command-original`。按原命令操作号恢复，不要求伪造出站事件号。已登记但无结果的原命令仍显示原号及实际作业状态，技术与业务结果保持缺失；界面明确已保存不代表已发送。当前合同／委托、历史服务身份和每个原结果对象继续由服务端核权。
 
-本目录为五个实现文件及本说明。类型检查与短冒烟入口见[服务端说明](../../../../src/integrations/carrier-logistics/README.md#文件与验证入口)，实际页面和宿主验收随中心装配核收。
+标准Webhook页沿[原请求与结果合同](../../../../src/integrations/carrier-logistics/webhook-read-contracts.ts)读取原投递或固定历史窗口。其连接号来自公共Webhook配置，和运输业务的 `carrier-connections` 号分别使用；企业号来自当前登记页面。完整请求和会话共同隔离查询键，编辑、切换、刷新、失败或占位时隐藏旧事实；重读只使用原号、原截止和原游标，不发送或办理委托。[原结果视图](webhook-result.tsx)和[历史视图](webhook-history-view.tsx)分别呈现传输、接收方处理与平台业务状态，窗口完整不代表委托完成。缺已批准企业范围、当前成员或原合同／委托读权时由原服务拒绝。
+
+类型检查与短冒烟入口见[服务端说明](../../../../src/integrations/carrier-logistics/README.md#文件与验证入口)，实际页面和宿主验收随中心装配核收。
