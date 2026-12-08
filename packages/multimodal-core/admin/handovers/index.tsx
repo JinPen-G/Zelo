@@ -6,14 +6,14 @@ import { Alert, Button, CoreList, CorePage, DataTableText, useCoreRequest } from
 import { Input, ListFilterBar, ListFilterItem, Select, Tabs } from "@rental-os/platform-admin/ui";
 import { EnterprisePage, type Enterprise } from "@rental-os/multimodal-core/contracts";
 import { Id } from "../../src/enterprise-contracts";
-import { HandoverSchema, QualitySchema, HandoversPage, HandoversQuery, type HandoverRecord, type HandoverRecordKind } from "../../src/handovers/contracts";
+import { HandoverSchema, PickupHandoverSchema, QualitySchema, HandoversPage, HandoversQuery, type HandoverRecord, type HandoverRecordKind } from "../../src/handovers/contracts";
 import { StationSchema, StationStaySchema, StationTaskSchema } from "../../src/handovers/station-contracts";
 import { HandoverDetailPage } from "./detail";
 import { HandoverEditorPage } from "./editor";
 import { at, destination, kinds, permit, recordTitle, states, useHandoverNavigation } from "./shared";
 import { executionLabel } from "./project-selection";
 
-const kindStates = { handover: HandoverSchema.shape.state.options, quality: QualitySchema.shape.state.options, station: StationSchema.shape.state.options,
+const kindStates = { pickup_handover: PickupHandoverSchema.shape.state.options, handover: HandoverSchema.shape.state.options, quality: QualitySchema.shape.state.options, station: StationSchema.shape.state.options,
   stay: StationStaySchema.shape.state.options, task: StationTaskSchema.shape.state.options };
 type Filters = { orderId: string; waybillId: string; stationId: string };
 const emptyFilters: Filters = { orderId: "", waybillId: "", stationId: "" };
@@ -70,7 +70,7 @@ function EnterpriseHandovers({ enterpriseId }: { enterpriseId: string }) {
           const transfer = "projectTransfer" in record.value ? record.value.projectTransfer : undefined;
           return transfer ? <DataTableText primary={transfer.receiver.projectId} secondary={`合同 ${transfer.receiver.orderId} · 计划版本 ${transfer.receiver.planVersion} · ${executionLabel(transfer.receiver)}`} /> : "无项目交接关联";
         } },
-        { title: "当前企业关系", key: "role", render: (_, record) => [record.value.enterpriseId === enterpriseId ? "原合同企业" : "", record.value.operatorEnterpriseId === enterpriseId ? record.kind === "handover" ? "交出方" : "原办理方" : "", record.kind === "handover" && record.value.receiverEnterpriseId === enterpriseId ? "接收方" : ""].filter(Boolean).join("、") },
+        { title: "当前企业关系", key: "role", render: (_, record) => [record.value.enterpriseId === enterpriseId ? "原合同企业" : "", record.value.operatorEnterpriseId === enterpriseId ? record.kind === "handover" ? "交出方" : "原办理方" : "", (record.kind === "handover" || record.kind === "pickup_handover") && record.value.receiverEnterpriseId === enterpriseId ? "接收方" : ""].filter(Boolean).join("、") },
         { title: "更新", key: "revision", render: (_, record) => <DataTableText primary={`版本 ${record.value.revision}`} secondary={at(record.value.updatedAt)} /> },
         { title: "操作", key: "actions", render: (_, record) => <Button disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>查看办理</Button> }
       ]} />

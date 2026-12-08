@@ -3,6 +3,7 @@ import type { CargoHold, CargoMovement, CargoPosition, CargoReservation } from "
 import type { ProjectHold, ProjectMovement, ProjectPosition, ProjectReservation } from "./project-contracts";
 import type { WaybillsRepository } from "../waybills/ports";
 import { HandoverSchema } from "../handovers/contracts";
+import { assertPickupHandoverMovementIn, assertPickupHandoverReversalMovementIn } from "../handovers/pickup-history";
 import type { HandoversRepository } from "../handovers/ports";
 import type { PlansContext, PlansStore } from "./ports";
 import type { ReverseTransportPlans } from "./reverse-plans";
@@ -211,30 +212,45 @@ export class ReverseCargoLedger {
           if (!repository || movement.source.kind !== "handover") planConflict("逆向后继交接缺少原双签仓储参加者");
           const saved = await repository.version("handover", movement.source.id, movement.source.revision), original = await repository.operation(movement.operationId),
             handover = saved ? HandoverSchema.parse(saved) : undefined, transfer = handover?.reverseTransfer, reversed = movement.reversedMovementId !== null;
-          if (!handover || !transfer || handover.projectTransfer || handover.tenantId !== scope.order.tenantId || handover.orderId !== scope.order.id
-            || !history.has(transfer.source.planId) || !history.has(transfer.receiver.planId)
-            || transfer.source.planVersion !== history.get(transfer.source.planId)!.version || transfer.receiver.planVersion !== history.get(transfer.receiver.planId)!.version
-            || transfer.source.pickupId !== scope.reference.pickupId || transfer.receiver.pickupId !== scope.reference.pickupId
-            || transfer.source.sourceHash !== scope.reference.sourceHash || transfer.receiver.sourceHash !== scope.reference.sourceHash
-            || transfer.source.orderId !== scope.order.id || transfer.receiver.orderId !== scope.order.id
-            || transfer.sourceEnterpriseId !== handover.operatorEnterpriseId || transfer.receiverEnterpriseId !== handover.receiverEnterpriseId
-            || (transfer.receiver.commission?.id ?? null) !== handover.receiverCommissionId
-            || reverseMovementEnterprise(movement) !== transfer.sourceEnterpriseId
-            || !history.get(transfer.receiver.planId)!.flows.some(flow => flow.id === transfer.receiver.flowId && flow.sources.some(source => source.flowId === transfer.source.flowId))
-            || [...sources].some(flowId => flowId !== transfer.source.flowId) || handover.state !== (reversed ? "reversed" : "confirmed")
-            || (reversed ? handover.reversedMovementId : handover.movementId) !== movement.id
-            || original.status !== "recorded" || original.receipt.action !== (reversed ? "reverse_handover" : "confirm_handover")
-            || original.receipt.tenantId !== scope.order.tenantId || original.receipt.orderId !== scope.order.id || original.receipt.enterpriseId !== handover.receiverEnterpriseId
-            || original.receipt.actorId !== handover.updatedBy || !original.receipt.records.some(value => value.kind === "handover" && value.id === handover.id
-              && value.revision === movement.source.revision && value.state === handover.state)
-            || !reversed && (Date.parse(handover.receivedAt!) !== Date.parse(movement.occurredAt) || movement.to.length !== handover.destinationPositionIds.length
-              || movement.to.some(line => !handover.destinationPositionIds.includes(line.positionId)))) planConflict("逆向后继缺少同次原双签、准确上下段分配或唯一交接收据");
-          const source = await this.readIn(context, transfer.sourceEnterpriseId, transfer.source), receiver = await this.readIn(context, transfer.receiverEnterpriseId, transfer.receiver);
-          await this.assertTransferIn(context, source, receiver, handover.waybillId, handover.lines);
-          await this.assertDestinationsIn(context, scope, facts, movement.to, { enterpriseId: reversed ? transfer.sourceEnterpriseId : transfer.receiverEnterpriseId,
-            sourceFlowId: transfer.source.flowId, receivingFlowId: reversed ? null : transfer.receiver.flowId,
-            receivingCommissionId: (reversed ? source.commission?.id : receiver.commission?.id) ?? null }, !reversed);
-          receiverFlowId = reversed ? null : transfer.receiver.flowId;
+          if (!saved) {
+            const pickup = reversed ? await assertPickupHandoverReversalMovementIn(context, movement, facts.movements.find(row => row.id === movement.reversedMovementId))
+              : await assertPickupHandoverMovementIn(context, movement), reference = pickup.receiverExecution, plan = history.get(reference.planId);
+            if (!plan || reference.planVersion !== plan.version || reference.pickupId !== scope.reference.pickupId || reference.sourceHash !== scope.reference.sourceHash
+              || pickup.orderId !== scope.order.id || pickup.operatorEnterpriseId !== scope.order.enterpriseId || reverseMovementEnterprise(movement) !== pickup.operatorEnterpriseId
+              || [...sources].some(flowId => flowId !== null) || (reversed ? receiverFlowId !== reference.flowId : receiverFlowId !== null)
+              || !plan.flows.some(flow => flow.id === reference.flowId && !flow.sources.length) || plan.continuation?.roots.some(root => root.flowId === reference.flowId)
+              || pickup.node.id !== plan.source.pickupNode.id || pickup.node.version !== plan.source.pickupNode.version)
+              planConflict("节点交接不是本次原接回首段的逐来源保管");
+            const receiver = await this.readIn(context, pickup.receiverEnterpriseId, reference);
+            await this.assertDestinationsIn(context, scope, facts, movement.to, { enterpriseId: reversed ? pickup.operatorEnterpriseId : pickup.receiverEnterpriseId,
+              sourceFlowId: null, receivingFlowId: reversed ? null : reference.flowId, receivingCommissionId: reversed ? null : receiver.commission!.id }, !reversed);
+            receiverFlowId = reversed ? null : reference.flowId;
+          } else {
+            if (!handover || !transfer || handover.projectTransfer || handover.tenantId !== scope.order.tenantId || handover.orderId !== scope.order.id
+              || !history.has(transfer.source.planId) || !history.has(transfer.receiver.planId)
+              || transfer.source.planVersion !== history.get(transfer.source.planId)!.version || transfer.receiver.planVersion !== history.get(transfer.receiver.planId)!.version
+              || transfer.source.pickupId !== scope.reference.pickupId || transfer.receiver.pickupId !== scope.reference.pickupId
+              || transfer.source.sourceHash !== scope.reference.sourceHash || transfer.receiver.sourceHash !== scope.reference.sourceHash
+              || transfer.source.orderId !== scope.order.id || transfer.receiver.orderId !== scope.order.id
+              || transfer.sourceEnterpriseId !== handover.operatorEnterpriseId || transfer.receiverEnterpriseId !== handover.receiverEnterpriseId
+              || (transfer.receiver.commission?.id ?? null) !== handover.receiverCommissionId
+              || reverseMovementEnterprise(movement) !== transfer.sourceEnterpriseId
+              || !history.get(transfer.receiver.planId)!.flows.some(flow => flow.id === transfer.receiver.flowId && flow.sources.some(source => source.flowId === transfer.source.flowId))
+              || [...sources].some(flowId => flowId !== transfer.source.flowId) || handover.state !== (reversed ? "reversed" : "confirmed")
+              || (reversed ? handover.reversedMovementId : handover.movementId) !== movement.id
+              || original.status !== "recorded" || original.receipt.action !== (reversed ? "reverse_handover" : "confirm_handover")
+              || original.receipt.tenantId !== scope.order.tenantId || original.receipt.orderId !== scope.order.id || original.receipt.enterpriseId !== handover.receiverEnterpriseId
+              || original.receipt.actorId !== handover.updatedBy || !original.receipt.records.some(value => value.kind === "handover" && value.id === handover.id
+                && value.revision === movement.source.revision && value.state === handover.state)
+              || !reversed && (Date.parse(handover.receivedAt!) !== Date.parse(movement.occurredAt) || movement.to.length !== handover.destinationPositionIds.length
+                || movement.to.some(line => !handover.destinationPositionIds.includes(line.positionId)))) planConflict("逆向后继缺少同次原双签、准确上下段分配或唯一交接收据");
+            const source = await this.readIn(context, transfer.sourceEnterpriseId, transfer.source), receiver = await this.readIn(context, transfer.receiverEnterpriseId, transfer.receiver);
+            await this.assertTransferIn(context, source, receiver, handover.waybillId, handover.lines);
+            await this.assertDestinationsIn(context, scope, facts, movement.to, { enterpriseId: reversed ? transfer.sourceEnterpriseId : transfer.receiverEnterpriseId,
+              sourceFlowId: transfer.source.flowId, receivingFlowId: reversed ? null : transfer.receiver.flowId,
+              receivingCommissionId: (reversed ? source.commission?.id : receiver.commission?.id) ?? null }, !reversed);
+            receiverFlowId = reversed ? null : transfer.receiver.flowId;
+          }
         } else if (movement.movementType === "return") {
           const repository = context.store.exceptions, saved = repository && movement.source.kind === "exception"
             ? await repository.version("disposition", movement.source.id, movement.source.revision) : null,

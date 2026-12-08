@@ -56,12 +56,34 @@ export type Quality = z.infer<typeof QualitySchema>;
 export const SaveQuality = QualitySchema.pick({ orderId: true, positionId: true, quantity: true, mode: true, standard: true, observations: true,
   performedAt: true, performedBy: true, evidence: true, previousQualityId: true, sourceHoldId: true }).extend({ operationId: Id, id: Id.optional(), expectedRevision: expected,
   expectedPositionRevision: TransportRevision }).strict();
-export const HandoverRecordKind = z.enum(["handover", "quality", "station", "stay", "task"]);
+/** 接回地点直接交受托首段：使用原交接记录和数量账，不虚造到达运单或场站实收。 */
+export const PickupHandoverLine = HandoverLine.omit({ containerMarks: true, originWeighing: true }).strict();
+export const PickupHandoverAcceptedLine = HandoverAcceptedLine.omit({ receiptFileId: true }).strict();
+export const PickupHandoverCorrection = z.object({ requestedRevision: TransportRevision, requestedBy: PlatformId, requestedAt: At,
+  requestOperationId: Id, requestEvidence: TransportEvidence, decision: z.enum(["requested", "rejected", "withdrawn", "reversed"]),
+  decidedBy: PlatformId.nullable(), decidedAt: At.nullable(), decisionOperationId: Id.nullable(), decisionEvidence: TransportEvidence.nullable(),
+  movementId: Id.nullable() }).strict();
+export const PickupHandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "submitted", "confirmed", "rejected", "withdrawn", "correction_requested", "reversed"]),
+  receiverEnterpriseId: Id, receiverLegalName: title, receiverExecution: ReverseExecutionReference, node: TransportReference,
+  lines: z.array(PickupHandoverLine).min(1).max(100), occurredAt: At, evidence: TransportEvidence,
+  submittedBy: PlatformId.nullable(), submittedAt: At.nullable(), submissionOperationId: Id.nullable(),
+  decidedBy: PlatformId.nullable(), decidedAt: At.nullable(), decisionOperationId: Id.nullable(), decisionEvidence: TransportEvidence.nullable(), receivedAt: At.nullable(),
+  correction: PickupHandoverCorrection.optional(),
+  accepted: z.array(PickupHandoverAcceptedLine).max(100), holdIds: z.array(Id).max(100), movementId: Id.nullable(), destinationPositionIds: z.array(Id).max(100) }).strict();
+export type PickupHandover = z.infer<typeof PickupHandoverSchema>;
+export const SavePickupHandover = PickupHandoverSchema.pick({ receiverExecution: true, lines: true, occurredAt: true, evidence: true })
+  .extend({ operationId: Id, id: Id.optional(), expectedRevision: expected }).strict();
+export const ConfirmPickupHandover = HandoverAction.extend({ receivedAt: At, lines: z.array(PickupHandoverAcceptedLine).min(1).max(100) }).strict();
+export const PickupHandoverPreparation = z.object({ orderId: Id, node: TransportReference, receiverEnterpriseId: Id, receiverLegalName: title,
+  receiverExecution: ReverseExecutionReference,
+  positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity, available: TransportQuantity }).strict()) }).strict();
+export const HandoverRecordKind = z.enum(["handover", "pickup_handover", "quality", "station", "stay", "task"]);
 export const HandoverRecordSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("handover"), value: HandoverSchema }).strict(), z.object({ kind: z.literal("quality"), value: QualitySchema }).strict(),
+  z.object({ kind: z.literal("pickup_handover"), value: PickupHandoverSchema }).strict(),
   z.object({ kind: z.literal("station"), value: StationSchema }).strict(), z.object({ kind: z.literal("stay"), value: StationStaySchema }).strict(), z.object({ kind: z.literal("task"), value: StationTaskSchema }).strict()]);
 export type HandoverRecord = z.infer<typeof HandoverRecordSchema>;
 export type HandoverRecordKind = z.infer<typeof HandoverRecordKind>;
-export interface HandoverRecordMap { handover: Handover; quality: Quality; station: Station; stay: StationStay; task: StationTask }
+export interface HandoverRecordMap { pickup_handover: PickupHandover; handover: Handover; quality: Quality; station: Station; stay: StationStay; task: StationTask }
 export type HandoverRecordOf<Kind extends HandoverRecordKind> = HandoverRecordMap[Kind];
 export const HandoversQuery = z.object({ kind: HandoverRecordKind, orderId: Id.optional(), waybillId: Id.optional(), stationId: Id.optional(), stayId: Id.optional(), state: title.optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
@@ -95,7 +117,7 @@ export const ReverseStationTaskPreparation = z.object({ stayId: Id, stayRevision
     quantity: TransportQuantity, available: TransportQuantity }).strict()) }).strict();
 export const HandoversPage = z.object({ rows: z.array(HandoverRecordSchema), total: z.number().int().min(0) }).strict();
 export const HandoversReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, orderId: Id.nullable(),
-  action: z.enum(["save_handover", "submit_handover", "confirm_handover", "reject_handover", "withdraw_handover", "request_handover_reversal", "reject_handover_reversal", "withdraw_handover_reversal", "reverse_handover", "save_quality", "record_quality",
+  action: z.enum(["request_pickup_handover_reversal", "reject_pickup_handover_reversal", "withdraw_pickup_handover_reversal", "reverse_pickup_handover", "save_pickup_handover", "submit_pickup_handover", "confirm_pickup_handover", "reject_pickup_handover", "withdraw_pickup_handover", "save_handover", "submit_handover", "confirm_handover", "reject_handover", "withdraw_handover", "request_handover_reversal", "reject_handover_reversal", "withdraw_handover_reversal", "reverse_handover", "save_quality", "record_quality",
     "save_station", "activate_station", "suspend_station", "save_station_stay", "reserve_station_stay", "release_station_stay", "save_station_task", "schedule_station_task",
     "accept_station_task", "start_station_task", "pause_station_task", "resume_station_task", "progress_station_task", "complete_station_task", "cancel_station_task"]),
   records: z.array(z.object({ kind: HandoverRecordKind, id: Id, revision: TransportRevision, state: title }).strict()).min(1).max(100) }).strict();

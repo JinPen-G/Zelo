@@ -44,7 +44,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
       || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
     : handover
     ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
-      || (value.record.kind === "handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
+      || (value.record.kind === "handover" || value.record.kind === "pickup_handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
     : container ? !value.enterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
       || (value.record.kind === "binding" ? !value.orderId : value.orderId !== null)
     : railwayBooking ? !value.enterpriseId || !value.actorEnterpriseId || !value.orderId || value.requesterUserId === null

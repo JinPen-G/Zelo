@@ -13,6 +13,7 @@ import type { ProjectExecutionStage } from "../transport-plans/project-execution
 import type { Waybill } from "../waybills/contracts";
 import { projectCargoBalances } from "../transport-plans/project-rules";
 import { cargoBalances } from "../transport-plans/rules";
+import { assertPickupHandoverReadIn } from "./pickup-context";
 
 export function handoverDenied(message: string): never { throw new MultimodalError("denied", message); }
 export class HandoversWorkflow {
@@ -157,8 +158,9 @@ export class HandoversWorkflow {
     }
     const order = await this.order(context, record.value.orderId);
     if (value.tenantId !== context.access.tenantId || value.enterpriseId !== order.enterpriseId || enterpriseId !== value.enterpriseId
-      && enterpriseId !== value.operatorEnterpriseId && !(record.kind === "handover" && enterpriseId === record.value.receiverEnterpriseId && record.value.submittedAt)) handoverDenied("交接对象不属于当前真实业务关系");
+      && enterpriseId !== value.operatorEnterpriseId && !((record.kind === "handover" || record.kind === "pickup_handover") && enterpriseId === record.value.receiverEnterpriseId && record.value.submittedAt)) handoverDenied("交接对象不属于当前真实业务关系");
     if (value.state === "draft" && enterpriseId !== value.operatorEnterpriseId) handoverDenied("未提交的交接或检验草稿只供原办理企业读取");
+    if (record.kind === "pickup_handover") await assertPickupHandoverReadIn(this, context, record.value);
     if (record.kind === "handover") {
       const task = await this.waybill(context, record.value.waybillId);
       if (task.waybill.orderId !== value.orderId || task.waybill.operatorEnterpriseId !== value.operatorEnterpriseId) handoverDenied("交接原运单关系不符");
@@ -211,7 +213,7 @@ export class HandoversWorkflow {
     const saved = await this.get(context, record.kind, record.value.id);
     if (saved.revision !== record.value.revision || saved.state !== record.value.state) planConflict("交接事件须沿本次已存准确版本");
     await this.dependencies.events!.appendIn(context, { tenantId: receipt.tenantId, enterpriseId: record.value.enterpriseId, actorEnterpriseId: receipt.enterpriseId,
-      operatorEnterpriseId: record.value.operatorEnterpriseId, receiverEnterpriseId: record.kind === "handover" ? record.value.receiverEnterpriseId : null,
+      operatorEnterpriseId: record.value.operatorEnterpriseId, receiverEnterpriseId: record.kind === "handover" || record.kind === "pickup_handover" ? record.value.receiverEnterpriseId : null,
       orderId: record.value.orderId, operationId: receipt.operationId, type, record: receipt.records[0], evidence, occurredAt: saved.updatedAt });
   }
 }

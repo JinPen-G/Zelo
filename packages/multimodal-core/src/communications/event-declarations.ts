@@ -2,6 +2,14 @@
 import { ExceptionCommunicationRecordKind, type CommunicationEvent, type MessageTopic } from "./contracts";
 import { isRailwayCommunicationEventType, railwayCommunicationEvents } from "./railway-events";
 export const communicationEvents: Record<CommunicationEvent["type"], { topic: MessageTopic; title: string; kind: CommunicationEvent["record"]["kind"] }> = {
+  pickup_handover_submitted: { topic: "handover", title: "接回节点交接待接收方实签", kind: "pickup_handover" },
+  pickup_handover_confirmed: { topic: "handover", title: "接回节点实收已确认，差异按原记录保留", kind: "pickup_handover" },
+  pickup_handover_rejected: { topic: "handover", title: "接收方已拒绝节点交接", kind: "pickup_handover" },
+  pickup_handover_withdrawn: { topic: "handover", title: "交出方已撤回节点交接", kind: "pickup_handover" },
+  pickup_handover_correction_requested: { topic: "handover", title: "节点交接更正待对方确认", kind: "pickup_handover" },
+  pickup_handover_correction_rejected: { topic: "handover", title: "接收方已拒绝节点交接更正", kind: "pickup_handover" },
+  pickup_handover_correction_withdrawn: { topic: "handover", title: "节点交接更正申请已撤回", kind: "pickup_handover" },
+  pickup_handover_reversed: { topic: "handover", title: "节点交接反向更正已确认", kind: "pickup_handover" },
   invoice_request_split: { topic: "invoice", title: "开票申请已分票，子申请已审核待开具", kind: "invoice_request_split" },
   demand_submitted: { topic: "orders", title: "运输或服务需求已提交", kind: "demand" },
   inquiry_assigned: { topic: "quotation", title: "询价对象已分派", kind: "share" },
@@ -94,7 +102,7 @@ export const communicationEventName = (type: CommunicationEvent["type"]) => type
 export const communicationEventType = (name: string) => Object.keys(communicationEvents).find(type => communicationEventName(type as CommunicationEvent["type"]) === name) as CommunicationEvent["type"] | undefined;
 export const COMMUNICATION_EVENT_FIELDS = ["recordId", "revision", "state", "enterpriseId", "requesterUserId", "actorEnterpriseId", "supplierEnterpriseId", "orderId"] as const;
 export const isContainerKind = (kind: string) => ["grant", "binding", "seal", "tracking"].includes(kind);
-export const isHandoverKind = (kind: string) => ["handover", "quality", "task"].includes(kind);
+export const isHandoverKind = (kind: string) => ["handover", "pickup_handover", "quality", "task"].includes(kind);
 export const isExceptionKind = (kind: string) => ExceptionCommunicationRecordKind.safeParse(kind).success;
 export function communicationEventFields(type: CommunicationEvent["type"]) {
   const kind = communicationEvents[type].kind;

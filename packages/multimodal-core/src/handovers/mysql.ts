@@ -27,6 +27,11 @@ export class MysqlHandoversRepository implements HandoversRepository {
     if (record.kind !== row.kind || value.id !== row.id || value.tenantId !== this.tenantId || value.revision !== Number(row.revision)
       || value.enterpriseId !== row.enterpriseId || value.operatorEnterpriseId !== row.operatorEnterpriseId || value.orderId !== row.orderId) throw new Error("交接原版本与当前身份索引不符");
     const project = "projectTransfer" in value ? value.projectTransfer : undefined, reverse = "reverseTransfer" in value ? value.reverseTransfer : undefined, transfer = reverse ?? project;
+    if (record.kind === "pickup_handover") {
+      if (record.value.receiverExecution.orderId !== value.orderId || record.value.receiverExecution.projectId !== row.projectId
+        || (row.projectId ? value.orderId : null) !== row.receiverOrderId) throw new Error("原接回节点交接项目及合同索引不符");
+      return record;
+    }
     if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
     if ((transfer?.source.projectId ?? null) !== row.projectId || (transfer?.source.projectId ? transfer.receiver.orderId : null) !== row.receiverOrderId
       || transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("原项目交接来源与接收合同索引不符");
@@ -75,11 +80,13 @@ export class MysqlHandoversRepository implements HandoversRepository {
   async save(record: HandoverRecord, expectedRevision: number) {
     HandoverRecordSchema.parse(record); const { kind, value } = record; this.write(value.tenantId);
     if (value.revision !== expectedRevision + 1) throw new Error("交接修订必须连续");
-    const receiver = kind === "handover" ? record.value.receiverEnterpriseId : null, waybillId = kind === "handover" || kind === "stay" ? record.value.waybillId : null,
+    const receiver = kind === "handover" || kind === "pickup_handover" ? record.value.receiverEnterpriseId : null, waybillId = kind === "handover" || kind === "stay" ? record.value.waybillId : null,
       positionId = kind === "quality" ? record.value.positionId : null, stationId = kind === "stay" || kind === "task" ? record.value.stationId : null,
       stayId = kind === "handover" ? record.value.stationStayId : kind === "task" ? record.value.stayId : null;
     const project = "projectTransfer" in value ? value.projectTransfer : undefined, reverse = "reverseTransfer" in value ? value.reverseTransfer : undefined, transfer = reverse ?? project,
-      projectId = transfer?.source.projectId ?? null, receiverOrderId = projectId ? transfer!.receiver.orderId : null;
+      projectId = record.kind === "pickup_handover" ? record.value.receiverExecution.projectId : transfer?.source.projectId ?? null,
+      receiverOrderId = projectId ? record.kind === "pickup_handover" ? value.orderId : transfer!.receiver.orderId : null;
+    if (record.kind === "pickup_handover" && record.value.receiverExecution.orderId !== value.orderId) throw new Error("节点交接不得改写原合同索引");
     if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
     if (transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("项目交接须沿真实同项目来源");
     if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_handover_records

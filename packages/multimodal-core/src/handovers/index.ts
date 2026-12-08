@@ -9,3 +9,5 @@ export * from "./station-http";
 export * from "./openapi";
 export * from "./container-contracts";
 export * from "./container-rules";
+
+export * from "./pickup-http";

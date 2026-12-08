@@ -19,14 +19,17 @@ import { ProjectOutboundChoice, ProjectTaskCargoFields } from "./project-task";
 import { CapacityFields, CargoFields, dateField, noteField, numericField, ObservationFields, QualityStandardSelect, quantityField, ReferenceSelect, SourceRevisionChoice, StaffingFields, StationFields, textField } from "./fields";
 import { cargoUnitOptions, destination, HandoverFeedback, kinds, modeLabels, options, permit, processes, recordPath, useHandoverNavigation, useHandoverOperation } from "./shared";
 import { OriginWeighingFields, useWeighingAttachmentActivity } from "./weighing/fields";
+import { PickupHandoverEditor } from "./pickup-editor";
 type Values = Record<string, unknown>;
 const saveRoutes = { handover: MULTIMODAL_HANDOVERS_HTTP.handoversSave, quality: MULTIMODAL_HANDOVERS_HTTP.cargoQualitySave,
   station: MULTIMODAL_STATIONS_HTTP.stationsSave, stay: MULTIMODAL_STATIONS_HTTP.stationStaysSave, task: MULTIMODAL_STATIONS_HTTP.stationTasksSave };
 export function HandoverEditorPage() {
   const { params } = useHandoverNavigation(), { queryKey } = useCoreRequest();
-  return <Editor key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} id={params.recordId && params.recordId !== "new" ? Id.parse(params.recordId) : "new"} kind={HandoverRecordKind.parse(params.kind)} />;
+  if (params.kind === "pickup_handover") return <PickupHandoverEditor key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)}
+    id={params.recordId && params.recordId !== "new" ? Id.parse(params.recordId) : "new"} sourceId={params.sourceId ? Id.parse(params.sourceId) : undefined} />;
+  return <Editor key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} id={params.recordId && params.recordId !== "new" ? Id.parse(params.recordId) : "new"} kind={HandoverRecordKind.exclude(["pickup_handover"]).parse(params.kind)} />;
 }
-function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; kind: HandoverRecordKind }) {
+function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; kind: Exclude<HandoverRecordKind, "pickup_handover"> }) {
   const attachments = useWeighingAttachmentActivity();
   const { request, queryKey } = useCoreRequest(), { can, params } = useHandoverNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false), [basisRevision, setBasisRevision] = useState<number>(), isNew = id === "new";
   const contract = saveRoutes[kind], permission = kind === "quality" ? "handovers:inspect" : "handovers:manage", operation = useHandoverOperation(enterpriseId, kind, isNew ? undefined : id);

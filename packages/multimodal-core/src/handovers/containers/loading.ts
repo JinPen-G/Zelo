@@ -27,7 +27,8 @@ export class ContainerLoading {
     if (original.waybill.revision !== waybill.revision || original.waybill.state !== waybill.state || original.waybill.orderId !== waybill.orderId
       || original.waybill.operatorEnterpriseId !== waybill.operatorEnterpriseId || JSON.stringify(original.waybill.projectExecution) !== JSON.stringify(waybill.projectExecution)
       || JSON.stringify(original.waybill.reverseExecution) !== JSON.stringify(waybill.reverseExecution)) planConflict("原装载运单及执行依据已变化");
-    const projectScope = original.project ?? (original.reverse?.project ? { ...original.reverse, project: original.reverse.project, commission: null } : null);
+    // 逆向项目仍沿原已接受委托核预留，不能在投影时丢掉受托依据。
+    const projectScope = original.project ?? (original.reverse?.project ? { ...original.reverse, project: original.reverse.project } : null);
     const trip = await context.store.waybills.get("trip", waybill.tripId), reservations = projectScope
       ? await context.store.transportPlans.projects.records(projectScope.project.id, "reservation") : await context.store.transportPlans.records(waybill.orderId, "reservation");
     if (!trip || trip.state !== "scheduled" || trip.enterpriseId !== waybill.operatorEnterpriseId) planConflict("缺少原已安排趟次");

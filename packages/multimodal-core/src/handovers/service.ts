@@ -5,6 +5,7 @@ import { HandoverRecordSchema, HandoversQuery, ProjectReceivingQuery, ProjectRec
 import { HandoversWorkflow } from "./context";
 import { HandoverCargoTransactions } from "./ledger";
 import { HandoversLifecycle } from "./handover";
+import { PickupHandovers } from "./pickup";
 import { HandoverQuality } from "./quality";
 import { HandoverStations } from "./stations";
 import { HandoverStationTasks } from "./station-tasks";
@@ -23,6 +24,7 @@ export class MultimodalHandoversService {
   readonly workflow: HandoversWorkflow;
   readonly cargo: HandoverCargoTransactions;
   readonly handovers: HandoversLifecycle;
+  readonly pickup: PickupHandovers;
   readonly quality: HandoverQuality;
   readonly stations: HandoverStations;
   readonly tasks: HandoverStationTasks;
@@ -31,6 +33,7 @@ export class MultimodalHandoversService {
     this.workflow = new HandoversWorkflow(execution, dependencies, clock); this.cargo = new HandoverCargoTransactions(this.workflow);
     this.stations = new HandoverStations(this.workflow); this.tasks = new HandoverStationTasks(this.workflow, this.stations);
     this.weighing = new HandoverWeighings(this.workflow, this.cargo);
+    this.pickup = new PickupHandovers(this.workflow, this.cargo);
     this.handovers = new HandoversLifecycle(this.workflow, this.cargo, this.stations, this.weighing); this.quality = new HandoverQuality(this.workflow, this.cargo);
   }
   assertReadIn(...args: Parameters<HandoversWorkflow["assertReadIn"]>) { return this.workflow.assertReadIn(...args); }

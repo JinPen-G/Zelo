@@ -41,9 +41,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.49";
-/** 完整050结构保存原失败退款的不可变后继及独立收据；旧结构不得准入。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.49", maxExclusive: "0.1.50" } as const;
+export const MULTIMODAL_DATA_VERSION = "0.1.50";
+/** 完整051结构允许原接回节点双边交接，保留原数量账与收据；旧结构不得准入。 */
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.50", maxExclusive: "0.1.51" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

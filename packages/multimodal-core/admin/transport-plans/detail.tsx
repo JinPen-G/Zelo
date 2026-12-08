@@ -64,6 +64,9 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
+    if (record?.kind === "commission" && record.value.reverseExecution && record.value.state === "accepted" && can("handovers:manage")) actions.push({
+      id: "pickup-handover", kind: "navigate", label: "准备接回节点交出", permissions: permit("handovers:manage"), disabled: unavailable,
+      to: destination("handovers-prepare", { enterpriseId, kind: "pickup_handover", sourceId: record.value.id }) });
     if (record?.kind === "plan" && ["draft", "confirmed"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑计划" : "准备后继计划", permissions: permit("plans:manage"),
       to: destination("transport-plans-edit", { enterpriseId, orderId: record.value.orderId, recordId, mode: record.value.state === "draft" ? "edit" : "successor" }) });
     if (record?.kind === "commission" && ["draft", "rejected", "change_requested", "cancelled"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑委托" : "准备后继委托", permissions: permit("plans:manage"),

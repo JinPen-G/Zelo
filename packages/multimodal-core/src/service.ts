@@ -69,6 +69,7 @@ import { MultimodalWaybillsService } from "./waybills/service";
 import type { TransportEventDraftRepository, StoredTransportEventDraftReceipt } from "./waybills/event-drafts/ports";
 import { createTransportEventDraftServices, type TransportEventDraftModuleServices,
   createHandoverWeighingServices, type HandoverWeighingModuleServices,
+  createPickupHandoverServices, type PickupHandoverModuleServices,
   createProjectQualityServices, type ProjectQualityModuleServices,
   createRailwayRequestsServices, type RailwayRequestsModuleServices } from "./subdomains/services";
 import { isRailwayRequestAction } from "./waybills/rail-requests/facts";
@@ -353,6 +354,7 @@ export class MultimodalService {
   readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
   readonly directCostBasis: MultimodalSubdomainServices["directCostBasis"];
   readonly refundFollowups: MultimodalSubdomainServices["refundFollowups"];
+  readonly pickupHandovers: PickupHandoverModuleServices["pickupHandovers"];
   readonly costReversals: MultimodalSubdomainServices["costReversals"];
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
   readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
@@ -517,7 +519,7 @@ export class MultimodalService {
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
         : ["grant", "binding", "seal", "tracking"].includes(event.object.objectType) ? containerCommunications(context, event)
         : isExceptionEventKind(event.object.objectType) ? createExceptionCommunicationSource(() => this.exceptions)(context, event)
-        : ["handover", "quality", "task"].includes(event.object.objectType) ? handoverCommunications(context, event)
+        : ["handover", "pickup-handover", "quality", "task"].includes(event.object.objectType) ? handoverCommunications(context, event)
         : ["waybill", "booking"].includes(event.object.objectType) ? waybillCommunications(context, event)
         : ["plan", "reverse-plan", "commission"].includes(event.object.objectType) ? planCommunications(context, event) : orderCommunications.event!(context, event),
       ...communicationSources }, carrierHost, undefined, () => this.communications), clock);
@@ -569,6 +571,7 @@ export class MultimodalService {
         CommunicationEvent.parse({ ...event, requesterUserId: null })) }
     }, clock);
     this.handoverWeighing = createHandoverWeighingServices({ handovers: this.handovers }).handoverWeighing;
+    this.pickupHandovers = createPickupHandoverServices({ handovers: () => this.handovers }).pickupHandovers;
     this.projectQualitySources = createProjectQualityServices({ handovers: this.handovers }).projectQualitySources;
     this.containers = new MultimodalContainersService(execution, { orders: this.orders,
       events: { appendIn: async (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },

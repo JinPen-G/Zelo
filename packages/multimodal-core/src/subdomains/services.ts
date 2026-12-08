@@ -50,3 +50,4 @@ export function createMultimodalSubdomainServices(context: MultimodalSubdomainCo
 
 export { createHandoverWeighingServices, type HandoverWeighingModuleServices } from "../handovers/weighing/services";
 export { createProjectQualityServices, type ProjectQualityModuleServices } from "../handovers/project-quality/services";
+export { createPickupHandoverServices, type PickupHandoverModuleServices } from "../handovers/pickup-services";

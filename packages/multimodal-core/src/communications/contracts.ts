@@ -17,6 +17,8 @@ export type ExceptionCommunicationEventType = z.infer<typeof ExceptionCommunicat
 export const ExceptionCommunicationRecordKind = z.enum(["exception_delivery", "exception_incident", "exception_disposition", "exception_change_request", "exception_policy", "exception_claim", "exception_emergency"]);
 export type ExceptionCommunicationRecordKind = z.infer<typeof ExceptionCommunicationRecordKind>;
 export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assigned", "quote_ready", "quote_accepted", "service_submitted", "service_confirmed",
+  "pickup_handover_submitted", "pickup_handover_confirmed", "pickup_handover_rejected", "pickup_handover_withdrawn",
+  "pickup_handover_correction_requested", "pickup_handover_correction_rejected", "pickup_handover_correction_withdrawn", "pickup_handover_reversed",
   "plan_confirmed", "reverse_plan_confirmed", "project_plan_confirmed", "commission_issued", "commission_responded", "commission_cancel_requested",
   "waybill_assigned", "waybill_loaded", "waybill_departed", "waybill_arrived", "waybill_cancelled",
   "booking_requested", "booking_offered", "booking_responded", "booking_external_recorded", "booking_cancel_requested", "booking_cancelled", "booking_rejected", "booking_allocated", "booking_restored",
@@ -30,7 +32,7 @@ export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.
   projectId: Id.optional(),
   requesterUserId: UserId.nullable(), actorEnterpriseId: Id.nullable().optional(), supplierEnterpriseId: Id.nullable().optional(), operatorEnterpriseId: Id.optional(), receiverEnterpriseId: Id.nullable().optional(), orderId: Id.nullable().optional(),
   railwayPhase: RailwayRequestPhase.optional(),
-  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "reverse_plan", "project_plan", "commission", "waybill", "booking", "handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
+  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "reverse_plan", "project_plan", "commission", "waybill", "booking", "handover", "pickup_handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
   evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
 export type CommunicationEvent = z.infer<typeof CommunicationEvent>;
 export type CommunicationAudience = z.infer<typeof CommunicationAudience>;

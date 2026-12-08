@@ -28,7 +28,7 @@ export interface HandoversRepository {
   saveReceipt(receipt: StoredHandoversReceipt): Promise<void>;
 }
 export interface HandoverEvent { tenantId: string; enterpriseId: string; actorEnterpriseId: string; operatorEnterpriseId: string; receiverEnterpriseId: string | null;
-  orderId: string | null; operationId: string; type: "handover_submitted" | "handover_confirmed" | "handover_rejected" | "handover_withdrawn" | "handover_correction_requested" | "handover_correction_rejected" | "handover_correction_withdrawn" | "handover_reversed" | "cargo_quality_recorded" | "station_task_scheduled" | "station_task_updated";
+  orderId: string | null; operationId: string; type: "pickup_handover_correction_requested" | "pickup_handover_correction_rejected" | "pickup_handover_correction_withdrawn" | "pickup_handover_reversed" | "pickup_handover_submitted" | "pickup_handover_confirmed" | "pickup_handover_rejected" | "pickup_handover_withdrawn" | "handover_submitted" | "handover_confirmed" | "handover_rejected" | "handover_withdrawn" | "handover_correction_requested" | "handover_correction_rejected" | "handover_correction_withdrawn" | "handover_reversed" | "cargo_quality_recorded" | "station_task_scheduled" | "station_task_updated";
   record: HandoversReceipt["records"][number]; evidence: string; occurredAt: string }
 export interface HandoversDependencies {
   weighingDocuments?: HandoverWeighingDocuments;
