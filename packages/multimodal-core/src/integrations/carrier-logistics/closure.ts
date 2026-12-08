@@ -53,7 +53,7 @@ export function createCarrierExchangeClosure<Native extends CarrierSourceNative>
       return { status: "pending_authority" as const, refs, rows, reason: "原领域或交换对象重复，不能核定完整关闭依据" };
     if (operation.receipt.records.length !== business.records.length) return { status: "different" as const, refs, rows, reason: "原领域和交换的对象集合不一致" };
     for (const ref of operation.receipt.records) {
-      const record = await originalRecordIn(facts.source, family, ref.kind, ref.id, ref.revision);
+      const record = await originalRecordIn(facts.source, family, ref.kind, ref.id, ref.revision, facts);
       if (!record || !await exchangeRecordAllowed(context, authority, facts, userId, record)) return { status: "pending_authority" as const, refs: [], rows: [], reason: "原领域对象或当前读取范围未核齐" };
       const recordValue = record.record.value;
       if (!("state" in recordValue)) return { status: "pending_authority" as const, refs: [], rows: [], reason: "原对象未提供可核状态" };
@@ -95,7 +95,7 @@ export function createCarrierExchangeClosure<Native extends CarrierSourceNative>
         }
         if (access.status === "denied") return fail("denied", "原差异对象不在当前合同范围");
         object = access.record;
-      } else object = await originalRecordIn(facts.source, ref.family, ref.kind, original.row.object.id, original.row.object.expectedRevision);
+      } else object = await originalRecordIn(facts.source, ref.family, ref.kind, original.row.object.id, original.row.object.expectedRevision, facts);
       if (!object || !await exchangeRecordAllowed(context, authority, facts, userId, object)) return fail("denied", "原差异对象不在当前合同范围");
       const result = await check(context, connection, userId, facts, original, query.family);
       state = result.status; reasons = [result.reason]; current = result.refs;

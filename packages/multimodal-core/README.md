@@ -122,6 +122,8 @@
 
 [铁路请车](src/waybills/rail-requests/README.md)在原运单实例上消费客户合同与原货物位置，根服务装配九阶段消息生产者。[阶段目录](src/communications/railway-events.ts)与[原来源核对](src/railway-communications.ts)共用 Booking、准确历史、配车和完整运单／趟次分配关系；[消息来源](src/waybill-communications.ts)用同号原收据重建信封，并沿原客户及实际办理企业读权确定收件人。内部计划、95306提报登记、取消请求与外部批复分别表达，分次转配／恢复保留原事件身份，不创建第二消息账。当前仅完成源码装配，实际持久动作、消息交接、普通页面与95306仍须在所选开发版本核收。
 
+[承运原结果读取](src/integrations/carrier-logistics/README.md)沿同一物流权威与 Native 核铁路 Booking 的原合同／委托、准确父版本及完整多运单分派／恢复关系。尚无运单的阶段须有原父范围证明；后来配车不会替换历史结果，缺来源保持待核。原号、历史、差异及关闭前置继续复用原权限与收据；独立 Booking 查询列表、完整关闭及实际 SQL／HTTP／页面仍须核收。
+
 Node 22.12～24、底座 `0.3.x`、Core 协议 `0.1.1` 是本候选声明范围；npm 工作区包元数据版本与协议版本不同。编译使用工作区锁定依赖，不复制其他树生成物。
 
 ```sh

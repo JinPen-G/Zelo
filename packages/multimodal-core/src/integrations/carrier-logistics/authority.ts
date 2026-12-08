@@ -108,8 +108,9 @@ export function createLogisticsAuthority<Native extends CarrierSourceNative>(opt
     }
     if (source.family === "waybills") {
       if (source.record.kind === "waybill") return billAllowed(facts, source.record.value);
-      const related = await waybillResultRelationsIn(facts.source, source.record);
-      if (!related) return false;
+      const related = await waybillResultRelationsIn(facts.source, source.record, facts);
+      // 无原历史运单时须有同次anchorIn的原父范围证明，空成员集合不授予读权。
+      if (!related || related.historical.length === 0 && related.parent?.scopeBound !== true) return false;
       for (const bill of [...related.historical, ...related.current]) if (!await billAllowed(facts, bill)) return false;
       if (source.record.kind === "booking" && source.record.value.requesterUserId !== facts.order.customerUserId) return false;
       if (source.record.kind === "trip") {
@@ -162,7 +163,7 @@ export function createLogisticsAuthority<Native extends CarrierSourceNative>(opt
       if (kind === "waybill") return fail("denied", "此参加者只核趟次、容量、预订及承运单证原结果");
       const facts = await anchorIn(context, connection, input.anchor);
       await authority.memberIn(context, connection.enterpriseId, userId, kind, "waybills");
-      const original = await waybillResultEvidenceIn(facts.source, { kind, id: input.id, revision: input.revision });
+      const original = await waybillResultEvidenceIn(facts.source, { kind, id: input.id, revision: input.revision }, facts);
       const result: LogisticsWaybillResultAccess = original.status === "pending_authority" ? original
         : await recordAllowedIn(facts, original.record) ? original : { status: "denied" };
       await anchorIn(context, connection, input.anchor);

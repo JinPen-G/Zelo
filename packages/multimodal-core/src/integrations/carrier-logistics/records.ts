@@ -11,6 +11,7 @@ import { ContainerRecordSchema } from "../../handovers/containers/contracts";
 import { fail } from "../carriers/rules";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { LogisticsRepositories } from "./ports";
+import { railwayBookingResultRelationsIn, type RailwayReadFacts, type WaybillResultRelations } from "./railway-result-relations";
 export const SourceRecord = z.discriminatedUnion("family", [
   z.object({ family: z.literal("plans"), record: PlanRecordSchema }), z.object({ family: z.literal("project_plans"), record: ProjectPlanRecordSchema }),
   z.object({ family: z.literal("waybills"), record: WaybillRecordSchema }), z.object({ family: z.literal("handovers"), record: HandoverRecordSchema }),
@@ -36,25 +37,25 @@ async function persistedRecordIn<Native extends CarrierSourceNative>(source: Log
   if (saved.tenantId !== source.tenantId || saved.id !== id || saved.revision !== revision) return fail("state_conflict", "原版本租户、对象或修订与请求不符");
   return record;
 }
-export async function originalRecordIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, family: SourceRecord["family"], kind: string, id: string, revision: number): Promise<SourceRecord | undefined> {
+export async function originalRecordIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, family: SourceRecord["family"], kind: string, id: string, revision: number, facts?: RailwayReadFacts<Native>): Promise<SourceRecord | undefined> {
   const record = await persistedRecordIn(source, family, kind, id, revision);
   if (!record) return undefined;
   // 无合同字段的原结果须先有完整关联来源，缺源让消费者保持unavailable/待核，不能当作范围外空结果。
-  if (record.family === "waybills" && record.record.kind !== "waybill" && !await waybillResultRelationsIn(source, record.record)) return undefined;
+  if (record.family === "waybills" && record.record.kind !== "waybill" && !await waybillResultRelationsIn(source, record.record, facts)) return undefined;
   return record;
 }
 /** 只返回完整原版本及关联证明；缺源不释放原对象，供关闭前置区分待核与范围拒绝。 */
-export async function waybillResultEvidenceIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, input: { kind: WaybillResultKind; id: string; revision: number }): Promise<WaybillResultEvidence> {
+export async function waybillResultEvidenceIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, input: { kind: WaybillResultKind; id: string; revision: number }, facts?: RailwayReadFacts<Native>): Promise<WaybillResultEvidence> {
   const kind = WaybillRecordKind.parse(input.kind);
   if (kind === "waybill") return fail("denied", "此参加者只核趟次、容量、预订及承运单证原结果");
   const original = await persistedRecordIn(source, "waybills", kind, input.id, input.revision);
   if (!original) return { status: "pending_authority", reason: "missing_original_version" };
   if (original.family !== "waybills" || original.record.kind === "waybill") return fail("state_conflict", "承运原结果领域或类型不符");
-  if (!await waybillResultRelationsIn(source, original.record)) return { status: "pending_authority", reason: "missing_result_relations" };
+  if (!await waybillResultRelationsIn(source, original.record, facts)) return { status: "pending_authority", reason: "missing_result_relations" };
   return { status: "available", record: { family: "waybills", record: original.record } };
 }
-export async function assertOriginalRecordIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, record: SourceRecord) {
-  const value = record.record.value, original = await originalRecordIn(source, record.family, record.record.kind, value.id, value.revision);
+export async function assertOriginalRecordIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, record: SourceRecord, facts?: RailwayReadFacts<Native>) {
+  const value = record.record.value, original = await originalRecordIn(source, record.family, record.record.kind, value.id, value.revision, facts);
   if (!original || requestFingerprint(original) !== requestFingerprint(record)) fail("state_conflict", "来源记录与原仓储准确版本不符");
 }
 
@@ -104,12 +105,25 @@ async function currentWaybillIn<Native extends CarrierSourceNative>(source: Logi
   return value;
 }
 /** 没有直接合同字段的四类原结果，只用原关系和完整成员集证明可投影；不生成或改变业务结果。 */
-export async function waybillResultRelationsIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, input: WaybillRecord): Promise<{ historical: Waybill[]; current: Waybill[] } | undefined> {
+export async function waybillResultRelationsIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, input: WaybillRecord, facts?: RailwayReadFacts<Native>): Promise<WaybillResultRelations | undefined> {
   const record = WaybillRecordSchema.parse(input), value = record.value, historical: Waybill[] = [], current: Waybill[] = [];
   if (record.kind === "waybill") return undefined;
   if (value.tenantId !== source.tenantId) return fail("denied", "承运结果关联不属于本租户");
+  if (record.kind === "booking" && record.value.railwayRequest)
+    return railwayBookingResultRelationsIn(source, record.value, record => waybillResultReceiptIn(source, record), facts);
   const receipt = await waybillResultReceiptIn(source, record);
   if (!receipt) return undefined;
+  if (record.kind === "capacity" && record.value.waybillId === null && record.value.bookingId) {
+    const capacity = record.value, refs = receipt.records.filter(ref => ref.kind === "booking" && ref.id === capacity.bookingId);
+    const raw = refs.length === 1 ? await source.waybills.version("booking", refs[0].id, refs[0].revision) : undefined;
+    if (raw?.railwayRequest) {
+      const booking = BookingSchema.parse(raw), allocation = booking.railwayRequest!.allocations.find(value => value.operationId === capacity.railwayAllocationOperationId);
+      if (booking.tenantId !== source.tenantId || booking.enterpriseId !== capacity.enterpriseId || booking.state !== refs[0].state
+        || !booking.capacityReservationIds.includes(capacity.id) || !allocation || !allocation.capacityReservationIds.includes(capacity.id)
+        || requestFingerprint(capacity.target) !== requestFingerprint(allocation.schedule) || !allocation.capacities.some(value => value.unit === capacity.unit)) return undefined;
+      return railwayBookingResultRelationsIn(source, booking, record => waybillResultReceiptIn(source, record), facts);
+    }
+  }
   const references = receipt.records.filter(reference => reference.kind === "waybill"), originalBills = new Map<string, Waybill>();
   if (references.length > relationLimit || new Set(references.map(reference => reference.id)).size !== references.length) return undefined;
   for (const reference of references) {

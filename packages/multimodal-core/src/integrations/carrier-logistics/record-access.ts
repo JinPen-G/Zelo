@@ -28,7 +28,7 @@ export async function currentTransportRecord<Native extends CarrierSourceNative>
   const value = family === "project_plans" ? await source.plans.projects.get(kind as "plan", id) : family === "plans" ? await source.plans.get(kind as "plan", id)
     : family === "waybills" ? await source.waybills.get(WaybillRecordKind.parse(kind), id) : family === "handovers" ? await source.handovers.get(kind as "handover", id) : await source.containers.get(kind as "binding", id);
   if (!value) return undefined;
-  const saved = await originalRecordIn(source, family, kind, id, value.revision);
+  const saved = await originalRecordIn(source, family, kind, id, value.revision, facts);
   if (saved && family === "waybills" && requestFingerprint(saved) !== requestFingerprint(SourceRecord.parse({ family, record: { kind, value } })))
     return fail("state_conflict", "承运结果当前对象与原仓储准确版本不符");
   return saved;

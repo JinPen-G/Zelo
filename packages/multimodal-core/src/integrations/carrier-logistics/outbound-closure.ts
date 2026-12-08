@@ -37,7 +37,7 @@ export async function verifyCarrierOutboundBusiness<Native extends CarrierSource
       const matching = remote.records.filter(item => item.type === record.type && item.id === record.id && item.revision === record.revision && item.state === record.state);
       const ref = transportFamily(record.type, Boolean(facts.scope.projectId));
       if (matching.length !== 1 || !ref) return pending("原远端与本地对象修订、状态未对应");
-      const value = await originalRecordIn(facts.source, ref.family, ref.kind, record.id, record.revision);
+      const value = await originalRecordIn(facts.source, ref.family, ref.kind, record.id, record.revision, facts);
       if (!value || !("state" in value.record.value) || value.record.value.state !== record.state || !await exchangeRecordAllowed(context, authority, facts, userId, value))
         return pending("原出站结果缺少获权领域版本");
       const repository = ref.family === "project_plans" ? facts.source.plans.projects : facts.source[ref.family], operation = await repository.operation(evidence.operationId);

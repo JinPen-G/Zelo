@@ -49,7 +49,7 @@ export function createCarrierOutboundReader<Native extends CarrierSourceNative>(
       return fail("state_conflict", "原出站与持久事件不一致");
     const ref = transportFamily(event.object.objectType, Boolean(facts.scope.projectId)), revision = Number(row.objectRevision);
     if (!ref || !Number.isSafeInteger(revision) || revision < 1) return undefined;
-    const record = await originalRecordIn(facts.source, ref.family, ref.kind, row.objectId, revision);
+    const record = await originalRecordIn(facts.source, ref.family, ref.kind, row.objectId, revision, facts);
     if (!record) { basis.complete = false; return undefined; }
     if (!await exchangeRecordAllowed(context, authority, facts, userId, record)) return undefined;
     const declared = version.capabilities.find(cap => cap.kind === "event" && cap.operation === row.eventType && cap.version === row.eventVersion);
@@ -117,7 +117,7 @@ export function createCarrierOutboundReader<Native extends CarrierSourceNative>(
     for (const item of [...(evidence?.local.records ?? []), ...(evidence?.remote.business?.records ?? [])]) {
       const family = transportFamily(item.type, Boolean(facts.scope.projectId));
       if (!family) { basis.complete = false; return undefined; }
-      const record = await originalRecordIn(facts.source, family.family, family.kind, item.id, item.revision);
+      const record = await originalRecordIn(facts.source, family.family, family.kind, item.id, item.revision, facts);
       if (!record) { basis.complete = false; return undefined; }
       if (!await exchangeRecordAllowed(context, authority, facts, userId, record)) return undefined;
     }

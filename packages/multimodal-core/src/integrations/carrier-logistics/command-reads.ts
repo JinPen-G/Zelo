@@ -48,14 +48,14 @@ export function createCarrierCommandReader<Native extends CarrierSourceNative>(o
     if (!ref) return undefined;
     if (!saved.capabilities.some(cap => cap.kind === "command" && cap.operation === command.capability.id && cap.version === command.capability.version))
       return fail("state_conflict", "原命令能力未在历史连接声明");
-    const original = await originalRecordIn(facts.source, ref.family, ref.kind, object.id, object.expectedRevision);
+    const original = await originalRecordIn(facts.source, ref.family, ref.kind, object.id, object.expectedRevision, facts);
     if (!original) { basis.complete = false; return undefined; }
     if (!await exchangeRecordAllowed(context, authority, facts, userId, original)) return undefined;
     // 状态投影也不能带入同次操作中其他合同的结果。
     for (const item of [...(snapshot?.local.records ?? []), ...(snapshot?.remote.business?.records ?? [])]) {
       const family = transportFamily(item.type, Boolean(facts.scope.projectId));
       if (!family) { basis.complete = false; return undefined; }
-      const record = await originalRecordIn(facts.source, family.family, family.kind, item.id, item.revision);
+      const record = await originalRecordIn(facts.source, family.family, family.kind, item.id, item.revision, facts);
       if (!record) { basis.complete = false; return undefined; }
       if (!await exchangeRecordAllowed(context, authority, facts, userId, record)) return undefined;
     }

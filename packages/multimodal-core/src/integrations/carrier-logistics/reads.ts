@@ -27,7 +27,7 @@ export function createLogisticsReader<Native extends CarrierSourceNative>(author
     const allowed: SourceRecord[] = [];
     for (const row of page.records) if (query.kind === "tracking" || await authority.recordAllowedIn(facts, row)) {
       if (Date.parse(row.record.value.updatedAt) < earliest) continue;
-      await assertOriginalRecordIn(facts.source, row); allowed.push(row);
+      await assertOriginalRecordIn(facts.source, row, facts); allowed.push(row);
     }
     const sorted = allowed.sort((a, b) => a.record.value.id.localeCompare(b.record.value.id) || a.record.value.revision - b.record.value.revision);
     const scopeDigest = requestFingerprint({ tenantId: context.tenantId, enterpriseId: current.enterpriseId, connections: connections.map(value => ({ id: value.id, revision: value.revision })),

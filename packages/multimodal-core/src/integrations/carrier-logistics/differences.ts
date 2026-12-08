@@ -39,7 +39,7 @@ export function createLogisticsDifferences<Native extends CarrierSourceNative>(o
     if (row.object.type === "commission" && row.object.id === facts.commission?.id) return true;
     const ref = transportFamily(row.object.type, Boolean(facts.scope.projectId));
     if (!ref || !row.object.id || !row.object.expectedRevision) return false;
-    const record = await originalRecordIn(facts.source, ref.family, ref.kind, row.object.id, row.object.expectedRevision);
+    const record = await originalRecordIn(facts.source, ref.family, ref.kind, row.object.id, row.object.expectedRevision, facts);
     return Boolean(record && await exchangeRecordAllowed(context, authority, facts, context.access.userId, record));
   };
   return {
@@ -79,7 +79,7 @@ export function createLogisticsDifferences<Native extends CarrierSourceNative>(o
         const type = transportFamily(reference.type, Boolean(facts.scope.projectId));
         if (!type) { completeEvidence = false; businessVisible = false; reasons.push("原交换业务对象的领域来源尚未核齐"); break; }
         businessKeys.push(requestFingerprint([type.family, type.kind, reference.id, reference.revision]));
-        const record = await originalRecordIn(facts.source, type.family, type.kind, reference.id, reference.revision);
+        const record = await originalRecordIn(facts.source, type.family, type.kind, reference.id, reference.revision, facts);
         if (!record || !await exchangeRecordAllowed(context, authority, facts, context.access.userId, record)
           || [version!, connection].some(value => value.historyFrom && Date.parse(record.record.value.updatedAt) < Date.parse(value.historyFrom))) {
           completeEvidence = false; businessVisible = false; reasons.push("原交换业务结果未在当前合同或受托范围核齐"); break;

@@ -23,7 +23,7 @@ export function createLogisticsOriginalReader<Native extends CarrierSourceNative
     if (receipt.tenantId !== context.tenantId || receipt.operationId !== query.operationId) return fail("denied", "原结果租户或操作号不符");
     const rows: LogisticsRecord[] = [], dates: string[] = [];
     for (const reference of receipt.records) {
-      const record = await originalRecordIn(source, query.family, reference.kind, reference.id, reference.revision);
+      const record = await originalRecordIn(source, query.family, reference.kind, reference.id, reference.revision, facts);
       if (!record) return fail("state_conflict", "原办理收据缺少准确持久版本");
       // 一份收据可能含handover+stay及其他合同运单，逐对象授权后投影，不释放整张原收据。
       if (record.family === "containers" && record.record.kind === "tracking") {
