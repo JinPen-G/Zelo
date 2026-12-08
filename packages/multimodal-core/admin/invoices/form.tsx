@@ -1,6 +1,7 @@
 /** 票据集中办理页：申请、外部登记、匹配及税务事实分别确认，金额只作十进制格式校验。 */
 import { useEffect, useRef, useState } from "react";
 import { ConfirmedChargeSelect } from "../settlements/charge-select";
+import { InvoiceRequestLineQuota } from "./request-line-quota";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
 import dayjs, { type Dayjs } from "dayjs";
@@ -225,6 +226,9 @@ function InvoiceForm() {
               ? <Form.Item name={[item.name, "chargeId"]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} disabled={locked} /></Form.Item>
               : text([item.name, "chargeId"], "原实际费用编号")}
               {!["correction-request", "corrected-match"].includes(kind) && text([item.name, "originalAllocationId"], "红冲对应原蓝票分配", kind === "request" && colour === "red")}</>}
+          {kind === "request" && <InvoiceRequestLineQuota enterpriseId={enterpriseId} line={item.name} disabled={locked} onAmounts={value => {
+            form.setFieldValue(["lines", item.name, "amounts"], value); editor.formProps.onValuesChange?.({ lines: form.getFieldValue("lines") }, form.getFieldsValue(true));
+          }} />}
           {amounts([item.name])}<Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}
         <Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>}
       {kind === "corrected-match" && pairedReds.data?.map((red, index) => <FormSection key={red.book.id} title={`真实红票 ${red.document.identityNumber}`}>

@@ -15,6 +15,7 @@ import { ClaimMovementSelector } from "./claim-movement";
 import { CloseoutReview } from "./closeout-review";
 import { OrderFeeSourceFields } from "./charge-source";
 import { ConfirmedChargeSelect } from "./charge-select";
+import { ChargeOriginPicker } from "./charge-origin-picker";
 import { FeeSourceReference, SettlementId } from "../../src/settlements/contracts";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
@@ -39,6 +40,7 @@ function SettlementForm() {
   const sourceDraft = FeeSourceReference.partial().safeParse(Form.useWatch("source", form)), partyDraft = SettlementId.safeParse(Form.useWatch("counterpartyId", form));
   const feeSource = sourceDraft.success ? sourceDraft.data : undefined, counterpartyId = partyDraft.success ? partyDraft.data : undefined;
   const contractSourceKind = feeSource?.kind === "order" || feeSource?.kind === "service" ? feeSource.kind : undefined;
+  const statementLines = Form.useWatch("lines", form), hasStatementLines = Array.isArray(statementLines) && statementLines.length > 0;
   const selectsContract = kind === "prepare-charge" && can("orders:read") && Boolean(contractSourceKind);
   const feeSourceReady = !selectsContract || Boolean(can("orders:read") && selectedFeeSource && feeSource?.kind === selectedFeeSource.kind
     && feeSource?.id === selectedFeeSource.id && feeSource?.lineId === selectedFeeSource.lineId);
@@ -185,6 +187,9 @@ function SettlementForm() {
           {movementPurpose === "claim" && !baseline?.value?.values?.claim && <ClaimMovementSelector enterpriseId={enterpriseId} disabled={locked} onSelect={source => {
             form.setFieldsValue(source.fields); editor.formProps.onValuesChange?.(source.fields, form.getFieldsValue(true));
           }} />}
+          {movementPurpose === "trade" && recordId === "new" && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="movement" disabled={locked} onSelect={source => {
+            form.setFieldsValue(source.movement); editor.formProps.onValuesChange?.(source.movement, form.getFieldsValue(true));
+          }} />}
           <Form.Item name="kind" label="款项方向" rules={[{ required: true }]}><Select disabled={locked || movementPurpose === "claim"}
             options={options(movementPurpose === "claim" ? { receipt: "供应商追偿收款", payment: "客户赔付付款" } : { receipt: "客户收款／预收", payment: "供应商付款／预付" })} /></Form.Item>
           <Form.Item name="counterpartyId" label={movementPurpose === "claim" ? "原理赔往来主体" : "原合同客户或供应商"} rules={[{ required: true }]}>
@@ -206,7 +211,12 @@ function SettlementForm() {
           {amount("unallocatedAmount", "原预收预付未核销部分退款（元）")}{text("changeSourceId", "已确认取消、减量或其他退款依据编号")}{text("reason", "退款原因")}
           <Alert type="info" title="草稿不占退款额" description="正式提交后占用原可退余额；unknown不释放占用，成功后只反向冲减一次原核销。" /></>}
         {kind === "refund-result" && <>{select("result", "真实退款结果", { unknown: "仍待核实", succeeded: "已核实实际退款", failed: "已核实确定失败" })}{text("resultReference", "银行原退款或失败回执", result !== "unknown")}{date("resultAt", "结果发生时间", result !== "unknown")}</>}
-        {kind === "save-statement" && <>{select("direction", "账单方向", directionLabels)}
+        {kind === "save-statement" && <>{recordId === "new" && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="statement" disabled={locked || hasStatementLines} onSelect={source => {
+            if ((form.getFieldValue("lines") ?? []).length) throw new Error("账单已有费用行，请先核对当前对账主体");
+            const fields = { ...source.statement, lines: [{ chargeId: source.charge.id }] };
+            setStatementPartyKind(source.charge.direction === "receivable" ? "customer" : "carrier");
+            form.setFieldsValue(fields); editor.formProps.onValuesChange?.(fields, form.getFieldsValue(true));
+          }} />}{select("direction", "账单方向", directionLabels)}
           <Form.Item label="往来主体类型"><Select value={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked}
             options={options({ customer: "客户", carrier: "供应商／承运商" })} onChange={partyKind => {
               if (partyKind === "customer" || partyKind === "carrier") setStatementPartyKind(partyKind);
