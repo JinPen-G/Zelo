@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { Id, PlatformId } from "../enterprise-contracts";
 import { TransportEvidence, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
-import { CargoBalance, CargoBatchSchema, CargoHoldSchema, CargoLine, CargoMeasurement, CargoMovementSchema, CargoPositionSchema, CargoReservationSchema, PlanFlow, PlanSegment } from "./contracts";
+import { CargoBalance, CargoBatchSchema, CargoHoldSchema, CargoLine, CargoMeasurement, CargoMovementSchema, CargoPositionSchema, CargoReservationSchema, PlanFlow, PlanSegment, RestructureCargo } from "./contracts";
 import { ProjectTransferSnapshot } from "./project-execution-contracts";
 const At = z.string().datetime(), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 const stamp = { id: Id, tenantId: PlatformId, projectId: Id, revision: TransportRevision, createdBy: PlatformId, createdAt: At, updatedBy: PlatformId, updatedAt: At };
@@ -46,8 +46,9 @@ export const ReceiveProjectCargo = z.object({ operationId: Id, projectId: Id, pl
   node: TransportReference, cargo: CargoLine, batchTitle: z.string().trim().min(1).max(160), receivedAt: At, measurement: CargoMeasurement, evidence: TransportEvidence }).strict();
 export const ReserveProjectCargo = z.object({ operationId: Id, projectId: Id, planId: Id, orderId: Id, segmentId: Id,
   positionId: Id, expectedRevision: TransportRevision, quantity: TransportQuantity, evidence: TransportEvidence }).strict();
+export const RestructureProjectCargo = RestructureCargo.extend({ projectId: Id }).strict();
 export const ProjectPlansReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, projectId: Id,
-  action: z.enum(["save_project_plan", "confirm_project_plan", "receive_project_cargo", "reserve_project_cargo", "release_project_reservation"]),
+  action: z.enum(["save_project_plan", "confirm_project_plan", "receive_project_cargo", "reserve_project_cargo", "release_project_reservation", "restructure_project_cargo"]),
   records: z.array(z.object({ kind: ProjectPlanRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict()).min(1).max(500) }).strict();
 export type ProjectPlansReceipt = z.infer<typeof ProjectPlansReceiptSchema>;
 export const ProjectPlansReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: ProjectPlansReceiptSchema }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);

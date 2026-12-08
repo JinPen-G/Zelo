@@ -13,7 +13,7 @@ import { multimodalNative, type MultimodalSqlTransaction } from "./mysql";
 import type { CarrierManagementHost } from "./carrier-management";
 import type { CarrierSourceNative } from "./integrations/carrier-sources/ports";
 import { createCarrierCommunicationSources } from "./integrations/carrier-communications";
-import { createMultimodalSubdomainServices, type MultimodalSubdomainServices, createBenefitCustomerReadServices, type BenefitCustomerReadServices } from "./subdomains/services";
+import { createMultimodalSubdomainServices, type MultimodalSubdomainServices, createBenefitCustomerReadServices, type BenefitCustomerReadServices, createProjectBatchesServices, type ProjectBatchesServices } from "./subdomains/services";
 import { createMysqlEventConsumerServices } from "./communications/work-items/services";
 import type { MultimodalEventConsumerService } from "./communications/work-items/service";
 import type { CarrierPermission } from "./integrations/carriers/contracts";
@@ -401,6 +401,7 @@ export class MultimodalService {
   readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
+  readonly projectBatches: ProjectBatchesServices["projectBatches"];
   readonly waybills: MultimodalWaybillsService;
   readonly handoverWeighing: HandoverWeighingModuleServices["handoverWeighing"];
   readonly projectQualitySources: ProjectQualityModuleServices["projectQualitySources"];
@@ -558,6 +559,7 @@ export class MultimodalService {
         events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, projectCommunicationEvent(event)) } },
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) } }, clock);
+    this.projectBatches = createProjectBatchesServices({ transportPlans: this.transportPlans }).projectBatches;
     this.waybills = new MultimodalWaybillsService(execution, {
       railwayRequests: { customer: this.orders.workflow, events: { appendIn: async (context, event) => {
         const current = { store: context.store as MultimodalRepository, access: context.access as MultimodalAccess };

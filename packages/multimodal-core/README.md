@@ -56,6 +56,8 @@
 
 [运输计划与货物位置](src/transport-plans/README.md)在同一主合同下保存计划版本、运输段、批次流、真实首接与拆合、预留、分段委托和联运单证草稿。采购计价调用原计费服务；收件与读取按整单方／受托方真实关系复权，受托视图不含客户销售金额和其他段利润。原操作查询分别识别订单与计划收据，并重新核当前对象权限。合同净收款观察、已执行段和委托占用依赖原财务／运单参加者；缺来源保持待核或拒绝对应动作。
 
+[项目节点批次整理](src/transport-plans/README.md#project-node-batches)从原项目货物页办理拆分和合并，沿同一合同、实际保管企业、节点版本和交接来源，仅使用可用量；预留、冻结与首接总量保持原账。根通过静态子域登记一条普通 POST、控制器和资产，调用已装配的项目货物服务，继续使用原计划收据和操作号；不新增表或迁移。新拆合收据须由支持 `restructure_project_cargo` 的同片服务与契约读取，旧版本不兼容此动作。
+
 - [HTTP 合同](src/http.ts) → [Nest 适配](src/nest.ts) → [领域服务](src/service.ts) → [MySQL 仓储](src/mysql.ts)。输入、API 文档和原 Guard 登记来自同一合同。
 - [正式宿主适配](src/platform-host.ts)复用原 `PlatformPrincipalAuthority`、`PlatformCoreAccess`、Auth／ALS、权限及租户绑定。每次业务事务先核身份、租户授权、成员分配、部署准入、绑定和数据范围，再核企业关系；提交前复权。
 - [承运商服务接线](src/carrier-management.ts)在原Native中复用当前绑定、租户锁及只读仓储，通过正式service-identities挂载`carrier.query` v1以及`carrier.logistics.original`／`carrier.logistics.outbound` v1。合同、项目和运输执行共用[原来源](src/integrations/carrier-logistics/README.md)，普通后台从连接详情进入运输查询、历史原号与双方结果核对；连接启用须验证宿主真实路由，原服务主体不转换为负责人会话。服务写入和厂商适配另按原领域参加者接入，技术ACK、作业成功或缺失结果均不表示业务已完成。

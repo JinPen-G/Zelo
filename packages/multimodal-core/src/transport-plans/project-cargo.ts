@@ -10,6 +10,7 @@ import { EndCargoReservation } from "./contracts";
 import type { ProjectPlansWorkflow } from "./project-context";
 import { contractFlowIds, contractSegmentCargo, projectCargoBalances, validateProjectPlan } from "./project-rules";
 import { assertCargoAgainst, planConflict, positionAvailability, positive, quantity, sumQuantity, validateMeasurement } from "./rules";
+import { restructureProjectCargo } from "./project-batches";
 export class ProjectPlansCargo {
   constructor(readonly workflow: ProjectPlansWorkflow) {}
   async ledgerIn(context: PlansContext, projectId: string) {
@@ -55,6 +56,7 @@ export class ProjectPlansCargo {
       await this.save(context, records); return workflow.result(context, enterpriseId, command.operationId, "receive_project_cargo", records);
     });
   }
+  restructure(principal: CorePrincipal, enterpriseId: string, input: unknown) { return restructureProjectCargo(this, principal, enterpriseId, input); }
   reserve(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = ReserveProjectCargo.parse(input), workflow = this.workflow;
     return workflow.change(principal, enterpriseId, "plans:manage", "reserve_project_cargo", command.positionId, command, true, async context => {
