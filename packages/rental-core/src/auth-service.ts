@@ -412,13 +412,13 @@ export class RentalAuthService extends AuthSessionService<LoginResponse, AuthAcc
     const identity = getRequestIdentity();
     const evidence = identity?.accessSession;
     if (!identity?.tenantId || !identity.userId || !identity.workspaceId ||
-        !["operator", "staff"].includes(identity.audience ?? "") || !evidence?.sessionId ||
+        (identity.audience !== "operator" && identity.audience !== "staff") || !evidence?.sessionId ||
         !Number.isSafeInteger(evidence.expiresAt)) {
       throw new UnauthorizedException("缺少原认证会话依据，不能执行空间事务");
     }
     // Capture values: later context changes must not reinterpret this request.
     const expected = { tenantId: identity.tenantId, userId: identity.userId, workspaceId: identity.workspaceId,
-      sessionId: evidence.sessionId, audience: identity.audience as AuthAudience };
+      sessionId: evidence.sessionId, audience: identity.audience };
     const expiresAt = evidence.expiresAt;
     const assertNotExpired = () => {
       if (expiresAt <= Math.floor(Date.now() / 1000)) throw new UnauthorizedException("原访问令牌已到期，请先核对原操作结果");
@@ -442,13 +442,13 @@ export class RentalAuthService extends AuthSessionService<LoginResponse, AuthAcc
   async lockRequestMemberAccess(tx: RentalWorkspaceAccessTransaction,
     options: { projection: "tenant" | "workspace"; allowInvalidWorkspace: boolean; bufferedRead?: true }): Promise<RentalMemberAccessLease> {
     const identity = getRequestIdentity(), session = identity?.accessSession;
-    if (!identity?.tenantId || !identity.userId || !["operator", "staff"].includes(identity.audience ?? "")
+    if (!identity?.tenantId || !identity.userId || (identity.audience !== "operator" && identity.audience !== "staff")
       || !session?.sessionId || !Number.isSafeInteger(session.expiresAt)
       || !options.allowInvalidWorkspace && !identity.workspaceId)
       throw new UnauthorizedException("缺少原认证会话依据，不能执行业务事务");
     const expected = { tenantId: identity.tenantId, userId: identity.userId,
       workspaceId: session.workspaceId === undefined ? identity.workspaceId ?? null : session.workspaceId,
-      sessionId: session.sessionId, audience: identity.audience as AuthAudience, ...options };
+      sessionId: session.sessionId, audience: identity.audience, ...options };
     const expiresAt = session.expiresAt;
     const assertNotExpired = () => {
       if (expiresAt <= Math.floor(Date.now() / 1000)) throw new UnauthorizedException("原访问令牌已到期，请先核对原操作结果");
