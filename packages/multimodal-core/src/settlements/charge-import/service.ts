@@ -27,12 +27,22 @@ export class SettlementChargeImportService {
           row.state = value.existing ? "existing" : "ready"; row.messages = [value.existing ? "已有同来源原费用，请在原记录办理" : "可准备费用草稿，金额沿原计价及权益快照"];
         } catch (error) {
           if (!(error instanceof MultimodalError)) throw error;
+          if (error.code === "denied") throw error;
           row.state = error.code === "state_conflict" || error.code === "operation_conflict" ? "conflict" : "invalid"; row.messages = [error.message.slice(0, 300)];
         }
       }
       for (const indices of duplicates.values()) if (indices.length > 1) for (const index of indices) {
         rows[index].state = "conflict"; rows[index].messages = ["本文件有相同业务费用来源，请核对后保留唯一行"];
       }
+      // 批次后段可能撤销前段来源权限；沿原费用参加者复核，不以企业财务身份替代逐业务权威。
+      const current = await this.runner.context(context.store, context.access, enterpriseId);
+      await this.runner.authorize(current, "settlements:prepare", true);
+      for (const row of rows) if (row.value) {
+        const value = await this.charges.previewIn(current, row.value.source);
+        if (JSON.stringify(value) !== JSON.stringify(row.value))
+          throw new MultimodalError("revision_conflict", "批次费用来源已变化，请重新预检");
+      }
+      await this.runner.authorize(await this.runner.context(context.store, context.access, enterpriseId), "settlements:prepare", true);
       return ChargeImportPreview.parse({ enterpriseId, rows });
     });
   }

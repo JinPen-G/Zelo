@@ -373,6 +373,7 @@ export class MultimodalService {
   readonly costReversals: MultimodalSubdomainServices["costReversals"];
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
   readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
+  readonly settlementChargeImport: MultimodalSubdomainServices["settlementChargeImport"];
   readonly invoices: MultimodalInvoiceService;
   readonly invoiceRequestSplits: MultimodalSubdomainServices["invoiceRequestSplits"];
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
@@ -474,6 +475,7 @@ export class MultimodalService {
     financeSources.settlements.directCost = subdomains.directCostSource;
     this.settlementMovementFunding = subdomains.settlementMovementFunding;
     this.settlementMovementImport = subdomains.settlementMovementImport;
+    this.settlementChargeImport = subdomains.settlementChargeImport;
     const claimParticipants = createSettlementClaimParticipants<MultimodalSqlTransaction>({
       nativeIn: context => multimodalNative(context.store as MultimodalRepository),
       async repositoriesIn(input, native) {
