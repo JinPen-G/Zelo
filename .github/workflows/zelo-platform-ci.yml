@@ -51,7 +51,8 @@ jobs:
           node node_modules/typescript/bin/tsc -p packages/multimodal-core/tsconfig.json
           node node_modules/typescript/bin/tsc -p apps/multimodal-api/tsconfig.json --noEmit
           node node_modules/typescript/bin/tsc -p packages/multimodal-core/admin/tsconfig.json
-          node node_modules/typescript/bin/tsc -p apps/multimodal-admin/tsconfig.json
+          # 完整公共后台与 Core 类型图超过默认 4 GiB 编译堆；保留原类型检查并给出有限的 6 GiB 预算。
+          node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p apps/multimodal-admin/tsconfig.json
           node node_modules/typescript/bin/tsc -p apps/multimodal-web/tsconfig.json
           MULTIMODAL_WEB_TENANT_CODE=demo node node_modules/vite/bin/vite.js build apps/multimodal-web --config apps/multimodal-web/vite.config.ts --configLoader runner --outDir ../../output/.tmp/ci-multimodal-web
 
