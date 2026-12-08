@@ -22,6 +22,8 @@
 
 [本委托已建立运单](../../admin/transport-plans/commission-waybills.tsx)只向当前实际执行企业的获权成员读取：受托方走原受托详情，自营或已核验外部承运由原执行企业读取。沿原 `transport-execution` 按委托号、订单号和分页读取当前运单，显示原状态，点入原运单详情接续装载、发运和到达。读取失败或权限失效不显示空结果；无已建立运单不表示货物未实收，接受也不表示已装载。
 
+[本委托接收记录](../../admin/transport-plans/commission-receiving.tsx)沿 `handovers` 的 `receiverCommissionId` 读取本企业获权的原双边交接、节点交接和接收存储，三类分别分页。列表显示原状态和已有实收时间，待确认或无记录不表示已实收。点入原交接或存储详情后，再沿该详情现有的实收办理和“从原实收准备下段运单”入口办理；委托详情不替双方签认。
+
 [原运单详情](../../admin/waybills/detail.tsx)已有“原分段委托”入口，沿原 `commissionId` 定位：本企业为原整单企业时进入委托详情，其余按当前企业进入受托详情，由原详情重核受托关系。该导航要求 `plans:read`，不以订单号或计划号代替委托号；直接合同没有委托入口。
 
 当前企业读取的已接受受托委托，还可按原约定费用行进入[本企业应收核准](../../admin/settlements/procurement-receivables.tsx)。详情仅将原受托投影交给 `procurementReceivableActions`，要求当前 `settlements:read` 且对象加载及原操作正常；逐行金额、接受状态与供应商归属由该公开接点核验。后续核准与准备费用沿原财务页面和服务，不在运输页重算或生成费用。

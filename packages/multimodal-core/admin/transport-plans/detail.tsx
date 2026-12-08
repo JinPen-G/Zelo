@@ -9,6 +9,7 @@ import { at, dateField, destination, noteField, options, permit, PlanRecordFacts
 import { ReversePlanDetailPage } from "./reverse";
 import { procurementReceivableActions } from "../settlements/procurement-receivables";
 import { CommissionWaybills } from "./commission-waybills";
+import { CommissionReceiving } from "./commission-receiving";
 import { ReverseCommissionCustodyFacts } from "./reverse-commission-custody";
 
 type Values = Record<string, unknown>;
@@ -113,6 +114,9 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
         {record && <PlanRecordFacts record={record} />}
         {commission && query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData &&
           <CommissionWaybills enterpriseId={enterpriseId} commission={commission}
+            navigationDisabled={editor.dirty || editor.busy || operation.unknown || operation.busy} />}
+        {query.data?.supplier && query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData &&
+          <CommissionReceiving enterpriseId={enterpriseId} commission={query.data.commission}
             navigationDisabled={editor.dirty || editor.busy || operation.unknown || operation.busy} />}
         {commission?.arrangement === "delegated" && <ListSection title="原采购双方与结算期限"><RecordFacts items={[
           { key: "buyer", label: "原采购方", value: commission.procurementParties

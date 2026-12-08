@@ -52,6 +52,14 @@ export class MysqlHandoversRepository implements HandoversRepository {
       FROM multimodal_handover_records c JOIN multimodal_handover_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind}
         AND (c.operator_enterprise_id=${enterpriseId} OR c.state<>'draft' AND (c.enterprise_id=${enterpriseId} OR c.receiver_enterprise_id=${enterpriseId}))
+        ${query.receiverCommissionId ? sql`AND (
+          (c.kind IN ('handover','stay') AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.receiverCommissionId'))=${query.receiverCommissionId}
+            AND (c.kind='handover' AND c.receiver_enterprise_id=${enterpriseId} OR c.kind='stay' AND c.operator_enterprise_id=${enterpriseId}))
+          OR (c.kind='pickup_handover' AND c.receiver_enterprise_id=${enterpriseId} AND (
+            JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.receiverExecution.kind'))='reverse'
+              AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.receiverExecution.commission.id'))=${query.receiverCommissionId}
+            OR JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.receiverExecution.basis.kind'))='commission'
+              AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.receiverExecution.basis.id'))=${query.receiverCommissionId})))` : empty}
         ${query.orderId ? sql`AND (c.order_id=${query.orderId} OR c.receiver_order_id=${query.orderId})` : empty} ${query.waybillId ? sql`AND c.waybill_id=${query.waybillId}` : empty} ${query.stationId ? sql`AND c.station_id=${query.stationId}` : empty} ${query.stayId ? sql`AND c.stay_id=${query.stayId}` : empty} ${query.state ? sql`AND c.state=${query.state}` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);

@@ -1,6 +1,6 @@
 /** 只读本企业实际执行的本份委托运单；装载、发运和到达继续由原运单及趟次办理。 */
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, CoreList, DataTableText, ListSection, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import type { Commission } from "../../src/transport-plans/contracts";
 import { WaybillsPage, WaybillsQuery, type Waybill } from "../../src/waybills/contracts";
@@ -27,7 +27,7 @@ export function CommissionWaybills({ enterpriseId, commission, navigationDisable
   enterpriseId: string; commission: CommissionSource; navigationDisabled: boolean;
 }) {
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can, navigate } = usePlansNavigation();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const client = useQueryClient(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const readable = commission.state === "accepted" && Boolean(commission.respondedAt)
     && (commission.supplierEnterpriseId ?? commission.enterpriseId) === enterpriseId && session.data?.tenantId === commission.tenantId
     && can("plans:read") && can("waybills:read");
@@ -40,13 +40,20 @@ export function CommissionWaybills({ enterpriseId, commission, navigationDisable
   if (!readable) return null;
   // CoreList owns out-of-range recovery. Only a fresh successful page may supply rows or a total.
   const data = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined;
+  const actionsDisabled = navigationDisabled || !data;
+  function openOriginal(value: Waybill, kind: "waybill" | "trip") {
+    const recordId = kind === "trip" ? value.tripId : value.id, latest = client.getQueryState(key);
+    if (!recordId || actionsDisabled || latest?.status !== "success" || latest.fetchStatus !== "idle" || latest.data !== data
+      || !can("plans:read") || !can("waybills:read")) return;
+    navigate("waybills-detail", { enterpriseId, kind, recordId });
+  }
   return <ListSection title="本委托已建立运单"><CoreList<Waybill> query={{ data, error: query.error, isPending: !data && !query.error,
     isFetching: query.isFetching, refetch: query.refetch }} queryKey={key} rowKey="id"
     pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: "运单", key: "number", render: (_, value) => <DataTableText primary={value.number} /> },
       { title: "实际状态", key: "state", render: (_, value) => waybillStates[value.state] },
-      { title: "操作", key: "actions", render: (_, value) => <Button disabled={navigationDisabled || !data}
-        onClick={() => { if (!navigationDisabled && data && can("plans:read") && can("waybills:read"))
-          navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: value.id }); }}>查看办理</Button> }
+      { title: "原趟次", key: "trip", render: (_, value) => value.tripId
+        ? <Button size="small" type="text" disabled={actionsDisabled} onClick={() => openOriginal(value, "trip")}>趟次办理</Button> : "未关联" },
+      { title: "操作", key: "actions", render: (_, value) => <Button disabled={actionsDisabled} onClick={() => openOriginal(value, "waybill")}>查看办理</Button> }
     ]} /></ListSection>;
 }

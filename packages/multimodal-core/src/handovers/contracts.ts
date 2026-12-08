@@ -87,7 +87,7 @@ export type HandoverRecord = z.infer<typeof HandoverRecordSchema>;
 export type HandoverRecordKind = z.infer<typeof HandoverRecordKind>;
 export interface HandoverRecordMap { pickup_handover: PickupHandover; handover: Handover; quality: Quality; station: Station; stay: StationStay; task: StationTask }
 export type HandoverRecordOf<Kind extends HandoverRecordKind> = HandoverRecordMap[Kind];
-export const HandoversQuery = z.object({ kind: HandoverRecordKind, orderId: Id.optional(), waybillId: Id.optional(), stationId: Id.optional(), stayId: Id.optional(), state: title.optional(),
+export const HandoversQuery = z.object({ kind: HandoverRecordKind, receiverCommissionId: Id.optional(), orderId: Id.optional(), waybillId: Id.optional(), stationId: Id.optional(), stayId: Id.optional(), state: title.optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type HandoversQuery = z.infer<typeof HandoversQuery>;
 export const ProjectReceivingQuery = z.object({ orderId: Id, planId: Id, flowId: Id, commissionId: Id.optional(),

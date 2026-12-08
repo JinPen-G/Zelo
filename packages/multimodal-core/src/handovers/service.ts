@@ -2,7 +2,8 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { HandoverRecordSchema, HandoversQuery, ProjectReceivingQuery, ProjectReceivingOptions, ReverseReceivingQuery, ReverseReceivingOptions,
   ReverseStationTaskQuery, ReverseStationTaskPreparation, ReverseSendingQuery, ReverseSendingOptions, type HandoverRecordKind, type HandoversReceipt } from "./contracts";
-import { HandoversWorkflow } from "./context";
+import { HandoversWorkflow, handoverDenied } from "./context";
+import { handoverCommission } from "./execution-contracts";
 import { HandoverCargoTransactions } from "./ledger";
 import { HandoversLifecycle } from "./handover";
 import { PickupHandovers } from "./pickup";
@@ -169,7 +170,26 @@ export class MultimodalHandoversService {
     const query = HandoversQuery.parse(input);
     return this.workflow.execution.run({ principal, permission: "handovers:read", purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "handovers:read");
-      const page = await store.handovers.page(enterpriseId, query); for (const record of page.rows) await this.assertReadIn(context, record, enterpriseId); return page;
+      const commission = query.receiverCommissionId ? await store.transportPlans.get("commission", query.receiverCommissionId) : undefined;
+      if (query.receiverCommissionId && (!["handover", "pickup_handover", "stay"].includes(query.kind) || !commission
+        || commission.id !== query.receiverCommissionId || commission.tenantId !== access.tenantId || !commission.issuedAt || !commission.respondedAt
+        || (commission.supplierEnterpriseId ?? commission.enterpriseId) !== enterpriseId || query.orderId && query.orderId !== commission.orderId))
+        handoverDenied("接收查询须沿本企业实际执行的原接受委托");
+      const page = await store.handovers.page(enterpriseId, commission ? { ...query, orderId: commission.orderId } : query);
+      for (const record of page.rows) {
+        if (commission) {
+          const received = record.kind === "pickup_handover" ? { id: handoverCommission(record.value.receiverExecution)?.id,
+            enterpriseId: record.value.receiverEnterpriseId, orderId: record.value.receiverExecution.orderId }
+            : record.kind === "handover" || record.kind === "stay" ? { id: record.value.receiverCommissionId,
+              enterpriseId: record.kind === "handover" ? record.value.receiverEnterpriseId : record.value.operatorEnterpriseId,
+              orderId: (record.value.reverseTransfer ?? record.value.projectTransfer)?.receiver.orderId ?? record.value.orderId } : undefined;
+          if (!received || received.id !== commission.id || received.enterpriseId !== enterpriseId || received.orderId !== commission.orderId)
+            handoverDenied("原交接分页不属于本份接收委托");
+        }
+        await this.assertReadIn(context, record, enterpriseId);
+      }
+      if (commission) await this.workflow.enterprise(context, enterpriseId, "handovers:read");
+      return page;
     });
   }
   get(principal: CorePrincipal, enterpriseId: string, kind: HandoverRecordKind, id: string) {
