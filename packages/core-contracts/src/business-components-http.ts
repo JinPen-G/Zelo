@@ -7,6 +7,16 @@ import { ActionInputSchema, BatchConfirmationSchema, BulkPreviewSchema, Business
 const empty = z.object({}).strict(), id = z.object({ id: BusinessIdSchema }).strict(), format = z.enum(["csv", "xlsx"]);
 const object = z.object({ objectId: BusinessIdSchema }).strict();
 const session = object.extend({ sessionId: BusinessIdSchema });
+/** 翻页位置不包含正文或业务对象，也不授予读取权；每页仍核当前收件人和对象。 */
+export const BusinessMentionCursorSchema = z.object({ createdAt: z.string().datetime({ precision: 3 }),
+  id: z.string().regex(/^bcn_[a-f0-9]{48}$/) }).strict();
+export const BusinessMentionPageInputSchema = z.object({ cursor: BusinessMentionCursorSchema.optional() }).strict();
+export const BusinessMentionSchema = z.object({ id: BusinessIdSchema, objectId: BusinessIdSchema, commentId: BusinessIdSchema,
+  revision: BusinessRevisionSchema, recipientId: BusinessIdSchema, text: z.string().max(4000), updatedAt: z.string().datetime() });
+export const BusinessMentionPageSchema = z.object({ items: z.array(BusinessMentionSchema).max(50),
+  nextCursor: BusinessMentionCursorSchema.nullable() }).strict();
+export type BusinessMentionCursor = z.infer<typeof BusinessMentionCursorSchema>;
+export type BusinessMentionPage = z.infer<typeof BusinessMentionPageSchema>;
 const definition = z.object({ expectedRevision: BusinessRevisionSchema, definition: ExtensionDefinitionSchema,
   migration: z.array(z.object({ objectId: BusinessIdSchema, expectedRevision: BusinessRevisionSchema, values: BusinessValuesSchema }).strict()).max(500).default([]) }).strict();
 const declarations = {
@@ -34,6 +44,7 @@ const declarations = {
   "download-export": { summary: "复核当前对象与字段权后交付导出字节", input: id.extend({ format }) },
   comments: { summary: "读取受权对象评论", input: object },
   mentions: { summary: "按当前接收者与对象ACL读取站内提及", input: empty },
+  "mention-page": { summary: "按稳定位置分页读取本人当前受权提及，空页可继续", input: BusinessMentionPageInputSchema },
   "save-comment": { summary: "保存评论及审计历史", input: object.extend({ id: BusinessIdSchema, operationId: BusinessIdSchema, expectedRevision: BusinessRevisionSchema,
     comment: BusinessCommentSchema, deleted: z.boolean().default(false) }) },
   "comment-receipt": { summary: "按原键读取评论版本结果", input: object.extend({ id: BusinessIdSchema, operationId: BusinessIdSchema, revision: BusinessRevisionSchema }), receipt: true },
@@ -80,8 +91,8 @@ const outputs: Record<keyof typeof declarations, z.ZodTypeAny> = {
   "create-export": z.object({ id: BusinessIdSchema, revision: BusinessRevisionSchema, count: z.number().int(), digest: z.string(), cutoff: z.string().datetime(), expiresAt: z.string().datetime() }),
   "download-export": download, comments: z.array(state(comment)).max(200), "save-comment": state(comment), "comment-history": z.array(state(comment)).max(100),
   "comment-receipt": z.object({ status: z.enum(["recorded", "unavailable"]), operationId: BusinessIdSchema, comment: state(comment).optional() }),
-  mentions: z.array(z.object({ id: BusinessIdSchema, objectId: BusinessIdSchema, commentId: BusinessIdSchema, revision: BusinessRevisionSchema,
-    recipientId: BusinessIdSchema, text: z.string().max(4000), updatedAt: z.string().datetime() })).max(100),
+  mentions: z.array(BusinessMentionSchema).max(100),
+  "mention-page": BusinessMentionPageSchema,
   attachments: z.array(state(attachment)).max(200), "unbind-attachment": state(attachment),
   "create-upload": upload, "upload-receipt": upload, "upload-key": upload,
   "complete-upload": z.object({ id: BusinessIdSchema, fileName: z.string(), mimeType: z.string(), sizeBytes: z.number(), status: z.string() }).passthrough(),

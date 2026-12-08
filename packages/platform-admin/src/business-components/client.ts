@@ -11,7 +11,8 @@ export function useBusinessRequest(objectType: string) {
   const { request, queryKey } = useCoreRequest();
   const call = useCallback(async <T,>(operation: keyof typeof BUSINESS_HTTP, input: unknown, signal?: AbortSignal) => {
     BUSINESS_HTTP[operation].input.parse(input);
-    const result = await request<T>(`/components/${objectType}/${operation}`, { method: "post", data: input, signal, retryAuthentication: false });
+    // 提及分页是明确的只读查询，可沿原会话刷新；其他既有操作的重试边界保持。
+    const result = await request<T>(`/components/${objectType}/${operation}`, { method: "post", data: input, signal, retryAuthentication: operation === "mention-page" });
     return BUSINESS_HTTP[operation].output.parse(result) as T;
   }, [objectType, request]);
   return { call, queryKey: [...queryKey, "business-components", objectType] as const };

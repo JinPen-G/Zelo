@@ -2,9 +2,9 @@
 import type { ComponentType } from "react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, CorePage, QueryState, useCoreBinding, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { BusinessListPage, BusinessRecordPage, BusinessDefinitionPage, BusinessTransferPage } from "@rental-os/platform-admin/business-components";
+import { BusinessListPage, BusinessRecordPage, BusinessDefinitionPage, BusinessTransferPage, BusinessMentionsPage } from "@rental-os/platform-admin/business-components";
 import { CORE_ID, CORE_VERSION } from "@rental-os/example-records-core/contracts";
-const routes = { list: "items", create: "create", detail: "detail", fields: "fields", transfer: "transfer" };
+const routes = { list: "items", create: "create", detail: "detail", fields: "fields", transfer: "transfer", mentions: "mentions" };
 const page = (pageId: string) => ({ coreId: CORE_ID, pageId });
 const permission = (action: string) => [{ resource: "item", action }];
 export function ItemsPage() { return <BusinessListPage objectType="record" routes={routes} />; }
@@ -12,6 +12,7 @@ export function CreateItemPage() { return <BusinessRecordPage objectType="record
 export function ItemDetailPage() { return <BusinessRecordPage objectType="record" routes={routes} />; }
 function FieldsPage() { return <BusinessDefinitionPage objectType="record" routes={routes} />; }
 function TransferPage() { return <BusinessTransferPage objectType="record" routes={routes} />; }
+function MentionsPage() { return <BusinessMentionsPage objectType="record" listPage={routes.list} detailPage={routes.detail} />; }
 /** 条目没有额外初始化配置；首次设置使用平台绑定服务，重新进入只读取原绑定。 */
 export function ItemsSetupPage() {
   const setting = useCoreBinding(CORE_ID), { locale } = useLocale();
@@ -39,6 +40,8 @@ export function ItemsSetupPage() {
 export function createAdmin(): CoreAdminContribution<ComponentType> {
   return { coreId: CORE_ID, implementationVersion: CORE_VERSION, pages: [
     { id: "items", path: "/items", title: "业务记录", menu: {}, permissions: permission("read"), component: ItemsPage },
+    { id: "mentions", path: "/mentions", title: { default: "我的提及", translations: { "en-US": "My mentions" } }, parent: "items",
+      workEntry: { kind: "notifications" }, permissions: permission("read"), component: MentionsPage },
     { id: "setup", path: "/setup", title: "记录设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: ItemsSetupPage },
     { id: "create", path: "/items/new", title: "新建记录", parent: "items", permissions: [...permission("read"), ...permission("create")], component: CreateItemPage },
     { id: "detail", path: "/items/:itemId", title: "记录详情", parent: "items", permissions: permission("read"), component: ItemDetailPage },
