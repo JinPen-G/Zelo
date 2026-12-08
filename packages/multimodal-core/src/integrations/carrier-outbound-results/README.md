@@ -14,6 +14,10 @@
 
 该来源的 completed 仅确认本次原命令已提交，records 保留草稿、取消、拒绝等实际对象状态；不表示整个运输、采购、外部接受或支付完成。每次异步读取后检查固定调用／主体／Native及原请求依据，释放前再核当前成员、anchor、连接和原收据。它没有 applyResultIn 或业务执行／外发入口；真实 loadIn、原领域执行与作业围栏仍须宿主成组安装。Webhook 事件源的业务号及主体不天然等于本次出站号，本来源对 event 返回 undefined；事件源关联必须沿真实 event.receiptReference 另接，不能改号、改 actor 或重新办理源业务补成命令结果。创建类请求没有明确的原对象／修订时也保持未接，不猜结果数组的第一项。
 
+[createCarrierOutboundEventOriginalReader](event-original.ts) 单独读取原事件 `receiptReference` 的完整业务来源，返回 `{ eventId, outboundOperationId, source }`；`source.receipt` 和 `source.outcome.originalOperationId` 保持原源操作号、办理人及企业，不能装成该次出站的业务收据。源信封由原领域事件参加者按原号重建确认，当前对象、成员及当前／历史连接范围在释放前复核。
+
+命令和源事件的原版本读取均使用本次 `anchorIn` 已核定的同一 `facts` 及其 `facts.source`，保留原 Native 和仓储选择。尚无实际运单的铁路阶段由原父合同／计划／委托证明读取范围，缺事实、准确版本或完整原收据仍待核；当前 Booking 后继、源事件字段或出站执行人不能补授权。
+
 - `applyResultIn` 接收原 `CarrierOutboundContext`、`AutomationActionInvocation`、规范化远端结果和 `{ purpose: execute | read_original_result }`。该 purpose 由原参加者在实际发送／查询原结果处固定传入，不由 HTTP 请求决定。
 - [ports.ts](ports.ts) 的 `domain.applyResultIn` 必须调用当前 Native 中的原领域服务；`domain.readOriginalIn` 回读同号原领域结果与 `{ tenantId, enterpriseId, operationId, actorId, fingerprint }`。确定的本地状态必须有准确原 `multimodal_operations` 索引，当前对象、技术 ACK 或回调自行拼出的结果不能替代收据。没有原收据时只允许如实记录 unknown／unavailable。
 - [contracts.ts](contracts.ts) 保存固定租户、企业、连接版本、静态目标、映射版本、操作号、执行／作业／actionKey、规则版本、真实办理人和消息摘要。命令保持原命令号；事件还必须绑定实际原 outbox，不给命令伪造 outbox。

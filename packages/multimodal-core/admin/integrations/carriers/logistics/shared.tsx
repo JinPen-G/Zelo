@@ -7,7 +7,7 @@ import { Id } from "../../../../src/enterprise-contracts";
 import { LogisticsCatalog, LogisticsChoices, type LogisticsAnchor, type LogisticsBusinessResult, type LogisticsRecord, type LogisticsWindow } from "../../../../src/integrations/carrier-logistics/contracts";
 export { destination, permit, useCarrierNavigation } from "../shared";
 export const logisticsPath = (enterpriseId: string, connectionId: string) => `/enterprises/${Id.parse(enterpriseId)}/carrier-connections/${Id.parse(connectionId)}/logistics`;
-export const kindLabels = { plan: "运输计划", commission: "真实委托", waybill: "运单执行", handover: "双边交接", stay: "场站存储", task: "站内作业", position: "货物位置", movement: "货物移动", binding: "装拆箱", tracking: "货物轨迹" };
+export const kindLabels = { plan: "运输计划", commission: "真实委托", waybill: "运单执行", handover: "双边交接", stay: "场站存储", task: "站内作业", position: "货物位置", movement: "货物移动", binding: "装拆箱", tracking: "货物轨迹", railway_booking: "铁路大宗请车" };
 export const familyLabels = { plans: "合同计划／委托", project_plans: "项目计划／货物", waybills: "运单与趟次", handovers: "交接与场站", containers: "箱货与轨迹" };
 const businessLabels: Record<LogisticsBusinessResult["state"], string> = { pending_approval: "等待原批准", accepted: "业务已受理", completed: "业务已完成", rejected: "业务已拒绝", unknown: "结果待核", needs_review: "业务待核", unavailable: "原结果不可用" };
 const nextLabels: Record<LogisticsBusinessResult["next"], string> = { read_original: "查询原结果", correct_input: "回原业务核对并修正材料", original_approval: "回原审批办理", manual_review: "回原业务人工核对", none: "原收据无后续办理要求" };
@@ -43,8 +43,12 @@ export function LogisticsAnchorSelect({ enterpriseId, connectionId, value, onCha
     </>}</QueryState></>;
 }
 export function LogisticsWindowSummary({ window }: { window: LogisticsWindow }) {
+  const incomplete = window.reason === "booking_source_unavailable"
+    ? "存在尚未核定原合同、委托或收据的铁路请车记录，请回原请车单核对；本窗口不提供完整总数或后续分页。"
+    : window.reason === "tracking_source_not_connected" ? "原轨迹来源尚未接通，不能据此判断完整轨迹或切换主办。"
+      : "请指定原对象或缩小历史窗口，不能据此切换主办。";
   return <Alert type={window.complete ? "info" : "warning"} title={window.complete ? "此持久窗口完整" : "此窗口尚不完整"}
-    description={`截止 ${window.cutoffAt}；范围 ${window.from ?? "截止时当前版本"}；获权明细 ${window.total ?? "未知"}；水位 ${window.watermark ?? "未取得"}。${window.complete ? "不证明外部同步完成或原在途清零。" : "请指定原对象或缩小历史窗口，不能据此切换主办。"}`} />;
+    description={`截止 ${window.cutoffAt}；范围 ${window.from ?? "截止时当前版本"}；获权明细 ${window.total ?? "未知"}；水位 ${window.watermark ?? "未取得"}。${window.complete ? "不证明外部同步完成或原在途清零。" : incomplete}`} />;
 }
 export function LogisticsRecords({ rows }: { rows: LogisticsRecord[] }) {
   return <Table dataSource={rows.map((row, index) => ({ ...row, rowKey: `${row.type}:${row.id}:${row.revision}:${index}` }))} rowKey="rowKey" pagination={false} columns={[

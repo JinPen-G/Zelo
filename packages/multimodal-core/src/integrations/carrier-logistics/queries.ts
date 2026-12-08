@@ -12,9 +12,9 @@ import { createLogisticsReader } from "./reads";
 import { createLogisticsOriginalReader } from "./results";
 import { encodeLogisticsPage, encodeLogisticsOriginal } from "./projections";
 export const CARRIER_LOGISTICS_CAPABILITIES: CarrierCapability[] = [
-  // 四类无合同字段对象走原操作/交换结果；普通版本列表的原order索引不代表它们的完整枚举。
-  { operation: "logistics.current.read", version: 1, domain: "execution", kind: "query", fields: LOGISTICS_FIELDS.filter(field => field !== "result" && !WAYBILL_RESULT_FIELDS.some(result => result === field)) },
-  { operation: "logistics.history.read", version: 1, domain: "execution", kind: "query", fields: LOGISTICS_FIELDS.filter(field => field !== "result" && !WAYBILL_RESULT_FIELDS.some(result => result === field)) },
+  // 铁路请车独立使用原父来源，并要求显式批准 booking_id。其他预订仍走原操作结果。
+  { operation: "logistics.current.read", version: 1, domain: "execution", kind: "query", fields: LOGISTICS_FIELDS.filter(field => field === "booking_id" || field !== "result" && !WAYBILL_RESULT_FIELDS.some(result => result === field)) },
+  { operation: "logistics.history.read", version: 1, domain: "execution", kind: "query", fields: LOGISTICS_FIELDS.filter(field => field === "booking_id" || field !== "result" && !WAYBILL_RESULT_FIELDS.some(result => result === field)) },
   { operation: "logistics.result.read", version: 1, domain: "reconciliation", kind: "query", fields: LOGISTICS_FIELDS.filter(field => field !== "window") }
 ];
 export function assertLogisticsFields(connection: import("../carriers/contracts").CarrierConnection, operation: string, fields: readonly string[]) {
@@ -58,7 +58,7 @@ export function createLogisticsOperations<Native extends CarrierSourceNative>(au
           await authority.memberIn(context, context.currentConnection.enterpriseId, context.lease.principal.ownerUserId, kind, family);
         } else {
           const payload = LogisticsQuery.parse(query.payload);
-          await authority.memberIn(context, context.currentConnection.enterpriseId, context.lease.principal.ownerUserId, payload.kind);
+          await authority.memberIn(context, context.currentConnection.enterpriseId, context.lease.principal.ownerUserId, payload.kind === "railway_booking" ? "booking" : payload.kind);
         }
       }, queryIn, queryResult: CarrierQueryResult,
       async assertQueryResultIn(context, query, result) {

@@ -13,7 +13,9 @@
 
 页面沿公共 CorePage、RecordDetailLayout、Form、QueryState、Table、SaveButton、ActionButton 与 useCoreForm。请求、查询键、原会话及权限来自宿主，原号恢复复用 [useMultimodalOriginalOperation](../../../transport-resources/operation.ts) 和 `/operations/:operationId`。
 
-[shared.tsx](shared.tsx) 提供真实合同／委托分页选择、窗口说明和获权事实表格。[query.tsx](query.tsx) 显示十种记录查询和历史窗口，保留原截止及游标；修改查询范围清除旧结果。[review.tsx](review.tsx) 显示原结果、交换历史、关闭核对依据及差异受理，保存失败保留输入，未知结果只查询已保存的原号。查询和受理权限由服务端再次复核。
+[shared.tsx](shared.tsx) 提供真实合同／委托分页选择、窗口说明和获权事实表格。[query.tsx](query.tsx) 显示获权记录查询和历史窗口，保留原截止及游标；修改查询范围清除旧结果。[review.tsx](review.tsx) 显示原结果、交换历史、关闭核对依据及差异受理，保存失败保留输入，未知结果只查询已保存的原号。查询和受理权限由服务端再次复核。
+
+铁路大宗请车选项只在当前读取方式已批准 `booking_id` 字段时显示，提交时再次核对当前目录。服务按原合同及委托限定来源后再应用上限；存在无法核定的请车来源时，窗口明确待核，完整总数、水位和下一游标不可用。未关联请车依据的班期仍从原业务按号核对，不作为完整空列表。
 
 受理按钮须具备 `carrier-integrations:operate`、`support:create` 和 `support:read`，且服务端确认原业务来源可用。中心装配受托客服参加者后，真实有效委托可使用受托企业自身的原 MM20 来源；缺来源时显示当前范围暂不能受理。受理成功显示原客服工单。关闭依据分别显示原差异相符、仍有差异或待核，并保留原因；最终工单关闭仍由 MM20 核原争议／退款和其他门槛。
 

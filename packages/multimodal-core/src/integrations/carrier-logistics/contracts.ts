@@ -5,7 +5,7 @@ import { CarrierBusinessOutcome, CarrierQueryResult } from "../carriers/contract
 const at = z.string().datetime({ offset: true }), hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const LogisticsAnchor = z.object({ kind: z.enum(["sale", "commission"]), id: Id, revision: Revision }).strict();
 export type LogisticsAnchor = z.infer<typeof LogisticsAnchor>;
-export const LogisticsKind = z.enum(["plan", "commission", "waybill", "handover", "stay", "task", "position", "movement", "binding", "tracking"]);
+export const LogisticsKind = z.enum(["plan", "commission", "waybill", "handover", "stay", "task", "position", "movement", "binding", "tracking", "railway_booking"]);
 export type LogisticsKind = z.infer<typeof LogisticsKind>;
 export const LogisticsQuery = z.object({ anchor: LogisticsAnchor, kind: LogisticsKind, mode: z.enum(["current", "history"]),
   id: Id.optional(), from: at.optional(), cutoffAt: at.optional(), cursor: z.string().max(160).optional(), limit: z.number().int().min(1).max(99).default(20) }).strict();
@@ -28,7 +28,7 @@ export type LogisticsField = z.infer<typeof LogisticsField>;
 export const LogisticsRecord = CarrierQueryResult.shape.records.element;
 export type LogisticsRecord = z.infer<typeof LogisticsRecord>;
 export const LogisticsWindow = z.object({ cutoffAt: at, from: at.nullable(), watermark: hash.nullable(), scopeDigest: hash,
-  complete: z.boolean(), reason: z.enum(["bounded_source_limit", "tracking_source_not_connected"]).nullable(),
+  complete: z.boolean(), reason: z.enum(["bounded_source_limit", "tracking_source_not_connected", "booking_source_unavailable"]).nullable(),
   basis: z.literal("persisted_versions"), total: z.number().int().min(0).nullable(), nextCursor: z.string().max(160).nullable(),
   anchor: LogisticsAnchor, sourceCount: z.number().int().min(0), sourceLimit: z.number().int().positive() }).strict();
 export type LogisticsWindow = z.infer<typeof LogisticsWindow>;

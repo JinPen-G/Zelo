@@ -124,7 +124,7 @@ export function createCarrierOutboundDomainReader<Native extends CarrierSourceNa
       targetType = "commission";
     } else if (!target || target.family !== family) return undefined;
     for (const ref of receipt.records) {
-      const record = await read(() => originalRecordIn(facts.source, family, ref.kind, ref.id, ref.revision));
+      const record = await read(() => originalRecordIn(facts.source, family, ref.kind, ref.id, ref.revision, facts));
       if (!record) return undefined;
       const value = record.record.value;
       // 新建计划的真实父版本来自原plan.orderRevision，不能用同合同的另一历史版本代替。

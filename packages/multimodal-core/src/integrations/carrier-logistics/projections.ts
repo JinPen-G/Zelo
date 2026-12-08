@@ -82,7 +82,9 @@ export function projectLogisticsRecord(source: SourceRecord, fields: readonly Lo
 /** 原query结果只有标量值；window是具名保留schema的JSON元数据行，不冒充运输对象或另一操作收据。 */
 export function encodeLogisticsPage(input: LogisticsPage) {
   const page = LogisticsPage.parse(input);
-  if (!page.window.complete || page.window.total === null) return fail("state_conflict", "原运输窗口超过有界来源，请缩小时间或指定原对象；本次不能发布完整服务页");
+  if (!page.window.complete || page.window.total === null) return fail("state_conflict", page.window.reason === "booking_source_unavailable"
+    ? "铁路请车原版本、范围或收据尚未核齐，不能发布完整服务页"
+    : "原运输窗口超过有界来源，请缩小时间或指定原对象；本次不能发布完整服务页");
   return CarrierQueryResult.parse({ records: [{ type: "logistics.window", id: page.window.anchor.id, revision: page.window.anchor.revision,
     values: { window: JSON.stringify(page.window) } }, ...page.rows], cutoffAt: page.window.cutoffAt, scopeDigest: page.window.scopeDigest,
     total: page.window.total ?? page.rows.length, cursor: page.window.nextCursor });

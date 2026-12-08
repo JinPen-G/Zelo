@@ -9,6 +9,7 @@ import { SourceRecord } from "./records";
 export const LOGISTICS_SOURCE_LIMIT = 1000;
 export async function scanLogisticsIn<Native extends CarrierSourceNative>(context: CarrierContext<Native>, facts: LogisticsFacts<Native>,
   query: Pick<LogisticsQuery, "kind" | "mode" | "id" | "from"> & { cutoffAt: string }, trace?: { bindings: string[]; movements: string[] }) {
+  const railway = query.kind === "railway_booking", storedKind = railway ? "booking" : query.kind;
   const project = Boolean(facts.scope.projectId), plan = ["plan", "commission", "position", "movement"].includes(query.kind),
     handover = ["handover", "stay", "task"].includes(query.kind), container = ["binding", "tracking"].includes(query.kind);
   const family: SourceRecord["family"] = plan ? project && query.kind !== "commission" ? "project_plans" : "plans" : handover ? "handovers" : container ? "containers" : "waybills";
@@ -18,6 +19,20 @@ export async function scanLogisticsIn<Native extends CarrierSourceNative>(contex
   if (family === "project_plans") relation = sql`${relation} AND ${query.kind === "plan"
     ? sql`JSON_CONTAINS(JSON_EXTRACT(v.body,'$.value.bindings[*].orderId'),${JSON.stringify(facts.order.id)})`
     : sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.contractId'))=${facts.order.id}`}`;
+  if (railway) {
+    // Booking 的运单索引列为空，按选中版本保留的铁路父来源找候选；授权仍由原领域证明。
+    relation = sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.source.orderId'))=${facts.order.id}
+      AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.source.enterpriseId'))=${facts.order.enterpriseId}`;
+    if (facts.commission) {
+      // 三种委托路径与 railwayExecutionInput 一致，必须在有界扫描前限定真实受托段。
+      const commission = sql`CASE JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.origin.execution.kind'))
+        WHEN 'commission' THEN JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.origin.execution.commissionId'))
+        WHEN 'project' THEN CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.origin.execution.reference.basis.kind'))='commission'
+          THEN JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.origin.execution.reference.basis.id')) END
+        WHEN 'reverse' THEN JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.origin.execution.reference.commission.id')) END`;
+      relation = sql`${relation} AND c.enterprise_id=${facts.scope.enterpriseId} AND ${commission}=${facts.commission.id}`;
+    }
+  }
   if (query.kind === "tracking") {
     if (!trace || trace.bindings.length + trace.movements.length === 0) return { records: [] as SourceRecord[], complete: true };
     relation = sql`(JSON_OVERLAPS(JSON_EXTRACT(v.body,'$.value.bindingReferences[*].id'),${JSON.stringify(trace.bindings)})
@@ -27,7 +42,7 @@ export async function scanLogisticsIn<Native extends CarrierSourceNative>(contex
   const time = sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.updatedAt'))`;
   const rows = await context.native.$queryRaw<Array<{ id: string; revision: number | bigint; kind: string; body: unknown }>>(sql`
     SELECT v.id,v.revision,v.kind,v.body FROM ${current} c JOIN ${versions} v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind
-    WHERE c.tenant_id=${context.tenantId} AND c.kind=${query.kind} AND ${relation} AND ${time}<${query.cutoffAt}
+    WHERE c.tenant_id=${context.tenantId} AND c.kind=${storedKind} AND ${relation} AND ${time}<${query.cutoffAt}
       ${query.from ? sql`AND ${time}>=${query.from}` : empty} ${query.id ? sql`AND c.id=${query.id}` : empty}
       ${query.mode === "current" ? sql`AND NOT EXISTS (SELECT 1 FROM ${versions} newer WHERE newer.tenant_id=v.tenant_id AND newer.id=v.id
         AND newer.kind=v.kind AND newer.revision>v.revision AND JSON_UNQUOTE(JSON_EXTRACT(newer.body,'$.value.updatedAt'))<${query.cutoffAt})` : empty}
@@ -35,8 +50,13 @@ export async function scanLogisticsIn<Native extends CarrierSourceNative>(contex
   const complete = rows.length <= LOGISTICS_SOURCE_LIMIT;
   const records = rows.slice(0, LOGISTICS_SOURCE_LIMIT).map(row => {
     const value = SourceRecord.parse({ family, record: row.body });
-    if (value.record.kind !== query.kind || value.record.kind !== row.kind || value.record.value.id !== row.id || value.record.value.revision !== Number(row.revision)
+    if (value.record.kind !== storedKind || value.record.kind !== row.kind || value.record.value.id !== row.id || value.record.value.revision !== Number(row.revision)
       || value.record.value.tenantId !== context.tenantId || Date.parse(value.record.value.updatedAt) >= Date.parse(query.cutoffAt)) return fail("state_conflict", "原版本身份或截止索引不符");
+    if (railway) {
+      const parent = value.record.kind === "booking" ? value.record.value.railwayRequest?.source : undefined;
+      if (!parent || parent.orderId !== facts.order.id || parent.enterpriseId !== facts.order.enterpriseId
+        || facts.commission && parent.operatorEnterpriseId !== facts.scope.enterpriseId) return fail("state_conflict", "原铁路请车版本与合同索引不符");
+    }
     return value;
   });
   return { records, complete };
