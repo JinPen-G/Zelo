@@ -91,6 +91,12 @@ export class MysqlOrdersRepository implements OrdersRepository {
     const quotes = await this.related("quote", sql`c.quote_inquiry_id=${inquiryId}`);
     return quotes.sort((left, right) => right.version - left.version)[0];
   }
+  async publishedQuote(inquiryId: string) {
+    const rows = await this.related("quote", sql`c.quote_inquiry_id=${inquiryId} AND c.state='approved'`);
+    if (rows.length > 1 || rows.some(quote => quote.inquiryId !== inquiryId || quote.state !== "approved" || !quote.releasedAt))
+      throw new MultimodalError("state_conflict", "当前正式报价版本不一致，请核对原发送记录");
+    return rows[0];
+  }
   async orderForShare(enterpriseId: string, shareId: string) { return (await this.related("order", sql`c.enterprise_id=${enterpriseId} AND c.share_id=${shareId}`))[0]; }
   async acceptedOrder(shareId: string) { return (await this.related("order", sql`c.accepted_share_id=${shareId}`))[0]; }
   async lockShare(id: string) {

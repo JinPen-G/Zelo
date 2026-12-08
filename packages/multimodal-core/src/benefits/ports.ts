@@ -73,7 +73,8 @@ export interface BenefitsSources {
       tenantId: string; enterpriseId: string; quoteId: string; customerId: string; orderId: string | null; orderKind: BenefitReservation["orderKind"]
     } | undefined>;
   eligibleRoute(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, routeId: string): Promise<boolean>;
-  quote(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string): Promise<BenefitQuoteFacts | undefined>;
+  /** retirement 只供同事务释放已失效报价的原占用，不用于客户读取、试算或接受。 */
+  quote(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string, purpose?: "retirement"): Promise<BenefitQuoteFacts | undefined>;
   acceptance(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string): Promise<BenefitAcceptanceFacts | undefined>;
   cancellation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, sourceId: string): Promise<BenefitCancellationFacts | undefined>;
   suggestion(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, suggestionId: string): Promise<BenefitSuggestionFacts | undefined>;

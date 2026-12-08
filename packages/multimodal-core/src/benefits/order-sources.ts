@@ -29,9 +29,30 @@ export function createBenefitOrderSources(getOrders: () => Pick<MultimodalOrders
     return quote;
   };
   return {
-    async quote(store, access, enterpriseId, quoteId) {
-      const context = orderContext(store, access), quote = await quoteIn(context, enterpriseId, quoteId);
-      return quote && toBenefitQuoteFacts(quote);
+    async quote(store, access, enterpriseId, quoteId, purpose) {
+      const context = orderContext(store, access);
+      if (purpose !== "retirement" || context.principal.audience !== "client") {
+        const quote = await quoteIn(context, enterpriseId, quoteId);
+        return quote && toBenefitQuoteFacts(quote);
+      }
+      const quote = await context.store.orders.get("quote", quoteId);
+      if (!quote || quote.id !== quoteId || quote.tenantId !== access.tenantId || quote.enterpriseId !== enterpriseId) return undefined;
+      if (quote.releasedAt) await assertRead(context, { kind: "quote", value: quote }, enterpriseId);
+      else {
+        // 成交、拆分或撤回须释放同一份额的未发送竞价；它仍不得通过客户报价读取口返回。
+        const share = await context.store.orders.get("share", quote.shareId), inquiry = await context.store.orders.get("inquiry", quote.inquiryId);
+        const reservation = quote.benefitReservation;
+        if (quote.customerUserId !== access.userId || !["superseded", "rejected", "expired"].includes(quote.state)
+          || !reservation || reservation.tenantId !== access.tenantId || reservation.enterpriseId !== enterpriseId
+          || reservation.quoteId !== quote.id || reservation.customerId !== quote.customerId
+          || !share || share.id !== quote.shareId || share.tenantId !== access.tenantId || share.demandId !== quote.demandId
+          || !["accepted", "split", "withdrawn"].includes(share.state)
+          || !inquiry || inquiry.id !== quote.inquiryId || inquiry.tenantId !== access.tenantId || inquiry.enterpriseId !== enterpriseId
+          || inquiry.shareId !== share.id || inquiry.demandId !== quote.demandId || inquiry.customerPartyId !== quote.customerId)
+          throw new MultimodalError("denied", "未发布报价不属于当前货主已结束询价的原占用");
+        await assertRead(context, { kind: "share", value: share }, enterpriseId);
+      }
+      return toBenefitQuoteFacts(quote);
     },
     async acceptance(store, access, enterpriseId, quoteId) {
       const context = orderContext(store, access), quote = await quoteIn(context, enterpriseId, quoteId);

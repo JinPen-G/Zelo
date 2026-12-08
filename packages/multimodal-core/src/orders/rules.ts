@@ -70,7 +70,6 @@ export function assertQuotePricingForReview(lines: Quote["lines"]) {
 }
 export function validateQuoteForReview(input: unknown, demand: Demand, share: DemandShare, inquiry: InquiryTarget, now: Date): Quote {
   const quote = QuoteSchema.parse(input);
-  assertQuotePricingForReview(quote.lines);
   if (quote.tenantId !== demand.tenantId || share.tenantId !== demand.tenantId || inquiry.tenantId !== demand.tenantId
     || quote.demandId !== demand.id || quote.shareId !== share.id || share.demandId !== demand.id || inquiry.id !== quote.inquiryId
     || inquiry.shareId !== share.id || inquiry.demandId !== demand.id || inquiry.enterpriseId !== quote.enterpriseId || inquiry.state !== "invited"

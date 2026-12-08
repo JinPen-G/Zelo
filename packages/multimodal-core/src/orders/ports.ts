@@ -34,6 +34,8 @@ export interface OrdersRepository {
   shares(demandId: string): Promise<OrderRecordOf<"share">[]>;
   inquiries(shareId: string): Promise<OrderRecordOf<"inquiry">[]>;
   latestQuote(inquiryId: string): Promise<OrderRecordOf<"quote"> | undefined>;
+  /** 当前正式发出的报价；草稿及待审修订不替代它。时效由办理动作复核。 */
+  publishedQuote(inquiryId: string): Promise<OrderRecordOf<"quote"> | undefined>;
   orderForShare(enterpriseId: string, shareId: string): Promise<Order | undefined>;
   acceptedOrder(shareId: string): Promise<Order | undefined>;
   deliveries(orderId: string): Promise<OrderRecordOf<"delivery">[]>;

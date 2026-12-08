@@ -19,7 +19,7 @@ export class BenefitsTransactions {
     Id.parse(quoteId);
     if (writing && context.access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业占用、核销或返还权益");
     if (!this.sources.quote) benefitConflict("尚未接入原报价事实，不能试算或占用权益");
-    const quote = await this.sources.quote!(context.store, context.access, context.enterprise.id, quoteId);
+    const quote = await this.sources.quote!(context.store, context.access, context.enterprise.id, quoteId, newBusiness ? undefined : "retirement");
     if (!quote || quote.tenantId !== context.access.tenantId || quote.enterpriseId !== context.enterprise.id || quote.quoteId !== quoteId)
       throw new MultimodalError("not_found", "报价不存在或不可见");
     if (context.access.benefitsPermissions?.includes("benefits:preview")) {
