@@ -1,15 +1,41 @@
 /** 分派、装卸及发到沿原对象版本和公共确认；未知结果仅核原收据，实际发生时间不从页面猜测。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Button, CoreList, CorePage, DataTableText, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, RecordDetailLayout } from "@rental-os/platform-admin/ui";
-import { AssignWaybill, LoadWaybill, TripCapacityOptions, TripOccurrence, WaybillAction, WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema } from "../../src/waybills/contracts";
+import { AssignWaybill, LoadWaybill, TripCapacityOptions, TripOccurrence, WaybillAction, WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillsPage, type Trip, type Waybill } from "../../src/waybills/contracts";
 import { dateField, destination, documentTypes, noteField, OccurrenceFields, options, permit, quantityField, textField, unitLabels, useWaybillOperation, useWaybillsNavigation, WaybillFacts, WaybillFeedback, WaybillRecordChoice, waybillStates } from "./shared";
 import { BookingDetailPage } from "./bookings";
 import { RailwayRequestView } from "../../src/waybills/rail-requests/contracts";
 
 type Values = Record<string, unknown>;
 export function WaybillDetailPage() { const { params } = useWaybillsNavigation(); return params.kind === "booking" ? <BookingDetailPage key={`${params.enterpriseId}:${params.recordId}`} /> : <WaybillDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />; }
+/** 只读本企业原趟次的获权运单；分页不是整趟完成依据，业务仍在原运单页办理。 */
+function TripWaybills({ enterpriseId, trip, disabled }: { enterpriseId: string; trip: Trip; disabled: boolean }) {
+  const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can, navigate } = useWaybillsNavigation();
+  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), tenantId = session.data?.tenantId;
+  const readable = Boolean(tenantId) && trip.tenantId === tenantId && trip.enterpriseId === enterpriseId && can("waybills:read");
+  const key = [...queryKey, "trip-waybills", enterpriseId, trip.id, trip.revision, offset, limit];
+  const query = useQuery({ queryKey: key, enabled: readable, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const page = WaybillsPage.parse(await request("/enterprises/" + enterpriseId + "/transport-execution",
+      { signal, params: { kind: "waybill", tripId: trip.id, offset, limit } }));
+    const rows = page.rows.map(record => {
+      if (record.kind !== "waybill" || record.value.tenantId !== tenantId || record.value.operatorEnterpriseId !== enterpriseId || record.value.tripId !== trip.id)
+        throw new Error("原运单不属于当前企业的本趟运输");
+      return record.value;
+    });
+    return { rows, total: page.total };
+  } });
+  const current = readable && query.isSuccess && !query.error && !query.isFetching && !query.isPlaceholderData && query.fetchStatus === "idle";
+  if (!readable) return null;
+  return <ListSection title="本趟运单"><CoreList<Waybill> query={query} queryKey={key} rowKey="id"
+    pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
+    columns={[{ title: "运单", key: "waybill", render: (_, value) => <DataTableText primary={value.number} secondary={value.orderNumber} /> },
+      { title: "状态", key: "state", render: (_, value) => waybillStates[value.state] },
+      { title: "操作", key: "actions", render: (_, value) => <Button disabled={disabled || !current}
+        onClick={() => { if (!disabled && current) navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: value.id }); }}>查看办理</Button> }]} /></ListSection>;
+}
+
 function WaybillDetail() {
   const { params, can, navigate } = useWaybillsNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
   const [action, setAction] = useState<string>(), capacityBasis = useRef<string | undefined>(undefined), operation = useWaybillOperation(recordId, enterpriseId);
@@ -92,6 +118,16 @@ function WaybillDetail() {
     if (record.value.enterpriseId === enterpriseId) actions.push({ id: "order", kind: "navigate", label: "原主合同", permissions: permit("orders:read"), to: destination("orders-detail", { enterpriseId, kind: "order", recordId: record.value.orderId }) },
       { id: "plan", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"), to: record.value.projectExecution
         ? destination("transport-project-plans", { enterpriseId, projectId: record.value.projectExecution.projectId }) : destination("transport-plans-order", { enterpriseId, orderId: record.value.orderId }) });
+    if (operator && record.value.state === "arrived") actions.push({ id: "handover", kind: "navigate", label: "准备本运单交接",
+      disabled: unavailable || editor.busy || editor.dirty, permissions: permit("handovers:read"),
+      to: destination("handovers-prepare", { enterpriseId, kind: "handover", sourceId: record.value.id }) });
+    if (!record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
+      disabled: unavailable || editor.busy || editor.dirty, permissions: permit("exceptions:read"),
+      to: destination("exceptions-delivery-from-waybill", { enterpriseId, orderId: record.value.orderId,
+        side: record.value.enterpriseId === enterpriseId ? "owner" : "supplier", waybillId: record.value.id }) });
+    if (!["draft", "cancelled", "deleted"].includes(record.value.state)) actions.push({ id: "exceptions", kind: "navigate", label: "签收与异常记录",
+      disabled: unavailable || editor.busy || editor.dirty, permissions: permit("exceptions:read"),
+      to: destination("exceptions-order", { enterpriseId, orderId: record.value.orderId, side: record.value.enterpriseId === enterpriseId ? "owner" : "supplier" }) });
     if (operator && record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "reverse-return-handover", kind: "navigate", label: "最终退回交出",
       permissions: permit("exceptions:read"), to: destination("exceptions-reverse-return-handover", { enterpriseId, waybillId: recordId }) });
     if (record.value.commissionId) actions.push({ id: "commission", kind: "navigate", label: "原分段委托", permissions: permit("plans:read"), to: destination(record.value.enterpriseId === enterpriseId ? "transport-plans-detail" : "transport-plans-received", { enterpriseId, kind: "commission", recordId: record.value.commissionId }) });
@@ -112,6 +148,7 @@ function WaybillDetail() {
     <RecordDetailLayout title="运输执行办理" status={value ? waybillStates[value.state] : undefined} onBack={() => navigate("waybills-enterprise", { enterpriseId })}
       header={<CorePage<Values> title="运输执行办理" actions={actions}>{null}</CorePage>}>
       <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <WaybillFacts record={record} />}</QueryState>
+      {operator && record?.kind === "trip" && <TripWaybills key={enterpriseId + ":" + record.value.id} enterpriseId={enterpriseId} trip={record.value} disabled={disabled || editor.dirty} />}
       {kind === "waybill" && <ListSection title="本运单承运原始单据"><QueryState loading={documents.isPending} error={documents.error} onRetry={() => documents.refetch({ throwOnError: true })}>
         <Table rowKey="id" pagination={false} dataSource={documents.data?.rows ?? []} columns={[{ title: "原单号", dataIndex: "number" }, { title: "类型", dataIndex: "documentType", render: value => documentTypes[value as keyof typeof documentTypes] },
           { title: "真实签发方", dataIndex: "issuer" }, { title: "本单分配", key: "cargo", render: (_, value) => value.allocations.flatMap(value => value.cargo).map(line => `${line.quantity} ${line.unit}`).join("、") }]} />

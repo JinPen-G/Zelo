@@ -181,3 +181,5 @@ node packages/multimodal-core/dist/metadata.js package <仓库HTTPS地址> <已�
 人工连接读取范围由[根装配](src/subdomains/carrier-connection-scopes-services.ts)保留原execution的仓储、权限及同一Native，再调用原人工范围服务。当前operator、逐企业管理岗位和Core集成管理权共同核验；已选配置与服务grant取原公共持久事实，确认／撤销与独立收据及原审计同事务。撤销保留历史批准，原号读取不重新确认；通用收据展示去除内部办理人及请求指纹。
 
 [静态贡献](src/subdomains/carrier-connection-scopes-module.ts)登记准备、确认、撤销、读取与原号五个入口。宿主同时提供真实connectionScopes读取源，普通／历史消费者仍需原服务租约及业务对象复权；登记范围不等于远端执行完成。原公共连接页的[人工确认槽](src/integrations/carrier-webhook-management/connection-scopes/confirmation.tsx)须消费真实配置选择和原会话；页面组合、SQL安装和外部系统分别核收，缺件不能用默认范围补齐。
+
+普通核心办理从[成交合同](src/orders/README.md#contract-transport-continuation)进入计划与货物；[项目首接](src/transport-plans/README.md#project-original-receipt-choices)只提供本合同真实源头批次，趟次按[本趟运单](src/waybills/README.md#trip-waybills-continuation)逐单进入到达交接与交付，签收后回原运单继续办理。财务从[原费用](admin/settlements/detail.tsx)核实开票依据并准备原申请，导航只带原编号，金额由办理人按当前额度明确选择；保存草稿、提交审核和登记真实税票分别执行。

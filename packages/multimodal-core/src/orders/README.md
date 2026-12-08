@@ -116,3 +116,9 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 [address-client.ts](address-client.ts)复用原公共HTTP、ClientLifetime和已登记`/my/profile/`地址读取，提供地址簿→分页脱敏候选→完整当前预览→保存的普通入口；导航仅携带原引用，不缓存完整地址。客户/后台详情直接展示原快照。新增宿主准入：`transport-address-books`→`addressBooks`、`transport-address-choices`→`addressChoices`、`transport-demand-addresses`→`demandAddresses`（动作`save-demand-addresses`）。新建草稿仍走原本人需求准入，不能把带id请求开放到新建草稿页。
 
 [address-openapi.ts](address-openapi.ts)显式消费MM12具名refine映射，`ordersOpenApiSchema`覆盖包含快照的订单输出；运行时完整校验不变。公共客户`ClientActionField`尚无动态字段/初值，`ClientShell`的失败保留与未保存保护仍是原已登记底座缺口；本Core不造第二表单或会话层。
+
+<a id="contract-transport-continuation"></a>
+
+## 合同进入运输办理
+
+[原合同详情](../../admin/orders/detail.tsx)在已成交运输合同和当前权限下进入运输计划/货物或签收异常。项目合同直接进入原共同计划，其余沿原合同运输工作台；导航只定位已读取的合同/项目，不判定付款、签署或干线成团已满足。计划确认、真实首接、委托与后续执行仍各沿原服务核验，独立服务合同继续使用原服务回执。

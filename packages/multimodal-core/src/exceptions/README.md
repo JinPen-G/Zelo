@@ -323,3 +323,9 @@
 [原异常消息来源](../exception-communications.ts)只将 `respond_reverse_custody` 的原 `agreement_accepted` 历史映射为 `change_responded`，并通过[原保管事实核验](./reverse-custody-facts.ts)复核双方方案、本次保管决定、追加历史和同号命令收据。该只读核验只接原仓储与租户，不构造当前用户授权。其他异常动作仍核原合同／办理企业；消息候选和正文继续经原成员关系与逐收件人读权，保管方不因此取得异常整单。
 
 [四项保管 HTTP](./reverse-custody-http.ts)已随原异常子域接入根登记，两个普通页面由原 exceptionsPages 贡献沿签收异常父级导航。后继委托、原库位及场站作业接续的源码资产均在根清单登记；接受保管、接受新委托、完成作业、实际装载和费用结清仍是各自原业务动作。
+
+<a id="delivery-waybill-continuation"></a>
+
+## 签收后接续原运输
+
+[原签收详情](../../admin/exceptions/detail.tsx)向当前获权合同方或实际执行企业提供原交付运单入口。它只定位当前Delivery的waybillId，由原运单服务重新核读取权；货主签收结果不会由导航改写。实际执行方可从原运单返回趟次，核齐其他运单和保管量后结束趟次；分页或单批签收不代替整趟核收。

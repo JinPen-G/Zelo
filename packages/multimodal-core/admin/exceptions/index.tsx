@@ -9,7 +9,7 @@ import { ExceptionsPage, FulfillmentStatusSchema, type ExceptionRecord, type Exc
 import { WaybillsPage, type WaybillRecord } from "../../src/waybills/contracts";
 import { PlanOrderChoice } from "../transport-plans/shared";
 import { at, destination, exceptionKinds, exceptionState, permit, useExceptionsNavigation } from "./shared";
-import { ExceptionCreatePage } from "./create";
+import { DeliveryFromWaybillPage, ExceptionCreatePage } from "./create";
 import { ExceptionDetailPage } from "./detail";
 import { InsuranceCoveragePanel } from "./insurance";
 import { IncidentDraftEditorPage } from "./incident-drafts";
@@ -94,6 +94,7 @@ export function exceptionsPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "exceptions", path: "/exceptions", title: "签收与异常", menu: { order: 9 }, permissions: permit("exceptions:read"), component: ExceptionsHome },
     { id: "exceptions-enterprise", path: "/exceptions/enterprises/:enterpriseId", title: "企业签收与异常", parent: "exceptions", permissions: permit("exceptions:read"), component: EnterpriseExceptions },
     { id: "exceptions-order", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side", title: "签收与异常工作台", parent: "exceptions", permissions: permit("exceptions:read"), component: OrderExceptions },
+    { id: "exceptions-delivery-from-waybill", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/waybills/:waybillId/delivery", title: "沿原运单准备交付", parent: "exceptions", permissions: permit("exceptions:read"), component: DeliveryFromWaybillPage },
     { id: "exceptions-create", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/create/:mode", title: "准备签收或异常", parent: "exceptions", permissions: permit("exceptions:read"), component: ExceptionCreatePage },
     { id: "exceptions-incident-draft-edit", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/drafts/:recordId/edit", title: "编辑异常草稿", parent: "exceptions", permissions: permit("exceptions:manage"), component: IncidentDraftEditorPage },
     { id: "exceptions-detail", path: "/exceptions/enterprises/:enterpriseId/records/:kind/:recordId", title: "签收与异常办理", parent: "exceptions", permissions: permit("exceptions:read"), component: ExceptionDetailPage },

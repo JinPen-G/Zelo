@@ -11,6 +11,7 @@ import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-bala
 import { statementDisputeAction } from "./statement-disputes";
 import { SettlementMovementFundingPanel } from "./movement-funding";
 import { refundFollowupAction } from "./refund-followups";
+import { invoiceBasisAction } from "../invoices/charge-flow";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
@@ -43,6 +44,8 @@ export function SettlementDetailPage() {
     if (value.data.charge.state !== "confirmed") action("refresh-charge");
     if (value.data.charge.state === "confirmed") {
       action("adjust-charge");
+      const basis = invoiceBasisAction(enterpriseId, value.data.charge);
+      if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });
       if (value.data.charge.direction === "receivable") action("recognize-revenue"); else action("deductible-tax");
     }
   } else if (value?.kind === "movements") {

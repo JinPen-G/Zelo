@@ -73,6 +73,11 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
     if (record?.kind === "commission" && ["draft", "rejected", "change_requested", "cancelled"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑委托" : "准备后继委托", permissions: permit("plans:manage"),
       to: destination(record.value.reverseExecution ? "transport-reverse-commission-edit" : "transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId,
         ...(record.value.reverseExecution ? { reversePlanId: record.value.reverseExecution.planId, flowId: record.value.reverseExecution.flowId } : {}), mode: record.value.state === "draft" ? "edit" : "successor" }) });
+    if (record?.kind === "plan" && record.value.state === "confirmed" && can("plans:manage")) actions.push(
+      { id: "cargo", kind: "navigate", label: "首接与货物办理", permissions: permit("plans:manage"), disabled: unavailable || editor.busy || editor.dirty,
+        to: destination("transport-plans-cargo", { enterpriseId, orderId: record.value.orderId }) },
+      { id: "commission", kind: "navigate", label: "准备分段委托", permissions: permit("plans:manage"), disabled: unavailable || editor.busy || editor.dirty,
+        to: destination("transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId: "new", mode: "new" }) });
     const received = query.data?.supplier ? query.data.commission : undefined;
     if (received && !unavailable && can("settlements:read")) actions.push(...procurementReceivableActions(enterpriseId, received)
       .filter(action => action.kind === "navigate"));

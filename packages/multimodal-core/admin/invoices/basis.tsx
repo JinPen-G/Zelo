@@ -7,11 +7,13 @@ import { FormSection, ListSection, RecordFacts, Table } from "@rental-os/platfor
 import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisHistorySchema, InvoiceId } from "../../src/invoices/contracts";
 import { InvoiceReceiptSchema } from "../../src/invoices/receipts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
+import { ConfirmedChargeSelect } from "../settlements/charge-select";
+import { invoiceChargeRequestDestination } from "./charge-flow";
 import { at, destination, invoicePath, options, permit, useInvoiceNavigation } from "./shared";
 type Values = z.infer<typeof ConfirmInvoiceBasis>;
 export function InvoiceBasisLaunch({ enterpriseId }: { enterpriseId: string }) {
   const [id, setId] = useState(""), { navigate } = useInvoiceNavigation();
-  return <ListSection title="人工核实开票依据"><Input value={id} onChange={event => setId(event.target.value)} placeholder="原实际费用编号" aria-label="原实际费用编号" />
+  return <ListSection title="人工核实开票依据"><ConfirmedChargeSelect enterpriseId={enterpriseId} value={id || undefined} onChange={value => setId(value ?? "")} />
     <Button disabled={!InvoiceId.safeParse(id).success} onClick={() => navigate("invoice-basis", { enterpriseId, recordId: id })}>核对原费用与开票资料</Button></ListSection>;
 }
 export function InvoiceBasisPage() {
@@ -19,8 +21,10 @@ export function InvoiceBasisPage() {
 }
 function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; recordId: string }) {
   const { request, queryKey } = useCoreRequest(), { can } = useInvoiceNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false), operation = useEnterpriseOperation(enterpriseId);
-  const query = useQuery({ queryKey: [...queryKey, "invoice-basis-preparation", enterpriseId, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    InvoiceBasisPreparationSchema.parse(await request(invoicePath(enterpriseId, `basis/${recordId}/preparation`), { signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "invoice-basis-preparation", enterpriseId, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const value = InvoiceBasisPreparationSchema.parse(await request(invoicePath(enterpriseId, `basis/${recordId}/preparation`), { signal }));
+    if (value.chargeId !== recordId) throw new Error("开票依据与原费用不一致"); return value;
+  } });
   const history = useQuery({ queryKey: [...queryKey, "invoice-basis-history", enterpriseId, recordId], queryFn: async ({ signal }) =>
     InvoiceBasisHistorySchema.parse(await request(invoicePath(enterpriseId, `basis/${recordId}/history`), { signal })) });
   const unavailable = !query.data || query.isFetching || Boolean(query.error), receipt = operation.receipt ? InvoiceReceiptSchema.parse(operation.receipt) : undefined;
@@ -43,6 +47,11 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
   const text = (name: (string | number)[], label: string, required = true, fixed = false) => <Form.Item name={name} label={label} rules={[{ required }]}><Input disabled={locked || fixed} /></Form.Item>;
   const select = (name: (string | number)[], label: string, choices: Record<string, string>, fixed = false) => <Form.Item name={name} label={label} rules={[{ required: true }]}><Select disabled={locked || fixed} options={options(choices)} /></Form.Item>;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) }];
+  const confirmed = receipt?.invoice.kind === "basis" ? receipt.invoice.value : query.data?.latest;
+  if (!unavailable && confirmed?.enterpriseId === enterpriseId && confirmed.chargeId === recordId && confirmed.basis.direction === "outgoing"
+    && confirmed.sourceFingerprint === query.data?.sourceFingerprint && confirmed.basis.chargeRevision === query.data.chargeRevision)
+    actions.push({ id: "request-from-charge", kind: "navigate", label: "准备本费用开票申请", permissions: permit("invoices:prepare"),
+      disabled: editor.busy || operation.busy || operation.unknown, to: invoiceChargeRequestDestination(enterpriseId, confirmed.chargeId) });
   if (operation.unknown) actions.push({ id: "read-original", kind: "command", label: "核对原提交", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (!receipt) actions.push({ id: "confirm", kind: "command", label: "确认开票依据", emphasis: "primary", permissions: permit("invoices:review"), disabled: locked,
     confirmation: { default: "确认已按真实费用和税务资料核实全部开票依据？本次会保留不可变确认版本。" }, execute: async () => editor.submit(await form.validateFields()) });

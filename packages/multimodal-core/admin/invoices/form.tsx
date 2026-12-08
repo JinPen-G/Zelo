@@ -5,7 +5,7 @@ import { InvoiceRequestLineQuota } from "./request-line-quota";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
 import { ConfirmRedInformation, PrepareInvoiceDecision, ReviewInvoiceDecision, InvoiceAttachment, InvoiceDetailSchema, InvoiceId, InvoiceRequestSchema, MatchInvoice, MatchCorrectedInvoice,
   InvoiceObservationSchema, RecordInvoiceEvent, RegisterExternalInvoice, ResolveInvoiceCorrection, ResolveInvoiceObservation, SaveInvoiceCorrectionRequest, SaveInvoiceRequest, type InvoicePermission } from "../../src/invoices/contracts";
@@ -16,6 +16,7 @@ import { destination, invoicePath, options, permit, useInvoiceNavigation, type I
 import { invoiceEvidenceSelection, type AttachmentActivity } from "../attachments";
 import { InvoiceFormAttachments } from "./attachments";
 import { invoiceAttachmentScope } from "./attachment-targets";
+import { invoiceChargeRequestBasis } from "./charge-flow";
 export const invoiceForms = {
   request: { title: "准备开票或红冲申请", schema: SaveInvoiceRequest, permission: "invoices:prepare", group: "requests", path: "requests" },
   "correction-request": { title: "准备隔离原票红冲", schema: SaveInvoiceCorrectionRequest, permission: "invoices:prepare", group: "requests", path: "correction-requests" },
@@ -46,8 +47,16 @@ export function InvoiceFormPage(_props: { files?: InvoiceAdminFiles }) {
   const { params } = useInvoiceNavigation(), { queryKey } = useCoreRequest(); return <InvoiceForm key={JSON.stringify([queryKey, params])} />;
 }
 function InvoiceForm() {
-  const { params, can, navigate } = useInvoiceNavigation(), { enterpriseId, recordId } = params, kind = params.action as InvoiceFormKind, definition = invoiceForms[kind];
+  const { params, can, navigate } = useInvoiceNavigation(), { enterpriseId } = params, fromCharge = params.action === "request-from-charge",
+    recordId = fromCharge ? "new" : params.recordId, kind = (fromCharge ? "request" : params.action) as InvoiceFormKind, definition = invoiceForms[kind];
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), initialized = useRef(false);
+  const session = useCoreSession(), tenantId = session.data?.tenantId;
+  const chargeQuery = useQuery({ queryKey: [...queryKey, "invoice-request-from-charge", enterpriseId, params.recordId],
+    enabled: fromCharge && Boolean(tenantId) && can("invoices:read"), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      if (!tenantId) throw new Error("当前租户身份尚未就绪"); const chargeId = InvoiceId.parse(params.recordId);
+      return invoiceChargeRequestBasis(await request(invoicePath(enterpriseId, `basis/${chargeId}`), { signal }), { tenantId, enterpriseId, chargeId });
+    } });
+  const chargeReady = Boolean(tenantId) && can("invoices:read") && chargeQuery.isSuccess && !chargeQuery.isPlaceholderData && chargeQuery.fetchStatus === "idle";
   const lifetime = useRef(new AbortController()), [attachmentScope, setAttachmentScope] = useState<string>();
   const [attachmentActivities, setAttachmentActivities] = useState<Record<string, AttachmentActivity>>({});
   const attachmentBusy = Object.values(attachmentActivities).some(value => value.busy), attachmentDirty = Object.values(attachmentActivities).some(value => value.dirty);
@@ -78,6 +87,7 @@ function InvoiceForm() {
   const pairedReds = useQuery({ queryKey: [...queryKey, "invoice-corrected-reds", enterpriseId, recordId, pairedRedIds], enabled: kind === "corrected-match" && pairedRedIds.length > 0,
     meta: { liveRefresh: false }, queryFn: async ({ signal }) => Promise.all(pairedRedIds.map(async id => InvoiceDetailSchema.parse(await request(invoicePath(enterpriseId, `books/${encodeURIComponent(id)}`), { signal })))) });
   const unavailable = !definition || loads && (!query.data || query.isFetching || Boolean(query.error))
+    || fromCharge && (!chargeQuery.data || !chargeReady)
     || kind === "corrected-match" && (!pairedRedIds.length || !pairedReds.data || pairedReds.isFetching || Boolean(pairedReds.error));
   const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "invoices:read"), disabled: unavailable || attachmentBusy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
     onSave: async values => {
@@ -121,13 +131,13 @@ function InvoiceForm() {
     const values = kind === "correction-request" ? existing ? { bookId: existing.lines[0].rawOriginal?.bookId, evidence: existing.evidence,
       lines: existing.lines.map(line => ({ chargeId: line.chargeId, amounts: line.amounts, documentLineId: line.rawOriginal?.line.lineId })) } : { lines: [] }
       : kind === "request" ? existing ? { colour: existing.colour, lines: existing.lines.map(({ chargeId, amounts, originalAllocationId }) => ({ chargeId, amounts, originalAllocationId })), evidence: existing.evidence }
-      : { colour: "blue", lines: [] } : kind === "register" ? { colour: "blue", direction: "outgoing", requestId: null, affectedChargeIds: [], attachments: [], lines: [],
+      : { colour: "blue", lines: fromCharge && chargeQuery.data ? [{ chargeId: chargeQuery.data.chargeId, originalAllocationId: null }] : [] } : kind === "register" ? { colour: "blue", direction: "outgoing", requestId: null, affectedChargeIds: [], attachments: [], lines: [],
         header: { currency: "CNY", agencyEvidence: null, seller: { kind: "organization", addressAndPhone: "", bankDetails: "" }, buyer: { kind: "organization", addressAndPhone: "", bankDetails: "" } } }
       : kind === "match" ? { lines: [], discrepancyEvidence: null } : kind === "corrected-match" ? { lines: [], reds: pairedReds.data?.map(() => ({ lines: [] })) }
       : kind === "decision" || kind === "prepare-decision" ? { externalReference: null } : kind === "red-information" ? { confirmation: { deadline: null } }
       : query.data?.kind === "observation" ? { bookId: query.data.value.bookId } : {};
     form.setFieldsValue(values); editor.markClean(); initialized.current = true;
-  }, [query.data, pairedReds.data, unavailable]);
+  }, [query.data, pairedReds.data, chargeQuery.data, unavailable]);
   const text = (name: Name, label: string, required = true) => <Form.Item name={name} label={label} rules={[{ required }]}><Input disabled={locked} /></Form.Item>;
   const select = (name: Name, label: string, choices: Record<string, string>, required = true) => <Form.Item name={name} label={label} rules={[{ required }]}><Select options={options(choices)} disabled={locked} allowClear={!required} /></Form.Item>;
   const amount = (name: Name, label: string) => <Form.Item name={name} label={label} rules={[{ required: true }, { pattern: /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/, message: "填写非负金额，最多两位小数" }]}><Input inputMode="decimal" disabled={locked} /></Form.Item>;
@@ -139,6 +149,9 @@ function InvoiceForm() {
     {text(["header", name, "addressAndPhone"], "票面地址及电话", false)}{text(["header", name, "bankDetails"], "票面开户行及账户", false)}</FormSection>;
   const receipt = operation.receipt ? InvoiceReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) }];
+  if (receipt?.invoice.kind === "request" && receipt.invoice.value.enterpriseId === enterpriseId) actions.push({
+    id: "view-request", kind: "navigate", label: "查看申请并继续办理", permissions: permit("invoices:read"),
+    to: destination("invoice-detail", { enterpriseId, kind: "requests", recordId: receipt.invoice.value.id }) });
   if (operation.unknown) actions.push({ id: "read-original", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (!receipt && ["correction", "corrected-match", "match", "event", "decision", "observation", "transcription"].includes(kind)) actions.push({ id: "confirm", kind: "command", label: definition?.title ?? "确认", emphasis: "primary",
     confirmation: { default: "按当前原票、费用及已核依据保存本次结果，确认办理？" },
@@ -147,6 +160,11 @@ function InvoiceForm() {
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentDirty} busy={editor.busy || operation.busy || attachmentBusy} />
     <CorePage<Values> title={definition?.title} actions={actions}>
       {loads && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {fromCharge && <QueryState loading={chargeQuery.isPending || chargeQuery.isFetching} error={chargeQuery.error} onRetry={() => chargeQuery.refetch({ throwOnError: true })}>
+        {chargeQuery.data && chargeReady && <Alert type="info" title={`原费用：${chargeQuery.data.serviceName}`}
+          description="已带入原销售费用，请按本行当前额度填写或采用完整价税余额。保存只生成申请草稿。" />}
+        <Button onClick={() => navigate("invoice-basis", { enterpriseId, recordId: params.recordId })}>核对本费用开票依据</Button>
+      </QueryState>}
       {kind === "corrected-match" && <QueryState loading={pairedReds.isFetching} error={pairedReds.error} onRetry={() => pairedReds.refetch({ throwOnError: true })}>
         <Alert type="info" title="蓝票与全部更正红票一起匹配" description="按原票各行完整金额填写费用分配。原蓝票和红票各计一次，保存时核对剩余业务金额并转换原申请占用。" />
         {!pairedRedIds.length && <Alert type="warning" title="请先核实真实更正红票" />}
@@ -223,7 +241,7 @@ function InvoiceForm() {
             {text([item.name, "tax", "rate"], "税率小数", false)}{select([item.name, "tax", "rounding"], "实际渠道舍入", { half_up: "四舍五入", half_even: "五成双", up: "向上进位", down: "向下截取" })}
             {text([item.name, "originalDocumentId"], "红票关联原蓝票记录", colour === "red")}{text([item.name, "originalLineId"], "红票关联原蓝票行", colour === "red")}</>
             : <>{["match", "correction-request", "corrected-match"].includes(kind) && text([item.name, "documentLineId"], "原票据行号")}{kind === "request"
-              ? <Form.Item name={[item.name, "chargeId"]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} disabled={locked} /></Form.Item>
+              ? <Form.Item name={[item.name, "chargeId"]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} direction="receivable" disabled={locked} /></Form.Item>
               : text([item.name, "chargeId"], "原实际费用编号")}
               {!["correction-request", "corrected-match"].includes(kind) && text([item.name, "originalAllocationId"], "红冲对应原蓝票分配", kind === "request" && colour === "red")}</>}
           {kind === "request" && <InvoiceRequestLineQuota enterpriseId={enterpriseId} line={item.name} disabled={locked} onAmounts={value => {

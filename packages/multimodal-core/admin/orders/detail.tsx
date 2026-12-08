@@ -73,6 +73,14 @@ function OrderDetail() {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); if (formation.data && operation.receipt?.action !== "release_trunk_failure") await formation.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
+    if (document?.kind === "order" && document.value.kind === "transport" && document.value.state === "customer_confirmed") {
+      if (can("plans:read")) actions.push({ id: "transport", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"),
+        disabled: unavailable || editor.busy || editor.dirty, to: document.value.projectScope
+          ? destination("transport-project-plans", { enterpriseId, projectId: document.value.projectScope.projectId })
+          : destination("transport-plans-order", { enterpriseId, orderId: document.value.id }) });
+      if (can("exceptions:read")) actions.push({ id: "transport-exceptions", kind: "navigate", label: "签收与异常", permissions: permit("exceptions:read"),
+        disabled: unavailable || editor.busy || editor.dirty, to: destination("exceptions-order", { enterpriseId, orderId: document.value.id, side: "owner" }) });
+    }
     if (document?.kind === "quote" && document.value.state !== "accepted") actions.push({ id: "edit", kind: "navigate", label: document.value.state === "draft" ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
       to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: document.value.state === "draft" ? "edit" : "successor" }) });
     if (document?.kind === "inquiry" && document.value.customerPartyId) actions.push({ id: "quote", kind: "navigate", label: "创建首个报价", permissions: permit("orders:manage"),

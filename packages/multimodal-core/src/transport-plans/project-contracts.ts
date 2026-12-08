@@ -55,7 +55,10 @@ export const ProjectPlansOverview = z.object({ projectId: Id, projectRevision: T
   visibility: z.enum(["coordination", "contract"]), contracts: z.array(z.object({ orderId: Id, number: z.string(), scopeTitle: z.string(), scopeId: Id, scopeRevision: TransportRevision,
     orderRevision: TransportRevision, quoteId: Id, quoteVersion: TransportRevision, cargo: z.array(CargoLine.extend({ title: z.string().min(1).max(160) })), own: z.boolean() }).strict()),
   plans: z.array(z.object({ id: Id, revision: TransportRevision, version: TransportRevision, state: ProjectPlanSchema.shape.state, contractBasisCurrent: z.boolean(),
-    segments: z.array(PlanSegment), flows: z.array(PlanFlow.pick({ id: true, segmentId: true })), bindings: z.array(ProjectPlanBinding), approvals: z.array(ProjectPlanApproval) }).strict()) }).strict();
+    segments: z.array(PlanSegment), flows: z.array(PlanFlow.pick({ id: true, segmentId: true }).extend({
+      // 只投影当前可见批次的源头行；旧响应缺失时不能据此开放首接选择。
+      originLines: z.array(CargoLine.pick({ lineId: true, unit: true })).optional()
+    }).strict()), bindings: z.array(ProjectPlanBinding), approvals: z.array(ProjectPlanApproval) }).strict()) }).strict();
 export const ProjectCargoView = z.discriminatedUnion("visibility", [
   z.object({ visibility: z.literal("coordination"), ledger: ProjectCargoLedger }).strict(),
   z.object({ visibility: z.literal("contract"), projectId: Id, positions: z.array(ProjectPositionSchema), reservations: z.array(ProjectReservationSchema), holds: z.array(ProjectHoldSchema) }).strict()

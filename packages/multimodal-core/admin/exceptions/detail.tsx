@@ -153,6 +153,10 @@ function Detail() {
   } });
   const disabled = unavailable || editor.busy, back = value ? destination("exceptions-order", { enterpriseId, orderId: value.orderId, side: owner ? "owner" : "supplier" }) : destination("exceptions-enterprise", { enterpriseId });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "签收与异常", slot: "navigation", to: back }];
+  if (record?.kind === "delivery" && (owner || record.value.operatorEnterpriseId === enterpriseId) && can("waybills:read")
+    && !query.error && !query.isPlaceholderData) actions.push({ id: "delivery-waybill", kind: "navigate", label: "原交付运单", permissions: permit("waybills:read"),
+      disabled: unavailable || editor.busy || editor.dirty || attachmentActivity.busy || attachmentActivity.dirty,
+      to: destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: record.value.waybillId }) });
   if (owner && record?.kind === "claim" && record.value.state === "confirmed" && record.value.offer && record.value.decision?.decision === "accept"
     && !query.error && !query.isPlaceholderData && can("settlements:read")) {
     const accounting = claimAccountingAction(enterpriseId, record.value.id);
