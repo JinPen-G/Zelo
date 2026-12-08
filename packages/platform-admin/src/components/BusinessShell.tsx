@@ -32,6 +32,7 @@ export interface BusinessShellProps {
   selectedKey: string;
   navigation: (navigation: ShellNavigation) => ReactNode;
   sidebarExtra?: (navigation: ShellNavigation) => ReactNode;
+  sidebarFooter?: (navigation: ShellNavigation) => ReactNode;
   headerContext: ReactNode;
   /** Hosts with their own breadcrumb/current-title target opt out of the default extension. */
   headerTitleTarget?: boolean;
@@ -74,17 +75,17 @@ export function BusinessShell(props: BusinessShellProps) {
   </div></TooltipProvider>;
 }
 
-function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identity, brand, account, selectedKey, navigation: renderNavigation, sidebarExtra,
+function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identity, brand, account, selectedKey, navigation: renderNavigation, sidebarExtra, sidebarFooter,
   headerContext, headerTitleTarget = true, headerActions, headerUtilities, headerTime, headerPanelControl, headerClassName, contentClassName, wrapContent, overlay, children }: BusinessShellProps) {
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar();
-  const { pathname } = useLocation(), { t } = useLocale(), headerSlots = useWorkspaceHeader()!;
+  const { pathname, search } = useLocation(), { t } = useLocale(), headerSlots = useWorkspaceHeader()!;
   const [query, setQuery] = useState("");
   const navRef = useRef<HTMLDivElement>(null), contentRef = useRef<HTMLDivElement>(null);
   const navigation = useWorkspaceNavigation(contentRef, navRef, identity);
   const navigationExpanded = isMobile ? openMobile : state === "expanded";
   const navigationLabel = t(navigationExpanded ? "收起导航" : "展开导航");
   const slots = { query, onNavigate: navigation.fromSidebar, resetSearch: () => setQuery("") };
-  useEffect(() => { setOpenMobile(false); }, [pathname, identity, setOpenMobile]);
+  useEffect(() => { setOpenMobile(false); }, [pathname, search, identity, setOpenMobile]);
   useEffect(() => { setQuery(""); }, [identity]);
   useEffect(() => {
     const host = navRef.current;
@@ -134,7 +135,7 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
       </>}</SidebarHeader>
       {sidebarExtra?.(slots)}
       <SidebarContent id="app-sidebar-navigation" ref={navRef}>{renderNavigation(slots)}</SidebarContent>
-      <SidebarFooter>{account}</SidebarFooter><SidebarRail />
+      <SidebarFooter>{sidebarFooter?.(slots)}{account}</SidebarFooter><SidebarRail />
     </Sidebar>
     <SidebarInset className="app-workspace min-h-0">{wrapContent ? wrapContent(column) : <div className="workspace-main-panel">{column}</div>}</SidebarInset>
     {overlay}

@@ -141,6 +141,7 @@ const App = createPlatformAdminApplication({
   getCorePageIcon: rentalCorePageIcon,
   coreRouteAliases: navigation.aliases,
   initialPage: { coreId: "rental", pageId: "workbench" },
+  agentInitialPage: { coreId: "rental", pageId: "ai-operator" },
   onboardingPage: { coreId: "rental", pageId: "tenant-readiness" },
   loginDisplay: session.loginDisplay,
   management: rentalPublicManagement,

@@ -1,9 +1,4 @@
 /* Product adaptation only. Chat, composer, split interaction and card surfaces are original UIArc components. */
-.operator-mode-switch { padding: var(--space-1) var(--space-2) var(--space-2); }
-.operator-mode-expanded .arc-segmented { width: 100%; }
-.operator-mode-collapsed { display: none; }
-[data-slot="sidebar"][data-collapsible="icon"] .operator-mode-expanded { display: none; }
-[data-slot="sidebar"][data-collapsible="icon"] .operator-mode-collapsed { display: flex; justify-content: center; }
 .operator-navigation [data-sidebar="menu-button"] > .rental-animated-icon { font-size: var(--rental-sidebar-icon-size); }
 .operator-navigation [data-sidebar="menu-button"] > span:not(.rental-animated-icon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-slot="sidebar"][data-collapsible="icon"] .operator-navigation [data-sidebar="menu-button"] > span:not(.rental-animated-icon),
@@ -99,3 +94,6 @@
 @media (max-width: 600px) {
   .operator-catalog { padding: var(--space-3); }
 }
+
+.operator-task-list { list-style: none; padding: 0; margin: 0; }
+.operator-task-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2); border-bottom: 1px solid var(--border); }

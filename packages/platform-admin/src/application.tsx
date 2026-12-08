@@ -1,6 +1,7 @@
 /** 公共 Web 组合工厂，默认空Core。宿主注入登记页面，身份/权限来自原API。 */
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { AuthUser } from "@rental-os/platform-contracts";
+import { AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
 import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey } from "@rental-os/core-contracts";
 import { AdminRuntimeProvider } from "./runtime";
@@ -119,6 +120,7 @@ function ClientAuthorization() {
 }
 
 function ProtectedLayout() {
+  const navigate = useNavigate();
   const options = usePlatformApplication();
   const coreWorkspaces = options.useCoreWorkspaces?.();
   const { session, brandName, brand, pages, Shell = PlatformShell } = options;
@@ -128,10 +130,12 @@ function ProtectedLayout() {
   if (!state.ready) return <LoadingState />;
   if (state.verificationError) return <><QueryState loading={false} error={state.verificationError} onRetry={session.bootstrap}>{null}</QueryState>
     <Button onClick={() => { void session.signOut().catch(() => undefined); }}>{en ? "Return to sign in" : "返回登录"}</Button></>;
-  if (!state.sessionVerified || !state.user) return <Navigate to="/login" replace />;
+  if (!state.sessionVerified || !state.user) return <Navigate to="/login" replace state={{ returnTo: window.location.pathname + window.location.search + window.location.hash }} />;
   if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
-  return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={session.signOut}
+  return <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={async () => {
+    try { await session.signOut(); } finally { navigate("/login", { replace: true, state: null }); }
+  }}
     coreWorkspaces={coreWorkspaces}
     agentAvailable={Boolean(options.agentPage)}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
@@ -153,7 +157,8 @@ function AgentWorkspace() {
   if (!sessionVerified || !user || user.isSaasAdmin) return <Result status="403"
     title={en ? "Sign in with a tenant account" : "请使用租户账号进入 Agent 工作台"}
     subTitle={en ? "Platform administration does not grant a tenant identity." : "平台管理身份不自动取得租户 Agent 身份。"} />;
-  return <Page conversationId={search.get("conversation") ?? undefined}
+  const view = search.get("view");
+  return <Page view={view === "new" || view === "tasks" || view === "attention" || view === "recent" ? view : "home"} conversationId={search.get("conversation") ?? undefined}
     onConversationChange={id => setSearch(id ? { conversation: id } : {})}
     onSettings={() => navigate(tenantAiPage ? TENANT_AI_SETTINGS_PATH : "/agent")} />;
 }
@@ -167,11 +172,17 @@ function SignIn() {
   const [signingIn, setSigningIn] = useState(false);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const sameTenant = !tenantCode || state.tenant?.tenantCode === tenantCode;
-  const signedIn = (result: Parameters<FederationLoginPageProps["onSignedIn"]>[0]) => navigate("/", { replace: true, state: { needsTenantOnboarding: result.needsTenantOnboarding === true } });
+  const requested = location.state?.returnTo;
+  const returnTo = typeof requested === "string" && requested.startsWith("/") && !requested.startsWith("//")
+    && !/[\\\u0000-\u001f\u007f]/u.test(requested) && !requested.split(/[?#]/u)[0].startsWith("/login") ? requested : "/";
+  const completeSignIn = (result: { needsTenantOnboarding?: boolean }) => navigate(result.needsTenantOnboarding ? "/" : returnTo,
+    { replace: true, state: { needsTenantOnboarding: result.needsTenantOnboarding === true } });
+
+  const signedIn = completeSignIn;
   const federationApi = createExternalIntegrationsApi(session.runtime.request);
   if (FederationLogin && session.federation && (query.has("federation") || query.get("method") === "enterprise"))
     return <FederationLogin session={session} brandName={brandName} tenantCode={tenantCode} onSignedIn={signedIn} />;
-  return state.sessionVerified && sameTenant && !signingIn ? <Navigate to="/" replace />
+  return state.sessionVerified && sameTenant && !signingIn ? <Navigate to={returnTo} replace />
     : <AdminLoginPage {...loginDisplay} key={tenantCode} brandName={brandName} tenantCode={tenantCode}
       socialLogin={session.federation ? { discover: federationApi.discoverSocialLogin,
         start: async (code, providerId, signal) => {
@@ -182,7 +193,7 @@ function SignIn() {
       onOnboarding={commerce ? () => navigate(COMMERCE_ONBOARDING_PATH) : undefined} onLogin={async input => {
       setSigningIn(true);
       try { return await session.login(input); } catch (error) { setSigningIn(false); throw error; }
-    }} onLoginSuccess={result => navigate("/", { replace: true, state: { needsTenantOnboarding: result.needsTenantOnboarding === true } })} />;
+    }} onLoginSuccess={completeSignIn} />;
 }
 
 function TenantLoginAlias() {
@@ -191,7 +202,7 @@ function TenantLoginAlias() {
 }
 
 function Home() {
-  const { brandName, pages, initialPage, onboardingPage, platformAiPage, saasPages } = usePlatformApplication();
+  const { brandName, pages, initialPage, agentInitialPage, agentPage, onboardingPage, platformAiPage, saasPages } = usePlatformApplication();
   const location = useLocation();
   const navigate = useNavigate();
   const cores = useCoreSession(), { locale } = useLocale(), en = locale === "en-US";
@@ -202,7 +213,13 @@ function Home() {
   }
   const available = cores.data ? coreNavigationEntries(pages ?? new Map(), cores.data, locale) : [];
   if (cores.isPending || cores.error) return <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>{null}</QueryState>;
-  const start = location.state?.needsTenantOnboarding ? onboardingPage ?? initialPage : initialPage;
+  const needsOnboarding = location.state?.needsTenantOnboarding === true;
+  const agentTarget = agentInitialPage && pages?.get(corePageKey(agentInitialPage.coreId, agentInitialPage.pageId));
+  if (!needsOnboarding && !user?.isSaasAdmin) {
+    if (agentTarget && cores.canAccess(agentTarget.coreId, agentTarget.definition.permissions)) return <Navigate to={agentTarget.path} replace />;
+    if (agentPage && canManagePublicResource(user, "tenant", AI_PUBLIC_WORK_CENTER_PERMISSION)) return <Navigate to="/agent" replace />;
+  }
+  const start = needsOnboarding ? onboardingPage ?? initialPage : initialPage;
   const preferred = start && available.find(page => page.key === corePageKey(start.coreId, start.pageId));
   const target = preferred ?? (location.state?.needsTenantOnboarding ? available[0] : undefined);
   if (target) return <Navigate to={target.path} replace />;

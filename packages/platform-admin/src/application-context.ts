@@ -42,6 +42,8 @@ export interface PlatformAdminApplicationOptions {
   coreRouteAliases?: readonly CoreRouteAlias[];
   /** 首选的已登记业务入口；未获权时仍从当前可用集合定位，不把偏好作为授权。 */
   initialPage?: { coreId: string; pageId: string };
+  /** 登录后优先进入的已登记 Core Agent 页面，继续核当前目录准入。 */
+  agentInitialPage?: { coreId: string; pageId: string };
   /** 原登录响应明确需要初始化时优先进入此已获权登记页。 */
   onboardingPage?: { coreId: string; pageId: string };
   /** 宿主向同一公共外壳供给业务上下文、通知和详情。 */
@@ -67,6 +69,7 @@ export interface PlatformAdminApplicationOptions {
 }
 export interface PlatformAgentPageProps {
   conversationId?: string;
+  view?: "home" | "new" | "tasks" | "attention" | "recent";
   onConversationChange(id?: string): void;
   onSettings(): void;
 }

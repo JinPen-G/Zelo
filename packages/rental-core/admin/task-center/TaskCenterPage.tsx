@@ -46,7 +46,7 @@ const displayStatus = (status: string) => status === "queued" ? "registered" : s
 const sceneLabels: Record<string, string> = { order_explanation: '订单解释', opening_diagnosis: '开业诊断',
   quote_clarification: '租赁报价', ordinary_profile_change: '普通资料修改', 'ai.capability.text': '模型能力检测' };
 
-export function TaskCenterPage() {
+export function TaskCenterPage({ initialStatus = "all" }: { initialStatus?: "all" | "waiting_confirmation" } = {}) {
   const { useAuthStore, identityKey } = useRentalTaskCenter();
 
   const { t } = useLocale();
@@ -58,13 +58,13 @@ export function TaskCenterPage() {
   const identity = identityKey();
   return <>
     <PageHeader brandName={resolveAdminBrandName(auth.tenant, auth.user)} icon={<AnimatedIcon name="rules" />} title={t("AI 任务中心")} />
-    {allowed ? <TaskCenterReader key={identityKey()} identity={identityKey()} tenantId={auth.tenant!.tenantId} workspaceId={auth.currentWorkspaceId!} />
+    {allowed ? <TaskCenterReader key={identityKey()} identity={identityKey()} tenantId={auth.tenant!.tenantId} workspaceId={auth.currentWorkspaceId!} initialStatus={initialStatus} />
       : <Alert type="warning" title={t("当前没有任务中心读取入口权限。")}/>}
     {reviewAllowed && <AutomationReviewSection key={`review:${identity}`} identity={identity}
       current={() => identityKey() === identity} />}
   </>;
 }
-function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: string; tenantId: string; workspaceId: string }) {
+function TaskCenterReader({ identity, tenantId, workspaceId, initialStatus }: { identity: string; tenantId: string; workspaceId: string; initialStatus: "all" | "waiting_confirmation" }) {
   const { useAuthStore, aiTaskCenterApi, createAiWorkbenchDisplayPort, identityKey, aiTaskRecoveryApi } = useRentalTaskCenter();
 
   const { t, locale } = useLocale();
@@ -72,7 +72,7 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
   const [readAccessEpoch, setReadAccessEpoch] = useState(0);
   const [historyOpen, setHistoryOpen] = useState<string[]>([]);
   const [notificationTask, setNotificationTask] = useState<{ taskId: string; runId: string } | null>(null);
-  const [status, setStatus] = useState<string>("all");
+  const [status, setStatus] = useState<string>(initialStatus);
   const [sceneCode, setSceneCode] = useState('all');
   const [period, setPeriod] = useState<[Dayjs, Dayjs] | null>(null), [rangeError, setRangeError] = useState(false);
   const [cursors, setCursors] = useState<Array<string | null>>([null]);

@@ -18,7 +18,7 @@ import { NativeOperatorSession, nativeResultText as renderNativeResult, nativeAg
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
 import type { LiveVisibleObservationSession, VisibleSourceReference } from "@rental-os/rental-legacy-ai-admin/source/ai-native/visible-observation-session";
 import { AI_QUOTE_GOAL_DRAFT_VERSION, validateAiQuoteGoalInputDraft } from '@rental-os/shared';
-export type OperatorView = 'chat' | 'plugins' | 'automations';
+export type OperatorView = 'chat' | 'plugins' | 'automations' | 'home' | 'tasks' | 'attention' | 'recent';
 interface ThreadDetails { capabilityId: string; artifact?: OperatorArtifact; step: number; running: boolean; receipt?: string; run?: AgentRunState; runId?: string; runModel?: ChatModel; revisionRequest?: string; native?: NativeFrame; hasOriginal?: boolean }
 export const NATIVE_GATEWAY_MODEL: ChatModel = { id: 'server-route', name: '服务端路由', note: '采用服务端当前受权路由' };
 const id = () => crypto.randomUUID();
@@ -46,7 +46,7 @@ function useOperatorState() {
   const [chats, setChats] = useState<ChatConversation[]>(() => [fromMessages(id(), '新对话', [], '今天')]);
   const [activeId, setActiveId] = useState(chats[0].id);
   const [details, setDetails] = useState<Record<string, ThreadDetails>>(() => ({ [chats[0].id]: { capabilityId: first.id, running: false, step: 0 } }));
-  const [view, setView] = useState<OperatorView>('chat');
+  const [view, setView] = useState<OperatorView>('home');
   const [queuedPrompt, setQueuedPrompt] = useState<{ id: string; text: string; chatId: string } | null>(null);
   const [orderId, setOrderId] = useState('');
   const [openingSections, setOpeningSections] = useState<string[]>([]);
@@ -69,7 +69,7 @@ function useOperatorState() {
     const selected = refs.current.threads.find(thread => thread.id === refs.current.activeId);
     const selectedPath = OPERATOR_CAPABILITIES.find(item => item.id === selected?.capabilityId)?.route;
     const selectedRoute = Object.values(APP_ROUTES).find(route => route.path === selectedPath);
-    return alive.current && !document.hidden && refs.current.view === 'chat' && refs.current.pathname === APP_ROUTES.aiOperator.path
+    return alive.current && !document.hidden && (refs.current.view === 'chat' || refs.current.view === 'home') && refs.current.pathname === APP_ROUTES.aiOperator.path
       && !!now.token && now.sessionVerified && !!now.user && !now.user.isSaasAdmin && !!now.tenant?.tenantId && !!now.currentWorkspaceId
       && canAccessRoute(APP_ROUTES.aiOperator) && !!selectedRoute && canAccessRoute(selectedRoute)
       && owner === consoleOwner(now, currentSessionEpoch());
@@ -97,9 +97,9 @@ function useOperatorState() {
     document.addEventListener('visibilitychange', hide);
     return () => { alive.current = false; cancel(); native.retract(); objectUrls.current.forEach(url => URL.revokeObjectURL(url)); document.removeEventListener('visibilitychange', hide); };
   }, [native]);
-  const wasVisible = useRef(location.pathname === APP_ROUTES.aiOperator.path && view === 'chat');
+  const wasVisible = useRef(location.pathname === APP_ROUTES.aiOperator.path && (view === 'chat' || view === 'home'));
   useEffect(() => {
-    const visible = location.pathname === APP_ROUTES.aiOperator.path && view === 'chat';
+    const visible = location.pathname === APP_ROUTES.aiOperator.path && (view === 'chat' || view === 'home');
     if (wasVisible.current && !visible) withdraw('返回聊天后，请读取原对话。');
     wasVisible.current = visible;
   }, [location.pathname, view, native]);
@@ -129,10 +129,18 @@ function useOperatorState() {
       setNotice('原结果当前不可读取，请保留原操作，稍后再次核对。'); } }
     finally { if (request.current === abort) request.current = null; }
   }
+  const selectedRead = useRef<string | null>(null);
+  useEffect(() => {
+    const chatId = selectedRead.current;
+    if (chatId && current()) { selectedRead.current = null; void readOriginal(chatId); }
+  }, [activeId, view]);
   function selectConversation(chatId: string) {
     const target = refs.current.threads.find(thread => thread.id === chatId); if (!target || !available.some(item => item.id === target.capabilityId)) return;
     cancel(); setActiveId(chatId); setView('chat'); setOrderId(''); setOrderQuestion(''); setOpeningSections([]); setNotice(''); lastConversation.current.set(target.capabilityId, chatId);
-    if (target.native || target.hasOriginal) void readOriginal(chatId);
+    if (target.native || target.hasOriginal) {
+      if (current() && refs.current.activeId === chatId) void readOriginal(chatId);
+      else selectedRead.current = chatId;
+    }
   }
   function chooseCapability(capabilityId: string) {
     if (!available.some(item => item.id === capabilityId)) return;

@@ -175,3 +175,9 @@ SaaS“租户管理”读取公共租户目录；创建还须有 `system:tenant:
 可选 `/collaboration` 页面提供显式对象关联、冲突/历史和各步原结果，通过应用工厂 `collaborationPage` 装配；零Core不强制提供行业目录。[接入与恢复边界](src/features/collaboration/README.md)
 
 “平台工具”沿原 `/platform/tools` 使用 `/platform-tools` 的页面与 `usePlatformToolsTabs`；需要嵌入原页面时复用其页签和结果浮层。`/platform-tools/client` 提供五个原请求方法，消费宿主唯一 HTTP 客户端。字典与编号各自按原权限开放，SaaS 账号不进入租户工具。零 Core 缺省列表为空，可填写首个字典项建立第一组；编号保存省略页面没有编辑控件的当前流水，由服务在锁内保留最新值。取号成功与随后刷新失败分别反馈。[简单接入及表单行为](src/features/platform-tools/README.md)
+
+### 登录后的 Agent 入口
+
+宿主装配 `agentPage` 且当前成员具备公共工作中心权限时，普通登录默认进入 `/agent`。Core 宿主可用 `agentInitialPage` 指定已登记的 Agent 页面，由当前 Core 目录核验准入。首次初始化、强制改密和 SaaS 管理路由继续优先办理。受保护的站内深链接经登录后返回原路径，目标页面继续执行原守卫。
+
+Agent 侧栏底部的“业务管理”返回当前仍获权的业务页，后台底部的“Agent工作台”返回原 Agent 定位。共享 `BusinessShell.sidebarFooter` 承载底部入口，适用展开、折叠和移动侧栏。公共工作中心仍只提供已经装配的文本校验能力，任务记录与待处理视图不能代表其他 Core 的全量任务。
