@@ -16,6 +16,7 @@ const measurements = () => ({ quantity: null, weightTonnes: null, actualWeightKg
 function pricingInput(input: unknown) {
   const fields = input as Record<string, unknown> | undefined;
   const { kind, evidence, dueAt, quantityReduction, unresolved, responsibleParty, formalQuoteDueAt } = fields ?? {};
+  if (kind === undefined || kind === null || kind === "") return undefined;
   if (kind === "fixed_total") return ContractLinePricing.parse({ kind, evidence, dueAt, quantityReduction });
   if (kind === "measured") return ContractLinePricing.parse({ kind, evidence, dueAt, basis: "first_receipt_net_weight" });
   return ContractLinePricing.parse({ kind, evidence, unresolved, responsibleParty, formalQuoteDueAt });
@@ -25,8 +26,8 @@ function QuotePricingFields({ index, transport, disabled }: { index: number; tra
   const name = [index, "contractPricing"] as const;
   const kind = Form.useWatch(["lines", ...name, "kind"]);
   return <>
-    <Form.Item name={[...name, "kind"]} label="结算价格类型" rules={[{ required: true }]}>
-      <Select disabled={disabled} options={options({ fixed_total: "固定包干", ...(transport ? { measured: "按首接实测净重计费" } : {}), reference_estimate: "待核参考估价" })} />
+    <Form.Item name={[...name, "kind"]} label="结算价格类型">
+      <Select disabled={disabled} allowClear placeholder="草稿可稍后补定" options={options({ fixed_total: "固定包干", ...(transport ? { measured: "按首接实测净重计费" } : {}), reference_estimate: "待核参考估价" })} />
     </Form.Item>
     {(kind === "fixed_total" || kind === "measured") && dateField([...name, "dueAt"], "本费用到期时间", disabled)}
     {kind === "fixed_total" && <Form.Item name={[...name, "quantityReduction"]} label="合同减量后的总价处理" rules={[{ required: true }]}>

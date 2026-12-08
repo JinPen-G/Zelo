@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, OrderSchema, QuoteSchema, ReceiveInquiry, ReviewQuote, SaveQuote, SubmitQuote, type Order } from "./contracts";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
-import { assertQuoteAcceptable, payloadForShare, validateQuoteForReview } from "./rules";
+import { assertQuoteAcceptable, assertQuotePricingForReview, payloadForShare, validateQuoteForReview } from "./rules";
 import { OrdersProjects } from "./projects";
 import { retireShareQuotesIn } from "./quote-retirement";
 import { assertQuoteTrunkFormationIn } from "./trunk-formation";
@@ -47,7 +47,6 @@ export class OrdersQuotes {
       const seller = await workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
       const { inquiry, demand, share, projectScope } = await this.source(context, parsed.inquiryId, enterpriseId);
       validateContractMeasurementTolerances(parsed.terms, payloadForShare(demand.payload, share.allocations));
-      if (parsed.lines.some(line => !line.contractPricing)) orderConflict("请逐行明确固定包干、按实计量或参考估价条款");
       if (inquiry.customerPartyId !== parsed.customerId || parsed.customerUserId !== demand.requesterUserId) orderConflict("报价客户须沿原询价受理关系，不能更换获益人");
       const customer = await workflow.customerParty(context, enterpriseId, parsed.customerId, demand.requesterUserId, false, true);
       const account = await context.store.directory.account(enterpriseId, parsed.collectionAccountId);
@@ -79,7 +78,7 @@ export class OrdersQuotes {
       await workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
       const previous = await workflow.get(context, "quote", id); expectedOrderRevision(previous, parsed.expectedRevision);
       if (previous.enterpriseId !== enterpriseId || previous.state !== "draft") orderConflict("只能提交本企业草稿报价");
-      if (previous.lines.some(line => !line.contractPricing)) orderConflict("提交前请在原草稿补齐逐行价格约定");
+      assertQuotePricingForReview(previous.lines);
       const { demand, share, inquiry } = await this.source(context, previous.inquiryId, enterpriseId);
       if ((await context.store.orders.latestQuote(inquiry.id))?.id !== id) orderConflict("报价已被新版本替代");
       for (const reference of previous.lines.flatMap(line => line.routeReferences)) {

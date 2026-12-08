@@ -65,8 +65,12 @@ export function quoteAcceptedTotals(quote: Quote): BillingTotals {
     || JSON.stringify(reservation.snapshot.calculation) !== JSON.stringify(calculation)) conflict("原权益占用与报价计价快照不一致");
   return reservation.snapshot.discounted;
 }
+export function assertQuotePricingForReview(lines: Quote["lines"]) {
+  if (lines.some(line => !line.contractPricing)) conflict("正式报价须逐行明确固定包干、按实计量或参考估价");
+}
 export function validateQuoteForReview(input: unknown, demand: Demand, share: DemandShare, inquiry: InquiryTarget, now: Date): Quote {
   const quote = QuoteSchema.parse(input);
+  assertQuotePricingForReview(quote.lines);
   if (quote.tenantId !== demand.tenantId || share.tenantId !== demand.tenantId || inquiry.tenantId !== demand.tenantId
     || quote.demandId !== demand.id || quote.shareId !== share.id || share.demandId !== demand.id || inquiry.id !== quote.inquiryId
     || inquiry.shareId !== share.id || inquiry.demandId !== demand.id || inquiry.enterpriseId !== quote.enterpriseId || inquiry.state !== "invited"

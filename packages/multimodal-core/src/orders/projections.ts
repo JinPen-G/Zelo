@@ -30,7 +30,9 @@ export const CustomerOrderDocument = z.discriminatedUnion("kind", [z.object({ ki
   z.object({ kind: z.literal("share"), value: DemandShareSchema }).strict(), z.object({ kind: z.literal("template"), value: RecurringDemandSchema }).strict(),
   z.object({ kind: z.literal("quote"), value: CustomerQuoteSchema }).strict(), z.object({ kind: z.literal("order"), value: CustomerOrderSchema }).strict(),
   z.object({ kind: z.literal("delivery"), value: ServiceDelivery }).strict()]);
-export const CustomerOrdersPage = z.object({ rows: z.array(CustomerOrderDocument), total: z.number().int().min(0) }).strict();
+// 声明引用原文档联合，避免把整套报价和订单字段再展开一遍。
+export const CustomerOrdersPage: z.ZodObject<{ rows: z.ZodArray<typeof CustomerOrderDocument>; total: z.ZodNumber }, "strict"> =
+  z.object({ rows: z.array(CustomerOrderDocument), total: z.number().int().min(0) }).strict();
 export function customerQuote(quote: Quote, demand: Demand, share: DemandShare) {
   if (!quote.releasedAt || !["approved", "accepted", "expired", "superseded"].includes(quote.state)) throw new MultimodalError("state_conflict", "该报价尚未正式发给客户");
   const totals = quoteAcceptedTotals(quote);
