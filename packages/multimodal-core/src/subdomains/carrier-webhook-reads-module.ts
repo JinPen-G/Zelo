@@ -9,7 +9,8 @@ type Context = Readonly<{ carrierWebhookReads: CarrierWebhookReadApi }>;
 const rootFiles = ["carrier-webhook-reads-services", "carrier-webhook-reads-http", "carrier-webhook-reads-nest",
   "carrier-webhook-reads-openapi", "carrier-webhook-reads-module"];
 const readFiles = ["webhook-read-contracts", "webhook-read-participants", "webhook-history", "webhook-history-operator",
-  "webhook-source-receipt", "webhook-source-receipt-operator"];
+  "webhook-source-receipt", "webhook-source-receipt-operator", "commission-response-original", "commission-response",
+  "commission-response-lookup", "webhook-commission-response-evidence"];
 const adminFiles = ["webhook-entry.tsx", "webhook-page.tsx", "webhook-result.tsx", "webhook-presentation.ts",
   "webhook-history-view.tsx", "webhook-history-presentation.ts"];
 export const carrierWebhookReadsModule = {

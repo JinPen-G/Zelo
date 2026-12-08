@@ -22,6 +22,14 @@
 
 来源依次为 [authority.ts](authority.ts) 的当前企业与销售合同／真实委托 → [reads.ts](reads.ts)、[results.ts](results.ts)、[differences.ts](differences.ts) → [mysql.ts](mysql.ts) 的原版本表与原领域仓储 → [projections.ts](projections.ts) 的获权字段。
 
+### 委托应答与原 Webhook 签发
+
+[commission-response-original.ts](commission-response-original.ts) 统一核对原应答操作、全域操作索引、准确前后版本、原输入指纹与持久事件。[results.ts](results.ts) 的原号结果和 [commission-response.ts](commission-response.ts) 的人工读取各自提供当前权限，不借原办理人取得读权；缺原证据不释放原结果。
+
+[commission-response-lookup.ts](commission-response-lookup.ts) 按明确历史修订定位唯一应答号，再复用上述核验。[webhook-commission-response-evidence.ts](webhook-commission-response-evidence.ts) 配对同次签发与首次受托应答，分别保留签发号、应答号和投递引用；后来的拒绝取消不能冒充首次接受。
+
+[中心读取装配](../../subdomains/carrier-webhook-reads-services.ts) 的 `sourceReceiptIn`／`commissionResponseIn` 参加原 MM20 人工事务，沿同一仓储、Native、当前主体和真实连接租约复权，不另开事务或提供 HTTP 出口。它们只提供来源事实；工单仍须正式保存的原材料、接收端业务决定、修复因果及受托财务事实，才能判断是否可关闭。传输接受或接收端通用成功不代表委托已接受。
+
 [records.ts](records.ts) 逐项核对不可变原版本，保留五个领域 family。销售合同只观察本合同，受托方须有已签发的真实委托、供应商企业关系、对应计划与段。项目执行继续核真实合同和计划流，计划货量按本合同投影，受托方数量来自自己的委托／运单。[tracking.ts](tracking.ts) 复用原装拆箱与货物保管纯规则，当前已核的卸回、交接和拆箱终点继续约束历史位置释放。
 
 ### 承运原结果对象
