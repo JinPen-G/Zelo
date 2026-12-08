@@ -56,6 +56,8 @@
 
 [原费用详情](../../admin/settlements/detail.tsx)中已确认的普通费用可直接进入[依据页](../../admin/invoices/basis.tsx)，票据工作台也复用原费用选择器。依据与当前费用版本一致的销售费用可进入原申请表；[页面定位](../../admin/invoices/charge-flow.ts)只携带费用编号，目标页重新读取同租户、同企业、同费用的已确认销项依据。原逐行额度继续并列展示价税余额和无争议含税上限，办理人明确填写或选用金额后才保存草稿；原收据提供申请详情入口，后续提交、审核、外部开具和真实票据登记仍分别办理。采购来票不转成销售开票申请，理赔费用沿独立税务来源；当前没有依据时先回原依据页核实。
 
+[原申请详情](../../admin/invoices/detail.tsx)的已审核待开、外部开具中或结果未知记录可沿[原关联](../../admin/invoices/request-registration.ts)进入真实票据登记。登记页重新读取原申请，只带销项方向、对方、完整费用关联及待核抬头；真实号码、开具日期、逐行价税和原始文件须人工按官方原票填写。原申请金额只供核对，不自动成为真实票面金额；不一致的实际结果仍由原登记服务保留隔离事实。保存后沿原账簿收据进入匹配页，不跳过核实或提前释放占用。
+
 [人工确认服务](basis.ts) `service.basis.prepare(principal, enterpriseId, chargeId)` 读取原实际费用、主体及上一确认版本；`confirm(principal, enterpriseId, input)` 使用 `ConfirmInvoiceBasis`、当前财务成员和 `invoices:review` 追加不可变版本；`history(principal, enterpriseId, chargeId)` 读取原版本链。对应HTTP为 `prepareInvoiceBasis`、`confirmInvoiceBasis`、`invoiceBasisHistory`。后台工作台提供“人工核实开票依据”，缺失的双方纳税身份、票种、渠道、合并条件与依据须真实填写，不生成默认税务事实。
 
 中心直接将 `InvoiceSources.basis` 绑定为本模块导出的 `readVerifiedInvoiceBasis(store, access, enterpriseId, chargeId)`，在原事务内读取，不嵌套 `execution.run`。确认核原费用修订、主体、调整指纹、价税及原计费快照；当前事实变化后拒绝旧依据用于新申请。旧申请、已匹配票据及原收据仍保留当次版本。返回 `kind='basis'` 复用原 `invoice_result` 与审计；政府只能读取，Agent无确认执行器。

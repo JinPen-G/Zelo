@@ -8,6 +8,7 @@ import { InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceReques
 import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts";
 import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
 import { invoiceRequestSplitAction } from "./request-splits";
+import { invoiceRequestRegistrationAction } from "./request-registration";
 import { enterpriseOperationFailure } from "../operations";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
@@ -35,6 +36,8 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
       const split = invoiceRequestSplitAction(enterpriseId, value.value);
       if (split) actions.push({ ...split, disabled: blocked || split.disabled });
+      const registration = invoiceRequestRegistrationAction(enterpriseId, value.value);
+      if (registration) actions.push({ ...registration, disabled: blocked });
     }
     if (["draft", "returned"].includes(value.value.state)) action(value.value.purpose === "correction" ? "correction-request" : "request");
     if (["draft", "returned", "submitted", "approved"].includes(value.value.state)) action("prepare-decision");
