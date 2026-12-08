@@ -27,6 +27,10 @@
 
 `createBusinessNotificationLedger` 在同一 Native 写原 `NotificationSendLog` 与 `AsyncJob`；键包含租户/Core/对象/评论/修订/接收者，只有queued引用，没有评论正文和外发时间。站内读取核当前接收者、当前评论修订/删除状态和对象ACL。旧通用mock执行器不得消费 `BUSINESS_MENTION_JOB_TYPE`；没有正式执行参加者应拒绝运行该类型，不修改queued状态来假称送达。
 
+`POST /api/cores/<coreId>/components/<objectType>/mention-page` 使用同源 `BusinessMentionPageInputSchema`／`BusinessMentionPageSchema`。首次传 `{}`，后续传响应中的 `nextCursor` 到 `{ cursor }`；游标由原通知的毫秒时间及ID组成，只定位、不授权。原账每次按时间／ID倒序扫描最多51条，前50条再经原评论和对象权威投影，无未授权总数。被删除、改版或撤权的整页可以返回空 `items` 及非空 `nextCursor`，须允许继续；依赖失败仍报错。新提及从首页刷新读取，分页不是冻结快照。
+
+旧 `mentions` 数组合同及其最近100条引用边界保留。自定义 `BusinessNotificationPort` 可逐步增加 `referencePage`；缺此方法或旧讨论参加者缺 `mentionPage` 时，新接口返回503，不调用旧100条读取伪造完整分页。前后台与Core标准包须固定同一含新接点的底座源码；本变更不新增表、迁移、发送器或调度器。
+
 附件复用原15分钟上传会话、一次冻结、同事务绑定、审计和短时签名。上传/完成unknown保持原键；解绑拒绝新签名，显式回收沿原清理结果，unknown删除只查原对象。已经签发的URL遵守原存活窗口。原对象硬删除的授权、保留和文件清理策略属于Core；示例只归档，不提供硬删除。
 
 Core关闭 `comments` 后，`save-comment` 的同源schema仅接受 `deleted: true`，服务还须确认评论已存在并复核作者/管理权；不允许新建或编辑正文，不产生提及。原评论、历史、提及和原键收据仍按当前对象/接收者权限读取。关闭 `attachments` 后不登记 `create-upload`，直接服务及原文件权威同样拒绝新会话；已存在且归属、输入一致的本人原会话仍可读收据/完成，原绑定可读取、下载、解绑和回收。关闭能力不撤回原ACL，也不删除历史；上述善后仍核当前身份、Core准入、对象/动作权限和原文件状态。宿主须保留讨论/文件参加者直至历史和在途依赖排空，不能关闭能力时直接移除实现。

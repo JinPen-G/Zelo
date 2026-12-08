@@ -12,7 +12,8 @@ import type { FileStorageApplicationTransaction } from "../files/file-storage.ap
 
 import { BUSINESS_HTTP, businessHttpOperations } from "@rental-os/core-contracts/business-components-http";
 export { BUSINESS_HTTP, createBusinessHttpContribution, createBusinessOpenApi } from "@rental-os/core-contracts/business-components-http";
-type Discussion = Pick<BusinessDiscussionService<FileStorageApplicationTransaction>, "comments" | "mentions" | "saveComment" | "commentHistory" | "commentReceipt" | "attachments" | "upload" | "uploadReceipt" | "uploadByKey" | "complete" | "download" | "unbind" | "recycle">;
+type Discussion = Pick<BusinessDiscussionService<FileStorageApplicationTransaction>, "comments" | "mentions" | "saveComment" | "commentHistory" | "commentReceipt" | "attachments" | "upload" | "uploadReceipt" | "uploadByKey" | "complete" | "download" | "unbind" | "recycle">
+  & Partial<Pick<BusinessDiscussionService<FileStorageApplicationTransaction>, "mentionPage">>;
 export interface BusinessHttpApplication<Tx> { business: BusinessComponentsService<Tx>; transfers: BusinessTransferService<Tx>;
   discussion?: Discussion; principals: { current(): CorePrincipal } }
 export function createBusinessHttpModule<Tx>(object: BusinessObject, options: { imports?: ModuleMetadata["imports"] }
@@ -29,7 +30,7 @@ export function createBusinessHttpModule<Tx>(object: BusinessObject, options: { 
         if (!route) throw new BusinessComponentsError("not_found", "Core未开放此操作");
         route.input.parse(input);
         const value = input as Record<string, never>, { business: b, transfers: t, discussion: d } = this.app, p = this.app.principals.current();
-        if (["mentions", "comments", "save-comment", "comment-history", "comment-receipt", "attachments", "create-upload", "upload-receipt", "upload-key", "complete-upload", "download-attachment", "unbind-attachment", "recycle-attachment"].includes(operation) && !d)
+        if (["mentions", "mention-page", "comments", "save-comment", "comment-history", "comment-receipt", "attachments", "create-upload", "upload-receipt", "upload-key", "complete-upload", "download-attachment", "unbind-attachment", "recycle-attachment"].includes(operation) && !d)
           throw new BusinessComponentsError("unavailable", "当前宿主未接入对象附件评论");
         const dispatch = async () => { switch (operation) {
           case "describe": return await b.describe(p);
@@ -55,6 +56,10 @@ export function createBusinessHttpModule<Tx>(object: BusinessObject, options: { 
           case "download-export": return await t.downloadExport(p, value.id, value.format);
           case "comments": return await d!.comments(p, value.objectId);
           case "mentions": return await d!.mentions(p);
+          case "mention-page": {
+            if (!d?.mentionPage) throw new BusinessComponentsError("unavailable", "当前宿主未接入提及分页");
+            return await d.mentionPage(p, input);
+          }
           case "save-comment": return await d!.saveComment(p, input);
           case "comment-history": return await d!.commentHistory(p, value.objectId, value.id);
           case "comment-receipt": return await d!.commentReceipt(p, value.objectId, value.id, value.operationId, value.revision);

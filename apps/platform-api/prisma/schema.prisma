@@ -985,6 +985,32 @@ model NotificationSendLog {
   @@index([tenantId, businessType, businessId])
   @@index([tenantId, templateCode, createdAt])
   @@index([tenantId, status, createdAt])
+  @@index([tenantId, targetName, sentAt, id], map: "NotificationSendLog_personal_sent_idx")
+}
+
+/// 仅本人处理状态；通知正文和投递仍由NotificationSendLog负责，原清理事务一并移除状态。
+model PersonalNotificationState {
+  tenantId String @db.VarChar(191)
+  userId String @db.VarChar(191)
+  notificationId String @db.VarChar(191)
+  isRead Boolean
+  archived Boolean
+  revision Int
+  updatedAt DateTime @db.DateTime(3)
+  @@id([tenantId, userId, notificationId])
+  @@map("personal_notification_states")
+}
+
+/// 原键的结果/停止围栏，不保存消息正文；通知清理后保留，避免迟到命令重新执行。
+model PersonalNotificationOperation {
+  tenantId String @db.VarChar(191)
+  userId String @db.VarChar(191)
+  operationId String @db.VarChar(36)
+  requestHash String @db.VarChar(64)
+  receipt Json
+  createdAt DateTime @db.DateTime(3)
+  @@id([tenantId, userId, operationId])
+  @@map("personal_notification_operations")
 }
 
 model ExternalAdapterLog {

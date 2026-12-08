@@ -1,6 +1,7 @@
 /** 构件服务只编排受控贡献；当前主体、对象范围和正式动作均在原宿主事务中提供。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { BusinessActionInput, BusinessObject, BusinessQuery, BusinessRecord } from "@rental-os/core-contracts/business-components";
+import type { BusinessMentionCursor } from "@rental-os/core-contracts/business-components-http";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 
 export type BusinessStateKind = "definition" | "values" | "view" | "batch" | "export" | "comment" | "attachment" | "action";
@@ -45,10 +46,14 @@ export interface BusinessObjectPort<Tx> {
   /** 配置影响扫描须覆盖整个定义作用范围；无全范围权威时拒绝结构变更，不能拿本人的一页代替。 */
   extensionTargets?(tx: Tx, access: BusinessAccess, limit: number): Promise<Array<{ id: string; revision: number }>>;
 }
+export interface BusinessMentionReference { id: string; objectId: string; commentId: string; revision: number; recipientId: string }
+export interface BusinessMentionScope { tenantId: string; coreId: string; objectType: string; recipientId: string }
 export interface BusinessNotificationPort<Tx> {
   /** 与评论同事务登记到原通知/作业账；原键唯一。这里不投递网络或宣布送达。 */
   record(tx: Tx, event: { tenantId: string; coreId: string; objectType: string; objectId: string;
     commentId: string; revision: number; authorId: string; recipients: readonly string[] }): Promise<void>;
-  references(tx: Tx, input: { tenantId: string; coreId: string; objectType: string; recipientId: string }): Promise<Array<{
-    id: string; objectId: string; commentId: string; revision: number; recipientId: string }>>;
+  references(tx: Tx, input: BusinessMentionScope): Promise<BusinessMentionReference[]>;
+  /** 可选原生分页；旧参加者继续支持原读取，新页面在缺分页接点时明确不可用。 */
+  referencePage?(tx: Tx, input: BusinessMentionScope & { cursor?: BusinessMentionCursor }): Promise<{
+    items: BusinessMentionReference[]; nextCursor: BusinessMentionCursor | null }>;
 }

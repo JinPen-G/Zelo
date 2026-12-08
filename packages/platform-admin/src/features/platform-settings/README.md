@@ -14,6 +14,7 @@
 | [双语文案](messages.ts) | 原组织和安全词条迁入公共语言提供者，租户录入事实保持原值 |
 | [原样式](PlatformSettings.module.css) | 原四个布局类的唯一源码，原后台 CSS module 通过 `composes` 消费同一出口 |
 | [平台参数](PlatformSystemPage.tsx)、[平台运维](PlatformOperationsPage.tsx) | 原页头、AI 配置入口与安全分区，沿原 SaaS 参数权限呈现 |
+| [分层诊断](PlatformDiagnosticsPanel.tsx)、[只读消费者](diagnostics-client.ts) | 同一维护会话下呈现六层原状态、观察时间、有界脱敏样本和有效运行配置 |
 | [组织与权限组合](PlatformPage.tsx)、[组合客户端](platform-console-client.ts) | 原账号、组织、角色与审计页签；保持原 SaaS 页面准入，不因通配角色开放租户管理接口 |
 | [演示预约](DemoRequestsPage.tsx)、[只读客户端](demo-requests-client.ts) | 原分页、搜索、列表及 640px 详情侧窗，读取当前受权列表行 |
 | [公共官方日历](OfficialCalendarSourcePage.tsx)、[客户端](official-calendar-client.ts) | 原来源登记、年度版本与日期编辑，520px 来源弹窗和 760px 年度侧窗 |
@@ -26,6 +27,12 @@
 SaaS 页面沿原 `hasPermission` 规则：租户、日历和预约使用平台分面；参数和 AI 仍需明确权限或通配权限。`system:user:manage` 不属于原 SaaS 页面许可，组织与权限深链接保持原拒绝，平台治理页保留原说明块并不读取租户工具。页面可见性不改变后端 allowlist。[同源可见性](../../application-access.ts) · [治理页](../platform-tools/PlatformToolsPage.tsx)
 
 平台参数中的 AI 配置按钮同时要求原权限和宿主实际装配 `platformAiPage`。零 Core 宿主未提供该页面时不显示空跳转；原组合入口直接消费页面时保留原默认行为。[页面](PlatformSystemPage.tsx) · [装配](../../application.tsx)
+
+平台运维的诊断视图由宿主在 `createPlatformAdminApplication` 中明确传入 `platformDiagnostics: true`，前提是同一 API 已装配正式诊断 HTTP、Guard 与 OpenAPI。公共后台已与[公共 API](../../../../../apps/platform-api/src/app.module.ts)配套启用；其他宿主默认仍显示原安全概览，单纯引入 `PlatformServerModule` 不证明诊断接口存在。只读诊断继续要求当前 SaaS `system:params:manage`，前端选项不能赋权。[应用选项](../../application-context.ts) · [正式诊断合同](../../../../platform-contracts/src/diagnostics.ts)
+
+“运行诊断”读取 `/platform/diagnostics?limit=200` 并校验维护投影、六层合同与观察时效。各层保留原原因、证据和独立观察时间，进程可用不能推断业务成功。采样仅属当前进程的有限窗口；丢弃、截断、数量下界及未观察分别显示，不从样本推算平台总量。原对象可能多次被观察，同一关联ID的多条样本全部保留。缺运行配置或驱动默认值不补造数值。
+
+页面明确显示快照时间，使用显式刷新，不自动轮询、保存、修复或重新派发业务。读取失败即隐藏旧快照，撤权／切身份／离页沿原管理寿命取消与末次复权；没有跨会话持久缓存。原安全概览位于同页“安全基线”页签。诊断包仍按[原doctor流程](../../../../../scripts/ops/self-host/README.md)预览、核摘要、保存及24小时清理，本页面不扫描原日志或上传资料。类型和静态检查不代替真实维护会话、页面、失败恢复与隔离部署验收。
 
 ## 状态和提交边界
 

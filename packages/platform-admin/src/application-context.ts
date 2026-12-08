@@ -20,6 +20,8 @@ export interface PlatformAdminApplicationOptions {
   management?: PublicManagementCoreAdapter;
   /** 显式选用的原平台模型配置页；入口仍受同一 SaaS 权限限制。 */
   platformAiPage?: ComponentType;
+  /** 同一API宿主已装配正式诊断HTTP时启用运维只读视图；不授予维护权限。 */
+  platformDiagnostics?: boolean;
   /** Optional tenant-only AI settings supplied by a public host; no Core or workspace capability. */
   tenantAiPage?: ComponentType;
   /** 公共 AI 工作中心的显式装配。沿同一 Router/会话；不为 SaaS 身份创建租户范围。 */
@@ -39,6 +41,8 @@ export interface PlatformAdminApplicationOptions {
   workSources?: readonly CoreWorkSource[];
   /** 同源自动化页面是否已由应用工厂登记；只控制入口，仍核当前原管理权限。 */
   automationPage?: ComponentType;
+  /** 同源本人通知只读页；独立选装，不要求自动化管理权限，也不替代Core消息来源。 */
+  personalInboxPage?: ComponentType;
   coreRouteAliases?: readonly CoreRouteAlias[];
   /** 首选的已登记业务入口；未获权时仍从当前可用集合定位，不把偏好作为授权。 */
   initialPage?: { coreId: string; pageId: string };

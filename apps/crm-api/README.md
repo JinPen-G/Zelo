@@ -18,7 +18,7 @@
 
 ## 可选 Rental 服务协作
 
-[rental-collaboration.ts](src/rental-collaboration.ts)消费两个独立包的正式出口，沿 Rental 唯一 Auth/Guard/Client 和绑定事务实例装配 CRM、公共自动化与协作。默认单 CRM 不导入 Rental；显式安装同源 `@rental-os/rental-api`、`@rental-os/rental-core` 后使用：
+[rental-collaboration.ts](src/rental-collaboration.ts)消费同仓两个Core包的正式出口，沿 Rental 唯一 Auth/Guard/Client 和绑定事务实例装配 CRM、公共自动化与协作。默认单 CRM 不导入 Rental；本仓宿主显式选择 `@rental-os/rental-api`、`@rental-os/rental-core` 后使用（第三方独立安装仍须提供同源标准包）：
 
 ```powershell
 npm run build:collaboration -w @rental-os/crm-api
@@ -31,9 +31,15 @@ npm run start:collaboration -w @rental-os/crm-api
 
 先给操作者当前双方 Core 成员资格、客户主关联及原动作/字段权限，再沿原绑定入口初始化 CRM。后台明确建立原 Rental 订单与已有 CRM Customer 的关系；无关联/多关联进入待人工。通过原自动化页保存并发布 `ruleDefinitions()` 给出的两条规则，委托为发布人。普通 `order.settle` 的同事务原成功收据触发 `order.settled`，随后原 Activity 与 Task 分别提交。默认 worker 关闭，沿受权 `/api/platform/automation/advance` 有界推进，不在启动时自动发布规则。
 
+双Core宿主把这两条原定义登记为配置建议：在自动化“新建规则”依次选择“租赁完成登记服务记录”和“服务记录登记后创建跟进”，各自填入草稿、保存、校验并发布。第一步仍等待人工显式关联已有CRM客户；第二步默认3天后由原委托人跟进，标题和天数可在原字段内修改。两条均为原`not_required`业务动作，规则发布及对象关联不被解释为业务批准；未配置两条或没有当前两侧权限时不能声称完整流程已启用。选择建议不写规则、不补跑历史事件，也不自动启worker。
+
 目标暂不可用时，原事件和执行先留下同一协作定位；实际业务事务仍核当前双方权限。后继失败只接续后继原步骤；已派发只查询原键/收据。修正关系不改已采用版本，停用 Core 保留当前仍获权原结果读取，撤回成员或对象权后拒绝读取。删除预检保留协作引用，不把缺表或观察失败判作没有历史依赖。
 
 双Core宿主在同一自动化实例静态装配协作 `executionRetention` 与 `eventRetention`，清理前核当前租户的原执行/事件引用。时间线所需事件及成功步骤引用继续保留；只有引用按正式生命周期释放后才交原有界清理器处理，不删除第18外键或另记成功账。
+
+### SMTP连接目录
+
+普通双Core宿主沿 `@rental-os/platform-server/connectors` 登记只读SMTP目录、原权限政策及OpenAPI。它复用同一个认证仓储、数据库和第三方配置服务，在读取前后复核本租户完整集成管理权；目录只返回原脱敏配置与历史连接状态，不创建配置、不联网测试、不启动外发任务。后台入口与该装配配对，配置保存／连接检查及寄件结果继续使用原服务。
 
 ### 显式服务身份与原事件出站
 
@@ -41,9 +47,11 @@ npm run start:collaboration -w @rental-os/crm-api
 
 选装入口 [rental-external-integrations-main.ts](src/rental-external-integrations-main.ts) 调用 `rentalCrmCollaborationModule(lock, { externalIntegrations: {} })`，将这组 `participants` 传给公共 `createPlatformServiceIdentities`，把 `connectors` 传给 `createPlatformWebhooks`。模块通过Rental的 `additionalHttp(assembly, platform)` 复用唯一公共模块、数据库、原 `PlatformAuthenticationRepository` 与 `SecretBox`；经营模块只创建一份 `PLATFORM_COMMERCE`，服务占用登记沿 `serviceIdentityCommerceAuthority()`。不另建缺extension的身份仓储，不把Rental负责人变成AutomationActor。上述工厂、Guard、模块及OpenAPI分别沿 `@rental-os/platform-server/service-identities`、`/external-webhooks` 正式出口组合。
 
-沿已有 `build:collaboration` 构建后，显式运行 `node apps/crm-api/dist-collaboration/rental-external-integrations-main.js`。进程配置与普通双Core入口相同，须先准备包含公共第19迁移的固定三仓组合和原库账；入口不执行迁移或开户，不自动授予服务配额、创建连接或启用投递。普通 `start:collaboration` 和单CRM构建继续关闭该选装，不新增安装依赖。
+沿已有 `build:collaboration` 构建后，显式运行 `npm run start:external-integrations -w @rental-os/crm-api`，进入原 `dist-collaboration/rental-external-integrations-main.js`。进程配置与普通双Core入口相同，须先准备包含公共第19迁移的同仓固定包组合、部署锁和原库账；入口不执行迁移或开户，不自动授予服务配额、创建连接或启用投递。普通 `start:collaboration` 和单CRM构建继续关闭该选装，不新增安装依赖。配套后台使用[外部接入模式](../crm-admin/README.md#选装外部接入)，原普通后台只贡献连接器和API文档，不会因为API已选装而自动显示管理页。
 
-同一Webhook实例的 `application.outbound` / `application.retention` 经宿主的可选 `outbound` / `eventRetention` 交给**这个**自动化实例。闭包在接收请求前由唯一Nest provider完成，缺件抛错；既有协作execution/event保留参加者仍登记。`createPlatformDiagnosticsRuntime` 创建一份有界Recorder，自动化与Webhook复用同一实例，采样和worker默认关闭。受信调用方可显式使用 `bootstrapRentalCrmExternalIntegrations({ network, diagnostics })`；`network` 仅接受正式 `StaticIntegrationNetworkPolicy` 的精确独占origin/IP，不能从环境或租户输入取得内网例外。默认仍拒绝私网，未选择联邦登录或任何入站行业写操作。
+同一Webhook实例的 `application.outbound` / `application.retention` 经宿主的可选 `outbound` / `eventRetention` 交给**这个**自动化实例。闭包在接收请求前由唯一Nest provider完成，缺件抛错；既有协作execution/event保留参加者仍登记。`createPlatformDiagnosticsRuntime` 创建一份有界Recorder，自动化与Webhook复用同一实例，采样和worker默认关闭。受信调用方可显式使用 `bootstrapRentalCrmExternalIntegrations({ network, diagnostics }, federation?)`；`network` 仅接受正式 `StaticIntegrationNetworkPolicy` 的精确独占origin/IP，不能从环境或租户输入取得内网例外。默认仍拒绝私网，未选择任何入站行业写操作。
+
+普通与外部接入两个CLI共用[联邦配置解析](src/rental-collaboration-configuration.ts)：`FEDERATION_PUBLIC_ORIGIN`存在时沿原唯一会话及模块装配联邦，缺失则不装配；程序化调用不会自动从进程选择联邦，须显式传第二参数。后台相应设置`VITE_FEDERATION_ENABLED=true`。原开发浏览器例外仍要求NODE_ENV=development且地址精确等于`http://127.0.0.1:<REACT_ADMIN_PORT>`，不扩大提供方网络政策。该纯解析器不读取.env、不创建提供方配置或业务数据，启动仍消费原授权的进程配置。
 
 请求沿原Rental身份middleware、精确分流和生命周期，选装Guard只接受实际登记的两个服务POST及原签名接收GET/POST；错误方法、未登记服务、staff路径均不借用该入口。服务管理和Webhook管理仍走当前人类租户权限，服务凭据不能进入普通人类API。原Nest `rawBody:true` 与Webhook控制器直接消费原始Buffer，签名/时效/限流及持久回执仍由公共实现负责。
 

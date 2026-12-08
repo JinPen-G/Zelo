@@ -12,7 +12,7 @@ import { businessValueLabel } from "./BusinessFields";
 import { BusinessQueryEditor } from "./BusinessQueryEditor";
 import { businessBatchId, validBusinessBatch, useBusinessOperation, type BusinessOperationScope } from "./operation-reference";
 
-export interface BusinessPageRoutes { list: string; create: string; detail: string; fields: string; transfer: string }
+export interface BusinessPageRoutes { list: string; create: string; detail: string; fields: string; transfer: string; mentions?: string }
 export function useBusinessNavigation() {
   const host = useCorePageHost();
   return (pageId: string, objectId?: string) => {
@@ -121,7 +121,7 @@ export function BusinessListPage({ objectType, routes }: { objectType: string; r
             {descriptor.permissions.transfer && <><Select aria-label="导出格式" value={format} options={[{ value: "csv", label: "CSV" }, { value: "xlsx", label: "XLSX" }]} onChange={setFormat} />
               <ListFilterItem kind="action"><ActionButton intent="download" label={selected.length ? "导出所选" : "导出"} disabled={exportOperation.blocked} onAction={exportRows} /></ListFilterItem>
               <Button onClick={() => navigate(routes.transfer)}>导入与批次</Button></>}
-            {descriptor.comments && <Button onClick={() => setShowMentions(!showMentions)}>我的提及</Button>}
+            {(descriptor.comments || routes.mentions) && <Button onClick={() => routes.mentions ? navigate(routes.mentions) : setShowMentions(!showMentions)}>我的提及</Button>}
             {descriptor.permissions.configure && <Button onClick={() => navigate(routes.fields)}>扩展字段</Button>}
             {selected.length > 0 && descriptor.actions.filter(action => action.bulk).map(action => <ListFilterItem key={action.id} kind="action"><ActionButton label={`预览${action.label}`}
               disabled={batchOperation.blocked || selected.length > action.limit || rows.isFetching} onAction={() => batchOperation.run(async scope => {

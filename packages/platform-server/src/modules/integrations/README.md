@@ -16,6 +16,8 @@
 
 管理入口 `/api/platform/webhooks` 使用原租户 `system:integration:manage`。创建保存明确服务范围、订阅版本和目标；每次配置发布生成新不可变目标版并关闭，须显式启用。出站只冻结原事件引用；租户锁、原事件事实确认、同键去重、规则实例及 Webhook 交接同一事务，失败整体回滚。迟到/断序/不支持版本留 `manual`，不按正常事件派发。旧积压不得投向新地址。
 
+管理读取`GET /api/platform/webhooks/deliveries/:id`与`/receipts/:id`按原UUID直接定位，沿列表相同的当前完整集成管理权、事务及tenant条件；不存在或其他租户记录统一404，撤权继续拒绝。详情和列表共用正式摘要投影，不返回加密报文、密钥、业务结果引用或当前连接的替代版本，也不调用网络／推进业务。相关列表和详情响应schema沿`@rental-os/platform-contracts/external-webhooks`的管理合同生成；业务原结果仍只由原reconcile／process入口和服务对象权威核定。
+
 原平台权威确认的经营事实可在租户冻结后交接：Webhook仍在同一原事务保存当时已启用订阅、事件和不可变目标版引用，没有订阅则不创建投递；不因此回滚已确认事实，也不读业务字段或发送网络。重复事件沿原handoff判重，不补投新订阅，任一交接错误仍使原事务整体回滚。Core事件继续要求active。实际推进/派发、接收、服务身份、对象字段、权益和目标版均保留当前授权；恢复租户后也不能把旧积压投向新版本或重派unknown。
 
 `outbound.append` 接收正式 `AutomationEventEnvelope` 联合：原Core wire不变，平台事件按 `format:"zelo-platform-event-1"` / `source` 分支，不把平台内部索引当Core。`project` 必须调用该来源的当前字段权威；只选中字段进入原字节签名。经营事件的显式只读出站适配是 `createCommerceEventWebhookConnector(commerce.events)`，与同一个 `commerce.events.serviceIdentityAuthority()` 配对，原7种事件和4字段来自经营正式登记。它不接收入站付款或订阅写入。公共 selected 宿主可静态选择：
@@ -119,6 +121,8 @@ IMAP 使用 `EXAMINE` 和 `BODY.PEEK`。超过 1 MB 的邮件只读取最多 64 
 保存先校验目录字段、原凭据及供应商地址，在原事务锁配置、核修订和依赖，然后更新唯一配置与默认选择。空白凭据的保留由原客户端转换与服务端合并共同完成。保存会清除原测试结果。
 
 测试区分 `configuration` 和 `live`。占用、探针和结果均关联原配置内容与修订，迟到结果继续拒绝。短信探针查询模板，存储探针 HEAD 随机对象，支付探针由原宿主读取供应商接口。新业务默认要求当前配置通过 live 测试，原事实恢复可沿原调用使用 `requireLiveTest: false`，并保留业务权限和配置关联。
+
+配置缺项、配置校验失败及探针成功／失败都须通过同一原结果CAS后才能返回相应结论。CAS不匹配返回`ok:false`和“未采用旧测试结果”，不把旧缺项或供应商错误当成当前配置故障。探针结果只记录一次；落账异常返回503“无法确认连接检查结果”，保留原检查占用，不再次写入失败结论或重跑探针。调用方沿原目录读取`lastTestStatus/lastTestMode/lastTestAt/lastTestError`核对；`not_tested/live`只表示尚无已确认结果，不证明探针失败或尚未执行。此修复沿原响应字段、30秒占用及配置修订，不新增测试账。
 
 测试账通过窄存储的 `updateTestConfiguration` 核对租户、配置 ID、修订时间、启用与默认标志、设置、凭据密文和秘密字段。`integrationTestWhere` 将 JSON `null` 映射为当前宿主生成客户端的 `Prisma.JsonNull`，其余条件按原值传递。[公共数据库](../../../../../apps/platform-api/src/database.ts)与[Rental 兼容入口](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/tenant-integration.service.ts)分别使用自身客户端，空对象与空数组仍按原值比较。
 
