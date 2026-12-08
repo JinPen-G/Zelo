@@ -2,7 +2,8 @@
 import type { AttachmentHttpRoutes, AttachmentTarget } from "./client";
 export function attachmentHttpRoutes(target: AttachmentTarget, audience: "operator" | "client"): AttachmentHttpRoutes {
   const scope = target.scene.startsWith("invoice_") ? "invoices" : target.scene === "merchant" ? "merchants"
-    : target.scene === "closeout_business" ? "closeouts" : target.scene === "delivery_receipt" ? "delivery-receipts" : "portal";
+    : target.scene === "closeout_business" ? "closeouts" : target.scene === "delivery_receipt" ? "delivery-receipts"
+    : target.scene === "handover_weighing" ? "handover-weighing" : "portal";
   if (audience === "client" && !["invoices", "portal", "delivery-receipts"].includes(scope) || audience === "client" && target.scene === "portal_content"
     || audience === "operator" && target.scene === "portal_application") return {};
   const base = "/attachments/" + (audience === "client" ? "my/" : "") + scope;

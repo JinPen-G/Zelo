@@ -9,6 +9,7 @@ export const ATTACHMENT_BINDINGS = {
   invoice_book: { businessModule: "multimodal", businessType: "invoice_book", uploadScene: "invoice_evidence" },
   closeout_business: { businessModule: "multimodal", businessType: "closeout_business", uploadScene: "closeout_evidence" },
   delivery_receipt: { businessModule: "multimodal", businessType: "delivery_receipt", uploadScene: "delivery_receipt" },
+  handover_weighing: { businessModule: "multimodal", businessType: "handover_weighing", uploadScene: "handover_weighing" },
   portal_content: { businessModule: "multimodal", businessType: "portal_content", uploadScene: "portal_media" },
   portal_cooperation: { businessModule: "multimodal", businessType: "portal_cooperation", uploadScene: "portal_material" },
   portal_application: { businessModule: "multimodal", businessType: "portal_application", uploadScene: "portal_material" }
@@ -23,6 +24,8 @@ export const AttachmentTarget = z.discriminatedUnion("scene", [
   z.object({ scene: z.literal("invoice_book"), id: ObjectId, enterpriseId: ObjectId }).strict(),
   z.object({ scene: z.literal("closeout_business"), id: ObjectId, enterpriseId: ObjectId }).strict(),
   z.object({ scene: z.literal("delivery_receipt"), id: ObjectId, recordedEnterpriseId: ObjectId }).strict(),
+  z.object({ scene: z.literal("handover_weighing"), id: ObjectId, positionId: ObjectId, recordedEnterpriseId: ObjectId,
+    stage: z.enum(["origin", "arrival"]) }).strict(),
   z.object({ scene: z.literal("portal_content"), id: ObjectId }).strict(),
   z.object({ scene: z.literal("portal_cooperation"), id: ObjectId }).strict(),
   z.object({ scene: z.literal("portal_application"), id: ObjectId }).strict()
@@ -34,7 +37,8 @@ export const AttachmentProof = z.object({ fileId: AttachmentId, fileName: z.stri
   version: z.string().datetime(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export type AttachmentProof = z.infer<typeof AttachmentProof>;
 /** 复合引用只用于原仓储定位；企业与对象关系须再查原对象，不能由此字符串授予权限。 */
-export const attachmentBusinessId = (target: AttachmentTarget) => target.scene === "delivery_receipt" ? `${target.recordedEnterpriseId}/${target.id}`
+export const attachmentBusinessId = (target: AttachmentTarget) => target.scene === "handover_weighing" ? `${target.recordedEnterpriseId}/${target.id}/${target.positionId}/${target.stage}`
+  : target.scene === "delivery_receipt" ? `${target.recordedEnterpriseId}/${target.id}`
   : "enterpriseId" in target ? `${target.enterpriseId}/${target.id}` : target.id;
 export const AttachmentSelection = z.object({ merchantRecordId: ObjectId.optional(), invoiceBookId: ObjectId.optional(), cooperationId: ObjectId.optional() }).strict();
 export const AttachmentOriginalUpload = z.object({ target: AttachmentTarget, sessionId: z.string().trim().min(1).max(191) }).strict();

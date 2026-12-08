@@ -14,7 +14,7 @@
 
 中心向原 `HandoversDependencies.weighingDocuments` 注入真实文件参加者，准确核 `tenantId/orderId/handoverId/waybillId/positionId/lineId`、`recordedEnterpriseId` 及 `origin/arrival` 阶段，核 active 内容、摘要与当前 ACL，并持有版本至原 Native 提交。文件定位来自原交接与位置；URL、说明文字和客户端字段不授予权限。已提交原发内容发生变化时拒绝用当前文件冒充历史；原号恢复只读既存收据，不重新核磅或再次移动货物。
 
-公共附件尚缺 `handover_weighing` 场景，目标为原交接 `id`、原 `positionId`、实际 `recordedEnterpriseId` 和 `stage`。当前字段通过原 `AttachmentTarget.safeParse` 检查正式场景；缺场景只保留输入及未接提示，不借用 `delivery_receipt` 或门户附件。该公共场景及根文件参加者由中心协调附件作者，本子域不写附件目录。
+原附件已登记 `handover_weighing` 场景，目标为原交接 `id`、原 `positionId`、实际 `recordedEnterpriseId` 和 `stage`。[文件参加者](../../attachments/weighing.ts)重查原运单／合同／货物行，原发草稿核交出管理权，到站复磅核接收确认权；引用后的文件按当前交接关系读取并比对原证明。普通字段通过原 `AttachmentTarget.safeParse` 消费正式场景，不借用 `delivery_receipt` 或门户附件。宿主必须提供原公共文件应用与同Native版本持有口，缺配置仍不可用；实际文件运输须另核。
 
 [静态贡献](module.ts)从原 `handovers.weighing` 取得实例，由中心登记薄控制器、纯 [HTTP 声明](http-contracts.ts)、[显式 OpenAPI 投影](openapi.ts)及资产。原接收引用的正向／逆向联合保留运行时合同，由本子域沿原投影转换，不改公共转换器。两条只读路由为 `GET enterprises/:enterpriseId/handovers/:id/weighing` 和 `POST enterprises/:enterpriseId/handovers/:id/weighing-preview`，均沿 `handovers:read` 和原 operator 企业关系；POST 预览不写业务操作。保存、提交、确认、撤回及原号恢复仍使用原交接入口，不增加通用改状态接口。服务端 [handlers](http.ts)与[Nest](nest.ts)消费同一原服务，浏览器不导入它们。
 
@@ -30,4 +30,4 @@
 
 两条新路由及受影响原DTO共11项OpenAPI投影、17项源码资产／43项声明资产已核。首次将原接收联合直接交公共转换器失败，后继消费本子域显式投影通过，运行时联合未改。原 `MysqlHandoversRepository.save/get/version` 的SQL标签／行材料核对通过，原JSON保留原发摘要、复磅引用及比较；只读事务写入拒绝。
 
-上述原仓储、外层事务、企业／成员、已接受报价、实际发到／卸货、节点及文件关系均为明确内存材料，使用真实原服务及仓储方法，不是实库或文件运输验收。公共磅单场景和根真实文件参加者、中心静态挂载、普通后台／客户实页、项目／逆向双磅专门正向、真实SQL／Guard／HTTP及外部磅房仍未验。进程已退出，无新增临时目录、落盘编译、测试脚本、依赖或后台服务；这些局部证据不判MM08或整Core完成。
+上述原仓储、外层事务、企业／成员、已接受报价、实际发到／卸货、节点及文件关系均为明确内存材料，使用真实原服务及仓储方法，不是实库或文件运输验收。根静态贡献及公共磅单场景已接原宿主，普通后台／客户实页、项目／逆向双磅专门正向、实际文件运输、真实SQL／Guard／HTTP及外部磅房仍未验。进程已退出，无新增临时目录、落盘编译、测试脚本、依赖或后台服务；这些局部证据不判MM08或整Core完成。

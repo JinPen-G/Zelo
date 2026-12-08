@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createMultimodalAttachmentParticipants } from "./attachments/participants";
 import type { MultimodalAttachmentApplication } from "./attachments/application";
-import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner, DeliveryAttachmentDependencies } from "./attachments/ports";
+import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner, DeliveryAttachmentDependencies, WeighingAttachmentDependencies } from "./attachments/ports";
 import type { FinanceAttachmentDependencies } from "./attachments/finance";
 import type { PortalAttachmentDependencies } from "./attachments/portal";
 import type { FileStorageAuthority, FileContentReadResult } from "@rental-os/platform-server/files";
@@ -584,6 +584,7 @@ export class MultimodalService {
     portalContextIn: PortalAttachmentDependencies<MultimodalSqlTransaction>["contextIn"];
     portalReadContextIn: PortalAttachmentDependencies<MultimodalSqlTransaction>["readContextIn"];
     delivery: Omit<DeliveryAttachmentDependencies<MultimodalSqlTransaction>, "workflow">;
+    weighing: Omit<WeighingAttachmentDependencies<MultimodalSqlTransaction>, "workflow">;
     portalDelivery?: PortalAttachmentDependencies<MultimodalSqlTransaction>["delivery"];
     readPortalMedia?: (principal: CorePrincipal, input: unknown) => Promise<FileContentReadResult>;
     application(authorities: readonly FileStorageAuthority<AttachmentOwner, MultimodalSqlTransaction>[]): AttachmentFileApplication;
@@ -595,12 +596,13 @@ export class MultimodalService {
         settlements: new SettlementContextRunner(this.execution, visible, this.financeSources.settlements, this.clock),
         business: this.financeSources.settlements.business!, customerBusiness: this.financeSources.settlements.customerBusiness!, contextIn: input.financeContextIn },
       portal: { runtime: this.portal.runtime, publicContent: this.portal.publicContent, contextIn: input.portalContextIn, readContextIn: input.portalReadContextIn, delivery: input.portalDelivery },
-      delivery: { ...input.delivery, workflow: this.exceptions.workflow } });
+      delivery: { ...input.delivery, workflow: this.exceptions.workflow }, weighing: { ...input.weighing, workflow: this.handovers.workflow } });
     const original = input.application(participants.authorities);
     Object.assign(this.financeSources.invoices, participants.invoiceSources);
     Object.assign(this.financeSources.settlements, participants.settlementSources);
     this.portal.runtime.sources.files = participants.portalFiles;
     this.exceptions.workflow.dependencies.deliveryDocuments = participants.deliveryDocuments;
+    this.handovers.workflow.dependencies.weighingDocuments = participants.weighingDocuments;
     if (this.paymentManagement && participants.merchantFiles)
       this.paymentManagement.connectFiles(participants.merchantFiles, participants.merchantDownloads(original));
     this.attachmentConnected = true;

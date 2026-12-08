@@ -10,6 +10,8 @@ import type { MerchantVerificationAccess, MerchantVerificationRepository } from 
 import type { AttachmentTarget } from "./contracts";
 import type { ExceptionsContext } from "../exceptions/ports";
 import type { ExceptionsWorkflow } from "../exceptions/context";
+import type { HandoversContext } from "../handovers/ports";
+import type { HandoversWorkflow } from "../handovers/context";
 export interface AttachmentOwner extends FileStorageOwner {
   /** 选择对象仍须原账核关联，不能仅凭此字段获权。 */
   merchantRecordId?: string; invoiceBookId?: string; cooperationId?: string;
@@ -42,5 +44,14 @@ export interface DeliveryAttachmentDependencies<Native> {
   nativeIn(original: AttachmentContext<Native> | ExceptionsContext): Native;
   contextIn(original: AttachmentContext<Native> | ExceptionsContext, write: boolean): {
     attachment: AttachmentContext<Native>; delivery: ExceptionsContext;
+  };
+}
+
+/** 双磅沿原交接身份、仓储与Native取窄视图；不创建跨企业身份或新事务。 */
+export interface WeighingAttachmentDependencies<Native> {
+  workflow: Pick<HandoversWorkflow, "get" | "waybill" | "cargoFacts" | "enterprise" | "assertReadIn">;
+  nativeIn(original: AttachmentContext<Native> | HandoversContext): Native;
+  contextIn(original: AttachmentContext<Native> | HandoversContext, write: boolean): {
+    attachment: AttachmentContext<Native>; handovers: HandoversContext;
   };
 }
