@@ -33,6 +33,11 @@ const webPlatformPaths = ['packages/platform-admin/src/', 'packages/platform-adm
   'packages/ui-arc/', 'packages/ui-motiq/runtime/'];
 const publicWeb = 'packages/platform-admin';
 
+function webPlatformTsconfigs(profile) {
+  // CRM 通过 platform-admin 应用继承公共配置；Rental 和两份 AI 后台包直接继承公共配置。
+  return [...(profile.webMode === 'rental-collaboration' ? ['apps/platform-admin/tsconfig.json'] : []), `${publicWeb}/tsconfig.json`];
+}
+
 function get(files, file) {
   const bytes = files.get(file);
   if (!bytes?.byteLength) throw Error('缺少固定构建或运行文件：' + file);
@@ -45,15 +50,17 @@ function describe(files) {
 
 function webFileAllowed(file, profile) {
   return !file.split('/').some(part => /^(?:dist(?:-|$)|output$|node_modules$|\.git$|\.env(?:\.|$)|test$|tests$|__tests__$)/iu.test(part))
-    && (['package.json', 'tsconfig.base.json', `${publicWeb}/package.json`].includes(file)
+    && (['package.json', 'tsconfig.base.json', `${publicWeb}/package.json`, ...webPlatformTsconfigs(profile)].includes(file)
       || [...webPlatformPaths, ...activationWebPackages.filter(directory => directory !== publicWeb).map(directory => directory + '/'),
         profile.web + '/', 'config/']
         .some(prefix => file.startsWith(prefix)));
 }
 
 function requireWebEvidence(evidence, profile, api) {
+  const workspaces = [...activationWebPackages, profile.web];
   const required = ['package.json', 'tsconfig.base.json', 'config/environment.cjs', `${profile.web}/index.html`,
-    `${profile.web}/vite.config.ts`, `${publicWeb}/config/vite.ts`, ...[...activationWebPackages, profile.web].map(dir => `${dir}/package.json`)];
+    `${profile.web}/vite.config.ts`, `${publicWeb}/config/vite.ts`, ...webPlatformTsconfigs(profile),
+    ...workspaces.map(dir => `${dir}/package.json`), ...workspaces.filter(dir => dir !== publicWeb).map(dir => `${dir}/tsconfig.json`)];
   if (evidence?.app !== profile.web || evidence.mode !== profile.webMode || !Array.isArray(evidence.files)
     || evidence.files.length > api.CORE_ARCHIVE_LIMITS.files) throw Error('候选未登记同次 Web 源码和构建配置');
   const names = new Set();
@@ -63,7 +70,8 @@ function requireWebEvidence(evidence, profile, api) {
       throw Error('候选 Web 材料越界或重复：' + file);
     names.add(canonical);
   }
-  if (!required.every(file => names.has(file))) throw Error('候选缺少固定 Web 入口或构建依赖');
+  const missing = required.find(file => !names.has(file));
+  if (missing) throw Error('候选缺少固定 Web 入口或构建依赖：' + missing);
 }
 
 function captureWebBuild(profile, source, platformFiles, api) {
@@ -75,6 +83,7 @@ function captureWebBuild(profile, source, platformFiles, api) {
   for (const [file, bytes] of platformFiles)
     if (file === `${publicWeb}/package.json` || webPlatformPaths.some(prefix => file.startsWith(prefix)) && webFileAllowed(file, profile))
       files.set(file, bytes);
+  for (const file of webPlatformTsconfigs(profile)) files.set(file, get(platformFiles, file));
   const evidence = { app: profile.web, mode: profile.webMode, files: describe(files) };
   requireWebEvidence(evidence, profile, api);
   if ([...files.values()].some(bytes => bytes.length > api.CORE_ARCHIVE_LIMITS.fileBytes)

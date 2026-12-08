@@ -4,7 +4,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { isDeepStrictEqual } = require('node:util');
-const { checkRuntimeClosure, readFixedCorePackages, readOrdinary } = require('./package-rental-host.cjs');
+const { checkRuntimeClosure, readFixedCorePackages, readOrdinary, workspaceExport } = require('./package-rental-host.cjs');
 const { collaborationCores, selectActivationHost, selectActivationWorkspaces, requireActivationDependencyLock } = require('./rental-host-lock.cjs');
 const { publicDirectories } = require('./rental-platform-build.cjs');
 const { platformBaselineDirectory, readActivationDatabase, readActivationObservation,
@@ -193,10 +193,11 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
     const { rentalHostLegacyApiRoutes } = fromRental(publicAi ? './dist-ai/openapi.js' : './dist/openapi.js');
     const fromWeb = createRequire(path.join(directory, profile.web, 'vite.config.ts'));
     for (const pin of base.cores) {
-      const name = `@rental-os/${pin.manifest.id}-core`, entry = fromWeb.resolve(name);
-      const workspace = path.join(directory, collaborationCores.get(pin.manifest.id));
-      if (!samePath(entry, path.join(workspace, pin.manifest.entries.server)))
-        throw Error('Web 与 API 的 Core 正式出口不同：' + pin.manifest.id);
+      const name = `@rental-os/${pin.manifest.id}-core`, coreDirectory = collaborationCores.get(pin.manifest.id);
+      const workspace = path.join(directory, coreDirectory);
+      const rootExport = workspaceExport(collaboration.workspaces.get(coreDirectory), name);
+      if (!samePath(fromWeb.resolve(name), path.join(workspace, rootExport)))
+        throw Error('Web 的 Core 根出口与同次固定包不同：' + pin.manifest.id);
       requireCorePackagePin(workspace, pin, base.platform.versions,
         pin.manifest.id === 'rental' ? rentalHostLegacyApiRoutes() : []);
       if (!pin.manifest.entries.admin || !samePath(fromWeb.resolve(name + '/admin'), path.join(workspace, pin.manifest.entries.admin)))
