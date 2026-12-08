@@ -2,6 +2,8 @@
 import { z } from "zod";
 import type { ExceptionEvent } from "../exceptions/ports";
 import { GovernanceSupportReference, GovernanceSupportView } from "./governance-contracts";
+import { RailwayRequestPhase } from "../waybills/rail-requests/contracts";
+import { railwayCommunicationStageTypes } from "./railway-events";
 const Id = z.string().uuid(), UserId = z.string().min(1).max(191), Text = z.string().trim().min(1).max(2000);
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1), Expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 export const CommunicationAudience = z.enum(["operator", "client"]);
@@ -23,10 +25,11 @@ export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assig
   "content_published", "content_corrected", "content_withdrawn", "cooperation_updated",
   "invoice_request_split",
   "support_opened", "support_replied", "support_assigned", "support_assignment_accepted", "support_assignment_rejected", "support_resolved", "support_followed_up", "support_closed", "support_reopened", "suggestion_decided",
-  ...ExceptionCommunicationEventType.options]);
+  ...ExceptionCommunicationEventType.options, ...railwayCommunicationStageTypes]);
 export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.nullable(), operationId: Id, type: CommunicationEventType,
   projectId: Id.optional(),
   requesterUserId: UserId.nullable(), actorEnterpriseId: Id.nullable().optional(), supplierEnterpriseId: Id.nullable().optional(), operatorEnterpriseId: Id.optional(), receiverEnterpriseId: Id.nullable().optional(), orderId: Id.nullable().optional(),
+  railwayPhase: RailwayRequestPhase.optional(),
   record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "reverse_plan", "project_plan", "commission", "waybill", "booking", "handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
   evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
 export type CommunicationEvent = z.infer<typeof CommunicationEvent>;

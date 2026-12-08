@@ -80,6 +80,7 @@ import { CARRIER_CONNECTION_SCOPE_STORAGE, type CarrierConnectionScopeReceipt } 
 import { createTrunkFailureReleaseParticipant } from "./waybills/trunk-failure-release";
 import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
 import { createWaybillCommunicationSource } from "./waybill-communications";
+import { bookingCommunicationEventIn, railwayStageCommunicationEvent } from "./railway-communications";
 import { HandoversReceiptSchema, type HandoverPermission } from "./handovers/contracts";
 import type { HandoversRepository, StoredHandoversReceipt } from "./handovers/ports";
 import { MultimodalHandoversService } from "./handovers/service";
@@ -505,7 +506,11 @@ export class MultimodalService {
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) } }, clock);
     this.waybills = new MultimodalWaybillsService(execution, {
-      railwayRequests: { customer: this.orders.workflow },
+      railwayRequests: { customer: this.orders.workflow, events: { appendIn: async (context, event) => {
+        const current = { store: context.store as MultimodalRepository, access: context.access as MultimodalAccess };
+        const original = await bookingCommunicationEventIn(current.store, railwayStageCommunicationEvent(event));
+        await this.communications.appendIn(current, original);
+      } } },
       projects: this.transportPlans.projects, reverseTransport: this.transportPlans,
       trunkFormation: { observeIn: (context, order) => this.orders.trunkFormation.observeIn(context, order) },
       containers: { assertLoadIn: (context, waybill, occurredAt) => this.containers.assertLoadIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, waybill, occurredAt),
@@ -515,7 +520,10 @@ export class MultimodalService {
       payments: { observeIn: (context, order) => this.settlements.payments.observeIn({ store: context.store as MultimodalRepository, access: context.access }, order) },
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) },
-      bookingEvents: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) }
+      bookingEvents: { appendIn: async (context, event) => {
+        const current = { store: context.store as MultimodalRepository, access: context.access as MultimodalAccess };
+        await this.communications.appendIn(current, await bookingCommunicationEventIn(current.store, CommunicationEvent.parse(event)));
+      } }
     }, clock);
     this.railwayRequests = createRailwayRequestsServices({ waybills: this.waybills }).railwayRequests;
     const transportEvents = createTransportEventDraftServices({ execution, waybills: this.waybills });

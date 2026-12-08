@@ -152,9 +152,15 @@ export class WaybillResources {
         await context.store.waybills.save({ kind: "booking", value }, booking.revision);
       }
       result.push({ kind: "booking", value });
-      await this.bookingEvent(context, value, operationId, "booking_allocated", evidence);
     }
     return result;
+  }
+  /** 分配/恢复消息须等原运单准确新版本保存后产生，仍在同Native及原收据提交之前。 */
+  async bookingEventsIn(context: WaybillsContext, records: readonly WaybillRecord[], operationId: string,
+    type: "booking_allocated" | "booking_restored", evidence: string) {
+    const bookings = records.filter(record => record.kind === "booking");
+    if (new Set(bookings.map(record => record.value.id)).size !== bookings.length) planConflict("同次转配或恢复不能重复产生原订舱事件");
+    for (const record of bookings) await this.bookingEvent(context, record.value, operationId, type, evidence);
   }
   private async bookingEvent(context: WaybillsContext, value: Booking, operationId: string, type: "booking_allocated" | "booking_restored", evidence: string) {
     if (!this.workflow.dependencies.bookingEvents) planConflict("原预订消息参加者尚未接入，本次动作未提交");
@@ -184,7 +190,6 @@ export class WaybillResources {
         if (!restored.has(booking.id)) {
           const value: Booking = { ...booking, ...this.workflow.stamp(context, booking.enterpriseId, booking), state: "confirmed", linkedWaybillId: null, evidence };
           await context.store.waybills.save({ kind: "booking", value }, booking.revision); result.push({ kind: "booking", value }); restored.add(booking.id);
-          await this.bookingEvent(context, value, restoreBookingOperationId, "booking_restored", evidence);
         }
         continue;
       }
@@ -200,7 +205,7 @@ export class WaybillResources {
         assignments: request.assignments.map(value => value.waybillId === filter.waybillId && value.state === "allocated" ? { ...value, state: "restored",
           restoredOperationId: restoreBookingOperationId!, restoredAt: this.workflow.clock().toISOString() } : value) }, restoreBookingOperationId!,
         bill.state === "loaded" ? "unload_waybill" : "cancel_waybill", evidence, { capacityReservationIds: capacities.map(value => value.id) });
-      result.push({ kind: "booking", value }); await this.bookingEvent(context, value, restoreBookingOperationId!, "booking_restored", evidence);
+      result.push({ kind: "booking", value });
     }
     return result;
   }

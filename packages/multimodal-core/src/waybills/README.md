@@ -109,3 +109,9 @@
 [原执行参加者](../transport-plans/reverse-execution.ts)复用原运单、资源和数量事务；[保管观察](commission-custody-facts.ts)也读取旧合同的位置、隔离与预留，不能因未开本方运单推定没有实收。原企业／合同索引保留，实际保管和本份接受引用见[原快照](../transport-plans/contract-reverse-custody.ts)。
 
 旧合同5吨双段跨企原服务内存冒烟已核接收后领用、实装发到及货主最终收回，原收据失败回滚和同号读取通过。节点、已发布采购快照、资源／司机工时、仓储及外层Native为明确夹具；原资源安全和作业门槛实际执行，缺前置继续拒绝。新JSON读取版本及[042后继约束草稿](contract-reverse-custody-schema.sql)仍由中心核收，未验真实SQL、HTTP、页面或迁移；不将本切片标作MM07完整验收。
+
+### 预订转配与恢复事件的顺序
+
+[resources.ts](resources.ts)只保存转配／恢复的容量与原Booking版本，并返回该次结果；[lifecycle.ts](lifecycle.ts)保存准确Waybill新版本后才调用`bookingEventsIn`，随后提交原收据。分派、真实卸回和未执行撤配各只为本次返回的Booking产生一次事件，普通预订也沿相同顺序；没有Booking结果时不补造消息。原完整分配、版本、来源与Native核验保持，任何消息或收据失败仍与货物、资源、运单和预订一起回滚。
+
+必要原方法内存核对已覆盖两张60/40吨运单：转配、撤配和真实卸回均在准确运单版本存在后产生一次对应Booking事件，同号重读无新增写入或事件；事件／收据失败整体回滚，另一40吨运单保持planned，首接与原订舱预留仍100吨。两入口定向noEmit为1361份源码、0诊断、0落盘。仓储、Native、合同、资格及资源是原明确夹具；回调核完整版本／分配顺序，实际Root Codec、SQL、HTTP与宿主未运行。

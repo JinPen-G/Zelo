@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { CORE_EVENT_FORMAT, type CoreEventContribution, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { CommunicationEvent } from "./contracts";
 import { communicationEvents, communicationEventName, isContainerKind, isHandoverKind, isExceptionKind } from "./event-declarations";
+import { isRailwayCommunicationEventType } from "./railway-events";
 export { communicationEvents, communicationEventName, communicationEventType, COMMUNICATION_EVENT_FIELDS, communicationEventFields } from "./event-declarations";
 /** 原事件保持旧身份；同一运输操作可产生多个对象事件，暂存与持久投递必须使用同一键。 */
 export function communicationEventIdentity(value: CommunicationEvent): string {
@@ -18,6 +19,7 @@ export function createCommunicationEventContribution(version: string): CoreEvent
       { id: "state", type: "text", maxLength: 40, required: true, nullable: false }, { id: "enterpriseId", type: "text", maxLength: 36, required: true, nullable: true },
       { id: "requesterUserId", type: "text", maxLength: 191, required: true, nullable: true },
       ...["actorEnterpriseId", "supplierEnterpriseId", "orderId"].map(id => ({ id, type: "text" as const, maxLength: 36, required: true, nullable: true })),
+      ...(isRailwayCommunicationEventType(type) ? [{ id: "railwayPhase", type: "text" as const, maxLength: 40, required: true, nullable: false }] : []),
       ...(value.kind === "invoice_request_split" ? [{ id: "operationId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(value.kind === "project_plan" ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: false }] : []),
       ...(isExceptionKind(value.kind) ? [{ id: "projectId", type: "text" as const, maxLength: 36, required: true, nullable: true }] : []),
@@ -32,7 +34,11 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
   const container = isContainerKind(value.record.kind), project = value.record.kind === "project_plan";
   const waybill = value.record.kind === "waybill", booking = value.record.kind === "booking", handover = isHandoverKind(value.record.kind), exception = isExceptionKind(value.record.kind);
   const invoiceSplit = value.record.kind === "invoice_request_split";
-  if (!project && !exception && value.projectId !== undefined || !handover && value.receiverEnterpriseId !== undefined || (project
+  const railwayStage = isRailwayCommunicationEventType(value.type);
+  const railwayBooking = booking && (railwayStage || (value.type === "booking_allocated" || value.type === "booking_restored")
+    && value.actorEnterpriseId !== undefined && value.orderId !== undefined);
+  if (!project && !exception && value.projectId !== undefined || !handover && value.receiverEnterpriseId !== undefined
+    || !railwayStage && value.railwayPhase !== undefined || (project
     ? !value.projectId || !value.enterpriseId || value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || value.operatorEnterpriseId !== undefined
     : exception ? !value.enterpriseId || !value.orderId || value.actorEnterpriseId === undefined || value.requesterUserId === null
       || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
@@ -41,6 +47,8 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
       || (value.record.kind === "handover" ? !value.receiverEnterpriseId : value.receiverEnterpriseId !== null)
     : container ? !value.enterpriseId || !value.actorEnterpriseId || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined
       || (value.record.kind === "binding" ? !value.orderId : value.orderId !== null)
+    : railwayBooking ? !value.enterpriseId || !value.actorEnterpriseId || !value.orderId || value.requesterUserId === null
+      || value.operatorEnterpriseId !== undefined || value.supplierEnterpriseId !== undefined || railwayStage && value.railwayPhase === undefined
     : waybill ? !value.enterpriseId || !value.orderId || !value.operatorEnterpriseId || value.actorEnterpriseId !== value.operatorEnterpriseId || value.requesterUserId !== null || value.supplierEnterpriseId !== undefined
     : plan ? !value.enterpriseId || !value.orderId || !value.actorEnterpriseId || value.supplierEnterpriseId === undefined || value.requesterUserId !== null || value.operatorEnterpriseId !== undefined
     : invoiceSplit ? !value.enterpriseId || value.requesterUserId !== null || value.orderId !== undefined || value.actorEnterpriseId !== undefined
@@ -56,6 +64,7 @@ export function communicationEnvelope(input: CommunicationEvent, version: string
     rootEventId: id, causeEventId: null, depth: 0, payload: { recordId: value.record.id, revision: value.record.revision, state: value.record.state,
       enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId, actorEnterpriseId: value.actorEnterpriseId ?? null,
       supplierEnterpriseId: value.supplierEnterpriseId ?? null, orderId: value.orderId ?? null,
+      ...(railwayStage ? { railwayPhase: value.railwayPhase! } : {}),
       ...(invoiceSplit ? { operationId: value.operationId } : {}),
       ...(project ? { projectId: value.projectId! } : {}),
       ...(exception ? { projectId: value.projectId ?? null } : {}),

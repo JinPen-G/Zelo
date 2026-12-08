@@ -10,12 +10,16 @@ import type { Booking } from "./waybills/booking-contracts";
 import type { WaybillReceipt } from "./waybills/contracts";
 import type { WaybillsContext } from "./waybills/ports";
 import type { MultimodalWaybillsService } from "./waybills/service";
+import { bookingCommunicationEventIn, railwayCommunicationEventFromReceipt } from "./railway-communications";
 
 const denied = (): never => { throw new MultimodalError("denied", "当前原运输关系不能读取此业务消息"); };
 async function currentRecord(store: MultimodalRepository, event: CoreEventEnvelope) {
   if (event.object.objectType === "booking") {
     const value = await store.waybills.get("booking", event.object.objectId);
-    if (!value || value.tenantId !== event.tenantId || value.enterpriseId !== event.payload.enterpriseId || value.requesterUserId !== event.payload.requesterUserId) return denied();
+    if (!value || value.tenantId !== event.tenantId || value.requesterUserId !== event.payload.requesterUserId) return denied();
+    const source = value.railwayRequest?.source;
+    if (source ? source.enterpriseId !== event.payload.enterpriseId || value.enterpriseId !== event.payload.actorEnterpriseId
+      || source.orderId !== event.payload.orderId : value.enterpriseId !== event.payload.enterpriseId) return denied();
     return { kind: "booking", value } as const;
   }
   if (event.object.objectType !== "waybill") return denied();
@@ -63,11 +67,17 @@ export function createWaybillEventSource<Tx>(input: { version: string; repositor
       if (receipt.tenantId !== event.tenantId || receipt.operationId !== reference || records.length !== 1) throw new Error("运输消息对象与原收据不一致");
       const record = records[0]; let originalEvent: CommunicationEvent;
       if (record.kind === "booking") {
-        const value = await store.waybills.version("booking", record.id, record.revision), type = value && bookingType(receipt.action, value);
-        if (!value || !type || value.tenantId !== receipt.tenantId || value.enterpriseId !== receipt.enterpriseId || value.state !== record.state
+        const value = await store.waybills.version("booking", record.id, record.revision);
+        if (!value || value.tenantId !== receipt.tenantId || value.enterpriseId !== receipt.enterpriseId || value.state !== record.state
           || receipt.requesterUserId !== null && receipt.requesterUserId !== value.requesterUserId) throw new Error("预订消息缺少准确原版本或主体");
-        originalEvent = CommunicationEvent.parse({ tenantId: value.tenantId, enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId,
-          operationId: reference, type, record, evidence: "原预订操作及准确版本", occurredAt: value.updatedAt });
+        const railway = railwayCommunicationEventFromReceipt(receipt, value);
+        if (railway) originalEvent = await bookingCommunicationEventIn(store, railway);
+        else {
+          const type = bookingType(receipt.action, value);
+          if (!type) throw new Error("预订消息缺少对应原操作类型");
+          originalEvent = CommunicationEvent.parse({ tenantId: value.tenantId, enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId,
+            operationId: reference, type, record, evidence: "原预订操作及准确版本", occurredAt: value.updatedAt });
+        }
       } else {
         if (record.kind !== "waybill") throw new Error("运输消息未登记此对象类型");
         const value = await store.waybills.version("waybill", record.id, record.revision), type = types[receipt.action];

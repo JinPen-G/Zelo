@@ -1,5 +1,6 @@
 /** 原业务事件的纯目录、字段和名称映射；不生成事件身份／信封，不引入Node或另一事件账。 */
 import { ExceptionCommunicationRecordKind, type CommunicationEvent, type MessageTopic } from "./contracts";
+import { isRailwayCommunicationEventType, railwayCommunicationEvents } from "./railway-events";
 export const communicationEvents: Record<CommunicationEvent["type"], { topic: MessageTopic; title: string; kind: CommunicationEvent["record"]["kind"] }> = {
   invoice_request_split: { topic: "invoice", title: "开票申请已分票，子申请已审核待开具", kind: "invoice_request_split" },
   demand_submitted: { topic: "orders", title: "运输或服务需求已提交", kind: "demand" },
@@ -28,6 +29,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   booking_rejected: { topic: "orders", title: "班期申请未获受理", kind: "booking" },
   booking_allocated: { topic: "orders", title: "班期预订已转运单占用", kind: "booking" },
   booking_restored: { topic: "orders", title: "原班期预订占用已恢复", kind: "booking" },
+  ...railwayCommunicationEvents,
   handover_submitted: { topic: "handover", title: "货物交接已提交，待接收方确认", kind: "handover" },
   handover_confirmed: { topic: "handover", title: "实收交接已确认，差异按原记录保留", kind: "handover" },
   handover_rejected: { topic: "handover", title: "接收方已拒绝本次交接", kind: "handover" },
@@ -96,7 +98,8 @@ export const isHandoverKind = (kind: string) => ["handover", "quality", "task"].
 export const isExceptionKind = (kind: string) => ExceptionCommunicationRecordKind.safeParse(kind).success;
 export function communicationEventFields(type: CommunicationEvent["type"]) {
   const kind = communicationEvents[type].kind;
-  return isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
+  return isRailwayCommunicationEventType(type) ? [...COMMUNICATION_EVENT_FIELDS, "railwayPhase"]
+    : isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
     : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"]
     : kind === "project_plan" || isExceptionKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "projectId"]
     : kind === "invoice_request_split" ? [...COMMUNICATION_EVENT_FIELDS, "operationId"] : [...COMMUNICATION_EVENT_FIELDS];

@@ -93,7 +93,9 @@ export class WaybillLifecycle {
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "planned", tripId: trip.id,
         cargoReservationIds: reservations.map(value => value.id), assignedAt: now, acceptedBy: context.access.userId, acceptedAt: now, evidence: command.evidence };
       if (railway) value.railwayBookingId = railway.booking.id;
-      await context.store.waybills.save({ kind: "waybill", value }, previous.revision); const receipt = workflow.result(context, enterpriseId, command.operationId, "assign_waybill", [{ kind: "waybill", value }, ...capacities]);
+      await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
+      await this.resources.bookingEventsIn(context, capacities, command.operationId, "booking_allocated", command.evidence);
+      const receipt = workflow.result(context, enterpriseId, command.operationId, "assign_waybill", [{ kind: "waybill", value }, ...capacities]);
       await workflow.event(context, command.operationId, value, "waybill_assigned", command.evidence); return receipt;
     });
   }
@@ -153,7 +155,9 @@ export class WaybillLifecycle {
       const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id }, "released", command.evidence, command.operationId);
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "draft", tripId: null, loadedAt: null,
         cargoReservationIds: [], custodyPositionIds: [], loadingMeasurements: [], assignedAt: null, acceptedBy: null, acceptedAt: null, occurrences: [...previous.occurrences, occurrence], evidence: command.evidence };
-      await context.store.waybills.save({ kind: "waybill", value }, previous.revision); return workflow.result(context, enterpriseId, command.operationId, "unload_waybill", [{ kind: "waybill", value }, ...capacities]);
+      await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
+      await this.resources.bookingEventsIn(context, capacities, command.operationId, "booking_restored", command.evidence);
+      return workflow.result(context, enterpriseId, command.operationId, "unload_waybill", [{ kind: "waybill", value }, ...capacities]);
     });
   }
   cancel(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown, remove = false) {
@@ -173,7 +177,9 @@ export class WaybillLifecycle {
         records.push(...await this.resources.setCapacityStateIn(context, { waybillId: id }, "released", command.evidence, command.operationId));
       }
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: remove ? "deleted" : "cancelled", evidence: command.evidence };
-      await context.store.waybills.save({ kind: "waybill", value }, previous.revision); const receipt = workflow.result(context, enterpriseId, command.operationId, action, [{ kind: "waybill", value }, ...records]);
+      await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
+      await this.resources.bookingEventsIn(context, records, command.operationId, "booking_restored", command.evidence);
+      const receipt = workflow.result(context, enterpriseId, command.operationId, action, [{ kind: "waybill", value }, ...records]);
       if (!remove && previous.assignedAt) await workflow.event(context, command.operationId, value, "waybill_cancelled", command.evidence); return receipt;
     });
   }
