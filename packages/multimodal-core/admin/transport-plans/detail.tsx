@@ -8,6 +8,7 @@ import { SupplierCommission } from "../../src/transport-plans/projections";
 import { at, dateField, destination, noteField, options, permit, PlanRecordFacts, PlansFeedback, planStates, textField, usePlanOperation, usePlansNavigation } from "./shared";
 import { ReversePlanDetailPage } from "./reverse";
 import { procurementReceivableActions } from "../settlements/procurement-receivables";
+import { CommissionWaybills } from "./commission-waybills";
 import { ReverseCommissionCustodyFacts } from "./reverse-commission-custody";
 
 type Values = Record<string, unknown>;
@@ -110,6 +111,9 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       <PlansFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {record && <PlanRecordFacts record={record} />}
+        {commission && query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData &&
+          <CommissionWaybills enterpriseId={enterpriseId} commission={commission}
+            navigationDisabled={editor.dirty || editor.busy || operation.unknown || operation.busy} />}
         {commission?.arrangement === "delegated" && <ListSection title="原采购双方与结算期限"><RecordFacts items={[
           { key: "buyer", label: "原采购方", value: commission.procurementParties
             ? `${commission.procurementParties.buyer.legalName} · ${commission.procurementParties.buyer.registrationCode} · 修订 ${commission.procurementParties.buyer.revision}` : "原采购方快照缺失，待核" },
