@@ -20,15 +20,19 @@ interface ParsedStripeSignature {
 /** 解析 `Stripe-Signature: t=...,v1=...,v0=...`;只取 t 与 v1,忽略 v0 等其它 scheme(防降级)。 */
 export function parseStripeSignatureHeader(header: string): ParsedStripeSignature {
   const result: ParsedStripeSignature = { timestamp: null, v1: [] };
+  let timestampSeen = false;
+  if (typeof header !== "string" || header.length > 8192) return result;
   for (const part of String(header ?? "").split(",")) {
     const index = part.indexOf("=");
     if (index < 0) continue;
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
     if (key === "t") {
+      if (timestampSeen) return { timestamp: null, v1: [] };
+      timestampSeen = true;
       const parsed = Number(value);
-      result.timestamp = Number.isFinite(parsed) ? parsed : null;
-    } else if (key === "v1" && value) {
+      result.timestamp = /^[1-9][0-9]{0,11}$/u.test(value) && Number.isSafeInteger(parsed) ? parsed : null;
+    } else if (key === "v1" && /^[a-fA-F0-9]{64}$/u.test(value)) {
       result.v1.push(value);
     }
   }
@@ -54,9 +58,8 @@ export function verifyStripeSignature(input: {
   if (timestamp === null || v1.length === 0) return false;
   const tolerance = input.toleranceSeconds ?? STRIPE_SIGNATURE_TOLERANCE_SECONDS;
   const nowSeconds = Math.floor((input.nowMs ?? Date.now()) / 1000);
-  if (tolerance > 0 && Math.abs(nowSeconds - timestamp) > tolerance) return false;
-  const body = Buffer.isBuffer(input.payload) ? input.payload.toString("utf8") : String(input.payload);
-  const expected = Buffer.from(createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex"), "hex");
+  if (!Number.isFinite(tolerance) || tolerance <= 0 || !Number.isFinite(nowSeconds) || Math.abs(nowSeconds - timestamp) > tolerance) return false;
+  const expected = createHmac("sha256", secret).update(`${timestamp}.`).update(input.payload).digest();
   return v1.some((candidate) => {
     let candidateBuffer: Buffer;
     try {
