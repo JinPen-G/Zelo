@@ -4,6 +4,7 @@
 import { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT,
   type AiTaskSnapshotDraft, type AiTaskEventPageDraft, type AiTaskEventResetDraft,
   type AiTaskModelObservationDraft } from "@rental-os/shared/ai-admin";
+import { isAiGatewayModelObservation } from '@rental-os/platform-contracts/ai-gateway';
 
 type Reads = {
   snapshot(taskId: string, signal: AbortSignal): Promise<AiTaskSnapshotDraft>;
@@ -12,17 +13,54 @@ type Reads = {
 };
 const cursor = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/u.test(value);
 const invalid = () => Error("AI_RESOURCE_UNAVAILABLE");
+const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
+const revision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 4294967295;
+/** Existing task-center observation limits, shared by its opt-in follower and
+ * the active conversation. These bound reads, never Task or model resources. */
+export const TASK_CENTER_FOLLOW_LIMITS = Object.freeze({ intervalMs: 3000, durationMs: 600000, maxReads: 200, requestMs: 6000 });
+export const taskCenterSnapshotTerminal = (value: AiTaskSnapshotDraft) =>
+  ['succeeded', 'partially_succeeded', 'cancelled', 'failed'].includes(value.status);
 
 /** Shared validation for manual detail reads and the opt-in snapshot follower. */
 export function validateTaskCenterSnapshot(value: AiTaskSnapshotDraft, taskId: string) {
-  if (!value || value.contractVersion !== AI_TASK_DRAFT_VERSION || value.taskId !== taskId
-    || !AI_TASK_STATUSES_DRAFT.includes(value.status) || !Number.isSafeInteger(value.revision) || value.revision < 1
-    || !cursor(value.cursor) || !Array.isArray(value.steps) || value.steps.length > 1000
+  if (!value || value.contractVersion !== AI_TASK_DRAFT_VERSION || value.taskId !== taskId || !identifier(value.taskId)
+    || !AI_TASK_STATUSES_DRAFT.includes(value.status) || !revision(value.revision)
+    || !identifier(value.sceneCode) || !identifier(value.sceneVersion)
+    || !cursor(value.cursor) || BigInt(value.cursor) > 18446744073709551615n || !Array.isArray(value.steps) || value.steps.length > 1000
     || new Set(value.steps.map(step => step?.stepId)).size !== value.steps.length
-    || value.steps.some(step => !step || typeof step.stepId !== "string" || typeof step.runId !== "string"
-      || !AI_STEP_STATUSES_DRAFT.includes(step.status)
-      || step.resultId !== undefined && (typeof step.resultId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(step.resultId)))) throw invalid();
+    || new Set(value.steps.map(step => JSON.stringify([step?.runId, step?.sequence]))).size !== value.steps.length
+    || value.steps.some(step => !step || !identifier(step.stepId) || !identifier(step.runId) || !revision(step.sequence) || !revision(step.revision)
+      || !AI_STEP_STATUSES_DRAFT.includes(step.status) || step.kind !== undefined && !['model', 'confirmation'].includes(step.kind)
+      || step.resultId !== undefined && !identifier(step.resultId))) throw invalid();
   return value;
+}
+
+/** Stable persisted projection, independent of JSON property and row order. */
+export function taskCenterSnapshotKey(snapshot: AiTaskSnapshotDraft): string {
+  return JSON.stringify([snapshot.taskId, snapshot.revision, snapshot.cursor, snapshot.status, snapshot.sceneCode, snapshot.sceneVersion,
+    snapshot.createdAt, snapshot.updatedAt, snapshot.cancelRequestedAt,
+    [...snapshot.steps].sort((left, right) => left.stepId.localeCompare(right.stepId)).map(step =>
+      [step.stepId, step.runId, step.sequence, step.revision, step.status, step.kind ?? null, step.resultId ?? null])]);
+}
+
+/** Older watermarks or a changed projection at the same watermark cannot
+ * replace current material. This is observation validation, not a state machine. */
+export function validateTaskCenterSnapshotProgress(value: AiTaskSnapshotDraft, previous?: AiTaskSnapshotDraft | null): AiTaskSnapshotDraft {
+  const next = validateTaskCenterSnapshot(value, value?.taskId);
+  if (!previous) return next;
+  validateTaskCenterSnapshot(previous, next.taskId);
+  if (next.sceneCode !== previous.sceneCode || next.sceneVersion !== previous.sceneVersion || next.createdAt !== previous.createdAt
+    || next.revision < previous.revision || BigInt(next.cursor) < BigInt(previous.cursor)
+    || next.revision === previous.revision && next.cursor === previous.cursor && taskCenterSnapshotKey(next) !== taskCenterSnapshotKey(previous))
+    throw Error('AI_REVISION_CONFLICT');
+  const prior = new Map(previous.steps.map(step => [step.stepId, step]));
+  if (next.steps.some(step => {
+    const before = prior.get(step.stepId);
+    return before && (step.runId !== before.runId || step.sequence !== before.sequence || step.kind !== before.kind
+      || step.revision < before.revision || step.revision === before.revision
+        && (step.status !== before.status || step.resultId !== before.resultId));
+  })) throw Error('AI_REVISION_CONFLICT');
+  return next;
 }
 
 export async function readTaskCenterDetail(reads: Reads, taskId: string, signal: AbortSignal, current: () => boolean) {
@@ -68,7 +106,9 @@ export async function readTaskCenterDetail(reads: Reads, taskId: string, signal:
       if (failure.response?.status !== 404 || failure.response?.data?.code !== "AI_RESOURCE_UNAVAILABLE") throw error;
     }
     check();
-    if (result && (result.contractVersion !== AI_TASK_DRAFT_VERSION || result.taskId !== taskId || result.resultId !== resultId
+    if (result && (result.model !== undefined && (!isAiGatewayModelObservation(result.model) || result.model.state === 'observed'
+      && (result.model.runId !== result.runId || result.status === 'available' && result.model.resultStatus !== 'completed'))
+      || result.contractVersion !== AI_TASK_DRAFT_VERSION || result.taskId !== taskId || result.resultId !== resultId
       || result.sceneCode !== first.sceneCode || !["available", "stale", "unknown", "failed"].includes(result.status)
       || result.execution !== "read_only_no_start_no_reconnect_side_effect" || result.businessExecution !== "not_inferred_from_model_result"
       || !Array.isArray(result.sources) || result.sources.length > 9
@@ -81,6 +121,6 @@ export async function readTaskCenterDetail(reads: Reads, taskId: string, signal:
       || result.status !== "available" && result.text !== null)) throw invalid();
   }
   const latest = await snapshot();
-  if (latest.revision !== first.revision || latest.cursor !== first.cursor) throw Error("AI_REVISION_CONFLICT");
+  if (taskCenterSnapshotKey(latest) !== taskCenterSnapshotKey(first)) throw Error("AI_REVISION_CONFLICT");
   return { snapshot: latest, coverage, result };
 }

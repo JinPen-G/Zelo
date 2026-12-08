@@ -12,6 +12,10 @@ import { AI_TASK_CENTER_HTTP_DRAFT, type AiTaskMetadataPageDraft, type AiTaskMet
   type AiTaskStopQueryDraft, type AiTaskStopObservationDraft, type AiTaskClarificationAnswerDraft,
   type AiTaskClarificationObservationDraft, type AiTaskClarificationProgressDraft, type AiTaskClarificationReceiptQueryDraft } from "@rental-os/shared/ai-admin";
 import type { AdminRuntime } from "@rental-os/platform-admin/runtime";
+import { isAiTaskWorkspaceReference, type AiTaskWorkspaceReferenceDraft } from '@rental-os/shared/ai-admin';
+import { AI_TASK_PLAN_OBSERVATION_LIMITS, isAiTaskPlanObservation,
+  type AiTaskPlanObservationDraft } from '@rental-os/platform-contracts/ai-task-plan';
+import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from '@rental-os/platform-contracts/ai-goal-verification';
 import { AI_APPROVAL_RESPONSE_TIMEOUT_MS, AI_EXECUTION_RESPONSE_TIMEOUT_MS } from "./aiRequestTiming";
 
 export function createAiTaskCenterApi(runtime: AdminRuntime) {
@@ -26,6 +30,22 @@ async function read<T>(action: Exclude<keyof typeof AI_TASK_CENTER_HTTP_DRAFT, '
   return result;
 }
 return Object.freeze({
+  verification: async (taskId: string, signal: AbortSignal): Promise<AiTaskGoalVerificationDraft> => {
+    const result = await read<unknown>('verification', { taskId }, signal);
+    if (!isAiTaskGoalVerification(result, taskId)) throw Error('AI_RESOURCE_UNAVAILABLE');
+    return result;
+  },
+  plans: async (taskId: string, signal: AbortSignal): Promise<AiTaskPlanObservationDraft> => {
+    const result = await read<unknown>('plans', { taskId }, signal);
+    if (!isAiTaskPlanObservation(result, taskId)
+      || new TextEncoder().encode(JSON.stringify(result)).length > AI_TASK_PLAN_OBSERVATION_LIMITS.bytes) throw Error('AI_RESOURCE_UNAVAILABLE');
+    return result;
+  },
+  workspace: async (taskId: string, signal: AbortSignal): Promise<AiTaskWorkspaceReferenceDraft> => {
+    const result = await read<unknown>('workspace', { taskId }, signal);
+    if (!isAiTaskWorkspaceReference(result, taskId)) throw Error('AI_RESOURCE_UNAVAILABLE');
+    return result;
+  },
   input: (taskId: string, signal: AbortSignal) => read<AiTaskClarificationObservationDraft>('input', { taskId }, signal),
   resumeInput: (input: AiTaskClarificationAnswerDraft, signal: AbortSignal) => read<AiTaskClarificationProgressDraft>('resumeInput', input, signal),
   inputReceipt: (input: AiTaskClarificationAnswerDraft | AiTaskClarificationReceiptQueryDraft, signal: AbortSignal) => read<AiTaskClarificationProgressDraft>('inputReceipt', input, signal),
@@ -33,7 +53,7 @@ return Object.freeze({
   list: (input: AiTaskMetadataQueryDraft, signal: AbortSignal) => read<AiTaskMetadataPageDraft>("list", input, signal),
   snapshot: (taskId: string, signal: AbortSignal) => read<AiTaskSnapshotDraft>("snapshot", { taskId }, signal),
   events: (taskId: string, after: string, signal: AbortSignal) => read<AiTaskEventPageDraft | AiTaskEventResetDraft>("events", { taskId, after, limit: 50 }, signal),
-  result: (taskId: string, resultId: string, signal: AbortSignal) => read<AiTaskModelObservationDraft>("result", { taskId, resultId }, signal),
+  result: (taskId: string, resultId: string, signal: AbortSignal) => read<AiTaskModelObservationDraft>("result", { taskId, resultId, includeModel: true }, signal),
   source: (input: AiTaskModelSourceQueryDraft, signal: AbortSignal) => read<AiTaskModelSourceObservationDraft>("source", input, signal),
   stop: (input: AiTaskStopQueryDraft, signal: AbortSignal) => read<AiTaskStopObservationDraft>('stop', input, signal),
   stopReceipt: (input: AiTaskStopQueryDraft, signal: AbortSignal) => read<AiTaskStopObservationDraft>('stopReceipt', input, signal),

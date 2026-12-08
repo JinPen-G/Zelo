@@ -18,3 +18,9 @@ export { Alert, Button, DataTableText, Form, Input, ListSection, SaveButton, Sel
 export { QueryState } from "../components/QueryState";
 export { useLocale } from "../app/locale";
 export { UnsavedChangesGuard } from "../components/UnsavedChangesGuard";
+export { useAgentTaskNavigation } from './AgentTaskNavigation';
+export type { AgentTaskLocator, AgentTaskNavigationState } from './AgentTaskNavigation';
+export { AgentTaskPlan } from './AgentTaskPlan';
+export type { AgentTaskPlanProps } from './AgentTaskPlan';
+export type { AgentTaskPlanSource } from './useAgentTaskPlan';
+export { AgentGoalVerificationSummary } from './AgentTaskPlanPresentation';

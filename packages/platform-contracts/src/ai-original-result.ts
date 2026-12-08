@@ -7,6 +7,9 @@ export const AI_SCENE_REQUEST_DRAFT_VERSION = 'ain-scene-request-draft-1' as con
 
 export interface AiConversationReferenceDraft { draftVersion: typeof AI_CONVERSATION_DRAFT_VERSION; conversationId: string }
 export interface AiConversationTurnReferenceDraft extends AiConversationReferenceDraft { admissionKey: string }
+/** Explicit opt-in keeps old closed result responses unchanged. This flag is
+ * only a read projection, never model selection or execution authority. */
+export interface AiConversationTaskResultReadDraft extends AiConversationTurnReferenceDraft { includeModel?: true }
 export interface AiConversationModelResultReadDraft extends AiConversationTurnReferenceDraft { resultId: string }
 export interface AiSceneRequestReadDraft { draftVersion: typeof AI_SCENE_REQUEST_DRAFT_VERSION; inputRef: string }
 export type AiSceneTaskReceiptDraft =
@@ -27,6 +30,7 @@ const conversation = { draftVersion: leafEnum(AI_CONVERSATION_DRAFT_VERSION), co
   admissionKey: { ...leafId(), maxLength: 128 } };
 export const AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS = Object.freeze({
   AiConversationTurnReferenceDraft: leafClosed(conversation),
+  AiConversationTaskResultReadDraft: leafClosed({ ...conversation, includeModel: { type: 'boolean', const: true } }, Object.keys(conversation)),
   AiConversationModelResultReadDraft: leafClosed({ ...conversation, resultId: leafId() }),
   AiSceneRequestReadDraft: leafClosed({ draftVersion: leafEnum(AI_SCENE_REQUEST_DRAFT_VERSION), inputRef: { type: 'string', format: 'uuid' } })
 });

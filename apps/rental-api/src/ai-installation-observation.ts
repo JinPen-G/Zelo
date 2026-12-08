@@ -101,11 +101,20 @@ export async function readFreshRentalExtensionObservation(value: unknown) {
   return { source: source.extension, files: RENTAL_AI_EXTENSION_FILES.map(item => ({ ...item })) };
 }
 
-/** 与新装启动采用同一语义比较，同时核实际加载 Client 的模型集合。 */
+/** 与新装启动采用同一语义比较，同时核实际加载 Client 的模型及追加会话字段。
+ * schema文件和ModelName相同仍不能证明运行中的生成Client含有这些字段。 */
 export async function readFreshRentalClientObservation(schema: string) {
   const bytes = await readCorePackageOrdinaryFile(resolve(__dirname, "../generated/client/schema.prisma"), 32 * 1024 * 1024);
   const models = [...schema.matchAll(/^model\s+(\w+)\s*\{/gm)].map(item => item[1]).sort();
-  if (!samePrismaSchema(bytes.toString("utf8"), schema) || !isDeepStrictEqual(Object.keys(Prisma.ModelName).sort(), models))
+  const conversation = /^model\s+AiConversation\s*\{[\s\S]*?^\}/mu.exec(schema)?.[0] ?? "";
+  const clientFields = Prisma.dmmf.datamodel.models.find(model => model.name === "AiConversation")?.fields;
+  const staleConversationClient = [["capabilityVersion", "String"], ["coreAiBinding", "Json"]].some(([name, type]) => {
+    const declared = new RegExp("^\\s*" + name + "\\s+" + type + "\\?(?:\\s|$)", "mu").test(conversation);
+    const field = clientFields?.find(item => item.name === name);
+    return declared ? !field || field.kind !== "scalar" || field.type !== type || field.isRequired || field.isList : Boolean(field);
+  });
+  if (!samePrismaSchema(bytes.toString("utf8"), schema) || !isDeepStrictEqual(Object.keys(Prisma.ModelName).sort(), models)
+    || staleConversationClient)
     throw new Error("新装 Rental AI Client 与固定 schema 不一致");
   return { state: "verified" as const, schemaSha256: createHash("sha256").update(schema).digest("hex"), models: models.length };
 }

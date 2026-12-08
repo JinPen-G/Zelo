@@ -1,6 +1,6 @@
 /** 可选 Rental + AI Native 的同实例组合。只复用原 AI factories、Gateway/账、ACL 和请求工厂。
  * 本入口不导入旧 AppModule、不启动业务生命周期，也不把数据锁声明当作物理部署就绪。
- * 当前 AI 数据有 Rental 外键，仍使用公共 40 + Rental 121 + AI 86 模型；
+ * 所选 AI 数据保留 Rental 外键，Client须来自同次完整公共与Rental组合；
  * 额外 Core 沿原宿主固定包/raw SQL 接点核验，不提供 Rental AI 的身份或权限。 */
 import { Global, Module, type DynamicModule, type FactoryProvider, type ModuleMetadata, type Provider, type Type } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -9,7 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { FreshRentalAiSelection } from "./ai-fresh-selection";
 import { isDeepStrictEqual } from "node:util";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { CoreDeploymentLockSchema, checkCoreCombination, checkPlatformDataCapabilities,
   coreDeploymentHostVersions, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { AI_NATIVE_DATA_PACKAGE_VERSION, aiNativeDataPrerequisites } from "@rental-os/rental-legacy-ai-data/data-package";
@@ -75,6 +75,13 @@ import { parse as parseKnowledge } from "@rental-os/rental-legacy-ai-server/runt
 import { TenantKnowledgeObjectReader } from "@rental-os/rental-legacy-ai-server/runtime/integrations/knowledge-object-reader";
 import { createNativeModelEgressTransport } from "@rental-os/rental-legacy-ai-server/runtime/model-egress.transport";
 import { AI_NATIVE_HTTP_HOST_PUBLICATION, type AiNativeHttpHostPublication } from "@rental-os/rental-legacy-ai-server/runtime/http-host-publication";
+import { createRentalStandardAiContribution } from '@rental-os/rental-core/ai';
+import type { CoreAiConversationAuthority } from '@rental-os/core-contracts/ai';
+import { bindAiCoreConversationDatabase, createAiCoreConversationBindings } from '@rental-os/rental-legacy-ai-server/runtime/core-conversation-bindings';
+import { createRentalCoreConversationPolicies, assertRentalCoreConversationPolicies } from '@rental-os/rental-legacy-ai-server/runtime/rental-core-conversation-policies';
+import { selectRentalStandardConversations, type RentalStandardConversationPresetSelection } from '@rental-os/rental-legacy-ai-server/runtime/rental-standard-conversations';
+import { readRuntimePublication, AI_NATIVE_RUNTIME_PUBLICATION, AI_NATIVE_RUNTIME_PUBLICATION_PROVIDER,
+  type RuntimePublication } from '@rental-os/rental-legacy-ai-server/runtime/runtime-publication.configuration';
 
 type Lifecycle = "onModuleInit" | "onApplicationBootstrap" | "beforeApplicationShutdown" | "onModuleDestroy" | "onApplicationShutdown";
 type ServiceView<T> = Omit<T, Lifecycle>;
@@ -96,13 +103,19 @@ class RentalAiRetentionStorage extends FileStoragePrimitives {
   };
 }
 
-/** 同一所选 Client；类型检查必须使用本宿主真实 247 模型生成声明，不能拿原整库声明代证。 */
+/** 同一所选 Client；类型检查使用本次公共/Rental/AI完整组合声明，不拿历史整库声明代证。 */
 export type RentalAiDatabase = PrismaClient & RentalApplication["database"];
 export interface RentalAiBindingInput {
   rental: RentalApplication;
   guard: RentalAuthorizationGuard;
   customers: Pick<RentalCustomerManagementApplication, "getCustomerDetail">;
+  conversationAuthority?: CoreAiConversationAuthority<Prisma.TransactionClient>;
 }
+
+/** Trusted source selects only existing presets and explicit original ceilings.
+ * The actual schemas/model policies are produced from the same publication as
+ * the original factories; callers cannot replace them with executable objects. */
+export type RentalStandardConversations = readonly RentalStandardConversationPresetSelection[];
 
 export interface RentalAiAuthenticatedRequest {
   method: string;
@@ -164,9 +177,19 @@ export function requireRentalAiSelection(value: CoreDeploymentLock): CoreDeploym
  * 延迟源在绑定前拒绝，不能让循环依赖变成空成功或临时另建业务实例。 */
 export function createRentalAiParticipants(input: {
   database: RentalAiDatabase; configuration: ConfigService; lock: CoreDeploymentLock; fresh?: FreshRentalAiSelection;
+  standardConversations?: RentalStandardConversations;
 }) {
   const lock = input.fresh instanceof FreshRentalAiSelection ? input.fresh.select(input.lock) : requireRentalAiSelection(input.lock);
   const { database, configuration } = input;
+  if (input.standardConversations !== undefined && (!(input.fresh instanceof FreshRentalAiSelection)
+    || lock.dataCapabilities?.find(item => item.id === 'ai-native')?.data.version !== '0.2.2'))
+    throw new Error('标准能力对话须选择完整公共会话绑定数据，不能启用旧混合数据');
+  const standard = input.standardConversations === undefined ? undefined : selectRentalStandardConversations({
+    presets: input.standardConversations, publication: readRuntimePublication(configuration) });
+  const standardModels = standard?.models;
+  const aiContribution = standard ? createRentalStandardAiContribution({ manifest: lock.cores.find(item => item.manifest.id === 'rental')!.manifest,
+    tools: standard.tools, presets: standard.presets }) : undefined;
+  if (aiContribution) assertRentalCoreConversationPolicies(aiContribution, standardModels!);
   if (typeof database?.$transaction !== "function" || typeof database.aiBusinessFailureOutbox?.create !== "function"
     || typeof database.aiDataErasure?.findUnique !== "function" || typeof configuration?.get !== "function") {
     throw new Error("AI 组合缺少所选数据库或原配置读取器");
@@ -220,13 +243,18 @@ export function createRentalAiParticipants(input: {
     },
   } satisfies RentalApplicationParticipants);
 
-  return Object.freeze({ participants, bind(value: RentalAiBindingInput): RentalAiBinding {
+  return Object.freeze({ participants, ...(aiContribution ? { aiContribution } : {}), bind(value: RentalAiBindingInput): RentalAiBinding {
     if (bound) throw new Error("AI 组合已经绑定，不能替换 Rental/Guard 或重建运行实例");
     const { rental, guard, customers } = value;
     if (rental.aiMode !== "enabled" || rental.database !== database || rental.configuration !== configuration
       || rental.failureEvents !== failures || typeof guard?.canActivate !== "function"
       || typeof customers?.getCustomerDetail !== "function") throw new Error("AI 组合必须绑定原 enabled Rental、Guard 与客户应用");
     const bodyDatabase = createAiBodyStorageDatabase(database, rental.secrets);
+    if (standard) {
+      if (!value.conversationAuthority) throw new Error('标准能力对话缺少同一宿主的原企业配置权威');
+      const policies = createRentalCoreConversationPolicies({ db: bodyDatabase, models: standardModels!, orders: rental.foundation.coreFacts });
+      bindAiCoreConversationDatabase(bodyDatabase, createAiCoreConversationBindings(value.conversationAuthority, policies));
+    }
     const source = new CoreBusinessFailureResourceSource({ db: bodyDatabase, nearPolicy: publication,
       allocation: rental.workers.allocation, facts: rental.foundation.coreFacts, business: rental.primary.business,
       coreConfiguration: rental.foundation.coreConfiguration, businessConfiguration: rental.foundation.businessConfiguration,
@@ -257,6 +285,7 @@ export function createRentalAiParticipants(input: {
       return scope.record(input);
     } };
     bound = Object.freeze({ rental, guard, customers, database, configuration, lock, bodyDatabase,
+      ...(standard ? { standardPublication: standard.publication } : {}),
       resources: resourceView, failures, files, operationLogs,
       async withRequest<T>(request: RentalAiAuthenticatedRequest, consume: () => Promise<T>, signal?: AbortSignal): Promise<T> {
         const sourceIdentity = getRequestIdentity(), header = request?.headers?.authorization;
@@ -388,6 +417,9 @@ export interface RentalAiBinding extends RentalAiBindingInput {
   configuration: ConfigService;
   lock: CoreDeploymentLock;
   bodyDatabase: RentalAiDatabase;
+  /** Exact original configuration snapshot used to build the selected templates.
+   * Internal composition only; it is neither an HTTP response nor a grant. */
+  readonly standardPublication?: RuntimePublication;
   resources: BusinessFailureResourcePorts;
   failures: PrismaBusinessFailureOutbox;
   files: Pick<FileStorageRuntimeService, "readInspectionBytes" | "readKnowledgeBytes" | "assertKnowledgeBinding" | "eraseAiRetentionObject">;
@@ -496,6 +528,11 @@ export class RentalAiCompositionModule {
     const retention = input.platformRetention;
     if (retention !== undefined && typeof retention !== "function") throw new Error("平台保留缺少所选请求工厂");
     const requests = originalProviders.map(provider => {
+      if (provider.provide === AI_NATIVE_RUNTIME_PUBLICATION) return {
+        provide: provider.provide, inject: [RENTAL_AI_BINDING],
+        useFactory: (binding: RentalAiBinding) => binding.standardPublication
+          ?? AI_NATIVE_RUNTIME_PUBLICATION_PROVIDER.useFactory(binding.configuration)
+      };
       if (provider === original.AI_NATIVE_PLATFORM_RETENTION_PROVIDER && retention) return {
         provide: provider.provide,
         inject: [RENTAL_AI_BINDING, { token: original.AI_NATIVE_PLATFORM_RETENTION_RESTORE_KEY_HASH, optional: true },

@@ -5,7 +5,7 @@ import type { ConfigService } from "@nestjs/config";
 import type { CoreDeploymentLock } from "@rental-os/core-contracts";
 import { requireAiNativeDataPackage } from "@rental-os/rental-legacy-ai-data/data-package";
 import { createAiNativeMysqlDataPlanFromContribution } from "@rental-os/rental-legacy-ai-data/mysql-data";
-import { createRentalAiParticipants, requireRentalAiSelection, type RentalAiBinding } from "./ai-composition";
+import { createRentalAiParticipants, requireRentalAiSelection, type RentalAiBinding, type RentalStandardConversations } from "./ai-composition";
 import { composeRentalApplication, type RentalHostAssembly } from "./assembly";
 import type { RentalHostCoreSetup } from "./additional-cores";
 import { createRentalAiFileCleanupSource } from "./ai-file-cleanup-source";
@@ -24,10 +24,15 @@ export function composeRentalAiApplication<Additional = unknown>(input: {
   lock: CoreDeploymentLock;
   fresh?: FreshRentalAiSelection;
   legacy?: LegacyRentalDataSelection;
+  /** Fixed-source preset selection with explicit original ceilings. Schemas and
+   * model policies come from the original publication, not caller objects.
+   * Default/legacy hosts retain their original conversation path. */
+  standardConversations?: RentalStandardConversations;
   /** 静态宿主提供；由原装配逐项核定固定包、数据计划与 HTTP，不授予 AI 权限。 */
   additionalCores?: readonly RentalHostCoreSetup<Additional>[];
 }): RentalHostAssembly<RentalAiBinding, Additional> {
   const fresh = input.fresh instanceof FreshRentalAiSelection ? input.fresh : undefined;
+  if (input.standardConversations && (!fresh || input.legacy)) throw new Error('标准能力对话只接受已核完整数据的新装宿主');
   if (fresh && input.additionalCores?.length) throw new Error("新装 AI 所选锁只支持单 Rental");
   const lock = fresh ? fresh.select(input.lock) : requireRentalAiSelection(input.lock);
   const data = fresh?.data() ?? (() => {

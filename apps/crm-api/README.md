@@ -6,6 +6,8 @@
 
 本应用在组合层显式选择 `@rental-os/crm-core`，复用公共平台的身份、Guard、请求上下文、数据库、Core 准入与成员分配。CRM 业务、SQL、迁移和页面仍由独立 Core 包持有；公共底座不反向导入 CRM，也不依赖 Rental 数据。
 
+独立 CRM [装配](src/assembly.ts) 和复用 Rental 宿主的[双 Core 装配](src/rental-collaboration.ts) 均提供公共企业工作能力配置与本人能力目录，不再仅依赖零 Core 应用工厂。二者分别复用原租户权限与 Rental 的原经营空间精确投影。服务使用同一认证、数据库、订阅和部署准入；未登记能力模板时返回空目录，不从前端预设生成可执行模板，也不启用模型或另建任务账。
+
 ## 入口与事务
 
 - [main.ts](src/main.ts)读取进程指定的部署锁，检查 Node 与合同版本后启动 Nest；API 前缀为 `/api`。入口不读取环境文件，不执行迁移。
@@ -26,6 +28,8 @@ npm run start:collaboration -w @rental-os/crm-api
 ```
 
 双Core构建消费原 `build-selected-prisma.cjs`，须先按Rental原入口生成宿主专属Client并将 `RENTAL_PRISMA_CLIENT` 指向该目录的绝对 `index.d.ts`。不使用默认 `node_modules/.prisma`。本仓日常开发由[同仓入口](../../scripts/dev-workspace.cjs)准备当前源码与锁；[历史固定准备器](https://github.com/JinPen-G/Zelo-crm-core/blob/ede37ac62c42777b385ed56d94e01d2c47eb8829/scripts/prepare-workspace.cjs)保留独立仓发行材料；新装迁移材料沿 `apps/rental-api/dist/prepare-deployment.js <公共发行JSON> <Rental完整包> <新迁移目录> --additional-core <CRM完整包>` 生成，公共及各Core SQL仍归各自原账。
+
+旧同仓开发锁准备前进候选前，先运行 `node scripts/dev-workspace.cjs check-platform-baseline`。若本地包文件已随开发改动，可用 `--previous-core-archive 'rental=<原 TGZ 的绝对路径>'` 提供与原锁完全相符的归档。预检校验生成收据、公共 Prisma 原文和各 Core 完整包，通过时仍显示 `deployment: not-prepared`。下一步由固定源码观察器和 `ZELO_ACTIVATION_BASELINE_DATABASE_URL` 指定的本机只读连接采集原迁移账和物理结构。
 
 启动沿 Rental 的 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`RENTAL_DEPLOYMENT_LOCK`、`RENTAL_AI_MODE=disabled` 正式进程配置，不读 `.env`、不迁移或默认授予成员。部署锁必须是同一次公共底座＋Rental＋CRM完整包与原迁移准备的组合。CRM 采用清单声明的完整前进 SQL，公共协作迁移须已按所选公共数据计划正式登记并经原物理观察；类型检查不能替代该前置。
 
@@ -50,6 +54,10 @@ npm run start:collaboration -w @rental-os/crm-api
 公开输入是各Core的 `RentalServiceCompletionReadSchema` / `CrmServiceRecordedReadSchema`；正式HTTP路由分别为 `/api/integrations/services/rental/order.settled/v1` 与 `/api/integrations/services/crm/service.recorded/v1`。原服务凭据、租户头、租约和服务范围仍由公共运行器验证。当前合成库定向证据只覆盖Core参加者的当前成员/对象/字段及原事实读取，不包括第19迁移、真实凭据管理或外部Webhook投递。
 
 当前公开接线仍为开发候选；原独占合成库已验证真实双Core原业务、撤权/停用、部分成功和unknown同键恢复。最终纠错/分页/排队换会话页面尚未实页复验；API、内存行为及构建分别留证，不能互相替代。验收组合须列明三个仓库完整固定SHA，无模型调用、外发、发布或生产迁移证据。
+
+多式联运可通过同一协作宿主显式选装：[固定装配](src/multimodal-core.ts)只接受部署锁中已核完整的`multimodal`标准包，使用原租户身份读取、主体锁、事务内部署观察、Core授权与绑定。数据计划、HTTP、OpenAPI和Nest模块一起登记；缺少包或原事务观察即拒绝。未选择时不加载该包，也不改变原Rental与CRM服务协作。此接线不迁移数据、不授予demo或其他租户权限；仍需逐步完成原部署准入、租户授权、成员分配和多式联运业务绑定。
+
+选择多式联运时另沿同一原公共账号仓储显式装配`PlatformClientAuthService`及客户Core准入，精确客户认证／业务路径进入原公共请求生命周期；不进入Rental自己的客户认证或空间权限。客户Guard、ALS及同事务主体锁使用固定client受众，普通operator入口保持原授权。客户页面与后台仍消费同一多式联运服务和原收据。
 
 ## 固定材料与准备
 

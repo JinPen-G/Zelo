@@ -6,13 +6,50 @@
   "description": "平台 Core 授权、成员分配和生命周期的应用服务",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "typesVersions": { "*": { "mysql": ["dist/mysql.d.ts"], "mysql-bindings": ["dist/mysql-bindings.d.ts"], "mysql-deployment": ["dist/mysql-deployment.d.ts"], "mysql-deployment-admission": ["dist/mysql-deployment-admission.d.ts"] } },
+  "typesVersions": {
+    "*": {
+      "mysql": [
+        "dist/mysql.d.ts"
+      ],
+      "mysql-bindings": [
+        "dist/mysql-bindings.d.ts"
+      ],
+      "mysql-deployment": [
+        "dist/mysql-deployment.d.ts"
+      ],
+      "mysql-deployment-admission": [
+        "dist/mysql-deployment-admission.d.ts"
+      ],
+      "mysql-capability-activation": [
+        "dist/mysql-capability-activation.d.ts"
+      ]
+    }
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./mysql": { "types": "./dist/mysql.d.ts", "default": "./dist/mysql.js" },
-    "./mysql-bindings": { "types": "./dist/mysql-bindings.d.ts", "default": "./dist/mysql-bindings.js" },
-    "./mysql-deployment": { "types": "./dist/mysql-deployment.d.ts", "default": "./dist/mysql-deployment.js" },
-    "./mysql-deployment-admission": { "types": "./dist/mysql-deployment-admission.d.ts", "default": "./dist/mysql-deployment-admission.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./mysql": {
+      "types": "./dist/mysql.d.ts",
+      "default": "./dist/mysql.js"
+    },
+    "./mysql-bindings": {
+      "types": "./dist/mysql-bindings.d.ts",
+      "default": "./dist/mysql-bindings.js"
+    },
+    "./mysql-deployment": {
+      "types": "./dist/mysql-deployment.d.ts",
+      "default": "./dist/mysql-deployment.js"
+    },
+    "./mysql-deployment-admission": {
+      "types": "./dist/mysql-deployment-admission.d.ts",
+      "default": "./dist/mysql-deployment-admission.js"
+    },
+    "./mysql-capability-activation": {
+      "types": "./dist/mysql-capability-activation.d.ts",
+      "default": "./dist/mysql-capability-activation.js"
+    }
   },
   "scripts": {
     "prebuild": "npm run build -w @rental-os/core-contracts",
@@ -20,8 +57,19 @@
     "prelint": "npm run build -w @rental-os/core-contracts",
     "lint": "tsc -p tsconfig.json --noEmit"
   },
-  "dependencies": { "@rental-os/core-contracts": "0.1.0" },
-  "devDependencies": { "@types/node": "22.20.1", "typescript": "5.9.3" },
-  "peerDependencies": { "@prisma/client": "^5.22.0" },
-  "peerDependenciesMeta": { "@prisma/client": { "optional": true } }
+  "dependencies": {
+    "@rental-os/core-contracts": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@prisma/client": "^5.22.0"
+  },
+  "peerDependenciesMeta": {
+    "@prisma/client": {
+      "optional": true
+    }
+  }
 }

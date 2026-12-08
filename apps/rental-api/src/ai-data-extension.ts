@@ -17,7 +17,7 @@ import { mysqlForeignKeyExtension, mysqlMigrationStatements, mysqlStructureFromM
   type MysqlForeignKeyExtension } from "@rental-os/platform-core-host/mysql-structure";
 import { readMysqlPhysicalData } from "@rental-os/platform-core-host/mysql-physical";
 import { RENTAL_PRISMA_PUBLIC_RELATIONS } from "@rental-os/rental-core/prisma-schema";
-import { composePublicAiPrismaSchema, PUBLIC_AI_DATA_VERSION, type PublicAiDataContribution } from "@rental-os/public-ai-data/public-data";
+import { composePublicAiPrismaSchema, type PublicAiDataContribution } from "@rental-os/public-ai-data/public-data";
 import { readPublicAiDataPackage } from "@rental-os/public-ai-data/public-data-package";
 import { createPublicAiMysqlDataPlan } from "@rental-os/public-ai-data/public-mysql-data";
 
@@ -37,14 +37,16 @@ export const RENTAL_AI_EXTENSION_FILES = [
 ] as const;
 export const RENTAL_AI_EXTENSION_MIGRATION = { id: "rental.20261127000000-ai-extension", ...RENTAL_AI_EXTENSION_FILES[1] } as const;
 export const RENTAL_AI_EXTENSION_PREREQUISITES = {
-  publicAi: { minInclusive: PUBLIC_AI_DATA_VERSION, maxExclusive: "0.2.1" },
+  publicAi: { minInclusive: "0.2.0", maxExclusive: "0.2.1" },
   rental: { minInclusive: "0.1.0", maxExclusive: "0.1.2",
     initial: { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } }
 } as const;
 /** Keep old lock requirements intact; the additive operations data has its own
  * bounded compatibility entry. Full migration hashes and physical plans remain mandatory. */
 export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.1.1") {
-  if (release.id !== "ai-native" || release.data.version !== PUBLIC_AI_DATA_VERSION)
+  const expectedData = release.version === "0.2.22" ? "0.2.2"
+    : ["0.2.16", "0.2.18", "0.2.20"].includes(release.version) ? "0.2.1" : "0.2.0";
+  if (release.id !== "ai-native" || release.data.version !== expectedData)
     throw new Error("Rental AI 扩展缺少已核的公共数据版本");
   const prerequisites = release.version === "0.2.0" ? RENTAL_AI_EXTENSION_PREREQUISITES
     : release.version === "0.2.2" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
@@ -60,7 +62,15 @@ export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabili
     : release.version === "0.2.12" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
       publicAi: { minInclusive: "0.2.12", maxExclusive: "0.2.13" } } as const
     : release.version === "0.2.14" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.14", maxExclusive: "0.2.15" } } as const : undefined;
+      publicAi: { minInclusive: "0.2.14", maxExclusive: "0.2.15" } } as const
+    : release.version === "0.2.16" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.16", maxExclusive: "0.2.17" } } as const
+    : release.version === "0.2.18" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.18", maxExclusive: "0.2.19" } } as const
+    : release.version === "0.2.20" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.20", maxExclusive: "0.2.21" } } as const
+    : release.version === "0.2.22" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.22", maxExclusive: "0.2.23" } } as const : undefined;
   if (!prerequisites) throw new Error("Rental AI 扩展不支持该公共数据发行");
   if (isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental)) return prerequisites;
   if (rentalDataVersion === "0.1.4") return { ...prerequisites,
@@ -227,6 +237,8 @@ export function createRentalAiMysqlPlans(ai: PublicAiDataContribution, extension
   release?: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.1.1") {
   if (!release && !isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental))
     throw new Error("Rental 新数据版本的 AI 物理计划缺少固定公共发行");
+  if (release ? !isDeepStrictEqual(release.data, ai.data) : ai.data.version !== "0.2.0")
+    throw new Error("Rental AI 物理计划与所选公共发行不一致");
   assertRentalAiDataExtension(extension);
   const created = new Set<string>(), own: string[] = [], keys: MysqlForeignKeyExtension[] = [];
   for (const sql of mysqlMigrationStatements(extension.sql)) {
@@ -237,12 +249,13 @@ export function createRentalAiMysqlPlans(ai: PublicAiDataContribution, extension
     else own.push(sql);
   }
   const expected = mysqlStructureFromMigrations([own.join(";\n") + ";"]);
+  const publicAi = createPublicAiMysqlDataPlan(ai, keys), dataVersion = publicAi.data.version;
   return {
-    publicAi: createPublicAiMysqlDataPlan(ai, keys),
+    publicAi,
     extension: {
       installation: "fresh-public" as const, owner: extension.owner, migration: { ...RENTAL_AI_EXTENSION_MIGRATION },
       prerequisites: structuredClone(release ? rentalAiExtensionPrerequisites(release, rentalDataVersion) : RENTAL_AI_EXTENSION_PREREQUISITES), sql: extension.sql,
-      readPhysical: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => readMysqlPhysicalData(database, expected, PUBLIC_AI_DATA_VERSION)
+      readPhysical: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => readMysqlPhysicalData(database, expected, dataVersion)
     }
   };
 }
@@ -325,7 +338,7 @@ export function createFreshRentalAiDataObservation(input: {
   if (checksums.size !== expected.length) throw new Error("Rental AI 新装原迁移名称冲突");
 
   const physical: ObservationPlan[] = [...basePlans.map(plan => ({ version: plan.data.version, read: plan.readPhysical.bind(plan) })),
-    { version: PUBLIC_AI_DATA_VERSION, read: ai.extension.readPhysical }];
+    { version: contribution.data.version, read: ai.extension.readPhysical }];
   const unavailable = () => new CoreAccessError("core_unavailable", "Rental AI 新装的原迁移账或物理结构尚未核定");
   const inspect = async (database: Pick<CoreHostSqlTransaction, "$queryRaw">): Promise<FreshRentalAiDataInspection> => {
     const owners = ["platform", "rental", ...capabilityPlans.map(item => item.capabilityId), "rental-ai-extension"];

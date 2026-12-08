@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./client-session": { "types": "./dist/client-session.d.ts", "default": "./dist/client-session.js" },
     "./commerce": {
       "types": "./dist/commerce.d.ts",
       "default": "./dist/commerce.js"
@@ -77,6 +78,12 @@
       "types": "./dist/ai-task.d.ts",
       "default": "./dist/ai-task.js"
     },
+    "./ai-task-plan": {
+      "types": "./dist/ai-task-plan-observation.d.ts",
+      "default": "./dist/ai-task-plan-observation.js"
+    },
+    "./ai-goal-plan": { "types": "./dist/ai-goal-plan.d.ts", "default": "./dist/ai-goal-plan.js" },
+    "./ai-goal-verification": { "types": "./dist/ai-goal-verification.d.ts", "default": "./dist/ai-goal-verification.js" },
     "./ai-gateway": {
       "types": "./dist/ai-gateway.d.ts",
       "default": "./dist/ai-gateway.js"
@@ -116,6 +123,7 @@
   },
   "typesVersions": {
     "*": {
+      "client-session": ["dist/client-session.d.ts"],
       "commerce": ["dist/commerce.d.ts"],
       "external-webhooks": ["dist/external-webhooks.d.ts"],
       "connectors": ["dist/connectors.d.ts"],
@@ -166,6 +174,11 @@
       "ai-task": [
         "dist/ai-task.d.ts"
       ],
+      "ai-task-plan": [
+        "dist/ai-task-plan-observation.d.ts"
+      ],
+      "ai-goal-plan": ["dist/ai-goal-plan.d.ts"],
+      "ai-goal-verification": ["dist/ai-goal-verification.d.ts"],
       "ai-gateway": [
         "dist/ai-gateway.d.ts"
       ],

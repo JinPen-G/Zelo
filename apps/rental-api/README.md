@@ -2,6 +2,8 @@
 
 普通入口使用同一所选 Prisma Client 连接 Zelo 公共能力与 Rental 业务。授权、订单、库存、原收据和后台所用接口仍走原处理器。新装 AI 是显式选择；普通入口不会加载 AI 或 MCP。
 
+[宿主装配](src/assembly.ts) 同时提供公共企业工作能力配置和本人能力目录，复用当前数据库、原账号、Core 目录及事务内的部署观察。Rental 的目录与能力发现使用同一个[原经营空间权限投影](../../packages/rental-core/src/core-session.ts)，不会把租户管理员的宽权限当成空间业务权限。配置服务不加载 AI Runtime，也不创建模型、任务或默认模板；未贡献标准能力的 Core 返回空目录。实际 AI 执行仍需独立装配与原任务授权。
+
 可选跨Core宿主通过 `composeRentalApplication` 的静态 `receiptCommitted` 将原成功收据交给同一事务参加者，并通过 `extendCoreHttp` / `extendRemoval` 组合公共协作路由与删除前依赖观察。额外租户Core的 `bind(context)` 使用 `context.resolveTransaction` 解析该宿主唯一绑定实例发出的活跃句柄；不能另造绑定运行时或断言请求对象为事务。普通入口不提供这些扩展时保持原服务图，CRM只在独立宿主选择，不进入Rental领域依赖。
 
 `createRentalHostModule` 只创建一份 `PlatformServerModule`，通过 `additionalHttp(assembly, platform)` 交给选装模块复用；原单参数回调仍兼容。受信源码可通过 `assemblyDependencies` 注入同一Recorder，通过 `platform.imports / commerce / guardProvider` 装配原公共选项；`applicationsProvider` 仍固定读取原 `host.platform`，不允许替换成第二Auth/Client/保险箱。可选 `externalHttp.registered(method,path)` 与同一 `routesToPlatform` 供原请求middleware和Guard共同使用，只登记实际服务操作及签名接收的精确方法/路径，不接受宽前缀放行。原请求排空、staff路由隔离与 `rawBody:true` 保持；签名由原Webhook控制器核原字节。`createRentalHostOpenApi` 的末项 `{ commerce:true }` 只由实际选装经营模块的宿主传入。默认普通/AI宿主不传这些选项时行为不变。
@@ -44,11 +46,27 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 
 外部接入固定 Zelo `59c911cc9ec7adcfd8c06cb673cb3361b116c672` 的公共 AI 数据发行精确接受 `[0.2.14, 0.2.15)`，对应同源 SDK `0.2.15`、公共数据 `0.1.14`；原 AI 数据版本仍为 `0.2.0`。本项不接受未知 `0.2.x`，也不改变任何原 schema、SQL、来源摘要或已应用账。
 
+会话版本候选新增公共发行 `0.2.22`／SDK `0.2.23`／数据 `0.2.2` 的精确映射，并保留 `0.2.16/0.2.18/0.2.20` 的原客户数据映射。`createRentalAiMysqlPlans`要求贡献与指定发行的数据合同一致，扩展观察按实际选定数据版本标记；省略发行仅允许原 `0.2.0` 数据。原Rental扩展schema和SQL保持，旧锁不自动换版本，历史混合AI与任一已知公共数据版本的切换仍需专用桥接。此处只是固定材料与准入兼容，不代表旧Rental业务会话已经获得Core模板绑定或完成迁移验收；服务包、Client及完整宿主组合仍需配套核定。
+
+### 标准能力与原Runtime配对
+
+`createRentalAiHostModule` 的源码选项 `standardConversations` 接收已有工作模板的选择，每项含 `id`、原 `resourceLimits`、允许的 `serviceModes` 和 `roles`。类型从 `@rental-os/rental-api/ai-app-module` 复用；不接收工具执行函数、schema 副本、Provider 端点或凭据。只有已核完整数据 `0.2.2` 的 `FreshRentalAiSelection` 与非 legacy 宿主接受该选择。单独提供前端能力菜单或普通部署锁不能开启此路径。
+
+[同实例组合](src/ai-composition.ts)从原 `AI_NATIVE_RUNTIME_PUBLICATION` 读取配置，由 [原生产者](../../packages/rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)提供对应工具校验和实际模型政策。原 `conversations` 与所选 `orderModel/quoteModel/openingModel` 配置须有效且启用；模式和角色只能收紧，资源上限全部明确提供，不使用样例数字或默认额度。标准模板与原 DI 工厂共享同一不可变发布快照，原 Gateway 当前配置、能力、价格和预算仍在调用前核定。模型政策定义变化会改变模板摘要，旧会话不能静默换用新政策。
+
+组合把 [Rental Core AI 贡献](../../packages/rental-core/src/ai.ts)交给原部署注册，再把同一 `aiConfiguration` 权威、实际范围／模型政策与正文数据库绑定到原会话及任务工厂。企业启用、员工分配、原场景／任务／计划政策和业务权不由装配创建。历史没有绑定的会话不回填；已绑定输入漏装参加者拒绝新工作，原历史／unknown及结清路径继续独立核对。
+
+固定 [Core 打包工厂](src/package.ts)接受显式 `standardAi: true`，声明 `entries.ai=dist/ai.js` 并要求实际构建文件。开发打包命令可在 `--development --fresh-ai` 后加 `--standard-ai`，只选择包含版本及绑定字段的完整公共 AI 数据候选；不改写历史 portable 发行。不加该选项时原清单保持。该声明不启用模板、模型或业务执行，也不构成发行、迁移或部署许可。
+
+第一方源码可以从 `@rental-os/rental-api/ai-fresh-bootstrap` 调用 `bootstrapFreshRentalAi(platformRetention, standardConversations)`，或从原模块工厂配对同一选择。默认 `ai-fresh-main` 不传标准选择，不据环境或 HTTP 内容生成模板。实际启动前仍需同次固定包、所选 Client、原迁移账／物理结构及当前授权；源码与离线类型检查不能代替本机登录、真实模型或业务收据验证。
+
+[20261127000000 来源记录](prisma/ai-extension/20261127000000-provenance.json)保留原摘要 `618895a8c8bc99d7c03ca3dd86f4fc0fd609eab2d143b0dd03450070e149e24e`。其中旧 `packages/ai-native-data/prisma/schema.prisma` 是历史来源定位，不是当前新装加载路径；不能因同仓改目录重写原 provenance 或调整校验摘要。实际公共贡献与 Rental 扩展继续由 [原组合器](src/ai-data-extension.ts)加载。
+
 ### v2 安装观察接点
 
 `@rental-os/rental-api/ai-app-module` 导出 [FreshRentalAiSelection](src/ai-fresh-selection.ts)。`lock` 返回完整 v2 锁的副本；`inspect(transaction)` 每次核实际 Rental/能力包，并复用原 `phasedData` 的迁移顺序、摘要和物理检查，返回 `CoreDataObservation | null` 及后置扩展的原收据、`CoreMigrationExecution | null`、`CorePhysicalDataObservation | null`。缺账、冲突、未完成和读取失败使用固定原因码，不返回原数据库错误，也不推断允许重跑。`data().phasedData` 仍只在整条原门禁通过时返回准入观察。
 
-同一出口的 [readFreshRentalClientObservation](src/ai-installation-observation.ts) 与启动入口共用所选 schema 及实际加载 Client 模型检查；`readFreshRentalInitialization(database, transaction)` 只读原 SaaS 初始化状态/收据和 Rental 内置品类对象。调用者须使用同一数据库、原身份围栏和一致读取事务，分别报告 Client、包、原账、物理、初始化证据；这些事实不代表服务已运行、部署准入或成员业务授权。
+同一出口的 [readFreshRentalClientObservation](src/ai-installation-observation.ts) 与启动入口共用所选 schema、实际加载 Client 模型及 `AiConversation` 的版本／模板绑定字段检查；旧数据不要求新字段，实际 Client 与所选 schema 的字段不一致时拒绝启动。`readFreshRentalInitialization(database, transaction)` 只读原 SaaS 初始化状态/收据和 Rental 内置品类对象。调用者须使用同一数据库、原身份围栏和一致读取事务，分别报告 Client、包、原账、物理、初始化证据；这些事实不代表服务已运行、部署准入或成员业务授权。
 
 显式 fresh、非 legacy 的 AI 宿主挂载 `GET /api/platform/core-installation/status`，不接受查询参数，响应禁止缓存。合同复用 `@rental-os/core-contracts/phased-installation`；当前 operator/SaaS 身份和 `system:tenant:manage` 权限由原 Guard 与同一 RepeatableRead 事务前后复核。实际包、Client、原账、物理结构和初始化分别报告；读取失败返回固定原因码及 null/not_checked，不执行初始化或迁移。
 

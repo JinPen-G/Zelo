@@ -37,6 +37,10 @@
       "types": "./dist-ai/ai-app.module.d.ts",
       "default": "./dist-ai/ai-app.module.js"
     },
+    "./ai-fresh-bootstrap": {
+      "types": "./dist-ai/ai-fresh-main.d.ts",
+      "default": "./dist-ai/ai-fresh-main.js"
+    },
     "./ai-data-extension": {
       "types": "./dist-ai/ai-data-extension.d.ts",
       "default": "./dist-ai/ai-data-extension.js"
@@ -44,6 +48,10 @@
     "./mcp-bootstrap": {
       "types": "./dist-mcp/mcp-bootstrap.d.ts",
       "default": "./dist-mcp/mcp-bootstrap.js"
+    },
+    "./activation-baseline": {
+      "types": "./dist/activation-baseline.d.ts",
+      "default": "./dist/activation-baseline.js"
     }
   },
   "typesVersions": {
@@ -72,11 +80,17 @@
       "ai-app-module": [
         "dist-ai/ai-app.module.d.ts"
       ],
+      "ai-fresh-bootstrap": [
+        "dist-ai/ai-fresh-main.d.ts"
+      ],
       "ai-data-extension": [
         "dist-ai/ai-data-extension.d.ts"
       ],
       "mcp-bootstrap": [
         "dist-mcp/mcp-bootstrap.d.ts"
+      ],
+      "activation-baseline": [
+        "dist/activation-baseline.d.ts"
       ]
     }
   },
@@ -129,7 +143,7 @@
     "@rental-os/rental-legacy-ai-server": "0.1.0",
     "@rental-os/mcp-server": "0.1.7",
     "@rental-os/rental-mcp-host": "0.1.0",
-    "@rental-os/public-ai-data": "0.2.15"
+    "@rental-os/public-ai-data": "0.2.23"
   },
   "peerDependenciesMeta": {
     "@rental-os/rental-legacy-ai-server": {

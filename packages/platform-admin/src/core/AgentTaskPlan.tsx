@@ -1,0 +1,79 @@
+/** Shared saved-plan pane. Core hosts supply original authorized read ports and
+ * tool labels; all controls only read or select observations, never execute. */
+import { AI_TASK_PLAN_OBSERVATION_LIMITS, aiTaskOriginalGoalSpec } from '@rental-os/platform-contracts/ai-task-plan';
+import { ActionButton, Alert, Select, Accordion } from '../components/ui';
+import { useLocale } from '../app/locale';
+import { useAgentTaskPlan, type AgentTaskPlanReadOptions } from './useAgentTaskPlan';
+import { AgentGoalCriteriaSummary, AgentGoalPlanSummary, AgentGoalVerificationSummary,
+  agentObservationText, agentTaskStepLabels } from './AgentTaskPlanPresentation';
+import styles from './AgentTaskPlan.module.css';
+
+export interface AgentTaskPlanProps extends AgentTaskPlanReadOptions {
+  toolLabels?: Readonly<Record<string, [string, string]>>;
+}
+const noToolLabels = Object.freeze({});
+
+export function AgentTaskPlan({ toolLabels = noToolLabels, ...options }: AgentTaskPlanProps) {
+  const { allowed, permitted, view: shown, read, selectedRun, setSelectedRun, sections, setSections } = useAgentTaskPlan(options);
+  const { locale } = useLocale(), label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
+  if (!allowed) return null;
+  const result = shown.result;
+  const run = result?.runs.find(item => item.runId === selectedRun) ?? result?.runs.at(-1), plan = run?.plan;
+  const goal = result ? aiTaskOriginalGoalSpec(result) : undefined;
+  return <section className={styles.section} aria-label={label('任务计划', 'Task plan')} aria-busy={shown.busy}>
+    <div className="panel-toolbar">
+      <ActionButton variant="secondary" label={result ? label('更新计划', 'Refresh plan') : label('读取计划', 'Read plan')}
+        pendingLabel={label('正在读取', 'Reading')} successLabel={label('已读取', 'Read')}
+        disabled={shown.busy} onAction={() => read()} />
+      {options.source.verification && <ActionButton variant="secondary" label={label('核验交付条件', 'Verify deliverable criteria')}
+        pendingLabel={label('正在核对', 'Checking')} successLabel={label('已读取', 'Read')}
+        disabled={shown.busy} onAction={() => read(true)} />}
+      {result && result.runs.length > 1 && <Select value={run?.runId} aria-label={label('查看运行', 'View run')}
+        options={result.runs.map(item => ({ value: item.runId, label: label(`第 ${item.sequence} 次运行`, `Run ${item.sequence}`) }))}
+        onChange={value => { if (!permitted()) throw Error('AI_SCOPE_CHANGED'); setSelectedRun(value); }} />}
+    </div>
+    {shown.busy && <p className={styles.help} role="status">{label('正在读取当前任务材料…', 'Reading current task materials…')}</p>}
+    {shown.error && <Alert type="warning" title={label('计划暂不可读取或任务已变化，请重新核对。', 'The plan is unavailable or the task changed. Read it again.')} />}
+    {shown.verificationFailed && <Alert type="warning" title={label('交付条件暂未核实；下方是重新读取的当前计划，可再次核验。',
+      'Deliverable verification failed. The current plan was read again; verification can be retried.')} />}
+    {!options.source.verification && <p className={styles.help}>{label('此任务暂未提供交付条件核验。', 'Deliverable verification is unavailable for this task.')}</p>}
+    {shown.verification && <AgentGoalVerificationSummary report={shown.verification} />}
+    {shown.verification && shown.verification.plans.runs.at(-1)?.runId !== run?.runId && <p className={styles.help}>
+      {label('交付条件核验对应当前任务；下方展示所选历史运行。', 'Deliverable verification applies to the current task; the selected historical run is shown below.')}</p>}
+    {result?.goal.state === 'observed' && <p className={styles.goal}>{agentObservationText(result.goal.text, AI_TASK_PLAN_OBSERVATION_LIMITS.goalCharacters)}</p>}
+    {result?.goal.state === 'material_erased' && <p className={styles.help}>{label('原目标内容已按保留规则清理。', 'The original goal was erased under its retention rules.')}</p>}
+    {goal && <AgentGoalCriteriaSummary goal={goal} observation={result!} verification={shown.verification} label={label} />}
+    {result && !goal && result.completionCriteria === 'not_recorded' && <p className={styles.help}>{label('目标完成条件尚未记录；当前展示原运行的保存计划。',
+      'Completion criteria are not recorded. This view shows the original saved run plans.')}</p>}
+    {result?.status === 'limit_exceeded' && <Alert type="warning" title={label('计划超出本次读取范围，未显示局部计划。请到原任务核对。',
+      'The original plan exceeds this read window. No partial plan is shown. Check the original task.')} />}
+    {plan?.state === 'not_published' && <p className={styles.help}>{label('未观察到这次运行的保存计划。', 'No saved plan was observed for this run.')}</p>}
+    {plan?.state === 'material_erased' && <p className={styles.help}>{label('这次运行的计划内容已清理，原收据仍按权限核对。',
+      'This run plan was erased. Original receipts retain their own access checks.')}</p>}
+    {plan?.state === 'observed' && <>
+      {plan.goalPlan && <AgentGoalPlanSummary value={plan.goalPlan} observation={result!} label={label} />}
+      {!plan.steps.length && <p className={styles.help}>{label('这次保存计划没有步骤。', 'This saved run plan has no steps.')}</p>}
+      {!plan.goalPlan && <ol className={styles.steps}>{plan.steps.map(step => <li key={step.registrationRef}>
+        <span className={styles.help}>{step.position}</span><div>
+          <p>{Object.hasOwn(toolLabels, step.toolCode) ? agentObservationText(label(...toolLabels[step.toolCode]), 512)
+            : agentObservationText(step.toolCode, 191)}</p>
+          <p className={styles.help}>{step.registration.state === 'not_registered' ? label('尚未登记步骤', 'Step not registered')
+            : step.registration.status === 'unknown' || step.registration.effect === 'possible' ? label('原结果待核对', 'Original result needs reconciliation')
+              : label(...agentTaskStepLabels[step.registration.status])}</p>
+        </div>
+      </li>)}</ol>}
+      <Accordion value={sections} onValueChange={value => { if (permitted()) setSections(value); }} items={[{ key: 'basis', title: label('计划依据与资源上限', 'Plan basis and resource limits'),
+        content: <dl className={styles.facts}>
+          <div><dt>{label('保存时任务修订', 'Task revision at publication')}</dt><dd>{plan.taskRevision}</dd></div>
+          <div><dt>{label('原计划摘要', 'Original plan hash')}</dt><dd>{plan.planHash}</dd></div>
+          <div><dt>{label('步骤上限', 'Step limit')}</dt><dd>{plan.limits.maxSteps}</dd></div>
+          <div><dt>{label('模型调用上限', 'Model invocation limit')}</dt><dd>{plan.limits.maxCalls}</dd></div>
+          <div><dt>{label('累计活动时间上限', 'Cumulative active-time limit')}</dt><dd>{plan.limits.maxTotalMs} ms</dd></div>
+          <div><dt>{label('单步活动时间上限', 'Step active-time limit')}</dt><dd>{plan.limits.maxStepMs} ms</dd></div>
+          <div><dt>{label('输出字节上限', 'Output-byte limit')}</dt><dd>{plan.limits.maxOutputBytes}</dd></div>
+        </dl> }]} />
+      <p className={styles.help}>{label('保存计划和步骤状态不代表业务完成；费用与批准仍以原账、原审批和收据为准。',
+        'Saved plans and step states do not prove business completion. Fees and approvals retain their original ledgers and receipts.')}</p>
+    </>}
+  </section>;
+}

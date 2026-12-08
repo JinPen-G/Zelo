@@ -3,6 +3,7 @@
  * C01 创建时上下文只用于追溯；恢复/每步执行仍必须重新授权并在数据库提交点做 CAS/fencing。
  */
 import { AI_TOOL_CODES } from './ai-native';
+import type { AiGatewayModelObservationDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_IMAGE_MODEL_STEP_CODE, AI_AUDIO_MODEL_STEP_CODE,
   AI_TEXT_CAPABILITY_PROBE_STEP_CODE, type AiTaskStateDraft as TaskState, type AiStepStateDraft as StepState,
   type AiTaskStatusDraft, type AiStepStatusDraft } from '@rental-os/platform-contracts/ai-task';
@@ -22,7 +23,7 @@ export type AiTaskStateDraft = TaskState<AiTaskStepCode>;
  * model text and original usage have separate current-authorized reads. No
  * execution or lease; cursor continuation is never authority. */
 export const AI_TASK_CENTER_HTTP_DRAFT = Object.freeze({ basePath: "ai-native/task-center", method: "POST",
-  list: "list", snapshot: "snapshot", events: "events", result: "result", usage: "usage", usageSummary: "usage-summary", performance: "performance", visibleReport: "visible-report", outcomes: 'outcomes', confirmation: "confirmation",
+  list: "list", workspace: 'workspace', plans: 'plans', verification: 'verification', snapshot: "snapshot", events: "events", result: "result", usage: "usage", usageSummary: "usage-summary", performance: "performance", visibleReport: "visible-report", outcomes: 'outcomes', confirmation: "confirmation",
   review: "review", decision: "decision", decisionReceipt: "decision-receipt", business: "business", continue: "continue", source: "source",
   stop: 'stop', stopReceipt: 'stop-receipt', input: 'input', resumeInput: 'input/resume',
   inputReceipt: 'input/receipt', continueInput: 'input/continue' } as const);
@@ -30,6 +31,8 @@ export const AI_TASK_CENTER_ENTRY_PERMISSIONS = Object.freeze([
   "rental-os:order:view", "rental-os:order:create", "rental-os:price:manage", "system:params:manage"
 ] as const);
 export type { AiTaskMetadataQueryDraft, AiTaskMetadataPageDraft } from '@rental-os/platform-contracts';
+/** Old calls omit this field and retain the original closed projection. */
+export interface AiTaskModelObservationQueryDraft { taskId: string; resultId: string; includeModel?: true }
 
 /** A source-revalidated original model observation, not a generic artifact
  * download or business receipt. Other scene/result kinds remain unavailable. */
@@ -40,6 +43,9 @@ export interface AiTaskModelObservationDraft {
   status: "available" | "stale" | "unknown" | "failed";
   text: { value: string; trust: "unverified_model_text_not_execution_evidence" } | null;
   sources: AiTaskModelSourceReferenceDraft[];
+  /** Optional on old hosts. Missing metadata never becomes the current choice
+   * or proof of no invocation; platform provider/model details stay private. */
+  model?: AiGatewayModelObservationDraft;
   observedAt: string;
   businessExecution: "not_inferred_from_model_result";
   execution: "read_only_no_start_no_reconnect_side_effect";

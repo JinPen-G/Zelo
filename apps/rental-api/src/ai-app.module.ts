@@ -6,7 +6,7 @@ import type { CoreDeploymentLock, CoreOpenApiSource } from "@rental-os/core-cont
 import { createRentalHostModule, RENTAL_HOST_ASSEMBLY } from "./app.module";
 import { composeRentalAiApplication, type RentalAiHostAssembly } from "./ai-assembly";
 import { RentalAiCompositionModule, RENTAL_AI_INSPECTION_BINDING, type RentalAiInspectionBinding,
-  type RentalAiPlatformRetentionFactory } from "./ai-composition";
+  type RentalAiPlatformRetentionFactory, type RentalStandardConversations } from "./ai-composition";
 import { createRentalAiHttpPolicy, rentalAiRouteSelector, RENTAL_AI_CONTROLLERS, RENTAL_AI_INSPECTION_OPERATIONS,
   RENTAL_AI_MOUNTED_REQUESTS } from "./ai-http-policy";
 import { createRentalAiOpenApi } from "./ai-openapi";
@@ -24,11 +24,15 @@ export { readFreshRentalClientObservation, readFreshRentalInitialization, readFr
 export { RENTAL_HOST_ASSEMBLY } from "./app.module";
 export { bootstrapRentalComposition } from "./bootstrap";
 export type { RentalAiHostAssembly } from "./ai-assembly";
+export type { RentalStandardConversations } from "./ai-composition";
 
 export interface RentalAiModuleOptions<Additional = unknown> {
   lock: CoreDeploymentLock;
   fresh?: FreshRentalAiSelection;
   legacy?: LegacyRentalDataSelection;
+  /** Source-selected templates; original publication/schemas and fresh data
+   * are required. This never enables or assigns a tenant template by default. */
+  standardConversations?: RentalStandardConversations;
   /** Static source selection for the original three PLATFORM retention routes. */
   platformRetention?: RentalAiPlatformRetentionFactory;
   additionalCores?: readonly RentalHostCoreSetup<Additional>[];
@@ -45,7 +49,7 @@ export function createRentalAiHostModule<Additional = unknown>(options: RentalAi
     return createRentalHostModule<RentalAiHostAssembly<Additional>>({ lock: options.lock, legacyAccess: Boolean(options.legacy),
       installationStatus: Boolean(options.fresh) && !options.legacy,
       assemble: (database, configuration) => composeRentalAiApplication({ database, configuration, lock: options.lock, fresh: options.fresh,
-        additionalCores: options.additionalCores, legacy: options.legacy }),
+        additionalCores: options.additionalCores, legacy: options.legacy, standardConversations: options.standardConversations }),
       createPolicy: createRentalAiHttpPolicy,
       openApi: (lock, policy) => createRentalAiOpenApi(lock, policy, options.additionalOpenApi),
       additionalHttp: options.additionalHttp,
