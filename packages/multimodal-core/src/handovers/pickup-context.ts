@@ -2,14 +2,15 @@
 import { add, compare, decimal, exact } from "../billing/decimal";
 import { planConflict } from "../transport-plans/rules";
 import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
-import type { ReverseExecutionReference } from "../transport-plans/reverse-execution-contracts";
+import { isReverseHandoverExecution, type HandoverExecutionReference } from "./execution-contracts";
 import type { ProjectExecutionStage } from "../transport-plans/project-execution-scope";
 import type { HandoversWorkflow } from "./context";
 import type { HandoversContext } from "./ports";
 import type { PickupHandover } from "./contracts";
 
-export async function pickupHandoverScopeIn(workflow: HandoversWorkflow, context: HandoversContext, reference: ReverseExecutionReference,
+export async function pickupHandoverScopeIn(workflow: HandoversWorkflow, context: HandoversContext, reference: HandoverExecutionReference,
   stage: ProjectExecutionStage = "read") {
+  if (!isReverseHandoverExecution(reference)) planConflict("正向项目节点交接须沿原项目交出办理");
   const commission = reference.commission ? await context.store.transportPlans.get("commission", reference.commission.id) : undefined;
   if (!commission?.supplierEnterpriseId || commission.supplierEnterpriseId === commission.enterpriseId) planConflict("接回节点交出须有首段入驻承运企业的原已接受委托");
   const cargo = workflow.reverses().reverseExecution, receiver = await cargo.scopeIn(context, commission.supplierEnterpriseId, reference, stage),
@@ -41,6 +42,8 @@ export async function pickupSourcePositionsIn(context: HandoversContext, scope: 
 }
 /** 同一原委托和批次合并待交、实收；租户写事务串行，分散位置也不能重复承诺同份量。 */
 export async function assertPickupHandoverCapacityIn(context: HandoversContext, scope: PickupHandoverScope, value: PickupHandover, accepted?: PickupHandover["accepted"]) {
+  if (!isReverseHandoverExecution(value.receiverExecution)) planConflict("正向节点交接须沿项目数量核对");
+  const reference = value.receiverExecution;
   const facts = await scope.cargo.factsIn(context, scope.source), flowTotals = new Map<string, ReturnType<typeof decimal>>(), commissionTotals = new Map<string, ReturnType<typeof decimal>>();
   const count = (record: PickupHandover, lines: readonly { positionId: string; quantity: string }[]) => {
     for (const line of lines) {
@@ -48,20 +51,20 @@ export async function assertPickupHandoverCapacityIn(context: HandoversContext, 
       if (!position || !scope.cargo.belongs(scope.source, position)) planConflict("原节点交接缺少同合同准确货物来源");
       const key = position.lineId + ":" + position.unit;
       flowTotals.set(key, add(flowTotals.get(key) ?? exact(0n), decimal(line.quantity)));
-      if (record.receiverExecution.commission?.id === value.receiverExecution.commission?.id)
+      if (isReverseHandoverExecution(record.receiverExecution) && record.receiverExecution.commission?.id === reference.commission?.id)
         commissionTotals.set(key, add(commissionTotals.get(key) ?? exact(0n), decimal(line.quantity)));
     }
   };
   for (const other of await context.store.handovers.records(value.orderId, "pickup_handover")) {
-    if (other.id === value.id || other.receiverExecution.pickupId !== value.receiverExecution.pickupId
-      || other.receiverExecution.sourceHash !== value.receiverExecution.sourceHash || other.receiverExecution.flowId !== value.receiverExecution.flowId) continue;
+    if (!isReverseHandoverExecution(other.receiverExecution) || other.id === value.id || other.receiverExecution.pickupId !== reference.pickupId
+      || other.receiverExecution.sourceHash !== reference.sourceHash || other.receiverExecution.flowId !== reference.flowId) continue;
     if (other.state === "submitted") count(other, other.lines);
     else if (["confirmed", "correction_requested"].includes(other.state)) count(other, other.accepted.map(line => ({ positionId: line.positionId, quantity: line.acceptedQuantity })));
   }
   count(value, accepted ? accepted.map(line => ({ positionId: line.positionId, quantity: line.acceptedQuantity })) : value.lines);
   for (const reservation of facts.reservations) {
-    if (reservation.state === "released" || reservation.reverseExecution?.pickupId !== value.receiverExecution.pickupId
-      || reservation.reverseExecution.flowId !== value.receiverExecution.flowId || reservation.reverseExecution.commission) continue;
+    if (reservation.state === "released" || reservation.reverseExecution?.pickupId !== reference.pickupId
+      || reservation.reverseExecution.flowId !== reference.flowId || reservation.reverseExecution.commission) continue;
     const key = reservation.lineId + ":" + reservation.unit;
     flowTotals.set(key, add(flowTotals.get(key) ?? exact(0n), decimal(reservation.quantity)));
   }

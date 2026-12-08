@@ -14,6 +14,7 @@ import type { Waybill } from "../waybills/contracts";
 import { projectCargoBalances } from "../transport-plans/project-rules";
 import { cargoBalances } from "../transport-plans/rules";
 import { assertPickupHandoverReadIn } from "./pickup-context";
+import { assertProjectPickupReadIn } from "./project-pickup-context";
 
 export function handoverDenied(message: string): never { throw new MultimodalError("denied", message); }
 export class HandoversWorkflow {
@@ -160,7 +161,10 @@ export class HandoversWorkflow {
     if (value.tenantId !== context.access.tenantId || value.enterpriseId !== order.enterpriseId || enterpriseId !== value.enterpriseId
       && enterpriseId !== value.operatorEnterpriseId && !((record.kind === "handover" || record.kind === "pickup_handover") && enterpriseId === record.value.receiverEnterpriseId && record.value.submittedAt)) handoverDenied("交接对象不属于当前真实业务关系");
     if (value.state === "draft" && enterpriseId !== value.operatorEnterpriseId) handoverDenied("未提交的交接或检验草稿只供原办理企业读取");
-    if (record.kind === "pickup_handover") await assertPickupHandoverReadIn(this, context, record.value);
+    if (record.kind === "pickup_handover") {
+      if (isReverseHandoverExecution(record.value.receiverExecution)) await assertPickupHandoverReadIn(this, context, record.value);
+      else await assertProjectPickupReadIn(this, context, record.value);
+    }
     if (record.kind === "handover") {
       const task = await this.waybill(context, record.value.waybillId);
       if (task.waybill.orderId !== value.orderId || task.waybill.operatorEnterpriseId !== value.operatorEnterpriseId) handoverDenied("交接原运单关系不符");

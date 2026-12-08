@@ -1,4 +1,5 @@
 /** 详情只呈现原服务事实和版本，既不减算差异，也不将缺样、缺容量或未接硬件显示成通过。 */
+import { handoverCommission, isReverseHandoverExecution } from "../../src/handovers/execution-contracts";
 import { Alert, ListSection, Table } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import type { HandoverRecord } from "../../src/handovers/contracts";
@@ -24,9 +25,9 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
         "答复人": record.value.correction.decidedBy, "答复时间": at(record.value.correction.decidedAt), "答复依据": record.value.correction.decisionEvidence,
         "申请操作": record.value.correction.requestOperationId, "答复操作": record.value.correction.decisionOperationId, "原反向移动": record.value.correction.movementId })} />
         <Alert type="info" title="原实收和更正分别保留" description="申请、拒绝或撤回不移动货物；双方确认后只冲回尚无下游领用的原实收量。" /></ListSection>}
-<ListSection title="接回节点保管交接"><RecordFacts items={factItems({ "交接节点": refText(record.value.node),
-      "实际接收企业": record.value.receiverLegalName, "原接受委托": record.value.receiverExecution.commission?.id, "原接回": record.value.receiverExecution.pickupId,
-      "逆向计划版本": record.value.receiverExecution.planVersion, "实际交出": at(record.value.occurredAt), "交出办理人": record.value.submittedBy,
+<ListSection title="节点保管交接"><RecordFacts items={factItems({ "交接节点": refText(record.value.node),
+      "实际接收企业": record.value.receiverLegalName, "原接受委托": handoverCommission(record.value.receiverExecution)?.id, "原接回": isReverseHandoverExecution(record.value.receiverExecution) ? record.value.receiverExecution.pickupId : undefined,
+      "原计划版本": record.value.receiverExecution.planVersion, "实际交出": at(record.value.occurredAt), "交出办理人": record.value.submittedBy,
       "实际接收": at(record.value.receivedAt), "接收办理人": record.value.decidedBy, "交出操作": record.value.submissionOperationId, "接收或结束操作": record.value.decisionOperationId,
       "保管移动": record.value.movementId, "办理依据": record.value.decisionEvidence ?? record.value.evidence })} /></ListSection>
       <ListSection title="逐来源交出与实收"><Table dataSource={record.value.lines} rowKey="positionId" pagination={false} columns={[

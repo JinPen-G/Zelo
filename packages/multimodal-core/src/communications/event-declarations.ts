@@ -2,8 +2,8 @@
 import { ExceptionCommunicationRecordKind, type CommunicationEvent, type MessageTopic } from "./contracts";
 import { isRailwayCommunicationEventType, railwayCommunicationEvents } from "./railway-events";
 export const communicationEvents: Record<CommunicationEvent["type"], { topic: MessageTopic; title: string; kind: CommunicationEvent["record"]["kind"] }> = {
-  pickup_handover_submitted: { topic: "handover", title: "接回节点交接待接收方实签", kind: "pickup_handover" },
-  pickup_handover_confirmed: { topic: "handover", title: "接回节点实收已确认，差异按原记录保留", kind: "pickup_handover" },
+  pickup_handover_submitted: { topic: "handover", title: "节点交接待接收方实签", kind: "pickup_handover" },
+  pickup_handover_confirmed: { topic: "handover", title: "节点实收已确认，差异按原记录保留", kind: "pickup_handover" },
   pickup_handover_rejected: { topic: "handover", title: "接收方已拒绝节点交接", kind: "pickup_handover" },
   pickup_handover_withdrawn: { topic: "handover", title: "交出方已撤回节点交接", kind: "pickup_handover" },
   pickup_handover_correction_requested: { topic: "handover", title: "节点交接更正待对方确认", kind: "pickup_handover" },

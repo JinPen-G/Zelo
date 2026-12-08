@@ -1,6 +1,8 @@
 /** 只读原逆向委托的交接、场站与保管；取消前的共同项目锁由原委托服务取得，不创建占用或操作账。 */
 import { createHash } from "node:crypto";
 import { compare, decimal, exact } from "../billing/decimal";
+import { PickupHandoverSchema } from "../handovers/contracts";
+import { isReverseHandoverExecution } from "../handovers/execution-contracts";
 import { HandoverSchema, ReverseHandover, type Handover } from "../handovers/contracts";
 import type { HandoversRepository } from "../handovers/ports";
 import { StationStaySchema } from "../handovers/station-contracts";
@@ -109,6 +111,33 @@ export async function reverseCommissionCustodyIn(context: PlansContext, commissi
       planConflict("原逆向预留与本份接受、批次或实际执行企业不符");
     if (value.state === "reserved") hasReservations = true;
     if (value.state === "consumed") hasExecution = true;
+  }
+  return { status: "known" as const, hasExecution, hasReservations };
+}
+
+/** 正向节点实收也是委托执行；尚未建运单不能据此把已有保管事实当成未执行。 */
+export async function projectPickupCommissionCustodyIn(context: PlansContext, commission: Commission, repository: CommissionCustodyRepository | undefined) {
+  if (!repository?.records || !repository.version || !repository.operation || !commission.projectScope)
+    return { status: "not_connected" as const, hasExecution: false, hasReservations: false };
+  let hasExecution = false, hasReservations = false;
+  for (const raw of await repository.records(commission.orderId, "pickup_handover")) {
+    const value = PickupHandoverSchema.parse(raw), ref = value.receiverExecution;
+    if (isReverseHandoverExecution(ref) || ref.basis.kind !== "commission" || ref.basis.id !== commission.id) continue;
+    if (value.tenantId !== commission.tenantId || value.orderId !== commission.orderId || value.enterpriseId !== commission.enterpriseId
+      || value.operatorEnterpriseId !== commission.enterpriseId || value.receiverEnterpriseId !== commission.supplierEnterpriseId
+      || ref.projectId !== commission.projectScope.projectId || ref.orderId !== commission.orderId || ref.planId !== commission.planId || ref.basis.version !== commission.version)
+      planConflict("原节点交接与采购委托的合同、双方企业或版本不符");
+    if (!["submitted", "confirmed"].includes(value.state)) continue;
+    const submitted = value.state === "submitted", operationId = submitted ? value.submissionOperationId : value.decisionOperationId,
+      actorId = submitted ? value.submittedBy : value.decidedBy, enterpriseId = submitted ? value.operatorEnterpriseId : value.receiverEnterpriseId,
+      original = operationId ? await repository.operation(operationId) : null, version = await repository.version("pickup_handover", value.id, value.revision);
+    if (!version || !same(version, value) || !actorId || original?.status !== "recorded" || original.receipt.actorId !== actorId
+      || original.receipt.enterpriseId !== enterpriseId || original.receipt.tenantId !== commission.tenantId || original.receipt.orderId !== commission.orderId
+      || original.receipt.action !== (submitted ? "submit_pickup_handover" : "confirm_pickup_handover")
+      || !original.receipt.records.some(row => row.kind === "pickup_handover" && row.id === value.id && row.revision === value.revision && row.state === value.state))
+      return { status: "not_connected" as const, hasExecution: false, hasReservations: false };
+    if (submitted) hasReservations = true;
+    else hasExecution ||= value.accepted.some(row => positive(row.acceptedQuantity));
   }
   return { status: "known" as const, hasExecution, hasReservations };
 }

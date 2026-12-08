@@ -5,6 +5,9 @@ import { ReverseExecutionReference } from "../transport-plans/reverse-execution-
 
 export const HandoverExecutionReference = z.union([ProjectExecutionReference, ReverseExecutionReference]);
 export type HandoverExecutionReference = z.infer<typeof HandoverExecutionReference>;
+export function handoverCommission(reference: HandoverExecutionReference) {
+  return isReverseHandoverExecution(reference) ? reference.commission : reference.basis.kind === "commission" ? reference.basis : undefined;
+}
 export function isReverseHandoverExecution(reference: HandoverExecutionReference | undefined): reference is ReverseExecutionReference {
   return !!reference && "kind" in reference && reference.kind === "reverse";
 }

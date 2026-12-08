@@ -1,4 +1,5 @@
 /** 具体命令严格消费原交接与场站路由；显示条件只提示角色和状态，服务端仍逐次复核原关系与岗位。 */
+import { isReverseHandoverExecution } from "../../src/handovers/execution-contracts";
 import type { z } from "zod";
 import { Alert, Button, Form, Select } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
@@ -36,7 +37,7 @@ export function availableCommands(record: HandoverRecord, enterpriseId: string, 
       add("confirm", "确认节点实际接收", pickup.pickupHandoversConfirm, { receiptTime: true });
       add("reject", "拒绝节点交接", pickup.pickupHandoversReject, { dangerous: true });
     }
-    if (own && value.state === "confirmed") add("request-reversal", "申请节点交接更正", pickup.pickupHandoversRequestReversal, { dangerous: true });
+    if (own && value.state === "confirmed" && isReverseHandoverExecution(value.receiverExecution)) add("request-reversal", "申请节点交接更正", pickup.pickupHandoversRequestReversal, { dangerous: true });
     if (own && value.state === "correction_requested") add("withdraw-reversal", "撤回节点更正", pickup.pickupHandoversWithdrawReversal, { dangerous: true });
     if (value.receiverEnterpriseId === enterpriseId && value.state === "correction_requested" && userId && userId !== value.correction?.requestedBy) {
       add("reverse", "确认节点反向更正", pickup.pickupHandoversReverse, { dangerous: true });

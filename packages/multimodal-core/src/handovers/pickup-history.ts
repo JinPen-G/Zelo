@@ -2,6 +2,7 @@
 import { compare, decimal, exact } from "../billing/decimal";
 import type { ReverseCargoContext, ReverseMovement } from "../transport-plans/reverse-cargo";
 import { planConflict } from "../transport-plans/rules";
+import { isReverseHandoverExecution } from "./execution-contracts";
 import { PickupHandoverSchema } from "./contracts";
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 export async function assertPickupHandoverMovementIn(context: ReverseCargoContext, movement: ReverseMovement) {
@@ -11,6 +12,7 @@ export async function assertPickupHandoverMovementIn(context: ReverseCargoContex
   const saved = await repository.version("pickup_handover", movement.source.id, movement.source.revision), value = PickupHandoverSchema.parse(saved),
     previous = await repository.version("pickup_handover", value.id, value.revision - 1), original = await repository.operation(movement.operationId),
     submitted = value.submissionOperationId ? await repository.operation(value.submissionOperationId) : null;
+  if (!isReverseHandoverExecution(value.receiverExecution)) planConflict("逆向保管来源不能引用正向节点交接");
   if (value.state !== "confirmed" || value.tenantId !== context.access.tenantId || value.movementId !== movement.id || value.decisionOperationId !== movement.operationId
     || !value.receivedAt || value.receivedAt !== movement.occurredAt || !value.submittedBy || !value.decidedBy || value.submittedBy === value.decidedBy || value.updatedBy !== value.decidedBy
     || !previous || previous.state !== "submitted" || previous.tenantId !== value.tenantId || previous.orderId !== value.orderId
@@ -34,7 +36,7 @@ export async function assertPickupHandoverMovementIn(context: ReverseCargoContex
       || !value.destinationPositionIds.includes(movement.to[index].positionId) || line.batchId !== movement.to[index].batchId || line.lineId !== movement.to[index].lineId
       || line.unit !== movement.to[index].unit || compare(decimal(line.quantity), decimal(movement.to[index].quantity)) !== 0))
     planConflict("节点交接实收与原逐行数量移动不一致");
-  return value;
+  return { ...value, receiverExecution: value.receiverExecution };
 }
 
 /** 更正申请引用原实收，旧双签字段不随申请、拒绝或撤回覆盖。 */
@@ -77,6 +79,7 @@ export async function assertPickupHandoverReversalMovementIn(context: ReverseCar
     original = await repository.operation(movement.operationId), previous = await repository.version("pickup_handover", value.id, value.revision - 1),
     correction = await assertPickupHandoverCorrectionRequestIn(context, value);
   await assertPickupHandoverConfirmationIn(context, value, [originalMovement]);
+  if (!isReverseHandoverExecution(value.receiverExecution)) planConflict("逆向更正不能引用正向节点交接");
   if (value.state !== "reversed" || correction.decision !== "reversed" || correction.movementId !== movement.id
     || correction.decisionOperationId !== movement.operationId || !correction.decidedBy || correction.decidedBy === correction.requestedBy
     || correction.decidedBy !== value.updatedBy || correction.decidedAt !== movement.occurredAt
@@ -87,5 +90,5 @@ export async function assertPickupHandoverReversalMovementIn(context: ReverseCar
     || original.receipt.records.length !== 1 || !original.receipt.records.some(ref => ref.kind === "pickup_handover" && ref.id === value.id
       && ref.revision === value.revision && ref.state === "reversed"))
     planConflict("节点反向更正缺少原双方申请、异人确认及唯一收据");
-  return value;
+  return { ...value, receiverExecution: value.receiverExecution };
 }

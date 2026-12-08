@@ -64,7 +64,7 @@ export const PickupHandoverCorrection = z.object({ requestedRevision: TransportR
   decidedBy: PlatformId.nullable(), decidedAt: At.nullable(), decisionOperationId: Id.nullable(), decisionEvidence: TransportEvidence.nullable(),
   movementId: Id.nullable() }).strict();
 export const PickupHandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "submitted", "confirmed", "rejected", "withdrawn", "correction_requested", "reversed"]),
-  receiverEnterpriseId: Id, receiverLegalName: title, receiverExecution: ReverseExecutionReference, node: TransportReference,
+  receiverEnterpriseId: Id, receiverLegalName: title, receiverExecution: HandoverExecutionReference, node: TransportReference,
   lines: z.array(PickupHandoverLine).min(1).max(100), occurredAt: At, evidence: TransportEvidence,
   submittedBy: PlatformId.nullable(), submittedAt: At.nullable(), submissionOperationId: Id.nullable(),
   decidedBy: PlatformId.nullable(), decidedAt: At.nullable(), decisionOperationId: Id.nullable(), decisionEvidence: TransportEvidence.nullable(), receivedAt: At.nullable(),
@@ -74,8 +74,10 @@ export type PickupHandover = z.infer<typeof PickupHandoverSchema>;
 export const SavePickupHandover = PickupHandoverSchema.pick({ receiverExecution: true, lines: true, occurredAt: true, evidence: true })
   .extend({ operationId: Id, id: Id.optional(), expectedRevision: expected }).strict();
 export const ConfirmPickupHandover = HandoverAction.extend({ receivedAt: At, lines: z.array(PickupHandoverAcceptedLine).min(1).max(100) }).strict();
+export const PickupHandoverPreparationQuery = z.object({ flowId: Id.optional() }).strict();
 export const PickupHandoverPreparation = z.object({ orderId: Id, node: TransportReference, receiverEnterpriseId: Id, receiverLegalName: title,
-  receiverExecution: ReverseExecutionReference,
+  receiverExecution: HandoverExecutionReference,
+  flows: z.array(z.object({ id: Id, title }).strict()).optional(),
   positions: z.array(z.object({ id: Id, revision: TransportRevision, lineId: Id, title, unit: CargoLine.shape.unit, quantity: TransportQuantity, available: TransportQuantity }).strict()) }).strict();
 export const HandoverRecordKind = z.enum(["handover", "pickup_handover", "quality", "station", "stay", "task"]);
 export const HandoverRecordSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("handover"), value: HandoverSchema }).strict(), z.object({ kind: z.literal("quality"), value: QualitySchema }).strict(),

@@ -68,6 +68,10 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
     if (record?.kind === "commission" && record.value.reverseExecution && record.value.state === "accepted" && can("handovers:manage")) actions.push({
       id: "pickup-handover", kind: "navigate", label: "准备接回节点交出", permissions: permit("handovers:manage"), disabled: unavailable,
       to: destination("handovers-prepare", { enterpriseId, kind: "pickup_handover", sourceId: record.value.id }) });
+    if (record?.kind === "commission" && record.value.projectScope && !record.value.reverseExecution && record.value.state === "accepted"
+      && record.value.supplierEnterpriseId && record.value.supplierEnterpriseId !== enterpriseId && can("handovers:manage")) actions.push({
+      id: "project-pickup-handover", kind: "navigate", label: "准备项目节点交出", permissions: permit("handovers:manage"), disabled: unavailable || editor.busy || editor.dirty,
+      to: destination("handovers-prepare", { enterpriseId, kind: "pickup_handover", sourceId: record.value.id }) });
     if (record?.kind === "plan" && ["draft", "confirmed"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑计划" : "准备后继计划", permissions: permit("plans:manage"),
       to: destination("transport-plans-edit", { enterpriseId, orderId: record.value.orderId, recordId, mode: record.value.state === "draft" ? "edit" : "successor" }) });
     if (record?.kind === "commission" && ["draft", "rejected", "change_requested", "cancelled"].includes(record.value.state)) actions.push({ id: "edit", kind: "navigate", label: record.value.state === "draft" ? "编辑委托" : "准备后继委托", permissions: permit("plans:manage"),

@@ -7,7 +7,7 @@ import { planConflict } from "../transport-plans/rules";
 import type { WaybillPermission } from "./contracts";
 import type { WaybillsStore } from "./ports";
 import type { ProjectPlansDependencies } from "../transport-plans/project-ports";
-import { reverseCommissionCustodyIn, type CommissionCustodyRepository } from "./commission-custody-facts";
+import { projectPickupCommissionCustodyIn, reverseCommissionCustodyIn, type CommissionCustodyRepository } from "./commission-custody-facts";
 
 export function createWaybillExecutionFacts(resolve: (context: PlansContext) => (Pick<WaybillsStore, "waybills"> & { handovers?: CommissionCustodyRepository }) | undefined): NonNullable<PlansDependencies["executionFacts"]> {
   return {
@@ -44,6 +44,7 @@ export function createWaybillExecutionFacts(resolve: (context: PlansContext) => 
         : await context.store.transportPlans.records(commission.orderId, "reservation");
       const capacities = (await Promise.all(bills.map(value => repository.capacities({ waybillId: value.id })))).flat();
       const custody = commission.reverseExecution ? await reverseCommissionCustodyIn(context, commission, store?.handovers, cargo)
+        : commission.projectScope ? await projectPickupCommissionCustodyIn(context, commission, store?.handovers)
         : { status: "known" as const, hasExecution: false, hasReservations: false };
       if (custody.status !== "known") return { ...basis, ...custody };
       return { ...basis, status: "known", hasExecution: bills.some(value => value.occurrences.length > 0) || custody.hasExecution,

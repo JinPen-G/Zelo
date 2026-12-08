@@ -167,6 +167,7 @@ export class MultimodalWaybillsService {
           const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit), flow = scope.project!.flow;
           if (!line || value.contractId !== order.id || value.custodianEnterpriseId !== enterpriseId || value.location.kind !== "node"
             || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version || value.receivingFlowId && value.receivingFlowId !== flow.id
+            || value.receivingCommissionId && value.receivingCommissionId !== scope.commission?.id
             || (flow.sources.length ? !flow.sources.some(source => source.flowId === value.sourceFlowId) : value.sourceFlowId !== null)) return [];
           const free = positionAvailability(value, reservations, holds).free;
           return compare(free, exact(0n)) > 0 ? [{ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
