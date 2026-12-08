@@ -8,6 +8,7 @@ import type { MultimodalCommunicationService } from "../communications/service";
 import type { CarrierManagementContext } from "./carriers/ports";
 import type { CarrierSourceNative } from "./carrier-sources/ports";
 import { createCarrierSupportCreationLookup } from "./carrier-logistics/support-creation-lookup";
+import { withCarrierExchangeClosure } from "./carrier-logistics/intake";
 
 function originalContext(context: CommunicationContext | CarrierManagementContext<CarrierSourceNative>, host: CarrierManagementHost) {
   const store = context.store as MultimodalRepository, access = context.access as MultimodalAccess;
@@ -26,7 +27,7 @@ export function createCarrierCommunicationSources(
   delegatedBusinessClosure?: NonNullable<CommunicationSources["closure"]>,
   communication?: () => Pick<MultimodalCommunicationService, "assertSupport" | "sources">
 ): CommunicationSources {
-  if (!management) return sources;
+  if (!management) return withCarrierExchangeClosure(sources);
   if (!host) throw new MultimodalError("state_conflict", "承运客服缺少原Native宿主");
   return management.composeCommunicationSources({ sources, delegatedBusinessClosure,
     supportCreationIn: communication ? async (context, supportId) => {

@@ -7,7 +7,7 @@ import { carrierWebhookResultOpenApiSchema } from "../integrations/carrier-webho
 import { CarrierWebhookHistoryPage, CarrierWebhookOperatorHistoryRead } from "../integrations/carrier-logistics/webhook-read-contracts";
 import { CarrierWebhookServiceHistoryRequest, CarrierWebhookServiceReadRequest,
   CarrierWebhookServiceReadResult } from "../integrations/carrier-webhook-result-http";
-import { CarrierWebhookOriginalBody, CarrierWebhookHistoryBody } from "./carrier-webhook-reads-http";
+import { CarrierWebhookOriginalBody, CarrierWebhookHistoryBody, CarrierWebhookSupportBody } from "./carrier-webhook-reads-http";
 
 function requestSchema(schema: z.ZodObject<z.ZodRawShape>): Record<string, unknown> {
   const selected = schema.shape.fields;
@@ -31,7 +31,7 @@ function historyPageSchema(): Record<string, unknown> {
   return result;
 }
 export function carrierWebhookReadOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {
-  if (schema === CarrierWebhookOriginalBody || schema === CarrierWebhookHistoryBody || schema === CarrierWebhookServiceHistoryRequest) {
+  if (schema === CarrierWebhookOriginalBody || schema === CarrierWebhookHistoryBody || schema === CarrierWebhookServiceHistoryRequest || schema === CarrierWebhookSupportBody) {
     if (!(schema instanceof z.ZodObject)) throw new Error("multimodal_webhook_read_request_schema_changed");
     return requestSchema(schema);
   }

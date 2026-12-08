@@ -40,9 +40,9 @@ export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.47";
+export const MULTIMODAL_DATA_VERSION = "0.1.48";
 /** 完整048结构保存核准成本依据与独立原收据，支持原成本零额替代；旧结构不得准入。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.47", maxExclusive: "0.1.48" } as const;
+export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.48", maxExclusive: "0.1.49" } as const;
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,

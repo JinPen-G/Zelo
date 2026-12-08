@@ -1,4 +1,4 @@
-/** 普通Webhook原号与固定窗口查询；完整请求及原会话键变化即隐藏旧结果，不发送或办理业务。 */
+/** 原号和固定窗口查询；人工受理沿原MM20写入，查询本身不发送或改变业务。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ZodError } from "zod";
@@ -12,6 +12,9 @@ import { CarrierWebhookResultView } from "./webhook-result";
 import { CarrierWebhookHistoryView } from "./webhook-history-view";
 import { carrierWebhookPresentation } from "./webhook-presentation";
 import { carrierWebhookHistoryPresentation } from "./webhook-history-presentation";
+import { CommunicationReceipt, CommunicationReceiptLookup } from "../../../../src/communications/contracts";
+import { useMultimodalOriginalOperation } from "../../../transport-resources/operation";
+import { CommunicationFeedback, destination, permit } from "../../../communications/shared";
 
 type Kind = "original" | "history";
 type Selection = { kind: "original"; request: CarrierWebhookManagementRequest }
@@ -37,6 +40,15 @@ export function CarrierWebhookPage() {
 
 function Page({ enterpriseId, connectionId }: { enterpriseId: string; connectionId: string }) {
   const { request, queryKey } = useCoreRequest(), client = useQueryClient(), [form] = Form.useForm<Inputs>();
+  const supportOperation = useMultimodalOriginalOperation<CommunicationReceipt>({ module: `carrier-webhook-support:${connectionId}`,
+    receipt(input) {
+      const value = CommunicationReceipt.parse(input);
+      if (value.communications.kind !== "support" || value.communications.action !== "create" || value.communications.revision !== 1)
+        throw new Error("返回的收据不是本次工单创建结果");
+      return value;
+    }, lookup: input => CommunicationReceiptLookup.parse(input),
+    identity: value => ({ id: value.communications.id, tenantId: value.tenantId, enterpriseId: value.enterpriseId })
+  }, undefined, enterpriseId);
   const watched: Inputs | undefined = Form.useWatch([], { form, preserve: true });
   const [kind, setKind] = useState<Kind>("original"), [applied, setApplied] = useState<Selection>();
   const [requested, setRequested] = useState<{ key: string; dataKey: string }>(), [busy, setBusy] = useState(false);
@@ -119,9 +131,23 @@ function Page({ enterpriseId, connectionId }: { enterpriseId: string; connection
     && JSON.stringify(query.data) === requested.dataKey && !waiting && !query.error && !query.isPlaceholderData;
   // 独立卸载结果区，避免共享过渡在刷新、失败或范围变化时短暂保留旧事实。
   const resultKey = `${scopeKey}:${visible ? "ready" : "hidden"}`;
+  const acceptSupport = async () => {
+    const selected = currentSelection();
+    if (!visible || !selected || selected.kind !== "original" || JSON.stringify(keyFor(selected)) !== requested?.key)
+      throw new Error("请先按当前范围核对原投递结果");
+    const { enterpriseId: _enterprise, connectionId: _connection, ...data } = selected.request;
+    return supportOperation.execute(`/enterprises/${encodeURIComponent(enterpriseId)}/carrier-webhooks/${encodeURIComponent(connectionId)}/support`, data);
+  };
   return <CorePage title="标准Webhook核对" summary="传输、接收方处理与平台委托分别核对；未知结果只读取原引用。" actions={[
-    { id: "read", kind: "command", label: kind === "original" ? "查询原结果" : "查询原窗口", emphasis: "primary", disabled: waiting, execute: submit }
+    { id: "read", kind: "command", label: kind === "original" ? "查询原结果" : "查询原窗口", emphasis: "primary", disabled: waiting, execute: submit },
+    ...(supportOperation.unknown ? [{ id: "support-original", kind: "command" as const, label: "核对原工单", disabled: supportOperation.busy,
+      execute: supportOperation.reconcile }] : supportOperation.receipt ? [{ id: "support-detail", kind: "navigate" as const, label: "查看工单",
+      to: destination("support-detail", { recordId: supportOperation.receipt.communications.id }) }] : [
+      { id: "support-create", kind: "command" as const, label: "转客服核对", permissions: permit("support:create"),
+        disabled: !supportOperation.ready || supportOperation.busy || !visible || applied?.kind !== "original", execute: acceptSupport }
+    ])
   ]}>
+    <CommunicationFeedback operation={supportOperation} />
     <Tabs activeKey={kind} items={[{ key: "original", label: "原号核对" }, { key: "history", label: "历史窗口" }]} onChange={value => {
       if (value !== "original" && value !== "history") return;
       clear(); mode.current = value; setKind(value);

@@ -30,6 +30,14 @@
 
 [中心读取装配](../../subdomains/carrier-webhook-reads-services.ts) 的 `sourceReceiptIn`／`commissionResponseIn` 参加原 MM20 人工事务，沿同一仓储、Native、当前主体和真实连接租约复权，不另开事务或提供 HTTP 出口。它们只提供来源事实；工单仍须正式保存的原材料、接收端业务决定、修复因果及受托财务事实，才能判断是否可关闭。传输接受或接收端通用成功不代表委托已接受。
 
+### 标准 Webhook 人工差异受理
+
+原号查询页的“转客服核对”调用[独立受理入口](../../subdomains/carrier-webhook-reads-http.ts)。[根受理服务](../../subdomains/carrier-webhook-support-services.ts) 持有原人工写事务，把获权签发与历史委托交 [webhook-support-intake.ts](webhook-support-intake.ts)，复用最终同一 MM20 的来源、工单创建、事件、审计与原收据。受理要求当前承运读取、客服读取和创建权限，并保留原受托客服业务关系；查询本身不会创建工单。
+
+[不可变材料仓储](webhook-support-materials.ts) 仅在原创建收据保存后绑定四投递引用、合同／委托、原签发号与修订。正式[049迁移](../../../migrations/049-carrier-webhook-support-materials.sql) 以原操作索引和工单首版为外键，创建号和工单均唯一；没有更新或历史回填入口，材料写入失败由原事务回滚。相同创建号与材料恢复原结果，旧普通工单不补挂。未知提交沿原 `/operations/:operationId` 只读恢复，不自动重发；撤销写权后仍须按原收据读权核定。
+
+该材料仅证明受理来源，不证明外部业务完成。待核保护继续交原 MM20 关闭来源；真实接收端决定、修复因果及受托财务齐备前仍不能关闭。迁移登记不代表真实SQL或页面已验收。
+
 [records.ts](records.ts) 逐项核对不可变原版本，保留五个领域 family。销售合同只观察本合同，受托方须有已签发的真实委托、供应商企业关系、对应计划与段。项目执行继续核真实合同和计划流，计划货量按本合同投影，受托方数量来自自己的委托／运单。[tracking.ts](tracking.ts) 复用原装拆箱与货物保管纯规则，当前已核的卸回、交接和拆箱终点继续约束历史位置释放。
 
 ### 承运原结果对象

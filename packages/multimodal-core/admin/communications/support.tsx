@@ -7,6 +7,7 @@ import { Button, DataTableStatus, DataTableText, DatePicker, FormSection, ListSe
 import { supportReplyDraftAction } from "./drafts";
 import { EnterprisePage } from "../../src/contracts";
 import { CreateSupportCase, SupportAction, SupportCase, SupportDetail, SupportPage } from "../../src/communications/contracts";
+import { CARRIER_WEBHOOK_SUPPORT_PENDING } from "../../src/integrations/carrier-logistics/webhook-support-contracts";
 import { actionLabels, at, CommunicationFeedback, destination, options, permit, supportCategories, supportStates, useCommunicationNavigation, useCommunicationOperation } from "./shared";
 const state = (value: SupportCase["state"]) => <DataTableStatus tone={value === "closed" || value === "resolved" ? "success" : value === "open" ? "warning" : "neutral"}>{supportStates[value]}</DataTableStatus>;
 export function SupportListPage() {
@@ -110,7 +111,8 @@ export function SupportDetailPage() {
       {value.state === "resolved" && query.data?.closure.status !== "ready" && <Alert type="warning" title="关闭前待核实"
         description={query.data?.closure.reasons.map(reason => ({ resolution_required: "待登记处理结论", assignment_pending: "待确认接手", follow_up_pending: "待回访接通",
           business_dispute: "关联账单仍有争议", refund_pending: "关联退款未完成", business_unavailable: "关联业务当前结果尚不可核实" })[reason]).join("；")} />}
-      <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description, wide: true },
+      <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description === CARRIER_WEBHOOK_SUPPORT_PENDING
+        ? "原承运接口投递待核对，办理依据已关联原工单，请继续补证及处理。" : value.description, wide: true },
         { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
         { key: "owner", label: "责任人", value: value.assignedUserId ?? "责任范围受理" }, { key: "result", label: "处理结果", value: value.resolution ?? "尚未登记", wide: true }]} /></ListSection>
       {query.data?.governance && <ListSection title="治理处理材料"><RecordFacts items={[
