@@ -10,8 +10,8 @@ import { availableCommands, commandPayload, CommandFields } from "./actions";
 import { blankMeasurement } from "./fields";
 import { HandoverFacts } from "./facts";
 import { destination, HandoverFeedback, permit, recordPath, recordTitle, states, useHandoverNavigation, useHandoverOperation } from "./shared";
-import { useWeighingAttachmentActivity } from "./weighing/fields";
 import { projectQualityAction } from "./project-quality";
+import { useWeighingAttachmentActivity } from "./weighing/fields";
 type Values = Record<string, unknown>;
 export function HandoverDetailPage() {
   const { params } = useHandoverNavigation(), { queryKey } = useCoreRequest();
@@ -35,7 +35,8 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
     actions.push({ id: "refresh", kind: "command", label: "刷新当前资料", disabled: editor.dirty || attachments.dirty || attachments.busy || editor.busy || operation.busy, execute: async () => { await query.refetch({ throwOnError: true }); form.resetFields(); setAction(undefined); editor.markClean(); } });
-    if (record && record.value.operatorEnterpriseId === enterpriseId && (record.value.state === "draft" || record.kind === "station" && record.value.state === "suspended")) actions.push({ id: "edit", kind: "navigate", label: "修改草稿", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: id }), disabled });
+    if (record && !(record.kind === "handover" && record.value.directTarget) && record.value.operatorEnterpriseId === enterpriseId
+      && (record.value.state === "draft" || record.kind === "station" && record.value.state === "suspended")) actions.push({ id: "edit", kind: "navigate", label: "修改草稿", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: id }), disabled });
     if (command) actions.push({ id: "apply", kind: "command", label: command.label, emphasis: "primary", permissions: permit(command.route.permission), disabled: disabled || attachments.busy, pending: editor.busy,
       confirmation: `确认${command.label}？请核对实际数量、时间、原版本和凭证。`, confirmTone: command.dangerous ? "danger" : undefined,
       execute: async () => editor.submit(await form.validateFields()) });
@@ -45,8 +46,21 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   }
   if (!disabled && record?.kind === "station" && record.value.state === "active" && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "stay", kind: "navigate", label: "准备存储预留", permissions: permit("handovers:manage"), to: destination("handovers-prepare", { enterpriseId, kind: "stay", sourceId: id }) });
   if (!disabled && record?.kind === "stay" && ["reserved", "received"].includes(record.value.state) && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "task", kind: "navigate", label: "准备场站作业", permissions: permit("handovers:manage"), to: destination("handovers-prepare", { enterpriseId, kind: "task", sourceId: id }) });
-  if (record?.kind === "handover" && record.value.receiverEnterpriseId === enterpriseId) actions.push({ id: "receiving-stay", kind: "navigate", label: "原接收存储", disabled: editor.busy || operation.busy,
+  if (record?.kind === "handover" && record.value.stationStayId && record.value.receiverEnterpriseId === enterpriseId) actions.push({ id: "receiving-stay", kind: "navigate", label: "原接收存储", disabled: editor.busy || operation.busy,
     to: destination("handovers-detail", { enterpriseId, kind: "stay", recordId: record.value.stationStayId }) });
+  if (record?.kind === "handover" && record.value.directTarget) {
+    const value = record.value, directTarget = record.value.directTarget, navigationDisabled = disabled || editor.dirty || attachments.dirty || attachments.busy;
+    if (value.state === "draft" && value.operatorEnterpriseId === enterpriseId) actions.push({ id: "direct-source-edit", kind: "navigate", label: "修改过驳交出",
+      permissions: permit("handovers:manage"), disabled: navigationDisabled,
+      to: destination("direct-transfer-source-edit", { enterpriseId, recordId: value.waybillId, handoverId: value.id }) });
+    if (value.receiverEnterpriseId === enterpriseId && value.state === "submitted" && value.submittedBy !== session.data?.subjectId)
+      actions.push({ id: "direct-load", kind: "navigate", label: "核对过驳并实装", disabled: navigationDisabled,
+        permissions: [...permit("handovers:confirm"), ...permit("waybills:read"), ...permit("waybills:manage"), ...permit("waybills:execute")],
+        to: destination("direct-transfer-load", { enterpriseId, recordId: directTarget.waybillId }) });
+    if (value.receiverEnterpriseId === enterpriseId && value.state === "confirmed" && value.directResult)
+      actions.push({ id: "direct-loaded", kind: "navigate", label: "查看已实装下段运单", disabled: editor.dirty || editor.busy || operation.busy,
+        permissions: permit("waybills:read"), to: destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: directTarget.waybillId }) });
+  }
   if (record?.kind === "stay" && record.value.handoverId) actions.push({ id: "received-handover", kind: "navigate", label: "原实收与差异", disabled: editor.busy || operation.busy,
     to: destination("handovers-detail", { enterpriseId, kind: "handover", recordId: record.value.handoverId }) });
   if (record?.kind === "task") actions.push({ id: "task-stay", kind: "navigate", label: "原存储关系", disabled: editor.busy || operation.busy,

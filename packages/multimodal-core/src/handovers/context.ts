@@ -173,6 +173,25 @@ export class HandoversWorkflow {
         && (transfer.sourceEnterpriseId !== value.operatorEnterpriseId || transfer.receiverEnterpriseId !== record.value.receiverEnterpriseId)) handoverDenied("原项目交接双方执行依据不符");
       if (transfer && reverse || JSON.stringify(task.waybill.reverseExecution) !== JSON.stringify(reverse?.source) || reverse
         && (reverse.sourceEnterpriseId !== value.operatorEnterpriseId || reverse.receiverEnterpriseId !== record.value.receiverEnterpriseId)) handoverDenied("原逆向交接双方执行依据不符");
+      const direct = record.value.directTarget;
+      const directResult = record.value.directResult;
+      if ((record.value.stationStayId === null) !== Boolean(direct) || Boolean(directResult) !== Boolean(direct && record.value.state === "confirmed"))
+        handoverDenied("原交接的存储或直接过驳依据不完整");
+      if (direct) {
+        const target = await context.store.waybills.version("waybill", direct.waybillId, direct.revision);
+        if (!transfer || reverse || record.value.receiverPartyId || !target || target.tenantId !== task.waybill.tenantId
+          || target.state !== "draft" || target.id === task.waybill.id || target.id !== direct.waybillId || target.revision !== direct.revision
+          || target.orderId !== transfer.receiver.orderId || target.operatorEnterpriseId !== record.value.receiverEnterpriseId
+          || target.sender.node?.id !== record.value.node.id || target.sender.node?.version !== record.value.node.version
+          || JSON.stringify(target.projectExecution) !== JSON.stringify(transfer.receiver)) handoverDenied("原直接过驳缺少下段运单的准确受权版本");
+        if (directResult) {
+          const loaded = await context.store.waybills.version("waybill", direct.waybillId, directResult.waybillRevision);
+          if (!loaded || loaded.tenantId !== task.waybill.tenantId || loaded.state !== "loaded" || loaded.orderId !== target!.orderId
+            || directResult.waybillRevision !== direct.revision + 1 || loaded.directLoad?.operationId !== directResult.operationId
+            || !loaded.directLoad.handovers.some(value => value.id === record.value.id && value.revision === record.value.revision))
+            handoverDenied("原过驳确认不可脱离本次已实装运单版本");
+        }
+      }
       await this.receiver(context, record.value.orderId, record.value.node, record.value.receiverEnterpriseId, record.value.receiverCommissionId, false, reverse?.receiver ?? transfer?.receiver);
     }
     if (record.kind === "stay" || record.kind === "task") {
@@ -212,12 +231,13 @@ export class HandoversWorkflow {
       const receipt = await work(context); await store.handovers.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
     });
   }
-  async event(context: HandoversContext, receipt: HandoversReceipt, type: HandoverEvent["type"], record: HandoverRecord, evidence: string) {
+  async event(context: HandoversContext, receipt: Pick<HandoversReceipt, "tenantId" | "enterpriseId" | "operationId">, type: HandoverEvent["type"], record: HandoverRecord, evidence: string) {
     if (!this.dependencies.events) planConflict("原交接消息参加者尚未接通，本次动作未提交");
     const saved = await this.get(context, record.kind, record.value.id);
     if (saved.revision !== record.value.revision || saved.state !== record.value.state) planConflict("交接事件须沿本次已存准确版本");
     await this.dependencies.events!.appendIn(context, { tenantId: receipt.tenantId, enterpriseId: record.value.enterpriseId, actorEnterpriseId: receipt.enterpriseId,
       operatorEnterpriseId: record.value.operatorEnterpriseId, receiverEnterpriseId: record.kind === "handover" || record.kind === "pickup_handover" ? record.value.receiverEnterpriseId : null,
-      orderId: record.value.orderId, operationId: receipt.operationId, type, record: receipt.records[0], evidence, occurredAt: saved.updatedAt });
+      orderId: record.value.orderId, operationId: receipt.operationId, type,
+      record: { kind: record.kind, id: saved.id, revision: saved.revision, state: saved.state }, evidence, occurredAt: saved.updatedAt });
   }
 }

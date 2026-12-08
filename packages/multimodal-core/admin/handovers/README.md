@@ -11,6 +11,9 @@
 | `handovers-detail` | `/handovers/enterprises/:enterpriseId/:kind/:recordId` | 当前企业、五类原对象 `kind`、原对象 `recordId` |
 | `handovers-edit` | `/handovers/enterprises/:enterpriseId/edit/:kind/:recordId` | 原草稿标识，或 `recordId="new"` 准备新草稿 |
 | `handovers-prepare` | `/handovers/enterprises/:enterpriseId/prepare/:kind/:sourceId` | 沿下表原对象准备，来源必须重新读取 |
+| `direct-transfer-source` | `/handovers/enterprises/:enterpriseId/direct-source/:recordId` | 原本企业已到达运单，读取受权下段草稿与可交量 |
+| `direct-transfer-source-edit` | `/handovers/enterprises/:enterpriseId/direct-source/:recordId/:handoverId` | 原运单及尚未提交的过驳交出草稿 |
+| `direct-transfer-load` | `/handovers/enterprises/:enterpriseId/direct-load/:recordId` | 本企业下段草稿，读取全部已提交过驳并确认实装 |
 
 `kind` 只接受 `handover / quality / station / stay / task`。公共 `resolveCorePageLocation` 要求参数集合与登记路径完全一致，不接受额外 query 型参数。`handovers-prepare` 固定映射：`handover` 的 `sourceId` 是本企业已到达运单；`stay` 是本企业启用场站；`task` 是本企业已预留或已实收存储任务；`quality` 是本企业已记录、尚未通过且具原隔离的检验。`station` 没有来源准备入口。地址只定位原对象，不能携带授权、实际数量或货物当前版本；新复检回填同份原隔离数量，但不拿前次货物版本、标准或样本充当本次事实。
 
@@ -20,6 +23,7 @@
 
 - [index.tsx](index.tsx)复用公共 `CorePage/CoreList`，从原企业目录进入五类当前对象；只传原列表支持的 `orderId / waybillId / stationId / state / offset / limit`，不自造搜索、排序或历史接口。
 - [editor.tsx](editor.tsx)及[字段](fields.tsx)复用公共 Form、日期／版本／成员选择器与 `useCoreForm` 保存五类草稿。保存与提交、双签、检验登记、启用、预留、排程分开。原数量字符串和证据原样参与严格 schema；无数量、容量、差异或质量计算。
+- [直接过驳](direct-transfer.tsx)由上段实际交出方保存并在原详情提交，下段接收企业的另一办理人核全部来源、实际计量、原趟次和资源容量，一次确认实装。各行双磅原件复用原附件组件；原结果未知锁定输入，只读原操作收据。成功后导航原趟次继续发运，已实装交接不再次准备下段运单或走场站入库。
 - [双磅字段](weighing/fields.tsx)在已保存交接草稿登记原发，在接收详情选择复磅原件；[预览](weighing/preview.tsx)只读原服务，[结果](weighing/facts.tsx)显示原合同容差、净重差与途耗。附件dirty/busy合入父表单，办理中不移除货物行；新文件场景未接时明确不可用，不借用其他附件场景。
 - [detail.tsx](detail.tsx)消费[动作](actions.tsx)及[原事实](facts.tsx)。交出提交／撤回、接收确认／拒绝、更正申请／撤回／对方确认／拒绝，按原服务状态分别办理；未入驻方真实签署仅在回显 `receiverPartyId` 非空时出现。平台双方仍按原实际提交人／申请人排除同人确认。
 - 质检显示原样本、标准、结论、隔离引用和复检链。场站显示经营窗口、各存储维度及各工序小时能力；存储区分预留与实测占用。作业提供排程、指派人接单、开始、暂停、恢复、进度、完成、取消，展示实际时序和超时标记。进度提交本次增量，累计量只读原服务；此前实绩已全部记录时可提交空增量完成，由服务核定。

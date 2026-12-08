@@ -597,6 +597,7 @@ export class MultimodalService {
     this.transportEventSubmissions = transportEvents.transportEventSubmissions;
     this.handovers = new MultimodalHandoversService(execution, {
       waybills: this.waybills.workflow, projects: this.transportPlans.projects, reverseTransport: this.transportPlans,
+      directLoad: this.waybills.lifecycle,
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) }
     }, clock);

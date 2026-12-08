@@ -104,6 +104,7 @@ export class HandoverStations {
     });
   }
   async receiveIn(context: HandoversContext, handover: Handover, accepted: Handover["accepted"], receivedAt: string, positionIds: string[]) {
+    if (!handover.stationStayId || handover.directTarget) return planConflict("场站实收须沿原存储预留");
     const previous = await this.stay(context, handover.stationStayId, handover.receiverEnterpriseId), station = await this.station(context, previous.stationId, previous.operatorEnterpriseId);
     if (previous.state !== "reserved" || previous.waybillId !== handover.waybillId || previous.receiverCommissionId !== handover.receiverCommissionId
       || previous.node.id !== handover.node.id || previous.node.version !== handover.node.version || previous.orderId !== handover.orderId
@@ -133,6 +134,7 @@ export class HandoverStations {
     await context.store.handovers.save({ kind: "stay", value }, previous.revision); return value;
   }
   async reverseIn(context: HandoversContext, handover: Handover) {
+    if (!handover.stationStayId || handover.directTarget) return planConflict("场站更正须沿原存储预留");
     const previous = await this.stay(context, handover.stationStayId, handover.receiverEnterpriseId);
     if (previous.handoverId !== handover.id || !["received", "released"].includes(previous.state)) planConflict("原实收存储占用不符");
     const tasks = await context.store.handovers.stationRecords(previous.stationId, "task");

@@ -17,6 +17,10 @@ export class ProjectCargoExecutionTransactions {
   readIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference) {
     return projectExecutionObservationIn(this.workflow, context, enterpriseId, reference);
   }
+  /** 准备读取使用当前可执行门槛。实际分派或装载须通过取锁后的 scopeIn 再核。 */
+  inspectIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, stage: "reserve" | "load") {
+    return projectExecutionScopeIn(this.workflow, context, enterpriseId, reference, stage);
+  }
   async scopeIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, stage: ProjectExecutionStage) {
     if (stage !== "read") await context.store.orders.lockProject(reference.projectId);
     return projectExecutionScopeIn(this.workflow, context, enterpriseId, reference, stage);

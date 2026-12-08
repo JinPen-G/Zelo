@@ -4,11 +4,13 @@ import type { ExecutionRequest } from "../service";
 import type { WaybillsAccess, WaybillsStore } from "../waybills/ports";
 import type { Handover, HandoverPermission, HandoverRecord, HandoverRecordKind, HandoverRecordOf, HandoversQuery, HandoversReceipt } from "./contracts";
 import type { WaybillsWorkflow } from "../waybills/context";
+import type { WaybillLifecycle } from "../waybills/lifecycle";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
 import type { HandoverWeighingDocuments } from "./weighing/ports";
+import type { ContainersRepository } from "./containers/ports";
 export type HandoversAccess = WaybillsAccess & { handoverPermissions: readonly HandoverPermission[] };
-export type HandoversStore = WaybillsStore & { handovers: HandoversRepository };
+export type HandoversStore = WaybillsStore & { handovers: HandoversRepository; containers?: Pick<ContainersRepository, "bindings"> };
 export interface HandoversContext { store: HandoversStore; access: HandoversAccess; principal: CorePrincipal }
 export interface HandoversExecution {
   run<Result>(request: Omit<ExecutionRequest, "permission"> & { permission: HandoverPermission }, work: (store: HandoversStore, access: HandoversAccess) => Promise<Result>): Promise<Result>;
@@ -33,6 +35,7 @@ export interface HandoverEvent { tenantId: string; enterpriseId: string; actorEn
 export interface HandoversDependencies {
   weighingDocuments?: HandoverWeighingDocuments;
   waybills?: Pick<WaybillsWorkflow, "basis">;
+  directLoad?: Pick<WaybillLifecycle, "inspectDirectLoadTargetIn" | "loadDirectIn">;
   projects?: Pick<MultimodalProjectPlansService, "execution" | "handovers" | "workflow">;
   reverseTransport?: Pick<MultimodalTransportPlansService, "reverseExecution">;
   events?: { appendIn(context: HandoversContext, event: HandoverEvent): Promise<void> };

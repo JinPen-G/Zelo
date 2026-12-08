@@ -92,7 +92,12 @@ export class WaybillsWorkflow {
       waybillDenied("原身份与运单依据观察范围不符");
     return this.resolveBasis(context, waybill, "read");
   }
-  private async resolveBasis(context: WaybillsContext, waybill: WaybillBasis, stage: ProjectExecutionStage): Promise<WaybillExecutionScope> {
+  inspectAssignmentBasisIn(context: WaybillsContext, waybill: WaybillBasis, stage: "reserve" | "load") {
+    this.context(context.principal, context);
+    if (waybill.reverseExecution) planConflict("正向直接过驳不能使用逆向运单");
+    return this.resolveBasis(context, waybill, stage, "inspect");
+  }
+  private async resolveBasis(context: WaybillsContext, waybill: WaybillBasis, stage: ProjectExecutionStage, mode: "lock" | "inspect" = "lock"): Promise<WaybillExecutionScope> {
     if (waybill.tenantId !== context.access.tenantId) waybillDenied("运单执行依据不属于当前租户");
     if (waybill.reverseExecution) {
       const reference = waybill.reverseExecution;
@@ -108,8 +113,10 @@ export class WaybillsWorkflow {
       if (reference.orderId !== waybill.orderId || reference.planId !== waybill.planId || reference.flowId !== waybill.flowId
         || (reference.basis.kind === "commission" ? reference.basis.id !== waybill.commissionId || reference.basis.version !== waybill.commissionVersion : waybill.commissionId !== null || waybill.commissionVersion !== null))
         planConflict("项目运单与准确原执行引用不一致");
-      const scope = stage === "read" ? await this.projects().execution.readIn(context, waybill.operatorEnterpriseId, reference)
-        : await this.projects().execution.scopeIn(context, waybill.operatorEnterpriseId, reference, stage);
+      const execution = this.projects().execution;
+      const scope = stage === "read" ? await execution.readIn(context, waybill.operatorEnterpriseId, reference)
+        : mode === "inspect" && (stage === "reserve" || stage === "load") ? await execution.inspectIn(context, waybill.operatorEnterpriseId, reference, stage)
+          : await execution.scopeIn(context, waybill.operatorEnterpriseId, reference, stage);
       if (scope.order.enterpriseId !== waybill.enterpriseId || scope.segment.id !== waybill.segmentId || scope.segment.mode !== waybill.mode)
         planConflict("项目运单销售方、段或运输方式与原执行依据不符");
       return { order: scope.order, commission: scope.commission, segment: scope.segment, plan: scope.plan, project: scope, reverse: null };
@@ -125,6 +132,13 @@ export class WaybillsWorkflow {
   }
   async gates(context: WaybillsContext, waybill: WaybillBasis, dispatch: boolean) {
     const task = await this.basis(context, waybill, dispatch ? "depart" : "load");
+    return this.effectiveGatesIn(context, waybill, task, dispatch);
+  }
+  async inspectLoadGatesIn(context: WaybillsContext, waybill: WaybillBasis) {
+    const task = await this.inspectAssignmentBasisIn(context, waybill, "load");
+    return this.effectiveGatesIn(context, waybill, task, false);
+  }
+  private async effectiveGatesIn(context: WaybillsContext, waybill: WaybillBasis, task: WaybillExecutionScope, dispatch: boolean) {
     // 已确认退运履约采用双方原逆向安排；原正向预付门槛和取消余量不代替这份依据。
     if (task.reverse) return task;
     const payment = this.dependencies.payments ? await this.dependencies.payments.observeIn(context, task.order) : null;
@@ -157,20 +171,46 @@ export class WaybillsWorkflow {
       const actor = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
       if (actor !== receipt.enterpriseId) waybillDenied("原收据的承运关系不符");
     }
+    const reference = receipt.records[0];
+    if (receipt.action === "load_waybill" && reference.kind === "waybill") {
+      const current = await this.get(context, "waybill", reference.id);
+      if (current.directLoad) {
+        const loaded = await context.store.waybills.version("waybill", reference.id, reference.revision), transfer = loaded?.directLoad;
+        const handovers = context.store.handovers;
+        if (!loaded || !transfer || !handovers || loaded.tenantId !== receipt.tenantId || loaded.operatorEnterpriseId !== receipt.enterpriseId
+          || loaded.state !== "loaded" || reference.state !== loaded.state || transfer.operationId !== receipt.operationId || !loaded.tripId
+          || new Set(transfer.handovers.map(row => row.id)).size !== transfer.handovers.length) return waybillDenied("原直接装载收据缺少准确运单或交接关系");
+        const trip = await context.store.waybills.version("trip", loaded.tripId, transfer.tripRevision);
+        if (!trip || trip.tenantId !== receipt.tenantId || trip.enterpriseId !== receipt.enterpriseId || trip.state !== "scheduled")
+          return waybillDenied("原直接装载收据缺少准确趟次依据");
+        for (const row of transfer.handovers) {
+          const handover = await handovers.version("handover", row.id, row.revision);
+          if (!handover || handover.tenantId !== receipt.tenantId || handover.state !== "confirmed" || handover.receiverEnterpriseId !== receipt.enterpriseId
+            || handover.directTarget?.waybillId !== loaded.id || handover.directTarget.revision + 1 !== loaded.revision
+            || handover.directResult?.operationId !== receipt.operationId || handover.directResult.waybillRevision !== loaded.revision
+            || JSON.stringify(handover.projectTransfer?.receiver) !== JSON.stringify(loaded.projectExecution)) return waybillDenied("原直接装载缺少双边交接确认版本");
+        }
+      }
+    }
     await assertRailwayReceiptIn(context, receipt);
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: WaybillPermission, action: WaybillReceipt["action"], target: string | null,
     input: Input, startsNewBusiness: boolean, work: (context: WaybillsContext) => Promise<WaybillReceipt>) {
+    return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, (store, access) =>
+      this.changeIn(this.context(principal, { store, access }), enterpriseId, permission, action, target, input, startsNewBusiness, work));
+  }
+  /** 外层原业务可在同一已授权原事务内参加装载；同样使用原指纹、收据和审计。 */
+  async changeIn<Input extends { operationId: string }>(context: WaybillsContext, enterpriseId: string, permission: WaybillPermission, action: WaybillReceipt["action"], target: string | null,
+    input: Input, startsNewBusiness: boolean, work: (context: WaybillsContext) => Promise<WaybillReceipt>) {
+    const { principal, store, access } = context;
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
-    return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
-      const context = this.context(principal, { store, access }); await this.enterprise(context, enterpriseId, permission, true, startsNewBusiness);
-      const previous = await store.waybills.operation(input.operationId);
-      if (previous.status !== "absent") {
-        if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用");
-        await this.assertReceipt(context, previous.receipt, permission); const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return receipt;
-      }
-      const receipt = await work(context); await store.waybills.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
-    });
+    await this.enterprise(context, enterpriseId, permission, true, startsNewBusiness);
+    const previous = await store.waybills.operation(input.operationId);
+    if (previous.status !== "absent") {
+      if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用");
+      await this.assertReceipt(context, previous.receipt, permission); const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return receipt;
+    }
+    const receipt = await work(context); await store.waybills.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
   }
   async event(context: WaybillsContext, operationId: string, waybill: Waybill, type: WaybillsEvent["type"], evidence: string) {
     if (!this.dependencies.events) planConflict("原运输事件参加者尚未接入，本次动作未提交");

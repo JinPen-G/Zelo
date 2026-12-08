@@ -20,10 +20,10 @@ export function availableCommands(record: HandoverRecord, enterpriseId: string, 
     if (own && value.state === "draft") add("submit", "提交交出并冻结", handovers.handoversSubmit);
     if (own && value.state === "submitted") add("withdraw", "撤回待确认交接", handovers.handoversWithdraw, { dangerous: true });
     if (receiver && secondActor && value.state === "submitted") {
-      add("confirm", "确认本次实收", handovers.handoversConfirm, { signature: external, receiptTime: true });
+      if (!value.directTarget) add("confirm", "确认本次实收", handovers.handoversConfirm, { signature: external, receiptTime: true });
       add("reject", "拒绝本次交接", handovers.handoversReject, { signature: external, dangerous: true });
     }
-    if (own && value.state === "confirmed") add("request-reversal", "申请反向更正", handovers.handoversRequestReversal, { dangerous: true });
+    if (own && value.state === "confirmed" && !value.directTarget) add("request-reversal", "申请反向更正", handovers.handoversRequestReversal, { dangerous: true });
     if (own && value.state === "correction_requested") add("withdraw-reversal", "撤回更正申请", handovers.handoversWithdrawReversal, { dangerous: true });
     if (receiver && secondActor && value.state === "correction_requested") {
       add("reverse", "确认反向更正", handovers.handoversReverse, { signature: external, dangerous: true });

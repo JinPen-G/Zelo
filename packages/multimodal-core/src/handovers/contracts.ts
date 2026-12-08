@@ -23,8 +23,12 @@ export const HandoverAcceptedLine = z.object({ positionId: Id, acceptedQuantity:
   measurement: CargoMeasurement, evidence: TransportEvidence, receiptFileId: WeighingReceiptFileId.optional() }).strict();
 export type HandoverAcceptedLine = z.infer<typeof HandoverAcceptedLine>;
 export const ExternalHandoverSignature = z.object({ signedBy: title, signedAt: At, evidence: TransportEvidence }).strict();
+export const DirectHandoverTarget = z.object({ waybillId: Id, revision: TransportRevision }).strict();
+export type DirectHandoverTarget = z.infer<typeof DirectHandoverTarget>;
+export const DirectHandoverResult = z.object({ operationId: Id, waybillRevision: TransportRevision }).strict();
 export const HandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "submitted", "confirmed", "rejected", "withdrawn", "correction_requested", "reversed"]),
-  waybillId: Id, waybillRevision: TransportRevision, node: TransportReference, stationStayId: Id,
+  waybillId: Id, waybillRevision: TransportRevision, node: TransportReference, stationStayId: Id.nullable(), directTarget: DirectHandoverTarget.optional(),
+  directResult: DirectHandoverResult.optional(),
   receiverEnterpriseId: Id, receiverCommissionId: Id.nullable(), receiverPartyId: Id.nullable(), receiverLegalName: title,
   projectTransfer: ProjectTransferSnapshot.optional(), reverseTransfer: ReverseTransferSnapshot.optional(),
   lines: z.array(HandoverLine).min(1).max(100), occurredAt: At, evidence: TransportEvidence,
@@ -42,6 +46,8 @@ export const SaveHandover = z.object({ operationId: Id, id: Id.optional(), expec
   receiverExecution: HandoverExecutionReference.optional(),
   lines: z.array(HandoverLine.omit({ originWeighing: true }).extend({ originWeighing: WeighingTicketInput.optional() }).strict()).min(1).max(100),
   occurredAt: At, evidence: TransportEvidence, photos: z.array(TransportEvidence).max(30) }).strict();
+export const SaveDirectHandoverSource = SaveHandover.omit({ stationStayId: true, receiverExecution: true }).extend({ directTarget: DirectHandoverTarget }).strict();
+export type SaveDirectHandoverSource = z.infer<typeof SaveDirectHandoverSource>;
 export const HandoverAction = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const ConfirmHandover = HandoverAction.extend({ lines: z.array(HandoverAcceptedLine).min(1).max(100),
   receivedAt: At, externalSignature: ExternalHandoverSignature.nullable() }).strict();

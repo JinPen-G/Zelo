@@ -4,12 +4,16 @@ import { add, compare, decimal, exact, multiply } from "../billing/decimal";
 import { CargoExecutionTransactions } from "../transport-plans/execution";
 import { expectPlanRevision } from "../transport-plans/context";
 import { assertCargoAgainst, assertCargoLines, planConflict, positive, sumQuantity, validateMeasurement } from "../transport-plans/rules";
-import { AssignWaybill, LoadWaybill, SaveWaybill, TripOccurrence, WaybillAction, WaybillSchema, type ExecutionOccurrence, type Waybill, type WaybillRecord } from "./contracts";
+import { AssignWaybill, LoadWaybill, SaveWaybill, TripOccurrence, WaybillAction, WaybillSchema, type DirectLoadTargetQuery,
+  type ExecutionOccurrence, type Trip, type Waybill, type WaybillRecord } from "./contracts";
 import type { WaybillsContext } from "./ports";
 import { WaybillsWorkflow } from "./context";
 import { WaybillResources } from "./resources";
 import { assertRailwayCancellation, assertRailwayTransportIn, railwayRestorationIn } from "./rail-requests/gates";
 import { allocateRailwayGoodsIn, restoreRailwayGoodsIn } from "./rail-requests/cargo";
+import type { ConfirmProjectDirectTransfer } from "../handovers/direct-transfer-contracts";
+
+interface DirectLoadSources { handovers: { id: string; revision: number }[]; positionIds: string[]; publish(): Promise<void> }
 
 export class WaybillLifecycle {
   readonly cargo: CargoExecutionTransactions;
@@ -69,17 +73,39 @@ export class WaybillLifecycle {
       return workflow.result(context, enterpriseId, command.operationId, "save_waybill", [{ kind: "waybill", value }]);
     });
   }
+  private async assignmentScope(context: WaybillsContext, enterpriseId: string, bill: Waybill, trip: Trip, mode: "lock" | "read" = "lock") {
+    if (bill.state !== "draft" || trip.enterpriseId !== enterpriseId || trip.state !== "scheduled") planConflict("须选择未分派运单及本企业已预留资源的趟次");
+    if (bill.operatorEnterpriseId !== enterpriseId) planConflict("只有原受托承运企业可办理该运单");
+    const scope = mode === "read" ? await this.workflow.inspectLoadGatesIn(context, bill) : await this.workflow.gates(context, bill, false), { commission, segment } = scope;
+    if (trip.assignment.mode !== bill.mode || trip.from.id !== segment.from.id || trip.from.version !== segment.from.version
+      || trip.to.id !== segment.to.id || trip.to.version !== segment.to.version
+      || Date.parse(trip.departureAt) < Date.parse(segment.departureFrom) || Date.parse(trip.departureAt) > Date.parse(segment.departureUntil)
+      || Date.parse(trip.arrivalAt) > Date.parse(segment.arrivalUntil)) planConflict("趟次方式、区间或时限不符合原执行依据");
+    if (commission?.arrangement === "delegated" && commission.supplierEnterpriseId === null && trip.actualCarrierPartyId !== commission.supplier?.id)
+      planConflict("外部委托必须沿原直接受托方的真实执行资源安排");
+    return scope;
+  }
+
+  /** 交接域用原运单范围和容量规则准备直接装载；容量和业务权限在实际办理时仍须重核。 */
+  async inspectDirectLoadTargetIn(context: WaybillsContext, enterpriseId: string, command: DirectLoadTargetQuery) {
+    const { workflow } = this;
+    await workflow.enterprise(context, enterpriseId, "waybills:read");
+    const waybill = await workflow.get(context, "waybill", command.waybillId), trip = await workflow.get(context, "trip", command.tripId);
+    expectPlanRevision(waybill, command.expectedRevision); expectPlanRevision(trip, command.expectedTripRevision);
+    const scope = await this.assignmentScope(context, enterpriseId, waybill, trip, "read");
+    if (waybill.railwayService !== "bulk_request" && command.railwayAllocationOperationId) planConflict("铁路分批批复只能用于原大宗请车运单");
+    await assertRailwayTransportIn(workflow, context, waybill, trip, "assign", command.capacities, command.bookingId, command.railwayAllocationOperationId, "read");
+    await this.quantities(context, waybill);
+    await this.resources.inspectCargoCapacityIn(context, waybill, trip, command.capacities, command.bookingId, command.railwayAllocationOperationId);
+    return { waybill, trip, scope };
+  }
+
   assign(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const command = AssignWaybill.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "waybills:manage", "assign_waybill", id, command, true, async context => {
       const previous = await workflow.get(context, "waybill", id), trip = await workflow.get(context, "trip", command.tripId);
       expectPlanRevision(previous, command.expectedRevision); expectPlanRevision(trip, command.expectedTripRevision);
-      if (previous.state !== "draft" || trip.enterpriseId !== enterpriseId || trip.state !== "scheduled") planConflict("须选择未分派运单及本企业已预留资源的趟次");
-      const scope = await this.scope(context, enterpriseId, previous), { commission, segment } = scope;
-      if (trip.assignment.mode !== previous.mode || trip.from.id !== segment.from.id || trip.from.version !== segment.from.version || trip.to.id !== segment.to.id || trip.to.version !== segment.to.version
-        || Date.parse(trip.departureAt) < Date.parse(segment.departureFrom) || Date.parse(trip.departureAt) > Date.parse(segment.departureUntil)
-        || Date.parse(trip.arrivalAt) > Date.parse(segment.arrivalUntil)) planConflict("趟次方式、区间或时限不符合原执行依据");
-      if (commission?.arrangement === "delegated" && commission.supplierEnterpriseId === null && trip.actualCarrierPartyId !== commission.supplier?.id) planConflict("外部委托必须沿原直接受托方的真实执行资源安排");
+      const scope = await this.assignmentScope(context, enterpriseId, previous, trip);
       if (previous.railwayService !== "bulk_request" && command.railwayAllocationOperationId) planConflict("铁路分批批复只能用于原大宗请车运单");
       const railway = await assertRailwayTransportIn(workflow, context, previous, trip, "assign", command.capacities, command.bookingId, command.railwayAllocationOperationId);
       await this.quantities(context, previous);
@@ -104,24 +130,71 @@ export class WaybillLifecycle {
     if (Date.parse(occurrence.occurredAt) > Date.parse(now) || previous && Date.parse(occurrence.occurredAt) < Date.parse(previous.occurredAt)) planConflict("实际运输事件不能在未来或早于原执行事实，迟到更正须沿原异常流程");
     return { ...occurrence, action, recordedAt: now };
   }
+  private async inspectLoadingIn(context: WaybillsContext, previous: Waybill, trip: Trip, command: Pick<ConfirmProjectDirectTransfer, "occurrence" | "measurements">) {
+    const { workflow } = this;
+    if (trip.state !== "scheduled") planConflict("原趟次已经发运或不可装载");
+    if (Date.parse(command.occurrence.occurredAt) < Date.parse(trip.loadFrom) || Date.parse(command.occurrence.occurredAt) > Date.parse(trip.departureAt)) planConflict("实际装载不在原趟次安排内，须先办理真实调整");
+    await this.resources.checkTripIn(context, trip, true, true);
+    if (new Set(command.measurements.map(value => value.lineId)).size !== command.measurements.length || command.measurements.length !== previous.cargo.length) planConflict("装载须逐行提供唯一真实计量");
+    for (const line of previous.cargo) {
+      const measured = command.measurements.find(value => value.lineId === line.lineId)?.measurement;
+      if (!measured) planConflict("缺少货物装载计量"); validateMeasurement(measured!, command.occurrence.occurredAt, workflow.clock());
+      if (line.weightTonnes === null || measured!.net === null || compare(multiply(decimal(measured!.net), exact(measured!.weightUnit === "tonne" ? 1000n : 1n)), multiply(decimal(line.weightTonnes), exact(1000n))) !== 0
+        || line.volumeM3 !== null && (measured!.volumeM3 === null || compare(decimal(measured!.volumeM3), decimal(line.volumeM3)) !== 0)) planConflict("实测装载量与原容量预留不一致，须先重新分配，不能悄悄超装");
+    }
+    return this.occurrence(previous, "load", command.occurrence);
+  }
+
+  /** 交接域在外层原事务核双方实收；本域仅以本次真实保管、原容量和唯一装载收据落账。 */
+  async loadDirectIn(context: WaybillsContext, enterpriseId: string, command: ConfirmProjectDirectTransfer, transferIn: (previous: Waybill) => Promise<DirectLoadSources>) {
+    const { workflow } = this, query = command.target;
+    await workflow.enterprise(context, enterpriseId, "waybills:manage", true, true);
+    return workflow.changeIn(context, enterpriseId, "waybills:execute", "load_waybill", query.waybillId, command, true, async context => {
+      const previous = await workflow.get(context, "waybill", query.waybillId), trip = await workflow.get(context, "trip", query.tripId);
+      expectPlanRevision(previous, query.expectedRevision); expectPlanRevision(trip, query.expectedTripRevision);
+      const scope = await this.assignmentScope(context, enterpriseId, previous, trip);
+      if (!scope.project || scope.reverse || !scope.project.flow.sources.length || previous.directLoad
+        || previous.cargo.some(line => line.containerIds.length || line.containerType !== null || line.unit === "container"))
+        return planConflict("直接装载须沿原项目下段散货运单及真实前序");
+      if (previous.railwayService === "bulk_request" || query.railwayAllocationOperationId)
+        return planConflict("铁路大宗须沿原请车货物预留、转配和实装依据办理");
+      await this.quantities(context, previous);
+      const occurrence = await this.inspectLoadingIn(context, previous, trip, command);
+      const reserved = await this.resources.reserveCargoIn(context, previous, trip, query.capacities, command.evidence, command.operationId, query.bookingId);
+      const sources = await transferIn(previous), positions = (await context.store.transportPlans.projects.records(scope.project.project.id, "position"))
+        .filter(row => row.location.kind === "waybill" && row.location.waybillId === previous.id && row.location.phase === "loaded" && row.quantity !== "0");
+      const selected = new Set(sources.positionIds);
+      if (!sources.handovers.length || !selected.size || selected.size !== sources.positionIds.length || selected.size !== positions.length
+        || positions.some(row => !selected.has(row.id) || row.tenantId !== previous.tenantId || row.contractId !== previous.orderId || row.sourceFlowId !== previous.flowId
+          || row.custodianEnterpriseId !== enterpriseId || !previous.cargo.some(line => line.lineId === row.lineId && line.unit === row.unit))
+        || previous.cargo.some(line => compare(sumQuantity(positions.filter(row => line.lineId === row.lineId && line.unit === row.unit), row => row.quantity), decimal(line.quantity)) !== 0))
+        planConflict("双方实际移入的保管量须在下段运单逐行完整对平");
+      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: previous.id }, "occupied", command.evidence);
+      capacities.push(...await this.resources.setCapacityStateIn(context, { tripId: trip.id, physicalOnly: true }, "occupied", command.evidence));
+      const now = workflow.clock().toISOString();
+      const value = WaybillSchema.parse({ ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "loaded", tripId: trip.id,
+        assignedAt: now, acceptedBy: context.access.userId, acceptedAt: now, loadedAt: occurrence.occurredAt, custodyPositionIds: sources.positionIds,
+        directLoad: { operationId: command.operationId, tripRevision: trip.revision, handovers: sources.handovers },
+        loadingMeasurements: command.measurements, occurrences: [...previous.occurrences, occurrence], evidence: command.evidence });
+      await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
+      // 趟次关联新增了已实装运单，和并行发运争同一趟次修订，后提交一方重新读取。
+      const attached = { ...trip, ...workflow.stamp(context, enterpriseId, trip) };
+      await context.store.waybills.save({ kind: "trip", value: attached }, trip.revision);
+      await this.resources.bookingEventsIn(context, reserved, command.operationId, "booking_allocated", command.evidence);
+      await sources.publish();
+      await workflow.event(context, command.operationId, value, "waybill_loaded", command.evidence);
+      return workflow.result(context, enterpriseId, command.operationId, "load_waybill", [{ kind: "waybill", value }, { kind: "trip", value: attached }, ...reserved, ...capacities]);
+    });
+  }
+
   load(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const command = LoadWaybill.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "waybills:execute", "load_waybill", id, command, false, async context => {
       const previous = await workflow.get(context, "waybill", id); expectPlanRevision(previous, command.expectedRevision);
       if (previous.state !== "planned" || !previous.tripId) planConflict("运单须先分派货物和资源才能装载");
       const scope = await this.scope(context, enterpriseId, previous), trip = await workflow.get(context, "trip", previous.tripId);
-      if (trip.state !== "scheduled") planConflict("原趟次已经发运或不可装载");
-      if (Date.parse(command.occurrence.occurredAt) < Date.parse(trip.loadFrom) || Date.parse(command.occurrence.occurredAt) > Date.parse(trip.departureAt)) planConflict("实际装载不在原趟次安排内，须先办理真实调整");
-      await this.resources.checkTripIn(context, trip, true, true);
+      const occurrence = await this.inspectLoadingIn(context, previous, trip, command);
       await assertRailwayTransportIn(workflow, context, previous, trip, "load");
-      if (new Set(command.measurements.map(value => value.lineId)).size !== command.measurements.length || command.measurements.length !== previous.cargo.length) planConflict("装载须逐行提供唯一真实计量");
-      for (const line of previous.cargo) {
-        const measured = command.measurements.find(value => value.lineId === line.lineId)?.measurement;
-        if (!measured) planConflict("缺少货物装载计量"); validateMeasurement(measured!, command.occurrence.occurredAt, workflow.clock());
-        if (line.weightTonnes === null || measured!.net === null || compare(multiply(decimal(measured!.net), exact(measured!.weightUnit === "tonne" ? 1000n : 1n)), multiply(decimal(line.weightTonnes), exact(1000n))) !== 0
-          || line.volumeM3 !== null && (measured!.volumeM3 === null || compare(decimal(measured!.volumeM3), decimal(line.volumeM3)) !== 0)) planConflict("实测装载量与原容量预留不一致，须先重新分配，不能悄悄超装");
-      }
-      const occurrence = this.occurrence(previous, "load", command.occurrence);
       if (!workflow.dependencies.handovers) planConflict("原场站交接和作业参加者尚未接通，不能确认装载");
       await workflow.dependencies.handovers.assertLoadIn(context, previous, command.occurrence.occurredAt);
       if (!workflow.dependencies.containers) planConflict("原箱货参加者尚未接入，不能核实本次实装货物");
@@ -144,6 +217,7 @@ export class WaybillLifecycle {
     return workflow.change(principal, enterpriseId, "waybills:execute", "unload_waybill", id, command, false, async context => {
       const previous = await workflow.get(context, "waybill", id); expectPlanRevision(previous, command.expectedRevision);
       if (previous.operatorEnterpriseId !== enterpriseId || previous.state !== "loaded" || !previous.tripId) planConflict("只可将本企业未发运已装货物真实卸回原节点");
+      if (previous.directLoad) planConflict("原直接过驳未发生入库，不能按普通场站卸回；须沿实际货物处置办理");
       const scope = await workflow.basis(context, previous, "release"), trip = await workflow.get(context, "trip", previous.tripId);
       if (trip.state !== "scheduled") planConflict("已发运货物须按原异常处置，不能直接卸回起点");
       const occurrence = this.occurrence(previous, "unload", command.occurrence);

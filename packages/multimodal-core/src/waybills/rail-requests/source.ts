@@ -93,9 +93,10 @@ export async function railwayBookingOriginalIn(workflow: WaybillsWorkflow, conte
       booking.enterpriseId, "create_rail_request", null, command)) planConflict("请车来源缺少原企业办理的唯一操作收据");
   return request!;
 }
-export async function railwayBookingScopeIn(workflow: WaybillsWorkflow, context: WaybillsContext, booking: Booking, stage: ProjectExecutionStage): Promise<WaybillExecutionScope> {
+export async function railwayBookingScopeIn(workflow: WaybillsWorkflow, context: WaybillsContext, booking: Booking, stage: ProjectExecutionStage, mode: "lock" | "read" = "lock"): Promise<WaybillExecutionScope> {
   const request = await railwayBookingOriginalIn(workflow, context, booking), basis = railwayBookingBasis(booking);
-  const scope = stage === "read" ? await workflow.readBasisIn(context, basis) : await workflow.basis(context, basis, stage);
+  const scope = stage === "read" ? await workflow.readBasisIn(context, basis)
+    : mode === "read" && stage === "reserve" ? await workflow.inspectAssignmentBasisIn(context, basis, stage) : await workflow.basis(context, basis, stage);
   const flow = scope.plan.flows.find(value => value.id === request.source.flowId), limits = scope.commission?.cargo ?? flow?.cargo;
   if (scope.order.id !== request.source.orderId || scope.order.enterpriseId !== request.source.enterpriseId || scope.order.customerUserId !== booking.requesterUserId
     || scope.plan.id !== request.source.planId || scope.plan.version !== request.source.planVersion || scope.segment.id !== request.source.segmentId

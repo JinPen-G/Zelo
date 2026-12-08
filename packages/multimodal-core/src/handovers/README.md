@@ -45,6 +45,12 @@
 
 项目实收后的装车作业沿[原存储装车位置](./station-tasks.ts)读取仍在同一节点的拆合后位置，要求每个位置的全部来源都属于本次实收。作业保存、排程和完成仍核同一下段运单和实际领用预留，存储释放沿原货物移动核对实物离站。普通作业选择由原查询消费同一位置规则。
 
+[直接过驳服务](./direct-transfer.ts)按实际到达的上段运单、接收企业的下段草稿和趟次，核同节点版本、共同计划来源、原保管可用量及承载能力。只读准备不占量。交出方保存原交接草稿、提交并冻结；接收企业的另一办理人逐行确认后，在同一原事务将上段保管直接移到下段已装载运单，核实际计量和容量实占，不创建节点实存、存储预留、入库或仓储费用。多个来源合到一张下段运单时，各自保留原交接与双方依据。
+
+实装只保存一份原 `load_waybill` 收据，各交接通过 `directResult` 关联准确下段运单版本和原操作号；同号回读核原交接、运单及趟次历史，消息、容量、位置、交接及原收据任一失败整笔回滚。未确认的交出仍可撤回或拒绝并释放冻结。当前直接实装只接散货完整相符量，破损／短少须先沿原交接与隔离处置；整箱及铁路大宗不借此绕过原箱货或请车预留。已实装过驳不按不存在的场站实收更正或普通卸回。
+
+[纯HTTP声明](./direct-transfer-http-contracts.ts)、[薄handlers](./direct-transfer-http.ts)、[Nest与资产贡献](./direct-transfer-module.ts)提供原上段选择、下段待收、只读预览、交出草稿和实装五口。[纯服务工厂](./direct-transfer-services.ts)复用已建立的交接实例，根装配不加载 Nest。中心注入 `HandoversDependencies.directLoad = waybills.lifecycle`，在原子域目录挂载贡献并登记[前进迁移提案](./direct-transfer-schema.sql)；新增索引列与仓储必须同组接入，提案不由本模块执行。普通后台从[运单详情](../../admin/waybills/detail.tsx)进入[过驳办理](../../admin/handovers/direct-transfer.tsx)，已实装结果回到原趟次继续发运、到达和签收。
+
 [正式029](../../migrations/029-project-handovers.sql)只向原交接索引追加project_id/receiver_order_id及同租户FK，不建新交接或操作账；已在原016与项目结构后登记，未执行。`projectRecords(projectId,kind)`仅为同事务的handover/stay/task事实读取，原分页仍先核当前企业关系。历史版本不拿当前执行引用替换。
 
 唯一开放的箱货改动是[containers/loading.ts](containers/loading.ts)。由于冻结的ContainersWorkflow以空依赖创建其原HandoversWorkflow，中心在构造原服务后已显式注入`containers.workflow.authority.dependencies.waybills = waybills.workflow`、`containers.workflow.authority.dependencies.projects = transportPlans.projects`；这是原权威参加者注入，不新增运行器。该路径核准确项目预留，只有原箱号/箱型为空且项目所有合同没有packed绑定的散货可以通过。有在箱货物或箱计量保持明确未接，不改其他箱货冻结文件。

@@ -75,13 +75,12 @@ export class WaybillResources {
     }
     return records;
   }
-  async reserveCargoIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], evidence: string, operationId: string, bookingId: string | null,
-    railwayAllocationOperationId?: string) {
-    await context.store.waybills.lockResources(tripTargets(trip).map(value => value.id));
+  private async cargoCapacityIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], bookingId: string | null,
+    railwayAllocationOperationId: string | undefined, mode: "lock" | "read") {
     const resources = await this.checkTripIn(context, trip, true), existing = await context.store.waybills.capacities({ targetIds: tripTargets(trip).map(value => value.id) });
-    const task = await this.workflow.basis(context, waybill, "reserve"), payload = task.order.payload;
+    const task = mode === "read" ? await this.workflow.inspectAssignmentBasisIn(context, waybill, "reserve") : await this.workflow.basis(context, waybill, "reserve"), payload = task.order.payload;
     const booking = bookingId ? await this.workflow.get(context, "booking", bookingId) : null;
-    const railway = booking?.railwayRequest ? await assertRailwayTransportIn(this.workflow, context, waybill, trip, "assign", uses, booking.id, railwayAllocationOperationId) : undefined;
+    const railway = booking?.railwayRequest ? await assertRailwayTransportIn(this.workflow, context, waybill, trip, "assign", uses, booking.id, railwayAllocationOperationId, mode) : undefined;
     const booked = booking ? existing.filter(value => value.bookingId === booking.id && value.state !== "released" && (!railway
       || value.waybillId === null && value.tripId === null && value.state === "reserved" && value.railwayAllocationOperationId === railway.allocation.operationId && value.unit !== "wagon")) : [];
     if (booking && !railway) {
@@ -90,7 +89,7 @@ export class WaybillResources {
         || !booking.offer || booking.acceptedOfferVersion !== booking.offer.version || !schedule || schedule.id !== booking.offer.schedule.reference.id
         || schedule.version !== booking.offer.schedule.reference.version || !booked.length || booked.length !== booking.capacityReservationIds.length
         || booked.some(value => !booking.capacityReservationIds.includes(value.id) || value.tripId || value.waybillId || value.state !== "reserved")) planConflict("须使用本客户、本承运企业和本班准确版本尚未转配的已确认预订");
-      await new BookingContracts(this.workflow).assertAllocationIn(context, booking, waybill, task.order);
+      await new BookingContracts(this.workflow).assertAllocationIn(context, booking, waybill, task.order, mode);
       const assigned = uses.filter(value => value.target.id === schedule!.id);
       if (assigned.length !== booked.length || assigned.some(use => !booked.some(value => value.target.id === use.target.id && value.target.version === use.target.version
         && value.unit === use.unit && compare(decimal(value.quantity), decimal(use.quantity)) === 0))) planConflict("转配须完整沿用客户已确认份额，改量须先取得原申请的新确认");
@@ -115,6 +114,19 @@ export class WaybillResources {
       const volume = uses.filter(value => value.target.id === resource.id && value.unit === "m3");
       if (resource.data.limits.maximumVolumeM3 !== null && (!volume.length || volume.some(value => compare(decimal(value.quantity), decimal(resource.data.limits.maximumVolumeM3!)) > 0))) planConflict("资源缺少对应体积分配或装载超出原限制");
     }
+    return { task, booking, booked, railway };
+  }
+
+  /** 准备直接过驳时只核可用性，实际办理仍须取锁后按同一规则重新核定。 */
+  async inspectCargoCapacityIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], bookingId: string | null,
+    railwayAllocationOperationId?: string): Promise<void> {
+    await this.cargoCapacityIn(context, waybill, trip, uses, bookingId, railwayAllocationOperationId, "read");
+  }
+
+  async reserveCargoIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], evidence: string, operationId: string, bookingId: string | null,
+    railwayAllocationOperationId?: string) {
+    await context.store.waybills.lockResources(tripTargets(trip).map(value => value.id));
+    const { task, booking, booked, railway } = await this.cargoCapacityIn(context, waybill, trip, uses, bookingId, railwayAllocationOperationId, "lock");
     const result: WaybillRecord[] = [];
     for (const use of uses) {
       const original = booked.find(value => value.target.id === use.target.id && value.unit === use.unit);

@@ -36,7 +36,9 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
         { title: "差异", render: (_, line) => { const received = record.value.accepted.find(row => row.positionId === line.positionId); return received ? differences[received.difference] : "待确认"; } }
       ]} /></ListSection><Alert type="info" title="保管接续与运输分开" description="双方确认仅转移本次实收量，后续分派、装载和发运按原委托继续办理。" /></>}
     {record.kind === "handover" && <><ListSection title="交出与接收关系"><RecordFacts items={factItems({ "运单": record.value.waybillId, "交出依据运单版本": record.value.waybillRevision,
-      "交接节点": refText(record.value.node), "原存储预留": record.value.stationStayId, "接收企业": record.value.receiverEnterpriseId, "真实接收方": record.value.receiverLegalName,
+      "交接节点": refText(record.value.node), ...(record.value.directTarget ? { "直接过驳下段运单": record.value.directTarget.waybillId,
+        "下段原版本": record.value.directTarget.revision } : { "原存储预留": record.value.stationStayId }),
+      "接收企业": record.value.receiverEnterpriseId, "真实接收方": record.value.receiverLegalName,
       "下一段委托": record.value.receiverCommissionId, "外部接收主体": record.value.receiverPartyId, "实际交出": at(record.value.occurredAt), "提交人": record.value.submittedBy, "提交时间": at(record.value.submittedAt),
       "实际实收": at(record.value.receivedAt), "确认人": record.value.decidedBy, "确认时间": at(record.value.decidedAt), "交出依据": record.value.evidence, "接收依据": record.value.decisionEvidence,
       "原冻结引用": record.value.holdIds.join("、") || "无", "原数量移动": record.value.movementId, "实收位置": record.value.destinationPositionIds.join("、") || "尚未实收", "结果运单版本": record.value.resultWaybillRevision })} /></ListSection>

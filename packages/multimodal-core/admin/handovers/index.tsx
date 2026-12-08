@@ -10,6 +10,7 @@ import { HandoverSchema, PickupHandoverSchema, QualitySchema, HandoversPage, Han
 import { StationSchema, StationStaySchema, StationTaskSchema } from "../../src/handovers/station-contracts";
 import { HandoverDetailPage } from "./detail";
 import { HandoverEditorPage } from "./editor";
+import { DirectTransferLoadPage, DirectTransferSourcePage } from "./direct-transfer";
 import { at, destination, kinds, permit, recordTitle, states, useHandoverNavigation } from "./shared";
 import { executionLabel } from "./project-selection";
 
@@ -80,6 +81,12 @@ export function handoverPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
     { id: "handovers", path: "/handovers", title: "交接与场站", permissions: permit("handovers:read"), component: HandoversHomePage },
     { id: "handovers-enterprise", path: "/handovers/enterprises/:enterpriseId", title: "企业交接与场站", parent: "handovers", permissions: permit("handovers:read"), component: EnterpriseHandoversPage },
+    { id: "direct-transfer-source", path: "/handovers/enterprises/:enterpriseId/direct-source/:recordId", title: "直接过驳交出", parent: "handovers",
+      permissions: [...permit("handovers:read"), ...permit("handovers:manage")], component: DirectTransferSourcePage },
+    { id: "direct-transfer-source-edit", path: "/handovers/enterprises/:enterpriseId/direct-source/:recordId/:handoverId", title: "修改过驳交出", parent: "handovers",
+      permissions: [...permit("handovers:read"), ...permit("handovers:manage")], component: DirectTransferSourcePage },
+    { id: "direct-transfer-load", path: "/handovers/enterprises/:enterpriseId/direct-load/:recordId", title: "直接过驳实收与装载", parent: "handovers",
+      permissions: [...permit("handovers:read"), ...permit("handovers:confirm"), ...permit("waybills:read"), ...permit("waybills:manage"), ...permit("waybills:execute")], component: DirectTransferLoadPage },
     { id: "handovers-detail", path: "/handovers/enterprises/:enterpriseId/:kind/:recordId", title: "交接与场站办理", parent: "handovers", permissions: permit("handovers:read"), component: HandoverDetailPage },
     { id: "handovers-edit", path: "/handovers/enterprises/:enterpriseId/edit/:kind/:recordId", title: "准备交接与场站资料", parent: "handovers", permissions: permit("handovers:read"), component: HandoverEditorPage },
     { id: "handovers-prepare", path: "/handovers/enterprises/:enterpriseId/prepare/:kind/:sourceId", title: "沿原资料准备草稿", parent: "handovers", permissions: permit("handovers:read"), component: HandoverEditorPage }

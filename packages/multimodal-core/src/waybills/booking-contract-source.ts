@@ -123,7 +123,7 @@ export class BookingContracts {
       return planConflict("订舱合同绑定缺少客户原申请操作收据");
     return source;
   }
-  async currentIn(context: WaybillsContext, booking: Booking, schedule: Schedule) {
+  async currentIn(context: WaybillsContext, booking: Booking, schedule: Schedule, mode: "lock" | "read" = "lock") {
     if (booking.railwayRequest) {
       await railwayBookingScopeIn(this.workflow, context, booking, "reserve");
       const source = await this.originalIn(context, booking);
@@ -133,7 +133,7 @@ export class BookingContracts {
     }
     const source = await this.originalIn(context, booking);
     if (!source) return null;
-    await context.store.orders.lockProject(source.projectId);
+    if (mode === "lock") await context.store.orders.lockProject(source.projectId);
     const current = await context.store.orders.get("order", source.orderId);
     if (!current) return planConflict("原订舱合同已不可用");
     const actual = await this.readIn(context, booking.enterpriseId, booking.requesterUserId, { orderId: current.id, orderRevision: current.revision }, schedule);
@@ -142,10 +142,10 @@ export class BookingContracts {
       || !same(actual.cargo, source.cargo)) return planConflict("订舱所据合同范围或有效货物量已变化，须先核原申请处置");
     return source;
   }
-  async assertAllocationIn(context: WaybillsContext, booking: Booking, waybill: Waybill, order: Order) {
+  async assertAllocationIn(context: WaybillsContext, booking: Booking, waybill: Waybill, order: Order, mode: "lock" | "read" = "lock") {
     if (order.projectScope?.mode === "MULTI_DIRECT" && !booking.contractSource) return planConflict("项目干线运单须使用货主明确关联本合同的预订，不能按客户和班期推定来源");
     if (!booking.contractSource) return;
-    const source = await this.currentIn(context, booking, booking.offer!.schedule);
+    const source = await this.currentIn(context, booking, booking.offer!.schedule, mode);
     if (!source || source.orderId !== order.id || waybill.orderId !== source.orderId || !waybill.projectExecution
       || waybill.projectExecution.projectId !== source.projectId || "reverseExecution" in waybill && Boolean(waybill.reverseExecution)
       || waybill.cargo.some(line => !source.cargo.some(original => original.lineId === line.lineId && original.unit === line.unit

@@ -59,11 +59,14 @@ export function ArrivalWeighingFileFields({ index, handover, enterpriseId, disab
   activity(key: string, value: AttachmentActivity): void;
 }) {
   return <Form.Item noStyle shouldUpdate>{({ getFieldValue }) => {
-    const positionId = getFieldValue(["lines", index, "positionId"]) as string | undefined, origin = handover.lines.find(line => line.positionId === positionId)?.originWeighing;
-    if (!positionId || !origin) return null;
-    return <FormSection title="本次到站复磅原件" description={`对照原发凭证 ${origin.measurement.externalReference}，复磅须在本运单实际到达后发生。文件选入不代表接收已确认。`}>
-      <ReceiptFileField handoverId={handover.id} positionId={positionId} enterpriseId={enterpriseId} stage="arrival" disabled={disabled}
-        name={[index, "receiptFileId"]} fullName={["lines", index, "receiptFileId"]} onDirty={onDirty} onActivityChange={value => activity(`arrival:${index}`, value)} />
-    </FormSection>;
+    const positionId = getFieldValue(["lines", index, "positionId"]) as string | undefined, line = handover.lines.find(line => line.positionId === positionId);
+    return line ? <ArrivalWeighingOriginalField handoverId={handover.id} line={line} enterpriseId={enterpriseId} disabled={disabled}
+      name={[index, "receiptFileId"]} fullName={["lines", index, "receiptFileId"]} onDirty={onDirty} onActivityChange={value => activity(`arrival:${index}`, value)} /> : null;
   }}</Form.Item>;
+}
+export function ArrivalWeighingOriginalField({ line, ...props }: Omit<FileProps, "positionId" | "stage"> & { line: Handover["lines"][number] }) {
+  if (!line.originWeighing) return null;
+  return <FormSection title="本次到站复磅原件" description={`对照原发凭证 ${line.originWeighing.measurement.externalReference}，复磅须在本运单实际到达后发生。文件选入不代表接收已确认。`}>
+    <ReceiptFileField {...props} positionId={line.positionId} stage="arrival" />
+  </FormSection>;
 }

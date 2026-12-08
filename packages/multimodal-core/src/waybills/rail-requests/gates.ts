@@ -27,7 +27,7 @@ export async function railwayRestorationIn(workflow: WaybillsWorkflow, context: 
   return booking;
 }
 export async function assertRailwayTransportIn(workflow: WaybillsWorkflow, context: WaybillsContext, bill: Waybill, trip: Trip,
-  stage: "assign" | "load" | "depart", uses?: readonly CapacityUse[], bookingId?: string | null, allocationOperationId?: string) {
+  stage: "assign" | "load" | "depart", uses?: readonly CapacityUse[], bookingId?: string | null, allocationOperationId?: string, mode: "lock" | "read" = "lock") {
   if (bill.mode !== "rail") return undefined;
   if (!bill.railwayService) planConflict("须先明确本铁路运单的班列／大宗业务类型，缺历史字段不能推定请车已完成");
   if (bill.railwayService === "container_train") {
@@ -38,7 +38,7 @@ export async function assertRailwayTransportIn(workflow: WaybillsWorkflow, conte
   if (!id || trip.assignment.mode !== "rail" || bill.cargo.some(line => line.containerIds.length)) planConflict("大宗铁路须引用同一原订舱，不能把请车主记录嵌入单张运单");
   const booking = await workflow.get(context, "booking", id!), request = booking.railwayRequest;
   if (!request || booking.enterpriseId !== bill.operatorEnterpriseId) planConflict("本批铁路运单没有当前受权原请车来源");
-  await railwayBookingScopeIn(workflow, context, booking, stage === "assign" ? "reserve" : stage);
+  await railwayBookingScopeIn(workflow, context, booking, stage === "assign" ? "reserve" : stage, mode);
   const basis = railwayBookingBasis(booking);
   for (const key of basisKeys)
     if (JSON.stringify(basis[key]) !== JSON.stringify(bill[key])) planConflict("实际运单不属于原请车合同、委托或批次流");

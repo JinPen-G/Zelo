@@ -279,7 +279,7 @@ function WaybillDetail() {
   if (operator && record?.kind === "waybill") {
     if (record.value.state === "draft" && can("waybills:manage")) { Object.assign(available, { assign: "分派货物与趟次", cancel: "取消本运单" }); if (!record.value.railwayBookingId) available["delete-draft"] = "删除未使用草稿"; }
     if (record.value.state === "planned") { if (can("waybills:execute")) available.load = "确认实际装载"; if (can("waybills:manage")) available.cancel = bulk ? "取消本单并恢复原份额" : "取消并释放预留"; }
-    if (record.value.state === "loaded" && can("waybills:execute")) available.unload = "未发货物卸回原节点";
+    if (record.value.state === "loaded" && !record.value.directLoad && can("waybills:execute")) available.unload = "未发货物卸回原节点";
   }
   if (operator && record?.kind === "trip") {
     if (record.value.state === "draft" && can("waybills:manage")) available.schedule = "确认资源预留";
@@ -343,6 +343,13 @@ function WaybillDetail() {
     if (operator && record.value.state === "arrived" && record.value.arrivedAt) actions.push({ id: "handover", kind: "navigate", label: "准备本运单交接",
       disabled: sourceNavigationDisabled, permissions: [...permit("handovers:read"), ...permit("handovers:manage")],
       to: destination("handovers-prepare", { enterpriseId, kind: "handover", sourceId: record.value.id }) });
+    if (operator && record.value.projectExecution && record.value.state === "arrived" && record.value.arrivedAt)
+      actions.push({ id: "direct-source", kind: "navigate", label: "准备直接过驳", disabled: sourceNavigationDisabled,
+        permissions: [...permit("handovers:read"), ...permit("handovers:manage")], to: destination("direct-transfer-source", { enterpriseId, recordId }) });
+    if (operator && record.value.projectExecution && record.value.state === "draft" && record.value.railwayService !== "bulk_request")
+      actions.push({ id: "direct-load", kind: "navigate", label: "核对待收过驳", disabled: sourceNavigationDisabled,
+        permissions: [...permit("handovers:read"), ...permit("handovers:confirm"), ...permit("waybills:manage"), ...permit("waybills:execute")],
+        to: destination("direct-transfer-load", { enterpriseId, recordId }) });
     if (!record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
       disabled: unavailable || editor.busy || editor.dirty, permissions: permit("exceptions:read"),
       to: destination("exceptions-delivery-from-waybill", { enterpriseId, orderId: record.value.orderId,

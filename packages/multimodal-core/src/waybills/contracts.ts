@@ -32,6 +32,8 @@ export const SaveTrip = TripSchema.pick({ number: true, assignment: true, from: 
 export const WaybillCargoLine = CargoLine.extend({ title, packaging: title, weightTonnes: TransportQuantity.nullable(), volumeM3: TransportQuantity.nullable(),
   pieces: z.number().int().min(0).max(1000000000).nullable(), containerIds: z.array(Id).max(100), containerType: z.string().trim().max(80).nullable() }).strict();
 export type WaybillCargoLine = z.infer<typeof WaybillCargoLine>;
+const DirectWaybillLoad = z.object({ operationId: Id, tripRevision: TransportRevision,
+  handovers: z.array(z.object({ id: Id, revision: TransportRevision }).strict()).min(1).max(100) }).strict();
 const WaybillFields = z.object({ ...stamp, operatorEnterpriseId: Id, orderId: Id, orderNumber: title, planId: Id, segmentId: Id, flowId: Id,
   number: title, mode: TransportMode, state: z.enum(["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled", "deleted"]),
   tripId: Id.nullable(), cargo: z.array(WaybillCargoLine).min(1).max(100), sender: DemandAddress, receiver: DemandAddress,
@@ -41,7 +43,7 @@ const WaybillFields = z.object({ ...stamp, operatorEnterpriseId: Id, orderId: Id
   loadingMeasurements: z.array(z.object({ lineId: Id, measurement: CargoMeasurement }).strict()).max(100),
   occurrences: z.array(z.object({ action: z.enum(["load", "unload", "depart", "arrive"]), occurredAt: At, recordedAt: At,
     source: z.enum(["direct_record", "external_evidence"]), originalReference: title, evidence: TransportEvidence }).strict()).max(1000),
-  railwayService: RailwayService.optional(), railwayBookingId: Id.optional(),
+  railwayService: RailwayService.optional(), railwayBookingId: Id.optional(), directLoad: DirectWaybillLoad.optional(),
   evidence: TransportEvidence, externalConnection: z.literal("not_connected") }).strict();
 const projectDirect = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[0] }).strict(),
   projectCommission = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[1] }).strict();
@@ -64,6 +66,9 @@ export type CapacityReservation = z.infer<typeof CapacityReservationSchema>;
 export const AssignWaybill = z.object({ operationId: Id, expectedRevision: TransportRevision, tripId: Id, expectedTripRevision: TransportRevision,
   allocations: z.array(z.object({ positionId: Id, expectedRevision: TransportRevision, lineId: Id, quantity: TransportQuantity }).strict()).min(1).max(100),
   capacities: z.array(CapacityUse).min(1).max(700), bookingId: Id.nullable().default(null), railwayAllocationOperationId: Id.optional(), evidence: TransportEvidence }).strict();
+export const DirectLoadTargetQuery = AssignWaybill.pick({ expectedRevision: true, tripId: true, expectedTripRevision: true,
+  capacities: true, bookingId: true, railwayAllocationOperationId: true }).extend({ waybillId: Id }).strict();
+export type DirectLoadTargetQuery = z.infer<typeof DirectLoadTargetQuery>;
 export const WaybillAction = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const LoadWaybill = WaybillAction.extend({ occurrence: ExecutionOccurrence, measurements: z.array(z.object({ lineId: Id, measurement: CargoMeasurement }).strict()).min(1).max(100) }).strict();
 export const TripOccurrence = WaybillAction.extend({ occurrence: ExecutionOccurrence }).strict();

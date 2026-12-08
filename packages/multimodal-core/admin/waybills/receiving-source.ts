@@ -21,6 +21,7 @@ function receivingBasis(record: HandoverRecord, scope: Scope): ReceivingBasis | 
     return;
   }
   if (record.kind !== "handover" && record.kind !== "stay") return;
+  if (record.kind === "handover" && record.value.directTarget) return; // 已直接实装，不从不存在的站内实收再建下段运单。
   const value = record.value, transfer = value.projectTransfer;
   if (value.reverseTransfer || record.kind === "handover" && (record.value.state !== "confirmed" || record.value.receiverEnterpriseId !== scope.enterpriseId || !record.value.destinationPositionIds.length)
     || record.kind === "stay" && (record.value.state !== "received" || record.value.operatorEnterpriseId !== scope.enterpriseId || !record.value.positionIds.length)) return;
