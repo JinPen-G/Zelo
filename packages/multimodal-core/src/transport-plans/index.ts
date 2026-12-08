@@ -21,3 +21,4 @@ export * from "./project-handover-contracts";
 export * from "./project-handover";
 export * from "./reverse-continuation-contracts";
 export * from "./reverse-change-contracts";
+export * from "./reverse-commission-custody-contracts";

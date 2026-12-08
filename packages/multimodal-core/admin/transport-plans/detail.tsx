@@ -7,6 +7,7 @@ import { CancelCommission, ConfirmTransportPlan, EndCargoReservation, IssueCommi
 import { SupplierCommission } from "../../src/transport-plans/projections";
 import { dateField, destination, noteField, options, permit, PlanRecordFacts, PlansFeedback, planStates, textField, usePlanOperation, usePlansNavigation } from "./shared";
 import { ReversePlanDetailPage } from "./reverse";
+import { ReverseCommissionCustodyFacts } from "./reverse-commission-custody";
 
 type Values = Record<string, unknown>;
 export function PlanDetailPage({ supplier = false }: { supplier?: boolean }) {
@@ -69,6 +70,8 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       to: destination(record.value.reverseExecution ? "transport-reverse-commission-edit" : "transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId,
         ...(record.value.reverseExecution ? { reversePlanId: record.value.reverseExecution.planId, flowId: record.value.reverseExecution.flowId } : {}), mode: record.value.state === "draft" ? "edit" : "successor" }) });
     const received = query.data?.supplier ? query.data.commission : undefined;
+    if (received?.reverseExecution && ["accepted", "cancel_pending"].includes(received.state) && can("exceptions:read")) actions.push({
+      id: "reverse-custody", kind: "navigate", label: "本方保管接续", to: destination("exceptions-reverse-custody-choices", { enterpriseId, commissionId: received.id }) });
     if (received?.reverseExecution && received.state === "accepted" && can("handovers:read")) actions.push({
       id: "reverse-receiving", kind: "navigate", label: "原上段接收与存储",
       to: destination("exceptions-reverse-commission-receiving", { enterpriseId, planId: received.planId, flowId: received.reverseExecution.flowId, receiverCommissionId: received.id }) });
@@ -86,6 +89,8 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       <PlansFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {record && <PlanRecordFacts record={record} />}
+        <ReverseCommissionCustodyFacts value={query.data?.supplier ? query.data.commission.reverseCustodyContinuation
+          : record?.kind === "commission" ? record.value.reverseCustodyContinuation : undefined} />
         {query.data?.supplier && <ListSection title="双边委托事实"><RecordFacts items={[{ key: "version", label: "明确版本", value: query.data.commission.version },
           { key: "direction", label: "承运范围", value: query.data.commission.reverseExecution ? "原逆向批次" : "原正向运输" },
           { key: "segment", label: "运输段", value: query.data.commission.segment.title }, { key: "cargo", label: "本方承运量", value: query.data.commission.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },

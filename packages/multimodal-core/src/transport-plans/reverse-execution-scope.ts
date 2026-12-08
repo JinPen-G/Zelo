@@ -11,10 +11,13 @@ import type { ReverseTransportPlans } from "./reverse-plans";
 import { planConflict } from "./rules";
 import { confirmedReversePlanIn, retainedReverseWaybillIn, reversePlanLineageHistoryIn } from "./reverse-plan-basis";
 import { acceptedReverseCommissionIn } from "./reverse-commissions";
+import { assertReverseCommissionCustodyIn } from "./reverse-commission-custody";
+import type { ReverseCommissionCustody } from "./reverse-commission-custody-contracts";
 
 export interface ReverseExecutionScope {
   order: Order; project: TransportProject | null; plan: ReverseTransportPlan; confirmedPlan: ReverseTransportPlan;
   flow: PlanFlow; segment: PlanSegment; commission: Commission | null; executorEnterpriseId: string; reference: ReverseExecutionReference;
+  custodyContinuation?: ReverseCommissionCustody;
 }
 export function reverseExecutionReference(plan: ReverseTransportPlan, flowId: string): ReverseExecutionReference {
   if (plan.state !== "confirmed" || !plan.confirmedOperationId) planConflict("逆向运单须引用原已确认计划及其唯一操作号");
@@ -75,5 +78,6 @@ export async function reverseExecutionScopeIn(plans: ReverseTransportPlans, cont
     await plans.assertRouteIn(context, source, plan);
     if (commission) await plans.workflow.qualifications(context, executorEnterpriseId, [segment.mode]);
   }
-  return { order, project: project ?? null, plan, confirmedPlan: confirmed, flow, segment, commission, executorEnterpriseId, reference };
+  const custodyContinuation = commission ? await assertReverseCommissionCustodyIn(plans.workflow, context, commission, false) : undefined;
+  return { order, project: project ?? null, plan, confirmedPlan: confirmed, flow, segment, commission, executorEnterpriseId, reference, custodyContinuation };
 }

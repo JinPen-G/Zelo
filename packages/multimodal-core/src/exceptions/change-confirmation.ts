@@ -22,6 +22,16 @@ export async function confirmedTransportChangeIn(requests: TransportChangeReques
     || request.requesterEnterpriseId !== null && request.requesterEnterpriseId !== order.enterpriseId
     || request.state !== "agreement_accepted" || !request.agreement || request.agreement.customerDecision?.decision !== "accept")
     planConflict("只有本合同责任企业与货主已确认的准确方案可进入实施");
+  return confirmedTransportChangeFactsIn(requests, context, id);
+}
+/** 仅核已持有原申请的历史事实；公开入口须先核本企业或准确保管参加关系，不返回整单读取权。 */
+export async function confirmedTransportChangeFactsIn(requests: TransportChangeRequests, context: ExceptionsContext, id: string) {
+  const workflow = requests.workflow, request = await workflow.get(context, "change_request", id), order = await workflow.order(context, request.orderId);
+  if (request.tenantId !== order.tenantId || request.enterpriseId !== order.enterpriseId || request.customerUserId !== order.customerUserId
+    || (request.projectId ?? null) !== (order.projectScope?.projectId ?? null) || request.operatorEnterpriseId !== order.enterpriseId
+    || request.requesterEnterpriseId !== null && request.requesterEnterpriseId !== order.enterpriseId
+    || request.state !== "agreement_accepted" || request.agreement?.customerDecision?.decision !== "accept")
+    planConflict("须有本合同责任企业与货主已确认的同一方案");
   const agreement = request.agreement!, acceptedRevision = agreement.sourceRevision + 2,
     currentHistory = await context.store.exceptions.version("change_request", id, request.revision),
     accepted = await context.store.exceptions.version("change_request", id, acceptedRevision),

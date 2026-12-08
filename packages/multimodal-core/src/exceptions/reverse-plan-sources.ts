@@ -16,6 +16,9 @@ import { confirmedTransportChangeBasisIn, confirmedTransportChangeIn } from "./c
 import { TransportChangeAgreementSchema, TransportChangeRequestSchema } from "./change-contracts";
 import { confirmedReversePlanIn } from "../transport-plans/reverse-plan-basis";
 
+import { reverseCustodyDecisionsIn } from "./reverse-custody-facts";
+const custodyReferences = (decisions: Awaited<ReturnType<typeof reverseCustodyDecisionsIn>>) => decisions.filter(value => value.decision === "accept")
+  .map(({ enterpriseId, operationId, requestRevision, preparationHash }) => ({ enterpriseId, operationId, requestRevision, preparationHash }));
 const Basis = ReversePlanSourceSchema.omit({ sourceHash: true });
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
 export class ReverseTransportPlanSources {
@@ -34,15 +37,17 @@ export class ReverseTransportPlanSources {
     if (!current.reversePlan || current.reversePlan.basisHash !== accepted.basisHash) planConflict("已确认逆向后继的原数量或父计划已变化");
     const source = await this.factsIn(context, proposal.sourcePlan.pickupId);
     if (source.orderId !== order.id || source.sourceHash !== proposal.sourcePlan.sourceHash) planConflict("已确认后继不是本次原实际接回来源");
+    const custody = await reverseCustodyDecisionsIn(context, request), acceptedPositions = new Set(custody.filter(value => value.decision === "accept").flatMap(value => value.positionIds));
     const continuation = ReversePlanContinuation.parse({ requestId: request.id, requestRevision: request.revision,
       agreementHash: agreement.previewHash, offeredOperationId: agreement.offeredOperationId, acceptedOperationId: agreement.customerDecision.operationId,
       sourcePlan: proposal.sourcePlan, sourceBasisHash: accepted.basisHash, roots: proposal.roots, pending: proposal.pending,
-      retainedWaybillIds: current.reversePlan.retainedWaybillIds, receiver: proposal.receiver }),
+      retainedWaybillIds: current.reversePlan.retainedWaybillIds, receiver: proposal.receiver,
+      ...(custody.length ? { custodyDecisions: custodyReferences(custody) } : {}) }),
       availability = ReversePlanAvailabilitySchema.parse({ orderRevision: order.revision, projectRevision: current.reversePlan.projectRevision,
         positions: [...current.reversePlan.positions.map(position => ({ positionId: position.id, revision: position.revision, quantity: position.quantity, available: position.available })),
           ...current.reversePlan.pending.map(position => ({ positionId: position.id, revision: position.revision, quantity: position.quantity, available: "0" }))] });
     return { source, availability, continuation, segments: proposal.segments, flows: proposal.flows,
-      requiredReleases: current.reversePlan.requiredReleases, requiredCustodyContinuations: current.reversePlan.requiredCustodyContinuations };
+      requiredReleases: current.reversePlan.requiredReleases, requiredCustodyContinuations: current.reversePlan.requiredCustodyContinuations.filter(id => !acceptedPositions.has(id)) };
   }
   /** 草稿确认核当前完整来源；已确认执行只核原双方不可变决定，不把后来领用量当作原确认失效。 */
   async assertContinuationIn(context: ExceptionsContext, input: ReverseTransportPlan): Promise<void> {
@@ -66,6 +71,10 @@ export class ReverseTransportPlanSources {
       || JSON.stringify(proposal.receiver) !== JSON.stringify(continuation.receiver) || JSON.stringify(impact.retainedWaybillIds) !== JSON.stringify(continuation.retainedWaybillIds)
       || JSON.stringify(proposal.segments) !== JSON.stringify(plan.segments) || JSON.stringify(proposal.flows) !== JSON.stringify(plan.flows))
       planConflict("后继运输缺少原货主和企业已确认的同一版本、路径及实物分配");
+    const custody = await reverseCustodyDecisionsIn(context, request);
+    if (JSON.stringify(continuation.custodyDecisions ?? []) !== JSON.stringify(custodyReferences(custody))
+      || impact.requiredCustodyContinuations.some(id => !custody.some(value => value.decision === "accept" && value.positionIds.includes(id))))
+      planConflict("后继原保管企业尚未逐项明确接受或历史答复不符");
     const acceptedRevision = agreement.sourceRevision + 2, offeredRevision = agreement.sourceRevision + 1,
       accepted = await context.store.exceptions.version("change_request", request.id, acceptedRevision),
       offered = await context.store.exceptions.version("change_request", request.id, offeredRevision),

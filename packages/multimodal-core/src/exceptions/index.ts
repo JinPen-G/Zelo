@@ -34,3 +34,7 @@ export * from "./origin-return-release";
 export * from "./reverse-return-execution";
 export * from "./reverse-return-http";
 export * from "./reverse-plan-preparation-contracts";
+
+export * from "./reverse-custody-contracts";
+export { REVERSE_CUSTODY_HTTP, createReverseCustodyHandlers } from "./reverse-custody-http";
+export { assertReverseCustodyReceiptIn } from "./reverse-custody-facts";

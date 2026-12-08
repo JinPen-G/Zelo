@@ -6,6 +6,7 @@ import type { HandoversContext } from "./ports";
 import { handoverDenied } from "./context";
 import type { HandoversWorkflow } from "./context";
 import { reversePlanAncestryIn } from "../transport-plans/reverse-plan-basis";
+import { reverseStationLoadPositions } from "./reverse-station-continuation";
 
 export async function assertHandoverDepartureIn(context: HandoversContext, waybill: Waybill, occurredAt: string, workflow: HandoversWorkflow): Promise<void> {
   if (context.principal.audience !== "operator" || context.principal.tenantId !== context.access.tenantId || context.principal.subjectId !== context.access.userId
@@ -45,10 +46,13 @@ export async function assertHandoverDepartureIn(context: HandoversContext, waybi
         || source.project && (stay.projectTransfer?.receiver.projectId !== source.project.project.id || stay.projectTransfer.receiver.flowId !== source.project.flow.id)
         || source.reverse && JSON.stringify(stay.reverseTransfer?.receiver) !== JSON.stringify(source.reverse.reference)
           && !(originalReceiving(handover) && JSON.stringify(stay.reverseTransfer) === JSON.stringify(handover.reverseTransfer))) planConflict("原站内存储和已确认实收合同关系不符");
+      if (source.reverse?.custodyContinuation && !reverseStationLoadPositions(stay, source.reverse).has(position.id))
+        planConflict("后继装载未绑定本份原存储实收位置及明确接受委托");
     }
     if (tasks.some(value => !["draft", "completed", "cancelled"].includes(value.state) && value.process !== "load" && value.lines.some(row => row.positionId === position.id))) planConflict("本份货物仍有未完成站内作业，不能先出库再补完成");
     const processed = tasks.filter(value => value.process === "load" && value.outboundWaybillId === waybill.id && value.operatorEnterpriseId === waybill.operatorEnterpriseId && value.state === "completed"
-      && (!source.reverse || JSON.stringify(value.reverseTransfer?.receiver) === JSON.stringify(source.reverse.reference))
+      && (!source.reverse || origins.some(origin => origin.stationStayId === value.stayId
+        && JSON.stringify(value.reverseTransfer) === JSON.stringify(origin.reverseTransfer)))
       && Date.parse(value.occurrences.find(row => row.action === "complete")!.occurredAt) <= Date.parse(occurredAt)).flatMap(value => value.completed)
       .filter(value => value.positionId === position.id).reduce((sum, value) => add(sum, decimal(value.quantity)), exact(0n));
     const previousLoads = movements.filter(value => value.movementType === "load" && value.source.id === waybill.id).flatMap(value => value.from)

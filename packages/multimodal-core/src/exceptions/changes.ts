@@ -19,9 +19,12 @@ import { ReverseTransportPlanSchema } from "../transport-plans/contracts";
 import { ReversePlanChangePreparation } from "./reverse-plan-preparation-contracts";
 import { reversePlanChangeStateIn } from "./reverse-plan-preparation";
 
+import { ReversePlanCustodyResponses } from "./reverse-custody";
+
 export class TransportChangeRequests {
+  readonly custody: ReversePlanCustodyResponses;
   readonly agreements: TransportChangeAgreements;
-  constructor(readonly workflow: ExceptionsWorkflow, readonly cargo: ExceptionCargoTransactions) { this.agreements = new TransportChangeAgreements(workflow, this); }
+  constructor(readonly workflow: ExceptionsWorkflow, readonly cargo: ExceptionCargoTransactions) { this.agreements = new TransportChangeAgreements(workflow, this); this.custody = new ReversePlanCustodyResponses(this); }
   private async authority(context: ExceptionsContext, order: Order, enterpriseId: string | null, write: boolean, proposal: TransportChangeProposal) {
     if (enterpriseId === null) await this.workflow.customer(context, order, write);
     else if (enterpriseId === order.enterpriseId) await this.workflow.owner(context, order, enterpriseId, write ? "exceptions:manage" : "exceptions:read", write);

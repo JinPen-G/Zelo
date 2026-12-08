@@ -23,6 +23,8 @@ import { ReverseReturnPage } from "./reverse-return";
 import { ReverseReceivingPage, ReverseReceivingWaybillPage, ReverseTransferEditorPage } from "./reverse-receiving";
 import { ReverseStationTaskPage } from "./reverse-station-task";
 
+import { ReverseCustodyChoicesPage, ReverseCustodyPage } from "./reverse-custody";
+
 function ExceptionsHome() {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = useExceptionsNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "exception-enterprises", offset, limit], query = useQuery({ queryKey: key, enabled: can("enterprise:read"),
@@ -109,6 +111,8 @@ export function exceptionsPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "exceptions-delivery-proxy-verification", path: "/exceptions/enterprises/:enterpriseId/deliveries/:recordId/proxy-verification", title: "核验纸质回单", parent: "exceptions", permissions: permit("exceptions:confirm"), component: DeliveryProxyVerificationPage },
     { id: "exceptions-change-agreement", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/agreement", title: "提出变更方案", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ChangeAgreementPage },
     { id: "exceptions-change-contract", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/contract", title: "实施未履行减量", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ChangeContractPage },
+    { id: "exceptions-reverse-custody-choices", path: "/exceptions/enterprises/:enterpriseId/commissions/:commissionId/custody", title: "本方保管接续", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseCustodyChoicesPage },
+    { id: "exceptions-reverse-custody", path: "/exceptions/enterprises/:enterpriseId/commissions/:commissionId/custody/:recordId", title: "核对保管接续", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseCustodyPage },
     { id: "exceptions-change-commissions", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/commissions", title: "取消未执行委托", parent: "exceptions", permissions: permit("exceptions:read"), component: ChangeCommissionsPage }
   ];
 }

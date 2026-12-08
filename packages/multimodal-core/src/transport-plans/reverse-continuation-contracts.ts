@@ -8,5 +8,7 @@ export const ReversePlanContinuation = z.object({ requestId: Id, requestRevision
   agreementHash: z.string().regex(/^[a-f0-9]{64}$/), offeredOperationId: Id, acceptedOperationId: Id,
   sourcePlan: ReversePlanOriginalReference, sourceBasisHash: z.string().regex(/^[a-f0-9]{64}$/),
   roots: z.array(ReversePlanRootBinding).max(500), pending: z.array(ReversePlanPendingBinding).max(10000),
-  retainedWaybillIds: z.array(Id).max(10000), receiver: ReverseReceivingParty }).strict();
+  retainedWaybillIds: z.array(Id).max(10000), receiver: ReverseReceivingParty,
+  custodyDecisions: z.array(z.object({ enterpriseId: Id, operationId: Id, requestRevision: TransportRevision,
+    preparationHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(10000).optional() }).strict();
 export type ReversePlanContinuation = z.infer<typeof ReversePlanContinuation>;

@@ -9,6 +9,7 @@ import { communicationEnvelope, communicationEvents, communicationEventType } fr
 import type { CommunicationContext } from "./communications/ports";
 import { DecideDisposition, DispositionSchema, ExceptionRecordSchema, ExceptionsReceiptSchema, type Disposition, type ExceptionRecord, type ExceptionsReceipt } from "./exceptions/contracts";
 import { ConfirmReverseReturn, RecordReverseReturnHandover } from "./exceptions/reverse-return-contracts";
+import { assertReverseCustodyReceiptIn } from "./exceptions/reverse-custody-facts";
 import type { ExceptionEvent, ExceptionsAccess, ExceptionsContext, ExceptionsStore, StoredExceptionsReceipt } from "./exceptions/ports";
 import type { MultimodalExceptionsService } from "./exceptions/service";
 
@@ -82,6 +83,7 @@ const actionTypes: Partial<Record<ExceptionsReceipt["action"], ExceptionEvent["t
   execute_disposition: "disposition_executed", confirm_origin_return: "disposition_executed",
   handover_reverse_return: "reverse_return_handed_over", confirm_reverse_return: "disposition_executed",
   submit_change_request: "change_submitted", withdraw_change_request: "change_withdrawn", respond_change_request: "change_responded",
+  respond_reverse_custody: "change_responded",
   offer_change_agreement: "change_agreement_offered", decide_change_agreement: "change_agreement_decided",
   apply_change_contract: "change_contract_applied", apply_change_commissions: "change_commissions_applied",
   verify_policy: "policy_documented", cancel_policy: "policy_cancelled", submit_claim: "claim_submitted", offer_claim: "claim_offered", decide_claim: "claim_decided",
@@ -100,7 +102,10 @@ function receiptType(receipt: StoredExceptionsReceipt, record: ExceptionRecord):
   const type = receipt.action === "verify_delivery_proxy" && record.kind === "delivery"
     ? record.value.state === "confirmed" ? "delivery_confirmed" : record.value.state === "proxy_disputed" ? "delivery_proxy_disputed" : undefined
     : actionTypes[receipt.action];
-  if (!type || kindForType(type) !== record.kind || !states[type].includes(record.value.state)) throw new Error("异常通知的原动作、对象或状态不符");
+  const stateMatches = receipt.action === "respond_reverse_custody"
+    ? record.kind === "change_request" && record.value.state === "agreement_accepted"
+    : type !== undefined && states[type].includes(record.value.state);
+  if (!type || kindForType(type) !== record.kind || !stateMatches) throw new Error("异常通知的原动作、对象或状态不符");
   if (record.kind === "delivery") {
     const value = record.value;
     if (["delivery_offered", "delivery_proxy_recorded", "delivery_proxy_disputed", "delivery_cancelled"].includes(type)
@@ -242,9 +247,12 @@ export function createExceptionEventSource<Tx>(input: { version: string; reposit
       if (value.id !== target.id || value.revision !== target.revision || value.tenantId !== receipt.tenantId || value.enterpriseId !== receipt.enterpriseId
         || value.orderId !== receipt.orderId || value.customerUserId !== receipt.requesterUserId || value.state !== target.state || value.updatedBy !== actorId
         || (receipt.actorEnterpriseId === null ? actorId !== receipt.requesterUserId
-          : receipt.action !== "handover_reverse_return" && ![value.enterpriseId, value.operatorEnterpriseId].includes(receipt.actorEnterpriseId)))
+          : !["handover_reverse_return", "respond_reverse_custody"].includes(receipt.action) && ![value.enterpriseId, value.operatorEnterpriseId].includes(receipt.actorEnterpriseId)))
         throw new Error("签收异常原版本的主体、合同、办理人或状态不符");
       const type = receiptType({ ...receipt, actorId, fingerprint }, record);
+      // 保管方仅凭本次原决定、双方方案、不可变历史和完整原命令取得事件证明，不扩大整单读权。
+      if (receipt.action === "respond_reverse_custody")
+        await assertReverseCustodyReceiptIn({ store, access: { tenantId: event.tenantId } }, receipt);
       await assertReverseReturnEventIn(store, { ...receipt, actorId, fingerprint }, record);
       const reconstructed = exceptionCommunicationEvent({ tenantId: receipt.tenantId, enterpriseId: receipt.enterpriseId, actorEnterpriseId: receipt.actorEnterpriseId,
         requesterUserId: receipt.requesterUserId, orderId: receipt.orderId, ...(value.projectId === undefined ? {} : { projectId: value.projectId }), operationId: reference,

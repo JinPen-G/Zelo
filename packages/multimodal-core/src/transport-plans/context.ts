@@ -9,6 +9,7 @@ import { PlansReceiptSchema, ReversePlanSourceSchema, type Commission, type Plan
 import type { PlansContext, PlansDependencies, PlansEvent, PlansExecution } from "./ports";
 import { planConflict } from "./rules";
 import { acceptedReverseCommissionIn, reverseCommissionBasisIn } from "./reverse-commissions";
+import { assertReverseCommissionCustodyIn } from "./reverse-commission-custody";
 
 export const planDenied = (message: string): never => { throw new MultimodalError("denied", message); };
 export function expectPlanRevision(value: { revision: number } | undefined, revision: number) {
@@ -82,6 +83,7 @@ export class PlansWorkflow {
         const commission = value as Commission;
         await reverseCommissionBasisIn(context, commission, false);
         if (commission.reverseAcceptance) await acceptedReverseCommissionIn(context, commission, false);
+        await assertReverseCommissionCustodyIn(this, context, commission, false);
       }
       if (reference.kind === "reverse_plan") {
         if (!this.dependencies.reverseTransport) planConflict("原逆向计划历史来源或读取参加者尚未接通");

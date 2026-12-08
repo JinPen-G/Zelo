@@ -6,6 +6,7 @@ import { ContractAdjustmentResultReference } from "../orders/contract-adjustment
 import { TransportChangeCommissionCancellation, TransportChangeCommissionChoice, TransportChangeCommissionSource, TransportChangeCommissionStatus } from "./change-commission-contracts";
 import { TransportEvidence as Evidence, TransportQuantity as Quantity, TransportReference, TransportRevision as Revision } from "../transport-resources/contracts";
 import { ReversePlanChangeImpact, ReversePlanChangeProposal } from "./reverse-plan-change-contracts";
+import { ReverseCustodyDecision } from "./reverse-custody-contracts";
 const at = z.string().datetime();
 export const TransportChangeKind = z.enum(["reroute", "reassign", "rebatch", "delay", "cargo", "cancel", "return"]);
 export const TRANSPORT_CHANGE_LABELS = { reroute: "改线", reassign: "改派", rebatch: "调整分批", delay: "调整交付时间", cargo: "变更货物", cancel: "取消或终止", return: "退回" } as const;
@@ -49,7 +50,8 @@ export const TransportChangeRequestSchema = z.object({ id: Id, tenantId: Platfor
   proposal: TransportChangeProposal, impact: TransportChangeImpact, revisionEvidence: Evidence,
   submittedAt: at.nullable(), withdrawnAt: at.nullable(), withdrawalEvidence: Evidence.nullable(),
   response: z.object({ decision: z.enum(["review", "reject"]), by: PlatformId, at, evidence: Evidence }).strict().nullable(),
-  agreement: TransportChangeAgreementSchema.nullable().optional() }).strict();
+  agreement: TransportChangeAgreementSchema.nullable().optional(),
+  reverseCustodyDecisions: z.array(ReverseCustodyDecision).max(10000).optional() }).strict();
 export type TransportChangeRequest = z.infer<typeof TransportChangeRequestSchema>;
 export const PreviewTransportChange = z.object({ orderId: Id, expectedOrderRevision: Revision, proposal: TransportChangeProposal }).strict();
 export const SaveTransportChange = PreviewTransportChange.extend({ operationId: Id, id: Id.optional(), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2) }).strict();

@@ -9,6 +9,7 @@ import { SaveStationTask, StationAction, StationTaskAction, StationTaskProgress,
 import { checkStationTasks } from "./station-rules";
 import { assertStationNode, assertStationQualifications, assertStationStaff } from "./station-safety";
 import type { HandoverStations } from "./stations";
+import { reverseStationLoadPositions } from "./reverse-station-continuation";
 
 export class HandoverStationTasks {
   constructor(readonly workflow: HandoversWorkflow, readonly stations: HandoverStations) {}
@@ -24,7 +25,7 @@ export class HandoverStationTasks {
       if (outbound.waybill.orderId !== (stay.reverseTransfer?.receiver.orderId ?? stay.projectTransfer?.receiver.orderId ?? task.orderId) || outbound.waybill.operatorEnterpriseId !== task.operatorEnterpriseId || outbound.waybill.state !== "planned"
         || outbound.segment.from.id !== stay.node.id || outbound.segment.from.version !== stay.node.version
         || stay.projectTransfer && (outbound.project?.project.id !== stay.projectTransfer.receiver.projectId || outbound.project.flow.id !== stay.projectTransfer.receiver.flowId)
-        || stay.reverseTransfer && JSON.stringify(outbound.waybill.reverseExecution) !== JSON.stringify(stay.reverseTransfer.receiver)) planConflict("装车须沿本企业本节点本接收合同已分派运单和原领用预留");
+        || stay.reverseTransfer && (!outbound.reverse || task.lines.some(line => !reverseStationLoadPositions(stay, outbound.reverse!).has(line.positionId)))) planConflict("装车须沿本企业本节点本接收合同已分派运单和原领用预留");
     } else if (task.outboundWaybillId) planConflict("只有装车任务可关联下一段运单");
     const quality = task.qualityId ? await this.workflow.get(context, "quality", task.qualityId) : null;
     if (task.process === "rework" ? !quality || quality.operatorEnterpriseId !== task.operatorEnterpriseId || quality.state !== "recorded" || quality.evaluation?.outcome === "passed" : quality !== null) planConflict("返工须关联本企业尚未通过的原检验，其他工序不混用检验来源");

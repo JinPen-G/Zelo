@@ -11,6 +11,7 @@ import { reverseCommissionBasisIn, reverseCommissionCapacityIn } from "./reverse
 import { confirmedReversePlanIn } from "./reverse-plan-basis";
 import { ReverseTransportPlans } from "./reverse-plans";
 import { MultimodalError } from "../contracts";
+import { prepareReverseCommissionCustodyIn, assertReverseCommissionCustodyIn } from "./reverse-commission-custody";
 
 export class PlansCommissions {
   constructor(readonly workflow: PlansWorkflow) {}
@@ -23,8 +24,12 @@ export class PlansCommissions {
     return order;
   }
   private async original(context: PlansContext, value: Commission, current = false) {
-    if (!value.reverseExecution) return this.contract(context, value.enterpriseId, value.orderId, current);
+    if (!value.reverseExecution) {
+      if (value.reverseCustodyContinuation) planConflict("正向委托不能夹带逆向保管承接");
+      return this.contract(context, value.enterpriseId, value.orderId, current);
+    }
     const basis = await reverseCommissionBasisIn(context, value, current);
+    await assertReverseCommissionCustodyIn(this.workflow, context, value, current);
     if (current) await new ReverseTransportPlans(this.workflow).assertRouteIn(context, basis.plan.source);
     return basis.order;
   }
@@ -98,6 +103,8 @@ export class PlansCommissions {
         cargo: command.cargo, segment: segment!, pricingLines: command.pricingLines, calculation,
         evidenceRequirements: command.evidenceRequirements, responsibility: command.responsibility, evidence: command.evidence,
         issuedAt: null, respondedBy: null, respondedAt: null, responseEvidence: null, responseMethod: null, externalResponse: null, externalConnection: "not_connected" };
+      const custody = await prepareReverseCommissionCustodyIn(workflow, context, value, true);
+      if (custody) value.reverseCustodyContinuation = custody;
       await this.capacity(context, value); await this.parties(context, value); await context.store.transportPlans.save({ kind: "commission", value }, command.expectedRevision);
       return workflow.result(context, command.operationId, "save_commission", enterpriseId, [{ kind: "commission", value }]);
     });

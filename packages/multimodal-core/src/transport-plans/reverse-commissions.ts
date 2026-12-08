@@ -70,7 +70,7 @@ export async function acceptedReverseCommissionIn(context: PlansContext, commiss
   if (!raw) planConflict("原逆向接受历史缺失");
   const saved = CommissionSchema.parse(raw), original = await context.store.transportPlans.operation(acceptance.operationId);
   const commitment = (value: Commission) => [value.planId, value.segmentId, value.supplier, value.pricingLines, value.calculation,
-    value.evidenceRequirements, value.responsibility, value.baseCommissionId, value.issuedAt, value.createdBy, value.createdAt];
+    value.evidenceRequirements, value.responsibility, value.baseCommissionId, value.issuedAt, value.createdBy, value.createdAt, value.reverseCustodyContinuation];
   if (saved.state !== "accepted" || saved.responseMethod !== "platform" || !saved.respondedBy || !saved.respondedAt || !saved.responseEvidence
     || saved.updatedBy !== saved.respondedBy || saved.updatedAt !== saved.respondedAt || saved.externalResponse !== null
     || saved.id !== commission.id || saved.tenantId !== commission.tenantId || saved.enterpriseId !== commission.enterpriseId

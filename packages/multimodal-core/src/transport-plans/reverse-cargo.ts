@@ -45,12 +45,19 @@ export class ReverseCargoLedger {
       ? "projectId" in value && value.projectId === scope.project.id && value.contractId === scope.order.id
       : "orderId" in value && value.orderId === scope.order.id && value.enterpriseId === scope.order.enterpriseId);
   }
+  private custodyMatches(scope: ReverseExecutionScope, value: ReversePosition) {
+    const custody = reversePositionCustody(value);
+    if (custody.enterpriseId !== scope.executorEnterpriseId) return false;
+    if (!("projectId" in value || value.reverseCustody) || custody.receivingCommissionId === (scope.commission?.id ?? null)) return true;
+    const binding = scope.custodyContinuation?.positions.find(row => row.positionId === value.id);
+    return !!binding && value.location.kind === "node" && scope.custodyContinuation?.enterpriseId === scope.executorEnterpriseId
+      && binding.originalCommission.id === custody.receivingCommissionId && binding.lineId === value.lineId && binding.unit === value.unit
+      && binding.node.id === value.location.node.id && binding.node.version === value.location.node.version;
+  }
   owns(scope: ReverseExecutionScope, value: ReversePosition | ReverseReservation) {
     if (!this.belongs(scope, value)) planConflict("逆向货物不属于本次原合同及唯一数量账");
     if ("location" in value) {
-      const custody = reversePositionCustody(value);
-      if (custody.enterpriseId !== scope.executorEnterpriseId || ("projectId" in value || value.reverseCustody)
-        && custody.receivingCommissionId !== (scope.commission?.id ?? null))
+      if (!this.custodyMatches(scope, value))
         planConflict("逆向实际保管或原受托接收不属于本次执行企业及原接受依据");
     } else if (reverseReservationEnterprise(value) !== scope.executorEnterpriseId || value.planId !== scope.plan.id || value.segmentId !== scope.segment.id
       || JSON.stringify(value.reverseExecution) !== JSON.stringify(scope.reference)
@@ -252,8 +259,7 @@ export class ReverseCargoLedger {
     return { ...facts, positions: facts.positions.filter(position => {
       const custody = reversePositionCustody(position);
       if (!this.belongs(scope, position) || position.location.kind !== "node" || position.location.node.id !== scope.segment.from.id
-        || position.location.node.version !== scope.segment.from.version || custody.enterpriseId !== scope.executorEnterpriseId
-        || ("projectId" in position || position.reverseCustody) && custody.receivingCommissionId !== (scope.commission?.id ?? null)) return false;
+        || position.location.node.version !== scope.segment.from.version || !this.custodyMatches(scope, position)) return false;
       const origin = lineage.get(position.id), sources = origin?.sources;
       const root = !scope.flow.sources.length ? scope.plan.continuation?.roots.find(value => value.flowId === scope.flow.id) : null;
       if (root) return !!sources?.size && root.positions.some(value => value.positionId === position.id);

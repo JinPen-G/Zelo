@@ -15,6 +15,8 @@ import { assertReverseReturnReceiptIn } from "./reverse-return-receipts";
 import { assertOriginReturnReceiptIn } from "./origin-return-receipts";
 import { assertDispositionDecisionReceiptIn } from "./disposition-supersession";
 
+import { assertReverseCustodyReceiptIn } from "./reverse-custody-facts";
+
 export function exceptionDenied(message: string): never { throw new MultimodalError("denied", message); }
 export class ExceptionsWorkflow {
   constructor(readonly execution: ExceptionsExecution, readonly dependencies: ExceptionsDependencies, readonly clock: () => Date) {}
@@ -136,6 +138,10 @@ export class ExceptionsWorkflow {
   }
   async assertReceipt(context: ExceptionsContext, receipt: ExceptionsReceipt) {
     await this.assertReceiptFactsIn(context, receipt);
+    if (receipt.action === "respond_reverse_custody") {
+      if (!receipt.actorEnterpriseId || context.access.supervisionRead) exceptionDenied("原保管答复只供当前获权办理企业核对");
+      await this.enterprise(context, receipt.actorEnterpriseId, "exceptions:read"); return;
+    }
     if (receipt.action === "handover_reverse_return") {
       if (!receipt.actorEnterpriseId) exceptionDenied("原交出缺少实际保管企业");
       await this.enterprise(context, receipt.actorEnterpriseId!, "exceptions:read");
@@ -158,6 +164,7 @@ export class ExceptionsWorkflow {
     await assertDispositionDecisionReceiptIn(context, receipt);
     await assertOriginReturnReceiptIn(context, receipt);
     await assertReverseReturnReceiptIn(context, receipt);
+    await assertReverseCustodyReceiptIn(context, receipt);
     if (receipt.action === "apply_change_contract") {
       const result = receipt.contractAdjustment;
       if (!result || result.orderId !== order.id || receipt.records.length !== 1 || receipt.records[0].kind !== "change_request"
