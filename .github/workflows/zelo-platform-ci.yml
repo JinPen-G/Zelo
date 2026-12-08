@@ -718,7 +718,7 @@ jobs:
             sha256: createHash('sha256').update(readFileSync(currentArchive)).digest('hex'),
             data: require('./apps/platform-api/dist/platform-data.js').createPublicPlatformDataPlan().data,
             versions: { platform: read('package.json').version, contract: api.CORE_CONTRACT_VERSION, node: process.versions.node, capabilities: {} } });
-          assert.equal(currentRelease.data.version, '0.1.14'); assert.equal(currentRelease.data.migrations.length, 19);
+          assert.equal(currentRelease.data.version, '0.1.15'); assert.equal(currentRelease.data.migrations.length, 20);
           assert(!isDeepStrictEqual(currentRelease.data, releases.get('candidate').data), '当前数据变化不能当同数据恢复');
           releases.set('current', currentRelease);
           write(join(root, 'current.lock.json'), api.CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: currentRelease, cores: [] }));
@@ -865,7 +865,7 @@ jobs:
             assert.equal((await cli(['status'])).value.current.platform.current.version, toolsVersion);
             assert.equal((await cli(['receipt', '--sha256', sha256])).value.preparedAt, preparedAt);
             console.log('A01：含新工具归档的只读桥接、真实运行切换与同数据应用恢复通过；候选来源：' + toolsSource.source.commit);
-            console.log('当前 0.1.14/19迁移新装与历史 0.1.9/14迁移库独立；含数据变化的当前候选被同数据bridge拒绝，未向历史库派发新迁移');
+            console.log('当前 0.1.15/20迁移新装与历史 0.1.9/14迁移库独立；含数据变化的当前候选被同数据bridge拒绝，未向历史库派发新迁移');
           } catch { console.error('A01 兼容升级未完成，阶段：' + stage); process.exitCode = 1; }
           finally {
             if (proxy) { proxy.closeAllConnections(); await new Promise(resolve => proxy.close(resolve)); }

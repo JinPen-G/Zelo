@@ -34,6 +34,8 @@ export interface NotificationCenterProps {
   summaryText?: string;
   emptyText?: string;
   renderDetails?: (item: NotificationItem) => ReactNode;
+  /** Optional host navigation; original message state and actions remain owned by this source. */
+  footer?: ReactNode;
 }
 
 type View = "all" | "unread" | "pending";
@@ -112,7 +114,7 @@ function NotificationVisual({ item }: { item: NotificationItem }) {
   </span>;
 }
 
-export function NotificationCenter({ notifications: initial, label = "Notifications", onReadChange, onDismiss, open, onOpenChange, avoidCollisions = true, summaryText, emptyText, renderDetails }: NotificationCenterProps) {
+export function NotificationCenter({ notifications: initial, label = "Notifications", onReadChange, onDismiss, open, onOpenChange, avoidCollisions = true, summaryText, emptyText, renderDetails, footer }: NotificationCenterProps) {
   const reduce = useReducedMotion(), reduced = usePrefersReducedMotion(), tr = useNotificationText();
   useEffect(() => { setItems(initial); }, [initial]);
   const layoutId = useId();
@@ -239,8 +241,8 @@ export function NotificationCenter({ notifications: initial, label = "Notificati
           </AnimatePresence>
         </div>
 
-        <AnimatePresence initial={false}>{readCount > 0 && <motion.div key="footer" className={styles.footerFrame} initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? fadeOut : { height: 0, opacity: 0, transition: { height: motionTokens.spring.smooth, opacity: exitFast } }} transition={height}>
-          <div className={styles.footer}><span><RollingCount value={readCount} reduce={reduce} /> {tr("read")}</span><button type="button" onClick={clearRead}>{tr("Clear read")}</button></div>
+        <AnimatePresence initial={false}>{(readCount > 0 || Boolean(footer)) && <motion.div key="footer" className={styles.footerFrame} initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? fadeOut : { height: 0, opacity: 0, transition: { height: motionTokens.spring.smooth, opacity: exitFast } }} transition={height}>
+          <div className={styles.footer}>{readCount > 0 && <><span><RollingCount value={readCount} reduce={reduce} /> {tr("read")}</span><button type="button" onClick={clearRead}>{tr("Clear read")}</button></>}{footer}</div>
         </motion.div>}</AnimatePresence>
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>

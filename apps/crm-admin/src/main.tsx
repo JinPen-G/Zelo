@@ -11,6 +11,7 @@ import { ADMIN_BRAND_NAME, AdminBrandMark } from "@rental-os/platform-admin/shel
 import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admin/motion";
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
+import { PersonalInboxPage } from "@rental-os/platform-admin/notifications";
 import manifest, { collaboration } from "virtual:crm-core-manifest";
 
 const registered = registerCoreAdminPages([{ manifest, contribution: createCrmAdmin() }]);
@@ -27,7 +28,7 @@ const session = reuseSession ? previous.session : createBrowserAdminSession(sess
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages: registered.pages,
   workSources: createCrmWorkSources(),
-  ...(collaboration ? { collaborationPage: CollaborationPage, automationPage: AutomationPage } : {}) });
+  ...(collaboration ? { collaborationPage: CollaborationPage, automationPage: AutomationPage, personalInboxPage: PersonalInboxPage } : {}) });
 applyMotionPreference();
 MotionGlobalConfig.skipAnimations = isMotionReduced();
 const root = document.getElementById("root");

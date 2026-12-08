@@ -10,11 +10,13 @@ import { coreWorkLocation } from "../../core/work-sources";
 import { useLocale } from "../../app/locale";
 import { Button, Empty, ListSection } from "../../components/ui";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
+import { PERSONAL_INBOX_PAGE_PATH, canReadPersonalInbox } from "../notifications/personal-inbox";
 
 export function WorkEntries({ chosen }: { chosen: string }) {
-  const { pages = new Map(), automationPage } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
+  const { pages = new Map(), automationPage, personalInboxPage } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const session = useAdminSession();
-  const platformNotifications = Boolean(automationPage && session.sessionVerified && canManageAutomation(session.user));
+  const platformNotifications = Boolean(session.sessionVerified && (personalInboxPage && canReadPersonalInbox(session.user)
+    || automationPage && canManageAutomation(session.user)));
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const entries = [...pages.values()].filter(page => page.definition.workEntry && (chosen === "*" || chosen === page.coreId)
     && cores.canAccess(page.coreId, page.definition.permissions));
@@ -31,16 +33,17 @@ export function WorkEntries({ chosen }: { chosen: string }) {
 }
 
 function PlatformNotificationEntry() {
-  const { automationPage } = usePlatformApplication(), runtime = useAdminRuntime(), session = useAdminSession();
+  const { automationPage, personalInboxPage } = usePlatformApplication(), runtime = useAdminRuntime(), session = useAdminSession();
   const { locale } = useLocale(), navigate = useNavigate(), epoch = runtime.currentSessionEpoch();
   const active = useRef(true);
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  return <li><span>{locale === "en-US" ? "Platform · My automation notifications" : "平台 · 我的自动化通知"}</span>
+  const personal = Boolean(personalInboxPage && canReadPersonalInbox(session.user));
+  return <li><span>{locale === "en-US" ? "Platform · My notifications" : "平台 · 我的通知"}</span>
     <Button onClick={() => {
       const current = runtime.getSession();
-      if (!active.current || !automationPage || runtime.currentSessionEpoch() !== epoch || current !== session
-        || !current.sessionVerified || !canManageAutomation(current.user)) return;
-      navigate(`${AUTOMATION_PAGE_PATH}?view=inbox`);
+      if (!active.current || runtime.currentSessionEpoch() !== epoch || current !== session || !current.sessionVerified) return;
+      if (personal && canReadPersonalInbox(current.user)) navigate(PERSONAL_INBOX_PAGE_PATH);
+      else if (automationPage && canManageAutomation(current.user)) navigate(`${AUTOMATION_PAGE_PATH}?view=inbox`);
     }}>{locale === "en-US" ? "Open" : "打开"}</Button>
   </li>;
 }
