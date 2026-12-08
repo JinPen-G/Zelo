@@ -108,7 +108,7 @@ export class PlansCargo {
     const command = EndCargoReservation.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "plans:manage", "release_reservation", id, command, false, async context => {
       const previous = await workflow.get(context, "reservation", id); expectPlanRevision(previous, command.expectedRevision);
-      if (previous.enterpriseId !== enterpriseId || previous.state !== "reserved" || previous.waybillId !== null) planConflict("仅可解除本企业未转交运单的有效计划预留");
+      if (previous.enterpriseId !== enterpriseId || previous.state !== "reserved" || previous.waybillId !== null || previous.bookingId) planConflict("仅可解除本企业未转交运单或订舱的有效计划预留");
       await context.store.transportPlans.lockPositions([previous.positionId]); const position = await workflow.get(context, "position", previous.positionId);
       const records: PlanRecord[] = [{ kind: "reservation", value: { ...previous, ...workflow.stamp(context, enterpriseId, previous.orderId, previous), state: "released", evidence: command.evidence, endedAt: workflow.clock().toISOString() } },
         { kind: "position", value: { ...position, ...workflow.stamp(context, enterpriseId, previous.orderId, position) } }];
@@ -123,7 +123,7 @@ export class PlansCargo {
       const ledger = await this.ledgerIn(context, enterpriseId, position.orderId), records: PlanRecord[] = [];
       if (new Set(command.releaseReservationIds).size !== command.releaseReservationIds.length) planConflict("待解除预留不能重复");
       for (const id of command.releaseReservationIds) {
-        const previous = ledger.reservations.find(value => value.id === id && value.positionId === position.id && value.state === "reserved" && value.waybillId === null);
+        const previous = ledger.reservations.find(value => value.id === id && value.positionId === position.id && value.state === "reserved" && value.waybillId === null && !value.bookingId);
         if (!previous) planConflict("须先通过原运单解除其占用，不能由冻结动作静默取消他人的运单预留");
         const changed: CargoReservation = { ...previous!, ...workflow.stamp(context, enterpriseId, position.orderId, previous), state: "released", endedAt: workflow.clock().toISOString(), evidence: command.reason };
         records.push({ kind: "reservation", value: changed }); ledger.reservations = ledger.reservations.map(value => value.id === id ? changed : value);

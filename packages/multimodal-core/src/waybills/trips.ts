@@ -7,6 +7,8 @@ import { WaybillsWorkflow } from "./context";
 import { WaybillResources } from "./resources";
 import { WaybillLifecycle } from "./lifecycle";
 import { validateTrip } from "./rules";
+import { assertRailwayTransportIn } from "./rail-requests/gates";
+import { finishRailwayCapacityIn } from "./rail-requests/capacity";
 
 export class WaybillTrips {
   constructor(readonly workflow: WaybillsWorkflow, readonly resources: WaybillResources, readonly lifecycle: WaybillLifecycle) {}
@@ -43,6 +45,7 @@ export class WaybillTrips {
       await this.resources.checkTripIn(context, previous, true, true); const changed: WaybillRecord[] = [];
       for (const original of bills) {
         const scope = await this.lifecycle.scope(context, enterpriseId, original, true), occurrence = this.lifecycle.occurrence(original, "depart", command.occurrence);
+        await assertRailwayTransportIn(workflow, context, original, previous, "depart");
         if (scope.reverse) await workflow.reverses().reverseExecution.phaseIn(context, enterpriseId, scope.reverse.reference, original.id, "loaded", "in_transit");
         else if (scope.project) await workflow.projects().execution.phaseIn(context, enterpriseId, scope.project.reference, original.id, "loaded", "in_transit");
         else await this.lifecycle.cargo.phaseIn(this.lifecycle.cargoContext(context), scope.order, original.id, "loaded", "in_transit");
@@ -95,7 +98,9 @@ export class WaybillTrips {
       }
       const released = await this.resources.setCapacityStateIn(context, { tripId: id }, "released", command.evidence);
       const value: Trip = { ...previous, ...workflow.stamp(context, enterpriseId, previous), state: cancel ? "cancelled" : "completed", sourceEvidence: command.evidence };
-      await context.store.waybills.save({ kind: "trip", value }, previous.revision); return workflow.result(context, enterpriseId, command.operationId, action, [{ kind: "trip", value }, ...released]);
+      await context.store.waybills.save({ kind: "trip", value }, previous.revision);
+      if (!cancel) released.push(...await finishRailwayCapacityIn(workflow, context, value, bills, command.evidence));
+      return workflow.result(context, enterpriseId, command.operationId, action, [{ kind: "trip", value }, ...released]);
     });
   }
 }

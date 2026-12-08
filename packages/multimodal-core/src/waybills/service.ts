@@ -12,6 +12,7 @@ import { WaybillLifecycle } from "./lifecycle";
 import { WaybillTrips } from "./trips";
 import { WaybillDocuments } from "./documents";
 import { WaybillBookings } from "./bookings";
+import { RailwayBookingRequests } from "./rail-requests/service";
 import type { WaybillsContext, WaybillsDependencies, WaybillsExecution } from "./ports";
 import { contractFlowIds, contractSegmentCargo, projectCargoBalances } from "../transport-plans/project-rules";
 import { projectCommissionPlanIn } from "../transport-plans/project-commission";
@@ -24,10 +25,12 @@ export class MultimodalWaybillsService {
   readonly trips: WaybillTrips;
   readonly documents: WaybillDocuments;
   readonly bookings: WaybillBookings;
+  readonly railwayRequests: RailwayBookingRequests;
   constructor(execution: WaybillsExecution, dependencies: WaybillsDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new WaybillsWorkflow(execution, dependencies, clock); this.resources = new WaybillResources(this.workflow);
     this.lifecycle = new WaybillLifecycle(this.workflow, this.resources); this.trips = new WaybillTrips(this.workflow, this.resources, this.lifecycle);
     this.documents = new WaybillDocuments(this.workflow); this.bookings = new WaybillBookings(this.workflow);
+    this.railwayRequests = new RailwayBookingRequests(this.workflow, this.lifecycle);
   }
   assertReceipt(context: WaybillsContext, receipt: Parameters<WaybillsWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   async assertReadIn(context: WaybillsContext, enterpriseId: string, record: WaybillRecord) {
@@ -66,6 +69,7 @@ export class MultimodalWaybillsService {
       || !["confirmed", "superseded"].includes(plan.state) || order.payload.kind !== "transport") planConflict("原委托执行计划不符");
     const flows = plan.flows.filter(value => value.segmentId === commission.segmentId && (!("projectId" in plan) || contractFlowIds(plan, order.id).includes(value.id)));
     return WaybillTaskSchema.parse({ tenantId: order.tenantId, enterpriseId, ownerEnterpriseId: order.enterpriseId, orderId: order.id, orderNumber: order.internalNumber,
+      orderRevision: order.revision, planVersion: plan.version,
       commissionId: commission.id, commissionRevision: commission.revision, commissionVersion: commission.version, planId: plan.id, segment: commission.segment,
       flows: flows.map(({ id, title, cargo }) => ({ id, title, ...("projectId" in plan ? { projectExecution: { projectId: plan.projectId, orderId: order.id,
         planId: plan.id, planVersion: plan.version, flowId: id, basis: { kind: "commission", id: commission.id, version: commission.version } } } : {}),
@@ -92,6 +96,7 @@ export class MultimodalWaybillsService {
       for (const reference of references) await this.workflow.projects().execution.scopeIn(context, enterpriseId, reference, "read");
       const segment = plan!.segments.find(segment => segment.id === query.segmentId)!;
       return DirectContractTaskSchema.parse({ tenantId: context.access.tenantId, enterpriseId, ownerEnterpriseId: order!.enterpriseId, orderId: order!.id, orderNumber: order!.internalNumber,
+        orderRevision: order!.revision, planVersion: plan!.version,
         commissionId: null, commissionRevision: null, commissionVersion: null, planId: plan!.id, segment,
         flows: flows.map((flow, index) => ({ id: flow.id, title: flow.title, cargo: flow.cargo, projectExecution: references[index] })),
         cargo: contractSegmentCargo(plan!, order!.id, segment.id).map(line => {
@@ -118,6 +123,7 @@ export class MultimodalWaybillsService {
       for (const reference of references) scopes.push(await this.workflow.reverses().reverseExecution.readIn(context, enterpriseId, reference));
       const { order, segment } = scopes[0];
       return ReverseWaybillTaskSchema.parse({ tenantId: plan.tenantId, enterpriseId, ownerEnterpriseId: plan.enterpriseId, orderId: order.id,
+        orderRevision: order.revision, planVersion: plan.version,
         orderNumber: order.internalNumber, commissionId: commission?.id ?? null, commissionRevision: commission?.revision ?? null, commissionVersion: commission?.version ?? null, planId: plan.id,
         direction: "reverse", pickupId: plan.source.pickupId, segment, receiver: plan.source.receiver,
         flows: flows.map((flow, index) => ({ id: flow.id, title: flow.title, cargo: commission?.cargo ?? flow.cargo, reverseExecution: references[index] })),

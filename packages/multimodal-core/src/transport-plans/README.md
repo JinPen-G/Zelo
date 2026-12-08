@@ -61,6 +61,10 @@
 - 后台`transportPlansPages()`已增加项目工作台及共同计划编辑路由；原订单工作台发现`projectScope`后进入项目。编辑器沿原CorePage/Form/未保存保护，提供真实合同绑定、批次/前序分合及同一原操作恢复；工作台逐合同确认、首接、预留/释放。宿主无需建立另一缓存或HTTP客户端。
 - 企业运输页的[项目目录](../../admin/transport-plans/project-directory.tsx)消费`GET enterprises/:enterpriseId/transport-projects`；当前协调方无需销售合同即可进入原项目，受邀未接受企业只进入[原授权答复](../orders/README.md#协调授权的企业确认)。`OrdersRepository.projectPage(enterpriseId,query,at)`沿原项目/合同版本SQL先按已接受协调、协调邀请或本方真实合同关系过滤再计数分页；服务在同事务复核关系，输出仅项目号、模式、合同落实状态及本企业关系，不输出其他合同价格/客户资料。撤权到期不因缓存续权，详情继续独立复权；历史已取消合同仍可读取项目现状，不能据此新增执行。
 
+### 铁路请车的原货物预留
+
+[原铁路模块](../waybills/rail-requests/README.md)通过`bookingId`先预留真实到场货物，再调用[共用预留参加者](booking-reservations.ts)转配、恢复或释放原份额。旧合同、项目及逆向执行继续读各自唯一数量账，并保留原保管与执行范围；手工计划释放／冻结不得绕过已转交订舱的预留。未知和外部取消请求不释放，实际卸回也不改变原首接量。
+
 ### 直接合同及原采购委托执行
 
 [commissions.ts](commissions.ts)仍是唯一采购委托入口。`PlansWorkflow.contract`只读取真实运输合同；原`order`继续拒绝项目合同进入旧合同货物账。项目委托通过[project-commission.ts](project-commission.ts)核共同计划、原合同段及份额，持久到原`multimodal_plan_records/versions`的commission行，仍使用原HTTP、事件、审计和plans收据。新委托的`projectScope`只保存项目/配置/范围版本，不泄露客户销售报价；旧委托缺该字段仍按历史合同办理。待接受、已接受及取消待确认的委托，与实际直接执行预留/装载合计占本合同本段额度。共同计划后继还保留这些已发委托的段、批次与合同绑定。

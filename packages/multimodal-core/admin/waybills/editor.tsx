@@ -39,6 +39,7 @@ function TripFields({ enterpriseId, disabled }: { enterpriseId: string; disabled
 }
 function BillFields({ disabled, task }: { disabled: boolean; task?: ReturnType<typeof WaybillExecutionTaskSchema.parse> }) {
   return <><FormSection title="本次承运范围">{textField(["number"], "内部运单编号", 160, disabled)}
+    {task?.segment.mode === "rail" && <Form.Item name="railwayService" label="本次铁路业务" rules={[{ required: true }]}><Select disabled={disabled} options={options({ bulk_request: "大宗多阶段请车", container_train: "集装箱班列" })} /></Form.Item>}
     <Form.Item name="flowId" label="原计划批次" rules={[{ required: true }]}><Select disabled={disabled} options={task?.flows.map(value => ({ value: value.id, label: `${value.title} · ${value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、")}` }))} /></Form.Item>
     <Form.List name="cargo">{(fields, { remove }) => <>{fields.map(field => <FormSection key={field.key} title={`货物 ${field.name + 1}`}>
       <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item><Form.Item hidden name={[field.name, "unit"]}><Input /></Form.Item>
@@ -117,7 +118,7 @@ function WaybillEditor() {
       });
     }
     if (kind === "waybill") form.setFieldsValue(previous?.kind === "waybill" ? { flowId: previous.value.flowId, number: previous.value.number, cargo: previous.value.cargo, sender: previous.value.sender,
-      receiver: previous.value.receiver, airChargeableWeightKg: previous.value.airChargeableWeightKg, chargeableWeightEvidence: previous.value.chargeableWeightEvidence, evidence: previous.value.evidence } : {
+      receiver: previous.value.receiver, ...(previous.value.railwayService ? { railwayService: previous.value.railwayService } : {}), airChargeableWeightKg: previous.value.airChargeableWeightKg, chargeableWeightEvidence: previous.value.chargeableWeightEvidence, evidence: previous.value.evidence } : {
       number: "", flowId: undefined, cargo: task.data!.cargo.map(line => ({ lineId: line.lineId, title: line.title, unit: line.unit, quantity: null, packaging: "", weightTonnes: null, volumeM3: null, pieces: null, containerIds: [], containerType: null })),
       sender: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.from }, receiver: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.to },
       airChargeableWeightKg: null, chargeableWeightEvidence: null, evidence: ""
@@ -127,6 +128,10 @@ function WaybillEditor() {
   }, [unavailable, original.data, task.data]);
   const disabled = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !can(permission);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "运单与调度", slot: "navigation", to: destination("waybills-enterprise", { enterpriseId }) }];
+  if (kind === "waybill" && task.data?.segment.mode === "rail") actions.push({ id: "railway-request", kind: "navigate", label: "原铁路请车", disabled: disabled || editor.dirty, permissions: permit("waybills:read"),
+    to: reverse ? destination(taskId && taskId !== "none" ? "railway-request-from-reverse-commission" : "railway-request-from-reverse", { enterpriseId, reversePlanId: planId!, segmentId: segmentId!, ...(taskId && taskId !== "none" ? { commissionId: taskId } : {}) })
+      : direct ? destination("railway-request-from-contract", { enterpriseId, orderId: contractId!, planId: planId!, segmentId: segmentId! })
+      : destination("railway-request-from-commission", { enterpriseId, commissionId: taskId! }) });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看原结果", to: destination("waybills-detail", { enterpriseId, kind: operation.receipt.records[0].kind, recordId: operation.receipt.records[0].id }) });
   else if (kind === "document") actions.push({ id: "save", kind: "command", label: "登记真实原单", permissions: permit(permission), disabled, emphasis: "primary", confirmation: "确认按真实签发凭证登记原单及分配？登记后保留原始记录。",

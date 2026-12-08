@@ -50,9 +50,10 @@ export function projectLogisticsRecord(source: SourceRecord, fields: readonly Lo
       values.booking_id = capacity.bookingId; values.released_at = capacity.releasedAt;
     } else if (r.kind === "booking") {
       const booking = r.value, schedule = booking.offer?.schedule ?? booking.requestedSchedule, observed = booking.observations.at(-1);
-      values.booking_id = booking.id; values.waybill_id = booking.linkedWaybillId; values.mode = schedule.mode;
-      values.source_id = schedule.reference.id; values.source_revision = schedule.reference.version;
-      values.departure_at = schedule.departureAt; values.arrival_at = schedule.arrivalAt;
+      // 铁路请车可先有实货与内部计划，尚无真实班期时保留缺值。
+      values.booking_id = booking.id; values.waybill_id = booking.linkedWaybillId; values.mode = schedule?.mode ?? null;
+      values.source_id = schedule?.reference.id ?? null; values.source_revision = schedule?.reference.version ?? null;
+      values.departure_at = schedule?.departureAt ?? null; values.arrival_at = schedule?.arrivalAt ?? null;
       values.offer_version = booking.offer?.version ?? null; values.accepted_offer_version = booking.acceptedOfferVersion;
       values.offered_at = booking.offer?.offeredAt ?? null; values.offer_valid_until = booking.offer?.validUntil ?? null;
       values.customer_decision = booking.customerDecision?.decision ?? null; values.customer_decided_at = booking.customerDecision?.decidedAt ?? null;
@@ -113,9 +114,9 @@ export async function projectLogisticsRows<Native extends CarrierSourceNative>(s
   const documentWaybills = source.family === "waybills" && source.record.kind === "document" && fields.includes("waybill_id");
   if (!quantities && !(source.family === "waybills" && source.record.kind === "booking" && observations) && !bookingSchedule && !documentWaybills) return rows;
   if (source.family === "waybills" && source.record.kind === "booking") {
-    const booking = source.record.value, requestedSchedule: Values = { mode: booking.requestedSchedule.mode,
-      source_id: booking.requestedSchedule.reference.id, source_revision: booking.requestedSchedule.reference.version,
-      departure_at: booking.requestedSchedule.departureAt, arrival_at: booking.requestedSchedule.arrivalAt };
+    const booking = source.record.value, requestedSchedule: Values = { mode: booking.requestedSchedule?.mode ?? null,
+      source_id: booking.requestedSchedule?.reference.id ?? null, source_revision: booking.requestedSchedule?.reference.version ?? null,
+      departure_at: booking.requestedSchedule?.departureAt ?? null, arrival_at: booking.requestedSchedule?.arrivalAt ?? null };
     if (quantities) {
       for (const line of booking.requested) add("requested", { ...requestedSchedule, quantity: line.quantity, unit: line.unit });
       for (const line of booking.offer?.capacities ?? []) add("offered", { quantity: line.quantity, unit: line.unit });

@@ -8,8 +8,11 @@ import type { CapacityReservation, CarrierDocument, Trip, Waybill, WaybillPermis
 import type { Booking, BookingQuery } from "./booking-contracts";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
+import type { HandoversRepository } from "../handovers/ports";
+import type { RailwayRequestsDependencies } from "./rail-requests/ports";
 
-export type WaybillsStore = PlansStore & { waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository };
+export type WaybillsStore = PlansStore & { waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository;
+  handovers?: Pick<HandoversRepository, "records" | "version" | "operation"> };
 export type WaybillsAccess = PlansAccess & { waybillPermissions: readonly WaybillPermission[] };
 export interface WaybillsContext { store: WaybillsStore; access: WaybillsAccess; principal: CorePrincipal }
 export interface WaybillsExecution {
@@ -34,6 +37,7 @@ export interface WaybillsEvent { tenantId: string; enterpriseId: string; actorEn
   operationId: string; type: "waybill_assigned" | "waybill_loaded" | "waybill_departed" | "waybill_arrived" | "waybill_cancelled";
   record: { kind: "waybill"; id: string; revision: number; state: string }; evidence: string; occurredAt: string }
 export interface WaybillsDependencies extends Pick<OrdersDependencies, "payments" | "trunkFormation"> {
+  railwayRequests?: RailwayRequestsDependencies;
   projects?: Pick<MultimodalProjectPlansService, "execution" | "workflow">;
   reverseTransport?: Pick<MultimodalTransportPlansService, "reverseExecution">;
   events?: { appendIn(context: WaybillsContext, event: WaybillsEvent): Promise<void> };

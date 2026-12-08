@@ -10,12 +10,14 @@ import { BookingContractSnapshot, RequestBooking, type Booking } from "./booking
 import type { WaybillsWorkflow } from "./context";
 import type { Waybill, WaybillReceipt } from "./contracts";
 import type { WaybillsContext } from "./ports";
+import { railwayBookingOriginalIn, railwayBookingScopeIn } from "./rail-requests/source";
+import type { WaybillExecutionScope } from "./context";
 
 export function bookingOperationFingerprint(principal: CorePrincipal, enterpriseId: string | null, action: WaybillReceipt["action"], target: string | null, input: unknown) {
   return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, action, target, input])).digest("hex");
 }
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-type Schedule = Booking["requestedSchedule"];
+type Schedule = NonNullable<Booking["requestedSchedule"]>;
 
 export class BookingContracts {
   constructor(readonly workflow: WaybillsWorkflow) {}
@@ -40,6 +42,11 @@ export class BookingContracts {
       scopeId: scope.scopeId, scopeRevision: scope.scopeRevision, scopeTitle: scope.service.title, segmentId: segment.id, mode: segment.mode,
       quoteId: order.quoteId, quoteVersion: order.quoteVersion, from: scope.service.from, to: scope.service.to,
       fromAt: scope.service.fromAt, untilAt: scope.service.untilAt, cargo: activeOrderAllocations(order) });
+  }
+  railwaySnapshot(scope: WaybillExecutionScope) {
+    return !scope.reverse && scope.project && scope.order.projectScope?.mode === "MULTI_DIRECT" && scope.project.project.mode === "MULTI_DIRECT"
+      && scope.order.projectScope.service.category === "transport_segment" && !scope.order.projectScope.service.includedInScopeId
+      ? this.snapshot(scope.order, scope.project.project) : null;
   }
   private async projectIn(context: WaybillsContext, order: Order) {
     const original = await this.workflow.projects().workflow.dependencies().orders.contractScopeIn(context, order);
@@ -78,6 +85,17 @@ export class BookingContracts {
     }
   }
   async originalIn(context: WaybillsContext, booking: Booking) {
+    if (booking.railwayRequest) {
+      const request = await railwayBookingOriginalIn(this.workflow, context, booking), source = booking.contractSource;
+      if (!source) return null;
+      const order = await context.store.orders.version("order", source.orderId, source.orderRevision), project = await context.store.orders.projectVersion(source.projectId, source.projectRevision);
+      const { requestOperationId, ...snapshot } = source;
+      if (!order || !project || order.tenantId !== booking.tenantId || project.tenantId !== booking.tenantId || order.id !== request.source.orderId
+        || requestOperationId !== request.origin.operationId || order.customerUserId !== booking.requesterUserId || project.requesterUserId !== booking.requesterUserId
+        || order.projectScope?.mode !== "MULTI_DIRECT" || !project.contractIds.includes(order.id) || !same(this.snapshot(order, project), snapshot))
+        return planConflict("铁路请车合同绑定与原企业申请及项目历史不符");
+      return source;
+    }
     const source = booking.contractSource;
     if (!source) return null;
     const first = await context.store.waybills.version("booking", booking.id, 1), operation = await context.store.waybills.operation(source.requestOperationId),
@@ -89,7 +107,7 @@ export class BookingContracts {
       || !this.eligible(order, booking.enterpriseId, booking.requesterUserId) || project.requesterUserId !== booking.requesterUserId
       || project.mode !== "MULTI_DIRECT" || !project.contractIds.includes(order.id) || order.projectScope?.projectId !== project.id
       || order.projectScope.configurationRevision !== project.configurationRevision || !same(order.acceptedQuote?.projectScope, order.projectScope)
-      || !this.matches(order, project, first.requestedSchedule)) return planConflict("订舱合同来源缺少原申请及准确合同／项目历史");
+      || !first.requestedSchedule || !this.matches(order, project, first.requestedSchedule)) return planConflict("订舱合同来源缺少原申请及准确合同／项目历史");
     const { requestOperationId: _operation, ...snapshot } = source;
     if (!same(this.snapshot(order, project), snapshot)) return planConflict("订舱合同来源与原版本不符");
     const command = RequestBooking.parse({ operationId: source.requestOperationId, schedule: first.requestedSchedule.reference,
@@ -106,6 +124,13 @@ export class BookingContracts {
     return source;
   }
   async currentIn(context: WaybillsContext, booking: Booking, schedule: Schedule) {
+    if (booking.railwayRequest) {
+      await railwayBookingScopeIn(this.workflow, context, booking, "reserve");
+      const source = await this.originalIn(context, booking);
+      if (schedule.mode !== "rail" || !same(schedule.from, booking.railwayRequest.source.from) || !same(schedule.to, booking.railwayRequest.source.to))
+        planConflict("铁路批复班期不属于原请车区间");
+      return source;
+    }
     const source = await this.originalIn(context, booking);
     if (!source) return null;
     await context.store.orders.lockProject(source.projectId);

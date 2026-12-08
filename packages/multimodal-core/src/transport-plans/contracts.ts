@@ -78,7 +78,7 @@ export const CargoMovementSchema = z.object({ ...stamp, state: z.literal("record
   occurredAt: At, evidence: TransportEvidence, measurement: CargoMeasurement.nullable() }).strict();
 export type CargoMovement = z.infer<typeof CargoMovementSchema>;
 export const CargoReservationSchema = z.object({ ...stamp, state: z.enum(["reserved", "released", "consumed"]), positionId: Id, batchId: Id,
-  lineId: Id, unit: CargoQuantityUnit, quantity: TransportQuantity, planId: Id, segmentId: Id, waybillId: Id.nullable(),
+  lineId: Id, unit: CargoQuantityUnit, quantity: TransportQuantity, planId: Id, segmentId: Id, waybillId: Id.nullable(), bookingId: Id.optional(),
   reverseExecution: ReverseExecutionReference.optional(), reverseAllocation: ContractReverseAllocation.optional(), evidence: TransportEvidence, endedAt: At.nullable() }).strict();
 export type CargoReservation = z.infer<typeof CargoReservationSchema>;
 export const CargoHoldSchema = z.object({ ...stamp, state: z.enum(["frozen", "released"]), positionId: Id, lineId: Id, unit: CargoQuantityUnit,

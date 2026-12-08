@@ -13,10 +13,13 @@ import { WaybillReceiptSchema, type CapacityReservation, type WaybillReceipt } f
 import { WaybillsWorkflow, waybillDenied } from "./context";
 import type { BookingEvent, WaybillsContext } from "./ports";
 import { BookingContracts, bookingOperationFingerprint } from "./booking-contract-source";
+import { railwayCustomerProgress } from "./rail-requests/facts";
+import { originalRailwayFailureIn } from "./rail-requests/failures";
 
 export function customerBooking(value: Booking) {
-  const { createdBy: _creator, updatedBy: _editor, capacityReservationIds: _reservations, failureOperation: _failure, offer, ...fields } = value;
-  const { offeredBy: _operator, ...proposal } = offer ?? {}; return CustomerBooking.parse({ ...fields, offer: offer ? proposal : null, unfulfilled: bookingGaps(value) });
+  const { createdBy: _creator, updatedBy: _editor, capacityReservationIds: _reservations, failureOperation: _failure, railwayRequest, offer, ...fields } = value;
+  const { offeredBy: _operator, ...proposal } = offer ?? {}; return CustomerBooking.parse({ ...fields,
+    ...(railwayRequest ? { railwayRequest: railwayCustomerProgress(value) } : {}), offer: offer ? proposal : null, unfulfilled: bookingGaps(value) });
 }
 export class WaybillBookings {
   readonly contracts: BookingContracts;
@@ -31,6 +34,12 @@ export class WaybillBookings {
   async assertReadIn(context: WaybillsContext, value: Booking) {
     if (value.tenantId !== context.access.tenantId) waybillDenied("原预订范围不符");
     if (context.principal.audience === "client") this.customer(context, value); else await this.workflow.enterprise(context, value.enterpriseId, "waybills:read");
+    if (context.principal.audience === "client" && value.railwayRequest) {
+      const authority = this.workflow.dependencies.railwayRequests?.customer, order = await context.store.orders.get("order", value.railwayRequest.source.orderId);
+      if (!authority || !order || order.tenantId !== context.access.tenantId || order.customerUserId !== value.requesterUserId) waybillDenied("原铁路本人合同读取来源不可用");
+      const scope = authority!.context(context.principal, context); authority!.customer(scope, order!.customerUserId);
+      await authority!.customerParty(scope, order!.enterpriseId, order!.customerId, context.access.userId);
+    }
   }
   private async schedule(context: WaybillsContext, reference: TransportReference, enterpriseId?: string, requireCapacity = false) {
     const current = await context.store.transportResources.get(reference.id), record = await context.store.transportResources.version(reference);
@@ -166,8 +175,10 @@ export class WaybillBookings {
         if (candidate.id === value.id || ["rejected", "cancelled"].includes(candidate.state)) continue;
         const linked = candidate.contractSource, schedule = candidate.offer?.schedule ?? candidate.requestedSchedule,
           sameScope = linked?.projectId === source.projectId && linked.scopeId === source.scopeId,
-          unresolved = !linked && schedule.mode === source.mode
-            && JSON.stringify(schedule.from) === JSON.stringify(source.from) && JSON.stringify(schedule.to) === JSON.stringify(source.to);
+          unresolved = !linked && (schedule ? schedule.mode === source.mode
+            && JSON.stringify(schedule.from) === JSON.stringify(source.from) && JSON.stringify(schedule.to) === JSON.stringify(source.to)
+            : candidate.railwayRequest ? JSON.stringify(candidate.railwayRequest.source.from) === JSON.stringify(source.from)
+              && JSON.stringify(candidate.railwayRequest.source.to) === JSON.stringify(source.to) : true);
         if (sameScope || unresolved) return planConflict("原干线仍有未决、已确认或无法归属的订舱承诺，不能按本次失败自动解除");
       }
       offset += page.rows.length;
@@ -180,6 +191,7 @@ export class WaybillBookings {
   private async originalFailureIn(context: WaybillsContext, reference: { operationId: string; bookingId: string; bookingRevision: number }, value: Booking): Promise<OriginalBookingFailure | null> {
     const source = await this.contracts.originalIn(context, value), operation = await context.store.waybills.operation(reference.operationId);
     if (!source || operation.status === "absent") return null;
+    if (value.railwayRequest) return originalRailwayFailureIn(this.workflow, context, reference, value, source);
     if (operation.status !== "recorded") planConflict("订舱失败原号被其他动作占用");
     const receipt = operation.receipt, original = await context.store.waybills.version("booking", value.id, reference.bookingRevision),
       before = reference.bookingRevision > 1 ? await context.store.waybills.version("booking", value.id, reference.bookingRevision - 1) : undefined;
@@ -250,6 +262,7 @@ export class WaybillBookings {
     const command = OfferBooking.parse(input);
     return this.change(principal, enterpriseId, "offer_booking", id, command, true, async context => {
       const previous = await this.workflow.get(context, "booking", id); expectPlanRevision(previous, command.expectedRevision);
+      if (previous.railwayRequest || !previous.requestedSchedule) planConflict("大宗铁路请车沿原分批批复入口办理，不能改成客户班期提议");
       if (previous.enterpriseId !== enterpriseId || !["submitted", "offered"].includes(previous.state) || previous.observations.length) planConflict("原申请已接受或已办理外部确认，不能覆盖提议");
       this.quantities(command.capacities); const schedule = await this.schedule(context, command.schedule, enterpriseId, true);
       await this.contracts.currentIn(context, previous, schedule.snapshot);
@@ -278,6 +291,7 @@ export class WaybillBookings {
     const command = RespondBooking.parse(input);
     return this.change(principal, null, "respond_booking", id, command, command.decision === "accept", async context => {
       const previous = await this.workflow.get(context, "booking", id); this.customer(context, previous); expectPlanRevision(previous, command.expectedRevision);
+      if (previous.railwayRequest) planConflict("铁路请车不能用班期接受动作代替真实批复");
       if (previous.state !== "offered" || !previous.offer || previous.offer.version !== command.offerVersion) planConflict("原提议版本已经变化");
       if (command.decision === "accept") {
         if (Date.parse(previous.offer.validUntil) <= this.workflow.clock().getTime()) planConflict("原提议已过期，须由企业提出新版本");
@@ -297,6 +311,7 @@ export class WaybillBookings {
       const observed = await this.workflow.get(context, "booking", id);
       if (observed.contractSource) await context.store.orders.lockProject(observed.contractSource.projectId);
       const previous = await this.workflow.get(context, "booking", id); expectPlanRevision(previous, command.expectedRevision);
+      if (previous.railwayRequest) planConflict("大宗铁路外部观察须沿同一请车原号及分批责任入口");
       if (previous.enterpriseId !== enterpriseId || !previous.offer || previous.acceptedOfferVersion !== previous.offer.version
         || !["accepted", "pending_external", "unknown", "confirmed", "cancel_requested"].includes(previous.state)) planConflict("须有客户已接受的明确提议，才能核对外部原申请");
       await this.contracts.originalIn(context, previous);
@@ -321,6 +336,7 @@ export class WaybillBookings {
       const observed = await this.workflow.get(context, "booking", id);
       if (observed.contractSource) await context.store.orders.lockProject(observed.contractSource.projectId);
       const previous = await this.workflow.get(context, "booking", id); expectPlanRevision(previous, command.expectedRevision);
+      if (previous.railwayRequest) planConflict("铁路申请取消须沿原请车入口，不能借普通班期取消直接释放货物");
       if (principal.audience === "client") { this.customer(context, previous); if (reject) waybillDenied("客户不能代企业拒绝申请"); }
       else if (previous.enterpriseId !== enterpriseId) waybillDenied("不是本企业原预订");
       await this.contracts.originalIn(context, previous);
@@ -338,7 +354,8 @@ export class WaybillBookings {
     const query = BookingQuery.parse(input);
     return this.workflow.execution.run({ principal, permission: "waybills:self", purpose: "business" }, async (store, access) => {
       const context = this.context(principal, { store, access }); this.customer(context); const page = await store.waybills.bookings(access.userId, query);
-      return CustomerBookingsPage.parse({ rows: page.rows.map(value => { this.customer(context, value); return customerBooking(value); }), total: page.total });
+      const rows = []; for (const value of page.rows) { await this.assertReadIn(context, value); rows.push(customerBooking(value)); }
+      return CustomerBookingsPage.parse({ rows, total: page.total });
     });
   }
   preview(principal: CorePrincipal, reference: TransportReference, input: unknown = { version: reference.version }) {
@@ -355,7 +372,7 @@ export class WaybillBookings {
   }
   get(principal: CorePrincipal, id: string) {
     return this.workflow.execution.run({ principal, permission: "waybills:self", purpose: "business" }, async (store, access) => {
-      const context = this.context(principal, { store, access }), value = await this.workflow.get(context, "booking", id); this.customer(context, value); return customerBooking(value);
+      const context = this.context(principal, { store, access }), value = await this.workflow.get(context, "booking", id); await this.assertReadIn(context, value); return customerBooking(value);
     });
   }
   receipt(principal: CorePrincipal, operationId: string) {

@@ -27,6 +27,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
   private write(tenantId = this.tenantId) { if (!this.writable || tenantId !== this.tenantId) throw new MultimodalError("denied", "当前原事务不可修改运输执行"); }
   private decode(row: Indexed) {
     const record = WaybillRecordSchema.parse(row.body), value = record.value, operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
+    if (record.kind === "booking" && (record.value.railwayRequest ? record.value.requestedSchedule !== null : record.value.requestedSchedule === null))
+      throw new Error("原订舱的班期／大宗请车来源不符");
     if (record.kind !== row.kind || value.id !== row.id || value.revision !== Number(row.revision) || value.tenantId !== this.tenantId
       || value.enterpriseId !== row.enterpriseId || operator !== row.operatorEnterpriseId) throw new Error("运单对象与原版本索引不符");
     if (record.kind === "waybill" ? record.value.orderId !== row.orderId || record.value.planId !== row.planId || record.value.commissionId !== row.commissionId
@@ -51,6 +53,7 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
       FROM multimodal_waybill_records c JOIN multimodal_waybill_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND c.state<>'deleted'
         AND (c.operator_enterprise_id=${enterpriseId} OR c.kind='waybill' AND c.enterprise_id=${enterpriseId} AND c.state<>'draft')
+         ${query.bookingType ? sql`AND c.kind='booking' AND JSON_CONTAINS_PATH(v.body,'one','$.value.railwayRequest')=${query.bookingType === "railway_bulk" ? 1 : 0}` : empty}
         ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty} ${query.tripId ? sql`AND c.trip_id=${query.tripId}` : empty}
         ${query.commissionId ? sql`AND c.commission_id=${query.commissionId}` : empty} ${query.mode ? sql`AND c.mode=${query.mode}` : empty}
         ${query.state ? sql`AND c.state=${query.state}` : empty} ${query.from ? sql`AND c.updated_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND c.updated_at<${new Date(query.until)}` : empty}
@@ -83,7 +86,10 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
   async bookings(userId: string, query: BookingQuery) {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS updatedAt
       FROM multimodal_waybill_records c JOIN multimodal_waybill_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
-      WHERE c.tenant_id=${this.tenantId} AND c.kind='booking' AND c.requester_user_id=${userId} ${query.state ? sql`AND c.state=${query.state}` : empty})
+      WHERE c.tenant_id=${this.tenantId} AND c.kind='booking' AND c.requester_user_id=${userId} ${query.state ? sql`AND c.state=${query.state}` : empty}
+        ${query.bookingType ? sql`AND JSON_CONTAINS_PATH(v.body,'one','$.value.railwayRequest')=${query.bookingType === "railway_bulk" ? 1 : 0}` : empty}
+        ${query.orderId ? sql`AND (JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.railwayRequest.source.orderId'))=${query.orderId}
+          OR JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.contractSource.orderId'))=${query.orderId})` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);
     if (!rows.length) throw new Error("本人预订查询缺少原总数观察");
@@ -101,6 +107,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
   }
   async save(record: WaybillRecord, expectedRevision: number) {
     WaybillRecordSchema.parse(record); const { value, kind } = record; this.write(value.tenantId);
+    if (record.kind === "booking" && (record.value.railwayRequest ? record.value.requestedSchedule !== null : record.value.requestedSchedule === null))
+      throw new Error("原订舱不能以空班期冒充大宗请车来源");
     if (value.revision !== expectedRevision + 1 || kind === "document" && expectedRevision !== 0) throw new Error("修订必须连续，正式外部原单登记不可覆盖");
     const operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
     const orderId = kind === "waybill" ? record.value.orderId : null, orderNumber = kind === "waybill" ? record.value.orderNumber : null;
@@ -109,7 +117,8 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
       executionBasis = kind === "waybill" ? record.value.reverseExecution ? "reverse" : record.value.projectExecution?.basis.kind ?? null : null;
     const tripId = "tripId" in value ? value.tripId : null, waybillId = kind === "capacity" ? record.value.waybillId : null, targetId = kind === "capacity" ? record.value.target.id : null;
     const bookingId = kind === "capacity" ? record.value.bookingId : null, requesterUserId = kind === "booking" ? record.value.requesterUserId : null;
-    const mode = kind === "trip" ? record.value.assignment.mode : kind === "booking" ? (record.value.offer?.schedule ?? record.value.requestedSchedule).mode : "mode" in value ? value.mode : null;
+    const mode = kind === "trip" ? record.value.assignment.mode : kind === "booking" ? record.value.railwayRequest ? "rail"
+      : (record.value.offer?.schedule ?? record.value.requestedSchedule)?.mode ?? null : "mode" in value ? value.mode : null;
     const liveNumber = (kind === "trip" || kind === "waybill") && "number" in value && value.state !== "deleted" ? value.number : null;
     const documentNumber = kind === "document" ? record.value.number : null;
     const documentIdentity = kind === "document" ? createHash("sha256").update(JSON.stringify([record.value.mode,record.value.documentType,record.value.issuer.normalize("NFKC").trim(),record.value.number.normalize("NFKC").trim()])).digest("hex") : null;

@@ -67,7 +67,11 @@ import { WaybillReceiptSchema, type WaybillPermission } from "./waybills/contrac
 import type { StoredWaybillReceipt, WaybillsRepository } from "./waybills/ports";
 import { MultimodalWaybillsService } from "./waybills/service";
 import type { TransportEventDraftRepository, StoredTransportEventDraftReceipt } from "./waybills/event-drafts/ports";
-import { createTransportEventDraftServices, type TransportEventDraftModuleServices } from "./subdomains/services";
+import { createTransportEventDraftServices, type TransportEventDraftModuleServices,
+  createRailwayRequestsServices, type RailwayRequestsModuleServices } from "./subdomains/services";
+import { isRailwayRequestAction } from "./waybills/rail-requests/facts";
+import { assertRailwayReceiptIn } from "./waybills/rail-requests/receipts";
+import { railwayBookingOriginalIn } from "./waybills/rail-requests/source";
 import { createCarrierConnectionScopeAssembly, type CarrierConnectionScopeAssemblyHost,
   type CarrierConnectionScopeApi } from "./subdomains/carrier-connection-scopes-services";
 import { createCarrierWebhookReadAssembly, type CarrierWebhookReadAssemblyHost,
@@ -362,6 +366,7 @@ export class MultimodalService {
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
+  readonly railwayRequests: RailwayRequestsModuleServices["railwayRequests"];
   readonly transportEventDrafts: TransportEventDraftModuleServices["transportEventDrafts"];
   readonly transportEventSubmissions: TransportEventDraftModuleServices["transportEventSubmissions"];
   readonly handovers: MultimodalHandoversService;
@@ -500,6 +505,7 @@ export class MultimodalService {
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) } }, clock);
     this.waybills = new MultimodalWaybillsService(execution, {
+      railwayRequests: { customer: this.orders.workflow },
       projects: this.transportPlans.projects, reverseTransport: this.transportPlans,
       trunkFormation: { observeIn: (context, order) => this.orders.trunkFormation.observeIn(context, order) },
       containers: { assertLoadIn: (context, waybill, occurredAt) => this.containers.assertLoadIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, waybill, occurredAt),
@@ -511,6 +517,7 @@ export class MultimodalService {
         CommunicationEvent.parse({ ...event, requesterUserId: null })) },
       bookingEvents: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, CommunicationEvent.parse(event)) }
     }, clock);
+    this.railwayRequests = createRailwayRequestsServices({ waybills: this.waybills }).railwayRequests;
     const transportEvents = createTransportEventDraftServices({ execution, waybills: this.waybills });
     this.transportEventDrafts = transportEvents.transportEventDrafts;
     this.transportEventSubmissions = transportEvents.transportEventSubmissions;
@@ -666,7 +673,14 @@ export class MultimodalService {
         return { status: "recorded", receipt } as const;
       }
       if (isWaybillOperationReceipt(previous)) {
-        if (previous.records.every(record => record.kind === "booking")) await this.waybills.bookings.assertReceipt({ store, access, principal }, previous);
+        if (isRailwayRequestAction(previous.action)) {
+          const context = { store, access, principal };
+          await this.waybills.workflow.assertReceipt(context, previous);
+          await assertRailwayReceiptIn(context, previous);
+          const booking = await this.waybills.workflow.get(context, "booking", previous.records[0].id);
+          await railwayBookingOriginalIn(this.waybills.workflow, context, booking);
+        }
+        else if (previous.records.every(record => record.kind === "booking")) await this.waybills.bookings.assertReceipt({ store, access, principal }, previous);
         else await this.waybills.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actorId, fingerprint: _fingerprint, ...receipt } = previous;
         return { status: "recorded", receipt } as const;

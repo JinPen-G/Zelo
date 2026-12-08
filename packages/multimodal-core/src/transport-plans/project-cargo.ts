@@ -84,7 +84,7 @@ export class ProjectPlansCargo {
       const previous = await workflow.get(context, "reservation", id); expectPlanRevision(previous, command.expectedRevision);
       const { orders } = await workflow.authority(context, enterpriseId, previous.projectId);
       if (previous.executorEnterpriseId !== enterpriseId || !orders.some(value => value.id === previous.contractId && value.enterpriseId === enterpriseId)
-        || previous.state !== "reserved" || previous.waybillId) planConflict("只能释放本合同尚未交给运单的原预留；运单预留须经原运单办理");
+        || previous.state !== "reserved" || previous.waybillId || previous.bookingId) planConflict("只能释放本合同尚未交给运单或订舱的原预留；运输预留须经原运输办理");
       await context.store.transportPlans.projects.lockPositions([previous.positionId]); const position = await workflow.get(context, "position", previous.positionId);
       if (position.contractId !== previous.contractId || position.custodianEnterpriseId !== enterpriseId || position.projectId !== previous.projectId) planConflict("预留与当前保管关系不符");
       const records: ProjectPlanRecord[] = [{ kind: "reservation", value: { ...previous, ...workflow.stamp(context, previous.projectId, previous), state: "released", evidence: command.evidence, endedAt: workflow.clock().toISOString() } },

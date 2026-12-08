@@ -6,6 +6,7 @@ import { FormSection, RecordDetailLayout, RecordFacts } from "@rental-os/platfor
 import { bookingGaps, BookingAction, OfferBooking, RecordBookingExternal } from "../../src/waybills/booking-contracts";
 import { WaybillRecordSchema } from "../../src/waybills/contracts";
 import { at, dateField, destination, noteField, options, permit, quantityField, ReferenceSelect, textField, unitLabels, useWaybillOperation, useWaybillsNavigation, WaybillFeedback, waybillStates } from "./shared";
+import { RailwayRequestDetailPage } from "./railway-requests";
 
 type Values = Record<string, unknown>;
 export function BookingDetailPage() {
@@ -16,7 +17,7 @@ export function BookingDetailPage() {
     if (record.kind !== "booking" || record.value.id !== recordId || record.value.enterpriseId !== enterpriseId) throw new Error("原预订范围不符"); return record.value;
   } });
   const value = query.data, available: Record<string, string> = {};
-  if (value && can("waybills:manage")) {
+  if (value && !value.railwayRequest && can("waybills:manage")) {
     if (["submitted", "offered"].includes(value.state)) Object.assign(available, { offer: "提出可供份额", reject: "拒绝申请" });
     if (["accepted", "pending_external", "unknown", "confirmed", "cancel_requested"].includes(value.state)) available.external = "核对外部原申请";
     if (!["cancelled", "rejected", "allocated", "cancel_requested"].includes(value.state)) available.cancel = "请求取消预订";
@@ -36,11 +37,12 @@ export function BookingDetailPage() {
   else if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], permissions: permit("waybills:manage"), disabled, pending: editor.busy, emphasis: "primary",
     confirmation: "确认按本次班次、数量与原凭证办理？企业提议须由原客户接受；外部未知或取消待核期间继续保留份额。", execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   const gaps = value ? bookingGaps(value) : [];
+  if (value?.railwayRequest) return <RailwayRequestDetailPage bookingId={recordId} />;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title="班期预订办理" status={value ? waybillStates[value.state] : undefined} onBack={() => navigate("waybills-enterprise", { enterpriseId })}
       header={<CorePage<Values> title="班期预订办理" actions={actions}>{null}</CorePage>}>
       <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
-        <ListSection title="客户原申请"><RecordFacts items={[{ key: "schedule", label: "原班次", value: `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` }, { key: "time", label: "原发到时间", value: `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` },
+        <ListSection title="客户原申请"><RecordFacts items={[{ key: "schedule", label: "原班次", value: value.requestedSchedule ? `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` : "尚无原班期" }, { key: "time", label: "原发到时间", value: value.requestedSchedule ? `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` : "待核原安排" },
           { key: "quantities", label: "原申请量", value: value.requested.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "contact", label: "联系人", value: `${value.contactName} · ${value.contactPhone}` },
           { key: "cargo", label: "货物", value: value.cargoDescription, wide: true }, { key: "requirements", label: "客户要求", value: value.customerRequirements, wide: true }]} /></ListSection>
         {value.contractSource && <ListSection title="客户关联的干线合同"><RecordFacts items={[
@@ -57,7 +59,7 @@ export function BookingDetailPage() {
         {value.cancellationEvidence && <ListSection title="原取消申请"><p>{value.cancellationEvidence}</p></ListSection>}
       </>}</QueryState>
       {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="预订动作" disabled={disabled || editor.dirty} value={action} options={options(available)} onChange={next => {
-        setAction(next); form.resetFields(); if (next === "offer" && value) form.setFieldsValue({ schedule: value.offer?.schedule.reference ?? value.requestedSchedule.reference, capacities: value.offer?.capacities ?? value.requested });
+        setAction(next); form.resetFields(); if (next === "offer" && value) form.setFieldsValue({ schedule: value.offer?.schedule.reference ?? value.requestedSchedule?.reference, capacities: value.offer?.capacities ?? value.requested });
         if (next === "external" && value?.observations[0]) form.setFieldsValue({ provider: value.observations[0].provider, reference: value.observations[0].reference }); editor.markClean();
       }} />{action && <>{noteField(["evidence"], "本次真实依据", disabled)}
         {action === "offer" && <><Form.Item name="schedule" label="提议的公开班期" rules={[{ required: true }]}><ReferenceSelect kind="schedule" enterpriseId={enterpriseId} label="公开班期" disabled={disabled} /></Form.Item>

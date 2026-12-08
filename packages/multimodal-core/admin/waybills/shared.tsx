@@ -28,7 +28,7 @@ export function WaybillRecordChoice({ enterpriseId, kind, state, mode, value, on
   const query = useQuery({ queryKey: [...queryKey, "waybill-choice", enterpriseId, kind, state, mode, search, offset], queryFn: async ({ signal }) =>
     WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind, state, mode, search, offset, limit: 20 } })) });
   const choices = (query.error ? [] : query.data?.rows ?? []).filter(record => !selectable || selectable(record))
-    .map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.requestedSchedule.code} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
+    .map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.railwayRequest?.number ?? record.value.requestedSchedule?.code ?? "原申请"} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
   if (value && !choices.some(option => option.value === value)) choices.push({ value, label: "已保存关联" });
   return <><Input aria-label={`搜索${waybillKinds[kind]}`} value={search} disabled={disabled} placeholder="按编号搜索" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
     <Select value={value ?? undefined} allowClear options={choices} disabled={disabled || Boolean(query.error)} onChange={next => onChange?.(next ?? null)} />

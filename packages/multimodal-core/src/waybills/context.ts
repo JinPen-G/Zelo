@@ -12,11 +12,15 @@ import type { Order } from "../orders/contracts";
 import type { Commission, PlanSegment, TransportPlan } from "../transport-plans/contracts";
 import type { ProjectExecutionScope, ProjectExecutionStage } from "../transport-plans/project-execution-scope";
 import type { ReverseExecutionScope } from "../transport-plans/reverse-execution-scope";
+import { assertRailwayReceiptIn } from "./rail-requests/receipts";
+import type { ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
 
 export const waybillDenied = (message: string): never => { throw new MultimodalError("denied", message); };
 export type WaybillExecutionScope = { order: Order; commission: Commission; segment: PlanSegment; plan: TransportPlan; project: null; reverse: null }
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ProjectExecutionScope["plan"]; project: ProjectExecutionScope; reverse: null }
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ReverseExecutionScope["plan"]; project: null; reverse: ReverseExecutionScope };
+export type WaybillBasis = Pick<Waybill, "tenantId" | "enterpriseId" | "operatorEnterpriseId" | "orderId" | "planId" | "segmentId" | "flowId"
+  | "mode" | "commissionId" | "commissionVersion" | "reverseExecution"> & { projectExecution?: ProjectExecutionReference };
 export class WaybillsWorkflow {
   constructor(readonly execution: WaybillsExecution, readonly dependencies: WaybillsDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, scope: Omit<WaybillsContext, "principal">): WaybillsContext {
@@ -57,7 +61,7 @@ export class WaybillsWorkflow {
     const participant = this.dependencies.reverseTransport;
     if (!participant) planConflict("原逆向执行参加者尚未接入，不能沿正向委托或旧合同账代办退运"); return participant;
   }
-  async prepareBasis(context: WaybillsContext, enterpriseId: string, input: Pick<Waybill, "orderId" | "flowId" | "commissionId" | "projectExecution" | "reverseExecution">): Promise<WaybillExecutionScope> {
+  async prepareBasis(context: WaybillsContext, enterpriseId: string, input: Pick<WaybillBasis, "orderId" | "flowId" | "commissionId" | "projectExecution" | "reverseExecution">): Promise<WaybillExecutionScope> {
     if (input.reverseExecution) {
       const reference = input.reverseExecution;
       if (reference.orderId !== input.orderId || reference.flowId !== input.flowId || input.commissionId !== (reference.commission?.id ?? null) || input.projectExecution)
@@ -78,17 +82,17 @@ export class WaybillsWorkflow {
       || !["confirmed", "superseded"].includes(plan.state)) planConflict("运单须沿原合同/项目正确计划，不能把项目合同当历史单合同");
     return { ...task, plan, segment: task.commission.segment, project: null, reverse: null };
   }
-  async basis(context: WaybillsContext, waybill: Waybill, stage: ProjectExecutionStage = "read"): Promise<WaybillExecutionScope> {
+  async basis(context: WaybillsContext, waybill: WaybillBasis, stage: ProjectExecutionStage = "read"): Promise<WaybillExecutionScope> {
     this.context(context.principal, context);
     return this.resolveBasis(context, waybill, stage);
   }
   /** 业务参加者先核自身对象读取权；此处仅核原合同/委托关系，不伪造客户的operator权限。 */
-  async readBasisIn(context: WaybillsContext, waybill: Waybill): Promise<WaybillExecutionScope> {
+  async readBasisIn(context: WaybillsContext, waybill: WaybillBasis): Promise<WaybillExecutionScope> {
     if (context.principal.tenantId !== context.access.tenantId || context.principal.subjectId !== context.access.userId)
       waybillDenied("原身份与运单依据观察范围不符");
     return this.resolveBasis(context, waybill, "read");
   }
-  private async resolveBasis(context: WaybillsContext, waybill: Waybill, stage: ProjectExecutionStage): Promise<WaybillExecutionScope> {
+  private async resolveBasis(context: WaybillsContext, waybill: WaybillBasis, stage: ProjectExecutionStage): Promise<WaybillExecutionScope> {
     if (waybill.tenantId !== context.access.tenantId) waybillDenied("运单执行依据不属于当前租户");
     if (waybill.reverseExecution) {
       const reference = waybill.reverseExecution;
@@ -119,7 +123,7 @@ export class WaybillsWorkflow {
       planConflict("原运单合同、委托或计划关系不符，项目不得落入旧合同货物账");
     return { ...task, plan, segment: task.commission.segment, project: null, reverse: null };
   }
-  async gates(context: WaybillsContext, waybill: Waybill, dispatch: boolean) {
+  async gates(context: WaybillsContext, waybill: WaybillBasis, dispatch: boolean) {
     const task = await this.basis(context, waybill, dispatch ? "depart" : "load");
     // 已确认退运履约采用双方原逆向安排；原正向预付门槛和取消余量不代替这份依据。
     if (task.reverse) return task;
@@ -153,6 +157,7 @@ export class WaybillsWorkflow {
       const actor = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
       if (actor !== receipt.enterpriseId) waybillDenied("原收据的承运关系不符");
     }
+    await assertRailwayReceiptIn(context, receipt);
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: WaybillPermission, action: WaybillReceipt["action"], target: string | null,
     input: Input, startsNewBusiness: boolean, work: (context: WaybillsContext) => Promise<WaybillReceipt>) {

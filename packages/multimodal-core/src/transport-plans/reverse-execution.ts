@@ -8,6 +8,7 @@ import type { ReverseExecutionScope } from "./reverse-execution-scope";
 import { reverseCommittedCommissionsIn } from "./reverse-commissions";
 import { planConflict, positive, positionAvailability, quantity, sumQuantity } from "./rules";
 import { reversePositionCustody } from "./contract-reverse-custody";
+import { allocateBookingCargoIn, releaseBookingCargoIn, restoreBookingCargoIn, type BookingCargoPort } from "./booking-reservations";
 
 const locationLine = (position: ReversePosition, amount = position.quantity) => ({ positionId: position.id, batchId: position.batchId,
   lineId: position.lineId, unit: position.unit, quantity: amount });
@@ -15,14 +16,38 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
   private occurred(occurredAt: string) {
     if (!Number.isFinite(Date.parse(occurredAt)) || Date.parse(occurredAt) > this.plans.workflow.clock().getTime()) planConflict("逆向实际物流时间不能在未来或缺少原发生依据");
   }
-  async reserveIn(context: ReverseCargoContext, enterpriseId: string, reference: ReverseExecutionReference, waybillId: string,
+  private async bookingPort(context: ReverseCargoContext, scope: ReverseExecutionScope): Promise<BookingCargoPort<ReverseReservation, ReversePosition>> {
+    const options = await this.nodeOptionsIn(context, scope);
+    return { facts: () => this.factsIn(context, scope), lock: ids => this.lockIn(context, scope, ids),
+      ownsReservation: value => this.owns(scope, value), ownsPosition: value => {
+        this.owns(scope, value);
+        if (value.location.kind !== "node" || !options.positions.some(position => position.id === value.id)) planConflict("订舱恢复须沿原逆向实际接回或前段真实交接");
+      }, stamp: previous => this.stampIn(context, scope, previous), save: changes => this.saveIn(context, scope, changes),
+      now: () => this.plans.workflow.clock().toISOString() };
+  }
+  async allocateBookingIn(context: ReverseCargoContext, enterpriseId: string, reference: ReverseExecutionReference, bookingId: string, waybillId: string,
     lines: readonly { positionId: string; expectedRevision: number; lineId: string; quantity: string }[], evidence: string) {
-    Id.parse(waybillId); const scope = await this.scopeIn(context, enterpriseId, reference, "reserve");
+    const scope = await this.scopeIn(context, enterpriseId, reference, "reserve");
+    return allocateBookingCargoIn(await this.bookingPort(context, scope), bookingId, waybillId, lines, evidence);
+  }
+  async restoreBookingIn(context: ReverseCargoContext, enterpriseId: string, reference: ReverseExecutionReference, bookingId: string, waybillId: string,
+    ids: readonly string[], evidence: string) {
+    const scope = await this.scopeIn(context, enterpriseId, reference, "release");
+    return restoreBookingCargoIn(await this.bookingPort(context, scope), bookingId, waybillId, ids, evidence);
+  }
+  async releaseBookingIn(context: ReverseCargoContext, enterpriseId: string, reference: ReverseExecutionReference, bookingId: string, evidence: string) {
+    const scope = await this.scopeIn(context, enterpriseId, reference, "release");
+    return releaseBookingCargoIn(await this.bookingPort(context, scope), bookingId, evidence);
+  }
+  async reserveIn(context: ReverseCargoContext, enterpriseId: string, reference: ReverseExecutionReference, waybillId: string | null,
+    lines: readonly { positionId: string; expectedRevision: number; lineId: string; quantity: string }[], evidence: string, bookingId?: string) {
+    if ((waybillId !== null) === Boolean(bookingId)) planConflict("逆向预留须明确唯一运单或原订舱");
+    Id.parse(waybillId ?? bookingId); const scope = await this.scopeIn(context, enterpriseId, reference, "reserve");
     if (!lines.length || lines.length > 100 || new Set(lines.map(line => line.positionId)).size !== lines.length) planConflict("逆向预留来源不能为空或重复");
     await this.lockIn(context, scope, lines.map(line => line.positionId));
     const options = await this.nodeOptionsIn(context, scope), facts = await this.factsIn(context, scope), result: ReverseReservation[] = [], changes: ReverseCargoRecord[] = [],
       lineage = await this.lineageIn(context, scope, facts);
-    if (facts.reservations.some(value => value.waybillId === waybillId && value.state !== "released")) planConflict("原逆向运单已有未释放预留，请核原操作");
+    if (facts.reservations.some(value => (bookingId ? value.bookingId === bookingId : value.waybillId === waybillId) && value.state !== "released")) planConflict("原逆向申请已有未释放预留，请核原操作");
     for (const line of lines) {
       const position = options.positions.find(position => position.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || position.lineId !== line.lineId || !scope.flow.cargo.some(cargo => cargo.lineId === position.lineId && cargo.unit === position.unit)
@@ -32,7 +57,8 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
       const sources = [...lineage.get(position.id)!.sources];
       if (sources.length !== 1) planConflict("合并货物须有逐前段准确数量来源，不能猜测逆向分配");
       const value = { ...this.stampIn(context, scope), state: "reserved" as const, positionId: position.id, batchId: position.batchId, lineId: position.lineId,
-        unit: position.unit, quantity: line.quantity, planId: scope.plan.id, segmentId: scope.segment.id, waybillId, reverseExecution: scope.reference, evidence, endedAt: null };
+        unit: position.unit, quantity: line.quantity, planId: scope.plan.id, segmentId: scope.segment.id, waybillId,
+        ...(bookingId ? { bookingId } : {}), reverseExecution: scope.reference, evidence, endedAt: null };
       const reservation: ReverseReservation = scope.project ? { ...value, projectId: scope.project.id, contractId: scope.order.id, executorEnterpriseId: enterpriseId,
         flowId: scope.flow.id, sourceFlowId: sources[0], commissionId: scope.commission?.id ?? null }
         : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id, reverseAllocation: {

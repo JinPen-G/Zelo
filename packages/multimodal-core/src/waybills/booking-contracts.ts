@@ -1,5 +1,6 @@
 /** 班期预订保留客户原申请、明确提议、客户接受与外部确认；外部未知保持原占用，不能另换申请号重做。 */
 import { z } from "zod";
+import { RailwayRequest, CustomerRailwayRequest } from "./rail-requests/contracts";
 import { compare, decimal, fixed, subtract } from "../billing/decimal";
 import { ProjectCargo, ProjectShareReference } from "../orders/project-contracts";
 import { TransportCapacity, TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision, TransportSource } from "../transport-resources/contracts";
@@ -25,10 +26,10 @@ export const BookingExternalObservation = z.object({ status: z.enum(["pending", 
 export const BookingSchema = z.object({ id: Id, tenantId: PlatformId, enterpriseId: Id, requesterUserId: PlatformId, revision: TransportRevision,
   createdBy: PlatformId, createdAt: At, updatedBy: PlatformId, updatedAt: At,
   state: z.enum(["submitted", "offered", "accepted", "pending_external", "unknown", "confirmed", "rejected", "cancel_requested", "cancelled", "allocated"]),
-  requestedSchedule: BookingScheduleSnapshot, contractSource: BookingContractSource.optional(), failureOperation: BookingFailureReference.optional(), requested: z.array(BookingCapacity).min(1).max(7), cargoDescription: TransportEvidence, customerRequirements: TransportEvidence,
+  requestedSchedule: BookingScheduleSnapshot.nullable(), railwayRequest: RailwayRequest.optional(), contractSource: BookingContractSource.optional(), failureOperation: BookingFailureReference.optional(), requested: z.array(BookingCapacity).min(1).max(7), cargoDescription: TransportEvidence, customerRequirements: TransportEvidence,
   contactName: title, contactPhone: z.string().trim().min(5).max(40), offer: BookingOffer.nullable(), acceptedOfferVersion: TransportRevision.nullable(),
   customerDecision: z.object({ decision: z.enum(["accept", "decline"]), decidedAt: At, evidence: TransportEvidence }).strict().nullable(),
-  capacityReservationIds: z.array(Id).max(7), observations: z.array(BookingExternalObservation).max(1000), cancellationEvidence: TransportEvidence.nullable(),
+  capacityReservationIds: z.array(Id).max(10000), observations: z.array(BookingExternalObservation).max(1000), cancellationEvidence: TransportEvidence.nullable(),
   linkedWaybillId: Id.nullable(), evidence: TransportEvidence, externalConnection: z.literal("not_connected") }).strict();
 export type Booking = z.infer<typeof BookingSchema>;
 export const RequestBooking = BookingSchema.pick({ requested: true, cargoDescription: true, customerRequirements: true, contactName: true, contactPhone: true, evidence: true })
@@ -43,9 +44,11 @@ export const OriginalBookingFailure = BookingFailureReference.extend({ tenantId:
   contractSource: BookingContractSource, reason: z.enum(["carrier_rejected", "external_rejected"]), occurredAt: At,
   evidence: TransportEvidence, external: BookingExternalObservation.nullable() }).strict();
 export type OriginalBookingFailure = z.infer<typeof OriginalBookingFailure>;
-export const BookingQuery = z.object({ state: BookingSchema.shape.state.optional(), offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
+export const BookingQuery = z.object({ state: BookingSchema.shape.state.optional(), orderId: Id.optional(), bookingType: z.enum(["schedule", "railway_bulk"]).optional(),
+  offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type BookingQuery = z.infer<typeof BookingQuery>;
-export const CustomerBooking = BookingSchema.omit({ createdBy: true, updatedBy: true, capacityReservationIds: true, failureOperation: true, offer: true }).extend({
+export const CustomerBooking = BookingSchema.omit({ createdBy: true, updatedBy: true, capacityReservationIds: true, failureOperation: true, offer: true, railwayRequest: true }).extend({
+  railwayRequest: CustomerRailwayRequest.optional(),
   offer: BookingOffer.omit({ offeredBy: true }).nullable(), unfulfilled: z.array(BookingCapacity).max(7) }).strict();
 export function bookingGaps(value: Pick<Booking, "requested" | "offer">) {
   return value.offer ? value.requested.flatMap(requested => {

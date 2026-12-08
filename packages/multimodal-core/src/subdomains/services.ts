@@ -20,6 +20,7 @@ import { createCustomerBenefitReturnServices, type CustomerBenefitReturnContext,
 
 export { createExceptionsServices, type ExceptionsModuleServices } from "../exceptions/services";
 export { createTransportEventDraftServices, type TransportEventDraftModuleServices } from "../waybills/event-drafts/services";
+export { createRailwayRequestsServices, type RailwayRequestsModuleServices } from "../waybills/rail-requests/services";
 
 export { createBenefitCustomerReadServices, type BenefitCustomerReadServices } from "../benefits/customer-reads/services";
 
