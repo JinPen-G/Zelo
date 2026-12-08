@@ -36,9 +36,7 @@ export class PlatformMemberInvitationAuthority extends PlatformManagementReposit
     await this.validateOperatorInvitationAccess(transaction, tenantId, actorUserId, input);
     const user = await this.saveUser(transaction, tenantId, { account: input.account, displayName: input.displayName,
       organizationId: input.organizationId, roleIds: input.roleIds, isActive: input.isActive,
-      isSaasAdmin: false, isPlatformAdmin: false }, false);
-    await transaction.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: false,
-      passwordChangedAt: new Date() } });
+      isSaasAdmin: false, isPlatformAdmin: false }, false, undefined, undefined, passwordHash);
     await transaction.operationLog.create({ data: { tenantId, userId: actorUserId, action: "user.invitation.accept",
       detail: { targetType: "platform-user", targetId: user.id, roleIds: input.roleIds } } });
     return user.id;
