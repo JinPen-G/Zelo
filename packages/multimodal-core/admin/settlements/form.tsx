@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
-import { BusinessReference, ChargeDetailSchema, CloseoutDetails, MoneyMovementFields, MovementDetailSchema, ReconciliationDraftFields, ReconciliationDraftView, RefundFields, RefundSchema, StatementFields, StatementSchema } from "../../src/settlements/contracts";
+import { BusinessReference, ChargeDetailSchema, CloseoutDetails, CloseoutViewSchema, MoneyMovementFields, MovementDetailSchema, ReconciliationDraftFields, ReconciliationDraftView, RefundFields, RefundSchema, StatementFields, StatementSchema } from "../../src/settlements/contracts";
 import { SettlementReceiptSchema } from "../../src/settlements/receipt-contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { destination, directionLabels, options, permit, SettlementDirectorySelect, settlementPath, useSettlementNavigation } from "./shared";
@@ -12,6 +12,7 @@ import { settlementForms, type SettlementFormKind } from "./form-definition";
 import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachments";
 import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
+import { CloseoutReview } from "./closeout-review";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
   if (["amount", "amountNet", "deductibleTax", "unallocatedAmount"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value))
@@ -33,6 +34,24 @@ function SettlementForm() {
   const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
   const businessValue = Form.useWatch("business", form), attachmentBusiness = BusinessReference.safeParse(businessValue);
   const currentAttachmentScope = JSON.stringify(businessValue), changedAttachmentScope = Boolean(attachmentScope && attachmentScope !== currentAttachmentScope);
+  const [reviewedCloseout, setReviewedCloseout] = useState<{ scope: string; fingerprint: string }>();
+  const closeoutQuery = useQuery({ queryKey: [...queryKey, "settlement-closeout-review", enterpriseId, businessValue],
+    enabled: kind === "create-closeout" && attachmentBusiness.success && can("settlements:read"), meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const business = BusinessReference.parse(businessValue), value = CloseoutViewSchema.parse(await request(settlementPath(enterpriseId, "closeout"), { params: business, signal }));
+      if (value.current.enterpriseId !== enterpriseId || value.current.business.kind !== business.kind || value.current.business.id !== business.id)
+        throw new Error("结单依据与当前企业或原业务不一致");
+      return value.current;
+    } });
+  const closeoutValue = can("settlements:read") && attachmentBusiness.success && closeoutQuery.isSuccess && !closeoutQuery.isPlaceholderData
+    && !closeoutQuery.isFetching && closeoutQuery.fetchStatus === "idle" && closeoutQuery.data.enterpriseId === enterpriseId
+    && closeoutQuery.data.business.kind === attachmentBusiness.data.kind && closeoutQuery.data.business.id === attachmentBusiness.data.id ? closeoutQuery.data : undefined;
+  const closeoutChanged = Boolean(closeoutValue && reviewedCloseout?.scope === currentAttachmentScope && reviewedCloseout.fingerprint !== closeoutValue.sourceFingerprint);
+  const closeoutReady = kind !== "create-closeout" || Boolean(closeoutValue && reviewedCloseout?.scope === currentAttachmentScope && reviewedCloseout.fingerprint === closeoutValue.sourceFingerprint);
+  useEffect(() => {
+    if (kind === "create-closeout" && closeoutValue && reviewedCloseout?.scope !== currentAttachmentScope)
+      setReviewedCloseout({ scope: currentAttachmentScope, fingerprint: closeoutValue.sourceFingerprint });
+  }, [kind, closeoutValue, currentAttachmentScope, reviewedCloseout]);
   const loadsRecord = recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
   const query = useQuery<{ revision: number; values?: Values }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId], enabled: loadsRecord, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
@@ -49,11 +68,17 @@ function SettlementForm() {
     } });
   const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error));
   const changed = Boolean(baseline?.value && query.data && baseline.value.revision !== query.data.revision);
-  const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
+  const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
     onSave: async values => {
-      if (!baseline || unavailable || changed || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
+      if (!baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
       if (kind === "create-closeout" && changedAttachmentScope) throw new Error("原结单业务已变化，请按当前业务重新选入附件");
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
+      if (kind === "create-closeout") {
+        const business = BusinessReference.parse(fields.business);
+        if (!can("settlements:read") || !can("settlements:close") || !closeoutValue || business.kind !== closeoutValue.business.kind || business.id !== closeoutValue.business.id)
+          throw new Error("请先读取并核对当前原业务的结单依据");
+        fields.sourceFingerprint = reviewedCloseout!.fingerprint;
+      }
       if (kind === "save-movement" && movementPurpose === "claim" && !MoneyMovementFields.shape.claim.unwrap().safeParse(fields.claim).success)
         throw new Error("请先读取并选入本企业的原理赔费用引用");
       if (kind === "save-movement" || kind === "save-statement") fields.currency = "CNY";
@@ -97,7 +122,7 @@ function SettlementForm() {
   const receipt = operation.receipt ? SettlementReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
-  else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked, permissions: permit(definition?.permission ?? "settlements:read") });
+  else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked || !closeoutReady, permissions: permit(definition?.permission ?? "settlements:read") });
   if (changed && !operation.unknown && !receipt) actions.push({ id: "current", kind: "navigate", label: "查看当前原记录",
     to: destination("settlement-detail", { enterpriseId, kind: definition.tab, recordId }) });
   if (receipt) {
@@ -174,6 +199,17 @@ function SettlementForm() {
         {evidence}
       </FormSection>
       {kind === "create-closeout" && <>
+        {!can("settlements:read") ? <Alert type="warning" title="当前没有读取结单依据的权限" description="已填写资料仍保留；恢复当前读取权限后重新核对报告。" />
+          : attachmentBusiness.success ? <QueryState loading={closeoutQuery.isPending || closeoutQuery.isFetching} error={closeoutQuery.error}
+          onRetry={() => closeoutQuery.refetch({ throwOnError: true })}>
+          {closeoutValue && <CloseoutReview value={closeoutValue} />}
+        </QueryState> : <Alert type="info" title="填写原业务后读取当前结单依据" />}
+        {closeoutChanged && <Alert type="warning" title="结单依据已有变化" description="本页说明与附件仍保留，请核对当前报告后再确认保存。" />}
+        {closeoutValue && <Button disabled={locked} onClick={async () => {
+          const current = await closeoutQuery.refetch({ throwOnError: true });
+          if (current.data?.sourceFingerprint === closeoutValue.sourceFingerprint)
+            setReviewedCloseout({ scope: currentAttachmentScope, fingerprint: closeoutValue.sourceFingerprint });
+        }}>{closeoutChanged ? "核对并采用当前报告依据" : "重新核对报告依据"}</Button>}
         {changedAttachmentScope && <Alert type="warning" title="结单附件仍关联原业务" description="请移除旧选择，再按当前业务核对选入；已上传文件仍保留在原对象。" />}
         {attachmentBusiness.success ? <CloseoutFormAttachments key={currentAttachmentScope} enterpriseId={enterpriseId} businessId={attachmentBusiness.data.id} disabled={baseLocked}
           onActivityChange={setAttachmentActivity} onSelect={async (proof, life) => {

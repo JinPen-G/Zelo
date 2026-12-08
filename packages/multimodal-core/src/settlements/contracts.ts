@@ -151,6 +151,7 @@ export const CloseoutSchema = z.object({ ...stamp, business: BusinessReference, 
 export type Closeout = z.infer<typeof CloseoutSchema>;
 export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean() }).strict();
 export const CreateCloseout = z.object({ operationId: SettlementId, business: BusinessReference, confirmFinancialSettlement: z.boolean(), evidence: BillingEvidence,
+  sourceFingerprint: CloseoutSchema.shape.sourceFingerprint.optional(),
   attachments: CloseoutDetails.shape.attachments.optional() }).strict();
 export const ExportCloseout = BusinessReference.extend({ reportId: SettlementId.nullable() }).strict();
 export const SettlementExportSchema = z.object({ fileName: z.string(), mediaType: z.literal("application/json"), content: z.string() }).strict();

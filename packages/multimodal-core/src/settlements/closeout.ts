@@ -1,6 +1,7 @@
 /** 自营成本守恒分摊及财务结单版本；原账、付款分配及回退变化使旧结清失效，履约仍来自运输事实。 */
 import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { MultimodalError } from "../contracts";
 import { AllocateDirectCost, BusinessReference, CloseoutDetails, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
   type Closeout, type CostAllocation } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
@@ -10,6 +11,10 @@ import { readCloseoutCostsIn } from "./closeout-costs";
 import { readSettlementScopeIn } from "./list-scope/service";
 export class SettlementCloseoutService {
   constructor(private readonly runner: SettlementContextRunner) {}
+  private async finish(context: SettlementContext, write = false) {
+    const current = await this.runner.context(context.store, context.access, context.enterprise.id);
+    await this.runner.authorize(current, write ? "settlements:close" : "settlements:read", write);
+  }
   costs(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
       context.store.settlements.costs(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
@@ -109,6 +114,7 @@ export class SettlementCloseoutService {
         version: latest?.version ?? 1, financialState: latest?.financialState === "settled" && !originalReportChanged && !current.financialBlockers.length ? "settled" : "open",
         evidence: originalReportChanged ? "原账或履约票据依据已变化，财务结清重新待处理；原报告仍保留" : "按当前原业务账读取，保存报告须另行确认" });
       for (const value of [report, ...history]) await this.runner.assertCloseout(context, value);
+      await this.finish(context);
       return CloseoutViewSchema.parse({ current: report, history, originalReportChanged });
     });
   }
@@ -116,6 +122,8 @@ export class SettlementCloseoutService {
     const parsed = CreateCloseout.parse(input);
     return this.runner.change(principal, enterpriseId, "settlements:close", "closeout-create", parsed, async context => {
       const current = await this.current(context, parsed.business), latest = (await context.store.settlements.closeouts(enterpriseId, parsed.business))[0];
+      if (parsed.sourceFingerprint !== undefined && parsed.sourceFingerprint !== current.sourceFingerprint)
+        throw new MultimodalError("revision_conflict", "结单原账或履约票据依据已变化，请保留输入并重新核对当前报告");
       if (parsed.confirmFinancialSettlement && current.financialBlockers.length) settlementConflict(current.financialBlockers.join("；"));
       if ((latest?.version ?? 0) >= Number.MAX_SAFE_INTEGER) settlementConflict("结单版本序号已达上限");
       const { financialBlockers: _blockers, ...facts } = current;
@@ -133,7 +141,9 @@ export class SettlementCloseoutService {
       const value = CloseoutSchema.parse({ ...this.runner.stamp(context), ...facts, version: (latest?.version ?? 0) + 1,
         financialState: parsed.confirmFinancialSettlement ? "settled" : "open", evidence: parsed.evidence });
       await this.runner.assertCloseout(context, value, true);
-      await context.store.settlements.appendCloseout(value); return { kind: "closeout", value };
+      await this.finish(context, true);
+      await context.store.settlements.appendCloseout(value);
+      await this.finish(context, true); return { kind: "closeout", value };
     });
   }
   async export(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -141,7 +151,8 @@ export class SettlementCloseoutService {
     const view = parsed.reportId ? undefined : await this.get(principal, enterpriseId, business);
     const value = parsed.reportId ? await this.runner.read(principal, enterpriseId, async context => {
       const original = (await context.store.settlements.closeouts(enterpriseId, business)).find(item => item.id === parsed.reportId);
-      if (original) await this.runner.assertCloseout(context, original); return original;
+      if (original) await this.runner.assertCloseout(context, original);
+      await this.finish(context); return original;
     }) : view!.current;
     if (!value) settlementConflict("原保存结单版本不存在或不可见");
     return SettlementExportSchema.parse({ fileName: `multimodal-closeout-${value!.id}.json`, mediaType: "application/json",
