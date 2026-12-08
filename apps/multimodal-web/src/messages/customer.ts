@@ -7,6 +7,11 @@ import { INBOX_BATCH_ROUTE, inboxFilters } from "./inbox-batch";
 const responseActions = { [support.reply]: "reply", [support.close]: "close", [support.reopen]: "reopen" } as const;
 function responseAction(routeId: string) { return Object.hasOwn(responseActions, routeId) ? responseActions[routeId as keyof typeof responseActions] : undefined; }
 const supportId = z.string().uuid();
+function messageDetailUnavailable(error: unknown) {
+  if (error instanceof ClientError) return error.code === "unavailable";
+  const response = (error as { response?: { status?: number; data?: { code?: string } } } | null)?.response;
+  return response?.status === 404 && response.data?.code === "not_found";
+}
 
 // 装配层通过正式client-communications出口传入原路由，共用同一会话与准入。
 export function createCustomerMessagesConsumer(routes: readonly ClientRoute[], session: ClientSessionPort): {
@@ -55,6 +60,20 @@ export function createCustomerMessagesConsumer(routes: readonly ClientRoute[], s
         const reference = request.reference;
         if (!reference || reference.coreId !== request.coreId || reference.routeId !== request.routeId || reference.actionId !== request.actionId) return { status: "denied" };
         await action!.readReceipt(reference, request.scope, lifetime);
+      } else if (route.id === support.message && request.purpose === "action" && action?.id === "clear" && request.reference) {
+        const page = request.request, reference = request.reference;
+        if (!page || !supportId.safeParse(page.params.id).success || reference.targetId !== page.params.id || reference.coreId !== request.coreId
+          || reference.routeId !== route.id || reference.actionId !== action.id || !supportId.safeParse(reference.operationKey).success) return { status: "denied" };
+        try { await route.load(page, request.scope, lifetime); }
+        catch (error) {
+          lifetime.assertCurrent();
+          if (!messageDetailUnavailable(error)) throw error;
+          // 清空会使旧详情不可读；只有同一操作的原收据能复核办理权限，详情本身仍不可读。
+          const result = await action.readReceipt(reference, request.scope, lifetime), observed = result.reference;
+          if (result.status !== "recorded" || observed.coreId !== reference.coreId || observed.routeId !== reference.routeId
+            || observed.actionId !== reference.actionId || observed.targetId !== reference.targetId || observed.operationKey !== reference.operationKey)
+            return { status: "unavailable" };
+        }
       } else if (detail && request.purpose === "action" && responseAction(route.id)) {
         const page = request.request;
         if (!page) return { status: "denied" };

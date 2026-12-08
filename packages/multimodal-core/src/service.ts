@@ -86,7 +86,7 @@ import { createCarrierWebhookSupportAssembly, type CarrierWebhookSupportApi } fr
 import { CARRIER_CONNECTION_SCOPE_STORAGE, type CarrierConnectionScopeReceipt } from "./integrations/carrier-webhook-management/connection-scopes/contracts";
 import { createTrunkFailureReleaseParticipant } from "./waybills/trunk-failure-release";
 import { createWaybillExecutionFacts, createWaybillSafetyImpacts } from "./waybills/facts";
-import { createWaybillCommunicationSource } from "./waybill-communications";
+import { createWaybillCommunicationSource, createWaybillMessageSource } from "./waybill-communications";
 import { bookingCommunicationEventIn, railwayStageCommunicationEvent } from "./railway-communications";
 import { HandoversReceiptSchema, type HandoverPermission } from "./handovers/contracts";
 import type { HandoversRepository, StoredHandoversReceipt } from "./handovers/ports";
@@ -526,12 +526,14 @@ export class MultimodalService {
     this.transportResources = new MultimodalTransportResourcesService(execution, clock);
     this.resourceSafety = new MultimodalResourceSafetyService(execution, clock);
     const orderCommunications = createOrderCommunicationSources(() => this.orders), planCommunications = createPlanCommunicationSource(() => this.transportPlans),
-      waybillCommunications = createWaybillCommunicationSource(() => this.waybills), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
+      waybillCommunications = createWaybillCommunicationSource(() => this.waybills, () => this.orders),
+      waybillMessageSource = createWaybillMessageSource(() => this.orders), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
     this.communications = new MultimodalCommunicationService(execution, createCarrierCommunicationSources(this.carrierManagement, { ...orderCommunications,
       governance: governance.governance,
       closure: createSupportClosureSource(orderCommunications.business!, subdomains.refundApplicationClosure),
       publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
-      messageSource: invoiceSplitMessageSource,
+      messageSource: (context, event) => event.object.objectType === "waybill"
+        ? waybillMessageSource(context, event) : invoiceSplitMessageSource(context, event),
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : event.object.objectType === "project-plan" ? createProjectCommunicationSource(() => this.transportPlans.projects, () => this.orders)(context, event)
         : event.object.objectType === "invoice-request-split" ? invoiceSplitCommunication(context, event)
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)

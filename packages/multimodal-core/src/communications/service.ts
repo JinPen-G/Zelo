@@ -200,11 +200,14 @@ export class MultimodalCommunicationService {
       const identity = requestFingerprint({ principal: originalPrincipal, access, event: row.event });
       await this.assertMessage(context, row);
       const value = await this.projection(context, row);
-      if (originalPrincipal.audience !== "client" || value.source.kind !== "invoice_request_split" || !this.sources.messageSource) return value;
+      const locatable = value.source.kind === "invoice_request_split" || value.source.kind === "waybill" && row.event.object.objectType === "waybill";
+      if (originalPrincipal.audience !== "client" || !locatable || !this.sources.messageSource) return value;
       const located = await this.sources.messageSource(context, row.event);
       const source = Message.shape.source.parse(located.source);
-      if (located.enterpriseId !== value.enterpriseId || source.kind !== "invoice_request_split" || source.id !== value.source.id
-        || source.revision !== value.source.revision || !source.customerId) denied("原分票消息的企业、父申请版本或本人客户定位不一致");
+      if (located.enterpriseId !== value.enterpriseId || source.kind !== value.source.kind || source.id !== value.source.id
+        || source.revision !== value.source.revision
+        || (source.kind === "invoice_request_split" ? !source.customerId : source.kind === "waybill" ? !source.orderId || source.orderId !== row.event.payload.orderId : true))
+        denied("原消息的企业、对象版本或本人业务定位不一致");
       // 只给已核原消息加定位；释放前仍走原消息读权，不能借预览、用户ID或回调替换主体。
       await this.assertMessage(context, row);
       if (context.store !== store || context.access !== access || context.principal !== originalPrincipal || row.id !== id || row.clearedAt

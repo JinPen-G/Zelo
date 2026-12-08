@@ -5,7 +5,10 @@ import { MultimodalError } from "./contracts";
 import type { MultimodalAccess, MultimodalRepository } from "./service";
 import { CommunicationEvent, type CommunicationAudience } from "./communications/contracts";
 import { communicationEnvelope, communicationEventType } from "./communications/events";
-import type { CommunicationContext } from "./communications/ports";
+import type { CommunicationContext, WaybillMessageProjection } from "./communications/ports";
+import type { OrdersContext } from "./orders/ports";
+import type { MultimodalOrdersService } from "./orders/service";
+import type { Waybill } from "./waybills/contracts";
 import type { Booking } from "./waybills/booking-contracts";
 import type { WaybillReceipt } from "./waybills/contracts";
 import type { WaybillsContext } from "./waybills/ports";
@@ -28,11 +31,40 @@ async function currentRecord(store: MultimodalRepository, event: CoreEventEnvelo
     || value.operatorEnterpriseId !== event.payload.operatorEnterpriseId || value.orderId !== event.payload.orderId) return denied();
   return { kind: "waybill", value } as const;
 }
-export function createWaybillCommunicationSource(service: () => MultimodalWaybillsService) {
+/** 客户只接收已发生的发运/到达；预计时间和内部配载不冒充此类通知。 */
+function customerWaybillEvent(event: CoreEventEnvelope) {
+  const type = communicationEventType(event.type);
+  return event.object.objectType === "waybill" && (type === "waybill_departed" || type === "waybill_arrived");
+}
+async function waybillOrder(store: MultimodalRepository, event: CoreEventEnvelope, value: Waybill) {
+  const order = await store.orders.get("order", value.orderId);
+  if (!order || !customerWaybillEvent(event) || value.id !== event.object.objectId || order.kind !== "transport"
+    || order.id !== value.orderId || order.tenantId !== event.tenantId || order.enterpriseId !== value.enterpriseId) return denied();
+  return order;
+}
+async function customerWaybillIn(context: CommunicationContext, event: CoreEventEnvelope, value: Waybill, orders: () => MultimodalOrdersService) {
+  if (context.principal.audience !== "client") return denied();
+  const current: OrdersContext = { ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess };
+  const order = await waybillOrder(current.store as MultimodalRepository, event, value);
+  await orders().assertReadIn(current, { kind: "order", value: order }, "customer");
+  return order;
+}
+/** 只给同一消息详情补本人的原合同号，不输出整运单、同趟订单或企业内部字段。 */
+export function createWaybillMessageSource(orders: () => MultimodalOrdersService) {
+  return async (context: CommunicationContext, event: CoreEventEnvelope): Promise<WaybillMessageProjection> => {
+    const record = await currentRecord(context.store as MultimodalRepository, event);
+    if (record.kind !== "waybill") return denied();
+    const order = await customerWaybillIn(context, event, record.value, orders);
+    return { enterpriseId: order.enterpriseId,
+      source: { kind: "waybill", id: record.value.id, revision: Number(event.object.revision), orderId: order.id } };
+  };
+}
+export function createWaybillCommunicationSource(service: () => MultimodalWaybillsService, orders: () => MultimodalOrdersService) {
   return async (context: CommunicationContext, event: CoreEventEnvelope) => {
     const current: WaybillsContext = { ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess };
     const record = await currentRecord(current.store as MultimodalRepository, event);
     if (record.kind === "booking") return service().bookings.assertReadIn(current, record.value);
+    if (current.principal.audience === "client") { await customerWaybillIn(context, event, record.value, orders); return; }
     if (current.principal.audience !== "operator") return denied();
     for (const enterpriseId of new Set([record.value.enterpriseId, record.value.operatorEnterpriseId])) {
       try { await service().assertReadIn(current, enterpriseId, record); return; }
@@ -93,6 +125,10 @@ export function createWaybillEventSource<Tx>(input: { version: string; repositor
     async recipients(tx: Tx, event: CoreEventEnvelope): Promise<Array<{ userId: string; audience: CommunicationAudience }>> {
       const store = input.repository(tx, event.tenantId), record = await currentRecord(store, event);
       const candidates: Array<{ userId: string; audience: CommunicationAudience }> = record.kind === "booking" ? [{ userId: record.value.requesterUserId, audience: "client" }] : [];
+      if (record.kind === "waybill" && customerWaybillEvent(event)) {
+        const order = await waybillOrder(store, event, record.value);
+        candidates.push({ userId: order.customerUserId, audience: "client" });
+      }
       const enterprises = new Set([record.value.enterpriseId, ...(record.kind === "waybill" ? [record.value.operatorEnterpriseId] : [])]);
       for (const enterpriseId of enterprises) for (const member of await store.members(enterpriseId))
         if (member.active && ["administrator", "business", "dispatch", "operations"].includes(member.role)) candidates.push({ userId: member.userId, audience: "operator" });

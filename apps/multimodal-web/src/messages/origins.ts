@@ -12,6 +12,8 @@ const Id = z.string().uuid();
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 // 只取正式读口已解码的数据中的导航字段，不使用消息正文、外链或登录号作业务定位。
 const MessageLocator = z.object({ id: Id, state: z.enum(["available", "withdrawn", "expired"]).optional(), source: z.object({ id: Id, kind: z.string(), revision: Revision }) });
+const WaybillNoticeLocator = z.object({ topic: z.enum(["departure", "arrival"]), enterpriseId: Id,
+  source: z.object({ kind: z.literal("waybill"), orderId: Id }) });
 const BookingLocator = z.object({ id: Id, tenantId: z.string(), requesterUserId: z.string(), enterpriseId: Id, revision: Revision,
   contractSource: z.object({ orderId: Id, orderRevision: Revision }).optional(),
   railwayRequest: z.object({ bookingId: Id, revision: Revision, orderId: Id }).optional() });
@@ -33,7 +35,7 @@ const exceptionOrigins = {
   exception_claim: { kind: "claim", title: "查看原索赔" },
   exception_emergency: { kind: "emergency", title: "查看原应急保全" }
 } as const;
-const needsOrder = new Set(["waybill", "handover", "pickup_handover", "commission", "plan", "reverse_plan", "project_plan"]);
+const needsOrder = new Set(["handover", "pickup_handover", "commission", "plan", "reverse_plan", "project_plan"]);
 
 async function observePage(http: OrdersClientRequest, observedPath: string, load: (reader: OrdersClientRequest) => Promise<ClientPageData>) {
   let response: unknown, count = 0;
@@ -46,6 +48,27 @@ async function observePage(http: OrdersClientRequest, observedPath: string, load
   } });
   if (count !== 1) throw new ClientError("unavailable");
   return { page, response };
+}
+
+async function waybillOrigins(http: OrdersClientRequest, response: unknown, scope: ClientScope, lifetime: ClientLifetime): Promise<ClientItem[]> {
+  // response 已经过原消息详情的完整解码；这里只取服务端已核权的合同定位。
+  const located = WaybillNoticeLocator.safeParse(response);
+  if (!located.success) return [{ id: "original-order-unavailable", title: "该通知暂不能直达原订单", detail: "请从我的合同订单核对原运输记录。" }];
+  const { enterpriseId, source: { orderId } } = located.data;
+  try {
+    const order = await observePage(http, `/my/transport/records/order/${orderId}`,
+      reader => createOrdersClientPort(reader).order({ params: { id: orderId }, search: "" }, scope, lifetime));
+    lifetime.assertCurrent();
+    const { value } = OrderLocator.parse(order.response);
+    if (value.id !== orderId || value.kind !== "transport" || value.tenantId !== scope.principal.tenantId
+      || value.enterpriseId !== enterpriseId || value.customerUserId !== scope.principal.subjectId) throw new ClientError("denied");
+    return [{ id: "original-waybill-order", title: "查看原运输合同", destination: { routeId: "transport-order", params: { id: orderId } } },
+      { id: "original-waybill-tracking", title: "查看本合同货物轨迹", destination: { routeId: "transport-tracking", params: { orderId } } }];
+  } catch (error) {
+    lifetime.assertCurrent();
+    if (error instanceof ClientError && error.code === "stale" || error instanceof Error && error.name === "AbortError") throw error;
+    return [{ id: "original-waybill-order-unavailable", title: "暂时无法查看原运输合同" }];
+  }
 }
 
 async function bookingOrigins(http: OrdersClientRequest, source: { id: string; revision: number }, scope: ClientScope, lifetime: ClientLifetime): Promise<ClientItem[]> {
@@ -95,6 +118,7 @@ export async function readCustomerMessageOrigins(http: OrdersClientRequest, requ
   if (origin.id !== id || !page.actionBasis || page.actionBasis !== message.page.actionBasis) throw new ClientError("stale");
   if (origin.state === "withdrawn" || origin.state === "expired") return [];
   const { kind, id: sourceId } = origin.source;
+  if (kind === "waybill") return waybillOrigins(http, message.response, scope, lifetime);
   if (kind === "booking") return bookingOrigins(http, origin.source, scope, lifetime);
   if (Object.hasOwn(direct, kind)) {
     const { routeId, title } = direct[kind as keyof typeof direct];
