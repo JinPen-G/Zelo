@@ -58,6 +58,7 @@ import type { BenefitsPermission } from "./benefits/contracts";
 import type { BenefitsRepository } from "./benefits/ports";
 import { createMultimodalBenefitSources } from "./business-sources";
 import { MultimodalOrdersService } from "./orders/service";
+import { CustomerOrderTransportService } from "./orders/customer-transport/service";
 import type { OrderPermission } from "./orders/contracts";
 import type { OrdersRepository, StoredOrdersReceipt } from "./orders/ports";
 import { createOrderCommunicationSources } from "./order-communications";
@@ -408,6 +409,7 @@ export class MultimodalService {
   readonly customerBenefitPointsLedger: BenefitCustomerReadServices["customerBenefitPointsLedger"];
   readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
+  readonly customerOrderTransport: CustomerOrderTransportService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly projectBatches: ProjectBatchesServices["projectBatches"];
   readonly waybills: MultimodalWaybillsService;
@@ -593,6 +595,7 @@ export class MultimodalService {
         await this.communications.appendIn(current, await bookingCommunicationEventIn(current.store, CommunicationEvent.parse(event)));
       } }
     }, clock);
+    this.customerOrderTransport = new CustomerOrderTransportService(execution, this.orders, this.waybills.workflow);
     this.railwayRequests = createRailwayRequestsServices({ waybills: this.waybills }).railwayRequests;
     const transportEvents = createTransportEventDraftServices({ execution, waybills: this.waybills });
     this.transportEventDrafts = transportEvents.transportEventDrafts;

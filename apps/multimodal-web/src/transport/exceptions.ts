@@ -1,6 +1,7 @@
 /** 签收与异常普通客户贡献；仅登记原客户业务适配，页面寿命、表单保护及原操作恢复由公共宿主提供。 */
 import type { ClientAction, ClientContribution, ClientRoute } from "@rental-os/platform-client-contracts";
 import { action, field, route, text } from "./index";
+import { deliveryRecordWithBatchReturn } from "./delivery-progress";
 export interface MultimodalExceptionsClientPort {
   home: ClientRoute["load"]; workspace: ClientRoute["load"]; record: ClientRoute["load"]; fulfillment: ClientRoute["load"];
   report: ClientRoute["load"]; authority: ClientRoute["load"]; revoke: ClientRoute["load"]; confirm: ClientRoute["load"]; decide: ClientRoute["load"];
@@ -108,7 +109,7 @@ export function exceptionsClientRoutes(port: MultimodalExceptionsClientPort): Cl
     ]),
     route("transport-exception-orders", text("我的签收与异常", "My deliveries and incidents"), port.home, true),
     route("transport-exceptions", text("合同签收与异常", "Contract deliveries and incidents"), port.workspace),
-    route("transport-exception", text("签收与异常详情", "Delivery or incident details"), port.record),
+    route("transport-exception", text("签收与异常详情", "Delivery or incident details"), deliveryRecordWithBatchReturn(port.record)),
     route("transport-fulfillment", text("货物与未决事项", "Cargo and open issues"), port.fulfillment),
     route("transport-exception-report", text("报告运输异常", "Report transport incident"), port.report, false, [
       action("transport-exception-report", "report-transport-incident", text("提交异常报告", "Submit incident report"), [

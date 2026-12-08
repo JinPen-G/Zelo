@@ -1,5 +1,6 @@
 /** 运输客户页面贡献；宿主注入原client业务适配，沿公共页面寿命、未保存保护和原操作恢复，不创建身份或HTTP客户端。 */
 import { ClientError, type ClientAction, type ClientActionField, type ClientContribution, type ClientOperationReference, type ClientRoute, type ClientText } from "@rental-os/platform-client-contracts";
+import { orderWithDeliveryEntry } from "./delivery-progress";
 export const TRANSPORT_CLIENT_ROUTES = { demands: "transport-demands", demand: "transport-demand", transportDraft: "transport-draft", serviceDraft: "service-draft",
   quotes: "transport-quotes", quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring",
   project: "transport-project", projectRoutes: "transport-project-routes", projectConfirm: "transport-project-confirm", projectCoordinator: "transport-project-coordinator",
@@ -93,7 +94,7 @@ export function transportClientRoutes(port: MultimodalTransportClientPort): Clie
     route(ids.quotes, text("我的报价", "My quotations"), port.quotes, true),
     route(ids.quote, text("核对销售报价", "Review quotation"), port.quote, false, [action(ids.quote, "accept-quote", text("确认接受本版本报价", "Accept this quotation version"), [evidence], port.prepareAcceptQuote, port)]),
     route(ids.orders, text("我的合同订单", "My contract orders"), port.orders, true),
-    route(ids.order, text("合同与履行", "Contract and fulfillment"), port.order, false, [action(ids.order, "register-customer-signature", text("登记已有客户签署", "Register customer signature evidence"), [
+    route(ids.order, text("合同与履行", "Contract and fulfillment"), orderWithDeliveryEntry(port.order), false, [action(ids.order, "register-customer-signature", text("登记已有客户签署", "Register customer signature evidence"), [
       field("signedBy", "真实签署人", "Signatory"), field("signedAt", "真实签署时间（含时区）", "Signed at (with timezone)"), field("method", "凭证方式（纸签／外部电子签）", "Evidence method (paper/external electronic)"), evidence
     ], port.prepareCustomerSignature, port)]),
     route(ids.delivery, text("核对独立服务回执", "Review service delivery"), port.delivery, false, [

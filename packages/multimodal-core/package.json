@@ -62,6 +62,9 @@
       "client-customer": [
         "dist/customer-center.d.ts"
       ],
+      "client-transport-progress": [
+        "dist/orders/customer-transport/client.d.ts"
+      ],
       "client-tracking": [
         "dist/handovers/containers/client.d.ts"
       ],
@@ -185,6 +188,10 @@
     "./client-customer": {
       "types": "./dist/customer-center.d.ts",
       "default": "./dist/customer-center.js"
+    },
+    "./client-transport-progress": {
+      "types": "./dist/orders/customer-transport/client.d.ts",
+      "default": "./dist/orders/customer-transport/client.js"
     },
     "./client-tracking": {
       "types": "./dist/handovers/containers/client.d.ts",

@@ -8,7 +8,8 @@ import { customerOrderItems } from "@rental-os/multimodal-core/client-customer";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { transportTrackingClientRoutes } from "./transport/tracking";
-import { transportClientRoutes } from "./transport";
+import { transportClientRoutes, TRANSPORT_CLIENT_ROUTES } from "./transport";
+import { createCustomerDeliveryProgressPort } from "./transport/delivery-progress";
 import { bookingClientRoutes } from "./transport/bookings";
 import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
 import { exceptionsClientRoutes } from "./transport/exceptions";
@@ -35,6 +36,7 @@ import { withCustomerInvoiceProgressSlots } from "./messages/invoice-submission-
 import { withCustomerStatementPaymentSlots } from "./messages/statement-payments";
 import { withCustomerTransferProgressSlots } from "./messages/customer-transfer-progress";
 import { withCustomerInvoiceColourLinks } from "./messages/invoice-colour-links";
+import { withCustomerOrderTransportProgress } from "./transport/order-progress";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
@@ -53,7 +55,8 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...createCustomerProfileContribution(http, session).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
     ...transportClientRoutes(orders), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)),
-    ...exceptionsClientRoutes(createExceptionsClientPort(http, attachments ? { deliveryReceiptFileDestination } : {})), business.financeHub, ...financeRoutes
+    ...exceptionsClientRoutes(createCustomerDeliveryProgressPort(http, createExceptionsClientPort, TRANSPORT_CLIENT_ROUTES.order,
+      attachments ? { deliveryReceiptFileDestination } : {})), business.financeHub, ...financeRoutes
   ] };
 }
 export function createMultimodalWebsite(input: {
@@ -77,6 +80,7 @@ export function createMultimodalWebsite(input: {
     renderPageSupplement = withCustomerStatementPaymentSlots(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerTransferProgressSlots(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerInvoiceColourLinks(input.messageWorkItems, renderPageSupplement);
+    renderPageSupplement = withCustomerOrderTransportProgress(input.messageWorkItems, renderPageSupplement);
   }
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots, renderPageSupplement };
   const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;

@@ -14,6 +14,7 @@ import { createTransportHttpHandlers } from "./transport-resources/http";
 import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
 import { createCommunicationHttpHandlers } from "./communications/http";
 import { createOrdersHttpHandlers } from "./orders/http";
+import { readCustomerTransportProgressHttp } from "./orders/customer-transport/http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
 import { createProjectPlansHttpHandlers } from "./transport-plans/project-http";
 import { readProjectHandoverPreparation, readStationTaskPositions } from "./project-handover-sources";
@@ -394,6 +395,10 @@ export class MultimodalController {
   customerOrdersPage(@Query() query: unknown) { return this.invoke(who => this.orders.customerOrdersPage(who, query)); }
   @Get(HTTP.customerOrdersGet.path) @Header("Cache-Control", "no-store")
   customerOrdersGet(@Param() params: unknown) { return this.invoke(who => this.orders.customerOrdersGet(who, params)); }
+  @Get(HTTP.customerOrderTransportProgress.path) @Header("Cache-Control", "no-store")
+  customerOrderTransportProgress(@Param() params: unknown, @Query() query: unknown) {
+    return this.invoke(who => readCustomerTransportProgressHttp(this.service.customerOrderTransport, who, params, query));
+  }
   @Post(HTTP.customerDemandSave.path) @HttpCode(200)
   customerDemandSave(@Body() body: unknown) { return this.invoke(who => this.orders.customerDemandSave(who, body)); }
   @Post(HTTP.customerDemandSubmit.path) @HttpCode(200)
