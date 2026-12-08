@@ -4,6 +4,8 @@
 
 退出使用同一请求客户端的 `revokeSession(originalRefreshToken)`，独立于本地退出时中止的业务请求。调用者立即清空本地会话并等待原撤销 Promise；同一客户端正在刷新时先等待原刷新，迟到的后继凭证只用于撤销，不覆盖新身份。刷新失应答保留错误，不把原凭证撤销成功说成后继会话已确认失效。[请求与撤销](src/runtime/browser-http.ts) · [公共会话](src/runtime/browser-session.ts)
 
+`AdminRuntime.request` 默认返回平台信封的`data`；读取原始JSON资料时显式使用`{ responseFormat: "raw-json" }`，仅支持GET，取消、原会话代次和认证处理保持一致。[连接中心接口文档](src/features/external-integrations/README.md#当前宿主接口文档)用它读取当前宿主OpenAPI，展示原调用身份、schema及可用性声明；文档读取不授予业务访问权，也不自动试调用。
+
 ## 阅读路线
 
 租户共享工作入口为 `/work`，提供静态 Core 工作来源、受权实时搜索以及本成员常用/最近页面；原 Core 首页可以通过 `initialPage` 保持。接入规则和两个真实来源见 [我的工作与受权搜索](src/core/README.md#我的工作与受权搜索)。平台只读原业务投影并导航，不新增业务执行或跨 Core 数据授权。
