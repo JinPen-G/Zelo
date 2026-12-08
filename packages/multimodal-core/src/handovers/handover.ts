@@ -215,8 +215,7 @@ export class HandoversLifecycle {
         planConflict("待确认交出不是同一下段的准确原运单版本");
       await this.receiver(context, previous, enterpriseId, null);
       if (Date.parse(receivedAt) < Date.parse(previous.occurredAt) || Date.parse(receivedAt) > workflow.clock().getTime()) planConflict("实装时间须在双方实际交出后且不能在未来");
-      const { order, waybill } = await workflow.waybill(context, previous.waybillId);
-      if (waybill.state !== "arrived" || waybill.revision !== previous.waybillRevision) planConflict("原交出运单的实际到达状态或版本已变化");
+      const { order, waybill } = await workflow.arrivedHandoverSourceIn(context, previous);
       await this.assertDirectAmount(context, previous, target);
       if (!this.weighing && (previous.lines.some(line => line.originWeighing) || source.lines.some(line => line.receiptFileId))) planConflict("原交接双磅参加者尚未接入");
       const weighingComparisons = this.weighing ? await this.weighing.comparisonsIn(context, previous, source.lines, receivedAt) : [];

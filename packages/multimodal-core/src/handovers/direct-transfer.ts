@@ -80,8 +80,8 @@ export class ProjectDirectTransfers {
       for (const value of await store.handovers.projectRecords(project.project.id, "handover")) {
         if (value.state !== "submitted" || value.directTarget?.waybillId !== waybill.id) continue;
         await workflow.assertReadIn(context, { kind: "handover", value }, enterpriseId);
-        const { waybill: original } = await workflow.waybill(context, value.waybillId), sender = await store.find(value.operatorEnterpriseId);
-        if (!sender || sender.tenantId !== access.tenantId || value.directTarget.revision !== waybill.revision || value.waybillRevision !== original.revision)
+        const { waybill: original } = await workflow.arrivedHandoverSourceIn(context, value), sender = await store.find(value.operatorEnterpriseId);
+        if (!sender || sender.tenantId !== access.tenantId || value.directTarget.revision !== waybill.revision)
           return planConflict("待收过驳的原上下段版本已变化，须先撤回或拒绝旧交出");
         const { id, revision, waybillId, operatorEnterpriseId, node, lines, occurredAt, evidence, photos } = value;
         rows.push({ id, revision, waybillId, operatorEnterpriseId, node, lines, occurredAt, evidence, photos, legalName: sender.legalName, waybillNumber: original.number });

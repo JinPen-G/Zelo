@@ -67,6 +67,18 @@ export class HandoversWorkflow {
       || !commission.respondedAt || commission.segmentId !== waybill!.segmentId) handoverDenied("原运单与接受委托关系不符");
     return { order, waybill: waybill!, commission: commission!, segment: commission!.segment, project: null, reverse: null };
   }
+  /** 分批实收会推进登记修订；已提交交出仍绑定原到达版本，运输依据不能随之替换。 */
+  async arrivedHandoverSourceIn(context: HandoversContext, handover: Pick<Handover, "waybillId" | "waybillRevision">): ReturnType<HandoversWorkflow["waybill"]> {
+    const source = await this.waybill(context, handover.waybillId), current = source.waybill;
+    const original = await context.store.waybills.version("waybill", handover.waybillId, handover.waybillRevision);
+    if (!original || original.id !== handover.waybillId || original.revision !== handover.waybillRevision || original.state !== "arrived"
+      || current.state !== "arrived" || current.revision < original.revision || !original.arrivedAt)
+      return planConflict("原交出运单的准确到达版本或当前保管阶段已变化");
+    const basis = ({ revision: _revision, updatedAt: _updatedAt, updatedBy: _updatedBy, ...value }: Waybill) => value;
+    if (JSON.stringify(basis(original)) !== JSON.stringify(basis(current)))
+      return planConflict("原交出运单的到达事实、货物或运输依据已变化");
+    return source;
+  }
   projects() { if (!this.dependencies.projects) planConflict("原项目货物和交接参加者尚未接入"); return this.dependencies.projects; }
   reverses() { if (!this.dependencies.reverseTransport) planConflict("原逆向货物和交接参加者尚未接入"); return this.dependencies.reverseTransport; }
   async receiver(context: HandoversContext, orderId: string, node: Handover["node"], enterpriseId: string, commissionId: string | null, current = true,
