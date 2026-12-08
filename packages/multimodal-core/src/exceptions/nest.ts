@@ -87,6 +87,10 @@ export class ExceptionsController {
   customerEmergencyDecide(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.customerEmergencyDecide(who, params, body));
   }
+  @Get(HTTP.exceptionsReversePlanChangePreparation.path) @Header("Cache-Control", "no-store")
+  exceptionsReversePlanChangePreparation(@Param() params: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsReversePlanChangePreparation(who, params));
+  }
   @Get(HTTP.exceptionsSupplierChangeOptions.path) @Header("Cache-Control", "no-store")
   exceptionsSupplierChangeOptions(@Param() params: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsSupplierChangeOptions(who, params));

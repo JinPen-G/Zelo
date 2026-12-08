@@ -15,6 +15,7 @@ import { ConfirmDelivery, DecideDisposition, DeliveryPreparationSchema, Delivery
   ReportIncident, SaveIncidentDraft, SubmitIncidentDraft, VerifyDeliveryProxy, type ExceptionRecord, type DeliveryPreparation } from "./contracts";
 import { clientOriginReturnLines, clientActualLines, ExceptionClientBasis, exceptionClientBasis, exceptionClientTime, selectedAuthorityLines } from "./client-input";
 import { DecideTransportChangeAgreement, SaveTransportChange, SubmitTransportChange, TransportChangeCommissionsStatus, TRANSPORT_CHANGE_LABELS } from "./change-contracts";
+import { reversePlanProposalViewItems } from "./reverse-plan-proposal-view";
 import { InsuranceCoverageSchema, InsuranceOptionsSchema, SaveInsurancePolicy } from "./insurance-contracts";
 import { ClaimFinanceStatusSchema, ClaimPreparationSchema, DecideTransportClaim, SubmitTransportClaim } from "./claim-contracts";
 import { DecideEmergency, EMERGENCY_MEASURES, EMERGENCY_SCENARIOS } from "./emergency-contracts";
@@ -145,6 +146,7 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
       ...value.impact.cargo.map(line => ({ id: `cargo-${line.lineId}`, title: line.title, detail: `合同 ${line.contracted}；尚未实收 ${line.unreceived}；净交付 ${line.delivered}；在库 ${line.atNodes}；运单保管 ${line.inCustody}（${line.unit}）。` })),
       { id: "costs", title: "费用与外部占用", detail: "原改约和取消费用待核；外部占用尚未解除，不表示退款已发生。" },
       ...value.impact.warnings.map((detail, index) => ({ id: `warning-${index}`, title: "办理影响", detail })));
+    if (value.proposal.reversePlan) items.push(...reversePlanProposalViewItems(value.proposal.reversePlan, value.agreement?.impact.reversePlan ?? value.impact.reversePlan));
     if (value.agreement) {
       const agreement = value.agreement;
       items.push({ id: "agreement-basis", title: "企业提出的本版本方案", detail: `${agreement.offeredAt}；${agreement.evidence}` },

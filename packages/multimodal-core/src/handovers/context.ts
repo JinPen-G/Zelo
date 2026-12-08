@@ -126,10 +126,10 @@ export class HandoversWorkflow {
     if (!isReverseHandoverExecution(reference) || commissionId !== (reference.commission?.id ?? null)) handoverDenied("逆向中转须给出真实下段原计划引用，不能借用正向委托");
     await this.receiver(context, source.order.id, source.segment.to, enterpriseId, commissionId, true, reference);
     const receiver = await this.reverses().reverseExecution.readIn(context, enterpriseId, reference);
-    if (receiver.plan.id !== source.reverse.plan.id || receiver.plan.version !== source.reverse.plan.version
-      || receiver.reference.pickupId !== source.reverse.reference.pickupId || receiver.reference.sourceHash !== source.reverse.reference.sourceHash
+    if (receiver.reference.pickupId !== source.reverse.reference.pickupId || receiver.reference.sourceHash !== source.reverse.reference.sourceHash
       || receiver.order.id !== source.order.id || receiver.flow.id === source.reverse.flow.id
       || !receiver.flow.sources.some(flow => flow.flowId === source.reverse!.flow.id)) planConflict("逆向交接须是同次实际接回、同确认计划中真实上下段货物来源");
+    await this.reverses().reverseExecution.assertTransferIn(context, source.reverse, receiver, waybill.id);
     return ReverseTransferSnapshot.parse({ source: source.reverse.reference, receiver: reference,
       sourceEnterpriseId: waybill.operatorEnterpriseId, receiverEnterpriseId: enterpriseId });
   }

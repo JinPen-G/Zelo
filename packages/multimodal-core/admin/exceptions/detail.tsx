@@ -1,7 +1,7 @@
 /** 原对象详情集中办理签收、撤回与处置；客户决定不在企业入口代办，实际处置另留时间及凭据。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, RecordDetailLayout } from "@rental-os/platform-admin/ui";
 import { DeliveryPreparationSchema, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionAction, ExceptionRecordSchema, ExecuteDisposition, ProposeDisposition, RecordDeliveryProxy } from "../../src/exceptions/contracts";
 import { ActualLineFields, actualLines } from "./fields";
@@ -24,7 +24,7 @@ import { dateField, destination, dispositionKinds, ExceptionFacts, ExceptionsFee
 type Values = Record<string, unknown>;
 export function ExceptionDetailPage() { const { params } = useExceptionsNavigation(); return params.kind === "incident_draft" ? <IncidentDraftDetailPage /> : <Detail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />; }
 function Detail() {
-  const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>();
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false });
   const [action, setAction] = useState<string>(), operation = useExceptionOperation(recordId, enterpriseId), dispositionKind = Form.useWatch("dispositionKind", form) as string | undefined;
   const query = useQuery({ queryKey: [...queryKey, "exception-detail", enterpriseId, kind, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -180,10 +180,22 @@ function Detail() {
     && record.value.proxy?.recordedEnterpriseId !== enterpriseId && can("exceptions:confirm")) actions.push({ id: "proxy-verification", kind: "navigate", label: "异体核验纸签",
       permissions: permit("exceptions:confirm"), disabled: operation.unknown || operation.busy || editor.busy || editor.dirty,
       to: destination("exceptions-delivery-proxy-verification", { enterpriseId, recordId }) });
+  if (owner && record?.kind === "change_request" && record.value.state === "draft" && record.value.proposal.reversePlan
+    && record.value.requesterEnterpriseId === enterpriseId && record.value.createdBy === session.data?.subjectId
+    && can("plans:read") && can("exceptions:manage")) actions.push({ id: "reverse-proposal-edit", kind: "navigate", label: "编辑完整逆向草稿",
+      permissions: [...permit("plans:read"), ...permit("exceptions:manage")], disabled: operation.unknown || operation.busy || editor.busy || editor.dirty
+        || query.isFetching || Boolean(query.error) || query.isPlaceholderData,
+      to: destination("transport-reverse-plan-proposal", { enterpriseId, reversePlanId: record.value.proposal.reversePlan.sourcePlan.planId, recordId, mode: "edit" }) });
   if (owner && record?.kind === "change_request" && ["reviewing", "agreement_offered"].includes(record.value.state)
     && record.value.operatorEnterpriseId === enterpriseId && can("exceptions:confirm")) actions.push({ id: "change-agreement", kind: "navigate", label: "核对并提出变更方案",
       permissions: permit("exceptions:confirm"), disabled: operation.unknown || operation.busy || editor.busy || editor.dirty,
       to: destination("exceptions-change-agreement", { enterpriseId, recordId }) });
+  if (owner && record?.kind === "change_request" && record.value.state === "agreement_accepted" && record.value.operatorEnterpriseId === enterpriseId
+    && record.value.proposal.reversePlan && record.value.agreement?.customerDecision?.decision === "accept" && can("plans:read") && can("plans:manage"))
+    actions.push({ id: "reverse-change-plan", kind: "navigate", label: "准备已确认逆向后继", permissions: [...permit("plans:read"), ...permit("plans:manage")],
+      disabled: operation.unknown || operation.busy || editor.busy || editor.dirty || query.isFetching || Boolean(query.error) || query.isPlaceholderData,
+      to: destination("transport-reverse-plan-change-edit", { enterpriseId, orderId: record.value.orderId,
+        pickupId: record.value.proposal.reversePlan.sourcePlan.pickupId, changeRequestId: recordId, recordId: "new", mode: "new" }) });
   if (owner && record?.kind === "change_request" && record.value.state === "agreement_accepted" && record.value.operatorEnterpriseId === enterpriseId
     && can("exceptions:confirm")) actions.push({ id: "change-contract", kind: "navigate", label: "核对原合同减量实施",
       permissions: permit("exceptions:confirm"), disabled: operation.unknown || operation.busy || editor.busy || editor.dirty,

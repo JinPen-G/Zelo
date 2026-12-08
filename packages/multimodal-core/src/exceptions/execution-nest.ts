@@ -10,6 +10,10 @@ export class ExceptionExecutionController {
     @Inject(MULTIMODAL_HTTP_PRINCIPAL) private readonly principal: MultimodalHttpPrincipalSource) {
     this.handlers = createExceptionExecutionHandlers(service);
   }
+  @Get(HTTP.reversePlansChangeSource.path) @Header("Cache-Control", "no-store")
+  reversePlansChangeSource(@Param() params: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.reversePlansChangeSource(who, params));
+  }
   @Get(HTTP.reversePlansPrepare.path) @Header("Cache-Control", "no-store")
   reversePlansPrepare(@Param() params: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.reversePlansPrepare(who, params));

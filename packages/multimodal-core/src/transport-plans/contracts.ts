@@ -5,6 +5,8 @@ import { CargoQuantityUnit, DemandAllocation } from "../orders/contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { ProjectShareReference } from "../orders/project-contracts";
 import { ReverseExecutionReference } from "./reverse-execution-contracts";
+import { ReverseReceivingParty } from "./reverse-execution-contracts";
+import { ReversePlanContinuation } from "./reverse-continuation-contracts";
 import { ContractReverseAllocation, ContractReverseCustody } from "./contract-reverse-custody";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
@@ -31,7 +33,7 @@ export const ReversePlanSourceSchema = z.object({ tenantId: PlatformId, enterpri
   customerDecision: z.object({ operationId: Id, revision: TransportRevision, userId: PlatformId, decidedAt: At }).strict(),
   arrangementHash: z.string().regex(/^[a-f0-9]{64}$/), carrier: z.object({ enterpriseId: Id, revision: TransportRevision, legalName: title }).strict(),
   pickupNode: TransportReference,
-  receiver: z.object({ node: TransportReference, name: title, authorityEvidence: TransportEvidence }).strict(),
+  receiver: ReverseReceivingParty,
   fees: z.object({ payer: z.enum(["customer", "contract_carrier"]), basis: TransportEvidence }).strict(),
   nodes: z.array(z.object({ reference: TransportReference, title, address: TransportEvidence }).strict()).min(2).max(200),
   segments: z.array(PlanSegment).min(1).max(100), flows: z.array(PlanFlow).min(1).max(500),
@@ -44,10 +46,11 @@ export const ReversePlanAvailabilitySchema = z.object({ orderRevision: Transport
   positions: z.array(z.object({ positionId: Id, revision: TransportRevision, quantity: TransportQuantity, available: TransportQuantity }).strict()).min(1).max(100) }).strict();
 export type ReversePlanAvailability = z.infer<typeof ReversePlanAvailabilitySchema>;
 export const ReverseTransportPlanSchema = TransportPlanSchema.omit({ quoteId: true, quoteVersion: true }).extend({
-  direction: z.literal("reverse"), source: ReversePlanSourceSchema, availability: ReversePlanAvailabilitySchema, confirmedOperationId: Id.nullable() }).strict();
+  direction: z.literal("reverse"), source: ReversePlanSourceSchema, availability: ReversePlanAvailabilitySchema, confirmedOperationId: Id.nullable(),
+  continuation: ReversePlanContinuation.optional() }).strict();
 export type ReverseTransportPlan = z.infer<typeof ReverseTransportPlanSchema>;
 export const SaveReverseTransportPlan = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected,
-  pickupId: Id, sourceHash: z.string().regex(/^[a-f0-9]{64}$/), basePlanId: Id.nullable(), evidence: TransportEvidence }).strict();
+  pickupId: Id, sourceHash: z.string().regex(/^[a-f0-9]{64}$/), basePlanId: Id.nullable(), changeRequestId: Id.optional(), evidence: TransportEvidence }).strict();
 export const ReversePlanPreparation = z.object({ source: ReversePlanSourceSchema, availability: ReversePlanAvailabilitySchema }).strict();
 export const SaveTransportPlan = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected, orderId: Id,
   basePlanId: Id.nullable(), segments: z.array(PlanSegment).min(1).max(100), flows: z.array(PlanFlow).min(1).max(500), evidence: TransportEvidence }).strict();

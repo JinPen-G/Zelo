@@ -5,6 +5,7 @@ import type { Order } from "../orders/contracts";
 import { expectPlanRevision } from "../transport-plans/context";
 import { compare, decimal, exact } from "../billing/decimal";
 import { planConflict, positive } from "../transport-plans/rules";
+import { Id } from "../enterprise-contracts";
 import { ExceptionAction } from "./contracts";
 import { PreviewTransportChange, RespondTransportChange, SaveTransportChange, SubmitTransportChange, SupplierChangeOptions, TransportChangeImpact,
   TransportChangeRequestSchema, type TransportChangeProposal, type TransportChangeRequest } from "./change-contracts";
@@ -13,6 +14,10 @@ import type { ExceptionsContext } from "./ports";
 import type { ExceptionCargoTransactions } from "./ledger";
 import { contractFulfillmentBalances } from "./fulfillment";
 import { TransportChangeAgreements } from "./change-agreements";
+import { reversePlanChangeImpactIn } from "./reverse-plan-change-source";
+import { ReverseTransportPlanSchema } from "../transport-plans/contracts";
+import { ReversePlanChangePreparation } from "./reverse-plan-preparation-contracts";
+import { reversePlanChangeStateIn } from "./reverse-plan-preparation";
 
 export class TransportChangeRequests {
   readonly agreements: TransportChangeAgreements;
@@ -33,7 +38,16 @@ export class TransportChangeRequests {
   /** 已核原合同读取权的参加者复用；返回每个货物行原量，费用和外部占用未接时明确待核。 */
   async previewIn(context: ExceptionsContext, order: Order, proposal: TransportChangeProposal, supplierEnterpriseId?: string): Promise<TransportChangeImpact> {
     this.workflow.context(context.principal, context);
-    if (order.state !== "customer_confirmed" || order.payload.kind !== "transport") planConflict("变更须沿已经客户接受的真实运输合同提出");
+    if (order.payload.kind !== "transport" || order.state !== "customer_confirmed" && !(proposal.reversePlan && order.state === "cancelled"))
+      planConflict("变更须沿已经客户接受的真实运输合同或其保留的逆向责任提出");
+    if (proposal.reversePlan && (supplierEnterpriseId || !["reroute", "rebatch", "delay"].includes(proposal.kind)))
+      planConflict("完整逆向后继由原合同责任企业与货主核定；受托内部或数量取消申请不能代其确认新路径");
+    if (proposal.reversePlan && proposal.kind === "reroute" && (!proposal.targetNode
+      || proposal.targetNode.id !== proposal.reversePlan.receiver.node.id || proposal.targetNode.version !== proposal.reversePlan.receiver.node.version))
+      planConflict("逆向改线目标须与本方案明确的最终接收节点版本相同");
+    if (proposal.reversePlan && proposal.kind === "delay" && proposal.requestedArrivalAt
+      && proposal.reversePlan.segments.some(segment => Date.parse(segment.arrivalUntil) > Date.parse(proposal.requestedArrivalAt!)))
+      planConflict("逆向后继时限不能超出本次明确提出的交付承诺");
     const requested = new Set(proposal.lineIds), cargo = order.payload.cargo.filter(line => requested.has(line.lineId) && order.allocations.some(value => value.lineId === line.lineId));
     if (requested.size !== proposal.lineIds.length || cargo.length !== requested.size) planConflict("申请货物必须逐行来自本合同，不能重复或包含他方份额");
     if (proposal.requestedArrivalAt && proposal.kind !== "delay" || proposal.targetNode && !["reroute", "return"].includes(proposal.kind)
@@ -46,7 +60,7 @@ export class TransportChangeRequests {
       if (!original || changed.has(line.lineId)) planConflict("拟改货物须在本次范围且不能重复");
       changed.add(line.lineId); if (compare(decimal(line.quantity), exact(0n)) > 0) positive(line.quantity, original!.unit);
     }
-    if (proposal.targetNode) {
+    if (proposal.targetNode && !proposal.reversePlan) {
       const node = await context.store.transportResources.version(proposal.targetNode), current = await context.store.transportResources.get(proposal.targetNode.id);
       if (!node || node.kind !== "node" || node.tenantId !== order.tenantId || node.enterpriseId !== null || node.state !== "published"
         || !current || current.state !== "published" || current.revision !== proposal.targetNode.version) planConflict("拟改地点须引用当前已发布公共节点，仍须后续线路与资格核验");
@@ -75,12 +89,15 @@ export class TransportChangeRequests {
           "只显示本运单原货量，不提供整单库存、其他委托或客户价格；本范围冻结情况仍沿原数量办理核对。",
           "原已履约事实和费用保留，未核费用不按零处理，申请不释放资源或退款。"] });
     }
+    const reversePlan = proposal.reversePlan ? await reversePlanChangeImpactIn(this.workflow, context, order, proposal.reversePlan, proposal.lineIds) : undefined;
     const facts = await this.cargo.facts(context, order), balances = contractFulfillmentBalances(order, facts).filter(line => requested.has(line.lineId));
     const bills = (await context.store.waybills.waybills({ orderId: order.id })).filter(value => value.cargo.some(line => requested.has(line.lineId)))
       .sort((a, b) => a.id.localeCompare(b.id));
     if (proposal.waybillId && !bills.some(value => value.id === proposal.waybillId && proposal.lineIds.every(lineId => value.cargo.some(line => line.lineId === lineId)))) planConflict("指定运单不属于本合同本次货物范围");
-    const plans = (facts.project ? await context.store.transportPlans.projects.records(facts.project.id, "plan") : await context.store.transportPlans.records(order.id, "plan"))
+    const forwardPlans = (facts.project ? await context.store.transportPlans.projects.records(facts.project.id, "plan") : await context.store.transportPlans.records(order.id, "plan"))
       .filter(value => value.state === "confirmed").map(({ id, revision, version }) => ({ id, revision, version })).sort((a, b) => a.id.localeCompare(b.id));
+    const plans = [...forwardPlans, ...(reversePlan ? [{ id: reversePlan.sourcePlan.planId, revision: reversePlan.sourcePlan.confirmedRevision, version: reversePlan.sourcePlan.planVersion }] : [])]
+      .sort((a, b) => a.id.localeCompare(b.id));
     const commissions = (await context.store.transportPlans.records(order.id, "commission")).filter(value => value.cargo.some(line => requested.has(line.lineId)))
       .sort((a, b) => a.id.localeCompare(b.id)), positions = facts.positions.filter(value => requested.has(value.lineId)),
       reservations = facts.reservations.filter(value => requested.has(value.lineId)), holds = facts.holds.filter(value => requested.has(value.lineId)),
@@ -89,19 +106,35 @@ export class TransportChangeRequests {
     // 不含观察时钟，提交仅能沿页面已看过的同一真实事实；任一数量、承诺或计划修订变化都须刷新草稿。
     const basisHash = createHash("sha256").update(JSON.stringify({ order: { id: order.id, revision: order.revision }, proposal,
       project: facts.project ? { id: facts.project.id, revision: facts.project.revision } : null,
-      plans, bills: versions(bills), commissions: versions(commissions), positions: versions(positions), reservations: versions(reservations), holds: versions(holds), balances })).digest("hex");
+      plans, bills: versions(bills), commissions: versions(commissions), positions: versions(positions), reservations: versions(reservations), holds: versions(holds), balances,
+      ...(reversePlan ? { reversePlan: reversePlan.basisHash } : {}) })).digest("hex");
     const warnings = ["申请提交只进入原合同责任企业处理，不批准差额报价、不改合同、不释放资源或退款。",
       "已履约段、原签署和已发生费用继续保留；未来执行必须形成原计划/委托的正式确认版本。", "改约、订舱、装卸及取消费用尚待原费用域核定，未知不视为零或可全额退款。"];
     if (facts.project) warnings.push("本申请仅覆盖本合同；跨段衔接及其他合同须各自确认，协调方不能代他方签约。");
     if (balances.some(value => compare(decimal(value.delivered), exact(0n)) > 0)) warnings.push("已有净交付量须保留原签收；退回先沿原分配实际重收，不重复首接。");
     if (proposal.kind === "return") warnings.push("退回须另有沿原货物链的真实逆向计划、运单和实到签署，本申请不表示退运完成。");
+    if (reversePlan) warnings.push("逆向后继只核原父计划及当前剩余实物；原在途继续沿原运单，未解除占用和保管承接另列，不以方案确认当作新计划已实施。");
     return TransportChangeImpact.parse({ orderId: order.id, orderRevision: order.revision, projectId: facts.project?.id ?? null, projectRevision: facts.project?.revision ?? null,
       evaluatedAt: this.workflow.clock().toISOString(), basisHash, plans,
       commissions: commissions.map(({ id, revision, version, planId, segmentId, state }) => ({ id, revision, version, planId, segmentId, state })),
       waybills: bills.map(({ id, revision, number, state, departedAt, arrivedAt }) => ({ id, revision, number, state, departedAt, arrivedAt })),
       cargo: balances.map(line => ({ ...line, title: cargo.find(value => value.lineId === line.lineId)!.title })),
       activeCommitments, frozenPositions: new Set(holds.filter(value => value.state === "frozen").map(value => value.positionId)).size,
-      costStatus: "not_connected", externalReleaseStatus: "not_connected", requiredConfirmations: ["customer_terms", "contract_carrier", ...(activeCommitments || facts.project ? ["affected_counterparties"] : [])], warnings });
+      costStatus: "not_connected", externalReleaseStatus: "not_connected", requiredConfirmations: ["customer_terms", "contract_carrier", ...(activeCommitments || facts.project ? ["affected_counterparties"] : [])], warnings,
+      ...(reversePlan ? { reversePlan } : {}) });
+  }
+  /** 本责任企业先核完整原实物，再进入提案编辑；只读操作没有批准、预留或收据副作用。 */
+  prepareReversePlan(principal: CorePrincipal, enterpriseId: string, planId: string): Promise<ReversePlanChangePreparation> {
+    return this.workflow.execution.run({ principal, permission: "exceptions:manage", purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }), raw = await store.transportPlans.get("reverse_plan", Id.parse(planId));
+      if (!raw) planConflict("原已确认逆向计划不存在");
+      const plan = ReverseTransportPlanSchema.parse(raw), order = await this.workflow.order(context, plan.orderId);
+      await this.workflow.owner(context, order, enterpriseId, "exceptions:manage", true);
+      if (order.payload.kind !== "transport") planConflict("完整逆向提案须沿原运输合同");
+      const result = await reversePlanChangeStateIn(this.workflow, context, order, { planId: plan.id, planVersion: plan.version,
+        confirmedRevision: plan.revision, confirmationOperationId: plan.confirmedOperationId, pickupId: plan.source.pickupId, sourceHash: plan.source.sourceHash });
+      return result.preparation;
+    });
   }
   supplierOptions(principal: CorePrincipal, enterpriseId: string, waybillId: string) {
     return this.workflow.execution.run({ principal, permission: "exceptions:read", purpose: "business" }, async (store, access) => {

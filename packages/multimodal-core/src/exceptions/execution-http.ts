@@ -7,11 +7,13 @@ import { ReverseWaybillTaskQuery, ReverseWaybillTaskSchema } from "../waybills/c
 import type { MultimodalWaybillsService } from "../waybills/service";
 import { ReverseSendingQuery, ReverseSendingOptions, ReverseReceivingOptions, ReverseReceivingQuery, ReverseStationTaskPreparation, ReverseStationTaskQuery } from "../handovers/contracts";
 import type { MultimodalHandoversService } from "../handovers/service";
+import { ReversePlanSuccessorPreparation } from "../transport-plans/reverse-change-contracts";
 
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }).strict();
 const read = { method: "GET", purpose: "business", startsNewBusiness: false } as const;
 const write = { method: "POST", purpose: "business", startsNewBusiness: true, response: PlansReceiptSchema } as const;
 export const EXCEPTION_EXECUTION_HTTP = {
+  reversePlansChangeSource: { ...read, permission: "plans:read", path: "enterprises/:enterpriseId/reverse-transport-plan-change-sources/:id", params: owned, response: ReversePlanSuccessorPreparation, summary: "沿原双方已确认变更准备后继计划草稿" },
   reversePlansPrepare: { ...read, permission: "plans:read", path: "enterprises/:enterpriseId/reverse-transport-plan-sources/:id", params: owned, response: ReversePlanPreparation, summary: "沿实际接回及原客户决定准备逆向计划" },
   reversePlansSave: { ...write, permission: "plans:manage", path: "enterprises/:enterpriseId/reverse-transport-plans", params: enterprise, body: SaveReverseTransportPlan, summary: "保存同次接回的原逆向计划草稿" },
   reversePlansConfirm: { ...write, permission: "plans:confirm", path: "enterprises/:enterpriseId/reverse-transport-plans/:id/confirm", params: owned, body: ConfirmTransportPlan, summary: "确认原路径及当前可用量的逆向计划" },
@@ -29,6 +31,7 @@ export interface ExceptionExecutionServices {
 }
 export function createExceptionExecutionHandlers(service: ExceptionExecutionServices) {
   return {
+    reversePlansChangeSource: (who: CorePrincipal, params: unknown) => { const p = owned.parse(params); return service.transportPlans.reversePlans.prepareChange(who, p.enterpriseId, p.id); },
     reversePlansPrepare: (who: CorePrincipal, params: unknown) => { const p = owned.parse(params); return service.transportPlans.reversePlans.prepare(who, p.enterpriseId, p.id); },
     reversePlansSave: (who: CorePrincipal, params: unknown, body: unknown) => service.transportPlans.reversePlans.save(who, enterprise.parse(params).enterpriseId, body),
     reversePlansConfirm: (who: CorePrincipal, params: unknown, body: unknown) => { const p = owned.parse(params); return service.transportPlans.reversePlans.confirm(who, p.enterpriseId, p.id, body); },

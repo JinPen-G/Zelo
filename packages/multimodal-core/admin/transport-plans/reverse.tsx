@@ -13,7 +13,7 @@ import { at, destination, noteField, permit, PlanFacts, PlanRecordFacts, PlansFe
 type Values = Record<string, unknown>;
 type SaveCommand = ReturnType<typeof SaveReverseTransportPlan.parse>;
 type ConfirmCommand = ReturnType<typeof ConfirmTransportPlan.parse>;
-function useReversePlanOperation(enterpriseId: string, action: "save_reverse_plan" | "confirm_reverse_plan", recordId?: string, pickupId?: string) {
+export function useReversePlanOperation(enterpriseId: string, action: "save_reverse_plan" | "confirm_reverse_plan", recordId?: string, pickupId?: string, changeRequestId?: string) {
   const original = useRef<SaveCommand | ConfirmCommand | undefined>(undefined);
   return useMultimodalOriginalOperation({ module: `reverse-plan-${action}`, receipt: input => {
     const receipt = PlansReceiptSchema.parse(input), command = original.current, first = receipt.records[0];
@@ -26,7 +26,7 @@ function useReversePlanOperation(enterpriseId: string, action: "save_reverse_pla
   recovery: { command: input => {
     if (action === "save_reverse_plan") {
       const command = SaveReverseTransportPlan.parse(input);
-      if (command.pickupId !== pickupId || command.id !== recordId) throw new Error("原逆向草稿命令的接回或对象来源不符");
+      if (command.pickupId !== pickupId || command.id !== recordId || command.changeRequestId !== changeRequestId) throw new Error("原逆向草稿命令的接回、变更或对象来源不符");
       original.current = command; return command;
     }
     const command = ConfirmTransportPlan.parse(input); original.current = command; return command;
@@ -154,8 +154,15 @@ function ReversePlanDetail() {
   } });
   else if (value) {
     actions.push({ id: "pickup", kind: "navigate", label: "原接回处置", permissions: permit("exceptions:read"), to: destination("exceptions-detail", { enterpriseId, kind: "disposition", recordId: value.source.pickupId }) });
-    if (["draft", "confirmed"].includes(value.state)) actions.push({ id: "edit", kind: "navigate", label: value.state === "draft" ? "更新原草稿" : "准备后继版本", permissions: permit("plans:manage"),
-      to: destination("transport-reverse-plan-edit", { enterpriseId, orderId: value.orderId, pickupId: value.source.pickupId, recordId, mode: value.state === "draft" ? "edit" : "successor" }) });
+    if (value.state === "draft") actions.push({ id: "edit", kind: "navigate", label: "更新原草稿", permissions: permit("plans:manage"),
+      to: value.continuation
+        ? destination("transport-reverse-plan-change-edit", { enterpriseId, orderId: value.orderId, pickupId: value.source.pickupId,
+          changeRequestId: value.continuation.requestId, recordId, mode: "edit" })
+        : destination("transport-reverse-plan-edit", { enterpriseId, orderId: value.orderId, pickupId: value.source.pickupId, recordId, mode: "edit" }) });
+    if (value.state === "confirmed" && can("exceptions:read") && can("exceptions:manage")) actions.push({ id: "proposal", kind: "navigate",
+      label: "提出完整后继方案", permissions: [...permit("exceptions:read"), ...permit("exceptions:manage")],
+      disabled: query.isFetching || Boolean(query.error) || query.isPlaceholderData || editor.dirty || editor.busy || operation.busy,
+      to: destination("transport-reverse-plan-proposal", { enterpriseId, reversePlanId: recordId, recordId: "new", mode: "new" }) });
     if (value.state === "draft") actions.push({ id: "confirm", kind: "command", label: "确认逆向计划", permissions: permit("plans:confirm"), disabled: blocked || editor.busy,
       pending: editor.busy, emphasis: "primary", confirmation: "确认沿原同批接回、双方已确认路径和当前可用量安排运输？本次确认不代表已发运或退回完成。",
       execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });

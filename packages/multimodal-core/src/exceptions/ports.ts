@@ -33,7 +33,7 @@ export interface ExceptionsDependencies {
   orders?: Pick<MultimodalOrdersService, "assertReadIn" | "workflow" | "projects" | "contractAdjustments">;
   waybills?: Pick<WaybillsWorkflow, "readBasisIn">;
   /** 原计划服务及真实执行观察；取消调用绑定同一Native，仍保存原计划操作并要求其当前权限。 */
-  transportPlans?: Pick<MultimodalTransportPlansService, "workflow">;
+  transportPlans?: Pick<MultimodalTransportPlansService, "workflow"> & Partial<Pick<MultimodalTransportPlansService, "reverseExecution">>;
   events?: { appendIn(context: ExceptionsContext, event: ExceptionEvent): Promise<void> };
   /** 原项目全部在箱关系的同Native只读核验；未接时不得把在箱货物当作起点散货交还。 */
   originReturnCargo?: { assertUnpackedIn(context: ExceptionsContext, order: import("../orders/contracts").Order): Promise<void> };

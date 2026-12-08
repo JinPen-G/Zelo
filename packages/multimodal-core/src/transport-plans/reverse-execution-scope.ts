@@ -9,7 +9,7 @@ import type { ProjectExecutionStage } from "./project-execution-scope";
 import { ReverseExecutionReference } from "./reverse-execution-contracts";
 import type { ReverseTransportPlans } from "./reverse-plans";
 import { planConflict } from "./rules";
-import { confirmedReversePlanIn } from "./reverse-plan-basis";
+import { confirmedReversePlanIn, retainedReverseWaybillIn, reversePlanLineageHistoryIn } from "./reverse-plan-basis";
 import { acceptedReverseCommissionIn } from "./reverse-commissions";
 
 export interface ReverseExecutionScope {
@@ -28,13 +28,21 @@ export function reverseCommissionExecutionReference(commission: Commission): Rev
     acceptedRevision: commission.reverseAcceptance.revision, acceptanceOperationId: commission.reverseAcceptance.operationId } });
 }
 export async function reverseExecutionScopeIn(plans: ReverseTransportPlans, context: PlansContext, executorEnterpriseId: string,
-  input: ReverseExecutionReference, stage: ProjectExecutionStage): Promise<ReverseExecutionScope> {
-  const reference = ReverseExecutionReference.parse(input), historical = ["read", "progress", "release"].includes(stage);
+  input: ReverseExecutionReference, stage: ProjectExecutionStage, waybillId?: string): Promise<ReverseExecutionScope> {
+  const reference = ReverseExecutionReference.parse(input);
+  let historical = ["read", "progress", "release"].includes(stage);
   if (context.principal.tenantId !== context.access.tenantId || context.principal.subjectId !== context.access.userId
     || stage !== "read" && (context.principal.audience !== "operator" || context.access.supervisionRead))
     planDenied("逆向执行须沿当前原身份，监管或客户读取不授运输执行权");
   if (stage !== "read" && reference.projectId) await context.store.orders.lockProject(reference.projectId);
-  const { plan, confirmedPlan: confirmed, flow, segment } = await confirmedReversePlanIn(context, reference, !historical);
+  const { plan, confirmedPlan: confirmed, flow, segment } = await confirmedReversePlanIn(context, reference, !historical && stage !== "depart");
+  if (!historical && plan.state !== "confirmed") {
+    if (stage !== "depart" || !waybillId) planConflict("原已替代逆向计划不能新增运输或领用");
+    const retained = await retainedReverseWaybillIn(context, confirmed, waybillId);
+    if (retained.operatorEnterpriseId !== executorEnterpriseId || JSON.stringify(retained.reverseExecution) !== JSON.stringify(reference))
+      planConflict("本次发运不属于后继保留的准确原运单");
+    historical = true;
+  }
   let commission: Commission | null = null;
   if (reference.commission) {
     const original = await context.store.transportPlans.get("commission", reference.commission.id);
@@ -54,13 +62,17 @@ export async function reverseExecutionScopeIn(plans: ReverseTransportPlans, cont
   }
   if (createHash("sha256").update(JSON.stringify(ReversePlanSourceSchema.omit({ sourceHash: true }).parse(facts))).digest("hex") !== sourceHash
     || JSON.stringify(source) !== JSON.stringify(plan.source)) planConflict("原实际接回、客户决定或历史分配与本次逆向执行不符");
+  for (const original of (await reversePlanLineageHistoryIn(context, confirmed)).values()) if (original.continuation) {
+    if (!sourceReader.assertContinuationIn) planConflict("原后继双方确认历史参加者尚未接通");
+    await sourceReader.assertContinuationIn(context, original);
+  }
   const order = await plans.originalContractIn(context, source), project = reference.projectId ? await context.store.orders.project(reference.projectId) : null;
   if (reference.projectId && (!project || project.tenantId !== plan.tenantId || project.requesterUserId !== order.customerUserId
     || !project.contractIds.includes(order.id))) planConflict("逆向货物缺少原项目及本合同责任范围");
   if (!historical) {
     const carrier = await context.store.find(executorEnterpriseId);
     if (!carrier || carrier.tenantId !== plan.tenantId || carrier.state !== "active") planConflict("原逆向承运企业当前不能新增运输");
-    await plans.assertRouteIn(context, source);
+    await plans.assertRouteIn(context, source, plan);
     if (commission) await plans.workflow.qualifications(context, executorEnterpriseId, [segment.mode]);
   }
   return { order, project: project ?? null, plan, confirmedPlan: confirmed, flow, segment, commission, executorEnterpriseId, reference };

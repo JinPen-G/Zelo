@@ -20,7 +20,7 @@ export type WaybillExecutionScope = { order: Order; commission: Commission; segm
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ProjectExecutionScope["plan"]; project: ProjectExecutionScope; reverse: null }
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ReverseExecutionScope["plan"]; project: null; reverse: ReverseExecutionScope };
 export type WaybillBasis = Pick<Waybill, "tenantId" | "enterpriseId" | "operatorEnterpriseId" | "orderId" | "planId" | "segmentId" | "flowId"
-  | "mode" | "commissionId" | "commissionVersion" | "reverseExecution"> & { projectExecution?: ProjectExecutionReference };
+  | "mode" | "commissionId" | "commissionVersion" | "reverseExecution"> & { id?: string; projectExecution?: ProjectExecutionReference };
 export class WaybillsWorkflow {
   constructor(readonly execution: WaybillsExecution, readonly dependencies: WaybillsDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, scope: Omit<WaybillsContext, "principal">): WaybillsContext {
@@ -98,7 +98,7 @@ export class WaybillsWorkflow {
       const reference = waybill.reverseExecution;
       if (reference.orderId !== waybill.orderId || reference.planId !== waybill.planId || reference.flowId !== waybill.flowId
         || waybill.commissionId !== (reference.commission?.id ?? null) || waybill.commissionVersion !== (reference.commission?.version ?? null) || waybill.projectExecution) planConflict("逆向运单与原确认计划执行引用不一致");
-      const reverse = await this.reverses().reverseExecution.scopeIn(context, waybill.operatorEnterpriseId, reference, stage);
+      const reverse = await this.reverses().reverseExecution.scopeIn(context, waybill.operatorEnterpriseId, reference, stage, waybill.id);
       if (reverse.order.enterpriseId !== waybill.enterpriseId || reverse.segment.id !== waybill.segmentId || reverse.segment.mode !== waybill.mode)
         planConflict("逆向运单责任企业、段或方式与原依据不符");
       return { order: reverse.order, commission: reverse.commission, segment: reverse.segment, plan: reverse.plan, project: null, reverse };

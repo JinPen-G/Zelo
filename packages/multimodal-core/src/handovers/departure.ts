@@ -5,6 +5,7 @@ import { planConflict } from "../transport-plans/rules";
 import type { HandoversContext } from "./ports";
 import { handoverDenied } from "./context";
 import type { HandoversWorkflow } from "./context";
+import { reversePlanAncestryIn } from "../transport-plans/reverse-plan-basis";
 
 export async function assertHandoverDepartureIn(context: HandoversContext, waybill: Waybill, occurredAt: string, workflow: HandoversWorkflow): Promise<void> {
   if (context.principal.audience !== "operator" || context.principal.tenantId !== context.access.tenantId || context.principal.subjectId !== context.access.userId
@@ -14,19 +15,26 @@ export async function assertHandoverDepartureIn(context: HandoversContext, waybi
   const source = await workflow.waybill(context, waybill.id), { movements, reservations, positions } = await workflow.cargoFacts(context, waybill.orderId),
     projectId = source.reverse?.project?.id ?? source.project?.project.id,
     handovers = projectId ? await context.store.handovers.projectRecords(projectId, "handover") : await context.store.handovers.records(waybill.orderId, "handover"),
-    tasks = projectId ? await context.store.handovers.projectRecords(projectId, "task") : await context.store.handovers.records(waybill.orderId, "task");
+    tasks = projectId ? await context.store.handovers.projectRecords(projectId, "task") : await context.store.handovers.records(waybill.orderId, "task"),
+    root = source.reverse?.plan.continuation?.roots.find(value => value.flowId === source.reverse!.flow.id),
+    history = root ? await reversePlanAncestryIn(context, source.reverse!.confirmedPlan) : null;
   for (const id of waybill.cargoReservationIds) {
     const reservation = reservations.find(value => value.id === id), position = positions.find(value => value.id === reservation?.positionId);
     if (!reservation || reservation.state !== "reserved" || reservation.waybillId !== waybill.id || !position || position.location.kind !== "node") planConflict("场站装载须沿原运单的有效节点预留");
     const node = position.location.node;
+    const continuedRoot = !!root?.positions.some(value => value.positionId === position.id);
+    const originalReceiving = (value: typeof handovers[number]) => source.reverse && continuedRoot && value.reverseTransfer
+      && history?.has(value.reverseTransfer.receiver.planId) && value.reverseTransfer.receiver.pickupId === source.reverse.reference.pickupId
+      && value.reverseTransfer.receiver.sourceHash === source.reverse.reference.sourceHash;
     const origins = handovers.filter(value => ["confirmed", "correction_requested"].includes(value.state) && value.node.id === node.id && value.node.version === node.version
-      && (source.reverse ? JSON.stringify(value.reverseTransfer?.receiver) === JSON.stringify(source.reverse.reference) : !value.reverseTransfer)).filter(value => {
+      && (source.reverse ? JSON.stringify(value.reverseTransfer?.receiver) === JSON.stringify(source.reverse.reference) || originalReceiving(value) : !value.reverseTransfer)).filter(value => {
       const related = new Set(value.destinationPositionIds); let changed = true;
       while (changed) { changed = false; for (const move of movements) if (move.movementType === "restructure" && move.from.some(row => related.has(row.positionId))) for (const row of move.to) if (!related.has(row.positionId)) { related.add(row.positionId); changed = true; } }
       return related.has(position.id);
     });
     if (!origins.length) {
-      if (source.reverse && source.reverse.flow.sources.length) planConflict("逆向下段缺少原已确认交接与场站实绩，不能当作接回首段跳过");
+      if (source.reverse && (source.reverse.flow.sources.length || continuedRoot && (node.id !== source.reverse.plan.source.pickupNode.id
+        || node.version !== source.reverse.plan.source.pickupNode.version))) planConflict("逆向下段或后继中转根缺少原已确认交接与场站实绩，不能当作接回首段跳过");
       if (source.project && "sourceFlowId" in position && position.sourceFlowId !== null) planConflict("项目下段保管缺少原已确认双边交接，不能当作首接跳过场站实绩");
       continue; // 原首接货物仍由MM06/07现有门槛管理；此参加者不虚构场站实收。
     }
@@ -35,7 +43,8 @@ export async function assertHandoverDepartureIn(context: HandoversContext, waybi
       const stay = await context.store.handovers.get("stay", handover.stationStayId);
       if (!stay || stay.state !== "received" || (stay.reverseTransfer?.receiver.orderId ?? stay.projectTransfer?.receiver.orderId ?? stay.orderId) !== waybill.orderId || stay.handoverId !== handover.id
         || source.project && (stay.projectTransfer?.receiver.projectId !== source.project.project.id || stay.projectTransfer.receiver.flowId !== source.project.flow.id)
-        || source.reverse && JSON.stringify(stay.reverseTransfer?.receiver) !== JSON.stringify(source.reverse.reference)) planConflict("原站内存储和已确认实收合同关系不符");
+        || source.reverse && JSON.stringify(stay.reverseTransfer?.receiver) !== JSON.stringify(source.reverse.reference)
+          && !(originalReceiving(handover) && JSON.stringify(stay.reverseTransfer) === JSON.stringify(handover.reverseTransfer))) planConflict("原站内存储和已确认实收合同关系不符");
     }
     if (tasks.some(value => !["draft", "completed", "cancelled"].includes(value.state) && value.process !== "load" && value.lines.some(row => row.positionId === position.id))) planConflict("本份货物仍有未完成站内作业，不能先出库再补完成");
     const processed = tasks.filter(value => value.process === "load" && value.outboundWaybillId === waybill.id && value.operatorEnterpriseId === waybill.operatorEnterpriseId && value.state === "completed"

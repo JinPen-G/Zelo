@@ -28,7 +28,6 @@ export class ReverseHandoverCargoTransactions {
     if (context.access.supervisionRead || handover.projectTransfer || handover.tenantId !== context.access.tenantId || handover.receiverCommissionId !== (route.receiver.commission?.id ?? null)
       || route.sourceEnterpriseId !== handover.operatorEnterpriseId || route.receiverEnterpriseId !== handover.receiverEnterpriseId
       || route.source.orderId !== route.receiver.orderId || route.source.projectId !== route.receiver.projectId
-      || route.source.planId !== route.receiver.planId || route.source.planVersion !== route.receiver.planVersion
       || route.source.pickupId !== route.receiver.pickupId || route.source.sourceHash !== route.receiver.sourceHash)
       planConflict("逆向交接须沿同次原接回、同合同、同确认计划及真实办理企业");
     const source = await this.execution().scopeIn(context, handover.operatorEnterpriseId, route.source, "progress"),
@@ -40,6 +39,7 @@ export class ReverseHandoverCargoTransactions {
       || !bill || bill.tenantId !== handover.tenantId || bill.orderId !== handover.orderId || bill.operatorEnterpriseId !== handover.operatorEnterpriseId
       || !same(bill.reverseExecution, route.source) || (stage === "restore" ? !["arrived", "completed"].includes(bill.state) : bill.state !== "arrived"))
       planConflict("逆向交接原运单、上下段来源或真实节点不符");
+    await this.execution().assertTransferIn(context, source, receiver, handover.waybillId, handover.lines);
     return { handover, source, receiver };
   }
   private position(scope: TransferScopes, positions: readonly ReversePosition[], id: string) {

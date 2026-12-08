@@ -6,8 +6,9 @@ import { compare, decimal } from "../billing/decimal";
 import { ConfirmTransportPlan, ObserveReverseTransportPlan, PlansReceiptLookup, ReversePlanAvailabilitySchema, ReversePlanPreparation,
   ReversePlanSourceSchema, ReverseTransportPlanSchema, SaveReverseTransportPlan, type PlanRecord, type ReversePlanSource } from "./contracts";
 import { expectPlanRevision, plansOperationFingerprint, type PlansWorkflow } from "./context";
-import type { PlansContext } from "./ports";
+import type { ApprovedReversePlanChangeSource, PlansContext } from "./ports";
 import { planConflict, quantity, sumQuantity, validateCargoPath } from "./rules";
+import { ReversePlanSuccessorPreparation } from "./reverse-change-contracts";
 
 const Source = ReversePlanSourceSchema.omit({ sourceHash: true });
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
@@ -68,16 +69,16 @@ export class ReverseTransportPlans {
     return this.workflow.execution.run({ principal, permission: "plans:read", purpose: "business", write: false }, (store, access) =>
       this.prepareIn(this.workflow.context(principal, { store, access }), enterpriseId, pickupId));
   }
-  async assertRouteIn(context: PlansContext, source: ReversePlanSource) {
+  async assertRouteIn(context: PlansContext, source: ReversePlanSource, route: Pick<ReversePlanSource, "segments" | "flows"> = source) {
     const order = await this.originalContractIn(context, source);
-    await this.workflow.qualifications(context, source.carrier.enterpriseId, source.segments.map(segment => segment.mode));
-    for (const segment of source.segments) for (const reference of [segment.from, segment.to]) {
+    await this.workflow.qualifications(context, source.carrier.enterpriseId, route.segments.map(segment => segment.mode));
+    for (const segment of route.segments) for (const reference of [segment.from, segment.to]) {
       const node = await context.store.transportResources.version(reference), current = await context.store.transportResources.get(reference.id);
       if (!node || node.tenantId !== source.tenantId || node.enterpriseId !== null || node.data.kind !== "node" || !node.data.modes.includes(segment.mode)
         || !current || current.publishedVersion !== reference.version || !["published", "draft", "in_review"].includes(current.state))
         planConflict("逆向未来运输段的公共节点版本或运输方式当前不可用");
       if (!node || node.data.kind !== "node") throw new Error("原逆向节点未收窄");
-      for (const line of source.flows.filter(flow => flow.segmentId === segment.id).flatMap(flow => flow.cargo)) {
+      for (const line of route.flows.filter(flow => flow.segmentId === segment.id).flatMap(flow => flow.cargo)) {
         const cargo = order.payload.kind === "transport" ? order.payload.cargo.find(cargo => cargo.lineId === line.lineId) : undefined;
         if (!cargo || [cargo.dangerousGoods, cargo.coldChain, cargo.oversize].includes("unknown")) planConflict("原货物特殊条件待核，不能确认逆向计划");
         if (cargo!.dangerousGoods === "yes" && node.data.limits.dangerousGoods !== "supported"
@@ -98,6 +99,7 @@ export class ReverseTransportPlans {
   save(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = SaveReverseTransportPlan.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "plans:manage", "save_reverse_plan", command.id ?? command.pickupId, command, true, async context => {
+      if (command.changeRequestId) return this.saveChangedIn(context, enterpriseId, command);
       const prepared = await this.prepareIn(context, enterpriseId, command.pickupId), { source, availability } = prepared;
       if (source.sourceHash !== command.sourceHash) planConflict("原接回来源已变化，请先重新准备逆向计划");
       const previous = command.id ? await workflow.get(context, "reverse_plan", command.id) : undefined; expectPlanRevision(previous, command.expectedRevision);
@@ -119,6 +121,7 @@ export class ReverseTransportPlans {
     return workflow.change(principal, enterpriseId, "plans:confirm", "confirm_reverse_plan", id, command, true, async context => {
       const previous = await workflow.get(context, "reverse_plan", id); expectPlanRevision(previous, command.expectedRevision);
       if (previous.enterpriseId !== enterpriseId || previous.state !== "draft") planConflict("仅能确认本企业原逆向计划草稿");
+      if (previous.continuation) return this.confirmChangedIn(context, enterpriseId, previous, command);
       const source = await this.sourceIn(context, enterpriseId, previous.source.pickupId);
       if (JSON.stringify(source) !== JSON.stringify(previous.source) || JSON.stringify(previous.segments) !== JSON.stringify(source.segments)
         || JSON.stringify(previous.flows) !== JSON.stringify(source.flows)) planConflict("原逆向计划已偏离客户确认路径或实际接回来源");
@@ -153,6 +156,70 @@ export class ReverseTransportPlans {
       await workflow.event(context, receipt, "reverse_plan_confirmed", command.evidence); return receipt;
     });
   }
+  private async changedSourceIn(context: PlansContext, enterpriseId: string, requestId: string): Promise<ApprovedReversePlanChangeSource> {
+    const reader = this.workflow.dependencies.reverseTransport?.planChangeIn;
+    if (!reader) planConflict("原MM09双方已确认逆向后继来源尚未接通");
+    const value = await reader(context, requestId);
+    if (value.source.tenantId !== context.access.tenantId || value.source.enterpriseId !== enterpriseId || value.continuation.requestId !== requestId
+      || value.continuation.sourcePlan.pickupId !== value.source.pickupId || value.continuation.sourcePlan.sourceHash !== value.source.sourceHash)
+      planConflict("后继来源必须沿本企业同次接回和准确原变更确认");
+    await this.originalContractIn(context, value.source); return value;
+  }
+  /** 普通入口只读取同一次原确认；未释放承诺继续返回待办，不能在准备时移货或批准。 */
+  prepareChange(principal: CorePrincipal, enterpriseId: string, requestId: string): Promise<ReversePlanSuccessorPreparation> {
+    return this.workflow.execution.run({ principal, permission: "plans:read", purpose: "business", write: false }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access });
+      await this.workflow.enterprise(context, enterpriseId, "plans:read");
+      return ReversePlanSuccessorPreparation.parse(await this.changedSourceIn(context, enterpriseId, requestId));
+    });
+  }
+  private async saveChangedIn(context: PlansContext, enterpriseId: string, command: ReturnType<typeof SaveReverseTransportPlan.parse>) {
+    const { workflow } = this, value = await this.changedSourceIn(context, enterpriseId, command.changeRequestId!);
+    if (value.source.pickupId !== command.pickupId || value.source.sourceHash !== command.sourceHash || value.continuation.sourcePlan.planId !== command.basePlanId)
+      planConflict("后继草稿须绑定原已确认变更、接回来源及准确父计划");
+    const parent = await workflow.get(context, "reverse_plan", value.continuation.sourcePlan.planId),
+      previous = command.id ? await workflow.get(context, "reverse_plan", command.id) : undefined;
+    expectPlanRevision(previous, command.expectedRevision);
+    if (parent.state !== "confirmed" || parent.version !== value.continuation.sourcePlan.planVersion || parent.revision !== value.continuation.sourcePlan.confirmedRevision
+      || parent.confirmedOperationId !== value.continuation.sourcePlan.confirmationOperationId) planConflict("后继草稿的原父计划已变化");
+    if (previous && (previous.enterpriseId !== enterpriseId || previous.orderId !== value.source.orderId || previous.state !== "draft"
+      || previous.continuation?.requestId !== command.changeRequestId || previous.basePlanId !== command.basePlanId)) planConflict("只能编辑本企业同一已确认变更的后继草稿");
+    const { all, confirmed } = await this.current(context, value.source);
+    if (confirmed?.id !== parent.id || all.some(plan => plan.state === "draft" && plan.id !== previous?.id)) planConflict("同次接回只能有准确当前父计划的一个后继草稿");
+    const plan = ReverseTransportPlanSchema.parse({ ...workflow.stamp(context, enterpriseId, value.source.orderId, previous), direction: "reverse", state: "draft",
+      version: previous?.version ?? parent.version + 1, basePlanId: parent.id, orderRevision: value.availability.orderRevision,
+      source: value.source, availability: value.availability, continuation: value.continuation, segments: value.segments, flows: value.flows, evidence: command.evidence,
+      confirmedBy: null, confirmedAt: null, confirmationEvidence: null, confirmedOperationId: null });
+    await context.store.transportPlans.save({ kind: "reverse_plan", value: plan }, command.expectedRevision);
+    return workflow.result(context, command.operationId, "save_reverse_plan", enterpriseId, [{ kind: "reverse_plan", value: plan }]);
+  }
+  private async confirmChangedIn(context: PlansContext, enterpriseId: string, previous: ReturnType<typeof ReverseTransportPlanSchema.parse>,
+    command: ReturnType<typeof ConfirmTransportPlan.parse>) {
+    const { workflow } = this, checker = workflow.dependencies.reverseTransport?.assertContinuationIn;
+    if (!checker) planConflict("原后继跨版本保管及执行参加者尚未接齐，草稿不能确认发运");
+    const expected = await this.changedSourceIn(context, enterpriseId, previous.continuation!.requestId), ids = expected.availability.positions.map(position => position.positionId).sort();
+    if (expected.source.projectId) { await context.store.orders.lockProject(expected.source.projectId); await context.store.transportPlans.projects.lockPositions(ids); }
+    else await context.store.transportPlans.lockPositions(ids);
+    const value = await this.changedSourceIn(context, enterpriseId, previous.continuation!.requestId);
+    if (JSON.stringify(value) !== JSON.stringify(expected) || JSON.stringify(previous.continuation) !== JSON.stringify(value.continuation)
+      || JSON.stringify(previous.source) !== JSON.stringify(value.source) || JSON.stringify(previous.availability) !== JSON.stringify(value.availability)
+      || JSON.stringify(previous.segments) !== JSON.stringify(value.segments) || JSON.stringify(previous.flows) !== JSON.stringify(value.flows))
+      planConflict("后继草稿偏离原双方确认、当前实物或准确父计划，请重新核对");
+    if (value.requiredReleases.length || value.requiredCustodyContinuations.length) planConflict("原未解除占用或异企保管接续尚未核定，不能确认后继");
+    const parent = await workflow.get(context, "reverse_plan", value.continuation.sourcePlan.planId);
+    if (parent.state !== "confirmed" || parent.version !== value.continuation.sourcePlan.planVersion || parent.revision !== value.continuation.sourcePlan.confirmedRevision
+      || parent.confirmedOperationId !== value.continuation.sourcePlan.confirmationOperationId || previous.basePlanId !== parent.id) planConflict("后继父计划已变化");
+    await this.assertRouteIn(context, value.source, value);
+    await checker(context, previous);
+    const plan = ReverseTransportPlanSchema.parse({ ...previous, ...workflow.stamp(context, enterpriseId, previous.orderId, previous), state: "confirmed",
+      confirmedBy: context.access.userId, confirmedAt: workflow.clock().toISOString(), confirmationEvidence: command.evidence, confirmedOperationId: command.operationId }),
+      archived = ReverseTransportPlanSchema.parse({ ...parent, ...workflow.stamp(context, enterpriseId, parent.orderId, parent), state: "superseded" }),
+      changed: PlanRecord[] = [{ kind: "reverse_plan", value: plan }, { kind: "reverse_plan", value: archived }];
+    // 原当前计划键即时唯一；同Native先归档父行再确认后继，提交失败仍整体回滚。
+    await context.store.transportPlans.save(changed[1], parent.revision); await context.store.transportPlans.save(changed[0], previous.revision);
+    const receipt = workflow.result(context, command.operationId, "confirm_reverse_plan", enterpriseId, changed);
+    await workflow.event(context, receipt, "reverse_plan_confirmed", command.evidence); return receipt;
+  }
   /** 完整原命令核对原历史；当前可用量或新增执行权变化不证明原动作没发生，也不触发重做。 */
   observe(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = ObserveReverseTransportPlan.parse(input), { workflow } = this;
@@ -177,7 +244,9 @@ export class ReverseTransportPlans {
       if (!plan || plan.updatedBy !== access.userId || command.action === "save_reverse_plan" && (operation.receipt.records.length !== 1
         || plan.evidence !== command.command.evidence || plan.source.pickupId !== command.command.pickupId
         || plan.source.sourceHash !== command.command.sourceHash || plan.basePlanId !== command.command.basePlanId || first.state !== "draft"
-        || first.revision !== command.command.expectedRevision + 1 || command.command.id && first.id !== command.command.id)
+        || first.revision !== command.command.expectedRevision + 1 || command.command.id && first.id !== command.command.id
+        || plan.continuation?.requestId !== command.command.changeRequestId
+        || plan.continuation && plan.continuation.sourcePlan.planId !== plan.basePlanId)
         || command.action === "confirm_reverse_plan" && (first.id !== command.id || first.state !== "confirmed" || first.revision !== command.command.expectedRevision + 1
           || plan.confirmedBy !== access.userId || plan.confirmationEvidence !== command.command.evidence || plan.confirmedOperationId !== command.command.operationId
           || operation.receipt.records.length !== (plan.basePlanId ? 2 : 1)

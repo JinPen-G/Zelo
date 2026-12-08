@@ -19,3 +19,5 @@ export * from "./project-execution-scope";
 export * from "./project-execution";
 export * from "./project-handover-contracts";
 export * from "./project-handover";
+export * from "./reverse-continuation-contracts";
+export * from "./reverse-change-contracts";

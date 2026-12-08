@@ -4,6 +4,8 @@ import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ExceptionsReceiptLookup, ExceptionsReceiptSchema, type ExceptionRecord, type DeliveryPreparation } from "../../src/exceptions/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at } from "../transport-resources/shared";
+import { reversePlanProposalViewItems } from "../../src/exceptions/reverse-plan-proposal-view";
+import type { ReversePlanChangeImpact, ReversePlanChangeProposal } from "../../src/exceptions/reverse-plan-change-contracts";
 import { TRANSPORT_CHANGE_LABELS } from "../../src/exceptions/change-contracts";
 import { EMERGENCY_MEASURES, EMERGENCY_SCENARIOS } from "../../src/exceptions/emergency-contracts";
 import { ReverseArrangementFacts } from "./reverse-arrangement";
@@ -32,6 +34,11 @@ export function ExceptionsFeedback({ operation, error }: { operation: ReturnType
   return <>{operation.receipt && <Alert type="success" title="办理结果已记录" description={`原操作 ${operation.receipt.operationId} 已保存。`} />}
     {operation.unknown && <Alert type="warning" title="原结果待核对" description={`请保留原操作号 ${operation.operationId}，核清前不能重新提交。`} />}
     {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || error)} />}</>;
+}
+export function ReversePlanProposalFacts({ proposal, impact }: { proposal: ReversePlanChangeProposal; impact?: ReversePlanChangeImpact }) {
+  return <ListSection title="本版本完整逆向安排"><RecordFacts items={reversePlanProposalViewItems(proposal, impact).map(item => ({
+    key: item.id, label: item.title, value: item.detail, wide: true
+  }))} /></ListSection>;
 }
 export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lines?: DeliveryPreparation["lines"] }) {
   const value = record.value;
@@ -105,6 +112,8 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       { title: "货物", dataIndex: "title" }, { title: "单位", dataIndex: "unit" }, { title: "合同量", dataIndex: "contracted" },
       { title: "尚未本方实收", dataIndex: "unreceived" }, { title: "净交付", dataIndex: "delivered" }, { title: "在库", dataIndex: "atNodes" }, { title: "运单保管", dataIndex: "inCustody" }
     ]} />{record.value.impact.warnings.map((message, index) => <Alert key={index} type="info" title={message} />)}</ListSection>}
+    {record.kind === "change_request" && record.value.proposal.reversePlan && <ReversePlanProposalFacts proposal={record.value.proposal.reversePlan}
+      impact={record.value.agreement?.impact.reversePlan ?? record.value.impact.reversePlan} />}
     {record.kind === "authority" && <ListSection title="收货授权"><RecordFacts items={[
       { key: "signer", label: "收货人", value: record.value.signerName }, { key: "period", label: "有效期", value: `${at(record.value.validFrom)} → ${at(record.value.validUntil)}` },
       { key: "basis", label: "依据", value: record.value.basis === "contract_receiver" ? "合同约定收货人" : "客户代签授权" },

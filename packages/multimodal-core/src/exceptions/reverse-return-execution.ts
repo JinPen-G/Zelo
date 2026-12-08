@@ -29,8 +29,8 @@ export class ReverseReturnExecution {
   private async preparationIn(context: ExceptionsContext, id: string) {
     const value = await this.workflow.get(context, "disposition", id), basis = await this.acceptedIn(context, value);
     if (value.reverseReturnHandover) await assertReverseReturnHandoverIn(context, value);
-    return { basis, row: ReverseReturnSendingRecord.parse({ id: value.id, revision: value.revision, waybillId: basis.scope.waybill.id, node: basis.arrangement.receiver.node,
-      receiver: basis.arrangement.receiver.name, authorityEvidence: basis.arrangement.receiver.authorityEvidence,
+    return { basis, row: ReverseReturnSendingRecord.parse({ id: value.id, revision: value.revision, waybillId: basis.scope.waybill.id, node: basis.receiver.node,
+      receiver: basis.receiver.name, authorityEvidence: basis.receiver.authorityEvidence,
       ...(value.reverseReturnHandover ? { handover: value.reverseReturnHandover } : {}), lines: value.lines.map(line => {
         const position = basis.facts.positions.find(position => position.id === line.positionId)!;
         return { positionId: line.positionId, lineId: position.lineId, title: basis.scope.waybill.cargo.find(cargo => cargo.lineId === position.lineId)!.title, unit: position.unit, quantity: line.quantity };
@@ -102,7 +102,7 @@ export class ReverseReturnExecution {
       await assertReverseReturnHandoverIn(context, previous);
       if (!handover || handover.enterpriseId !== basis.scope.waybill.operatorEnterpriseId || handover.userId === context.access.userId
         || previous.createdBy === context.access.userId || previous.customerDecision!.userId !== context.access.userId
-        || command.receivedBy !== basis.arrangement.receiver.name || Date.parse(command.occurredAt) < Date.parse(handover.actual.occurredAt)
+        || command.receivedBy !== basis.receiver.name || Date.parse(command.occurredAt) < Date.parse(handover.actual.occurredAt)
         || Date.parse(command.occurredAt) > workflow.clock().getTime()) return planConflict("须由原货主核对实际交出后，确认指定接收人真实收回本批货物");
       for (const enterpriseId of new Set([order.enterpriseId, handover.enterpriseId]))
         if ((await context.store.members(enterpriseId)).some(member => member.active && member.userId === context.access.userId))

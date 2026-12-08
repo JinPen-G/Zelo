@@ -1,8 +1,8 @@
 /** 逆向计划的只读原来源：客户决定、实际接回、原移动和历史位置须相互回链；不建库存、计划或操作收据。 */
 import { createHash } from "node:crypto";
 import { compare, decimal } from "../billing/decimal";
-import { ReversePlanAvailabilitySchema, ReversePlanSourceSchema, type ReversePlanSource } from "../transport-plans/contracts";
-import type { PlansContext, PlansDependencies } from "../transport-plans/ports";
+import { ReversePlanAvailabilitySchema, ReversePlanSourceSchema, ReverseTransportPlanSchema, type ReversePlanSource, type ReverseTransportPlan } from "../transport-plans/contracts";
+import type { ApprovedReversePlanChangeSource, PlansContext, PlansDependencies } from "../transport-plans/ports";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
 import { DeliverySchema, DispositionSchema } from "./contracts";
 import type { ExceptionsWorkflow } from "./context";
@@ -10,11 +10,99 @@ import type { ExceptionCargoTransactions } from "./ledger";
 import type { ExceptionsContext } from "./ports";
 import type { ReverseTransportArrangements } from "./reverse-arrangements";
 import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
+import { ReversePlanContinuation } from "../transport-plans/reverse-continuation-contracts";
+import type { TransportChangeRequests } from "./changes";
+import { confirmedTransportChangeBasisIn, confirmedTransportChangeIn } from "./change-confirmation";
+import { TransportChangeAgreementSchema, TransportChangeRequestSchema } from "./change-contracts";
+import { confirmedReversePlanIn } from "../transport-plans/reverse-plan-basis";
 
 const Basis = ReversePlanSourceSchema.omit({ sourceHash: true });
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
 export class ReverseTransportPlanSources {
-  constructor(readonly workflow: ExceptionsWorkflow, readonly cargo: ExceptionCargoTransactions, readonly arrangements: ReverseTransportArrangements) {}
+  constructor(readonly workflow: ExceptionsWorkflow, readonly cargo: ExceptionCargoTransactions, readonly arrangements: ReverseTransportArrangements,
+    readonly changes?: TransportChangeRequests) {}
+  /** 只消费原双方已确认方案；原未释放占用与异企保管保留在来源中，草稿保存不能把它们清空。 */
+  async planChangeIn(context: ExceptionsContext, requestId: string): Promise<ApprovedReversePlanChangeSource> {
+    this.workflow.context(context.principal, context);
+    if (!this.changes) planConflict("原逆向后继的双方变更确认参加者尚未接通");
+    const value = await this.workflow.get(context, "change_request", requestId),
+      confirmation = await confirmedTransportChangeIn(this.changes, context, value.enterpriseId, requestId);
+    const { request, order, agreement } = confirmation, proposal = request.proposal.reversePlan, accepted = agreement.impact.reversePlan;
+    if (!proposal || !accepted || !agreement.customerDecision?.operationId || !["reroute", "rebatch", "delay"].includes(request.proposal.kind))
+      planConflict("逆向后继须有原企业与货主已确认的完整新路径及实际剩余量");
+    const current = await confirmedTransportChangeBasisIn(this.changes, context, confirmation);
+    if (!current.reversePlan || current.reversePlan.basisHash !== accepted.basisHash) planConflict("已确认逆向后继的原数量或父计划已变化");
+    const source = await this.factsIn(context, proposal.sourcePlan.pickupId);
+    if (source.orderId !== order.id || source.sourceHash !== proposal.sourcePlan.sourceHash) planConflict("已确认后继不是本次原实际接回来源");
+    const continuation = ReversePlanContinuation.parse({ requestId: request.id, requestRevision: request.revision,
+      agreementHash: agreement.previewHash, offeredOperationId: agreement.offeredOperationId, acceptedOperationId: agreement.customerDecision.operationId,
+      sourcePlan: proposal.sourcePlan, sourceBasisHash: accepted.basisHash, roots: proposal.roots, pending: proposal.pending,
+      retainedWaybillIds: current.reversePlan.retainedWaybillIds, receiver: proposal.receiver }),
+      availability = ReversePlanAvailabilitySchema.parse({ orderRevision: order.revision, projectRevision: current.reversePlan.projectRevision,
+        positions: [...current.reversePlan.positions.map(position => ({ positionId: position.id, revision: position.revision, quantity: position.quantity, available: position.available })),
+          ...current.reversePlan.pending.map(position => ({ positionId: position.id, revision: position.revision, quantity: position.quantity, available: "0" }))] });
+    return { source, availability, continuation, segments: proposal.segments, flows: proposal.flows,
+      requiredReleases: current.reversePlan.requiredReleases, requiredCustodyContinuations: current.reversePlan.requiredCustodyContinuations };
+  }
+  /** 草稿确认核当前完整来源；已确认执行只核原双方不可变决定，不把后来领用量当作原确认失效。 */
+  async assertContinuationIn(context: ExceptionsContext, input: ReverseTransportPlan): Promise<void> {
+    this.workflow.context(context.principal, context);
+    const plan = ReverseTransportPlanSchema.parse(input), continuation = plan.continuation;
+    if (!continuation || plan.tenantId !== context.access.tenantId || plan.basePlanId !== continuation.sourcePlan.planId
+      || plan.source.pickupId !== continuation.sourcePlan.pickupId || plan.source.sourceHash !== continuation.sourcePlan.sourceHash)
+      planConflict("原后继缺少准确父计划、接回及双方确认引用");
+    const raw = await context.store.exceptions.version("change_request", continuation.requestId, continuation.requestRevision),
+      request = raw ? TransportChangeRequestSchema.parse(raw) : null, agreement = request?.agreement, proposal = request?.proposal.reversePlan,
+      impact = agreement?.impact.reversePlan, order = await this.workflow.order(context, plan.orderId);
+    if (!request || !agreement || !proposal || !impact || request.state !== "agreement_accepted" || request.tenantId !== plan.tenantId
+      || request.enterpriseId !== plan.enterpriseId || request.operatorEnterpriseId !== plan.enterpriseId || request.orderId !== plan.orderId
+      || request.customerUserId !== order.customerUserId || (request.projectId ?? null) !== plan.source.projectId
+      || request.requesterEnterpriseId !== null && request.requesterEnterpriseId !== plan.enterpriseId
+      || !["reroute", "rebatch", "delay"].includes(request.proposal.kind) || agreement.customerDecision?.decision !== "accept"
+      || agreement.customerDecision.by !== order.customerUserId || agreement.previewHash !== continuation.agreementHash
+      || agreement.offeredOperationId !== continuation.offeredOperationId || agreement.customerDecision.operationId !== continuation.acceptedOperationId
+      || impact.basisHash !== continuation.sourceBasisHash || JSON.stringify(proposal.sourcePlan) !== JSON.stringify(continuation.sourcePlan)
+      || JSON.stringify(proposal.roots) !== JSON.stringify(continuation.roots) || JSON.stringify(proposal.pending) !== JSON.stringify(continuation.pending)
+      || JSON.stringify(proposal.receiver) !== JSON.stringify(continuation.receiver) || JSON.stringify(impact.retainedWaybillIds) !== JSON.stringify(continuation.retainedWaybillIds)
+      || JSON.stringify(proposal.segments) !== JSON.stringify(plan.segments) || JSON.stringify(proposal.flows) !== JSON.stringify(plan.flows))
+      planConflict("后继运输缺少原货主和企业已确认的同一版本、路径及实物分配");
+    const acceptedRevision = agreement.sourceRevision + 2, offeredRevision = agreement.sourceRevision + 1,
+      accepted = await context.store.exceptions.version("change_request", request.id, acceptedRevision),
+      offered = await context.store.exceptions.version("change_request", request.id, offeredRevision),
+      terms = TransportChangeAgreementSchema.omit({ customerDecision: true, executionStatus: true, contractExecution: true, commissionExecutions: true }).strip();
+    if (!accepted || !offered || acceptedRevision > request.revision || accepted.state !== "agreement_accepted" || offered.state !== "agreement_offered"
+      || accepted.updatedBy !== order.customerUserId || offered.updatedBy !== agreement.offeredBy
+      || accepted.tenantId !== plan.tenantId || offered.tenantId !== plan.tenantId || accepted.enterpriseId !== plan.enterpriseId || offered.enterpriseId !== plan.enterpriseId
+      || accepted.orderId !== plan.orderId || offered.orderId !== plan.orderId || JSON.stringify(accepted.proposal) !== JSON.stringify(request.proposal)
+      || JSON.stringify(offered.proposal) !== JSON.stringify(request.proposal) || JSON.stringify(accepted.agreement?.customerDecision) !== JSON.stringify(agreement.customerDecision)
+      || JSON.stringify(terms.parse(accepted.agreement)) !== JSON.stringify(terms.parse(agreement))
+      || JSON.stringify(terms.parse(offered.agreement)) !== JSON.stringify(terms.parse(agreement)))
+      planConflict("原后继双方决定的不可变版本或确认人不符");
+    for (const [operationId, action, actorId, actorEnterpriseId, revision, state] of [
+      [continuation.offeredOperationId, "offer_change_agreement", agreement.offeredBy, plan.enterpriseId, offeredRevision, "agreement_offered"],
+      [continuation.acceptedOperationId, "decide_change_agreement", order.customerUserId, null, acceptedRevision, "agreement_accepted"]
+    ] as const) {
+      const original = await context.store.exceptions.operation(operationId);
+      if (original.status !== "recorded" || original.receipt.operationId !== operationId || original.receipt.action !== action
+        || original.receipt.actorId !== actorId || original.receipt.actorEnterpriseId !== actorEnterpriseId || original.receipt.tenantId !== plan.tenantId
+        || original.receipt.enterpriseId !== plan.enterpriseId || original.receipt.orderId !== plan.orderId || original.receipt.requesterUserId !== order.customerUserId
+        || original.receipt.records.length !== 1 || original.receipt.records[0].kind !== "change_request" || original.receipt.records[0].id !== request.id
+        || original.receipt.records[0].revision !== revision || original.receipt.records[0].state !== state)
+        planConflict("原后继双方确认缺少同号唯一结果，不能从文字或当前状态补造");
+    }
+    const availability = ReversePlanAvailabilitySchema.parse({ orderRevision: impact.orderRevision, projectRevision: impact.projectRevision,
+      positions: [...impact.positions.map(position => ({ positionId: position.id, revision: position.revision, quantity: position.quantity, available: position.available })),
+        ...impact.pending.map(position => ({ positionId: position.id, revision: position.revision, quantity: position.quantity, available: "0" }))] });
+    if (JSON.stringify(availability) !== JSON.stringify(plan.availability) || plan.orderRevision !== availability.orderRevision)
+      planConflict("原后继确认的节点、在途及合同修订与已保存计划不符");
+    if (plan.state === "draft") {
+      const current = await this.planChangeIn(context, request.id), parent = await confirmedReversePlanIn(context, { kind: "reverse", ...continuation.sourcePlan,
+        orderId: plan.orderId, projectId: plan.source.projectId, flowId: (await context.store.transportPlans.get("reverse_plan", plan.basePlanId!))?.flows[0]?.id ?? "" }, true);
+      if (current.requiredReleases.length || current.requiredCustodyContinuations.length || JSON.stringify(current.source) !== JSON.stringify(plan.source)
+        || JSON.stringify(current.continuation) !== JSON.stringify(continuation) || JSON.stringify(current.availability) !== JSON.stringify(plan.availability)
+        || parent.plan.version + 1 !== plan.version) planConflict("原占用、异企保管或当前后继来源尚未核定，不能确认新计划");
+    }
+  }
   async sourceIn(context: ExceptionsContext, pickupId: string): Promise<ReversePlanSource> {
     const pickup = await this.workflow.get(context, "disposition", pickupId), order = await this.workflow.order(context, pickup.orderId);
     if (context.principal.audience === "client") await this.workflow.customer(context, order);
@@ -156,5 +244,7 @@ export function createReverseTransportPlanSource(service: () => ReverseTransport
   };
   return { sourceIn: (context, pickupId) => service().sourceIn(original(context), pickupId),
     assertExecutionSourceIn: (context, source) => service().assertExecutionSourceIn(original(context), source),
-    availabilityIn: (context, source) => service().availabilityIn(original(context), source) };
+    availabilityIn: (context, source) => service().availabilityIn(original(context), source),
+    planChangeIn: (context, requestId) => service().planChangeIn(original(context), requestId),
+    assertContinuationIn: (context, plan) => service().assertContinuationIn(original(context), plan) };
 }

@@ -54,7 +54,14 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
         || compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0)
         planConflict("逆向领用须沿本次实际接回或真实前段交接的可用量，不能借同节点其他货物");
       this.owns(scope, position);
-      const sources = [...lineage.get(position.id)!.sources];
+      const root = !scope.flow.sources.length ? scope.plan.continuation?.roots.find(value => value.flowId === scope.flow.id) : null,
+        binding = root?.positions.find(value => value.positionId === position.id), sources = root ? [null] : [...lineage.get(position.id)!.sources];
+      if (root) {
+        const used = [...facts.reservations.filter(value => value.planId === scope.plan.id && value.reverseExecution?.flowId === scope.flow.id && value.state !== "released"), ...result]
+          .filter(value => value.positionId === position.id);
+        if (!binding || compare(add(sumQuantity(used, value => value.quantity), decimal(line.quantity)), decimal(binding.quantity)) > 0)
+          planConflict("本后继起运批次从该位置累计领用超过原双方确认的准确分配");
+      }
       if (sources.length !== 1) planConflict("合并货物须有逐前段准确数量来源，不能猜测逆向分配");
       const value = { ...this.stampIn(context, scope), state: "reserved" as const, positionId: position.id, batchId: position.batchId, lineId: position.lineId,
         unit: position.unit, quantity: line.quantity, planId: scope.plan.id, segmentId: scope.segment.id, waybillId,
@@ -133,7 +140,7 @@ export class ReverseCargoExecutionTransactions extends ReverseCargoLedger {
   }
   async phaseIn(context: ReverseCargoContext, enterpriseId: string, reference: ReverseExecutionReference, waybillId: string, from: "loaded" | "in_transit", to: "in_transit" | "arrived") {
     if (!(from === "loaded" && to === "in_transit" || from === "in_transit" && to === "arrived")) planConflict("逆向运单须顺序登记真实发运、到达");
-    const scope = await this.scopeIn(context, enterpriseId, reference, to === "in_transit" ? "depart" : "progress"), before = await this.factsIn(context, scope),
+    const scope = await this.scopeIn(context, enterpriseId, reference, to === "in_transit" ? "depart" : "progress", waybillId), before = await this.factsIn(context, scope),
       ids = before.positions.filter(value => value.location.kind === "waybill" && value.location.waybillId === waybillId && compare(decimal(value.quantity), exact(0n)) > 0).map(value => value.id);
     await this.lockIn(context, scope, ids); const facts = await this.factsIn(context, scope), custody = facts.positions.filter(value => ids.includes(value.id)),
       waybill = await context.store.waybills.get("waybill", waybillId);

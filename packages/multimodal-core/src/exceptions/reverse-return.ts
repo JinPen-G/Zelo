@@ -19,10 +19,11 @@ export class ReverseTransportReturns {
       if (pickup.kind !== "reverse_delivery" || pickup.state !== "executed" || !pickup.reverseArrangement || !pickup.occurredAt
         || !pickup.movementId || incident.state !== "open" || incident.category !== "return" || !incident.resolutionIds.includes(pickup.id))
         planConflict("须选择未办结退回异常中已实际完成的原接回，申请和草稿不能准备最终退回");
-      const arrangement = await this.arrangements.planArrangementIn(context, pickup), finalFlows = new Set(arrangement.flows
-        .filter(flow => !arrangement.flows.some(next => next.sources.some(source => source.flowId === flow.id))).map(flow => flow.id)),
+      const { plan, receiver } = await this.arrangements.returnPlanFactsIn(context, pickup), finalFlows = new Set(plan.flows
+        .filter(flow => !plan.flows.some(next => next.sources.some(source => source.flowId === flow.id))).map(flow => flow.id)),
+        retainedTerminals = new Set(plan.continuation?.pending.filter(value => value.destination === "original_terminal").map(value => value.waybillId) ?? []),
         candidates = (await store.waybills.waybills({ orderId: order.id })).filter(bill => bill.state === "arrived"
-          && bill.reverseExecution?.pickupId === pickup.id && finalFlows.has(bill.flowId)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+          && bill.reverseExecution?.pickupId === pickup.id && (bill.planId === plan.id && finalFlows.has(bill.flowId) || retainedTerminals.has(bill.id))).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         rows: ReverseReturnWaybill[] = [];
       for (const bill of candidates.slice(query.offset, query.offset + query.limit)) {
         const { scope, facts, related } = await this.arrangements.returnBasisIn(context, pickup.id, bill.id);
@@ -39,8 +40,8 @@ export class ReverseTransportReturns {
               .map(hold => ({ id: hold.id, quantity: hold.quantity })) })) });
       }
       return ReverseReturnPreparation.parse({ enterpriseId, orderId: order.id, orderNumber: order.internalNumber, pickupId: pickup.id,
-        pickupRevision: pickup.revision, incidentId: incident.id, incidentRevision: incident.revision, node: arrangement.receiver.node,
-        receiver: { name: arrangement.receiver.name, authorityEvidence: arrangement.receiver.authorityEvidence },
+        pickupRevision: pickup.revision, incidentId: incident.id, incidentRevision: incident.revision, node: receiver.node,
+        receiver: { name: receiver.name, authorityEvidence: receiver.authorityEvidence },
         preparedAt: this.workflow.clock().toISOString(), rows, total: candidates.length });
     });
   }

@@ -18,6 +18,8 @@ import { ProjectDirectorySection } from "./project-directory";
 import { ProjectCoordinationPage } from "./project-coordination";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { ReversePlanDetailPage, ReversePlanEditorPage, ReversePlansPage } from "./reverse";
+import { ReversePlanChangeEditorPage } from "./reverse-change";
+import { ReversePlanProposalPage } from "./reverse-proposal";
 import type { z } from "zod";
 
 function PlansHome() {
@@ -84,6 +86,8 @@ export function transportPlansPages(): CoreAdminContribution<ComponentType>["pag
     { id: "transport-plans-enterprise", path: "/transport-plans/enterprises/:enterpriseId", title: "企业运输组织", parent: "transport-plans", permissions: permit("plans:read"), component: EnterprisePlans },
     { id: "transport-plans-order", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId", title: "合同运输工作台", parent: "transport-plans", permissions: permit("plans:read"), component: OrderPlans },
     { id: "transport-reverse-plans", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse", title: "原合同逆向运输", parent: "transport-plans", permissions: permit("plans:read"), component: ReversePlansPage },
+    { id: "transport-reverse-plan-proposal", path: "/transport-plans/enterprises/:enterpriseId/reverse/plans/:reversePlanId/change-requests/:recordId/:mode", title: "完整逆向后继提案", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("exceptions:read"), ...permit("exceptions:manage")], component: ReversePlanProposalPage },
+    { id: "transport-reverse-plan-change-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/pickups/:pickupId/change-requests/:changeRequestId/plans/:recordId/:mode", title: "准备已确认变更的逆向后继", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage"), ...permit("exceptions:read")], component: ReversePlanChangeEditorPage },
     { id: "transport-reverse-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/pickups/:pickupId/plans/:recordId/:mode", title: "准备原同批逆向计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ReversePlanEditorPage },
     { id: "transport-reverse-commission-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/plans/:reversePlanId/flows/:flowId/commissions/:recordId/:mode", title: "准备逆向分段委托", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: CommissionEditorPage },
     { id: "transport-reverse-plan-detail", path: "/transport-plans/enterprises/:enterpriseId/reverse/plans/:recordId", title: "原逆向运输计划", parent: "transport-plans", permissions: permit("plans:read"), component: ReversePlanDetailPage },

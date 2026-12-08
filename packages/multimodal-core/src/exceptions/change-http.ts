@@ -7,12 +7,15 @@ import { DecideTransportChangeAgreement, OfferTransportChangeAgreement, PreviewT
   ApplyTransportChangeContract, TransportChangeContractPreparation, TransportChangeCommissionsPreparation, TransportChangeCommissionsStatus } from "./change-contracts";
 import { ApplyTransportChangeCommissions } from "./change-commission-contracts";
 import type { MultimodalExceptionsService } from "./service";
+import { ReversePlanChangePreparation } from "./reverse-plan-preparation-contracts";
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), id = z.object({ id: z.string().uuid() }).strict(), owned = enterprise.extend(id.shape);
 type Route<Body extends z.ZodTypeAny, Response extends z.ZodTypeAny = typeof ExceptionsReceiptSchema> = {
   method: "POST"; path: string; purpose: "business"; startsNewBusiness: false; permission: ExceptionPermission | "orders:self"; summary: string;
   body: Body; response: Response; audience?: "client";
 };
 export interface TransportChangesHttp {
+  exceptionsReversePlanChangePreparation: { method: "GET"; path: string; purpose: "business"; startsNewBusiness: false; permission: "exceptions:manage";
+    summary: string; params: typeof owned; response: typeof ReversePlanChangePreparation };
   exceptionsSupplierChangeOptions: { method: "GET"; path: string; purpose: "business"; startsNewBusiness: false; permission: "exceptions:read";
     summary: string; params: typeof owned; response: typeof SupplierChangeOptions };
   exceptionsChangePreview: Route<typeof PreviewTransportChange, typeof TransportChangeImpact> & { params: typeof enterprise };
@@ -45,6 +48,8 @@ export interface TransportChangesHttp {
 const base = { method: "POST", purpose: "business", startsNewBusiness: false, response: ExceptionsReceiptSchema } as const,
   manage = { ...base, permission: "exceptions:manage" } as const, client = { ...base, permission: "orders:self", audience: "client" } as const;
 export const TRANSPORT_CHANGES_HTTP: TransportChangesHttp = {
+  exceptionsReversePlanChangePreparation: { method: "GET", purpose: "business", startsNewBusiness: false, permission: "exceptions:manage", params: owned,
+    response: ReversePlanChangePreparation, path: "enterprises/:enterpriseId/reverse-transport-plans/:id/change-preparation", summary: "原责任企业只读核完整逆向后继实物及待办，不写计划或释放占用" },
   exceptionsSupplierChangeOptions: { method: "GET", purpose: "business", startsNewBusiness: false, permission: "exceptions:read", params: owned, response: SupplierChangeOptions,
     path: "enterprises/:enterpriseId/transport-waybills/:id/change-options", summary: "原本方运单变更申请最小范围，不开放整单资料" },
   exceptionsChangePreview: { ...base, permission: "exceptions:read", params: enterprise, body: PreviewTransportChange, response: TransportChangeImpact,
@@ -84,6 +89,7 @@ type Handler = (principal: CorePrincipal, params?: unknown, input?: unknown) => 
 export type TransportChangesHandlers = { [K in keyof TransportChangesHttp]: Handler };
 export function createTransportChangesHandlers(service: MultimodalExceptionsService): TransportChangesHandlers {
   return {
+    exceptionsReversePlanChangePreparation: (principal, params) => { const p = owned.parse(params); return service.changes.prepareReversePlan(principal, p.enterpriseId, p.id); },
     exceptionsSupplierChangeOptions: (principal, params) => { const p = owned.parse(params); return service.changes.supplierOptions(principal, p.enterpriseId, p.id); },
     exceptionsChangePreview: (principal, params, input) => service.changes.preview(principal, enterprise.parse(params).enterpriseId, input),
     exceptionsChangeSave: (principal, params, input) => service.changes.save(principal, enterprise.parse(params).enterpriseId, input),

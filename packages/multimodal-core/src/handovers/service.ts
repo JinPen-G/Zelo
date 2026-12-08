@@ -15,6 +15,7 @@ import { planConflict, positionAvailability, quantity, sumQuantity } from "../tr
 import { assertProjectFlowsPreserved } from "../transport-plans/project-continuation";
 import type { ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
 import { reverseCommissionExecutionReference, reverseExecutionReference } from "../transport-plans/reverse-execution-scope";
+import { reversePlanAncestryIn } from "../transport-plans/reverse-plan-basis";
 import { compare, decimal, exact } from "../billing/decimal";
 import { HandoverWeighings } from "./weighing/service";
 export class MultimodalHandoversService {
@@ -77,8 +78,10 @@ export class MultimodalHandoversService {
         reference = commission ? reverseCommissionExecutionReference(commission) : reverseExecutionReference(plan, query.flowId), execution = this.workflow.reverses().reverseExecution,
         receiver = await execution.readIn(context, receiverEnterpriseId, reference), facts = await execution.factsIn(context, receiver);
       if (!receiver.flow.sources.length) planConflict("原逆向首段没有上段待接收，须沿实际接回办理");
-      const candidates = (await store.waybills.waybills({ orderId: receiver.order.id })).filter(bill => bill.reverseExecution?.planId === plan.id
-        && bill.reverseExecution.planVersion === plan.version && bill.reverseExecution.pickupId === reference.pickupId
+      const history = await reversePlanAncestryIn(context, receiver.confirmedPlan), lineage = await execution.lineageIn(context, receiver, facts);
+      const candidates = (await store.waybills.waybills({ orderId: receiver.order.id })).filter(bill => bill.reverseExecution && history.has(bill.planId)
+        && bill.reverseExecution.planVersion === history.get(bill.planId)!.version && bill.reverseExecution.pickupId === reference.pickupId
+        && bill.reverseExecution.sourceHash === reference.sourceHash && (bill.planId === plan.id || plan.continuation?.retainedWaybillIds.includes(bill.id))
         && ["planned", "loaded", "departed", "arrived"].includes(bill.state) && receiver.flow.sources.some(source => source.flowId === bill.flowId)
         && (enterpriseId === receiverEnterpriseId || bill.operatorEnterpriseId === enterpriseId)
         && (!query.waybillId || bill.id === query.waybillId))
@@ -89,10 +92,11 @@ export class MultimodalHandoversService {
         if (!source.reverse || source.order.id !== receiver.order.id || source.reverse.reference.sourceHash !== reference.sourceHash
           || source.segment.to.id !== receiver.segment.from.id || source.segment.to.version !== receiver.segment.from.version
           || !sender || sender.tenantId !== access.tenantId) planConflict("原逆向上段运单、交接节点或责任企业不符");
+        await execution.assertTransferIn(context, source.reverse, receiver, bill.id);
         rows.push({ waybillId: bill.id, waybillRevision: bill.revision, number: bill.number, state: bill.state, arrivedAt: bill.arrivedAt,
           sourceExecution: source.reverse.reference, sourceEnterpriseId: bill.operatorEnterpriseId, sourceLegalName: sender.legalName,
           cargo: bill.cargo.map(({ lineId, title, unit, quantity }) => ({ lineId, title, unit, quantity })),
-          positions: facts.positions.filter(value => execution.belongs(receiver, value) && value.location.kind === "waybill" && value.location.waybillId === bill.id
+          positions: facts.positions.filter(value => execution.belongs(receiver, value) && lineage.has(value.id) && value.location.kind === "waybill" && value.location.waybillId === bill.id
             && value.location.phase === "arrived" && compare(decimal(value.quantity), exact(0n)) > 0)
             .map(value => ({ id: value.id, revision: value.revision, lineId: value.lineId, quantity: value.quantity, available: quantity(positionAvailability(value, facts.reservations, facts.holds).free) })) });
       }

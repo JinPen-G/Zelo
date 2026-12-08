@@ -5,13 +5,14 @@ import { CargoQuantityUnit } from "../orders/contracts";
 import { ContractAdjustmentResultReference } from "../orders/contract-adjustment-contracts";
 import { TransportChangeCommissionCancellation, TransportChangeCommissionChoice, TransportChangeCommissionSource, TransportChangeCommissionStatus } from "./change-commission-contracts";
 import { TransportEvidence as Evidence, TransportQuantity as Quantity, TransportReference, TransportRevision as Revision } from "../transport-resources/contracts";
+import { ReversePlanChangeImpact, ReversePlanChangeProposal } from "./reverse-plan-change-contracts";
 const at = z.string().datetime();
 export const TransportChangeKind = z.enum(["reroute", "reassign", "rebatch", "delay", "cargo", "cancel", "return"]);
 export const TRANSPORT_CHANGE_LABELS = { reroute: "改线", reassign: "改派", rebatch: "调整分批", delay: "调整交付时间", cargo: "变更货物", cancel: "取消或终止", return: "退回" } as const;
 export const TransportChangeProposal = z.object({ kind: TransportChangeKind, lineIds: z.array(Id).min(1).max(100),
   waybillId: Id.nullable(), targetNode: TransportReference.nullable(), requestedArrivalAt: at.nullable(),
   proposedCarrierEnterpriseId: Id.nullable(), requestedCargo: z.array(z.object({ lineId: Id, quantity: Quantity, description: Evidence }).strict()).max(100),
-  description: Evidence, evidence: Evidence }).strict();
+  description: Evidence, evidence: Evidence, reversePlan: ReversePlanChangeProposal.optional() }).strict();
 export type TransportChangeProposal = z.infer<typeof TransportChangeProposal>;
 export const SupplierChangeScope = z.object({ enterpriseId: Id, waybillId: Id, waybillRevision: Revision,
   commission: z.object({ id: Id, revision: Revision }).strict().nullable(),
@@ -26,7 +27,8 @@ export const TransportChangeImpact = z.object({ orderId: Id, orderRevision: Revi
     delivered: Quantity, returned: Quantity, lost: Quantity, atNodes: Quantity, inCustody: Quantity, handedOver: Quantity.optional() }).strict()),
   activeCommitments: z.number().int().min(0), frozenPositions: z.number().int().min(0).nullable(), supplier: SupplierChangeScope.optional(),
   costStatus: z.literal("not_connected"), externalReleaseStatus: z.literal("not_connected"),
-  requiredConfirmations: z.array(z.enum(["customer_terms", "contract_carrier", "affected_counterparties"])), warnings: z.array(Evidence) }).strict();
+  requiredConfirmations: z.array(z.enum(["customer_terms", "contract_carrier", "affected_counterparties"])), warnings: z.array(Evidence),
+  reversePlan: ReversePlanChangeImpact.optional() }).strict();
 export type TransportChangeImpact = z.infer<typeof TransportChangeImpact>;
 /** 双方核对的是待实施方案；实际合同、费用、运输和释放结果另走原领域，不能由确认记录补造。 */
 export const TransportChangeRemainingObligation = z.object({ lineId: Id, title: z.string(), unit: CargoQuantityUnit,

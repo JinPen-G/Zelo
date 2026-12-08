@@ -30,6 +30,8 @@ export const exceptionsModule: SubdomainModuleContribution<ExceptionsModuleConte
       return { transportPlans: service.transportPlans, waybills: service.waybills, handovers: service.handovers };
     } }],
   adminEntry: "admin/exceptions/index.tsx",
-  assets: ["src/exceptions/README.md", ...admin.map(name => `admin/exceptions/${name}`),
+  assets: ["src/exceptions/README.md", "admin/transport-plans/reverse-change.tsx", "admin/transport-plans/reverse-proposal.tsx", "admin/transport-plans/reverse-proposal-input.ts", "admin/transport-plans/structure-fields.tsx", ...admin.map(name => `admin/exceptions/${name}`),
+    ...["reverse-plan-change-contracts", "reverse-plan-change-source", "reverse-plan-preparation-contracts", "reverse-plan-preparation", "reverse-plan-proposal-view"].flatMap(name => [`src/exceptions/${name}.ts`, `dist/exceptions/${name}.js`, `dist/exceptions/${name}.d.ts`]),
+    ...["reverse-continuation-contracts", "reverse-change-contracts"].flatMap(name => [`src/transport-plans/${name}.ts`, `dist/transport-plans/${name}.js`, `dist/transport-plans/${name}.d.ts`]),
     ...[...files, "execution-http", "execution-nest", "module-http"].flatMap(name => [`src/exceptions/${name}.ts`, `dist/exceptions/${name}.js`, `dist/exceptions/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<ExceptionsModuleContext, ExceptionsModuleServices, typeof routes>;
