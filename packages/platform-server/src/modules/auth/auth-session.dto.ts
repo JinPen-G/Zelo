@@ -1,6 +1,6 @@
 /** 公共认证输入，原Rental和无Core宿主共用相同的运行时校验。 */
 import type { ChangePasswordRequest, LegacySwitchWorkspaceRequest, LoginRequest, RefreshSessionRequest } from "@rental-os/platform-contracts";
-import { IsNotEmpty, IsString, MinLength } from "class-validator";
+import { IsNotEmpty, IsString, Matches, MinLength } from "class-validator";
 
 export class LoginDto implements LoginRequest {
   @IsString() @IsNotEmpty() tenantCode!: string;
@@ -9,7 +9,7 @@ export class LoginDto implements LoginRequest {
 }
 
 export class RefreshSessionDto implements RefreshSessionRequest {
-  @IsString() @IsNotEmpty() refreshToken!: string;
+  @IsString() @Matches(/^[A-Za-z0-9_-]{64}$(?![\s\S])/u) refreshToken!: string;
 }
 
 export class ChangePasswordDto implements ChangePasswordRequest {
