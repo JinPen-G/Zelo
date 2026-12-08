@@ -35,6 +35,9 @@
       "client-orders": [
         "dist/orders/client.d.ts"
       ],
+      "client-quote-negotiation": [
+        "dist/quote-negotiation/client.d.ts"
+      ],
       "client-bookings": [
         "dist/waybills/client-bookings.d.ts"
       ],
@@ -152,6 +155,10 @@
     "./client-orders": {
       "types": "./dist/orders/client.d.ts",
       "default": "./dist/orders/client.js"
+    },
+    "./client-quote-negotiation": {
+      "types": "./dist/quote-negotiation/client.d.ts",
+      "default": "./dist/quote-negotiation/client.js"
     },
     "./client-bookings": {
       "types": "./dist/waybills/client-bookings.d.ts",

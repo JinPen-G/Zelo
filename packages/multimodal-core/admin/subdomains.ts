@@ -20,8 +20,10 @@ import { directCostBasisPages, newDirectCostBasisAction } from "./settlements/di
 import { costReversalPages } from "./settlements/cost-reversals";
 import { refundChangeApprovalPages } from "./settlements/refund-change-approvals";
 import { refundFollowupPages } from "./settlements/refund-followups";
+import { quoteNegotiationEnterpriseAction, quoteNegotiationPages } from "./quote-negotiation";
 
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [
+  { id: "quote-negotiation", createPages: quoteNegotiationPages, enterpriseActions: (enterpriseId: string) => [quoteNegotiationEnterpriseAction(enterpriseId)] },
   { id: "finance-refund-change-approvals", createPages: refundChangeApprovalPages },
   { id: "finance-procurement-receivables", createPages: procurementReceivablePages },
   { id: "finance-direct-cost-basis", createPages: directCostBasisPages, enterpriseActions: (enterpriseId: string) => [newDirectCostBasisAction(enterpriseId)] },

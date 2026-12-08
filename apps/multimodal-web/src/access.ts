@@ -2,6 +2,7 @@
  * 新草稿也先读原本人需求入口，恢复只读原操作。业务状态及提交点仍由原服务复核。 */
 import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import { createQuoteNegotiationClientPort, QUOTE_NEGOTIATION_ROUTE, REQUEST_QUOTE_NEGOTIATION_ACTION } from "@rental-os/multimodal-core/client-quote-negotiation";
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
@@ -30,6 +31,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
+  const negotiation = createQuoteNegotiationClientPort(http);
   const { settlements, refundApplications, prepaidBalances, benefits, benefitReturns, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
@@ -58,6 +60,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     "transport-demand-addresses": order(orders.demandAddresses, ["save-demand-addresses"]),
     "transport-demand": order(orders.demand, ["submit-demand", "withdraw-demand"]),
     "transport-quote": order(orders.quote, ["accept-quote"]),
+    [QUOTE_NEGOTIATION_ROUTE]: { read: negotiation.load, actions: [REQUEST_QUOTE_NEGOTIATION_ACTION], receipt: negotiation.readReceipt },
     "transport-order": order(orders.order, ["register-customer-signature"]),
     "service-delivery": order(orders.delivery, ["confirm-service", "dispute-service"]),
     // 草稿页本身不取业务数据，准入必须走原受控读取而非本地空表单。

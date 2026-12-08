@@ -4,6 +4,7 @@ import { createClientRuntime, createClientView, type ClientAccessPort, type Clie
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import { createQuoteNegotiationClientPort } from "@rental-os/multimodal-core/client-quote-negotiation";
 import { customerOrderItems } from "@rental-os/multimodal-core/client-customer";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
@@ -38,6 +39,7 @@ import { withCustomerTransferProgressSlots } from "./messages/customer-transfer-
 import { withCustomerInvoiceColourLinks } from "./messages/invoice-colour-links";
 import { withCustomerOrderTransportProgress } from "./transport/order-progress";
 import { portalClientRoutes } from "./portal/client";
+import { quoteNegotiationClientRoute, withQuoteNegotiationEntry } from "./quote-negotiation";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
@@ -54,7 +56,8 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...portalClientRoutes(createPortalClientPort(http)),
     ...createCustomerProfileContribution(http, session).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
-    ...transportClientRoutes(orders), ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)),
+    ...transportClientRoutes({ ...orders, quote: withQuoteNegotiationEntry(orders.quote) }), quoteNegotiationClientRoute(createQuoteNegotiationClientPort(http)),
+    ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)),
     ...exceptionsClientRoutes(createCustomerDeliveryProgressPort(http, createExceptionsClientPort, TRANSPORT_CLIENT_ROUTES.order,
       attachments ? { deliveryReceiptFileDestination } : {})), business.financeHub, ...financeRoutes
   ] };
