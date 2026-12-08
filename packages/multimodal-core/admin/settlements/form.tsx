@@ -14,6 +14,7 @@ import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
 import { CloseoutReview } from "./closeout-review";
 import { OrderFeeSourceFields } from "./charge-source";
+import { CommissionFeeSourceFields } from "./commission-source";
 import { ConfirmedChargeSelect } from "./charge-select";
 import { ChargeOriginPicker } from "./charge-origin-picker";
 import { FeeSourceReference, SettlementId } from "../../src/settlements/contracts";
@@ -42,7 +43,8 @@ function SettlementForm() {
   const contractSourceKind = feeSource?.kind === "order" || feeSource?.kind === "service" ? feeSource.kind : undefined;
   const statementLines = Form.useWatch("lines", form), hasStatementLines = Array.isArray(statementLines) && statementLines.length > 0;
   const selectsContract = kind === "prepare-charge" && can("orders:read") && Boolean(contractSourceKind);
-  const feeSourceReady = !selectsContract || Boolean(can("orders:read") && selectedFeeSource && feeSource?.kind === selectedFeeSource.kind
+  const selectsCommission = kind === "prepare-charge" && can("plans:read") && feeSource?.kind === "commission";
+  const feeSourceReady = !(selectsContract || selectsCommission) || Boolean(selectedFeeSource && feeSource?.kind === selectedFeeSource.kind
     && feeSource?.id === selectedFeeSource.id && feeSource?.lineId === selectedFeeSource.lineId);
   const businessValue = Form.useWatch("business", form), attachmentBusiness = BusinessReference.safeParse(businessValue);
   const currentAttachmentScope = JSON.stringify(businessValue), changedAttachmentScope = Boolean(attachmentScope && attachmentScope !== currentAttachmentScope);
@@ -171,7 +173,9 @@ function SettlementForm() {
               editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true)); }} /></Form.Item>
           {selectsContract && contractSourceKind ? <OrderFeeSourceFields enterpriseId={enterpriseId} kind={contractSourceKind} disabled={locked} onReady={setSelectedFeeSource}
             onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
-            : <>{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}</>}
+            : selectsCommission ? <CommissionFeeSourceFields enterpriseId={enterpriseId} disabled={locked} onReady={setSelectedFeeSource}
+              onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
+              : <>{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}</>}
         {kind === "decide-charge" && select("decision", "处理方式", { confirm: "确认实际应收应付", void: "作废尚未确认费用" })}
         {kind === "adjust-charge" && text("sourceId", "已确认费用变更编号", true, "变更金额从原已确认记录读取，保留原费用不覆盖。")}
         {kind === "deductible-tax" && amount("deductibleTax", "已核实可抵扣税额（元）")}
