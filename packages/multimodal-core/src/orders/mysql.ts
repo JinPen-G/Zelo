@@ -97,6 +97,19 @@ export class MysqlOrdersRepository implements OrdersRepository {
       throw new MultimodalError("state_conflict", "当前正式报价版本不一致，请核对原发送记录");
     return rows[0];
   }
+  async previousPublishedQuote(inquiryId: string, version: number) {
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_order_records c JOIN multimodal_order_versions v
+      ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
+      WHERE c.tenant_id=${this.tenantId} AND c.kind='quote' AND c.quote_inquiry_id=${inquiryId} AND c.quote_version<${version}
+        AND c.state IN ('approved','accepted','expired','superseded') AND JSON_TYPE(JSON_EXTRACT(v.body,'$.value.releasedAt'))='STRING'
+      ORDER BY c.quote_version DESC LIMIT 1`);
+    if (!rows[0]) return undefined;
+    const document = this.decode(rows[0]);
+    if (document.kind !== "quote" || document.value.inquiryId !== inquiryId || document.value.version >= version || !document.value.releasedAt
+      || !["approved", "accepted", "expired", "superseded"].includes(document.value.state))
+      throw new MultimodalError("state_conflict", "上一正式报价与版本索引不一致");
+    return document.value;
+  }
   async orderForShare(enterpriseId: string, shareId: string) { return (await this.related("order", sql`c.enterprise_id=${enterpriseId} AND c.share_id=${shareId}`))[0]; }
   async acceptedOrder(shareId: string) { return (await this.related("order", sql`c.accepted_share_id=${shareId}`))[0]; }
   async lockShare(id: string) {

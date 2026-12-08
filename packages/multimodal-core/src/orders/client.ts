@@ -106,6 +106,36 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
         { id: "contract-scope", title: "本合同结构化服务范围", detail: `${project.service.fromAt} 至 ${project.service.untilAt}；${project.service.boundaryEvidence}` },
         { id: "project", title: "项目与其他合同", destination: { routeId: routes.project, params: { id: project.sourceShareId } } });
     }
+    if (record.kind === "quote" && record.value.previousPublished) {
+      const current = record.value, previous = record.value.previousPublished;
+      items.push({ id: "previous-published-quote", title: "查看上一正式报价", detail: `版本 ${previous.version} → 版本 ${current.version}`,
+        destination: { routeId: routes.quote, params: { id: previous.id } } });
+      const change = (key: string, title: string, before: string, after: string) => {
+        if (before !== after) items.push({ id: `quote-change-${key}`, title, detail: `${before} → ${after}` });
+      };
+      const amounts = (value: typeof previous.totals) => `${value.gross} 元（未税 ${value.net}，税额 ${value.tax}）`;
+      change("total", "含税报价变化", amounts(previous.totals), amounts(current.totals));
+      change("plan", "销售方案变化", previous.planSummary, current.planSummary);
+      change("arrival", "约定到达时间变化", previous.promisedArrivalAt ?? "未约定", current.promisedArrivalAt ?? "未约定");
+      change("validity", "有效截止变化", previous.validUntil, current.validUntil);
+      const paymentNames = { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" } as const;
+      const gateNames = { contract: "合同生效前", dispatch: "发运前", due: "约定付款" } as const;
+      const payment = (mode: typeof previous.paymentMode, milestones: typeof previous.paymentMilestones) =>
+        `${paymentNames[mode]}：${milestones.map(value => `${value.title} ${value.amount} 元（${gateNames[value.gate]}${value.dueAt ? `，${value.dueAt}` : ""}）：${value.terms}`).join("；")}`;
+      change("payment", "付款条件变化", payment(previous.paymentMode, previous.paymentMilestones), payment(current.terms.paymentMode, current.terms.paymentMilestones));
+      const prices = { fixed_total: "固定包干", measured: "按实计量", reference_estimate: "参考估价" } as const;
+      const fee = (line: typeof previous.lines[number]) => `${line.title} · 原含税 ${line.original.gross} 元，优惠 ${line.discount} 元，报价 ${amounts(line.payable)} · ${line.quantity} ${line.unit} · ${line.pricingKind ? prices[line.pricingKind] : "当时未记录价型"}${line.dueAt ? ` · ${line.pricingKind === "reference_estimate" ? "正式报价期限" : "结算期限"} ${line.dueAt}` : ""}`;
+      const currentFee = (line: typeof current.lines[number]) => {
+        const terms = line.contractPricing;
+        return fee({ ...line, pricingKind: terms?.kind ?? null, dueAt: terms?.kind === "reference_estimate" ? terms.formalQuoteDueAt : terms?.dueAt ?? null });
+      };
+      for (const before of previous.lines) {
+        const after = current.lines.find(line => line.lineId === before.lineId);
+        change(`fee-${before.lineId}`, after ? "费用行变化" : "取消费用行", fee(before), after ? currentFee(after) : "本版未列");
+      }
+      for (const after of current.lines) if (!previous.lines.some(line => line.lineId === after.lineId))
+        change(`fee-${after.lineId}`, "新增费用行", "上版未列", currentFee(after));
+    }
     if (quote) {
       items.push({ id: "seller", title: "签约企业", detail: quote.seller.legalName }, { id: "buyer", title: "合同客户", detail: quote.customer.legalName },
         { id: "plan", title: "销售方案", detail: quote.planSummary }, { id: "total", title: provisionalPrice ? "本版本含税测算" : "含税服务收费", detail: `${quote.totals.gross} 元（未税 ${quote.totals.net}，税额 ${quote.totals.tax}）` },

@@ -12,7 +12,7 @@ import { OrdersProjects } from "./projects";
 import { OrdersContractAdjustments } from "./contract-adjustments";
 import { OrdersTrunkFormation } from "./trunk-formation";
 import { OrdersTrunkFailureRelease } from "./trunk-failure-release";
-import { CustomerOrderDocument, CustomerOrderSchema, customerQuote, customerConditionalRelease } from "./projections";
+import { CustomerOrderDocument, CustomerOrderSchema, customerQuote, customerConditionalRelease, customerPreviousPublishedQuote } from "./projections";
 import { payloadForShare, repeatDemandDraft } from "./rules";
 import { randomUUID } from "node:crypto";
 
@@ -57,13 +57,24 @@ export class MultimodalOrdersService {
     if ("customerId" in value && "enterpriseId" in value) await workflow.customerParty(context, value.enterpriseId, value.customerId, context.access.userId);
     if (document.kind === "quote" && (!document.value.releasedAt || !["approved", "accepted", "expired", "superseded"].includes(value.state))) orderDenied("该报价未向客户发布");
   }
-  private async project(context: OrdersContext, document: OrderDocument, customer: boolean) {
+  private async project(context: OrdersContext, document: OrderDocument, customer: boolean, detail = false) {
     if (!customer) {
       if (document.kind === "order") return { ...document, value: { ...document.value, gateProjection: await this.fulfillment.gatesIn(context, document.value) } };
       return document;
     }
-    if (document.kind === "quote") return CustomerOrderDocument.parse({ kind: "quote", value: customerQuote(document.value,
-      await this.workflow.get(context, "demand", document.value.demandId), await this.workflow.get(context, "share", document.value.shareId)) });
+    if (document.kind === "quote") {
+      const current = document.value, value = customerQuote(current, await this.workflow.get(context, "demand", current.demandId),
+        await this.workflow.get(context, "share", current.shareId));
+      const previous = detail && current.version > 1 && await context.store.orders.previousPublishedQuote(current.inquiryId, current.version);
+      if (previous) {
+        if (previous.id === current.id || previous.version >= current.version || previous.inquiryId !== current.inquiryId
+          || previous.enterpriseId !== current.enterpriseId || previous.customerId !== current.customerId || previous.customerUserId !== current.customerUserId
+          || previous.demandId !== current.demandId || previous.shareId !== current.shareId) orderDenied("上一正式报价不属于本次询价及客户");
+        await this.assertReadIn(context, { kind: "quote", value: previous }, "customer");
+        return CustomerOrderDocument.parse({ kind: "quote", value: { ...value, previousPublished: customerPreviousPublishedQuote(previous) } });
+      }
+      return CustomerOrderDocument.parse({ kind: "quote", value });
+    }
     if (document.kind === "order") {
       const order = document.value, acceptedQuote = order.acceptedQuote ? customerQuote(order.acceptedQuote,
         await this.workflow.get(context, "demand", order.demandId), await this.workflow.get(context, "share", order.shareId)) : null;
@@ -93,7 +104,7 @@ export class MultimodalOrdersService {
     const permission = mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read";
     return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }), value = await this.workflow.get(context, kind, id), document = OrderDocumentSchema.parse({ kind, value });
-      await this.assertReadIn(context, document, mode, enterpriseId); return this.project(context, document, mode === "customer");
+      await this.assertReadIn(context, document, mode, enterpriseId); return this.project(context, document, mode === "customer", true);
     });
   }
   inquiry(principal: CorePrincipal, enterpriseId: string, id: string) {
