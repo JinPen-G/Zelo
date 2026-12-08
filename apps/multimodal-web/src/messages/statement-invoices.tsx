@@ -1,4 +1,4 @@
-/** 从本人账单的原费用回查已存在的开票申请及其原票；申请和税票各用原服务事实。 */
+/** 从本人账单逐费用办理开票或回查原申请和原票。 */
 import { useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import { ClientError, clientScopeKey, type ClientItem, type ClientLifetime, type ClientPageData, type ClientPageRequest, type ClientScope } from "@rental-os/platform-client-contracts";
@@ -6,10 +6,10 @@ import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientPageSupplementContext } from "@rental-os/platform-client-web/customer";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { INVOICE_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-invoices";
-import { createSettlementsClientPort } from "@rental-os/multimodal-core/client-settlements";
 import { createCustomerBusinessPorts } from "../client-business";
 import { customerStatementOrderLines } from "./statement-orders";
 import { InvoiceMatchedBusiness as Business, InvoiceMatchingReference } from "./invoice-matching";
+import { readCurrentStatementInvoiceLine, readCustomerStatementInvoicePreparation } from "./statement-invoice-preparation";
 
 const routes = INVOICE_CLIENT_ROUTES;
 const Id = z.string().uuid();
@@ -23,16 +23,7 @@ type Link = Pick<ClientItem, "title" | "status"> & { route: typeof routes.reques
 
 export async function readCustomerStatementInvoiceRecords(http: OrdersClientRequest, request: ClientPageRequest, page: ClientPageData,
   chargeId: string, scope: ClientScope, lifetime: ClientLifetime): Promise<Link[]> {
-  lifetime.assertCurrent();
-  if (scope.principal.audience !== "client") throw new ClientError("denied");
-  const selected = customerStatementOrderLines(request, page).find(row => row.id === chargeId)?.target;
-  if (!selected) throw new ClientError("denied");
-  const fresh = await createSettlementsClientPort(http).statement(request, scope, lifetime);
-  const current = customerStatementOrderLines(request, fresh).find(row => row.id === chargeId)?.target;
-  const { enterpriseId, customerId, businessKind, businessId } = selected;
-  if (fresh.actionBasis !== page.actionBasis || !current || current.enterpriseId !== enterpriseId || current.customerId !== customerId
-    || current.businessKind !== businessKind || current.businessId !== businessId) throw new ClientError("stale");
-
+  const { target: { enterpriseId, customerId, businessKind, businessId } } = await readCurrentStatementInvoiceLine(http, request, page, chargeId, scope, lifetime);
   const path = `/enterprises/${enterpriseId}/customers/${customerId}/invoices`;
   let raw: unknown;
   const { invoices } = createCustomerBusinessPorts({ async request(route, input, life) {
@@ -64,11 +55,14 @@ export function CustomerStatementInvoiceLinks({ context, http }: { context: Clie
   const owner = scope ? clientScopeKey(scope) : "", heading = useId(), slot = `statement-invoices:${generation}:${routeId}`;
   const live = useRef({ page, disabled }); live.current = { page, disabled };
   const running = useRef<symbol | undefined>(undefined);
-  const [pending, setPending] = useState<string>();
+  const [pending, setPending] = useState<{ rowId: string; prepare: boolean }>();
   const [result, setResult] = useState<{ page: ClientPageData; owner: string; rowId: string; links: Link[] }>();
-  const [failure, setFailure] = useState<{ page: ClientPageData; owner: string; changed: boolean }>();
+  const [failure, setFailure] = useState<{ page: ClientPageData; owner: string; changed: boolean; prepare: boolean }>();
   const prefix = routeId.startsWith("multimodal.") ? "multimodal." : "";
   const registered = (route: Link["route"]) => view.runtime.routes.some(target => target.id === `${prefix}${route}`);
+  const prepareRoute = `${prefix}${routes.submit}`;
+  const canPrepare = view.runtime.routes.some(target => target.id === prepareRoute && target.actions?.some(action => action.id === "submit-invoice"));
+  const canCheck = registered(routes.request) || registered(routes.book);
   const current = () => {
     const now = view.getSnapshot();
     return live.current.page === page && !live.current.disabled && now.generation === generation && now.destination?.routeId === routeId
@@ -76,13 +70,20 @@ export function CustomerStatementInvoiceLinks({ context, http }: { context: Clie
       && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === owner;
   };
   useEffect(() => () => { running.current = undefined; view.runtime.cancel(slot); }, [view, slot]);
-  async function read(row: Line, chosen?: Link) {
-    if (!scope || !current() || running.current || (chosen && !registered(chosen.route))) return;
-    const attempt = Symbol(); running.current = attempt; setPending(row.id); setFailure(undefined);
-    if (!chosen) setResult(undefined);
+  async function read(row: Line, chosen?: Link, prepare = false) {
+    if (!scope || !current() || running.current || (prepare && !canPrepare) || (chosen && !registered(chosen.route))) return;
+    const attempt = Symbol(); running.current = attempt; setPending({ rowId: row.id, prepare }); setFailure(undefined);
+    if (!chosen && !prepare) setResult(undefined);
     const lifetime = view.runtime.captureLifetime(slot);
     const stop = view.subscribe(() => { if (!current()) view.runtime.cancel(slot); });
     try {
+      if (prepare) {
+        const target = await readCustomerStatementInvoicePreparation(http, request, page, row.id, scope, lifetime);
+        if (running.current !== attempt || !current()) return;
+        view.runtime.find(prepareRoute);
+        window.location.hash = clientHash({ ...target, routeId: prepareRoute });
+        return;
+      }
       const links = (await readCustomerStatementInvoiceRecords(http, request, page, row.id, scope, lifetime)).filter(item => registered(item.route));
       if (running.current !== attempt || !current()) return;
       if (chosen) {
@@ -97,8 +98,9 @@ export function CustomerStatementInvoiceLinks({ context, http }: { context: Clie
       setResult({ page, owner, rowId: row.id, links });
     } catch (error) {
       if (running.current === attempt && current()) {
-        setResult(undefined);
-        setFailure({ page, owner, changed: error instanceof ClientError && error.code === "stale" });
+        const changed = error instanceof ClientError && error.code === "stale";
+        if (!prepare || changed) setResult(undefined);
+        setFailure({ page, owner, changed, prepare });
       }
     } finally {
       stop();
@@ -107,7 +109,7 @@ export function CustomerStatementInvoiceLinks({ context, http }: { context: Clie
   }
 
   const rows = customerStatementOrderLines(request, page).filter(row => row.target);
-  if (!owner || !rows.length || (!registered(routes.request) && !registered(routes.book))) return null;
+  if (!owner || !rows.length || !canPrepare && !canCheck) return null;
   const en = locale === "en-US", shown = result?.page === page && result.owner === owner && current() ? result : undefined;
   return <section aria-labelledby={heading}>
     <h2 id={heading}>{en ? "Invoice requests and original invoices" : "开票申请与原票"}</h2>
@@ -119,12 +121,19 @@ export function CustomerStatementInvoiceLinks({ context, http }: { context: Clie
             {item.route === routes.request ? item.title : en ? `Original invoice · ${item.title}` : `原票 · ${item.title}`}
           </button>{item.status && <span> · {item.status}</span>}
         </li>)}</ul> : <p role="status">{en ? "No invoice request or original invoice could be linked to this charge." : "本行暂无可核对的开票申请或原票。"}</p>)}
-      </div><button type="button" disabled={disabled || !!pending} onClick={() => void read(row)} aria-label={`${title} · ${en ? "Check invoices" : "核对票据"}`}>
-        {pending === row.id ? en ? "Checking…" : "正在核对…" : en ? "Check invoices" : "核对本行票据"}
-      </button></li>;
+      </div><div>
+        {canPrepare && <button type="button" disabled={disabled || !!pending} onClick={() => void read(row, undefined, true)}
+          aria-label={`${title} · ${en ? "Prepare invoice request" : "按本费用申请开票"}`}>
+          {pending?.rowId === row.id && pending.prepare ? en ? "Checking…" : "正在核对额度…" : en ? "Prepare invoice request" : "按本费用申请开票"}
+        </button>}
+        {canCheck && <button type="button" disabled={disabled || !!pending} onClick={() => void read(row)} aria-label={`${title} · ${en ? "Check invoices" : "核对票据"}`}>
+          {pending?.rowId === row.id && !pending.prepare ? en ? "Checking…" : "正在核对…" : en ? "Check invoices" : "核对本行票据"}
+        </button>}
+      </div></li>;
     })}</ul>
     {failure?.page === page && failure.owner === owner && current() && <p className="zc-status" role="status">{failure.changed
       ? en ? "The statement has changed. Refresh before checking invoices." : "账单已变化，请刷新后再核对票据。"
-      : en ? "The linked invoice records are unavailable." : "关联的开票申请或原票暂不可读。"}</p>}
+      : failure.prepare ? en ? "An invoice request is unavailable for this charge." : "本费用当前不能申请开票，请核对账单和可开额度。"
+        : en ? "The linked invoice records are unavailable." : "关联的开票申请或原票暂不可读。"}</p>}
   </section>;
 }

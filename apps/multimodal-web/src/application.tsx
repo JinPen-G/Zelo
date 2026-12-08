@@ -33,6 +33,8 @@ import { createMessagesPublishingContribution } from "./messages";
 import { createCustomerEventWorkItemsSlots } from "./messages/work-items";
 import { withCustomerInvoiceProgressSlots } from "./messages/invoice-submission-result";
 import { withCustomerStatementPaymentSlots } from "./messages/statement-payments";
+import { withCustomerTransferProgressSlots } from "./messages/customer-transfer-progress";
+import { withCustomerInvoiceColourLinks } from "./messages/invoice-colour-links";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
@@ -68,11 +70,15 @@ export function createMultimodalWebsite(input: {
   const view = createClientView(runtime, registered.operations);
   const attachmentSlots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = input.attachments ? createCustomerAttachmentSlots(input.attachments) : {};
   const messageSlots: Pick<ClientShellProps, "renderPageSupplement"> = input.messageWorkItems ? createCustomerEventWorkItemsSlots(input.messageWorkItems) : {};
-  const renderPageSupplement: NonNullable<ClientShellProps["renderPageSupplement"]> = context =>
+  let renderPageSupplement: NonNullable<ClientShellProps["renderPageSupplement"]> = context =>
     messageSlots.renderPageSupplement?.(context) ?? attachmentSlots.renderPageSupplement?.(context);
-  const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
-    renderPageSupplement: input.messageWorkItems ? withCustomerStatementPaymentSlots(input.messageWorkItems,
-      withCustomerInvoiceProgressSlots(input.messageWorkItems, renderPageSupplement)) : renderPageSupplement };
+  if (input.messageWorkItems) {
+    renderPageSupplement = withCustomerInvoiceProgressSlots(input.messageWorkItems, renderPageSupplement);
+    renderPageSupplement = withCustomerStatementPaymentSlots(input.messageWorkItems, renderPageSupplement);
+    renderPageSupplement = withCustomerTransferProgressSlots(input.messageWorkItems, renderPageSupplement);
+    renderPageSupplement = withCustomerInvoiceColourLinks(input.messageWorkItems, renderPageSupplement);
+  }
+  const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots, renderPageSupplement };
   const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

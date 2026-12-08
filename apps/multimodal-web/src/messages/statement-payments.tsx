@@ -10,6 +10,7 @@ import { createSettlementsClientPort, SETTLEMENT_CLIENT_ROUTES } from "@rental-o
 import { FINANCE_CLIENT_ROUTES as routes } from "../finance";
 import { customerStatementOrderLines } from "./statement-orders";
 import { StatementChargePaymentHistory } from "./statement-payment-history";
+import { renderCustomerRefundProgress } from "./refund-progress";
 
 const Id = z.string().uuid(), Parties = z.object({ enterpriseId: Id, customerId: Id });
 const BusinessKind = z.enum(["transport", "service"]), Business = z.object({ kind: BusinessKind, id: Id });
@@ -173,6 +174,7 @@ export function withCustomerStatementPaymentSlots(http: OrdersClientRequest, pre
     const existing = previous(context), route = local(context.routeId);
     if (route === SETTLEMENT_CLIENT_ROUTES.statement) return <>{existing}<StatementPaymentPreparation context={context} http={http} /></>;
     if (route === routes.paymentPrepare) return <>{existing}<PreparedPaymentResult context={context} http={http} /></>;
-    return existing;
+    const refund = renderCustomerRefundProgress(context, http);
+    return refund === undefined ? existing : <>{existing}{refund}</>;
   };
 }

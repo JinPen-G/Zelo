@@ -8,6 +8,7 @@ import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
 import { createCustomerBusinessPorts } from "../client-business";
 import { withCustomerInvoiceOriginSlot } from "./invoice-origins";
+import { InvoicePreparationStatements } from "./invoice-preparation-statements";
 
 const Id = z.string().uuid();
 const Parties = z.object({ enterpriseId: Id, customerId: Id });
@@ -82,11 +83,12 @@ function CustomerInvoiceSubmissionResult({ context, http }: { context: ClientPag
 }
 
 type Supplement = NonNullable<ClientShellProps["renderPageSupplement"]>;
-/** 合并票据进度的两个入口，原文件与其他页面的槽继续沿宿主渲染。 */
+/** 合并票据进度和账单回查，原文件与其他页面的槽继续沿宿主渲染。 */
 export function withCustomerInvoiceProgressSlots(http: OrdersClientRequest, previous: Supplement): Supplement {
   const renderOrigins = withCustomerInvoiceOriginSlot(http, previous);
   return context => {
     const existing = renderOrigins(context);
-    return local(context.routeId) === routes.submit ? <>{existing}<CustomerInvoiceSubmissionResult context={context} http={http} /></> : existing;
+    return local(context.routeId) === routes.submit ? <>{existing}<CustomerInvoiceSubmissionResult context={context} http={http} />
+      <InvoicePreparationStatements context={context} http={http} /></> : existing;
   };
 }

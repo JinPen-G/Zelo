@@ -40,3 +40,7 @@
 [账单原票据](src/messages/statement-invoices.tsx)按当前原费用行读取已存在开票申请和实际匹配原票；没有申请的独立原票也沿本企业活动匹配查回对应账单。点击时重读账单和匹配版本，同申请或同文档不能代替费用匹配；旧响应缺匹配时仅保留可核的原合同入口。[开票进度](src/messages/invoice-submission-result.tsx)接入原官网补充槽，提交后按同一操作收据打开这次申请，申请和原票详情可回原合同及已证明的账单。原文件及其他页面补充槽继续由同一宿主提供，读取仍核当前本人范围。
 
 [签收异常与原投诉](src/messages/support-links.tsx)从本人签收或异常详情核对原合同，再进入原单投诉。投诉详情可返回同一合同的签收与异常办理页；运输或财务范围不可读时仅保留其他已获权入口，不推定具体签收、赔偿或退款结果。
+
+账单费用可进入[开票准备](src/messages/statement-invoice-preparation.ts)，原开票额度由票据服务核定，准备页也可返回包含该费用的原账单。[人工转账](src/messages/customer-transfer-progress.tsx)按本合同已核实的收款账户打开凭证表单，提交后按原操作号回查待核款项。账单沿原款项查看[退款草稿及申请](src/messages/statement-refunds.tsx)，申请提交后可核对[本笔退款结果](src/messages/refund-progress.tsx)和实际结果时间。凭证登记、申请进度和资金核实分别展示。
+
+[蓝红票回链](src/messages/invoice-colour-links.tsx)核对原分配、费用、合同及票面行，打开前重读当前本人权限和匹配版本。历史来源缺失时明确待核，原票文件、合同及账单入口由同一官网装配提供。

@@ -8,6 +8,7 @@ import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orde
 import { createSettlementsClientPort, SETTLEMENT_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-settlements";
 import { FINANCE_CLIENT_ROUTES } from "../finance";
 import { customerStatementOrderLines } from "./statement-orders";
+import { StatementChargeRefundLinks } from "./statement-refunds";
 
 const Id = z.string().uuid(), Parties = z.object({ enterpriseId: Id, customerId: Id });
 const Business = z.object({ kind: z.enum(["transport", "service"]), id: Id });
@@ -120,5 +121,7 @@ export function StatementChargePaymentHistory({ context, http, chargeId, busy, h
         onClick={() => { if (current()) void open((scope, life) => readCustomerStatementPaymentHistoryTarget(http, request, page, chargeId, item, scope, life)); }}>
         {en ? "Open original record" : "打开原记录"}</button>}
     </li>)}</ul>)}
+  <StatementChargeRefundLinks key={chargeId} context={context} http={http} chargeId={chargeId} busy={busy || loading}
+    open={open} readHistory={readCustomerStatementPaymentHistory} />
   </div>;
 }
