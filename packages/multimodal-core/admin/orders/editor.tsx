@@ -8,6 +8,7 @@ import { InquiryView, OrderDocumentSchema, SaveQuote } from "../../src/orders/co
 import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
 import { dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+import { MeasurementToleranceFields } from "./measurement-tolerances";
 
 type Values = Record<string, unknown>;
 const measurements = () => ({ quantity: null, weightTonnes: null, actualWeightKg: null, volumeCubicMetres: null, distanceKm: null, storageStart: null, storageEnd: null, evidence: "" });
@@ -31,12 +32,16 @@ function QuoteEditor() {
     if (!inquiry.data || unavailable || editing && previous?.state !== "draft") throw new Error("原询价或报价版本不可编辑");
     const { hasTrunkFormation: enabled, trunkFormationScopeId, trunkFormationDeadline, trunkFormationEvidence, ...complete } = form.getFieldsValue(true);
     const { trunkFormation: _originalCondition, ...terms } = complete.terms as Record<string, unknown>;
+    const measurementTolerances = Array.isArray(terms.measurementTolerances) ? terms.measurementTolerances.map((value: { lineId: string; maximumDifference: string; evidence: string }) => ({
+      lineId: value.lineId, cargoTitle: inquiry.data!.payload.kind === "transport" ? inquiry.data!.payload.cargo.find(line => line.lineId === value.lineId)?.title : undefined,
+      basis: "goods_net_mass", method: "origin_net_absolute_delta_v1", unit: "permille", maximumDifference: value.maximumDifference, evidence: value.evidence
+    })) : undefined;
     const selected = formations.data?.choices.find(value => value.reference.scopeId === trunkFormationScopeId);
     if (enabled && (!selected || formations.error || formations.isFetching)) throw new Error("请重新核对本询价可关联的原干线范围");
     const condition = enabled ? TrunkFormationCondition.parse({ trunk: selected!.reference, deadline: trunkFormationDeadline,
       failureDisposition: "release_unstarted_without_liability", prepaymentDisposition: "refund_original_payment", evidence: trunkFormationEvidence }) : undefined;
     const lines = (complete.lines as Array<Record<string, unknown>>).map(line => ({ ...line, routeReferences: line.routeReferences ?? [], billingInput: { ...line.billingInput as object, lineId: line.lineId } }));
-    const body = SaveQuote.parse({ ...complete, terms: { ...terms, ...(condition ? { trunkFormation: condition } : {}) }, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
+    const body = SaveQuote.parse({ ...complete, terms: { ...terms, ...(measurementTolerances ? { measurementTolerances } : {}), ...(condition ? { trunkFormation: condition } : {}) }, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
       operationId: crypto.randomUUID(), expectedRevision: editing ? previous!.revision : 0,
       ...(editing ? { id: previous!.id } : {}), baseQuoteId: editing ? previous!.baseQuoteId : previous?.id ?? null,
       inquiryId, customerId: inquiry.data.inquiry.customerPartyId, customerUserId: inquiry.data.requesterUserId });
@@ -79,6 +84,7 @@ function QuoteEditor() {
         {inquiry.data?.payload.kind === "transport" && dateField(["promisedArrivalAt"], "预计到达", disabled)}
         <Form.Item name="collectionAccountId" label="签约企业收款账户" rules={[{ required: true }]}><OrderChoice kind="account" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
       </FormSection>
+      {inquiry.data?.payload.kind === "transport" && <MeasurementToleranceFields cargo={inquiry.data.payload.cargo} disabled={disabled} />}
       <FormSection title="费用与计量"><Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`费用 ${field.name + 1}`}>
         <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item>{textField([field.name, "title"], "费用名称", 160, disabled)}
         <Form.Item name={[field.name, "demandLineIds"]} label="对应货物或服务" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={demandLines.map(line => ({ value: line.lineId, label: `${line.title} · ${line.quantity} ${line.unit}` }))} /></Form.Item>

@@ -87,6 +87,9 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
     ]} /></ListSection><ListSection title="付款节点"><Table rowKey="code" dataSource={quote.terms.paymentMilestones} pagination={false} columns={[
       { title: "节点", dataIndex: "title" }, { title: "金额", dataIndex: "amount" }, { title: "门槛", key: "gate", render: (_, row) => ({ contract: "合同生效", dispatch: "发运前", due: "到期应付" })[row.gate] }, { title: "到期时间", key: "due", render: (_, row) => at(row.dueAt) }
     ]} /></ListSection></>}
+    {quote && (quote.terms.measurementTolerances?.length || document.kind === "order" && document.value.kind === "transport") && <ListSection title="原合同复磅容差">{quote.terms.measurementTolerances?.length ? <RecordFacts items={quote.terms.measurementTolerances.map(row => ({
+      key: row.lineId, label: row.cargoTitle, value: `净重差容差 ${row.maximumDifference}‰；以原发货物净重为基数；${row.evidence}`, wide: true
+    }))} /> : <p>原报价未约定结构化复磅容差，保留待核。</p>}</ListSection>}
     {quote?.terms.trunkFormation && <ListSection title="关联干线成团条件"><RecordFacts items={[
       { key: "scope", label: "原干线范围", value: quote.terms.trunkFormation.trunk.scopeId },
       { key: "deadline", label: "成团截止", value: at(quote.terms.trunkFormation.deadline) },

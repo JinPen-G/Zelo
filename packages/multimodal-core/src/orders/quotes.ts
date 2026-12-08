@@ -7,6 +7,7 @@ import { assertQuoteAcceptable, payloadForShare, validateQuoteForReview } from "
 import { OrdersProjects } from "./projects";
 import { retireShareQuotesIn } from "./quote-retirement";
 import { assertQuoteTrunkFormationIn } from "./trunk-formation";
+import { validateContractMeasurementTolerances } from "./measurement-tolerances";
 
 export class OrdersQuotes {
   constructor(private readonly workflow: OrdersWorkflow, private readonly projects: OrdersProjects = new OrdersProjects(workflow)) {}
@@ -44,7 +45,8 @@ export class OrdersQuotes {
     const parsed = SaveQuote.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:manage", "save_quote", enterpriseId, parsed, true, async context => {
       const seller = await workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
-      const { inquiry, demand, projectScope } = await this.source(context, parsed.inquiryId, enterpriseId);
+      const { inquiry, demand, share, projectScope } = await this.source(context, parsed.inquiryId, enterpriseId);
+      validateContractMeasurementTolerances(parsed.terms, payloadForShare(demand.payload, share.allocations));
       if (inquiry.customerPartyId !== parsed.customerId || parsed.customerUserId !== demand.requesterUserId) orderConflict("报价客户须沿原询价受理关系，不能更换获益人");
       const customer = await workflow.customerParty(context, enterpriseId, parsed.customerId, demand.requesterUserId, false, true);
       const account = await context.store.directory.account(enterpriseId, parsed.collectionAccountId);

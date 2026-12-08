@@ -12,6 +12,8 @@ import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selec
 import { OrderContractAdjustment, ProjectReleasedContractReference } from "./contract-adjustment-contracts";
 import { ReleasedTrunkConditionReference, TrunkFailureRelease } from "./trunk-failure-contracts";
 import { TrunkFormationCondition, TrunkFormationRecord } from "./trunk-formation-contracts";
+import { ContractMeasurementTolerance } from "./measurement-tolerance-contracts";
+export { ContractMeasurementTolerance, ContractMeasurementToleranceSource } from "./measurement-tolerance-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 const title = z.string().trim().min(1).max(160);
@@ -60,7 +62,7 @@ export const PaymentMilestone = z.object({ code: z.string().trim().regex(/^[A-Za
 export const ContractTerms = z.object({ paymentMode: z.enum(["prepaid", "deposit_balance", "monthly"]), paymentMilestones: z.array(PaymentMilestone).min(1).max(20),
   invoiceAgreement: TransportEvidence, lossAndCompensation: TransportEvidence, insuranceArrangement: TransportEvidence,
   customerSignatureRequired: z.boolean(), enterpriseSignatureRequired: z.boolean(), completionCondition: TransportEvidence,
-  trunkFormation: TrunkFormationCondition.optional() }).strict();
+  trunkFormation: TrunkFormationCondition.optional(), measurementTolerances: z.array(ContractMeasurementTolerance).max(100).optional() }).strict();
 export type ContractTerms = z.infer<typeof ContractTerms>;
 export const QuotedLine = z.object({ lineId: z.string().trim().min(1).max(80), title,
   demandLineIds: z.array(Id).min(1).max(100), routeReferences: z.array(TransportReference).max(30), billingInput: BillingCalculationLine }).strict();

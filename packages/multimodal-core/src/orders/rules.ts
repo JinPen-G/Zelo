@@ -6,6 +6,7 @@ import { DemandPayload, SplitDemandShare, QuoteSchema, type ContractGateProjecti
 import type { BenefitQuoteFacts } from "../benefits/ports";
 import type { BillingTotals } from "../billing/contracts";
 import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
+import { validateContractMeasurementTolerances } from "./measurement-tolerances";
 
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const at = (value: string) => Date.parse(value);
@@ -84,6 +85,7 @@ export function validateQuoteForReview(input: unknown, demand: Demand, share: De
   if (quote.collectionAccount.tenantId !== quote.tenantId || quote.collectionAccount.enterpriseId !== quote.enterpriseId || quote.collectionAccount.partyId !== null
     || quote.collectionAccount.state !== "verified" || quote.collectionAccount.accountName !== quote.seller.legalName || quote.collectionAccount.currency !== "CNY") conflict("报价须引用已核实的签约企业收款账户，代理收款需另有正式安排");
   validateShareAllocations(demand.payload, share.allocations);
+  validateContractMeasurementTolerances(quote.terms, payloadForShare(demand.payload, share.allocations));
   if (new Set(quote.lines.map(line => line.lineId)).size !== quote.lines.length || quote.lines.some(line => line.billingInput.lineId !== line.lineId)) conflict("报价费用行编号必须唯一并与原计费输入一致");
   for (const line of quote.lines) {
     if (new Set(line.demandLineIds).size !== line.demandLineIds.length || line.demandLineIds.some(id => !share.allocations.some(value => value.lineId === id))) conflict("费用必须关联本需求份额的真实货物或服务行");
