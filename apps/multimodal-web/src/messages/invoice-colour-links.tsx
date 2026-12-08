@@ -56,7 +56,8 @@ function InvoiceColourLinks({ context, http }: { context: ClientPageSupplementCo
   const render = (item: Link) => <li key={item.params.id}><button type="button" disabled={disabled || pending}
     onClick={() => { if (selected) void read(selected, item); }}>
     {item.route === INVOICE_CLIENT_ROUTES.book ? item.colour === "red" ? en ? "Red invoice" : "原红票" : en ? "Original blue invoice" : "原蓝票" : en ? "Red invoice application" : "红冲申请"} · {item.title}
-  </button>{item.legallyVoided ? <span>{en ? "Legally voided" : "已依法作废"}</span> : item.status && <span>{item.status}</span>}</li>;
+  </button>{item.legallyVoided ? <span>{en ? "Legally voided" : "已依法作废"}</span> : item.status && <span>{item.status}</span>}
+    {item.history?.length ? <span>{en ? "Historical match; opens the current original blue invoice" : "原分配来自历史匹配；打开当前可读的原蓝票"}</span> : null}</li>;
   const registered = (item: Link) => view.runtime.routes.some(route => route.id === `${prefix}${item.route}`);
   const books = links?.books.filter(registered) ?? [], applications = links?.applications.filter(registered) ?? [];
   return <section aria-labelledby={heading}>

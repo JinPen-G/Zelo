@@ -21,12 +21,19 @@ export const CustomerInvoiceAttachmentTarget = z.object({ scene: z.enum(["invoic
 export const CustomerInvoiceMatching = z.object({ id: InvoiceId, revision: z.number().int().min(1), sourceUpdatedAt: SourceUpdatedAt,
   allocations: z.array(z.object({ id: InvoiceId, documentLineId: z.string().min(1).max(80), chargeId: InvoiceId, business: BusinessReference,
     originalAllocationId: InvoiceId.nullable() }).strict()).min(1).max(200) }).strict();
+/** 红票详情中已复权的原蓝票历史匹配定位；不投影历史票面、金额或附件。 */
+export const CustomerInvoiceHistoricalBlueSource = z.object({ redAllocationId: InvoiceId, originalAllocationId: InvoiceId,
+  bookId: InvoiceId, bookRevision: z.number().int().min(1), documentId: InvoiceId, documentLineId: z.string().min(1).max(80),
+  matchId: InvoiceId, matchRevision: z.number().int().min(1), matchedAt: z.string().datetime(), chargeId: InvoiceId, business: BusinessReference }).strict();
+export type CustomerInvoiceHistoricalBlueSource = z.infer<typeof CustomerInvoiceHistoricalBlueSource>;
 export const CustomerInvoiceBookSchema = z.object({ id: InvoiceId, revision: z.number().int().min(1), documentId: InvoiceId, identityNumber: z.string(), colour: InvoiceColour,
   sourceUpdatedAt: SourceUpdatedAt, documentSource: z.object({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/), registeredAt: z.string().datetime(),
     sourceUpdatedAt: SourceUpdatedAt, transcriptionId: InvoiceId.nullable(), transcriptionVersion: z.number().int().min(1).nullable() }).strict(),
   header: CustomerInvoiceHeader, issuedAt: z.string().datetime(), lines: z.array(ExternalInvoiceLine), amounts: BillingTotals, attachments: z.array(InvoiceAttachment),
   attachmentTargets: z.array(CustomerInvoiceAttachmentTarget).min(1).max(102).optional(), matching: CustomerInvoiceMatching.optional(),
+  historicalBlueSources: z.array(CustomerInvoiceHistoricalBlueSource).max(200).optional(),
   state: InvoiceBookSchema.shape.state, legallyVoided: z.boolean(), automaticVerification: z.literal("not_connected") }).strict();
+export type CustomerInvoiceBook = z.infer<typeof CustomerInvoiceBookSchema>;
 export const CustomerBusinessInvoicesSchema = CustomerFinanceTarget.extend({ business: BusinessReference,
   requests: z.array(CustomerInvoiceRequestSchema), invoices: z.array(CustomerInvoiceBookSchema) }).strict();
 export const CustomerInvoiceOptionsSchema = CustomerFinanceTarget.extend({ business: BusinessReference,

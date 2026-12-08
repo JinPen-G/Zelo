@@ -74,10 +74,8 @@ export async function invoiceBookDocument(repository: InvoiceRepository, book: I
   return (await invoiceBookDocumentSource(repository, book, cutoff)).document;
 }
 /** 同一毫秒可有多次真实更正；按原活动匹配的前驱链回溯，不能按时间或UUID任选一版。 */
-export async function invoiceBookMatchAt(repository: Pick<InvoiceRepository, "matches">, book: InvoiceBook, cutoff?: string): Promise<InvoiceMatch | undefined> {
-  const until = cutoff === undefined ? Infinity : Date.parse(cutoff);
-  if (!Number.isFinite(until) && cutoff !== undefined) throw new MultimodalError("state_conflict", "票据匹配截止时间无效");
-  if (!book.activeMatchId) return;
+export async function invoiceBookMatchChain(repository: Pick<InvoiceRepository, "matches">, book: InvoiceBook): Promise<InvoiceMatch[]> {
+  if (!book.activeMatchId) return [];
   const versions = new Map<string, InvoiceMatch>();
   for (const raw of await repository.matches(book.enterpriseId, book.id)) {
     const value = InvoiceMatchSchema.parse(raw);
@@ -87,15 +85,20 @@ export async function invoiceBookMatchAt(repository: Pick<InvoiceRepository, "ma
     if (versions.has(value.id)) throw new MultimodalError("state_conflict", "原票匹配版本重复");
     versions.set(value.id, value);
   }
-  const seen = new Set<string>(); let id: string | null = book.activeMatchId, laterAt = Infinity, selected: InvoiceMatch | undefined;
+  const seen = new Set<string>(), chain: InvoiceMatch[] = []; let id: string | null = book.activeMatchId, laterAt = Infinity;
   while (id) {
     if (seen.has(id)) throw new MultimodalError("state_conflict", "原票匹配版本链循环");
     seen.add(id); const value = versions.get(id);
     if (!value) throw new MultimodalError("state_conflict", "原票匹配历史版本缺失");
     const createdAt = Date.parse(value.createdAt);
     if (createdAt > laterAt) throw new MultimodalError("state_conflict", "原票匹配前驱时间晚于后继");
-    if (!selected && createdAt <= until) selected = value;
+    chain.push(value);
     laterAt = createdAt; id = value.replacesMatchId;
   }
-  return selected;
+  return chain;
+}
+export async function invoiceBookMatchAt(repository: Pick<InvoiceRepository, "matches">, book: InvoiceBook, cutoff?: string): Promise<InvoiceMatch | undefined> {
+  const until = cutoff === undefined ? Infinity : Date.parse(cutoff);
+  if (!Number.isFinite(until) && cutoff !== undefined) throw new MultimodalError("state_conflict", "票据匹配截止时间无效");
+  return (await invoiceBookMatchChain(repository, book)).find(match => Date.parse(match.createdAt) <= until);
 }
