@@ -71,7 +71,7 @@ export interface InvoiceSources {
   changes?: InvoiceChangeParticipant;
   /** 复用原财务完整范围来源，分页和总数在数据库内按同一范围计算。 */
   readScope: SettlementSources["readScope"];
-  /** 原交易当前读写范围；真实票据登记不能以企业成员关系代替全部关联业务授权。 */
+  /** 复用原交易关系参数；票据按已保存费用的应收/应付及往来方复权，不以企业成员代替原业务授权。 */
   business: SettlementSources["business"];
   customerBusiness: SettlementSources["customerBusiness"];
   basis(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, chargeId: string): Promise<InvoiceBasis | undefined>;

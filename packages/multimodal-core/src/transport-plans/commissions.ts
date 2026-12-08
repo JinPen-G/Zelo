@@ -1,7 +1,8 @@
 /** 一份双边委托保留双方相同版本；采购沿原计费，外部凭证代录不冒充平台内接受。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { add, compare, decimal } from "../billing/decimal";
-import { CancelCommission, IssueCommission, ObserveCommission, PlansReceiptLookup, RespondCommission, SaveCommission, type Commission } from "./contracts";
+import { CancelCommission, CommissionProcurementParties, IssueCommission, ObserveCommission, PlansReceiptLookup, RespondCommission, SaveCommission, type Commission } from "./contracts";
+import type { Party } from "../directory-contracts";
 import { expectPlanRevision, plansOperationFingerprint, PlansWorkflow } from "./context";
 import type { PlansContext } from "./ports";
 import { assertCargoLines, planConflict, segmentCargo, sumQuantity } from "./rules";
@@ -15,6 +16,27 @@ import { prepareReverseCommissionCustodyIn, assertReverseCommissionCustodyIn } f
 
 export class PlansCommissions {
   constructor(readonly workflow: PlansWorkflow) {}
+  private settlementTerms(value: Pick<Commission, "arrangement" | "pricingLines" | "settlementTerms">) {
+    if (value.arrangement === "self") {
+      if (value.settlementTerms?.length) planConflict("自营段不设置对自己的采购结算期限");
+      return;
+    }
+    const terms = value.settlementTerms, ids = value.pricingLines.map(line => line.lineId);
+    if (!terms || !ids.length || new Set(ids).size !== ids.length || terms.length !== ids.length
+      || new Set(terms.map(term => term.lineId)).size !== terms.length || terms.some(term => !ids.includes(term.lineId)))
+      planConflict("每项原采购费用须明确填写结算到期时间和依据，历史缺项不能按销售合同补齐");
+  }
+  private async procurementParties(context: PlansContext, enterpriseId: string, party: Party) {
+    const buyer = await context.store.find(enterpriseId), supplier = party.linkedEnterpriseId ? await context.store.find(party.linkedEnterpriseId) : null;
+    if (!buyer || buyer.tenantId !== context.access.tenantId || buyer.state !== "active" || party.tenantId !== buyer.tenantId
+      || party.enterpriseId !== enterpriseId || party.kind !== "carrier" || party.state !== "active") planConflict("采购双方须来自当前真实企业和本企业合作承运方目录");
+    if (party.linkedEnterpriseId && (!supplier || supplier.tenantId !== buyer!.tenantId || supplier.state !== "active" || supplier.id === enterpriseId
+      || party.entityKind !== "organization" || supplier.legalName !== party.legalName || supplier.creditCode !== party.registrationCode))
+      planConflict("采购供应商目录与原关联法人不一致");
+    return CommissionProcurementParties.parse({ buyer: { kind: "enterprise", enterpriseId, revision: buyer!.revision, legalName: buyer!.legalName, registrationCode: buyer!.creditCode },
+      supplier: { kind: "carrier", entityKind: party.entityKind, enterpriseId: party.linkedEnterpriseId, directoryPartyId: party.id,
+        revision: party.revision, enterpriseRevision: supplier?.revision ?? null, legalName: party.legalName, registrationCode: party.registrationCode } });
+  }
   private async contract(context: PlansContext, enterpriseId: string, orderId: string, effective = false) {
     const order = await this.workflow.contract(context, enterpriseId, orderId);
     if (order.projectScope) {
@@ -49,14 +71,17 @@ export class PlansCommissions {
     }
   }
   private async parties(context: PlansContext, value: Commission) {
+    this.settlementTerms(value);
     await this.workflow.qualifications(context, value.enterpriseId, [value.segment.mode]);
     if (value.arrangement === "self") {
-      if (value.supplier || value.supplierEnterpriseId || value.calculation || value.pricingLines.length) planConflict("自营段不能虚构对自己的采购或应付");
+      if (value.supplier || value.supplierEnterpriseId || value.calculation || value.pricingLines.length || value.procurementParties) planConflict("自营段不能虚构对自己的采购或应付");
       return;
     }
     const original = value.supplier, party = original ? await context.store.directory.party(value.enterpriseId, original.id) : undefined;
     if (!original || !party || party.tenantId !== value.tenantId || party.kind !== "carrier" || party.state !== "active" || party.revision !== original.revision
       || party.linkedEnterpriseId !== value.supplierEnterpriseId || party.legalName !== original.legalName || party.registrationCode !== original.registrationCode || !party.serviceScopes.includes(value.segment.mode)) planConflict("原合作承运方或企业关联已变化，须重新准备委托版本");
+    if (!value.procurementParties || JSON.stringify(value.procurementParties) !== JSON.stringify(await this.procurementParties(context, value.enterpriseId, party!)))
+      planConflict("原采购双方身份或修订已变化或缺失，须重新准备委托版本，不能补写已发条款");
     if (value.supplierEnterpriseId) {
       const supplier = await context.store.find(value.supplierEnterpriseId);
       if (!supplier || supplier.tenantId !== value.tenantId || supplier.state !== "active" || supplier.id === value.enterpriseId || supplier.creditCode !== party!.registrationCode || supplier.legalName !== party!.legalName) planConflict("委托双方须为同租户真实且不同的企业主体");
@@ -95,12 +120,15 @@ export class PlansCommissions {
       if (base && (await context.store.transportPlans.records(command.orderId, "commission")).some(value => value.baseCommissionId === base.id && value.id !== previous?.id)) planConflict("原委托已有后继版本");
       const supplier = command.supplierPartyId ? await context.store.directory.party(enterpriseId, command.supplierPartyId) : null;
       if (command.arrangement === "self" ? Boolean(supplier || command.supplierPartyId || command.pricingLines.length) : !supplier || !command.pricingLines.length) planConflict("自营段不设采购；外委须选择原合作承运方和采购价格明细");
+      this.settlementTerms(command);
+      const procurementParties = command.arrangement === "delegated" ? await this.procurementParties(context, enterpriseId, supplier!) : undefined;
       const calculation = command.arrangement === "delegated" ? await workflow.dependencies.billing.calculateIn(context.store, context.access, enterpriseId, { direction: "purchase", lines: command.pricingLines }) : null;
       const value: Commission = { ...workflow.stamp(context, enterpriseId, command.orderId, previous), ...(project ? { projectScope: project.projectScope } : {}),
         ...(reverse ? { reverseExecution: command.reverseExecution } : {}), state: "draft", planId: plan.id, segmentId: segment!.id,
         arrangement: command.arrangement, supplier: supplier ? { id: supplier.id, revision: supplier.revision, legalName: supplier.legalName, registrationCode: supplier.registrationCode, linkedEnterpriseId: supplier.linkedEnterpriseId } : null,
         supplierEnterpriseId: supplier?.linkedEnterpriseId ?? null, version: previous?.version ?? (base?.version ?? 0) + 1, baseCommissionId: command.baseCommissionId,
         cargo: command.cargo, segment: segment!, pricingLines: command.pricingLines, calculation,
+        ...(command.settlementTerms ? { settlementTerms: command.settlementTerms } : {}), ...(procurementParties ? { procurementParties } : {}),
         evidenceRequirements: command.evidenceRequirements, responsibility: command.responsibility, evidence: command.evidence,
         issuedAt: null, respondedBy: null, respondedAt: null, responseEvidence: null, responseMethod: null, externalResponse: null, externalConnection: "not_connected" };
       const custody = await prepareReverseCommissionCustodyIn(workflow, context, value, true);
@@ -174,6 +202,7 @@ export class PlansCommissions {
           || JSON.stringify(saved.reverseExecution) !== JSON.stringify(value.reverseExecution) || saved.baseCommissionId !== value.baseCommissionId
           || saved.arrangement !== value.arrangement || (saved.supplier?.id ?? null) !== value.supplierPartyId
           || JSON.stringify(saved.cargo) !== JSON.stringify(value.cargo) || JSON.stringify(saved.pricingLines) !== JSON.stringify(value.pricingLines)
+          || JSON.stringify(saved.settlementTerms) !== JSON.stringify(value.settlementTerms)
           || saved.evidenceRequirements !== value.evidenceRequirements || saved.responsibility !== value.responsibility || saved.evidence !== value.evidence)
           planConflict("原委托草稿历史与准备命令不符");
       } else if (request.action === "respond_commission") {

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
 import type { EnterpriseAccess, EnterpriseRepository, MultimodalAccess, MultimodalRepository, MultimodalService } from "./service";
 import type { BusinessReference, FeeSourceReference } from "./settlements/contracts";
-import type { SettlementAccess, SettlementSources, SettlementStore } from "./settlements/ports";
+import type { SettlementAccess, SettlementBusinessRelation, SettlementSources, SettlementStore } from "./settlements/ports";
 import type { InvoiceSources } from "./invoices/ports";
 import { createServiceDeliveryPerformanceSource } from "./settlements/service-performance";
 import { compare, decimal } from "./billing/decimal";
@@ -11,6 +11,7 @@ import { readVerifiedInvoiceBasis } from "./invoices/basis";
 import { createMultimodalPaymentSources, financialProjectSnapshot } from "./finance-payment-sources";
 import { assertOperationsObject } from "./operations-sources";
 import { readFinanceBusinessScope } from "./finance-read-scope";
+import { procurementBusinessIn, procurementFeeIn, procurementReadScopeIn } from "./finance-procurement-sources";
 
 /** 只能从原执行器取得当前主体；领域端口没有主体时不伪造 operator 或客户权限。 */
 export function financeContext(store: EnterpriseRepository, access: EnterpriseAccess) {
@@ -39,16 +40,22 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
     if (!order || order.customerId !== customerId || order.customerUserId !== access.userId) return undefined;
     return { tenantId: access.tenantId, enterpriseId, customerId, userId: access.userId, business };
   };
-  const business: SettlementSources["business"] = async (store, access, enterpriseId, business) => {
+  const business: SettlementSources["business"] = async (store, access, enterpriseId, business, relationship?: SettlementBusinessRelation) => {
+      if (relationship?.direction === "payable") return procurementBusinessIn(financeContext(store, access), services().transportPlans, enterpriseId, business, relationship);
       const order = await readOrder(store, access, enterpriseId, business);
-      return order && { tenantId: access.tenantId, enterpriseId, business, counterpartyId: order.customerId, direction: "receivable" };
+      if (order && (!relationship || relationship.counterpartyId === order.customerId))
+        return { tenantId: access.tenantId, enterpriseId, business, counterpartyId: order.customerId, direction: "receivable" };
+      return relationship ? procurementBusinessIn(financeContext(store, access), services().transportPlans, enterpriseId, business, relationship) : undefined;
   };
-  const readScope: SettlementSources["readScope"] = async (store, access, enterpriseId) =>
-    readFinanceBusinessScope(financeContext(store, access), services().orders, enterpriseId, await readUnboundMoney(store, access, enterpriseId));
+  const readScope: SettlementSources["readScope"] = async (store, access, enterpriseId) => {
+    const context = financeContext(store, access), procurement = await procurementReadScopeIn(context, services().transportPlans, enterpriseId);
+    return readFinanceBusinessScope(context, services().orders, enterpriseId, await readUnboundMoney(store, access, enterpriseId), procurement);
+  };
   const settlements: Partial<SettlementSources> & Pick<SettlementSources, "business" | "customerBusiness"> = {
     customerBusiness, business, readScope,
     paymentOrders: createMultimodalPaymentSources(readOrder, () => services().settlements.payments),
     async fee(store, access, enterpriseId, source) {
+      if (source.kind === "commission") return procurementFeeIn(financeContext(store, access), services().transportPlans, enterpriseId, source);
       if (source.kind !== "order" && source.kind !== "service") return undefined;
       const business = { kind: source.kind === "order" ? "transport" : "service", id: source.id } as const;
       const order = await readOrder(store, access, enterpriseId, business), quote = order?.acceptedQuote;

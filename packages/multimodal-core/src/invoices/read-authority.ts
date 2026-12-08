@@ -21,7 +21,8 @@ export async function readInvoiceChargesIn(context: InvoiceContext, sources: Par
     const charge = await store.settlements.charge(enterprise.id, chargeId);
     if (!charge || charge.id !== chargeId || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterprise.id
       || (charge.direction === "receivable" ? "outgoing" : "incoming") !== reference.direction || charge.counterpartyId !== reference.counterpartyId) return deny();
-    const current = await sources.business?.(store, access, enterprise.id, charge.business);
+    const current = await sources.business?.(store, access, enterprise.id, charge.business,
+      { counterpartyId: charge.counterpartyId, direction: charge.direction });
     if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== enterprise.id || current.business.kind !== charge.business.kind
       || current.business.id !== charge.business.id || current.counterpartyId !== charge.counterpartyId || current.direction !== charge.direction) return deny();
     charges.push(charge);

@@ -5,7 +5,7 @@ import { CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, u
 import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { CancelCommission, ConfirmTransportPlan, EndCargoReservation, IssueCommission, PlanRecordSchema, ReleaseCargoHold, RespondCommission } from "../../src/transport-plans/contracts";
 import { SupplierCommission } from "../../src/transport-plans/projections";
-import { dateField, destination, noteField, options, permit, PlanRecordFacts, PlansFeedback, planStates, textField, usePlanOperation, usePlansNavigation } from "./shared";
+import { at, dateField, destination, noteField, options, permit, PlanRecordFacts, PlansFeedback, planStates, textField, usePlanOperation, usePlansNavigation } from "./shared";
 import { ReversePlanDetailPage } from "./reverse";
 import { ReverseCommissionCustodyFacts } from "./reverse-commission-custody";
 
@@ -85,6 +85,7 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       confirmation: `确认${available[action]}？该动作按当前原版本记录，须有真实依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   }
   const disabled = unavailable || editor.busy;
+  const commission = query.data?.supplier ? query.data.commission : record?.kind === "commission" ? record.value : undefined;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={supplier ? "本企业受托任务" : "运输计划与货物办理"} status={value ? planStates[value.state] : undefined}
       onBack={() => supplier ? navigate("transport-plans-enterprise", { enterpriseId }) : value && navigate("transport-plans-order", { enterpriseId, orderId: value.orderId })}
@@ -92,6 +93,17 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       <PlansFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {record && <PlanRecordFacts record={record} />}
+        {commission?.arrangement === "delegated" && <ListSection title="原采购双方与结算期限"><RecordFacts items={[
+          { key: "buyer", label: "原采购方", value: commission.procurementParties
+            ? `${commission.procurementParties.buyer.legalName} · ${commission.procurementParties.buyer.registrationCode} · 修订 ${commission.procurementParties.buyer.revision}` : "原采购方快照缺失，待核" },
+          { key: "supplier", label: "原供应方", value: commission.procurementParties
+            ? `${commission.procurementParties.supplier.legalName} · ${commission.procurementParties.supplier.entityKind === "organization" ? "组织" : "个人"} · ${commission.procurementParties.supplier.registrationCode ?? "登记证号未提供"} · 目录修订 ${commission.procurementParties.supplier.revision}` : "原供应方快照缺失，待核" },
+          { key: "terms", label: "逐项结算期限", wide: true, value: commission.settlementTerms?.length ? commission.settlementTerms.map((term, index) => {
+            const title = "agreedPrice" in commission ? commission.agreedPrice?.lines.find(line => line.lineId === term.lineId)?.title
+              : commission.calculation?.lines.find(line => line.lineId === term.lineId)?.snapshot?.charge.name;
+            return `${title ?? `采购费用 ${index + 1}`}：${at(term.dueAt)}；${term.evidence}`;
+          }).join("\n") : "原采购结算期限缺失，待核；不得套用客户账期" }
+        ]} /></ListSection>}
         <ReverseCommissionCustodyFacts value={query.data?.supplier ? query.data.commission.reverseCustodyContinuation
           : record?.kind === "commission" ? record.value.reverseCustodyContinuation : undefined} />
         {query.data?.supplier && <ListSection title="双边委托事实"><RecordFacts items={[{ key: "version", label: "明确版本", value: query.data.commission.version },

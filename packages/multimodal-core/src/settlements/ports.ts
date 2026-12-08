@@ -108,6 +108,8 @@ export interface SettlementPrepaidSources {
     purposeHeldAmount: string; sourceFingerprint: string;
   } | null>;
 }
+/** 准确原往来关系只用于选择同合同下的债权债务；调用方仍须复核返回事实，不能由此授予业务权限。 */
+export type SettlementBusinessRelation = Pick<Charge, "counterpartyId" | "direction">;
 export interface SettlementSources {
   /** 新原动作已落业务及唯一收据后、原事务提交前执行；重放原收据不重复调用。 */
   changedIn?(context: SettlementContext, change: { permission: SettlementPermission; action: string; receipt: SettlementStoredReceipt }): Promise<void>;
@@ -123,7 +125,9 @@ export interface SettlementSources {
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string } | undefined>;
   customerBusiness(store: SettlementStore, access: SettlementAccess, enterpriseId: string, customerId: string, business: BusinessReference): Promise<{
     tenantId: string; enterpriseId: string; customerId: string; userId: string; business: BusinessReference } | undefined>;
-  business(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<{ tenantId: string; enterpriseId: string;
+  /** 缺省沿原销售读取；有原费用或款项时传其已保存关系，采购由原委托权威核定。 */
+  business(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference,
+    relation?: SettlementBusinessRelation): Promise<{ tenantId: string; enterpriseId: string;
     business: BusinessReference; counterpartyId: string; direction: Charge["direction"] } | undefined>;
   fee(store: SettlementStore, access: SettlementAccess, enterpriseId: string, source: FeeSourceReference): Promise<SettlementFeeFact | undefined>;
   /** 同Native原理赔及合同当前复权；读取不重算历史金额，确认新费用另比准确版本。 */

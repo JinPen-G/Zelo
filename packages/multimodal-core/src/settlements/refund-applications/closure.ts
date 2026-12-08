@@ -43,7 +43,7 @@ export class RefundApplicationClosureReader {
         if (!fact || fact.tenantId !== access.tenantId || fact.enterpriseId !== scope.enterpriseId || fact.customerId !== scope.customerId
           || fact.userId !== access.userId || !sameBusiness(fact.business, scope.business)) return denied();
       } else {
-        const fact = await this.sources.business(store, access, scope.enterpriseId, scope.business);
+        const fact = await this.sources.business(store, access, scope.enterpriseId, scope.business, { counterpartyId: scope.customerId, direction: "receivable" });
         if (!fact || fact.tenantId !== access.tenantId || fact.enterpriseId !== scope.enterpriseId || fact.counterpartyId !== scope.customerId
           || fact.direction !== "receivable" || !sameBusiness(fact.business, scope.business)) return denied();
       }

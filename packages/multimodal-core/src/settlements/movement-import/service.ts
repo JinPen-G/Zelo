@@ -37,7 +37,8 @@ export class SettlementMovementImportService {
   private async business(context: SettlementContext, row: MovementImportRow, currentRevision = false) {
     if (row.claim) return assertClaimMovementAuthority(context, this.runner.sources, row, currentRevision);
     if (!row.business) return null;
-    const value = await this.runner.sources.business?.(context.store, context.access, context.enterprise.id, row.business);
+    const value = await this.runner.sources.business?.(context.store, context.access, context.enterprise.id, row.business,
+      { counterpartyId: row.counterpartyId, direction: row.kind === "receipt" ? "receivable" : "payable" });
     if (!value || value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id
       || value.business.kind !== row.business.kind || value.business.id !== row.business.id || value.counterpartyId !== row.counterpartyId
       || value.direction !== (row.kind === "receipt" ? "receivable" : "payable"))

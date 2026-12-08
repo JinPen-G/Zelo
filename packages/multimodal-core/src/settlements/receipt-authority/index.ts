@@ -2,7 +2,7 @@
 import { MultimodalError } from "../../contracts";
 import type { BusinessReference, Charge, MoneyMovement, SettlementResult, Statement } from "../contracts";
 import type { SettlementContext } from "../context";
-import type { SettlementSources } from "../ports";
+import type { SettlementBusinessRelation, SettlementSources } from "../ports";
 import type { PaymentAllocationPlan } from "../payment-orders/contracts";
 import { assertClaimChargeAuthority, assertClaimMovementAuthority } from "../claim-finance/authority";
 
@@ -14,12 +14,13 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
     return value;
   };
   const businesses = new Map<string, Promise<void>>(), charges = new Map<string, Promise<Charge>>(), movements = new Map<string, Promise<MoneyMovement>>();
-  const business = (reference: BusinessReference, expected?: { counterpartyId: string; direction: Charge["direction"] }, enterpriseId = enterprise.id) => {
+  const business = (reference: BusinessReference, expected?: SettlementBusinessRelation, enterpriseId = enterprise.id) => {
     const key = JSON.stringify([enterpriseId, reference.kind, reference.id, expected?.counterpartyId ?? null, expected?.direction ?? null]);
     let checked = businesses.get(key);
     if (!checked) {
       checked = (async () => {
-        const current = await sources.business?.(store, access, enterpriseId, reference);
+        const current = await sources.business?.(store, access, enterpriseId, reference,
+          expected ? { counterpartyId: expected.counterpartyId, direction: expected.direction } : undefined);
         if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== enterpriseId || current.business.kind !== reference.kind || current.business.id !== reference.id
           || expected && (current.counterpartyId !== expected.counterpartyId || current.direction !== expected.direction)) deny();
       })(); businesses.set(key, checked);

@@ -79,7 +79,8 @@ export class SettlementMoneyService {
       else if (party!.kind !== (parsed.kind === "receipt" ? "customer" : "carrier")) settlementConflict("款项须关联原合同客户或供应商，实际代付人不改变交易对方");
       if (parsed.business && !parsed.claim) {
         if (!this.runner.sources.business) settlementConflict("尚未接入原订单或服务归属核对");
-        const source = await this.runner.sources.business!(context.store, context.access, enterpriseId, parsed.business);
+        const source = await this.runner.sources.business!(context.store, context.access, enterpriseId, parsed.business,
+          { counterpartyId: parsed.counterpartyId, direction: parsed.kind === "receipt" ? "receivable" : "payable" });
         if (!source || source.tenantId !== context.access.tenantId || source.enterpriseId !== enterpriseId || source.business.kind !== parsed.business.kind
           || source.business.id !== parsed.business.id || source.counterpartyId !== parsed.counterpartyId || source.direction !== (parsed.kind === "receipt" ? "receivable" : "payable")) settlementConflict("款项与原合同主体或方向不符");
       }

@@ -1,5 +1,6 @@
 /** 计划、委托与货物位置的闭合合同；计划量不产生实收，草稿不预留，单证草稿不冒充签发。 */
 import { z } from "zod";
+import { PartyFields } from "../directory-contracts";
 import { BillingCalculationLine, BillingCalculationSchema } from "../billing/contracts";
 import { CargoQuantityUnit, DemandAllocation } from "../orders/contracts";
 import { TransportEvidence, TransportMode, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
@@ -100,6 +101,13 @@ export const FreezeCargo = z.object({ operationId: Id, positionId: Id, expectedR
   releaseReservationIds: z.array(Id).max(100), reason: TransportEvidence }).strict();
 export const ReleaseCargoHold = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const CommissionParty = z.object({ id: Id, revision: TransportRevision, legalName: title, registrationCode: z.string().nullable(), linkedEnterpriseId: Id.nullable() }).strict();
+/** 采购条款随原委托版本冻结；可选字段仅兼容缺依据历史，不从对客账期补值。 */
+export const CommissionSettlementTerm = z.object({ lineId: BillingCalculationLine.shape.lineId, dueAt: At, evidence: TransportEvidence }).strict();
+export const CommissionProcurementParties = z.object({
+  buyer: z.object({ kind: z.literal("enterprise"), enterpriseId: Id, revision: TransportRevision, legalName: title, registrationCode: z.string().min(1).max(80) }).strict(),
+  supplier: z.object({ kind: z.literal("carrier"), entityKind: PartyFields.shape.entityKind, enterpriseId: Id.nullable(), directoryPartyId: Id,
+    revision: TransportRevision, enterpriseRevision: TransportRevision.nullable(), legalName: title, registrationCode: z.string().nullable() }).strict()
+}).strict();
 export const CommissionSchema = z.object({ ...stamp, state: z.enum(["draft", "pending", "accepted", "rejected", "change_requested", "cancel_pending", "cancelled"]),
   projectScope: ProjectShareReference.optional(),
   reverseExecution: ReverseExecutionReference.optional(),
@@ -108,6 +116,7 @@ export const CommissionSchema = z.object({ ...stamp, state: z.enum(["draft", "pe
   planId: Id, segmentId: Id, arrangement: z.enum(["self", "delegated"]), supplier: CommissionParty.nullable(), supplierEnterpriseId: Id.nullable(),
   version: TransportRevision, baseCommissionId: Id.nullable(), cargo: z.array(CargoLine).min(1).max(100), segment: PlanSegment,
   pricingLines: z.array(BillingCalculationLine).max(100), calculation: BillingCalculationSchema.nullable(),
+  settlementTerms: z.array(CommissionSettlementTerm).max(100).optional(), procurementParties: CommissionProcurementParties.optional(),
   evidenceRequirements: TransportEvidence, responsibility: TransportEvidence, evidence: TransportEvidence,
   issuedAt: At.nullable(), respondedBy: PlatformId.nullable(), respondedAt: At.nullable(), responseEvidence: TransportEvidence.nullable(),
   responseMethod: z.enum(["platform", "external_evidence", "self_arrangement"]).nullable(),
@@ -117,6 +126,7 @@ export const SaveCommission = z.object({ operationId: Id, id: Id.optional(), exp
   reverseExecution: ReverseExecutionReference.optional(),
   arrangement: z.enum(["self", "delegated"]), supplierPartyId: Id.nullable(), baseCommissionId: Id.nullable(),
   cargo: z.array(CargoLine).min(1).max(100), pricingLines: z.array(BillingCalculationLine).max(100),
+  settlementTerms: z.array(CommissionSettlementTerm).max(100).optional(),
   evidenceRequirements: TransportEvidence, responsibility: TransportEvidence, evidence: TransportEvidence }).strict();
 export const IssueCommission = ConfirmTransportPlan;
 export const RespondCommission = z.object({ operationId: Id, expectedRevision: TransportRevision,

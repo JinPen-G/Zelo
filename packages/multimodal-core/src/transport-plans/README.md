@@ -14,6 +14,18 @@
 - 受托列表与详情只投影本份双边服务、数量、约定价格、时限和责任，不暴露客户报价、其他段利润或采购规则内部配置；取消后保留合法历史读权，不继续授予新执行权。MM07仍需在每次执行时重新核原委托状态。
 - 联运单证只形成草稿，关联已确认计划和实际首接证据。尚未收货时实收列表为空，不能用合同总量冒充已收；正式签发和原始承运单证关联留后续履约接续。
 
+<a id="commission-procurement-terms"></a>
+
+## 采购委托的原主体与逐行期限
+
+外委的`settlementTerms`逐项保存`{ lineId, dueAt, evidence }`，与原`pricingLines.lineId`一一对应，不能遗漏、重复或另加费用行。普通委托编辑页按费用填写到期时间和依据；保存、签发与接受复核相同条款，原受托详情展示双方共享的期限和依据。到期日不取客户销售合同或当前时间。字段可选仅为旧历史兼容；旧已发委托缺项仍待核，新保存或接受缺项拒绝，自营没有采购应付。
+
+`procurementParties`由服务从真实企业和本企业合作承运商目录生成，客户端不能传入。`buyer`保存`kind=enterprise / enterpriseId / revision / legalName / registrationCode`；`supplier`保存`kind=carrier / entityKind / enterpriseId / directoryPartyId / revision / enterpriseRevision / legalName / registrationCode`。供应商`revision`是原目录修订，`enterpriseRevision`是关联入驻企业修订，未入驻时企业定位/修订为null。签发及首次接受时原双方身份或修订变化拒绝继续，须重新准备原委托版本；不拿对客报价卖方或当前企业资料补旧已发委托。
+
+条款和主体随原`SaveCommission → IssueCommission → RespondCommission`版本及唯一收据冻结。平台内由原受托企业获权人员接受，未入驻方沿原外部签署人、时间和凭证代录接受。拒绝、后继变更、取消及原号恢复继续原动作；读取历史不重新获取当前主体覆盖旧快照。受托投影继续隐藏采购计价规则，同时保留双方约定价格、条款和主体。没有新增操作账、HTTP或数据库迁移；财务原来源须沿已接受准确版本及原接受/外部凭据消费本条款，自营和缺项历史不能据此造应付。
+
+必要内存核对已通过原保存、签发、受托接受、外部签署凭据接受、同号观察与重放；缺期限和采购方修订变化拒绝，接受收据失败会回滚委托/消息/审计，供应商投影保留原条款及双方快照而不暴露计价配置，旧缺项可读，自营无采购计算。计费使用真实`calculateBillingLine`及明确历史采购规则样本，未代替真实计费发布、财务记账或业务库验收。固定最小候选3业务/后台入口加11份原平台声明共2643源码完整0诊断、noEmit；两页原组件检查无诊断。真实SQL、HTTP/Guard、浏览器及财务双方账簿接入仍未验；没有新增落盘测试、产物或服务。
+
 ## 中心接线
 
 `MultimodalTransportPlansService(execution, dependencies, clock?)`沿`PlansExecution.run`：请求是`Omit<ExecutionRequest,'permission'> & {permission: PlanPermission}`，工作回调接`PlansStore`和`PlansAccess`。前者扩展当前原`OrdersStore`并增加`transportPlans`，后者扩展`OrdersAccess`并增加`planPermissions`。原Guard、ALS、tenant/workspace/location/dataScope/audience和提交前复权仍由中心供给，不另建Runtime。

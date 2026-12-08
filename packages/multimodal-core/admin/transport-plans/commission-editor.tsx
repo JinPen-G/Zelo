@@ -6,7 +6,7 @@ import { FormSection } from "@rental-os/platform-admin/ui";
 import { PricingRulePage } from "../../src/billing/contracts";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { activeOrderAllocations } from "../../src/orders/contract-obligations";
-import { PlanRecordSchema, SaveCommission } from "../../src/transport-plans/contracts";
+import { CommissionSettlementTerm, PlanRecordSchema, SaveCommission } from "../../src/transport-plans/contracts";
 import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import { DirectorySelect } from "../transport-resources/fields";
 import { CargoLinesEditor, dateField, destination, noteField, options, permit, PlanRecordChoice, PlansFeedback, quantityField, usePlansNavigation } from "./shared";
@@ -15,6 +15,8 @@ import { useCommissionSaveOperation } from "./commission-operation";
 import { ReverseExecutionReference } from "../../src/transport-plans/reverse-execution-contracts";
 
 type Values = Record<string, unknown>;
+const PurchaseInputLines = SaveCommission.shape.pricingLines.element.extend({ dueAt: CommissionSettlementTerm.shape.dueAt,
+  settlementEvidence: CommissionSettlementTerm.shape.evidence }).array().max(100);
 function PurchaseRuleChoice({ enterpriseId, disabled, value, onChange }: { enterpriseId: string; disabled: boolean; value?: string; onChange?: (value: string) => void }) {
   const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), { can } = usePlansNavigation();
   const query = useQuery({ queryKey: [...queryKey, "commission-rules", enterpriseId, offset], enabled: can("billing:read"), queryFn: async ({ signal }) => PricingRulePage.parse(await request(`/enterprises/${enterpriseId}/billing/rules`, { signal, params: { state: "published", direction: "purchase", offset, limit: 20 } })) });
@@ -65,18 +67,22 @@ function CommissionEditor() {
   const editor = useCoreForm({ form, permissions: permit("plans:manage"), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || !plan.data || plan.isFetching || plan.error || editing && previous?.state !== "draft") throw new Error("原委托或当前计划不可办理");
     const values = form.getFieldsValue(true);
+    const pricing = values.arrangement === "self" ? [] : PurchaseInputLines.parse(values.pricingLines);
     return operation.execute(`/enterprises/${enterpriseId}/commissions`, SaveCommission.parse({ ...values, operationId: crypto.randomUUID(), orderId,
       expectedRevision: editing ? previous!.revision : 0, ...(editing ? { id: previous!.id } : {}), baseCommissionId: editing ? previous!.baseCommissionId : previous?.id ?? null,
       ...(reverse && reversePlan.data && reverseFlow ? { reverseExecution: ReverseExecutionReference.parse({ kind: "reverse", orderId,
         projectId: reversePlan.data.source.projectId, planId: reversePlan.data.id, planVersion: reversePlan.data.version,
         confirmedRevision: reversePlan.data.revision, confirmationOperationId: reversePlan.data.confirmedOperationId, flowId,
         pickupId: reversePlan.data.source.pickupId, sourceHash: reversePlan.data.source.sourceHash }) } : {}),
-      supplierPartyId: values.arrangement === "self" ? null : values.supplierPartyId, pricingLines: values.arrangement === "self" ? [] : values.pricingLines }));
+      supplierPartyId: values.arrangement === "self" ? null : values.supplierPartyId,
+      pricingLines: pricing.map(({ dueAt: _dueAt, settlementEvidence: _evidence, ...line }) => line),
+      settlementTerms: pricing.map(line => ({ lineId: line.lineId, dueAt: line.dueAt, evidence: line.settlementEvidence })) }));
   } });
   useEffect(() => {
     if (initialized.current || unavailable) return;
     form.setFieldsValue(previous ? { planId: previous.planId, segmentId: previous.segmentId, arrangement: previous.arrangement, supplierPartyId: previous.supplier?.id ?? null,
-      cargo: previous.cargo, pricingLines: previous.pricingLines, evidenceRequirements: previous.evidenceRequirements, responsibility: previous.responsibility, evidence: previous.evidence }
+      cargo: previous.cargo, pricingLines: previous.pricingLines.map(line => { const term = previous.settlementTerms?.find(value => value.lineId === line.lineId);
+        return { ...line, dueAt: term?.dueAt, settlementEvidence: term?.evidence }; }), evidenceRequirements: previous.evidenceRequirements, responsibility: previous.responsibility, evidence: previous.evidence }
       : { planId: reversePlanId, segmentId: reverseFlow?.segmentId, arrangement: reverse ? "delegated" : "self", supplierPartyId: null, cargo: [], pricingLines: [], evidenceRequirements: "", responsibility: "", evidence: "" });
     initialized.current = true; editor.markClean();
   }, [unavailable, previous]);
@@ -107,6 +113,7 @@ function CommissionEditor() {
         <Form.Item name={[field.name, "ruleId"]} label="原已发布采购规则" rules={[{ required: true }]}><PurchaseRuleChoice enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
         {[["quantity", "计费数量"], ["weightTonnes", "计费重量（吨）"], ["actualWeightKg", "实际重量（千克）"], ["volumeCubicMetres", "体积（立方米）"], ["distanceKm", "距离（千米）"]].map(([key, label]) => quantityField([field.name, "measurements", key], label, disabled))}
         {dateField([field.name, "measurements", "storageStart"], "仓储起算", disabled, false)}{dateField([field.name, "measurements", "storageEnd"], "仓储截止", disabled, false)}{noteField([field.name, "measurements", "evidence"], "计量依据", disabled)}
+        {dateField([field.name, "dueAt"], "本项采购结算到期时间", disabled)}{noteField([field.name, "settlementEvidence"], "本项结算期限依据", disabled)}
         <Button disabled={disabled} onClick={() => remove(field.name)}>移除此费用</Button>
       </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ lineId: crypto.randomUUID(), ruleId: undefined, measurements: measurements() })}>添加采购费用</Button></>}</Form.List></FormSection>}
       <FormSection title="责任与依据">{noteField(["responsibility"], "双方责任与约定", disabled)}{noteField(["evidenceRequirements"], "接收及交接证据要求", disabled)}{noteField(["evidence"], "委托准备依据", disabled)}</FormSection>

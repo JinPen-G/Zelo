@@ -32,7 +32,7 @@ export async function assertPrepaidBusiness(context: PrepaidContext, runner: Set
     if (!fact || fact.tenantId !== access.tenantId || fact.enterpriseId !== enterprise.id || fact.customerId !== customerId
       || fact.userId !== access.userId || !samePrepaidBusiness(fact.business, business)) return prepaidDenied();
   } else {
-    const fact = await runner.sources.business?.(store, access, enterprise.id, business);
+    const fact = await runner.sources.business?.(store, access, enterprise.id, business, { counterpartyId: customerId, direction: "receivable" });
     if (!fact || fact.tenantId !== access.tenantId || fact.enterpriseId !== enterprise.id || fact.counterpartyId !== customerId
       || fact.direction !== "receivable" || !samePrepaidBusiness(fact.business, business)) return prepaidDenied();
   }

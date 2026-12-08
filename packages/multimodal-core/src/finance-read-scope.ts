@@ -6,9 +6,10 @@ import type { OrdersContext } from "./orders/ports";
 import type { MultimodalAccess } from "./service";
 import type { SettlementReadScope } from "./settlements/list-scope/contracts";
 import { assertOperationsObject } from "./operations-sources";
+import type { BusinessReference } from "./settlements/contracts";
 
 export async function readFinanceBusinessScope(context: OrdersContext & { access: MultimodalAccess }, orders: MultimodalOrdersService,
-  enterpriseId: string, allowUnboundMoney: boolean): Promise<SettlementReadScope> {
+  enterpriseId: string, allowUnboundMoney: boolean, procurement?: { businesses: BusinessReference[]; versions: unknown[] }): Promise<SettlementReadScope> {
   const { store, access, principal } = context;
   if (principal.audience !== "operator" || principal.tenantId !== access.tenantId || principal.subjectId !== access.userId)
     throw new MultimodalError("denied", "财务范围缺少当前原营运主体");
@@ -41,10 +42,13 @@ export async function readFinanceBusinessScope(context: OrdersContext & { access
     offset += page.rows.length;
     if (offset === total) break;
   }
+  for (const business of procurement?.businesses ?? []) {
+    if (!seen.has(business.id)) { businesses.push(business); seen.add(business.id); }
+  }
   businesses.sort((left, right) => left.id.localeCompare(right.id)); versions.sort(([left], [right]) => left.localeCompare(right));
   const authority = { tenantId: access.tenantId, enterpriseId, userId: access.userId, audience: "operator" as const,
     organizationId: access.organizationId, dataScope: access.dataScope, allowUnboundMoney };
   return { ...authority, complete: true, scope: { kind: "businesses", businesses }, sourceVersion: createHash("sha256")
-    .update(JSON.stringify(["finance-order-scope-v1", authority, principal, enterprise.revision, access.orderPermissions,
-      access.operationsRead, access.operationsEnterpriseIds, access.supervisionRead, versions])).digest("hex") };
+    .update(JSON.stringify(["finance-order-procurement-scope-v2", authority, principal, enterprise.revision, access.orderPermissions, access.planPermissions,
+      access.operationsRead, access.operationsEnterpriseIds, access.supervisionRead, versions, procurement?.versions])).digest("hex") };
 }
