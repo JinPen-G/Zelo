@@ -4,6 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id } from "../enterprise-contracts";
 import { compare, decimal, exact } from "../billing/decimal";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
+import type { Waybill } from "../waybills/contracts";
 import { DeliveryOptionsSchema, DeliveryPreparationSchema, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionRecordKind, ExceptionsQuery, ExceptionsReceiptLookup, FulfillmentStatusSchema,
   OperatorExceptionsQuery, ProjectFulfillmentStatusSchema, type ExceptionRecord, type FulfillmentStatus, type ProjectFulfillmentStatus } from "./contracts";
 import type { ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
@@ -88,19 +89,27 @@ export class MultimodalExceptionsService {
       await this.assertReadIn(context, record, enterpriseId ?? undefined); return record;
     });
   }
-  deliveryOptions(principal: CorePrincipal, enterpriseId: string, orderId: string) {
+  deliveryOptions(principal: CorePrincipal, enterpriseId: string, orderId: string, waybillId?: string) {
     Id.parse(orderId);
+    if (waybillId !== undefined) Id.parse(waybillId);
     return this.workflow.execution.run({ principal, permission: "exceptions:read", purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }), order = await this.workflow.order(context, orderId);
       await this.workflow.enterprise(context, enterpriseId, "exceptions:read");
-      const waybills = (await store.waybills.waybills({ orderId })).filter(value => value.state === "arrived" && value.arrivedAt
-        && (enterpriseId === order.enterpriseId || value.operatorEnterpriseId === enterpriseId));
-      if (enterpriseId !== order.enterpriseId && !waybills.length) exceptionDenied("本企业没有该合同可交付运单");
+      const candidates = waybillId ? [await store.waybills.get("waybill", waybillId)] : await store.waybills.waybills({ orderId });
+      const waybills = candidates.filter((value): value is Waybill => value !== undefined && value.orderId === order.id
+        && value.tenantId === order.tenantId && value.enterpriseId === order.enterpriseId
+        && (enterpriseId === order.enterpriseId || value.operatorEnterpriseId === enterpriseId)
+        && (waybillId ? value.id === waybillId : value.state === "arrived" && Boolean(value.arrivedAt)));
+      if (!waybills.length && (waybillId || enterpriseId !== order.enterpriseId)) exceptionDenied("本企业没有该合同可交付运单");
       const facts = await this.cargo.facts(context, order), rows = [];
-      for (const waybill of waybills) {
-        const { plan } = await this.workflow.waybill(context, waybill.id);
-        if (plan.flows.some(flow => flow.sources.some(source => source.flowId === waybill.flowId))) continue;
-        await this.workflow.finalWaybill(context, waybill.id);
+      for (const candidate of waybills) {
+        if (!waybillId) {
+          // 整单选择只收集正向最终段，逆向实到仍沿原退回处置办理。
+          if (candidate.reverseExecution) continue;
+          const { plan } = await this.workflow.waybill(context, candidate.id);
+          if (plan.flows.some(flow => flow.sources.some(source => source.flowId === candidate.flowId))) continue;
+        }
+        const { waybill } = await this.workflow.finalWaybill(context, candidate.id);
         rows.push({ waybillId: waybill.id, waybillRevision: waybill.revision, number: waybill.number, arrivedAt: waybill.arrivedAt!, node: waybill.receiver.node,
           positions: facts.positions.filter(value => value.location.kind === "waybill" && value.location.waybillId === waybill.id && value.location.phase === "arrived")
             .map(value => ({ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,

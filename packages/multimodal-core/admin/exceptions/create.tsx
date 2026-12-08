@@ -31,9 +31,12 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
     if (record.kind !== "order" || record.value.id !== orderId || record.value.enterpriseId !== enterpriseId || record.value.payload.kind !== "transport") throw new Error("原运输合同不符"); return record.value;
   } });
   const offers = useQuery({ queryKey: [...queryKey, "exception-offers", enterpriseId, orderId, sourceWaybillId], enabled: mode === "offer", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const result = DeliveryOptionsSchema.parse(await request(`/enterprises/${enterpriseId}/transport-delivery-options`, { signal, params: { orderId } }));
+    const result = DeliveryOptionsSchema.parse(await request(`/enterprises/${enterpriseId}/transport-delivery-options`, {
+      signal, params: sourceWaybillId ? { orderId, waybillId: sourceWaybillId } : { orderId }
+    }));
     if (result.orderId !== orderId) throw new Error("原交付选择不属于当前合同");
-    if (sourceWaybillId && !result.rows.some(row => row.waybillId === sourceWaybillId)) throw new Error("本运单当前没有可交付货物；中转交接请返回原运单办理");
+    if (sourceWaybillId && (result.rows.length !== 1 || result.rows[0].waybillId !== sourceWaybillId))
+      throw new Error("本运单当前没有可交付货物；中转交接请返回原运单办理");
     return result;
   } });
   const waybills = useQuery({ queryKey: [...queryKey, "exception-report-waybills", enterpriseId, orderId, waybillOffset], enabled: mode === "report" && can("waybills:read"), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>

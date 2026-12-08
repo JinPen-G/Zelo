@@ -14,6 +14,7 @@ import { TRANSPORT_INCIDENT_DRAFT_HTTP, createIncidentDraftHandlers, type Incide
 import { ReverseReturnPreparation, ReverseReturnPreparationQuery } from "./reverse-return-contracts";
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), id = z.object({ id: z.string().uuid() }).strict(), owned = enterprise.extend(id.shape),
   record = id.extend({ kind: ExceptionRecordKind }), ownedRecord = enterprise.extend(record.shape), order = z.object({ orderId: z.string().uuid() }).strict(),
+  deliveryOptions = order.extend({ waybillId: z.string().uuid().optional() }),
   operation = z.object({ operationId: z.string().uuid() }).strict(), ownedOperation = enterprise.extend(operation.shape);
 type Endpoint<Response extends z.ZodTypeAny> = { method: "GET" | "POST"; path: string; permission: ExceptionPermission | "orders:self";
   purpose: "business" | "original_receipt"; startsNewBusiness: false; summary: string; response: Response };
@@ -22,7 +23,7 @@ type Client = { audience: "client" };
 interface ExceptionsHttp extends TransportChangesHttp, TransportInsuranceHttp, TransportClaimsHttp, TransportEmergencyHttp, IncidentDraftHttp {
   exceptionsPage: Endpoint<typeof ExceptionsPage> & { params: typeof enterprise; query: typeof OperatorExceptionsQuery };
   exceptionsGet: Endpoint<typeof ExceptionRecordSchema> & { params: typeof ownedRecord };
-  exceptionsDeliveryOptions: Endpoint<typeof DeliveryOptionsSchema> & { params: typeof enterprise; query: typeof order };
+  exceptionsDeliveryOptions: Endpoint<typeof DeliveryOptionsSchema> & { params: typeof enterprise; query: typeof deliveryOptions };
   exceptionsDeliveryPreparation: Endpoint<typeof DeliveryPreparationSchema> & { params: typeof owned };
   exceptionsDispositionPreparation: Endpoint<typeof DispositionPreparationSchema> & { params: typeof owned };
   exceptionsDispositionOptions: Endpoint<typeof DispositionOptionsSchema> & { params: typeof owned };
@@ -74,7 +75,7 @@ export const MULTIMODAL_EXCEPTIONS_HTTP: ExceptionsHttp = {
   ...TRANSPORT_CLAIMS_HTTP,
   exceptionsPage: { ...read, path: "enterprises/:enterpriseId/transport-exceptions", params: enterprise, query: OperatorExceptionsQuery, response: ExceptionsPage, summary: "读取获权合同签收与异常，签收可按原运单筛选" },
   exceptionsGet: { ...read, path: "enterprises/:enterpriseId/transport-exceptions/:kind/:id", params: ownedRecord, response: ExceptionRecordSchema, summary: "读取本方原签收异常对象" },
-  exceptionsDeliveryOptions: { ...read, path: "enterprises/:enterpriseId/transport-delivery-options", params: enterprise, query: order, response: DeliveryOptionsSchema, summary: "读取最终段可交付原保管量" },
+  exceptionsDeliveryOptions: { ...read, path: "enterprises/:enterpriseId/transport-delivery-options", params: enterprise, query: deliveryOptions, response: DeliveryOptionsSchema, summary: "读取正向最终段可交付原保管量，可指定原运单" },
   exceptionsDeliveryPreparation: { ...read, path: "enterprises/:enterpriseId/transport-deliveries/:id/preparation", params: owned, response: DeliveryPreparationSchema, summary: "读取原批次货物口径与当前可用收货授权" },
   exceptionsDispositionPreparation: { ...read, path: "enterprises/:enterpriseId/transport-dispositions/:id/preparation", params: owned, response: DispositionPreparationSchema, summary: "读取原处置方案逐行货物口径" },
   exceptionsDispositionOptions: { ...read, path: "enterprises/:enterpriseId/transport-incidents/:id/disposition-options", params: owned, response: DispositionOptionsSchema, summary: "读取本异常可提出处置的原合同货物与冻结" },
@@ -133,7 +134,10 @@ export function createExceptionsHttpHandlers(service: MultimodalExceptionsServic
     ...createTransportEmergencyHandlers(service),
     exceptionsPage: (principal, params, input) => service.page(principal, enterprise.parse(params).enterpriseId, query(input)),
     exceptionsGet: (principal, params) => { const value = ownedRecord.parse(params); return service.get(principal, value.enterpriseId, value.kind, value.id); },
-    exceptionsDeliveryOptions: (principal, params, input) => service.deliveryOptions(principal, enterprise.parse(params).enterpriseId, order.parse(input).orderId),
+    exceptionsDeliveryOptions: (principal, params, input) => {
+      const query = deliveryOptions.parse(input);
+      return service.deliveryOptions(principal, enterprise.parse(params).enterpriseId, query.orderId, query.waybillId);
+    },
     exceptionsDeliveryPreparation: (principal, params) => { const value = owned.parse(params); return service.deliveryPreparation(principal, value.enterpriseId, value.id); },
     exceptionsDispositionPreparation: (principal, params) => { const value = owned.parse(params); return service.dispositionPreparation(principal, value.enterpriseId, value.id); },
     exceptionsDispositionOptions: (principal, params) => { const value = owned.parse(params); return service.dispositionOptions(principal, value.enterpriseId, value.id); },
