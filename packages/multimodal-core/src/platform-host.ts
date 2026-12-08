@@ -1,4 +1,4 @@
-import { isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt } from "./service";
+import { isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -273,6 +273,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
         fingerprint: receipt.fingerprint, targetType: "multimodal-refund-change-approval", targetId: receipt.value.id,
         revision: 1, state: "confirmed"
+      });
+      if (isRevenueStageApprovalOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
+        coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
+        fingerprint: receipt.fingerprint, targetType: "multimodal-revenue-stage-approval", targetId: receipt.value.id,
+        revision: receipt.value.revision, state: "confirmed"
       });
       if (isRefundFollowupOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,

@@ -4,6 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { BillingCalculatedLine, BillingTotals } from "../billing/contracts";
 import { ContractChargePricing } from "../billing/contract-line-pricing";
+import { RevenuePerformanceBasis } from "./revenue-performance/contracts";
 import { compare, decimal } from "../billing/decimal";
 import { BenefitPreviewSchema } from "../benefits/contracts";
 import { FinancialProjectSnapshot } from "./contracts";
@@ -219,11 +220,21 @@ export class SettlementChargeService {
       if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== enterpriseId || fact.chargeId !== charge.id || fact.performanceId !== parsed.performanceId
         || !RevenueRecognitionSchema.shape.recognizedAt.safeParse(fact.completedAt).success || !fact.evidence.trim()
         || Date.parse(fact.completedAt) > Date.parse(parsed.recognizedAt)) settlementConflict("收入确认日期或原服务履约节点不符");
+      const performanceBasis = fact!.basis ? RevenuePerformanceBasis.parse(fact!.basis) : undefined;
+      if (performanceBasis && (performanceBasis.chargeId !== charge.id || performanceBasis.chargeRevision !== charge.revision
+        || performanceBasis.orderId !== charge.business.id || performanceBasis.source.id !== parsed.performanceId
+        || performanceBasis.source.completedAt !== fact!.completedAt || performanceBasis.maximumRecognizableNet !== fact!.maximumRecognizableNet
+        || !["order", "service", "commission"].includes(charge.source.kind)
+        || performanceBasis.contract.kind !== (charge.source.kind === "commission" ? "commission" : "quote")
+        || performanceBasis.contract.kind === "commission" && performanceBasis.contract.id !== charge.source.id
+        || (performanceBasis.source.kind === "service_delivery") !== (charge.business.kind === "service")))
+        settlementConflict("原收入履约快照与费用、确认修订或净额上限不符");
       const revenues = await context.store.settlements.revenues(enterpriseId, charge.id), amounts = chargeAmounts(charge, await context.store.settlements.adjustments(enterpriseId, charge.id));
       const total = revenueNet(revenues) + moneyCents(parsed.amountNet), stage = revenueNet(revenues.filter(value => value.performanceId === parsed.performanceId)) + moneyCents(parsed.amountNet);
       if (total > moneyCents(amounts.net) || stage > moneyCents(fact!.maximumRecognizableNet)) settlementConflict("累计收入超过实际服务净额或本履约节点可确认净额");
       const value = RevenueRecognitionSchema.parse({ ...this.runner.stamp(context), chargeId: charge.id, kind: "recognize", originalId: null,
-        performanceId: parsed.performanceId, amountNet: parsed.amountNet, recognizedAt: parsed.recognizedAt, evidence: parsed.evidence });
+        performanceId: parsed.performanceId, amountNet: parsed.amountNet, recognizedAt: parsed.recognizedAt, evidence: parsed.evidence,
+        ...(performanceBasis ? { performanceBasis } : {}) });
       await context.store.settlements.appendRevenue(value); return { kind: "revenue", value };
     });
   }
@@ -236,7 +247,8 @@ export class SettlementChargeService {
       const reversals = (await context.store.settlements.revenues(enterpriseId, original!.chargeId)).filter(value => value.originalId === parsed.originalId);
       if (reversals.reduce((sum, value) => sum + moneyCents(value.amountNet), 0n) + moneyCents(parsed.amountNet) > moneyCents(original!.amountNet)) settlementConflict("冲减超过原收入剩余确认净额");
       const value = RevenueRecognitionSchema.parse({ ...this.runner.stamp(context), chargeId: original!.chargeId, kind: "reverse", originalId: original!.id,
-        performanceId: original!.performanceId, amountNet: parsed.amountNet, recognizedAt: parsed.recognizedAt, evidence: parsed.evidence });
+        performanceId: original!.performanceId, amountNet: parsed.amountNet, recognizedAt: parsed.recognizedAt, evidence: parsed.evidence,
+        ...(original!.performanceBasis ? { performanceBasis: original!.performanceBasis } : {}) });
       await context.store.settlements.appendRevenue(value); return { kind: "revenue", value };
     });
   }

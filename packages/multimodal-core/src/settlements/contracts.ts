@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { BillingCalculatedLine, BillingDecimal, BillingEvidence, BillingMoney, BillingTotals } from "../billing/contracts";
 import { ContractChargePricing } from "../billing/contract-line-pricing";
+import { RevenuePerformanceBasis } from "./revenue-performance/contracts";
 import { BenefitPreviewSchema } from "../benefits/contracts";
 import { ContractProjectSnapshot } from "../orders/project-contracts";
 import { ClaimFeeBasisSchema } from "../exceptions/claim-contracts";
@@ -53,7 +54,8 @@ export const AdjustCharge = z.object({ operationId: SettlementId, expectedRevisi
 export const SetDeductibleTax = z.object({ operationId: SettlementId, expectedRevision: Revision, deductibleTax: BillingMoney,
   evidence: BillingEvidence }).strict();
 export const RevenueRecognitionSchema = z.object({ ...stamp, chargeId: SettlementId, kind: z.enum(["recognize", "reverse"]),
-  originalId: SettlementId.nullable(), performanceId: SettlementId, amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+  originalId: SettlementId.nullable(), performanceId: SettlementId, amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence,
+  performanceBasis: RevenuePerformanceBasis.optional() }).strict();
 export type RevenueRecognition = z.infer<typeof RevenueRecognitionSchema>;
 export const RecognizeRevenue = z.object({ operationId: SettlementId, chargeId: SettlementId, performanceId: SettlementId,
   amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();

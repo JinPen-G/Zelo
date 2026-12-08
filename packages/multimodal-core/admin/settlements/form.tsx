@@ -17,6 +17,8 @@ import { CloseoutReview } from "./closeout-review";
 import { OrderFeeSourceFields } from "./charge-source";
 import { CommissionFeeSourceFields } from "./commission-source";
 import { ConfirmedChargeSelect } from "./charge-select";
+import { RevenuePerformancePicker } from "./revenue-performance";
+import { RevenueStageApprovalPicker } from "./revenue-stage-picker";
 import { ChargeOriginPicker } from "./charge-origin-picker";
 import { SettlementMovementFundingPanel, type MovementFundingTarget } from "./movement-funding";
 import { FeeSourceReference, SettlementId, type Charge } from "../../src/settlements/contracts";
@@ -150,6 +152,7 @@ function SettlementForm() {
   const baseLocked = !baseline || unavailable || changed || editor.busy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !can(definition?.permission ?? "settlements:read");
   const locked = baseLocked || attachmentActivity.busy;
   const movementKind = Form.useWatch("kind", form), direction = Form.useWatch("direction", form), result = Form.useWatch("result", form);
+  const revenueChargeId = Form.useWatch("chargeId", form);
   const text = (name: string | (string | number)[], label: string, required = true, extra?: string) => <Form.Item name={name} label={label} rules={[{ required }]} extra={extra}><Input disabled={locked} /></Form.Item>;
   const amount = (name: string | (string | number)[], label: string) => <Form.Item name={name} label={label} rules={[{ required: true }, { pattern: /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/, message: "填写非负金额，最多两位小数" }]}>
     <Input disabled={locked} inputMode="decimal" /></Form.Item>;
@@ -216,7 +219,20 @@ function SettlementForm() {
         {kind === "decide-charge" && select("decision", "处理方式", { confirm: "确认实际应收应付", void: "作废尚未确认费用" })}
         {kind === "adjust-charge" && text("sourceId", "已确认费用变更编号", true, "变更金额从原已确认记录读取，保留原费用不覆盖。")}
         {kind === "deductible-tax" && amount("deductibleTax", "已核实可抵扣税额（元）")}
-        {kind === "recognize-revenue" && <>{text("chargeId", "原服务费用编号")}{text("performanceId", "实际履约节点编号")}{amount("amountNet", "本次确认收入净额（元）")}{date("recognizedAt", "收入确认日期")}</>}
+        {kind === "recognize-revenue" && <>
+          <Form.Item name="chargeId" label="原已确认销售费用" rules={[{ required: true }]}>
+            <ConfirmedChargeSelect enterpriseId={enterpriseId} direction="receivable" disabled={locked} />
+          </Form.Item>
+          <RevenuePerformancePicker enterpriseId={enterpriseId} chargeId={revenueChargeId} disabled={locked} onSelect={option => {
+            const fields = { performanceId: option.basis.source.id }; form.setFieldsValue(fields);
+            editor.formProps.onValuesChange?.(fields, form.getFieldsValue(true));
+          }} />
+          <RevenueStageApprovalPicker enterpriseId={enterpriseId} chargeId={revenueChargeId} disabled={locked} onSelect={value => {
+            const fields = { performanceId: value.performanceId }; form.setFieldsValue(fields);
+            editor.formProps.onValuesChange?.(fields, form.getFieldsValue(true));
+          }} />
+          {text("performanceId", "实际履约节点编号")}{amount("amountNet", "本次确认收入净额（元）")}{date("recognizedAt", "收入确认日期")}
+        </>}
         {kind === "reverse-revenue" && <>{text("originalId", "原收入确认编号")}{amount("amountNet", "本次冲减净额（元）")}{date("recognizedAt", "冲减日期")}</>}
         {kind === "save-movement" && <>
           <Form.Item label="款项用途"><Select value={movementPurpose} disabled={locked || Boolean(baseline?.value?.values?.claim)}

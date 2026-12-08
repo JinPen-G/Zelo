@@ -5,6 +5,7 @@ import type { SettlementStoredReceipt } from "./ports";
 import { assertBillingSnapshotScope } from "../billing/receipts";
 import { assertPaymentTotal } from "./payment-orders/rules";
 import { assertClaimChargeIdentity } from "./claim-finance/authority";
+import { moneyCents } from "./ledger";
 export { SettlementReceiptSchema, type SettlementReceipt } from "./receipt-contracts";
 export function decodeSettlementResult(raw: unknown, tenantId: string, enterpriseId: string) {
   if (raw === null || raw === undefined) return;
@@ -12,6 +13,12 @@ export function decodeSettlementResult(raw: unknown, tenantId: string, enterpris
   if (records.some(value => value.tenantId !== tenantId || value.enterpriseId !== enterpriseId)) throw new MultimodalError("denied", "账务原结果不属于当前企业范围");
   const deny = () => { throw new MultimodalError("denied", "账务原收据的关联事实范围不符"); };
   const scoped = (value: { tenantId: string; enterpriseId: string }) => { if (value.tenantId !== tenantId || value.enterpriseId !== enterpriseId) deny(); };
+  if (result.kind === "revenue" && result.value.performanceBasis) {
+    const basis = result.value.performanceBasis, record = result.value;
+    if (basis.chargeId !== record.chargeId || basis.source.id !== record.performanceId
+      || Date.parse(record.recognizedAt) < Date.parse(basis.source.completedAt)
+      || moneyCents(record.amountNet) > moneyCents(basis.maximumRecognizableNet)) deny();
+  }
   if (result.kind === "charge") {
     assertClaimChargeIdentity(result.value);
     if (result.adjustment) { scoped(result.adjustment); if (result.adjustment.chargeId !== result.value.id) deny(); }

@@ -86,6 +86,8 @@ export interface SettlementAdjustmentFact {
 export interface SettlementPerformanceFact {
   tenantId: string; enterpriseId: string; chargeId: string; performanceId: string;
   maximumRecognizableNet: string; completedAt: string; evidence: string;
+  /** 本次原履约修订及净额上限；历史来源未提供时不以当前对象补写。 */
+  basis?: import("./revenue-performance/contracts").RevenuePerformanceBasis;
 }
 export interface SettlementRefundFact {
   tenantId: string; enterpriseId: string; movementId: string; sourceId: string; maximumRefundAmountForMovement: string; evidence: string; state: "confirmed";
