@@ -1,7 +1,26 @@
-/** 货主财务导航消费原本人订单投影；只给出业务定位，不复制费用、客户授权或操作账。 */
-import { ClientError, type ClientItem, type ClientRoute } from "@rental-os/platform-client-contracts";
+/** 货主办理导航消费同次本人订单投影；只给出业务定位，不复制费用、客户授权或操作账。 */
+import { ClientError, type ClientItem, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "./orders/client";
-import { CustomerOrdersPage } from "./orders/projections";
+import { CustomerOrdersPage, type CustomerOrderSchema } from "./orders/projections";
+import { EXCEPTIONS_CLIENT_ROUTES } from "./exceptions/client";
+
+/** 供原订单读取器在同次投影上装配；目标页仍各自复核本人及业务权限。 */
+export function customerOrderItems(order: ReturnType<typeof CustomerOrderSchema.parse>, scope: ClientScope): ClientItem[] {
+  if (scope.principal.audience !== "client") throw new ClientError("denied");
+  if (order.tenantId !== scope.principal.tenantId || order.customerUserId !== scope.principal.subjectId)
+    throw new ClientError("unavailable");
+  const params = { enterpriseId: order.enterpriseId, customerId: order.customerId, businessKind: order.kind, businessId: order.id };
+  const items: ClientItem[] = [
+    { id: "order-finance", title: "本单费用、付款与账单", destination: { routeId: "finance-business", params } },
+    { id: "order-invoices", title: "本单发票与开票申请", destination: { routeId: "finance-invoices", params } }
+  ];
+  if (order.kind === "transport") items.push(
+    { id: "cargo-tracking", title: "查看本单货物轨迹", destination: { routeId: "transport-tracking", params: { orderId: order.id } } },
+    { id: "transport-exceptions", title: "办理本合同签收与异常", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.workspace, params: { id: order.id } } },
+    { id: "transport-fulfillment", title: "查看本合同履约数量", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.fulfillment, params: { id: order.id } } }
+  );
+  return items;
+}
 
 export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute {
   return { id: "customer-finance", label: { "zh-CN": "账务中心", "en-US": "Billing centre" }, navigation: true,
@@ -17,7 +36,9 @@ export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute
         if (record.kind !== "order" || record.value.tenantId !== scope.principal.tenantId
           || record.value.customerUserId !== scope.principal.subjectId) throw new ClientError("unavailable");
         const order = record.value, params = { enterpriseId: order.enterpriseId, customerId: order.customerId, businessKind: order.kind, businessId: order.id };
-        items.push({ id: `${order.id}:finance`, title: `${order.internalNumber} · 费用与账单`,
+        items.push({ id: `${order.id}:order`, title: `${order.internalNumber} · 合同与履约`,
+          destination: { routeId: "transport-order", params: { id: order.id } } },
+        { id: `${order.id}:finance`, title: `${order.internalNumber} · 费用与账单`,
           detail: order.acceptedQuote?.seller.legalName, destination: { routeId: "finance-business", params } },
         { id: `${order.id}:invoices`, title: `${order.internalNumber} · 发票与申请`, destination: { routeId: "finance-invoices", params } });
       }

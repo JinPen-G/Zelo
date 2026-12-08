@@ -31,7 +31,10 @@ const timestamp = (value: string) => {
   if (!/(Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error("请填写含时区的真实日期时间"); return new Date(value).toISOString();
 };
 const yesNo = (value: string) => ({ 是: "yes", 否: "no", 待核: "unknown" } as Record<string, string>)[value] ?? value;
-export function createOrdersClientPort(http: OrdersClientRequest) {
+export interface OrdersClientOptions {
+  orderItems?(order: Extract<z.infer<typeof CustomerOrderDocument>, { kind: "order" }>["value"], scope: ClientScope): readonly ClientItem[];
+}
+export function createOrdersClientPort(http: OrdersClientRequest, options: OrdersClientOptions = {}) {
   const read = async (path: string, scope: ClientScope, lifetime: ClientLifetime, query?: Record<string, unknown>) => {
     current(scope, lifetime); const result = await http.request(path, { method: "get", query }, lifetime); current(scope, lifetime); return result;
   };
@@ -138,6 +141,7 @@ export function createOrdersClientPort(http: OrdersClientRequest) {
         for (const delivery of deliveries.rows) items.push({ id: `service-${delivery.value.id}`, title: "服务完成回执", status: visibleState[delivery.value.state], destination: { routeId: routes.delivery, params: { id: delivery.value.id } } });
         if (deliveries.total > 100) items.push({ id: "more-services", title: "仍有更多服务回执", detail: "请联系原服务人员按合同核对完整记录。" });
       }
+      items.push(...options.orderItems?.(record.value, scope) ?? []);
     }
     if (record.kind === "delivery") items.push({ id: "performed", title: "服务完成事实", detail: `${record.value.performedAt}，${record.value.providedBy}；${record.value.evidence}` },
       { id: "confirmed", title: "客户确认或争议", detail: record.value.customerEvidence ?? "待您核对本次服务完成量" },
