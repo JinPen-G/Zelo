@@ -9,13 +9,14 @@ import { INVOICE_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-invoice
 import { createSettlementsClientPort } from "@rental-os/multimodal-core/client-settlements";
 import { createCustomerBusinessPorts } from "../client-business";
 import { customerStatementOrderLines } from "./statement-orders";
+import { InvoiceMatchedBusiness as Business, InvoiceMatchingReference } from "./invoice-matching";
 
 const routes = INVOICE_CLIENT_ROUTES;
-const Id = z.string().uuid(), Business = z.object({ kind: z.enum(["transport", "service"]), id: Id });
+const Id = z.string().uuid();
 // 仅读取正式票据客户端已解码结果用于关联定位的字段。
 const InvoiceReferences = z.object({
-  requests: z.array(z.object({ id: Id, documentId: Id.nullable(), lines: z.array(z.object({ chargeId: Id, business: Business })) })),
-  invoices: z.array(z.object({ id: Id, documentId: Id, attachmentTargets: z.array(z.object({ scene: z.string(), id: Id, enterpriseId: Id })).optional() }))
+  requests: z.array(z.object({ id: Id, lines: z.array(z.object({ chargeId: Id, business: Business })) })),
+  invoices: z.array(z.object({ id: Id, matching: InvoiceMatchingReference.optional() }))
 });
 type Line = ReturnType<typeof customerStatementOrderLines>[number];
 type Link = Pick<ClientItem, "title" | "status"> & { route: typeof routes.request | typeof routes.book; params: { enterpriseId: string; customerId: string; id: string } };
@@ -51,11 +52,10 @@ export async function readCustomerStatementInvoiceRecords(http: OrdersClientRequ
     return [{ route, params: { id, enterpriseId, customerId }, title: item.title, status: item.status }];
   };
   if (byId.size !== report.items.length) throw new ClientError("unavailable");
-  // 账簿的原申请目标和申请的原票文档必须相符；同合同、金额或付款状态都不能建立票据关系。
+  // 申请和真实票的匹配各自核原费用；无申请原票同样只由原活动匹配证明关联。
   return [...requests.flatMap(record => link(routes.request, record.id)),
-    ...refs.invoices.filter(book => requests.some(record => record.documentId === book.documentId
-      && book.attachmentTargets?.some(target => target.scene === "invoice_request" && target.id === record.id && target.enterpriseId === enterpriseId)))
-      .flatMap(book => link(routes.book, book.id))];
+    ...refs.invoices.filter(book => book.matching?.allocations.some(line => line.chargeId === chargeId
+      && line.business.kind === businessKind && line.business.id === businessId)).flatMap(book => link(routes.book, book.id))];
 }
 
 export function CustomerStatementInvoiceLinks({ context, http }: { context: ClientPageSupplementContext; http: OrdersClientRequest }) {
