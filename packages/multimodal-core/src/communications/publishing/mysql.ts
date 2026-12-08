@@ -3,16 +3,23 @@ import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, MultimodalError } from "../../contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { MultimodalSqlTransaction } from "../../mysql";
-import { NewsSubscription, NotificationDraft, NotificationVersionQuery, PublishingReceipt, ReportSubscription, parsePublishingReceipt, parseReportDeliveryQuery, parseNotificationQuery,
-  type ReportDeliveryQuery, type NotificationQuery, type NotificationRecipient, type NotificationSourceSnapshot } from "./contracts";
+import { NewsSubscription, NotificationDraft, NotificationRecipient, NotificationVersionQuery, PublishingReceipt, ReportSubscription, assertNotificationReviewLifecycle, parsePublishingReceipt, parseReportDeliveryQuery, parseNotificationQuery, parseNotificationSelection,
+  type ReportDeliveryQuery, type NotificationQuery, type NotificationSourceSnapshot } from "./contracts";
 import type { PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, StoredPublishingReceipt } from "./ports";
 import { registerPublishingApprovedCall } from "./approved-call";
 import { assertLegacyMultimodalOperation } from "../../operation-index";
 type Row = { id: string; revision: number | bigint; body: unknown };
+type NotificationCurrentRow = Row & { enterpriseId: string | null; state: string; title: string; updatedAt: Date };
+type SubscriptionRow = Row & { userId: string; audience: string; enterpriseId: string; state: string };
+type NewsSubscriptionRow = { tenantId: string; userId: string; audience: string; topic: string; revision: number | bigint; body: unknown };
 type LegacyOperation = Parameters<typeof assertLegacyMultimodalOperation>[3];
 const natives = new WeakMap<PublishingRepository, MultimodalSqlTransaction>();
+const notificationTitle = (value: NotificationDraft) =>
+  (value.review?.preview.title ?? value.prepared?.preview.title ?? value.selection.content?.title ?? value.selection.intent).slice(0, 160);
 function assertNotification(value: NotificationDraft) {
-  for (const review of [value.prepared, value.review, value.publication?.review]) if (review) {
+  assertNotificationReviewLifecycle(value);
+  const selection = parseNotificationSelection(value.selection);
+  for (const [review, current] of [[value.prepared, true], [value.review, true], [value.publication?.review, false]] as const) if (review) {
     const excluded = review.excludedRecipients ?? [], selected = [...review.recipients.map(row => row.userId), ...excluded.map(row => row.userId)];
     if (review.preview.draftId !== value.id || review.preview.enterpriseId !== value.enterpriseId || review.previewHash !== requestFingerprint(review.preview)
       || review.preview.sourceVersion !== requestFingerprint({ source: review.source, recipients: review.recipients,
@@ -20,6 +27,10 @@ function assertNotification(value: NotificationDraft) {
         ...(excluded.length ? { excludedRecipients: excluded } : {}) })
       || review.preview.title !== review.source.title || review.preview.text !== review.source.text
       || JSON.stringify(review.preview.recipientIds) !== JSON.stringify(review.recipients.map(row => row.userId))
+      || current && review.recipients.some(row => {
+        const selected = selection.recipients?.find(value => value.userId === row.userId);
+        return selected !== undefined && selected.audience !== row.audience;
+      })
       || selected.length > 50 || new Set(selected).size !== selected.length) throw new Error("通知审核摘要或接收范围损坏");
   }
   if (value.state === "reviewed" && (!value.review || value.review.preview.revision !== value.revision)
@@ -56,14 +67,28 @@ export class MysqlPublishingRepository implements PublishingRepository {
   private notificationRow(row: Row) {
     return decodePublishingNotification(this.tenantId, row);
   }
-  private subscriptionRow(row: Row) {
+  private currentNotificationRow(row: NotificationCurrentRow) {
+    const value = this.notificationRow(row);
+    if (value.enterpriseId !== row.enterpriseId || value.state !== row.state || notificationTitle(value) !== row.title
+      || !(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime()) || row.updatedAt.toISOString() !== value.updatedAt)
+      throw new Error("当前通知正文与企业、状态、标题或更新时间列不符");
+    return value;
+  }
+  private subscriptionVersionRow(row: Row) {
     const value = ReportSubscription.parse(row.body);
-    if (value.tenantId !== this.tenantId || value.id !== row.id || value.revision !== Number(row.revision)) throw new Error("订阅正文与索引不符");
+    if (value.tenantId !== this.tenantId || value.id !== row.id || value.revision !== Number(row.revision))
+      throw new Error("订阅正文与索引不符");
+    return value;
+  }
+  private subscriptionRow(row: SubscriptionRow) {
+    const value = this.subscriptionVersionRow(row);
+    if (value.userId !== row.userId || value.audience !== row.audience || value.criteria.enterpriseId !== row.enterpriseId || value.state !== row.state)
+      throw new Error("订阅正文与索引不符");
     return value;
   }
   async notification(id: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM multimodal_notification_drafts WHERE tenant_id=${this.tenantId} AND id=${id}`;
-    return rows[0] && this.notificationRow(rows[0]);
+    const rows = await this.tx.$queryRaw<NotificationCurrentRow[]>`SELECT id,enterprise_id AS enterpriseId,state,title,revision,updated_at AS updatedAt,body FROM multimodal_notification_drafts WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    return rows[0] && this.currentNotificationRow(rows[0]);
   }
   async notificationVersion(id: string, revision: number) {
     const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM multimodal_notification_versions WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`;
@@ -94,16 +119,16 @@ export class MysqlPublishingRepository implements PublishingRepository {
   }
   async notifications(input: NotificationQuery) {
     const query = parseNotificationQuery(input);
-    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM multimodal_notification_drafts WHERE tenant_id=${this.tenantId}
+    const rows = await this.tx.$queryRaw<NotificationCurrentRow[]>(sql`SELECT id,enterprise_id AS enterpriseId,state,title,revision,updated_at AS updatedAt,body FROM multimodal_notification_drafts WHERE tenant_id=${this.tenantId}
       ${query.enterpriseId ? sql`AND enterprise_id=${query.enterpriseId}` : empty} ${query.state ? sql`AND state=${query.state}` : empty}
       ${query.search ? sql`AND (LOCATE(${query.search},id)>0 OR LOCATE(${query.search},title)>0)` : empty} ${query.from ? sql`AND updated_at>=${new Date(query.from)}` : empty}
       ${query.until ? sql`AND updated_at<=${new Date(query.until)}` : empty} ORDER BY updated_at DESC,id DESC LIMIT 1001`);
-    return bounded(rows).map(row => this.notificationRow(row));
+    return bounded(rows).map(row => this.currentNotificationRow(row));
   }
   async saveNotification(value: NotificationDraft, expectedRevision: number) {
     this.write(value.tenantId); NotificationDraft.parse(value); assertNotification(value);
     if (value.revision !== expectedRevision + 1) throw new Error("通知修订不连续");
-    const title = (value.review?.preview.title ?? value.prepared?.preview.title ?? value.selection.content?.title ?? value.selection.intent).slice(0, 160);
+    const title = notificationTitle(value);
     if (expectedRevision === 0) await this.tx.$executeRaw`INSERT INTO multimodal_notification_drafts
       (tenant_id,id,enterprise_id,state,title,revision,updated_at,body)
       VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.state},${title},${value.revision},${new Date(value.updatedAt)},${JSON.stringify(value)})`;
@@ -135,13 +160,26 @@ export class MysqlPublishingRepository implements PublishingRepository {
     }
   }
   async subscription(id: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM multimodal_report_subscriptions WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<SubscriptionRow[]>`SELECT id,user_id AS userId,audience,enterprise_id AS enterpriseId,state,revision,body
+      FROM multimodal_report_subscriptions WHERE tenant_id=${this.tenantId} AND id=${id}`;
     return rows[0] && this.subscriptionRow(rows[0]);
   }
+  async subscriptionVersion(id: string, revision: number) {
+    const key = ReportSubscription.pick({ id: true, revision: true }).parse({ id, revision });
+    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM multimodal_report_subscription_versions
+      WHERE tenant_id=${this.tenantId} AND id=${key.id} AND revision=${key.revision}`;
+    const value = rows[0] && this.subscriptionVersionRow(rows[0]);
+    if (value && (value.id !== key.id || value.revision !== key.revision)) throw new Error("原订阅版本与当前请求不符");
+    return value;
+  }
   async subscriptions(userId: string, audience: "operator" | "client") {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM multimodal_report_subscriptions
+    const rows = await this.tx.$queryRaw<SubscriptionRow[]>`SELECT id,user_id AS userId,audience,enterprise_id AS enterpriseId,state,revision,body FROM multimodal_report_subscriptions
       WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} ORDER BY updated_at DESC,id DESC LIMIT 1001`;
-    return bounded(rows).map(row => this.subscriptionRow(row));
+    return bounded(rows).map(row => {
+      const value = this.subscriptionRow(row);
+      if (value.userId !== userId || value.audience !== audience) throw new MultimodalError("denied", "只能读取本人的周期报告订阅");
+      return value;
+    });
   }
   async saveReportSubscription(value: ReportSubscription, expectedRevision: number) {
     this.write(value.tenantId); ReportSubscription.parse(value);
@@ -184,10 +222,20 @@ export class MysqlPublishingRepository implements PublishingRepository {
     return candidates.map(row => row.id);
   }
   async newsSubscription(userId: string, audience: "operator" | "client") {
-    const rows = await this.tx.$queryRaw<Array<{ revision: bigint | number; body: unknown }>>`SELECT revision,body FROM multimodal_message_subscriptions
+    const rows = await this.tx.$queryRaw<NewsSubscriptionRow[]>`SELECT tenant_id AS tenantId,user_id AS userId,audience,topic,revision,body FROM multimodal_message_subscriptions
       WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic='news'`;
-    if (!rows[0]) return; const value = NewsSubscription.parse(rows[0].body);
-    if (value.revision !== Number(rows[0].revision)) throw new Error("原新闻订阅修订不符"); return value;
+    if (rows.length > 1) throw new Error("本人新闻订阅存在重复原行");
+    if (!rows[0]) return;
+    const { value, recipient } = this.newsSubscriptionRow(rows[0]);
+    if (recipient.userId !== userId || recipient.audience !== audience) throw new Error("原新闻订阅与本人收件身份不符");
+    return value;
+  }
+  private newsSubscriptionRow(row: NewsSubscriptionRow) {
+    const value = NewsSubscription.parse(row.body), recipient = NotificationRecipient.parse({ userId: row.userId, audience: row.audience });
+    if (row.tenantId !== this.tenantId || row.topic !== value.topic || recipient.userId !== row.userId
+      || !Number.isSafeInteger(Number(row.revision)) || value.revision !== Number(row.revision))
+      throw new Error("原新闻订阅正文与租户、身份、主题或修订索引不符");
+    return { value, recipient };
   }
   async saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number) {
     this.write(); NewsSubscription.parse(value); if (value.revision !== expectedRevision + 1) throw new Error("新闻订阅修订不连续");
@@ -200,13 +248,17 @@ export class MysqlPublishingRepository implements PublishingRepository {
     }
   }
   async newsSubscribers(categoryId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: "operator" | "client"; body: unknown }>>`SELECT user_id AS userId,audience,body FROM multimodal_message_subscriptions
+    const rows = await this.tx.$queryRaw<NewsSubscriptionRow[]>`SELECT tenant_id AS tenantId,user_id AS userId,audience,topic,revision,body FROM multimodal_message_subscriptions
       WHERE tenant_id=${this.tenantId} AND topic='news' AND JSON_EXTRACT(body,'$.enabled')=TRUE
       AND (JSON_EXTRACT(body,'$.categoryIds') IS NULL OR JSON_TYPE(JSON_EXTRACT(body,'$.categoryIds'))='NULL'
         OR JSON_CONTAINS(JSON_EXTRACT(body,'$.categoryIds'),JSON_QUOTE(${categoryId}))) ORDER BY user_id,audience LIMIT 501`;
     if (rows.length > 500) throw new MultimodalError("state_conflict", "新闻订阅超过原单次投递上限，需由原作业分批办理");
-    return rows.filter(row => { const value = NewsSubscription.parse(row.body); return value.enabled && value.channels.includes("in_app")
-      && (value.categoryIds === null || value.categoryIds.includes(categoryId)); }).map(({ userId, audience }) => ({ userId, audience }));
+    // 候选与本人设置共用原行核对，坏修订不能被筛选成空集合或当作已订阅。
+    const decoded = rows.map(row => this.newsSubscriptionRow(row));
+    if (new Set(decoded.map(({ recipient }) => JSON.stringify([recipient.userId, recipient.audience]))).size !== decoded.length)
+      throw new Error("新闻订阅候选存在重复原收件身份");
+    return decoded.filter(({ value }) => value.enabled && value.channels.includes("in_app")
+      && (value.categoryIds === null || value.categoryIds.includes(categoryId))).map(({ recipient }) => recipient);
   }
   operation(operationId: string) { return this.original.operation(operationId); }
   async saveReceipt(value: StoredPublishingReceipt) {

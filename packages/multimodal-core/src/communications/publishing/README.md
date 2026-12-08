@@ -2,7 +2,25 @@
 
 本目录扩展原消息域。普通业务依次保存通知草稿、读取固定预览、审核版本、明确确认站内投递；更正保留原发布版本，撤回后旧消息只显示状态。模型只提交原对象、模板和有限接收对象，`intent` 是准备说明，不作为消息正文。每个接收人必须取得与预览相同的当前字段投影。邮件、短信、App 推送始终为 `not_connected`。
 
+## 普通通知审核与补正
+
+普通通知在同一原对象内使用 `draft`、`pending_review`、`returned`、`reviewed`、`published`、`withdrawn`／`deleted`。`reviewed` 是原已审核、待明确发布的存储状态，不改 T30 的已审核合同或原发送命令。后台在保存后明确提交审核，再由当前有审核／发布权的人确认或填写退回意见；退回稿先补正保存为新草稿，不能直接重提或发送。原草稿的人工审核确认入口仍保留兼容，普通新页面不以保存草稿代表提交或审核通过。
+
+提交或通过审核时，下一修订的来源、正文、模板、渠道及接收／排除范围须与刚核对的预览一致。人工公告的源定位随本通知升版，正文和范围仍逐项核对。中途变化须重新保存并核对预览，当前审核动作不写入新版本或收据。
+
+[service.ts](service.ts) 的 `submitNotificationReview` 复核原草稿预览后，以新修订保存有限申请材料；`returnNotificationReview` 只退回准确的原待审核修订及预览摘要，并保留非空理由。申请与退回各引用唯一原操作号，仍由原 `change`／仓储／审计参加相同 Native；没有新审核账、消息账或事务。两者不产生投递事件。审核通过仍调用原 `reviewNotification`，普通和 C05 发送仍走原已审核预览、当前来源、逐接收人复权及原同步 handoff。
+
+申请／退回元数据可选地存原版本 `body` JSON。旧稿不补默认字段、来源或摘要，当前表和历史版本表仍是正式021结构。仓储用 [contracts.ts](contracts.ts) 的同源生命周期校验核申请号、修订、摘要、实际申请人／退回人与时间；原号读取核当时不可变版本及原 actor，不用后来的当前状态补认历史。内容、版本或受众变化须重新保存、提交和审核。
+
+退回不要求失效来源恢复在线，也不放宽通知正文读取。原状态投影只增加审核申请号、修订、申请时间及预览摘要，供准确退回该原申请；不含正文、模板、受众名录、申请人或退回材料。摘要不是授权或原操作指纹。只有当前有发布权的人可退回，源正文仍由原 `readable` 逐份复权；退回材料查看保留当时原审核版本，不能当作新发布预览。
+
+[review-http.ts](review-http.ts) 声明两项 operator 增量：`POST notifications/:recordId/submit-review` 用 `notifications:manage`，`POST notifications/:recordId/return-review` 用原 `notifications:publish`。参数、输入和收据复用原同源 schema；[review-nest.ts](review-nest.ts) 使用根原主体／服务 token、`invokeMultimodalHttp`、200及 `no-store`。[review-module.ts](review-module.ts) 的 `notificationReviewModule` 只返回根同一 `publishing` 引用，须由根在该实例创建后静态登记 HTTP、控制器及资产；不加入旧十三读口或旧控制器重复方法。没有客户发送别名，原新闻及报告订阅不改。
+
+后台 [notifications.tsx](../../../admin/communications/publishing/notifications.tsx) 复用原详情、同页原号 Hook、单一 Form、公共确认及未保存保护。待审核可确认或退回，退回后显示补正入口与原理由，已审核显示待发布；失应答只核原操作，刷新不能把待核当未执行。[shared.tsx](../../../admin/communications/publishing/shared.tsx) 的退回意见参加者仅在本页原操作、租户／企业、通知、退回动作与版本及未变化意见一致时清理该字段；原号核对也走同一边界。校验期间、提交后改过的意见保留，其他收据或失效页面回调不清稿，切换对象／会话范围时清掉旧意见。撤回依据仍由原字段独立保留，不新增恢复缓存或操作号。根未登记新增模块时，动作仍显示实际请求失败，不补成功；正式包／版本、根注册及真实 SQL／HTTP／页面核收由原宿主完成。
+
 草稿预览逐项列出本次所选对象中的可接收与排除结果，排除原因限定为当前无接收权、字段投影不符、退订、渠道关闭和分类未订阅。缺权威、读取失败或未知错误仍拒绝整次办理，不当作排除后成功。只有至少一名合法接收人才能形成预览。非空排除集合纳入原 `sourceVersion`／审核摘要并保存在原版本 JSON；旧版无排除字段的摘要保持不变。审核后对象恢复权限、撤权或订阅变化均须新预览和确认，不能借部分投递扩大或静默改写已批准受众。
+
+`NotificationSelection.recipients` 可为 `recipientIds` 中的用户明确指定原 `NotificationRecipient` 身份；每个用户至多一个身份，不能指定未选用户。未显式指定的用户继续要求唯一当前候选，双身份不自动选择。`parseSaveNotificationDraft`／`parseNotificationSelection` 共用这个边界，原 `.extend()` 合同仍供 HTTP 和 T23 消费。审核及发送仍逐人复核当前对象、身份与订阅，选定身份进入原预览摘要；仓储读写核草稿／审核快照与显式身份一致，旧发布快照保留其当时身份。旧输入及历史 JSON 不补身份字段、不改旧摘要，也不新增迁移或操作账。
 
 入口是 [index.ts](index.ts) → [service.ts](service.ts) → [mysql.ts](mysql.ts)。[contracts.ts](contracts.ts) 供 HTTP、后台及客户端共用；[http.ts](http.ts) 只声明固定普通动作和 client 别名，不暴露批准消费或 worker 执行。后台通过 [publishingPages](../../../admin/communications/publishing/index.tsx) 合并到原贡献，官网通过 [client.ts](client.ts) 和 [messages 贡献](../../../../../apps/multimodal-web/src/messages/index.ts) 消费原 CustomerWebsite、SessionPort 和 AccessPort。原普通消息列表、客服及个人已读状态仍由上层消息域维护。
 
@@ -17,17 +35,27 @@
 
 当前分类、有限受众排除、报告筛选与作业绑定仍存原 `body` JSON，经同源合同读写校验，不形成新物理列。news偏好仍用[008消息迁移](../../../migrations/008-communications.sql)的 `(tenant_id,user_id,audience,topic)` 主键；站内接收仍由 `(tenant_id,event_id,user_id,audience)` 唯一键防重，原事件表没有新增跨排序外键。存量发布收据保留原 `communications_result`，033+的新领域收据遵守独立收据表约束，不追加结果宽列或重写全局CHECK。本目录没有新的结构增量；必要离线比对复用[原结构解析器](../../../../platform-core-host/src/mysql-structure.ts)的 `mysqlStructureFromMigrations`，不执行SQL或把候选建表与既有迁移重复合并。
 
+当前通知单项与列表读取原表的企业、状态、标题和更新时间列，与正文的租户／ID／修订及对应字段一并核对。标题沿原写入时的同一取值规则，更新时间须为原SQL返回的有效Date并与正文毫秒时间相同；搜索、日期筛选及排序不能采用与正文不符的列。坏行或索引不一致整次拒绝，不过滤为空列表。服务单项读取还核请求通知ID。历史版本及C05提交证明继续复用原不可变版本解码，不用当前列替换旧发布事实。
+
+保存、审核通过、撤回及删除的原号读取使用 `parseNotificationStateReceipt` 绑定当时不可变通知版本及原操作者。保存核对应固化草稿和来源摘要，审核核原审核人，停止动作核当时撤回／删除状态；后来的更正或再发布不替换旧操作依据。缺版本或不一致保留原号待核，不以当前主体仍可读就确认旧结果，也不新增停止动作的来源在线前置。原审核申请／退回和站内投递继续使用各自原收据参加者，HTTP、操作号及表结构不变。
+
+新闻分类候选与本人设置读取在 [mysql.ts](mysql.ts) 共用原 `multimodal_message_subscriptions` 行解码，核租户、准确用户／受众、主题及正文与索引修订；坏行或重复原身份拒绝整次读取，不过滤为空候选。旧行省略分类仍沿原合同表示全部分类，合法停用、关闭站内渠道及其他分类继续按原规则筛选。原500人单次上限不变；候选只供 [portal.ts](portal.ts) 的发布／撤回参加者逐收件人复权，不由订阅授予内容读取或发送权。
+
+周期报告订阅仓储从原表读取用户、受众、企业和状态列，与正文的租户／ID／修订及对应字段一并核对；本人集合还核当前查询的用户与受众。服务的单项、列表、重复订阅检查和控制投影复用同一本人校验，在报告授权或释放正文前拒绝其他用户、租户和受众。坏行或索引不一致整次拒绝，不过滤为空列表，也不从正文补原列。控制页和暂停仍只核原设置，不因此新增报告读取权或要求报告来源在线。
+
+原号恢复与投递回读通过 `PublishingRepository.subscriptionVersion` 在同一 Native 读取原 `multimodal_report_subscription_versions`，核对应租户、通知订阅号和修订。保存／确认／暂停收据复用原 `parseReportSubscriptionOriginalReceipt`，必须与当时设置的原操作、用户、受众、企业、动作和状态一致；报告生成另核当时仍为活动且已绑定原规则，并与原固定周期查询一致。当前修改／暂停不替换旧生成依据，缺版本或不一致仍保留原号待核，不猜未执行或换号重做。本人暂停恢复继续只核原停止事实，不增加报告来源在线前置；没有新HTTP、版本字段、表或事务。
+
 ## 人工公告分类与接收准备
 
 人工公告可在 `NotificationContent.categoryId` 选择原内容目录的真实分类。省略字段仍是原通用 `notice` 公告，只匹配原全部分类订阅；不为旧正文补默认字段，也不改旧内容或审核摘要。新分类在保存、审核及发送时核当前目录，进入原 `NotificationSourceSnapshot.category` 和固化 `sourceVersion`；映射时剥离正文中的 `categoryId`，不向严格来源合同塞额外字段。停用或不可见分类不能继续用于新发布。
 
-`noticeCategories` 读取获权发布主体的当前分类。`readNoticeRecipients` 按具体分类读取原 `(tenant,user,audience,news)` 订阅候选，逐人核当前身份、主体范围、启停、站内渠道及类别，再对实际合法集合计数和分页；总数不包含失权或退订对象。沿原仓储至多500条候选，单页至多100条，通知仍只允许50个已选对象。同一用户有多个合法受众身份时不冒充原 `recipientIds` 的单一身份。没有新增订阅、消息、授权、调度或操作表。
+`noticeCategories` 读取获权发布主体的当前分类。`readNoticeRecipients` 按具体分类读取原 `(tenant,user,audience,news)` 订阅候选，逐人核当前身份、主体范围、启停、站内渠道及类别，再对实际合法集合计数和分页；总数不包含失权或退订对象。沿原仓储至多500条候选，单页至多100条，通知仍只允许50个已选用户。同一用户的合法受众身份按 `(userId,audience)` 分别列出，由原草稿显式缩小身份；未指定身份仍沿原唯一候选规则。没有新增订阅、消息、授权、调度或操作表。
 
 [当前来源](../../publishing-sources.ts)把 `PublishingSources.noticeRecipient` 接为 [createNoticeRecipientAuthority](notice-recipients.ts)，与原 `PublishingSources.recipient` 共用真实 `PublishingRecipientAuthority`／`publishingHost.recipientContext`。适配读取该接收人当前原身份及企业范围，旧公告目录候选也经过同一核验；不从用户ID或已存偏好授予权限。缺解析器、读取失败或未知错误保持拒绝；候选结果没有审核摘要或批准效果，保存和发送仍经原逐人正文投影及固定预览。
 
 普通只读HTTP描述为 `MULTIMODAL_PUBLISHING_HTTP.notificationCategories`（`GET notification-categories`）和 `notificationRecipients`（`GET notification-recipients`），均为 `notifications:manage`、`startsNewBusiness=false`，处理器从 `createPublishingHttpHandlers` 返回。[增量控制器](nest.ts)已提供同名方法及查询参数，由中心按下文静态登记；包资产仍须包含本目录的身份适配。不增加client别名、T23/T30注册或批准执行入口。
 
-后台 [notifications.tsx](../../../admin/communications/publishing/notifications.tsx) 继续使用原草稿表单、保存Hook、详情及确认。选择或清除具体分类时清掉接收选择并重置候选分页；跨页已选ID仍由原草稿保存和预览逐人复核。候选或分类读取失败时不提交具体分类草稿，可重读或明确清除分类后重新选择通用公告接收人。清除分类不自动保留原接收范围，也不变更订阅。已发布更正保留原版本，分类变化同样要求新预览、审核与确认。
+后台 [notifications.tsx](../../../admin/communications/publishing/notifications.tsx) 继续使用原草稿表单、保存Hook、详情及确认。接收下拉选项绑定原用户及身份，同一账号不能同时选两种身份；旧未指定身份的选择原样保留并明确标注，不从旧审核推定身份。选择或清除具体分类时清掉接收选择并重置候选分页；跨页已选身份仍由原草稿保存和预览逐人复核。候选或分类读取失败时不提交具体分类草稿，可重读或明确清除分类后重新选择通用公告接收人。清除分类不自动保留原接收范围，也不变更订阅。已发布更正保留原版本，分类变化同样要求新预览、审核与确认。
 
 发布主体选择沿原权限区分企业目录与公共通知。只有当前 `enterprise:read` 才请求原 `enterprise-pages`，加载、失败或失权时不释放缓存企业选项；目录失败可按原请求重读。当前有 `notifications:public` 时仍可独立选择公共运营，企业目录不作为公共公告的额外前置。保存仍读取所选主体的真实 `notification-catalog`，由原服务复核 `notifications:manage/public`、完整范围、来源和有限受众，不补空目录或新授权。原通知的主体固定；提交中、unknown及已取得原收据时不能切换主体。
 
@@ -43,9 +71,15 @@
 
 原 source.confirm 调 `confirmPublishingEvent`；原 outbound 候选取 `service.eventRecipientsIn`，接收人按其当前上下文调用 `service.messageIn`，再由原 `receive` 写接收关系。原消息查询的字段投影也必须调用 `messageIn`，不能继续用固定“新闻”标题或静态 topic 替代业务实际类别。详情只把返回的已登记 `source` 交给原路由映射，不生成任意 URL。管理读取逐份复核草稿、审核与旧发布来源，管理权限不能继续暴露已撤权正文。接收人撤权拒绝读取，撤回/失效不回传旧正文。报告投递依据本人明确确认的报告订阅，不再叠加无关的 `delivery` 默认类别偏好。
 
+收件候选与普通前后台正文读取复用 [readRecordedPublishingEvent](events.ts) 的原投递证明，在释放接收集合或正文前核唯一原收据的操作号、租户、企业、对象修订、动作／受众、实际站内状态与事件ID；通知另核原不可变发布版本、当时发布人及时间。缺件、错域或损坏拒绝，不以已收件行或事件字段补认成功。原handoff继续核原操作引用与完整信封，撤回不新建投递；旧发布消息仍按当前获权来源显示撤回／失效状态。
+
+周期报告的原号、投递候选和消息详情共用 `readRecordedReportSubscription`。在同一事务读取收据所指的原活动订阅版本，核其确有作业规则，并将租户、企业、订阅者和受众与原结果核对。报告查询须符合该版订阅和原截止。收件人取自已核订阅，后续修改或暂停保留旧投递事实。详情使用同一次核对的报告并经 MM13 当前字段权限复核后才返回正文。
+
 新闻分类仍存原 `multimodal_message_subscriptions` 的 `(tenant,user,audience,news)` 行。`NewsSubscription.categoryIds=null` 表示全部分类，非空列表为所选分类；原未带该字段的 news 行按全部分类读取。**中心原 MessageSubscription 解码须接受该可选字段，原通用 subscribe 在启停 news 时须保留分类选择**，否则不得启用本写口。没有新增平行订阅表。
 
 原通知撤回覆盖当时已发布的版本。后续更正版发布后，`notificationWasWithdrawn` 从同一 `multimodal_notification_versions` 读取撤回依据，旧收件仍只显示撤回状态，新版本照常复核当前接收权限；不新增撤回账或迁移。官网停用新闻订阅保留原分类，即使分类已下架也可停用；启用必须明确选择分类或填写“全部”，空白不扩大订阅范围。
+
+官网新闻订阅默认按分类名称填写，另可显式选择 `categoryMode=编号` 并填写当前页面展示的分类编号。同名分类、名称包含分隔符或名为“全部”的单一分类用编号定位；未选择编号方式时保留原名称及“全部”规则。编号仍沿原 `SaveNewsSubscription.categoryIds` 的 UUID／30项上限解析，并逐项核当前分类的唯一匹配，不从编号授予读取权或扩大订阅。填写方式只用于原客户端准备，不进入业务 POST／收据；停用不解析填写方式或编号，继续保留原分类和同号恢复。
 
 后台 [news.tsx](../../../admin/communications/publishing/news.tsx) 明确选择“全部分类”或“指定分类”，指定范围为空时不提交；停用始终保留已读原分类，清空输入不把有限选择扩大成全部。`saveNewsSubscription` 的所有新启用，包括全部分类，都读取真实当前分类目录；源未接、读取失败或不合法时拒绝。停用由服务从原news行保留分类，不接受停用输入改变以后重新启用的范围。原行缺省分类仍按既有全部语义读取，不更改旧记录。停用和原号重放不依赖目录仍可读取，仍参加原唯一操作与news行修订。
 
@@ -70,6 +104,8 @@
 ## MM23 与公共批准
 
 T23 的现行消费者为 [createFinanceNotificationDraftPort](../../../ai/finance-supervision/drafts.ts)，调用同一个 `saveNotificationDraft/readNotificationPreview`，支持企业／公共范围及原草稿修订，并核原收据与完整预览。`createPublishingNotificationConsumers(service).saveDraft` 保留企业首稿的旧窄口，不代替完整 T23 合同。模板允许值由合同限定，正文来自原来源；不存在模型指定 URL 或任意正文执行。
+
+[发布域适配](consumers.ts) 也提供与原 T23 输入、输出相容的 `saveDraftWithPreview`，供宿主复用同一发布服务。它核对草稿收据、预览版本、摘要、模板、渠道及原接收／排除范围，发生并发更正或读取失败时应按保存的原操作号核对。`sendApproved` 交还原 held-effect 的站内结果前核对操作号、对象、版本、接收事实和来源摘要，批准消费仍由原 C05 和同一 Native 事务完成。
 
 T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/notifications.ts) 使用原已审核预览，核固定版本、摘要、渠道、原操作和实际站内结果；旧窄口 `readPreview` 同样要求真实状态已审核。普通 `readNotificationPreview` 返回 `lifecycle` 区分草稿准备与已审核。`NotificationPreview` 的字段与现行 MM23 `OriginalNotificationPreview` 一致。类别、有效期、实际 audience 和接收人、来源修订都纳入 `sourceVersion` 摘要，再由 `previewHash` 绑定整个预览。草稿准备快照与审核记录分开，读到预览不代表已批准。
 
@@ -115,9 +151,11 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 普通控制描述为 `MULTIMODAL_PUBLISHING_HTTP.reportSubscriptionControls`／`reportSubscriptionControl`，分别是 `GET report-subscription-controls` 和 `GET report-subscription-controls/:recordId`，均为原 `messages:read`、`startsNewBusiness=false`。客户新增两份别名单独从 `MULTIMODAL_PUBLISHING_CLIENT_CONTROL_HTTP` 导出，处理器是 `createPublishingClientControlHttpHandlers`。[增量控制器](nest.ts)已提供普通及 `selfReportSubscriptionControls`／`selfReportSubscriptionControl` 方法和原参数；中心须静态登记本子域，再给 [customer-center.ts](../../customer-center.ts) 的 `isMultimodalCustomerPath` 加入这两个固定 GET，原 [浏览器入口](../../../../../apps/multimodal-web/src/browser.tsx) 消费同一允许表。原8份客户别名保持原样，暂停 POST 仍复用已有 `report-subscriptions/:recordId/actions`。未完成中心登记时新控制页保持未接／拒绝，不以空列表声称可办理。
 
-后台 [plan.tsx](../../../admin/communications/publishing/plan.tsx) 和官网 [report-plan.ts](../../../../../apps/multimodal-web/src/messages/report-plan.ts) 只补原计划说明：日/周报告在 `Asia/Shanghai 08:00` 生成上一完整期间，原 `latest` 补跑只取 168 小时内最近一次，不暗示补齐每个漏期；月首日历缺口保持明确。官网装配和准入共用同一增强路由，原动作、字段、寿命及操作恢复均保留。
+后台 [plan.tsx](../../../admin/communications/publishing/plan.tsx) 和官网 [report-plan.ts](../../../../../apps/multimodal-web/src/messages/report-plan.ts) 只展示原计划说明：日/周报告在 `Asia/Shanghai 08:00` 生成上一完整期间，月报对应当地每月1日08:00；原 `latest` 补跑只取 168 小时内最近一次，不暗示补齐每个漏期。月份计算继续交原公共日历。官网装配和准入共用同一增强路由，原动作、字段、寿命及操作恢复均保留。
 
 后台 [receipt.tsx](../../../admin/communications/publishing/receipt.tsx) 在本人原订阅详情明确核对 `subscription.operationId`，使用已有 `/publishing-operations/:recordId` 读口。收据必须匹配已读订阅的租户、企业、身份、版本、动作及实际状态；无收据保持待核，错误或字段矛盾不显示成功。核对只读原结果，不重发保存/确认/暂停，不新建 HTTP 或业务账。
+
+后台订阅详情与原编辑页共用 `useReportSubscriptionOriginalReceipt` 的同一原号查询，自动核对当前编辑依据后才开放确认、调整或保存。查询键沿原会话并带本人／端、企业、对象、修订、原号和状态；读取中、失败、占位或原收据未取得时停用新动作，提交前再核本页依据。原编辑依据随真实查询以 React 状态更新，未保存输入仍保留，不能借新查询修订覆盖旧稿。独立本人控制页的暂停及暂停原号读取继续沿原边界，不额外要求报告读取权，也不新增操作缓存、恢复器或业务号。
 
 官网的同一订阅详情由 [client.ts](client.ts) 沿 `/my/messages/publishing-operations/:recordId` 读取原操作，显示保存／确认／暂停的实际收据版本；与后台共用 `parseReportSubscriptionOriginalReceipt`。每次读取沿当前 client 身份和原页面寿命，不用 operator 查询代替；无收据显示待核，版本或状态不符拒绝本次页面结果，不触发业务写入。订阅确认收据不证明周期报告已经生成或消息已经投递；客户报告来源未接时，报告目录、业务详情及报告内容仍拒绝读取，已持久的本人暂停收据按上文的原恢复边界办理。
 
@@ -135,7 +173,7 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 原通知详情的 [history.tsx](../../../admin/communications/publishing/history.tsx) 按需回查原 `multimodal_notification_versions`，用共享 `CoreList` 倒序分页，显示各次保存、审核、发布及撤回的当时状态、原材料、记录人和更正依据。选择旧记录后仍使用原投递收据组件核对该记录保留的发布版，不恢复旧内容或重发。`NotificationVersionQuery.currentRevision` 固定当前已读修订，发生更正后须先刷新通知；页内所有旧来源继续经当前读取权核对，失败不回传部分历史。总数来自同一通知、租户及当前修订上限的原表计数，不用当前修订数冒充实际记录数。没有新表、迁移、操作结果分支或客户历史接口。
 
-历史读口为 `MULTIMODAL_PUBLISHING_HTTP.notificationVersions`，固定 `GET notifications/:recordId/versions`、`notifications:read`、`startsNewBusiness=false`；处理器 `createPublishingHttpHandlers(...).notificationVersions(principal, params, query)` 调原服务和同事务仓储。[增量控制器](nest.ts)已提供同名方法及 `@Param`／`@Query`，中心须静态登记本子域；未登记时普通历史请求失败，不以空页面补成功。新增后台 `history.tsx` 及其声明/产物也须中心纳入原标准包清单。
+历史读口为 `MULTIMODAL_PUBLISHING_HTTP.notificationVersions`，固定 `GET notifications/:recordId/versions`、`notifications:read`、`startsNewBusiness=false`；处理器 `createPublishingHttpHandlers(...).notificationVersions(principal, params, query)` 调原服务和同事务仓储。[增量控制器](nest.ts)的同名方法及 `@Param`／`@Query`已由[根子域注册](../../subdomains/registry.ts)纳入原Nest，后台 `history.tsx` 及其声明/产物在原标准包清单登记。新宿主须沿同一登记装配，未登记时请求失败；源码登记不代表实际历史HTTP或页面已验。
 
 `ReportJobs.confirmIn/pauseIn/authorizeRunIn` 连接现有 `platform-server/src/modules/automation/scheduler.ts` → 原 AsyncJob/worker，不创建定时器。worker 重建订阅者当前身份，以固定原 operationId、jobId、ruleId、订阅修订和 scheduledFor 调 `runReportSubscription`；它不在 HTTP 中发布。每次重新核本人和企业范围、当前订阅及原作业，历史重复周期从原 communications_result 查原操作，不重做。
 
@@ -143,11 +181,13 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 `ReportingSources.audiences` 明确原来源实际支持的端，缺省仅 `operator`。客户目录、列表、订阅保存／确认及报告内容和相关原结果读取在原方法调用前核此声明，当前后台专用来源不能以空目录冒充客户没有报告。本人原暂停收据只核原停止结果，不读取报告来源，边界见上文。MM13 接出真实客户范围和字段投影后，须在同一来源显式包含 `client`；每次本人／企业／报告授权及原对象投影校验仍照常执行，声明不能替代授权或用恒真来源补接点。
 
+客户周期执行还需要[原报告宿主](../../report-jobs-host.ts)提供真实的同Native客户上下文。现有 `createReportCoreContext.accessForUser` 的受众参数及当前主体核验都固定为 `operator`，不能仅扩展MM13的 `audiences` 就宣称客户作业接通。根须从原客户身份／Core范围重建当前 `client` 主体，并与MM13本人报告投影、原委托及原作业共享同一事务；本域不把客户替换为员工或构造身份方法。
+
 ## 直接消费者与验证入口
 
 [module-http.ts](module-http.ts)导出 `MULTIMODAL_PUBLISHING_READ_HTTP` 和 `createPublishingReadHttpHandlers`，只选择 [http.ts](http.ts) 已有的9项普通GET与4项客户GET别名。普通描述保留原对象及schema身份；客户描述沿原对象显式补 `audience: "client"`，保留 `targetAudience: "client"`。所有解析和业务调用继续复用原绑定器。
 
-[nest.ts](nest.ts)导出 `PublishingReadController`，使用原 `cores/multimodal` 前缀、两个 [HTTP注入token](../../subdomains/http-runtime.ts) `MULTIMODAL_HTTP_SERVICE`／`MULTIMODAL_HTTP_PRINCIPAL` 和 `invokeMultimodalHttp`，逐项调用同一根 `MultimodalService.publishing`。十三个方法均为GET并带 `Cache-Control: no-store`；没有复制旧控制器、创建发布服务、会话、权限或事务。以下普通方法及所列参数已在该增量控制器声明，实际HTTP仍须宿主静态登记。
+[nest.ts](nest.ts)导出 `PublishingReadController`，使用原 `cores/multimodal` 前缀、两个 [HTTP注入token](../../subdomains/http-runtime.ts) `MULTIMODAL_HTTP_SERVICE`／`MULTIMODAL_HTTP_PRINCIPAL` 和 `invokeMultimodalHttp`，逐项调用同一根 `MultimodalService.publishing`。十三个方法均为GET并带 `Cache-Control: no-store`；没有复制旧控制器、创建发布服务、会话、权限或事务。以下普通方法及所列参数已在该增量控制器声明；[原Nest](../../nest.ts)从同一根子域注册聚合其控制器，实际HTTP仍须原宿主核收。
 
 | 方法／描述键 | GET路径 | 增量控制器参数 |
 | --- | --- | --- |
@@ -178,10 +218,20 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 官网宿主已合并固定 `/my/messages/` 允许表、`createMessagesPublishingAccess` 及正式 `./client-publishing` 出口，继续使用同一个会话和操作存储。后台 `publishingPages` 与原消息详情展示相同服务投影；撤回、失效或撤权不继续释放历史正文。
 
-周期报告的 [原作业参加者](../report-jobs/README.md) 已用 caller Native 复用 `AutomationRulesApplication.save/publish/disable`，不再以“只能另开根事务”描述该接点。仍需中心装配同 Native 的当前 Core 准入、原审计／handoff 和静态作业注册；`withAutomationDelegate` 仍只接受持有 `system:integration:manage` 的 operator，普通用户持久委托及月首日历尚缺正式公共合同。MM13 的[当前报告来源](../../reporting/subscriptions.ts)只支持 operator 企业报告，客户报告仍缺正式范围投影，不能替换身份。缺参加者时确认／生成继续拒绝；不能给普通订阅者管理权限、另写公共规则表或声称周期任务已运行。T30的公共Task/Step批准装配与真实C05核收另随Agent入口接线。
+周期报告的 [原作业参加者](../report-jobs/README.md) 用 caller Native 复用 `AutomationRulesApplication.save/publish/disable`。[根宿主](../../platform-host.ts)在选择原通信自动化装配时，以同一静态动作目录创建 `createCoreAutomationDelegation`，再将原规则访问、报告来源、jobs／participant交给同一通信自动化贡献；[报告上下文](../../report-jobs-host.ts)持原Core租户锁、原审计／handoff和末次复权，不另开业务事务。普通报告用户只消费已登记报告动作的消息／报表权限、当前本人确认与原委托；未选Core范围的默认 `withAutomationDelegate` 仍要求 `system:integration:manage`，不能给订阅者补管理权限或用同形对象假造委托。
+
+月计划复用[原公共日历合同](../../../../core-contracts/src/automation.ts)的 `monthDays` 和[原报告计划](../report-jobs/plan.ts)的 `monthDays:[1]`，不在页面或本域增加调度器。正式宿主仍须选择同版动作／参加者并运行原scheduler／AsyncJob；源码装配不证明真实身份、SQL提交／回滚、周期执行或站内投递已验。MM13 的[当前报告来源](../../reporting/subscriptions.ts)只支持 operator 企业报告，客户报告仍缺正式范围投影，不能替换身份。缺参加者时确认／生成继续拒绝；T30的公共Task/Step批准装配与真实C05核收另随Agent入口接线。
+
+后台[订阅编辑](../../../admin/communications/publishing/reports.tsx)只采用本页原对象的operator预览；占位、刷新、错误或未清的原提交结果不更换编辑基准，保存也核同一对象及当前读取。未保存输入和原修订继续保留，版本冲突仍由原服务判定，不拿新查询修订自动覆盖旧草稿。
 
 `communications/publishing/approval`、内部 `approved-call`、`notice-recipients` 的源码／声明／产物，以及后台 `controls.tsx`、`deliveries.tsx`、`history.tsx`、`plan.tsx`、`receipt.tsx` 已进入[原标准包资产清单](../../manifest.ts)，分别属于原批准、身份及页面的直接依赖。批准工厂从本目录 `index.ts` 导出，Core根出口和 `package.json` 尚未登记其服务器出口；中心在同包内部装配，外部宿主消费前仍须明确服务器出口，不能深层导入源码。内部登记能力不作为包出口发布。`createPublishingC05ApprovedCall` 仍需原宿主供给当前 `resolve` 和真实C05实例，不能以本域类型兼容或收据证明替代Task/Step的完整装配。
 
 必要离线类型入口为 `scripts/check-selected-prisma-types.cjs --deps <只读依赖目录> --mode platform --config packages/multimodal-core/admin/tsconfig.json`，显式包含公共 `vite-env.d.ts`、`assets.d.ts`、本目录 index/client 及后台贡献。官网贡献在正式 client-publishing 出口登记后用其原 tsconfig 同组核对。检查器不落盘或连接业务，不证明实际SQL、C05、作业、页面或渠道验收；这些须在原宿主和原验收环境完成。
 
 本增量子域沿同一检查器使用 `--mode platform --config packages/multimodal-core/tsconfig.json`，显式检查 `module-http.ts`、`nest.ts`、`module.ts`；只读依赖和内存声明不重建共享client／dist。该检查只覆盖源码类型，根静态聚合、标准包、真实身份／报告／批准／作业仍按上文由原宿主集成核收。
+
+## 普通审核与订阅读取装配
+
+[普通审核路由](./review-http.ts) 的提交审核和退回动作已由[静态 HTTP 登记](../../subdomains/http.ts)及[子域登记](../../subdomains/registry.ts)纳入原 Guard／OpenAPI／Nest 入口。[控制器](./review-nest.ts)只调用根原有的 `publishing` 实例；申请使用 `notifications:manage`，退回使用 `notifications:publish`，退回不要求新业务准入。保存、提交、退回、通过及人工站内发送继续复用原操作号和不可变版本。
+
+[官网消息来源](../../portal-communications.ts)在原 Native 中调用本域 `newsSubscribers`，复用本人新闻订阅的索引、修订与分类核对；合作消息仍沿原申请人与办理人关系，原消息队列继续逐收件人取得当前身份和业务对象权。候选订阅不授予发送权。周期报告的真实委托、客户字段来源和 C05 持久批准仍须由原宿主提供，缺失时不可用。

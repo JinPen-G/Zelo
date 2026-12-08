@@ -49,6 +49,8 @@ export function NotificationVersionHistory({ notification, disabled = false, onB
         { key: "title", label: "标题", value: title(selected) }, { key: "text", label: "本版材料", value: preview?.text ?? selected.selection.content?.text ?? "尚无原审核正文" },
         { key: "correction", label: "更正说明", value: selected.correction ?? "无" },
         { key: "reviewer", label: "原审核人", value: selected.review?.reviewedBy ?? "尚未审核" },
+        { key: "review-request", label: "原审核申请", value: selected.reviewRequest ? `${selected.reviewRequest.operationId} · 版本 ${selected.reviewRequest.revision}` : "尚无独立申请" },
+        { key: "review-return", label: "退回人及意见", value: selected.reviewReturn ? `${selected.reviewReturn.returnedBy} · ${selected.reviewReturn.reason}` : "无" },
         { key: "withdrawal", label: "撤回依据", value: selected.publication?.reason ?? "无" }
       ]} />
       {selected.publication && <NotificationPublicationOriginalReceipt key={`${selected.id}:${selected.revision}`} notification={selected}

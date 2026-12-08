@@ -53,6 +53,8 @@ export interface PublishingRepository extends PublishingOperationPort {
   /** 原发布版本及唯一操作账查重；同一来源/模板不能因另存草稿再次投给已接收者。 */
   notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<string | undefined>;
   subscription(id: string): Promise<ReportSubscription | undefined>;
+  /** 原版本表的同Native读取；供原号及投递证明核不可变设置，不以当前订阅替代旧版本。 */
+  subscriptionVersion(id: string, revision: number): Promise<ReportSubscription | undefined>;
   subscriptions(userId: string, audience: "operator" | "client"): Promise<ReportSubscription[]>;
   saveReportSubscription(value: ReportSubscription, expectedRevision: number): Promise<void>;
   newsSubscription(userId: string, audience: "operator" | "client"): Promise<NewsSubscription | undefined>;

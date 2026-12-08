@@ -18,11 +18,28 @@ export const NotificationContent = z.object({ title: z.string().trim().min(1).ma
   importance: z.enum(["normal", "important"]), validFrom: timestamp, validUntil: timestamp.nullable(), categoryId: id.optional() }).strict()
   .refine(value => value.validUntil === null || value.validUntil > value.validFrom, "结束时间须晚于开始时间");
 export const NotificationSelection = z.object({ enterpriseId: id.nullable(), source: NotificationSource.nullable(),
-  recipientIds: z.array(key).min(1).max(50), templateId: z.enum(["multimodal.business-update", "multimodal.news", "multimodal.notice", "multimodal.report-ready"]),
+  recipientIds: z.array(key).min(1).max(50), recipients: z.array(NotificationRecipient).min(1).max(50).optional(),
+  templateId: z.enum(["multimodal.business-update", "multimodal.news", "multimodal.notice", "multimodal.report-ready"]),
   channel: NotificationChannel, intent: z.string().trim().min(1).max(2000), content: NotificationContent.nullable() }).strict();
 export type NotificationSelection = z.infer<typeof NotificationSelection>;
+/** 可选身份只缩小已选用户的受众；未指定身份的旧输入仍须有唯一当前候选，不从旧预览猜身份。 */
+export function parseNotificationSelection(input: unknown): NotificationSelection {
+  const value = NotificationSelection.parse(input);
+  if (value.recipients && (new Set(value.recipients.map(row => row.userId)).size !== value.recipients.length
+    || value.recipients.some(row => !value.recipientIds.includes(row.userId))))
+    throw new z.ZodError([{ code: z.ZodIssueCode.custom, path: ["recipients"], message: "每个已选用户只能指定一个收件身份，不能指定其他用户" }]);
+  return value;
+}
 export const SaveNotificationDraft = NotificationSelection.extend({ operationId: id, draftId: id.optional(), expectedRevision: z.number().int().min(0), correction: z.string().trim().min(1).max(1000).nullable() });
+export function parseSaveNotificationDraft(input: unknown) {
+  const value = SaveNotificationDraft.parse(input);
+  const { operationId: _operation, draftId: _draft, expectedRevision: _revision, correction: _correction, ...selection } = value;
+  parseNotificationSelection(selection);
+  return value;
+}
 export const ReviewNotification = z.object({ operationId: id, expectedRevision: revision, previewHash: hash }).strict();
+export const SubmitNotificationReview = ReviewNotification;
+export const ReturnNotificationReview = ReviewNotification.extend({ reason: z.string().trim().min(1).max(1000) });
 export const SendNotification = ReviewNotification.extend({ draftId: id, enterpriseId: id.nullable() });
 export type SendNotification = z.infer<typeof SendNotification>;
 export const WithdrawNotification = z.object({ operationId: id, expectedRevision: revision, reason: z.string().trim().min(1).max(1000), action: z.enum(["withdraw", "delete_draft"]) }).strict();
@@ -40,12 +57,31 @@ export const NotificationReview = z.object({ preview: NotificationPreview, previ
 export type NotificationReview = z.infer<typeof NotificationReview>;
 export const NotificationPublication = z.object({ operationId: id, revision, review: NotificationReview,
   state: z.enum(["published", "withdrawn"]), publishedAt: timestamp, withdrawnAt: timestamp.nullable(), reason: z.string().max(1000).nullable() }).strict();
+export const NotificationReviewRequest = z.object({ operationId: id, revision, previewHash: hash, requestedBy: key, requestedAt: timestamp }).strict();
+export const NotificationReviewReturn = z.object({ operationId: id, revision, reviewRevision: revision, previewHash: hash,
+  returnedBy: key, returnedAt: timestamp, reason: z.string().trim().min(1).max(1000) }).strict();
 export const NotificationDraft = z.object({ id, tenantId: key, enterpriseId: id.nullable(), revision,
-  state: z.enum(["draft", "reviewed", "published", "withdrawn", "deleted"]), selection: NotificationSelection,
+  state: z.enum(["draft", "pending_review", "returned", "reviewed", "published", "withdrawn", "deleted"]), selection: NotificationSelection,
   correction: z.string().max(1000).nullable(), prepared: NotificationReview.omit({ reviewedBy: true, reviewedAt: true }).nullable(),
   review: NotificationReview.nullable(), publication: NotificationPublication.nullable(),
+  reviewRequest: NotificationReviewRequest.optional(), reviewReturn: NotificationReviewReturn.optional(),
   createdBy: key, createdAt: timestamp, updatedBy: key, updatedAt: timestamp }).strict();
 export type NotificationDraft = z.infer<typeof NotificationDraft>;
+/** 申请与退回只引用原版本和原操作；旧稿不补字段，待审核及退回不等于审核通过。 */
+export function assertNotificationReviewLifecycle(value: NotificationDraft): void {
+  const request = value.reviewRequest, returned = value.reviewReturn, prepared = value.prepared;
+  if (request && (!prepared || request.revision > value.revision || prepared.preview.revision !== request.revision
+    || prepared.previewHash !== request.previewHash)
+    || returned && (!request || returned.revision !== returned.reviewRevision + 1 || returned.revision > value.revision
+      || returned.reviewRevision !== request.revision || returned.previewHash !== request.previewHash)
+    || value.state === "draft" && (request !== undefined || returned !== undefined)
+    || value.state === "pending_review" && (!request || returned || request.revision !== value.revision || value.review !== null
+      || request.requestedBy !== value.updatedBy || request.requestedAt !== value.updatedAt)
+    || value.state === "returned" && (!returned || returned.revision !== value.revision || value.review !== null
+      || returned.returnedBy !== value.updatedBy || returned.returnedAt !== value.updatedAt)
+    || returned && ["pending_review", "reviewed", "published"].includes(value.state))
+    throw new Error("通知的审核申请、退回记录与原版本不一致");
+}
 export const NotificationQuery = CommunicationQuery.extend({ enterpriseId: id.optional(), state: NotificationDraft.shape.state.optional() });
 export type NotificationQuery = z.infer<typeof NotificationQuery>;
 /** 原字段schema保留；普通列表和同Native仓储共用更新时间范围校验，反向范围不能冒充空结果。 */
@@ -58,7 +94,8 @@ export function parseNotificationQuery(input: unknown): NotificationQuery {
 export const NotificationPage = z.object({ rows: z.array(NotificationDraft), total: z.number().int().min(0) }).strict();
 /** 发布者原状态投影，供受限来源的撤回办理；不返回标题、正文、来源、受众或更正材料。 */
 export const NotificationControl = NotificationDraft.pick({ id: true, tenantId: true, enterpriseId: true, revision: true, state: true, updatedAt: true }).extend({
-  publication: NotificationPublication.pick({ operationId: true, revision: true, state: true, publishedAt: true, withdrawnAt: true }).nullable()
+  publication: NotificationPublication.pick({ operationId: true, revision: true, state: true, publishedAt: true, withdrawnAt: true }).nullable(),
+  reviewRequest: NotificationReviewRequest.pick({ operationId: true, revision: true, previewHash: true, requestedAt: true }).optional()
 }).strict();
 export type NotificationControl = z.infer<typeof NotificationControl>;
 /** 不接受标题搜索，避免通过受限正文的匹配结果扩大元数据读取。 */
@@ -69,8 +106,10 @@ export type NotificationControlQuery = z.infer<typeof NotificationControlQuery>;
 export const NotificationControlPage = z.object({ rows: z.array(NotificationControl).max(100), total: z.number().int().min(0).max(1000) }).strict();
 export type NotificationControlPage = z.infer<typeof NotificationControlPage>;
 export function parseNotificationControl(input: unknown): NotificationControl {
-  const value = NotificationControl.parse(input), publication = value.publication;
+  const value = NotificationControl.parse(input), publication = value.publication, request = value.reviewRequest;
   if (!publication && ["published", "withdrawn"].includes(value.state) || value.state === "deleted" && publication !== null
+    || request && request.revision > value.revision
+    || value.state === "pending_review" && (!request || request.revision !== value.revision)
     || publication && (publication.revision > value.revision || value.state === "published" && (publication.state !== "published" || publication.revision !== value.revision)
       || value.state === "withdrawn" && (publication.state !== "withdrawn" || publication.revision >= value.revision)
       || (publication.state === "published" ? publication.withdrawnAt !== null : publication.withdrawnAt === null)))
@@ -78,11 +117,14 @@ export function parseNotificationControl(input: unknown): NotificationControl {
   return value;
 }
 export function notificationControlOf(value: NotificationDraft): NotificationControl {
+  assertNotificationReviewLifecycle(value);
   const publication = value.publication;
   return parseNotificationControl({ id: value.id, tenantId: value.tenantId, enterpriseId: value.enterpriseId,
     revision: value.revision, state: value.state, updatedAt: value.updatedAt,
     publication: publication ? { operationId: publication.operationId, revision: publication.revision, state: publication.state,
-      publishedAt: publication.publishedAt, withdrawnAt: publication.withdrawnAt } : null });
+      publishedAt: publication.publishedAt, withdrawnAt: publication.withdrawnAt } : null,
+    ...(value.reviewRequest ? { reviewRequest: { operationId: value.reviewRequest.operationId, revision: value.reviewRequest.revision,
+      previewHash: value.reviewRequest.previewHash, requestedAt: value.reviewRequest.requestedAt } } : {}) });
 }
 export function parseNotificationControlPage(input: unknown): NotificationControlPage {
   const value = NotificationControlPage.parse(input);
@@ -106,18 +148,20 @@ export function parseNotificationVersionPage(notification: NotificationDraft, in
     throw new Error("通知历史与已读对象或版本不一致，请重新读取通知");
   return page;
 }
-export const PreviewView = z.object({ lifecycle: z.enum(["draft", "reviewed"]), preview: NotificationPreview, previewHash: hash, recipients: z.array(NotificationRecipient),
+export const PreviewView = z.object({ lifecycle: z.enum(["draft", "pending_review", "returned", "reviewed"]), preview: NotificationPreview, previewHash: hash, recipients: z.array(NotificationRecipient),
   excludedRecipients: z.array(NotificationExclusion).max(50).default([]),
   topic: MessageTopic, category: key, importance: z.enum(["normal", "important"]), validFrom: timestamp, validUntil: timestamp.nullable() }).strict();
 export type PreviewView = z.infer<typeof PreviewView>;
 /** 普通页面及T23/T30共用已固化材料核对；结构正确的其他通知/版本不能冒充当前审核预览。 */
 export function parseNotificationPreviewView(notification: NotificationDraft, input: unknown): PreviewView {
-  const value = PreviewView.parse(input), snapshot = notification.state === "draft" ? notification.prepared
+  assertNotificationReviewLifecycle(notification);
+  const value = PreviewView.parse(input), snapshot = ["draft", "pending_review", "returned"].includes(notification.state) ? notification.prepared
     : notification.state === "reviewed" ? notification.review : null;
+  const expectedRevision = notification.state === "returned" ? notification.reviewReturn?.reviewRevision : notification.revision;
   if (!snapshot || snapshot.preview.draftId !== notification.id || snapshot.preview.enterpriseId !== notification.enterpriseId
-    || snapshot.preview.revision !== notification.revision)
+    || snapshot.preview.revision !== expectedRevision)
     throw new Error("当前通知没有对应的固化预览，请重新读取原通知");
-  const original = PreviewView.parse({ lifecycle: notification.state === "draft" ? "draft" : "reviewed",
+  const original = PreviewView.parse({ lifecycle: notification.state,
     preview: snapshot.preview, previewHash: snapshot.previewHash, recipients: snapshot.recipients,
     excludedRecipients: snapshot.excludedRecipients, topic: snapshot.source.topic, category: snapshot.source.category,
     importance: snapshot.source.importance, validFrom: snapshot.source.validFrom, validUntil: snapshot.source.validUntil });
@@ -149,7 +193,7 @@ export function parseNoticeRecipientPage(input: unknown, query: NoticeRecipientQ
   const value = NoticeRecipientPage.parse(input);
   if (value.enterpriseId !== (query.enterpriseId ?? null) || value.categoryId !== query.categoryId || value.offset !== query.offset || value.limit !== query.limit
     || value.rows.length > value.limit || value.total < value.rows.length || value.rows.length > 0 && value.total < value.offset + value.rows.length
-    || new Set(value.rows.map(row => row.userId)).size !== value.rows.length)
+    || new Set(value.rows.map(row => JSON.stringify([row.userId, row.audience]))).size !== value.rows.length)
     throw new Error("公告接收候选与当前分类、主体或分页不一致，请重新读取");
   return value;
 }
@@ -224,9 +268,9 @@ export const GeneratedReport = z.object({ source: NotificationSource.extend({ ki
 export type GeneratedReport = z.infer<typeof GeneratedReport>;
 
 export const PublishingReceipt = z.object({ operationId: id, tenantId: key, enterpriseId: id.nullable(), communications: z.object({
-  kind: z.enum(["notification", "report_subscription", "news_subscription"]), id: key, revision, action: z.enum(["notification.saved", "notification.reviewed", "notification.sent", "notification.withdrawn", "notification.deleted", "report.saved", "report.confirmed", "report.paused", "report.generated", "news.saved"]),
+  kind: z.enum(["notification", "report_subscription", "news_subscription"]), id: key, revision, action: z.enum(["notification.saved", "notification.review.submitted", "notification.review.returned", "notification.reviewed", "notification.sent", "notification.withdrawn", "notification.deleted", "report.saved", "report.confirmed", "report.paused", "report.generated", "news.saved"]),
   actorAudience: CommunicationAudience, targets: z.array(z.object({ id, revision }).strict()).max(100),
-  state: z.enum(["draft", "reviewed", "in_app_recorded", "withdrawn", "deleted", "active", "paused"]),
+  state: z.enum(["draft", "pending_review", "returned", "reviewed", "in_app_recorded", "withdrawn", "deleted", "active", "paused"]),
   eventId: key.nullable(), recipients: z.number().int().min(0).max(50), channel: NotificationChannel.nullable(),
   report: GeneratedReport.nullable(), sourceVersion: key.nullable()
 }).strict() }).strict();
@@ -238,6 +282,7 @@ export function parsePublishingReceipt(input: unknown): PublishingReceipt {
   const invalid = (message: string): never => { throw new Error(message); };
   const kind = value.action.startsWith("notification.") ? "notification" : value.action === "news.saved" ? "news_subscription" : "report_subscription";
   const state: string | readonly string[] = {
+    "notification.review.submitted": "pending_review", "notification.review.returned": "returned",
     "notification.saved": "draft", "notification.reviewed": "reviewed", "notification.sent": "in_app_recorded",
     "notification.withdrawn": "withdrawn", "notification.deleted": "deleted", "report.saved": "draft",
     "report.confirmed": "active", "report.paused": "paused", "report.generated": "in_app_recorded", "news.saved": ["active", "paused"]
@@ -287,6 +332,38 @@ export function parseReportDeliveryPage(subscription: ReportSubscription, input:
   return { ...value, rows };
 }
 export const PublishingReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: PublishingReceipt }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);
+/** 保存、审核通过及停止动作只核当时通知版本；当前更正或再发布不能替代原状态。 */
+export function parseNotificationStateReceipt(notification: NotificationDraft, input: unknown): PublishingReceipt {
+  const original = NotificationDraft.parse(notification), receipt = parsePublishingReceipt(input), value = receipt.communications;
+  assertNotificationReviewLifecycle(original);
+  if (!["notification.saved", "notification.reviewed", "notification.withdrawn", "notification.deleted"].includes(value.action)
+    || receipt.tenantId !== original.tenantId || receipt.enterpriseId !== original.enterpriseId || value.kind !== "notification"
+    || value.id !== original.id || value.revision !== original.revision || value.actorAudience !== "operator" || value.state !== original.state)
+    throw new Error("原通知状态收据与不可变对象、版本或动作不一致");
+  const snapshot = value.action === "notification.saved" ? original.prepared : value.action === "notification.reviewed" ? original.review : undefined;
+  if (snapshot && (snapshot.preview.draftId !== original.id || snapshot.preview.enterpriseId !== original.enterpriseId
+    || snapshot.preview.revision !== original.revision)
+    || value.action === "notification.saved" && (!snapshot || value.sourceVersion !== snapshot.preview.sourceVersion)
+    || value.action === "notification.reviewed" && (!original.review || original.review.reviewedBy !== original.updatedBy)
+    || value.action === "notification.withdrawn" && (original.publication?.state !== "withdrawn" || original.publication.withdrawnAt !== original.updatedAt)
+    || value.action === "notification.deleted" && (original.publication !== null || original.review !== null))
+    throw new Error("原通知状态收据缺少对应草稿、审核或停止依据");
+  return receipt;
+}
+/** 原审核申请／退回收据绑定当时不可变版本；当前状态不能替代历史操作事实。 */
+export function parseNotificationReviewReceipt(notification: NotificationDraft, input: unknown): PublishingReceipt {
+  assertNotificationReviewLifecycle(notification);
+  const receipt = parsePublishingReceipt(input), value = receipt.communications;
+  const submitted = value.action === "notification.review.submitted", returned = value.action === "notification.review.returned";
+  const record = submitted ? notification.reviewRequest : returned ? notification.reviewReturn : undefined;
+  if (!record || notification.state !== (submitted ? "pending_review" : "returned") || receipt.operationId !== record.operationId
+    || receipt.tenantId !== notification.tenantId || receipt.enterpriseId !== notification.enterpriseId
+    || value.kind !== "notification" || value.id !== notification.id || value.revision !== notification.revision
+    || value.revision !== record.revision || value.actorAudience !== "operator"
+    || value.sourceVersion !== notification.prepared?.preview.sourceVersion)
+    throw new Error("原审核收据与通知的申请、退回或版本记录不一致");
+  return receipt;
+}
 /** 前后台核对本人已读订阅的最近原操作；不把保存/确认/暂停收据当成报告已生成或消息已投递。 */
 export function parseReportSubscriptionOriginalReceipt(subscription: ReportSubscription, input: unknown): z.infer<typeof PublishingReceiptLookup> {
   return subscriptionOriginalReceipt({ ...subscription, enterpriseId: subscription.criteria.enterpriseId }, input);

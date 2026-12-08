@@ -4,14 +4,14 @@ import { Alert, UnsavedChangesGuard, useCoreForm, useCorePageHost, useCoreReques
 import { parsePublishingReceipt, PublishingReceiptLookup, type PublishingReceipt, type NotificationExclusion } from "../../../src/communications/publishing/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../../transport-resources/operation";
 export { destination, options, permit, useCommunicationNavigation as usePublishingNavigation, at } from "../shared";
-export const publishingStates = { draft: "草稿", reviewed: "已审核", published: "已发布", withdrawn: "已撤回", deleted: "草稿已删除" };
+export const publishingStates = { draft: "草稿", pending_review: "待审核", returned: "审核退回", reviewed: "待发布", published: "已发布", withdrawn: "已撤回", deleted: "草稿已删除" };
 export const reportKinds = { overview: "综合报告", road: "公路报告", rail: "铁路报告", water: "水运报告", air: "航空报告", transfer: "中转报告" };
 export const periods = { daily: "每日", weekly: "每周", monthly: "每月" };
 export const exclusionReasons: Record<NotificationExclusion["reason"], string> = { not_authorized: "当前无接收权限", projection_mismatch: "可见字段与本次正文不同",
   not_subscribed: "未订阅或已退订", channel_disabled: "未启用站内渠道", category_not_subscribed: "未选择该新闻分类" };
 const pageActions: Record<string, readonly PublishingReceipt["communications"]["action"][]> = {
   "notification-create": ["notification.saved"], "notification-edit": ["notification.saved"],
-  "notification-detail": ["notification.reviewed", "notification.sent", "notification.withdrawn", "notification.deleted"],
+  "notification-detail": ["notification.review.submitted", "notification.review.returned", "notification.reviewed", "notification.sent", "notification.withdrawn", "notification.deleted"],
   "report-subscription-create": ["report.saved"], "report-subscription-edit": ["report.saved"],
   "report-subscription-detail": ["report.confirmed", "report.paused"], "report-subscription-control-detail": ["report.paused"],
   "news-category-subscriptions": ["news.saved"]

@@ -8,3 +8,4 @@ export * from "./consumers";
 export * from "./portal";
 export * from "./approval";
 export * from "./notice-recipients";
+export { MULTIMODAL_NOTIFICATION_REVIEW_HTTP, createNotificationReviewHttpHandlers } from "./review-http";
