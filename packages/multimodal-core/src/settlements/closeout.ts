@@ -8,7 +8,7 @@ import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
 import { paymentCloseoutFacts } from "./payment-orders/closeout";
 import { readCloseoutCostsIn } from "./closeout-costs";
-import { assertCostReadIn } from "./cost-reversals/history";
+import { assertCostReadIn, readCostHistoryIn } from "./cost-reversals/history";
 import { readSettlementScopeIn } from "./list-scope/service";
 export class SettlementCloseoutService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -40,6 +40,7 @@ export class SettlementCloseoutService {
       const previous = parsed.replacesId ? await context.store.settlements.cost(enterpriseId, parsed.replacesId) : undefined;
       if (parsed.replacesId && (!previous || previous.id === parsed.sourceId || await context.store.settlements.costReplacement(enterpriseId, previous.id))) settlementConflict("原成本不存在或已被其他核实版本替代");
       if ((source!.replacesSourceId ?? null) !== (previous?.sourceId ?? null)) settlementConflict("原成本来源未确认本次更正关系，不能按当前输入任意替代成本");
+      const previousHistory = previous ? await readCostHistoryIn(context, this.runner, previous.id) : [];
       for (const item of parsed.items) {
         const business = this.runner.sources.business ? await this.runner.sources.business(context.store, context.access, enterpriseId, item.business) : undefined;
         if (!business || business.tenantId !== context.access.tenantId || business.enterpriseId !== enterpriseId || business.business.kind !== item.business.kind || business.business.id !== item.business.id)
@@ -47,7 +48,14 @@ export class SettlementCloseoutService {
       }
       const { operationId: _operationId, ...fields } = parsed;
       const value = CostAllocationSchema.parse({ ...fields, ...this.runner.stamp(context), state: "confirmed", allocations: splitDirectCost(parsed) });
-      await context.store.settlements.appendCost(value); return { kind: "cost", value };
+      await context.store.settlements.appendCost(value);
+      // 更正也影响已移出当前分摊的原业务，须保留完整前版范围做末次复权。
+      for (const original of previousHistory) await assertCostReadIn(context, this.runner, original);
+      await assertCostReadIn(context, this.runner, value);
+      const current = await this.runner.context(context.store, context.access, enterpriseId);
+      await this.runner.authorize(current, "settlements:cost", true);
+      if (!["active", "suspended"].includes(current.enterprise.state)) settlementConflict("企业尚未开通，不能确认实际账务");
+      return { kind: "cost", value };
     });
   }
   private async current(context: SettlementContext, business: BusinessReference) {
