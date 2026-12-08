@@ -8,17 +8,19 @@ import { StationSchema, StationStaySchema, StationTaskSchema, type Station, type
 import { ProjectExecutionReference, ProjectTransferSnapshot } from "../transport-plans/project-execution-contracts";
 import { ReverseExecutionReference, ReverseTransferSnapshot } from "../transport-plans/reverse-execution-contracts";
 import { HandoverExecutionReference } from "./execution-contracts";
+import { HandoverWeighingComparison, OriginWeighingTicket, WeighingReceiptFileId, WeighingTicketInput } from "./weighing/contracts";
 
 const At = z.string().datetime(), title = z.string().trim().min(1).max(160), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 const stamp = { id: Id, tenantId: PlatformId, enterpriseId: Id, orderId: Id, operatorEnterpriseId: Id, revision: TransportRevision,
   createdAt: At, updatedAt: At, createdBy: PlatformId, updatedBy: PlatformId };
 export const HandoverLine = z.object({ positionId: Id, expectedRevision: TransportRevision, quantity: TransportQuantity,
   condition: z.enum(["intact", "damaged", "needs_review"]), measurement: CargoMeasurement,
-  containerMarks: z.array(z.object({ containerId: Id, seal: title.nullable() }).strict()).max(100), evidence: TransportEvidence }).strict();
+  containerMarks: z.array(z.object({ containerId: Id, seal: title.nullable() }).strict()).max(100), evidence: TransportEvidence,
+  originWeighing: OriginWeighingTicket.optional() }).strict();
 export type HandoverLine = z.infer<typeof HandoverLine>;
 export const HandoverAcceptedLine = z.object({ positionId: Id, acceptedQuantity: TransportQuantity,
   difference: z.enum(["none", "measurement", "reasonable_loss", "shortage", "damage", "excess", "needs_review"]),
-  measurement: CargoMeasurement, evidence: TransportEvidence }).strict();
+  measurement: CargoMeasurement, evidence: TransportEvidence, receiptFileId: WeighingReceiptFileId.optional() }).strict();
 export type HandoverAcceptedLine = z.infer<typeof HandoverAcceptedLine>;
 export const ExternalHandoverSignature = z.object({ signedBy: title, signedAt: At, evidence: TransportEvidence }).strict();
 export const HandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "submitted", "confirmed", "rejected", "withdrawn", "correction_requested", "reversed"]),
@@ -29,6 +31,7 @@ export const HandoverSchema = z.object({ ...stamp, state: z.enum(["draft", "subm
   photos: z.array(TransportEvidence).max(30), submittedBy: PlatformId.nullable(), submittedAt: At.nullable(),
   decidedBy: PlatformId.nullable(), decidedAt: At.nullable(), receivedAt: At.nullable(), decisionEvidence: TransportEvidence.nullable(),
   externalSignature: ExternalHandoverSignature.nullable(), accepted: z.array(HandoverAcceptedLine).max(100),
+  weighingComparisons: z.array(HandoverWeighingComparison).max(100).optional(),
   holdIds: z.array(Id).max(100), movementId: Id.nullable(), destinationPositionIds: z.array(Id).max(100),
   reversedMovementId: Id.nullable(), reversalEvidence: TransportEvidence.nullable(), reversalRequestedBy: PlatformId.nullable(), reversalRequestedAt: At.nullable(),
   reversalDecision: z.enum(["requested", "reversed", "rejected", "withdrawn"]).nullable(),
@@ -37,7 +40,8 @@ export type Handover = z.infer<typeof HandoverSchema>;
 export const SaveHandover = z.object({ operationId: Id, id: Id.optional(), expectedRevision: expected, waybillId: Id,
   expectedWaybillRevision: TransportRevision, receiverEnterpriseId: Id, receiverCommissionId: Id.nullable(), stationStayId: Id,
   receiverExecution: HandoverExecutionReference.optional(),
-  lines: z.array(HandoverLine).min(1).max(100), occurredAt: At, evidence: TransportEvidence, photos: z.array(TransportEvidence).max(30) }).strict();
+  lines: z.array(HandoverLine.omit({ originWeighing: true }).extend({ originWeighing: WeighingTicketInput.optional() }).strict()).min(1).max(100),
+  occurredAt: At, evidence: TransportEvidence, photos: z.array(TransportEvidence).max(30) }).strict();
 export const HandoverAction = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const ConfirmHandover = HandoverAction.extend({ lines: z.array(HandoverAcceptedLine).min(1).max(100),
   receivedAt: At, externalSignature: ExternalHandoverSignature.nullable() }).strict();

@@ -68,6 +68,8 @@ import type { StoredWaybillReceipt, WaybillsRepository } from "./waybills/ports"
 import { MultimodalWaybillsService } from "./waybills/service";
 import type { TransportEventDraftRepository, StoredTransportEventDraftReceipt } from "./waybills/event-drafts/ports";
 import { createTransportEventDraftServices, type TransportEventDraftModuleServices,
+  createHandoverWeighingServices, type HandoverWeighingModuleServices,
+  createProjectQualityServices, type ProjectQualityModuleServices,
   createRailwayRequestsServices, type RailwayRequestsModuleServices } from "./subdomains/services";
 import { isRailwayRequestAction } from "./waybills/rail-requests/facts";
 import { assertRailwayReceiptIn } from "./waybills/rail-requests/receipts";
@@ -367,6 +369,8 @@ export class MultimodalService {
   readonly orders: MultimodalOrdersService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly waybills: MultimodalWaybillsService;
+  readonly handoverWeighing: HandoverWeighingModuleServices["handoverWeighing"];
+  readonly projectQualitySources: ProjectQualityModuleServices["projectQualitySources"];
   readonly railwayRequests: RailwayRequestsModuleServices["railwayRequests"];
   readonly transportEventDrafts: TransportEventDraftModuleServices["transportEventDrafts"];
   readonly transportEventSubmissions: TransportEventDraftModuleServices["transportEventSubmissions"];
@@ -534,6 +538,8 @@ export class MultimodalService {
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         CommunicationEvent.parse({ ...event, requesterUserId: null })) }
     }, clock);
+    this.handoverWeighing = createHandoverWeighingServices({ handovers: this.handovers }).handoverWeighing;
+    this.projectQualitySources = createProjectQualityServices({ handovers: this.handovers }).projectQualitySources;
     this.containers = new MultimodalContainersService(execution, { orders: this.orders,
       events: { appendIn: async (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess },
         await containerCommunicationEvent(context.store as MultimodalRepository, event)) } }, clock);

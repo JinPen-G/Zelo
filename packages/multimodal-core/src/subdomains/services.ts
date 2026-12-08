@@ -42,3 +42,6 @@ export type MultimodalSubdomainServices = CarrierLogisticsModuleServices & Refun
 export function createMultimodalSubdomainServices(context: MultimodalSubdomainContext): MultimodalSubdomainServices {
   return Object.assign({}, ...MULTIMODAL_SUBDOMAIN_SERVICE_FACTORIES.map(create => create(context)));
 }
+
+export { createHandoverWeighingServices, type HandoverWeighingModuleServices } from "../handovers/weighing/services";
+export { createProjectQualityServices, type ProjectQualityModuleServices } from "../handovers/project-quality/services";

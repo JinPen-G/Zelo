@@ -10,6 +10,7 @@ import type { HandoversContext } from "./ports";
 import type { HandoversWorkflow } from "./context";
 import { ProjectTransferHandoverSchema } from "../transport-plans/project-handover-contracts";
 import { ReverseHandoverCargoTransactions } from "./reverse-ledger";
+import { inspectProjectCargoIn } from "./project-quality/ledger";
 
 export class HandoverCargoTransactions {
   private readonly reverse: ReverseHandoverCargoTransactions;
@@ -131,6 +132,7 @@ export class HandoverCargoTransactions {
     changes.push({ kind: "movement", value: reverse }); await this.save(context, order, changes); return reverse.id;
   }
   async inspectIn(context: HandoversContext, order: Order, quality: Quality, passed: boolean) {
+    if (order.projectScope) return inspectProjectCargoIn(this.workflow, context, order, quality, passed);
     await context.store.transportPlans.lockPositions([quality.positionId]); const facts = await this.facts(context, order), position = facts.positions.find(value => value.id === quality.positionId);
     expectPlanRevision(position, quality.positionRevision);
     if (!position || position.location.kind !== "node") planConflict("检验对象须为当前节点实存数量");

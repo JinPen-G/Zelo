@@ -6,6 +6,8 @@ import type { HandoverRecord } from "../../src/handovers/contracts";
 import { MULTIMODAL_HANDOVERS_HTTP as handovers } from "../../src/handovers/http";
 import { MULTIMODAL_STATIONS_HTTP as stations } from "../../src/handovers/station-http";
 import { CargoFields, dateField, noteField, quantityField, textField } from "./fields";
+import { ArrivalWeighingFileFields, type useWeighingAttachmentActivity } from "./weighing/fields";
+import { HandoverWeighingPreviewField } from "./weighing/preview";
 export type HandoverCommand = { id: string; label: string; route: { path: string; permission: string; body: z.ZodTypeAny }; signature?: boolean; receiptTime?: boolean; occurrence?: boolean; progress?: boolean; dangerous?: boolean };
 export function availableCommands(record: HandoverRecord, enterpriseId: string, userId: string | undefined, can: (permission: string) => boolean): HandoverCommand[] {
   const commands: HandoverCommand[] = [], own = record.value.operatorEnterpriseId === enterpriseId;
@@ -55,9 +57,13 @@ export function commandPayload(command: HandoverCommand, record: HandoverRecord,
     ...(command.receiptTime ? { receivedAt: values.receivedAt, lines: values.lines } : {}), ...(command.occurrence ? { occurredAt: values.occurredAt } : {}),
     ...(command.progress ? { completed: values.completed ?? [] } : {}) }) as Record<string, unknown>;
 }
-export function CommandFields({ command, record, disabled }: { command?: HandoverCommand; record: HandoverRecord; disabled: boolean }) {
+export function CommandFields({ command, record, enterpriseId, disabled, attachmentBusy, onDirty, activity }: { command?: HandoverCommand; record: HandoverRecord; enterpriseId: string;
+  disabled: boolean; attachmentBusy: boolean; onDirty(): void; activity: ReturnType<typeof useWeighingAttachmentActivity>["change"] }) {
   if (!command) return null;
-  return <>{command.receiptTime && <>{dateField(["receivedAt"], "实际接收时间", disabled)}<CargoFields accepted measured disabled={disabled} /><Alert type="info" title="确认前先核卸货实绩" description="每份实收须已有对应卸货完成记录；短少与破损分别保留原差异和隔离。" /></>}
+  return <>{command.receiptTime && <>{dateField(["receivedAt"], "实际接收时间", disabled || attachmentBusy)}<CargoFields accepted measured disabled={disabled || attachmentBusy}
+    extra={index => record.kind === "handover" && <ArrivalWeighingFileFields index={index} handover={record.value} enterpriseId={enterpriseId} disabled={disabled} onDirty={onDirty} activity={activity} />} />
+    {record.kind === "handover" && <HandoverWeighingPreviewField handover={record.value} enterpriseId={enterpriseId} disabled={disabled || attachmentBusy} />}
+    <Alert type="info" title="确认前先核卸货实绩" description="每份实收须已有对应卸货完成记录；短少与破损分别保留原差异和隔离。" /></>}
     {command.signature && <FormSection title="未入驻方本次真实签署">{textField(["externalSignature", "signedBy"], "实际签署人", 160, disabled)}{dateField(["externalSignature", "signedAt"], "真实签署时间", disabled)}{noteField(["externalSignature", "evidence"], "外部原签署凭证", disabled)}</FormSection>}
     {command.occurrence && dateField(["occurredAt"], "实际发生时间", disabled)}
     {command.progress && record.kind === "task" && <FormSection title="本次新增实际处理量" description="填写本次实际完成量，不能把历史累计量再次填入。全部实绩此前已记录时，可不新增行直接登记完成。"><Form.List name="completed">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`实绩 ${item.name + 1}`}><Form.Item name={[item.name, "positionId"]} label="原指派货物" rules={[{ required: true }]}><Select disabled={disabled} options={record.value.lines.map(line => ({ value: line.positionId, label: `${line.positionId} · 指派 ${line.quantity} · 已记录 ${record.value.completed.find(v => v.positionId === line.positionId)?.quantity ?? "无"}` }))} /></Form.Item>{quantityField([item.name, "quantity"], "本次新增处理量", disabled)}<Button disabled={disabled} onClick={() => remove(item.name)}>移除本项</Button></FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({})}>添加本次实绩</Button></>}</Form.List></FormSection>}

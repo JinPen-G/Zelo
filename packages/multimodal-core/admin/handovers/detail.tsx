@@ -9,12 +9,15 @@ import { availableCommands, commandPayload, CommandFields } from "./actions";
 import { blankMeasurement } from "./fields";
 import { HandoverFacts } from "./facts";
 import { destination, HandoverFeedback, permit, recordPath, recordTitle, states, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { useWeighingAttachmentActivity } from "./weighing/fields";
+import { projectQualityAction } from "./project-quality";
 type Values = Record<string, unknown>;
 export function HandoverDetailPage() {
   const { params } = useHandoverNavigation(), { queryKey } = useCoreRequest();
   return <Detail key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} id={Id.parse(params.recordId)} kind={HandoverRecordKind.parse(params.kind)} />;
 }
 function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; kind: HandoverRecordKind }) {
+  const attachments = useWeighingAttachmentActivity();
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useHandoverNavigation(), session = useCoreSession(), [form] = Form.useForm<Values>(), [action, setAction] = useState<string>(), [actionRevision, setActionRevision] = useState<number>();
   const operation = useHandoverOperation(enterpriseId, kind, id), query = useQuery({ queryKey: [...queryKey, "handover-detail", enterpriseId, kind, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const value = HandoverRecordSchema.parse(await request(recordPath(enterpriseId, kind, id), { signal })); if (value.kind !== kind || value.value.id !== id) throw new Error("当前资料与原页面不符"); return value;
@@ -22,21 +25,21 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   const record = query.error || query.isFetching ? undefined : query.data, commands = record ? availableCommands(record, enterpriseId, session.data?.subjectId, can) : [], command = commands.find(value => value.id === action);
   const changedRevision = Boolean(action && record && actionRevision !== record.value.revision);
   const disabled = !record || query.isFetching || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || changedRevision;
-  const editor = useCoreForm({ form, permissions: permit(command?.route.permission ?? "handovers:read"), disabled: disabled || !command, onSave: async (values: Values) => {
-    if (!record || !command || disabled) throw new Error("当前原状态不可办理");
+  const editor = useCoreForm({ form, permissions: permit(command?.route.permission ?? "handovers:read"), disabled: disabled || attachments.busy || !command, onSave: async (values: Values) => {
+    if (!record || !command || disabled || attachments.busy) throw new Error("当前原状态不可办理");
     return operation.execute(`/${command.route.path.replace(":enterpriseId", enterpriseId).replace(":id", id)}`, commandPayload(command, record, values));
   } });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "交接与场站", slot: "navigation", to: destination("handovers-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
-    actions.push({ id: "refresh", kind: "command", label: "刷新当前资料", disabled: editor.dirty || editor.busy || operation.busy, execute: async () => { await query.refetch({ throwOnError: true }); form.resetFields(); setAction(undefined); editor.markClean(); } });
+    actions.push({ id: "refresh", kind: "command", label: "刷新当前资料", disabled: editor.dirty || attachments.dirty || attachments.busy || editor.busy || operation.busy, execute: async () => { await query.refetch({ throwOnError: true }); form.resetFields(); setAction(undefined); editor.markClean(); } });
     if (record && record.value.operatorEnterpriseId === enterpriseId && (record.value.state === "draft" || record.kind === "station" && record.value.state === "suspended")) actions.push({ id: "edit", kind: "navigate", label: "修改草稿", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: id }), disabled });
-    if (command) actions.push({ id: "apply", kind: "command", label: command.label, emphasis: "primary", permissions: permit(command.route.permission), disabled, pending: editor.busy,
+    if (command) actions.push({ id: "apply", kind: "command", label: command.label, emphasis: "primary", permissions: permit(command.route.permission), disabled: disabled || attachments.busy, pending: editor.busy,
       confirmation: `确认${command.label}？请核对实际数量、时间、原版本和凭证。`, confirmTone: command.dangerous ? "danger" : undefined,
       execute: async () => editor.submit(await form.validateFields()) });
-    if (action) actions.push({ id: "clear-command", kind: "command", label: "清除本次输入", disabled: !record || operation.busy || editor.busy || !operation.ready,
-      confirmation: editor.dirty ? "清除尚未提交的本次办理输入？已记录的原业务不受影响。" : undefined,
+    if (action) actions.push({ id: "clear-command", kind: "command", label: "清除本次输入", disabled: !record || operation.busy || attachments.busy || editor.busy || !operation.ready,
+      confirmation: editor.dirty || attachments.dirty ? "清除尚未提交的本次办理输入？已记录的原业务不受影响。" : undefined,
       execute: async () => { form.resetFields(); setAction(undefined); editor.markClean(); } });
   }
   if (!disabled && record?.kind === "station" && record.value.state === "active" && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "stay", kind: "navigate", label: "准备存储预留", permissions: permit("handovers:manage"), to: destination("handovers-prepare", { enterpriseId, kind: "stay", sourceId: id }) });
@@ -51,19 +54,24 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   if (transfer && (record!.value.enterpriseId === enterpriseId || transfer.receiverEnterpriseId === enterpriseId && transfer.receiver.basis.kind === "direct_contract"))
     actions.push({ id: "project", kind: "navigate", label: "本方项目计划", permissions: permit("plans:read"), disabled: editor.busy || operation.busy,
       to: destination("transport-project-plans", { enterpriseId, projectId: transfer.receiver.projectId }) });
+  if (record?.kind === "handover" && record.value.state === "confirmed" && record.value.receiverEnterpriseId === enterpriseId && record.value.destinationPositionIds.length) {
+    const orderId = record.value.projectTransfer?.receiver.orderId ?? (record.value.reverseTransfer?.source.projectId ? record.value.reverseTransfer.receiver.orderId : undefined);
+    if (orderId) actions.push({ ...projectQualityAction(enterpriseId, orderId), disabled: disabled || editor.busy });
+  }
   if (!disabled && record?.kind === "quality" && record.value.state === "recorded" && record.value.evaluation?.outcome !== "passed" && record.value.holdId && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "recheck", kind: "navigate", label: "准备原货物复检", permissions: permit("handovers:inspect"), to: destination("handovers-prepare", { enterpriseId, kind: "quality", sourceId: id }) });
   // 写命令只经页头公共确认执行；表单回车不旁路确认直接写入。
-  return <Form form={form} layout="vertical" disabled={disabled || editor.busy} onValuesChange={editor.formProps.onValuesChange}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+  return <Form form={form} layout="vertical" disabled={disabled || editor.busy} onValuesChange={editor.formProps.onValuesChange}><UnsavedChangesGuard dirty={editor.dirty || attachments.dirty || operation.unknown} busy={editor.busy || attachments.busy || operation.busy} />
     <RecordDetailLayout title={record ? recordTitle(record) : "交接与场站资料"} status={record ? states[record.value.state] : undefined} onBack={() => navigate("handovers-enterprise", { enterpriseId })}
       header={<CorePage<Values> title={record ? recordTitle(record) : "交接与场站资料"} actions={actions}>{null}</CorePage>}>
       <HandoverFeedback operation={operation} error={editor.error} />
       {changedRevision && <Alert type="warning" title="原办理版本已变化" description="本次输入未提交。请清除本次输入并核对当前资料后重新选择动作。" />}
       <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
-        {!operation.receipt && !operation.unknown && (commands.length ? <ListSection title="本次办理"><Select aria-label="选择办理动作" value={action} disabled={disabled || editor.dirty || editor.busy} options={commands.map(value => ({ value: value.id, label: value.label }))} onChange={next => {
+        {!operation.receipt && !operation.unknown && (commands.length ? <ListSection title="本次办理"><Select aria-label="选择办理动作" value={action} disabled={disabled || editor.dirty || attachments.dirty || attachments.busy || editor.busy} options={commands.map(value => ({ value: value.id, label: value.label }))} onChange={next => {
           setAction(next); setActionRevision(record.value.revision); form.resetFields(); if (next === "confirm" && record.kind === "handover") form.setFieldsValue({ lines: record.value.lines.map(line => ({ positionId: line.positionId, measurement: blankMeasurement() })) }); editor.markClean();
-        }} /><CommandFields command={command} record={record} disabled={disabled || editor.busy} /></ListSection> : <Alert type="info" title="当前资料可读" description="此企业、实际办理人或原状态暂无可执行动作；整单读取不等于可代交出或接收方办理。" />)}
+        }} /><CommandFields command={command} record={record} enterpriseId={enterpriseId} disabled={disabled || editor.busy} attachmentBusy={attachments.busy} activity={attachments.change}
+          onDirty={() => editor.formProps.onValuesChange?.({}, form.getFieldsValue())} /></ListSection> : <Alert type="info" title="当前资料可读" description="此企业、实际办理人或原状态暂无可执行动作；整单读取不等于可代交出或接收方办理。" />)}
         <HandoverFacts record={record} enterpriseId={enterpriseId} />
-        {"projectTransfer" in record.value && record.value.projectTransfer && <Alert type="info" title="项目实收与检验分开办理" description="实收差异和原交接隔离沿当前交接记录；项目检验、复检及返工来源尚未接通，不能借用其他合同货物检验。" />}
+        {"projectTransfer" in record.value && record.value.projectTransfer && <Alert type="info" title="项目实收与检验分开办理" description="项目检验沿本合同实际保管位置、准确入站历史和原检验标准；检验、实收确认与赔偿责任分别办理。返工处置须沿原来源核定。" />}
       </RecordDetailStack>}</QueryState>
     </RecordDetailLayout></Form>;
 }

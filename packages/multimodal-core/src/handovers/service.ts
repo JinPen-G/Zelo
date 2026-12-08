@@ -16,6 +16,7 @@ import { assertProjectFlowsPreserved } from "../transport-plans/project-continua
 import type { ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
 import { reverseCommissionExecutionReference, reverseExecutionReference } from "../transport-plans/reverse-execution-scope";
 import { compare, decimal, exact } from "../billing/decimal";
+import { HandoverWeighings } from "./weighing/service";
 export class MultimodalHandoversService {
   readonly workflow: HandoversWorkflow;
   readonly cargo: HandoverCargoTransactions;
@@ -23,10 +24,12 @@ export class MultimodalHandoversService {
   readonly quality: HandoverQuality;
   readonly stations: HandoverStations;
   readonly tasks: HandoverStationTasks;
+  readonly weighing: HandoverWeighings;
   constructor(execution: HandoversExecution, dependencies: HandoversDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new HandoversWorkflow(execution, dependencies, clock); this.cargo = new HandoverCargoTransactions(this.workflow);
     this.stations = new HandoverStations(this.workflow); this.tasks = new HandoverStationTasks(this.workflow, this.stations);
-    this.handovers = new HandoversLifecycle(this.workflow, this.cargo, this.stations); this.quality = new HandoverQuality(this.workflow, this.cargo);
+    this.weighing = new HandoverWeighings(this.workflow, this.cargo);
+    this.handovers = new HandoversLifecycle(this.workflow, this.cargo, this.stations, this.weighing); this.quality = new HandoverQuality(this.workflow, this.cargo);
   }
   assertReadIn(...args: Parameters<HandoversWorkflow["assertReadIn"]>) { return this.workflow.assertReadIn(...args); }
   assertLoadIn(context: HandoversContext, waybill: Parameters<typeof assertHandoverDepartureIn>[1], occurredAt: string) { return assertHandoverDepartureIn(context, waybill, occurredAt, this.workflow); }

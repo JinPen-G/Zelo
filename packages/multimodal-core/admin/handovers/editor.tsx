@@ -18,6 +18,7 @@ import { ProjectExecutionFacts } from "./project-facts";
 import { ProjectOutboundChoice, ProjectTaskCargoFields } from "./project-task";
 import { CapacityFields, CargoFields, dateField, noteField, numericField, ObservationFields, QualityStandardSelect, quantityField, ReferenceSelect, SourceRevisionChoice, StaffingFields, StationFields, textField } from "./fields";
 import { cargoUnitOptions, destination, HandoverFeedback, kinds, modeLabels, options, permit, processes, recordPath, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { OriginWeighingFields, useWeighingAttachmentActivity } from "./weighing/fields";
 type Values = Record<string, unknown>;
 const saveRoutes = { handover: MULTIMODAL_HANDOVERS_HTTP.handoversSave, quality: MULTIMODAL_HANDOVERS_HTTP.cargoQualitySave,
   station: MULTIMODAL_STATIONS_HTTP.stationsSave, stay: MULTIMODAL_STATIONS_HTTP.stationStaysSave, task: MULTIMODAL_STATIONS_HTTP.stationTasksSave };
@@ -26,6 +27,7 @@ export function HandoverEditorPage() {
   return <Editor key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} id={params.recordId && params.recordId !== "new" ? Id.parse(params.recordId) : "new"} kind={HandoverRecordKind.parse(params.kind)} />;
 }
 function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; kind: HandoverRecordKind }) {
+  const attachments = useWeighingAttachmentActivity();
   const { request, queryKey } = useCoreRequest(), { can, params } = useHandoverNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false), [basisRevision, setBasisRevision] = useState<number>(), isNew = id === "new";
   const contract = saveRoutes[kind], permission = kind === "quality" ? "handovers:inspect" : "handovers:manage", operation = useHandoverOperation(enterpriseId, kind, isNew ? undefined : id);
   const record = useQuery({ queryKey: [...queryKey, "handover-editor", enterpriseId, kind, id], enabled: !isNew, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -70,8 +72,8 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   const unavailable = !can(permission) || !isNew && (!previous || record.isFetching || !editing || previous.value.operatorEnterpriseId !== enterpriseId)
     || Boolean(params.sourceId) && (origin.isFetching || !origin.data || Boolean(origin.error))
     || changedRevision || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
-  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable, onSave: async (values: Values) => {
-    if (unavailable) throw new Error("当前资料不可保存");
+  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || attachments.busy, onSave: async (values: Values) => {
+    if (unavailable || attachments.busy) throw new Error("当前资料不可保存");
     const current = { ...form.getFieldsValue(true), ...values };
     const fields = Object.fromEntries(Object.keys(contract.body.shape).filter(key => key in current).map(key => [key, current[key]]));
     for (const key of ["receiverCommissionId", "previousQualityId", "sourceHoldId", "outboundWaybillId", "qualityId"]) {
@@ -87,7 +89,10 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
         if (previous?.kind === "handover" && target.id !== previous.value.stationStayId) throw new Error("原交接草稿不能更换存储关系");
         Object.assign(fields, await verifyProjectSending(request, enterpriseId, waybill.data, current.stationStayId, destinationOffset));
       } else delete fields.receiverExecution;
-      if (Array.isArray(fields.lines)) fields.lines = fields.lines.map((line: Values) => ({ ...line, containerMarks: line.containerMarks ?? [] }));
+      if (Array.isArray(fields.lines)) fields.lines = fields.lines.map((line: Values) => {
+        const origin = line.originWeighing as { measurement: unknown; receiptFileId: unknown } | undefined;
+        return { ...line, containerMarks: line.containerMarks ?? [], ...(origin ? { originWeighing: { measurement: origin.measurement, receiptFileId: origin.receiptFileId } } : {}) };
+      });
     }
     if (kind === "stay") {
       if (!station.data || station.isFetching || station.error || station.data.state !== "active") throw new Error("须重新读取本企业已启用的场站");
@@ -135,20 +140,20 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   };
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "交接与场站", slot: "navigation", to: destination("handovers-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
-  else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, disabled, permissions: permit(permission) });
+  else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, disabled: disabled || attachments.busy, permissions: permit(permission) });
   if (!operation.unknown && !operation.receipt && (kind === "handover" && waybillId || kind === "stay" && stationId || kind === "task" && stayId))
-    actions.push({ id: "refresh-sources", kind: "command", label: "重新读取办理来源", disabled: editor.busy || operation.busy,
+    actions.push({ id: "refresh-sources", kind: "command", label: "重新读取办理来源", disabled: editor.busy || operation.busy || attachments.busy,
       execute: async () => {
         if (kind === "handover") { const result = await waybill.refetch({ throwOnError: true }); if (result.data?.projectExecution) await destinations.refetch({ throwOnError: true }); }
         if (kind === "stay") await station.refetch({ throwOnError: true });
         if (kind === "task") await stay.refetch({ throwOnError: true });
       } });
-  if (!isNew && !operation.unknown && !operation.receipt) actions.push({ id: "reload-draft", kind: "command", label: "重新读取草稿", disabled: operation.busy || editor.busy || record.isFetching,
-    confirmation: editor.dirty ? "放弃未保存输入并重新读取当前草稿？" : undefined, execute: async () => {
+  if (!isNew && !operation.unknown && !operation.receipt) actions.push({ id: "reload-draft", kind: "command", label: "重新读取草稿", disabled: operation.busy || editor.busy || attachments.busy || record.isFetching,
+    confirmation: editor.dirty || attachments.dirty ? "放弃未保存输入并重新读取当前草稿？" : undefined, execute: async () => {
       const result = await record.refetch({ throwOnError: true }); if (!result.data) throw new Error("未取得当前草稿"); form.resetFields(); populate(result.data);
     } });
   const sourceError = waybill.error || station.error || stay.error;
-  return <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+  return <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || attachments.dirty || operation.unknown} busy={editor.busy || attachments.busy || operation.busy} />
     <CorePage<Values> title={`${isNew ? "准备" : "修改"}${kinds[kind]}`} summary="草稿保存后再独立提交、启用或排程；实际数量与权限由原服务核验。" actions={actions}>
       <HandoverFeedback operation={operation} error={editor.error} />
       <QueryState loading={!isNew && (record.isPending || record.isFetching)} error={record.error} onRetry={() => record.refetch({ throwOnError: true })}>
@@ -171,9 +176,10 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
         </QueryState> : <>{textField(["receiverEnterpriseId"], "原接收企业", 36, disabled)}{textField(["receiverCommissionId"], "下一段已接受委托（整单企业自行接收可留空）", 36, disabled, false)}
           {textField(["stationStayId"], "接收方已预留存储任务", 36, disabled || !isNew)}</>}{dateField(["occurredAt"], "实际交出时间", disabled)}
         <Alert type="info" title="按原运输关系填写" description="接收方须先预留仓位。交出引用本运单已到达保管位置和准确版本；未入驻方由原业务关系指定代录方，不能自行指定外部签署方式。" />
-      </FormSection><CargoFields measured disabled={disabled} positions={projectSending ? destinations.isFetching || destinations.error ? [] : destinations.data?.positions ?? [] : undefined}
+      </FormSection><CargoFields measured disabled={disabled || attachments.busy} extra={index => <OriginWeighingFields index={index} handoverId={isNew ? undefined : id} enterpriseId={enterpriseId} disabled={disabled}
+        busy={attachments.busy} activity={attachments.change} onDirty={() => editor.formProps.onValuesChange?.({}, form.getFieldsValue())} />} positions={projectSending ? destinations.isFetching || destinations.error ? [] : destinations.data?.positions ?? [] : undefined}
         onPosition={adoptPosition} /><FormSection title="现场照片依据"><Form.List name="photos">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`照片 ${item.name + 1}`}>{noteField([item.name], "原照片或影像凭据", disabled)}<Button disabled={disabled} onClick={() => remove(item.name)}>移除本项</Button></FormSection>)}<Button disabled={disabled || fields.length >= 30} onClick={() => add("")}>添加照片依据</Button></>}</Form.List></FormSection></>}
-      {kind === "quality" && <><Alert type="info" title="项目货物质检尚未接通" description="当前检验仍沿原单合同位置与隔离；项目交接可登记实际差异，不能以旧合同检验替代项目检验。" />
+      {kind === "quality" && <><Alert type="info" title="检验草稿与判定分开" description="沿原实际保管位置、本次真实采样与MM18标准保存；正式登记后才核原隔离。项目来源可从本企业项目检验入口选择。" />
       <FormSection title="原货物与检验标准">{textField(["orderId"], "原运输订单", 36, disabled || !isNew)}{textField(["positionId"], "原节点实存位置", 36, disabled || !isNew)}{numericField(["expectedPositionRevision"], "当前货物位置版本", disabled)}{quantityField(["quantity"], "本次检验量", disabled)}
         <Form.Item name="mode" label="运输方式" rules={[{ required: true }]}><Select options={options(modeLabels)} disabled={disabled} /></Form.Item>
         <Form.Item name="standard" label="原货物检验标准版本" rules={[{ required: true }]}><QualityStandardSelect enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>

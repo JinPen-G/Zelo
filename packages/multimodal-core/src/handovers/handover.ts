@@ -8,9 +8,10 @@ import { handoverDenied, type HandoversWorkflow } from "./context";
 import { HandoverCargoTransactions } from "./ledger";
 import type { HandoversContext } from "./ports";
 import type { HandoverStations } from "./stations";
+import type { HandoverWeighings } from "./weighing/service";
 
 export class HandoversLifecycle {
-  constructor(readonly workflow: HandoversWorkflow, readonly cargo: HandoverCargoTransactions, readonly stations: HandoverStations) {}
+  constructor(readonly workflow: HandoversWorkflow, readonly cargo: HandoverCargoTransactions, readonly stations: HandoverStations, readonly weighing?: HandoverWeighings) {}
   private sender(value: Handover, enterpriseId: string) { if (value.operatorEnterpriseId !== enterpriseId) handoverDenied("只有原交出企业可提交或撤回交接"); }
   private async receiver(context: HandoversContext, value: Handover, enterpriseId: string, signature: Handover["externalSignature"], mode: "confirm" | "reject" | "reverse" = "confirm") {
     if (enterpriseId !== value.receiverEnterpriseId) handoverDenied("只有原接收方或其真实外部代录企业可确认交接");
@@ -58,9 +59,9 @@ export class HandoversLifecycle {
         previous = command.id ? await workflow.get(context, "handover", command.id) : undefined;
       expectPlanRevision(previous, command.expectedRevision);
       if (previous && (previous.state !== "draft" || previous.waybillId !== waybill.id || previous.stationStayId !== command.stationStayId || previous.operatorEnterpriseId !== enterpriseId)) planConflict("只能编辑本企业同运单及存储预留尚未提交的交接草稿");
-      const value = HandoverSchema.parse({ ...workflow.stamp(context, previous), enterpriseId: order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: order.id,
+      let value = HandoverSchema.parse({ ...workflow.stamp(context, previous), enterpriseId: order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: order.id,
         state: "draft", waybillId: waybill.id, waybillRevision: waybill.revision, node: segment.to, stationStayId: command.stationStayId, ...receiver,
-        ...(projectTransfer ? { projectTransfer } : {}), ...(reverseTransfer ? { reverseTransfer } : {}), lines: command.lines,
+         ...(projectTransfer ? { projectTransfer } : {}), ...(reverseTransfer ? { reverseTransfer } : {}), lines: command.lines.map(({ originWeighing: _origin, ...line }) => line),
         occurredAt: command.occurredAt, evidence: command.evidence, photos: command.photos, submittedBy: null, submittedAt: null, decidedBy: null, decidedAt: null,
         receivedAt: null, decisionEvidence: null, externalSignature: null, accepted: [], holdIds: [], movementId: null, destinationPositionIds: [],
         reversedMovementId: null, reversalEvidence: null, reversalRequestedBy: null, reversalRequestedAt: null, reversalDecision: null, reversalSignature: null, resultWaybillRevision: null, externalConnection: "not_connected" });
@@ -75,6 +76,10 @@ export class HandoversLifecycle {
         this.cargo.measure(position, line.quantity, line.measurement, value.occurredAt);
         if (line.containerMarks.length) planConflict("箱封交接须先接入原箱货区间参加者，不能把手填箱号当作实际装箱事实");
       }
+      if (command.lines.some(line => line.originWeighing)) {
+        if (!this.weighing) planConflict("原交接双磅参加者尚未接入");
+        value = HandoverSchema.parse({ ...value, lines: await this.weighing.originsIn(context, value, command.lines) });
+      }
       await context.store.handovers.save({ kind: "handover", value }, command.expectedRevision); return workflow.result(context, enterpriseId, command.operationId, "save_handover", { kind: "handover", value });
     });
   }
@@ -88,6 +93,10 @@ export class HandoversLifecycle {
       if (stay.state !== "reserved" || (await context.store.handovers.records(order.id, "handover")).some(value => value.id !== previous.id && value.stationStayId === stay.id && value.state === "submitted")) planConflict("原存储预留已变化或已用于另一待确认交接");
       await workflow.receiver(context, order.id, previous.node, previous.receiverEnterpriseId, previous.receiverCommissionId, true, previous.reverseTransfer?.receiver ?? previous.projectTransfer?.receiver);
       await this.receiverCargo(context, previous);
+      if (previous.lines.some(line => line.originWeighing)) {
+        if (!this.weighing) planConflict("原交接双磅参加者尚未接入");
+        await this.weighing.assertOriginsIn(context, previous);
+      }
       const holdIds = await this.cargo.submitIn(context, order, previous), value: Handover = { ...previous, ...workflow.stamp(context, previous), state: "submitted", holdIds,
         submittedBy: context.access.userId, submittedAt: workflow.clock().toISOString(), evidence: command.evidence };
       await context.store.handovers.save({ kind: "handover", value }, previous.revision);
@@ -106,12 +115,15 @@ export class HandoversLifecycle {
       if (command.externalSignature && Date.parse(command.externalSignature.signedAt) < Date.parse(command.receivedAt)) planConflict("外部实收签署不得早于实际接收");
       const { order, waybill } = await workflow.waybill(context, previous.waybillId);
       if (waybill.state !== "arrived") planConflict("原运单不在到达待交接状态");
+      if (!this.weighing && (previous.lines.some(line => line.originWeighing) || command.lines.some(line => line.receiptFileId))) planConflict("原交接双磅参加者尚未接入");
+      const weighingComparisons = this.weighing ? await this.weighing.comparisonsIn(context, previous, command.lines, command.receivedAt) : [];
       const transfer = await this.cargo.confirmIn(context, order, previous, command.lines, command.operationId, command.receivedAt, command.evidence);
       const stay = await this.stations.receiveIn(context, previous, command.lines, command.receivedAt, transfer.destinationPositionIds);
       const facts = await workflow.cargoFacts(context, order.id), remaining = facts.positions.some(value => value.location.kind === "waybill" && value.location.waybillId === waybill.id && compare(decimal(value.quantity), exact(0n)) > 0);
       const nextWaybill = { ...waybill, ...workflow.stamp(context, waybill), state: remaining ? "arrived" as const : "completed" as const };
       await context.store.waybills.save({ kind: "waybill", value: nextWaybill }, waybill.revision);
-      const value: Handover = { ...previous, ...workflow.stamp(context, previous), ...transfer, state: "confirmed", accepted: command.lines, receivedAt: command.receivedAt,
+      const value: Handover = { ...previous, ...workflow.stamp(context, previous), ...transfer, state: "confirmed", accepted: command.lines,
+        ...(weighingComparisons.length ? { weighingComparisons } : {}), receivedAt: command.receivedAt,
         decidedBy: context.access.userId, decidedAt: workflow.clock().toISOString(), decisionEvidence: command.evidence, externalSignature: command.externalSignature, resultWaybillRevision: nextWaybill.revision };
       await context.store.handovers.save({ kind: "handover", value }, previous.revision); const receipt = workflow.result(context, enterpriseId, command.operationId, "confirm_handover", { kind: "handover", value }, [{ kind: "stay", value: stay }]);
       await workflow.event(context, receipt, "handover_confirmed", { kind: "handover", value }, command.evidence); return receipt;

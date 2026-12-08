@@ -5,6 +5,7 @@ import type { HandoverRecord } from "../../src/handovers/contracts";
 import type { CargoMeasurement } from "../../src/transport-plans/contracts";
 import { at, conditions, differences, modeLabels, processes, states, unitLabels } from "./shared";
 import { ProjectTransferFacts } from "./project-facts";
+import { RecordedWeighingFacts } from "./weighing/facts";
 export const factItems = (value: Record<string, unknown>) => Object.entries(value).map(([label, value]) => ({ key: label, label, value: value == null ? "未提供" : String(value), wide: true }));
 export const refText = (ref: { id: string; version: number } | null | undefined) => ref ? `${ref.id} · 版本 ${ref.version}` : "未提供";
 function Measurement({ value }: { value: CargoMeasurement }) {
@@ -28,6 +29,7 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
       ]} /></ListSection>
       {record.value.lines.map(line => <ListSection key={line.positionId} title={`交出计量 · ${line.positionId}`}><Measurement value={line.measurement} /><p>{line.evidence}</p>{line.containerMarks.length > 0 && <p>原箱封引用：{line.containerMarks.map(mark => `${mark.containerId} / ${mark.seal ?? "无封志"}`).join("；")}</p>}</ListSection>)}
       {record.value.accepted.map(line => <ListSection key={line.positionId} title={`实收计量 · ${line.positionId}`}><Measurement value={line.measurement} /><p>{line.evidence}</p></ListSection>)}
+      <RecordedWeighingFacts rows={record.value.weighingComparisons ?? []} />
       {record.value.photos.length > 0 && <ListSection title="原照片依据">{record.value.photos.map((value, i) => <p key={i}>{value}</p>)}</ListSection>}
       {record.value.externalSignature && <ListSection title="原外部签署"><RecordFacts items={factItems({ "签署人": record.value.externalSignature.signedBy, "签署时间": at(record.value.externalSignature.signedAt), "凭证": record.value.externalSignature.evidence })} /></ListSection>}
       <ListSection title="更正记录"><RecordFacts items={factItems({ "更正状态": record.value.reversalDecision, "申请人": record.value.reversalRequestedBy, "申请时间": at(record.value.reversalRequestedAt), "更正依据": record.value.reversalEvidence,

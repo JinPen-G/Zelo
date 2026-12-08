@@ -6,6 +6,7 @@ import type { Handover, HandoverPermission, HandoverRecord, HandoverRecordKind, 
 import type { WaybillsWorkflow } from "../waybills/context";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
+import type { HandoverWeighingDocuments } from "./weighing/ports";
 export type HandoversAccess = WaybillsAccess & { handoverPermissions: readonly HandoverPermission[] };
 export type HandoversStore = WaybillsStore & { handovers: HandoversRepository };
 export interface HandoversContext { store: HandoversStore; access: HandoversAccess; principal: CorePrincipal }
@@ -30,6 +31,7 @@ export interface HandoverEvent { tenantId: string; enterpriseId: string; actorEn
   orderId: string | null; operationId: string; type: "handover_submitted" | "handover_confirmed" | "handover_rejected" | "handover_withdrawn" | "handover_correction_requested" | "handover_correction_rejected" | "handover_correction_withdrawn" | "handover_reversed" | "cargo_quality_recorded" | "station_task_scheduled" | "station_task_updated";
   record: HandoversReceipt["records"][number]; evidence: string; occurredAt: string }
 export interface HandoversDependencies {
+  weighingDocuments?: HandoverWeighingDocuments;
   waybills?: Pick<WaybillsWorkflow, "basis">;
   projects?: Pick<MultimodalProjectPlansService, "execution" | "handovers" | "workflow">;
   reverseTransport?: Pick<MultimodalTransportPlansService, "reverseExecution">;
