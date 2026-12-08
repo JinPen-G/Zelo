@@ -12,6 +12,8 @@
 
 从已确认款项详情进入[原核销表单](../../admin/settlements/form.tsx)时，款项编号与该次已读来源绑定，费用继续按原往来方和应收／应付过滤；表内复用[当前资金上限](../../admin/settlements/movement-funding.tsx)，分列已结转预收、受益分配占用和当前未核销资金。办理人可刷新原款项及占额而保留输入；款项版本变化沿原冲突提示重新核对。金额仍手填，保存仅调用原核销服务，由同Native重新核当前可用资金及每笔费用，不在前端相减或自动占额。
 
+已提交的双方账单从[原详情](../../admin/settlements/detail.tsx)进入[关联替代草稿](../../admin/settlements/statement-replacement.ts)，重新读取当前租户、本企业原账单并固定原方向、往来方和替代引用；只带原费用编号，逐行金额和新依据由本次明确填写，不复制旧签名。保存仍是新草稿，正式提交才由原账单服务同事务将旧单标记为已替代；旧单确认和历史记录保留，核销与付款不重复执行。
+
 [入口](index.ts)导出合同、原收据投影、HTTP定义及[应用服务](service.ts)。[仓储](mysql.ts)使用传入的原 MySQL 事务；[正式迁移](../../migrations/013-settlements.sql)已纳入中心迁移链；这里只说明结构，导入模块不执行迁移。
 
 宿主构造 `MultimodalSettlementService(execution, visibleEnterprise, sources, clock)`，在同一 `EnterpriseExecution` 回调供给 `SettlementStore.settlements`、当前 `SettlementAccess` 和原企业成员。写入共用 `multimodal_operations.settlement_result`、原企业快照、操作号冲突判定和同事务审计。不能为财务增加另一操作账或嵌套事务。

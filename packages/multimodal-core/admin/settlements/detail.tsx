@@ -2,13 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
-import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { BusinessReference, ChargeDetailSchema, CloseoutViewSchema, MovementDetailSchema, ReconciliationDraftView, RefundSchema, SettlementExportSchema, StatementSchema } from "../../src/settlements/contracts";
 import { actionDestination, settlementForms, type SettlementFormKind } from "./form-definition";
 import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { statementDisputeAction } from "./statement-disputes";
+import { statementReplacementAction } from "./statement-replacement";
 import { SettlementMovementFundingPanel } from "./movement-funding";
 import { SettlementChargeBasis } from "./charge-basis";
 import { refundFollowupAction } from "./refund-followups";
@@ -22,7 +23,12 @@ const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
 const confirmedMoney = (value: string, state: z.infer<typeof MovementDetailSchema>["movement"]["state"]) =>
   state === "confirmed" ? money(value) : state === "rejected" ? "凭证未通过核实" : "尚待核实";
 export function SettlementDetailPage() {
-  const { params, navigate } = useSettlementNavigation(), { enterpriseId, recordId, kind } = params, { request, queryKey } = useCoreRequest();
+  const { params } = useSettlementNavigation(), { queryKey } = useCoreRequest();
+  return <SettlementDetail key={JSON.stringify([queryKey, params])} />;
+}
+function SettlementDetail() {
+  const { params, navigate, can } = useSettlementNavigation(), { enterpriseId, recordId, kind } = params, { request, queryKey } = useCoreRequest();
+  const session = useCoreSession();
   const query = useQuery<Detail>({ queryKey: [...queryKey, "settlement-detail", enterpriseId, kind, recordId], queryFn: async ({ signal }) => {
     if (!["charges", "movements", "refunds", "statements", "reconciliations"].includes(kind)) throw new Error("账务详情类型无效");
     const result = await request(settlementPath(enterpriseId, `${kind}/${recordId}`), { signal });
@@ -69,7 +75,11 @@ export function SettlementDetailPage() {
     actions.push({ ...statementDisputeAction(enterpriseId, recordId), disabled: blocked, slot: "tools" });
     if (value.data.state === "draft") { action("save-statement"); action("submit-statement"); }
     if (value.data.state === "pending") { action("confirm-statement"); action("dispute-statement"); }
-    if (["pending", "disputed", "confirmed"].includes(value.data.state)) action("save-statement", "new");
+    if (can("settlements:read") && session.isCurrent("multimodal") && value.data.tenantId === session.data?.tenantId
+      && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+      const replacement = statementReplacementAction(enterpriseId, value.data);
+      if (replacement) actions.push({ ...replacement, disabled: blocked });
+    }
   } else if (value?.kind === "reconciliations") {
     action("save-reconciliation");
     action("allocate-money", value.data.draft.movementId);

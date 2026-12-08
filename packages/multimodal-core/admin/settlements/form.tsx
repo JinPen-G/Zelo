@@ -2,13 +2,14 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
 import { BusinessReference, ChargeDetailSchema, CloseoutDetails, CloseoutViewSchema, MoneyMovementFields, MovementDetailSchema, ReconciliationDraftFields, ReconciliationDraftView, RefundFields, RefundSchema, StatementFields, StatementSchema } from "../../src/settlements/contracts";
 import { SettlementReceiptSchema } from "../../src/settlements/receipt-contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { destination, directionLabels, options, permit, SettlementDirectorySelect, settlementPath, useSettlementNavigation } from "./shared";
 import { settlementForms, type SettlementFormKind } from "./form-definition";
+import { statementReplacementSource } from "./statement-replacement";
 import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachments";
 import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
@@ -33,10 +34,13 @@ export function SettlementFormPage() {
   return <SettlementForm key={JSON.stringify([queryKey, params])} />;
 }
 function SettlementForm() {
-  const { params, can } = useSettlementNavigation(), { enterpriseId, recordId } = params, kind = params.action as SettlementFormKind;
+  const { params, can } = useSettlementNavigation(), { enterpriseId } = params, fromStatement = params.action === "replace-statement",
+    recordId = fromStatement ? "new" : params.recordId, kind = (fromStatement ? "save-statement" : params.action) as SettlementFormKind;
   const definition = settlementForms[kind], { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const queryClient = useQueryClient();
-  const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values } | undefined }>();
+  const session = useCoreSession(), tenantId = session.data?.tenantId;
+  const replacementReadable = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
+  const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values; sourceStatementRevision?: number } | undefined }>();
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false }), [attachmentScope, setAttachmentScope] = useState<string>();
   const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">("trade");
   const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
@@ -69,10 +73,15 @@ function SettlementForm() {
     if (kind === "create-closeout" && closeoutValue && reviewedCloseout?.scope !== currentAttachmentScope)
       setReviewedCloseout({ scope: currentAttachmentScope, fingerprint: closeoutValue.sourceFingerprint });
   }, [kind, closeoutValue, currentAttachmentScope, reviewedCloseout]);
-  const loadsRecord = recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
-  const query = useQuery<{ revision: number; values?: Values; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId], enabled: loadsRecord, meta: { liveRefresh: false },
+  const loadsRecord = fromStatement || recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
+  const query = useQuery<{ revision: number; values?: Values; sourceStatementRevision?: number; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null], enabled: loadsRecord && (!fromStatement || replacementReadable), meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
-      const result = await request(settlementPath(enterpriseId, `${definition.tab}/${recordId}`), { signal });
+      if (fromStatement && (!tenantId || !replacementReadable || !session.isCurrent("multimodal"))) throw new Error("请先取得当前原账单的读取权限");
+      const result = await request(settlementPath(enterpriseId, `${definition.tab}/${fromStatement ? params.recordId : recordId}`), { signal });
+      if (fromStatement) {
+        const prepared = statementReplacementSource(result, { tenantId: tenantId!, enterpriseId, statementId: params.recordId });
+        return { revision: 0, values: prepared.fields, sourceStatementRevision: prepared.source.revision, sourceStatement: prepared.source };
+      }
       const original = <T extends { id: string; enterpriseId: string }>(value: T): T => {
         if (value.enterpriseId !== enterpriseId || value.id !== recordId) throw new Error("财务资料与原企业记录不一致"); return value;
       };
@@ -89,8 +98,10 @@ function SettlementForm() {
         values: { ...ReconciliationDraftFields.strip().parse(value), replacesId: value.id } }; }
       const value = original(StatementSchema.parse(result)); return { revision: value.revision, values: kind === "save-statement" ? StatementFields.strip().parse(value) : undefined };
     } });
-  const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error));
-  const changed = Boolean(baseline?.value && query.data && baseline.value.revision !== query.data.revision);
+  const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error))
+    || fromStatement && (!replacementReadable || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle" || query.data?.sourceStatement?.tenantId !== tenantId);
+  const changed = Boolean(baseline?.value && query.data && (baseline.value.revision !== query.data.revision
+    || fromStatement && baseline.value.sourceStatementRevision !== query.data.sourceStatementRevision));
   const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || !feeSourceReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
     onSave: async values => {
       if (!baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
@@ -112,6 +123,10 @@ function SettlementForm() {
       if (kind === "allocate-cost") fields.replacesId ||= null;
       if (kind === "save-refund") fields.allocations ??= [];
       if (kind === "save-statement") fields.replacesId ||= null;
+      if (fromStatement && (!session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:reconcile")
+        || !query.data?.sourceStatement || query.data.sourceStatement.tenantId !== tenantId || fields.replacesId !== params.recordId
+        || fields.counterpartyId !== query.data.sourceStatement.counterpartyId || fields.direction !== query.data.sourceStatement.direction))
+        throw new Error("替代草稿须保留已读原账单和原双方关系，请从原单重新办理");
       if (kind === "save-reconciliation") { fields.replacesId ||= null; fields.statementId ||= null; }
       if (kind === "verify-movement") fields.bankReference ||= null;
       if (kind === "refund-result") { fields.resultReference ||= null; fields.resultAt ??= null; }
@@ -138,7 +153,7 @@ function SettlementForm() {
   const text = (name: string | (string | number)[], label: string, required = true, extra?: string) => <Form.Item name={name} label={label} rules={[{ required }]} extra={extra}><Input disabled={locked} /></Form.Item>;
   const amount = (name: string | (string | number)[], label: string) => <Form.Item name={name} label={label} rules={[{ required: true }, { pattern: /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/, message: "填写非负金额，最多两位小数" }]}>
     <Input disabled={locked} inputMode="decimal" /></Form.Item>;
-  const select = (name: string | (string | number)[], label: string, values: Record<string, string>, required = true) => <Form.Item name={name} label={label} rules={[{ required }]}><Select disabled={locked} allowClear={!required} options={options(values)} /></Form.Item>;
+  const select = (name: string | (string | number)[], label: string, values: Record<string, string>, required = true, fixed = false) => <Form.Item name={name} label={label} rules={[{ required }]}><Select disabled={locked || fixed} allowClear={!required} options={options(values)} /></Form.Item>;
   const date = (name: string, label: string, required = true) => <Form.Item name={name} label={label} rules={[{ required }]}
     getValueProps={value => ({ value: value ? dayjs(value as string) : null })} getValueFromEvent={(value: Dayjs | null) => value?.toISOString() ?? null}><DatePicker showTime disabled={locked} /></Form.Item>;
   const business = (base: (string | number)[] = [], optional = false) => <>{select([...base, "business", "kind"], "业务类型", { transport: "运输主订单", service: "独立服务委托" }, !optional)}{text([...base, "business", "id"], "业务单号", !optional)}</>;
@@ -160,7 +175,7 @@ function SettlementForm() {
       await queryClient.invalidateQueries({ queryKey: [...queryKey, "settlement-movement-funding", enterpriseId, recordId] }); return current;
     } });
   if (changed && !operation.unknown && !receipt) actions.push({ id: "current", kind: "navigate", label: "查看当前原记录",
-    to: destination("settlement-detail", { enterpriseId, kind: definition.tab, recordId }) });
+    to: destination("settlement-detail", { enterpriseId, kind: definition.tab, recordId: fromStatement ? params.recordId : recordId }) });
   if (receipt) {
     const result = receipt.settlement;
     const target = result.kind === "charge" ? { kind: "charges", recordId: result.value.id }
@@ -173,16 +188,19 @@ function SettlementForm() {
     if (target) actions.push({ id: "saved", kind: "navigate", label: "查看原结果并继续办理", to: destination("settlement-detail", { enterpriseId, ...target }) });
   }
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentActivity.dirty} busy={editor.busy || operation.busy || attachmentActivity.busy} />
-    <CorePage<Values> title={definition?.title} actions={actions}>
+    <CorePage<Values> title={fromStatement ? "编制关联替代账单" : definition?.title} actions={actions}>
+      {fromStatement && !replacementReadable && <Alert type="warning" title="当前没有读取原账单的权限" />}
       {loadsRecord && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
       {receipt && <Alert type="success" title="已保存原业务结果" description={`操作号 ${receipt.operationId}`} />}
-      {changed && !receipt && <Alert type="warning" title="原账记录已有新修订" description={`本页输入仍绑定修订${baseline!.value!.revision}；当前为修订${query.data!.revision}，请查看当前原记录后重新办理。`} />}
+      {changed && !receipt && <Alert type="warning" title="原账记录已有新修订" description={`本页输入仍绑定修订${fromStatement ? baseline!.value!.sourceStatementRevision : baseline!.value!.revision}；当前为修订${fromStatement ? query.data!.sourceStatementRevision : query.data!.revision}，请查看当前原记录后重新办理。`} />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，不要重新提交。`} />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="尚未确认本次办理成功" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
       {["decide-charge", "refresh-charge", "adjust-charge", "deductible-tax"].includes(kind) && query.data?.chargeBasis
         && !unavailable && !changed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && <FormSection title="原费用及计费依据">
           <SettlementChargeBasis charge={query.data.chargeBasis} />
         </FormSection>}
+      {fromStatement && query.data?.sourceStatement && !unavailable && !changed && <Alert type="info" title="编制原账单的关联替代草稿"
+        description={`原账单 ${query.data.sourceStatement.id} · ${query.data.sourceStatement.seller.legalName} → ${query.data.sourceStatement.buyer.legalName} · 原归集 CNY ${query.data.sourceStatement.amount}。逐行填写本次金额；保存草稿不替代原单，原单和新单的确认依据分别保留。`} />}
       <FormSection title="办理内容">
         {kind === "save-reconciliation" && <>{text("movementId", "原收付款凭证编号")}{text("statementId", "原对账单编号（可选）", false)}{text("replacesId", "关联上一版建议（可选）", false)}
           <Alert type="info" title="只保存核对候选，不占用资金、不核销" description="建议核原合同、款项可分配余额及费用未清额，扣除原待付和分配占用；保存后可查看来源是否变化，实际办理仍走原财务核销入口。" /></>}
@@ -234,19 +252,20 @@ function SettlementForm() {
           {amount("unallocatedAmount", "原预收预付未核销部分退款（元）")}{text("changeSourceId", "已确认取消、减量或其他退款依据编号")}{text("reason", "退款原因")}
           <Alert type="info" title="草稿不占退款额" description="正式提交后占用原可退余额；unknown不释放占用，成功后只反向冲减一次原核销。" /></>}
         {kind === "refund-result" && <>{select("result", "真实退款结果", { unknown: "仍待核实", succeeded: "已核实实际退款", failed: "已核实确定失败" })}{text("resultReference", "银行原退款或失败回执", result !== "unknown")}{date("resultAt", "结果发生时间", result !== "unknown")}</>}
-        {kind === "save-statement" && <>{recordId === "new" && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="statement" disabled={locked || hasStatementLines} onSelect={source => {
+        {kind === "save-statement" && <>{recordId === "new" && !fromStatement && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="statement" disabled={locked || hasStatementLines} onSelect={source => {
             if ((form.getFieldValue("lines") ?? []).length) throw new Error("账单已有费用行，请先核对当前对账主体");
             const fields = { ...source.statement, lines: [{ chargeId: source.charge.id }] };
             setStatementPartyKind(source.charge.direction === "receivable" ? "customer" : "carrier");
             form.setFieldsValue(fields); editor.formProps.onValuesChange?.(fields, form.getFieldsValue(true));
-          }} />}{select("direction", "账单方向", directionLabels)}
-          <Form.Item label="往来主体类型"><Select value={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked}
+          }} />}{select("direction", "账单方向", directionLabels, true, fromStatement)}
+          {!fromStatement && <Form.Item label="往来主体类型"><Select value={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked}
             options={options({ customer: "客户", carrier: "供应商／承运商" })} onChange={partyKind => {
               if (partyKind === "customer" || partyKind === "carrier") setStatementPartyKind(partyKind);
-            }} /></Form.Item>
-          <Form.Item name="counterpartyId" label="原费用的对账往来主体" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId}
-            kind={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked} /></Form.Item>
-          {text("replacesId", "替代原账单编号", false, "更正已提交账单须关联原单；提交时同事务替代，原证据保留。")}</>}
+            }} /></Form.Item>}
+          <Form.Item name="counterpartyId" label="原费用的对账往来主体" rules={[{ required: true }]}>{fromStatement ? <Input readOnly disabled={locked} /> : <SettlementDirectorySelect enterpriseId={enterpriseId}
+            kind={statementPartyKind ?? (direction === "payable" ? "carrier" : "customer")} disabled={locked} />}</Form.Item>
+          {fromStatement ? <Form.Item name="replacesId" label="替代原账单编号" rules={[{ required: true }]}><Input readOnly disabled={locked} /></Form.Item>
+            : text("replacesId", "替代原账单编号", false, "更正已提交账单须关联原单；提交时同事务替代，原证据保留。")}</>}
         {kind === "confirm-statement" && <>{select("side", "确认来源", { owner: "本企业财务确认", counterparty_evidence: "登记对方真实确认凭据" })}{text("confirmedName", "确认人或签署方")}{date("confirmedAt", "真实确认时间")}</>}
         {kind === "allocate-cost" && <>{text("sourceId", "本次已核成本来源编号")}{text("replacesId", "暂估转实或更正的原分摊编号", false)}{select("category", "成本类别", { labour: "人工", fuel: "燃油", toll: "通行", handling: "装卸", other: "其他直接成本" })}
           {amount("amount", "待分摊实际成本（元）")}{select("taxStatus", "成本税务口径", { verified: "已有真实税务依据", estimated: "暂估待调整" })}
