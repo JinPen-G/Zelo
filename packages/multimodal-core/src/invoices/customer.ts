@@ -12,7 +12,7 @@ import type { InvoiceAccess, InvoiceStore, InvoiceStoredReceipt } from "./ports"
 import type { InvoiceRequestService } from "./requests";
 import { invoiceConflict, invoiceQuota } from "./ledger";
 import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
-import { invoiceBookDocumentSource } from "./documents";
+import { invoiceBookDocumentSource, invoiceBookMatchAt } from "./documents";
 import { assertVerifiedInvoiceBasis } from "./basis";
 import { customerFinanceSource } from "../settlements/customer-source";
 import { readInvoiceDisputeQuotaIn, type InvoiceQuotaReadSources } from "./quota-read";
@@ -78,23 +78,40 @@ export class InvoiceCustomerService {
   }
   private async book(context: CustomerContext, id: string, optional = false) {
     const repository = context.store.invoices, book = await repository.book(context.enterprise.id, Id.parse(id));
-    if (!book || book.direction !== "outgoing" || book.counterpartyId !== context.customer.id || !book.activeMatchId || !["matched", "voided"].includes(book.state)) { if (optional) return; unavailable(); }
+    if (!book || book.id !== id || book.tenantId !== context.access.tenantId || book.enterpriseId !== context.enterprise.id || book.direction !== "outgoing" || book.counterpartyId !== context.customer.id || !book.activeMatchId || !["matched", "voided"].includes(book.state)) { if (optional) return; unavailable(); }
     const attachmentTargets: { scene: "invoice_book" | "invoice_request" | "invoice_business"; id: string; enterpriseId: string }[] = [
       { scene: "invoice_book", id: book!.id, enterpriseId: context.enterprise.id },
       ...(book!.requestId ? [{ scene: "invoice_request" as const, id: book!.requestId, enterpriseId: context.enterprise.id }] : [])
     ];
+    const charges = new Map<string, NonNullable<Awaited<ReturnType<InvoiceCustomerService["charge"]>>>>();
     for (const chargeId of book!.affectedChargeIds) {
       const charge = await this.charge(context, chargeId, optional); if (!charge) return;
+      charges.set(charge.id, charge);
       if (!attachmentTargets.some(target => target.scene === "invoice_business" && target.id === charge.business.id))
         attachmentTargets.push({ scene: "invoice_business", id: charge.business.id, enterpriseId: context.enterprise.id });
     }
     const { document, source: documentSource } = await invoiceBookDocumentSource(repository, book!);
     if (!document || document.tenantId !== context.access.tenantId) unavailable();
+    const match = await invoiceBookMatchAt(repository, book!);
+    if (!match || new Set(match.allocations.map(line => line.id)).size !== match.allocations.length
+      || new Set(match.allocations.map(line => line.chargeId)).size !== charges.size) unavailable();
+    // 关系只取原活动匹配；不拿登记时的候选费用或同合同其他票据当作已匹配。
+    const allocations = match!.allocations.map(line => {
+      const charge = charges.get(line.chargeId), basis = line.basis;
+      if (!charge || basis.chargeId !== line.chargeId || basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id
+        || basis.counterpartyId !== context.customer.id || basis.direction !== "outgoing" || line.colour !== document.colour
+        || basis.business.kind !== charge.business.kind || basis.business.id !== charge.business.id
+        || !document.lines.some(original => original.lineId === line.documentLineId)) unavailable();
+      return { id: line.id, documentLineId: line.documentLineId, chargeId: line.chargeId, business: basis.business, originalAllocationId: line.originalAllocationId };
+    });
     await this.runner.assertFiles(context, document.attachments);
+    const legallyVoided = await repository.documentVoided(document!.id);
+    for (const chargeId of charges.keys()) await this.charge(context, chargeId);
+    await this.context(context.store, context.access, context.enterprise.id, context.customer.id);
     return CustomerInvoiceBookSchema.parse({ id: book!.id, revision: book!.revision, documentId: document!.id, identityNumber: document!.identityNumber, colour: document!.colour,
-      sourceUpdatedAt: book!.updatedAt, documentSource,
+      sourceUpdatedAt: book!.updatedAt, documentSource, matching: { id: match!.id, revision: match!.revision, sourceUpdatedAt: match!.updatedAt, allocations },
       header: document!.header, issuedAt: document!.issuedAt, lines: document!.lines, amounts: document!.amounts, attachments: document!.attachments, attachmentTargets,
-      state: book!.state, legallyVoided: await repository.documentVoided(document!.id), automaticVerification: "not_connected" });
+      state: book!.state, legallyVoided, automaticVerification: "not_connected" });
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, customerId: string, work: (context: CustomerContext) => Promise<Result>) {
     if (principal.audience !== "client") throw new MultimodalError("denied", "此入口仅供原客户身份读取");

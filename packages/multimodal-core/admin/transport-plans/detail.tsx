@@ -63,6 +63,7 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
   }
   if (record?.kind === "reservation" && record.value.state === "reserved" && record.value.waybillId === null && can("plans:manage")) available.release_reservation = "解除原计划预留";
   const back = supplier ? destination("transport-plans-enterprise", { enterpriseId }) : value ? destination("transport-plans-order", { enterpriseId, orderId: value.orderId }) : destination("transport-plans");
+  const navigationUnavailable = unavailable || !query.isSuccess || query.fetchStatus !== "idle" || query.isPlaceholderData || editor.busy || editor.dirty;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: supplier ? "受托任务" : "运输工作台", slot: "navigation", to: back }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
@@ -85,20 +86,24 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       { id: "commission", kind: "navigate", label: "准备分段委托", permissions: permit("plans:manage"), disabled: unavailable || editor.busy || editor.dirty,
         to: destination("transport-plans-commission-edit", { enterpriseId, orderId: record.value.orderId, recordId: "new", mode: "new" }) });
     const received = query.data?.supplier ? query.data.commission : undefined;
+    if (received?.state === "accepted" && received.arrangement === "delegated" && received.issuedAt && received.respondedAt
+      && received.supplierEnterpriseId === enterpriseId && received.enterpriseId !== enterpriseId && can("plans:read") && can("exceptions:read")) actions.push({
+      id: "supplier-exceptions", kind: "navigate", label: "签收与异常", permissions: [...permit("plans:read"), ...permit("exceptions:read")],
+      disabled: navigationUnavailable, to: destination("exceptions-order", { enterpriseId, orderId: received.orderId, side: "supplier" }) });
     if (received && !unavailable && can("settlements:read")) actions.push(...procurementReceivableActions(enterpriseId, received)
       .filter(action => action.kind === "navigate"));
     const executable = received ?? (record?.kind === "commission" ? record.value : undefined);
-    if (executable && !executable.reverseExecution && executable.state === "accepted"
+    if (executable && !executable.reverseExecution && executable.state === "accepted" && executable.respondedAt
       && (executable.supplierEnterpriseId ?? executable.enterpriseId) === enterpriseId && can("waybills:read") && can("waybills:manage")) actions.push({
-      id: "prepare-waybill", kind: "navigate", label: "准备本段运单", permissions: permit("waybills:manage"), disabled: unavailable,
+      id: "prepare-waybill", kind: "navigate", label: "准备本段运单", permissions: permit("waybills:manage"), disabled: navigationUnavailable,
       to: destination("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: executable.id }) });
     if (received?.reverseExecution && ["accepted", "cancel_pending"].includes(received.state) && can("exceptions:read")) actions.push({
       id: "reverse-custody", kind: "navigate", label: "本方保管接续", to: destination("exceptions-reverse-custody-choices", { enterpriseId, commissionId: received.id }) });
     if (received?.reverseExecution && received.state === "accepted" && can("handovers:read")) actions.push({
       id: "reverse-receiving", kind: "navigate", label: "原上段接收与存储",
       to: destination("exceptions-reverse-commission-receiving", { enterpriseId, planId: received.planId, flowId: received.reverseExecution.flowId, receiverCommissionId: received.id }) });
-    if (received?.reverseExecution && received.state === "accepted" && can("waybills:read") && can("waybills:manage")) actions.push({
-      id: "reverse-waybill", kind: "navigate", label: "准备逆向受托运单",
+    if (received?.reverseExecution && received.state === "accepted" && received.respondedAt && can("waybills:read") && can("waybills:manage")) actions.push({
+      id: "reverse-waybill", kind: "navigate", label: "准备逆向受托运单", permissions: permit("waybills:manage"), disabled: navigationUnavailable,
       to: destination("waybills-reverse-commission-edit", { enterpriseId, kind: "waybill", recordId: "new", reversePlanId: received.planId, segmentId: received.segmentId, commissionId: received.id }) });
     if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], disabled: unavailable, pending: editor.busy, permissions: permit(permission), emphasis: "primary",
       confirmation: `确认${available[action]}？该动作按当前原版本记录，须有真实依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
