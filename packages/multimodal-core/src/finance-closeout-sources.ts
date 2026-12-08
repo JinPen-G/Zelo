@@ -1,4 +1,4 @@
-/** 结单沿原订单与同事务履约事实读取；组合退款、成本及争议检查，不推定完整采购或迟来费用齐备。 */
+/** 结单沿原订单与同事务履约事实读取；组合退款、成本、理赔及争议检查，不推定完整采购或迟来费用齐备。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "./contracts";
 import { financeContext, type createMultimodalFinanceSources } from "./finance-sources";
@@ -15,17 +15,22 @@ import { createCloseoutRefundParticipant } from "./settlements/closeout-refunds/
 import { MysqlCloseoutRefundCandidates } from "./settlements/closeout-refunds/mysql";
 import { createCloseoutCostBasisParticipant } from "./settlements/closeout-cost-bases/service";
 import { MysqlCloseoutCostBasisCandidates } from "./settlements/closeout-cost-bases/mysql";
+import { createCloseoutClaimParticipant } from "./settlements/closeout-claims/service";
+import type { CloseoutClaimOptions } from "./settlements/closeout-claims/ports";
+import type { ClaimFinanceInput } from "./settlements/claim-finance";
+import type { MultimodalSqlTransaction } from "./mysql";
 
 interface CloseoutSourceOptions {
   runner: SettlementContextRunner;
   readOrder: ReturnType<typeof createMultimodalFinanceSources>["readOrder"];
-  exceptions(): Pick<MultimodalExceptionsService, "fulfillmentIn">;
+  exceptions(): Pick<MultimodalExceptionsService, "fulfillmentIn" | "claims" | "assertReadIn">;
+  claimFinance: CloseoutClaimOptions<MultimodalSqlTransaction>["claimFinance"];
   costBasis: Pick<DirectCostBasisService, "directCostIn">;
 }
 
 export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): SettlementSources["closeout"] {
   const principalIn = (context: SettlementContext) => financeContext(context.store, context.access).principal;
-  const nativeIn = (context: SettlementContext) => multimodalNative(context.store as MultimodalRepository);
+  const nativeIn = (context: ClaimFinanceInput) => multimodalNative(context.store as MultimodalRepository);
   const refunds = createCloseoutRefundParticipant({ runner: options.runner, principalIn, nativeIn,
     async repositoriesIn(input, native) {
       const context = financeContext(input.store, input.access);
@@ -39,6 +44,13 @@ export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): 
       if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单成本须使用原Native");
       return { native, tenantId: input.access.tenantId, store: input.store,
         candidates: new MysqlCloseoutCostBasisCandidates(native, input.access.tenantId), bases: context.store.directCostBasis };
+    } });
+  const claims = createCloseoutClaimParticipant({ runner: options.runner, nativeIn,
+    exceptions: options.exceptions, claimFinance: options.claimFinance,
+    async joinIn(input, native) {
+      const context = financeContext(input.store, input.access);
+      if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单理赔须使用原Native");
+      return { native, context };
     } });
   const original: SettlementSources["closeout"] = async (store, access, enterpriseId, input) => {
     const business = BusinessReference.parse(input), context = financeContext(store, access), native = multimodalNative(context.store);
@@ -72,5 +84,5 @@ export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): 
       reasons: ["采购义务、合同变更及迟来费用的完整来源待核", "履约必需单证及全部票据义务的完整来源待核",
         ...(business.kind === "service" ? ["独立服务逐项验收完成依据待核"] : [])] };
   };
-  return costs.wrapCloseoutSource(refunds.wrapCloseoutSource(original));
+  return claims.wrapCloseoutSource(costs.wrapCloseoutSource(refunds.wrapCloseoutSource(original)));
 }
