@@ -54,6 +54,7 @@ export async function readStationTaskPositions(service: MultimodalHandoversServi
       || requestFingerprint(transfer.source) !== requestFingerprint(source.project!.reference)))
       throw new MultimodalError("denied", "原存储的项目双边执行依据不符");
     const incoming = query.process === "unload", facts = await workflow.cargoFacts(context, stay.orderId);
+    const projectLoadPositions = transfer && query.process === "load" ? service.tasks.projectLoadPositionIds(stay, facts) : undefined;
     const positions = facts.positions.filter(value => {
       if (value.tenantId !== access.tenantId) return false;
       if (transfer) {
@@ -62,7 +63,7 @@ export async function readStationTaskPositions(service: MultimodalHandoversServi
           || value.custodianEnterpriseId !== (incoming ? transfer.sourceEnterpriseId : transfer.receiverEnterpriseId)) return false;
       } else if ("projectId" in value || value.orderId !== stay.orderId || value.enterpriseId !== stay.enterpriseId) return false;
       return incoming ? value.location.kind === "waybill" && value.location.waybillId === stay.waybillId && value.location.phase === "arrived"
-        : stay.positionIds.includes(value.id) && value.location.kind === "node" && value.location.node.id === stay.node.id && value.location.node.version === stay.node.version;
+        : (projectLoadPositions?.has(value.id) ?? stay.positionIds.includes(value.id)) && value.location.kind === "node" && value.location.node.id === stay.node.id && value.location.node.version === stay.node.version;
     }).sort((a, b) => a.id.localeCompare(b.id));
     return StationTaskPositions.parse({ stayId: stay.id, stayRevision: stay.revision, node: stay.node, projectTransfer: transfer,
       process: query.process, arrived: Boolean(source.waybill.arrivedAt), offset: query.offset, limit: query.limit, total: positions.length,

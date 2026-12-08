@@ -43,6 +43,8 @@
 
 交出准备由中心[原查询服务](../project-handover-sources.ts)提供，仅列本企业已到达运单的真实接收预留和原保管位置；当前项目关系逐次重核，不开放接收方完整场站档案。[共享合同](../project-handover-contracts.ts)供原HTTP和后台消费，浏览器不导入事务服务。原交接表单选择准确预留与位置版本，提交仍由原服务核数量、责任和容量。
 
+项目实收后的装车作业沿[原存储装车位置](./station-tasks.ts)读取仍在同一节点的拆合后位置，要求每个位置的全部来源都属于本次实收。作业保存、排程和完成仍核同一下段运单和实际领用预留，存储释放沿原货物移动核对实物离站。普通作业选择由原查询消费同一位置规则。
+
 [正式029](../../migrations/029-project-handovers.sql)只向原交接索引追加project_id/receiver_order_id及同租户FK，不建新交接或操作账；已在原016与项目结构后登记，未执行。`projectRecords(projectId,kind)`仅为同事务的handover/stay/task事实读取，原分页仍先核当前企业关系。历史版本不拿当前执行引用替换。
 
 唯一开放的箱货改动是[containers/loading.ts](containers/loading.ts)。由于冻结的ContainersWorkflow以空依赖创建其原HandoversWorkflow，中心在构造原服务后已显式注入`containers.workflow.authority.dependencies.waybills = waybills.workflow`、`containers.workflow.authority.dependencies.projects = transportPlans.projects`；这是原权威参加者注入，不新增运行器。该路径核准确项目预留，只有原箱号/箱型为空且项目所有合同没有packed绑定的散货可以通过。有在箱货物或箱计量保持明确未接，不改其他箱货冻结文件。
