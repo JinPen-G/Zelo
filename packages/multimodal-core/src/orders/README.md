@@ -131,4 +131,8 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 货主报价详情对照同一次询价、同一签约企业及合同客户的上一已发版本，跳过未发的草稿和退回版本。对照使用已保存的价税、方案、到达时限、效期、付款节点和费用行，原页可返回上一正式版本；未另发请求或重算价格。列表及已成交合同不额外读取报价历史。
 
+## 货主运输进度
+
+[普通运输进度](customer-transport/service.ts)沿原本人合同读取，每张运单保留该票实际使用的计划段和装发到时间。可选 AI 宿主通过 `@rental-os/multimodal-core/agent-transport-progress` 取得 [T05 本人合同执行器](customer-transport/agent.ts)，使用原 Runner、当前 client Task、原输入记录和同一事务内的 `customerTransportIn`。原发布门禁、行数限制和成果用途须由选装宿主提供。本入口不公开 GPS、ETA 或签收结论，原订单详情保留普通办理入口。
+
 [财务原费用](../settlements/order-charge-pricing.ts)据已生效的同一成交修订及明确的逐行期限办理。按实重量必须能与原合同的重量单位、预估申报量、首接及生效减量交叉核对，已确认费用与旧收据保留原证据。

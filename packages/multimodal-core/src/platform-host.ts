@@ -571,7 +571,18 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return native ? run(native as Tx) : input.database.$transaction(run, { isolationLevel: "ReadCommitted" });
     }
   }, input.files) : undefined;
-  return { service, principals, httpPrincipals, communications: communicationPlatform, carrierServiceIdentities,
+  const customerTransportIn = async (tx: Tx, subject: { tenantId: string; userId: string }, orderId: string, query: unknown) => {
+    const principal = clientPrincipals.current();
+    if (principal.audience !== "client" || principal.tenantId !== subject.tenantId || principal.subjectId !== subject.userId)
+      throw new MultimodalError("denied", "货主任务与原客户会话不一致");
+    const context = await executionAuthority.authorize(tx, { principal, permission: "orders:self", purpose: "business", write: false });
+    await lockMultimodalTenant(tx, principal.tenantId, false);
+    const store = createMysqlMultimodalRepository(tx, principal.tenantId);
+    const result = await service.customerOrderTransport.readIn({ principal, store, access: { ...context, principal } }, orderId, query);
+    await context.revalidate();
+    return result;
+  };
+  return { service, principals, httpPrincipals, customerTransportIn, communications: communicationPlatform, carrierServiceIdentities,
     carrierWebhookConnector: carrierWebhooks.connector, carrierWebhookConnectionScopes: carrierConnectionScopes.connectionScopes,
     carrierResultRetention: createCarrierOutboundRetention<Tx>(), attachments,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };

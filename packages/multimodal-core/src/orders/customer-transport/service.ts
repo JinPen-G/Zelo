@@ -8,10 +8,12 @@ import type { MultimodalWaybillsService } from "../../waybills/service";
 import type { Waybill } from "../../waybills/contracts";
 import type { Order } from "../contracts";
 import { expectedOrderRevision } from "../context";
+import type { OrdersContext } from "../ports";
 import type { MultimodalOrdersService } from "../service";
 import { CustomerTransportOrderParams, CustomerTransportProgress, CustomerTransportQuery } from "./contracts";
 
 type Store = Pick<MultimodalRepository, "orders" | "transportPlans">;
+type TransportReadContext = OrdersContext & Parameters<MultimodalWaybillsService["workflow"]["readBasisIn"]>[0];
 const unavailable = (): never => { throw new MultimodalError("state_conflict", "本合同的原运输进度暂无法核对"); };
 const denied = (): never => { throw new MultimodalError("denied", "仅当前获权货主可读取本运输合同进度"); };
 const segmentView = ({ id, title, mode, departureFrom, departureUntil, arrivalUntil }: PlanSegment) => ({ id, title, mode, departureFrom, departureUntil, arrivalUntil });
@@ -59,39 +61,45 @@ export class CustomerOrderTransportService {
   read(principal: CorePrincipal, orderId: string, input: unknown): Promise<CustomerTransportProgress> {
     const { id } = CustomerTransportOrderParams.parse({ id: orderId }), query = CustomerTransportQuery.parse(input);
     if (principal.audience !== "client") return denied();
-    return this.execution.run({ principal, permission: "orders:self", purpose: "business", write: false }, async (store, access) => {
-      const context = { principal, store, access };
-      const order = await store.orders.get("order", id);
-      if (!order || order.id !== id || order.tenantId !== principal.tenantId || order.kind !== "transport")
-        throw new MultimodalError("not_found", "原运输合同不存在或不可见");
-      await this.orders.assertReadIn(context, { kind: "order", value: order }, "customer");
-      expectedOrderRevision(order, query.expectedOrderRevision);
-      const plan = await currentPlan(store, order), bills = await store.waybills.waybills({ orderId: order.id });
-      if (bills.some(value => value.orderId !== order.id || value.tenantId !== order.tenantId || value.enterpriseId !== order.enterpriseId)
-        || new Set(bills.map(value => value.id)).size !== bills.length) return unavailable();
-      // 原查询只选本合同，过滤后再计数分页；隐藏草稿和逆向单不会泄露在总数里。
-      const selected = bills.filter(visible).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
-      const rows = [];
-      for (const bill of selected.slice(query.offset, query.offset + query.limit)) {
-        // 旧运单留在其保存时的准确段。换当前计划不把旧运单嫁接到新段。
-        const basis = await this.waybills.readBasisIn(context, bill).catch(error => {
-          if (error instanceof MultimodalError) return unavailable();
-          throw error;
-        });
-        if (basis.reverse || basis.order.id !== order.id || basis.order.tenantId !== order.tenantId || basis.order.enterpriseId !== order.enterpriseId
-          || basis.order.customerId !== order.customerId || basis.order.customerUserId !== order.customerUserId || basis.order.revision !== order.revision
-          || basis.plan.id !== bill.planId || basis.segment.id !== bill.segmentId || basis.segment.mode !== bill.mode
-          || !basis.plan.flows.some(flow => flow.id === bill.flowId && flow.segmentId === basis.segment.id)) return unavailable();
-        rows.push({ id: bill.id, number: bill.number, state: bill.state, planId: basis.plan.id, planVersion: basis.plan.version,
-          segmentId: basis.segment.id, segmentTitle: basis.segment.title, mode: bill.mode,
-          loadedAt: bill.loadedAt, departedAt: bill.departedAt, arrivedAt: bill.arrivedAt });
-      }
-      const current = await store.orders.get("order", id);
-      if (!current || current.id !== order.id || current.enterpriseId !== order.enterpriseId || current.customerId !== order.customerId
-        || current.customerUserId !== order.customerUserId || current.kind !== "transport") return denied();
-      await this.orders.assertReadIn(context, { kind: "order", value: current }, "customer");
-      expectedOrderRevision(current, order.revision);
-      return CustomerTransportProgress.parse({ orderId: id, orderRevision: order.revision, currentPlan: plan, waybills: rows, totalWaybills: selected.length });
-    });
+    return this.execution.run({ principal, permission: "orders:self", purpose: "business", write: false },
+      (store, access) => this.readIn({ principal, store, access }, id, query));
+  }
+
+  /** 任务已持有原事务时参加同一次读取，不二次进入执行器或重新取得主体。 */
+  async readIn(context: TransportReadContext, orderId: string, input: unknown): Promise<CustomerTransportProgress> {
+    const { id } = CustomerTransportOrderParams.parse({ id: orderId }), query = CustomerTransportQuery.parse(input);
+    const { principal, store, access } = context;
+    if (principal.audience !== "client" || access.tenantId !== principal.tenantId || access.userId !== principal.subjectId) return denied();
+    const order = await store.orders.get("order", id);
+    if (!order || order.id !== id || order.tenantId !== principal.tenantId || order.kind !== "transport")
+      throw new MultimodalError("not_found", "原运输合同不存在或不可见");
+    await this.orders.assertReadIn(context, { kind: "order", value: order }, "customer");
+    expectedOrderRevision(order, query.expectedOrderRevision);
+    const plan = await currentPlan(store, order), bills = await store.waybills.waybills({ orderId: order.id });
+    if (bills.some(value => value.orderId !== order.id || value.tenantId !== order.tenantId || value.enterpriseId !== order.enterpriseId)
+      || new Set(bills.map(value => value.id)).size !== bills.length) return unavailable();
+    // 原查询只选本合同，过滤后再计数分页；隐藏草稿和逆向单不会泄露在总数里。
+    const selected = bills.filter(visible).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
+    const rows = [];
+    for (const bill of selected.slice(query.offset, query.offset + query.limit)) {
+      // 旧运单留在其保存时的准确段。换当前计划不把旧运单嫁接到新段。
+      const basis = await this.waybills.readBasisIn(context, bill).catch(error => {
+        if (error instanceof MultimodalError) return unavailable();
+        throw error;
+      });
+      if (basis.reverse || basis.order.id !== order.id || basis.order.tenantId !== order.tenantId || basis.order.enterpriseId !== order.enterpriseId
+        || basis.order.customerId !== order.customerId || basis.order.customerUserId !== order.customerUserId || basis.order.revision !== order.revision
+        || basis.plan.id !== bill.planId || basis.segment.id !== bill.segmentId || basis.segment.mode !== bill.mode
+        || !basis.plan.flows.some(flow => flow.id === bill.flowId && flow.segmentId === basis.segment.id)) return unavailable();
+      rows.push({ id: bill.id, number: bill.number, state: bill.state, planId: basis.plan.id, planVersion: basis.plan.version,
+        segmentId: basis.segment.id, segmentTitle: basis.segment.title, mode: bill.mode,
+        loadedAt: bill.loadedAt, departedAt: bill.departedAt, arrivedAt: bill.arrivedAt });
+    }
+    const current = await store.orders.get("order", id);
+    if (!current || current.id !== order.id || current.enterpriseId !== order.enterpriseId || current.customerId !== order.customerId
+      || current.customerUserId !== order.customerUserId || current.kind !== "transport") return denied();
+    await this.orders.assertReadIn(context, { kind: "order", value: current }, "customer");
+    expectedOrderRevision(current, order.revision);
+    return CustomerTransportProgress.parse({ orderId: id, orderRevision: order.revision, currentPlan: plan, waybills: rows, totalWaybills: selected.length });
   }
 }
