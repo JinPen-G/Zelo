@@ -21,7 +21,8 @@ export function PlanDetailPage({ supplier = false }: { supplier?: boolean }) {
 function PlanDetail({ supplier }: { supplier: boolean }) {
   const { params, can, navigate } = usePlansNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
   const [action, setAction] = useState<string>(), operation = usePlanOperation(recordId, enterpriseId);
-  const query = useQuery({ queryKey: [...queryKey, "plans-detail", enterpriseId, kind, recordId, supplier], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+  const query = useQuery({ queryKey: [...queryKey, "plans-detail", enterpriseId, kind, recordId, supplier],
+    refetchOnMount: supplier || kind === "commission" ? "always" : true, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     if (supplier) {
       const commission = SupplierCommission.parse(await request(`/enterprises/${enterpriseId}/received-commissions/${recordId}`, { signal }));
       if (commission.supplierEnterpriseId !== enterpriseId || commission.id !== recordId) throw new Error("原受托关系不符"); return { supplier: true as const, commission };
@@ -94,9 +95,14 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
       .filter(action => action.kind === "navigate"));
     const executable = received ?? (record?.kind === "commission" ? record.value : undefined);
     if (executable && !executable.reverseExecution && executable.state === "accepted" && executable.respondedAt
-      && (executable.supplierEnterpriseId ?? executable.enterpriseId) === enterpriseId && can("waybills:read") && can("waybills:manage")) actions.push({
-      id: "prepare-waybill", kind: "navigate", label: "准备本段运单", permissions: permit("waybills:manage"), disabled: navigationUnavailable,
-      to: destination("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: executable.id }) });
+      && (executable.supplierEnterpriseId ?? executable.enterpriseId) === enterpriseId && can("waybills:read") && can("waybills:manage")) {
+      actions.push({ id: "prepare-waybill", kind: "navigate", label: "准备本段运单", permissions: permit("waybills:manage"), disabled: navigationUnavailable,
+        to: destination("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: executable.id }) });
+      if (executable.issuedAt && executable.segment.mode === "rail") actions.push({
+        id: "prepare-railway-request", kind: "navigate", label: "核对实货并准备请车", disabled: navigationUnavailable,
+        permissions: [...permit("waybills:read"), ...permit("waybills:manage")],
+        to: destination("railway-request-from-commission", { enterpriseId, commissionId: executable.id }) });
+    }
     if (received?.reverseExecution && ["accepted", "cancel_pending"].includes(received.state) && can("exceptions:read")) actions.push({
       id: "reverse-custody", kind: "navigate", label: "本方保管接续", to: destination("exceptions-reverse-custody-choices", { enterpriseId, commissionId: received.id }) });
     if (received?.reverseExecution && received.state === "accepted" && can("handovers:read")) actions.push({
@@ -120,9 +126,8 @@ function PlanDetail({ supplier }: { supplier: boolean }) {
         {commission && query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData &&
           <CommissionWaybills enterpriseId={enterpriseId} commission={commission}
             navigationDisabled={editor.dirty || editor.busy || operation.unknown || operation.busy} />}
-        {query.data?.supplier && query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData &&
-          <CommissionReceiving enterpriseId={enterpriseId} commission={query.data.commission}
-            navigationDisabled={editor.dirty || editor.busy || operation.unknown || operation.busy} />}
+        {commission && query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData &&
+          <CommissionReceiving enterpriseId={enterpriseId} commission={commission} navigationDisabled={navigationUnavailable} />}
         {commission?.arrangement === "delegated" && <ListSection title="原采购双方与结算期限"><RecordFacts items={[
           { key: "buyer", label: "原采购方", value: commission.procurementParties
             ? `${commission.procurementParties.buyer.legalName} · ${commission.procurementParties.buyer.registrationCode} · 修订 ${commission.procurementParties.buyer.revision}` : "原采购方快照缺失，待核" },

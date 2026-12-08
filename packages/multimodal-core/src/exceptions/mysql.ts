@@ -6,7 +6,7 @@ import { decodeExceptionReceipt, readExceptionOperation, saveIndependentExceptio
 export { decodeExceptionReceipt, decodeIndependentExceptionReceipt, type ExceptionOperationRow } from "./operations";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
-import { ExceptionRecordSchema, ExceptionsReceiptSchema, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsQuery } from "./contracts";
+import { ExceptionRecordSchema, ExceptionsReceiptSchema, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type OperatorExceptionsQuery } from "./contracts";
 import type { ExceptionsRepository, StoredExceptionsReceipt } from "./ports";
 import { OrderDocumentSchema } from "../orders/contracts";
 import { effectiveOrderAllocations } from "../orders/contract-obligations";
@@ -48,11 +48,12 @@ export class MysqlExceptionsRepository implements ExceptionsRepository {
       ON v.tenant_id=e.tenant_id AND v.id=e.id AND v.revision=e.revision WHERE e.tenant_id=${this.tenantId} AND e.order_id=${orderId} AND e.kind=${kind} ORDER BY e.id`);
     return rows.map(row => this.decode(row).value as ExceptionRecordOf<K>);
   }
-  async page(query: ExceptionsQuery, operatorEnterpriseId?: string, drafts?: { userId: string; enterpriseId: string | null }) {
+  async page(query: OperatorExceptionsQuery, operatorEnterpriseId?: string, drafts?: { userId: string; enterpriseId: string | null }) {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},e.updated_at AS updatedAt
       FROM multimodal_exception_records e JOIN multimodal_exception_versions v ON v.tenant_id=e.tenant_id AND v.id=e.id AND v.revision=e.revision
       WHERE e.tenant_id=${this.tenantId} AND e.order_id=${query.orderId}
       ${query.kind ? sql`AND e.kind=${query.kind}` : empty} ${query.state ? sql`AND e.state=${query.state}` : empty}
+      ${query.waybillId ? sql`AND e.waybill_id=${query.waybillId}` : empty}
       AND (e.kind<>'emergency_plan' OR e.operator_enterprise_id=${drafts?.enterpriseId ?? null})
       AND (e.kind<>'incident_draft' OR (JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.createdBy'))=${drafts?.userId ?? null}
         AND JSON_EXTRACT(v.body,'$.value.requesterEnterpriseId')=CAST(${JSON.stringify(drafts?.enterpriseId ?? null)} AS JSON)))

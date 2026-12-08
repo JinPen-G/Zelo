@@ -28,14 +28,17 @@ export function CommissionWaybills({ enterpriseId, commission, navigationDisable
 }) {
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can, navigate } = usePlansNavigation();
   const client = useQueryClient(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const readable = commission.state === "accepted" && Boolean(commission.respondedAt)
+  const canRead = () => commission.state === "accepted" && Boolean(commission.respondedAt)
     && (commission.supplierEnterpriseId ?? commission.enterpriseId) === enterpriseId && session.data?.tenantId === commission.tenantId
-    && can("plans:read") && can("waybills:read");
+    && session.isCurrent("multimodal") && can("plans:read") && can("waybills:read");
+  const readable = canRead();
   const key = [...queryKey, "commission-waybills", commission.tenantId, enterpriseId, commission.id, commission.orderId, commission.revision, offset, limit];
   const query = useQuery({ queryKey: key, enabled: readable, refetchOnMount: "always", retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const params = WaybillsQuery.parse({ kind: "waybill", commissionId: commission.id, orderId: commission.orderId, offset, limit });
-    return readCommissionWaybillPage(await request(`/enterprises/${encodeURIComponent(enterpriseId)}/transport-execution`, { signal, params }),
-      commission, enterpriseId, offset, limit);
+    if (!canRead()) throw new Error("当前没有本委托运单读取权限");
+    const page = await request(`/enterprises/${encodeURIComponent(enterpriseId)}/transport-execution`, { signal, params });
+    if (!canRead()) throw new Error("本委托运单读取权限已变化");
+    return readCommissionWaybillPage(page, commission, enterpriseId, offset, limit);
   } });
   if (!readable) return null;
   // CoreList owns out-of-range recovery. Only a fresh successful page may supply rows or a total.
@@ -44,7 +47,7 @@ export function CommissionWaybills({ enterpriseId, commission, navigationDisable
   function openOriginal(value: Waybill, kind: "waybill" | "trip") {
     const recordId = kind === "trip" ? value.tripId : value.id, latest = client.getQueryState(key);
     if (!recordId || actionsDisabled || latest?.status !== "success" || latest.fetchStatus !== "idle" || latest.data !== data
-      || !can("plans:read") || !can("waybills:read")) return;
+      || !canRead()) return;
     navigate("waybills-detail", { enterpriseId, kind, recordId });
   }
   return <ListSection title="本委托已建立运单"><CoreList<Waybill> query={{ data, error: query.error, isPending: !data && !query.error,
@@ -53,7 +56,11 @@ export function CommissionWaybills({ enterpriseId, commission, navigationDisable
       { title: "运单", key: "number", render: (_, value) => <DataTableText primary={value.number} /> },
       { title: "实际状态", key: "state", render: (_, value) => waybillStates[value.state] },
       { title: "原趟次", key: "trip", render: (_, value) => value.tripId
-        ? <Button size="small" type="text" disabled={actionsDisabled} onClick={() => openOriginal(value, "trip")}>趟次办理</Button> : "未关联" },
-      { title: "操作", key: "actions", render: (_, value) => <Button disabled={actionsDisabled} onClick={() => openOriginal(value, "waybill")}>查看办理</Button> }
+        ? <Button size="small" type="text" disabled={actionsDisabled} onClick={() => openOriginal(value, "trip")}>
+          {value.state === "loaded" && can("waybills:execute") ? "发运办理" : value.state === "departed" && can("waybills:execute") ? "到达办理" : "查看趟次"}
+        </Button> : "未关联" },
+      { title: "操作", key: "actions", render: (_, value) => <Button disabled={actionsDisabled} onClick={() => openOriginal(value, "waybill")}>
+        {value.state === "planned" && can("waybills:execute") ? "装载办理" : "查看运单"}
+      </Button> }
     ]} /></ListSection>;
 }

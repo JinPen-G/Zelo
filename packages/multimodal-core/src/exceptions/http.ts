@@ -4,7 +4,7 @@ import { ConfirmOriginReturn } from "./origin-return-contracts";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ConfirmDelivery, DecideDisposition, DeliveryOptionsSchema, DeliveryPreparationSchema, DeliveryProxyObservation, DeliveryProxyVerificationPreview, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
   ExceptionsQuery, ExceptionsReceiptLookup, ExceptionsReceiptSchema, ExecuteDisposition, FulfillmentStatusSchema, GrantReceiptAuthority,
-  OfferDelivery, ProposeDisposition, RecordDeliveryProxy, ReportIncident, VerifyDeliveryProxy, type ExceptionPermission, type ExceptionsReceipt } from "./contracts";
+  OfferDelivery, OperatorExceptionsQuery, ProposeDisposition, RecordDeliveryProxy, ReportIncident, VerifyDeliveryProxy, type ExceptionPermission, type ExceptionsReceipt } from "./contracts";
 import type { MultimodalExceptionsService } from "./service";
 import { TRANSPORT_CHANGES_HTTP, createTransportChangesHandlers, type TransportChangesHttp } from "./change-http";
 import { TRANSPORT_INSURANCE_HTTP, createTransportInsuranceHandlers, type TransportInsuranceHttp } from "./insurance-http";
@@ -20,7 +20,7 @@ type Endpoint<Response extends z.ZodTypeAny> = { method: "GET" | "POST"; path: s
 type Write<Body extends z.ZodTypeAny> = Endpoint<typeof ExceptionsReceiptSchema> & { body: Body };
 type Client = { audience: "client" };
 interface ExceptionsHttp extends TransportChangesHttp, TransportInsuranceHttp, TransportClaimsHttp, TransportEmergencyHttp, IncidentDraftHttp {
-  exceptionsPage: Endpoint<typeof ExceptionsPage> & { params: typeof enterprise; query: typeof ExceptionsQuery };
+  exceptionsPage: Endpoint<typeof ExceptionsPage> & { params: typeof enterprise; query: typeof OperatorExceptionsQuery };
   exceptionsGet: Endpoint<typeof ExceptionRecordSchema> & { params: typeof ownedRecord };
   exceptionsDeliveryOptions: Endpoint<typeof DeliveryOptionsSchema> & { params: typeof enterprise; query: typeof order };
   exceptionsDeliveryPreparation: Endpoint<typeof DeliveryPreparationSchema> & { params: typeof owned };
@@ -72,7 +72,7 @@ export const MULTIMODAL_EXCEPTIONS_HTTP: ExceptionsHttp = {
   ...TRANSPORT_CHANGES_HTTP,
   ...TRANSPORT_INSURANCE_HTTP,
   ...TRANSPORT_CLAIMS_HTTP,
-  exceptionsPage: { ...read, path: "enterprises/:enterpriseId/transport-exceptions", params: enterprise, query: ExceptionsQuery, response: ExceptionsPage, summary: "读取获权合同签收与异常" },
+  exceptionsPage: { ...read, path: "enterprises/:enterpriseId/transport-exceptions", params: enterprise, query: OperatorExceptionsQuery, response: ExceptionsPage, summary: "读取获权合同签收与异常，签收可按原运单筛选" },
   exceptionsGet: { ...read, path: "enterprises/:enterpriseId/transport-exceptions/:kind/:id", params: ownedRecord, response: ExceptionRecordSchema, summary: "读取本方原签收异常对象" },
   exceptionsDeliveryOptions: { ...read, path: "enterprises/:enterpriseId/transport-delivery-options", params: enterprise, query: order, response: DeliveryOptionsSchema, summary: "读取最终段可交付原保管量" },
   exceptionsDeliveryPreparation: { ...read, path: "enterprises/:enterpriseId/transport-deliveries/:id/preparation", params: owned, response: DeliveryPreparationSchema, summary: "读取原批次货物口径与当前可用收货授权" },

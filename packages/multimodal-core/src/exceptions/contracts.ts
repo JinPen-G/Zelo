@@ -146,6 +146,9 @@ export type ExceptionRecordOf<K extends ExceptionRecordKind> = ExceptionRecordMa
 export const ExceptionsQuery = z.object({ orderId: Id, kind: ExceptionRecordKind.optional(), state: z.string().regex(/^[a-z_]+$/).max(32).optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type ExceptionsQuery = z.infer<typeof ExceptionsQuery>;
+/** 企业可按原运单收窄已有签收查询；客户查询保留原合同范围。 */
+export const OperatorExceptionsQuery = ExceptionsQuery.extend({ waybillId: Id.optional().describe("仅与 kind=delivery 同用，读取本运单原签收") });
+export type OperatorExceptionsQuery = z.infer<typeof OperatorExceptionsQuery>;
 export const ExceptionsPage = z.object({ rows: z.array(ExceptionRecordSchema), total: z.number().int().min(0) }).strict();
 export const ExceptionsReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, actorEnterpriseId: Id.nullable(),
   orderId: Id, requesterUserId: PlatformId, incidentId: Id.optional(), action: z.enum(["grant_authority", "revoke_authority", "offer_delivery", "confirm_delivery", "cancel_delivery", "record_delivery_proxy", "verify_delivery_proxy",

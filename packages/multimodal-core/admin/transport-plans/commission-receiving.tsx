@@ -1,4 +1,4 @@
-/** 只读本份受托委托的原接收记录；确认实收和下段运单办理仍从原详情进入。 */
+/** 只读本企业执行委托的原接收记录；确认实收和下段运单办理仍从原详情进入。 */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, CoreList, DataTableText, ListSection, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
@@ -12,9 +12,16 @@ import { at, usePlansNavigation } from "./shared";
 const kinds = ["handover", "pickup_handover", "stay"] as const;
 type ReceivingKind = typeof kinds[number];
 const labels: Record<ReceivingKind, string> = { handover: "双边交接", pickup_handover: "节点交接", stay: "接收存储" };
-type CommissionSource = Pick<Commission, "id" | "version" | "revision" | "tenantId" | "supplierEnterpriseId" | "orderId" | "planId" | "state" | "respondedAt">;
+type CommissionSource = Pick<Commission, "id" | "version" | "revision" | "tenantId" | "enterpriseId" | "arrangement" | "supplierEnterpriseId"
+  | "orderId" | "planId" | "state" | "issuedAt" | "respondedAt">;
 type ReceivingRecord = Extract<HandoverRecord, { kind: ReceivingKind }>;
 type Paging = { offset: number; limit: number };
+
+export function isCommissionReceivingExecutor(commission: CommissionSource, enterpriseId: string) {
+  return commission.state === "accepted" && Boolean(commission.issuedAt && commission.respondedAt)
+    && (commission.arrangement === "self" ? commission.enterpriseId === enterpriseId && commission.supplierEnterpriseId === null
+      : commission.supplierEnterpriseId === enterpriseId);
+}
 
 function referenceMatches(reference: HandoverExecutionReference, commission: CommissionSource) {
   const original = handoverCommission(reference);
@@ -57,13 +64,16 @@ export function CommissionReceiving({ enterpriseId, commission, navigationDisabl
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can, navigate } = usePlansNavigation(), client = useQueryClient();
   const [kind, setKind] = useState<ReceivingKind>("handover"), [pages, setPages] = useState<Partial<Record<ReceivingKind, Paging>>>({});
   const { offset, limit } = pages[kind] ?? { offset: 0, limit: 20 };
-  const readable = commission.state === "accepted" && Boolean(commission.respondedAt) && commission.supplierEnterpriseId === enterpriseId
+  const canRead = () => isCommissionReceivingExecutor(commission, enterpriseId)
     && session.data?.tenantId === commission.tenantId && session.isCurrent("multimodal") && can("plans:read") && can("handovers:read");
+  const readable = canRead();
   const key = [...queryKey, "commission-receiving", commission.tenantId, enterpriseId, commission.id, commission.orderId, commission.version, commission.revision, kind, offset, limit];
   const query = useQuery({ queryKey: key, enabled: readable, staleTime: 0, refetchOnMount: "always", retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    if (!canRead()) throw new Error("当前没有本委托接收记录读取权限");
     const page = await request(`/enterprises/${encodeURIComponent(enterpriseId)}/handovers`, {
       signal, params: { kind, receiverCommissionId: commission.id, orderId: commission.orderId, offset, limit }
     });
+    if (!canRead()) throw new Error("本委托接收记录读取权限已变化");
     return readCommissionReceivingPage(page, commission, enterpriseId, kind, { offset, limit });
   } });
   if (!readable) return null;
@@ -71,8 +81,7 @@ export function CommissionReceiving({ enterpriseId, commission, navigationDisabl
   const disabled = navigationDisabled || !data;
   const open = (row: ReceivingRow) => {
     const latest = client.getQueryState(key);
-    if (disabled || latest?.status !== "success" || latest.fetchStatus !== "idle" || latest.data !== data
-      || !session.isCurrent("multimodal") || !can("plans:read") || !can("handovers:read")) return;
+    if (disabled || latest?.status !== "success" || latest.fetchStatus !== "idle" || latest.data !== data || !canRead()) return;
     navigate("handovers-detail", { enterpriseId, kind: row.kind, recordId: row.id });
   };
   return <ListSection title="本委托接收记录">

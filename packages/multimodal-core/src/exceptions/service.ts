@@ -5,7 +5,7 @@ import { Id } from "../enterprise-contracts";
 import { compare, decimal, exact } from "../billing/decimal";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
 import { DeliveryOptionsSchema, DeliveryPreparationSchema, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionRecordKind, ExceptionsQuery, ExceptionsReceiptLookup, FulfillmentStatusSchema,
-  ProjectFulfillmentStatusSchema, type ExceptionRecord, type FulfillmentStatus, type ProjectFulfillmentStatus } from "./contracts";
+  OperatorExceptionsQuery, ProjectFulfillmentStatusSchema, type ExceptionRecord, type FulfillmentStatus, type ProjectFulfillmentStatus } from "./contracts";
 import type { ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
 import { ExceptionsWorkflow, exceptionDenied } from "./context";
 import { ExceptionCargoTransactions } from "./ledger";
@@ -22,6 +22,9 @@ import { ReverseTransportPlanSources } from "./reverse-plan-sources";
 import { OriginCargoReturns } from "./origin-return";
 import { ReverseTransportReturns } from "./reverse-return";
 import { ReverseReturnExecution } from "./reverse-return-execution";
+
+const operatorReadQuery = OperatorExceptionsQuery.refine(query => !query.waybillId || query.kind === "delivery",
+  { path: ["waybillId"], message: "原运单筛选仅用于签收查询" });
 
 export class MultimodalExceptionsService {
   readonly workflow: ExceptionsWorkflow; readonly cargo: ExceptionCargoTransactions; readonly deliveries: DeliveryTransactions; readonly incidents: IncidentTransactions;
@@ -52,17 +55,30 @@ export class MultimodalExceptionsService {
   assertReadIn(context: ExceptionsContext, record: ExceptionRecord, enterpriseId?: string) { return this.workflow.assertReadIn(context, record, enterpriseId); }
   assertReceipt(context: ExceptionsContext, receipt: Parameters<ExceptionsWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   page(principal: CorePrincipal, enterpriseId: string | null, input: unknown) {
-    const query = ExceptionsQuery.parse(input), permission = enterpriseId ? "exceptions:read" : "orders:self";
+    const query: OperatorExceptionsQuery = (enterpriseId === null ? ExceptionsQuery : operatorReadQuery).parse(input);
+    const permission = enterpriseId ? "exceptions:read" : "orders:self";
     return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }), order = await this.workflow.order(context, query.orderId);
       if (enterpriseId) await this.workflow.enterprise(context, enterpriseId, "exceptions:read"); else await this.workflow.customer(context, order);
       const supplier = enterpriseId && enterpriseId !== order.enterpriseId ? enterpriseId : undefined;
-      if (supplier) {
+      const source = query.waybillId ? await this.workflow.waybill(context, query.waybillId) : undefined;
+      if (source) {
+        const { waybill } = source;
+        if (waybill.id !== query.waybillId || source.order.id !== order.id || waybill.orderId !== order.id
+          || waybill.tenantId !== order.tenantId || waybill.enterpriseId !== order.enterpriseId
+          || enterpriseId !== waybill.operatorEnterpriseId && (enterpriseId !== order.enterpriseId || waybill.state === "draft"))
+          exceptionDenied("原运单不属于当前合同及企业的签收读取范围");
+      } else if (supplier) {
         const waybills = await store.waybills.waybills({ orderId: order.id });
         if (!waybills.some(value => value.operatorEnterpriseId === supplier)) exceptionDenied("没有本合同原受托运单范围");
       }
       const page = await store.exceptions.page(query, supplier, { userId: access.userId, enterpriseId });
-      for (const record of page.rows) await this.assertReadIn(context, record, enterpriseId ?? undefined); return page;
+      for (const record of page.rows) {
+        if (source && (record.kind !== "delivery" || record.value.orderId !== order.id || record.value.waybillId !== source.waybill.id
+          || record.value.operatorEnterpriseId !== source.waybill.operatorEnterpriseId)) exceptionDenied("签收分页包含本运单以外的原记录");
+        await this.assertReadIn(context, record, enterpriseId ?? undefined);
+      }
+      return page;
     });
   }
   get(principal: CorePrincipal, enterpriseId: string | null, kindInput: unknown, id: string): Promise<ExceptionRecord> {
