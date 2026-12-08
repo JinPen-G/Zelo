@@ -18,6 +18,7 @@ import { InvoiceFormAttachments } from "./attachments";
 import { invoiceAttachmentScope } from "./attachment-targets";
 import { invoiceChargeRequestBasis } from "./charge-flow";
 import { invoiceRequestRegistration } from "./request-registration";
+import { invoicePayableRegistration } from "./payable-registration";
 import { InvoiceMatchLine } from "./match-line";
 import { invoiceRedRequestSource, invoiceRedRequestLines } from "./red-request";
 import { InvoiceRedRequestLine } from "./red-request-line";
@@ -52,9 +53,9 @@ export function InvoiceFormPage(_props: { files?: InvoiceAdminFiles }) {
 }
 function InvoiceForm() {
   const { params, can, navigate } = useInvoiceNavigation(), { enterpriseId } = params, fromCharge = params.action === "request-from-charge",
-    fromRequest = params.action === "register-from-request", fromBlue = params.action === "red-from-book",
-    recordId = fromCharge || fromRequest || fromBlue ? "new" : params.recordId,
-    kind = (fromCharge || fromBlue ? "request" : fromRequest ? "register" : params.action) as InvoiceFormKind, definition = invoiceForms[kind];
+    fromRequest = params.action === "register-from-request", fromBlue = params.action === "red-from-book", fromPayable = params.action === "register-from-payable",
+    recordId = fromCharge || fromRequest || fromBlue || fromPayable ? "new" : params.recordId,
+    kind = (fromCharge || fromBlue ? "request" : fromRequest || fromPayable ? "register" : params.action) as InvoiceFormKind, definition = invoiceForms[kind];
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), initialized = useRef(false);
   const session = useCoreSession(), tenantId = session.data?.tenantId;
   const chargeQuery = useQuery({ queryKey: [...queryKey, "invoice-request-from-charge", enterpriseId, params.recordId],
@@ -75,6 +76,12 @@ function InvoiceForm() {
       return invoiceRedRequestSource(await request(invoicePath(enterpriseId, `books/${bookId}`), { signal }), { tenantId, enterpriseId, bookId });
     } });
   const blueReady = Boolean(tenantId) && can("invoices:read") && blueQuery.isSuccess && !blueQuery.isPlaceholderData && blueQuery.fetchStatus === "idle";
+  const payableQuery = useQuery({ queryKey: [...queryKey, "invoice-register-from-payable", enterpriseId, params.recordId],
+    enabled: fromPayable && Boolean(tenantId) && can("settlements:read"), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      if (!tenantId) throw new Error("当前租户身份尚未就绪"); const chargeId = InvoiceId.parse(params.recordId);
+      return invoicePayableRegistration(await request(`/enterprises/${encodeURIComponent(enterpriseId)}/settlements/charges/${chargeId}`, { signal }), { tenantId, enterpriseId, chargeId });
+    } });
+  const payableReady = Boolean(tenantId) && can("settlements:read") && payableQuery.isSuccess && !payableQuery.isPlaceholderData && payableQuery.fetchStatus === "idle";
   const lifetime = useRef(new AbortController()), [attachmentScope, setAttachmentScope] = useState<string>();
   const [attachmentActivities, setAttachmentActivities] = useState<Record<string, AttachmentActivity>>({});
   const attachmentBusy = Object.values(attachmentActivities).some(value => value.busy), attachmentDirty = Object.values(attachmentActivities).some(value => value.dirty);
@@ -108,6 +115,7 @@ function InvoiceForm() {
     || fromCharge && (!chargeQuery.data || !chargeReady)
     || fromRequest && (!registrationQuery.data || !registrationReady)
     || fromBlue && (!blueQuery.data || !blueReady)
+    || fromPayable && (!payableQuery.data || !payableReady)
     || kind === "corrected-match" && (!pairedRedIds.length || !pairedReds.data || pairedReds.isFetching || Boolean(pairedReds.error));
   const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "invoices:read"), disabled: unavailable || attachmentBusy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
     onSave: async values => {
@@ -131,11 +139,11 @@ function InvoiceForm() {
         fields.expectedBookRevision = originalQuery.data.book.revision;
       }
       if (kind === "register") {
-        if (fromRequest) {
-          const original = registrationQuery.data?.fields, selected = fields.affectedChargeIds as string[];
-          if (!registrationReady || !original || fields.requestId !== original.requestId || fields.direction !== original.direction || fields.counterpartyId !== original.counterpartyId
+        if (fromRequest || fromPayable) {
+          const original = fromRequest ? registrationQuery.data?.fields : payableQuery.data?.fields, selected = fields.affectedChargeIds as string[];
+          if (!(fromRequest ? registrationReady : payableReady) || !original || fields.requestId !== original.requestId || fields.direction !== original.direction || fields.counterpartyId !== original.counterpartyId
             || !Array.isArray(selected) || selected.length !== original.affectedChargeIds.length || original.affectedChargeIds.some(id => !selected.includes(id)))
-            throw new Error("本次登记须沿当前原申请及其完整费用关联，请回原申请核对");
+            throw new Error("本次登记须保留原申请或应付费用的方向、往来方和完整关联，请回原记录核对");
         }
         if (!attachmentScope || changedAttachmentScope) throw new Error("请按当前原申请和费用重新选入真实票据文件");
         fields.attachments = RegisterExternalInvoice.shape.attachments.parse(fields.attachments);
@@ -163,13 +171,13 @@ function InvoiceForm() {
     const values = kind === "correction-request" ? existing ? { bookId: existing.lines[0].rawOriginal?.bookId, evidence: existing.evidence,
       lines: existing.lines.map(line => ({ chargeId: line.chargeId, amounts: line.amounts, documentLineId: line.rawOriginal?.line.lineId })) } : { lines: [] }
       : kind === "request" ? existing ? { colour: existing.colour, lines: existing.lines.map(({ chargeId, amounts, originalAllocationId }) => ({ chargeId, amounts, originalAllocationId })), evidence: existing.evidence }
-      : { colour: fromBlue ? "red" : "blue", lines: fromBlue ? [{}] : fromCharge && chargeQuery.data ? [{ chargeId: chargeQuery.data.chargeId, originalAllocationId: null }] : [] } : kind === "register" ? fromRequest && registrationQuery.data ? registrationQuery.data.fields : { colour: "blue", direction: "outgoing", requestId: null, affectedChargeIds: [], attachments: [], lines: [],
+      : { colour: fromBlue ? "red" : "blue", lines: fromBlue ? [{}] : fromCharge && chargeQuery.data ? [{ chargeId: chargeQuery.data.chargeId, originalAllocationId: null }] : [] } : kind === "register" ? fromRequest && registrationQuery.data ? registrationQuery.data.fields : fromPayable && payableQuery.data ? payableQuery.data.fields : { colour: "blue", direction: "outgoing", requestId: null, affectedChargeIds: [], attachments: [], lines: [],
         header: { currency: "CNY", agencyEvidence: null, seller: { kind: "organization", addressAndPhone: "", bankDetails: "" }, buyer: { kind: "organization", addressAndPhone: "", bankDetails: "" } } }
       : kind === "match" ? { lines: [], discrepancyEvidence: null } : kind === "corrected-match" ? { lines: [], reds: pairedReds.data?.map(() => ({ lines: [] })) }
       : kind === "decision" || kind === "prepare-decision" ? { externalReference: null } : kind === "red-information" ? { confirmation: { deadline: null } }
       : query.data?.kind === "observation" ? { bookId: query.data.value.bookId } : {};
     form.setFieldsValue(values); editor.markClean(); initialized.current = true;
-  }, [query.data, pairedReds.data, chargeQuery.data, registrationQuery.data, blueQuery.data, unavailable]);
+  }, [query.data, pairedReds.data, chargeQuery.data, registrationQuery.data, blueQuery.data, payableQuery.data, unavailable]);
   const text = (name: Name, label: string, required = true, fixed = false) => <Form.Item name={name} label={label} rules={[{ required }]}><Input disabled={locked || fixed} /></Form.Item>;
   const select = (name: Name, label: string, choices: Record<string, string>, required = true, fixed = false) => <Form.Item name={name} label={label} rules={[{ required }]}><Select options={options(choices)} disabled={locked || fixed} allowClear={!required} /></Form.Item>;
   const amount = (name: Name, label: string) => <Form.Item name={name} label={label} rules={[{ required: true }, { pattern: /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/, message: "填写非负金额，最多两位小数" }]}><Input inputMode="decimal" disabled={locked} /></Form.Item>;
@@ -199,6 +207,10 @@ function InvoiceForm() {
         {chargeQuery.data && chargeReady && <Alert type="info" title={`原费用：${chargeQuery.data.serviceName}`}
           description="已带入原销售费用，请按本行当前额度填写或采用完整价税余额。保存只生成申请草稿。" />}
         <Button onClick={() => navigate("invoice-basis", { enterpriseId, recordId: params.recordId })}>核对本费用开票依据</Button>
+      </QueryState>}
+      {fromPayable && <QueryState loading={payableQuery.isPending || payableQuery.isFetching} error={payableQuery.error} onRetry={() => payableQuery.refetch({ throwOnError: true })}>
+        {payableQuery.data && payableReady && <Alert type="info" title={`原应付费用：${payableQuery.data.detail.charge.chargeName}`}
+          description={`当前费用含税 CNY ${payableQuery.data.detail.balance.amounts.gross}，仅供核对。已带入原供应商及费用；票面主体、号码、日期、价税、明细与文件须按真实来票核实，登记后再匹配。`} />}
       </QueryState>}
       {fromBlue && <QueryState loading={blueQuery.isPending || blueQuery.isFetching} error={blueQuery.error} onRetry={() => blueQuery.refetch({ throwOnError: true })}>
         {blueQuery.data && blueReady && <Alert type="info" title={`原蓝票 ${blueQuery.data.document.identityNumber}`}
@@ -235,9 +247,9 @@ function InvoiceForm() {
           start_external: "登记开始官方渠道办理", unknown: "原外发结果尚未核实", confirm_failed: "已取得确定失败依据" })}{text(["externalReference"], "官方渠道原受理或结果引用", false)}</>}
         {kind === "red-information" && <><Form.Item name={["confirmation", "required"]} label="当前渠道是否要求对方确认" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: true, label: "要求" }, { value: false, label: "不要求" }]} /></Form.Item>
           {select(["confirmation", "state"], "实际确认状态", { not_required: "不要求对方确认", pending: "待对方确认", confirmed: "已取得实际确认" })}{date(["confirmation", "deadline"], "官方实际确认期限", false)}{text(["confirmation", "evidence"], "红字信息要求及确认依据")}</>}
-        {kind === "register" && <>{select(["direction"], "账簿方向", { outgoing: "本企业销项", incoming: "供应商来票" }, true, fromRequest)}
-          <Form.Item name="counterpartyId" label="原合同对方" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId} kind={direction === "incoming" ? "carrier" : "customer"} disabled={locked || fromRequest} /></Form.Item>
-          {select(["colour"], "真实票据颜色", { blue: "蓝票", red: "红票" })}{text(["identityNumber"], "真实发票号码")}{date(["issuedAt"], "真实开具时间")}{text(["requestId"], "原开票申请关联", false, fromRequest)}
+        {kind === "register" && <>{select(["direction"], "账簿方向", { outgoing: "本企业销项", incoming: "供应商来票" }, true, fromRequest || fromPayable)}
+          <Form.Item name="counterpartyId" label="原合同对方" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId} kind={direction === "incoming" ? "carrier" : "customer"} disabled={locked || fromRequest || fromPayable} /></Form.Item>
+          {select(["colour"], "真实票据颜色", { blue: "蓝票", red: "红票" })}{text(["identityNumber"], "真实发票号码")}{date(["issuedAt"], "真实开具时间")}{text(["requestId"], "原开票申请关联", false, fromRequest || fromPayable)}
           {select(["header", "invoiceType"], "票种", { digital_special: "数字化电子专用发票", digital_ordinary: "数字化电子普通发票", other_legal: "其他合法票种" })}
           {text(["header", "channel"], "实际开票渠道")}{text(["header", "mergeBasis"], "渠道合并条件与依据")}{text(["header", "agencyEvidence"], "特殊代理关系依据", false)}{amounts([])}
         </>}
@@ -246,8 +258,8 @@ function InvoiceForm() {
         {kind !== "red-information" && <Form.Item name="evidence" label="真实依据与处理说明" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>}
       </FormSection>
       {kind === "register" && <>{party("seller", "真实销售方")}{party("buyer", "真实购买方")}<Form.List name="affectedChargeIds">{(fields, controls) => <FormSection title="原费用关联范围">
-        {fields.map(item => <FormSection key={item.key} title={`关联${item.name + 1}`}>{text([item.name], "原实际费用编号", true, fromRequest)}<Button disabled={locked || fromRequest} onClick={() => controls.remove(item.name)}>移除</Button></FormSection>)}
-        <Button disabled={locked || fromRequest || fields.length >= 100} onClick={() => controls.add()}>增加费用关联</Button></FormSection>}</Form.List></>}
+        {fields.map(item => <FormSection key={item.key} title={`关联${item.name + 1}`}>{text([item.name], "原实际费用编号", true, fromRequest || fromPayable)}<Button disabled={locked || fromRequest || fromPayable} onClick={() => controls.remove(item.name)}>移除</Button></FormSection>)}
+        <Button disabled={locked || fromRequest || fromPayable || fields.length >= 100} onClick={() => controls.add()}>增加费用关联</Button></FormSection>}</Form.List></>}
       {kind === "register" && <>
         {changedAttachmentScope && <Alert type="warning" title="原附件关联范围已变化" description="请移除旧选择，再按当前申请和费用核对选入；已上传的原文件仍保留。" />}
         <InvoiceFormAttachments key={currentAttachmentScope} origin={attachmentOrigin} disabled={baseLocked} onActivityChange={value => activity("register", value)}

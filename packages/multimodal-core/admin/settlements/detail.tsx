@@ -12,6 +12,7 @@ import { statementDisputeAction } from "./statement-disputes";
 import { SettlementMovementFundingPanel } from "./movement-funding";
 import { refundFollowupAction } from "./refund-followups";
 import { invoiceBasisAction } from "../invoices/charge-flow";
+import { invoicePayableRegistrationAction } from "../invoices/payable-registration";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
@@ -46,6 +47,8 @@ export function SettlementDetailPage() {
       action("adjust-charge");
       const basis = invoiceBasisAction(enterpriseId, value.data.charge);
       if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });
+      const incoming = invoicePayableRegistrationAction(enterpriseId, value.data.charge);
+      if (incoming) actions.push({ ...incoming, disabled: blocked, slot: "tools" });
       if (value.data.charge.direction === "receivable") action("recognize-revenue"); else action("deductible-tax");
     }
   } else if (value?.kind === "movements") {
