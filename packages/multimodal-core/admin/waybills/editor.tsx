@@ -1,12 +1,14 @@
 /** 趟次、运单和承运原单共用模块表单；保存草稿不代替接受、装载或外部签发。 */
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { RegisterCarrierDocument, SaveTrip, SaveWaybill, WaybillRecordSchema, WaybillExecutionTaskSchema } from "../../src/waybills/contracts";
 import { SafetyReferenceSelect } from "../resource-safety/fields";
 import { DirectorySelect } from "../transport-resources/fields";
 import { dateField, destination, documentTypes, modeLabels, noteField, numericField, options, permit, quantityField, ReferenceSelect, textField, useWaybillOperation, useWaybillsNavigation, WaybillFeedback, WaybillRecordChoice } from "./shared";
+
+import { readReceivingWaybillSource } from "./receiving-source";
 
 type Values = Record<string, unknown>;
 function TripFields({ enterpriseId, disabled }: { enterpriseId: string; disabled: boolean }) {
@@ -76,30 +78,48 @@ function DocumentFields({ enterpriseId, disabled }: { enterpriseId: string; disa
       <DocumentAllocation enterpriseId={enterpriseId} index={field.name} disabled={disabled} /><Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>移除此运单</Button>
     </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ waybillId: undefined, cargo: [] })}>关联另一张运单</Button></>}</Form.List></FormSection></>;
 }
-export function WaybillEditorPage() { const { params } = useWaybillsNavigation(); return <WaybillEditor key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${params.commissionId}:${params.orderId}:${params.planId}:${params.reversePlanId}:${params.segmentId}`} />; }
+export function WaybillEditorPage() { const { params } = useWaybillsNavigation(), { queryKey } = useCoreRequest(); return <WaybillEditor key={JSON.stringify([queryKey, params])} />; }
 function WaybillEditor() {
   const { params, can } = useWaybillsNavigation(), { enterpriseId, commissionId } = params, kind = params.kind ?? "waybill", recordId = params.recordId ?? "new", { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), initialized = useRef(false);
+  const fromReceiving = Boolean(params.receivingKind || params.receivingId), session = useCoreSession(), tenantId = session.data?.tenantId;
+  const receivingBaseline = useRef<string | undefined>(undefined);
+  const receivingAllowed = Boolean(tenantId) && session.isCurrent("multimodal") && can("handovers:read") && can("waybills:read");
+  const receiving = useQuery({ queryKey: [...queryKey, "waybill-receiving-source", enterpriseId, params.receivingKind, params.receivingId],
+    enabled: fromReceiving && receivingAllowed, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      if (!tenantId || !session.isCurrent("multimodal") || !can("handovers:read") || !can("waybills:read")) throw new Error("当前原实收不可读取");
+      return readReceivingWaybillSource(request, { tenantId, enterpriseId, kind: params.receivingKind, id: params.receivingId, canReadPlans: can("plans:read") }, signal);
+    } });
   const editing = recordId !== "new", operation = useWaybillOperation(editing ? recordId : undefined, enterpriseId), permission = kind === "document" ? "waybills:execute" : "waybills:manage";
   const original = useQuery({ queryKey: [...queryKey, "waybill-edit", enterpriseId, kind, recordId], enabled: editing, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/${kind}/${recordId}`, { signal }));
     if (record.kind !== kind || record.value.id !== recordId || ("operatorEnterpriseId" in record.value ? record.value.operatorEnterpriseId : record.value.enterpriseId) !== enterpriseId) throw new Error("原编辑对象范围不符"); return record;
   } });
-  const taskId = original.data?.kind === "waybill" ? original.data.value.commissionId : commissionId;
+  const taskId = fromReceiving ? receiving.data?.task.commissionId : original.data?.kind === "waybill" ? original.data.value.commissionId : commissionId;
   const reverse = original.data?.kind === "waybill" ? Boolean(original.data.value.reverseExecution) : Boolean(params.reversePlanId),
-    direct = !reverse && (original.data?.kind === "waybill" ? original.data.value.commissionId === null : Boolean(params.orderId)),
-    contractId = original.data?.kind === "waybill" ? original.data.value.orderId : params.orderId,
-    planId = original.data?.kind === "waybill" ? original.data.value.planId : params.reversePlanId ?? params.planId,
-    segmentId = original.data?.kind === "waybill" ? original.data.value.segmentId : params.segmentId;
-  const task = useQuery({ queryKey: [...queryKey, "waybill-edit-task", enterpriseId, taskId, reverse, direct, contractId, planId, segmentId],
-    enabled: kind === "waybill" && (reverse ? Boolean(planId && segmentId) : direct ? Boolean(contractId && planId && segmentId) : Boolean(taskId && taskId !== "none")), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
+    direct = fromReceiving ? receiving.data?.reference.basis.kind === "direct_contract" : !reverse && (original.data?.kind === "waybill" ? original.data.value.commissionId === null : Boolean(params.orderId)),
+    contractId = fromReceiving ? receiving.data?.task.orderId : original.data?.kind === "waybill" ? original.data.value.orderId : params.orderId,
+    planId = fromReceiving ? receiving.data?.task.planId : original.data?.kind === "waybill" ? original.data.value.planId : params.reversePlanId ?? params.planId,
+    segmentId = fromReceiving ? receiving.data?.task.segment.id : original.data?.kind === "waybill" ? original.data.value.segmentId : params.segmentId;
+  const ordinaryTask = useQuery({ queryKey: [...queryKey, "waybill-edit-task", enterpriseId, taskId, reverse, direct, contractId, planId, segmentId],
+    enabled: !fromReceiving && kind === "waybill" && (reverse ? Boolean(planId && segmentId) : direct ? Boolean(contractId && planId && segmentId) : Boolean(taskId && taskId !== "none")), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
       WaybillExecutionTaskSchema.parse(await request(reverse ? `/enterprises/${enterpriseId}/reverse-transport-tasks/${planId}` : direct ? `/enterprises/${enterpriseId}/transport-contract-tasks/${contractId}` : `/enterprises/${enterpriseId}/transport-tasks/${taskId}`,
         { signal, ...(reverse ? { params: { segmentId, ...(taskId && taskId !== "none" ? { commissionId: taskId } : {}) } } : direct ? { params: { planId, segmentId } } : {}) })) });
-  const unavailable = editing && (!original.data || Boolean(original.error) || original.isFetching) || kind === "waybill" && (!task.data || Boolean(task.error) || task.isFetching);
+  const task = fromReceiving ? { ...receiving, data: receiving.data?.task } : ordinaryTask;
+  const receivingChanged = Boolean(fromReceiving && receiving.data && receivingBaseline.current && receivingBaseline.current !== receiving.data.fingerprint);
+  const unavailable = fromReceiving && (!receivingAllowed || !receiving.isSuccess || receiving.isPlaceholderData || receiving.fetchStatus !== "idle" || receivingChanged)
+    || editing && (!original.data || Boolean(original.error) || original.isFetching) || kind === "waybill" && (!task.data || Boolean(task.error) || task.isFetching);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || editing && original.data?.value.state !== "draft") throw new Error("原对象不可编辑，请重新读取");
     const values = form.getFieldsValue(true), base = { operationId: crypto.randomUUID(), expectedRevision: original.data?.value.revision ?? 0, ...(editing ? { id: recordId } : {}) };
     if (kind === "trip") return operation.execute(`/enterprises/${enterpriseId}/trips`, SaveTrip.parse({ ...values, ...base }));
     if (kind === "waybill") {
+      if (fromReceiving) {
+        if (!tenantId || !session.isCurrent("multimodal") || !can("handovers:read") || !can("waybills:read") || !can("waybills:manage")) throw new Error("当前没有按原实收准备运单的权限");
+        const current = await readReceivingWaybillSource(request, { tenantId, enterpriseId, kind: params.receivingKind, id: params.receivingId, canReadPlans: can("plans:read") });
+        if (!session.isCurrent("multimodal") || session.data?.tenantId !== tenantId || !can("handovers:read") || !can("waybills:read") || !can("waybills:manage")
+          || current.reference.basis.kind === "direct_contract" && !can("plans:read") || current.fingerprint !== receivingBaseline.current || values.flowId !== current.reference.flowId)
+          throw new Error("原实收或下段执行依据已变化，输入仍保留，请重新核对原记录");
+      }
       const flow = task.data?.flows.find(value => value.id === values.flowId);
       if (!flow) throw new Error("请选择当前执行依据中的原批次");
       return operation.execute(`/enterprises/${enterpriseId}/waybills`, SaveWaybill.parse({ ...values, ...base, orderId: task.data!.orderId, commissionId: task.data!.commissionId,
@@ -119,15 +139,18 @@ function WaybillEditor() {
     }
     if (kind === "waybill") form.setFieldsValue(previous?.kind === "waybill" ? { flowId: previous.value.flowId, number: previous.value.number, cargo: previous.value.cargo, sender: previous.value.sender,
       receiver: previous.value.receiver, ...(previous.value.railwayService ? { railwayService: previous.value.railwayService } : {}), airChargeableWeightKg: previous.value.airChargeableWeightKg, chargeableWeightEvidence: previous.value.chargeableWeightEvidence, evidence: previous.value.evidence } : {
-      number: "", flowId: undefined, cargo: task.data!.cargo.map(line => ({ lineId: line.lineId, title: line.title, unit: line.unit, quantity: null, packaging: "", weightTonnes: null, volumeM3: null, pieces: null, containerIds: [], containerType: null })),
+      number: "", flowId: fromReceiving ? receiving.data?.reference.flowId : undefined, cargo: task.data!.cargo.map(line => ({ lineId: line.lineId, title: line.title, unit: line.unit, quantity: null, packaging: "", weightTonnes: null, volumeM3: null, pieces: null, containerIds: [], containerType: null })),
       sender: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.from }, receiver: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.to },
       airChargeableWeightKg: null, chargeableWeightEvidence: null, evidence: ""
     });
     if (kind === "document") form.setFieldsValue({ parentDocumentId: null, allocations: [{ waybillId: undefined, cargo: [] }] });
+    if (fromReceiving) receivingBaseline.current = receiving.data!.fingerprint;
     initialized.current = true; editor.markClean();
   }, [unavailable, original.data, task.data]);
   const disabled = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !can(permission);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "运单与调度", slot: "navigation", to: destination("waybills-enterprise", { enterpriseId }) }];
+  if (fromReceiving) actions.push({ id: "receiving", kind: "navigate", label: "查看原实收", permissions: permit("handovers:read"),
+    to: destination("handovers-detail", { enterpriseId, kind: params.receivingKind, recordId: params.receivingId }) });
   if (kind === "waybill" && task.data?.segment.mode === "rail") actions.push({ id: "railway-request", kind: "navigate", label: "原铁路请车", disabled: disabled || editor.dirty, permissions: permit("waybills:read"),
     to: reverse ? destination(taskId && taskId !== "none" ? "railway-request-from-reverse-commission" : "railway-request-from-reverse", { enterpriseId, reversePlanId: planId!, segmentId: segmentId!, ...(taskId && taskId !== "none" ? { commissionId: taskId } : {}) })
       : direct ? destination("railway-request-from-contract", { enterpriseId, orderId: contractId!, planId: planId!, segmentId: segmentId! })
@@ -141,6 +164,10 @@ function WaybillEditor() {
     <CorePage<Values> title={kind === "trip" ? "安排运输趟次" : kind === "waybill" ? reverse ? "准备逆向运单" : "准备内部运单" : "登记承运原单"} actions={actions}>
       <QueryState loading={editing && original.isPending || kind === "waybill" && task.isPending} error={original.error || task.error} onRetry={async () => { if (editing) await original.refetch({ throwOnError: true }); if (kind === "waybill") await task.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <WaybillFeedback operation={operation} error={editor.error} />
+      {fromReceiving && !receivingAllowed && <Alert type="warning" title="当前没有原实收及下段执行的读取权限" />}
+      {receivingChanged && <Alert type="warning" title="原实收或执行依据已有变化" description="本页输入仍保留，请返回原实收重新核定后办理。" />}
+      {fromReceiving && receiving.data && !unavailable && <Alert type="info" title="沿原实收准备下段运单"
+        description={`合同 ${receiving.data.reference.orderId} · 计划版本 ${receiving.data.reference.planVersion} · 原批次 ${receiving.data.reference.flowId}。保存仅建立草稿，后续仍需配载、原装车实绩和实际装载。`} />}
       {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields disabled={disabled} task={task.data} />}
       {kind === "document" && <DocumentFields enterpriseId={enterpriseId} disabled={disabled} />}
       {kind === "waybill" && <Alert type="info" title="装箱运输须有原箱货记录" description="本入口先准备货物及装卸联系人；箱型容量和装箱记录接通后才能确认箱货装载。" />}

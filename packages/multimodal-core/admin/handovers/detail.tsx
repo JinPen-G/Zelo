@@ -1,5 +1,5 @@
 /** 详情沿当前企业回读，每次命令携原版本；未知只核原号，不按超时重做。 */
-import { handoverCommission, isReverseHandoverExecution } from "../../src/handovers/execution-contracts";
+import { receivingWaybillAction } from "../waybills/receiving-source";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -51,11 +51,11 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     to: destination("handovers-detail", { enterpriseId, kind: "handover", recordId: record.value.handoverId }) });
   if (record?.kind === "task") actions.push({ id: "task-stay", kind: "navigate", label: "原存储关系", disabled: editor.busy || operation.busy,
     to: destination("handovers-detail", { enterpriseId, kind: "stay", recordId: record.value.stayId }) });
-  if (record?.kind === "pickup_handover" && record.value.state === "confirmed" && record.value.receiverEnterpriseId === enterpriseId
-    && !isReverseHandoverExecution(record.value.receiverExecution) && handoverCommission(record.value.receiverExecution) && can("waybills:manage") && can("waybills:read"))
-    actions.push({ id: "pickup-waybill", kind: "navigate", label: "按原委托建立运单", permissions: permit("waybills:manage"),
-      disabled: disabled || editor.busy || editor.dirty || attachments.busy || attachments.dirty,
-      to: destination("waybills-edit", { enterpriseId, kind: "waybill", recordId: "new", commissionId: handoverCommission(record.value.receiverExecution)!.id }) });
+  if (record && session.data?.tenantId && session.isCurrent("multimodal") && can("handovers:read") && can("waybills:read") && can("waybills:manage")
+    && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+    const next = receivingWaybillAction(record, { tenantId: session.data.tenantId, enterpriseId });
+    if (next) actions.push({ ...next, disabled: disabled || editor.busy || editor.dirty || attachments.busy || attachments.dirty });
+  }
   const receiving = record?.kind === "handover" && record.value.state === "confirmed" && record.value.receiverEnterpriseId === enterpriseId ? record.value
     : record?.kind === "stay" && record.value.state === "received" && record.value.operatorEnterpriseId === enterpriseId ? record.value : undefined;
   if (receiving?.receiverCommissionId && !receiving.reverseTransfer && can("plans:read")) actions.push({
