@@ -20,6 +20,8 @@ export interface AutomationRuleSummary<Definition = Record<string, unknown>> {
 export interface AutomationRuleDisabled { id: string; revision: number; enabled: false; publishedVersion: number | null }
 export interface AutomationExecutionSummary {
   id: string; ruleId: string; ruleVersion: number; ruleHash: string; actionKey: string;
+  /** 原执行所绑定发布版的委托账号；旧宿主可省略，不能从当前规则或查看者推定。 */
+  delegateUserId?: string;
   eventId: string | null; scheduledFor: string | null; state: AutomationExecutionState; reason: AutomationExecutionReason;
   attempt: number; maxAttempts: number; nextAttemptAt: string | null;
   startedAt: string | null; finishedAt: string | null; createdAt: string;

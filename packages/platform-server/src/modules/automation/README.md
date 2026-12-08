@@ -15,7 +15,9 @@
 | 提交与恢复 | [事件](events.ts) → [领取](queue.ts) → [原动作与结果](engine.ts) |
 | 管理与观察 | [规则](rules.ts)、[列表](observations.ts)、[暂停/恢复/清理](controls.ts) |
 
-一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,platform?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
+一个应用根调用一次`createPlatformAutomation({ database,identities,principals,diagnostics,cores?,platform?,suggestions?,worker? })`，供给已有数据库、原PlatformIdentityRepository/PlatformPrincipalAuthority和诊断Recorder。通过PlatformAutomationModule.register注册返回实例，其他模块导入同一DynamicModule并注入PLATFORM_AUTOMATION取得同一handoff。不另建连接池、会话或Recorder。
+
+可选`suggestions`是受信宿主静态提供的配置建议，沿`AutomationRuleSuggestionSchema`限定最多12项、唯一ID、版本、说明和严格规则定义，每份定义仍由原事件/动作字段校验器限制到16000字符。装配只登记，不写规则或启动worker。`catalog()`在原管理主体事务内逐项调用当前`assertDefinition`：明确无权隐藏，数据库或依赖异常向外失败；返回独立副本，不将目录当作执行授权。保存、校验及发布继续各自复核原权威，建议本身不产生发布版本或改变旧实例。HTTP/OpenAPI和后台消费者复用同一建议合同；缺省空列表兼容未选装宿主。
 
 [公共API](../../../../../apps/platform-api/src/app.module.ts)沿原Guard、生命周期和数据库挂载。selected宿主静态供给PlatformHostContribution.automation的imports/inject/useFactory，返回AutomationCoreParticipants。worker缺省关闭；独立根使用同一工厂接既有模块。HTTP不能注册执行代码。AUTOMATION_DIAGNOSTIC_OPERATIONS由宿主一次登记；采样不是提交收据。
 
@@ -65,7 +67,7 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 - POST rules/:id/publish传{revision,hash}追加不可变版并启用；后续编辑只改草稿。每租户100规则，每规则1000发布版。
 - POST rules/:id/disable阻止新实例与新派发，已派发按原结果收尾。响应仅id/revision/enabled/publishedVersion；停用止损不授予草稿/字段读权，完整定义须重新GET复权。同源 `AutomationRuleDisabledSchema` 供服务、OpenAPI和页面消费；沿Nest原POST状态201和原data/requestId信封。
 - POST schedule/preview预览有限日期、时区/DST政策，不执行。
-- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。
+- GET events/executions扫描最多50条并剔除无权对象，允许空页带nextCursor。详情提供原版、原键、attempt、批准和结果引用，不返回payload/输入/原始错误。详情的delegateUserId与ruleHash从该实例绑定的不可变发布版读取，保持原对象ACL，不取当前规则作者、当前发布版或查看者；旧宿主缺字段由消费者明确显示未提供。
 - POST advance传{limit:1..20}推进本人租户一轮，不常驻启worker；动作仍按发布委托复权。
 - GET inbox读本人仍有对象权限的站内通知，沿原NotificationSendLog，无邮件/SMS运输；通用通知日志不释放正文。
 

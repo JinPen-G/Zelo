@@ -148,6 +148,8 @@ export function TicketEditor() {
 
 ## 请求和缓存沿用公共边界
 
+通过 URL 切换且可能触发未保存保护的页签，使用公共 `Tabs activationMode="manual"`：点击或 Enter／Space 确认切换，方向键仅移动焦点，取消离页后恢复焦点不会再次发起导航。普通内容页签省略该项，保持原 UIArc 自动激活；兼容回退仍沿原 AntD 行为，不改 vendor 或另造离页弹窗。
+
 `useCoreRequest()`返回原HTTP封装的`request`与当前Core/会话/页面代次的`queryKey`。请求只传Core内路径如`/tickets`，它补 `/cores/<id>`，查询参数单独传`params`；不允许外部URL、上级路径或借其他Core前缀。返回值是原平台`{ data, requestId }`中的data，调用方用业务schema核对响应。
 
 请求仍经原Axios身份/刷新/信封，不另建客户端；离页、宿主代次变化会中止原请求，响应返回后再核会话代次和当前页面权限。React严格模式清理再挂载会建立新的中止信号，不把旧已中止信号带入新页面。该前端限制不授予服务端权限，也不能判断中止的业务写入是否已经提交。
