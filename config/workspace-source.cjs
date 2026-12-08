@@ -1,5 +1,5 @@
 'use strict';
-/** 显式本机开发时将已声明的 workspace 出口映射回本树源码；不参与生产构建或标准包安装。 */
+/** 为本机 Vite 识别浏览器实际使用的工作区编译出口。只有显式源码模式创建 TS 别名。 */
 const fs = require('node:fs');
 const path = require('node:path');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -36,29 +36,52 @@ function workspaceSource(root, { command, mode, environment }) {
     if (read(path.join(root, 'packages', core.id + '-core', 'package.json')).version !== core.version)
       throw Error('Core 版本已变化，请重新 dev:prepare：' + core.id);
   }
-  // linked workspace 的 CJS 不在 node_modules 内，按真实浏览器运行时 import 精确预构建。
+  const directories = ['apps/crm-admin/src', 'packages/platform-admin/src', 'packages/rental-core/admin',
+    'packages/crm-core/admin', 'packages/rental-legacy-ai-admin/src',
+    ...receipt.cores.some(core => core.id === 'multimodal') ? ['packages/multimodal-core/admin'] : []];
+  return { aliases, names, compiled: browserImports(root, directories, compiledExports), receipt };
+}
+
+/** 已核固定工作区仅从实际物化的包读取正式出口，沿用同一浏览器导入识别。 */
+function fixedWorkspaceBrowserImports(root, directories) {
+  const { workspaces } = read(path.join(root, 'package.json'));
+  if (!Array.isArray(workspaces)) return [];
+  const compiledExports = new Set();
+  for (const directory of workspaces) {
+    const file = path.join(root, directory, 'package.json');
+    if (!fs.existsSync(file)) continue;
+    const pkg = read(file);
+    for (const [key, entry] of Object.entries(pkg.exports ?? {})) {
+      if (key.includes('*')) continue;
+      const exported = choose(entry);
+      if (exported?.startsWith('./') && (/\.cjs$/.test(exported) || pkg.type !== 'module' && /\.js$/.test(exported)))
+        compiledExports.add(pkg.name + (key === '.' ? '' : key.slice(1)));
+    }
+  }
+  return browserImports(root, directories, compiledExports);
+}
+
+// 工作区链接会解析到 node_modules 外，Vite 需要显式预构建其中的 CommonJS。
+function browserImports(root, directories, compiledExports) {
   const ts = require('typescript'), compiled = new Set();
   function scan(directory) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) scan(file);
-      else if (/\.tsx?$/.test(file)) {
+      else if (/\.tsx?$/.test(file) && !file.endsWith('.d.ts')) {
         const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-        function visit(node) {
-          if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly
-              && (!node.importClause?.namedBindings || !ts.isNamedImports(node.importClause.namedBindings)
-                || node.importClause.name || node.importClause.namedBindings.elements.some(item => !item.isTypeOnly))
-              && ts.isStringLiteral(node.moduleSpecifier) && compiledExports.has(node.moduleSpecifier.text))
-            compiled.add(node.moduleSpecifier.text);
-          ts.forEachChild(node, visit);
+        for (const node of tree.statements) {
+          if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || node.isTypeOnly
+              || node.importClause?.isTypeOnly || !node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+          const bindings = node.importClause?.namedBindings ?? node.exportClause;
+          if (!node.importClause?.name && bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))
+              && bindings.elements.length && bindings.elements.every(item => item.isTypeOnly)) continue;
+          if (compiledExports.has(node.moduleSpecifier.text)) compiled.add(node.moduleSpecifier.text);
         }
-        visit(tree);
       }
     }
   }
-  for (const directory of ['apps/crm-admin/src', 'packages/platform-admin/src', 'packages/rental-core/admin',
-    'packages/crm-core/admin', 'packages/rental-legacy-ai-admin/src',
-    ...receipt.cores.some(core => core.id === 'multimodal') ? ['packages/multimodal-core/admin'] : []]) scan(path.join(root, directory));
-  return { aliases, names, compiled: [...compiled].sort(), receipt };
+  for (const directory of directories) scan(path.join(root, directory));
+  return [...compiled].sort();
 }
-module.exports = { workspaceSource };
+module.exports = { workspaceSource, fixedWorkspaceBrowserImports };
