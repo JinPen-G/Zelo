@@ -48,6 +48,8 @@
 
 返回与订单 `OriginalPaymentGateFacts` 对应的 `{ tenantId, enterpriseId, orderId, currency, status, confirmedNetReceived, evidence }`。绑定合同的预收取原确认金额减实际成功退款；未绑定合同的款项只取本合同费用的净核销，不把同一笔预收与核销累计两次。缺记录、未确认款项或相关退款在途返回 `unknown/null`。已真实全退才可能是已知零额。此入口不确认到账、发运或合同生效，由调用方原规则处理门槛。
 
+[原费用确认表单](../../admin/settlements/form.tsx)和[费用详情](../../admin/settlements/detail.tsx)复用[原计费依据](../../admin/settlements/charge-basis.tsx)，直接展示该费用保存的往来关系、原价税、计费输入／期间、计量凭据、规则与税务发布版本及原计算步骤。确认／刷新／追加调整／抵扣办理仍调用原费用命令；表单不读取当前配置、不重新试算，不把报价输入标成已核现场实测。外部核准费用保留实际核准金额和本企业科目／税务映射，计算结果或计量缺失明确显示，不补零、默认税率或假sales计算。表单在原数据读取失败／刷新／占位或修订变化时不展示旧确认依据；原办理人与操作号及保存权限保持。
+
 ## 对账准备稿
 
 `service.reconciliation.page/get/save(principal, enterpriseId, input)` 对应 [HTTP定义](http.ts) 的 `settlementReconciliationDrafts`、`settlementReconciliationDraft`、`saveSettlementReconciliationDraft`。`get` 的第三参数为原稿ID。

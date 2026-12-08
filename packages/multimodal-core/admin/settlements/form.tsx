@@ -18,7 +18,8 @@ import { CommissionFeeSourceFields } from "./commission-source";
 import { ConfirmedChargeSelect } from "./charge-select";
 import { ChargeOriginPicker } from "./charge-origin-picker";
 import { SettlementMovementFundingPanel, type MovementFundingTarget } from "./movement-funding";
-import { FeeSourceReference, SettlementId } from "../../src/settlements/contracts";
+import { FeeSourceReference, SettlementId, type Charge } from "../../src/settlements/contracts";
+import { SettlementChargeBasis } from "./charge-basis";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
   if (["amount", "amountNet", "deductibleTax", "unallocatedAmount"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value))
@@ -69,13 +70,13 @@ function SettlementForm() {
       setReviewedCloseout({ scope: currentAttachmentScope, fingerprint: closeoutValue.sourceFingerprint });
   }, [kind, closeoutValue, currentAttachmentScope, reviewedCloseout]);
   const loadsRecord = recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
-  const query = useQuery<{ revision: number; values?: Values; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId], enabled: loadsRecord, meta: { liveRefresh: false },
+  const query = useQuery<{ revision: number; values?: Values; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId], enabled: loadsRecord, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
       const result = await request(settlementPath(enterpriseId, `${definition.tab}/${recordId}`), { signal });
       const original = <T extends { id: string; enterpriseId: string }>(value: T): T => {
         if (value.enterpriseId !== enterpriseId || value.id !== recordId) throw new Error("财务资料与原企业记录不一致"); return value;
       };
-      if (definition.tab === "charges") { const value = original(ChargeDetailSchema.parse(result).charge); return { revision: value.revision }; }
+      if (definition.tab === "charges") { const value = original(ChargeDetailSchema.parse(result).charge); return { revision: value.revision, chargeBasis: value }; }
       if (definition.tab === "movements") {
         const detail = MovementDetailSchema.parse(result), value = original(detail.movement);
         if (kind === "allocate-money" && value.state !== "confirmed") throw new Error("原款项尚未确认，请先核实银行结果再核销");
@@ -178,6 +179,10 @@ function SettlementForm() {
       {changed && !receipt && <Alert type="warning" title="原账记录已有新修订" description={`本页输入仍绑定修订${baseline!.value!.revision}；当前为修订${query.data!.revision}，请查看当前原记录后重新办理。`} />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，不要重新提交。`} />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="尚未确认本次办理成功" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
+      {["decide-charge", "refresh-charge", "adjust-charge", "deductible-tax"].includes(kind) && query.data?.chargeBasis
+        && !unavailable && !changed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && <FormSection title="原费用及计费依据">
+          <SettlementChargeBasis charge={query.data.chargeBasis} />
+        </FormSection>}
       <FormSection title="办理内容">
         {kind === "save-reconciliation" && <>{text("movementId", "原收付款凭证编号")}{text("statementId", "原对账单编号（可选）", false)}{text("replacesId", "关联上一版建议（可选）", false)}
           <Alert type="info" title="只保存核对候选，不占用资金、不核销" description="建议核原合同、款项可分配余额及费用未清额，扣除原待付和分配占用；保存后可查看来源是否变化，实际办理仍走原财务核销入口。" /></>}

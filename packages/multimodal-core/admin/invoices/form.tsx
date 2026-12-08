@@ -306,7 +306,7 @@ function InvoiceForm() {
               }} /> : <>{["correction-request", "corrected-match"].includes(kind) && text([item.name, "documentLineId"], "原票据行号")}{kind === "request"
               ? <Form.Item name={[item.name, "chargeId"]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} direction="receivable" disabled={locked} /></Form.Item>
               : text([item.name, "chargeId"], "原实际费用编号")}</>}
-              {!fromBlue && !["correction-request", "corrected-match"].includes(kind) && text([item.name, "originalAllocationId"], "红冲对应原蓝票分配", kind === "request" && colour === "red")}</>}
+              {!fromBlue && !["match", "correction-request", "corrected-match"].includes(kind) && text([item.name, "originalAllocationId"], "红冲对应原蓝票分配", kind === "request" && colour === "red")}</>}
           {kind === "request" && <InvoiceRequestLineQuota enterpriseId={enterpriseId} line={item.name} disabled={locked} onAmounts={value => {
             form.setFieldValue(["lines", item.name, "amounts"], value); editor.formProps.onValuesChange?.({ lines: form.getFieldValue("lines") }, form.getFieldsValue(true));
           }} />}

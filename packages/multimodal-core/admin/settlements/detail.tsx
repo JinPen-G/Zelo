@@ -10,6 +10,7 @@ import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { statementDisputeAction } from "./statement-disputes";
 import { SettlementMovementFundingPanel } from "./movement-funding";
+import { SettlementChargeBasis } from "./charge-basis";
 import { refundFollowupAction } from "./refund-followups";
 import { invoiceBasisAction } from "../invoices/charge-flow";
 import { invoicePayableRegistrationAction } from "../invoices/payable-registration";
@@ -106,6 +107,7 @@ export function SettlementDetailPage() {
           { key: "due", label: "结算期限", value: at(value.data.charge.dueAt) }, { key: "cost-tax", label: "已核可抵扣税额", value: value.data.charge.deductibleTax === null ? "税务依据待齐" : money(value.data.charge.deductibleTax) },
           { key: "amount-source", label: "金额依据", value: value.data.charge.amountEvidence, wide: true }
         ]} /></ListSection>
+        <ListSection title="原计费与核准依据"><SettlementChargeBasis charge={value.data.charge} /></ListSection>
         <ListSection title="追加费用调整"><Table rowKey="id" pagination={false} dataSource={value.data.adjustments} columns={[
           { title: "方向", dataIndex: "kind", render: state => state === "debit" ? "追加" : "冲减" }, { title: "含税额", key: "amount", render: (_, row) => money(row.amounts.gross) },
           { title: "原变更", dataIndex: "sourceId" }, { title: "原因", dataIndex: "reason" }, { title: "依据", dataIndex: "evidence" }

@@ -4,24 +4,31 @@ import { RecordFacts } from "@rental-os/platform-admin/ui";
 import type { BillingTotals } from "../../src/billing/contracts";
 import type { InvoiceBook, InvoiceDocument } from "../../src/invoices/contracts";
 import { ConfirmedChargeSelect } from "../settlements/charge-select";
+import { RedInvoiceMatchAllocation } from "./red-match-allocation";
 
 export function InvoiceMatchLine({ enterpriseId, book, document, line, disabled, onAmounts }: {
   enterpriseId: string; book: InvoiceBook; document: InvoiceDocument; line: number; disabled: boolean;
   onAmounts(value: BillingTotals | undefined): void;
 }) {
-  const form = Form.useFormInstance(), session = useCoreSession(), lineId = Form.useWatch(["lines", line, "documentLineId"], form);
+  const form = Form.useFormInstance(), session = useCoreSession(), lineId = Form.useWatch(["lines", line, "documentLineId"], form),
+    chargeId = Form.useWatch(["lines", line, "chargeId"], form);
   const readable = book.enterpriseId === enterpriseId && book.tenantId === session.data?.tenantId
     && document.tenantId === book.tenantId && document.id === book.documentId;
   const actual = readable ? document.lines.find(value => value.lineId === lineId) : undefined, locked = disabled || !readable;
+  const clearOriginal = () => { form.setFieldValue(["lines", line, "originalAllocationId"], null); onAmounts(undefined); };
   return <>
     <Form.Item name={[line, "documentLineId"]} label="真实票面行" rules={[{ required: true }]}>
       <Select disabled={locked} options={readable ? document.lines.map(value => ({ value: value.lineId,
-        label: `${value.lineId} · ${value.serviceName} · CNY ${value.amounts.gross}` })) : []} onChange={() => onAmounts(undefined)} />
+        label: `${value.lineId} · ${value.serviceName} · CNY ${value.amounts.gross}` })) : []} onChange={clearOriginal} />
     </Form.Item>
     <Form.Item name={[line, "chargeId"]} label="同一往来方的已确认费用" rules={[{ required: true }]}>
       <ConfirmedChargeSelect enterpriseId={enterpriseId} counterpartyId={book.counterpartyId}
-        direction={book.direction === "outgoing" ? "receivable" : "payable"} disabled={locked} />
+        direction={book.direction === "outgoing" ? "receivable" : "payable"} disabled={locked} onChange={clearOriginal} />
     </Form.Item>
+    {document.colour === "red" && actual && <Form.Item name={[line, "originalAllocationId"]} label="红票关联的原蓝票分配" rules={[{ required: true }]}>
+      <RedInvoiceMatchAllocation target={{ tenantId: book.tenantId, enterpriseId, counterpartyId: book.counterpartyId, direction: book.direction,
+        documentId: actual.originalDocumentId ?? "", documentLineId: actual.originalLineId ?? "", chargeId: chargeId ?? "" }} disabled={locked} />
+    </Form.Item>}
     {actual && <>
       <RecordFacts items={[
         { key: "quantity", label: "票面数量", value: `${actual.quantity} ${actual.unit}` },
