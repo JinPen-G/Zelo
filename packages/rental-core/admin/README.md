@@ -6,6 +6,8 @@ Rental 后台的统一页面贡献通过一个宿主供给器取得订单、工�
 
 ## 装配
 
+页面的 `menu.order` 必须是整数；新增菜单应在同组内重排整数顺序，不能用小数插位。交付时须通过原 `registerCoreAdminPages` 注册和实际宿主加载；仅 TypeScript 构建成功不能证明页面描述符合运行时合同。父页面须在同一 Core 成功登记。
+
 在受控宿主模块中创建一次工厂，把 `contexts` 交给同一份 Rental 页面贡献。注册通过后，用返回的 `Provider` 包住消费这些页面的应用。下列代码中的 `rentalPorts` 来自当前宿主的真实实现，`manifest` 来自所选 Rental 标准包。
 
 ```tsx
