@@ -23,7 +23,7 @@ export interface StoredPlatformUser {
   id: string; tenantId: string; account: string; displayName: string; phone: string | null;
   organizationId: string | null; organization: { name: string; type: StoredPlatformRoleScope } | null;
   isPlatformAdmin: boolean; isSaasAdmin: boolean; isActive: boolean; mustChangePassword: boolean;
-  needsTenantOnboarding: boolean; passwordHash: string;
+  needsTenantOnboarding: boolean; passwordHash: string; tokenVersion: number;
   role: StoredPlatformRole | null; roleAssignments: Array<{ role: StoredPlatformRole }>;
 }
 type UserRolesInclude = {
@@ -73,6 +73,8 @@ export interface PlatformFederatedSessionGrant {
 export interface PlatformAuthSessionExtension {
   assertPassword(transaction: PlatformAuthTransaction, userId: string,
     audience: "operator" | "staff", mode: "login" | "recovery"): Promise<void>;
+  /** 受信参加者在事务外准备计算；返回的消费函数仍须在原Auth事务复核当前全部权威。 */
+  prepareTicket?(ticket: string): Promise<(transaction: PlatformAuthTransaction) => Promise<PlatformFederatedSessionGrant>>;
   consumeTicket(transaction: PlatformAuthTransaction, ticket: string): Promise<PlatformFederatedSessionGrant>;
   associate(transaction: PlatformAuthTransaction, grant: PlatformFederatedSessionGrant,
     session: PlatformAuthenticationSession): Promise<void>;

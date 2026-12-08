@@ -4,7 +4,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { CommerceChangePreview, CommerceOnboardingNotCreated, CommerceOnboardingResult, StartCommerceOnboardingRequest } from "@rental-os/platform-contracts/commerce";
-import { hashPassword } from "../../common/password";
+import { hashPasswordAsync } from "../../common/password";
 import { normalizeEmail, SmtpDeliveryUnknownError, runSmtp, type SmtpConnection, type SmtpMessage } from "../integrations/smtp-transport";
 import { PlatformManagementRepository } from "../platform/platform-management.repository";
 import { readPlatformSecurityBaseline } from "../platform/platform-security-baseline";
@@ -178,7 +178,7 @@ export class CommerceOnboardingService {
         throw new BadRequestException(`密码须为${min}–128位并包含字母、数字及特殊字符`);
     };
     checkPassword(Math.max(8, (await readPlatformSecurityBaseline(this.database)).passwordPolicy.minLength));
-    const passwordHash = hashPassword(input.password);
+    const passwordHash = await hashPasswordAsync(input.password);
     let wrote = false;
     try {
       return await this.database.$transaction(async tx => {
