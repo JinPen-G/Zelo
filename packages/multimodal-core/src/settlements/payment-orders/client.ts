@@ -5,7 +5,8 @@ import { BusinessReference } from "../contracts";
 import { ConfirmCustomerPayment, CustomerBusinessFinanceSchema, CustomerPaymentOrderSchema, CustomerSettlementReceiptLookupSchema, CustomerSettlementReceiptSchema, PrepareCustomerPayment } from "../customer-contracts";
 import { ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance, sameFinanceScope, type FinanceClientRequest } from "../client-shared";
 export const PAYMENT_CLIENT_ROUTES = { prepare: "finance-payment-prepare", order: "finance-payment-order" } as const;
-const PrepareBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference, chargeId: ClientRecordId, accountId: ClientRecordId }).strict();
+const PrepareBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference, chargeId: ClientRecordId, accountId: ClientRecordId,
+  statementId: ClientRecordId.optional() }).strict();
 const ConfirmBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, id: ClientRecordId, revision: z.number().int().positive(), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export const paymentStateLabel = (state: string) => ({ prepared: "待确认方案", pending: "已确认待付", processing: "处理中", succeeded: "付款已核实", failed: "已核失败", closed: "已核关闭", unknown: "结果待核，原占额保留" }[state] ?? state);
 export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
@@ -33,11 +34,22 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
     if (view.business.id !== business.id || view.business.kind !== business.kind) throw new ClientError("unavailable");
     const charge = view.charges.find(value => value.id === ClientRecordId.parse(request.params.chargeId));
     const account = request.params.accountId ? view.accounts.find(value => value.id === ClientRecordId.parse(request.params.accountId)) : view.accounts[0];
-    if (!charge || !account || charge.outstandingGross.startsWith("-") || charge.outstandingGross === "0.00") throw new ClientError("unavailable");
-    const params = { ...target, businessKind: business.kind, businessId: business.id, chargeId: charge.id };
-    return { title: "准备本合同付款", description: "核对实际收款企业、账户与费用后保存方案；确认后按所选企业付款并提交凭证。", emptyText: "",
-      actionBasis: JSON.stringify({ ...target, business, chargeId: charge.id, accountId: account.id }),
+    if (!charge || !account || charge.business.id !== business.id || charge.business.kind !== business.kind
+      || charge.outstandingGross.startsWith("-") || charge.outstandingGross === "0.00") throw new ClientError("unavailable");
+    const statementId = request.params.statementId ? ClientRecordId.parse(request.params.statementId) : undefined;
+    const statement = statementId ? view.statements.find(value => value.id === statementId) : undefined;
+    if (statementId) {
+      if (!statement || !["pending", "confirmed"].includes(statement.state)) throw new ClientError("unavailable");
+      sameFinanceScope(statement, target);
+      const lines = statement.lines.filter(line => line.chargeId === charge.id);
+      if (lines.length !== 1 || lines[0].business?.id !== business.id || lines[0].business.kind !== business.kind) throw new ClientError("unavailable");
+    }
+    const params = { ...target, businessKind: business.kind, businessId: business.id, chargeId: charge.id, ...(statementId ? { statementId } : {}) };
+    return { title: statement ? "准备本账单费用付款" : "准备本合同付款", description: "核对实际收款企业、账户与费用后保存方案；确认后按所选企业付款并提交凭证。", emptyText: "",
+      actionBasis: JSON.stringify({ ...target, business, chargeId: charge.id, accountId: account.id, ...(statementId ? { statementId } : {}) }),
       items: [{ id: charge.id, title: charge.name, detail: `原费用待收 ${charge.outstandingGross} 元；${financeSourceLabel(charge)}。实际可付额由原服务扣除其他待付占额。` },
+        ...(statement ? [{ id: "statement", title: "查看本次费用的原账单", detail: financeSourceLabel(statement),
+          destination: { routeId: "finance-statement", params: { ...target, id: statement.id } } }] : []),
         { id: "account", title: `所选收款账户 · ${account.accountName}`, detail: `${account.bankName} · ${account.accountNumber}` },
         ...view.accounts.filter(value => value.id !== account.id).map(value => ({ id: value.id, title: `改选 ${value.accountName}`, detail: `${value.bankName} · ${value.accountNumber}`,
           destination: { routeId: PAYMENT_CLIENT_ROUTES.prepare, params: { ...params, accountId: value.id } } })),
@@ -64,10 +76,11 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
     preparePayment: prepareFinance(http, PAYMENT_CLIENT_ROUTES.prepare, "prepare-payment", (request, values, operationId) => {
       const target = financeScope(request), basis = observedFinance(request, PrepareBasis); sameFinanceScope(basis, target);
       if (basis.chargeId !== request.params.chargeId || basis.business.id !== request.params.businessId || basis.business.kind !== request.params.businessKind
-        || request.params.accountId && basis.accountId !== request.params.accountId) throw new ClientError("unavailable");
+        || request.params.accountId && basis.accountId !== request.params.accountId
+        || basis.statementId !== (request.params.statementId || undefined)) throw new ClientError("unavailable");
       return { target: { ...target, kind: "business", id: basis.business.id }, path: `${customerPath(target)}/finance/payments`, body: PrepareCustomerPayment.parse({ operationId,
         actualPayer: values.actualPayer, channelId: null, expiresAt: financeTimestamp(values.expiresAt), evidence: values.evidence,
-        items: [{ ...target, business: basis.business, accountId: basis.accountId, debts: [{ chargeId: basis.chargeId, statementId: null, amount: values.amount }] }] }) };
+        items: [{ ...target, business: basis.business, accountId: basis.accountId, debts: [{ chargeId: basis.chargeId, statementId: basis.statementId ?? null, amount: values.amount }] }] }) };
     }, project, readPaymentReceipt),
     preparePaymentConfirmation: prepareFinance(http, PAYMENT_CLIENT_ROUTES.order, "confirm-payment", (request, values, operationId) => {
       const target = financeScope(request), basis = observedFinance(request, ConfirmBasis); sameFinanceScope(basis, target);

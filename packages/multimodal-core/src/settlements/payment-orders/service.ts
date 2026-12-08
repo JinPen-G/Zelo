@@ -95,7 +95,8 @@ export class SettlementPaymentOrderService {
       if (moneyCents(line.amount) > available) settlementConflict("费用可付金额已被核销或原待付子单占用");
       if (line.statementId) {
         const statement = await repo.statement(item.enterpriseId, line.statementId);
-        if (!statement || statement.counterpartyId !== item.customerId || statement.direction !== "receivable" || !["issued", "confirmed"].includes(statement.state)
+        if (!statement || statement.id !== line.statementId || statement.tenantId !== context.access.tenantId || statement.enterpriseId !== item.enterpriseId
+          || statement.counterpartyId !== item.customerId || statement.direction !== "receivable" || statement.currency !== "CNY" || !["pending", "confirmed"].includes(statement.state)
           || !statement.lines.some(candidate => candidate.chargeId === line.chargeId && moneyCents(candidate.amount) >= moneyCents(line.amount))) settlementConflict("账单归属、有效状态或所选无争议金额不符");
       }
       const source = customerFinanceSource({ charge: [charge!], adjustments, allocations });
