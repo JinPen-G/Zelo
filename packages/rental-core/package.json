@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/rental-core",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "license": "MIT",
   "description": "Rental业务Core的独立领域合同与运行时，原组合通过兼容出口消费",
@@ -2477,6 +2477,10 @@
     "./collaboration": {
       "types": "./dist/collaboration.d.ts",
       "default": "./dist/collaboration.js"
+    },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
     }
   },
   "typesVersions": {
@@ -4682,6 +4686,9 @@
       ],
       "collaboration": [
         "dist/collaboration.d.ts"
+      ],
+      "ai": [
+        "dist/ai.d.ts"
       ]
     }
   },
