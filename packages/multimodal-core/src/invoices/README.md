@@ -58,6 +58,10 @@
 
 [原申请详情](../../admin/invoices/detail.tsx)的已审核待开、外部开具中或结果未知记录可沿[原关联](../../admin/invoices/request-registration.ts)进入真实票据登记。登记页重新读取原申请，只带销项方向、对方、完整费用关联及待核抬头；真实号码、开具日期、逐行价税和原始文件须人工按官方原票填写。原申请金额只供核对，不自动成为真实票面金额；不一致的实际结果仍由原登记服务保留隔离事实。保存后沿原账簿收据进入匹配页，不跳过核实或提前释放占用。
 
+普通匹配表单的[票面行选择](../../admin/invoices/match-line.tsx)只列当前原票真实行，费用选择绑定本账簿往来方与应收/应付方向。换票面行清除本行待分配金额；办理人可明确采用原行完整价税，也可按实际分配填写部分金额。原服务继续核全部票面行/整票价税守恒、原费用依据和额度转换，红票仍必须关联真实原蓝票分配。
+
+已匹配销项蓝票详情可沿[原蓝票入口](../../admin/invoices/red-request.ts)准备红冲申请；目标表单重新读取本企业蓝票当前有效匹配，[逐行选择](../../admin/invoices/red-request-line.tsx)只提供该匹配中真实蓝票分配及对应费用。选行不复制票面全额，换行清空本次金额，再复用原红冲额度读取与明确采用完整余额动作；部分红冲继续填写实际价税。原申请保存仍核当前有效分配、已红与在途占用，红字信息确认、真实红票登记匹配和客户退款各自办理，不把新草稿显示为红冲完成。隔离原票继续沿原纠错申请，采购来票不由采购方发起销项红冲。
+
 [人工确认服务](basis.ts) `service.basis.prepare(principal, enterpriseId, chargeId)` 读取原实际费用、主体及上一确认版本；`confirm(principal, enterpriseId, input)` 使用 `ConfirmInvoiceBasis`、当前财务成员和 `invoices:review` 追加不可变版本；`history(principal, enterpriseId, chargeId)` 读取原版本链。对应HTTP为 `prepareInvoiceBasis`、`confirmInvoiceBasis`、`invoiceBasisHistory`。后台工作台提供“人工核实开票依据”，缺失的双方纳税身份、票种、渠道、合并条件与依据须真实填写，不生成默认税务事实。
 
 中心直接将 `InvoiceSources.basis` 绑定为本模块导出的 `readVerifiedInvoiceBasis(store, access, enterpriseId, chargeId)`，在原事务内读取，不嵌套 `execution.run`。确认核原费用修订、主体、调整指纹、价税及原计费快照；当前事实变化后拒绝旧依据用于新申请。旧申请、已匹配票据及原收据仍保留当次版本。返回 `kind='basis'` 复用原 `invoice_result` 与审计；政府只能读取，Agent无确认执行器。

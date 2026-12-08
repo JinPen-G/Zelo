@@ -9,6 +9,7 @@ import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts"
 import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
 import { invoiceRequestSplitAction } from "./request-splits";
 import { invoiceRequestRegistrationAction } from "./request-registration";
+import { invoiceRedRequestAction } from "./red-request";
 import { enterpriseOperationFailure } from "../operations";
 import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
@@ -51,6 +52,10 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
         finally { URL.revokeObjectURL(url); }
       } });
   } else if (value?.kind === "books") {
+    if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+      const red = invoiceRedRequestAction(enterpriseId, value.value);
+      if (red) actions.push({ ...red, disabled: blocked });
+    }
     if (!["voided", "corrected"].includes(value.value.book.state) && !value.value.legallyVoided && !value.value.corrections.length) action("match");
     if (value.value.book.state === "quarantined" && value.value.document.colour === "blue" && !value.value.book.activeMatchId) {
       action("correction");
