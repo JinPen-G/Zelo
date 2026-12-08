@@ -132,6 +132,6 @@ export interface SettlementSources {
   performance(store: SettlementStore, access: SettlementAccess, enterpriseId: string, chargeId: string, performanceId: string): Promise<SettlementPerformanceFact | undefined>;
   refund(store: SettlementStore, access: SettlementAccess, enterpriseId: string, movementId: string, sourceId: string): Promise<SettlementRefundFact | undefined>;
   directCost(store: SettlementStore, access: SettlementAccess, enterpriseId: string, sourceId: string): Promise<{ tenantId: string; enterpriseId: string; sourceId: string;
-    replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
+    replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
   closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;
 }

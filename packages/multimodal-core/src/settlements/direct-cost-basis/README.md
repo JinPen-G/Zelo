@@ -10,6 +10,10 @@
 
 核准与入账只服务当前已获权原业务，沿原财务`active/suspended`状态规则；停用新报价／接单不阻断既有业务的费用处置。确认HTTP保持`startsNewBusiness:false`，未开通企业、岗位撤销或原业务撤权仍拒绝，不能由此打开新的运输经营权。
 
+`directCostIn`把核准原文的`remainderBusinessId`连同金额与分摊项交给原`allocateCost`；新入账须逐项一致，不能在提交时改换承担尾差的合同。其他正式成本来源同样须供给其已核准归属，缺值时先补核原依据，不从请求或首行推定。旧成本及原号回读沿原保存结果，不按当前来源重新分摊。
+
+已入账来源被另一操作号引用时，原`allocateCost`仍逐项复核本次调用人的分摊业务读权和准确来源索引，再返回原成本。不能以来源已存在绕过当前业务范围；复权不重新计价、不新增成本或改变历史分摊。
+
 历史读取核完整连续页、每版本的同Native原收据及当前原业务权限。原号回读限原办理人，当前只剩读取权时仍可合法GET恢复历史；新确认仍核原成本与财务确认岗位。失应答只查原号，不自动换号或重发。`receiptIn`供根已处于事务的原号入口使用，不再次进入execution。公开收据不返回内部企业快照、actor/fingerprint或准备授权快照。
 
 后台`directCostBasisPages()`给核准、新版原文与原成本入账三处普通页面。入账页固定已读sourceId，来源刷新或写权撤销不能抹掉尚未核清的原操作号；合法GET恢复不受写表单锁限制。`newDirectCostBasisAction(enterpriseId)`供已获权企业账务入口组合；`directCostBasisAction(enterpriseId,cost,已读DirectCostBasisView)`必须带实际读取且与原成本sourceId、企业及当次金额对应的原文，普通cost.sourceId不能证明属于本依据域。按旧来源读取时，`originalSource`保留当次原文，`value`另列当前版本，不能把新金额展示成旧成本依据。

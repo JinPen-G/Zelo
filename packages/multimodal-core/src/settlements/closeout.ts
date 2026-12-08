@@ -8,6 +8,7 @@ import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
 import { paymentCloseoutFacts } from "./payment-orders/closeout";
 import { readCloseoutCostsIn } from "./closeout-costs";
+import { assertCostReadIn } from "./cost-reversals/history";
 import { readSettlementScopeIn } from "./list-scope/service";
 export class SettlementCloseoutService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -24,6 +25,8 @@ export class SettlementCloseoutService {
     return this.runner.change(principal, enterpriseId, "settlements:cost", "direct-cost-allocate", parsed, async context => {
       const existing = await context.store.settlements.costBySource(enterpriseId, parsed.sourceId);
       if (existing) {
+        await assertCostReadIn(context, this.runner, existing);
+        if (existing.sourceId !== parsed.sourceId) settlementConflict("已有成本的原来源索引与记录不一致");
         if (existing.amount !== parsed.amount || existing.category !== parsed.category || existing.taxStatus !== parsed.taxStatus || existing.basis !== parsed.basis
           || existing.replacesId !== parsed.replacesId || JSON.stringify(existing.items) !== JSON.stringify(parsed.items) || existing.remainderBusinessId !== parsed.remainderBusinessId || existing.occurredAt !== parsed.occurredAt) settlementConflict("同一自营成本已经按不同依据分摊，不能重复计成本");
         return { kind: "cost", value: existing };
@@ -32,7 +35,8 @@ export class SettlementCloseoutService {
       const source = await this.runner.sources.directCost!(context.store, context.access, enterpriseId, parsed.sourceId);
       if (!source || source.tenantId !== context.access.tenantId || source.enterpriseId !== enterpriseId || source.sourceId !== parsed.sourceId || source.amount !== parsed.amount
         || source.category !== parsed.category || source.occurredAt !== parsed.occurredAt || source.basis !== parsed.basis || source.taxStatus !== parsed.taxStatus
-        || JSON.stringify(source.items) !== JSON.stringify(parsed.items)) settlementConflict("自营成本金额、税务或原计量依据尚未核实");
+        || JSON.stringify(source.items) !== JSON.stringify(parsed.items) || source.remainderBusinessId !== parsed.remainderBusinessId)
+        settlementConflict("自营成本金额、税务、原计量依据或尾差归属尚未核实");
       const previous = parsed.replacesId ? await context.store.settlements.cost(enterpriseId, parsed.replacesId) : undefined;
       if (parsed.replacesId && (!previous || previous.id === parsed.sourceId || await context.store.settlements.costReplacement(enterpriseId, previous.id))) settlementConflict("原成本不存在或已被其他核实版本替代");
       if ((source!.replacesSourceId ?? null) !== (previous?.sourceId ?? null)) settlementConflict("原成本来源未确认本次更正关系，不能按当前输入任意替代成本");

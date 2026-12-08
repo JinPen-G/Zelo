@@ -234,7 +234,7 @@ export class DirectCostBasisService {
     const fields = record.fields, previous = record.preparation.previousCost;
     await this.finish(context, joined);
     return { tenantId: record.tenantId, enterpriseId, sourceId: record.id, replacesSourceId: previous?.sourceId ?? null,
-      amount: record.costAmount, items: fields.items, basis: fields.basis, category: fields.category,
+      amount: record.costAmount, items: fields.items, remainderBusinessId: fields.remainderBusinessId, basis: fields.basis, category: fields.category,
       occurredAt: fields.occurredAt, taxStatus: fields.taxStatus, evidence: fields.evidence };
   };
 }

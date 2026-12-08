@@ -5,6 +5,7 @@ import { financeContext, type createMultimodalFinanceSources } from "./finance-s
 import { multimodalNative } from "./mysql";
 import type { MultimodalRepository } from "./service";
 import { OrderSchema } from "./orders/contracts";
+import type { MultimodalOrdersService } from "./orders/service";
 import { FulfillmentStatusSchema } from "./exceptions/contracts";
 import type { MultimodalExceptionsService } from "./exceptions/service";
 import { BusinessReference } from "./settlements/contracts";
@@ -20,10 +21,12 @@ import { createCloseoutClaimParticipant } from "./settlements/closeout-claims/se
 import type { CloseoutClaimOptions } from "./settlements/closeout-claims/ports";
 import type { ClaimFinanceInput } from "./settlements/claim-finance";
 import type { MultimodalSqlTransaction } from "./mysql";
+import { createServiceContractFulfillmentSource } from "./settlements/service-fulfillment";
 
 interface CloseoutSourceOptions {
   runner: SettlementContextRunner;
   readOrder: ReturnType<typeof createMultimodalFinanceSources>["readOrder"];
+  orders(): Pick<MultimodalOrdersService, "assertReadIn">;
   exceptions(): Pick<MultimodalExceptionsService, "fulfillmentIn" | "claims" | "assertReadIn">;
   claimFinance: CloseoutClaimOptions<MultimodalSqlTransaction>["claimFinance"];
   failedRefundIn: NonNullable<CloseoutRefundOptions<MultimodalSqlTransaction>["failedRefundIn"]>;
@@ -31,6 +34,7 @@ interface CloseoutSourceOptions {
 }
 
 export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): SettlementSources["closeout"] {
+  const serviceFulfillmentIn = createServiceContractFulfillmentSource({ runner: options.runner, contextIn: financeContext, orders: options.orders });
   const principalIn = (context: SettlementContext) => financeContext(context.store, context.access).principal;
   const nativeIn = (context: ClaimFinanceInput) => multimodalNative(context.store as MultimodalRepository);
   const refunds = createCloseoutRefundParticipant({ runner: options.runner, principalIn, nativeIn, failedRefundIn: options.failedRefundIn,
@@ -69,7 +73,12 @@ export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): 
         ? FulfillmentStatusSchema.parse(await options.exceptions().fulfillmentIn(context, order.id)) : null;
       if (fulfillment && (fulfillment.orderId !== order.id || (fulfillment.projectId ?? null) !== (order.projectScope?.projectId ?? null)))
         throw new MultimodalError("state_conflict", "结单履约与原合同项目不一致");
-      return { order, fulfillment };
+      const serviceFulfillment = business.kind === "service" ? await serviceFulfillmentIn(store, access, enterpriseId, business) : undefined;
+      if (serviceFulfillment && (serviceFulfillment.tenantId !== access.tenantId || serviceFulfillment.enterpriseId !== enterpriseId
+        || serviceFulfillment.business.kind !== business.kind || serviceFulfillment.business.id !== order.id))
+        throw new MultimodalError("state_conflict", "独立服务验收与原合同范围不一致");
+      // 完成时间和完整回执版本同入报告指纹；运输来源继续保留原事实形状。
+      return { order, fulfillment, ...(business.kind === "service" ? { serviceFulfillment: serviceFulfillment ?? null } : {}) };
     };
     const facts = await read(); if (!facts) return undefined;
     await context.access.revalidate?.();
@@ -80,11 +89,12 @@ export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): 
       throw new MultimodalError("denied", "结单读取须保留原当前主体及Native");
     await options.runner.authorize(await options.runner.context(store, access, enterpriseId), "settlements:read");
     // 履约完成与财务义务完整是不同事实。现有合同没有全部采购、变更和迟来费用的封口依据。
-    return { tenantId: access.tenantId, enterpriseId, business, fulfillmentComplete: facts.fulfillment?.fulfillmentComplete ?? null,
+    return { tenantId: access.tenantId, enterpriseId, business,
+      fulfillmentComplete: facts.serviceFulfillment?.fulfillmentComplete ?? facts.fulfillment?.fulfillmentComplete ?? null,
       documentsComplete: null, invoicesComplete: null, financialSourceComplete: false,
       sourceVersion: requestFingerprint({ kind: "original-order-closeout-v1", ...facts }),
       reasons: ["采购义务、合同变更及迟来费用的完整来源待核", "履约必需单证及全部票据义务的完整来源待核",
-        ...(business.kind === "service" ? ["独立服务逐项验收完成依据待核"] : [])] };
+        ...(business.kind === "service" ? facts.serviceFulfillment?.reasons ?? ["独立服务逐项验收完成依据待核"] : [])] };
   };
   return claims.wrapCloseoutSource(costs.wrapCloseoutSource(refunds.wrapCloseoutSource(original)));
 }

@@ -123,3 +123,13 @@ operator定义在 [PAYMENT_ORDER_HTTP](payment-orders/http.ts)，client定义在
 [原资金结单读取](payment-orders/closeout.ts)逐项回读成功分配的原银行付款与成功回退的原退款，核准确企业、对方、金额、结果引用、时间及核实依据。退款失败不自动解除原申请意图，已核准但未入账／未替代的成本继续待处理。读取不重算原账、不执行退款或成本分摊，不把空记录当作全部义务齐备。来源变化使当前报告重新待处理，历史保存版与原操作号保留。
 
 根服务使用同一个原财务 runner、成本依据服务及同 Native 仓储；没有新增 HTTP、权限、账本或迁移。数据库锁与回滚、真实 HTTP／页面以及完整义务来源仍需另行核收。
+
+## 独立服务整合同履约
+
+[createServiceContractFulfillmentSource](service-fulfillment.ts)读取本合同完整服务范围及全部客户回执，给出 `fulfillmentComplete/completedAt/sourceVersion/reasons`，供原结单来源的服务分支消费。所有原服务行均已由原客户验收且无待确认或争议回执，才表示整合同履约完成；分次验收可以累计，一笔费用已具备收入依据不能代表其他服务已完成。完成时间取最后一份有效客户验收时间，不取读取时间。
+
+构造使用 `{ runner: settlementRunner, contextIn: financeContext, orders: () => services().orders }`。返回函数接原 `store/access/enterpriseId/business`，只读 `orders.get/version/deliveries`，复用原财务及订单读权，并核原成交报价、当前合同、完整回执集合和不可变版本。读取前后保持同一 store、access、principal；原宿主存在 `revalidate` 时一并复核，来源变化拒绝旧结果。没有新执行器、事务、资金动作或费用计算。
+
+数量读取复用[原有效合同义务](../orders/contract-obligations.ts)。原[数量调整办理](../orders/contract-adjustments.ts)目前仅支持运输合同，服务变更／终止尚无相应原实施与验收处置来源时保留 `null`，不能借运输字段把服务义务降为零。完整原范围内尚未验收返回 `false`，缺原合同返回无来源；跨主体、重复、超量、历史缺失或当前撤权均拒绝。
+
+中心将该结果并入[结单原来源](../finance-closeout-sources.ts)已有同Native服务分支和来源指纹，保留原 `financialSourceComplete/documentsComplete/invoicesComplete` 及退款、成本、争议和红冲检查。该参加者不授予正式财务结清，也不取消后续采购或开票义务。根装配及源码／声明资产由中心核收，真实 SQL、HTTP、页面和服务变更完整办理仍待验。

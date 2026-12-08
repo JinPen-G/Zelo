@@ -478,6 +478,7 @@ export class MultimodalService {
     financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
     financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(
       createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
+        orders: () => this.orders,
         exceptions: () => this.exceptions, costBasis: this.directCostBasis, claimFinance: claimParticipants.claimFinance,
         failedRefundIn: subdomains.refundFollowupResolutionIn }));
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
