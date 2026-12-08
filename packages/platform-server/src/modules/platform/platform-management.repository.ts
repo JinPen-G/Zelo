@@ -14,6 +14,11 @@ import type { StoredPlatformRoleScope, StoredPlatformDataScope } from "./platfor
 import { PLATFORM_SECURITY_TENANT_ID } from "./platform-security-baseline";
 import type { CommerceMemberSeats } from "../commerce/commerce-seats";
 
+function assertInitialPasswordHash(value: string) {
+  if (typeof value !== "string" || value.length !== 168 || !/^scrypt\$[0-9a-fA-F]{32}\$[0-9a-fA-F]{128}$/u.test(value))
+    throw new BadRequestException("原账号初始化密码材料无效");
+}
+
 export class PlatformManagementRepository extends PlatformIdentityRepository {
   constructor(database: PlatformManagementDatabase, private readonly commerceSeats?: CommerceMemberSeats) { super(database); }
 
@@ -24,7 +29,10 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       statusReason: row.statusReason ?? undefined, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }));
   }
 
-  async createTenant(tx: PlatformManagementTransaction, input: CreatePlatformTenantRequest) {
+  createTenant(tx: PlatformManagementTransaction, input: CreatePlatformTenantRequest): Promise<{ tenantId: string; adminId: string; temporaryPassword: string }>;
+  createTenant(tx: PlatformManagementTransaction, input: CreatePlatformTenantRequest, initialPasswordHash: string): Promise<{ tenantId: string; adminId: string; temporaryPassword?: string }>;
+  async createTenant(tx: PlatformManagementTransaction, input: CreatePlatformTenantRequest, initialPasswordHash?: string): Promise<{ tenantId: string; adminId: string; temporaryPassword?: string }> {
+    if (initialPasswordHash !== undefined) assertInitialPasswordHash(initialPasswordHash);
     const code = input.tenantCode.trim().toLowerCase(), name = input.tenantName.trim();
     if (!code || !name || code === "platform") throw new BadRequestException("租户编码和名称不能为空，platform为SaaS保留编码");
     if (await tx.tenant.findUnique({ where: { code } })) throw new BadRequestException("租户编码已存在");
@@ -32,9 +40,10 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
     if (shortName && shortName.length > 64) throw new BadRequestException("后台简称最多64个字符");
     await tx.tenant.create({ data: { id: tenantId, code, name, operatorShortName: shortName, status: "ACTIVE" } });
     await tx.organizationUnit.create({ data: { id: organizationId, tenantId, type: "OPERATOR", code: "ROOT", name } });
-    const roleId = await this.createAdminRole(tx, tenantId), temporaryPassword = generateTemporaryPassword();
+    const roleId = await this.createAdminRole(tx, tenantId), temporaryPassword = initialPasswordHash === undefined ? generateTemporaryPassword() : undefined;
     const adminId = await this.insertUser(tx, { tenantId, account: input.adminAccount.trim(), displayName: input.adminDisplayName.trim(),
-      phone: input.adminPhone, organizationId, roleId, isPlatformAdmin: true, password: temporaryPassword });
+      phone: input.adminPhone, organizationId, roleId, isPlatformAdmin: true,
+      ...(initialPasswordHash === undefined ? { password: temporaryPassword! } : { passwordHash: initialPasswordHash }) });
     return { tenantId, adminId, temporaryPassword };
   }
 
@@ -46,13 +55,19 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
   }
 
   async insertUser(tx: PlatformManagementTransaction, input: { tenantId: string; account: string; displayName: string;
-    phone?: string; organizationId?: string; roleId?: string; isSaasAdmin?: boolean; isPlatformAdmin: boolean; password: string; id?: string; isActive?: boolean }) {
+    phone?: string; organizationId?: string; roleId?: string; isSaasAdmin?: boolean; isPlatformAdmin: boolean; id?: string; isActive?: boolean }
+    & ({ password: string; passwordHash?: never } | { passwordHash: string; password?: never })) {
     if (!input.account || !input.displayName) throw new BadRequestException("账号和姓名不能为空");
+    // 预派生摘要仅由已验证邀请/开通的服务端调用方传入，不属于HTTP账号输入合同。
+    const initialPasswordHash = input.passwordHash;
+    if (initialPasswordHash !== undefined) assertInitialPasswordHash(initialPasswordHash);
     const id = input.id ?? randomUUID();
     if (!input.isSaasAdmin) await this.commerceSeats?.beforeMemberWrite(tx, input.tenantId, { account: input.account, active: input.isActive ?? true });
     await tx.user.create({ data: { id, tenantId: input.tenantId, account: input.account, displayName: input.displayName,
-      phone: input.phone, organizationId: input.organizationId, roleId: input.roleId, passwordHash: hashPassword(input.password),
-      isSaasAdmin: input.isSaasAdmin ?? false, isPlatformAdmin: input.isPlatformAdmin, mustChangePassword: true, isActive: input.isActive ?? true } });
+      phone: input.phone, organizationId: input.organizationId, roleId: input.roleId,
+      passwordHash: initialPasswordHash ?? hashPassword(input.password!),
+      isSaasAdmin: input.isSaasAdmin ?? false, isPlatformAdmin: input.isPlatformAdmin, mustChangePassword: initialPasswordHash === undefined,
+      ...(initialPasswordHash === undefined ? {} : { passwordChangedAt: new Date() }), isActive: input.isActive ?? true } });
     if (input.roleId) await tx.userRole.createMany({ data: [{ userId: id, roleId: input.roleId }] });
     return id;
   }
@@ -301,7 +316,11 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
   }
 
   async saveUser(tx: PlatformManagementTransaction, tenantId: string, input: SaveSystemUserRequest, actorIsAdmin: boolean,
-    compatibility?: LegacyPlatformManagementCompatibility, beforeSelfRevocation?: () => Promise<void>) {
+    compatibility?: LegacyPlatformManagementCompatibility, beforeSelfRevocation?: () => Promise<void>, initialPasswordHash?: string) {
+    if (initialPasswordHash !== undefined) {
+      assertInitialPasswordHash(initialPasswordHash);
+      if (input.id) throw new BadRequestException("原初始化密码仅用于创建账号");
+    }
     if (input.isSaasAdmin || input.tenantId !== undefined && input.tenantId !== tenantId) throw new ForbiddenException("租户账号不能成为SaaS主体或跨租户");
     const storedExisting = input.id ? await tx.user.findFirst({ where: { id: input.id, tenantId }, include: this.userInclude() }) : undefined;
     if (input.id && (!storedExisting || storedExisting.isSaasAdmin)) throw new NotFoundException("租户账号不存在");
@@ -330,11 +349,12 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       || activeExistingRoles.some(role => !roleIds.includes(role.id)))) {
       await beforeSelfRevocation?.();
     }
-    const temporaryPassword = existing ? undefined : generateTemporaryPassword();
+    const temporaryPassword = existing || initialPasswordHash !== undefined ? undefined : generateTemporaryPassword();
     if (existing) await this.commerceSeats?.beforeMemberWrite(tx, tenantId, { userId: existing.id, account,
       active: input.isActive ?? storedExisting!.isActive });
     const id = existing?.id ?? await this.insertUser(tx, { tenantId, account, displayName, phone: input.phone,
-      organizationId: input.organizationId, roleId: roleIds[0], isPlatformAdmin: Boolean(input.isPlatformAdmin), password: temporaryPassword!, isActive: input.isActive });
+      organizationId: input.organizationId, roleId: roleIds[0], isPlatformAdmin: Boolean(input.isPlatformAdmin), isActive: input.isActive,
+      ...(initialPasswordHash === undefined ? { password: temporaryPassword! } : { passwordHash: initialPasswordHash }) });
     if (existing) await tx.user.update({ where: { id }, data: { account, displayName,
       // 省略字段沿原编辑语义保留存量，明确空值才参与更新。
       ...(input.phone !== undefined ? { phone: input.phone } : {}),
