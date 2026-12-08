@@ -41,6 +41,6 @@
 
 [签收异常与原投诉](src/messages/support-links.tsx)从本人签收或异常详情核对原合同，再进入原单投诉。投诉详情可返回同一合同的签收与异常办理页；运输或财务范围不可读时仅保留其他已获权入口，不推定具体签收、赔偿或退款结果。
 
-账单费用可进入[开票准备](src/messages/statement-invoice-preparation.ts)，原开票额度由票据服务核定，准备页也可返回包含该费用的原账单。[人工转账](src/messages/customer-transfer-progress.tsx)按本合同已核实的收款账户打开凭证表单，提交后按原操作号回查待核款项。账单沿原款项查看[退款草稿及申请](src/messages/statement-refunds.tsx)，申请提交后可核对[本笔退款结果](src/messages/refund-progress.tsx)和实际结果时间。凭证登记、申请进度和资金核实分别展示。
+账单费用可进入[开票准备](src/messages/statement-invoice-preparation.ts)，原开票额度由票据服务核定，准备页也可返回包含该费用的原账单。[人工转账](src/messages/customer-transfer-progress.tsx)按本合同已核实的收款账户打开凭证表单，提交后按原操作号回查待核款项。账单沿原款项查看[退款草稿及申请](src/messages/statement-refunds.tsx)，保存草稿后按同一操作收据核对原款项、草稿号及版本，再进入原申请准备页；结果未知只读原号，草稿变化须重新核对。申请提交后可核对[本笔退款结果](src/messages/refund-progress.tsx)和实际结果时间。凭证登记、申请进度和资金核实分别展示。
 
 [蓝红票回链](src/messages/invoice-colour-links.tsx)核对原分配、费用、合同及票面行，打开前重读当前本人权限和匹配版本。历史来源缺失时明确待核，原票文件、合同及账单入口由同一官网装配提供。

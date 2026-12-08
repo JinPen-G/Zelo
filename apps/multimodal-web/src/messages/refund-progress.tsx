@@ -6,10 +6,14 @@ import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientPageSupplementContext } from "@rental-os/platform-client-web/customer";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createRefundApplicationsClientPort, REFUND_APPLICATION_CLIENT_ROUTE as submitRoute, REFUND_APPLICATION_DETAIL_ROUTE as detailRoute } from "@rental-os/multimodal-core/client-refund-applications";
-import { createSettlementsClientPort } from "@rental-os/multimodal-core/client-settlements";
+import { createSettlementsClientPort, SETTLEMENT_CLIENT_ROUTES as settlementRoutes } from "@rental-os/multimodal-core/client-settlements";
 
 const Id = z.string().uuid(), Parties = z.object({ enterpriseId: Id, customerId: Id });
 const Target = Parties.extend({ kind: z.literal("movement"), id: Id, relatedId: Id }).strict();
+const DraftTarget = Target.omit({ relatedId: true });
+const SavedDraft = z.object({ status: z.literal("recorded"), receipt: Parties.extend({ operationId: Id, kind: z.literal("refund"),
+  recordId: Id, movementId: Id, revision: z.number().int().positive(), state: z.literal("draft"), sourceUpdatedAt: z.string().datetime().nullable() }) });
+const DraftBasis = Parties.extend({ refundId: Id, movementId: Id, expectedRevision: z.number().int().positive(), sourceUpdatedAt: z.string().datetime() });
 const Application = Parties.extend({ id: Id, movementId: Id, refundId: Id });
 const OriginalReceipt = z.object({ status: z.literal("recorded"), receipt: z.object({ operationId: Id, tenantId: z.string(), application: Application }) });
 const Business = z.object({ kind: z.enum(["transport", "service"]), id: Id });
@@ -17,10 +21,43 @@ const Movement = z.object({ id: Id, state: z.string(), business: Business.nullab
 const Refund = z.object({ id: Id, movementId: Id, amount: z.string(), resultAt: z.string().datetime().nullable(),
   state: z.enum(["draft", "reserved", "unknown", "succeeded", "failed", "cancelled"]) });
 const submitAction = "submit-refund-application";
+const draftAction = "create-refund-draft";
 const local = (route: string) => route.startsWith("multimodal.") ? route.slice("multimodal.".length) : route;
 const financePath = ({ enterpriseId, customerId }: z.infer<typeof Parties>) => `/enterprises/${enterpriseId}/customers/${customerId}/finance`;
 const matches = (app: z.infer<typeof Application>, target: z.infer<typeof Target>) => app.enterpriseId === target.enterpriseId
   && app.customerId === target.customerId && app.movementId === target.id && app.refundId === target.relatedId;
+
+/** 草稿保存后只回读原号及该草稿的当前材料，申请提交仍由原准备页办理。 */
+export async function readCustomerSavedRefundDraft(http: OrdersClientRequest, request: ClientPageRequest, reference: ClientOperationReference,
+  scope: ClientScope, lifetime: ClientLifetime) {
+  lifetime.assertCurrent();
+  if (scope.principal.audience !== "client" || reference.coreId !== "multimodal" || local(reference.routeId) !== settlementRoutes.refund
+    || reference.actionId !== draftAction) throw new ClientError("denied");
+  let target: z.infer<typeof DraftTarget>;
+  try { target = DraftTarget.parse(JSON.parse(reference.targetId)); } catch { throw new ClientError("denied"); }
+  const { enterpriseId, customerId, id: movementId } = target, operationId = Id.parse(reference.operationKey);
+  if (enterpriseId !== request.params.enterpriseId || customerId !== request.params.customerId || movementId !== request.params.id) throw new ClientError("denied");
+  const path = `${financePath(target)}/operations/${operationId}`;
+  let raw: unknown;
+  const outcome = await createSettlementsClientPort({ async request(route, input, life) {
+    if (route !== path || input.method !== "get") throw new ClientError("denied");
+    raw = await http.request(route, input, life); return raw;
+  } }).readSettlementReceipt({ ...reference, routeId: settlementRoutes.refund }, scope, lifetime);
+  lifetime.assertCurrent();
+  if (outcome.status === "unknown") return { status: "unknown" } as const;
+  if (outcome.status !== "recorded") throw new ClientError("unavailable");
+  const { receipt } = SavedDraft.parse(raw);
+  if (receipt.operationId !== operationId || receipt.enterpriseId !== enterpriseId || receipt.customerId !== customerId || receipt.movementId !== movementId)
+    throw new ClientError("denied");
+  const params = { enterpriseId, customerId, refundId: receipt.recordId, mode: "submit" };
+  const current = await createRefundApplicationsClientPort(http).load({ params, search: "" }, scope, lifetime);
+  lifetime.assertCurrent();
+  const basis = DraftBasis.parse(JSON.parse(current.actionBasis ?? "null"));
+  if (basis.enterpriseId !== enterpriseId || basis.customerId !== customerId || basis.refundId !== receipt.recordId || basis.movementId !== movementId
+    || basis.expectedRevision !== receipt.revision || receipt.sourceUpdatedAt !== null && basis.sourceUpdatedAt !== receipt.sourceUpdatedAt)
+    throw new ClientError("stale");
+  return { status: "recorded", params } as const;
+}
 
 export async function readCustomerSubmittedRefundApplication(http: OrdersClientRequest, request: ClientPageRequest, reference: ClientOperationReference,
   scope: ClientScope, lifetime: ClientLifetime) {
@@ -89,13 +126,14 @@ const moneyStates = { draft: ["原退款仍为草稿", "Original refund remains 
   unknown: ["原退款结果待核", "Original refund outcome pending"], succeeded: ["原退款已核实", "Refund confirmed"],
   failed: ["原退款确定失败", "Refund failed"], cancelled: ["原退款已取消", "Refund cancelled"] } as const;
 
-function CustomerRefundProgress({ context, http, mode }: { context: ClientPageSupplementContext; http: OrdersClientRequest; mode: "receipt" | "outcome" }) {
+function CustomerRefundProgress({ context, http, mode }: { context: ClientPageSupplementContext; http: OrdersClientRequest; mode: "draft" | "receipt" | "outcome" }) {
   const { view, routeId, generation, request, page, disabled, locale } = context, { session, feedback } = view.getSnapshot();
   const scope = session.status === "authenticated" && session.scope.principal.audience === "client" ? session.scope : undefined;
   const owner = scope ? clientScopeKey(scope) : "", slot = `customer-refund-progress:${generation}:${mode}`;
-  const reference = mode === "receipt" && feedback?.status === "recorded" && feedback.reference.routeId === routeId
-    && feedback.reference.actionId === submitAction ? feedback.reference : undefined;
-  const appRoute = `${routeId.startsWith("multimodal.") ? "multimodal." : ""}${detailRoute}`;
+  const actionId = mode === "draft" ? draftAction : submitAction;
+  const reference = mode !== "outcome" && feedback?.status === "recorded" && feedback.reference.routeId === routeId
+    && feedback.reference.actionId === actionId ? feedback.reference : undefined;
+  const appRoute = `${routeId.startsWith("multimodal.") ? "multimodal." : ""}${mode === "draft" ? submitRoute : detailRoute}`;
   const registered = view.runtime.routes.some(route => route.id === appRoute);
   const live = useRef({ page, disabled }); live.current = { page, disabled };
   const running = useRef<symbol | undefined>(undefined), [pending, setPending] = useState(false);
@@ -106,7 +144,8 @@ function CustomerRefundProgress({ context, http, mode }: { context: ClientPageSu
       && now.page.status === "ready" && now.page.data === page && now.session.status === "authenticated"
       && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === owner
       && (mode === "outcome" || Boolean(reference && now.feedback?.status === "recorded" && now.feedback.reference.routeId === routeId
-        && now.feedback.reference.actionId === submitAction && now.feedback.reference.operationKey === reference.operationKey && now.feedback.reference.targetId === reference.targetId));
+        && now.feedback.reference.coreId === reference.coreId && now.feedback.reference.actionId === actionId
+        && now.feedback.reference.operationKey === reference.operationKey && now.feedback.reference.targetId === reference.targetId));
   };
   useEffect(() => () => { running.current = undefined; view.runtime.cancel(slot); }, [view, slot]);
   async function read() {
@@ -117,7 +156,7 @@ function CustomerRefundProgress({ context, http, mode }: { context: ClientPageSu
     const record = (output: Outcome | "unknown" | "unavailable") => { if (still()) setResult({ page, owner, operationId: reference?.operationKey, output }); };
     try {
       if (reference) {
-        const resolution = await readCustomerSubmittedRefundApplication(http, request, reference, scope, life);
+        const resolution = await (mode === "draft" ? readCustomerSavedRefundDraft : readCustomerSubmittedRefundApplication)(http, request, reference, scope, life);
         if (resolution.status === "unknown") record("unknown");
         else if (still()) {
           view.runtime.find(appRoute);
@@ -127,15 +166,16 @@ function CustomerRefundProgress({ context, http, mode }: { context: ClientPageSu
     } catch { record("unavailable"); }
     finally { stop(); if (running.current === attempt) { running.current = undefined; setPending(false); } }
   }
-  if (!scope || (mode === "receipt" && (!reference || !registered)) || (mode === "outcome" && !page.actionBasis)) return null;
+  if (!scope || (mode !== "outcome" && (!reference || !registered)) || (mode === "outcome" && !page.actionBasis)) return null;
   const en = locale === "en-US";
   const output = result?.page === page && result.owner === owner && result.operationId === reference?.operationKey && current() ? result.output : undefined;
   const refund = typeof output === "object" && output.status === "found" ? output.refund : undefined;
   return <div><button type="button" disabled={disabled || pending} onClick={() => void read()}>
-    {pending ? en ? "Checking…" : "正在核对…" : mode === "receipt" ? en ? "View this refund application" : "查看这次退款申请"
+    {pending ? en ? "Checking…" : "正在核对…" : mode === "draft" ? en ? "Review this draft for a refund application" : "核对草稿并准备退款申请"
+      : mode === "receipt" ? en ? "View this refund application" : "查看这次退款申请"
       : en ? "Check the current refund result" : "核对本笔退款的当前资金结果"}
   </button>
-  {output && <p role="status">{output === "unknown" ? en ? "The original application operation is still pending." : "原申请操作结果仍待核，只能按原号读取。"
+  {output && <p role="status">{output === "unknown" ? en ? "The original operation is still pending." : "原操作结果仍待核，只能按原号读取。"
     : output === "unavailable" ? en ? "The original record is unavailable. Refresh or try again." : "暂时无法核对原记录，请刷新或重试。"
     : refund ? <>{refund.state === "succeeded" && !refund.resultAt ? en ? "Refund result time unavailable" : "原退款结果时间待核" : moneyStates[refund.state][en ? 1 : 0]}
         {` · ${refund.amount} ${en ? "CNY" : "元"}`}{refund.resultAt ? ` · ${refund.resultAt}` : ""}</>
@@ -146,6 +186,7 @@ function CustomerRefundProgress({ context, http, mode }: { context: ClientPageSu
 
 export function renderCustomerRefundProgress(context: ClientPageSupplementContext, http: OrdersClientRequest) {
   const route = local(context.routeId);
+  if (route === settlementRoutes.refund) return <CustomerRefundProgress context={context} http={http} mode="draft" />;
   if (route === submitRoute) return <CustomerRefundProgress context={context} http={http} mode="receipt" />;
   if (route === detailRoute) return <CustomerRefundProgress context={context} http={http} mode="outcome" />;
   return undefined;
