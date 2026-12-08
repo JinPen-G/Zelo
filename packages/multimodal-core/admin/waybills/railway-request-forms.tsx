@@ -1,11 +1,11 @@
 /** 请车表单沿原字段、版本引用和已获权选择；只构造闭合命令，不猜车数、货物量或原单关系。 */
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Form, Input, QueryState, Select, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Button, Form, Input, QueryState, Select, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { ObserveRailRequest, RecordRailAllocation, RecordRailArrival, RecordRailLoading, RecordRailPlan, ReleaseRailRequest,
   RequestRailCancellation, RailwayRequestView, SubmitRailRequest, type RailwayRequestAction } from "../../src/waybills/rail-requests/contracts";
-import { WaybillRecordSchema } from "../../src/waybills/contracts";
+import { WaybillRecordSchema, type Waybill } from "../../src/waybills/contracts";
 import type { z } from "zod";
 import { dateField, noteField, options, quantityField, ReferenceSelect, textField, unitLabels, WaybillRecordChoice } from "./shared";
 import { railwayCargoUnitLabels } from "./railway-request-facts";
@@ -22,23 +22,54 @@ export function RailwayGoodsFields({ rows, disabled }: { rows: Goods; disabled: 
 const wagonCount = (name: string, label: string, disabled: boolean) => <Form.Item name={name} label={label}
   normalize={value => value === "" || value === undefined ? undefined : Number(value)} rules={[{ required: true, type: "integer", min: 1, max: 10000 }]}>
   <Input type="number" min={1} max={10000} step={1} disabled={disabled} /></Form.Item>;
+
+function matchesRailwayLoadedWaybill(bill: Waybill, view: View, enterpriseId: string) {
+  const request = view.request, source = request?.source;
+  const assignment = request?.assignments.find(value => value.waybillId === bill.id && value.state === "allocated");
+  return !!source && source.operatorEnterpriseId === enterpriseId && bill.tenantId === source.tenantId && bill.enterpriseId === source.enterpriseId
+    && bill.orderId === source.orderId && bill.operatorEnterpriseId === enterpriseId && bill.railwayBookingId === view.bookingId
+    && bill.mode === "rail" && !!bill.loadedAt && !!bill.tripId && ["loaded", "departed", "arrived", "handover", "completed"].includes(bill.state)
+    && !!assignment && assignment.tripId === bill.tripId && !!request?.allocations.some(value => value.operationId === assignment.allocationOperationId);
+}
+
+export function readRailwayLoadingWaybill(input: unknown, view: View, enterpriseId: string, id: string) {
+  const record = WaybillRecordSchema.parse(input);
+  if (record.kind !== "waybill" || record.value.id !== id || !matchesRailwayLoadedWaybill(record.value, view, enterpriseId))
+    throw new Error("须选择本次原请车下仍有有效配载关系的已实装运单");
+  return record.value;
+}
+
 function LoadingFields({ enterpriseId, view, disabled }: { enterpriseId: string; view: View; disabled: boolean }) {
-  const form = Form.useFormInstance(), id = Form.useWatch("waybillId", form) as string | undefined, { request, queryKey } = useCoreRequest();
-  const query = useQuery({ queryKey: [...queryKey, "railway-loading-waybill", enterpriseId, id], enabled: Boolean(id), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/waybill/${id}`, { signal }));
-    if (record.kind !== "waybill" || record.value.railwayBookingId !== view.bookingId || record.value.operatorEnterpriseId !== enterpriseId) throw new Error("不是本次原请车的实际运单");
-    return record.value;
+  const form = Form.useFormInstance(), id = Form.useWatch("waybillId", form) as string | undefined, { request, queryKey } = useCoreRequest(), session = useCoreSession();
+  const source = view.request?.source;
+  const canRead = () => !!source && source.operatorEnterpriseId === enterpriseId && source.tenantId === session.data?.tenantId && session.isCurrent("multimodal");
+  const query = useQuery({ queryKey: [...queryKey, "railway-loading-waybill", enterpriseId, view.bookingId, view.revision, id], enabled: Boolean(id) && canRead(),
+    staleTime: 0, refetchOnMount: "always", retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      if (!id || !canRead()) throw new Error("当前没有本次原运单读取权限");
+      const input = await request(`/enterprises/${enterpriseId}/transport-execution/waybill/${encodeURIComponent(id)}`, { signal });
+      if (!canRead()) throw new Error("原运单读取权限已变化");
+      return readRailwayLoadingWaybill(input, view, enterpriseId, id);
   } });
-  useEffect(() => { form.setFieldValue("expectedWaybillRevision", !query.error && !query.isFetching && query.data && query.data.id === id ? query.data.revision : undefined); }, [query.data, query.error, query.isFetching, id]);
-  return <><Form.Item name="waybillId" label="本批已实装运单" rules={[{ required: true }]}><WaybillRecordChoice enterpriseId={enterpriseId} kind="waybill" mode="rail" disabled={disabled}
-    selectable={record => record.kind === "waybill" && record.value.railwayBookingId === view.bookingId && ["loaded", "departed", "arrived", "handover", "completed"].includes(record.value.state)} /></Form.Item>
-    {id && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+  const selected = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData && canRead() && query.data?.id === id ? query.data : undefined;
+  const revision = selected?.revision, fieldsDisabled = disabled || !selected;
+  useEffect(() => { form.setFieldValue("expectedWaybillRevision", revision); }, [form, id, revision, view.bookingId]);
+  return <><Form.Item name="waybillId" label="本批已实装运单" rules={[{ required: true }]}><WaybillRecordChoice enterpriseId={enterpriseId} kind="waybill" mode="rail" disabled={disabled || !canRead()}
+    selectable={record => record.kind === "waybill" && matchesRailwayLoadedWaybill(record.value, view, enterpriseId)}
+    onChange={next => {
+      if (next === (id ?? null)) return;
+      form.setFieldsValue({ expectedWaybillRevision: undefined, documentId: undefined, correctsOperationId: null,
+        ...(id ? { occurredAt: null, reportedWagons: undefined, evidence: undefined } : {}) });
+    }} /></Form.Item>
+    {id && <QueryState loading={canRead() && (query.isPending || query.isFetching)} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
     <Form.Item hidden name="expectedWaybillRevision" rules={[{ required: true }]}><Input /></Form.Item>
-    {dateField(["occurredAt"], "实际装车核对时间", disabled)}{wagonCount("reportedWagons", "原凭证实际装车数", disabled)}
-    <Form.Item name="correctsOperationId" label="更正哪次原核对（首次可空）" normalize={value => value ?? null}><Select disabled={disabled || !id} allowClear
-      options={view.request?.loadings.filter(value => value.waybillId === id).map(value => ({ value: value.operationId, label: `${value.occurredAt} · 原报告 ${value.reportedWagons}辆` }))} /></Form.Item>
-    <Form.Item name="documentId" label="原铁路货票" rules={[{ required: true }]}><WaybillRecordChoice enterpriseId={enterpriseId} kind="document" mode="rail" disabled={disabled || !id}
-      selectable={record => record.kind === "document" && record.value.documentType === "rail_original" && record.value.allocations.some(value => value.waybillId === id)} /></Form.Item></>;
+    {dateField(["occurredAt"], "实际装车核对时间", fieldsDisabled)}{wagonCount("reportedWagons", "原凭证实际装车数", fieldsDisabled)}
+    <Form.Item name="correctsOperationId" label="更正哪次原核对（首次可空）" normalize={value => value ?? null}><Select disabled={fieldsDisabled} allowClear
+      options={selected ? view.request?.loadings.filter(value => value.waybillId === selected.id).map(value => ({ value: value.operationId,
+        label: `${value.occurredAt} · 原报告 ${value.reportedWagons}辆` })) : []} /></Form.Item>
+    <Form.Item name="documentId" label="原铁路货票" rules={[{ required: true }]}><WaybillRecordChoice key={selected?.id ?? "unselected"}
+      enterpriseId={enterpriseId} kind="document" mode="rail" disabled={fieldsDisabled} selectable={record => record.kind === "document" && !!selected
+        && record.value.tenantId === selected.tenantId && record.value.operatorEnterpriseId === enterpriseId && record.value.documentType === "rail_original"
+        && record.value.allocations.some(value => value.waybillId === selected.id)} /></Form.Item></>;
 }
 export function RailwayActionFields({ enterpriseId, view, action, disabled }: { enterpriseId: string; view: View; action: RailwayRequestAction; disabled: boolean }) {
   return <><FormSection title="本次办理依据">{noteField(["evidence"], "原凭证及核对依据", disabled)}</FormSection>
