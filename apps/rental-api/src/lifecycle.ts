@@ -4,10 +4,15 @@
 import { ServiceUnavailableException, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import type { RentalApplication } from "@rental-os/rental-core/application";
 
+function rejectedReasons(results: readonly PromiseSettledResult<unknown>[]): unknown[] {
+  return results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+}
+
 export class RentalApplicationLifecycle implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy, OnApplicationShutdown {
   private initialization?: Promise<void>;
   private startup?: Promise<void>;
-  private draining?: Promise<void>;
+  private draining?: Promise<unknown[]>;
+  private permissionsStopping?: Promise<void>;
   private participantsStopping?: Promise<void>;
   private closing?: Promise<void>;
   private disconnection?: Promise<void>;
@@ -70,14 +75,10 @@ export class RentalApplicationLifecycle implements OnModuleInit, OnApplicationBo
   }
 
   private async failStartup(error: unknown): Promise<never> {
-    this.stopping = true;
-    this.permissions?.stop();
-    try {
-      await this.stopParticipantsOnce();
-      await this.disconnectOnce();
-    } catch (closingError) {
-      throw new AggregateError([error, closingError], "Rental启动失败且资源释放未完成");
-    }
+    // listen 前的初始化失败不能等自身完成；排空已启动的参加者后仍要尝试断库。
+    const failures = await this.stopWork(false);
+    failures.push(...rejectedReasons(await Promise.allSettled([this.disconnectOnce()])));
+    if (failures.length) throw new AggregateError([error, ...failures], "Rental启动失败且资源释放未完成");
     throw error;
   }
 
@@ -100,25 +101,34 @@ export class RentalApplicationLifecycle implements OnModuleInit, OnApplicationBo
       // 请求的正常失败已交给原 HTTP 出口；排空只等待真实完成，不把业务拒绝当关停失败。
       Promise.allSettled(this.requests)
     ]);
-    const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-    if (failures.length) throw new AggregateError(failures.map(result => result.reason), "Rental 在途工作未能正常排空");
+    const failures = rejectedReasons(results);
+    if (failures.length) throw new AggregateError(failures, "Rental 在途工作未能正常排空");
   }
 
-  onModuleDestroy(): Promise<void> {
+  private async stopWork(waitForStartup: boolean): Promise<unknown[]> {
     this.stopping = true;
-    this.permissions?.stop();
-    return this.draining ??= (async () => {
-      // 初始化期间关闭也不能让晚到的预热再启动计时器。
-      await Promise.allSettled([this.initialization, this.startup]);
-      await this.stopParticipantsOnce();
-    })();
+    const permissionStop = this.permissionsStopping ??= (async () => this.permissions?.stop())();
+    // 正常关闭要等启动阶段退出，不能让晚到的预热在排空后再启动计时器。
+    const participantStop = waitForStartup ? Promise.allSettled([this.initialization, this.startup])
+      .then(() => this.stopParticipantsOnce()) : this.stopParticipantsOnce();
+    return rejectedReasons(await Promise.allSettled([permissionStop, participantStop]));
+  }
+
+  private drainOnce(): Promise<unknown[]> {
+    return this.draining ??= this.stopWork(true);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    // Nest 只有在此钩子返回后才关闭 HTTP；保留排空错误，交给最终钩子报告。
+    await this.drainOnce();
   }
 
   onApplicationShutdown(): Promise<void> {
     // Nest 在 dispose HTTP 之后调用此钩子；先等待原事务、回调和清理，再关闭唯一连接池。
     return this.closing ??= (async () => {
-      await this.onModuleDestroy();
-      await this.disconnectOnce();
+      const drained = await this.drainOnce();
+      const failures = [...drained, ...rejectedReasons(await Promise.allSettled([this.disconnectOnce()]))];
+      if (failures.length) throw new AggregateError(failures, "Rental 资源释放未完成");
     })();
   }
 }

@@ -11,7 +11,7 @@ import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 import { packCoreDirectory } from "@rental-os/core-contracts/install";
 import { corePackageFiles, inspectCorePackageFiles, readCorePackageFiles } from "@rental-os/core-contracts/package";
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
-import { CORE_ARCHIVE_LIMITS, createCoreArchive } from "@rental-os/core-contracts/archive";
+import { CORE_ARCHIVE_LIMITS, createCoreArchive, matchesInstalledCoreArchive } from "@rental-os/core-contracts/archive";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { readRentalDataPackage } from "@rental-os/rental-core/data-package";
 import { readAiNativeDataPackage } from "@rental-os/rental-legacy-ai-data/data-package";
@@ -55,7 +55,7 @@ export function createRentalDeploymentFiles(input: {
     if (pin.manifest.scope.kind !== "tenant") throw new Error("本期额外 Core 只支持 tenant 范围");
     const inspected = inspectCorePackageFiles(source, host);
     if (!inspected.ok || !inspected.manifest || !isDeepStrictEqual(inspected.manifest, pin.manifest)
-      || createCoreArchive(source).sha256 !== pin.sha256)
+      || !matchesInstalledCoreArchive(source, pin.sha256))
       throw new Error(`额外 Core 完整包与固定来源、清单、摘要或宿主合同不一致：${pin.manifest.id}`);
     const declared = new Set(corePackageFiles(inspected.manifest));
     if (source.size !== declared.size || [...source.keys()].some(file => !declared.has(file)))

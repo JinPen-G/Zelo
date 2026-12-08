@@ -29,9 +29,15 @@ export function attachRentalBootstrapIngress(
   const close = (signal?: string): Promise<void> => {
     return closing ??= Promise.resolve().then(async () => {
       // 失应答/取消只中止入口并等待原处理器返回；此时仍需原 Native 和数据库。
-      await closeIngress();
-      await closeApplication(signal);
-      detachSignals();
+      const failures: unknown[] = [];
+      try { await closeIngress(); }
+      catch (error) { failures.push(error); }
+      // 入口失败也必须尝试原应用关停；失败结果仍保留，供启动器和信号出口报告。
+      try { await closeApplication(signal); }
+      catch (error) { failures.push(error); }
+      finally { detachSignals(); }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, "Rental HTTP 入口与原应用均未能正常关停");
     });
   };
   application.close = close;
