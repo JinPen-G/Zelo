@@ -1,4 +1,4 @@
-import { isDirectCostBasisOperationReceipt } from "./service";
+import { isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -259,6 +259,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: async (tx, receipt) => {
+      if (isRefundFollowupOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
+        coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
+        fingerprint: receipt.fingerprint, targetType: "multimodal-refund-followup", targetId: receipt.value.id,
+        revision: 1, state: "confirmed"
+      });
       if (isDirectCostBasisOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
         fingerprint: receipt.fingerprint, targetType: "multimodal-direct-cost-basis", targetId: receipt.value.id,

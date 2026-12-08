@@ -17,9 +17,11 @@ import { exceptionsPages } from "./exceptions";
 
 import { directCostBasisPages, newDirectCostBasisAction } from "./settlements/direct-cost-basis";
 import { costReversalPages } from "./settlements/cost-reversals";
+import { refundFollowupPages } from "./settlements/refund-followups";
 
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [
   { id: "finance-direct-cost-basis", createPages: directCostBasisPages, enterpriseActions: (enterpriseId: string) => [newDirectCostBasisAction(enterpriseId)] },
+  { id: "finance-refund-followups", createPages: refundFollowupPages },
   { id: "finance-cost-reversals", createPages: costReversalPages }, { id: "project-quality", createPages: projectQualityPages }, { id: "finance-invoice-request-splits", createPages: invoiceRequestSplitPages }, { id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },
   { id: "finance-refund-applications", createPages: refundApplicationPages, enterpriseActions: refundApplicationEnterpriseActions },
   { id: "finance-invoice-red-correction-tasks", createPages: invoiceRedCorrectionTaskPages,

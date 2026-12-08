@@ -1,6 +1,6 @@
 /** 财务结单加入原Native读取退款意图；不接管退款办理、原收据或完整业务义务的生产。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { BusinessReference } from "../contracts";
+import type { BusinessReference, Refund } from "../contracts";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementSources, SettlementStore } from "../ports";
 import type { RefundApplicationRepository } from "../refund-applications/ports";
@@ -19,6 +19,7 @@ export interface CloseoutRefundOptions<Native extends object> {
   principalIn(context: SettlementContext): CorePrincipal;
   nativeIn(context: SettlementContext): Native;
   repositoriesIn(context: SettlementContext, native: Native): Promise<CloseoutRefundRepositories<Native>>;
+  failedRefundIn?(context: SettlementContext, refund: Refund): Promise<{ fulfilled: boolean; sourceFingerprint: string }>;
 }
 export interface CloseoutRefundFacts {
   complete: boolean; pending: boolean; reasons: string[]; sourceFingerprint: string; hasRecords: boolean;

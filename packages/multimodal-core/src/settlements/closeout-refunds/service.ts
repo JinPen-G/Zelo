@@ -77,7 +77,12 @@ export function createCloseoutRefundParticipant<Native extends object>(options: 
     const refundStatus = async (value: Refund) => {
       if (["draft", "reserved", "unknown"].includes(value.state)) return block(`退款${value.id}尚未完成原退款办理`);
       // failed只证明本次未付出，不证明原退款义务消失；不据余额或另一个成功号自动消除旧意图。
-      if (value.state === "failed") return block(`退款${value.id}失败后的原退款义务尚待处置核定`);
+      if (value.state === "failed") {
+        const resolution = await options.failedRefundIn?.(context, value);
+        if (resolution) facts.push(["refund_followup", value.id, resolution]);
+        if (resolution?.fulfilled) return;
+        return block(`退款${value.id}失败后的原退款义务尚待处置核定`);
+      }
       if (value.state === "cancelled") { if (!value.evidence) missing(`退款${value.id}缺原取消依据`); return; }
       if (!value.resultReference || !value.resultEvidence || !value.resultAt || !value.resultBy) {
         missing(`退款${value.id}缺完整原成功结果依据`); return;

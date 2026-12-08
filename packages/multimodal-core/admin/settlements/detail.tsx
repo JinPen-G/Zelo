@@ -10,6 +10,7 @@ import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { statementDisputeAction } from "./statement-disputes";
 import { SettlementMovementFundingPanel } from "./movement-funding";
+import { refundFollowupAction } from "./refund-followups";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
   | { kind: "refunds"; data: z.infer<typeof RefundSchema> } | { kind: "statements"; data: z.infer<typeof StatementSchema> }
@@ -53,6 +54,8 @@ export function SettlementDetailPage() {
     if (["pending", "unknown"].includes(value.data.movement.state)) action("verify-movement");
     if (value.data.movement.state === "confirmed") { action("allocate-money"); action("save-refund", "new"); }
   } else if (value?.kind === "refunds") {
+    const followup = refundFollowupAction(enterpriseId, value.data);
+    if (followup) actions.push({ ...followup, disabled: blocked, slot: "tools" });
     if (value.data.state === "draft") { action("save-refund"); action("submit-refund"); action("cancel-refund"); }
     if (["reserved", "unknown"].includes(value.data.state)) action("refund-result");
   } else if (value?.kind === "statements") {

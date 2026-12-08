@@ -158,6 +158,8 @@ import { createProjectWaybillExecutionFacts } from "./waybills/facts";
 import { createProjectCommunicationSource, projectCommunicationEvent } from "./project-communications";
 import { StoredDirectCostBasisReceipt as DirectCostBasisStoredSchema, type StoredDirectCostBasisReceipt } from "./settlements/direct-cost-basis/contracts";
 import type { DirectCostBasisRepository } from "./settlements/direct-cost-basis/ports";
+import { StoredRefundFollowupReceipt as RefundFollowupStoredSchema, type StoredRefundFollowupReceipt } from "./settlements/refund-followups/contracts";
+import type { RefundFollowupRepository } from "./settlements/refund-followups/ports";
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
@@ -191,7 +193,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt;
+export function isRefundFollowupOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRefundFollowupReceipt {
+  return RefundFollowupStoredSchema.safeParse(receipt).success;
+}
 export function isDirectCostBasisOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredDirectCostBasisReceipt {
   return DirectCostBasisStoredSchema.safeParse(receipt).success;
 }
@@ -260,6 +265,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   settlements: SettlementRepository;
   claimAccounting: ClaimAccountingRepository;
   directCostBasis: DirectCostBasisRepository;
+  refundFollowups: RefundFollowupRepository;
   refundApplications: RefundApplicationRepository;
   prepaidBalances: PrepaidRepository;
   statementDisputes: StatementDisputeRepository;
@@ -346,6 +352,7 @@ export class MultimodalService {
   readonly statementDisputes: MultimodalSubdomainServices["statementDisputes"];
   readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
   readonly directCostBasis: MultimodalSubdomainServices["directCostBasis"];
+  readonly refundFollowups: MultimodalSubdomainServices["refundFollowups"];
   readonly costReversals: MultimodalSubdomainServices["costReversals"];
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
   readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
@@ -440,6 +447,7 @@ export class MultimodalService {
     this.statementDisputes = subdomains.statementDisputes;
     this.claimAccounting = subdomains.claimAccounting;
     this.directCostBasis = subdomains.directCostBasis;
+    this.refundFollowups = subdomains.refundFollowups;
     this.costReversals = subdomains.costReversals;
     financeSources.settlements.directCost = subdomains.directCostSource;
     this.settlementMovementFunding = subdomains.settlementMovementFunding;
@@ -470,7 +478,8 @@ export class MultimodalService {
     financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
     financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(
       createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
-        exceptions: () => this.exceptions, costBasis: this.directCostBasis, claimFinance: claimParticipants.claimFinance }));
+        exceptions: () => this.exceptions, costBasis: this.directCostBasis, claimFinance: claimParticipants.claimFinance,
+        failedRefundIn: subdomains.refundFollowupResolutionIn }));
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
@@ -656,6 +665,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isRefundFollowupOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundFollowups.receiptIn(principal, store, access, previous) } as const;
       if (isDirectCostBasisOperationReceipt(previous)) return { status: "recorded", receipt: await this.directCostBasis.receiptIn(principal, store, access, previous) } as const;
       if (isInvoiceRequestSplitOperationReceipt(previous)) return { status: "recorded", receipt: await this.invoiceRequestSplits.receiptIn(principal, store, access, previous) } as const;
       if (isCarrierConnectionScopeOperationReceipt(previous)) {

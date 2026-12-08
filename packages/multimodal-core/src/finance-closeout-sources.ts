@@ -12,6 +12,7 @@ import type { SettlementContext, SettlementContextRunner } from "./settlements/c
 import type { SettlementSources } from "./settlements/ports";
 import type { DirectCostBasisService } from "./settlements/direct-cost-basis/service";
 import { createCloseoutRefundParticipant } from "./settlements/closeout-refunds/service";
+import type { CloseoutRefundOptions } from "./settlements/closeout-refunds/ports";
 import { MysqlCloseoutRefundCandidates } from "./settlements/closeout-refunds/mysql";
 import { createCloseoutCostBasisParticipant } from "./settlements/closeout-cost-bases/service";
 import { MysqlCloseoutCostBasisCandidates } from "./settlements/closeout-cost-bases/mysql";
@@ -25,13 +26,14 @@ interface CloseoutSourceOptions {
   readOrder: ReturnType<typeof createMultimodalFinanceSources>["readOrder"];
   exceptions(): Pick<MultimodalExceptionsService, "fulfillmentIn" | "claims" | "assertReadIn">;
   claimFinance: CloseoutClaimOptions<MultimodalSqlTransaction>["claimFinance"];
+  failedRefundIn: NonNullable<CloseoutRefundOptions<MultimodalSqlTransaction>["failedRefundIn"]>;
   costBasis: Pick<DirectCostBasisService, "directCostIn">;
 }
 
 export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): SettlementSources["closeout"] {
   const principalIn = (context: SettlementContext) => financeContext(context.store, context.access).principal;
   const nativeIn = (context: ClaimFinanceInput) => multimodalNative(context.store as MultimodalRepository);
-  const refunds = createCloseoutRefundParticipant({ runner: options.runner, principalIn, nativeIn,
+  const refunds = createCloseoutRefundParticipant({ runner: options.runner, principalIn, nativeIn, failedRefundIn: options.failedRefundIn,
     async repositoriesIn(input, native) {
       const context = financeContext(input.store, input.access);
       if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单退款须使用原Native");
