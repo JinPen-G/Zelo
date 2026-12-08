@@ -15,7 +15,12 @@ import { invoiceRequestSplitPages } from "./invoices/request-splits";
 import { projectQualityPages } from "./handovers/project-quality";
 import { exceptionsPages } from "./exceptions";
 
-export const MULTIMODAL_SUBDOMAIN_ADMIN = [{ id: "project-quality", createPages: projectQualityPages }, { id: "finance-invoice-request-splits", createPages: invoiceRequestSplitPages }, { id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },
+import { directCostBasisPages, newDirectCostBasisAction } from "./settlements/direct-cost-basis";
+import { costReversalPages } from "./settlements/cost-reversals";
+
+export const MULTIMODAL_SUBDOMAIN_ADMIN = [
+  { id: "finance-direct-cost-basis", createPages: directCostBasisPages, enterpriseActions: (enterpriseId: string) => [newDirectCostBasisAction(enterpriseId)] },
+  { id: "finance-cost-reversals", createPages: costReversalPages }, { id: "project-quality", createPages: projectQualityPages }, { id: "finance-invoice-request-splits", createPages: invoiceRequestSplitPages }, { id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },
   { id: "finance-refund-applications", createPages: refundApplicationPages, enterpriseActions: refundApplicationEnterpriseActions },
   { id: "finance-invoice-red-correction-tasks", createPages: invoiceRedCorrectionTaskPages,
     enterpriseActions: (enterpriseId: string) => [invoiceRedCorrectionTaskAction(enterpriseId)] },

@@ -154,6 +154,9 @@ import { InvoiceContextRunner } from "./invoices/context";
 import type { StoredProjectPlansReceipt } from "./transport-plans/project-ports";
 import { createProjectWaybillExecutionFacts } from "./waybills/facts";
 import { createProjectCommunicationSource, projectCommunicationEvent } from "./project-communications";
+import { StoredDirectCostBasisReceipt as DirectCostBasisStoredSchema, type StoredDirectCostBasisReceipt } from "./settlements/direct-cost-basis/contracts";
+import type { DirectCostBasisRepository } from "./settlements/direct-cost-basis/ports";
+
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
   /** 仅原执行器写入的当前认证主体，跨业务原事务参加者据此复权。 */
@@ -186,7 +189,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt;
+export function isDirectCostBasisOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredDirectCostBasisReceipt {
+  return DirectCostBasisStoredSchema.safeParse(receipt).success;
+}
 export function isInvoiceRequestSplitOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredInvoiceRequestSplitReceipt {
   return InvoiceRequestSplitReceiptSchema.safeParse(receipt).success;
 }
@@ -251,6 +257,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   customerProfile: CustomerProfileRepository;
   settlements: SettlementRepository;
   claimAccounting: ClaimAccountingRepository;
+  directCostBasis: DirectCostBasisRepository;
   refundApplications: RefundApplicationRepository;
   prepaidBalances: PrepaidRepository;
   statementDisputes: StatementDisputeRepository;
@@ -336,6 +343,8 @@ export class MultimodalService {
   readonly prepaidBalances: MultimodalSubdomainServices["prepaidBalances"];
   readonly statementDisputes: MultimodalSubdomainServices["statementDisputes"];
   readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
+  readonly directCostBasis: MultimodalSubdomainServices["directCostBasis"];
+  readonly costReversals: MultimodalSubdomainServices["costReversals"];
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
   readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
   readonly invoices: MultimodalInvoiceService;
@@ -423,6 +432,9 @@ export class MultimodalService {
     this.prepaidBalances = subdomains.prepaidBalances;
     this.statementDisputes = subdomains.statementDisputes;
     this.claimAccounting = subdomains.claimAccounting;
+    this.directCostBasis = subdomains.directCostBasis;
+    this.costReversals = subdomains.costReversals;
+    financeSources.settlements.directCost = subdomains.directCostSource;
     this.settlementMovementFunding = subdomains.settlementMovementFunding;
     this.settlementMovementImport = subdomains.settlementMovementImport;
     const claimParticipants = createSettlementClaimParticipants<MultimodalSqlTransaction>({
@@ -634,6 +646,7 @@ export class MultimodalService {
         return { status: "recorded", receipt: await this.carrierManagement.receiptIn({ store, access, principal }, previous) } as const;
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
+      if (isDirectCostBasisOperationReceipt(previous)) return { status: "recorded", receipt: await this.directCostBasis.receiptIn(principal, store, access, previous) } as const;
       if (isInvoiceRequestSplitOperationReceipt(previous)) return { status: "recorded", receipt: await this.invoiceRequestSplits.receiptIn(principal, store, access, previous) } as const;
       if (isCarrierConnectionScopeOperationReceipt(previous)) {
         if (!this.carrierConnectionScopeParticipants) throw new MultimodalError("state_conflict", "原人工企业范围收据参加者尚未装配");

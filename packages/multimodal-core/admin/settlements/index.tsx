@@ -10,6 +10,7 @@ import { actionDestination } from "./form-definition";
 import { SettlementFormPage } from "./form";
 import { SettlementDetailPage, SettlementCloseoutPage } from "./detail";
 import { settlementPaymentPages } from "./payments";
+import { costReversalAction } from "./cost-reversals";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { MovementImportPanel } from "./movement-import";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
@@ -39,6 +40,12 @@ function SettlementsWorkspace() {
     { id: "payments", kind: "navigate", label: "付款与受益分配", slot: "tools", to: destination("settlement-payments", { enterpriseId }) },
     { id: "new", kind: "navigate", label: tab === "charges" ? "准备实际费用" : tab === "movements" ? "登记收付凭证" : tab === "refunds" ? "准备退款申请" : tab === "statements" ? "编制对账单" : tab === "reconciliations" ? "保存对账建议" : "分摊自营成本", emphasis: "primary", permissions: permit(permission), to: actionDestination(enterpriseId, action) },
     { id: "closeout", kind: "navigate", label: "结单报告", slot: "tools", to: destination("settlement-closeout", { enterpriseId }) }];
+  if (tab === "costs" && query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle" && !query.error) {
+    for (const row of query.data.rows) {
+      const original = costReversalAction(enterpriseId, row as CostAllocation);
+      if (original) actions.push({ ...original, id: `cost-reversal:${row.id}`, slot: `content:cost-reversal-${row.id}` });
+    }
+  }
   if (!query.error && query.data) for (const row of query.data.rows) {
     if (row.enterpriseId !== enterpriseId) continue;
     const originals = tab === "charges" && "chargeName" in row && row.direction === "receivable"
@@ -59,8 +66,8 @@ function SettlementsWorkspace() {
         { title: "原金额", key: "amount", render: (_, row) => <DataTableMoney formatted={`CNY ${"amounts" in row ? row.amounts.gross : "availableAmount" in row ? row.availableAmount : row.amount}`} /> },
         { title: "状态", dataIndex: "state", render: value => <SettlementStatus state={value} /> },
         { title: "登记时间", dataIndex: "createdAt", render: value => at(value) },
-        { title: "操作", key: "actions", render: (_, row) => tab === "costs" ? <RecordFacts items={(row as CostAllocation).allocations.map(line => ({ key: line.business.id,
-          label: line.business.id, value: <DataTableMoney formatted={`CNY ${line.amount}`} /> }))} />
+        { title: "操作", key: "actions", render: (_, row) => tab === "costs" ? <><RecordFacts items={(row as CostAllocation).allocations.map(line => ({ key: line.business.id,
+          label: line.business.id, value: <DataTableMoney formatted={`CNY ${line.amount}`} /> }))} /><CorePageActions slot={`content:cost-reversal-${row.id}`} /></>
           : <><Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: tab, recordId: row.id })}>查看办理</Button><CorePageActions slot={`content:prepaid-${row.id}`} /></> }
       ]} />
     {tab === "movements" && <MovementImportPanel key={JSON.stringify([...queryKey, enterpriseId])} enterpriseId={enterpriseId} />}

@@ -1,0 +1,21 @@
+# 核准自营成本依据
+
+[唯一工厂](services.ts)提供普通`directCostBasis`服务与原`SettlementSources.directCost`签名的`directCostSource`。前者准备、财务确认、读当前原文及历史，后者在原`allocateCost`事务只读核准依据；保存依据尚未生成成本账，实际分摊仍由[原结单成本服务](../closeout.ts)决定。[子域](module.ts)提供[六项HTTP](http.ts)、[薄控制器](nest.ts)、[后台](../../../admin/settlements/direct-cost-basis.tsx)及资产声明，导入模块不会运行服务、执行SQL或新增授权。
+
+此普通路径覆盖本企业人工、燃油、通行、装卸等核准外部费用与经确认固定比例。原含税金额、币种CNY、已知税额、可抵扣额、税务依据、原业务及比例均明确保存。税务已核须提供原税额、可抵扣额和具体依据，零税或不可抵扣须明确填零；税务待核保持null，按含税金额暂估。金额使用[原精度](../../billing/decimal.ts)及[原金额与分摊工具](../ledger.ts)，不套运费税率，不为本法人生成自己的采购票。重量、体积、里程自动计量及外部票据自动核验未包含在本路径。
+
+依据仅限已发生的正金额费用。[成本归零](../cost-reversals/README.md)沿原账追加受控零额替代，保留旧费用依据与每次收据；归零后重新入账仍须当前核准依据与完整原成本链。人工核准须核原凭据与采购或其他已计费用未重复；当前没有跨域外部凭据的完整唯一映射，本模块不会据手填引用、已有账行或核准记录数宣称全部成本齐备。
+
+[领域服务](service.ts)沿原执行器、当前企业、财务岗位及逐业务读权。准备不写；确认保存[不可变对象](contracts.ts)，保留同一原外部引用与连续前版，再保存独立收据及审计。已消费的原成本不会被改写；新依据必须再次由原成本动作替代。前版尚未入账时，新依据可直接首次入账；只有已经落原成本的版本才作为本次成本替代依据，不能用一个未入账sourceId伪造前笔成本。
+
+核准与入账只服务当前已获权原业务，沿原财务`active/suspended`状态规则；停用新报价／接单不阻断既有业务的费用处置。确认HTTP保持`startsNewBusiness:false`，未开通企业、岗位撤销或原业务撤权仍拒绝，不能由此打开新的运输经营权。
+
+历史读取核完整连续页、每版本的同Native原收据及当前原业务权限。原号回读限原办理人，当前只剩读取权时仍可合法GET恢复历史；新确认仍核原成本与财务确认岗位。失应答只查原号，不自动换号或重发。`receiptIn`供根已处于事务的原号入口使用，不再次进入execution。公开收据不返回内部企业快照、actor/fingerprint或准备授权快照。
+
+后台`directCostBasisPages()`给核准、新版原文与原成本入账三处普通页面。入账页固定已读sourceId，来源刷新或写权撤销不能抹掉尚未核清的原操作号；合法GET恢复不受写表单锁限制。`newDirectCostBasisAction(enterpriseId)`供已获权企业账务入口组合；`directCostBasisAction(enterpriseId,cost,已读DirectCostBasisView)`必须带实际读取且与原成本sourceId、企业及当次金额对应的原文，普通cost.sourceId不能证明属于本依据域。按旧来源读取时，`originalSource`保留当次原文，`value`另列当前版本，不能把新金额展示成旧成本依据。
+
+[仓储](mysql.ts)只持有原Native，[独立收据](operations.ts)共用`multimodal_operation_index`，公开`decodeIndependentDirectCostBasisReceipt`供根LEFT JOIN复用。新增storageKind仅为`direct_cost_basis`；中心未注册即拒绝，不能借legacy写旧operations宽表。[两表schema](schema.sql)对应[048前进迁移](../../../migrations/048-direct-cost-basis-and-reversals.sql)，执行仍沿原数据库升级窗口。
+
+[根仓储](../../mysql.ts)注册`store.directCostBasis`及同Native审计、独立原号解码，[根服务](../../service.ts)将同一工厂的`directCostSource`绑定原`SettlementSources.directCost`；[子域注册](../../subdomains/registry.ts)与[后台登记](../../../admin/subdomains.ts)组合普通接口、四处页面及真实企业核准入口。原成本历史与归零消费者同片使用[ledger](../ledger.ts)，不另建计费或成本账。升级前须核原迁移账和备份，旧数据结构不能准入新服务；完整结单与最终利润仍须原采购义务、迟来费用及计量来源。
+
+必要原方法已在内存执行实际准备／确认、原`allocateCost`及财务汇总，验证未入账前版、已入账替代、历史原文、撤权与仅读取权恢复；最终固定源码及声明证据留原开发记录。后台原组件的短服务端渲染核了只读／来源暂停时的原号恢复，同包运行时闭包没有Node或Prisma导入，detector无发现。这些不代替真实SQL、HTTP/Guard、页面、外部核准凭据、持久回滚及整Core验收。

@@ -43,6 +43,8 @@ import { RefundApplicationReceiptView } from "./settlements/refund-applications/
 import { DecideStatementLines, StatementDisputePublicReceipt } from "./settlements/statement-disputes/contracts";
 import { PrepaidReceipt } from "./settlements/prepaid-balances/contracts";
 import { ExceptionsReceiptSchema } from "./exceptions/contracts";
+import { ConfirmDirectCostBasis, DirectCostBasisReceipt } from "./settlements/direct-cost-basis/contracts";
+import { ReverseCost } from "./settlements/cost-reversals/contracts";
 import { ClaimAccountingReceipt, ConfirmClaimAccounting } from "./settlements/claim-accounting/contracts";
 import { TransportEventDraftReceipt } from "./waybills/event-drafts/contracts";
 
@@ -81,7 +83,7 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
   if (schema === OperationReceiptLookup) {
     const lookup = multimodalOpenApiSchema(ReceiptLookup);
     const recorded = (lookup.oneOf as Array<{ properties: Record<string, unknown> }>)[0];
-    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt), coreOpenApiSchema(RefundApplicationReceiptView), multimodalOpenApiSchema(PrepaidReceipt), multimodalOpenApiSchema(StatementDisputePublicReceipt), multimodalOpenApiSchema(ExceptionsReceiptSchema), multimodalOpenApiSchema(ClaimAccountingReceipt), multimodalOpenApiSchema(TransportEventDraftReceipt), multimodalOpenApiSchema(CarrierConnectionScopePublicReceipt)] };
+    recorded.properties.receipt = { anyOf: [multimodalOpenApiSchema(CarrierReceipt), coreOpenApiSchema(PaymentIntegrationReceipt), coreOpenApiSchema(MerchantVerificationReceipt), multimodalOpenApiSchema(ReceiptSchema), coreOpenApiSchema(TransportReceiptSchema), coreOpenApiSchema(SafetyReceiptSchema), coreOpenApiSchema(CommunicationReceipt), coreOpenApiSchema(OrdersReceiptSchema), coreOpenApiSchema(PlansReceiptSchema), coreOpenApiSchema(ProjectPlansReceiptSchema), coreOpenApiSchema(WaybillReceiptSchema), coreOpenApiSchema(HandoversReceiptSchema), coreOpenApiSchema(ContainerReceiptSchema), multimodalOpenApiSchema(ProfileReceipt), multimodalOpenApiSchema(PortalReceipt), multimodalOpenApiSchema(PublishingReceipt), multimodalOpenApiSchema(SupportReplyDraftReceipt), multimodalOpenApiSchema(OperationsCaseDraftReceipt), coreOpenApiSchema(RefundApplicationReceiptView), multimodalOpenApiSchema(PrepaidReceipt), multimodalOpenApiSchema(StatementDisputePublicReceipt), multimodalOpenApiSchema(ExceptionsReceiptSchema), multimodalOpenApiSchema(ClaimAccountingReceipt), multimodalOpenApiSchema(TransportEventDraftReceipt), multimodalOpenApiSchema(CarrierConnectionScopePublicReceipt), multimodalOpenApiSchema(DirectCostBasisReceipt)] };
     return lookup;
   }
   const refinements = new Map<z.ZodTypeAny, Record<string, unknown>>([
@@ -101,7 +103,8 @@ function multimodalOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> 
     if (value === MULTIMODAL_PORTAL_PUBLIC_HTTP.target.params.shape.revision
       || value === MULTIMODAL_HTTP.portalClientMedia.params.shape.revision) return PortalRevision;
     // 本域指纹只含ASCII十六进制；文档用等价无flags模式，运行时保留原schema。
-    if (value === DecideStatementLines.shape.sourceFingerprint || value === ConfirmClaimAccounting.shape.sourceFingerprint)
+    if (value === DecideStatementLines.shape.sourceFingerprint || value === ConfirmClaimAccounting.shape.sourceFingerprint
+      || value === ConfirmDirectCostBasis.shape.sourceFingerprint || value === ReverseCost.shape.sourceFingerprint)
       return z.string().regex(/^[a-f0-9]{64}$/);
     const profile = profileOpenApiInput(value); if (profile) return profile;
     if (value === BillingCalculatedLine) return BillingCalculatedLine.options[0];

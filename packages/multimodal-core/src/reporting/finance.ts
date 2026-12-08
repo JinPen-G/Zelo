@@ -100,7 +100,7 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           if (!matchesBusiness(business, query)) continue;
           fingerprints.push(["direct-cost", enterpriseId, entry, allocation]);
           costCompleteness(business); cost += moneyCents(allocation.amount);
-          if (entry.taxStatus === "estimated") { costComplete = false; estimated += moneyCents(allocation.amount); missing.push("部分自营成本仍为暂估"); }
+          if (entry.taxStatus === "estimated" && moneyCents(allocation.amount) > 0n) { costComplete = false; estimated += moneyCents(allocation.amount); missing.push("部分自营成本仍为暂估"); }
           costRows.push(reportRow(`${entry.id}:${allocation.business.id}`, entry.category, allocation.amount, "CNY", reportReference(enterpriseId, "cost", entry.id, entry.revision), entry.occurredAt, business?.originRegion ?? null));
         }
     }

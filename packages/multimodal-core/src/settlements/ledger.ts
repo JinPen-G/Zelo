@@ -2,6 +2,7 @@
 import { MultimodalError } from "../contracts";
 import { BillingMoney, BillingTotals } from "../billing/contracts";
 import { decimal, exact, add, compare } from "../billing/decimal";
+import { isZeroCostReplacement } from "./cost-reversals/zero";
 import { ChargeBalanceSchema, CostAllocationSchema, MovementBalanceSchema, SignedSettlementMoney, type Charge, type ChargeAdjustment, type CostAllocation,
   type MoneyMovement, type Refund, type RevenueRecognition, type SettlementAllocation } from "./contracts";
 
@@ -104,7 +105,8 @@ export function activeDirectCosts(values: CostAllocation[]) {
   const businessId = (business: CostAllocation["items"][number]["business"]) => JSON.stringify([business.kind, business.id]);
   const records = new Map<string, CostAllocation>(), sources = new Set<string>();
   for (const value of values) {
-    CostAllocationSchema.parse(value); requirePositiveAmount(value.amount);
+    CostAllocationSchema.parse(value);
+    if (value.amount === "0.00" && value.replacesId === null) settlementConflict("原成本首版须为正额，零额须关联原成本归零");
     const id = scopedId(value, value.id), source = scopedId(value, value.sourceId);
     if (records.has(id) || sources.has(source)) settlementConflict("原成本记录或同一成本来源重复，不能重复计入分摊");
     records.set(id, value); sources.add(source);
@@ -125,7 +127,9 @@ export function activeDirectCosts(values: CostAllocation[]) {
   for (const value of values) {
     if (value.replacesId === null) continue;
     const previous = scopedId(value, value.replacesId);
-    if (!records.has(previous)) settlementConflict("成本更正缺少同企业原版本，须补齐原历史后汇总");
+    const original = records.get(previous);
+    if (!original) return settlementConflict("成本更正缺少同企业原版本，须补齐原历史后汇总");
+    if (value.amount === "0.00" && !isZeroCostReplacement(original, value)) settlementConflict("成本零版没有完整保持原分摊及税务依据");
     if (successors.has(previous)) settlementConflict("同一原成本存在多个更正后继，不能重复计入");
     successors.set(previous, scopedId(value, value.id));
   }
