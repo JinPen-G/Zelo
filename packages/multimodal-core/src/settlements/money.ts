@@ -12,6 +12,7 @@ import { assertMovementDetailRead } from "./read-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
 import { assertClaimChargeAuthority, assertClaimMovementAuthority } from "./claim-finance/authority";
+import { matchChangeRefundSelection, readChangeRefundBasesIn } from "./refund-applications/change-basis";
 
 export class SettlementMoneyService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -214,9 +215,10 @@ export class SettlementMoneyService {
     return this.runner.change(principal, enterpriseId, "settlements:refund", `refund-submit:${id}`, parsed, async context => {
       const previous = await this.refund(context, id); this.runner.expected(previous, parsed.expectedRevision);
       if (previous.state !== "draft") settlementConflict("只有原草稿可正式占用退款金额");
-      await this.validateRefund(context, previous); await this.account(context, previous.accountId);
-      if (!this.runner.sources.refund) settlementConflict("尚未接入已确认退款变更依据，草稿不占正式额度");
-      const fact = await this.runner.sources.refund!(context.store, context.access, enterpriseId, previous.movementId, previous.changeSourceId);
+      const detail = await this.validateRefund(context, previous); await this.account(context, previous.accountId);
+      const [ordinaryBasis] = await readChangeRefundBasesIn(context, this.runner.sources, detail.movement, detail.allocations, previous.changeSourceId);
+      if (ordinaryBasis && !matchChangeRefundSelection(ordinaryBasis, previous)) settlementConflict("退款草稿的账户或原核销范围偏离原财务核准");
+      const fact = ordinaryBasis ?? await this.runner.sources.refund?.(context.store, context.access, enterpriseId, previous.movementId, previous.changeSourceId);
       if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== enterpriseId || fact.movementId !== previous.movementId || fact.sourceId !== previous.changeSourceId || fact.state !== "confirmed") settlementConflict("退款缺少原交易已确认的可退依据");
       const used = (await context.store.settlements.refundsBySource(enterpriseId, previous.changeSourceId)).filter(value => value.id !== id && value.movementId === previous.movementId && (activeRefund(value) || value.state === "succeeded"))
         .reduce((sum, value) => sum + moneyCents(value.amount), 0n);

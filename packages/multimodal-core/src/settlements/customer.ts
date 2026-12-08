@@ -18,6 +18,7 @@ import { ConfirmCustomerPayment, CustomerPaymentItemSchema, CustomerPaymentOrder
 import type { PaymentOrder } from "./payment-orders/contracts";
 import type { SettlementPaymentOrderService } from "./payment-orders/service";
 import { paymentConfirmationFingerprint } from "./payment-orders/rules";
+import { changeRefundRemaining, matchChangeRefundSelection, readChangeRefundBasesIn } from "./refund-applications/change-basis";
 type CustomerReadBusiness = { enterpriseId: string; customerId: string; business: BusinessReference };
 type CustomerContext = SettlementContext & { customer: Party; member: CustomerMember; readBusinesses?: Map<string, CustomerReadBusiness> };
 const inaccessible = (): never => { throw new MultimodalError("not_found", "当前客户财务记录不存在或不可见"); };
@@ -82,7 +83,7 @@ export class SettlementCustomerService {
     }
     return value;
   }
-  private async movement(context: CustomerContext, id: string, optional = false): Promise<CustomerMovement | undefined> {
+  private async movement(context: CustomerContext, id: string, optional = false, refundChoices?: true | string): Promise<CustomerMovement | undefined> {
     const value = await this.movementAuthority(context, id, optional); if (!value) return;
     const detail = await this.money.detailIn(context, id);
     const purpose = value.state === "confirmed" ? await this.money.prepaidFundingIn(context, detail) : null;
@@ -96,7 +97,7 @@ export class SettlementCustomerService {
       fingerprint: createHash("sha256").update(JSON.stringify([detail.funding.fingerprint, purposeSource!.sourceFingerprint, purpose.purposeHeldAmount,
         purpose.availableUnallocatedAmount, purpose.availableForRefund])).digest("hex") } : detail.funding;
     const refundable = (amount: bigint) => positiveMoney(amount < moneyCents(funding.availableForRefund) ? amount : moneyCents(funding.availableForRefund));
-    return CustomerMovementSchema.parse({ id: value!.id, revision: value!.revision, business: value!.business, amount: value!.amount, state: value!.state,
+    const projected = CustomerMovementSchema.parse({ id: value!.id, revision: value!.revision, business: value!.business, amount: value!.amount, state: value!.state,
       sourceUpdatedAt: value!.updatedAt, balanceSource: customerFinanceSource({ movement: [value!], allocations: detail.allocations, refunds: detail.refunds }),
       funding: { movementId: value!.id, availableForRefund: funding.availableForRefund, fingerprint: funding.fingerprint, sourceUpdatedAt: funding.sourceUpdatedAt },
       refundableUnallocatedAmount: value!.state === "confirmed" ? refundable(moneyCents(purpose!.availableUnallocatedAmount)) : null,
@@ -105,6 +106,16 @@ export class SettlementCustomerService {
       allocations: detail.allocations.map(line => ({ id: line.id, revision: line.revision, sourceUpdatedAt: line.updatedAt, chargeId: line.chargeId, originalId: line.originalId, kind: line.kind, amount: line.amount,
         availableRefundAmount: line.kind === "allocate" && value!.state === "confirmed"
           ? refundable(allocationRemaining(line, detail.allocations) - allocationRefundHeld(line.id, detail.refunds)) : null })) });
+    if (!refundChoices) return projected;
+    const bases = await readChangeRefundBasesIn(context, this.runner.sources, value, detail.allocations, typeof refundChoices === "string" ? refundChoices : undefined);
+    return CustomerMovementSchema.parse({ ...projected, refundChoices: bases.flatMap(basis => {
+      const available = basis.allocationId === null ? projected.refundableUnallocatedAmount
+        : projected.allocations.find(line => line.id === basis.allocationId)?.availableRefundAmount;
+      const remaining = changeRefundRemaining(basis, detail.refunds);
+      if (!available || available === "0.00" || remaining === "0.00") return [];
+      return [{ sourceId: basis.sourceId, allocationId: basis.allocationId, business: basis.business, confirmedAt: basis.confirmedAt,
+        maximumAmount: moneyCents(available) < moneyCents(remaining) ? available : remaining }];
+    }) });
   }
   private async statement(context: CustomerContext, id: string, optional = false): Promise<CustomerStatement | undefined> {
     const value = await context.store.settlements.statement(context.enterprise.id, id);
@@ -183,7 +194,7 @@ export class SettlementCustomerService {
     });
   }
   getMovement(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string) {
-    Id.parse(id); return this.read(principal, enterpriseId, customerId, async context => (await this.movement(context, id))!);
+    Id.parse(id); return this.read(principal, enterpriseId, customerId, async context => (await this.movement(context, id, false, true))!);
   }
   private paymentItem(context: CustomerContext, order: PaymentOrder, id: string) {
     const item = order.items.find(item => item.id === id && item.enterpriseId === context.enterprise.id && item.customerId === context.customer.id);
@@ -301,8 +312,13 @@ export class SettlementCustomerService {
   createRefundDraft(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
     const parsed = CreateCustomerRefundDraft.parse(input);
     return this.change(principal, enterpriseId, customerId, "customer-refund-draft", parsed, async context => {
-      const movement = (await this.movement(context, parsed.movementId))!;
-      return this.money.saveRefundIn(context, { ...parsed, expectedRevision: 0, accountId: movement.account.id });
+      const movement = (await this.movement(context, parsed.movementId, false, parsed.changeSourceId))!;
+      const choice = movement.refundChoices?.find(value => value.sourceId === parsed.changeSourceId);
+      const draft = { ...parsed, expectedRevision: 0, accountId: movement.account.id };
+      const amount = parsed.allocations.reduce((sum, line) => sum + moneyCents(line.amount), moneyCents(parsed.unallocatedAmount));
+      if (!choice || !matchChangeRefundSelection({ ...choice, accountId: movement.account.id }, draft) || amount <= 0n || amount > moneyCents(choice.maximumAmount))
+        settlementConflict("退款核准、原核销范围或可申请金额已变化，请返回原款项核对");
+      return this.money.saveRefundIn(context, draft);
     });
   }
   confirmStatement(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string, input: unknown) {

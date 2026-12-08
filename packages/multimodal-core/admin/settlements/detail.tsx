@@ -12,6 +12,7 @@ import { statementDisputeAction } from "./statement-disputes";
 import { statementReplacementAction } from "./statement-replacement";
 import { SettlementMovementFundingPanel } from "./movement-funding";
 import { SettlementChargeBasis } from "./charge-basis";
+import { refundChangeApprovalAction } from "./refund-change-approvals";
 import { refundFollowupAction } from "./refund-followups";
 import { invoiceBasisAction } from "../invoices/charge-flow";
 import { invoicePayableRegistrationAction } from "../invoices/payable-registration";
@@ -60,6 +61,8 @@ function SettlementDetail() {
     }
   } else if (value?.kind === "movements") {
     const original = value.data.movement;
+    const refundApproval = refundChangeApprovalAction(enterpriseId, original);
+    if (refundApproval) actions.push({ ...refundApproval, disabled: blocked, slot: "tools" });
     if (original.enterpriseId === enterpriseId && original.id === recordId && original.kind === "receipt" && original.business) actions.push(
       { ...prepaidSurplusAction(original.enterpriseId, original.counterpartyId, original.business, original.id), disabled: blocked, slot: "tools" },
       { ...prepaidCarryoverListAction(original.enterpriseId, original.counterpartyId, original.business), disabled: blocked, slot: "tools" });

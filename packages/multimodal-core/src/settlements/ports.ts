@@ -88,6 +88,10 @@ export interface SettlementPerformanceFact {
 export interface SettlementRefundFact {
   tenantId: string; enterpriseId: string; movementId: string; sourceId: string; maximumRefundAmountForMovement: string; evidence: string; state: "confirmed";
 }
+/** 普通变更的原财务核准，限一笔原款项的一个核销范围；重复读取保持原编号及核准总额。 */
+export interface SettlementChangeRefundBasis extends SettlementRefundFact {
+  customerId: string; business: BusinessReference; accountId: string; allocationId: string | null; confirmedAt: string;
+}
 export interface SettlementCloseoutFact {
   tenantId: string; enterpriseId: string; business: BusinessReference; fulfillmentComplete: boolean | null;
   documentsComplete: boolean | null; invoicesComplete: boolean | null; financialSourceComplete: boolean;
@@ -135,6 +139,9 @@ export interface SettlementSources {
   adjustment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, chargeId: string, sourceId: string): Promise<SettlementAdjustmentFact | undefined>;
   performance(store: SettlementStore, access: SettlementAccess, enterpriseId: string, chargeId: string, performanceId: string): Promise<SettlementPerformanceFact | undefined>;
   refund(store: SettlementStore, access: SettlementAccess, enterpriseId: string, movementId: string, sourceId: string): Promise<SettlementRefundFact | undefined>;
+  /** 在同一 Native 内读原财务核准；运输变更接受或资金余额都不能单独作为核准依据。 */
+  refundBases?(store: SettlementStore, access: SettlementAccess, enterpriseId: string, movementId: string,
+    sourceId?: string): Promise<readonly SettlementChangeRefundBasis[] | undefined>;
   directCost(store: SettlementStore, access: SettlementAccess, enterpriseId: string, sourceId: string): Promise<{ tenantId: string; enterpriseId: string; sourceId: string;
     replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
   closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;

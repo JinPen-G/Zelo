@@ -162,6 +162,8 @@ import { createProjectWaybillExecutionFacts } from "./waybills/facts";
 import { createProjectCommunicationSource, projectCommunicationEvent } from "./project-communications";
 import { StoredDirectCostBasisReceipt as DirectCostBasisStoredSchema, type StoredDirectCostBasisReceipt } from "./settlements/direct-cost-basis/contracts";
 import type { DirectCostBasisRepository } from "./settlements/direct-cost-basis/ports";
+import { StoredRefundChangeApprovalReceipt as RefundChangeApprovalStoredSchema, type StoredRefundChangeApprovalReceipt } from "./settlements/refund-change-approvals/contracts";
+import type { RefundChangeApprovalRepository } from "./settlements/refund-change-approvals/operations";
 import { StoredRefundFollowupReceipt as RefundFollowupStoredSchema, type StoredRefundFollowupReceipt } from "./settlements/refund-followups/contracts";
 import type { RefundFollowupRepository } from "./settlements/refund-followups/ports";
 
@@ -197,9 +199,12 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredRefundChangeApprovalReceipt;
 export function isProcurementReceivableOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProcurementReceivableReceipt {
   return ProcurementReceivableStoredSchema.safeParse(receipt).success;
+}
+export function isRefundChangeApprovalOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRefundChangeApprovalReceipt {
+  return RefundChangeApprovalStoredSchema.safeParse(receipt).success;
 }
 export function isRefundFollowupOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRefundFollowupReceipt {
   return RefundFollowupStoredSchema.safeParse(receipt).success;
@@ -274,6 +279,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   directCostBasis: DirectCostBasisRepository;
   procurementReceivables: ProcurementReceivableRepository;
   refundFollowups: RefundFollowupRepository;
+  refundChangeApprovals: RefundChangeApprovalRepository;
   refundApplications: RefundApplicationRepository;
   prepaidBalances: PrepaidRepository;
   statementDisputes: StatementDisputeRepository;
@@ -362,6 +368,7 @@ export class MultimodalService {
   readonly directCostBasis: MultimodalSubdomainServices["directCostBasis"];
   readonly procurementReceivable: MultimodalSubdomainServices["procurementReceivable"];
   readonly refundFollowups: MultimodalSubdomainServices["refundFollowups"];
+  readonly refundChangeApprovals: MultimodalSubdomainServices["refundChangeApprovals"];
   readonly pickupHandovers: PickupHandoverModuleServices["pickupHandovers"];
   readonly costReversals: MultimodalSubdomainServices["costReversals"];
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
@@ -461,6 +468,8 @@ export class MultimodalService {
     this.directCostBasis = subdomains.directCostBasis;
     this.procurementReceivable = subdomains.procurementReceivable;
     this.refundFollowups = subdomains.refundFollowups;
+    this.refundChangeApprovals = subdomains.refundChangeApprovals;
+    financeSources.settlements.refundBases = subdomains.refundChangeApprovals.refundBases;
     this.costReversals = subdomains.costReversals;
     financeSources.settlements.directCost = subdomains.directCostSource;
     this.settlementMovementFunding = subdomains.settlementMovementFunding;
@@ -691,6 +700,7 @@ export class MultimodalService {
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
       if (isProcurementReceivableOperationReceipt(previous)) return { status: "recorded", receipt: await this.procurementReceivable.receiptIn(principal, store, access, previous) } as const;
+      if (isRefundChangeApprovalOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundChangeApprovals.receiptIn(principal, store, access, previous) } as const;
       if (isRefundFollowupOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundFollowups.receiptIn(principal, store, access, previous) } as const;
       if (isDirectCostBasisOperationReceipt(previous)) return { status: "recorded", receipt: await this.directCostBasis.receiptIn(principal, store, access, previous) } as const;
       if (isInvoiceRequestSplitOperationReceipt(previous)) return { status: "recorded", receipt: await this.invoiceRequestSplits.receiptIn(principal, store, access, previous) } as const;

@@ -4,7 +4,8 @@ import { STATEMENT_DISPUTE_CLIENT_ROUTE } from "./statement-disputes/client";
 import { ClientError, type ClientAction, type ClientItem, type ClientOperationReference, type ClientOperationResult, type ClientPageRequest, type ClientRoute } from "@rental-os/platform-client-contracts";
 import { BusinessReference } from "./contracts";
 import { createPaymentOrdersClientPort, PAYMENT_CLIENT_ROUTES, paymentStateLabel } from "./payment-orders/client";
-import { CreateCustomerRefundDraft, CustomerBusinessFinanceSchema, CustomerMovementSchema, CustomerSettlementReceiptLookupSchema,
+import { prepaidSurplusDestination } from "./prepaid-balances/client";
+import { CreateCustomerRefundDraft, CustomerBusinessFinanceSchema, CustomerMovementSchema, CustomerRefundChoiceSchema, CustomerSettlementReceiptLookupSchema,
   CustomerSettlementReceiptSchema, CustomerStatementDecision, CustomerStatementSchema, SubmitCustomerTransfer } from "./customer-contracts";
 import { ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance,
   sameFinanceScope, type FinanceClientRequest } from "./client-shared";
@@ -14,7 +15,7 @@ const routes = SETTLEMENT_CLIENT_ROUTES;
 const state: Record<string, string> = { pending: "待核实", unknown: "结果待核", confirmed: "已确认", rejected: "已拒绝", draft: "草稿", reserved: "已占用待退款", succeeded: "已退款", failed: "确定失败", cancelled: "已取消", issued: "待双方确认", disputed: "存在异议", superseded: "已替代" };
 const TargetBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, recordId: ClientRecordId, revision: z.number().int().positive() }).strict();
 const TransferBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference, accountId: ClientRecordId }).strict();
-const RefundBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, movementId: ClientRecordId, allocationId: ClientRecordId.nullable() }).strict();
+const RefundBasis = CustomerRefundChoiceSchema.extend({ enterpriseId: ClientRecordId, customerId: ClientRecordId, movementId: ClientRecordId }).strict();
 const businessReference = (request: ClientPageRequest) => BusinessReference.parse({ kind: request.params.businessKind, id: request.params.businessId });
 const money = (value: string) => `${value} 元`;
 export function createSettlementsClientPort(http: FinanceClientRequest) {
@@ -46,7 +47,7 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
       : reference.actionId === "dispute-statement" ? receipt.state === "disputed"
       : reference.actionId === "submit-transfer" ? receipt.state === "pending" : receipt.state === "draft";
     if (!matchesAction) throw new ClientError("unavailable");
-    return { status: "recorded", reference, message: kind === "refund" ? "退款申请已保存；未占用额度、未执行退款。" : kind === "movement" ? "转账凭证已提交，实际到账仍须原财务核实。" : "本方对账办理结果已记录。" };
+    return { status: "recorded", reference, message: kind === "refund" ? "退款草稿已保存，可提交企业审核。" : kind === "movement" ? "转账凭证已提交，实际到账仍须原财务核实。" : "本方对账办理结果已记录。" };
   };
   const readSettlementReceipt: ClientAction["readReceipt"] = async (reference, scope, lifetime) => {
     const target = referenceTarget(reference), lookup = CustomerSettlementReceiptLookupSchema.parse(await readFinance(http,
@@ -93,11 +94,18 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
       { id: "payment", title: "原款项", detail: `${money(value.amount)} · ${value.actualPayer} → ${value.actualPayee} · ${value.occurredAt}`, status: state[value.state] ?? value.state },
       { id: "source", title: "款项资料", detail: financeSourceLabel(value) },
       { id: "balance", title: "原账余额", detail: `未核销可用 ${value.availableAmount === null ? "待核" : money(value.availableAmount)}；已退 ${money(value.refundedAmount)}；退款占用 ${money(value.reservedRefundAmount)}；来源更新 ${value.balanceSource.sourceUpdatedAt ?? "未记录"}` },
-      { id: "funding", title: "退款资金", detail: `当前可退 ${value.state === "confirmed" ? money(value.funding.availableForRefund) : "待核"}；来源更新 ${value.funding.sourceUpdatedAt ?? "未记录"}` }];
-    if (value.state === "confirmed" && value.refundableUnallocatedAmount && value.refundableUnallocatedAmount !== "0.00") items.push({ id: "unallocated", title: "申请退还未核销款项", detail: money(value.refundableUnallocatedAmount),
-      destination: { routeId: routes.refund, params: { ...target, id: value.id } } });
-    for (const line of value.allocations) items.push({ id: line.id, title: line.kind === "allocate" ? "费用核销" : "原核销冲回", detail: `${money(line.amount)}；${financeSourceLabel(line)}`,
-      ...(line.availableRefundAmount && line.availableRefundAmount !== "0.00" ? { destination: { routeId: routes.refund, params: { ...target, id: value.id, allocationId: line.id } } } : {}) });
+      { id: "funding", title: "退款资金", detail: `资金上限 ${value.state === "confirmed" ? money(value.funding.availableForRefund) : "待核"}；来源更新 ${value.funding.sourceUpdatedAt ?? "未记录"}` }];
+    for (const line of value.allocations) items.push({ id: line.id, title: line.kind === "allocate" ? "费用核销" : "原核销冲回", detail: `${money(line.amount)}；${financeSourceLabel(line)}` });
+    if (value.state === "confirmed") {
+      const choices = value.refundChoices ?? [];
+      for (const choice of choices) items.push({ id: `refund-basis-${choice.sourceId}`, title: choice.allocationId ? "按已核准依据申请费用退款" : "按已核准依据申请未核销款项退款",
+        detail: `可申请 ${money(choice.maximumAmount)}；财务核准 ${choice.confirmedAt}`, destination: { routeId: routes.refund,
+          params: { ...target, id: value.id, sourceId: choice.sourceId, ...(choice.allocationId ? { allocationId: choice.allocationId } : {}) } } });
+      if (!choices.length && value.funding.availableForRefund !== "0.00") items.push({ id: "refund-awaiting-basis", title: "暂无可申请的退款依据",
+        detail: "请联系原收款企业财务核对本合同的变更和可退金额。" });
+      if (value.business && value.funding.availableForRefund !== "0.00") items.push({ id: "prepaid-surplus", title: "核对本合同预收余款",
+        destination: prepaidSurplusDestination(target, value.business, value.id) });
+    }
     return { title: "款项与退款进度", items, emptyText: "暂无核销。" };
   };
   const transfer: ClientRoute["load"] = async (request, scope, lifetime) => {
@@ -108,10 +116,12 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
   };
   const refund: ClientRoute["load"] = async (request, scope, lifetime) => {
     const value = await movement(request, scope, lifetime), target = financeScope(request), allocationId = request.params.allocationId ? ClientRecordId.parse(request.params.allocationId) : null;
-    const available = allocationId ? value.allocations.find(line => line.id === allocationId)?.availableRefundAmount : value.refundableUnallocatedAmount;
-    if (value.state !== "confirmed" || !available || available === "0.00") throw new ClientError("unavailable");
-    return { title: "申请退款", description: "此申请保存为待处理草稿；正式退款仍须核对原变更依据。", emptyText: "", actionBasis: JSON.stringify({ ...target, movementId: value.id, allocationId }),
-      items: [{ id: value.id, title: allocationId ? "所选核销可退金额" : "原款项未核销可退金额", detail: money(available) }] };
+    const sourceId = ClientRecordId.parse(request.params.sourceId);
+    const choice = value.refundChoices?.find(line => line.sourceId === sourceId && line.allocationId === allocationId);
+    if (value.state !== "confirmed" || !choice || choice.maximumAmount === "0.00") throw new ClientError("unavailable");
+    return { title: "申请退款", description: "保存后可提交企业审核。", emptyText: "", actionBasis: JSON.stringify({ ...target, movementId: value.id, ...choice }),
+      items: [{ id: value.id, title: allocationId ? "所选费用当前可申请金额" : "所选未核销款项当前可申请金额", detail: money(choice.maximumAmount) },
+        { id: "basis-confirmed", title: "财务核准时间", detail: choice.confirmedAt }] };
   };
   const decision = (actionId: "confirm-statement" | "dispute-statement", suffix: string) => prepareFinance(http, routes.statement, actionId, (request, values, operationId) => {
     const target = financeScope(request), basis = observedFinance(request, TargetBasis); sameFinanceScope(basis, target);
@@ -131,9 +141,13 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
     }, project, readSettlementReceipt),
     prepareRefundDraft: prepareFinance(http, routes.refund, "create-refund-draft", (request, values, operationId) => {
       const target = financeScope(request), basis = observedFinance(request, RefundBasis); sameFinanceScope(basis, target);
-      if (basis.movementId !== request.params.id || basis.allocationId !== (request.params.allocationId ?? null)) throw new ClientError("unavailable");
+      if (basis.movementId !== request.params.id || basis.sourceId !== request.params.sourceId || basis.allocationId !== (request.params.allocationId ?? null)) throw new ClientError("unavailable");
+      const input = values.amount?.trim() ?? "";
+      if (!/^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(input)) throw new Error("请填写有效金额，最多两位小数");
+      const [whole, fraction = ""] = input.split("."), amount = `${whole}.${fraction.padEnd(2, "0")}`;
+      if (amount === "0.00") throw new Error("退款金额须大于零");
       return { target: { ...target, kind: "movement", id: basis.movementId }, path: `${customerPath(target)}/finance/refund-drafts`,
-        body: CreateCustomerRefundDraft.parse({ operationId, movementId: basis.movementId, allocations: basis.allocationId ? [{ allocationId: basis.allocationId, amount: values.amount }] : [],
-          unallocatedAmount: basis.allocationId ? "0.00" : values.amount, changeSourceId: values.changeSourceId, reason: values.reason, evidence: values.evidence }) };
+        body: CreateCustomerRefundDraft.parse({ operationId, movementId: basis.movementId, allocations: basis.allocationId ? [{ allocationId: basis.allocationId, amount }] : [],
+          unallocatedAmount: basis.allocationId ? "0.00" : amount, changeSourceId: basis.sourceId, reason: values.reason, evidence: values.evidence }) };
     }, project, readSettlementReceipt) };
 }

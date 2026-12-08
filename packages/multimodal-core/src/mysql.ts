@@ -20,6 +20,7 @@ import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema }
 import type { EnterpriseAccess, MultimodalAccess, MultimodalExecution, MultimodalRepository, ExecutionRequest, StoredReceipt, StoredOperationReceipt } from "./service";
 import { MysqlBillingRepository } from "./billing/mysql";
 import { MysqlDirectCostBasisRepository } from "./settlements/direct-cost-basis/mysql";
+import { createRefundChangeApprovalRepository, decodeIndependentRefundChangeApprovalReceipt, type RefundChangeApprovalRepository, type RefundChangeApprovalReceiptRow } from "./settlements/refund-change-approvals/operations";
 import { MysqlRefundFollowupRepository } from "./settlements/refund-followups/mysql";
 import { decodeIndependentRefundFollowupReceipt, type RefundFollowupReceiptRow } from "./settlements/refund-followups/operations";
 import { decodeIndependentDirectCostBasisReceipt, type DirectCostBasisReceiptRow } from "./settlements/direct-cost-basis/operations";
@@ -107,6 +108,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly directCostBasis: MysqlDirectCostBasisRepository;
   readonly procurementReceivables: MysqlProcurementReceivableRepository;
   readonly refundFollowups: MysqlRefundFollowupRepository;
+  readonly refundChangeApprovals: RefundChangeApprovalRepository;
   readonly transportEventDrafts: MysqlTransportEventDraftRepository;
   readonly refundApplications: MysqlRefundApplicationRepository;
   readonly prepaidBalances: MysqlPrepaidRepository;
@@ -147,6 +149,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.directCostBasis = new MysqlDirectCostBasisRepository(tx, tenantId, writable, audit);
     this.procurementReceivables = new MysqlProcurementReceivableRepository(tx, tenantId, writable, audit);
     this.refundFollowups = new MysqlRefundFollowupRepository(tx, tenantId, writable, audit);
+    this.refundChangeApprovals = createRefundChangeApprovalRepository(tx, tenantId, writable, audit);
     this.refundApplications = new MysqlRefundApplicationRepository(tx, tenantId, writable,
       createRefundApplicationOperations(tx, tenantId, writable, { operation: id => this.operationReceipt(id), audit }));
     this.prepaidBalances = new MysqlPrepaidRepository(tx, tenantId, writable, createPrepaidOperations(tx, tenantId, writable, audit));
@@ -256,7 +259,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & ExceptionOperationRow & ClaimAccountingReceiptRow & TransportEventDraftOperationRow & CarrierConnectionScopeReceiptRow & InvoiceRequestSplitReceiptRow & DirectCostBasisReceiptRow & RefundFollowupReceiptRow & ProcurementReceivableReceiptRow & {
+    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & ExceptionOperationRow & ClaimAccountingReceiptRow & TransportEventDraftOperationRow & CarrierConnectionScopeReceiptRow & InvoiceRequestSplitReceiptRow & DirectCostBasisReceiptRow & RefundFollowupReceiptRow & ProcurementReceivableReceiptRow & RefundChangeApprovalReceiptRow & {
       storageKind: string; legacyOperationId: string | null; legacyActorId: string | null; legacyFingerprint: string | null; legacyEnterpriseId: string | null; legacyResult: unknown;
       memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
       SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
@@ -319,6 +322,10 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
       cost_basis_row.record_id AS costBasisRecordId,cost_basis_row.version AS costBasisVersion,
       cost_basis_row.schema_version AS costBasisSchemaVersion,cost_basis_row.recorded_at AS costBasisRecordedAt,
       cost_basis_row.result_json AS costBasisResult,
+      refund_approval_row.tenant_id AS refundApprovalTenantId,refund_approval_row.operation_id AS refundApprovalOperationId,
+      refund_approval_row.enterprise_id AS refundApprovalEnterpriseId,refund_approval_row.record_id AS refundApprovalRecordId,
+      refund_approval_row.movement_id AS refundApprovalMovementId,refund_approval_row.recorded_at AS refundApprovalRecordedAt,
+      refund_approval_row.schema_version AS refundApprovalSchemaVersion,refund_approval_row.result_json AS refundApprovalResult,
       refund_followup_row.tenant_id AS followupTenantId,refund_followup_row.operation_id AS followupOperationId,
       refund_followup_row.enterprise_id AS followupEnterpriseId,refund_followup_row.record_id AS followupRecordId,
       refund_followup_row.original_refund_id AS followupOriginalId,refund_followup_row.successor_refund_id AS followupSuccessorId,
@@ -356,6 +363,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
         ON invoice_split_row.tenant_id=operation_row.tenant_id AND invoice_split_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_direct_cost_basis_receipts cost_basis_row
         ON cost_basis_row.tenant_id=operation_row.tenant_id AND cost_basis_row.operation_id=operation_row.operation_id
+      LEFT JOIN multimodal_refund_change_approval_receipts refund_approval_row
+        ON refund_approval_row.tenant_id=operation_row.tenant_id AND refund_approval_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_refund_followup_receipts refund_followup_row
         ON refund_followup_row.tenant_id=operation_row.tenant_id AND refund_followup_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_procurement_receivable_receipts procurement_receivable_row
@@ -386,12 +395,17 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const carrierScopeReceipt = decodeCarrierConnectionScopeReceipt(this.tenantId, operationId, rows[0]);
     const invoiceSplitReceipt = decodeIndependentInvoiceRequestSplitReceipt(this.tenantId, operationId, rows[0]);
     const directCostBasisReceipt = decodeIndependentDirectCostBasisReceipt(this.tenantId, operationId, rows[0]);
+    const refundApprovalReceipt = decodeIndependentRefundChangeApprovalReceipt(this.tenantId, operationId, rows[0]);
     const refundFollowupReceipt = decodeIndependentRefundFollowupReceipt(this.tenantId, operationId, rows[0]);
     const procurementReceivableReceipt = decodeIndependentProcurementReceivableReceipt(this.tenantId, operationId, rows[0]);
-    if ([procurementReceivableReceipt, refundFollowupReceipt, directCostBasisReceipt, applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt, claimAccountingReceipt, transportEventDraftReceipt, carrierScopeReceipt, invoiceSplitReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    if ([refundApprovalReceipt, procurementReceivableReceipt, refundFollowupReceipt, directCostBasisReceipt, applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt, claimAccountingReceipt, transportEventDraftReceipt, carrierScopeReceipt, invoiceSplitReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
     if (procurementReceivableReceipt) {
       if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原委托应收核准操作包含其他领域结果");
       return procurementReceivableReceipt;
+    }
+    if (refundApprovalReceipt) {
+      if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原退款核准操作包含其他领域结果");
+      return refundApprovalReceipt;
     }
     if (refundFollowupReceipt) {
       if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原退款后继操作包含其他领域结果");
