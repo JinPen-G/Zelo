@@ -96,3 +96,14 @@ operator定义在 [PAYMENT_ORDER_HTTP](payment-orders/http.ts)，client定义在
 [银行凭证导入](movement-import/README.md)先逐行预检，再沿原money保存待核凭证；同来源原操作保持，不把保存或上传标成到账。原工作台嵌入导入面板；中心统一登记服务、HTTP、Nest及资产。
 
 [当前款项资金读取](movement-funding/README.md)复用原资金消费者，分别展示银行余额、受益分配、预收用途后的当前上限。待核、读取失败、刷新或来源变化时不显示可用额，不能回退用银行余额代替当前可退额；真实运行与完整义务边界仍沿模块说明。
+
+
+## 独立服务分次验收与收入依据
+
+[createServiceDeliveryPerformanceSource](service-performance.ts)提供原`SettlementSources.performance`读取参加者。原费用的成交服务范围可以由多张客户已验收回执累计完成；10个单位分6／4验收时，第二张回执可给出该原费用的完整履约依据。读取一次完整原回执集合并核不可变版本、当前合同／客户／原计费行和逐对象读权；拒绝重复、跨主体、单位不符、超履行和无客户确认的记录。较早节点不借后来验收提前形成整行收入依据。
+
+净额上限仍取原已确认费用及真实调整，由原`SettlementChargeService.recognize`核累计收入、原操作号并追加原收入流水；不按验收比例计算金额、不以收款或发票替代履约。未完整覆盖原费用范围时，本来源不提供部分收入净额；阶段净额及已有服务数量调整仍须原财务／合同来源核实，不推定固定价按数量同比减少。
+
+中心构造参数为`{ contextIn: financeContext, orders: () => services().orders }`：contextIn须保留原store、access及access.principal，orders使用已构造的原订单服务。工厂只读，不另开execution或事务；原Native中存在orders／settlements仓储、订单读权和客户验收历史。将本工厂接入原服务费用的performance来源；运输或其他领域仍使用各自真实履约来源。没有新HTTP、权限、表或迁移，模块源码／声明资产和根装配由中心登记。
+
+必要核对沿现有原源码类型入口及原服务的短stdin，实际SQL／HTTP／页面和完整收入确认链须随中心同版组合验收；读参加者存在不等于正式财务结清。

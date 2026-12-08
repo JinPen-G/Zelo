@@ -5,7 +5,7 @@ import type { EnterpriseAccess, EnterpriseRepository, MultimodalAccess, Multimod
 import type { BusinessReference, FeeSourceReference } from "./settlements/contracts";
 import type { SettlementAccess, SettlementSources, SettlementStore } from "./settlements/ports";
 import type { InvoiceSources } from "./invoices/ports";
-import { chargeAmounts } from "./settlements/ledger";
+import { createServiceDeliveryPerformanceSource } from "./settlements/service-performance";
 import { compare, decimal } from "./billing/decimal";
 import { readVerifiedInvoiceBasis } from "./invoices/basis";
 import { createMultimodalPaymentSources, financialProjectSnapshot } from "./finance-payment-sources";
@@ -75,25 +75,7 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
         amountEvidence: order.acceptanceEvidence, occurredAt: order.acceptedAt, dueAt: dates[0], evidence: order.acceptanceEvidence,
         contractEffective: gate.contract === "effective", project: financialProjectSnapshot(order) };
     },
-    async performance(store, access, enterpriseId, chargeId, performanceId) {
-      const charge = await store.settlements.charge(enterpriseId, chargeId);
-      if (!charge || charge.state !== "confirmed" || charge.direction !== "receivable" || charge.business.kind !== "service") return undefined;
-      const order = await readOrder(store, access, enterpriseId, charge.business);
-      if (!order || !order.acceptedQuote) return undefined;
-      const context = financeContext(store, access), delivery = await context.store.orders.get("delivery", performanceId);
-      if (!delivery || delivery.orderId !== order.id || delivery.tenantId !== access.tenantId || delivery.enterpriseId !== enterpriseId
-        || delivery.customerId !== order.customerId || delivery.state !== "accepted" || !delivery.confirmedAt || !delivery.customerEvidence) return undefined;
-      await services().orders.assertReadIn(context, { kind: "delivery", value: delivery }, "enterprise", enterpriseId);
-      const quoted = order.acceptedQuote.lines.find(value => value.lineId === charge.source.lineId);
-      // 只有本回执已完成全部对应服务份额时提供整行收入上限，部分履约不得凭比例猜收入。
-      if (!quoted || !quoted.demandLineIds.every(id => {
-        const contracted = order.allocations.find(value => value.lineId === id), completed = delivery.lines.find(value => value.lineId === id);
-        return contracted && completed && compare(decimal(contracted.quantity), decimal(completed.quantity)) === 0;
-      })) return undefined;
-      const amounts = chargeAmounts(charge, await store.settlements.adjustments(enterpriseId, chargeId));
-      return { tenantId: access.tenantId, enterpriseId, chargeId, performanceId, maximumRecognizableNet: amounts.net,
-        completedAt: delivery.confirmedAt, evidence: delivery.customerEvidence };
-    }
+    performance: createServiceDeliveryPerformanceSource({ contextIn: financeContext, orders: () => services().orders })
   };
   const invoices: Partial<InvoiceSources> = { customerBusiness, business, readScope, basis: readVerifiedInvoiceBasis };
   return { settlements, invoices, readOrder };

@@ -20,6 +20,8 @@
 
 [纯事件声明](src/communications/event-declarations.ts)及[静态订阅](src/integrations/carrier-webhooks/subscription.ts)为浏览器和服务提供同一名称、字段与版本；原签发、指纹及身份核验仍在服务实现中。历史[请求和结果](src/integrations/carrier-logistics/webhook-read-contracts.ts)沿该纯源消费，原事件目录和签发函数保持同源，避免浏览器加载服务验证或Node实现。
 
+[独立服务收入来源](src/settlements/service-performance.ts)在原Native与当前主体下累计同合同的客户验收，费用对应范围完成后给原收入确认提供净额上限。十次服务分六次、四次验收时，第二份回执可提供累计完成依据；较早回执保留当时范围。金额仍取原确认费用及真实调整，不按数量比例重算价格或税额，收入保存与原号恢复沿原结算服务。缺合同、准确历史、验收或当前读权时明确拒绝，实际持久链仍须核收。
+
 [交接与场站](src/handovers/README.md)、[收付核销](src/settlements/README.md)、[票据](src/invoices/README.md)和[报表](src/reporting/README.md)共用中心原事务、当前权限与唯一操作收据。交接通知从原收据匹配每个准确对象版本，当前接收关系决定可见性；装载与发运前消费原货物、场站及箱货参加者。箱货基础参加者已装配，项目箱货及TEU容量仍待补齐，缺件不会放行。
 
 财务原订单来源及净收款观察位于[业务参加者](src/finance-sources.ts)，人工开票依据保存不可变版本。现有源覆盖整单应收依据及完整独立服务回执；采购应付、部分履约、变更和成本等仍需对应原业务参加者。原[附件](src/attachments/README.md)已接公共文件宿主与对象权限，页面及实际传输继续沿各端接入。[报告来源](src/finance-reporting-sources.ts)按准确版本与截止时间读取已获权订单、运单和趟次，缺金额、里程、能耗或容量保留待核。
