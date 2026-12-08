@@ -6,6 +6,7 @@ import { AllocateDirectCost, BusinessReference, CloseoutDetails, CloseoutSchema,
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
 import { paymentCloseoutFacts } from "./payment-orders/closeout";
+import { readCloseoutCostsIn } from "./closeout-costs";
 import { readSettlementScopeIn } from "./list-scope/service";
 export class SettlementCloseoutService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -60,9 +61,9 @@ export class SettlementCloseoutService {
     if (source!.fulfillmentComplete !== true) reasons.push(source!.fulfillmentComplete === null ? "履约状态待核" : "履约尚未完成");
     if (source!.documentsComplete !== true) reasons.push("履约单证待齐");
     if (source!.invoicesComplete !== true) reasons.push(source!.invoicesComplete === null ? "票据状态待核，未消除原开票义务" : "尚有未开销项或未收供应商票，保留后续义务");
-    const charges = await repository.businessCharges(enterpriseId, business), movements = await repository.businessMovements(enterpriseId, business), costs = await repository.businessCosts(enterpriseId, business);
-    const balances = [], movementBalances = [], financialFacts: unknown[] = [costs];
-    if (costs.some(value => value.taxStatus === "estimated")) reasons.push("自营成本仍含税务暂估，利润尚非最终值");
+    const charges = await repository.businessCharges(enterpriseId, business), movements = await repository.businessMovements(enterpriseId, business), costs = await readCloseoutCostsIn(context, this.runner, business);
+    const balances = [], movementBalances = [], financialFacts: unknown[] = [costs.values];
+    if (costs.estimated) reasons.push("自营成本仍含税务暂估，利润尚非最终值");
     for (const charge of charges) {
       const adjustments = await repository.adjustments(enterpriseId, charge.id), revenues = await repository.revenues(enterpriseId, charge.id), allocations = await repository.allocations(enterpriseId, { chargeId: charge.id });
       const balance = chargeBalance(charge, adjustments, revenues, allocations), statements = await repository.statementsForCharge(enterpriseId, charge.id);

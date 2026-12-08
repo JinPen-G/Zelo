@@ -125,6 +125,7 @@ import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
 
 import { createMultimodalFinanceSources, financeContext } from "./finance-sources";
+import { createMultimodalCloseoutSource } from "./finance-closeout-sources";
 import { createMultimodalReportingSources } from "./finance-reporting-sources";
 import { MultimodalCustomerProfileService } from "./customer-profile/service";
 import type { AccountView, ProfilePermission } from "./customer-profile/contracts";
@@ -461,8 +462,9 @@ export class MultimodalService {
     const invoiceSplitCommunication = createInvoiceSplitCommunicationReader(MULTIMODAL_CORE_VERSION, this.invoiceRequestSplits);
     const invoiceSplitMessageSource = createInvoiceSplitCommunicationMessageSource(MULTIMODAL_CORE_VERSION, this.invoiceRequestSplits);
     financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
-    if (financeSources.settlements.closeout)
-      financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(financeSources.settlements.closeout);
+    financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(
+      createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
+        exceptions: () => this.exceptions, costBasis: this.directCostBasis }));
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);

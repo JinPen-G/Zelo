@@ -1,6 +1,6 @@
 /** 结单只汇集本合同的原付款子项、受益分配与回退；明细投影保持逐卖方，资金结论仍取原账。 */
 import type { SettlementContext } from "../context";
-import type { BusinessReference, Charge, MoneyMovement } from "../contracts";
+import { MoneyMovementSchema, RefundSchema, type BusinessReference, type Charge, type MoneyMovement } from "../contracts";
 import { settlementConflict } from "../ledger";
 import type { PaymentAllocationPlan, PaymentOrder } from "./contracts";
 
@@ -54,11 +54,35 @@ export async function paymentCloseoutFacts(context: SettlementContext, business:
       if (!["succeeded", "failed", "cancelled"].includes(item.state)) financialBlockers.push(`受益分配项${item.id}尚未取得确定终态`);
       if (item.state === "succeeded" && (!item.paymentMovementId || !item.externalReference || !item.resultAt || !item.resultEvidence))
         financialBlockers.push(`受益分配项${item.id}缺少原成功资金依据`);
+      if (item.state === "succeeded" && item.paymentMovementId) {
+        const raw = await store.settlements.movement(enterprise.id, item.paymentMovementId);
+        const payout = raw ? MoneyMovementSchema.parse(raw) : undefined;
+        if (payout && (payout.id !== item.paymentMovementId || payout.tenantId !== access.tenantId || payout.enterpriseId !== enterprise.id))
+          settlementConflict("结单分配原付款越出准确企业或款项");
+        // 原成功编号不代替银行账；只核原结果，不按当前余额重算历史分配金额。
+        if (!payout || payout.kind !== "payment" || payout.state !== "confirmed" || payout.counterpartyId !== item.counterpartyId
+          || payout.currency !== plan.currency || payout.amount !== item.amount || payout.actualPayee !== item.beneficiary.accountName
+          || payout.bankReference !== item.externalReference || payout.occurredAt !== item.resultAt
+          || !payout.verifiedBy || !payout.verifiedAt || !payout.verificationEvidence)
+          financialBlockers.push(`受益分配项${item.id}尚未取得准确原银行付款`);
+      }
     }
     for (const reversal of reversals) {
-      if (reversal.tenantId !== access.tenantId || reversal.enterpriseId !== enterprise.id || reversal.planId !== plan.id
-        || reversal.sourceMovementId !== plan.sourceMovementId) settlementConflict("结单回退与原受益计划归属不符");
+      const item = items.find(value => value.id === reversal.allocationItemId);
+      if (!item || reversal.tenantId !== access.tenantId || reversal.enterpriseId !== enterprise.id || reversal.planId !== plan.id
+        || reversal.sourceMovementId !== plan.sourceMovementId || reversal.originalPaymentMovementId !== item.paymentMovementId)
+        settlementConflict("结单回退与原受益计划归属不符");
       if (!["succeeded", "failed", "cancelled"].includes(reversal.state)) financialBlockers.push(`分配回退${reversal.id}尚未取得确定终态`);
+      if (reversal.state === "succeeded") {
+        const raw = reversal.refundId ? await store.settlements.refund(enterprise.id, reversal.refundId) : undefined;
+        const refund = raw ? RefundSchema.parse(raw) : undefined;
+        if (refund && (refund.id !== reversal.refundId || refund.tenantId !== access.tenantId || refund.enterpriseId !== enterprise.id))
+          settlementConflict("结单回退原退款越出准确企业或原号");
+        if (!refund || refund.state !== "succeeded" || refund.movementId !== reversal.originalPaymentMovementId || refund.amount !== reversal.amount
+          || !refund.resultReference || refund.resultReference !== reversal.externalReference || !refund.resultAt || refund.resultAt !== reversal.resultAt
+          || !refund.resultEvidence || !refund.resultBy)
+          financialBlockers.push(`分配回退${reversal.id}尚未关联准确原成功退款`);
+      }
     }
     facts.push({ planId: plan.id, sourceMovementId: plan.sourceMovementId, sourceRevision: plan.sourceRevision, items, reversals });
   }

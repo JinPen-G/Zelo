@@ -1,0 +1,76 @@
+/** 结单沿原订单与同事务履约事实读取；组合退款、成本及争议检查，不推定完整采购或迟来费用齐备。 */
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { MultimodalError } from "./contracts";
+import { financeContext, type createMultimodalFinanceSources } from "./finance-sources";
+import { multimodalNative } from "./mysql";
+import type { MultimodalRepository } from "./service";
+import { OrderSchema } from "./orders/contracts";
+import { FulfillmentStatusSchema } from "./exceptions/contracts";
+import type { MultimodalExceptionsService } from "./exceptions/service";
+import { BusinessReference } from "./settlements/contracts";
+import type { SettlementContext, SettlementContextRunner } from "./settlements/context";
+import type { SettlementSources } from "./settlements/ports";
+import type { DirectCostBasisService } from "./settlements/direct-cost-basis/service";
+import { createCloseoutRefundParticipant } from "./settlements/closeout-refunds/service";
+import { MysqlCloseoutRefundCandidates } from "./settlements/closeout-refunds/mysql";
+import { createCloseoutCostBasisParticipant } from "./settlements/closeout-cost-bases/service";
+import { MysqlCloseoutCostBasisCandidates } from "./settlements/closeout-cost-bases/mysql";
+
+interface CloseoutSourceOptions {
+  runner: SettlementContextRunner;
+  readOrder: ReturnType<typeof createMultimodalFinanceSources>["readOrder"];
+  exceptions(): Pick<MultimodalExceptionsService, "fulfillmentIn">;
+  costBasis: Pick<DirectCostBasisService, "directCostIn">;
+}
+
+export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): SettlementSources["closeout"] {
+  const principalIn = (context: SettlementContext) => financeContext(context.store, context.access).principal;
+  const nativeIn = (context: SettlementContext) => multimodalNative(context.store as MultimodalRepository);
+  const refunds = createCloseoutRefundParticipant({ runner: options.runner, principalIn, nativeIn,
+    async repositoriesIn(input, native) {
+      const context = financeContext(input.store, input.access);
+      if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单退款须使用原Native");
+      return { native, tenantId: input.access.tenantId, store: input.store,
+        candidates: new MysqlCloseoutRefundCandidates(native, input.access.tenantId), applications: context.store.refundApplications };
+    } });
+  const costs = createCloseoutCostBasisParticipant({ runner: options.runner, costBasis: options.costBasis, principalIn, nativeIn,
+    async repositoriesIn(input, native) {
+      const context = financeContext(input.store, input.access);
+      if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单成本须使用原Native");
+      return { native, tenantId: input.access.tenantId, store: input.store,
+        candidates: new MysqlCloseoutCostBasisCandidates(native, input.access.tenantId), bases: context.store.directCostBasis };
+    } });
+  const original: SettlementSources["closeout"] = async (store, access, enterpriseId, input) => {
+    const business = BusinessReference.parse(input), context = financeContext(store, access), native = multimodalNative(context.store);
+    const read = async () => {
+      const raw = await options.readOrder(store, access, enterpriseId, business);
+      if (!raw) return undefined;
+      const order = OrderSchema.parse(raw);
+      if (order.id !== business.id || order.kind !== business.kind || order.tenantId !== access.tenantId || order.enterpriseId !== enterpriseId)
+        throw new MultimodalError("denied", "结单须保持原合同与企业范围");
+      const version = await context.store.orders.version("order", order.id, order.revision);
+      if (!version || requestFingerprint(OrderSchema.parse(version)) !== requestFingerprint(order))
+        throw new MultimodalError("state_conflict", "结单缺少准确原合同版本");
+      const fulfillment = business.kind === "transport"
+        ? FulfillmentStatusSchema.parse(await options.exceptions().fulfillmentIn(context, order.id)) : null;
+      if (fulfillment && (fulfillment.orderId !== order.id || (fulfillment.projectId ?? null) !== (order.projectScope?.projectId ?? null)))
+        throw new MultimodalError("state_conflict", "结单履约与原合同项目不一致");
+      return { order, fulfillment };
+    };
+    const facts = await read(); if (!facts) return undefined;
+    await context.access.revalidate?.();
+    const current = await read();
+    if (!current || requestFingerprint(current) !== requestFingerprint(facts))
+      throw new MultimodalError("revision_conflict", "结单原合同或履约范围已变化，请重新读取");
+    if (financeContext(store, access).principal !== context.principal || multimodalNative(context.store) !== native)
+      throw new MultimodalError("denied", "结单读取须保留原当前主体及Native");
+    await options.runner.authorize(await options.runner.context(store, access, enterpriseId), "settlements:read");
+    // 履约完成与财务义务完整是不同事实。现有合同没有全部采购、变更和迟来费用的封口依据。
+    return { tenantId: access.tenantId, enterpriseId, business, fulfillmentComplete: facts.fulfillment?.fulfillmentComplete ?? null,
+      documentsComplete: null, invoicesComplete: null, financialSourceComplete: false,
+      sourceVersion: requestFingerprint({ kind: "original-order-closeout-v1", ...facts }),
+      reasons: ["采购义务、合同变更及迟来费用的完整来源待核", "履约必需单证及全部票据义务的完整来源待核",
+        ...(business.kind === "service" ? ["独立服务逐项验收完成依据待核"] : [])] };
+  };
+  return costs.wrapCloseoutSource(refunds.wrapCloseoutSource(original));
+}

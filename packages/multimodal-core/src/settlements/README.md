@@ -8,6 +8,10 @@
 
 历史结单、导出和原收据重放通过 `business` 重新核当前原业务范围，通过 `attachment(store, access, enterpriseId, attachmentId)` 返回的租户、企业、文件ID与名称复核附件。不得用保存时的附件快照绕过当前公共文件ACL；复权不重算或替换原报告金额。
 
+## 结单原成本
+
+[原结单](closeout.ts)通过[成本读取](closeout-costs.ts)消费[完整历史与归零收据](cost-reversals/history.ts)，逐版本核当前业务读权、原分摊及唯一后继；缺前版、缺归零原操作或范围变化时不能继续出具当前结单。当前本合同正金额份额仍按原税务状态显示暂估，已核归零及零份额保留历史税务原文，但不计入当前成本暂估提示。只核原分摊，不重新计价；报告指纹保留原当前成本构成，读取历史本身不重开报告，后续成本变化仍使原结清待处理。完整采购义务、未记账与迟来成本仍由原closeout来源给出，读取到空成本不能证明齐备。
+
 ## 结单附件
 
 [CreateCloseout](contracts.ts)增加可选`attachments`，复用`CloseoutDetails.attachments`的原引用合同；未传字段的旧命令及原操作指纹保持不变。[原结单保存](closeout.ts)将人工引用与本次真实来源附件按原文件ID合并，同ID异名或合计超过200项拒绝。缺原明细时不能仅凭人工附件补造报告；人工附件不参与原事实指纹，不改变金额、财务状态或旧版本。
@@ -107,3 +111,11 @@ operator定义在 [PAYMENT_ORDER_HTTP](payment-orders/http.ts)，client定义在
 中心构造参数为`{ contextIn: financeContext, orders: () => services().orders }`：contextIn须保留原store、access及access.principal，orders使用已构造的原订单服务。工厂只读，不另开execution或事务；原Native中存在orders／settlements仓储、订单读权和客户验收历史。将本工厂接入原服务费用的performance来源；运输或其他领域仍使用各自真实履约来源。没有新HTTP、权限、表或迁移，模块源码／声明资产和根装配由中心登记。
 
 必要核对沿现有原源码类型入口及原服务的短stdin，实际SQL／HTTP／页面和完整收入确认链须随中心同版组合验收；读参加者存在不等于正式财务结清。
+
+## 结单原来源与当前待处理事项
+
+[中心结单来源](../finance-closeout-sources.ts)先核原合同、不可变版本与当前对象读权，运输履约复用原 `exceptions.fulfillmentIn`，再在同一 Native 组合[退款意图](closeout-refunds/README.md)、[待入账成本](closeout-cost-bases/README.md)与逐行对账争议，票据仍由原 `invoiceCloseout` 参加者补充。当前原订单没有全部采购义务、合同变更和迟来费用的完整确认依据，因此阶段报告可读取、保存和导出，正式财务结清保持阻断。单证与全部票据义务未知时保留待核；独立服务不借单费用收入上限认定整服务完成。运输项目的跨合同承接量不冒充首接量，保管交出不冒充项目最终交付。
+
+[原资金结单读取](payment-orders/closeout.ts)逐项回读成功分配的原银行付款与成功回退的原退款，核准确企业、对方、金额、结果引用、时间及核实依据。退款失败不自动解除原申请意图，已核准但未入账／未替代的成本继续待处理。读取不重算原账、不执行退款或成本分摊，不把空记录当作全部义务齐备。来源变化使当前报告重新待处理，历史保存版与原操作号保留。
+
+根服务使用同一个原财务 runner、成本依据服务及同 Native 仓储；没有新增 HTTP、权限、账本或迁移。数据库锁与回滚、真实 HTTP／页面以及完整义务来源仍需另行核收。
