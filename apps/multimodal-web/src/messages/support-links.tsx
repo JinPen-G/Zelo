@@ -1,10 +1,11 @@
-/** 用本人订单、服务回执和原工单的当前投影串起客服入口；提交仍由原客服页面完成。 */
+/** 从本人订单、回执、运输事项及原工单进入原客服流程。 */
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ClientError, clientScopeKey, type ClientItem, type ClientLifetime, type ClientPageData, type ClientPageRequest, type ClientScope } from "@rental-os/platform-client-contracts";
 import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientPageSupplementContext } from "@rental-os/platform-client-web/customer";
 import { createCustomerCommunicationClientRoutes, CUSTOMER_COMMUNICATION_ROUTES as routes } from "@rental-os/multimodal-core/client-communications";
+import { createExceptionsClientPort, EXCEPTIONS_CLIENT_ROUTES as exceptions } from "@rental-os/multimodal-core/client-exceptions";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createSettlementsClientPort, SETTLEMENT_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-settlements";
 import { TRANSPORT_CLIENT_ROUTES as transport } from "../transport";
@@ -13,9 +14,12 @@ const Id = z.string().uuid();
 const SupportOrigin = z.object({ value: z.object({ id: Id, category: z.string(), enterpriseId: Id.nullable(), customerId: Id.nullable(),
   source: z.object({ kind: z.enum(["order", "service"]), id: Id }).nullable() }) });
 const ServiceReceiptLocator = z.object({ kind: z.literal("delivery"), value: z.object({ id: Id, tenantId: z.string(), orderId: Id, enterpriseId: Id, customerId: Id }) });
+const TransportComplaintKind = z.enum(["delivery", "incident"]);
+const TransportExceptionLocator = z.object({ kind: TransportComplaintKind, value: z.object({ id: Id, tenantId: z.string(),
+  orderId: Id, enterpriseId: Id, customerUserId: z.string() }) });
 type BusinessSubject = { kind: "business"; enterpriseId: string; customerId: string; source: { kind: "order" | "service"; id: string } };
 const localName = (routeId: string) => routeId.startsWith("multimodal.") ? routeId.slice("multimodal.".length) : routeId;
-export const customerSupportLinkRoutes = [transport.order, transport.delivery, routes.detail] as const;
+export const customerSupportLinkRoutes = [transport.order, transport.delivery, exceptions.record, routes.detail] as const;
 
 async function orderSubject(http: OrdersClientRequest, id: string, scope: ClientScope, lifetime: ClientLifetime): Promise<BusinessSubject> {
   let subject: BusinessSubject | undefined;
@@ -61,8 +65,45 @@ async function deliveryOrderSubject(http: OrdersClientRequest, id: string, scope
   return subject;
 }
 
+async function transportExceptionOrderSubject(http: OrdersClientRequest, id: string, kind: z.infer<typeof TransportComplaintKind>, scope: ClientScope,
+  lifetime: ClientLifetime, displayed?: ClientPageData): Promise<BusinessSubject> {
+  const back = displayed?.items.find(item => item.id === "back")?.destination;
+  if (!back || localName(back.routeId) !== exceptions.workspace || !Id.safeParse(back.params?.id).success) throw new ClientError("unavailable");
+  const detailPath = `/my/transport/exceptions/${kind}/${id}`;
+  const preparationPath = kind === "delivery" ? `/my/transport/deliveries/${id}/preparation` : undefined;
+  let response: unknown;
+  await createExceptionsClientPort({ async request(path, input, life) {
+    if (input.method !== "get" || path !== detailPath && path !== preparationPath) throw new ClientError("denied");
+    const data = await http.request(path, input, life);
+    if (path === detailPath) response = data;
+    return data;
+  } }).record({ params: { kind, id }, search: "" }, scope, lifetime);
+  lifetime.assertCurrent();
+  const record = TransportExceptionLocator.parse(response), { value } = record;
+  if (record.kind !== kind || value.id !== id || value.tenantId !== scope.principal.tenantId
+    || value.customerUserId !== scope.principal.subjectId) throw new ClientError("denied");
+  // 用当前已核权记录取父合同；与原详情的结构化返回入口相符才显示链接。
+  if (value.orderId !== back.params?.id) throw new ClientError("stale");
+  const subject = await orderSubject(http, value.orderId, scope, lifetime);
+  if (subject.source.kind !== "order" || subject.enterpriseId !== value.enterpriseId) throw new ClientError("denied");
+  return subject;
+}
+
+async function orderWithComplaintLinks(http: OrdersClientRequest, subject: BusinessSubject, scope: ClientScope, lifetime: ClientLifetime): Promise<ClientItem[]> {
+  const service = subject.source.kind === "service";
+  const items: ClientItem[] = [{ id: service ? "original-service-order" : "original-transport-order", title: service ? "查看原服务订单" : "查看原运输订单",
+    destination: { routeId: transport.order, params: { id: subject.source.id } } }];
+  try { items.push(...await complaintLinks(http, subject, scope, lifetime)); }
+  catch (error) {
+    lifetime.assertCurrent();
+    if (error instanceof ClientError && error.code === "stale" || error instanceof Error && error.name === "AbortError") throw error;
+    // 客服提交不可用时仍可返回已获权的原订单。
+  }
+  return items;
+}
+
 export async function readCustomerSupportLinks(http: OrdersClientRequest, routeId: string, request: ClientPageRequest, scope: ClientScope,
-  lifetime: ClientLifetime, basis?: ClientPageData["actionBasis"]): Promise<ClientItem[]> {
+  lifetime: ClientLifetime, basis?: ClientPageData["actionBasis"], displayed?: ClientPageData): Promise<ClientItem[]> {
   lifetime.assertCurrent();
   if (scope.principal.audience !== "client") throw new ClientError("denied");
   const id = Id.parse(request.params.id);
@@ -70,15 +111,13 @@ export async function readCustomerSupportLinks(http: OrdersClientRequest, routeI
   if (route === transport.order) return complaintLinks(http, await orderSubject(http, id, scope, lifetime), scope, lifetime);
   if (route === transport.delivery) {
     const subject = await deliveryOrderSubject(http, id, scope, lifetime, basis);
-    const items: ClientItem[] = [{ id: "original-service-order", title: "查看原服务订单",
-      destination: { routeId: transport.order, params: { id: subject.source.id } } }];
-    try { items.push(...await complaintLinks(http, subject, scope, lifetime)); }
-    catch (error) {
-      lifetime.assertCurrent();
-      if (error instanceof ClientError && error.code === "stale" || error instanceof Error && error.name === "AbortError") throw error;
-      // 原服务订单可读但客服提交不可用时，仍可返回订单继续核对。
-    }
-    return items;
+    return orderWithComplaintLinks(http, subject, scope, lifetime);
+  }
+  if (route === exceptions.record) {
+    const kind = TransportComplaintKind.safeParse(request.params.kind);
+    if (!kind.success) return [];
+    const subject = await transportExceptionOrderSubject(http, id, kind.data, scope, lifetime, displayed);
+    return orderWithComplaintLinks(http, subject, scope, lifetime);
   }
   if (route !== routes.detail) throw new ClientError("denied");
 
@@ -101,6 +140,20 @@ export async function readCustomerSupportLinks(http: OrdersClientRequest, routeI
   const items: ClientItem[] = [{ id: "original-order", title: value.source.kind === "service" ? "查看原服务订单" : "查看原运输订单",
     destination: { routeId: transport.order, params: { id: subject.source.id } } }];
   if (value.category !== "complaint") return items;
+
+  if (subject.source.kind === "order") {
+    // 工单保存的是合同关系；签收及异常仍在同一原合同的办理页查，不猜具体记录。
+    const params = { id: subject.source.id };
+    try {
+      await createExceptionsClientPort(http).workspace({ params, search: "" }, scope, lifetime);
+      lifetime.assertCurrent();
+      items.push({ id: "original-order-exceptions", title: "查看本单签收与异常办理", destination: { routeId: exceptions.workspace, params } });
+    } catch (error) {
+      lifetime.assertCurrent();
+      if (error instanceof ClientError && error.code === "stale" || error instanceof Error && error.name === "AbortError") throw error;
+      // 运输办理不可读时仍保留原单及其他获权入口。
+    }
+  }
 
   // 工单只提供原单账务入口；不能从账单列表倒推出本投诉对应的异议、退款或处理结果。
   const params = { enterpriseId: subject.enterpriseId, customerId: subject.customerId,
@@ -135,7 +188,7 @@ export function CustomerSupportLinks({ context, http }: { context: ClientPageSup
     let active = true;
     const slot = `customer-order-support:${generation}:${routeId}`;
     const stop = view.subscribe(() => { if (!current()) view.runtime.cancel(slot); });
-    void view.runtime.withAccess(routeId, "page", slot, (scope, life) => readCustomerSupportLinks(http, routeId, request, scope, life, page.actionBasis), undefined, { request })
+    void view.runtime.withAccess(routeId, "page", slot, (scope, life) => readCustomerSupportLinks(http, routeId, request, scope, life, page.actionBasis, page), undefined, { request })
       .then(items => { if (active && current()) setResult({ key, page, items }); })
       .catch(() => { if (active && current()) setResult({ key, page, items: [] }); })
       .finally(stop);
