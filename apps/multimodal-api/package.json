@@ -7,10 +7,13 @@
   "scripts": {
     "prebuild": "npm run build -w @rental-os/platform-api && npm run build -w @rental-os/multimodal-core",
     "build": "tsc -p tsconfig.json",
+    "build:client-ai": "tsc -p tsconfig.client-ai.json",
     "prelint": "npm run build -w @rental-os/platform-api && npm run build -w @rental-os/multimodal-core",
     "lint": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
-    "prepare:deployment": "node dist/prepare-deployment.js"
+    "start:client-ai": "node dist-client-ai/client-ai-main.js",
+    "prepare:deployment": "node dist/prepare-deployment.js",
+    "prepare:deployment:client-ai": "node dist-client-ai/client-ai-data.js"
   },
   "dependencies": {
     "@rental-os/platform-contracts": "0.1.0",
@@ -32,5 +35,11 @@
   },
   "devDependencies": {
     "@types/node": "^22.9.0"
+  },
+  "peerDependencies": {
+    "@rental-os/ai-native-data": "0.2.17"
+  },
+  "peerDependenciesMeta": {
+    "@rental-os/ai-native-data": { "optional": true }
   }
 }

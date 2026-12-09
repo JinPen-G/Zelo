@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
-import { createCoreDeployedCatalogue, createCoreTransactionCatalogues } from "@rental-os/core-host";
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
+import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues } from "@rental-os/core-host";
+import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
 import { composePlatformCoreApplication } from "@rental-os/platform-core-host";
 import { composePlatformClientCoreHttpAccess } from "@rental-os/platform-core-host/client-access";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
@@ -18,24 +18,42 @@ import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
 import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 import type { WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 
+/** 只由选装宿主从已核归档构造；普通入口不加载公共 AI SDK。 */
+export interface MultimodalClientAiData extends CoreMysqlDataPlan {
+  readonly capabilityId: "ai-native";
+  readonly packageSha256: string;
+  assertSelectedClient(database: object): void;
+}
+
 export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<PublicDatabaseTransaction>,
   integrations?: () => TenantIntegrationService,
-  webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>) {
-  const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0];
-  if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || lock.dataCapabilities?.length)
-    throw new Error("本宿主只装配已核多式联运标准包，未选装AI能力");
+  webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>,
+  clientAi?: MultimodalClientAiData) {
+  const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0], selected = lock.dataCapabilities?.[0];
+  if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal"
+    || (lock.dataCapabilities?.length ?? 0) !== (clientAi ? 1 : 0)
+    || (clientAi && (selected?.id !== clientAi.capabilityId || selected.sha256 !== clientAi.packageSha256
+      || !isDeepStrictEqual(selected.data, clientAi.data))))
+    throw new Error("本宿主须使用同一多式联运标准包与显式选择的公共 AI 数据包");
+  clientAi?.assertSelectedClient(database);
   const root = resolve(dirname(require.resolve("@rental-os/multimodal-core")), "..");
   const { manifest } = requireCorePackagePin(root, pin, coreDeploymentHostVersions(lock));
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database), platform = createPublicPlatformDataPlan();
   if (!isDeepStrictEqual(platform.data, lock.platform.data)) throw new Error("固定锁与公共数据基线不符");
   const http = createMultimodalHttpContribution();
-  const observe = (source: Pick<PublicDatabaseTransaction, "$queryRaw">) => createMysqlCoreDeploymentObservation({ database: source, platform,
-    cores: [{ coreId: manifest.id, data: manifest.data, migrationNames: manifest.data.migrations.map(m => corePrismaMigrationName(manifest.id, m.id)),
-      readPhysical: readMultimodalPhysicalData }] });
-  let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
-  const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => createCoreDeployedCatalogue({ lock,
-    registrations: [...catalogue.registrations.values()], http: [http], observations: observe(tx) }));
+  const cores = [{ coreId: manifest.id, data: manifest.data, migrationNames: manifest.data.migrations.map(m => corePrismaMigrationName(manifest.id, m.id)),
+    readPhysical: readMultimodalPhysicalData }];
+  const observe = (source: Pick<PublicDatabaseTransaction, "$queryRaw">) => {
+    const ordinary = createMysqlCoreDeploymentObservation({ database: source, platform, cores });
+    if (!clientAi) return ordinary;
+    const complete = createMysqlCoreDeploymentObservation({ database: source, platform, cores, dataCapabilities: [clientAi] });
+    // 普通业务没有声明 AI 数据依赖时，物理观察只读它实际需要的原表。
+    return { read: (coreId?: string) => coreId === undefined ? complete.read() : ordinary.read(coreId) };
+  };
+  let bindCatalogue: ReturnType<typeof createCoreDeployedCatalogueFactory>;
+  let catalogue: ReturnType<typeof bindCatalogue>;
+  const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => bindCatalogue({ observations: observe(tx) }));
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
   const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, serviceIdentityHttp,
@@ -45,7 +63,8 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
   } });
-  catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: multimodal.server }], http: [http], observations: observe(database) });
+  bindCatalogue = createCoreDeployedCatalogueFactory({ lock, registrations: [{ manifest, server: multimodal.server }], http: [http] });
+  catalogue = bindCatalogue({ observations: observe(database) });
   if (!multimodal.communications) throw new Error("客服与消息原事件参加者未装配");
   automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
     findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
@@ -54,7 +73,15 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
     eventRetention: [multimodal.communications.retention, multimodal.carrierResultRetention.event,
       ...webhooks ? [{ id: "external.webhook", retain: (...args: Parameters<WebhookHttpRuntime<PublicDatabaseTransaction>["application"]["retention"]["retain"]>) => webhooks().application.retention.retain(...args) }] : []],
     executionRetention: [multimodal.carrierResultRetention.execution] });
-  return { multimodal, automation,
+  const clientAiData = clientAi && Object.freeze({ async assertAvailableIn(tx: PublicDatabaseTransaction) {
+    if (tx === database) throw new Error("货主任务的数据核验须在原业务事务内");
+    // 单次观察同时含平台、Core 和能力；只在本次调用复用，不缓存就绪状态。
+    const observed = await observe(tx).read();
+    const current = bindCatalogue({ observations: { read: async () => observed } });
+    await current.availability.requireAvailable(manifest.id, "");
+    await current.requireDataCapabilityAvailable(clientAi.capabilityId);
+  } });
+  return { multimodal, automation, clientAiData,
     clientHttp: composePlatformClientCoreHttpAccess<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),
     application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
 }

@@ -13,7 +13,19 @@ node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <�
 
 接口根路径 `/api/cores/multimodal`；标准 Core 管理及范围接口沿公共宿主。业务页面先通过租户授权→成员分配→绑定，使用显式 `multimodal:*` 权限。停用部署后原操作收据仍按当前身份、原绑定和企业对象权限读取。
 
-客户入口显式选择同版公共`PlatformClientAuthModule`、`withPlatformClientGuard`及`composePlatformClientCoreHttpAccess`，复用同一账号仓储、数据库、Auth算法和生命周期。客户与operator仍使用各自的正式主体锁；客户仅取得本人业务权限，企业成员及对象范围由Core再次核验。仅签发会话不分配Core或企业权。原公开认证路径为`/api/platform/client-auth`，业务走已登记的client路由；参见[官网装配](../multimodal-web/README.md)。AI、支付、短信及真实外部系统未装配。
+客户入口显式选择同版公共`PlatformClientAuthModule`、`withPlatformClientGuard`及`composePlatformClientCoreHttpAccess`，复用同一账号仓储、数据库、Auth算法和生命周期。客户与operator仍使用各自的正式主体锁；客户仅取得本人业务权限，企业成员及对象范围由Core再次核验。仅签发会话不分配Core或企业权。原公开认证路径为`/api/platform/client-auth`，业务走已登记的client路由；参见[官网装配](../multimodal-web/README.md)。普通入口未装配 AI、支付、短信及真实外部系统。
+
+### 货主任务选装数据
+
+从[公共 AI 制备入口](../../scripts/prepare-platform-public-ai.cjs)取得固定零 Core 锁和含客户账号迁移的 `ai-native` 数据包，再和含查运任务入口的同版多式联运标准包一起交给[选装制备](src/client-ai-data.ts)。在当前专用构建树装好相容 SDK 并完成普通宿主依赖构建后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译可选入口：
+
+```sh
+npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公共AI锁路径> <绝对AI数据包目录> <绝对多式联运包目录> <当前apps/platform-api下的新绝对目录>
+```
+
+输出保留平台、Core 与 AI 原 SQL、迁移名及摘要，状态为 `prepared / pending`。用其中的 `schema.prisma` 在本树生成 `apps/platform-api/generated/client`；Core 的行业表继续走原 SQL 仓储。不要覆盖公共基线 schema 或借用其他构建树的 Client。可选启动命令 `npm run start:client-ai -w @rental-os/multimodal-api` 额外要求 `CORE_DEPLOYMENT_LOCK` 是制备输出的绝对锁路径，`PLATFORM_AI_DATA_PACKAGE_DIR` 指向所选固定数据包。它会核包与生成 Client 的组合，继续共用普通宿主的数据库和认证。`clientAiData.assertAvailableIn` 使用原事务的迁移账及物理结构，普通业务不增加 AI 数据依赖。
+
+这一步只选择数据；不执行迁移、发布场景或注册货主任务 HTTP。没有原请求、任务创建及结果复权的装配前，人工业务入口继续可用。
 
 承运商入站查询在[原模块](src/app.module.ts)消费公共`PlatformServiceIdentitiesModule`、原经营权益、Guard及唯一数据库。静态路由为`POST /api/integrations/services/multimodal/carrier.query/v1`，提供本方合同、项目摘要及原办理结果三项明确能力。服务身份管理沿`/api/platform/service-identities`；须先准备连接草稿，再授权原连接、绑定服务身份并核验启用。当前账号/Core成员/企业关系、连接范围、原映射版本和字段交集在原Native重新核定，保留真实service主体与公共审计。未登记服务写入，不能把负责人当人工执行人。文档与运行路由同源，未提供服务配额或配置不会自动获得权益；宿主构造不创建凭据或连接。
 
