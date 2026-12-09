@@ -1,4 +1,4 @@
-/** 财务核准外部费用与固定比例后保存原依据；原allocateCost独自入账，读及原收据均结束复权。 */
+/** 财务核准外部费用及实际计量或固定比例后保存原依据；原allocateCost独自入账，读及原收据均结束复权。 */
 import { randomUUID } from "node:crypto";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { CorePrincipal } from "@rental-os/core-contracts";
@@ -10,7 +10,7 @@ import { completeCostReversalsIn } from "../cost-reversals/history";
 import { ConfirmDirectCostBasis, DirectCostBasisFields, DirectCostBasisHistory, DirectCostBasisHistoryQuery,
   DirectCostBasisPreparation, DirectCostBasisView, PrepareDirectCostBasis, directCostBasisProjection, directCostBasisPublicReceipt,
   type DirectCostBasisRecord, type DirectCostPreparationBasis, type StoredDirectCostBasisReceipt } from "./contracts";
-import { assertDirectCostBasis, assertDirectCostBasisReceipt, directCostAmount, directCostPreparationFingerprint } from "./integrity";
+import { assertDirectCostBasis, assertDirectCostBasisReceipt, assertDirectCostMeasurements, directCostAmount, directCostPreparationFingerprint } from "./integrity";
 import type { DirectCostBasisContext, DirectCostBasisJoined, DirectCostBasisOptions } from "./ports";
 
 const denied = (): never => { throw new MultimodalError("denied", "当前无权读取或核准本企业原成本依据"); };
@@ -119,6 +119,7 @@ export class DirectCostBasisService {
     if (history.latest && history.latest.fields.externalReference !== fields.externalReference) settlementConflict("更正须保留同一原外部费用引用");
     const costAmount = directCostAmount(fields), allocations = splitDirectCost({ amount: costAmount, ...fields }),
       businesses: DirectCostPreparationBasis["businesses"] = [];
+    assertDirectCostMeasurements(fields, this.options.runner.clock().toISOString());
     if (Date.parse(fields.occurredAt) > this.options.runner.clock().getTime()) settlementConflict("原费用尚未发生，不能核准实际直接成本");
     for (const item of fields.items) businesses.push(await this.business(context, item.business));
     const posted = await this.postedIn(context, history.records), previousCost = activeDirectCosts(posted)[0];

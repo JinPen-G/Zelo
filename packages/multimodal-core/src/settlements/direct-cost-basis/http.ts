@@ -20,7 +20,7 @@ function historyQuery(input: unknown) {
 }
 export const DIRECT_COST_BASIS_HTTP = {
   prepareDirectCostBasis: { ...base, method: "POST", path: "enterprises/:enterpriseId/settlements/direct-cost-bases/prepare",
-    permission: "settlements:cost", summary: "准备核准外部直接成本及固定比例，尚不入账", params: enterprise,
+    permission: "settlements:cost", summary: "准备核准外部直接成本及原分摊依据，尚不入账", params: enterprise,
     body: PrepareDirectCostBasis, response: DirectCostBasisPreparation },
   confirmDirectCostBasis: { ...base, method: "POST", path: "enterprises/:enterpriseId/settlements/direct-cost-bases/:basisId/confirm",
     permission: "settlements:cost", summary: "财务确认原费用与税务依据，保存不可变版本", params: basis,

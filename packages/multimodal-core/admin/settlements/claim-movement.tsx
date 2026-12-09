@@ -7,15 +7,17 @@ import { SettlementId } from "../../src/settlements/contracts";
 import { claimMovementSource, type ClaimMovementSource } from "./claim-movement-source";
 import { settlementPath, useSettlementNavigation } from "./shared";
 
-interface Props { enterpriseId: string; disabled: boolean; onSelect(source: ClaimMovementSource): void }
+interface Props { enterpriseId: string; disabled: boolean; initialChargeId?: string; onSelect(source: ClaimMovementSource): void }
 export function ClaimMovementSelector(props: Props) {
   const { queryKey } = useCoreRequest();
-  return <ClaimMovementPicker key={JSON.stringify([queryKey, props.enterpriseId])} {...props} />;
+  return <ClaimMovementPicker key={JSON.stringify([queryKey, props.enterpriseId, props.initialChargeId])} {...props} />;
 }
-function ClaimMovementPicker({ enterpriseId, disabled, onSelect }: Props) {
+function ClaimMovementPicker({ enterpriseId, disabled, initialChargeId, onSelect }: Props) {
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can } = useSettlementNavigation();
-  const [chargeId, setChargeId] = useState(""), [target, setTarget] = useState<string>(), [inputError, setInputError] = useState<unknown>();
-  const tenantId = session.data?.tenantId, allowed = can("settlements:read") && Boolean(tenantId);
+  const initial = SettlementId.safeParse(initialChargeId);
+  const [chargeId, setChargeId] = useState(initial.success ? initial.data : ""), [target, setTarget] = useState<string | undefined>(initial.success ? initial.data : undefined),
+    [inputError, setInputError] = useState<unknown>();
+  const tenantId = session.data?.tenantId, allowed = can("settlements:read") && Boolean(tenantId) && session.isCurrent("multimodal");
   const query = useQuery({ queryKey: [...queryKey, "claim-movement-source", enterpriseId, target], enabled: allowed && Boolean(target),
     queryFn: async ({ signal }) => {
       if (!tenantId || !target) throw new Error("当前企业或原理赔费用尚未选定");
@@ -30,7 +32,7 @@ function ClaimMovementPicker({ enterpriseId, disabled, onSelect }: Props) {
     catch (error) { setInputError(error); throw error; }
   };
   return <>
-    <Form.Item label="原已确认理赔费用编号"><Input value={chargeId} disabled={disabled || !allowed} onChange={event => setChargeId(event.target.value)} /></Form.Item>
+    <Form.Item label="原已确认理赔费用编号"><Input value={chargeId} disabled={disabled || !allowed || initial.success} onChange={event => setChargeId(event.target.value)} /></Form.Item>
     <Button disabled={disabled || !allowed || query.isFetching} onClick={lookup}>读取原理赔费用</Button>
     {inputError !== undefined && <Alert type="error" title="理赔来源未读成功" description="请核对原已确认费用编号后重试，原表单输入仍保留。" />}
     {target && <QueryState loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>

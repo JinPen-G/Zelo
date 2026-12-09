@@ -1,4 +1,4 @@
-/** 核准外部费用的原依据合同；金额与固定比例留原文，不创建成本账、资金或本法人采购票。 */
+/** 核准外部费用的原依据合同；金额、比例或实际计量凭据留原文，不创建成本账、资金或本法人采购票。 */
 import { z } from "zod";
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
 import { BillingEvidence, BillingMoney } from "../../billing/contracts";
@@ -8,6 +8,11 @@ export const DIRECT_COST_BASIS_STORAGE = "direct_cost_basis" as const;
 const Version = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 const ExpectedVersion = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/u);
+export const DirectCostMeasurements = z.object({
+  unit: z.enum(["kg", "tonne", "m3", "km"]),
+  rows: z.array(z.object({ business: BusinessReference, quantity: CostAllocationFields.shape.items.element.shape.weight,
+    sourceReference: z.string().trim().min(1).max(191), measuredAt: z.string().datetime(), evidence: BillingEvidence }).strict()).min(1).max(100)
+}).strict();
 export const DirectCostBasisFields = z.object({
   externalReference: z.string().trim().min(1).max(191),
   description: z.string().trim().min(1).max(160),
@@ -18,8 +23,9 @@ export const DirectCostBasisFields = z.object({
   deductibleTax: BillingMoney.nullable(),
   taxStatus: CostAllocationFields.shape.taxStatus,
   taxEvidence: BillingEvidence.nullable(),
-  basis: z.literal("ratio"),
+  basis: CostAllocationFields.shape.basis,
   items: CostAllocationFields.shape.items,
+  measurements: DirectCostMeasurements.optional(),
   remainderBusinessId: SettlementId,
   occurredAt: z.string().datetime(),
   evidence: BillingEvidence
@@ -45,7 +51,7 @@ export const DirectCostBasisPublicRecord = DirectCostBasisRecord.omit({ tenantId
 export type DirectCostBasisPublicRecord = z.infer<typeof DirectCostBasisPublicRecord>;
 export const DirectCostBasisPosting = z.object({ sourceId: SettlementId, replacesId: SettlementId.nullable(),
   amount: BillingMoney, category: CostAllocationFields.shape.category, taxStatus: CostAllocationFields.shape.taxStatus,
-  basis: z.literal("ratio"), items: CostAllocationFields.shape.items, remainderBusinessId: SettlementId,
+  basis: CostAllocationFields.shape.basis, items: CostAllocationFields.shape.items, remainderBusinessId: SettlementId,
   occurredAt: z.string().datetime(), evidence: BillingEvidence }).strict();
 export const DirectCostBasisView = z.object({ enterpriseId: SettlementId, basisId: SettlementId,
   value: DirectCostBasisPublicRecord, postedCostId: SettlementId.nullable(), posting: DirectCostBasisPosting,

@@ -18,17 +18,27 @@ import { at, destination, permit, settlementPath, useSettlementNavigation } from
 
 const createPage = "settlement-direct-cost-basis-create", viewPage = "settlement-direct-cost-basis", postingPage = "settlement-direct-cost-post";
 const categoryLabels = { labour: "人工", fuel: "燃油", toll: "通行", handling: "装卸", other: "其他直接成本" };
+const basisLabels = { ratio: "经确认固定比例", weight: "实际重量", volume: "实际体积", distance: "实际里程" };
 type Values = { externalReference: string; description: string; category: keyof typeof categoryLabels; grossAmount: string;
   inputTax?: string; deductibleTax?: string; taxStatus: "verified" | "estimated"; taxEvidence?: string; occurredAt?: Dayjs;
-  evidence: string; items: Array<{ business: BusinessReference; weight: string }>; remainderBusinessId: string };
+  evidence: string; basis: keyof typeof basisLabels; measurementUnit?: "kg" | "tonne" | "m3" | "km";
+  items: Array<{ business: BusinessReference; weight: string; sourceReference?: string; measuredAt?: Dayjs; measurementEvidence?: string }>;
+  remainderBusinessId: string };
 const fieldsOf = (value: Partial<Values>) => DirectCostBasisFields.parse({ externalReference: value.externalReference,
   description: value.description, currency: "CNY", category: value.category, grossAmount: value.grossAmount,
   inputTax: value.inputTax?.trim() || null, deductibleTax: value.deductibleTax?.trim() || null, taxStatus: value.taxStatus,
-  taxEvidence: value.taxEvidence?.trim() || null, basis: "ratio", items: value.items, remainderBusinessId: value.remainderBusinessId,
+  taxEvidence: value.taxEvidence?.trim() || null, basis: value.basis,
+  items: value.items?.map(({ business, weight }) => ({ business, weight })), remainderBusinessId: value.remainderBusinessId,
+  ...(value.basis && value.basis !== "ratio" ? { measurements: { unit: value.measurementUnit,
+    rows: value.items?.map(item => ({ business: item.business, quantity: item.weight, sourceReference: item.sourceReference,
+      measuredAt: item.measuredAt?.toISOString(), evidence: item.measurementEvidence })) } } : {}),
   occurredAt: value.occurredAt?.toISOString(), evidence: value.evidence });
 const formValues = (value: DirectCostBasisFields): Values => ({ ...value, inputTax: value.inputTax ?? undefined,
   deductibleTax: value.deductibleTax ?? undefined, taxEvidence: value.taxEvidence ?? undefined, occurredAt: dayjs(value.occurredAt),
-  items: value.items.map(item => ({ weight: item.weight, business: { ...item.business } })) });
+  measurementUnit: value.measurements?.unit,
+  items: value.items.map(item => { const measured = value.measurements?.rows.find(row => row.business.kind === item.business.kind && row.business.id === item.business.id);
+    return { weight: item.weight, business: { ...item.business }, sourceReference: measured?.sourceReference,
+      measuredAt: measured ? dayjs(measured.measuredAt) : undefined, measurementEvidence: measured?.evidence }; }) });
 const referenceKey = (value: BusinessReference) => `${value.kind}:${value.id}`;
 type Choice = { value: string; label: string; business: BusinessReference };
 function BusinessChoice({ value, onChange, choices, disabled }: { value?: BusinessReference; onChange?(value: BusinessReference | undefined): void;
@@ -99,7 +109,7 @@ function BasisEditor() {
   const editor = useCoreForm({ form, permissions: [...permit("settlements:cost"), ...permit("settlements:confirm")],
     disabled: locked || !preparedCurrent, onSave: async value => {
       if (locked || !prepared || !preparedCurrent || !scope.current.writable || basisId !== prepared.basisId
-        || JSON.stringify(fieldsOf(value)) !== JSON.stringify(prepared.fields)) throw new Error("原费用、比例或权限已变化，请保留输入重新核对");
+        || JSON.stringify(fieldsOf(value)) !== JSON.stringify(prepared.fields)) throw new Error("原费用、分摊依据或权限已变化，请保留输入重新核对");
       const body = ConfirmDirectCostBasis.omit({ operationId: true }).parse({ ...prepared.fields,
         expectedVersion: prepared.expectedVersion, sourceFingerprint: prepared.sourceFingerprint });
       return operation.execute(settlementPath(enterpriseId, `direct-cost-bases/${prepared.basisId}/confirm`), body);
@@ -135,7 +145,7 @@ function BasisEditor() {
   else if (!editing && sourceReady && writable) actions.push({ id: "correct", kind: "command", label: "核准更正版本", permissions: [...permit("settlements:cost"), ...permit("settlements:confirm")],
     disabled: !operation.ready || operation.busy || changed, execute: async () => { operation.prepareNext(); setEditing(true); setPrepared(undefined);
       editor.formProps.onValuesChange?.({}, form.getFieldsValue(true)); } });
-  else if (editing && !receipt) actions.push({ id: "preview", kind: "command", label: "核对费用与固定比例", permissions: [...permit("settlements:cost"), ...permit("settlements:confirm")],
+  else if (editing && !receipt) actions.push({ id: "preview", kind: "command", label: "核对费用与分摊依据", permissions: [...permit("settlements:cost"), ...permit("settlements:confirm")],
     disabled: locked || !ordersReady, execute: preview }, { id: "save", kind: "save", label: "财务确认原依据", permissions: [...permit("settlements:cost"), ...permit("settlements:confirm")],
     form, disabled: locked || !preparedCurrent, onSave: editor.submit });
   const saved = receipt?.value ?? (sourceReady ? source.data.value : undefined);
@@ -146,7 +156,7 @@ function BasisEditor() {
   const dirty = editor.dirty || operation.unknown;
   return <><UnsavedChangesGuard dirty={dirty} busy={editor.busy || operation.busy || previewBusy} />
     {!readable && <Alert type="warning" title="当前无权读取成本依据" description="恢复读取权后可按原操作号核对，原输入和操作号保持。" />}
-    <Form form={form} layout="vertical" initialValues={{ taxStatus: "estimated", items: [] }} {...editor.formProps} hidden={!readable}>
+    <Form form={form} layout="vertical" initialValues={{ taxStatus: "estimated", basis: "ratio", items: [] }} {...editor.formProps} hidden={!readable}>
       <RecordDetailLayout title="核准自营成本依据" onBack={() => navigate("settlements-enterprise", { enterpriseId })} header={<CorePage actions={actions}>{null}</CorePage>}>
         {effectiveBasisId && <QueryState loading={source.fetchStatus !== "paused" && (source.isPending || source.isFetching || source.isPlaceholderData)} error={source.error}
           onRetry={() => source.refetch({ throwOnError: true })}>{source.fetchStatus === "paused" ? <Alert type="info" title="原依据读取已暂停，恢复连接后请重新核对" /> : null}</QueryState>}
@@ -171,14 +181,30 @@ function BasisEditor() {
             <Form.Item name="deductibleTax" label="已核可抵扣税额（元）" extra="不可抵扣须明确填写0.00，并留原依据。" rules={[{ required: observed?.taxStatus === "verified" }]}><Input disabled={locked || observed?.taxStatus === "estimated"} inputMode="decimal" maxLength={27} /></Form.Item>
             <Form.Item name="taxEvidence" label="税务核准依据" rules={[{ required: observed?.taxStatus === "verified" }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>
           </FormSection>
-          <FormSection title="原合同固定比例分摊">
+          <FormSection title="原合同成本分摊">
+            <Form.Item name="basis" label="本次分摊依据" rules={[{ required: true }]}><Select disabled={locked}
+              options={Object.entries(basisLabels).map(([value, label]) => ({ value, label }))} onChange={() => {
+                form.setFieldsValue({ measurementUnit: undefined, items: (form.getFieldValue("items") ?? []).map((item: Values["items"][number]) => ({ business: item.business, weight: "" })) });
+                setPrepared(undefined);
+              }} /></Form.Item>
+            {observed?.basis && observed.basis !== "ratio" && <Form.Item name="measurementUnit" label="各行原计量共同单位" rules={[{ required: true }]}>
+              <Select disabled={locked} options={observed.basis === "weight" ? [{ value: "kg", label: "千克（kg）" }, { value: "tonne", label: "吨（tonne）" }]
+                : observed.basis === "volume" ? [{ value: "m3", label: "立方米（m³）" }] : [{ value: "km", label: "千米（km）" }]} />
+            </Form.Item>}
             {orderReadable && <QueryState loading={orders.fetchStatus !== "paused" && (orders.isPending || orders.isFetching || orders.isPlaceholderData)} error={orders.error}
               onRetry={() => orders.refetch({ throwOnError: true })}>{orders.fetchStatus === "paused" ? <Alert type="info" title="原合同读取已暂停，恢复连接后请重新核对" /> : null}</QueryState>}
             <Button disabled={locked || !orderOffset || orders.isFetching} onClick={() => setOrderOffset(orderOffset - 20)}>上一页合同</Button>
             <Button disabled={locked || orders.isFetching || orderOffset + 20 >= (orders.data?.total ?? 0)} onClick={() => setOrderOffset(orderOffset + 20)}>下一页合同</Button>
             <Form.List name="items">{(fields, controls) => <>{fields.map(field => <FormSection key={field.key} title={`分摊第${field.name + 1}行`}>
               <Form.Item name={[field.name, "business"]} label="已获权原合同" rules={[{ required: true }]}><BusinessChoice choices={choices} disabled={locked || !ordersReady} /></Form.Item>
-              <Form.Item name={[field.name, "weight"]} label="确认比例" extra="各行比例合计为1，例如0.5。" rules={[{ required: true }]}><Input disabled={locked} inputMode="decimal" maxLength={32} /></Form.Item>
+              <Form.Item name={[field.name, "weight"]} label={observed?.basis === "ratio" ? "确认比例" : "原实际计量值"}
+                extra={observed?.basis === "ratio" ? "各行比例合计为1，例如0.5。" : "按已核实的原凭据填写，共同单位须一致，不用申报量或预计值。"}
+                rules={[{ required: true }]}><Input disabled={locked} inputMode="decimal" maxLength={32} /></Form.Item>
+              {observed?.basis && observed.basis !== "ratio" && <>
+                <Form.Item name={[field.name, "sourceReference"]} label="本行原计量凭据引用" rules={[{ required: true }, { max: 191 }]}><Input disabled={locked} maxLength={191} /></Form.Item>
+                <Form.Item name={[field.name, "measuredAt"]} label="实际计量时间" rules={[{ required: true }]}><DatePicker disabled={locked} showTime /></Form.Item>
+                <Form.Item name={[field.name, "measurementEvidence"]} label="本行计量核实依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>
+              </>}
               <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除此行</Button>
             </FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加原合同</Button></>}</Form.List>
             <Form.Item name="remainderBusinessId" label="尾差归属原合同" rules={[{ required: true }]}><Select disabled={locked} options={(observed?.items ?? []).filter(item => item.business?.id)
@@ -239,6 +265,7 @@ function PostingEditor() {
       {receipt && receipt.settlement.kind === "cost" && <Alert type="success" title="原成本已入账" description={`按原依据保存${receipt.settlement.value.amount}元及原分摊；未确认全部成本齐备。`} />}
       {value && <RecordDetailStack><FormSection title="原账引用的费用依据"><RecordFacts items={[{ key: "reference", label: "原凭据", value: value.originalSource?.fields.externalReference },
         { key: "version", label: "原依据版本", value: value.originalSource?.version }, { key: "cost", label: "当次核准成本", value: `${value.originalSource?.costAmount} 元` },
+        { key: "basis", label: "当次分摊依据", value: value.originalSource ? `${basisLabels[value.originalSource.fields.basis]}${value.originalSource.fields.measurements ? ` · ${value.originalSource.fields.measurements.unit}` : ""}` : "原依据待核" },
         { key: "tax", label: "当次税务状态", value: value.originalSource?.fields.taxStatus === "verified" ? "原税务已核" : "含税暂估" }]} /></FormSection>
         {!current && !receipt && <Alert type="info" title="本依据不能新增入账" description={value.postingBlockedReason ?? "原费用已有更新版本，请从当前核准依据办理。"} />}
         {current && <FormSection title="本次原成本动作"><RecordFacts items={[{ key: "cost", label: "核准成本", value: `${value.posting.amount} 元` },

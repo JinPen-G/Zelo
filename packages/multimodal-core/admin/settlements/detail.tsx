@@ -52,6 +52,13 @@ function SettlementDetail() {
     if (value.data.charge.state === "draft") action("decide-charge");
     if (value.data.charge.state !== "confirmed") action("refresh-charge");
     if (value.data.charge.state === "confirmed") {
+      if (value.data.charge.source.kind === "claim" && value.data.charge.claim?.claimId === value.data.charge.source.id
+        && value.data.charge.enterpriseId === enterpriseId && value.data.charge.id === recordId && can("settlements:read")
+        && session.isCurrent("multimodal") && value.data.charge.tenantId === session.data?.tenantId
+        && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") actions.push({
+        id: "movement-from-claim", kind: "navigate", label: value.data.charge.direction === "payable" ? "登记本笔客户赔付" : "登记本笔供应商追偿收款",
+        permissions: permit("settlements:money"), disabled: blocked,
+        to: destination("settlement-form", { enterpriseId, action: "save-movement", recordId: "new", claimChargeId: value.data.charge.id }) });
       action("adjust-charge");
       const basis = invoiceBasisAction(enterpriseId, value.data.charge);
       if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });

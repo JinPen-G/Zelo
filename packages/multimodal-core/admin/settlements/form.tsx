@@ -47,7 +47,8 @@ function SettlementForm() {
   const replacementReadable = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
   const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; reconciliation?: { movement: MoneyMovement; fingerprint: string } } | undefined }>();
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false }), [attachmentScope, setAttachmentScope] = useState<string>();
-  const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">("trade");
+  const claimChargeId = kind === "save-movement" && recordId === "new" && SettlementId.safeParse(params.claimChargeId).success ? params.claimChargeId : undefined;
+  const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">(claimChargeId ? "claim" : "trade");
   const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
   const [selectedFeeSource, setSelectedFeeSource] = useState<FeeSourceReference>();
   const sourceDraft = FeeSourceReference.partial().safeParse(Form.useWatch("source", form)), partyDraft = SettlementId.safeParse(Form.useWatch("counterpartyId", form));
@@ -285,13 +286,13 @@ function SettlementForm() {
         </>}
         {kind === "reverse-revenue" && <>{text("originalId", "原收入确认编号")}{amount("amountNet", "本次冲减净额（元）")}{date("recognizedAt", "冲减日期")}</>}
         {kind === "save-movement" && <>
-          <Form.Item label="款项用途"><Select value={movementPurpose} disabled={locked || Boolean(baseline?.value?.values?.claim)}
+          <Form.Item label="款项用途"><Select value={movementPurpose} disabled={locked || Boolean(baseline?.value?.values?.claim) || Boolean(claimChargeId)}
             options={options({ trade: "运输或服务收付", claim: "原理赔赔付或追偿" })} onChange={purpose => {
               if (purpose !== "trade" && purpose !== "claim" || purpose === movementPurpose) return;
               setMovementPurpose(purpose); form.setFieldsValue({ claim: undefined, kind: undefined, counterpartyId: undefined, business: null });
               editor.formProps.onValuesChange?.({ claim: undefined, kind: undefined, counterpartyId: undefined, business: null }, form.getFieldsValue(true));
             }} /></Form.Item>
-          {movementPurpose === "claim" && !baseline?.value?.values?.claim && <ClaimMovementSelector enterpriseId={enterpriseId} disabled={locked} onSelect={source => {
+          {movementPurpose === "claim" && !baseline?.value?.values?.claim && <ClaimMovementSelector enterpriseId={enterpriseId} initialChargeId={claimChargeId} disabled={locked} onSelect={source => {
             form.setFieldsValue(source.fields); editor.formProps.onValuesChange?.(source.fields, form.getFieldsValue(true));
           }} />}
           {movementPurpose === "trade" && recordId === "new" && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="movement" disabled={locked} onSelect={source => {

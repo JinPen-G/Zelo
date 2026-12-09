@@ -1,11 +1,35 @@
-/** 从原核准金额与明确税务依据核守恒，比例使用原工具；不套当前运费税率，不改历史金额。 */
+/** 从原核准金额、计量与明确税务依据核守恒，分摊使用原工具；不套当前运费税率，不改历史金额。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { compare, decimal } from "../../billing/decimal";
 import { moneyCents, positiveMoney, requirePositiveAmount, settlementConflict, splitDirectCost } from "../ledger";
 import { ConfirmDirectCostBasis, DirectCostBasisFields, DirectCostBasisRecord, StoredDirectCostBasisReceipt,
   type DirectCostPreparationBasis } from "./contracts";
 
+export function assertDirectCostMeasurements(value: DirectCostBasisFields, confirmedAt?: string): void {
+  if (value.basis === "ratio") {
+    if (value.measurements !== undefined) settlementConflict("固定比例不得附带另一种实际计量依据");
+    return;
+  }
+  const measurements = value.measurements;
+  if (!measurements || (value.basis === "weight" ? !["kg", "tonne"].includes(measurements.unit)
+    : measurements.unit !== (value.basis === "volume" ? "m3" : "km")))
+    return settlementConflict("按实分摊须提供与重量、体积或里程对应的同单位原计量凭据");
+  if (measurements.rows.length !== value.items.length) settlementConflict("原计量凭据须逐项对应本次全部分摊合同");
+  const seen = new Set<string>();
+  for (const item of value.items) {
+    const key = JSON.stringify([item.business.kind, item.business.id]);
+    const matches = measurements.rows.filter(row => row.business.kind === item.business.kind && row.business.id === item.business.id);
+    if (seen.has(key) || matches.length !== 1 || compare(decimal(matches[0].quantity), decimal(item.weight)) !== 0)
+      settlementConflict("原计量值、合同或唯一凭据范围与本次分摊不一致");
+    if (confirmedAt && Date.parse(matches[0].measuredAt) > Date.parse(confirmedAt))
+      settlementConflict("计量尚未发生，不能核准为实际成本分摊依据");
+    seen.add(key);
+  }
+}
+
 export function directCostAmount(input: DirectCostBasisFields): string {
   const value = DirectCostBasisFields.parse(input), gross = moneyCents(value.grossAmount);
+  assertDirectCostMeasurements(value);
   requirePositiveAmount(value.grossAmount);
   if (value.inputTax !== null && moneyCents(value.inputTax) > gross) settlementConflict("原费用税额不能超过原含税额");
   if (value.taxStatus === "estimated") {
@@ -24,6 +48,7 @@ export function directCostPreparationFingerprint(enterpriseId: string, basisId: 
 }
 export function assertDirectCostBasis(input: unknown): DirectCostBasisRecord {
   const value = DirectCostBasisRecord.parse(input), preparation = value.preparation;
+  assertDirectCostMeasurements(value.fields, value.confirmedAt);
   if (value.costAmount !== directCostAmount(value.fields) || preparation.expectedVersion !== value.version - 1
     || preparation.previousId !== value.replacesId || (value.version === 1 ? value.replacesId !== null : value.replacesId === null)
     || value.version === 1 && preparation.previousCost !== null
