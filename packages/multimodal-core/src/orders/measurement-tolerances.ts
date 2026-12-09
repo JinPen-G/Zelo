@@ -1,7 +1,9 @@
-/** 原报价保存、审核和接受共用容差约束；读取只取原接受快照，调用者仍须先核订单读取权。 */
+/** 两端共用的纯容差约束，不依赖服务端工作流；读取只取原接受快照，调用者仍须先核订单读取权。 */
 import type { ContractTerms, DemandPayload, Order } from "./contracts";
-import { orderConflict } from "./context";
+import { MultimodalError } from "../contracts";
 import { ContractMeasurementToleranceSource, type ContractMeasurementTolerance } from "./measurement-tolerance-contracts";
+
+const orderConflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 
 export function validateContractMeasurementTolerances(terms: ContractTerms, payload: DemandPayload): void {
   const rows = terms.measurementTolerances ?? [];
