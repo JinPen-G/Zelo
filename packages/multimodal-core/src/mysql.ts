@@ -1,5 +1,7 @@
 /** MySQL私有仓储只访问multimodal表；原宿主先锁主体与授权，再锁本Core租户，提交前复权。 */
 import { MysqlProcurementReceivableRepository } from "./settlements/procurement-receivables/mysql";
+import { MysqlPlanEtaRepository } from "./optimization/eta-mysql";
+import { decodeIndependentPlanEtaReceipt, type PlanEtaReceiptRow } from "./optimization/eta-operations";
 import { decodeIndependentProcurementReceivableReceipt, type ProcurementReceivableReceiptRow } from "./settlements/procurement-receivables/operations";
 import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -113,6 +115,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   readonly refundChangeApprovals: RefundChangeApprovalRepository;
   readonly revenueStageApprovals: RevenueStageApprovalRepository;
   readonly quoteNegotiations: MysqlQuoteNegotiationRepository;
+  readonly planEtas: MysqlPlanEtaRepository;
   readonly transportEventDrafts: MysqlTransportEventDraftRepository;
   readonly refundApplications: MysqlRefundApplicationRepository;
   readonly prepaidBalances: MysqlPrepaidRepository;
@@ -156,6 +159,7 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     this.refundChangeApprovals = createRefundChangeApprovalRepository(tx, tenantId, writable, audit);
     this.revenueStageApprovals = createRevenueStageApprovalRepository(tx, tenantId, writable, audit);
     this.quoteNegotiations = new MysqlQuoteNegotiationRepository(tx, tenantId, writable, audit);
+    this.planEtas = new MysqlPlanEtaRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
     this.refundApplications = new MysqlRefundApplicationRepository(tx, tenantId, writable,
       createRefundApplicationOperations(tx, tenantId, writable, { operation: id => this.operationReceipt(id), audit }));
     this.prepaidBalances = new MysqlPrepaidRepository(tx, tenantId, writable, createPrepaidOperations(tx, tenantId, writable, audit));
@@ -261,16 +265,18 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && (isInvoiceRequestSplitOperationReceipt(receipt) || isCarrierConnectionScopeOperationReceipt(receipt) || "value" in receipt || isKnowledgeBindingOperationReceipt(receipt) || isRefundApplicationOperationReceipt(receipt) || isPrepaidOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && ("etaId" in receipt || isInvoiceRequestSplitOperationReceipt(receipt) || isCarrierConnectionScopeOperationReceipt(receipt) || "value" in receipt || isKnowledgeBindingOperationReceipt(receipt) || isRefundApplicationOperationReceipt(receipt) || isPrepaidOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
-    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & ExceptionOperationRow & ClaimAccountingReceiptRow & TransportEventDraftOperationRow & CarrierConnectionScopeReceiptRow & InvoiceRequestSplitReceiptRow & DirectCostBasisReceiptRow & RefundFollowupReceiptRow & ProcurementReceivableReceiptRow & RefundChangeApprovalReceiptRow & RevenueStageApprovalReceiptRow & QuoteNegotiationReceiptRow & {
+    const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & ExceptionOperationRow & ClaimAccountingReceiptRow & TransportEventDraftOperationRow & CarrierConnectionScopeReceiptRow & InvoiceRequestSplitReceiptRow & DirectCostBasisReceiptRow & RefundFollowupReceiptRow & ProcurementReceivableReceiptRow & RefundChangeApprovalReceiptRow & RevenueStageApprovalReceiptRow & QuoteNegotiationReceiptRow & PlanEtaReceiptRow & {
       storageKind: string; legacyOperationId: string | null; legacyActorId: string | null; legacyFingerprint: string | null; legacyEnterpriseId: string | null; legacyResult: unknown;
       memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
       SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
       operation_row.actor_id AS actorId,operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS enterpriseId,
       operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS storageKind,
+      plan_eta_row.tenant_id AS planEtaTenantId,plan_eta_row.operation_id AS planEtaOperationId,plan_eta_row.enterprise_id AS planEtaEnterpriseId,
+      plan_eta_row.eta_id AS planEtaRecordId,plan_eta_row.revision AS planEtaRevision,plan_eta_row.schema_version AS planEtaSchemaVersion,plan_eta_row.result_json AS planEtaResult,
       legacy_row.operation_id AS legacyOperationId,legacy_row.actor_id AS legacyActorId,legacy_row.fingerprint AS legacyFingerprint,
       legacy_row.enterprise_id AS legacyEnterpriseId,legacy_row.result AS legacyResult,
       member_result AS memberResult,party_result AS partyResult,qualification_result AS qualificationResult,
@@ -384,6 +390,8 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
         ON refund_followup_row.tenant_id=operation_row.tenant_id AND refund_followup_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_procurement_receivable_receipts procurement_receivable_row
         ON procurement_receivable_row.tenant_id=operation_row.tenant_id AND procurement_receivable_row.operation_id=operation_row.operation_id
+      LEFT JOIN multimodal_plan_eta_receipts plan_eta_row
+        ON plan_eta_row.tenant_id=operation_row.tenant_id AND plan_eta_row.operation_id=operation_row.operation_id
       LEFT JOIN multimodal_quote_negotiation_receipts negotiation_row
         ON negotiation_row.tenant_id=operation_row.tenant_id AND negotiation_row.operation_id=operation_row.operation_id
       WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`;
@@ -416,8 +424,13 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
     const revenueStageReceipt = decodeIndependentRevenueStageApprovalReceipt(this.tenantId, operationId, rows[0]);
     const refundFollowupReceipt = decodeIndependentRefundFollowupReceipt(this.tenantId, operationId, rows[0]);
     const procurementReceivableReceipt = decodeIndependentProcurementReceivableReceipt(this.tenantId, operationId, rows[0]);
+    const planEtaReceipt = decodeIndependentPlanEtaReceipt(this.tenantId, operationId, rows[0]);
     const negotiationReceipt = decodeQuoteNegotiationReceipt(this.tenantId, operationId, rows[0]);
-    if ([negotiationReceipt, refundApprovalReceipt, revenueStageReceipt, procurementReceivableReceipt, refundFollowupReceipt, directCostBasisReceipt, applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt, claimAccountingReceipt, transportEventDraftReceipt, carrierScopeReceipt, invoiceSplitReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    if ([planEtaReceipt, negotiationReceipt, refundApprovalReceipt, revenueStageReceipt, procurementReceivableReceipt, refundFollowupReceipt, directCostBasisReceipt, applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt, claimAccountingReceipt, transportEventDraftReceipt, carrierScopeReceipt, invoiceSplitReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    if (planEtaReceipt) {
+      if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原ETA操作包含其他领域结果");
+      return planEtaReceipt;
+    }
     if (revenueStageReceipt) {
       if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原阶段收入核准操作包含其他领域结果");
       return revenueStageReceipt;

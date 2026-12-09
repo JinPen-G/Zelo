@@ -1,4 +1,5 @@
-import { isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
+import { planEtaAuditProjection } from "./optimization/eta-ports";
+import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -120,7 +121,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     globalRead: false, supervisionRead: false, operationsRead: false, operationsPermissions: [], enterpriseRead: false, membersRead: false, directoryPermissions: [],
     settlementPermissions: permitted(user, "settlements:self") ? ["settlements:self"] : [],
     invoicePermissions: permitted(user, "invoices:self") ? ["invoices:self"] : [], reportingPermissions: [],
-    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [], exceptionPermissions: [],
+    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [], exceptionPermissions: [], optimizationPermissions: [],
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => clientPermissions.includes(permission) && permitted(user, permission)),
     benefitsPermissions: permitted(user, "benefits:self") ? ["benefits:self"] : [],
     orderPermissions: permitted(user, "orders:self") ? ["orders:self"] : [],
@@ -149,6 +150,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     planPermissions: PLAN_PERMISSIONS.filter(permission => permitted(user, permission)),
     handoverPermissions: HANDOVERS_PERMISSIONS.filter(permission => permitted(user, permission)),
     exceptionPermissions: EXCEPTION_PERMISSIONS.filter(permission => permitted(user, permission)),
+    optimizationPermissions: (["optimization:read", "optimization:manage"] as const).filter(permission => permitted(user, permission)),
     waybillPermissions: WAYBILL_PERMISSIONS.filter(permission => permitted(user, permission)),
     enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
 }
@@ -262,6 +264,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: async (tx, receipt) => {
+      if (isPlanEtaOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, planEtaAuditProjection(receipt));
       if ("domain" in receipt && receipt.domain === "quote_negotiation") return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
         fingerprint: receipt.fingerprint, targetType: "multimodal-quote-negotiation", targetId: receipt.negotiationId,

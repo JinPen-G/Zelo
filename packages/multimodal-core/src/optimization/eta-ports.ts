@@ -1,7 +1,8 @@
 /** ETA只读原计划/发到，再在原事务保存观察；不取得运输或项目协调执行权。 */
 import type { ExecutionRequest } from "../service";
 import type { OptimizationPermission } from "./contracts";
-import type { OptimizationAccess, OptimizationStore } from "./ports";
+import type { OptimizationAccess } from "./ports";
+import type { WaybillsStore } from "../waybills/ports";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { MultimodalOrdersService } from "../orders/service";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
@@ -12,7 +13,7 @@ export interface EtaServices {
   plans: Pick<MultimodalTransportPlansService, "assertReadIn" | "workflow" | "projects">;
   waybills: Pick<MultimodalWaybillsService, "workflow" | "assertReadIn">;
 }
-export type EtaStore = OptimizationStore & { planEtas: PlanEtaRepository };
+export type EtaStore = WaybillsStore & { planEtas: PlanEtaRepository };
 export interface EtaContext { principal: CorePrincipal; store: EtaStore; access: OptimizationAccess }
 export interface EtaExecution {
   run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: OptimizationPermission }, work: (store: EtaStore, access: OptimizationAccess) => Promise<T>): Promise<T>;
@@ -27,5 +28,5 @@ export interface PlanEtaRepository {
 }
 export function planEtaAuditProjection(value: StoredPlanEtaReceipt) {
   return { coreId: "multimodal", tenantId: value.tenantId, userId: value.actorId, operationId: value.operationId,
-    targetType: "multimodal-plan-eta", targetId: value.etaId, revision: value.revision, action: value.action, fingerprint: value.fingerprint };
+    targetType: "multimodal-plan-eta", targetId: value.etaId, revision: value.revision, state: "recorded", action: value.action, fingerprint: value.fingerprint };
 }

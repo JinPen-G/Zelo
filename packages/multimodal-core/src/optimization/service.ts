@@ -1,4 +1,5 @@
 /** 优化建议保存、复核与选择共用原事务。选择只形成原派单准备，MM07才有货物和容量副作用。 */
+import { authorizeOptimizationIn, type OptimizationAuthorityContext } from "./authority";
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
@@ -15,12 +16,8 @@ import type { OptimizationContext, OptimizationDependencies, OptimizationExecuti
 
 export class MultimodalOptimizationService {
   constructor(readonly execution: OptimizationExecution, readonly dependencies: OptimizationDependencies, readonly clock: () => Date = () => new Date()) {}
-  async authorizeIn(context: OptimizationContext, enterpriseId: string, permission: OptimizationPermission, write = false, newBusiness = false) {
-    if (context.principal.tenantId !== context.access.tenantId || context.principal.subjectId !== context.access.userId || context.principal.audience !== "operator"
-      || !context.access.optimizationPermissions.includes(permission)) throw new MultimodalError("denied", "当前身份或优化权限不符");
-    if (write && context.access.supervisionRead) throw new MultimodalError("denied", "监管身份不能代企业选择或提交调度安排");
-    // 原成员、数据范围、岗位和经营状态仍由运输执行领域判断；建议权限不扩大资源授权。
-    await this.dependencies.waybills.workflow.enterprise(context, enterpriseId, write ? "waybills:manage" : "waybills:read", write, newBusiness);
+  authorizeIn(context: OptimizationAuthorityContext, enterpriseId: string, permission: OptimizationPermission, write = false, newBusiness = false) {
+    return authorizeOptimizationIn(context, enterpriseId, permission, this.dependencies.waybills, write, newBusiness);
   }
   async assertReadIn(context: OptimizationContext, run: DispatchRun) {
     await this.authorizeIn(context, run.enterpriseId, "optimization:read");

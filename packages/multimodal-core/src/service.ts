@@ -3,6 +3,9 @@ import { StoredProcurementReceivableReceipt as ProcurementReceivableStoredSchema
 import type { ProcurementReceivableRepository } from "./settlements/procurement-receivables/ports";
 import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
+import { createPlanEtaServices, type PlanEtaModuleServices } from "./optimization/eta-services";
+import type { PlanEtaRepository, StoredPlanEtaReceipt } from "./optimization/eta-ports";
+import type { OptimizationPermission } from "./optimization/contracts";
 import { createMultimodalAttachmentParticipants } from "./attachments/participants";
 import type { MultimodalAttachmentApplication } from "./attachments/application";
 import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, AttachmentOwner, DeliveryAttachmentDependencies, WeighingAttachmentDependencies } from "./attachments/ports";
@@ -208,7 +211,10 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredRefundChangeApprovalReceipt | StoredRevenueStageApprovalReceipt | StoredQuoteNegotiationReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredRefundChangeApprovalReceipt | StoredRevenueStageApprovalReceipt | StoredQuoteNegotiationReceipt | StoredPlanEtaReceipt;
+export function isPlanEtaOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPlanEtaReceipt {
+  return "etaId" in receipt && receipt.action === "save_plan_eta";
+}
 export function isProcurementReceivableOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProcurementReceivableReceipt {
   return ProcurementReceivableStoredSchema.safeParse(receipt).success;
 }
@@ -311,6 +317,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   orders: OrdersRepository;
   transportPlans: TransportPlansRepository;
   waybills: WaybillsRepository;
+  planEtas: PlanEtaRepository;
   transportEventDrafts: TransportEventDraftRepository;
   handovers: HandoversRepository;
   exceptions: ExceptionsRepository;
@@ -341,6 +348,7 @@ export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsRe
   waybillPermissions: readonly WaybillPermission[];
   handoverPermissions: readonly HandoverPermission[];
   exceptionPermissions: readonly ExceptionPermission[];
+  optimizationPermissions: readonly OptimizationPermission[];
 }
 export interface MultimodalExecution {
   run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
@@ -426,6 +434,7 @@ export class MultimodalService {
   readonly customerBenefitPointsLedger: BenefitCustomerReadServices["customerBenefitPointsLedger"];
   readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
+  readonly planEtas: PlanEtaModuleServices["planEtas"];
   readonly customerOrderTransport: CustomerOrderTransportService;
   readonly customerProjectTransport: CustomerProjectTransportService;
   readonly transportPlans: MultimodalTransportPlansService;
@@ -638,6 +647,7 @@ export class MultimodalService {
         await this.communications.appendIn(current, await bookingCommunicationEventIn(current.store, CommunicationEvent.parse(event)));
       } }
     }, clock);
+    this.planEtas = createPlanEtaServices({ execution, orders: this.orders, plans: this.transportPlans, waybills: this.waybills, clock }).planEtas;
     this.customerOrderTransport = new CustomerOrderTransportService(execution, this.orders, this.waybills.workflow);
     this.railwayRequests = createRailwayRequestsServices({ waybills: this.waybills }).railwayRequests;
     const transportEvents = createTransportEventDraftServices({ execution, waybills: this.waybills });
@@ -750,6 +760,11 @@ export class MultimodalService {
       }
       if (previous.actorId !== access.userId) return { status: "unavailable" } as const;
       if ("domain" in previous && previous.domain === "quote_negotiation") return { status: "recorded", receipt: await this.quoteNegotiation.receiptIn(principal, store, access, previous) } as const;
+      if (isPlanEtaOperationReceipt(previous)) {
+        await this.planEtas.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
       if (isProcurementReceivableOperationReceipt(previous)) return { status: "recorded", receipt: await this.procurementReceivable.receiptIn(principal, store, access, previous) } as const;
       if (isRefundChangeApprovalOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundChangeApprovals.receiptIn(principal, store, access, previous) } as const;
       if (isRevenueStageApprovalOperationReceipt(previous)) return { status: "recorded", receipt: await this.revenueStageApprovals.receiptIn(principal, store, access, previous) } as const;

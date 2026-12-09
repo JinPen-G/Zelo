@@ -1,4 +1,5 @@
 /** 子域页面只静态聚合公开浏览器贡献；不加载服务端模块或建立第二套Shell与会话。 */
+import { planEtaPages } from "./optimization/eta-pages";
 import { procurementReceivablePages } from "./settlements/procurement-receivables";
 import type { ComponentType } from "react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
@@ -24,6 +25,7 @@ import { refundFollowupPages } from "./settlements/refund-followups";
 import { quoteNegotiationEnterpriseAction, quoteNegotiationPages } from "./quote-negotiation";
 
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [
+  { id: "plan-eta", createPages: planEtaPages },
   { id: "finance-revenue-stage-approvals", createPages: revenueStageApprovalPages },
   { id: "quote-negotiation", createPages: quoteNegotiationPages, enterpriseActions: (enterpriseId: string) => [quoteNegotiationEnterpriseAction(enterpriseId)] },
   { id: "finance-refund-change-approvals", createPages: refundChangeApprovalPages },
