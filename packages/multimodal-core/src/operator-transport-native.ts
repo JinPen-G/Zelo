@@ -5,6 +5,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { OperatorTransportTaskLocation } from "./ai/transport/task-tools";
+import type { TransportCoreScope } from "./ai/transport/ports";
 import { TRANSPORT_TOOL_DEFINITIONS, type TransportToolCode } from "./ai/transport/contracts";
 import { MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, lockMultimodalTenant } from "./mysql";
@@ -14,12 +15,12 @@ export interface OperatorTransportCoreContext {
   principal: CorePrincipal; context: AiExecutionContext; store: MultimodalRepository; access: MultimodalAccess;
   services: MultimodalService;
   /** 从当前原Core授权取得；Task的空地点投影不授予业务数据范围。 */
-  coreScope: Readonly<Pick<MultimodalAccess, "tenantId" | "userId" | "dataScope" | "organizationId">>;
+  coreScope: Readonly<TransportCoreScope>;
   revalidate(): Promise<void>;
 }
 const denied = (): never => { throw new MultimodalError("denied", "原承运Task与当前Core主体、范围或Native不一致"); };
 const subjectKey = ({ requestId: _id, authorizedAt: _at, ...context }: AiExecutionContext) => requestFingerprint(context);
-const coreScope = (access: MultimodalAccess) => ({ tenantId: access.tenantId, userId: access.userId,
+const coreScope = (access: MultimodalAccess): TransportCoreScope => ({ tenantId: access.tenantId, userId: access.userId,
   dataScope: access.dataScope, organizationId: access.organizationId });
 
 export function createOperatorTransportNativeSource<Native extends PlatformCoreTransaction>(input: {

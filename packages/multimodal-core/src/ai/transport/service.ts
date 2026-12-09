@@ -1,5 +1,5 @@
 /** MM22只消费原运输服务及其字段投影；Task身份、发布、累计限额与批准仍由MM21/底座拥有。 */
-import type { z } from "zod";
+import { z } from "zod";
 import type { TaskRegisteredExecutor } from "@rental-os/ai-native-server/task-measured-effects";
 import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue } from "@rental-os/platform-contracts/ai-gateway";
 import { MultimodalError } from "../../contracts";
@@ -21,6 +21,8 @@ import { explainProjectPhysicalCargo } from "./project-cargo";
 import { OrderAcceptanceView } from "../../orders/acceptance-contracts";
 
 const deny = (message: string): never => { throw new MultimodalError("denied", message); };
+const coreScope = z.object({ tenantId: z.string().min(1).max(191), userId: z.string().min(1).max(191),
+  dataScope: z.enum(["all", "organization", "own"]), organizationId: z.string().min(1).max(191).nullable() }).strict();
 export function transportSourcePage<Value>(rows: readonly Value[], offset: number, limit: number) {
   return { rows: rows.slice(offset, offset + limit), total: rows.length, offset, limit, hasMore: offset + limit < rows.length };
 }
@@ -56,8 +58,16 @@ export class MultimodalTransportTools {
       || context.audience !== call.principal.audience || context.scope.kind !== "tenant" || context.scope.tenantId !== call.principal.tenantId
       || !["operator", "client"].includes(context.audience) || context.actor.kind !== "user" || context.actor.userId !== call.principal.subjectId)
       deny("原任务与Core当前用户、租户或受众不一致");
-    if (context.audience === "operator" && "access" in context && (context.access.locationScope.mode !== "all" || context.access.dataScope === "store"
-      || context.access.dataScope === "organization" && !context.access.organizationId)) deny("原任务空间、地点或组织限制不能提升为多式联运范围");
+    if (context.audience === "operator" && "access" in context) {
+      const access = context.access;
+      // 原Task的空selected不授地点；只有同Native原Core范围与当前主体和范围一致时才继续由业务服务复权。
+      const original = coreScope.safeParse(call.coreScope), emptyTaskLocation = access.locationScope.mode === "selected" && access.locationScope.locationIds.length === 0;
+      const matchedCore = emptyTaskLocation && original.success && original.data.tenantId === call.principal.tenantId
+        && original.data.userId === call.principal.subjectId && original.data.dataScope === access.dataScope
+        && original.data.organizationId === (access.organizationId ?? null);
+      if (access.locationScope.mode !== "all" && !matchedCore || access.dataScope === "store"
+        || access.dataScope === "organization" && !access.organizationId) deny("原任务空间、地点或组织限制不能提升为多式联运范围");
+    }
   }
   private call<Input>(code: TransportToolCode, schema: z.ZodType<Input, z.ZodTypeDef, unknown>, raw: unknown, work: (input: Input, call: TransportToolCall) => Promise<unknown>) {
     const input = schema.parse(raw);

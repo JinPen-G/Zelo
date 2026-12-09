@@ -29,8 +29,13 @@ export interface TransportToolServices {
   billing?: Pick<MultimodalBillingService, "calculate">;
   benefits?: Pick<MultimodalBenefitsService, "preview">;
 }
+/** 原executionAuthority在同Native供给的Core范围定位；只用于核对Task投影，不授业务读写权。 */
+export interface TransportCoreScope {
+  tenantId: string; userId: string; dataScope: "all" | "organization" | "own"; organizationId: string | null;
+}
 export interface TransportToolCall {
   principal: CorePrincipal; context: AiExecutionContext; services: TransportToolServices; signal: AbortSignal;
+  coreScope?: TransportCoreScope;
   revalidate(): Promise<void>;
   /** 原字段/用途/文件ACL及成果门禁；不能直接返回原业务对象绕过它。 */
   release(value: unknown): Promise<unknown>;
