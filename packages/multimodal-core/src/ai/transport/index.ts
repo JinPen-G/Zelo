@@ -3,6 +3,8 @@ export * from "./ports";
 export * from "./quote-preview";
 export * from "./project-cargo";
 export * from "./commission-acceptance";
+export * from "./quote-issuance";
+export * from "./waybill-assignment";
 export * from "./service";
 export * from "./navigation";
 export * from "./contribution";

@@ -1,8 +1,9 @@
 /** 报价版本只在企业原授权内制作，客户接受在同一份额锁内成交；计费与权益不另起事务。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, OrderSchema, QuoteSchema, ReceiveInquiry, ReviewQuote, SaveQuote, SubmitQuote, type Order } from "./contracts";
+import { MultimodalError } from "../contracts";
+import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, OrderSchema, QuoteSchema, ReceiveInquiry, ReviewQuote, SaveQuote, SubmitQuote, type Order, type OrdersReceipt } from "./contracts";
 import type { OrdersContext } from "./ports";
-import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
+import { expectedOrderRevision, orderConflict, orderDenied, ordersOperationFingerprint, OrdersWorkflow } from "./context";
 import { assertQuoteAcceptable, assertQuotePricingForReview, payloadForShare, validateQuoteForReview } from "./rules";
 import { OrdersProjects } from "./projects";
 import { retireQuoteIn, retireShareQuotesIn } from "./quote-retirement";
@@ -135,6 +136,31 @@ export class OrdersQuotes {
       const receipt = workflow.result(context, parsed.operationId, "review_quote", enterpriseId, previous.customerUserId, [{ kind: "quote", value }]);
       if (parsed.decision === "approve") await workflow.event(context, receipt, "quote_ready", parsed.evidence); return receipt;
     });
+  }
+  /** 仅核原审核命令和不可变收据；unknown不重发，当前读取权不恢复审核写权。 */
+  observeReview(principal: CorePrincipal, enterpriseId: string, id: string, raw: unknown) {
+    const input = ReviewQuote.parse(raw);
+    return this.workflow.execution.run({ principal, permission: "orders:read", purpose: "original_receipt", write: false },
+      (store, access) => this.observeReviewIn({ principal, store, access }, enterpriseId, id, input));
+  }
+  async observeReviewIn(context: OrdersContext, enterpriseId: string, id: string, raw: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: OrdersReceipt }> {
+    const input = ReviewQuote.parse(raw), workflow = this.workflow;
+    workflow.context(context.principal, context);
+    if (context.principal.audience !== "operator" || context.access.supervisionRead) return orderDenied("原报价办理号仅向当前企业办理人开放");
+    await workflow.enterprise(context, enterpriseId, "orders:read");
+    const result = await context.store.orders.operation(input.operationId);
+    if (result.status === "absent") return { status: "unknown" };
+    const fingerprint = ordersOperationFingerprint(context.principal, "orders:review", "review_quote", `${enterpriseId}:${id}`, input);
+    if (result.status !== "recorded" || result.receipt.actorId !== context.access.userId || result.receipt.fingerprint !== fingerprint)
+      throw new MultimodalError("operation_conflict", "原报价办理号已用于不同主体、动作或命令");
+    const record = result.receipt.records[0];
+    if (result.receipt.enterpriseId !== enterpriseId || result.receipt.action !== "review_quote" || result.receipt.records.length !== 1
+      || record.kind !== "quote" || record.id !== id || record.revision !== input.expectedRevision + 1
+      || record.state !== (input.decision === "approve" ? "approved" : "rejected"))
+      throw new MultimodalError("operation_conflict", "原报价审核收据与准确对象结果不符");
+    await workflow.assertReceipt(context, result.receipt);
+    const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = result.receipt;
+    return { status: "recorded", receipt };
   }
   accept(principal: CorePrincipal, id: string, input: unknown) {
     const parsed = AcceptQuote.parse(input), workflow = this.workflow;

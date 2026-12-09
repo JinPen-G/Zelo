@@ -1,13 +1,14 @@
 /** 运单沿真实直接合同或原委托办理；旧合同/项目货物在同一事务分流，实际发生与登记时间分别保存。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { MultimodalError } from "../contracts";
 import { add, compare, decimal, exact, multiply } from "../billing/decimal";
 import { CargoExecutionTransactions } from "../transport-plans/execution";
 import { expectPlanRevision } from "../transport-plans/context";
 import { assertCargoAgainst, assertCargoLines, planConflict, positive, sumQuantity, validateMeasurement } from "../transport-plans/rules";
 import { AssignWaybill, LoadWaybill, SaveWaybill, TripOccurrence, WaybillAction, WaybillSchema, type DirectLoadTargetQuery,
-  type ExecutionOccurrence, type Trip, type Waybill, type WaybillRecord } from "./contracts";
+  type ExecutionOccurrence, type Trip, type Waybill, type WaybillReceipt, type WaybillRecord } from "./contracts";
 import type { WaybillsContext } from "./ports";
-import { WaybillsWorkflow } from "./context";
+import { waybillDenied, waybillOperationFingerprint, WaybillsWorkflow } from "./context";
 import { WaybillResources } from "./resources";
 import { assertRailwayCancellation, assertRailwayTransportIn, railwayRestorationIn } from "./rail-requests/gates";
 import { allocateRailwayGoodsIn, restoreRailwayGoodsIn } from "./rail-requests/cargo";
@@ -124,6 +125,39 @@ export class WaybillLifecycle {
       const receipt = workflow.result(context, enterpriseId, command.operationId, "assign_waybill", [{ kind: "waybill", value }, ...capacities]);
       await workflow.event(context, command.operationId, value, "waybill_assigned", command.evidence); return receipt;
     });
+  }
+  /** 同号只核原分配指纹及历史结果，不重新预留货物或容量。 */
+  observeAssignment(principal: CorePrincipal, enterpriseId: string, id: string, raw: unknown) {
+    const input = AssignWaybill.parse(raw);
+    return this.workflow.execution.run({ principal, permission: "waybills:read", purpose: "original_receipt", write: false },
+      (store, access) => this.observeAssignmentIn({ principal, store, access }, enterpriseId, id, input));
+  }
+  async observeAssignmentIn(context: WaybillsContext, enterpriseId: string, id: string, raw: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: WaybillReceipt }> {
+    const input = AssignWaybill.parse(raw), workflow = this.workflow;
+    workflow.context(context.principal, context);
+    if (context.principal.audience !== "operator" || context.access.supervisionRead) return waybillDenied("原运单分配号仅向当前企业办理人开放");
+    await workflow.enterprise(context, enterpriseId, "waybills:read");
+    const result = await context.store.waybills.operation(input.operationId);
+    if (result.status === "absent") return { status: "unknown" };
+    const fingerprint = waybillOperationFingerprint(context.principal, enterpriseId, "waybills:manage", "assign_waybill", id, input);
+    if (result.status !== "recorded" || result.receipt.actorId !== context.access.userId || result.receipt.fingerprint !== fingerprint)
+      throw new MultimodalError("operation_conflict", "原分配号已用于不同主体、企业或命令");
+    const reference = result.receipt.records[0];
+    if (result.receipt.enterpriseId !== enterpriseId || result.receipt.action !== "assign_waybill" || reference.kind !== "waybill"
+      || reference.id !== id || reference.revision !== input.expectedRevision + 1 || reference.state !== "planned")
+      throw new MultimodalError("operation_conflict", "原分配收据与准确运单结果不符");
+    const assigned = await context.store.waybills.version("waybill", id, reference.revision);
+    if (!assigned || assigned.tenantId !== context.access.tenantId || assigned.operatorEnterpriseId !== enterpriseId
+      || assigned.state !== "planned" || assigned.tripId !== input.tripId || assigned.acceptedBy !== result.receipt.actorId || !assigned.assignedAt)
+      throw new MultimodalError("operation_conflict", "原分配缺少相符的运单历史版本");
+    for (const record of result.receipt.records) {
+      const value = await context.store.waybills.version(record.kind, record.id, record.revision);
+      if (!value || value.tenantId !== result.receipt.tenantId || value.state !== record.state)
+        throw new MultimodalError("operation_conflict", "原分配缺少相符的运单、容量或预订历史");
+    }
+    await workflow.assertReceipt(context, result.receipt);
+    const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = result.receipt;
+    return { status: "recorded", receipt };
   }
   occurrence(value: Waybill, action: "load" | "unload" | "depart" | "arrive", occurrence: ExecutionOccurrence) {
     const now = this.workflow.clock().toISOString(), previous = value.occurrences[value.occurrences.length - 1];

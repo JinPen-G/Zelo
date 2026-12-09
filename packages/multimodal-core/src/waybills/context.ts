@@ -16,6 +16,10 @@ import { assertRailwayReceiptIn } from "./rail-requests/receipts";
 import type { ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
 
 export const waybillDenied = (message: string): never => { throw new MultimodalError("denied", message); };
+/** 原分配办理与同号读取使用同一指纹；企业位置及原命令不能在恢复时改写。 */
+export function waybillOperationFingerprint(principal: CorePrincipal, enterpriseId: string, permission: WaybillPermission, action: WaybillReceipt["action"], target: string | null, input: unknown): string {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+}
 export type WaybillExecutionScope = { order: Order; commission: Commission; segment: PlanSegment; plan: TransportPlan; project: null; reverse: null }
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ProjectExecutionScope["plan"]; project: ProjectExecutionScope; reverse: null }
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ReverseExecutionScope["plan"]; project: null; reverse: ReverseExecutionScope };
@@ -203,7 +207,7 @@ export class WaybillsWorkflow {
   async changeIn<Input extends { operationId: string }>(context: WaybillsContext, enterpriseId: string, permission: WaybillPermission, action: WaybillReceipt["action"], target: string | null,
     input: Input, startsNewBusiness: boolean, work: (context: WaybillsContext) => Promise<WaybillReceipt>) {
     const { principal, store, access } = context;
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+    const fingerprint = waybillOperationFingerprint(principal, enterpriseId, permission, action, target, input);
     await this.enterprise(context, enterpriseId, permission, true, startsNewBusiness);
     const previous = await store.waybills.operation(input.operationId);
     if (previous.status !== "absent") {

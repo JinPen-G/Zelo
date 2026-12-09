@@ -15,6 +15,10 @@ export function expectedOrderRevision(value: { revision: number } | undefined, e
   if ((value?.revision ?? 0) !== expected) throw new MultimodalError("revision_conflict", "原需求或合同版本已变化，请重新读取");
   if (expected >= Number.MAX_SAFE_INTEGER - 1) orderConflict("对象修订已到上限");
 }
+/** 原办理与同号读取共用同一指纹，读取不得改变动作、主体或命令字段。 */
+export function ordersOperationFingerprint(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: unknown): string {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, permission, action, target, input])).digest("hex");
+}
 export class OrdersWorkflow {
   constructor(readonly execution: OrdersExecution, readonly dependencies: OrdersDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, context: Omit<OrdersContext, "principal">): OrdersContext {
@@ -113,7 +117,7 @@ export class OrdersWorkflow {
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,
     startsNewBusiness: boolean, work: (context: OrdersContext) => Promise<OrdersReceipt>,
     afterReceipt?: (context: OrdersContext, receipt: OrdersReceipt) => Promise<void>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, permission, action, target, input])).digest("hex");
+    const fingerprint = ordersOperationFingerprint(principal, permission, action, target, input);
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = this.context(principal, { store, access }); this.require(context, permission);
       const previous = await store.orders.operation(input.operationId);

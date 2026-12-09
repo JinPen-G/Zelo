@@ -22,7 +22,9 @@ R2通过`confirmations[精确code]`传原`TaskRegisteredExecutor`，`resolve`只
 | T44/T45/T46 | policies.preview/save/get，历史来源当前复权 |
 | T25/T26/T27/T28 | 原需求提交、计划确认、委托发出、运单创建；逐项批准参加者待中心供给 |
 | T29 | incidentDrafts.preview/submitIn/observeIn；已有同Native批准消费参加者，原Task装配仍待 |
-| T31/T32/T35/T36/T47 | 原报价发出/接受、派单、变更申请、政策暂停；同上 |
+| T31 | 原待审报价及C05逐项批准，调用OrdersQuotes.review并沿原审核号读取；原Task装配仍待 |
+| T35 | 原运单、趟次、货物和容量来源及C05批准，调用lifecycle.assign并沿原号读取；原Task装配仍待 |
+| T32/T36/T47 | 原报价接受、变更申请、政策暂停；同上 |
 | T34 | plans.receivedCommission、commissions.respond/observe；已有原采购条款与同Native批准消费参加者，原Task装配仍待 |
 | T49 | eventDrafts.save，保存本人整趟待核材料，不登记发运或到达 |
 | T50 | eventDrafts的preview/submit/observe与原WaybillTrips；已有同Native批准参加者，原Task装配仍待 |
@@ -139,3 +141,10 @@ execute从原`withMultimodalNative`取得当前仓储登记的Native，在同事
 当前原Task明确装配 `orderAcceptance: "operator_original_receipt"` 后，企业运输合同说明从原 `orders.acceptance.read`附两笔受理／成交办理号及准确历史修订。原Core先核本企业、当前成员和权限，再核唯一收据、正式报价及不可变历史；缺来源明确待核。默认不读，客户或独立服务不借该开关取得企业经营读权，结果仍经过原Task复权和成果释放。
 
 原合同的 `receive_inquiry` 与 `accept_quote`是不同历史事实。该读取提供可信的既有流程结果，不创建客户成交后的第二次接单，也不把T34供应商接受替代T33；T33原R2/当前发布及执行接点仍须按正式依据单独接入。
+## 原正式报价发出与派单批准
+
+[报价发出参加者](quote-issuance.ts)从原待审报价、受理合同、需求、询价、份额、客户和收款主体读取准确来源，复用已计价行及项目范围。[派单参加者](waybill-assignment.ts)沿原草稿、趟次、合同或委托、逐行位置、容量及安全核定输入；普通货物读free_node，铁路大宗读同一原预订尚未分配的货物预留，避免把已有预留误判为无货。prepare只读，不发报价或占用货物。
+
+两个参加者分别提供原提案、批准调用和prepare/execute/observe工厂。T31与T35保持version=1/R2，原C05持久批准绑定Task、proposal/action、operationId及来源摘要；同一已登记Core Native重核来源后，分别调用OrdersQuotes.review(approve)和lifecycle.assign。业务结果、事件、审计、原收据与批准消费共同提交或回滚。客户接受、装载、发运和签收保持各自原动作，不由批准结果推定完成。
+
+原号观察核当前本企业办理人、原动作指纹及准确历史结果；缺结果保持unknown，不换号重做，不补认缺失的批准消费。当前写权或Task撤回拒绝新执行，合法本人读取权仍可核原结果。原字段顺序与指纹表达式不变。中心须提供真实ApprovalEffectSource、TaskRegisteredExecutor、当前发布及成果门禁后才登记confirmations，默认没有普通R2 invoke，也不授持续自动政策。

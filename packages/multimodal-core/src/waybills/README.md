@@ -141,3 +141,9 @@
 旧单合同的已确认双边交接或已实收存储，可从同一入口读取本企业的原接收委托。接收位置和货物批次没有登记唯一的下段计划批次，因此原委托的批次由办理人选择，即使只有一个选项也不预选。选定后只列该批次的原货物行，数量留空；主动换批次会清空货物输入。保存前重读原实收、当前委托版本并复核当前会话及读写权限；原记录、节点或执行依据变化时保留输入，须重新核对。草稿不预留货物，也不证明本次实收量可供所选批次装载。
 
 [原运单详情](../../admin/waybills/detail.tsx)通过[委托定位](../../admin/waybills/commission-origin.ts)重读本企业原执行任务，区分自营／受托及准确原委托；改选合同或未完成读取时不沿旧定位跳转。[交接与签收结果](../../admin/waybills/handover-results.tsx)按本张运单分页读取原交接、存储和签收，进入已登记详情继续原办理；企业签收查询只允许kind=delivery配原waybillId，客户仍保持原合同查询。待签收、纸签待核与实收结果分别显示，不按合同拉全后在页面猜本批结果。
+
+## 原派单批准与同号读取
+
+[正式T35参加者](../ai/transport/waybill-assignment.ts)沿原草稿、趟次、合同或委托、项目范围、逐行位置及容量和安全准备。铁路大宗读取同一原预订的货物预留，普通货物读取free_node。批准执行调用原lifecycle.assign，原货物和容量预留、运单、订舱转配、事件、审计、业务收据及C05消费同Native。
+
+[lifecycle.ts](lifecycle.ts)的observeAssignment/observeAssignmentIn按当前本企业办理人、原命令指纹及准确历史运单、容量和预订读取；缺结果保持unknown，不重复预留。[context.ts](context.ts)共用原waybillOperationFingerprint，字段顺序及SHA-256依据不变。

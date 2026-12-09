@@ -153,3 +153,7 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 [acceptance.ts](acceptance.ts)只读本合同的企业 `receive_inquiry` 与货主 `accept_quote` 原收据，核准确动作、企业、历史修订、正式报价及当前合同关系。两笔事实成立才显示已进入原流程；未成交保留待客户接受，取消保留取消，缺来源／收据／历史明确待核。当前成员和读取权限前后复核，不新增第二次接单状态，不判断签署、付款或运输就绪。
 
 [纯HTTP声明与handler](acceptance-http.ts)提供本企业合同的 GET 原凭据；[薄工厂](acceptance-services.ts)延迟读取原 `orders.acceptance`，[静态子域贡献](acceptance-module.ts)和[Nest适配](acceptance-nest.ts)沿原 Guard/ALS 挂载并禁止缓存。[原合同详情](../../admin/orders/detail.tsx)复用[只读组件](../../admin/orders/acceptance.tsx)，缓存绑定宿主、企业、合同与修订，办理未知、忙碌或脏表单时不显示旧成功。原子域聚合登记路由、服务、控制器与包资产，根复用同一订单服务。
+
+## 原报价审核结果与T31
+
+[quotes.ts](quotes.ts)的observeReview/observeReviewIn按当前本企业办理人、原审核命令及准确历史报价读取原收据，缺结果保持unknown；读取权不恢复审核写权。[context.ts](context.ts)复用原字段顺序的ordersOperationFingerprint，由[正式T31参加者](../ai/transport/quote-issuance.ts)同Native消费，不新增HTTP、业务状态或操作账。
