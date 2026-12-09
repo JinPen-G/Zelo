@@ -571,18 +571,33 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return native ? run(native as Tx) : input.database.$transaction(run, { isolationLevel: "ReadCommitted" });
     }
   }, input.files) : undefined;
-  const customerTransportIn = async (tx: Tx, subject: { tenantId: string; userId: string }, orderId: string, query: unknown) => {
+  type CustomerTransportContext = Parameters<typeof service.customerOrderTransport.readIn>[0];
+  type CustomerSubject = { tenantId: string; userId: string };
+  const inCustomerTransport = async <T>(tx: Tx, subject: CustomerSubject, work: (context: CustomerTransportContext) => Promise<T>) => {
     const principal = clientPrincipals.current();
     if (principal.audience !== "client" || principal.tenantId !== subject.tenantId || principal.subjectId !== subject.userId)
       throw new MultimodalError("denied", "货主任务与原客户会话不一致");
     const context = await executionAuthority.authorize(tx, { principal, permission: "orders:self", purpose: "business", write: false });
     await lockMultimodalTenant(tx, principal.tenantId, false);
     const store = createMysqlMultimodalRepository(tx, principal.tenantId);
-    const result = await service.customerOrderTransport.readIn({ principal, store, access: { ...context, principal } }, orderId, query);
+    const result = await work({ principal, store, access: { ...context, principal } });
     await context.revalidate();
     return result;
   };
-  return { service, principals, httpPrincipals, customerTransportIn, communications: communicationPlatform, carrierServiceIdentities,
+  const customerTransportIn = (tx: Tx, subject: CustomerSubject, orderId: string, query: unknown) =>
+    inCustomerTransport(tx, subject, context => service.customerOrderTransport.readIn(context, orderId, query));
+  /** 任务登记和原结果读取只需当前合同读权，不重跑运单查询或用旧修订代替当前授权。 */
+  const authorizeCustomerTransportIn = (tx: Tx, subject: CustomerSubject, orderId?: string) =>
+    inCustomerTransport(tx, subject, async context => {
+      if (orderId === undefined) return null;
+      const order = await context.store.orders.get("order", orderId);
+      if (!order || order.id !== orderId || order.tenantId !== subject.tenantId || order.kind !== "transport")
+        throw new MultimodalError("denied", "当前货主不能读取该运输合同");
+      await service.orders.assertReadIn(context, { kind: "order", value: order }, "customer");
+      return { orderId: order.id, revision: order.revision };
+    });
+  return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+    communications: communicationPlatform, carrierServiceIdentities,
     carrierWebhookConnector: carrierWebhooks.connector, carrierWebhookConnectionScopes: carrierConnectionScopes.connectionScopes,
     carrierResultRetention: createCarrierOutboundRetention<Tx>(), attachments,
     server: createMultimodalServer({ resolveAuthorizedBinding, assessRemoval: tenantId => readMultimodalRemoval(input.database, tenantId) }) };

@@ -1,8 +1,8 @@
 /** 复用公共Auth/Guard/管理和Core授权入口；本应用只选择Core贡献与单一生命周期。 */
-import { Module, type ExecutionContext } from "@nestjs/common";
+import { Module, type DynamicModule, type ExecutionContext, type ModuleMetadata } from "@nestjs/common";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
-import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
+import { CoreDeploymentLockSchema, type CoreDeploymentLock, type CoreHttpRoute, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { PlatformAuthGuard, PlatformAuthenticationRepository, PlatformServerModule, SecretBox, createPlatformOpenApi } from "@rental-os/platform-server";
 import { createPlatformWebhooks, createWebhooksOpenApi, PlatformWebhooksModule, PLATFORM_WEBHOOKS, withWebhookGuard,
   withWebhookHttpAccess, type WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
@@ -19,14 +19,20 @@ import { createMultimodalOpenApi, createMultimodalServiceOpenApi } from "@rental
 import { composeMultimodalApplication, type MultimodalClientAiData } from "./assembly";
 import { MultimodalApplicationLifecycle } from "./lifecycle";
 import { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
-export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?: MultimodalClientAiData) {
+export interface MultimodalClientTaskExtension {
+  readonly routes: readonly CoreHttpRoute[];
+  readonly openApi: CoreOpenApiContribution;
+  register(options: { imports: NonNullable<ModuleMetadata["imports"]>; assembly: symbol }): DynamicModule;
+}
+export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?: MultimodalClientAiData, clientTasks?: MultimodalClientTaskExtension) {
+  if (clientTasks && !clientAi) throw new Error("货主任务须通过已核的选装数据入口登记");
   const lock = CoreDeploymentLockSchema.parse(input), token = Symbol("multimodal.host");
   type Assembly = ReturnType<typeof composeMultimodalApplication>;
   @Module({ imports: [PlatformDatabaseModule], providers: [{ provide: token, inject: [PlatformDatabaseClient, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, modules: ModuleRef) => composeMultimodalApplication(database, lock,
       () => modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }),
       () => modules.get(TenantIntegrationService, { strict: false }),
-      () => modules.get<WebhookHttpRuntime<PublicDatabaseTransaction>>(PLATFORM_WEBHOOKS, { strict: false }), clientAi) }], exports: [token] })
+      () => modules.get<WebhookHttpRuntime<PublicDatabaseTransaction>>(PLATFORM_WEBHOOKS, { strict: false }), clientAi, clientTasks?.routes) }], exports: [token] })
   class Dependencies {}
   const core = CoreHostModule.register({ imports: [Dependencies], inject: [token], useFactory: (value: Assembly) => value.application,
     permissions: { inject: [token, PlatformDatabaseClient], useFactory: (_value: Assembly, database: PlatformDatabaseClient) =>
@@ -35,6 +41,12 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
     inject: [PlatformDatabaseClient, CoreHostPermissionStartup], useFactory: (database: PlatformDatabaseClient, permissions: CoreHostPermissionStartup) =>
       new MultimodalApplicationLifecycle(database, permissions) }], exports: [MultimodalApplicationLifecycle] })
   class Lifecycle {}
+  const openApi = createMultimodalOpenApi();
+  if (clientTasks) {
+    if (Object.keys(clientTasks.openApi.paths).some(path => Object.hasOwn(openApi.paths, path))
+      || Object.keys(clientTasks.openApi.schemas).some(name => Object.hasOwn(openApi.schemas, name))) throw new Error("货主任务 OpenAPI 与普通入口重叠");
+    Object.assign(openApi.paths, clientTasks.openApi.paths); Object.assign(openApi.schemas, clientTasks.openApi.schemas);
+  }
   const platform = PlatformServerModule.register({ imports: [PlatformDatabaseModule, core, Lifecycle, Dependencies], inject: [PlatformDatabaseClient],
     useFactory: (database: PlatformDatabaseClient) => database,
     commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] },
@@ -47,7 +59,7 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
         }) }) },
     coreHttpProvider: { provide: "multimodal.http", inject: [CORE_HOST_APPLICATION], useFactory: (application: CoreHostHttpApplication) => withWebhookHttpAccess(withServiceIdentityHttpAccess(createPlatformCoreHttpAccess(application))) },
     openApiDocument: createWebhooksOpenApi(createMultimodalServiceOpenApi(createServiceIdentitiesOpenApi(createPlatformClientAuthOpenApi(
-      createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: createMultimodalOpenApi() }]))))) });
+      createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: openApi }]))))) });
   const clientIdentity = PlatformClientAuthModule.register({ imports: [platform, PlatformDatabaseModule],
     provider: { inject: [PlatformAuthenticationRepository, ConfigService, PlatformDatabaseClient],
       useFactory: (authentication: PlatformAuthenticationRepository, config: ConfigService, database: PlatformDatabaseClient) =>
@@ -63,7 +75,8 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
         services: ServiceIdentityHttpApplication<PublicDatabaseTransaction>, secrets: SecretBox, value: Assembly) =>
         createPlatformWebhooks({ database, authentication, services: services.management, secrets,
           connectors: [value.multimodal.carrierWebhookConnector] }) } });
-  @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, webhooks, business], providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle }] })
+  const tasks = clientTasks ? [clientTasks.register({ imports: [PlatformDatabaseModule, platform, clientIdentity, Dependencies], assembly: token })] : [];
+  @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, webhooks, business, ...tasks], providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle }] })
   class MultimodalApplicationModule {}
   return MultimodalApplicationModule;
 }

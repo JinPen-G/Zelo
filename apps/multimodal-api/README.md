@@ -17,15 +17,16 @@ node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <�
 
 ### 货主任务选装数据
 
-从[公共 AI 制备入口](../../scripts/prepare-platform-public-ai.cjs)取得固定零 Core 锁和含客户账号迁移的 `ai-native` 数据包，再和含查运任务入口的同版多式联运标准包一起交给[选装制备](src/client-ai-data.ts)。在当前专用构建树装好相容 SDK 并完成普通宿主依赖构建后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译可选入口：
+从[公共 AI 制备入口](../../scripts/prepare-platform-public-ai.cjs)取得固定零 Core 锁和含客户账号迁移的 `ai-native` 数据包，再和含查运任务入口的同版多式联运标准包一起交给[选装制备](src/client-ai-data.ts)。在当前专用构建树准备相容 SDK 并完成普通宿主依赖构建后，先编译数据制备命令：
 
 ```sh
+npm run build:client-ai-prepare -w @rental-os/multimodal-api
 npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公共AI锁路径> <绝对AI数据包目录> <绝对多式联运包目录> <当前apps/platform-api下的新绝对目录>
 ```
 
 输出保留平台、Core 与 AI 原 SQL、迁移名及摘要，状态为 `prepared / pending`。用其中的 `schema.prisma` 在本树生成 `apps/platform-api/generated/client`；Core 的行业表继续走原 SQL 仓储。不要覆盖公共基线 schema 或借用其他构建树的 Client。可选启动命令 `npm run start:client-ai -w @rental-os/multimodal-api` 额外要求 `CORE_DEPLOYMENT_LOCK` 是制备输出的绝对锁路径，`PLATFORM_AI_DATA_PACKAGE_DIR` 指向所选固定数据包。它会核包与生成 Client 的组合，继续共用普通宿主的数据库和认证。`clientAiData.assertAvailableIn` 使用原事务的迁移账及物理结构，普通业务不增加 AI 数据依赖。
 
-这一步只选择数据；不执行迁移、发布场景或注册货主任务 HTTP。没有原请求、任务创建及结果复权的装配前，人工业务入口继续可用。
+在本树生成所选 Client 后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译选装宿主。选装宿主在 `/api/cores/multimodal/my/transport/tasks` 登记 `prepare`、`preparation-receipt`、`create`、`creation-receipt` 四个 POST，普通宿主不登记这些请求。创建使用本人原客户会话、当前合同、已发布的 `multimodal.shipper` v1 和原 `ai.native.use` 订阅权益；同一个原操作号只能保存同一份输入。遇到结果未知使用原号／原输入引用回读，回读不启动任务。此入口不自动授权益、发布场景或执行迁移；创建回执表示 Task 和首个 Run 已登记，运行及运输结果需经独立的原执行与成果释放入口。普通人工业务仍沿现有入口。
 
 承运商入站查询在[原模块](src/app.module.ts)消费公共`PlatformServiceIdentitiesModule`、原经营权益、Guard及唯一数据库。静态路由为`POST /api/integrations/services/multimodal/carrier.query/v1`，提供本方合同、项目摘要及原办理结果三项明确能力。服务身份管理沿`/api/platform/service-identities`；须先准备连接草稿，再授权原连接、绑定服务身份并核验启用。当前账号/Core成员/企业关系、连接范围、原映射版本和字段交集在原Native重新核定，保留真实service主体与公共审计。未登记服务写入，不能把负责人当人工执行人。文档与运行路由同源，未提供服务配额或配置不会自动获得权益；宿主构造不创建凭据或连接。
 

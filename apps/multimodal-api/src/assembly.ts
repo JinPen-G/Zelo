@@ -1,7 +1,7 @@
 /** 只选择多式联运Core的薄装配；标准包/固定锁、原公共数据观察与业务使用同一数据库事务。 */
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDeploymentLock } from "@rental-os/core-contracts";
+import { CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDeploymentLock, type CoreHttpRoute } from "@rental-os/core-contracts";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues } from "@rental-os/core-host";
@@ -29,9 +29,9 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<PublicDatabaseTransaction>,
   integrations?: () => TenantIntegrationService,
   webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>,
-  clientAi?: MultimodalClientAiData) {
+  clientAi?: MultimodalClientAiData, clientTaskRoutes: readonly CoreHttpRoute[] = []) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0], selected = lock.dataCapabilities?.[0];
-  if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal"
+  if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || !clientAi && clientTaskRoutes.length
     || (lock.dataCapabilities?.length ?? 0) !== (clientAi ? 1 : 0)
     || (clientAi && (selected?.id !== clientAi.capabilityId || selected.sha256 !== clientAi.packageSha256
       || !isDeepStrictEqual(selected.data, clientAi.data))))
@@ -42,6 +42,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database), platform = createPublicPlatformDataPlan();
   if (!isDeepStrictEqual(platform.data, lock.platform.data)) throw new Error("固定锁与公共数据基线不符");
   const http = createMultimodalHttpContribution();
+  http.routes.push(...clientTaskRoutes);
   const cores = [{ coreId: manifest.id, data: manifest.data, migrationNames: manifest.data.migrations.map(m => corePrismaMigrationName(manifest.id, m.id)),
     readPhysical: readMultimodalPhysicalData }];
   const observe = (source: Pick<PublicDatabaseTransaction, "$queryRaw">) => {
@@ -73,7 +74,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
     eventRetention: [multimodal.communications.retention, multimodal.carrierResultRetention.event,
       ...webhooks ? [{ id: "external.webhook", retain: (...args: Parameters<WebhookHttpRuntime<PublicDatabaseTransaction>["application"]["retention"]["retain"]>) => webhooks().application.retention.retain(...args) }] : []],
     executionRetention: [multimodal.carrierResultRetention.execution] });
-  const clientAiData = clientAi && Object.freeze({ async assertAvailableIn(tx: PublicDatabaseTransaction) {
+  const clientAiData = clientAi && Object.freeze({ async assertAvailableIn(tx: Pick<PublicDatabaseTransaction, "$queryRaw">) {
     if (tx === database) throw new Error("货主任务的数据核验须在原业务事务内");
     // 单次观察同时含平台、Core 和能力；只在本次调用复用，不缓存就绪状态。
     const observed = await observe(tx).read();

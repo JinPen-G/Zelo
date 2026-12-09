@@ -51,7 +51,7 @@ jobs:
           node node_modules/typescript/bin/tsc -p packages/multimodal-core/tsconfig.json
           node node_modules/typescript/bin/tsc -p apps/multimodal-api/tsconfig.json --noEmit
           node node_modules/typescript/bin/tsc -p packages/ai-native-data/tsconfig.json
-          node node_modules/typescript/bin/tsc -p apps/multimodal-api/tsconfig.client-ai.json --noEmit
+          node scripts/check-selected-prisma-types.cjs --mode platform-ai --config apps/multimodal-api/tsconfig.client-ai.json
           # Core 后台与公共宿主的完整类型图均可能超过默认 4 GiB 编译堆；两步保留完整检查，各给 6 GiB 预算。
           node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p packages/multimodal-core/admin/tsconfig.json
           node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p apps/multimodal-admin/tsconfig.json
