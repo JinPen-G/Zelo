@@ -284,7 +284,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   // 两个范围复用同一数据库、Auth/ClientAuth、Guard 和原 Tenant/Core 锁；不能嵌套或相互借用。
   // Original ordinary packages predate this optional read extension. They may
   // keep serving the GUI, but cannot silently ignore the new history fence.
-  if (input.aiMode === "enabled" && input.ai.taskHistoryRead) {
+  if (input.aiMode === "enabled") {
     const version = lock.cores.find(({ manifest }) => manifest.id === "rental")?.manifest.version;
     if (!version || compareCoreReleaseVersions(version, "0.2.3") < 0)
       throw new Error("AI任务历史读链需要配套的 Rental 0.2.3 或更高版本；普通业务不受影响");
