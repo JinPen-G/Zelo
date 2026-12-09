@@ -1,7 +1,7 @@
 /** Website task continuation. Persist only original references in the shared client store. */
 import { ClientError, clientOperationOwnerKey, type ClientLifetime, type ClientOperationReference,
   type ClientOperationStore, type ClientScope } from "@rental-os/platform-client-contracts";
-import { createCustomerTransportTaskClient, TransportTaskId } from "@rental-os/multimodal-core/client-transport-task";
+import { createCustomerTransportTaskClient, TransportTaskId, type CustomerTransportTrackingFocus } from "@rental-os/multimodal-core/client-transport-task";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 
 const coreId = "multimodal", routeId = "multimodal.transport-order";
@@ -43,6 +43,9 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
   }
 
   const known = (observation: Observation): State => observation.result ? { kind: "finished", observation } : { kind: "checking" };
+  const originalBasis = (task: { taskId: string; runId: string }, original: Original): Basis => ({
+    taskId: task.taskId, runId: task.runId, orderId: original.orderId, orderRevision: original.orderRevision, tracking: original.tracking
+  });
   async function inspect(order: Order, refs: Awaited<ReturnType<typeof retained>>, life: ClientLifetime): Promise<State> {
     const request = refs.get("prepare");
     if (!request) return { kind: "empty" };
@@ -58,7 +61,7 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
       return currentBasis ? { kind: "prepared", original } : { kind: "changed" };
     }
     if (attemptedExecute && attemptedExecute.operationKey !== creation.task.taskId) throw new ClientError("unavailable");
-    const basis = { taskId: creation.task.taskId, runId: creation.task.runId, orderId: order.id, orderRevision: original.orderRevision };
+    const basis = originalBasis(creation.task, original);
     const observation = await client.result(basis, life);
     if (observation.result) return known(observation);
     const stillQueued = observation.taskStatus === "queued" && observation.runStatus === "queued"
@@ -75,14 +78,15 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
     await remember(order, owner, life, "create", original.inputRef);
     const { task } = await client.create(original.inputRef, life);
     if (!task) return { kind: "checking" } as const;
-    return execute(order, { taskId: task.taskId, runId: task.runId, orderId: order.id, orderRevision: original.orderRevision }, owner, life);
+    return execute(order, originalBasis(task, original), owner, life);
   }
 
   return Object.freeze({
     async read(order: Order, owner: ClientScope, life: ClientLifetime): Promise<State> {
       return inspect(order, await retained(order, owner, life), life);
     },
-    async advance(order: Order, repeat: boolean, owner: ClientScope, life: ClientLifetime): Promise<State> {
+    async advance(order: Order, repeat: boolean, owner: ClientScope, life: ClientLifetime,
+      focus: CustomerTransportTrackingFocus = { kind: "contract" }): Promise<State> {
       const key = JSON.stringify([clientOperationOwnerKey(owner), order.id]);
       if (pending.has(key)) throw new ClientError("operation_pending");
       pending.add(key);
@@ -106,7 +110,7 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
 
         const operationId = globalThis.crypto.randomUUID();
         await remember(order, owner, life, "prepare", operationId);
-        const { original } = await client.prepare(order, operationId, life);
+        const { original } = await client.prepare(order, operationId, life, focus);
         return original ? create(order, original, owner, life) : { kind: "checking" };
       } finally { pending.delete(key); }
     }

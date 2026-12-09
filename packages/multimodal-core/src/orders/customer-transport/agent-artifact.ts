@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { MultimodalError } from "../../contracts";
 import type { CustomerTransportTrackInput } from "./agent";
-import { CustomerTransportTaskArtifact } from "./task-contracts";
+import { CustomerTransportTaskArtifact, matchesCustomerTransportTracking, transportProgressLimitation, transportTrackingLimitation } from "./task-contracts";
 export { CustomerTransportTaskArtifact } from "./task-contracts";
 
 export function readCustomerTransportTaskArtifact(raw: unknown, input: z.infer<typeof CustomerTransportTrackInput>) {
@@ -15,6 +15,8 @@ export function readCustomerTransportTaskArtifact(raw: unknown, input: z.infer<t
       && new Set(view.rows.map(row => row.id)).size === view.rows.length && view.hasMore === (view.offset + view.limit < view.total);
   if (result.orderId !== input.orderId || result.orderRevision !== input.query.expectedOrderRevision
     || result.manualEntry.destination.params.id !== input.orderId || page.offset !== input.query.offset || page.limit !== input.query.limit
-    || !complete(page) || segments && (segments.limit !== page.limit || !complete(segments))) throw denied();
+    || !complete(page) || segments && (segments.limit !== page.limit || !complete(segments))
+    || !matchesCustomerTransportTracking(input.orderId, input.tracking, result.tracking, page.limit)
+    || result.limitation !== (input.tracking ? transportTrackingLimitation : transportProgressLimitation)) throw denied();
   return result;
 }

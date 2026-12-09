@@ -2,6 +2,9 @@ import { isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperatio
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { CustomerTransportQuery } from "./orders/customer-transport/contracts";
+import type { CustomerTransportTrackingFocus } from "./orders/customer-transport/task-contracts";
+import { assertCustomerTrackingFocusIn, readCustomerTaskTrackingIn } from "./orders/customer-transport/task-tracking";
 import { connectMultimodalFileHost, type MultimodalFileHost } from "./attachment-platform";
 export { createMultimodalFileHost } from "./attachment-platform";
 import { platformOperationsAuthority } from "./operations-sources";
@@ -571,7 +574,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return native ? run(native as Tx) : input.database.$transaction(run, { isolationLevel: "ReadCommitted" });
     }
   }, input.files) : undefined;
-  type CustomerTransportContext = Parameters<typeof service.customerOrderTransport.readIn>[0];
+  type CustomerTransportContext = Parameters<typeof service.customerOrderTransport.readIn>[0]
+    & Parameters<typeof service.containers.tracking.in>[0];
   type CustomerSubject = { tenantId: string; userId: string };
   type CustomerTransportPurpose = "business" | "original_receipt";
   const inCustomerTransport = async <T>(tx: Tx, subject: CustomerSubject, purpose: CustomerTransportPurpose,
@@ -586,16 +590,30 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     await context.revalidate();
     return result;
   };
-  const customerTransportIn = (tx: Tx, subject: CustomerSubject, orderId: string, query: unknown) =>
-    inCustomerTransport(tx, subject, "business", context => service.customerOrderTransport.readIn(context, orderId, query));
-  /** 任务登记和原结果读取只需当前合同读权，不重跑运单查询或用旧修订代替当前授权。 */
-  const authorizeCustomerTransportIn = (tx: Tx, subject: CustomerSubject, orderId?: string, purpose: CustomerTransportPurpose = "business") =>
+  const customerTransportOrderIn = async (context: CustomerTransportContext, orderId: string) => {
+    const order = await context.store.orders.get("order", orderId);
+    if (!order || order.id !== orderId || order.tenantId !== context.principal.tenantId || order.kind !== "transport")
+      throw new MultimodalError("denied", "当前货主不能读取该运输合同");
+    await service.orders.assertReadIn(context, { kind: "order", value: order }, "customer");
+    return order;
+  };
+  const customerTransportIn = (tx: Tx, subject: CustomerSubject, orderId: string, query: unknown, focus?: CustomerTransportTrackingFocus) =>
+    inCustomerTransport(tx, subject, "business", async context => {
+      const progress = await service.customerOrderTransport.readIn(context, orderId, query);
+      if (!focus) return progress;
+      const order = await customerTransportOrderIn(context, orderId);
+      if (order.revision !== progress.orderRevision) throw new MultimodalError("revision_conflict", "原运输合同版本已变化");
+      const tracking = await readCustomerTaskTrackingIn(context, order, focus, CustomerTransportQuery.parse(query).limit,
+        (native, trackingQuery) => service.containers.tracking.in(native, trackingQuery));
+      return { ...progress, tracking };
+    });
+  /** 任务登记和原成果复核当前合同与原从属关系，不重跑轨迹或用历史修订替代授权。 */
+  const authorizeCustomerTransportIn = (tx: Tx, subject: CustomerSubject, orderId?: string,
+    purpose: CustomerTransportPurpose = "business", focus?: CustomerTransportTrackingFocus) =>
     inCustomerTransport(tx, subject, purpose, async context => {
       if (orderId === undefined) return null;
-      const order = await context.store.orders.get("order", orderId);
-      if (!order || order.id !== orderId || order.tenantId !== subject.tenantId || order.kind !== "transport")
-        throw new MultimodalError("denied", "当前货主不能读取该运输合同");
-      await service.orders.assertReadIn(context, { kind: "order", value: order }, "customer");
+      const order = await customerTransportOrderIn(context, orderId);
+      if (focus) await assertCustomerTrackingFocusIn(context, order, focus);
       return { orderId: order.id, revision: order.revision };
     });
   return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,

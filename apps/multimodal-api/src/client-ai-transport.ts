@@ -91,7 +91,7 @@ export function createCustomerTransportTaskRequests(input: {
         || !id.safeParse(row.id).success || row.revision !== 1) throw denied();
       const frozen = prepareCustomerTransportOriginalRequest(row, row.payload);
       if (frozen.contentHash !== row.contentHash || row.contractVersion !== frozen.contractVersion) throw unavailable();
-      const order = await input.core.authorizeCustomerTransportIn(tx, who.subject, frozen.payload.orderId, purpose);
+      const order = await input.core.authorizeCustomerTransportIn(tx, who.subject, frozen.payload.orderId, purpose, frozen.payload.tracking);
       if (!order || order.orderId !== frozen.payload.orderId) throw denied();
       return { row, frozen, order };
     }
@@ -186,7 +186,8 @@ export function createCustomerTransportTaskRequests(input: {
     const receipt = (operationId: string, original: Awaited<ReturnType<typeof requiredSource>> | null) => ({ operationId,
       state: original ? "observed" as const : "not_observed" as const,
       original: original ? { inputRef: original.row.id, orderId: original.frozen.payload.orderId,
-        orderRevision: original.frozen.payload.query.expectedOrderRevision, expiresAt: original.row.expiresAt.toISOString() } : null,
+        orderRevision: original.frozen.payload.query.expectedOrderRevision, expiresAt: original.row.expiresAt.toISOString(),
+        ...(original.frozen.payload.tracking ? { tracking: original.frozen.payload.tracking } : {}) } : null,
       retryable: false as const });
     const observeInput = (operationId: string) => inTx(undefined, async tx => {
       const who = await owner(tx, await authority.principalOn(tx)), original = await source(tx, who, { requestKey: operationId });
@@ -203,7 +204,7 @@ export function createCustomerTransportTaskRequests(input: {
         return await inTx(undefined, async tx => {
           const who = await owner(tx, await authority.principalOn(tx)), prior = await source(tx, who, { requestKey: operationId });
           if (prior) { samePayload(prior); await authority.principalOn(tx); return receipt(operationId, prior); }
-          const order = await input.core.authorizeCustomerTransportIn(tx, who.subject, payload.orderId);
+          const order = await input.core.authorizeCustomerTransportIn(tx, who.subject, payload.orderId, "business", payload.tracking);
           if (!order || order.revision !== payload.query.expectedOrderRevision) throw changed();
           await entitlement(tx, who);
           const now = clock(), policy = await readCustomerTransportTaskPublication(tx, who.fields.scopeId, now);

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import { ClientError, clientScopeKey } from "@rental-os/platform-client-contracts";
 import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
+import type { CustomerTransportTrackingFocus } from "@rental-os/multimodal-core/client-transport-task";
 import { TRANSPORT_CLIENT_ROUTES } from "./index";
 import type { CustomerTransportTaskFlow, CustomerTransportTaskState } from "./task-flow";
 
@@ -11,6 +12,10 @@ const basis = z.object({ id: z.string().uuid(), revision: z.number().int().posit
 const waybillStates = { planned: ["已安排", "Planned"], loaded: ["已装载", "Loaded"], departed: ["已发运", "Departed"],
   arrived: ["已到达", "Arrived"], handover: ["交接中", "In handover"], completed: ["运单已结束", "Waybill closed"],
   cancelled: ["运单已取消", "Waybill cancelled"] } as const;
+const trackingKinds = { position: ["定位记录", "Position record"], station_event: ["站点事件", "Station event"],
+  manual: ["人工记录", "Manual record"] } as const;
+const trackingQuality = { reported: ["来源报告", "Source reported"], verified: ["已核实", "Verified"],
+  suspect: ["待核", "Unconfirmed"], invalid: ["原数据无效", "Invalid record"] } as const;
 type PanelStatus = CustomerTransportTaskState | { kind: "loading" | "running" | "unavailable" };
 type Interaction = "read" | "advance" | "repeat";
 
@@ -29,7 +34,7 @@ function TransportTaskPanel({ context, flow, order }: {
       && now.destination.params?.id === id && now.page.status === "ready" && now.page.data === page && !now.busy
       && now.session.status === "authenticated" && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === owner);
   }, [view, page, routeId, generation, disabled, owner, id]);
-  const interact = useCallback((intent: Interaction) => {
+  const interact = useCallback((intent: Interaction, tracking?: CustomerTransportTrackingFocus) => {
     if (!owner || attempt.current || !isCurrent()) return;
     const ownAttempt = Symbol(); attempt.current = ownAttempt;
     const setState = (status: PanelStatus) => setLatest({ owner, page, status });
@@ -38,7 +43,7 @@ function TransportTaskPanel({ context, flow, order }: {
     void view.runtime.withAccess<CustomerTransportTaskState>(routeId, "page", slot, (scope, life) => {
       if (!current()) throw new ClientError("stale");
       const order = { id, revision };
-      return intent === "read" ? flow.read(order, scope, life) : flow.advance(order, intent === "repeat", scope, life);
+      return intent === "read" ? flow.read(order, scope, life) : flow.advance(order, intent === "repeat", scope, life, tracking);
     }, undefined, { request: { params: { id }, search: "" } }).then(value => {
       if (current()) setState(value);
     }, () => { if (current()) setState({ kind: "unavailable" }); })
@@ -58,6 +63,7 @@ function TransportTaskPanel({ context, flow, order }: {
   const time = (value: string) => <time dateTime={value}>{date.format(new Date(value))}</time>;
   const observation = state.kind === "finished" ? state.observation.result : null;
   const progress = observation?.progress;
+  const tracking = progress?.tracking, focus = tracking?.focus;
   const startable = state.kind === "empty" || state.kind === "prepared" || state.kind === "queued";
   const busy = state.kind === "loading" || state.kind === "running";
   return <section aria-labelledby={title} aria-busy={busy}>
@@ -88,9 +94,28 @@ function TransportTaskPanel({ context, flow, order }: {
           {row.loadedAt && <p>{en ? "Loaded: " : "实际装载："}{time(row.loadedAt)}</p>}
           {row.departedAt && <p>{en ? "Departed: " : "实际发运："}{time(row.departedAt)}</p>}
           {row.arrivedAt && <p>{en ? "Arrived: " : "实际到达："}{time(row.arrivedAt)}</p>}
+          {(focus?.kind !== "waybill" || focus.id !== row.id) && <button type="button" onClick={() => interact("repeat", { kind: "waybill", id: row.id })}>
+            {en ? "Track this waybill" : "查本运单轨迹"}</button>}
         </div><span className="zc-item-status">{waybillStates[row.state][lang]}</span></li>)}</ul>
           : <p>{en ? "No visible waybills were recorded at the time of the query." : "查询时本合同暂未登记可见运单。"}</p>}
         {progress.page.hasMore && <p>{en ? "See the contract for all waybills." : "其余运单请查看本合同进度。"}</p>}
+        {tracking && <>
+          <h3>{focus?.kind === "waybill" ? en ? "Selected waybill tracking" : "所选运单的原轨迹"
+            : focus?.kind === "container" ? en ? "Selected container tracking" : "所选集装箱的原轨迹"
+            : en ? "Cargo tracking records" : "本合同的原轨迹"}</h3>
+          {tracking.points.length ? <ul className="zc-items">{tracking.points.map(point => <li key={point.id}><div>
+            <strong>{trackingKinds[point.kind][lang]} · {time(point.occurredAt)}</strong>
+            <p>{en ? "Source: " : "来源："}{point.provider}</p>
+            {point.displayCoordinates && point.quality !== "invalid" ? <p>{point.displayCoordinates.latitude}, {point.displayCoordinates.longitude} ({point.displayCoordinates.system})</p>
+              : <p>{en ? "No usable coordinates" : "无可用坐标"}</p>}
+            {point.target.kind === "container" && (focus?.kind !== "container" || focus.id !== point.target.id)
+              && <button type="button" onClick={() => interact("repeat", { kind: "container", id: point.target.id })}>
+                {en ? "Track this container" : "查本集装箱轨迹"}</button>}
+          </div><span className="zc-item-status">{trackingQuality[point.quality][lang]}</span></li>)}</ul>
+            : <p>{en ? "No original tracking records are available for this selection." : "所选范围暂未登记可见的定位或站点记录。"}</p>}
+          {tracking.hasMore && <p>{en ? "See the contract’s cargo tracking page for more records." : "其余记录请查看本合同货物轨迹。"}</p>}
+          <p>{en ? "External tracking is not connected. These records do not establish an ETA or prove delivery." : "外部定位未接入；这些记录不代表预计到达或签收。"}</p>
+        </>}
       </>}
     </>}
     <div className="zc-controls">
