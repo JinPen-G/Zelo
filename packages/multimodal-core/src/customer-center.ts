@@ -3,6 +3,7 @@ import { ClientError, type ClientItem, type ClientRoute, type ClientScope } from
 import type { OrdersClientRequest } from "./orders/client";
 import { CustomerOrdersPage, type CustomerOrderSchema } from "./orders/projections";
 import { EXCEPTIONS_CLIENT_ROUTES } from "./exceptions/client";
+import { isCustomerTransportTaskPath } from "./orders/customer-transport/task-contracts";
 
 /** 供原订单读取器在同次投影上装配；目标页仍各自复核本人及业务权限。 */
 export function customerOrderItems(order: ReturnType<typeof CustomerOrderSchema.parse>, scope: ClientScope): ClientItem[] {
@@ -51,6 +52,7 @@ export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute
 /** 浏览器仅允许已登记客户入口；企业/客户参数仍由服务端逐业务复权。 */
 export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   if (/[?#\\\s]/u.test(path) || path.includes("..")) return false;
+  if (/^\/my\/transport\/tasks(?:\/|$)/iu.test(path)) return isCustomerTransportTaskPath(path, method);
   if (path.startsWith("/my/transport/")) return true;
   const id = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}",
     customer = `/enterprises/${id}/customers/${id}`;

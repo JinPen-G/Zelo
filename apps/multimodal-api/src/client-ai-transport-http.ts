@@ -7,28 +7,25 @@ import { SecretBox, SubscriptionService } from "@rental-os/platform-server";
 import { PlatformClientAuthService } from "@rental-os/platform-server/client-auth";
 import { matchableRequestPath } from "@rental-os/platform-server/request-path";
 import { MultimodalError } from "@rental-os/multimodal-core/contracts";
+import { CUSTOMER_TRANSPORT_TASK_PATHS as paths, TransportTaskCreated, TransportTaskCreation, TransportTaskPrepare,
+  TransportTaskPrepared, TransportTaskPreparationReceipt, TransportTaskReference, TransportTaskRunObservation } from "@rental-os/multimodal-core/client-transport-task";
 import { z, ZodError } from "zod";
 import type { MultimodalClientTaskExtension } from "./app.module";
 import type { composeMultimodalApplication } from "./assembly";
-import { createCustomerTransportTaskRequests, TransportTaskCreation, TransportTaskOutcomeUnknown, TransportTaskPreparationReceipt,
-  TransportTaskPrepare, TransportTaskReference, TransportTaskRunObservation, type SelectedTransportTaskDatabase } from "./client-ai-transport";
+import { createCustomerTransportTaskRequests, TransportTaskOutcomeUnknown, type SelectedTransportTaskDatabase } from "./client-ai-transport";
 import { assertTransportPublicationManager, createTransportPublication, TransportPublicationOperation, TransportPublicationReceipt,
   TransportPublicationSave, TransportPublicationView } from "./client-ai-transport-publication";
 
-const transport = "my/transport/tasks", token = Symbol("multimodal.client.transport.tasks");
+const token = Symbol("multimodal.client.transport.tasks");
 const publicationPath = "platform/multimodal/transport-task-publication", publicationToken = Symbol("multimodal.transport.task.publication");
-const uuid = z.string().uuid(), prepared = z.object({ operationId: uuid, state: z.enum(["observed", "not_observed"]),
-  original: z.object({ inputRef: uuid, orderId: uuid, orderRevision: z.number().int().positive(), expiresAt: z.string().datetime() }).strict().nullable(),
-  retryable: z.literal(false) }).strict();
-const created = z.object({ state: z.enum(["observed", "not_observed", "unknown"]), creationKey: z.string(), retryable: z.literal(false),
-  nextAction: z.enum(["reconcile", "read_original_task"]), task: z.object({ taskId: uuid, runId: uuid, status: z.string(), revision: z.number().int().positive() }).strict().nullable() }).strict();
+const uuid = z.string().uuid();
 const endpoints = {
-  prepare: { path: `${transport}/prepare`, purpose: "business", summary: "登记本人查运原请求", body: TransportTaskPrepare, response: prepared },
-  preparation: { path: `${transport}/preparation-receipt`, purpose: "original_receipt", summary: "按操作号核对查运原请求", body: TransportTaskPreparationReceipt, response: prepared },
-  create: { path: `${transport}/create`, purpose: "business", summary: "从本人查运原请求创建任务", body: TransportTaskCreation, response: created },
-  creation: { path: `${transport}/creation-receipt`, purpose: "original_receipt", summary: "核对本人原任务创建结果", body: TransportTaskCreation, response: created },
-  execute: { path: `${transport}/execute`, purpose: "business", summary: "执行本人查运任务的首个运行", body: TransportTaskReference, response: TransportTaskRunObservation },
-  result: { path: `${transport}/result`, purpose: "original_receipt", summary: "读取本人查运任务原成果", body: TransportTaskReference, response: TransportTaskRunObservation }
+  prepare: { path: paths.prepare.slice(1), purpose: "business", summary: "登记本人查运原请求", body: TransportTaskPrepare, response: TransportTaskPrepared },
+  preparation: { path: paths.preparation.slice(1), purpose: "original_receipt", summary: "按操作号核对查运原请求", body: TransportTaskPreparationReceipt, response: TransportTaskPrepared },
+  create: { path: paths.create.slice(1), purpose: "business", summary: "从本人查运原请求创建任务", body: TransportTaskCreation, response: TransportTaskCreated },
+  creation: { path: paths.creation.slice(1), purpose: "original_receipt", summary: "核对本人原任务创建结果", body: TransportTaskCreation, response: TransportTaskCreated },
+  execute: { path: paths.execute.slice(1), purpose: "business", summary: "执行本人查运任务的首个运行", body: TransportTaskReference, response: TransportTaskRunObservation },
+  result: { path: paths.result.slice(1), purpose: "original_receipt", summary: "读取本人查运任务原成果", body: TransportTaskReference, response: TransportTaskRunObservation }
 } as const;
 type Request = { headers: { authorization?: unknown }; aborted?: boolean; once?(event: "aborted", callback: () => void): unknown;
   removeListener?(event: "aborted", callback: () => void): unknown;

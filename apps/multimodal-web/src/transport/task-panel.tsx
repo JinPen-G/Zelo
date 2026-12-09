@@ -1,0 +1,117 @@
+/** The signed customer order page owns the task entry and cancels stale replies. */
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { z } from "zod";
+import { ClientError, clientScopeKey } from "@rental-os/platform-client-contracts";
+import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
+import { TRANSPORT_CLIENT_ROUTES } from "./index";
+import type { CustomerTransportTaskFlow, CustomerTransportTaskState } from "./task-flow";
+
+const local = (route: string) => route.startsWith("multimodal.") ? route.slice("multimodal.".length) : route;
+const basis = z.object({ id: z.string().uuid(), revision: z.number().int().positive() });
+const waybillStates = { planned: ["已安排", "Planned"], loaded: ["已装载", "Loaded"], departed: ["已发运", "Departed"],
+  arrived: ["已到达", "Arrived"], handover: ["交接中", "In handover"], completed: ["运单已结束", "Waybill closed"],
+  cancelled: ["运单已取消", "Waybill cancelled"] } as const;
+type PanelStatus = CustomerTransportTaskState | { kind: "loading" | "running" | "unavailable" };
+type Interaction = "read" | "advance" | "repeat";
+
+function TransportTaskPanel({ context, flow, order }: {
+  context: ClientPageSupplementContext; flow: CustomerTransportTaskFlow; order: z.infer<typeof basis>;
+}) {
+  const { view, page, routeId, generation, disabled, locale } = context, { session } = view.getSnapshot();
+  const owner = session.status === "authenticated" && session.scope.principal.audience === "client" ? clientScopeKey(session.scope) : undefined;
+  const title = useId(), slot = `transport-task:${generation}`, { id, revision } = order;
+  const attempt = useRef<symbol | undefined>(undefined);
+  const [latest, setLatest] = useState<{ owner: string; page: typeof page; status: PanelStatus }>();
+  const state: PanelStatus = latest && latest.owner === owner && latest.page === page ? latest.status : { kind: "loading" };
+  const isCurrent = useCallback(() => {
+    const now = view.getSnapshot();
+    return Boolean(owner && !disabled && now.generation === generation && now.destination?.routeId === routeId
+      && now.destination.params?.id === id && now.page.status === "ready" && now.page.data === page && !now.busy
+      && now.session.status === "authenticated" && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === owner);
+  }, [view, page, routeId, generation, disabled, owner, id]);
+  const interact = useCallback((intent: Interaction) => {
+    if (!owner || attempt.current || !isCurrent()) return;
+    const ownAttempt = Symbol(); attempt.current = ownAttempt;
+    const setState = (status: PanelStatus) => setLatest({ owner, page, status });
+    setState({ kind: intent === "read" ? "loading" : "running" });
+    const current = () => attempt.current === ownAttempt && isCurrent();
+    void view.runtime.withAccess<CustomerTransportTaskState>(routeId, "page", slot, (scope, life) => {
+      if (!current()) throw new ClientError("stale");
+      const order = { id, revision };
+      return intent === "read" ? flow.read(order, scope, life) : flow.advance(order, intent === "repeat", scope, life);
+    }, undefined, { request: { params: { id }, search: "" } }).then(value => {
+      if (current()) setState(value);
+    }, () => { if (current()) setState({ kind: "unavailable" }); })
+      .finally(() => { if (attempt.current === ownAttempt) attempt.current = undefined; });
+  }, [view, routeId, slot, id, revision, isCurrent, flow, owner, page]);
+  useEffect(() => {
+    if (!isCurrent()) return;
+    // Stop the original HTTP lifetime on navigation or identity change. Saved locators remain available for recovery.
+    const stop = view.subscribe(() => { if (!isCurrent()) { attempt.current = undefined; view.runtime.cancel(slot); } });
+    interact("read");
+    return () => { stop(); attempt.current = undefined; view.runtime.cancel(slot); };
+  }, [interact, isCurrent, view, slot]);
+
+  if (!owner || disabled || !isCurrent()) return null;
+  const en = locale === "en-US", lang = en ? 1 : 0;
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
+  const time = (value: string) => <time dateTime={value}>{date.format(new Date(value))}</time>;
+  const observation = state.kind === "finished" ? state.observation.result : null;
+  const progress = observation?.progress;
+  const startable = state.kind === "empty" || state.kind === "prepared" || state.kind === "queued";
+  const busy = state.kind === "loading" || state.kind === "running";
+  return <section aria-labelledby={title} aria-busy={busy}>
+    <h2 id={title}>{en ? "Transport assistant" : "查运助手"}</h2>
+    {busy && <p role="status">{state.kind === "loading"
+      ? en ? "Checking the original query…" : "正在核对原查询…"
+      : en ? "Checking this contract’s transport progress…" : "正在查询本合同运输进度…"}</p>}
+    {state.kind === "empty" && <p>{en ? "Ask where the shipments for this contract are." : "查询本合同的运输段和运单进度。"}</p>}
+    {(state.kind === "prepared" || state.kind === "queued") && <p role="status">{en ? "Continue the original query." : "可以继续办理原查询。"}</p>}
+    {state.kind === "checking" && <p role="status">{en ? "The original result is not confirmed yet. Check it again later." : "原结果尚未确认，可稍后再核对。"}</p>}
+    {state.kind === "changed" && <p role="status">{en ? "The original query’s basis has changed. See the transport progress for this contract." : "原查询依据已变化，可查看本合同运输进度。"}</p>}
+    {state.kind === "unavailable" && <p role="status">{en ? "The assistant is unavailable. You can still view this contract’s transport progress." : "助手查询暂不可用，仍可查看本合同运输进度。"}</p>}
+    {observation && <>
+      <p role="status">{en ? "Result recorded at " : "查询结果时间："}{time(observation.observedAt)}</p>
+      {!progress ? <p>{en ? "The original query ended without transport details." : "原查询已结束，未取得运输明细。"}</p> : <>
+        {progress.orderRevision !== revision && <p>{en ? "This is the original query result. The contract has since changed." : "这是原查询的结果，合同此后已有更新。"}</p>}
+        {progress.currentPlan && <>
+          <h3>{en ? "Confirmed transport segments" : "已确认运输段"}</h3>
+          <ul className="zc-items">{progress.currentPlan.segments.rows.map(row => <li key={row.id}><div>
+            <strong>{row.title}</strong>
+            <p>{en ? "Planned arrival by " : "计划到达不晚于："}{time(row.arrivalUntil)}</p>
+          </div></li>)}</ul>
+          {progress.currentPlan.segments.hasMore && <p>{en ? "See the contract for more segments." : "更多运输段请查看本合同进度。"}</p>}
+        </>}
+        <h3>{en ? "Waybills" : "运单进度"}</h3>
+        {progress.page.rows.length ? <ul className="zc-items">{progress.page.rows.map(row => <li key={row.id}><div>
+          <strong>{row.number} · {row.segmentTitle}</strong>
+          {row.loadedAt && <p>{en ? "Loaded: " : "实际装载："}{time(row.loadedAt)}</p>}
+          {row.departedAt && <p>{en ? "Departed: " : "实际发运："}{time(row.departedAt)}</p>}
+          {row.arrivedAt && <p>{en ? "Arrived: " : "实际到达："}{time(row.arrivedAt)}</p>}
+        </div><span className="zc-item-status">{waybillStates[row.state][lang]}</span></li>)}</ul>
+          : <p>{en ? "No visible waybills were recorded at the time of the query." : "查询时本合同暂未登记可见运单。"}</p>}
+        {progress.page.hasMore && <p>{en ? "See the contract for all waybills." : "其余运单请查看本合同进度。"}</p>}
+      </>}
+    </>}
+    <div className="zc-controls">
+      {startable && <button type="button" onClick={() => interact("advance")}>{state.kind === "empty"
+        ? en ? "Ask for progress" : "查询运输进度" : en ? "Continue original query" : "继续原查询"}</button>}
+      {state.kind === "finished" && <button type="button" onClick={() => interact("repeat")}>{en ? "Ask for current progress" : "再查一次当前进度"}</button>}
+      {!busy && state.kind !== "empty" && <button type="button" onClick={() => interact("read")}>{en ? "Check original result" : "核对原结果"}</button>}
+    </div>
+  </section>;
+}
+
+type Supplement = NonNullable<ClientShellProps["renderPageSupplement"]>;
+export function withCustomerTransportTaskPanel(flow: CustomerTransportTaskFlow, previous: Supplement): Supplement {
+  return context => {
+    const child = previous(context), id = context.request.params.id;
+    if (local(context.routeId) !== TRANSPORT_CLIENT_ROUTES.order || !context.page.items.some(item => item.destination
+      && local(item.destination.routeId) === "transport-exceptions" && item.destination.params?.id === id)) return child;
+    let value: unknown;
+    try { value = JSON.parse(context.page.actionBasis ?? "null"); } catch { return child; }
+    const order = basis.safeParse(value);
+    if (!order.success || order.data.id !== id) return child;
+    return <><TransportTaskPanel key={`${context.generation}:${id}:${order.data.revision}`} context={context} flow={flow} order={order.data} />{child}</>;
+  };
+}

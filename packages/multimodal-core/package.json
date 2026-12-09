@@ -68,6 +68,9 @@
       "client-transport-progress": [
         "dist/orders/customer-transport/client.d.ts"
       ],
+      "client-transport-task": [
+        "dist/orders/customer-transport/task-client.d.ts"
+      ],
       "agent-transport-progress": [
         "dist/orders/customer-transport/agent-entry.d.ts"
       ],
@@ -202,6 +205,10 @@
     "./client-transport-progress": {
       "types": "./dist/orders/customer-transport/client.d.ts",
       "default": "./dist/orders/customer-transport/client.js"
+    },
+    "./client-transport-task": {
+      "types": "./dist/orders/customer-transport/task-client.d.ts",
+      "default": "./dist/orders/customer-transport/task-client.js"
     },
     "./agent-transport-progress": {
       "types": "./dist/orders/customer-transport/agent-entry.d.ts",

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { z } from "zod";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
-import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { SecretBox, SubscriptionService } from "@rental-os/platform-server";
 import type { PlatformClientAuthService } from "@rental-os/platform-server/client-auth";
@@ -13,22 +12,14 @@ import { createPublicClientTaskAuthority, type PublicAccountTaskAuthority } from
 import { createPublicAiTaskPersistence, type AiTaskRepositoryOperation } from "@rental-os/ai-native-server/task-persistence";
 import { createAiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
 import { aiStepActionId } from "@rental-os/ai-native-server/task-steps";
-import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool, CustomerTransportTrackInput,
-  CustomerTransportTaskArtifact, createCustomerTransportTaskRunner, prepareCustomerTransportOriginalRequest,
+import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool,
+  createCustomerTransportTaskRunner, prepareCustomerTransportOriginalRequest,
   readCustomerTransportTaskArtifact, readCustomerTransportTaskPublication } from "@rental-os/multimodal-core/agent-transport-progress";
+import { TransportTaskCreation, TransportTaskPrepare, TransportTaskPreparationReceipt, TransportTaskReference,
+  TransportTaskRunObservation } from "@rental-os/multimodal-core/client-transport-task";
 import type { composeMultimodalApplication } from "./assembly";
 
 const id = z.string().uuid();
-export const TransportTaskPrepare = z.object({ operationId: id, input: CustomerTransportTrackInput }).strict();
-export const TransportTaskPreparationReceipt = z.object({ operationId: id }).strict();
-export const TransportTaskCreation = z.object({ inputRef: id }).strict();
-export const TransportTaskReference = z.object({ taskId: id }).strict();
-const taskStatus = z.enum(AI_TASK_STATUSES_DRAFT);
-const revision = z.number().int().positive().max(4294967295);
-export const TransportTaskRunObservation = z.object({ taskId: id, runId: id, taskStatus, runStatus: taskStatus,
-  taskRevision: revision, runRevision: revision, retryable: z.literal(false),
-  result: z.object({ resultId: id, observedAt: z.string().datetime(), status: z.enum(["succeeded", "failed"]),
-    progress: CustomerTransportTaskArtifact.nullable() }).strict().nullable() }).strict();
 const permission = "multimodal:orders:self", feature = "ai.native.use";
 const txOptions = { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 } as const;
 const readRetention = 30 * 86400000;

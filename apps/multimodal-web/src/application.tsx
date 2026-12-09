@@ -38,6 +38,8 @@ import { withCustomerStatementPaymentSlots } from "./messages/statement-payments
 import { withCustomerTransferProgressSlots } from "./messages/customer-transfer-progress";
 import { withCustomerInvoiceColourLinks } from "./messages/invoice-colour-links";
 import { withCustomerOrderTransportProgress } from "./transport/order-progress";
+import { withCustomerTransportTaskPanel } from "./transport/task-panel";
+import type { CustomerTransportTaskFlow } from "./transport/task-flow";
 import { portalClientRoutes } from "./portal/client";
 import { quoteNegotiationClientRoute, withQuoteNegotiationEntry } from "./quote-negotiation";
 import { createCustomerProfileContribution } from "./profile";
@@ -67,6 +69,7 @@ export function createMultimodalWebsite(input: {
   contribution: ClientContribution;
   attachments?: CustomerAttachmentServices;
   messageWorkItems?: OrdersClientRequest;
+  transportTasks?: CustomerTransportTaskFlow;
 }) {
   if (input.contribution.coreId !== "multimodal" || input.contribution.audience !== "client")
     throw new Error("多式联运官网只接受本Core的正式货主贡献");
@@ -85,6 +88,7 @@ export function createMultimodalWebsite(input: {
     renderPageSupplement = withCustomerInvoiceColourLinks(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerOrderTransportProgress(input.messageWorkItems, renderPageSupplement);
   }
+  if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement);
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots, renderPageSupplement };
   const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };

@@ -11,19 +11,23 @@ import { createMultimodalCustomerContribution, createMultimodalWebsite } from ".
 import { customerAttachmentBridge } from "./attachments/bridge";
 import { createCustomerAttachmentHttp, createCustomerAttachmentOriginals, customerAttachmentTransfer } from "./attachments/http";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
+import { createCustomerTransportTaskFlow } from "./transport/task-flow";
 
-export function createMultimodalBrowserWebsite(input: { tenantCode: string; invoiceFiles?: InvoiceClientFiles }) {
+export function createMultimodalBrowserWebsite(input: { tenantCode: string; invoiceFiles?: InvoiceClientFiles; transportTasks?: boolean }) {
   const identity = createBrowserClientSession({ baseURL: "/api", tenantCode: input.tenantCode, namespace: "multimodal-customer" });
   const http: OrdersClientRequest = { request(path, request, lifetime) {
     if (!isMultimodalCustomerPath(path, request.method)) throw new ClientError("denied");
     return identity.request(`/cores/multimodal${path}`, lifetime, { method: request.method, data: request.body, params: request.query });
   } };
   const storage = window.localStorage, operations = createBrowserOperationStore(storage, `${input.tenantCode.toLowerCase()}:multimodal-customer`);
+  const transportTasks = input.transportTasks && createCustomerTransportTaskFlow(http,
+    createBrowserOperationStore(storage, `${input.tenantCode.toLowerCase()}:multimodal-customer:transport-tasks`));
   const attachments: CustomerAttachmentServices = { bridge: customerAttachmentBridge, transfer: customerAttachmentTransfer,
     api: (scope, locator) => createCustomerAttachmentHttp(customerAttachmentBridge, identity, attachmentHttpRoutes(locator.target, "client"), scope),
     originals: scope => createCustomerAttachmentOriginals(customerAttachmentBridge, identity.session, scope, storage) };
   const website = createMultimodalWebsite({ session: identity.session,
     access: createMultimodalClientAccess(http, identity.session, input.invoiceFiles, attachments), operations, attachments, messageWorkItems: http,
+    ...(transportTasks ? { transportTasks } : {}),
     contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles, attachments) });
   return { ...website, refresh: () => website.view.refreshSession(), dispose() { website.dispose(); identity.dispose(); } };
 }
