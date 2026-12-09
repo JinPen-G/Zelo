@@ -11,7 +11,7 @@ import { z, ZodError } from "zod";
 import type { MultimodalClientTaskExtension } from "./app.module";
 import type { composeMultimodalApplication } from "./assembly";
 import { createCustomerTransportTaskRequests, TransportTaskCreation, TransportTaskOutcomeUnknown, TransportTaskPreparationReceipt,
-  TransportTaskPrepare, type SelectedTransportTaskDatabase } from "./client-ai-transport";
+  TransportTaskPrepare, TransportTaskReference, TransportTaskRunObservation, type SelectedTransportTaskDatabase } from "./client-ai-transport";
 import { assertTransportPublicationManager, createTransportPublication, TransportPublicationOperation, TransportPublicationReceipt,
   TransportPublicationSave, TransportPublicationView } from "./client-ai-transport-publication";
 
@@ -26,7 +26,9 @@ const endpoints = {
   prepare: { path: `${transport}/prepare`, purpose: "business", summary: "登记本人查运原请求", body: TransportTaskPrepare, response: prepared },
   preparation: { path: `${transport}/preparation-receipt`, purpose: "original_receipt", summary: "按操作号核对查运原请求", body: TransportTaskPreparationReceipt, response: prepared },
   create: { path: `${transport}/create`, purpose: "business", summary: "从本人查运原请求创建任务", body: TransportTaskCreation, response: created },
-  creation: { path: `${transport}/creation-receipt`, purpose: "original_receipt", summary: "核对本人原任务创建结果", body: TransportTaskCreation, response: created }
+  creation: { path: `${transport}/creation-receipt`, purpose: "original_receipt", summary: "核对本人原任务创建结果", body: TransportTaskCreation, response: created },
+  execute: { path: `${transport}/execute`, purpose: "business", summary: "执行本人查运任务的首个运行", body: TransportTaskReference, response: TransportTaskRunObservation },
+  result: { path: `${transport}/result`, purpose: "original_receipt", summary: "读取本人查运任务原成果", body: TransportTaskReference, response: TransportTaskRunObservation }
 } as const;
 type Request = { headers: { authorization?: unknown }; aborted?: boolean; once?(event: "aborted", callback: () => void): unknown;
   removeListener?(event: "aborted", callback: () => void): unknown;
@@ -68,6 +70,10 @@ class CustomerTransportTaskController {
   create(@Req() request: Request, @Body() raw: unknown) { return this.consume("create", request, raw); }
   @Post(endpoints.creation.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   creation(@Req() request: Request, @Body() raw: unknown) { return this.consume("creation", request, raw); }
+  @Post(endpoints.execute.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  execute(@Req() request: Request, @Body() raw: unknown) { return this.consume("execute", request, raw); }
+  @Post(endpoints.result.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  result(@Req() request: Request, @Body() raw: unknown) { return this.consume("result", request, raw); }
 }
 
 const publicationOperations = {
@@ -108,7 +114,7 @@ export function customerTransportTaskExtension(): MultimodalClientTaskExtension 
       security: [{ bearerAuth: [] }], "x-core-permissions": ["multimodal:orders:self"], "x-core-audiences": ["client"],
       "x-core-purpose": route.purpose, "x-core-starts-new-business": false,
       requestBody: { required: true, content: { "application/json": { schema: coreOpenApiSchema(route.body) } } },
-      responses: { 200: { description: "原请求或原任务创建结果", content: { "application/json": { schema: { type: "object",
+      responses: { 200: { description: "原请求、任务回执或原成果", content: { "application/json": { schema: { type: "object",
         required: ["data", "requestId"], properties: { data: coreOpenApiSchema(route.response), requestId: { type: "string" } } } } } },
       400: { description: "原参数无效" }, 401: { description: "原会话失效" }, 403: { description: "权限、权益或发布不足" },
       409: { description: "原依据已变化或结果只能查原号" }, 503: { description: "原权威或固定数据不可用" } } } };

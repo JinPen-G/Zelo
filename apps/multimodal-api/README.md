@@ -26,7 +26,7 @@ npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公�
 
 输出保留平台、Core 与 AI 原 SQL、迁移名及摘要，状态为 `prepared / pending`。用其中的 `schema.prisma` 在本树生成 `apps/platform-api/generated/client`；Core 的行业表继续走原 SQL 仓储。不要覆盖公共基线 schema 或借用其他构建树的 Client。可选启动命令 `npm run start:client-ai -w @rental-os/multimodal-api` 额外要求 `CORE_DEPLOYMENT_LOCK` 是制备输出的绝对锁路径，`PLATFORM_AI_DATA_PACKAGE_DIR` 指向所选固定数据包。它会核包与生成 Client 的组合，继续共用普通宿主的数据库和认证。`clientAiData.assertAvailableIn` 使用原事务的迁移账及物理结构，普通业务不增加 AI 数据依赖。
 
-在本树生成所选 Client 后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译选装宿主。选装宿主在 `/api/cores/multimodal/my/transport/tasks` 登记 `prepare`、`preparation-receipt`、`create`、`creation-receipt` 四个 POST，普通宿主不登记这些请求。创建使用本人原客户会话、当前合同、已发布的 `multimodal.shipper` v1 和原 `ai.native.use` 订阅权益；同一个原操作号只能保存同一份输入。遇到结果未知使用原号／原输入引用回读，回读不启动任务。此入口不自动授权益、发布场景或执行迁移；创建回执表示 Task 和首个 Run 已登记，运行及运输结果需经独立的原执行与成果释放入口。普通人工业务仍沿现有入口。
+在本树生成所选 Client 后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译选装宿主。选装宿主在 `/api/cores/multimodal/my/transport/tasks` 登记 `prepare`、`preparation-receipt`、`create`、`creation-receipt`、`execute` 和 `result` 六个 POST。创建使用本人原客户会话、当前合同、已发布的 `multimodal.shipper` v1 和原 `ai.native.use` 订阅权益；同一个原操作号只能保存同一份输入。创建回执证明 Task 和首个 Run 已登记。`execute` 只接受原 `taskId`，沿原 Runner 的首个运行租约执行业务只读查询；已经进入执行的原运行只观察，不发起第二次执行。遇到中断或不确定结果，使用原号回读 `result`，该方法核当前合同读权和执行时的原投影，不因后续合同修订重跑原查询。只释放已完成计量的原成果，并沿本人合同的公开运输字段。普通人工业务仍沿现有入口。
 
 租户管理员在选装宿主通过 `GET /api/platform/multimodal/transport-task-publication` 读取当前发布，`POST` 同一路径按原修订显式发布或撤回，`POST /operation` 子路径按原操作号查询回执。仅发布 `multimodal.shipper` v1 的 `multimodal.transport.track` v1，使用原租户设置权限、Task 计划政策及审计；无默认发布、无模型调用。已有其他工具的政策不会被覆盖。撤回拒绝新查运任务，已登记的原回执仍须按当前合同读权核对。
 

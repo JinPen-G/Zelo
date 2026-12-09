@@ -2,3 +2,4 @@
 export * from "./agent";
 export * from "./agent-plan";
 export * from "./agent-runner";
+export * from "./agent-artifact";

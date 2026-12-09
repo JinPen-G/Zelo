@@ -573,11 +573,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   }, input.files) : undefined;
   type CustomerTransportContext = Parameters<typeof service.customerOrderTransport.readIn>[0];
   type CustomerSubject = { tenantId: string; userId: string };
-  const inCustomerTransport = async <T>(tx: Tx, subject: CustomerSubject, work: (context: CustomerTransportContext) => Promise<T>) => {
+  type CustomerTransportPurpose = "business" | "original_receipt";
+  const inCustomerTransport = async <T>(tx: Tx, subject: CustomerSubject, purpose: CustomerTransportPurpose,
+    work: (context: CustomerTransportContext) => Promise<T>) => {
     const principal = clientPrincipals.current();
     if (principal.audience !== "client" || principal.tenantId !== subject.tenantId || principal.subjectId !== subject.userId)
       throw new MultimodalError("denied", "货主任务与原客户会话不一致");
-    const context = await executionAuthority.authorize(tx, { principal, permission: "orders:self", purpose: "business", write: false });
+    const context = await executionAuthority.authorize(tx, { principal, permission: "orders:self", purpose, write: false });
     await lockMultimodalTenant(tx, principal.tenantId, false);
     const store = createMysqlMultimodalRepository(tx, principal.tenantId);
     const result = await work({ principal, store, access: { ...context, principal } });
@@ -585,10 +587,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     return result;
   };
   const customerTransportIn = (tx: Tx, subject: CustomerSubject, orderId: string, query: unknown) =>
-    inCustomerTransport(tx, subject, context => service.customerOrderTransport.readIn(context, orderId, query));
+    inCustomerTransport(tx, subject, "business", context => service.customerOrderTransport.readIn(context, orderId, query));
   /** 任务登记和原结果读取只需当前合同读权，不重跑运单查询或用旧修订代替当前授权。 */
-  const authorizeCustomerTransportIn = (tx: Tx, subject: CustomerSubject, orderId?: string) =>
-    inCustomerTransport(tx, subject, async context => {
+  const authorizeCustomerTransportIn = (tx: Tx, subject: CustomerSubject, orderId?: string, purpose: CustomerTransportPurpose = "business") =>
+    inCustomerTransport(tx, subject, purpose, async context => {
       if (orderId === undefined) return null;
       const order = await context.store.orders.get("order", orderId);
       if (!order || order.id !== orderId || order.tenantId !== subject.tenantId || order.kind !== "transport")

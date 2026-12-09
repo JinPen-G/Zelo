@@ -1,8 +1,9 @@
-/** 货主查运的原请求和 Task 创建，沿原客户会话、订阅、Core 合同与同一 Native。 */
+/** 货主查运的原请求、Task、首次 Run 和历史结果，沿原客户会话及 Core 读权。 */
 import { randomUUID } from "node:crypto";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { z } from "zod";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
+import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { SecretBox, SubscriptionService } from "@rental-os/platform-server";
 import type { PlatformClientAuthService } from "@rental-os/platform-server/client-auth";
@@ -11,14 +12,23 @@ import { aiTaskAccessFromContext, createAiBodyStorageDatabase } from "@rental-os
 import { createPublicClientTaskAuthority, type PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import { createPublicAiTaskPersistence, type AiTaskRepositoryOperation } from "@rental-os/ai-native-server/task-persistence";
 import { createAiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
-import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CustomerTransportTrackInput, prepareCustomerTransportOriginalRequest,
-  readCustomerTransportTaskPublication } from "@rental-os/multimodal-core/agent-transport-progress";
+import { aiStepActionId } from "@rental-os/ai-native-server/task-steps";
+import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool, CustomerTransportTrackInput,
+  CustomerTransportTaskArtifact, createCustomerTransportTaskRunner, prepareCustomerTransportOriginalRequest,
+  readCustomerTransportTaskArtifact, readCustomerTransportTaskPublication } from "@rental-os/multimodal-core/agent-transport-progress";
 import type { composeMultimodalApplication } from "./assembly";
 
 const id = z.string().uuid();
 export const TransportTaskPrepare = z.object({ operationId: id, input: CustomerTransportTrackInput }).strict();
 export const TransportTaskPreparationReceipt = z.object({ operationId: id }).strict();
 export const TransportTaskCreation = z.object({ inputRef: id }).strict();
+export const TransportTaskReference = z.object({ taskId: id }).strict();
+const taskStatus = z.enum(AI_TASK_STATUSES_DRAFT);
+const revision = z.number().int().positive().max(4294967295);
+export const TransportTaskRunObservation = z.object({ taskId: id, runId: id, taskStatus, runStatus: taskStatus,
+  taskRevision: revision, runRevision: revision, retryable: z.literal(false),
+  result: z.object({ resultId: id, observedAt: z.string().datetime(), status: z.enum(["succeeded", "failed"]),
+    progress: CustomerTransportTaskArtifact.nullable() }).strict().nullable() }).strict();
 const permission = "multimodal:orders:self", feature = "ai.native.use";
 const txOptions = { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 } as const;
 const readRetention = 30 * 86400000;
@@ -34,19 +44,21 @@ export class TransportTaskOutcomeUnknown extends Error {
 }
 
 type Tx = Parameters<PublicAccountTaskAuthority["principalOn"]>[0];
+type RunnerInput = Parameters<typeof createCustomerTransportTaskRunner>[0];
 type Assembly = ReturnType<typeof composeMultimodalApplication>;
 type AuthorityInput = Parameters<typeof createPublicClientTaskAuthority>[0];
 export type SelectedTransportTaskDatabase = Parameters<typeof createPublicAiTaskPersistence>[0]["db"]
-  & AuthorityInput["db"] & Pick<Tx, "aiTaskOriginalRequest" | "aiTaskPlanPolicy" | "aiStep">;
+  & RunnerInput["database"] & AuthorityInput["db"] & Pick<Tx, "aiTaskOriginalRequest" | "aiTaskPlanPolicy" | "aiStep">;
 type ActionReader = Parameters<AuthorityInput["assertTaskAction"]>[0];
 type CreationInput = z.infer<typeof TransportTaskCreation>;
 type PreparationInput = z.infer<typeof TransportTaskPrepare>;
+type Purpose = "business" | "original_receipt";
 const creationKey = (inputRef: string) => `transport-t05:${inputRef}`;
 
 export function createCustomerTransportTaskRequests(input: {
   database: SelectedTransportTaskDatabase;
   clientAiData: NonNullable<Assembly["clientAiData"]>;
-  core: Pick<Assembly["multimodal"], "clientPrincipals" | "authorizeCustomerTransportIn">;
+  core: Pick<Assembly["multimodal"], "clientPrincipals" | "authorizeCustomerTransportIn" | "customerTransportIn">;
   auth: PlatformClientAuthService;
   secrets: Pick<SecretBox, "encrypt" | "decrypt">;
   subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">;
@@ -80,7 +92,7 @@ export function createCustomerTransportTaskRequests(input: {
       if (!state.newBusinessAllowed || !["active", "expiring"].includes(state.serviceStatus)
         || matching.length !== 1 || !matching[0].available || matching[0].categories.length) throw denied();
     }
-    async function source(tx: Tx, who: Owner, locator: { id: string } | { requestKey: string }) {
+    async function source(tx: Tx, who: Owner, locator: { id: string } | { requestKey: string }, purpose: Purpose = "original_receipt") {
       const row = await tx.aiTaskOriginalRequest.findFirst({ where: { ...who.fields, ...locator } });
       if (!row) return null;
       if (Object.entries({ ...who.fields, ...locator }).some(([key, expected]) => row[key as keyof typeof row] !== expected)
@@ -88,12 +100,12 @@ export function createCustomerTransportTaskRequests(input: {
         || !id.safeParse(row.id).success || row.revision !== 1) throw denied();
       const frozen = prepareCustomerTransportOriginalRequest(row, row.payload);
       if (frozen.contentHash !== row.contentHash || row.contractVersion !== frozen.contractVersion) throw unavailable();
-      const order = await input.core.authorizeCustomerTransportIn(tx, who.subject, frozen.payload.orderId);
+      const order = await input.core.authorizeCustomerTransportIn(tx, who.subject, frozen.payload.orderId, purpose);
       if (!order || order.orderId !== frozen.payload.orderId) throw denied();
       return { row, frozen, order };
     }
-    async function requiredSource(tx: Tx, who: Owner, inputRef: string) {
-      const original = await source(tx, who, { id: id.parse(inputRef) });
+    async function requiredSource(tx: Tx, who: Owner, inputRef: string, purpose?: Purpose) {
+      const original = await source(tx, who, { id: id.parse(inputRef) }, purpose);
       if (!original) throw denied();
       return original;
     }
@@ -105,38 +117,43 @@ export function createCustomerTransportTaskRequests(input: {
       const policy = await readCustomerTransportTaskPublication(tx, row.scopeId, clock());
       if (policy.policyRevision !== row.policyRevision || policy.policyHash !== row.policyHash) throw changed();
     }
-    async function task(tx: Tx, context: AiExecutionContext, taskId: string) {
+    async function task(tx: Tx, context: AiExecutionContext, taskId: string, purpose: Purpose = "original_receipt") {
       const who = await owner(tx, context);
-      const row = await tx.aiTask.findFirst({ where: { ...aiTaskAccessFromContext(context, id.parse(taskId), clock()).where, ...who.fields },
-        select: { id: true, scopeId: true, inputRef: true, inputRevision: true, inputHash: true, creationKey: true } });
-      if (!row || row.id !== taskId || row.scopeId !== who.fields.scopeId || !row.inputRef || row.creationKey !== creationKey(row.inputRef)) throw denied();
-      const original = await requiredSource(tx, who, row.inputRef);
+      const access = aiTaskAccessFromContext(context, id.parse(taskId), clock());
+      const row = await tx.aiTask.findFirst({ where: { ...access.where, ...who.fields }, select: {
+        id: true, scopeId: true, scopeKind: true, audience: true, ownerKind: true, ownerId: true, sceneCode: true, sceneVersion: true,
+        inputRef: true, inputRevision: true, inputHash: true, creationKey: true, status: true, revision: true, archivedAt: true, cancelRequestedAt: true } });
+      if (!row || row.id !== taskId || row.scopeKind !== access.scope.kind || row.archivedAt !== null
+        || Object.entries(who.fields).some(([key, expected]) => row[key as keyof typeof row] !== expected)
+        || !row.inputRef || row.creationKey !== creationKey(row.inputRef)) throw denied();
+      const original = await requiredSource(tx, who, row.inputRef, purpose);
       if (row.inputRevision !== original.row.revision || row.inputHash !== original.row.contentHash) throw denied();
-      return { who, original };
+      return { who, original, row, scope: access.scope };
     }
 
     const authority = await createPublicClientTaskAuthority({ db, auth: input.auth, principals: input.core.clientPrincipals,
       entryPermission: operation => operations.includes(operation) ? permission : undefined, creationPermission: permission, clock,
       clientPermissions: (_reader, subject, tx) => inTx(tx, async native => {
-        await input.core.authorizeCustomerTransportIn(native, subject);
+        await input.core.authorizeCustomerTransportIn(native, subject, undefined, "original_receipt");
         return [permission];
       }), assertDataAvailable: assertAvailable,
       async assertTaskAction(_reader: ActionReader, context, taskId, operation, tx) {
         if (!operations.includes(operation)) throw denied();
-        await inTx(tx, async native => { const checked = await task(native, context, taskId);
-          if (workActions.includes(operation)) await live(native, checked.who, checked.original); });
+        const startsWork = workActions.includes(operation);
+        await inTx(tx, async native => { const checked = await task(native, context, taskId, startsWork ? "business" : "original_receipt");
+          if (startsWork) await live(native, checked.who, checked.original); });
       }, async assertReference(tx, context, reference) {
         if (reference.kind === "creation") {
           if (reference.sceneCode !== scene.code) throw denied();
           const who = await owner(tx, context);
-          await live(tx, who, await requiredSource(tx, who, reference.inputRef)); return;
+          await live(tx, who, await requiredSource(tx, who, reference.inputRef, "business")); return;
         }
         if (reference.kind === "task" || reference.kind === "task_control") { await task(tx, context, reference.taskId); return; }
         if (reference.kind === "step") {
           const who = await owner(tx, context);
           const step = await tx.aiStep.findFirst({ where: { id: id.parse(reference.stepId), scopeId: who.fields.scopeId }, select: { taskId: true } });
           if (!step) throw denied();
-          const checked = await task(tx, context, step.taskId);
+          const checked = await task(tx, context, step.taskId, "business");
           await live(tx, checked.who, checked.original); return;
         }
         throw denied(); // 查运任务没有模型调用或委托身份。
@@ -145,7 +162,8 @@ export function createCustomerTransportTaskRequests(input: {
     const originalGrant = async (sceneCode: string, inputRef: string, native: Tx | undefined, start: boolean) => {
       if (sceneCode !== scene.code) throw denied();
       return inTx(native, async tx => {
-        const context = await authority.principalOn(tx), who = await owner(tx, context), original = await requiredSource(tx, who, inputRef);
+        const context = await authority.principalOn(tx), who = await owner(tx, context);
+        const original = await requiredSource(tx, who, inputRef, start ? "business" : "original_receipt");
         if (start) await live(tx, who, original);
         const final = aiTaskAccessFromContext(await authority.principalOn(tx), "transport-t05-owner", clock());
         if (final.bindingKey !== who.binding) throw denied();
@@ -160,12 +178,12 @@ export function createCustomerTransportTaskRequests(input: {
           if (command.sceneCode !== scene.code || command.creationKey !== creationKey(command.inputRef)) throw denied();
           const rows = await tx.$queryRaw<{ id: string }[]>(sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${grant.scopeId} AND id = ${command.inputRef} FOR UPDATE`);
           if (rows.length !== 1 || rows[0].id !== command.inputRef) throw denied();
-          const who = await owner(tx, grant.context), original = await requiredSource(tx, who, command.inputRef);
+          const who = await owner(tx, grant.context), original = await requiredSource(tx, who, command.inputRef, "business");
           if (who.fields.scopeId !== grant.scopeId || original.row.contentHash !== grant.inputHash || original.row.revision !== grant.inputRevision) throw denied();
           await live(tx, who, original);
         },
         async registerActions(tx, created) {
-          const who = await owner(tx, await authority.principalOn(tx)), original = await requiredSource(tx, who, created.inputRef);
+          const who = await owner(tx, await authority.principalOn(tx)), original = await requiredSource(tx, who, created.inputRef, "business");
           if (created.scopeId !== who.fields.scopeId) throw denied();
           const installed = await tx.aiTaskActionPolicy.createMany({ data: operations.map(operation => ({ scopeId: created.scopeId,
             taskId: created.taskId, operation, revision: 1, requiredPermissions: [permission], expiresAt: workActions.includes(operation)
@@ -205,7 +223,7 @@ export function createCustomerTransportTaskRequests(input: {
           await tx.aiTaskOriginalRequest.create({ data: { ...basis, id: inputRef, revision: 1, payload: frozen.payload,
             contentHash: frozen.contentHash, contractVersion: frozen.contractVersion, createdAt: now,
             expiresAt: new Date(Math.min(policy.expiresAt.getTime(), now.getTime() + readRetention)) } });
-          const saved = await requiredSource(tx, who, inputRef);
+          const saved = await requiredSource(tx, who, inputRef, "business");
           samePayload(saved); await live(tx, who, saved); await authority.principalOn(tx);
           return receipt(operationId, saved);
         });
@@ -240,14 +258,104 @@ export function createCustomerTransportTaskRequests(input: {
       return project(after).catch(() => { throw new TransportTaskOutcomeUnknown(); });
     }
 
-    return Object.freeze({ prepare, observeInput, creation, close: authority.close });
+    // The caller only supplies Task ID. The original first Run, fencing token and lease come from storage.
+    async function runBasis(tx: Tx, taskId: string, purpose: Purpose) {
+      const checked = await task(tx, await authority.principalOn(tx), taskId, purpose);
+      const { original, row, who, scope } = checked, key = { scopeId: row.scopeId, taskId };
+      const runs = await tx.aiRun.findMany({ where: { ...key, sequence: 1 }, take: 2, select: {
+        id: true, scopeId: true, taskId: true, sequence: true, actorKind: true, actorId: true, status: true, revision: true,
+        fencingToken: true, leaseOwnerId: true, leaseExpiresAt: true, inputReceiptId: true, resourceOriginRunId: true } });
+      const run = runs[0];
+      if (runs.length !== 1 || !id.safeParse(run.id).success || run.taskId !== taskId || run.scopeId !== key.scopeId || run.sequence !== 1
+        || run.actorKind !== "USER" || run.actorId !== who.subject.userId || run.inputReceiptId !== null || run.resourceOriginRunId !== null)
+        throw unavailable();
+      const runKey = { ...key, runId: run.id }, steps = await tx.aiStep.findMany({ where: runKey, take: 2, select: {
+        id: true, scopeId: true, taskId: true, runId: true, actionId: true, inputRef: true, requestFingerprint: true,
+        toolCode: true, toolVersion: true, revision: true, status: true, resultRef: true } });
+      if (steps.length > 1) throw unavailable();
+      const step = steps[0] ?? null, registrationRef = creationKey(original.row.id);
+      if (step) {
+        const actionInputId = id.safeParse(step.inputRef);
+        if (!id.safeParse(step.id).success || step.scopeId !== key.scopeId || step.taskId !== taskId || step.runId !== run.id
+          || step.actionId !== aiStepActionId(scope, taskId, registrationRef) || !actionInputId.success
+          || step.requestFingerprint !== original.frozen.fingerprint || step.toolCode !== tool.code || step.toolVersion !== tool.version) throw denied();
+        const action = await tx.aiTaskActionInput.findFirst({ where: { ...runKey, id: actionInputId.data, registrationRef },
+          select: { id: true, scopeId: true, taskId: true, runId: true, registrationRef: true, fingerprint: true, toolCode: true, toolVersion: true } });
+        if (!action || action.id !== actionInputId.data || action.scopeId !== key.scopeId || action.taskId !== taskId || action.runId !== run.id
+          || action.registrationRef !== registrationRef || action.fingerprint !== step.requestFingerprint
+          || action.toolCode !== tool.code || action.toolVersion !== tool.version) throw denied();
+      }
+      await authority.principalOn(tx);
+      return { checked, run, step };
+    }
+
+    const snapshot = (taskId: string) => inTx(undefined, async tx => {
+      const { checked, run, step } = await runBasis(tx, taskId, "original_receipt");
+      return { taskId, runId: run.id, taskStatus: checked.row.status.toLowerCase(), runStatus: run.status.toLowerCase(),
+        taskRevision: checked.row.revision, runRevision: run.revision, step, sourceHash: checked.original.row.contentHash,
+        binding: checked.who.binding, source: checked.original.frozen.payload };
+    });
+
+    async function result(taskId: string) {
+      const before = await snapshot(taskId), result = await tasks.readRunResults({ taskId, runId: before.runId, limit: 1 });
+      // Compare original facts after the public artifact reader. A newer business revision
+      // may exist; the current read authority, rather than that revision, limits delivery.
+      const after = await snapshot(taskId), { step } = after;
+      if (requestFingerprint(before) !== requestFingerprint(after) || result.taskRevision !== after.taskRevision
+        || result.runRevision !== after.runRevision || result.taskStatus !== after.taskStatus || result.runStatus !== after.runStatus
+        || result.hasMore || result.items.length !== (step ? 1 : 0)) throw changed();
+      const item = result.items[0];
+      if (item && (!step || item.stepId !== step.id || item.revision !== step.revision || item.toolCode !== tool.code
+        || item.toolVersion !== tool.version || item.stepStatus !== step.status.toLowerCase())) throw unavailable();
+      const saved = item?.observation === "terminal_result" ? item.result : null;
+      if (saved && (!step || !saved.completeMeasurement || saved.stepId !== step.id || saved.resultId !== step.resultRef
+        || saved.actionId !== step.actionId || saved.status === "unknown")) throw unavailable();
+      const value = TransportTaskRunObservation.safeParse({ taskId, runId: after.runId, taskStatus: after.taskStatus,
+        taskRevision: after.taskRevision, runStatus: after.runStatus, runRevision: after.runRevision, retryable: false,
+        result: saved && { resultId: saved.resultId, observedAt: saved.observedAt, status: saved.status,
+          progress: saved.status === "succeeded" ? readCustomerTransportTaskArtifact(saved.payload, after.source) : null } });
+      if (!value.success) throw unavailable();
+      authority.assertCurrent();
+      return value.data;
+    }
+
+    async function execute(taskId: string) {
+      const command = await inTx(undefined, async tx => {
+        const { checked, run, step } = await runBasis(tx, taskId, "business");
+        const { row, who, original } = checked;
+        if (row.status !== "QUEUED" || row.revision !== 1 || row.cancelRequestedAt !== null || run.status !== "QUEUED"
+          || run.revision !== 1 || !run.fencingToken.isZero() || run.leaseOwnerId !== null || run.leaseExpiresAt !== null || step) return null;
+        await live(tx, who, original);
+        return { taskId, runId: run.id, expectedTaskRevision: row.revision, expectedRunRevision: run.revision,
+          expectedFencingToken: "0", holderId: randomUUID(), leaseMs: 120000 };
+      });
+      if (!command) return result(taskId);
+      const runner = createCustomerTransportTaskRunner({ database: db, transactions, authority, clock,
+        customerTransportIn: input.core.customerTransportIn,
+        async assertReleaseIn(tx, context, location, raw) {
+          const { original } = await task(tx, context, location.taskId, "business");
+          if (original.frozen.fingerprint !== location.fingerprint) throw denied();
+          readCustomerTransportTaskArtifact(raw, original.frozen.payload);
+        } });
+      try { await runner.runPrepared(command, signal); }
+      catch {
+        const observed = await result(taskId).catch(() => null);
+        if (observed?.result) return observed;
+        throw new TransportTaskOutcomeUnknown();
+      }
+      return result(taskId).catch(() => { throw new TransportTaskOutcomeUnknown(); });
+    }
+
+    return Object.freeze({ prepare, observeInput, creation, execute, result, close: authority.close });
   }
 
-  return Object.freeze({ async consume(action: "prepare" | "preparation" | "create" | "creation", request: { headers: { authorization?: unknown } }, raw: unknown, signal: AbortSignal) {
+  return Object.freeze({ async consume(action: "prepare" | "preparation" | "create" | "creation" | "execute" | "result",
+    request: { headers: { authorization?: unknown } }, raw: unknown, signal: AbortSignal) {
     const session = await bind(request, signal);
     try {
       if (action === "prepare") return await session.prepare(TransportTaskPrepare.parse(raw));
       if (action === "preparation") return (await session.observeInput(TransportTaskPreparationReceipt.parse(raw).operationId)).view;
+      if (action === "execute" || action === "result") return await session[action](TransportTaskReference.parse(raw).taskId);
       return await session.creation(TransportTaskCreation.parse(raw), action === "create");
     } finally { session.close(); }
   } });
