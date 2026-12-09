@@ -38,3 +38,10 @@ npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公�
 同一 T05 还接受 `customer_project_tracking`：项目 ID、准确项目修订及合同页偏移来自原项目页。执行读取同一 Native 内的普通项目参加者；成果按项目和最多五份当前可读合同返回。原结果回读另核其中每条原运踪事件的当前合同承载关系，后续修订本身不抹去历史快照。合同收据的原字段保持兼容，项目收据显式标记类型；两者沿原发布、原 Task/Run/Step、计量及加密成果，不增加数据库迁移或另一套执行入口。
 
 T04 的 `customer_project` 输入接受本人来源份额、项目修订、章节及有界分页，仍使用六条原任务接口。创建键和步骤引用为 `transport-t04:<原请求ID>`，不与 T05 的原号混用。执行沿同 Native 普通项目/合同读口，结果回读逐项目、合同及运单复权；项目升级后可读仍获权的历史快照。不会因响应不确定、撤回发布或重新打开页面自动重派任务。
+
+
+### 承运商工具发布
+
+同一选装入口通过[承运商发布参加者](src/operator-ai-transport-publication.ts)及[原operator路由](src/operator-ai-transport-publication-http.ts)登记 `GET /api/platform/multimodal/carrier-task-publication`、同路径 `POST` 和 `POST /operation`。当前完整租户配置管理员明确选择 `multimodal.carrier` v1 的已声明 R0／R1 工具、期限和累计资源政策，沿原计划政策与操作审计保存；缺政策默认不发布，客户、受限空间和未经授权的配置请求不能进入。
+
+该配置不授予企业／合同／字段读写权，不执行工具、不自动启动 Task，也不登记 R2／R3 模型动作。原 Task 创建及执行仍须当前权益、已绑定的实际工具来源和成果门禁；缺任何参加者保持不可用。发布或撤回均按原修订及原操作号核对，历史回执读取原保存快照，响应不确定或查无回执都不能换号重发。货主原六条任务接口及其单独发布政策保持，普通未选装 AI 的宿主不新增依赖。
