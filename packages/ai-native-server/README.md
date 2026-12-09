@@ -105,6 +105,12 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 提交应答丢失或提交后撤权返回 `AI_RESULT_UNKNOWN`、`retryable=false`、`nextAction=reconcile`。保留原 Task／Run／Step 定位，通过原 `task-persistence` 和 `task-observation` 读取事实；不得换键重派或以错误证明回滚。该出口不写业务结果或模型金额账。
 
+### 原计划的结构化成果
+
+`TaskPlanObservationReader` 与 `createPublicTaskObservation().plans` 从[原计划观察](src/task-observation.ts)读取持久 Task／Run／Step，保留保存的 planHash、taskRevision、registrationRef 和原结果定位。原 `read_metadata`、`read_events`、`read_step_terminal` 权威围住同一只读快照，交付前再核当前权限；不创建计划或执行账，也不调用模型。
+
+交付使用 `@rental-os/platform-contracts/ai-task-plan` 的 `AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER.schema.parse(output, taskId)`，与Core贡献的 `original-task-plan / workflow` 共用同一严格载荷。schema不承担身份或来源授权，Core的原读口与前端当前范围／水位检查继续保留；超限、未发布及已清理分别表示，计划和步骤状态不推出业务成功或财务结清。这里只提供真实数据接点，实际通用视图须由共享后台适配，其他结构化成果须有各自原生产者。
+
 ### 目标结果核验的 Core 接入
 
 `@rental-os/ai-native-server/task-observation` 的 `TaskGoalVerificationReader` 统一读取原目标条件、计划图、步骤和成果绑定，实现见[公共目标核验](src/runtime/task-goal-verification.reader.ts)。Core 只登记自己的 `TaskGoalEvidenceSource`，读取原业务事实及收据，不复制 Task 核验流程。

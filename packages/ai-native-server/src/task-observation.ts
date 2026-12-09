@@ -5,8 +5,8 @@ import type { PrismaClient } from '@prisma/client';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AI_TASK_DRAFT_VERSION, type AiTaskStatusDraft, type AiStepStatusDraft } from '@rental-os/platform-contracts/ai-task';
-import { AI_TASK_PLAN_OBSERVATION_LIMITS, AI_TASK_PLAN_OBSERVATION_VERSION, isAiTaskPlanRead, isAiTaskPlanObservation,
-  type AiTaskPlanObservationDraft, type AiTaskPlanReadDraft, type AiTaskRunPlanObservationDraft }
+import { AI_TASK_PLAN_OBSERVATION_LIMITS, AI_TASK_PLAN_OBSERVATION_VERSION, isAiTaskPlanRead,
+  AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER, type AiTaskPlanObservationDraft, type AiTaskPlanReadDraft, type AiTaskRunPlanObservationDraft }
   from '@rental-os/platform-contracts/ai-task-plan';
 import { AiTaskListRepository, type AiTaskListAuthority } from './runtime/ai-task-list.repository';
 import { TaskEventReader, type TaskEventDatabase, type TaskResultKind } from './runtime/task-event-reader';
@@ -147,10 +147,8 @@ export class TaskPlanObservationReader {
       throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
     }
     await check();
-    if (!isAiTaskPlanObservation(output, taskId)
-      || Buffer.byteLength(JSON.stringify(output), 'utf8') > AI_TASK_PLAN_OBSERVATION_LIMITS.bytes)
-      throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
-    return output;
+    try { return AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER.schema.parse(output, taskId); }
+    catch { throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE'); }
   }
 }
 

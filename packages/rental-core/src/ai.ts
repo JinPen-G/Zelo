@@ -4,6 +4,7 @@ import { CORE_AI_CONTRIBUTION_VERSION, CoreAiContributionSchema, CoreAiPresetSch
   type CoreAiCapability, type CoreAiConversationScene, type CoreAiContribution, type CoreAiPreset } from '@rental-os/core-contracts/ai';
 import type { CoreManifest } from '@rental-os/core-contracts';
 import { AI_TOOL_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE } from '@rental-os/platform-contracts/ai-task';
+import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from '@rental-os/platform-contracts/ai-task-plan';
 import { RENTAL_CORE_ID, RENTAL_CORE_VERSION } from './core-identity';
 
 export const RENTAL_AI_SCOPE_POLICIES = ['rental.current-workspace', 'rental.original-order'] as const;
@@ -136,5 +137,5 @@ export function createRentalStandardAiContribution(input: {
     .map(checkpoint => ({ id: checkpoint.id, capabilities: checkpoint.tools.filter(tool => used.has(tool)).map(reference) }));
   return parseCoreAiContribution(input.manifest, CoreAiContributionSchema.parse({ contractVersion: CORE_AI_CONTRIBUTION_VERSION,
     coreId: RENTAL_CORE_ID, implementationVersion: RENTAL_CORE_VERSION, capabilities, checkpoints, presets,
-    artifactRenderers: [], proposalTargets: [] }));
+    artifactRenderers: [AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER], proposalTargets: [] }));
 }

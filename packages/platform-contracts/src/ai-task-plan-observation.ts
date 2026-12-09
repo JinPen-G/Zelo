@@ -130,6 +130,28 @@ export function isAiTaskPlanObservation(value: unknown, taskId: string): value i
     : last?.state === 'observed' ? last.goalPlan?.goal.criteriaState ?? 'not_recorded' : 'not_recorded');
 }
 
+/** The artifact payload is the original plan observation, not a second plan
+ * protocol or model object. Shape validation cannot grant source access. Hosts
+ * pass the exact task ID and retain their current read and display fences. */
+export const AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER = Object.freeze({
+  kind: 'original-task-plan' as const,
+  view: 'workflow' as const,
+  schema: Object.freeze({
+    parse(value: unknown, expectedTaskId?: string): AiTaskPlanObservationDraft {
+      let detached: unknown;
+      try { detached = structuredClone(value); }
+      catch { throw Error('AI_INVALID_INPUT'); }
+      const task = detached !== null && typeof detached === 'object' && 'task' in detached ? detached.task : undefined;
+      const taskId = expectedTaskId ?? (task !== null && typeof task === 'object' && 'taskId' in task
+        && typeof task.taskId === 'string' ? task.taskId : undefined);
+      if (typeof taskId !== 'string' || !isAiTaskPlanObservation(detached, taskId)
+        || new TextEncoder().encode(JSON.stringify(detached)).byteLength > AI_TASK_PLAN_OBSERVATION_LIMITS.bytes)
+        throw Error('AI_INVALID_INPUT');
+      return detached;
+    },
+  }),
+});
+
 export function aiTaskOriginalGoalSpec(observation: AiTaskPlanObservationDraft): AiGoalSpecDraft | undefined {
   const root = observation.runs[0]?.plan;
   return observation.goalSpec ?? (root?.state === 'observed' ? root.goalPlan?.goal : undefined);

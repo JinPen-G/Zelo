@@ -54,6 +54,8 @@ Rental Core 按租户与经营空间（`rental-workspace`）双层边界隔离�
 
 固定包须显式声明 `entries.ai=dist/ai.js`，并包含该正式出口的实际构建文件。宿主提供原工具输入／输出校验、原模型政策和明确的原 Runner 资源上限；缺项或不同场景版本拒绝整组装配，不填默认额度。可用生产者见 [Rental Runtime 选择](../rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)，实际宿主与打包方式见 [API 接入说明](../../apps/rental-api/README.md#标准能力与原runtime配对)。
 
+标准贡献登记 `original-task-plan / workflow` 成果，schema直接复用公共 `AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER`。真实载荷来自原TaskCenter `plans` 读口，包含准确Task水位、Run、planHash、步骤登记和原结果定位；这项声明不生成模型成果、运行计划、批准或业务收据。共享后台消费同一获权读取结果，保留原会话／Task及来源复核；其他Core可用自己的原计划读口登记同一公共schema，公共平台不内置Rental的业务规则。
+
 模板按 `@rental-os/core-contracts/ai` 进入公共企业配置与本人目录。企业管理员仍须启用、分配并在模板范围内收紧；当前身份、业务对象／字段／地点、原计划、模型与预算以及每次工具执行继续取权限交集。安装声明不自动创建企业配置、会话、任务或模型调用。传统业务页面和原收据读取保持独立可用。
 
 ---

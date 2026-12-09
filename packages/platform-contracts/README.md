@@ -42,6 +42,8 @@ import { TenantStatus, type PlatformSessionContextResponse } from "@rental-os/pl
 
 `@rental-os/platform-contracts/ai-task-plan` 提供[原保存计划观察](src/ai-task-plan-observation.ts)及同源封闭 schema。它分别表示原运行计划、已登记步骤和原人类目标，保留保存时的哈希与资源上限，不从当前政策重建历史。最多32次原运行、累计1000个计划步骤；超限只给明确状态，不能把局部窗口当完整计划。未登记、内容已清理和未发布保持不同含义。新版计划可包含下述目标绑定与版本图；该观察不授予工具、批准、租约、财务额度或目标完成状态。
 
+同一出口的 `AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER` 提供 `kind: original-task-plan`、`view: workflow` 和原观察的严格 `schema.parse`。载荷仍是 `AiTaskPlanObservationDraft`，没有第二套计划 DTO。生产者传入准确任务 ID，校验同一任务／运行／步骤关系和1 MiB上限后返回独立副本；Core可复用这一声明。schema本身只验证结构，实际读口与呈现消费者继续核当前身份、Core／容器、原来源和Task水位，不能把任意模型对象解释成原保存计划。
+
 可选 `goalSpec` 投影根运行已保存的目标绑定，与当前运行的计划发布状态分开。`aiTaskOriginalGoalSpec`／`aiTaskOriginalGoalPlan` 从原观察取得该绑定；后继计划尚未发布时仍保留原目标，但不合成执行节点或复制已清理的正文。旧响应缺少该投影时沿已有根计划读取，不补造历史。
 
 `@rental-os/platform-contracts/ai-goal-plan` 提供[GoalSpec 与 PlanGraph](src/ai-goal-plan.ts)的封闭合同、DAG 顺序及原 Run 绑定校验。GoalSpec 指向根 Task 的准确原输入及其修订／摘要，保留冻结范围、原资源来源、上限、自动执行边界和预期完成条件。目标正文仍由原输入 ACL 和保留规则管理，计划不再保存一份提示词副本；没有读取原正文时不能从图节点或模板回填目标。PlanGraph 将节点、依赖、能力／工具版本、检查点及批准要求关联到原 Run／registrationRef，不增加派发队列或执行账。
