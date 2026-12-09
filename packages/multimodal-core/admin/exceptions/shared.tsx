@@ -11,6 +11,8 @@ import { EMERGENCY_MEASURES, EMERGENCY_SCENARIOS } from "../../src/exceptions/em
 import { ReverseArrangementFacts } from "./reverse-arrangement";
 export { at, destination, options, permit, unitLabels, useTransportNavigation as useExceptionsNavigation } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, textField, ReferenceSelect } from "../transport-resources/fields";
+export const exceptionReceiptPath = (enterpriseId: string, operationId: string) =>
+  `/enterprises/${encodeURIComponent(enterpriseId)}/transport-exceptions/operations/${encodeURIComponent(operationId)}/receipt`;
 export const exceptionKinds = { authority: "收货授权", delivery: "分批签收", incident: "异常事项", incident_draft: "本人异常草稿", disposition: "数量处置", change_request: "变更申请", policy: "保单原件", claim: "赔付与追偿", emergency_plan: "应急预案", emergency: "紧急保全" };
 export const exceptionStates: Record<string, string> = { active: "有效", revoked: "已撤销", offered: "待签收", confirmed: "已签收", cancelled: "已撤回",
   proxy_pending_verify: "代录待核", proxy_disputed: "纸签有争议，待补证",
@@ -28,7 +30,7 @@ export function useExceptionOperation(target: string, enterpriseId: string, orde
   return useMultimodalOriginalOperation({ module: "exceptions", receipt: ExceptionsReceiptSchema.parse, lookup: ExceptionsReceiptLookup.parse,
     identity: receipt => ({ id: orderTarget ? receipt.orderId : receipt.records.find(value => value.id === target)?.id ?? receipt.records[0].id,
       tenantId: receipt.tenantId, enterpriseId: receipt.actorEnterpriseId }),
-    recovery: { lookup: (request, operationId) => request(`/enterprises/${enterpriseId}/transport-exceptions/operations/${operationId}`) } }, target, enterpriseId);
+    recovery: { lookup: (request, operationId) => request(exceptionReceiptPath(enterpriseId, operationId)) } }, target, enterpriseId);
 }
 export function ExceptionsFeedback({ operation, error }: { operation: ReturnType<typeof useExceptionOperation>; error?: unknown }) {
   return <>{operation.receipt && <Alert type="success" title="办理结果已记录" description={`原操作 ${operation.receipt.operationId} 已保存。`} />}

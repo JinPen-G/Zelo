@@ -48,8 +48,8 @@
 | prepaidSurplus | GET S/surplus |
 | prepaidCarryovers | GET S |
 | prepaidCarryoverOperation | GET S/operations/:operationId，原收据 |
-| prepaidCarryover | GET S/:recordId |
-| prepaidCarryoverHistory | GET S/:recordId/history |
+| prepaidCarryover | GET S/records/:recordId |
+| prepaidCarryoverHistory | GET S/records/:recordId/history |
 | preparePrepaidCarryover | POST S |
 | confirmPrepaidCarryover | POST S/:recordId/confirm |
 | cancelPrepaidCarryover | POST S/:recordId/cancel |
@@ -59,8 +59,8 @@
 | customerPrepaidSurplus | GET C/surplus |
 | customerPrepaidCarryovers | GET C |
 | customerPrepaidCarryoverOperation | GET C/operations/:operationId，原收据 |
-| customerPrepaidCarryover | GET C/:recordId |
-| customerPrepaidCarryoverHistory | GET C/:recordId/history |
+| customerPrepaidCarryover | GET C/records/:recordId |
+| customerPrepaidCarryoverHistory | GET C/records/:recordId/history |
 | prepareCustomerPrepaidCarryover | POST C |
 | confirmCustomerPrepaidCarryover | POST C/:recordId/confirm |
 | cancelCustomerPrepaidCarryover | POST C/:recordId/cancel |

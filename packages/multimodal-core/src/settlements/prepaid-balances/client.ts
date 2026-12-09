@@ -71,7 +71,8 @@ export function createPrepaidBalancesClientPort(http: FinanceClientRequest) {
   };
   const recordFor = (mode: "view" | "confirm" | "cancel"): ClientRoute["load"] => async (request, scope, lifetime) => {
     const target = financeScope(request), id = ClientRecordId.parse(request.params.id);
-    const [raw, rawHistory] = await Promise.all([readFinance(http, `${path(target)}/${id}`, scope, lifetime), readFinance(http, `${path(target)}/${id}/history`, scope, lifetime)]);
+    const recordPath = `${path(target)}/records/${id}`;
+    const [raw, rawHistory] = await Promise.all([readFinance(http, recordPath, scope, lifetime), readFinance(http, `${recordPath}/history`, scope, lifetime)]);
     const view = CustomerPrepaidView.parse(raw), history = CustomerPrepaidHistory.parse(rawHistory), value = view.record;
     sameFinanceScope(value, target);
     if (value.id !== id || history.length !== value.revision || history.some((event, index) => event.revision !== index + 1 || event.record.id !== id

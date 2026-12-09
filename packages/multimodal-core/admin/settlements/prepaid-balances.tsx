@@ -128,7 +128,8 @@ function CarryoverForm() {
     recovery: { lookup: (currentRequest, operationId) => currentRequest(`${rootPath(enterpriseId)}/operations/${operationId}`) } }, recordId, enterpriseId);
   const query = useQuery({ queryKey: [...queryKey, "prepaid-record", enterpriseId, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     z.string().uuid().parse(enterpriseId); z.string().uuid().parse(recordId);
-    const [raw, rawHistory] = await Promise.all([request(`${rootPath(enterpriseId)}/${recordId}`, { signal }), request(`${rootPath(enterpriseId)}/${recordId}/history`, { signal })]);
+    const recordPath = `${rootPath(enterpriseId)}/records/${recordId}`;
+    const [raw, rawHistory] = await Promise.all([request(recordPath, { signal }), request(`${recordPath}/history`, { signal })]);
     const value = PrepaidView.parse(raw), history = z.array(PrepaidEvent).parse(rawHistory);
     if (value.record.id !== recordId || value.record.enterpriseId !== enterpriseId || history.length !== value.record.revision
       || history.some((event, index) => event.revision !== index + 1 || event.carryoverId !== recordId || event.record.enterpriseId !== enterpriseId)

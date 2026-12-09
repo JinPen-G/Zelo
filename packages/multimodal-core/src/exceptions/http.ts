@@ -97,7 +97,7 @@ export const MULTIMODAL_EXCEPTIONS_HTTP: ExceptionsHttp = {
   exceptionsDispositionWithdraw: { ...confirm, path: "enterprises/:enterpriseId/transport-dispositions/:id/withdraw", params: owned, body: ExceptionAction, summary: "留据撤回尚未由客户决定的原处置提案，不移动货物" },
   exceptionsExecute: { ...confirm, path: "enterprises/:enterpriseId/transport-dispositions/:id/execute", params: owned, body: ExecuteDisposition, summary: "按已确认方案登记原数量处置" },
   exceptionsResolve: { ...confirm, path: "enterprises/:enterpriseId/transport-incidents/:id/resolve", params: owned, body: ExceptionAction, summary: "核原冻结与处置后办结异常" },
-  exceptionsReceipt: { ...read, purpose: "original_receipt", path: "enterprises/:enterpriseId/transport-exceptions/operations/:operationId", params: ownedOperation, response: ExceptionsReceiptLookup, summary: "读取本人企业原签收异常操作结果" },
+  exceptionsReceipt: { ...read, purpose: "original_receipt", path: "enterprises/:enterpriseId/transport-exceptions/operations/:operationId/receipt", params: ownedOperation, response: ExceptionsReceiptLookup, summary: "读取本人企业原签收异常操作结果" },
   customerExceptionsPage: { ...clientRead, path: "my/transport/exceptions", query: ExceptionsQuery, response: ExceptionsPage, summary: "读取本人原合同签收与异常" },
   customerExceptionsGet: { ...clientRead, path: "my/transport/exceptions/:kind/:id", params: record, response: ExceptionRecordSchema, summary: "读取本人原签收异常对象" },
   customerExceptionsFulfillment: { ...clientRead, path: "my/transport/fulfillment", query: order, response: FulfillmentStatusSchema, summary: "本人原合同已交付与待运余量" },

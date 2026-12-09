@@ -23,11 +23,11 @@ function OrderDetail() {
   const document = query.data, value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
   const formation = useQuery({ queryKey: [...queryKey, "orders-trunk-preview", enterpriseId, recordId],
     enabled: document?.kind === "order" && document.value.state === "customer_confirmed" && Boolean(document.value.acceptedQuote?.terms.trunkFormation), meta: { liveRefresh: false },
-    queryFn: async ({ signal }) => TrunkFormationPreview.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/trunk-formation-preview`, { signal })) });
+    queryFn: async ({ signal }) => TrunkFormationPreview.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/planning/trunk-formation-preview`, { signal })) });
   const failures = useQuery({ queryKey: [...queryKey, "orders-trunk-failures", enterpriseId, recordId],
     enabled: action === "trunk_failure_release" && can("orders:read") && can("waybills:read"), meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
-      const result = TrunkFailureChoices.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/trunk-failure-choices`, { signal }));
+      const result = TrunkFailureChoices.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/planning/trunk-failure-choices`, { signal }));
       if (result.orderId !== recordId) throw new Error("失败依据不属于当前合同"); return result;
     } });
   const unavailable = !document || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);

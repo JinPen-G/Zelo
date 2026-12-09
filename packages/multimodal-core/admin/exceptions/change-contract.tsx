@@ -7,7 +7,7 @@ import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ExceptionsReceiptLookup, ExceptionsReceiptSchema } from "../../src/exceptions/contracts";
 import { ApplyTransportChangeContract, TransportChangeContractPreparation } from "../../src/exceptions/change-contracts";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
-import { destination, ExceptionFacts, ExceptionsFeedback, exceptionState, noteField, permit, useExceptionsNavigation } from "./shared";
+import { destination, ExceptionFacts, ExceptionsFeedback, exceptionReceiptPath, exceptionState, noteField, permit, useExceptionsNavigation } from "./shared";
 
 type Values = { evidence: string };
 function useContractAdjustmentOperation(enterpriseId: string, id: string) {
@@ -21,7 +21,7 @@ function useContractAdjustmentOperation(enterpriseId: string, id: string) {
     return receipt;
   }, lookup: ExceptionsReceiptLookup.parse, identity: receipt => ({ id, tenantId: receipt.tenantId, enterpriseId: receipt.actorEnterpriseId }),
   recovery: { command: input => { const command = ApplyTransportChangeContract.parse(input); original.current = command; return command; },
-    lookup: (request, operationId) => request(`/enterprises/${enterpriseId}/transport-exceptions/operations/${operationId}`, { retryAuthentication: false }) } }, id, enterpriseId);
+    lookup: (request, operationId) => request(exceptionReceiptPath(enterpriseId, operationId), { retryAuthentication: false }) } }, id, enterpriseId);
   return { ...operation, original: original.current };
 }
 export function ChangeContractPage() { const { params } = useExceptionsNavigation(); return <ContractAdjustmentEditor key={`${params.enterpriseId}:${params.recordId}`} />; }

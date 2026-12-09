@@ -16,7 +16,7 @@
 
 原附件已登记 `handover_weighing` 场景，目标为原交接 `id`、原 `positionId`、实际 `recordedEnterpriseId` 和 `stage`。[文件参加者](../../attachments/weighing.ts)重查原运单／合同／货物行，原发草稿核交出管理权，到站复磅核接收确认权；引用后的文件按当前交接关系读取并比对原证明。普通字段通过原 `AttachmentTarget.safeParse` 消费正式场景，不借用 `delivery_receipt` 或门户附件。宿主必须提供原公共文件应用与同Native版本持有口，缺配置仍不可用；实际文件运输须另核。
 
-[静态贡献](module.ts)从原 `handovers.weighing` 取得实例，由中心登记薄控制器、纯 [HTTP 声明](http-contracts.ts)、[显式 OpenAPI 投影](openapi.ts)及资产。原接收引用的正向／逆向联合保留运行时合同，由本子域沿原投影转换，不改公共转换器。两条只读路由为 `GET enterprises/:enterpriseId/handovers/:id/weighing` 和 `POST enterprises/:enterpriseId/handovers/:id/weighing-preview`，均沿 `handovers:read` 和原 operator 企业关系；POST 预览不写业务操作。保存、提交、确认、撤回及原号恢复仍使用原交接入口，不增加通用改状态接口。服务端 [handlers](http.ts)与[Nest](nest.ts)消费同一原服务，浏览器不导入它们。
+[静态贡献](module.ts)从原 `handovers.weighing` 取得实例，由中心登记薄控制器、纯 [HTTP 声明](http-contracts.ts)、[显式 OpenAPI 投影](openapi.ts)及资产。原接收引用的正向／逆向联合保留运行时合同，由本子域沿原投影转换，不改公共转换器。两条只读路由为 `GET enterprises/:enterpriseId/handovers/:id/weighing/record` 和 `POST enterprises/:enterpriseId/handovers/:id/weighing-preview`，均沿 `handovers:read` 和原 operator 企业关系；POST 预览不写业务操作。保存、提交、确认、撤回及原号恢复仍使用原交接入口，不增加通用改状态接口。服务端 [handlers](http.ts)与[Nest](nest.ts)消费同一原服务，浏览器不导入它们。
 
 直接前置为原交接、原货物位置、原实际发到及 [合同容差读取](../../orders/measurement-tolerances.ts)。新增字段只进入原交接不可变 JSON；索引、正式数据版本、根服务、HTTP 聚合、宿主及 Git 由中心核收。客户没有新 operator 权限或财务入口。
 

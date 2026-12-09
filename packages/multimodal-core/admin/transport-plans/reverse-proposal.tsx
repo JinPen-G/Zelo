@@ -9,7 +9,7 @@ import { SaveTransportChange, TransportChangeImpact } from "../../src/exceptions
 import { ReversePlanChangePreparation } from "../../src/exceptions/reverse-plan-preparation-contracts";
 import { reversePlanProposalInput, type ReversePlanProposalInput, type ReversePlanProposalValues } from "./reverse-proposal-input";
 import { PlanStructureFields } from "./structure-fields";
-import { ExceptionsFeedback, ReversePlanProposalFacts } from "../exceptions/shared";
+import { ExceptionsFeedback, exceptionReceiptPath, ReversePlanProposalFacts } from "../exceptions/shared";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
 import { dateField, destination, noteField, permit, quantityField, ReferenceSelect, textField, usePlansNavigation } from "./shared";
 
@@ -29,7 +29,7 @@ function useReverseProposalOperation(enterpriseId: string, planId: string, reque
     if (command.id !== requestId || command.proposal.reversePlan?.sourcePlan.planId !== planId)
       throw new Error("原保存命令不属于本逆向父计划和草稿");
     original.current = command; return command;
-  }, lookup: (request, operationId) => request(`/enterprises/${enterpriseId}/transport-exceptions/operations/${operationId}`, { retryAuthentication: false }) } }, requestId, enterpriseId);
+  }, lookup: (request, operationId) => request(exceptionReceiptPath(enterpriseId, operationId), { retryAuthentication: false }) } }, requestId, enterpriseId);
   return { ...operation, original: original.current };
 }
 

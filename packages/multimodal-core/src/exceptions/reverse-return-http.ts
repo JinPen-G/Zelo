@@ -11,7 +11,7 @@ export const REVERSE_RETURN_HTTP = {
     params: owned, response: ReverseReturnSendingRecord, summary: "实际保管企业读取本份退回交出材料" },
   customerExceptionsReverseReturnPreparation: { ...base, method: "GET", audience: "client", permission: "orders:self", path: "my/transport/dispositions/:id/reverse-return-preparation",
     params: id, response: ReverseReturnCustomerPreparation, summary: "货主核对原最终接收人、本批量和实际交出依据" },
-  exceptionsReverseReturnSending: { ...base, method: "GET", permission: "exceptions:read", path: "enterprises/:enterpriseId/transport-reverse-returns/waybills/:id",
+  exceptionsReverseReturnSending: { ...base, method: "GET", permission: "exceptions:read", path: "enterprises/:enterpriseId/transport-reverse-returns/waybills/:id/sending",
     params: owned, query: ReverseReturnSendingQuery, response: ReverseReturnSending, summary: "读取本方逆向运单已接受退回方案的最小交出材料" },
   exceptionsReverseReturnHandover: { ...base, method: "POST", permission: "exceptions:confirm", path: "enterprises/:enterpriseId/transport-reverse-returns/:id/handover",
     params: owned, body: RecordReverseReturnHandover, response: ExceptionsReceiptSchema, summary: "实际保管企业记录本批交出，待货主核实收回" },

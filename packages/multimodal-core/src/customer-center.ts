@@ -61,7 +61,7 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
     : ["preferences", "reads", "comments", `comments/${id}/withdraw`, "reports", "cooperation", `cooperation/${id}`];
   if (portal.some(suffix => new RegExp(`^/my/portal/${suffix}$`, "u").test(path))) return true;
   const reads = ["finance", `finance/statements/${id}(?:/export)?`, `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
-    "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/${id}(?:/history)?`,
+    "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/records/${id}(?:/history)?`,
     "finance/refund-applications", `finance/refund-applications/drafts/${id}`, `finance/refund-applications/operations/${id}`, `finance/refund-applications/${id}`,
     "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
     "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`, `benefits/reservations/${id}/returns`];

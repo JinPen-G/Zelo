@@ -17,7 +17,7 @@ function Sending() {
   const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, waybillId } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0);
   const query = useQuery({ queryKey: [...queryKey, "reverse-return-sending", enterpriseId, waybillId, offset], enabled: can("exceptions:read"),
     meta: { liveRefresh: false }, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false, queryFn: async ({ signal }) => {
-      const value = ReverseReturnSending.parse(await request("/enterprises/" + enterpriseId + "/transport-reverse-returns/waybills/" + waybillId, { signal, params: { offset, limit: 20 } }));
+      const value = ReverseReturnSending.parse(await request(`/enterprises/${enterpriseId}/transport-reverse-returns/waybills/${waybillId}/sending`, { signal, params: { offset, limit: 20 } }));
       if (value.enterpriseId !== enterpriseId || value.waybillId !== waybillId) throw new Error("原保管企业或逆向运单不符"); return value;
     } });
   return <CorePage title="最终退回交出" summary="记录实际交出后，等待货主核实指定接收人已收回货物。" actions={[

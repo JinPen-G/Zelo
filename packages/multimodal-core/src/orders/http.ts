@@ -67,7 +67,7 @@ export const MULTIMODAL_ORDERS_HTTP: OrdersHttp = {
   ...CUSTOMER_TRANSPORT_PROGRESS_HTTP,
   ordersTrunkFormationChoices: { ...business, method: "GET", path: "enterprises/:enterpriseId/inquiries/:id/trunk-formation-choices", permission: "orders:read",
     summary: "读取本询价可关联的原干线范围，不开放其他企业价格", params: owned, response: TrunkFormationChoices },
-  ordersTrunkFormationPreview: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders/:id/trunk-formation-preview", permission: "orders:read",
+  ordersTrunkFormationPreview: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders/:id/planning/trunk-formation-preview", permission: "orders:read",
     summary: "只读核对本合同原成团条件、截止与当前有效覆盖量", params: owned, response: TrunkFormationPreview },
   ordersPage: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders", permission: "orders:read", summary: "查询本企业询价、报价和合同", params: enterprise, query: enterpriseQuery, response: OrdersPage },
   ordersGet: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders/:kind/:id", permission: "orders:read", summary: "读取本企业当前合同事实", params: ownedRecord, response: OrderDocumentSchema },

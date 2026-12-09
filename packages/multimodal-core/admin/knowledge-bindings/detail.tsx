@@ -14,9 +14,9 @@ function Detail({ id }: { id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useBindingNavigation(), [form] = Form.useForm<Values>();
   const [tab, setTab] = useState("current"), [offset, setOffset] = useState(0), operation = useBindingOperation(id);
   const query = useQuery({ queryKey: [...queryKey, "knowledge-binding-preview", id], meta: { liveRefresh: false },
-    queryFn: async ({ signal }) => BindingPreview.parse(await request(`/knowledge-bindings/${id}/preview`, { signal })) });
+    queryFn: async ({ signal }) => BindingPreview.parse(await request(`/knowledge-bindings/records/${id}/preview`, { signal })) });
   const historyKey = [...queryKey, "knowledge-binding-history", id, offset];
-  const history = useQuery({ queryKey: historyKey, enabled: tab === "history", queryFn: async ({ signal }) => BindingPage.parse(await request(`/knowledge-bindings/${id}/history`, { signal, params: { offset, limit: 20 } })) });
+  const history = useQuery({ queryKey: historyKey, enabled: tab === "history", queryFn: async ({ signal }) => BindingPage.parse(await request(`/knowledge-bindings/records/${id}/history`, { signal, params: { offset, limit: 20 } })) });
   const preview = query.error ? undefined : query.data, value = preview?.binding;
   const blocked = !value || query.isFetching || Boolean(query.error) || !can("portal:publish") || tab !== "current"
     || operation.busy || !operation.ready || operation.unknown || Boolean(operation.receipt);

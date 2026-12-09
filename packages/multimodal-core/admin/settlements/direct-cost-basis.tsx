@@ -102,7 +102,7 @@ function BasisEditor() {
         || JSON.stringify(fieldsOf(value)) !== JSON.stringify(prepared.fields)) throw new Error("原费用、比例或权限已变化，请保留输入重新核对");
       const body = ConfirmDirectCostBasis.omit({ operationId: true }).parse({ ...prepared.fields,
         expectedVersion: prepared.expectedVersion, sourceFingerprint: prepared.sourceFingerprint });
-      return operation.execute(settlementPath(enterpriseId, `direct-cost-bases/${prepared.basisId}`), body);
+      return operation.execute(settlementPath(enterpriseId, `direct-cost-bases/${prepared.basisId}/confirm`), body);
     } });
   const preview = async () => {
     if (locked || preparing.current || !ordersReady) throw new Error("请先核对原合同、费用及当前财务权限");

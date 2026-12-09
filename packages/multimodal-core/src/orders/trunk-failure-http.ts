@@ -7,7 +7,7 @@ import type { MultimodalOrdersService } from "./service";
 
 const owned = z.object({ enterpriseId: z.string().uuid(), id: z.string().uuid() }).strict(), operation = owned.extend({ operationId: z.string().uuid() }).strict();
 export const MULTIMODAL_TRUNK_FAILURE_HTTP = {
-  ordersTrunkFailureChoices: { method: "GET", path: "enterprises/:enterpriseId/orders/:id/trunk-failure-choices", params: owned,
+  ordersTrunkFailureChoices: { method: "GET", path: "enterprises/:enterpriseId/orders/:id/planning/trunk-failure-choices", params: owned,
     permission: "orders:read", audience: "operator", purpose: "business", startsNewBusiness: false,
     summary: "只读选择原合同关联干线已记录的失败依据，提交时重核解除条件", response: TrunkFailureChoices },
   ordersTrunkFailureRelease: { method: "POST", path: "enterprises/:enterpriseId/orders/:id/trunk-failure-release", params: owned,

@@ -3,9 +3,10 @@ import { lstatSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createCoreArchive, CORE_ARCHIVE_LIMITS } from "@rental-os/core-contracts/archive";
 import { corePackageFiles, inspectCorePackageFiles } from "@rental-os/core-contracts/package";
-import { CorePackagePathSchema, pinCoreDocumentationLinks, renderCoreGuide, type CoreHostVersions, type CoreManifest } from "@rental-os/core-contracts";
+import { CorePackagePathSchema, pinCoreDocumentationLinks, registerCoreHttpRoutes, renderCoreGuide, type CoreHostVersions, type CoreManifest } from "@rental-os/core-contracts";
 import { createMultimodalManifest } from "./manifest";
 import { createMultimodalOpenApi } from "./openapi";
+import { createMultimodalHttpContribution } from "./http";
 
 export function packMultimodalPackage(input: {
   directory: string;
@@ -18,6 +19,9 @@ export function packMultimodalPackage(input: {
 }) {
   const manifest = createMultimodalManifest(input.source), root = resolve(input.directory);
   const sourceDirectory = CorePackagePathSchema.parse(input.sourceDirectory);
+  // 打包时沿宿主的原登记器挡住路径重叠，避免到运行时才发现政策无法注册。
+  const http = registerCoreHttpRoutes([{ manifest, contribution: createMultimodalHttpContribution() }]);
+  if (!http.ok) throw new Error(http.issues.map(issue => `${issue.field} ${issue.message}`).join("\n"));
   for (let directory = root; ; directory = dirname(directory)) {
     const stat = lstatSync(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("多式联运打包根须为不经过链接的普通目录");

@@ -8,7 +8,7 @@ import { ExceptionsReceiptLookup, ExceptionsReceiptSchema } from "../../src/exce
 import { TransportChangeCommissionsPreparation, TransportChangeCommissionsStatus } from "../../src/exceptions/change-contracts";
 import { ApplyTransportChangeCommissions, type TransportChangeCommissionChoice } from "../../src/exceptions/change-commission-contracts";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
-import { destination, ExceptionFacts, ExceptionsFeedback, exceptionState, noteField, permit, useExceptionsNavigation } from "./shared";
+import { destination, ExceptionFacts, ExceptionsFeedback, exceptionReceiptPath, exceptionState, noteField, permit, useExceptionsNavigation } from "./shared";
 
 type Values = { commissions: string[]; evidence: string };
 const commissionStates: Record<string, string> = { draft: "草稿", pending: "待接受", accepted: "已接受", rejected: "已拒绝", change_requested: "待变更",
@@ -37,7 +37,7 @@ function useCommissionCancellationOperation(enterpriseId: string, id: string) {
     return receipt;
   }, lookup: ExceptionsReceiptLookup.parse, identity: receipt => ({ id, tenantId: receipt.tenantId, enterpriseId: receipt.actorEnterpriseId }),
   recovery: { command: input => { const command = ApplyTransportChangeCommissions.parse(input); original.current = command; return command; },
-    lookup: (request, operationId) => request(`/enterprises/${enterpriseId}/transport-exceptions/operations/${operationId}`, { retryAuthentication: false }) } }, id, enterpriseId);
+    lookup: (request, operationId) => request(exceptionReceiptPath(enterpriseId, operationId), { retryAuthentication: false }) } }, id, enterpriseId);
   return { ...operation, original: original.current };
 }
 export function ChangeCommissionsPage() { const { params } = useExceptionsNavigation(); return <CommissionCancellationEditor key={`${params.enterpriseId}:${params.recordId}`} />; }

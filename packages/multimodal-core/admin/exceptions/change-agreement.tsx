@@ -7,7 +7,7 @@ import { FormSection, RecordDetailLayout, RecordFacts } from "@rental-os/platfor
 import { ExceptionsReceiptLookup, ExceptionsReceiptSchema } from "../../src/exceptions/contracts";
 import { OfferTransportChangeAgreement, PreviewTransportChangeAgreement, TransportChangeAgreementPreparation, TransportChangeAgreementPreview } from "../../src/exceptions/change-contracts";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
-import { destination, ExceptionFacts, ExceptionsFeedback, exceptionState, noteField, permit, quantityField, useExceptionsNavigation } from "./shared";
+import { destination, ExceptionFacts, ExceptionsFeedback, exceptionReceiptPath, exceptionState, noteField, permit, quantityField, useExceptionsNavigation } from "./shared";
 
 type Values = { costBasis: string; implementationBasis: string; noExternalCommitmentsEvidence?: string; evidence: string; remainingObligations: { remainingContracted: string }[] };
 function useAgreementOfferOperation(enterpriseId: string, id: string) {
@@ -19,7 +19,7 @@ function useAgreementOfferOperation(enterpriseId: string, id: string) {
     return receipt;
   }, lookup: ExceptionsReceiptLookup.parse, identity: receipt => ({ id, tenantId: receipt.tenantId, enterpriseId: receipt.actorEnterpriseId }),
   recovery: { command: input => { const command = OfferTransportChangeAgreement.parse(input); original.current = command; return command; },
-    lookup: (request, operationId) => request(`/enterprises/${enterpriseId}/transport-exceptions/operations/${operationId}`, { retryAuthentication: false }) } }, id, enterpriseId);
+    lookup: (request, operationId) => request(exceptionReceiptPath(enterpriseId, operationId), { retryAuthentication: false }) } }, id, enterpriseId);
   return { ...operation, original: original.current };
 }
 export function ChangeAgreementPage() { const { params } = useExceptionsNavigation(); return <AgreementEditor key={`${params.enterpriseId}:${params.recordId}`} />; }
