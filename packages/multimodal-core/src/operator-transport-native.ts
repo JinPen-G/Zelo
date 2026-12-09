@@ -5,7 +5,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { OperatorTransportTaskLocation } from "./ai/transport/task-tools";
-import type { TransportCoreScope } from "./ai/transport/ports";
+import type { TransportCoreScope, TransportToolServices } from "./ai/transport/ports";
 import { TRANSPORT_TOOL_DEFINITIONS, type TransportToolCode } from "./ai/transport/contracts";
 import { MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, lockMultimodalTenant } from "./mysql";
@@ -14,6 +14,8 @@ import type { MultimodalAccess, MultimodalRepository, MultimodalService } from "
 export interface OperatorTransportCoreContext {
   principal: CorePrincipal; context: AiExecutionContext; store: MultimodalRepository; access: MultimodalAccess;
   services: MultimodalService;
+  /** 仅当前宿主已有的原服务；在本回调Native内调用，缺政策／线路等来源不补adapter。 */
+  toolServices: Readonly<TransportToolServices>;
   /** 从当前原Core授权取得；Task的空地点投影不授予业务数据范围。 */
   coreScope: Readonly<TransportCoreScope>;
   revalidate(): Promise<void>;
@@ -29,6 +31,10 @@ export function createOperatorTransportNativeSource<Native extends PlatformCoreT
   withNativeIn<T>(native: Native, work: () => Promise<T>): Promise<T>;
   services: MultimodalService;
 }) {
+  const service = input.services;
+  const toolServices: Readonly<TransportToolServices> = Object.freeze({ orders: service.orders, plans: service.transportPlans,
+    waybills: service.waybills, containers: service.containers, exceptions: service.exceptions, safety: service.resourceSafety,
+    billing: service.billing, benefits: service.benefits, eventDrafts: service.transportEventDrafts, etas: service.planEtas });
   return (authority: PublicAccountTaskAuthority) => {
     if (authority?.audience !== "operator" || typeof authority.actionOn !== "function" || typeof authority.assertCurrent !== "function") return denied();
     return Object.freeze({ async withCoreIn<Result>(transaction: Parameters<PublicAccountTaskAuthority["actionOn"]>[0],
@@ -65,7 +71,7 @@ export function createOperatorTransportNativeSource<Native extends PlatformCoreT
         };
         return await input.withNativeIn(native, async () => {
           await revalidate();
-          const result = await work({ principal, context, store, access, services: input.services, coreScope: scope, revalidate });
+          const result = await work({ principal, context, store, access, services: input.services, toolServices, coreScope: scope, revalidate });
           await revalidate(); return result;
         });
       } finally { active = false; }

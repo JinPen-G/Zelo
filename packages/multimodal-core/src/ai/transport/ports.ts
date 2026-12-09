@@ -19,7 +19,9 @@ import type { MultimodalBenefitsService } from "../../benefits/service";
 import type { TransportConfirmedToolCode, TransportToolCode } from "./contracts";
 export interface TransportToolServices {
   orders: MultimodalOrdersService; plans: MultimodalTransportPlansService; waybills: MultimodalWaybillsService; containers: MultimodalContainersService;
-  exceptions: MultimodalExceptionsService; safety: MultimodalResourceSafetyService; policies: MultimodalCarrierPolicyService;
+  exceptions: MultimodalExceptionsService; safety: MultimodalResourceSafetyService;
+  /** 仅带入实际已接的原政策服务；缺失不表示停用，也不能补空成功。 */
+  policies?: MultimodalCarrierPolicyService;
   routes?: Pick<MultimodalRouteSearchService, "preview">;
   etas?: Pick<MultimodalPlanEtaService, "get">;
   capacities?: Pick<MultimodalCapacityObservationService, "observe">;

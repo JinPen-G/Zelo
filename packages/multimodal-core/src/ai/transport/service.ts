@@ -303,6 +303,7 @@ export class MultimodalTransportTools {
   previewPolicy(input: unknown) {
     return this.call("multimodal.automation.policy.preview", PolicyPreviewInput, input, async (value, call) => {
       operator(call, value.enterpriseId);
+      if (!call.services.policies) throw new MultimodalError("state_conflict", "当前同Native原政策服务未接");
       const result = await call.services.policies.preview(call.principal, value.enterpriseId, value.id, value.sample), facts = result.facts;
       return { ...result, issues: transportSourcePage(result.issues, 0, this.integration.limits.maxSourceRows), facts: facts ? { locator: facts.locator,
         observedAt: facts.observedAt, event: facts.event, businessKey: facts.businessKey, intentKey: facts.intentKey, inputHash: facts.inputHash,
@@ -313,6 +314,7 @@ export class MultimodalTransportTools {
   savePolicy(input: unknown) {
     return this.call("multimodal.automation.policy.draft.save", PolicyDraftInput, input, async (value, call) => {
       operator(call, value.enterpriseId);
+      if (!call.services.policies) throw new MultimodalError("state_conflict", "当前同Native原政策服务未接");
       const receipt = await call.services.policies.save(call.principal, value.enterpriseId, value.command);
       return draftResult({ ...receipt, records: [{ kind: "policy", id: receipt.policyId, revision: receipt.revision, state: receipt.state }] },
         call, value.command.operationId, value.enterpriseId, "policy");
@@ -321,6 +323,7 @@ export class MultimodalTransportTools {
   policyStatus(input: unknown) {
     return this.call("multimodal.automation.status.read", PolicyReadInput, input, async (value, call) => {
       operator(call, value.enterpriseId);
+      if (!call.services.policies) throw new MultimodalError("state_conflict", "当前同Native原政策服务未接");
       const result = await call.services.policies.get(call.principal, value.enterpriseId, value.id), policy = result.policy;
       const summary = { policyId: policy.id, enterpriseId: policy.enterpriseId, revision: policy.revision, version: policy.version, state: result.effectiveState,
         automation: result.automation, detailsAccess: result.detailsAccess, name: policy.definition.name, actions: policy.definition.actions,
