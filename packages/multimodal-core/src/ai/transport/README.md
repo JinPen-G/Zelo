@@ -265,3 +265,10 @@ withCoreReadIn由宿主在传入Native内取得真实Core主体、业务access�
 必要验证：当前固定父与本四文件候选的三入口完整noEmit为2004源码、0诊断，三份公开声明仅在内存生成。真实原保存服务与公开Task／Step／Runner／计量／累计资源方法已核报价、合同计划、项目计划、异常草稿和物流材料：原保存及收据每笔2次业务写入，两步效果NONE／COMMITTED，步骤占额结清，原合同和货物账未变化。合同计划另核撤Task办理权后的原号读取、缺收据、指纹冲突与当前撤读权，观察不新增业务写入。运行881份真实源码；企业／客户、项目已成交依据、趟次、发布与Native仓储为明确内存快照夹具。真实SQL、认证HTTP／Guard、正式运营宿主／页面、全部工具发布、未派发失败证据及生产重启仍未验。
 
 宿主的[原草稿读取工厂](../../platform-host.ts)以 `operatorTransportDraftReceipts(authority)` 绑定当前签名请求的原 operator Task 权威。它在每次读取前后用原 `read_step_terminal` 核任务及会话，按草稿种类取得当前 Core 读权，并在同一 Native 建立只读仓储；结果仍由上面的逐域收据和历史投影核定。该工厂可供原 `createOperatorTransportTaskRunner` 的 `readDraftObservationIn` 消费，完整场景发布、执行源及模型步骤由原宿主另行装配。
+
+
+## 原Task内的Core服务调用
+
+宿主的 [operatorTransportNative](../../operator-transport-native.ts) 工厂绑定同一请求的原 operator Task 权威。原 R0／R1 执行参加者通过 withCoreIn 传入已核步骤位置和对应业务权限，取得当前 Core 范围及原服务；创建原请求、发布、工具执行与成果释放继续使用各自原参加者。R2 和本人需求代录不由此接点执行。
+
+回调内的原业务服务复用 Task 已持有的 Native，原授权、租户锁、审计和消息仍在同一连接执行，失败由原外层事务回滚。窗口结束后的异步调用及试图替换 Native 的调用拒绝，不转为新事务。普通 Core 请求保留原事务入口。coreScope 取当前原 Core 授权，供空地点 Task 投影的独立范围核对；该投影和该字段都不授运输数据读取权限，业务服务仍核原企业、成员、合同及字段范围。

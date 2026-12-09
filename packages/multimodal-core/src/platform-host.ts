@@ -5,6 +5,7 @@ import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/pl
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import { createTransportDraftReceiptSource, type TransportDraftReceiptReadScope } from "./ai/transport/draft-receipts";
+import { createOperatorTransportNativeSource } from "./operator-transport-native";
 import { CustomerTransportQuery } from "./orders/customer-transport/contracts";
 import { createCustomerProjectExplanationSource } from "./orders/customer-transport/project-explain-source";
 import type { CustomerTransportTrackingFocus } from "./orders/customer-transport/task-contracts";
@@ -673,8 +674,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     } };
     return createTransportDraftReceiptSource(scope);
   };
+  const operatorTransportNative = createOperatorTransportNativeSource({ principals, services: service,
+    authorize: executionAuthority.authorize, withNativeIn: reportNativeSource.withNativeIn });
   return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
-    operatorTransportDraftReceipts,
+    operatorTransportDraftReceipts, operatorTransportNative,
     customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,
     communications: communicationPlatform, carrierServiceIdentities,

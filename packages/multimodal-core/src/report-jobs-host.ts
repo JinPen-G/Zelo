@@ -1,4 +1,5 @@
-/** 报告与内容作业共用原数据库Native登记；报告上下文仍独立核消息权限，不创建作业或授权。 */
+/** 报告、内容作业及原Task共用Native登记；业务权限由原上下文独立核验，不创建作业或授权。 */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
@@ -18,19 +19,38 @@ export function createReportJobNativeSource<Native extends MultimodalSqlTransact
   original: CoreHostSqlClient<Native>
 ) {
   const current = new WeakMap<MultimodalSqlTransaction, Native>();
+  const held = new AsyncLocalStorage<{ native: Native; active: boolean }>();
+  const register = async <T>(native: Native, work: () => Promise<T>) => {
+    assertAutomationTransaction(native);
+    if (current.has(native)) throw new MultimodalError("denied", "原数据库事务不能重复登记Native");
+    current.set(native, native);
+    try { return await work(); }
+    finally { current.delete(native); }
+  };
   const database: AutomationDatabase<Native> = {
     $transaction<T>(work: (native: Native) => Promise<T>, options?: Parameters<AutomationDatabase<Native>["$transaction"]>[1]) {
-      return original.$transaction(async native => {
-        assertAutomationTransaction(native);
-        if (current.has(native)) throw new MultimodalError("denied", "原数据库事务不能重复登记报告Native");
-        current.set(native, native);
-        try { return await work(native); }
-        finally { current.delete(native); }
-      }, { ...options, isolationLevel: "ReadCommitted" });
+      const binding = held.getStore();
+      if (binding) {
+        // 原Task已持有事务；复用其连接及更强隔离，不创建另一笔可独立提交的业务事务。
+        if (!binding.active || current.get(binding.native) !== binding.native)
+          throw new MultimodalError("denied", "原Task的Native读取窗口已结束");
+        assertAutomationTransaction(binding.native);
+        return work(binding.native);
+      }
+      return original.$transaction(native => register(native, () => work(native)), { ...options, isolationLevel: "ReadCommitted" });
     }
   };
+  /** 仅供原Task权威已核持有的Native；不提交、不回滚，也不授予业务权限。 */
+  const withNativeIn = <T>(native: Native, work: () => Promise<T>): Promise<T> => {
+    if (held.getStore()) throw new MultimodalError("denied", "原Task不能替换已绑定的Native");
+    const binding = { native, active: true };
+    return held.run(binding, async () => {
+      try { return await register(native, work); }
+      finally { binding.active = false; }
+    });
+  };
   const natives = createMysqlReportJobNatives<Native>({ nativeIn: async native => current.get(native) });
-  return { database, natives, nativeIn: async (native: MultimodalSqlTransaction) => current.get(native) };
+  return { database, natives, nativeIn: async (native: MultimodalSqlTransaction) => current.get(native), withNativeIn };
 }
 
 export type ReportCoreCurrentAccess = MultimodalAccess & { principal: CorePrincipal };
