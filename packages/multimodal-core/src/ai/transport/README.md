@@ -253,3 +253,15 @@ readDraftObservationIn须在同一Native核当前Core权限、原命令及收据
 真实场景创建、逐工具发布／权益、原Core调用／成果门禁和草稿收据来源由宿主明确装配；缺源不可执行。相关源码、JS与声明已纳入[包清单](../../manifest.ts)及原ai-transport出口；真实场景和当前权限仍由宿主登记。
 
 必要验证：三入口完整noEmit为2029源码、0诊断，三份公开声明只在内存生成。原公开Runner／步骤／计量／累计资源仓储与原OrdersService读取、PlansVersions.save完成两步正向，Task与两步成功，R1原草稿事实为committed，资源结清；原合同和货物账未变。原存储COMMIT失应答后Core草稿已存、artifact未完整计量，同号recover保留unknown／POSSIBLE与原占额，不增加Core调用或写入。完整artifact接续另用明确历史Step／Task状态快照验证：artifact、计量与Core收据沿真实原方法产物，写权撤回仍仅核原结果、不重发。运行880份真实源码。身份／发布、Prisma内存数据和历史状态为明确夹具，未连接真实SQL／HTTP／模型；实际signed Auth／Core宿主、页面、完整所有工具发布、未派发失败证据与生产重启仍未验。
+
+## 原草稿收据的同事务读取
+
+[draft-receipts.ts](draft-receipts.ts)的createTransportDraftReceiptSource为前述Runner提供readDraftObservationIn，复用原报价、合同计划、项目计划、异常草稿及物流材料的权限、操作号与历史校验。原Task输入、保存命令指纹、准确历史修订和当前读取关系共同成立才返回draft_only及snapshot；历史时间取已存updatedAt，当前对象已进入后续状态也不能抹掉原草稿保存事实。原Step持久行只投影本读取合同所需字段，状态和关系字段不作为新授权。
+
+withCoreReadIn由宿主在传入Native内取得真实Core主体、业务access和原服务，并在读取前后复权；本参加者核仓储登记的Native与Task事务完全相同。Task的地点列表不授运输数据范围，客户及监管身份不能取得本企业经营结果。本参加者只交最小收据定位与事实，不向模型释放原合同、报价或客户材料。原物流指纹沿[原材料服务](../../waybills/event-drafts/service.ts)提取的同一函数，保存字段、顺序和SHA规则保持。
+
+无收据返回unavailable，原动作／输入冲突或历史不符拒绝；不会保存、换号或生成not_dispatched。政策草稿的正式独立仓储与收据域尚未接齐时同样不可用，不能借plan_eta或宽表草稿判成功。未派发失败证据、真实场景创建及发布仍须原宿主接入，R2不由此读取工厂注册。
+
+必要验证：当前固定父与本四文件候选的三入口完整noEmit为2004源码、0诊断，三份公开声明仅在内存生成。真实原保存服务与公开Task／Step／Runner／计量／累计资源方法已核报价、合同计划、项目计划、异常草稿和物流材料：原保存及收据每笔2次业务写入，两步效果NONE／COMMITTED，步骤占额结清，原合同和货物账未变化。合同计划另核撤Task办理权后的原号读取、缺收据、指纹冲突与当前撤读权，观察不新增业务写入。运行881份真实源码；企业／客户、项目已成交依据、趟次、发布与Native仓储为明确内存快照夹具。真实SQL、认证HTTP／Guard、正式运营宿主／页面、全部工具发布、未派发失败证据及生产重启仍未验。
+
+宿主的[原草稿读取工厂](../../platform-host.ts)以 `operatorTransportDraftReceipts(authority)` 绑定当前签名请求的原 operator Task 权威。它在每次读取前后用原 `read_step_terminal` 核任务及会话，按草稿种类取得当前 Core 读权，并在同一 Native 建立只读仓储；结果仍由上面的逐域收据和历史投影核定。该工厂可供原 `createOperatorTransportTaskRunner` 的 `readDraftObservationIn` 消费，完整场景发布、执行源及模型步骤由原宿主另行装配。

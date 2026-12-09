@@ -29,7 +29,8 @@ export function createCarrierServiceParticipants<Native extends ServiceIdentityT
 }): { authority: CoreServiceIdentityAuthority<Native>; operations: ServiceHttpOperation<Native>[] } {
   const { service } = options, exchange = new CarrierExchange(service);
   const fields = [...new Set(["connection", "result", ...[...service.operations.values()].flatMap(item => item.capability.fields)])];
-  if (fields.length > 64) throw new Error("carrier_service_field_catalog_limit");
+  // 静态目录覆盖多项能力；实际连接和每次调用仍沿原64字段授权合同。
+  if (fields.length > 256) throw new Error("carrier_service_field_catalog_limit");
   const operationIds = ["carrier.command", "carrier.query", "carrier.original"] as const;
   const assertCurrent = async (transaction: Native, principal: ServicePrincipal, scope: Readonly<CoreServiceOperationScope>, target: CoreServiceOperationTarget) => {
     if (scope.coreId !== "multimodal" || scope.version !== 1 || !operationIds.includes(scope.operation as typeof operationIds[number]) || target.coreId !== scope.coreId || target.version !== scope.version

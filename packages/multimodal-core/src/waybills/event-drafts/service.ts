@@ -11,6 +11,10 @@ import { TransportEventDraft, TransportEventSource, SaveTransportEventDraft, Wit
 import type { TransportEventDraftContext, TransportEventDraftExecution } from "./ports";
 import { assertTransportEventDraft, assertTransportEventSource } from "./rules";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** 原保存与同号历史读取共用同一指纹；提取不改变既有字段、顺序或SHA规则。 */
+export function transportEventDraftOperationFingerprint(principal: CorePrincipal, enterpriseId: string, action: "save" | "withdraw", target: string | null, input: unknown) {
+  return hash([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, "transport_event_draft", action, target, input]);
+}
 const denied = (message: string): never => { throw new MultimodalError("denied", message); };
 export class MultimodalTransportEventDraftService {
   constructor(readonly execution: TransportEventDraftExecution, readonly waybills: Pick<MultimodalWaybillsService, "workflow" | "assertReadIn">) {}
@@ -97,7 +101,7 @@ export class MultimodalTransportEventDraftService {
   }
   private change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, action: "save" | "withdraw", target: string | null,
     input: Input, work: (context: TransportEventDraftContext) => Promise<TransportEventDraft>) {
-    const fingerprint = hash([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, "transport_event_draft", action, target, input]);
+    const fingerprint = transportEventDraftOperationFingerprint(principal, enterpriseId, action, target, input);
     return this.execution.run({ principal, permission: "waybills:execute", purpose: "business", write: true, startsNewBusiness: false }, async (store, access) => {
       const context = { principal, store, access }; await this.authorize(context, enterpriseId, true);
       const previous = await store.transportEventDrafts.operation(input.operationId);

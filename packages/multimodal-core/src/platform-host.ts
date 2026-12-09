@@ -3,6 +3,8 @@ import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isPr
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
+import { createTransportDraftReceiptSource, type TransportDraftReceiptReadScope } from "./ai/transport/draft-receipts";
 import { CustomerTransportQuery } from "./orders/customer-transport/contracts";
 import { createCustomerProjectExplanationSource } from "./orders/customer-transport/project-explain-source";
 import type { CustomerTransportTrackingFocus } from "./orders/customer-transport/task-contracts";
@@ -632,7 +634,47 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const authorizeCustomerProjectExplanationIn = (tx: Tx, subject: CustomerSubject, shareId: string,
     purpose: CustomerTransportPurpose = "business", artifact?: Parameters<typeof projectExplanation.authorizeIn>[2]) =>
     inCustomerTransport(tx, subject, purpose, context => projectExplanation.authorizeIn(context, shareId, artifact));
+
+  /** 原R1成果核对工厂；须传入同一签名请求的原operator Task权威，只读传入Native，不领取新Run或执行草稿。 */
+  const operatorTransportDraftReceipts = (authority: PublicAccountTaskAuthority) => {
+    if (!authority || authority.audience !== "operator" || typeof authority.actionOn !== "function" || typeof authority.assertCurrent !== "function")
+      throw new MultimodalError("denied", "原承运商任务读取权威尚未绑定当前营运账号");
+    const scope: TransportDraftReceiptReadScope = { async withCoreReadIn(tx, taskContext, request, work) {
+      const { requestId: _request, authorizedAt: _at, ...identity } = taskContext;
+      const binding = requestFingerprint(identity);
+      const current = async () => {
+        authority.assertCurrent();
+        const actual = await authority.actionOn(tx, request.taskId, "read_step_terminal");
+        const { requestId: _actualRequest, authorizedAt: _actualAt, ...actualIdentity } = actual;
+        const principal = principals.current();
+        if (actual.audience !== "operator" || actual.scope.kind !== "tenant" || actual.actor.kind !== "user"
+          || requestFingerprint(actualIdentity) !== binding || principal.audience !== "operator"
+          || principal.tenantId !== actual.scope.tenantId || principal.subjectId !== actual.actor.userId)
+          throw new MultimodalError("denied", "原草稿成果与当前任务或营运会话不一致");
+        return principal;
+      };
+      const principal = await current();
+      const permission = request.toolCode === "multimodal.quote.draft.save" ? "orders:read"
+        : request.toolCode === "multimodal.transport.plan.propose" ? "plans:read"
+        : request.toolCode === "multimodal.exception.draft.save" ? "exceptions:read"
+        : request.toolCode === "multimodal.transport.event.draft.save" ? "waybills:read"
+        : request.toolCode === "multimodal.automation.policy.draft.save" ? "optimization:read" : null;
+      if (!permission) throw new MultimodalError("denied", "该原草稿类型尚未登记运输成果读取");
+      // 选装AI与Core使用宿主同一SQL连接；原Task actionOn已校验持有该Native的权威。
+      const native = tx as unknown as Tx;
+      const context = await executionAuthority.authorize(native, { principal, permission, purpose: "original_receipt", write: false });
+      await lockMultimodalTenant(native, principal.tenantId, false);
+      const store = createMysqlMultimodalRepository(native, principal.tenantId, false);
+      const revalidate = async () => { await current(); await context.revalidate(); await current(); };
+      await revalidate();
+      const result = await work({ principal, store, access: { ...context, principal },
+        services: { orders: service.orders, plans: service.transportPlans, exceptions: service.exceptions, eventDrafts: service.transportEventDrafts }, revalidate });
+      await revalidate(); return result;
+    } };
+    return createTransportDraftReceiptSource(scope);
+  };
   return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+    operatorTransportDraftReceipts,
     customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,
     communications: communicationPlatform, carrierServiceIdentities,
