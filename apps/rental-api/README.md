@@ -58,6 +58,8 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 
 [任务历史](src/ai-http-policy.ts)允许当前仍获权的成员在部署已确认开放或停止新增时读取原任务列表、计划、快照和事件。部署状态无法核实时，这些读口返回不可用；原收据和已登记善后仍按各自的精确凭据与当前权限核对。
 
+新增任务历史门禁要求配套 Rental `0.2.3` 或更高版本。普通 `0.2.2` 包仍可在新底座的无 AI 宿主运行；提供新历史读取参加者时，宿主先核原锁中的 Core 版本，不能把旧工厂忽略可选字段当成权限检查已经生效。
+
 固定 [Core 打包工厂](src/package.ts)接受显式 `standardAi: true`，声明 `entries.ai=dist/ai.js` 并要求实际构建文件。开发打包命令可在 `--development --fresh-ai` 后加 `--standard-ai`，只选择包含版本及绑定字段的完整公共 AI 数据候选；不改写历史 portable 发行。不加该选项时原清单保持。该声明不启用模板、模型或业务执行，也不构成发行、迁移或部署许可。
 
 第一方源码可以从 `@rental-os/rental-api/ai-fresh-bootstrap` 调用 `bootstrapFreshRentalAi(platformRetention, standardConversations)`，或从原模块工厂配对同一选择。默认 `ai-fresh-main` 不传标准选择，不据环境或 HTTP 内容生成模板。实际启动前仍需同次固定包、所选 Client、原迁移账／物理结构及当前授权；源码与离线类型检查不能代替本机登录、真实模型或业务收据验证。

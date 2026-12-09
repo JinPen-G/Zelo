@@ -5,7 +5,7 @@ import { ForbiddenException } from "@nestjs/common";
 import type { ConfigService } from "@nestjs/config";
 import { isDeepStrictEqual } from "node:util";
 import * as shared from "@rental-os/shared";
-import { CoreDeploymentLockSchema, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
+import { CoreDeploymentLockSchema, compareCoreReleaseVersions, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
@@ -282,19 +282,27 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const access = createRentalApplicationAccess({ ...accessInput, deploymentForTransaction });
   // AI 的数据准入只作用于实际 AI 请求，普通 Rental 不因可选能力未就绪而停业。
   // 两个范围复用同一数据库、Auth/ClientAuth、Guard 和原 Tenant/Core 锁；不能嵌套或相互借用。
-  const aiAccess = input.aiMode === "enabled" ? createRentalApplicationAccess({ ...accessInput,
+  // Original ordinary packages predate this optional read extension. They may
+  // keep serving the GUI, but cannot silently ignore the new history fence.
+  if (input.aiMode === "enabled" && input.ai.taskHistoryRead) {
+    const version = lock.cores.find(({ manifest }) => manifest.id === "rental")?.manifest.version;
+    if (!version || compareCoreReleaseVersions(version, "0.2.3") < 0)
+      throw new Error("AI任务历史读链需要配套的 Rental 0.2.3 或更高版本；普通业务不受影响");
+  }
+  const aiAccessInput = input.aiMode === "enabled" ? { ...accessInput,
     deploymentContinuation: input.ai.deploymentContinuation,
     taskHistoryRead: input.ai.taskHistoryRead,
     originalReceiptRead: input.ai.originalReceiptRead,
     platformManagement: input.ai.platformManagement,
-    deploymentForTransaction: transaction => {
+    deploymentForTransaction: (transaction: RentalDatabaseTransaction) => {
       const current = catalogueForTransaction(transaction);
       return { requireRegistered: current.availability.requireRegistered,
-        async requireAvailable(coreId, tenantId) {
-          await current.availability.requireAvailable(coreId, tenantId);
+        async requireAvailable(...args: Parameters<typeof current.availability.requireAvailable>) {
+          await current.availability.requireAvailable(...args);
           await current.requireDataCapabilityAvailable("ai-native");
         } };
-    } }) : undefined;
+    } } : undefined;
+  const aiAccess = aiAccessInput ? createRentalApplicationAccess(aiAccessInput) : undefined;
   const publicAccess = createRentalPublicApplicationAccess({ database, authorization, deploymentForTransaction, admissionForTransaction });
   const callbackAccess = createRentalPaymentCallbackAccess({ database, deploymentForTransaction });
   const customers = createRentalCustomerManagementApplication(rental);
