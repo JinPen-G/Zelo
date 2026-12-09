@@ -3,7 +3,7 @@
 import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createQuoteNegotiationClientPort, QUOTE_NEGOTIATION_ROUTE, REQUEST_QUOTE_NEGOTIATION_ACTION } from "@rental-os/multimodal-core/client-quote-negotiation";
-import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
+import { createTransportTrackingClientPort, CUSTOMER_PROJECT_TRACKING_ROUTE } from "@rental-os/multimodal-core/client-tracking";
 import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
 import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
 import { exceptionsClientRoutes } from "./transport/exceptions";
@@ -31,13 +31,15 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
   const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
+  const tracking = createTransportTrackingClientPort(http);
   const negotiation = createQuoteNegotiationClientPort(http);
   const { settlements, refundApplications, prepaidBalances, benefits, benefitReturns, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
   const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
   const policies: Readonly<Record<string, Policy>> = {
-    "transport-tracking": order(createTransportTrackingClientPort(http).tracking),
+    "transport-tracking": order(tracking.tracking),
+    [CUSTOMER_PROJECT_TRACKING_ROUTE]: order(tracking.projectTracking),
     "customer-finance": order(financeHub.load),
     "finance-business": { read: settlements.business, actions: [], receipt: settlements.readSettlementReceipt },
     "finance-statement": { read: settlements.statement, actions: ["confirm-statement", "dispute-statement"], receipt: settlements.readSettlementReceipt },

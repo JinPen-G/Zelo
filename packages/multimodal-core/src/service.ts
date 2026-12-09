@@ -59,6 +59,7 @@ import type { BenefitsRepository } from "./benefits/ports";
 import { createMultimodalBenefitSources } from "./business-sources";
 import { MultimodalOrdersService } from "./orders/service";
 import { CustomerOrderTransportService } from "./orders/customer-transport/service";
+import { CustomerProjectTransportService } from "./orders/customer-transport/project-progress";
 import type { OrderPermission } from "./orders/contracts";
 import type { OrdersRepository, StoredOrdersReceipt } from "./orders/ports";
 import { createOrderCommunicationSources } from "./order-communications";
@@ -425,6 +426,7 @@ export class MultimodalService {
   readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
   readonly customerOrderTransport: CustomerOrderTransportService;
+  readonly customerProjectTransport: CustomerProjectTransportService;
   readonly transportPlans: MultimodalTransportPlansService;
   readonly projectBatches: ProjectBatchesServices["projectBatches"];
   readonly waybills: MultimodalWaybillsService;
@@ -654,6 +656,7 @@ export class MultimodalService {
     // 箱货继续复用原交接权威；项目散货也须通过实际预留和场站装载门槛。
     this.containers.workflow.authority.dependencies.waybills = this.waybills.workflow;
     this.containers.workflow.authority.dependencies.projects = this.transportPlans.projects;
+    this.customerProjectTransport = new CustomerProjectTransportService(execution, this.orders, this.customerOrderTransport, this.containers.tracking);
     this.exceptions = createExceptionsServices({ execution, clock, dependencies: {
       orders: this.orders, waybills: this.waybills.workflow, transportPlans: this.transportPlans,
       originReturnCargo: createOriginReturnCargoParticipant(context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),

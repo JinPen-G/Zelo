@@ -4,6 +4,7 @@ import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, t
 import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, type ProjectMode } from "./project-contracts";
 import { CustomerOrderDocument } from "./projections";
 import { projectCoordinationStatus } from "./project-coordination-rules";
+import { CUSTOMER_PROJECT_TRACKING_ROUTE } from "./customer-transport/project-progress-contracts";
 export const PROJECT_CLIENT_ROUTES = { project: "transport-project", projectRoutes: "transport-project-routes", projectConfirm: "transport-project-confirm", projectCoordinator: "transport-project-coordinator" } as const;
 export type OrdersClientBuild = (request: ClientPageRequest, values: Readonly<Record<string, string>>, operationId: string, scope: ClientScope, lifetime: ClientLifetime) => { path: string; body: unknown } | Promise<{ path: string; body: unknown }>;
 export interface ProjectClientDependencies {
@@ -24,6 +25,7 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
     } else if (lookup.status === "configured") {
       const value = lookup.project;
       items.push({ id: "mode", title: value.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同", detail: value.modeLockedAt ? "模式已由首次成交锁定；各合同独立生效和办理。" : "尚未成交，可以重新确认模式和范围。" });
+      if (value.contractIds.length) items.push({ id: "project-tracking", title: "查看项目运踪", destination: { routeId: CUSTOMER_PROJECT_TRACKING_ROUTE, params: { id: value.id } } });
       for (const line of value.cargo) items.push({ id: `cargo-${line.lineId}`, title: "项目原货物", detail: `${line.quantity} ${line.unit}；跨段合同不增加首接数量。` });
       for (const service of value.scopes) items.push({ id: service.id, title: service.title, detail: `${service.fromAt} 至 ${service.untilAt}；${service.includedInScopeId ? "已包含于原合同范围" : "独立合同服务范围"}` });
       for (const orderId of value.contractIds) items.push({ id: orderId, title: "查看合同与生效条件", destination: { routeId: "transport-order", params: { id: orderId } } });

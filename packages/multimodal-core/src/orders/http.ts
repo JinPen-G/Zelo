@@ -10,6 +10,7 @@ import { OrdersReceiptLookup } from "./contracts";
 import { ConfirmTrunkFormation, TrunkFormationChoices, TrunkFormationPreview } from "./trunk-formation-contracts";
 import type { MultimodalOrdersService } from "./service";
 import { CUSTOMER_TRANSPORT_PROGRESS_HTTP } from "./customer-transport/http";
+import { CUSTOMER_PROJECT_TRANSPORT_HTTP } from "./customer-transport/project-progress-http";
 
 const id = z.object({ id: z.string().uuid() }).strict(), enterprise = z.object({ enterpriseId: z.string().uuid() }).strict();
 const owned = enterprise.extend(id.shape), record = id.extend({ kind: OrderRecordKind });
@@ -23,7 +24,7 @@ type Endpoint<Response extends z.ZodTypeAny> = { readonly method: "GET" | "POST"
   readonly purpose: "business" | "original_receipt"; readonly startsNewBusiness: boolean; readonly summary: string; readonly response: Response };
 type Write<Body extends z.ZodTypeAny> = Endpoint<typeof OrdersReceiptSchema> & { readonly body: Body };
 type Client = { readonly audience: "client" };
-type OrdersHttp = typeof CUSTOMER_TRANSPORT_PROGRESS_HTTP & {
+type OrdersHttp = typeof CUSTOMER_TRANSPORT_PROGRESS_HTTP & typeof CUSTOMER_PROJECT_TRANSPORT_HTTP & {
   ordersPage: Endpoint<typeof OrdersPage> & { params: typeof enterprise; query: typeof enterpriseQuery };
   ordersGet: Endpoint<typeof OrderDocumentSchema> & { params: typeof ownedRecord };
   ordersInquiry: Endpoint<typeof InquiryView> & { params: typeof owned };
@@ -65,6 +66,7 @@ type OrdersHttp = typeof CUSTOMER_TRANSPORT_PROGRESS_HTTP & {
 };
 export const MULTIMODAL_ORDERS_HTTP: OrdersHttp = {
   ...CUSTOMER_TRANSPORT_PROGRESS_HTTP,
+  ...CUSTOMER_PROJECT_TRANSPORT_HTTP,
   ordersTrunkFormationChoices: { ...business, method: "GET", path: "enterprises/:enterpriseId/inquiries/:id/trunk-formation-choices", permission: "orders:read",
     summary: "读取本询价可关联的原干线范围，不开放其他企业价格", params: owned, response: TrunkFormationChoices },
   ordersTrunkFormationPreview: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders/:id/planning/trunk-formation-preview", permission: "orders:read",

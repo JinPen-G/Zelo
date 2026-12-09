@@ -78,7 +78,7 @@ export class ContainerTracking {
       await workflow.event(context, receipt, "tracking_point_recorded", record, command.evidence); return receipt;
     });
   }
-  async in(context: ContainersContext, input: TrackingQuery, enterpriseId?: string) {
+  async in(context: ContainersContext, input: TrackingQuery, enterpriseId?: string, pointOrder: "chronological" | "latest" = "chronological") {
     const query = TrackingQuery.parse(input), { workflow } = this;
     if (query.from && query.until && Date.parse(query.from) >= Date.parse(query.until)) planConflict("轨迹查询起止时间不符");
     if (!workflow.dependencies.orders) planConflict("原订单读取权威尚未接通");
@@ -113,6 +113,7 @@ export class ContainerTracking {
     const backed = points.filter(value => intervals.some(interval => interval.target.kind === value.target.kind && interval.target.id === value.target.id
       && (interval.source === "container_binding" ? value.bindingReferences : value.custodyReferences).some(reference => reference.id === interval.sourceId && reference.version <= interval.sourceRevision)));
     const result = projectCargoTracking(order.tenantId, order.id, intervals, backed), filtered = result.points.filter(value => (!query.from || Date.parse(value.occurredAt) >= Date.parse(query.from)) && (!query.until || Date.parse(value.occurredAt) < Date.parse(query.until)));
+    if (pointOrder === "latest") filtered.reverse();
     return { ...result, points: filtered.slice(query.offset, query.offset + query.limit), total: filtered.length };
   }
 }
