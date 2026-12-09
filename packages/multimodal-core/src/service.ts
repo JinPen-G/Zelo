@@ -523,6 +523,7 @@ export class MultimodalService {
     this.refundFollowups = subdomains.refundFollowups;
     this.refundChangeApprovals = subdomains.refundChangeApprovals;
     financeSources.settlements.refundBases = subdomains.refundChangeApprovals.refundBases;
+    financeSources.settlements.supplierRefundBases = subdomains.refundChangeApprovals.supplierRefundBases;
     this.costReversals = subdomains.costReversals;
     financeSources.settlements.directCost = subdomains.directCostSource;
     this.settlementMovementFunding = subdomains.settlementMovementFunding;

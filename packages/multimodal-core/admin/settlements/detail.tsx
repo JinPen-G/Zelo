@@ -85,7 +85,12 @@ function SettlementDetail() {
     }
   } else if (value?.kind === "reconciliations") {
     action("save-reconciliation");
-    action("allocate-money", value.data.draft.movementId);
+    const { draft, sourceChanged } = value.data;
+    if (can("settlements:read") && session.isCurrent("multimodal") && draft.tenantId === session.data?.tenantId
+      && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && !sourceChanged && draft.movementState === "confirmed"
+      && draft.candidates.some(line => line.proposedAmount !== "0.00")) actions.push({ id: "allocate-money", kind: "navigate", label: "按建议核对并办理核销",
+        permissions: permit(settlementForms["allocate-money"].permission), disabled: blocked,
+        to: destination("settlement-form", { enterpriseId, action: "allocate-money", recordId: draft.movementId, reconciliationId: draft.id }) });
   }
   const state = value?.kind === "charges" ? value.data.charge.state : value?.kind === "movements" ? value.data.movement.state
     : value?.kind === "reconciliations" ? value.data.draft.state : value?.data.state;

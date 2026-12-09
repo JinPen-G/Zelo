@@ -54,7 +54,7 @@ export function matchChangeRefundSelection(basis: Pick<SettlementChangeRefundBas
     : refund.unallocatedAmount === "0.00" && refund.allocations.length === 1 && refund.allocations[0].allocationId === basis.allocationId;
 }
 
-export function changeRefundRemaining(basis: SettlementChangeRefundBasis, originalRefunds: readonly Refund[]) {
+export function changeRefundRemaining(basis: Pick<SettlementChangeRefundBasis, "sourceId" | "maximumRefundAmountForMovement">, originalRefunds: readonly Refund[]) {
   const used = originalRefunds.filter(value => value.changeSourceId === basis.sourceId && (activeRefund(value) || value.state === "succeeded"))
     .reduce((sum, value) => sum + moneyCents(value.amount), 0n);
   const remaining = moneyCents(basis.maximumRefundAmountForMovement) - used;

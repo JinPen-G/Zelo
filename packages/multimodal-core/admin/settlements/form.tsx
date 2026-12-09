@@ -3,13 +3,14 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
+import { DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { BusinessReference, ChargeDetailSchema, CloseoutDetails, CloseoutViewSchema, MoneyMovementFields, MovementDetailSchema, ReconciliationDraftFields, ReconciliationDraftView, RefundFields, RefundSchema, StatementFields, StatementSchema } from "../../src/settlements/contracts";
 import { SettlementReceiptSchema } from "../../src/settlements/receipt-contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { destination, directionLabels, options, permit, SettlementDirectorySelect, settlementPath, useSettlementNavigation } from "./shared";
-import { settlementForms, type SettlementFormKind } from "./form-definition";
+import { reconciliationAllocationSource, settlementForms, type SettlementFormKind } from "./form-definition";
 import { statementReplacementSource } from "./statement-replacement";
+import { refundApprovalDraftSource } from "./refund-approval-selection";
 import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachments";
 import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
@@ -21,7 +22,7 @@ import { RevenuePerformancePicker } from "./revenue-performance";
 import { RevenueStageApprovalPicker } from "./revenue-stage-picker";
 import { ChargeOriginPicker } from "./charge-origin-picker";
 import { SettlementMovementFundingPanel, type MovementFundingTarget } from "./movement-funding";
-import { FeeSourceReference, SettlementId, type Charge } from "../../src/settlements/contracts";
+import { FeeSourceReference, SettlementId, type Charge, type MoneyMovement } from "../../src/settlements/contracts";
 import { SettlementChargeBasis } from "./charge-basis";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
@@ -38,11 +39,13 @@ export function SettlementFormPage() {
 function SettlementForm() {
   const { params, can } = useSettlementNavigation(), { enterpriseId } = params, fromStatement = params.action === "replace-statement",
     recordId = fromStatement ? "new" : params.recordId, kind = (fromStatement ? "save-statement" : params.action) as SettlementFormKind;
+  const reconciliationId = kind === "allocate-money" ? params.reconciliationId : undefined;
+  const fromRefundApproval = kind === "save-refund" && Boolean(params.refundApprovalId);
   const definition = settlementForms[kind], { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const queryClient = useQueryClient();
   const session = useCoreSession(), tenantId = session.data?.tenantId;
   const replacementReadable = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
-  const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values; sourceStatementRevision?: number } | undefined }>();
+  const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; reconciliation?: { movement: MoneyMovement; fingerprint: string } } | undefined }>();
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false }), [attachmentScope, setAttachmentScope] = useState<string>();
   const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">("trade");
   const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
@@ -75,10 +78,30 @@ function SettlementForm() {
     if (kind === "create-closeout" && closeoutValue && reviewedCloseout?.scope !== currentAttachmentScope)
       setReviewedCloseout({ scope: currentAttachmentScope, fingerprint: closeoutValue.sourceFingerprint });
   }, [kind, closeoutValue, currentAttachmentScope, reviewedCloseout]);
-  const loadsRecord = fromStatement || recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
-  const query = useQuery<{ revision: number; values?: Values; sourceStatementRevision?: number; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null], enabled: loadsRecord && (!fromStatement || replacementReadable), meta: { liveRefresh: false },
+  const loadsRecord = fromStatement || fromRefundApproval || Boolean(reconciliationId) || recordId !== "new" && Boolean(definition) && !["recognize-revenue", "reverse-revenue", "reverse-allocation", "allocate-cost", "create-closeout"].includes(kind);
+  const readSuggestion = async (movement: MoneyMovement, signal?: AbortSignal) => {
+    if (!tenantId || !session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("请先取得当前原对账建议的读取权限");
+    const id = SettlementId.parse(reconciliationId);
+    const value = await request(settlementPath(enterpriseId, `reconciliations/${id}`), { signal });
+    if (!session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("原对账建议的读取权限已变化");
+    return reconciliationAllocationSource(value, movement, id, tenantId);
+  };
+  const query = useQuery<{ revision: number; values?: Values; reconciliation?: { movement: MoneyMovement; fingerprint: string }; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null, reconciliationId ?? null, fromRefundApproval ? [params.movementId, params.refundApprovalId] : null],
+    enabled: loadsRecord && (!(fromStatement || fromRefundApproval || reconciliationId) || replacementReadable), refetchOnMount: reconciliationId || fromRefundApproval ? "always" : undefined, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
-      if (fromStatement && (!tenantId || !replacementReadable || !session.isCurrent("multimodal"))) throw new Error("请先取得当前原账单的读取权限");
+      if ((fromStatement || fromRefundApproval || reconciliationId) && (!tenantId || !replacementReadable || !session.isCurrent("multimodal"))) throw new Error("请先取得当前原账的读取权限");
+      if (fromRefundApproval) {
+        if (recordId !== "new") throw new Error("请从原核准记录新建退款草稿，已有退款须从原记录办理");
+        const movementId = SettlementId.parse(params.movementId), approvalId = SettlementId.parse(params.refundApprovalId);
+        const [view, movement] = await Promise.all([
+          request(settlementPath(enterpriseId, `movements/${movementId}/refund-approvals`), { signal }),
+          request(settlementPath(enterpriseId, `movements/${movementId}`), { signal })
+        ]);
+        if (!tenantId || !session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("原退款核准的读取权限已变化");
+        const prepared = refundApprovalDraftSource(view, movement, { tenantId, enterpriseId, movementId, approvalId });
+        return { revision: 0, values: prepared.fields, refundApproval: prepared.approval };
+      }
+      if (reconciliationId) SettlementId.parse(recordId);
       const result = await request(settlementPath(enterpriseId, `${definition.tab}/${fromStatement ? params.recordId : recordId}`), { signal });
       if (fromStatement) {
         const prepared = statementReplacementSource(result, { tenantId: tenantId!, enterpriseId, statementId: params.recordId });
@@ -91,7 +114,9 @@ function SettlementForm() {
       if (definition.tab === "movements") {
         const detail = MovementDetailSchema.parse(result), value = original(detail.movement);
         if (kind === "allocate-money" && value.state !== "confirmed") throw new Error("原款项尚未确认，请先核实银行结果再核销");
-        return { revision: value.revision, values: kind === "save-movement" ? MoneyMovementFields.strip().parse(value) : undefined,
+        const suggestion = reconciliationId ? await readSuggestion(value, signal) : undefined;
+        return { revision: value.revision, values: suggestion?.fields ?? (kind === "save-movement" ? MoneyMovementFields.strip().parse(value) : undefined),
+          reconciliation: suggestion ? { movement: value, fingerprint: suggestion.fingerprint } : undefined,
           movementFunding: { enterpriseId: value.enterpriseId, movementId: value.id, movementRevision: value.revision, bankFundingFingerprint: detail.funding.fingerprint },
           chargeScope: { counterpartyId: value.counterpartyId, direction: value.kind === "receipt" ? "receivable" : "payable" } };
       }
@@ -101,9 +126,13 @@ function SettlementForm() {
       const value = original(StatementSchema.parse(result)); return { revision: value.revision, values: kind === "save-statement" ? StatementFields.strip().parse(value) : undefined };
     } });
   const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error))
-    || fromStatement && (!replacementReadable || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle" || query.data?.sourceStatement?.tenantId !== tenantId);
+    || (fromStatement || fromRefundApproval || reconciliationId) && (!replacementReadable || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle")
+    || fromStatement && query.data?.sourceStatement?.tenantId !== tenantId
+    || fromRefundApproval && query.data?.refundApproval?.tenantId !== tenantId
+    || Boolean(reconciliationId && query.data?.reconciliation?.movement.tenantId !== tenantId);
   const changed = Boolean(baseline?.value && query.data && (baseline.value.revision !== query.data.revision
-    || fromStatement && baseline.value.sourceStatementRevision !== query.data.sourceStatementRevision));
+    || fromStatement && baseline.value.sourceStatementRevision !== query.data.sourceStatementRevision
+    || reconciliationId && baseline.value.reconciliation?.fingerprint !== query.data.reconciliation?.fingerprint));
   const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || !feeSourceReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
     onSave: async values => {
       if (!baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
@@ -112,6 +141,12 @@ function SettlementForm() {
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
       if (kind === "allocate-money" && recordId !== "new" && (fields.movementId !== recordId || query.data?.movementFunding?.movementId !== recordId))
         throw new Error("本次核销须沿当前已读原款项办理，请从对应款项详情重新进入");
+      if (reconciliationId) {
+        const previous = baseline.value?.reconciliation;
+        if (!previous || !can("settlements:allocate")) throw new Error("请核对已读对账建议及当前核销权限");
+        const current = await readSuggestion(previous.movement);
+        if (!can("settlements:allocate") || current.fingerprint !== previous.fingerprint) throw new Error("原对账建议已有变化，请返回建议重新核对");
+      }
       if (kind === "create-closeout") {
         const business = BusinessReference.parse(fields.business);
         if (!can("settlements:read") || !can("settlements:close") || !closeoutValue || business.kind !== closeoutValue.business.kind || business.id !== closeoutValue.business.id)
@@ -124,6 +159,14 @@ function SettlementForm() {
       if (kind === "save-movement" && !((fields.business as { kind?: string } | null)?.kind)) fields.business = null;
       if (kind === "allocate-cost") fields.replacesId ||= null;
       if (kind === "save-refund") fields.allocations ??= [];
+      if (fromRefundApproval) {
+        const approval = baseline.value?.refundApproval, selections = fields.allocations as { allocationId?: string }[];
+        if (!approval || !replacementReadable || !session.isCurrent("multimodal") || !can("settlements:prepare")
+          || approval.id !== params.refundApprovalId || approval.movementId !== params.movementId || approval.tenantId !== tenantId
+          || fields.movementId !== approval.movementId || fields.accountId !== approval.account.id || fields.changeSourceId !== approval.id
+          || fields.unallocatedAmount !== "0.00" || !Array.isArray(selections) || selections.length !== 1 || selections[0]?.allocationId !== approval.allocationId)
+          throw new Error("退款草稿须保留已读核准的原款项、账户及核销范围");
+      }
       if (kind === "save-statement") fields.replacesId ||= null;
       if (fromStatement && (!session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:reconcile")
         || !query.data?.sourceStatement || query.data.sourceStatement.tenantId !== tenantId || fields.replacesId !== params.recordId
@@ -170,6 +213,10 @@ function SettlementForm() {
       <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>;
   const receipt = operation.receipt ? SettlementReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) }];
+  if (reconciliationId) actions.push({ id: "source-reconciliation", kind: "navigate", label: "返回原对账建议", slot: "navigation",
+    to: destination("settlement-detail", { enterpriseId, kind: "reconciliations", recordId: reconciliationId }) });
+  if (fromRefundApproval) actions.push({ id: "source-refund-approval", kind: "navigate", label: "返回原退款核准", slot: "navigation",
+    to: destination("settlement-refund-change-approvals", { enterpriseId, movementId: params.movementId }) });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
   else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked || !closeoutReady || !feeSourceReady, permissions: permit(definition?.permission ?? "settlements:read") });
   if (kind === "allocate-money" && recordId !== "new" && !operation.unknown && !receipt) actions.push({ id: "refresh-funding", kind: "command", label: "刷新原款项及占额", slot: "tools", intent: "refresh",
@@ -193,6 +240,9 @@ function SettlementForm() {
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentActivity.dirty} busy={editor.busy || operation.busy || attachmentActivity.busy} />
     <CorePage<Values> title={fromStatement ? "编制关联替代账单" : definition?.title} actions={actions}>
       {fromStatement && !replacementReadable && <Alert type="warning" title="当前没有读取原账单的权限" />}
+      {reconciliationId && !replacementReadable && <Alert type="warning" title="当前没有读取原对账建议的权限" />}
+      {reconciliationId && !unavailable && !receipt && <Alert type="info" title="已带入原对账建议" description="核对逐笔金额和当前资金后，补充本次办理依据再提交。" />}
+      {fromRefundApproval && !replacementReadable && <Alert type="warning" title="当前没有读取原退款核准的权限" />}
       {loadsRecord && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
       {receipt && <Alert type="success" title="已保存原业务结果" description={`操作号 ${receipt.operationId}`} />}
       {changed && !receipt && <Alert type="warning" title="原账记录已有新修订" description={`本页输入仍绑定修订${fromStatement ? baseline!.value!.sourceStatementRevision : baseline!.value!.revision}；当前为修订${fromStatement ? query.data!.sourceStatementRevision : query.data!.revision}，请查看当前原记录后重新办理。`} />}
@@ -263,10 +313,22 @@ function SettlementForm() {
         {kind === "verify-movement" && <>{select("decision", "银行核实结论", { confirm: "已核实实际到账／付款", reject: "已核实拒绝该凭证", unknown: "结果尚未核明" })}{text("bankReference", "银行原流水或核实引用", false)}</>}
         {kind === "allocate-money" && <Form.Item name="movementId" label="原已确认款项编号" rules={[{ required: true }]}><Input disabled={locked || recordId !== "new"} /></Form.Item>}
         {kind === "reverse-allocation" && <>{text("originalId", "原正向核销编号")}{amount("amount", "错配冲销金额（元）")}<Alert type="info" title="错配冲销不代表退款" description="只恢复原款项可分配余额；真实退款须走原退款占用及结果登记。" /></>}
-        {kind === "save-refund" && <>{text("movementId", "原已确认款项编号")}
+        {kind === "save-refund" && !fromRefundApproval && <>{text("movementId", "原已确认款项编号")}
           <Form.Item name="accountId" label="退款所用本企业账户" rules={[{ required: true }]}><SettlementDirectorySelect enterpriseId={enterpriseId} kind="account" disabled={locked} /></Form.Item>
           {amount("unallocatedAmount", "原预收预付未核销部分退款（元）")}{text("changeSourceId", "已确认取消、减量或其他退款依据编号")}{text("reason", "退款原因")}
           <Alert type="info" title="草稿不占退款额" description="正式提交后占用原可退余额；unknown不释放占用，成功后只反向冲减一次原核销。" /></>}
+        {fromRefundApproval && query.data?.refundApproval && !unavailable && <FormSection title="按原财务核准准备退款">
+          <RecordFacts items={[
+            { key: "reference", label: "原核准单号及行号", value: query.data.refundApproval.decisionReference },
+            { key: "amount", label: "原核准金额", value: `CNY ${query.data.refundApproval.maximumAmount}` },
+            { key: "account", label: "customerId" in query.data.refundApproval ? "原收款账户" : "原付款及退回账户", value: `${query.data.refundApproval.account.bankName} · ${query.data.refundApproval.account.accountName}` },
+            { key: "evidence", label: "原核准凭据", value: query.data.refundApproval.evidence }
+          ]} />
+          {["movementId", "accountId", "changeSourceId", "unallocatedAmount"].map(name => <Form.Item key={name} name={name} hidden><Input /></Form.Item>)}
+          <Form.Item name={["allocations", 0, "allocationId"]} hidden><Input /></Form.Item>
+          {amount(["allocations", 0, "amount"], "本次退款金额（元）")}{text("reason", "退款原因")}
+          <Alert type="info" title="保存草稿后仍须提交占额并登记实际退款结果" description="原核准金额不代表当前可退余额。草稿绑定原收付账户及核销，实际金额和剩余核准额度由原退款服务复核。" />
+        </FormSection>}
         {kind === "refund-result" && <>{select("result", "真实退款结果", { unknown: "仍待核实", succeeded: "已核实实际退款", failed: "已核实确定失败" })}{text("resultReference", "银行原退款或失败回执", result !== "unknown")}{date("resultAt", "结果发生时间", result !== "unknown")}</>}
         {kind === "save-statement" && <>{recordId === "new" && !fromStatement && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="statement" disabled={locked || hasStatementLines} onSelect={source => {
             if ((form.getFieldValue("lines") ?? []).length) throw new Error("账单已有费用行，请先核对当前对账主体");
@@ -325,7 +387,7 @@ function SettlementForm() {
         {fields.map(item => <FormSection key={item.key} title={`候选${item.name + 1}`}>{text([item.name], "原实际费用编号")}
           <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除候选</Button></FormSection>)}
         <Button disabled={locked || fields.length >= 50} onClick={() => controls.add()}>增加费用候选</Button></FormSection>}</Form.List>}
-      {kind === "allocate-money" || kind === "save-statement" ? list("lines", "费用逐行金额", "chargeId") : kind === "save-refund" ? list("allocations", "已核销部分的原行退款", "allocationId") : null}
+      {kind === "allocate-money" || kind === "save-statement" ? list("lines", "费用逐行金额", "chargeId") : kind === "save-refund" && !fromRefundApproval ? list("allocations", "已核销部分的原行退款", "allocationId") : null}
       {kind === "allocate-cost" && <Form.List name="items">{(fields, controls) => <FormSection title="成本分摊计量">
         {fields.map(item => <FormSection key={item.key} title={`第${item.name + 1}笔`}>{business([item.name])}
           <Form.Item name={[item.name, "weight"]} label="本单实际计量或比例" rules={[{ required: true }, { pattern: /^(0|[1-9]\d{0,11})(\.\d{1,6})?$/ }]}><Input inputMode="decimal" disabled={locked} /></Form.Item>

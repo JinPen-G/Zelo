@@ -5,3 +5,4 @@ export * from "./service";
 export * from "./mysql";
 export * from "./http";
 export * from "./nest";
+export * from "./openapi";

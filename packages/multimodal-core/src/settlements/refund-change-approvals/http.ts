@@ -11,7 +11,7 @@ const base = { audience: "operator", purpose: "business", startsNewBusiness: fal
 const path = "enterprises/:enterpriseId/settlements/movements/:movementId/refund-approvals";
 export const REFUND_CHANGE_APPROVAL_HTTP = {
   refundChangeApprovalView: { ...base, method: "GET", path, permission: "settlements:read",
-    summary: "读取原款项核销和企业退款核准", params: scope, response: RefundChangeApprovalView },
+    summary: "读取原收付核销及客户退款或供应商退回核准", params: scope, response: RefundChangeApprovalView },
   confirmRefundChangeApproval: { ...base, method: "POST", path, permission: "settlements:refund",
     summary: "凭原业务决定确认指定核销行的退款金额依据", params: scope, body: ConfirmRefundChangeApproval, response: RefundChangeApprovalReceipt },
   refundChangeApprovalOperation: { ...base, method: "GET", path: `${path}/operations/:operationId`, permission: "settlements:read",

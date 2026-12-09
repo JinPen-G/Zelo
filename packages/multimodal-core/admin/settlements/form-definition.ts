@@ -2,7 +2,7 @@
 import type { z } from "zod";
 import { AdjustCharge, AllocateDirectCost, AllocateMoney, CancelRefundDraft, ConfirmStatement, CreateCloseout, DecideCharge, DisputeStatement,
   PrepareCharge, RecognizeRevenue, RecordRefundResult, RefreshCharge, ReverseAllocation, ReverseRevenue, SaveMoneyMovement, SaveRefund, SaveStatement,
-  SetDeductibleTax, SubmitRefund, SubmitStatement, VerifyMoneyMovement, SaveReconciliationDraft, type SettlementPermission } from "../../src/settlements/contracts";
+  SetDeductibleTax, SubmitRefund, SubmitStatement, VerifyMoneyMovement, SaveReconciliationDraft, ReconciliationDraftView, type MoneyMovement, type SettlementPermission } from "../../src/settlements/contracts";
 import type { SettlementTab } from "./shared";
 export const settlementForms = {
   "save-reconciliation": { title: "保存对账建议草稿", permission: "settlements:prepare", schema: SaveReconciliationDraft, path: "reconciliations", tab: "reconciliations" },
@@ -30,3 +30,17 @@ export const settlementForms = {
 } as const satisfies Record<string, { title: string; permission: SettlementPermission; schema: z.ZodTypeAny; path: string; tab: SettlementTab }>;
 export type SettlementFormKind = keyof typeof settlementForms;
 export const actionDestination = (enterpriseId: string, action: SettlementFormKind, recordId = "new") => ({ coreId: "multimodal", pageId: "settlement-form", params: { enterpriseId, action, recordId } });
+
+export function reconciliationAllocationSource(input: unknown, movement: MoneyMovement, reconciliationId: string, tenantId: string) {
+  const { draft, sourceChanged, currentSourceFingerprint } = ReconciliationDraftView.parse(input);
+  if (movement.state !== "confirmed" || draft.movementState !== "confirmed" || movement.tenantId !== tenantId || draft.tenantId !== tenantId
+    || draft.id !== reconciliationId || draft.enterpriseId !== movement.enterpriseId || draft.movementId !== movement.id
+    || draft.movementRevision !== movement.revision || draft.counterpartyId !== movement.counterpartyId
+    || draft.direction !== (movement.kind === "receipt" ? "receivable" : "payable") || draft.currency !== movement.currency
+    || sourceChanged || draft.sourceFingerprint !== currentSourceFingerprint)
+    throw new Error("原对账建议已变化，请核对原款项并重新准备建议");
+  const lines = draft.candidates.filter(line => line.proposedAmount !== "0.00").map(line => ({ chargeId: line.chargeId, amount: line.proposedAmount }));
+  if (!lines.length || new Set(lines.map(line => line.chargeId)).size !== lines.length || lines.some(line => !draft.chargeIds.includes(line.chargeId)))
+    throw new Error("原对账建议没有可核对的有效金额行");
+  return { fingerprint: draft.sourceFingerprint, fields: { movementId: movement.id, lines } };
+}

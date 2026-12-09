@@ -9,6 +9,7 @@ import type { SettlementMoneyService } from "./money";
 import { moneyCents, positiveMoney, settlementConflict } from "./ledger";
 import { allocationDebtHeld, paymentDebtHeld } from "./payment-orders/rules";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
+import { assertChargeDetailRead, assertMovementDetailRead } from "./read-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class SettlementReconciliationService {
@@ -16,10 +17,12 @@ export class SettlementReconciliationService {
   private async sources(context: SettlementContext, input: Pick<ReconciliationDraft, "movementId" | "chargeIds" | "statementId">) {
     const source = await this.money.detailIn(context, input.movementId), details = [];
     if (source.movement.claim) await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "movement", value: source.movement, evidence: source.movement.voucherEvidence });
+    await assertMovementDetailRead(context, this.runner.sources, source);
     const repository = context.store.settlements.paymentOrders;
     for (const id of [...input.chargeIds].sort()) {
       const detail = await this.charges.detailIn(context, id), charge = detail.charge;
       if (charge.source.kind === "claim") await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "charge", value: charge, adjustment: null, evidence: charge.evidence });
+      await assertChargeDetailRead(context, this.runner.sources, detail);
       const orders = charge.direction === "receivable" ? await repository.debtOrders(context.enterprise.id, charge.business.id, charge.id) : [];
       const plans = charge.direction === "payable" ? await repository.debtPlans(context.enterprise.id, charge.id) : [];
       if (orders.some(value => value.tenantId !== context.access.tenantId) || plans.some(value => value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id))
@@ -30,10 +33,19 @@ export class SettlementReconciliationService {
         .map(value => ({ id: value.id, revision: value.revision })).sort((left, right) => left.id.localeCompare(right.id)) });
     }
     const statement = input.statementId ? await context.store.settlements.statement(context.enterprise.id, input.statementId) : undefined;
+    if (statement) await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "statement", value: statement, evidence: statement.evidence });
+    const purpose = source.movement.state === "confirmed" ? await this.money.prepaidFundingIn(context, source) : null;
+    const usesPrepaid = source.movement.kind === "receipt" && !source.movement.claim;
+    const purposeSource = purpose && usesPrepaid ? await this.runner.sources.prepaid!.funding(context, source.movement.id) : null;
+    if (purpose && usesPrepaid && (!purposeSource || purposeSource.movementId !== source.movement.id || !/^[a-f0-9]{64}$/.test(purposeSource.sourceFingerprint)
+      || purposeSource.purposeHeldAmount !== purpose.purposeHeldAmount || purposeSource.availableUnallocatedAmount !== purpose.availableUnallocatedAmount
+      || purposeSource.availableForRefund !== purpose.availableForRefund)) settlementConflict("预收用途来源已变化，请重新读取原款项后准备对账");
+    // 银行余额保留原义；建议只使用本合同未结转余额，并绑定用途版本，不能建议侵占通用预收。
+    const availableAmount = purpose?.availableUnallocatedAmount ?? source.balance.availableAmount;
     return { source, details, statement, sourceFingerprint: fingerprint({ movement: { id: source.movement.id, revision: source.movement.revision,
-      state: source.movement.state, balance: source.balance }, statement: statement ?? null,
+      state: source.movement.state, balance: source.balance, funding: source.funding }, purpose: purposeSource, statement: statement ?? null,
       charges: details.map(detail => ({ id: detail.charge.id, revision: detail.charge.revision, state: detail.charge.state, balance: detail.balance,
-        debtHeld: detail.debtHeld, debtSources: detail.debtSources })) }) };
+        debtHeld: detail.debtHeld, debtSources: detail.debtSources })) }), availableAmount };
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
@@ -57,13 +69,14 @@ export class SettlementReconciliationService {
       if (parsed.replacesId) {
         const previous = await context.store.settlements.reconciliationDraft(enterpriseId, parsed.replacesId);
         if (!previous || previous.movementId !== parsed.movementId) settlementConflict("新建议须关联本企业同一原款项的准备稿");
+        await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "reconciliation", value: previous! });
       }
-      const { source, details, statement, sourceFingerprint } = await this.sources(context, parsed), movement = source.movement;
+      const { source, details, statement, sourceFingerprint, availableAmount } = await this.sources(context, parsed), movement = source.movement;
       if (movement.state === "rejected") settlementConflict("已拒绝的原凭证不能作为核销建议依据");
       const direction = movement.kind === "receipt" ? "receivable" : "payable";
       if (parsed.statementId && (!statement || statement.counterpartyId !== movement.counterpartyId || statement.direction !== direction
         || statement.currency !== movement.currency || statement.state === "superseded")) settlementConflict("账单与原款项须属于同一交易双方、币种和方向");
-      let remaining = moneyCents(source.balance.availableAmount); const candidates: ReconciliationDraft["candidates"] = [];
+      let remaining = moneyCents(availableAmount); const candidates: ReconciliationDraft["candidates"] = [];
       for (const detail of details) {
         const charge = detail.charge, statementLine = statement?.lines.find(line => line.chargeId === charge.id);
         if (charge.counterpartyId !== movement.counterpartyId || charge.direction !== direction || charge.currency !== movement.currency || charge.state !== "confirmed")
@@ -86,7 +99,7 @@ export class SettlementReconciliationService {
       const { operationId: _operationId, ...fields } = parsed;
       const value = ReconciliationDraftSchema.parse({ ...fields, ...this.runner.stamp(context), state: "draft", currency: "CNY", counterpartyId: movement.counterpartyId,
         direction, movementRevision: movement.revision, movementState: movement.state, statementRevision: statement?.revision ?? null,
-        availableAmount: source.balance.availableAmount, unmatchedAmount: positiveMoney(remaining), candidates, sourceFingerprint });
+        availableAmount, unmatchedAmount: positiveMoney(remaining), candidates, sourceFingerprint });
       await context.store.settlements.appendReconciliationDraft(value); return { kind: "reconciliation", value };
     });
   }

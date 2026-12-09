@@ -96,6 +96,10 @@ export interface SettlementRefundFact {
 export interface SettlementChangeRefundBasis extends SettlementRefundFact {
   customerId: string; business: BusinessReference; accountId: string; allocationId: string | null; confirmedAt: string;
 }
+/** 本企业核准的原采购付款退回，限定供应商及原正向核销，不进入客户本人退款来源。 */
+export interface SettlementSupplierRefundBasis extends SettlementRefundFact {
+  supplierId: string; business: BusinessReference; accountId: string; allocationId: string; confirmedAt: string;
+}
 export interface SettlementCloseoutFact {
   tenantId: string; enterpriseId: string; business: BusinessReference; fulfillmentComplete: boolean | null;
   documentsComplete: boolean | null; invoicesComplete: boolean | null; financialSourceComplete: boolean;
@@ -146,6 +150,8 @@ export interface SettlementSources {
   /** 在同一 Native 内读原财务核准；运输变更接受或资金余额都不能单独作为核准依据。 */
   refundBases?(store: SettlementStore, access: SettlementAccess, enterpriseId: string, movementId: string,
     sourceId?: string): Promise<readonly SettlementChangeRefundBasis[] | undefined>;
+  supplierRefundBases?(store: SettlementStore, access: SettlementAccess, enterpriseId: string, movementId: string,
+    sourceId?: string): Promise<readonly SettlementSupplierRefundBasis[] | undefined>;
   directCost(store: SettlementStore, access: SettlementAccess, enterpriseId: string, sourceId: string): Promise<{ tenantId: string; enterpriseId: string; sourceId: string;
     replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
   closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;

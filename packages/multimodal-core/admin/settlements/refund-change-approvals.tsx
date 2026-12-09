@@ -3,7 +3,7 @@ import { useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession,
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession,
   type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { MoneyMovementSchema, SettlementId, type MoneyMovement } from "../../src/settlements/contracts";
@@ -22,7 +22,7 @@ function RefundChangeApprovalPage() {
 }
 
 function RefundChangeApprovalEditor() {
-  const { params, can } = useSettlementNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession();
+  const { params, can, navigate } = useSettlementNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession();
   const enterpriseId = SettlementId.parse(params.enterpriseId), movementId = SettlementId.parse(params.movementId), tenantId = session.data?.tenantId;
   const path = settlementPath(enterpriseId, `movements/${movementId}/refund-approvals`), [form] = Form.useForm<Values>();
   const selected = Form.useWatch("allocationId", form);
@@ -75,16 +75,22 @@ function RefundChangeApprovalEditor() {
   else if (current?.choices.length) actions.push({ id: "save", kind: "save", label: "确认已核实的退款金额", permissions: permit("settlements:refund"),
     disabled: locked || !line || !reviewed || changed, emphasis: "primary", form, onSave: editor.submit });
 
+  if (receipt) actions.push({ id: "prepare-refund", kind: "navigate", label: "准备本次退款草稿", permissions: permit("settlements:prepare"),
+    disabled: !readable || operation.busy || operation.unknown || editor.busy,
+    to: destination("settlement-form", { enterpriseId, action: "save-refund", recordId: "new", movementId, refundApprovalId: receipt.value.id }) });
+
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title="核准变更退款依据" actions={actions}>
       <QueryState loading={query.isPending && readable} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>
       {operation.unknown && <Alert type="warning" title="核准结果待核对" description="使用原操作号核对后再继续。" />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="本次核准未能继续" description={transportOperationFailure(operation.failure || editor.error)} />}
-      {receipt && <Alert type="success" title={`已核准 ${receipt.value.maximumAmount} 元`} description="货主可从原款项选择该依据。实际退款进度请核对原退款记录。" />}
-      {current && <><FormSection title="原收款依据"><RecordFacts items={[
-        { key: "movement", label: "原款项", value: current.movementId }, { key: "customer", label: "原客户", value: current.customerId },
-        { key: "account", label: "原收款账户", value: `${current.account.bankName} · ${current.account.accountName}` }
+      {receipt && <Alert type="success" title={`已核准 ${receipt.value.maximumAmount} 元`} description={"customerId" in receipt.value
+        ? "货主可从原款项选择该依据。实际退款进度请核对原退款记录。" : "请沿原付款准备退回草稿；只有核实供应商实际退回后才冲减原净付款。"} />}
+      {current && <><FormSection title={"customerId" in current ? "原收款依据" : "原采购付款依据"}><RecordFacts items={[
+        { key: "movement", label: "原款项", value: current.movementId },
+        { key: "counterparty", label: "customerId" in current ? "原客户" : "原供应商", value: "customerId" in current ? current.customerId : current.supplierId },
+        { key: "account", label: "customerId" in current ? "原收款账户" : "原付款及退回账户", value: `${current.account.bankName} · ${current.account.accountName}` }
       ]} /></FormSection>
       {!receipt && current.choices.length > 0 && <FormSection title="本次财务核准">
         <Form.Item name="allocationId" label="原正向核销" rules={[{ required: true }]}><Select disabled={locked} options={current.choices.map(item => ({ value: item.allocationId,
@@ -99,7 +105,9 @@ function RefundChangeApprovalEditor() {
       {!receipt && !current.choices.length && <Alert type="info" title="当前没有可核准的原核销余额" description="请从原款项核对账户、退款占用及预收余款。" />}
       <ListSection title="已核准的原退款依据"><Table rowKey="id" pagination={false} dataSource={current.approvals} columns={[
         { title: "核准单号及行号", dataIndex: "decisionReference" }, { title: "原费项", dataIndex: "chargeId" }, { title: "核准金额（元）", dataIndex: "maximumAmount" },
-        { title: "办理人", dataIndex: "approvedBy" }, { title: "核准时间", dataIndex: "approvedAt", render: at }, { title: "核准凭据", dataIndex: "evidence" }
+        { title: "办理人", dataIndex: "approvedBy" }, { title: "核准时间", dataIndex: "approvedAt", render: at }, { title: "核准凭据", dataIndex: "evidence" },
+        { title: "办理", key: "prepare", render: (_, value) => <Button disabled={!can("settlements:prepare") || operation.busy || operation.unknown || editor.busy}
+          onClick={() => navigate("settlement-form", { enterpriseId, action: "save-refund", recordId: "new", movementId, refundApprovalId: value.id })}>准备退款草稿</Button> }
       ]} /></ListSection></>}
     </CorePage>
   </Form>;
@@ -111,7 +119,7 @@ export function refundChangeApprovalPages(): CoreAdminContribution<ComponentType
 }
 export function refundChangeApprovalAction(enterpriseId: string, input: MoneyMovement): Extract<CoreAdminPageAction<unknown>, { kind: "navigate" }> | undefined {
   const value = MoneyMovementSchema.parse(input);
-  if (value.enterpriseId !== enterpriseId || value.kind !== "receipt" || value.state !== "confirmed" || value.claim) return;
-  return { id: "refund-change-approval", kind: "navigate", label: "核准变更退款依据", permissions: permit("settlements:read"),
+  if (value.enterpriseId !== enterpriseId || value.state !== "confirmed" || value.claim) return;
+  return { id: "refund-change-approval", kind: "navigate", label: value.kind === "receipt" ? "核准变更退款依据" : "核准供应商退回依据", permissions: permit("settlements:read"),
     to: destination(page, { enterpriseId, movementId: value.id }) };
 }
