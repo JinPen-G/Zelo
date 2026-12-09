@@ -33,3 +33,6 @@ npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公�
 承运商入站查询在[原模块](src/app.module.ts)消费公共`PlatformServiceIdentitiesModule`、原经营权益、Guard及唯一数据库。静态路由为`POST /api/integrations/services/multimodal/carrier.query/v1`，提供本方合同、项目摘要及原办理结果三项明确能力。服务身份管理沿`/api/platform/service-identities`；须先准备连接草稿，再授权原连接、绑定服务身份并核验启用。当前账号/Core成员/企业关系、连接范围、原映射版本和字段交集在原Native重新核定，保留真实service主体与公共审计。未登记服务写入，不能把负责人当人工执行人。文档与运行路由同源，未提供服务配额或配置不会自动获得权益；宿主构造不创建凭据或连接。
 
 原委托发出事件通过[Core参加者](../../packages/multimodal-core/src/integrations/carrier-webhooks/README.md)接入唯一公共Webhook实例。该实例与服务身份共用数据库、认证、经营权益和SecretBox；[事件装配](src/assembly.ts)将其outbound／retention接原自动化的同事务交接与保留。公共管理、手动advance、同号核对、Guard及OpenAPI沿正式出口登记，[启动入口](src/main.ts)保留签名所需rawBody。静态连接器仅允许commission.issued/v1出站；服务范围选择原合同及有限字段，不提供入站业务执行。默认没有worker，构造宿主不创建连接或外发；签名接收或远端accepted/pending不代表本平台委托已接受。真实凭据、SQL、投递和接收方回执仍须在获准环境核验。
+
+
+同一 T05 还接受 `customer_project_tracking`：项目 ID、准确项目修订及合同页偏移来自原项目页。执行读取同一 Native 内的普通项目参加者；成果按项目和最多五份当前可读合同返回。原结果回读另核其中每条原运踪事件的当前合同承载关系，后续修订本身不抹去历史快照。合同收据的原字段保持兼容，项目收据显式标记类型；两者沿原发布、原 Task/Run/Step、计量及加密成果，不增加数据库迁移或另一套执行入口。

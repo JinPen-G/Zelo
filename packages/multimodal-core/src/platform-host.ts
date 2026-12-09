@@ -616,7 +616,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (focus) await assertCustomerTrackingFocusIn(context, order, focus);
       return { orderId: order.id, revision: order.revision };
     });
+  const customerProjectTransportIn = (tx: Tx, subject: CustomerSubject, projectId: string, query: unknown) =>
+    inCustomerTransport(tx, subject, "business", context => service.customerProjectTransport.readIn(context, projectId, query));
+  const authorizeCustomerProjectTransportIn = (tx: Tx, subject: CustomerSubject, projectId: string,
+    purpose: CustomerTransportPurpose = "business", contracts: readonly { orderId: string; pointIds: readonly string[] }[] = []) =>
+    inCustomerTransport(tx, subject, purpose, context => service.customerProjectTransport.authorizeIn(context, projectId, contracts));
   return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+    customerProjectTransportIn, authorizeCustomerProjectTransportIn,
     communications: communicationPlatform, carrierServiceIdentities,
     carrierWebhookConnector: carrierWebhooks.connector, carrierWebhookConnectionScopes: carrierConnectionScopes.connectionScopes,
     carrierResultRetention: createCarrierOutboundRetention<Tx>(), attachments,

@@ -28,7 +28,7 @@ export class CustomerProjectTransportService {
   constructor(private readonly execution: Pick<MultimodalExecution, "run">,
     private readonly orders: Pick<MultimodalOrdersService, "assertReadIn" | "workflow" | "projects">,
     private readonly progress: Pick<CustomerOrderTransportService, "readIn">,
-    private readonly tracking: Pick<ContainerTracking, "in">) {}
+    private readonly tracking: Pick<ContainerTracking, "in" | "authorizeOriginalPointsIn">) {}
 
   read(principal: CorePrincipal, projectId: string, input: unknown) {
     if (principal.audience !== "client") throw denied();
@@ -50,6 +50,24 @@ export class CustomerProjectTransportService {
       if (error instanceof MultimodalError && (error.code === "denied" || error.code === "not_found")) return false;
       throw error;
     }
+  }
+
+  /** 只核当前项目及原结果各合同的读权；历史成果不要求今天的业务修订等于执行时修订。 */
+  async authorizeIn(context: Context, id: string, contracts: readonly { orderId: string; pointIds: readonly string[] }[] = []) {
+    if (context.principal.audience !== "client") throw denied();
+    const project = await this.projectIn(context, Id.parse(id));
+    if (contracts.length > pageSize || new Set(contracts.map(row => row.orderId)).size !== contracts.length) throw denied();
+    for (const { orderId, pointIds } of contracts) {
+      if (!project.contractIds.includes(orderId)) throw denied();
+      const order = checkedContract(await context.store.orders.get("order", orderId), project, orderId);
+      if (!await this.readable(context, order)) throw denied();
+      const scope = await this.orders.projects.contractScopeIn(context, order);
+      if (scope.source !== "customer_confirmed" || scope.project.id !== project.id) throw denied();
+      await this.tracking.authorizeOriginalPointsIn(context, orderId, pointIds);
+    }
+    const current = await this.projectIn(context, project.id);
+    if (current.revision !== project.revision) throw stale();
+    return { projectId: current.id, revision: current.revision };
   }
 
   async readIn(context: Context, id: string, input: unknown) {

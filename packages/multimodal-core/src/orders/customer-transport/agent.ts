@@ -8,7 +8,9 @@ import { MultimodalError } from "../../contracts";
 import { Id } from "../../enterprise-contracts";
 import { CustomerTransportProgress } from "./contracts";
 import { CustomerTransportTaskTracking, matchesCustomerTransportTracking, TransportTaskInput, transportProgressLimitation, transportTrackingLimitation,
+  CustomerOrderTransportTaskInput, CustomerProjectTransportTaskArtifact, projectTransportLimitation,
   type CustomerTransportTrackingFocus } from "./task-contracts";
+import { CustomerProjectTransportProgress, CUSTOMER_PROJECT_CONTRACT_LIMIT, CUSTOMER_PROJECT_TRACKING_ROUTE } from "./project-progress-contracts";
 
 export const CUSTOMER_TRANSPORT_TRACK_TOOL = Object.freeze({ code: "multimodal.transport.track", version: "1", audience: "client", risk: "R0", operation: "readonly" } as const);
 export const CustomerTransportTrackInput = TransportTaskInput;
@@ -33,7 +35,7 @@ export function prepareCustomerTransportTrackInput(raw: unknown) {
 }
 
 type TaskProgressSource = CustomerTransportProgress & { tracking?: CustomerTransportTaskTracking };
-function projectTrack(value: z.infer<typeof CustomerTransportTrackInput>, raw: TaskProgressSource, limit: number) {
+function projectTrack(value: z.infer<typeof CustomerOrderTransportTaskInput>, raw: TaskProgressSource, limit: number) {
   const { tracking: originalTracking, ...originalProgress } = raw;
   const tracking = originalTracking === undefined ? undefined : CustomerTransportTaskTracking.parse(originalTracking);
   const progress = CustomerTransportProgress.parse(originalProgress), { offset } = value.query;
@@ -59,10 +61,12 @@ export function createCustomerTransportTaskExecutor(input: {
   /** 取同一 Core host 的 customerTransportIn，沿原客户会话、准入与合同读取。 */
   customerTransportIn(tx: Tx, subject: { tenantId: string; userId: string }, orderId: string, query: unknown,
     focus?: CustomerTransportTrackingFocus): Promise<TaskProgressSource>;
+  /** 项目分支仍使用同一个 T05 发布及 Runner；缺真实项目来源时不可执行。 */
+  customerProjectTransportIn?(tx: Tx, subject: { tenantId: string; userId: string }, projectId: string, query: unknown): Promise<z.infer<typeof CustomerProjectTransportProgress>>;
   /** 原发布方按场景、owner 和版本复权；派发前后均检查这一次的权限、额度及有效期。 */
   authorizePublishedIn(tx: Tx, context: PublicClientTaskContext, tool: typeof CUSTOMER_TRANSPORT_TRACK_TOOL, location: Location): Promise<z.infer<typeof publication>>;
   /** 原成果字段／用途门禁通过后才将这份准确投影交回 Runner 计量。 */
-  assertReleaseIn(tx: Tx, context: PublicClientTaskContext, location: Location, result: ReturnType<typeof projectTrack>): Promise<void>;
+  assertReleaseIn(tx: Tx, context: PublicClientTaskContext, location: Location, result: ReturnType<typeof projectTrack> | z.infer<typeof CustomerProjectTransportTaskArtifact>): Promise<void>;
   clock?: () => Date;
 }): TaskRegisteredExecutor {
   const { authority, transactions, database, clock = () => new Date() } = input;
@@ -110,6 +114,15 @@ export function createCustomerTransportTaskExecutor(input: {
       sourceHash: requestFingerprint([subject, location, grant, original.expiresAt.toISOString()]) };
   }
 
+  async function projectTracking(tx: Tx, subject: { tenantId: string; userId: string }, value: Extract<z.infer<typeof TransportTaskInput>, { kind: "customer_project_tracking" }>, maxSourceRows: number) {
+    if (!input.customerProjectTransportIn || maxSourceRows < CUSTOMER_PROJECT_CONTRACT_LIMIT) return denied();
+    const progress = CustomerProjectTransportProgress.parse(await input.customerProjectTransportIn(tx, subject, value.projectId, value.query));
+    if (progress.projectId !== value.projectId || progress.projectRevision !== value.query.expectedProjectRevision || progress.offset !== value.query.offset) return denied();
+    return CustomerProjectTransportTaskArtifact.parse({ ...progress, kind: value.kind, observed: "original_core", coverage: "customer_project_progress",
+      limitation: projectTransportLimitation, manualEntry: { audience: "client", coreId: "multimodal",
+        destination: { routeId: CUSTOMER_PROJECT_TRACKING_ROUTE, params: { id: progress.projectId, offset: String(progress.offset), revision: String(progress.projectRevision) } } } });
+  }
+
   return Object.freeze({ async resolve(code: string, version: string) {
     if (code !== tool.code || version !== tool.version) return null;
     return { operation: tool.operation, async execute(raw: Command, signal: AbortSignal) {
@@ -118,8 +131,12 @@ export function createCustomerTransportTaskExecutor(input: {
       return transactions.withAiTaskTransactionAuthority(authority.transaction, () => database.$transaction(tx =>
         transactions.withAiTaskTransaction(tx, { kind: "step", stepId: command.stepId }, async () => {
           const first = await current(tx, command, signal), value = first.frozen.payload;
-          const limit = Math.min(value.query.limit, first.grant.maxSourceRows);
-          const result = projectTrack(value, await input.customerTransportIn(tx, first.subject, value.orderId, { ...value.query, limit }, value.tracking), limit);
+          const result = value.kind === "customer_project_tracking"
+            ? await projectTracking(tx, first.subject, value, first.grant.maxSourceRows)
+            : await (async () => {
+              const limit = Math.min(value.query.limit, first.grant.maxSourceRows);
+              return projectTrack(value, await input.customerTransportIn(tx, first.subject, value.orderId, { ...value.query, limit }, value.tracking), limit);
+            })();
           const fresh = await current(tx, command, signal);
           if (fresh.sourceHash !== first.sourceHash) return denied();
           await input.assertReleaseIn(tx, fresh.context, fresh.location, structuredClone(result));

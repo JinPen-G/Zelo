@@ -38,6 +38,7 @@ export function createCustomerProjectTrackingLoad(http: OrdersClientRequest): Cl
         params: { id, offset: String(offset), revision: String(page.projectRevision) } } });
     if (!page.rows.length && items.length) items.unshift({ id: "no-visible-contracts", title: "本页没有可查看的合同运踪" });
     return { title: `项目运踪 · ${page.number}`, description: `${page.mode === "MULTI_DIRECT" ? "多直接合同" : "单主承运"}。按合同分组展示近期实际运单和位置记录。外部定位未接入，运踪不代表预计到达或签收。`,
+      actionBasis: JSON.stringify({ kind: "customer_project_tracking", id: page.projectId, revision: page.projectRevision, offset: page.offset }),
       items, emptyText: "暂无可查看的合同运踪。" };
   };
 }

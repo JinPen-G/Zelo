@@ -70,6 +70,7 @@ export function createMultimodalWebsite(input: {
   attachments?: CustomerAttachmentServices;
   messageWorkItems?: OrdersClientRequest;
   transportTasks?: CustomerTransportTaskFlow;
+  projectTransportTasks?: CustomerTransportTaskFlow;
 }) {
   if (input.contribution.coreId !== "multimodal" || input.contribution.audience !== "client")
     throw new Error("多式联运官网只接受本Core的正式货主贡献");
@@ -88,7 +89,7 @@ export function createMultimodalWebsite(input: {
     renderPageSupplement = withCustomerInvoiceColourLinks(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerOrderTransportProgress(input.messageWorkItems, renderPageSupplement);
   }
-  if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement);
+  if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement, input.projectTransportTasks);
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots, renderPageSupplement };
   const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };

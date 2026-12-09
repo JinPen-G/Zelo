@@ -4,10 +4,10 @@ import { ClientError, clientOperationOwnerKey, type ClientLifetime, type ClientO
 import { createCustomerTransportTaskClient, TransportTaskId, type CustomerTransportTrackingFocus } from "@rental-os/multimodal-core/client-transport-task";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 
-const coreId = "multimodal", routeId = "multimodal.transport-order";
+const coreId = "multimodal";
 const phases = ["prepare", "create", "execute"] as const;
 type Phase = typeof phases[number];
-type Order = { id: string; revision: number };
+type Order = { id: string; revision: number; offset?: number };
 type Client = ReturnType<typeof createCustomerTransportTaskClient>;
 type Original = NonNullable<Awaited<ReturnType<Client["readPreparation"]>>["original"]>;
 type Observation = Awaited<ReturnType<Client["result"]>>;
@@ -18,15 +18,18 @@ type State = { kind: "empty" | "checking" | "changed" }
   | { kind: "finished"; observation: Observation };
 export type CustomerTransportTaskState = State;
 
-export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store: ClientOperationStore) {
-  const client = createCustomerTransportTaskClient(http), pending = new Set<string>();
+export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store: ClientOperationStore,
+  kind: "customer_order" | "customer_project_tracking" = "customer_order") {
+  const client = createCustomerTransportTaskClient(http, kind), pending = new Set<string>();
+  const routeId = kind === "customer_order" ? "multimodal.transport-order" : "multimodal.transport-project-tracking";
+  const target = (order: Order) => kind === "customer_order" ? order.id : `${order.id}:${order.offset ?? 0}`;
 
   async function retained(order: Order, owner: ClientScope, life: ClientLifetime) {
     life.assertCurrent();
     if (owner.principal.audience !== "client" || !TransportTaskId.safeParse(order.id).success) throw new ClientError("denied");
     const refs = new Map<Phase, ClientOperationReference>();
     for (const ref of await store.read(owner)) {
-      if (ref.coreId !== coreId || ref.routeId !== routeId || ref.targetId !== order.id) continue;
+      if (ref.coreId !== coreId || ref.routeId !== routeId || ref.targetId !== target(order)) continue;
       const phase = phases.find(value => ref.actionId === value);
       if (!phase || refs.has(phase) || !TransportTaskId.safeParse(ref.operationKey).success) throw new ClientError("unavailable");
       refs.set(phase, ref);
@@ -38,23 +41,25 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
 
   async function remember(order: Order, owner: ClientScope, life: ClientLifetime, phase: Phase, original: string) {
     life.assertCurrent();
-    await store.save(owner, { coreId, routeId, actionId: phase, targetId: order.id, operationKey: TransportTaskId.parse(original) });
+    await store.save(owner, { coreId, routeId, actionId: phase, targetId: target(order), operationKey: TransportTaskId.parse(original) });
     life.assertCurrent();
   }
 
   const known = (observation: Observation): State => observation.result ? { kind: "finished", observation } : { kind: "checking" };
   const originalBasis = (task: { taskId: string; runId: string }, original: Original): Basis => ({
-    taskId: task.taskId, runId: task.runId, orderId: original.orderId, orderRevision: original.orderRevision, tracking: original.tracking
+    taskId: task.taskId, runId: task.runId, ...("orderId" in original
+      ? { orderId: original.orderId, orderRevision: original.orderRevision, tracking: original.tracking }
+      : { projectId: original.projectId, projectRevision: original.projectRevision, offset: original.offset })
   });
   async function inspect(order: Order, refs: Awaited<ReturnType<typeof retained>>, life: ClientLifetime): Promise<State> {
     const request = refs.get("prepare");
     if (!request) return { kind: "empty" };
-    const { original } = await client.readPreparation(order.id, request.operationKey, life);
+    const { original } = await client.readPreparation(order.id, request.operationKey, life, order.offset);
     if (!original) return { kind: "checking" };
     const attemptedCreate = refs.get("create"), attemptedExecute = refs.get("execute");
     if (attemptedCreate && attemptedCreate.operationKey !== original.inputRef) throw new ClientError("unavailable");
     const creation = await client.readCreation(original.inputRef, life);
-    const currentBasis = original.orderRevision === order.revision && Date.parse(original.expiresAt) > Date.now();
+    const currentBasis = ("orderRevision" in original ? original.orderRevision : original.projectRevision) === order.revision && Date.parse(original.expiresAt) > Date.now();
     if (!creation.task) {
       // Even a definitive observation of absence cannot retry a phase already sent from this site.
       if (attemptedCreate || creation.state !== "not_observed") return { kind: "checking" };
@@ -87,7 +92,7 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
     },
     async advance(order: Order, repeat: boolean, owner: ClientScope, life: ClientLifetime,
       focus: CustomerTransportTrackingFocus = { kind: "contract" }): Promise<State> {
-      const key = JSON.stringify([clientOperationOwnerKey(owner), order.id]);
+      const key = JSON.stringify([clientOperationOwnerKey(owner), routeId, target(order)]);
       if (pending.has(key)) throw new ClientError("operation_pending");
       pending.add(key);
       try {

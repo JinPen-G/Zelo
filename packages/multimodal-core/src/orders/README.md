@@ -138,3 +138,6 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 [T05 计划准备](customer-transport/agent-plan.ts)读取已发布的 `multimodal.shipper` 场景与本人原请求。原 Runner 保存计划时一并登记输入；已存计划的回读不会补写步骤输入。[可选 Runner 装配](customer-transport/agent-runner.ts)复用底座原步骤、资源计量和成果存储。宿主负责场景发布、原请求及任务创建、当前会话和成果用途门禁。T05 本人查运不调用模型网关。
 
 [财务原费用](../settlements/order-charge-pricing.ts)据已生效的同一成交修订及明确的逐行期限办理。按实重量必须能与原合同的重量单位、预估申报量、首接及生效减量交叉核对，已确认费用与旧收据保留原证据。
+
+
+货主项目查运继续使用同一 T05 工具和六条原任务接口。`customer_project_tracking` 输入固定原项目修订与五合同页界，执行消费[普通项目运踪](customer-transport/project-progress.ts)的本人范围、逐合同进度及近期事件。原成果以[闭合投影](customer-transport/agent-artifact.ts)绑定该次输入；回读重新核当前本人项目、每份合同及原事件承载区间，不拿后续项目或合同修订冒充执行时依据。任一已包含合同或原事件关系失权即拒绝本次旧成果，未确认结果只观察原号。旧合同 T05 输入及无判别字段的准备收据保持兼容。
