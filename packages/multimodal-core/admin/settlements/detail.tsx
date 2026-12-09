@@ -10,6 +10,7 @@ import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { statementDisputeAction } from "./statement-disputes";
 import { statementReplacementAction } from "./statement-replacement";
+import { statementPaymentAction } from "./statement-payment";
 import { SettlementMovementFundingPanel } from "./movement-funding";
 import { SettlementChargeBasis } from "./charge-basis";
 import { refundChangeApprovalAction } from "./refund-change-approvals";
@@ -89,6 +90,8 @@ function SettlementDetail() {
       && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
       const replacement = statementReplacementAction(enterpriseId, value.data);
       if (replacement) actions.push({ ...replacement, disabled: blocked });
+      const payment = statementPaymentAction(enterpriseId, value.data);
+      if (payment) actions.push({ ...payment, disabled: blocked });
     }
   } else if (value?.kind === "reconciliations") {
     action("save-reconciliation");

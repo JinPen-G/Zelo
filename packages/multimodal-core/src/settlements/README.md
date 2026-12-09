@@ -183,3 +183,11 @@ operator定义在 [PAYMENT_ORDER_HTTP](payment-orders/http.ts)，client定义在
 已确认的客户赔付应付或供应商追偿应收，可从[原费用详情](../../admin/settlements/detail.tsx)进入[原收付表单](../../admin/settlements/form.tsx)。路由只携带已读费用编号；[理赔来源选择](../../admin/settlements/claim-movement.tsx)重新读取该费用，经[原债务映射](../../admin/settlements/claim-movement-source.ts)核企业、合同、往来主体及理赔修订后，由财务明确选入。链接不能给付金额或证明实际付款，原编号不能自授权。
 
 凭证金额、企业账户、实际付款人和收款人、发生时间及凭据仍按真实银行材料填写，保存只生成待核实凭证；后续银行核实及同一理赔费用核销继续由原`SettlementMoneyService`执行。此入口不把理赔混入运输账单、运费收入或税票，也不新增账表、HTTP、权限或实际资金动作。
+
+## 从原采购账单登记付款并核销
+
+待确认、有异议或已确认的采购账单，在[原账单详情](../../admin/settlements/detail.tsx)提供“登记本账单实际付款”。[账单付款来源](../../admin/settlements/statement-payment.tsx)重新读取原账单和全部关联费用，沿[原费用主体投影](../../admin/settlements/charge-origin.ts)核本企业、原供应商和实际采购方向；草稿、已替代账单、理赔或不同交易双方不能由此选入。账单编号只是定位，只有当前获权读取后明确采用才带入原主体，不复制账单金额或双方确认。
+
+单合同账单带入准确原合同，多合同账单保留原同供应商跨合同付款路径，不任选一个合同。实际金额、企业账户、付款人与收款人、时间及凭证仍由财务按银行原材料填写，保存继续原[款项服务](money.ts)，仅登记待核实凭证。银行核实后从原款项办理核销；[原核销表单](../../admin/settlements/form.tsx)将已绑定合同传给[费用选择](../../admin/settlements/charge-select.tsx)，无合同的预付款仍可按同一往来主体跨合同核销。服务端原合同、资金占用和费用余额限制不变。
+
+入口源码已登记在[包清单](../manifest.ts)，表单和详情沿现有[后台贡献](../../admin/settlements/index.tsx)加载；读取、付款和核销继续调用原接口及同一款项账。真实SQL／HTTP／Guard、页面及银行付款仍待原环境验收。

@@ -1,9 +1,9 @@
 /** 普通财务选择只投影已获权的原对象；不计算余额或授权，也不把报价当实际入账。 */
 import { OrderDocumentSchema } from "../../src/orders/contracts";
-import { ChargeDetailSchema, ChargePage, type FeeSourceReference } from "../../src/settlements/contracts";
+import { ChargeDetailSchema, ChargePage, type BusinessReference, type FeeSourceReference } from "../../src/settlements/contracts";
 
 export interface FinanceSelectionScope { tenantId: string; enterpriseId: string }
-export interface ChargeSelectionScope extends FinanceSelectionScope { counterpartyId?: string; direction?: "receivable" | "payable" }
+export interface ChargeSelectionScope extends FinanceSelectionScope { counterpartyId?: string; direction?: "receivable" | "payable"; business?: BusinessReference }
 export function orderFeeSelection(input: unknown, scope: FinanceSelectionScope & { orderId: string; kind: "order" | "service" }) {
   const document = OrderDocumentSchema.parse(input);
   if (document.kind !== "order") throw new Error("费用来源不是原合同订单");
@@ -30,7 +30,8 @@ export function orderFeeSelection(input: unknown, scope: FinanceSelectionScope &
 export function chargeSelectionPage(input: unknown, scope: ChargeSelectionScope) {
   const page = ChargePage.parse(input);
   if (page.rows.some(row => row.tenantId !== scope.tenantId || row.enterpriseId !== scope.enterpriseId
-    || scope.counterpartyId && row.counterpartyId !== scope.counterpartyId || scope.direction && row.direction !== scope.direction))
+    || scope.counterpartyId && row.counterpartyId !== scope.counterpartyId || scope.direction && row.direction !== scope.direction
+    || scope.business && (row.business.kind !== scope.business.kind || row.business.id !== scope.business.id)))
     throw new Error("费用列表与当前企业或对账主体不一致");
   return { ...page, rows: page.rows.filter(row => row.state === "confirmed") };
 }
@@ -38,7 +39,8 @@ export function selectedCharge(input: unknown, scope: ChargeSelectionScope & { c
   const detail = ChargeDetailSchema.parse(input), charge = detail.charge;
   if (charge.tenantId !== scope.tenantId || charge.enterpriseId !== scope.enterpriseId || charge.id !== scope.chargeId
     || charge.state !== "confirmed" || detail.balance.chargeId !== charge.id
-    || scope.counterpartyId && charge.counterpartyId !== scope.counterpartyId || scope.direction && charge.direction !== scope.direction)
+    || scope.counterpartyId && charge.counterpartyId !== scope.counterpartyId || scope.direction && charge.direction !== scope.direction
+    || scope.business && (charge.business.kind !== scope.business.kind || charge.business.id !== scope.business.id))
     throw new Error("所选费用不属于当前已确认账务范围，请重新选择");
   return detail;
 }

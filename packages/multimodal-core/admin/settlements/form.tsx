@@ -21,6 +21,7 @@ import { ConfirmedChargeSelect } from "./charge-select";
 import { RevenuePerformancePicker } from "./revenue-performance";
 import { RevenueStageApprovalPicker } from "./revenue-stage-picker";
 import { ChargeOriginPicker } from "./charge-origin-picker";
+import { StatementPaymentPicker } from "./statement-payment";
 import { SettlementMovementFundingPanel, type MovementFundingTarget } from "./movement-funding";
 import { FeeSourceReference, SettlementId, type Charge, type MoneyMovement } from "../../src/settlements/contracts";
 import { SettlementChargeBasis } from "./charge-basis";
@@ -87,7 +88,7 @@ function SettlementForm() {
     if (!session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("原对账建议的读取权限已变化");
     return reconciliationAllocationSource(value, movement, id, tenantId);
   };
-  const query = useQuery<{ revision: number; values?: Values; reconciliation?: { movement: MoneyMovement; fingerprint: string }; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable" } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null, reconciliationId ?? null, fromRefundApproval ? [params.movementId, params.refundApprovalId] : null],
+  const query = useQuery<{ revision: number; values?: Values; reconciliation?: { movement: MoneyMovement; fingerprint: string }; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable"; business?: Charge["business"] | null } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null, reconciliationId ?? null, fromRefundApproval ? [params.movementId, params.refundApprovalId] : null],
     enabled: loadsRecord && (!(fromStatement || fromRefundApproval || reconciliationId) || replacementReadable), refetchOnMount: reconciliationId || fromRefundApproval ? "always" : undefined, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
       if ((fromStatement || fromRefundApproval || reconciliationId) && (!tenantId || !replacementReadable || !session.isCurrent("multimodal"))) throw new Error("请先取得当前原账的读取权限");
@@ -119,7 +120,7 @@ function SettlementForm() {
         return { revision: value.revision, values: suggestion?.fields ?? (kind === "save-movement" ? MoneyMovementFields.strip().parse(value) : undefined),
           reconciliation: suggestion ? { movement: value, fingerprint: suggestion.fingerprint } : undefined,
           movementFunding: { enterpriseId: value.enterpriseId, movementId: value.id, movementRevision: value.revision, bankFundingFingerprint: detail.funding.fingerprint },
-          chargeScope: { counterpartyId: value.counterpartyId, direction: value.kind === "receipt" ? "receivable" : "payable" } };
+          chargeScope: { counterpartyId: value.counterpartyId, direction: value.kind === "receipt" ? "receivable" : "payable", business: value.business } };
       }
       if (definition.tab === "refunds") { const value = original(RefundSchema.parse(result)); return { revision: value.revision, values: kind === "save-refund" ? RefundFields.strip().parse(value) : undefined }; }
       if (definition.tab === "reconciliations") { const value = original(ReconciliationDraftView.parse(result).draft); return { revision: value.revision,
@@ -209,6 +210,7 @@ function SettlementForm() {
     {fields.map(item => <FormSection key={item.key} title={`第${item.name + 1}行`}>{field === "chargeId"
       ? <Form.Item name={[item.name, field]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} disabled={locked}
         counterpartyId={kind === "save-statement" ? counterpartyId : query.data?.chargeScope?.counterpartyId}
+        business={kind === "allocate-money" ? query.data?.chargeScope?.business ?? undefined : undefined}
         direction={kind === "save-statement" ? direction === "receivable" || direction === "payable" ? direction : undefined : query.data?.chargeScope?.direction} /></Form.Item>
       : text([item.name, field], "原正向核销编号")}{amount([item.name, "amount"], "本次金额（元）")}
       <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>;
@@ -295,7 +297,10 @@ function SettlementForm() {
           {movementPurpose === "claim" && !baseline?.value?.values?.claim && <ClaimMovementSelector enterpriseId={enterpriseId} initialChargeId={claimChargeId} disabled={locked} onSelect={source => {
             form.setFieldsValue(source.fields); editor.formProps.onValuesChange?.(source.fields, form.getFieldsValue(true));
           }} />}
-          {movementPurpose === "trade" && recordId === "new" && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="movement" disabled={locked} onSelect={source => {
+          {movementPurpose === "trade" && recordId === "new" && params.statementId && <StatementPaymentPicker enterpriseId={enterpriseId} statementId={params.statementId} disabled={locked} onSelect={source => {
+            form.setFieldsValue(source.fields); editor.formProps.onValuesChange?.(source.fields, form.getFieldsValue(true));
+          }} />}
+          {movementPurpose === "trade" && recordId === "new" && !params.statementId && <ChargeOriginPicker enterpriseId={enterpriseId} purpose="movement" disabled={locked} onSelect={source => {
             form.setFieldsValue(source.movement); editor.formProps.onValuesChange?.(source.movement, form.getFieldsValue(true));
           }} />}
           <Form.Item name="kind" label="款项方向" rules={[{ required: true }]}><Select disabled={locked || movementPurpose === "claim"}

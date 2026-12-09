@@ -2,24 +2,24 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, QueryState, Select, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
-import { SettlementId } from "../../src/settlements/contracts";
+import { SettlementId, type BusinessReference } from "../../src/settlements/contracts";
 import { chargeSelectionPage, selectedCharge } from "./source-selection";
 import { directionLabels, settlementPath, useSettlementNavigation } from "./shared";
 
 interface Props { enterpriseId: string; value?: string; onChange?(id: string | undefined): void; disabled?: boolean;
-  counterpartyId?: string; direction?: "receivable" | "payable" }
+  counterpartyId?: string; direction?: "receivable" | "payable"; business?: BusinessReference }
 export function ConfirmedChargeSelect(props: Props) {
   const { queryKey } = useCoreRequest();
-  return <ChargePicker key={JSON.stringify([queryKey, props.enterpriseId, props.counterpartyId, props.direction])} {...props} />;
+  return <ChargePicker key={JSON.stringify([queryKey, props.enterpriseId, props.counterpartyId, props.direction, props.business])} {...props} />;
 }
-function ChargePicker({ enterpriseId, value, onChange, disabled, counterpartyId, direction }: Props) {
+function ChargePicker({ enterpriseId, value, onChange, disabled, counterpartyId, direction, business }: Props) {
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can } = useSettlementNavigation();
   const [search, setSearch] = useState(""), [offset, setOffset] = useState(0), tenantId = session.data?.tenantId;
-  const allowed = can("settlements:read") && Boolean(tenantId), filters = { counterpartyId, direction };
+  const allowed = can("settlements:read") && Boolean(tenantId), filters = { counterpartyId, direction, business };
   const query = useQuery({ queryKey: [...queryKey, "confirmed-charge-selection", enterpriseId, filters, search, offset], enabled: allowed,
     queryFn: async ({ signal }) => {
       if (!tenantId) throw new Error("当前租户身份尚未就绪");
-      return chargeSelectionPage(await request(settlementPath(enterpriseId, "charges"), { params: { ...filters, search, offset, limit: 20 }, signal }), { tenantId, enterpriseId, ...filters });
+      return chargeSelectionPage(await request(settlementPath(enterpriseId, "charges"), { params: { counterpartyId, direction, businessId: business?.id, search, offset, limit: 20 }, signal }), { tenantId, enterpriseId, ...filters });
     } });
   const detail = useQuery({ queryKey: [...queryKey, "selected-confirmed-charge", enterpriseId, filters, value], enabled: allowed && SettlementId.safeParse(value).success,
     queryFn: async ({ signal }) => {
