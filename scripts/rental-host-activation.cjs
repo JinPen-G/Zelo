@@ -388,8 +388,11 @@ function fixedHostSources(sourceIdentity, paths, extra = [], readSource = requir
   const sourceFiles = new Map([...fixed.files].filter(([file]) =>
     !/(?:^|\/)(?:dist(?:-[^/]+)?|generated)\//u.test(slash(path.relative(root, file)))));
   const npmLockBytes = get(sourceFiles, absolute('package-lock.json')), npmLock = JSON.parse(npmLockBytes);
-  if (!isDeepStrictEqual(npmLock, JSON.parse(pack.readOrdinary(path.join(root, 'package-lock.json')))))
-    throw Error('当前工作区 npm 锁与所选固定协作源码不同');
+  // Workspace versions come from the selected fixed source and original Core
+  // packages. The compiler reads their virtual files; only external modules
+  // use this installation, so those exact identities must remain unchanged.
+  // selectActivationWorkspaces still checks every selected manifest and link.
+  requireActivationDependencyLock(npmLock, JSON.parse(pack.readOrdinary(path.join(root, 'package-lock.json'))));
   return { sourceFiles, npmLockBytes, npmLock };
 }
 
