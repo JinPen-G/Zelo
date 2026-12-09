@@ -2,8 +2,8 @@
 import { Module, type DynamicModule, type ExecutionContext, type ModuleMetadata } from "@nestjs/common";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
-import { CoreDeploymentLockSchema, type CoreDeploymentLock, type CoreHttpRoute, type CoreOpenApiContribution } from "@rental-os/core-contracts";
-import { PlatformAuthGuard, PlatformAuthenticationRepository, PlatformServerModule, SecretBox, createPlatformOpenApi } from "@rental-os/platform-server";
+import { CoreDeploymentLockSchema, type CoreDeploymentLock, type CoreHttpRoute, type CoreOpenApiContribution, type PlatformOpenApiDocument } from "@rental-os/core-contracts";
+import { PlatformAuthGuard, PlatformAuthenticationRepository, PlatformServerModule, SecretBox, createPlatformOpenApi, type RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { createPlatformWebhooks, createWebhooksOpenApi, PlatformWebhooksModule, PLATFORM_WEBHOOKS, withWebhookGuard,
   withWebhookHttpAccess, type WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
 import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClientAuthOpenApi, withPlatformClientGuard } from "@rental-os/platform-server/client-auth";
@@ -22,6 +22,8 @@ import { TenantIntegrationService } from "@rental-os/platform-server/tenant-inte
 export interface MultimodalClientTaskExtension {
   readonly routes: readonly CoreHttpRoute[];
   readonly openApi: CoreOpenApiContribution;
+  operatorHttp?(original: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess;
+  operatorOpenApi?(original: PlatformOpenApiDocument): PlatformOpenApiDocument;
   register(options: { imports: NonNullable<ModuleMetadata["imports"]>; assembly: symbol }): DynamicModule;
 }
 export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?: MultimodalClientAiData, clientTasks?: MultimodalClientTaskExtension) {
@@ -47,6 +49,8 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
       || Object.keys(clientTasks.openApi.schemas).some(name => Object.hasOwn(openApi.schemas, name))) throw new Error("货主任务 OpenAPI 与普通入口重叠");
     Object.assign(openApi.paths, clientTasks.openApi.paths); Object.assign(openApi.schemas, clientTasks.openApi.schemas);
   }
+  const publicDocument = createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: openApi }]);
+  const operatorDocument = clientTasks?.operatorOpenApi?.(publicDocument) ?? publicDocument;
   const platform = PlatformServerModule.register({ imports: [PlatformDatabaseModule, core, Lifecycle, Dependencies], inject: [PlatformDatabaseClient],
     useFactory: (database: PlatformDatabaseClient) => database,
     commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] },
@@ -57,9 +61,11 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
           return withWebhookGuard(withServiceIdentityGuard(ordinary,
             modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }))).canActivate(context);
         }) }) },
-    coreHttpProvider: { provide: "multimodal.http", inject: [CORE_HOST_APPLICATION], useFactory: (application: CoreHostHttpApplication) => withWebhookHttpAccess(withServiceIdentityHttpAccess(createPlatformCoreHttpAccess(application))) },
-    openApiDocument: createWebhooksOpenApi(createMultimodalServiceOpenApi(createServiceIdentitiesOpenApi(createPlatformClientAuthOpenApi(
-      createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: openApi }]))))) });
+    coreHttpProvider: { provide: "multimodal.http", inject: [CORE_HOST_APPLICATION], useFactory: (application: CoreHostHttpApplication) => {
+      const original = withWebhookHttpAccess(withServiceIdentityHttpAccess(createPlatformCoreHttpAccess(application)));
+      return clientTasks?.operatorHttp?.(original) ?? original;
+    } },
+    openApiDocument: createWebhooksOpenApi(createMultimodalServiceOpenApi(createServiceIdentitiesOpenApi(createPlatformClientAuthOpenApi(operatorDocument)))) });
   const clientIdentity = PlatformClientAuthModule.register({ imports: [platform, PlatformDatabaseModule],
     provider: { inject: [PlatformAuthenticationRepository, ConfigService, PlatformDatabaseClient],
       useFactory: (authentication: PlatformAuthenticationRepository, config: ConfigService, database: PlatformDatabaseClient) =>

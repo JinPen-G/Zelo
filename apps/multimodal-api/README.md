@@ -28,6 +28,8 @@ npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公�
 
 在本树生成所选 Client 后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译选装宿主。选装宿主在 `/api/cores/multimodal/my/transport/tasks` 登记 `prepare`、`preparation-receipt`、`create`、`creation-receipt` 四个 POST，普通宿主不登记这些请求。创建使用本人原客户会话、当前合同、已发布的 `multimodal.shipper` v1 和原 `ai.native.use` 订阅权益；同一个原操作号只能保存同一份输入。遇到结果未知使用原号／原输入引用回读，回读不启动任务。此入口不自动授权益、发布场景或执行迁移；创建回执表示 Task 和首个 Run 已登记，运行及运输结果需经独立的原执行与成果释放入口。普通人工业务仍沿现有入口。
 
+租户管理员在选装宿主通过 `GET /api/platform/multimodal/transport-task-publication` 读取当前发布，`POST` 同一路径按原修订显式发布或撤回，`POST /operation` 子路径按原操作号查询回执。仅发布 `multimodal.shipper` v1 的 `multimodal.transport.track` v1，使用原租户设置权限、Task 计划政策及审计；无默认发布、无模型调用。已有其他工具的政策不会被覆盖。撤回拒绝新查运任务，已登记的原回执仍须按当前合同读权核对。
+
 承运商入站查询在[原模块](src/app.module.ts)消费公共`PlatformServiceIdentitiesModule`、原经营权益、Guard及唯一数据库。静态路由为`POST /api/integrations/services/multimodal/carrier.query/v1`，提供本方合同、项目摘要及原办理结果三项明确能力。服务身份管理沿`/api/platform/service-identities`；须先准备连接草稿，再授权原连接、绑定服务身份并核验启用。当前账号/Core成员/企业关系、连接范围、原映射版本和字段交集在原Native重新核定，保留真实service主体与公共审计。未登记服务写入，不能把负责人当人工执行人。文档与运行路由同源，未提供服务配额或配置不会自动获得权益；宿主构造不创建凭据或连接。
 
 原委托发出事件通过[Core参加者](../../packages/multimodal-core/src/integrations/carrier-webhooks/README.md)接入唯一公共Webhook实例。该实例与服务身份共用数据库、认证、经营权益和SecretBox；[事件装配](src/assembly.ts)将其outbound／retention接原自动化的同事务交接与保留。公共管理、手动advance、同号核对、Guard及OpenAPI沿正式出口登记，[启动入口](src/main.ts)保留签名所需rawBody。静态连接器仅允许commission.issued/v1出站；服务范围选择原合同及有限字段，不提供入站业务执行。默认没有worker，构造宿主不创建连接或外发；签名接收或远端accepted/pending不代表本平台委托已接受。真实凭据、SQL、投递和接收方回执仍须在获准环境核验。
