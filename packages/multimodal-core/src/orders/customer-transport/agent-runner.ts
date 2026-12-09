@@ -1,30 +1,34 @@
-/** T05 接入原持久 Runner；用原 Task、Run、Step 和结果计量，保留宿主原成果用途门禁。 */
+/** T05 与可选 T04 接入同一持久 Runner；用原 Task、Run、Step 和结果计量，保留原成果门禁。 */
 import { createPublicAiTaskMeasuredRunnerPorts } from "@rental-os/ai-native-server/task-measured-effects";
 import { createPublicAiTaskRunnerStepPorts, createPublicAiTaskSteps, TaskStepEvidenceAuthority,
   type AiStepTransitionCommand, type AiTaskRunnerRepositoryCommandFactory } from "@rental-os/ai-native-server/task-steps";
 import { createPublicAiTaskRunnerOutcomePort, createPublicAiTaskTransitions } from "@rental-os/ai-native-server/task-transitions";
 import { createPersistentAiTaskRunner, type AiTaskRunnerInput, type AiTaskRunnerLease } from "@rental-os/platform-server/ai-runtime";
 import { MultimodalError } from "../../contracts";
-import { CUSTOMER_TRANSPORT_TRACK_TOOL as tool, createCustomerTransportTaskExecutor } from "./agent";
+import { CUSTOMER_TRANSPORT_TRACK_TOOL as tool, CUSTOMER_PROJECT_EXPLAIN_TOOL, customerTransportTaskTool, createCustomerTransportTaskExecutor } from "./agent";
 import { createCustomerTransportTaskPreparation } from "./agent-plan";
 
 type Executor = Parameters<typeof createCustomerTransportTaskExecutor>[0];
 type Database = Parameters<typeof createPublicAiTaskMeasuredRunnerPorts>[0]["db"];
 type Tx = Parameters<Executor["authority"]["actionOn"]>[0];
-const admits = (code: string, version: string) => code === tool.code && version === tool.version;
 const denied = (): never => { throw new MultimodalError("denied", "当前运输任务没有匹配的原已发布只读步骤"); };
 
-export function createCustomerTransportTaskRunner(input: Omit<Executor, "database" | "authorizePublishedIn"> & { database: Database }) {
+export function createCustomerTransportTaskRunner(input: Omit<Executor, "database" | "authorizePublishedIn" | "project"> & {
+  database: Database; project?: Omit<NonNullable<Executor["project"]>, "authorizePublishedIn">;
+}) {
   const { database, authority, transactions, clock = () => new Date() } = input;
-  const preparation = createCustomerTransportTaskPreparation(input);
-  const tools = createCustomerTransportTaskExecutor({ ...input, authorizePublishedIn: preparation.authorizePublishedIn });
+  const preparation = createCustomerTransportTaskPreparation({ ...input,
+    customerProjects: input.project ? "customer_owned_project" : undefined });
+  const tools = createCustomerTransportTaskExecutor({ ...input, authorizePublishedIn: preparation.authorizePublishedIn,
+    project: input.project ? { ...input.project, authorizePublishedIn: preparation.authorizeProjectPublishedIn } : undefined });
+  const admits = (code: string, version: string) => !!customerTransportTaskTool(code, version, !!input.project);
   const measured = createPublicAiTaskMeasuredRunnerPorts({ db: database, scopes: authority.resourceScopes, transactions,
     actions: authority.actions, execution: { authorize: taskId => authority.actions.resolve(taskId, "transition_task") },
     planAuthority: preparation.planAuthority, tools, toolCatalog: {
       async resolve(code, version) { return admits(code, version) ? { modelCall: false } : null; }
     }, wall: clock });
 
-  class TransportStepEvidence extends TaskStepEvidenceAuthority<typeof tool.code> {
+  class TransportStepEvidence extends TaskStepEvidenceAuthority<typeof tool.code | typeof CUSTOMER_PROJECT_EXPLAIN_TOOL.code> {
     protected accepts(step: { toolCode: string; toolVersion: string }, operation: string) {
       return admits(step.toolCode, step.toolVersion) && operation === tool.operation;
     }

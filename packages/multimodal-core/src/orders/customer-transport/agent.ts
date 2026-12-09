@@ -1,4 +1,4 @@
-/** T05 的本人合同入口。消费原 Runner、已保存输入和当前发布，普通运输权限仍由 Core 宿主核对。 */
+/** 本人合同 T05 与可选项目 T04 入口；复用原输入、发布和 Runner，普通运输权限仍由 Core 宿主核对。 */
 import type { PublicAccountTaskAuthority, PublicClientTaskContext } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import type { TaskRegisteredExecutor } from "@rental-os/ai-native-server/task-measured-effects";
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
@@ -7,12 +7,15 @@ import { z } from "zod";
 import { MultimodalError } from "../../contracts";
 import { Id } from "../../enterprise-contracts";
 import { CustomerTransportProgress } from "./contracts";
+import { CustomerProjectExplainInput } from "../../ai/transport/contracts";
+import type { explainCustomerProject } from "../../ai/transport/customer-project";
 import { CustomerTransportTaskTracking, matchesCustomerTransportTracking, TransportTaskInput, transportProgressLimitation, transportTrackingLimitation,
   CustomerOrderTransportTaskInput, CustomerProjectTransportTaskArtifact, projectTransportLimitation,
   type CustomerTransportTrackingFocus } from "./task-contracts";
 import { CustomerProjectTransportProgress, CUSTOMER_PROJECT_CONTRACT_LIMIT, CUSTOMER_PROJECT_TRACKING_ROUTE } from "./project-progress-contracts";
 
 export const CUSTOMER_TRANSPORT_TRACK_TOOL = Object.freeze({ code: "multimodal.transport.track", version: "1", audience: "client", risk: "R0", operation: "readonly" } as const);
+export const CUSTOMER_PROJECT_EXPLAIN_TOOL = Object.freeze({ code: "multimodal.order.explain", version: "1", audience: "client", risk: "R0", operation: "readonly" } as const);
 export const CustomerTransportTrackInput = TransportTaskInput;
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const publication = z.object({ bindingHash: hash, policyRevision: z.number().int().positive(),
@@ -32,6 +35,21 @@ const denied = (): never => { throw new MultimodalError("denied", "当前货主�
 export function prepareCustomerTransportTrackInput(raw: unknown) {
   const payload = CustomerTransportTrackInput.parse(raw);
   return { payload, fingerprint: requestFingerprint([CUSTOMER_TRANSPORT_TRACK_TOOL.code, CUSTOMER_TRANSPORT_TRACK_TOOL.version, payload]) };
+}
+
+/** 仍用原工具编号和闭合输入；能规范化不等于当前场景已发布或装配了该工具。 */
+export function prepareCustomerTransportTaskInput(raw: unknown) {
+  if (typeof raw === "object" && raw !== null && "kind" in raw && raw.kind === "customer_project") {
+    const payload = CustomerProjectExplainInput.parse(raw), tool = CUSTOMER_PROJECT_EXPLAIN_TOOL;
+    return { tool, payload, fingerprint: requestFingerprint([tool.code, tool.version, payload]) };
+  }
+  return { tool: CUSTOMER_TRANSPORT_TRACK_TOOL, ...prepareCustomerTransportTrackInput(raw) };
+}
+
+export function customerTransportTaskTool(code: string, version: string, project = false) {
+  if (version !== CUSTOMER_TRANSPORT_TRACK_TOOL.version) return null;
+  if (code === CUSTOMER_TRANSPORT_TRACK_TOOL.code) return CUSTOMER_TRANSPORT_TRACK_TOOL;
+  return project && code === CUSTOMER_PROJECT_EXPLAIN_TOOL.code ? CUSTOMER_PROJECT_EXPLAIN_TOOL : null;
 }
 
 type TaskProgressSource = CustomerTransportProgress & { tracking?: CustomerTransportTaskTracking };
@@ -54,6 +72,26 @@ function projectTrack(value: z.infer<typeof CustomerOrderTransportTaskInput>, ra
     manualEntry: { audience: "client" as const, coreId: "multimodal" as const, destination: { routeId: "transport-order", params: { id: value.orderId } } } };
 }
 
+type ProjectExplanation = Awaited<ReturnType<typeof explainCustomerProject>>;
+function projectExplanation(value: z.infer<typeof CustomerProjectExplainInput>, raw: ProjectExplanation, limit: number) {
+  if (raw.kind !== value.kind || raw.shareId !== value.shareId || raw.revision !== value.expectedProjectRevision
+    || raw.observed !== "original_core" || raw.scope !== "customer_owned_project") return denied();
+  const page = "page" in raw ? raw.page : undefined;
+  if (value.section === "summary" ? page !== undefined : !page || page.offset !== value.offset || page.limit !== limit
+    || page.rows.length !== Math.min(limit, Math.max(0, page.total - value.offset))
+    || page.hasMore !== (value.offset + limit < page.total)) return denied();
+  return { ...raw, manualEntry: { audience: "client" as const, coreId: "multimodal" as const,
+    destination: { routeId: "transport-project", params: { id: value.shareId } } } };
+}
+
+export interface CustomerProjectTaskSource {
+  /** 同一 Native 内复用 explainCustomerProject 的本人份额、逐合同与计划来源；不得另开普通 HTTP 读取。 */
+  readIn(tx: Tx, subject: { tenantId: string; userId: string }, value: z.infer<typeof CustomerProjectExplainInput>,
+    maxSourceRows: number, control: { signal: AbortSignal; revalidate(): Promise<void> }): Promise<ProjectExplanation>;
+  authorizePublishedIn(tx: Tx, context: PublicClientTaskContext, tool: typeof CUSTOMER_PROJECT_EXPLAIN_TOOL, location: Location): Promise<z.infer<typeof publication>>;
+  assertReleaseIn(tx: Tx, context: PublicClientTaskContext, location: Location, result: ReturnType<typeof projectExplanation>): Promise<void>;
+}
+
 export function createCustomerTransportTaskExecutor(input: {
   database: { $transaction<T>(consume: (tx: Tx) => Promise<T>, options: { isolationLevel: "Serializable"; maxWait: number; timeout: number }): Promise<T> };
   transactions: AiTaskTransactionBoundary<Tx>;
@@ -67,6 +105,8 @@ export function createCustomerTransportTaskExecutor(input: {
   authorizePublishedIn(tx: Tx, context: PublicClientTaskContext, tool: typeof CUSTOMER_TRANSPORT_TRACK_TOOL, location: Location): Promise<z.infer<typeof publication>>;
   /** 原成果字段／用途门禁通过后才将这份准确投影交回 Runner 计量。 */
   assertReleaseIn(tx: Tx, context: PublicClientTaskContext, location: Location, result: ReturnType<typeof projectTrack> | z.infer<typeof CustomerProjectTransportTaskArtifact>): Promise<void>;
+  /** 三个原接点完整装配才接纳 T04；缺省仍只有 T05。 */
+  project?: CustomerProjectTaskSource;
   clock?: () => Date;
 }): TaskRegisteredExecutor {
   const { authority, transactions, database, clock = () => new Date() } = input;
@@ -74,9 +114,11 @@ export function createCustomerTransportTaskExecutor(input: {
     || !isStrictAiTaskTransactionBoundary(transactions)
     || typeof database?.$transaction !== "function" || typeof input.customerTransportIn !== "function"
     || typeof input.authorizePublishedIn !== "function" || typeof input.assertReleaseIn !== "function") return denied();
-  const tool = CUSTOMER_TRANSPORT_TRACK_TOOL;
+  if (input.project && (typeof input.project.readIn !== "function" || typeof input.project.authorizePublishedIn !== "function"
+    || typeof input.project.assertReleaseIn !== "function")) return denied();
 
-  async function current(tx: Tx, command: Command, signal: AbortSignal) {
+  async function current(tx: Tx, command: Command, signal: AbortSignal,
+    tool: typeof CUSTOMER_TRANSPORT_TRACK_TOOL | typeof CUSTOMER_PROJECT_EXPLAIN_TOOL) {
     signal.throwIfAborted(); authority.assertCurrent();
     const context = await authority.actionOn(tx, command.taskId, "transition_task");
     if (context.audience !== "client" || context.scope.kind !== "tenant" || context.actor.kind !== "user") return denied();
@@ -103,11 +145,13 @@ export function createCustomerTransportTaskExecutor(input: {
     if (!stored.success) return denied();
     const original = stored.data;
     if (original.expiresAt <= now || Object.entries(key).some(([name, value]) => original[name as keyof typeof key] !== value)) return denied();
-    const frozen = prepareCustomerTransportTrackInput(original.payload);
-    if (frozen.fingerprint !== command.fingerprint) return denied();
+    const frozen = prepareCustomerTransportTaskInput(original.payload);
+    if (frozen.fingerprint !== command.fingerprint || frozen.tool.code !== tool.code || frozen.tool.version !== tool.version) return denied();
     const location = { taskId: command.taskId, runId: command.runId, stepId: command.stepId, actionId: command.actionId,
       inputRef: command.inputRef, fingerprint: command.fingerprint, ...step.data.task, registrationRef: original.registrationRef, policyRevision: original.policyRevision };
-    const grant = publication.parse(await input.authorizePublishedIn(tx, context as PublicClientTaskContext, tool, location));
+    const grant = publication.parse(await (tool.code === CUSTOMER_PROJECT_EXPLAIN_TOOL.code
+      ? input.project!.authorizePublishedIn(tx, context as PublicClientTaskContext, tool, location)
+      : input.authorizePublishedIn(tx, context as PublicClientTaskContext, tool, location)));
     if (grant.policyRevision !== original.policyRevision || Date.parse(grant.expiresAt) < original.expiresAt.getTime()) return denied();
     signal.throwIfAborted();
     return { context: context as PublicClientTaskContext, subject, location, frozen, grant,
@@ -124,24 +168,37 @@ export function createCustomerTransportTaskExecutor(input: {
   }
 
   return Object.freeze({ async resolve(code: string, version: string) {
-    if (code !== tool.code || version !== tool.version) return null;
+    const tool = customerTransportTaskTool(code, version, !!input.project);
+    if (!tool) return null;
     return { operation: tool.operation, async execute(raw: Command, signal: AbortSignal) {
       const command = structuredClone(raw);
       if (command.clarifications?.length || command.lease.taskId !== command.taskId || command.lease.runId !== command.runId) return denied();
       return transactions.withAiTaskTransactionAuthority(authority.transaction, () => database.$transaction(tx =>
         transactions.withAiTaskTransaction(tx, { kind: "step", stepId: command.stepId }, async () => {
-          const first = await current(tx, command, signal), value = first.frozen.payload;
-          const result = value.kind === "customer_project_tracking"
-            ? await projectTracking(tx, first.subject, value, first.grant.maxSourceRows)
-            : await (async () => {
-              const limit = Math.min(value.query.limit, first.grant.maxSourceRows);
-              return projectTrack(value, await input.customerTransportIn(tx, first.subject, value.orderId, { ...value.query, limit }, value.tracking), limit);
-            })();
-          const fresh = await current(tx, command, signal);
-          if (fresh.sourceHash !== first.sourceHash) return denied();
-          await input.assertReleaseIn(tx, fresh.context, fresh.location, structuredClone(result));
-          if ((await current(tx, command, signal)).sourceHash !== first.sourceHash) return denied();
-          return { kind: "succeeded" as const, payload: result };
+          const first = await current(tx, command, signal, tool), value = first.frozen.payload;
+          const revalidate = async () => {
+            if ((await current(tx, command, signal, tool)).sourceHash !== first.sourceHash) return denied();
+          };
+          const release = async <Result>(result: Result,
+            assertRelease: (tx: Tx, context: PublicClientTaskContext, location: Location, result: Result) => Promise<void>) => {
+            const fresh = await current(tx, command, signal, tool);
+            if (fresh.sourceHash !== first.sourceHash) return denied();
+            await assertRelease(tx, fresh.context, fresh.location, structuredClone(result));
+            await revalidate();
+            return { kind: "succeeded" as const, payload: result };
+          };
+          if (value.kind === "customer_project_tracking") return release(
+            await projectTracking(tx, first.subject, value, first.grant.maxSourceRows),
+            (tx, context, location, result) => input.assertReleaseIn(tx, context, location, result));
+          if (value.kind === "customer_order") {
+            const limit = Math.min(value.query.limit, first.grant.maxSourceRows);
+            return release(projectTrack(value, await input.customerTransportIn(tx, first.subject, value.orderId, { ...value.query, limit }, value.tracking), limit),
+              (tx, context, location, result) => input.assertReleaseIn(tx, context, location, result));
+          }
+          if (!input.project) return denied();
+          const limit = Math.min(value.limit, first.grant.maxSourceRows);
+          return release(projectExplanation(value, await input.project.readIn(tx, first.subject, value, limit, { signal, revalidate }), limit),
+            (tx, context, location, result) => input.project!.assertReleaseIn(tx, context, location, result));
         }), { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 }));
     } };
   } });

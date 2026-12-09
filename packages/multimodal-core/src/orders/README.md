@@ -135,7 +135,13 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 [普通运输进度](customer-transport/service.ts)沿原本人合同读取，每张运单保留该票实际使用的计划段和装发到时间。可选 AI 宿主通过 `@rental-os/multimodal-core/agent-transport-progress` 取得 [T05 本人合同执行器](customer-transport/agent.ts)，使用原 Runner、当前 client Task、原输入记录和同一事务内的 `customerTransportIn`。原发布门禁、行数限制和成果用途须由选装宿主提供。本入口不公开 GPS、ETA 或签收结论，原订单详情保留普通办理入口。
 
+原查询可明确附`expectedProjectRevision`请求本人项目的唯一物理余额。`CustomerOrderTransportService`的可选第四参加者沿原`transportPlans.projects.cargo.ledgerIn`在同一Native读取，仍先核本人合同、当前客户关系和订单/项目修订；返回`projectCargo`仅含项目号、修订与原逐行余额，不返回企业保管明细或采购资料。默认请求不读该账，历史无项目或来源未装配时拒绝，配置量与实收/交付量分开。T04本人项目说明可在原Task明确装配后消费同一来源，不能将分段合同数量重复相加。
+
 [T05 计划准备](customer-transport/agent-plan.ts)读取已发布的 `multimodal.shipper` 场景与本人原请求。原 Runner 保存计划时一并登记输入；已存计划的回读不会补写步骤输入。[可选 Runner 装配](customer-transport/agent-runner.ts)复用底座原步骤、资源计量和成果存储。宿主负责场景发布、原请求及任务创建、当前会话和成果用途门禁。T05 本人查运不调用模型网关。
+
+同一可选入口可显式装配 `project: { readIn, assertReleaseIn }` 接原 T04 本人项目说明，复用[运输工具的原项目来源](../ai/transport/customer-project.ts)。执行器默认仍只有 T05；T04 的原份额／项目修订、当前本人合同、已发布版本、唯一计划步骤及 Run 租约分别重核。`readIn` 必须取同一 Native 内的原 Core 服务，按 Task 限制分页并逐合同复权，成果仍经原字段／用途门禁。项目配置量不表示实收或交付，不合计跨币种合同金额，不读取企业采购账。
+
+原请求准备按准确工具输入生成摘要；读取发布时可传该输入的原工具描述，缺省仍核 T05。T04 的计划与原输入在同一事务保存，既有计划回读不补写第二份输入。发布撤回后仅获权的原登记可按 `read_step_terminal` 核对；本入口不新建 Task 存储或模型执行器，真实官网场景与宿主接线仍待核收。
 
 [财务原费用](../settlements/order-charge-pricing.ts)据已生效的同一成交修订及明确的逐行期限办理。按实重量必须能与原合同的重量单位、预估申报量、首接及生效减量交叉核对，已确认费用与旧收据保留原证据。
 

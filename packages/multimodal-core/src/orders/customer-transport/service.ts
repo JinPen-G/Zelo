@@ -1,4 +1,4 @@
-/** 在一次原只读执行内复用客户合同权和正向运单来源；单据及保管状态不等于最终签收。 */
+/** 在一次原只读执行内复用客户合同权、正向运单及可选唯一项目账；单据与保管状态不等于最终签收。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
@@ -11,6 +11,9 @@ import { expectedOrderRevision } from "../context";
 import type { OrdersContext } from "../ports";
 import type { MultimodalOrdersService } from "../service";
 import { CustomerTransportOrderParams, CustomerTransportProgress, CustomerTransportQuery } from "./contracts";
+import { CustomerProjectCargo } from "./contracts";
+import { ProjectCargoLedger } from "../../transport-plans/project-contracts";
+import type { ProjectPlansCargo } from "../../transport-plans/project-cargo";
 
 type Store = Pick<MultimodalRepository, "orders" | "transportPlans">;
 type TransportReadContext = OrdersContext & Parameters<MultimodalWaybillsService["workflow"]["readBasisIn"]>[0];
@@ -56,7 +59,8 @@ async function currentPlan(store: Store, order: Order): Promise<CustomerTranspor
 
 export class CustomerOrderTransportService {
   constructor(private readonly execution: Pick<MultimodalExecution, "run">, private readonly orders: Pick<MultimodalOrdersService, "assertReadIn">,
-    private readonly waybills: Pick<MultimodalWaybillsService["workflow"], "readBasisIn">) {}
+    private readonly waybills: Pick<MultimodalWaybillsService["workflow"], "readBasisIn">,
+    private readonly projectCargo?: Pick<ProjectPlansCargo, "ledgerIn">) {}
 
   read(principal: CorePrincipal, orderId: string, input: unknown): Promise<CustomerTransportProgress> {
     const { id } = CustomerTransportOrderParams.parse({ id: orderId }), query = CustomerTransportQuery.parse(input);
@@ -95,11 +99,34 @@ export class CustomerOrderTransportService {
         segmentId: basis.segment.id, segmentTitle: basis.segment.title, mode: bill.mode,
         loadedAt: bill.loadedAt, departedAt: bill.departedAt, arrivedAt: bill.arrivedAt });
     }
+    let projectCargo: CustomerProjectCargo | undefined;
+    if (query.expectedProjectRevision !== undefined) {
+      // 先有原本人合同读取权，才在同一Native消费唯一项目账，不能借企业账读取方法提升客户权限。
+      const scope = order.projectScope, project = scope ? await store.orders.project(scope.projectId) : undefined;
+      if (!this.projectCargo || !scope || !project || project.id !== scope.projectId || project.tenantId !== principal.tenantId
+        || project.requesterUserId !== principal.subjectId || !project.contractIds.includes(order.id) || project.mode !== scope.mode
+        || project.configurationRevision !== scope.configurationRevision) return unavailable();
+      if (project.revision !== query.expectedProjectRevision)
+        throw new MultimodalError("revision_conflict", "原货主项目修订已变化，请重新读取");
+      const ledger = ProjectCargoLedger.parse(await this.projectCargo.ledgerIn(context, project.id));
+      if (ledger.projectId !== project.id || ledger.projectRevision !== project.revision || ledger.balances.length !== project.cargo.length
+        || new Set(ledger.balances.map(value => value.lineId)).size !== ledger.balances.length
+        || ledger.balances.some(value => !project.cargo.some(line => line.lineId === value.lineId && line.unit === value.unit))) return unavailable();
+      const currentProject = await store.orders.project(project.id);
+      if (!currentProject || currentProject.tenantId !== project.tenantId || currentProject.requesterUserId !== principal.subjectId
+        || currentProject.configurationRevision !== project.configurationRevision || currentProject.mode !== project.mode
+        || JSON.stringify(currentProject.contractIds) !== JSON.stringify(project.contractIds)) return unavailable();
+      if (currentProject.revision !== project.revision)
+        throw new MultimodalError("revision_conflict", "原货主项目修订已变化，请重新读取");
+      projectCargo = CustomerProjectCargo.parse({ projectId: project.id, projectRevision: project.revision, balances: ledger.balances,
+        quantityBasis: "original_project_physical_ledger" });
+    }
     const current = await store.orders.get("order", id);
     if (!current || current.id !== order.id || current.enterpriseId !== order.enterpriseId || current.customerId !== order.customerId
       || current.customerUserId !== order.customerUserId || current.kind !== "transport") return denied();
     await this.orders.assertReadIn(context, { kind: "order", value: current }, "customer");
     expectedOrderRevision(current, order.revision);
-    return CustomerTransportProgress.parse({ orderId: id, orderRevision: order.revision, currentPlan: plan, waybills: rows, totalWaybills: selected.length });
+    return CustomerTransportProgress.parse({ orderId: id, orderRevision: order.revision, currentPlan: plan, waybills: rows,
+      totalWaybills: selected.length, ...(projectCargo ? { projectCargo } : {}) });
   }
 }

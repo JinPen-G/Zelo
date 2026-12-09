@@ -6,7 +6,7 @@ import type { CustomerOrderTransportService } from "./service";
 
 export const CUSTOMER_TRANSPORT_PROGRESS_HTTP = {
   customerOrderTransportProgress: { method: "GET", path: "my/transport/orders/:id/progress", audience: "client", permission: "orders:self",
-    purpose: "business", startsNewBusiness: false, summary: "读取本人原运输合同的分段进度和可见运单",
+    purpose: "business", startsNewBusiness: false, summary: "读取本人原运输合同的分段进度、可见运单及可选原项目余额",
     params: CustomerTransportOrderParams, query: CustomerTransportQuery, response: CustomerTransportProgress }
 } as const;
 
