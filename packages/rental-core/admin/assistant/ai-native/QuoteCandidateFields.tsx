@@ -12,15 +12,19 @@ import { Input, Select, Button, Alert } from "@rental-os/platform-admin/ui";
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import type { QuoteItemListEdit } from './quote-condition-draft';
 
 export function QuoteCandidateFields({ value, onChange, disabled = false, preparation }: {
-  value: AiSceneQuoteCandidate; onChange?: (value: AiSceneQuoteCandidate) => void; disabled?: boolean; preparation?: AiSceneQuotePreparationDraft | null;
+  value: AiSceneQuoteCandidate; onChange?: (value: AiSceneQuoteCandidate, listEdit?: QuoteItemListEdit) => void;
+  disabled?: boolean; preparation?: AiSceneQuotePreparationDraft | null;
 }) {
   const { t } = useAiManagementLocale(), locked = disabled || !onChange;
   const employee = value.customerType === 'personal' && value.bookingIdentity?.bookingIdentity === 'enterprise_employee';
   const unboundIdentity = () => value.bookingIdentity?.bookingIdentity === 'enterprise_employee'
     ? { bookingIdentity: 'enterprise_employee' as const } : value.bookingIdentity ? { bookingIdentity: 'personal' as const } : undefined;
-  const change = (next: AiSceneQuoteCandidate) => { if (!locked) onChange?.({ ...next, selectionRevision: undefined }); };
+  const change = (next: AiSceneQuoteCandidate, listEdit?: QuoteItemListEdit) => {
+    if (!locked) onChange?.({ ...next, selectionRevision: undefined }, listEdit);
+  };
   const edit = (key: 'customerName' | 'start' | 'end' | 'locationName' | 'returnLocationName', text: string) => {
     const next = { ...value, [key]: text || undefined };
     // A displayed name cannot retarget an already-resolved object implicitly.
@@ -56,7 +60,7 @@ export function QuoteCandidateFields({ value, onChange, disabled = false, prepar
       if (line[2]) { if (!RENTAL_PRICING_UNIT_CODES.includes(id as NonNullable<typeof item.pricingUnit>)) return; item.pricingUnit = id as NonNullable<typeof item.pricingUnit>; item.usageQuantity = undefined; }
       else { item.itemGroupId = id; item.productName = candidate.label; item.pricingUnit = undefined; item.usageQuantity = undefined; }
     } else return;
-    change(next);
+    change(next, field === 'items' ? { kind: 'replace' } : undefined);
   };
   const choiceLabel = (field: string) => ({ customerId: '选择客户', location: '选择领取地点', returnLocation: '选择归还地点',
     fulfillmentMode: '选择履约方式', deliveryAddressId: '选择配送地址', items: '选择商品',
@@ -93,9 +97,10 @@ export function QuoteCandidateFields({ value, onChange, disabled = false, prepar
       {item.pricingUnit === 'usage' && <label>{t('使用量')}<Input type="number" value={item.usageQuantity ?? ''} min={0} max={1000000} disabled={locked}
         onChange={event => change({ ...value, items: items.map((row, i) => i === index ? { ...row,
           usageQuantity: event.currentTarget.value === '' ? undefined : Number(event.currentTarget.value) } : row) })} /></label>}
-      <Button disabled={locked} onClick={() => change({ ...value, items: items.length > 1 ? items.filter((_, i) => i !== index) : undefined })}>{t('移除商品')}</Button>
+      <Button disabled={locked} onClick={() => change({ ...value, items: items.length > 1 ? items.filter((_, i) => i !== index) : undefined },
+        { kind: 'remove', index })}>{t('移除商品')}</Button>
     </div>)}
-    <Button disabled={locked || items.length >= 50} onClick={() => change({ ...value, items: [...items, { quantity: 1 }] })}>{t('添加商品')}</Button>
+    <Button disabled={locked || items.length >= 50} onClick={() => change({ ...value, items: [...items, { quantity: 1 }] }, { kind: 'append' })}>{t('添加商品')}</Button>
     {(['start', 'end', 'locationName', 'returnLocationName'] as const).map((key, index) => <label key={key}>
       {t(['开始时间', '结束时间', '领取地点', '归还地点'][index])}<Input value={value[key] ?? ''}
         maxLength={key === 'start' || key === 'end' ? 80 : 191} disabled={locked} onChange={event => edit(key, event.currentTarget.value)} />

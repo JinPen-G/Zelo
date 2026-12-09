@@ -9,22 +9,27 @@ import { useNavigate } from "../host";
 
 
 import { ActionButton } from "@rental-os/platform-admin/ui";
+import { isTransientRefreshError } from '@rental-os/platform-admin/runtime';
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
+import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
+import { conversationReadAccessDenied } from './conversation-read-errors';
 
 const orderIdValid = (value: unknown): value is string => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
 
 
 
-export function OriginalOrderReceiptLink({ orderId, identity, current, readOriginal, onAccessDenied }: {
-  orderId: string; identity: string; current(): boolean;
+export function OriginalOrderReceiptLink({ orderId, taskId, identity, current, readOriginal, onAccessDenied }: {
+  orderId: string; taskId?: string; identity: string; current(): boolean;
   readOriginal(signal: AbortSignal): Promise<string | null>; onAccessDenied?(): void;
 }) {
-  const { APP_ROUTES, canAccessRoute, currentSessionEpoch, useAuthStore } = useRentalAssistant();
+  const { APP_ROUTES, canAccessRoute, currentSessionEpoch, currentSessionSignal, useAuthStore } = useRentalAssistant();
+  const sessionSignal = currentSessionSignal();
 
 const sessionBinding = () => {
   const auth = useAuthStore.getState();
-  return JSON.stringify([auth.tenant?.tenantId, auth.currentWorkspaceId, auth.user, auth.token, currentSessionEpoch()]);
+  return JSON.stringify([auth.tenant?.tenantId, auth.currentWorkspaceId, auth.user, auth.token, auth.sessionVerified, currentSessionEpoch()]);
 };
 const mayOpenOrder = () => {
   const auth = useAuthStore.getState();
@@ -34,37 +39,48 @@ const mayOpenOrder = () => {
 };
 
   useAuthStore();
-  const { t } = useAiManagementLocale(), navigate = useNavigate();
-  const [origin] = useState(() => ({ orderId, identity, session: sessionBinding() }));
+  const { t } = useAiManagementLocale(), navigate = useNavigate(), taskNavigation = useAgentTaskNavigation();
+  const [origin] = useState(() => ({ orderId, taskId, identity, session: sessionBinding() }));
   const [visible, setVisible] = useState(() => !document.hidden);
-  const live = useRef({ orderId, identity, current, readOriginal, onAccessDenied });
-  live.current = { orderId, identity, current, readOriginal, onAccessDenied };
+  const [retry, setRetry] = useState(false);
+  const live = useRef({ orderId, taskId, identity, current, readOriginal, onAccessDenied, taskNavigation });
+  live.current = { orderId, taskId, identity, current, readOriginal, onAccessDenied, taskNavigation };
   const mounted = useRef(false), retracted = useRef(false), flight = useRef<AbortController | null>(null);
-  const active = () => mounted.current && !retracted.current && live.current.orderId === origin.orderId && live.current.identity === origin.identity
-    && sessionBinding() === origin.session && !document.hidden && live.current.current() && mayOpenOrder();
+  const active = () => mounted.current && !retracted.current && live.current.orderId === origin.orderId && live.current.taskId === origin.taskId && live.current.identity === origin.identity
+    && !sessionSignal.aborted && sessionBinding() === origin.session && !document.hidden && live.current.current() && mayOpenOrder();
   useEffect(() => {
     mounted.current = true;
-    // Revealing a hidden page does not restore its old receipt observation.
-    const retract = () => { if (document.hidden) { retracted.current = true; flight.current?.abort(); setVisible(false); } };
-    document.addEventListener('visibilitychange', retract);
-    return () => { mounted.current = false; flight.current?.abort(); document.removeEventListener('visibilitychange', retract); };
-  }, []);
-  if (!visible || orderId !== origin.orderId || identity !== origin.identity || !orderIdValid(orderId)
-    || sessionBinding() !== origin.session || !current() || !mayOpenOrder()) return null;
-  return <ActionButton label={t('打开原订单')} pendingLabel={t('正在核对')} successLabel={t('已打开原订单')}
+    // Returning restores only this explicit read/navigation control. Every
+    // click still rechecks the same original receipt before opening the GUI.
+    const retract = () => { if (document.hidden) flight.current?.abort(); setVisible(!document.hidden); };
+    const revoke = () => { retracted.current = true; flight.current?.abort(); setVisible(false); setRetry(false); };
+    const unsubscribe = useAuthStore.subscribe(() => { if (sessionBinding() !== origin.session) revoke(); });
+    document.addEventListener('visibilitychange', retract); sessionSignal.addEventListener('abort', revoke);
+    return () => { mounted.current = false; flight.current?.abort(); unsubscribe();
+      document.removeEventListener('visibilitychange', retract); sessionSignal.removeEventListener('abort', revoke); };
+  }, [sessionSignal]);
+  if (!visible || orderId !== origin.orderId || taskId !== origin.taskId || identity !== origin.identity || !orderIdValid(orderId)
+    || sessionSignal.aborted || retracted.current || sessionBinding() !== origin.session || !current() || !mayOpenOrder()) return null;
+  return <><ActionButton label={t('打开原订单')} pendingLabel={t('正在核对')} successLabel={t('已打开原订单')}
     onAction={async () => {
       if (flight.current || !active()) throw Error('AI_SCOPE_CHANGED');
-      const controller = new AbortController(); flight.current = controller;
+      const originalCurrent = live.current.current;
+      const controller = new AbortController(); flight.current = controller; setRetry(false);
       try {
         const originalId = await live.current.readOriginal(controller.signal);
-        if (controller.signal.aborted || !active()) throw Error('AI_SCOPE_CHANGED');
+        if (controller.signal.aborted || !active() || !originalCurrent()) throw Error('AI_SCOPE_CHANGED');
         if (!orderIdValid(originalId) || originalId !== origin.orderId) throw Error('AI_REVISION_CONFLICT');
-        navigate(generatePath(APP_ROUTES.orderDetail.path, { id: encodeURIComponent(originalId) }));
+        const state = origin.taskId ? live.current.taskNavigation({ coreId: 'rental', sourceId: RENTAL_AGENT_TASK_SOURCE_ID, taskId: origin.taskId }) : null;
+        navigate(generatePath(APP_ROUTES.orderDetail.path, { id: encodeURIComponent(originalId) }), { state });
       } catch (error) {
-        if (active() && [401, 403].includes((error as { response?: { status?: number } }).response?.status ?? 0)) live.current.onAccessDenied?.();
-        retracted.current = true;
-        if (mounted.current) setVisible(false);
+        if (!controller.signal.aborted && active() && originalCurrent()) {
+          if (isTransientRefreshError(error)) setRetry(true);
+          else {
+            retracted.current = true; setVisible(false);
+            if (conversationReadAccessDenied(error)) live.current.onAccessDenied?.();
+          }
+        }
         throw error;
       } finally { if (flight.current === controller) flight.current = null; }
-    }} />;
+    }} />{retry && <p className="muted" role="status">{t('原订单暂时无法核对，请重试读取；不会重新创建订单。')}</p>}</>;
 }

@@ -16,13 +16,31 @@ export type AiChatProps = {
   models?: ChatModel[]; defaultModel?: string; title?: string; autoPlay?: boolean;
   suggestions?: ChatSuggestion[]; greeting?: string; placeholder?: string;
   onFeedback?: (message: AiChatMessage, value: 'up' | 'down' | null) => void;
-  onModelChange?: (model: ChatModel) => void; onNewChat?: () => void;
+  onModelChange?: (model: ChatModel) => boolean | void; onNewChat?: () => void;
   className?: string; style?: CSSProperties;
   store?: { chats: ChatConversation[]; setChats: Dispatch<SetStateAction<ChatConversation[]>>; activeId: string; objectUrls?: { current: string[] }; setActiveId: (id: string) => void };
   headerActions?: ReactNode; disabled?: boolean;
   /** Business hosts supply real transport labels and keep unsupported uploads/model choice closed. */
   host?: { scope: string; notice: string; modelMenu: string; attachments?: boolean; modelLocked?: boolean;
+    language?: 'zh-CN' | 'en-US';
+    /** The host presents its own authorized starting points within the existing thread. */
+    emptyState?: (actions: { fill(text: string): void; send(text: string): void; hasDraft: boolean; disabled: boolean }) => ReactNode;
+    composerContext?: ReactNode;
+    /** Current authorized host owns selection; a refresh must not silently
+     * replace a choice or remount the conversation/composer. */
+    selectedModel?: string; modelActions?: ReactNode; onModelMenuOpen?(): void;
+    /** Business-specific input controls belong to the host, not chat state. */
+    composerControls?: ReactNode;
+    /** A pending reply has no actual call evidence yet; hosts may keep its
+     * label distinct from the chosen input model until an original result. */
+    pendingReplyModel?: ChatModel;
     maxInputLength?: number; preserveInput?: boolean;
+    /** 可选宿主草稿由同一身份外壳持有；不改变消息或任务持久化。 */
+    composer?: { value: string; onChange(value: string): void; retainUntilReply?: boolean; settlement?: 'host' };
+    /** 共享导航拥有历史和新建；只读回放禁用会改变消息的控件。 */
+    header?: false; readOnly?: boolean;
+    /** Render-time availability is pure; canSend may explain a rejected click. */
+    sendAvailable?(text: string): boolean;
     canSend?(text: string): boolean; onHistory?(): void; onStop?(): void; onRetry?(nodeId: string): void;
     onReplyStarted?(chatId: string, nodeId: string): void;
     renderText?(message: AiChatMessage, body: ReactNode): ReactNode };
@@ -50,10 +68,10 @@ function Fold({ label, children, busy = false }: { label: string; children: Reac
   const id = useId(); const [open, setOpen] = useState(false);
   return <div className={`chat-fold ${open ? 'is-open' : ''}`}><button type="button" className={`chat-fold-trigger ${busy ? 'chat-shimmer' : ''}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{label}<ChevronRight size={13} /></button><div className="chat-fold-grid" inert={!open}><div id={id}>{children}</div></div></div>;
 }
-const MessageTurn = memo(function MessageTurn({ message, siblings, onVersion, onEdit, onRetry, onCopy, onFeedback, busy, hosted = false, renderText }: {
+const MessageTurn = memo(function MessageTurn({ message, siblings, onVersion, onEdit, onRetry, onCopy, onFeedback, busy, hosted = false, readOnly = false, english = false, renderText }: {
   message: ChatNode; siblings: ChatNode[]; onVersion: (message: ChatNode) => void; onEdit: (message: ChatNode, text: string) => void;
   onRetry: (message: ChatNode) => void; onCopy: (text: string) => void; onFeedback: (message: ChatNode, value: 'up' | 'down') => void; busy: boolean; hosted?: boolean;
-  renderText?: (message: AiChatMessage, body: ReactNode) => ReactNode;
+  readOnly?: boolean; english?: boolean; renderText?: (message: AiChatMessage, body: ReactNode) => ReactNode;
 }) {
   const [editing, setEditing] = useState(false), [edit, setEdit] = useState(message.content);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -63,12 +81,15 @@ const MessageTurn = memo(function MessageTurn({ message, siblings, onVersion, on
   };
   const index = siblings.findIndex(item => item.id === message.id);
   const streaming = ['thinking', 'streaming'].includes(message.status ?? '');
-  const summaryLabel = message.status === 'thinking' && !message.thoughtFor ? '整理资料中'
-    : hosted && message.thoughtFor === undefined ? '执行摘要' : `执行摘要 · ${message.thoughtFor ?? 1}秒`;
+  const text = (zh: string, en: string) => english ? en : zh;
+  const summaryLabel = message.status === 'thinking' && !message.thoughtFor ? text('整理资料中', 'Gathering information…')
+    : hosted && message.thoughtFor === undefined ? text('执行摘要', 'Activity summary')
+      : text(`执行摘要 · ${message.thoughtFor ?? 1}秒`, `Activity summary · ${message.thoughtFor ?? 1}s`);
   const body = <ChatMarkdown content={message.content} sources={message.sources} streaming={message.status === 'streaming'}
     onCopy={onCopy} visibleText={hosted} />;
   const saveEdit = () => { if (edit.trim()) { onEdit(message, edit.trim()); setEditing(false); } };
-  return <article className={`chat-turn is-${message.role}`} aria-label={message.role === 'user' ? '我的消息' : `${message.model?.name ?? '助手'} 回复`} aria-busy={streaming}>
+  return <article className={`chat-turn is-${message.role}`} aria-label={message.role === 'user' ? text('我的消息', 'Your message')
+    : english ? `${message.model?.name ?? 'Assistant'} reply` : `${message.model?.name ?? '助手'} 回复`} aria-busy={streaming}>
     {editing ? <div className="chat-edit"><textarea aria-label="编辑消息" autoFocus value={edit} onChange={event => setEdit(event.target.value)} onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); cancelEdit(); }
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); saveEdit(); }
@@ -76,17 +97,17 @@ const MessageTurn = memo(function MessageTurn({ message, siblings, onVersion, on
       {message.role === 'user' ? <div className="chat-user-body"><div className="chat-bubble"><ChatMarkdown content={message.content} onCopy={onCopy} />
         {!!message.attachments?.length && <div className="chat-attachments">{message.attachments.map(file => <span className="chat-file" key={file.id}>{file.preview ? <img src={file.preview} alt="" /> : <FileText size={15} />}<span>{file.name}</span></span>)}</div>}
       </div></div> : <div className="chat-assistant-body">
-        <div className="chat-reasoning"><ModelMark model={message.model} /><Fold label={summaryLabel} busy={message.status === 'thinking' && !message.thoughtFor}><p>{message.reasoning || (hosted ? '任务步骤与事实来源见工作区。' : '正在整理本地示例…')}</p></Fold></div>
+        <div className="chat-reasoning"><ModelMark model={message.model} /><Fold label={summaryLabel} busy={message.status === 'thinking' && !message.thoughtFor}><p>{message.reasoning || (hosted ? text('任务步骤与事实来源见工作区。', 'See the results workspace for steps and sources.') : '正在整理本地示例…')}</p></Fold></div>
         {!!message.tools?.length && <div className="chat-tools">{message.tools.map(tool => <ToolCall key={tool.id} tool={tool} />)}</div>}
         {renderText ? renderText(message, body) : body}
-        {message.status === 'stopped' && <p className="chat-state-label">{hosted ? '已停止接收原回复' : '已停止'}</p>}
-        {message.status === 'error' && <div className="chat-error" role="alert"><AlertCircle size={16} /><div><strong>回复失败</strong><p>{message.error}</p><button onClick={() => onRetry(message)}>重试</button></div></div>}
+        {message.status === 'stopped' && <p className="chat-state-label">{hosted ? text('已停止接收原回复', 'Stopped receiving the reply') : '已停止'}</p>}
+        {message.status === 'error' && <div className="chat-error" role="alert"><AlertCircle size={16} /><div><strong>{text('回复失败', 'Reply could not be completed')}</strong><p>{message.error}</p>{!readOnly && <button onClick={() => onRetry(message)}>{text('重试', 'Retry')}</button>}</div></div>}
       </div>}
       <div className="chat-turn-actions">
         {siblings.length > 1 && <div className="chat-versions" role="group" aria-label={`Version ${index + 1} of ${siblings.length}`}><button aria-label="上一版本" disabled={index === 0 || busy} onClick={() => onVersion(siblings[index - 1])}><ChevronLeft size={13} /></button><span>{index + 1} / {siblings.length}</span><button aria-label="下一版本" disabled={index === siblings.length - 1 || busy} onClick={() => onVersion(siblings[index + 1])}><ChevronRight size={13} /></button></div>}
-        {!streaming && <><button aria-label={message.role === 'user' ? '复制消息' : '复制回复'} title="复制" onClick={() => onCopy(message.content)}><Copy size={14} /></button>
-          {message.role === 'user' ? <button ref={editButton} aria-label="编辑消息" title="编辑" disabled={busy} onClick={() => { setEdit(message.content); setEditing(true); }}><Pencil size={14} /></button>
-            : <><button aria-label="重试回复" title="重试" disabled={busy} onClick={() => onRetry(message)}><RotateCcw size={14} /></button><button aria-label="有帮助" title="有帮助" aria-pressed={message.feedback === 'up'} onClick={() => onFeedback(message, 'up')}><ThumbsUp size={14} /></button><button aria-label="无帮助" title="无帮助" aria-pressed={message.feedback === 'down'} onClick={() => onFeedback(message, 'down')}><ThumbsDown size={14} /></button></>}
+        {!streaming && <><button aria-label={message.role === 'user' ? text('复制消息', 'Copy message') : text('复制回复', 'Copy reply')} title={text('复制', 'Copy')} onClick={() => onCopy(message.content)}><Copy size={14} /></button>
+          {!readOnly && (message.role === 'user' ? <button ref={editButton} aria-label="编辑消息" title="编辑" disabled={busy} onClick={() => { setEdit(message.content); setEditing(true); }}><Pencil size={14} /></button>
+            : <><button aria-label="重试回复" title="重试" disabled={busy} onClick={() => onRetry(message)}><RotateCcw size={14} /></button><button aria-label="有帮助" title="有帮助" aria-pressed={message.feedback === 'up'} onClick={() => onFeedback(message, 'up')}><ThumbsUp size={14} /></button><button aria-label="无帮助" title="无帮助" aria-pressed={message.feedback === 'down'} onClick={() => onFeedback(message, 'down')}><ThumbsDown size={14} /></button></>)}
         </>}
       </div>
     </>}
@@ -109,9 +130,16 @@ export function AiChat({ respond, initialMessages, history, models = demoModels,
   const activeId = store ? store.activeId : localActiveId;
   const setActiveId = (id: string | null) => { if (store) { if (id) store.setActiveId(id); } else setLocalActiveId(id); };
   const reducedMotion = usePrefersReducedMotion();
-  const [model, setModel] = useState(availableModels.find(item => item.id === defaultModel) ?? availableModels[0]);
+  const [localModel, setModel] = useState(availableModels.find(item => item.id === defaultModel) ?? availableModels[0]);
+  const model = host?.selectedModel === undefined ? localModel
+    : availableModels.find(item => item.id === host.selectedModel) ?? availableModels[0];
   useEffect(() => { setModel(previous => availableModels.find(item => item.id === previous.id) ?? availableModels.find(item => item.id === defaultModel) ?? availableModels[0]); }, [models, defaultModel]);
-  const [draft, setDraft] = useState(''), [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [localDraft, setLocalDraft] = useState(''), [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const draft = host?.composer?.value ?? localDraft;
+  const setDraft = host?.composer?.onChange ?? setLocalDraft;
+  const liveComposer = useRef({ activeId, draft, setDraft, mounted: false });
+  liveComposer.current = { ...liveComposer.current, activeId, draft, setDraft };
+  useEffect(() => { liveComposer.current.mounted = true; return () => { liveComposer.current.mounted = false; }; }, []);
   const [menu, setMenu] = useState<'chats' | 'models' | null>(null), [announcement, setAnnouncement] = useState(host?.notice ?? 'Local demo · sample responses');
   const [request, setRequest] = useState<{ chat: string; node: string } | null>(null), [atBottom, setAtBottom] = useState(true);
   const controller = useRef<AbortController | null>(null), root = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), files = useRef<HTMLInputElement>(null);
@@ -147,7 +175,7 @@ export function AiChat({ respond, initialMessages, history, models = demoModels,
     const element = composer.current;
     if (element) { element.style.height = 'auto'; element.style.height = `${Math.min(element.scrollHeight, 160)}px`; }
   }, [draft]);
-  useEffect(() => { setDraft(''); setAttachments([]); setMenu(null); }, [activeId]);
+  useEffect(() => { if (!host?.composer) setLocalDraft(''); setAttachments([]); setMenu(null); }, [activeId]);
   useLayoutEffect(() => {
     const element = thread.current;
     if (!element) return;
@@ -179,10 +207,11 @@ export function AiChat({ respond, initialMessages, history, models = demoModels,
     const abort = new AbortController(); controller.current = abort;
     const id = uid();
     host?.onReplyStarted?.(targetChat.id, id);
-    mutate(targetChat.id, value => appendNode(value, { id, parent, role: 'assistant', content: '', model: chosenModel, status: 'thinking', tools: [], sources: [] }));
+    mutate(targetChat.id, value => appendNode(value, { id, parent, role: 'assistant', content: '', model: host?.pendingReplyModel ?? chosenModel, status: 'thinking', tools: [], sources: [] }));
     setRequest({ chat: targetChat.id, node: id });
     setAnnouncement(`${chosenModel.name} is replying${respond ? '' : ' (simulated)'}`);
     follow.current = true;
+    let failed = false;
     try {
       for await (const event of (respond ?? sampleResponder)(context, { signal: abort.signal, model: chosenModel, chatId: targetChat.id })) {
         if (abort.signal.aborted || controller.current !== abort) break;
@@ -190,17 +219,19 @@ export function AiChat({ respond, initialMessages, history, models = demoModels,
           const message = value.nodes.find(node => node.id === id);
           return message ? updateNode(value, id, applyEvent(message, event)) : value;
         });
-        if (event.type === 'error') break;
+        if (event.type === 'error') { failed = true; break; }
       }
       mutate(targetChat.id, value => {
         const message = value.nodes.find(node => node.id === id);
         return message?.status === 'error' ? value : updateNode(value, id, { status: abort.signal.aborted ? 'stopped' : 'done' });
       });
       if (controller.current === abort) setAnnouncement(abort.signal.aborted ? '回复已停止' : `Reply finished${respond ? '' : ' (simulated)'}`);
+      return !failed && !abort.signal.aborted && controller.current === abort;
     } catch (error) {
       const stopped = abort.signal.aborted;
       mutate(targetChat.id, value => updateNode(value, id, { status: stopped ? 'stopped' : 'error', error: stopped ? undefined : error instanceof Error ? error.message : 'Unable to complete this reply.' }));
       if (controller.current === abort) setAnnouncement(stopped ? '回复已停止' : 'Reply failed');
+      return false;
     } finally {
       if (controller.current === abort) { controller.current = null; setRequest(null); }
     }
@@ -245,8 +276,15 @@ export function AiChat({ respond, initialMessages, history, models = demoModels,
     const user: ChatNode = { id: uid(), role: 'user', parent: path.at(-1)?.id ?? ROOT,
       content: host?.preserveInput ? text : text.trim(), attachments };
     mutate(target.id, value => appendNode(value, user));
-    setDraft(''); setAttachments([]);
-    void run(target, user.id, [...path, user], model);
+    const retain = Boolean(host?.composer?.retainUntilReply), hostSettles = host?.composer?.settlement === 'host';
+    if (!retain) setDraft('');
+    setAttachments([]);
+    void run(target, user.id, [...path, user], model).then(completed => {
+      const current = liveComposer.current;
+      // A rejected/unknown send keeps its input. Only the same still-selected
+      // dialogue can clear unchanged text after its original reply finishes.
+      if (retain && !hostSettles && completed && current.mounted && current.activeId === target.id && current.draft === text) current.setDraft('');
+    });
     composer.current?.focus();
   };
   const consumedPrompt = useRef<string | null>(null);
@@ -301,31 +339,46 @@ export function AiChat({ respond, initialMessages, history, models = demoModels,
     composer.current?.focus();
   };
   const closeMenu = () => { const trigger = menu === 'chats' ? chatsButton : modelsButton; setMenu(null); trigger.current?.focus(); };
+  const english = host?.language === 'en-US';
+  const text = (zh: string, en: string) => english ? en : zh;
+  const hostedEmpty = () => host?.emptyState?.({ hasDraft: Boolean(draft.trim()), disabled: disabled || busy,
+    fill: text => {
+      if (disabled || busy || draft.trim() || !text.trim() || host?.maxInputLength !== undefined && text.length > host.maxInputLength) return;
+      setDraft(text); composer.current?.focus();
+    }, send: text => { if (!disabled && !busy && !draft.trim()) send(text); } });
   return <section ref={root} className={`ai-chat ${className}`} aria-label="AI chat" style={style} onKeyDown={event => {
     if (event.key === 'Escape') { event.stopPropagation(); if (menu) closeMenu(); else if (busy) stop(); }
   }}>
-    <header className="chat-header">
+    {host?.header !== false && <header className="chat-header">
       <div className="chat-menu-anchor" data-chat-menu="chats"><button ref={chatsButton} className="chat-title-button" aria-label={`最近对话，当前：${chat?.title ?? '新对话'}`} aria-expanded={menu === 'chats'} aria-haspopup="menu" aria-controls={menu === 'chats' ? menuId : undefined} onClick={() => { if (menu !== 'chats') host?.onHistory?.(); setMenu(menu === 'chats' ? null : 'chats'); }}><span>{chat?.title ?? '新对话'}</span><ChevronDown size={13} /></button>
         {menu === 'chats' && <div id={menuId} className="chat-menu chat-history-menu" role="menu" aria-label="最近对话" onKeyDown={menuKeys}><button role="menuitem" onClick={() => switchChat(null)}><SquarePen size={16} />新对话</button><div className="chat-menu-divider" role="separator" />{[...new Set(historyChats.map(item => item.group ?? '今天'))].map(group => <div role="group" aria-label={group} key={group}><span className="chat-menu-label">{group}</span>{historyChats.filter(item => (item.group ?? '今天') === group).map(item => <button type="button" key={item.id} role="menuitemradio" aria-checked={item.id === activeId} onClick={() => switchChat(item.id)}><span>{item.title}</span>{item.id === activeId && <Check size={14} />}</button>)}</div>)}</div>}
       </div>
       <div className="chat-header-end">{headerActions}<button className="chat-icon" aria-label="新对话" title="新对话" onClick={() => switchChat(null)}><SquarePen size={18} /></button></div>
-    </header>
-    <div className="chat-thread-wrap"><div ref={thread} className="chat-thread" role="region" aria-label="对话记录" tabIndex={0} onWheel={event => { if (event.deltaY < 0) { follow.current = false; autoScrolling.current = false; } }} onTouchStart={() => { follow.current = false; autoScrolling.current = false; }} onKeyDown={event => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) { follow.current = false; autoScrolling.current = false; } }} onScroll={() => {
+    </header>}
+    <div className="chat-thread-wrap"><div ref={thread} className="chat-thread" role="region" aria-label={text('对话记录', 'Conversation history')} tabIndex={0} onWheel={event => { if (event.deltaY < 0) { follow.current = false; autoScrolling.current = false; } }} onTouchStart={() => { follow.current = false; autoScrolling.current = false; }} onKeyDown={event => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) { follow.current = false; autoScrolling.current = false; } }} onScroll={() => {
       const element = thread.current!;
       if (!autoScrolling.current) { follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; setAtBottom(follow.current); }
       saveScroll();
-    }}><div className="chat-column" key={activeId ?? 'empty'}>{messages.length ? messages.map(message => <MessageTurn key={message.id} message={message} siblings={chat!.nodes.filter(item => item.parent === message.parent && item.role === message.role)} onVersion={pickVersion} onEdit={editMessage} onRetry={retry} onCopy={copy} onFeedback={feedback} busy={busy} hosted={Boolean(host)} renderText={host?.renderText} />)
-      : <div className="chat-empty"><h2>{greeting}</h2><div className="chat-suggestions">{suggestions.slice(0, 3).map(suggestion => <button key={suggestion.label} onClick={() => send(suggestion.prompt ?? suggestion.label)}>{suggestion.icon === 'database' ? <Database size={17} /> : suggestion.icon === 'search' ? <Search size={17} /> : <Zap size={17} />}<span>{suggestion.label}</span><ArrowUp size={14} /></button>)}</div></div>}</div></div>
-      {!atBottom && messages.length > 0 && <button className="chat-jump" aria-label="回到最新消息" onClick={() => { follow.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: reducedMotion ? 'instant' : 'smooth' }); }}><ArrowDown size={16} /></button>}
+    }}><div className="chat-column" key={activeId ?? 'empty'}>{messages.length ? messages.map(message => <MessageTurn key={message.id} message={message} siblings={chat!.nodes.filter(item => item.parent === message.parent && item.role === message.role)} onVersion={pickVersion} onEdit={editMessage} onRetry={retry} onCopy={copy} onFeedback={feedback} busy={busy} hosted={Boolean(host)} readOnly={host?.readOnly} english={english} renderText={host?.renderText} />)
+      : hostedEmpty() ?? <div className="chat-empty"><h2>{greeting}</h2><div className="chat-suggestions">{suggestions.slice(0, 3).map(suggestion => <button key={suggestion.label} onClick={() => send(suggestion.prompt ?? suggestion.label)}>{suggestion.icon === 'database' ? <Database size={17} /> : suggestion.icon === 'search' ? <Search size={17} /> : <Zap size={17} />}<span>{suggestion.label}</span><ArrowUp size={14} /></button>)}</div></div>}</div></div>
+      {!atBottom && messages.length > 0 && <button className="chat-jump" aria-label={text('回到最新消息', 'Jump to latest message')} onClick={() => { follow.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: reducedMotion ? 'instant' : 'smooth' }); }}><ArrowDown size={16} /></button>}
     </div>
     <div className="chat-composer-wrap"><form className="chat-composer" onSubmit={event => { event.preventDefault(); send(); }}>
+      {host?.composerContext && <div className="chat-composer-context">{host.composerContext}</div>}
+      {host?.composerControls}
       {!!attachments.length && <div className="chat-attachments">{attachments.map(file => <span key={file.id} className="chat-file">{file.preview ? <img src={file.preview} alt="" /> : <FileText size={16} />}<span>{file.name}</span><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachments(previous => previous.filter(item => item.id !== file.id))}><X size={13} /></button></span>)}</div>}
-      <div className="chat-input-row"><textarea ref={composer} rows={2} disabled={disabled} maxLength={host?.maxInputLength} aria-label="消息" placeholder={placeholder} value={draft} onChange={event => { playback.current = false; setDraft(event.target.value); }} onKeyDown={event => {
+      <div className="chat-input-row"><textarea ref={composer} rows={2} disabled={disabled} maxLength={host?.maxInputLength} aria-label={text('消息', 'Message')} placeholder={placeholder} value={draft} onChange={event => { playback.current = false; setDraft(event.target.value); }} onKeyDown={event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
-      }} /></div><div className="chat-composer-toolbar"><button type="button" className="chat-icon" aria-label="添加附件" title="附件仅保存在本地" disabled={disabled || host?.attachments === false} onClick={() => files.current?.click()}><Plus size={20} /></button><span className="chat-composer-scope">{host?.scope ?? '本地演示'}</span><div className="chat-composer-end"><div className="chat-menu-anchor" data-chat-menu="models"><button type="button" ref={modelsButton} className="chat-model-button" aria-label={`模型：${model.name}`} aria-expanded={menu === 'models'} aria-haspopup="menu" aria-controls={menu === 'models' ? menuId : undefined} onClick={() => setMenu(menu === 'models' ? null : 'models')}><ModelMark model={model} /><span>{model.name}</span><ChevronDown size={12} /></button>
-        {menu === 'models' && <div id={menuId} className="chat-menu chat-model-menu" role="menu" aria-label="模型" onKeyDown={menuKeys}><span className="chat-menu-label">{host?.modelMenu ?? '选择模型 · 本地演示'}</span>{availableModels.map(item => <button type="button" key={item.id} role="menuitemradio" disabled={host?.modelLocked} aria-checked={item.id === model.id} onClick={() => { setModel(item); setMenu(null); onModelChange?.(item); setAnnouncement(`${item.name} selected`); modelsButton.current?.focus(); }}><ModelMark model={item} /><span><strong>{item.name}</strong><small>{item.note}</small></span>{item.id === model.id && <Check size={14} />}</button>)}</div>}
-      </div><button className="chat-send" type={busy ? 'button' : 'submit'} aria-label={busy ? '停止回复' : '发送消息'} disabled={disabled || (!busy && !draft.trim() && !attachments.length)} onClick={busy ? () => { host?.onStop?.(); stop(); } : undefined}>{busy ? <Square size={13} fill="currentColor" /> : <ArrowUp size={18} />}</button></div></div>
-      <input ref={files} type="file" multiple className="sr-only" tabIndex={-1} aria-label="Choose attachments" onChange={event => {
+      }} /></div><div className="chat-composer-toolbar"><button type="button" className="chat-icon" aria-label={text('添加附件', 'Add attachments')}
+        title={host?.attachments === false ? text('此对话暂不支持附件', 'Attachments unavailable in this conversation') : text('附件仅保存在本地', 'Attachments stay on this device')}
+        disabled={disabled || host?.attachments === false} onClick={() => files.current?.click()}><Plus size={20} /></button><span className="chat-composer-scope">{host?.scope ?? '本地演示'}</span><div className="chat-composer-end"><div className="chat-menu-anchor" data-chat-menu="models"><button type="button" ref={modelsButton} className="chat-model-button" aria-label={text(`模型：${model.name}`, `Model: ${model.name}`)} aria-expanded={menu === 'models'} aria-haspopup="menu" aria-controls={menu === 'models' ? menuId : undefined} onClick={() => { if (menu !== 'models') host?.onModelMenuOpen?.(); setMenu(menu === 'models' ? null : 'models'); }}><ModelMark model={model} /><span>{model.name}</span><ChevronDown size={12} /></button>
+        {menu === 'models' && <div id={menuId} className="chat-menu chat-model-menu" role="menu" aria-label="模型" onKeyDown={menuKeys}><span className="chat-menu-label">{host?.modelMenu ?? '选择模型 · 本地演示'}</span>{availableModels.map(item => <button type="button" key={item.id} role="menuitemradio" disabled={host?.modelLocked || item.disabled} aria-checked={item.id === model.id} onClick={() => {
+          if (host?.modelLocked || item.disabled || onModelChange?.(item) === false) return;
+          if (host?.selectedModel === undefined) setModel(item);
+          setMenu(null); setAnnouncement(`${item.name} selected`); modelsButton.current?.focus();
+        }}><ModelMark model={item} /><span><strong>{item.name}</strong><small>{item.note}</small></span>{item.id === model.id && <Check size={14} />}</button>)}{host?.modelActions}</div>}
+      </div><button className="chat-send" type={busy ? 'button' : 'submit'} aria-label={busy ? text('停止回复', 'Stop reply') : text('发送消息', 'Send message')} disabled={disabled || (!busy && ((!draft.trim() && !attachments.length) || Boolean(host?.sendAvailable && !host.sendAvailable(draft))))} onClick={busy ? () => { host?.onStop?.(); stop(); } : undefined}>{busy ? <Square size={13} fill="currentColor" /> : <ArrowUp size={18} />}</button></div></div>
+      <input ref={files} type="file" multiple className="sr-only" disabled={disabled || host?.attachments === false} tabIndex={-1} aria-label="Choose attachments" onChange={event => {
         const picked = [...(event.target.files ?? [])].map(file => {
           const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
           if (preview) objectUrls.current.push(preview);

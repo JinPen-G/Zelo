@@ -29,6 +29,10 @@
       "types": "./dist/additional-cores.d.ts",
       "default": "./dist/additional-cores.js"
     },
+    "./activation-baseline": {
+      "types": "./dist/activation-baseline.d.ts",
+      "default": "./dist/activation-baseline.js"
+    },
     "./bootstrap": {
       "types": "./dist/bootstrap.d.ts",
       "default": "./dist/bootstrap.js"
@@ -45,13 +49,17 @@
       "types": "./dist-ai/ai-data-extension.d.ts",
       "default": "./dist-ai/ai-data-extension.js"
     },
+    "./ai-activation-deployment": {
+      "types": "./dist-ai/ai-activation-deployment.d.ts",
+      "default": "./dist-ai/ai-activation-deployment.js"
+    },
+    "./ai-activation-bootstrap": {
+      "types": "./dist-ai/ai-activation-main.d.ts",
+      "default": "./dist-ai/ai-activation-main.js"
+    },
     "./mcp-bootstrap": {
       "types": "./dist-mcp/mcp-bootstrap.d.ts",
       "default": "./dist-mcp/mcp-bootstrap.js"
-    },
-    "./activation-baseline": {
-      "types": "./dist/activation-baseline.d.ts",
-      "default": "./dist/activation-baseline.js"
     }
   },
   "typesVersions": {
@@ -74,6 +82,9 @@
       "additional-cores": [
         "dist/additional-cores.d.ts"
       ],
+      "activation-baseline": [
+        "dist/activation-baseline.d.ts"
+      ],
       "bootstrap": [
         "dist/bootstrap.d.ts"
       ],
@@ -86,11 +97,14 @@
       "ai-data-extension": [
         "dist-ai/ai-data-extension.d.ts"
       ],
+      "ai-activation-deployment": [
+        "dist-ai/ai-activation-deployment.d.ts"
+      ],
+      "ai-activation-bootstrap": [
+        "dist-ai/ai-activation-main.d.ts"
+      ],
       "mcp-bootstrap": [
         "dist-mcp/mcp-bootstrap.d.ts"
-      ],
-      "activation-baseline": [
-        "dist/activation-baseline.d.ts"
       ]
     }
   },

@@ -9,9 +9,10 @@ const { collaborationCores, selectActivationHost, selectActivationWorkspaces, re
 const { publicDirectories } = require('./rental-platform-build.cjs');
 const { platformBaselineDirectory, readActivationDatabase, readActivationObservation,
   requireOrdinaryBaselineTransition, originalMigrationHistorySha256, loadCandidateActivationContract,
-  activationContractFile } = require('./rental-platform-baseline.cjs');
+  activationContractFile, rentalBaselineFormat, readPreparedData } = require('./rental-platform-baseline.cjs');
 const { candidateDirectory, requirePhysicalRuntime, requireSelectedClientRuntime, verifyWebBuild, deploymentDirectory, lockFile, previousFile, contextFile,
-  provenanceFile, buildFile, runtimeSource, storage, storageDirectory, publicDataDirectory, clientDirectories } = require('./rental-host-activation.cjs');
+  provenanceFile, buildFile, runtimeSource, storage, storageDirectory, publicDataDirectory, clientDirectories, readCoreBaselineArchives,
+  describeCoreArchives } = require('./rental-host-activation.cjs');
 
 const root = path.resolve(__dirname, '..');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -132,12 +133,18 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
     return Buffer.from(bytes);
   };
   const readJson = file => JSON.parse(read(file));
+  const requireUnchangedReceipt = () => {
+    if (!contextBytes.equals(readOrdinary(path.join(directory, contextFile), 8 * 1024 * 1024))
+      || !read(lockFile).equals(readOrdinary(path.join(directory, lockFile), 8 * 1024 * 1024)))
+      throw Error('核对期间固定候选的锁或上下文已变化。');
+  };
   const previous = CoreDeploymentLockSchema.parse(readJson(previousFile));
   const ordinary = publicAi ? undefined : CoreDeploymentLockSchema.parse(readJson(lockFile));
   const prepared = publicAi ? undefined : readJson(provenanceFile);
   if (ordinary) requireOrdinaryBaselineTransition(previous, ordinary, prepared.format);
   const lockedCores = ordinary?.cores ?? previous.cores;
-  for (const { workspace, files: coreFiles } of readFixedCorePackages(directory, ordinary ?? previous)) for (const [file, bytes] of coreFiles) {
+  const corePackages = readFixedCorePackages(directory, ordinary ?? previous);
+  for (const { workspace, files: coreFiles } of corePackages) for (const [file, bytes] of coreFiles) {
     const name = `${workspace}/${file}`;
     if (files.has(name)) throw Error('业务 Core 文件须沿原包 pin 唯一核对：' + name);
     files.set(name, bytes);
@@ -182,12 +189,14 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
     || context.buildProvenance.sha256 !== hash(read(buildFile)) || build.previousLockSha256 !== previousLockSha256
     || !/^[a-f0-9]{64}$/u.test(build.baselineSha256 ?? '')
     || (build.baselineLockSha256 !== undefined && build.baselineLockSha256 !== previousLockSha256)
+    || (build.previousContextSha256 !== undefined && (typeof build.previousContextSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/u.test(build.previousContextSha256) || build.baselineLockSha256 !== previousLockSha256))
     || build.platformArchiveSha256 !== base.platform.sha256 || build.npmLockSha256 !== context.originalNpmLockSha256
     || !isDeepStrictEqual(build.clients, context.clients) || !isDeepStrictEqual(build.publicAi, data)
     || !isDeepStrictEqual(build.pending, pending))
     throw Error('协作 AI 固定构建来源与材料不同。');
   if (web) {
-    verifyWebBuild(directory, build.web, profile, npmLock);
+    verifyWebBuild(directory, build.web, profile, npmLock, base.cores);
     requireWebEntry(directory, build.web, profile);
     const { requireCorePackagePin } = fromRental('@rental-os/core-contracts/install');
     const { rentalHostLegacyApiRoutes } = fromRental(publicAi ? './dist-ai/openapi.js' : './dist/openapi.js');
@@ -205,21 +214,38 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
     }
   }
   const deploymentSchemaBytes = read(`${deploymentDirectory}/schema.prisma`), deploymentSchema = deploymentSchemaBytes.toString('utf8');
+  if (publicAi) {
+    const { describeActivationClientSource } = require('./prepare-selected-prisma-schema.cjs');
+    if (!isDeepStrictEqual(build.source, data.source) || !isDeepStrictEqual(build.source, lock.postCapability[0]?.migration.source)
+      || !isDeepStrictEqual(build.activationClientSource, describeActivationClientSource(build.source?.commit, previous,
+        read(previousFile), read('package-lock.json'), deploymentSchemaBytes, build.previousContextSha256)))
+      throw Error('候选的隔离 Rental Client 来源与实际锁、前任上下文、固定源码或完整 schema 不符。');
+  }
   verifyClients(context, deploymentSchema, read, publicAi);
+  const { CorePackageArchiveIndexSchema } = fromRental('@rental-os/platform-core-host/core-package-preflight');
+  const { readCoreArchive } = fromRental('@rental-os/core-contracts/archive');
+  const originalCoreArchives = readCoreBaselineArchives(corePackages, read, { CorePackageArchiveIndexSchema, readCoreArchive },
+    !publicAi && prepared.format === rentalBaselineFormat);
   const summary = { profile: profile.id, deployment: 'pending', lockSha256: context.deploymentLockSha256,
+    coreArchives: describeCoreArchives(directory, lockedCores, originalCoreArchives),
     previousLockSha256, contextSha256: hash(contextBytes), schema: path.join(directory, deploymentDirectory, 'schema.prisma'),
     migrations: pending.map(item => ({ ...item, file: path.join(directory, deploymentDirectory, 'migrations', item.migrationName, 'migration.sql') })),
     ...(publicAi ? { originalMigrations: lock.originalMigrations.length,
       originalHistorySha256: originalMigrationHistorySha256(lock.originalMigrations) } : {}) };
   if (!publicAi) {
-    const expectedHistoryCount = activation.coreActivationBasePlans(base).reduce((count, plan) => count + plan.names.length, 0);
+    const originalMigrations = activation.coreActivationBasePlans(base).flatMap(plan => plan.names.map((migrationName, index) => ({
+      migrationName, checksum: plan.data.migrations[index].sha256 })));
     if (prepared.status !== 'prepared' || prepared.deployment !== 'pending'
       || prepared.previousLockSha256 !== previousLockSha256 || prepared.candidateLockSha256 !== context.deploymentLockSha256
       || prepared.baselineSha256 !== build.baselineSha256 || !isDeepStrictEqual(prepared.platform, base.platform)
-      || !/^[a-f0-9]{64}$/u.test(prepared.originalHistorySha256 ?? '') || prepared.originalHistoryCount !== expectedHistoryCount
+      || !/^[a-f0-9]{64}$/u.test(prepared.originalHistorySha256 ?? '') || prepared.originalHistoryCount !== originalMigrations.length
       || !isDeepStrictEqual(prepared.migrations, [])) throw Error('普通基线准备记录与同次候选不同。');
     await verifyOrdinaryPlatform(fromRental, directory, base, env);
-    return { ...summary, ...checkedStartup('not_applicable'),
+    const startup = checkedStartup('not_applicable');
+    for (const [file, bytes] of readPreparedData(path.join(directory, deploymentDirectory), originalMigrations))
+      if (!bytes.equals(read(`${deploymentDirectory}/${file}`))) throw Error('普通候选部署目录与同次运行上下文不同：' + file);
+    requireUnchangedReceipt();
+    return { ...summary, ...startup,
       originalHistorySha256: prepared.originalHistorySha256, originalHistoryCount: prepared.originalHistoryCount };
   }
   const { readActivatedRentalPlatformObservation, readActivatedRentalPreparation, readActivatedRentalExtensionObservation } =
@@ -240,11 +266,6 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
     throw Error('原准备材料在候选核对期间已变化。');
   const checked = { ...summary, preparationSha256: preparationEvidence.sha256, schemaSha256: hash(deploymentSchemaBytes),
     migrationLockSha256: hash(read(`${deploymentDirectory}/migrations/migration_lock.toml`)) };
-  const requireUnchangedReceipt = () => {
-    if (!contextBytes.equals(readOrdinary(path.join(directory, contextFile), 8 * 1024 * 1024))
-      || !read(lockFile).equals(readOrdinary(path.join(directory, lockFile), 8 * 1024 * 1024)))
-      throw Error('核对期间固定候选的锁或上下文已变化。');
-  };
   const extension = await readActivatedRentalExtensionObservation(lock);
   if (extension.files.some(({ file, sha256 }) => !context.files.some(item => item.file === `apps/rental-api/${file}` && item.sha256 === sha256)))
     throw Error('完整运行上下文缺少固定 Rental AI 扩展材料。');
@@ -256,7 +277,6 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
   // 所选宿主按候选内的原底座、Core、公共发行及扩展重算。再与实际部署 schema 和 Client 交叉核验。
   if (selection.schema !== deploymentSchema) throw Error('公共 AI 候选 schema 与同次固定包组合不一致。');
   if (databaseLockSha256 !== undefined) {
-    fromRental('./' + bootstrap).requirePinnedRentalPrismaRuntime(process.env);
     const inspected = await readActivationDatabase(directory, deploymentSchema, transaction => selection.inspect(transaction));
     requireUnchangedReceipt();
     // 原公共观察会重新核对上下文登记的实际运行文件。数据观察不能挂到查询期间被替换的归档、Client 或目录上。
@@ -367,7 +387,10 @@ if (require.main === module) {
     if (startupConfiguration) {
       const { profile, deployment, lockSha256, contextSha256, startup } = summary;
       console.log(JSON.stringify({ profile, deployment, lockSha256, contextSha256, startup }, null, 2));
-    } else console.log(migrationPlan || observeDatabase ? JSON.stringify(summary, null, 2) : '固定运行材料已核对，数据状态由原宿主核验。');
+    } else console.log(JSON.stringify(migrationPlan || observeDatabase ? summary : {
+      ...summary, status: 'materials-verified', web: web ? 'verified' : 'not_checked',
+      database: 'not_checked', listening: 'not_checked'
+    }, null, 2));
     if (observeDatabase && summary.database.state !== 'verified') process.exitCode = 1;
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

@@ -43,8 +43,8 @@ export interface BusinessShellProps {
   headerPanelControl?: ReactNode;
   headerClassName?: string;
   contentClassName?: string;
-  /** Wrap the complete header/content column, so sibling panels retain their own edges. */
-  wrapContent?: (content: ReactNode) => ReactNode;
+  /** Frame adapters can use the original column or place its header above a split body. */
+  wrapContent?: (column: ReactNode, parts: { header: ReactNode; body: ReactNode }) => ReactNode;
   overlay?: ReactNode;
   children: ReactNode;
 }
@@ -165,9 +165,10 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
       {headerPanelControl && <div className="workspace-header-panel-control">{headerPanelControl}</div>}
     </div>
   </header>;
-  const column = <>{header}<div ref={contentRef} className={`app-content${contentClassName ? ` ${contentClassName}` : ""}`} data-admin-content style={{ flex: "1 1 auto" }}>
+  const body = <div ref={contentRef} className={`app-content${contentClassName ? ` ${contentClassName}` : ""}`} data-admin-content style={{ flex: "1 1 auto" }}>
     <div className="content-canvas"><WorkspaceNavigationProvider value={navigation.context}>{children}</WorkspaceNavigationProvider></div>
-  </div></>;
+  </div>;
+  const column = <>{header}{body}</>;
   const railResizeLabel = locale === "en-US"
     ? "Drag to resize navigation sidebar; double-click to reset width"
     : "拖动调整左侧导航宽度，双击恢复默认宽度";
@@ -226,7 +227,7 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
         onDoubleClick={state === "expanded" ? onSidebarWidthReset : undefined}
       />
     </Sidebar>
-    <SidebarInset className="app-workspace min-h-0">{wrapContent ? wrapContent(column) : <div className="workspace-main-panel">{column}</div>}</SidebarInset>
+    <SidebarInset className="app-workspace min-h-0">{wrapContent ? wrapContent(column, { header, body }) : <div className="workspace-main-panel">{column}</div>}</SidebarInset>
     {overlay}
   </>;
 }

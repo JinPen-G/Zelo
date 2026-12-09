@@ -74,7 +74,8 @@ export function createRentalShell(options: RentalShellOptions) {
         onError={() => {
           if (isLocationCurrent()) toast({ type: "error", title: en ? "Workspace switch failed" : "切换经营空间失败" });
         }} /> : props.contextSwitcher}
-      notifications={inbox} notificationDetails={id => <notifications.NoticeActions id={id} />} />;
+      notifications={{ ...inbox, center: { coreId: RENTAL_CORE_ID, pageId: notifications.page.id } }}
+      notificationDetails={id => <notifications.NoticeActions id={id} />} />;
   }
 
   return function RentalShell(props: PlatformShellProps) {

@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useRentalAssistant } from "../host";
@@ -5,7 +6,7 @@ import { useRentalAssistant } from "../host";
  * Displays frozen proposal boundaries and independently read step receipts;
  * registration/state is not a complete plan, rollback or execution grant.
  * No arbitrary action/Core callback; persist references only, never contents. */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AI_PROPOSAL_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAFT, AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION, RENTAL_FULFILLMENT_MODES, RENTAL_PRICING_UNIT_CODES,
   type AiTaskSnapshotDraft, type AiTaskDecisionQueryDraft, type AiTaskHumanReviewDraft,
   type AiTaskHumanDecisionReceiptDraft, type AiTaskReviewQueryDraft, type AiTaskBusinessObservationDraft,
@@ -13,11 +14,12 @@ import { AI_PROPOSAL_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAF
   type AiApprovalApplicationReviewDraft, type AiQuoteSelectionProofDraft, validateAiQuoteSelectionHttpValue } from "@rental-os/shared";
 
 import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { ActionButton, Alert, ConfirmAction, Select } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, ConfirmAction, Select, Table } from "@rental-os/platform-admin/ui";
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
 import { formatAmount, formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
 import { OriginalOrderReceiptLink } from './OriginalOrderReceiptLink';
+import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 
 const amountLabels = { rentalAmount: "租金", discountAmount: "折扣", couponAmount: "优惠券", serviceAmount: "服务费",
   fulfillmentAmount: "履约费", depositAmount: "押金", preAuthAmount: "预授权", payableAmount: "应付", receivableAmount: "应收" } as const;
@@ -79,11 +81,11 @@ export const taskHumanStepQuery = (taskId: string, step: { runId: string; stepId
 const stepStatusLabels = { pending: '尚未开始', running: '步骤进行中', succeeded: '步骤已成功，业务仍须原收据',
   failed: '步骤失败', unknown: '原动作结果待核对', cancelled: '步骤已取消，不推断业务回滚' } as const;
 export function originalBusinessObservation(value: AiTaskBusinessObservationDraft, query: AiTaskReviewQueryDraft): boolean {
-  if (value.taskId !== query.taskId || value.runId !== query.runId || value.stepId !== query.stepId
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.taskId !== query.taskId || value.runId !== query.runId || value.stepId !== query.stepId
     || value.execution !== 'read_only_no_start_no_reconnect_side_effect' || value.payment !== 'not_inferred'
     || value.fulfillment !== 'not_inferred' || !['committed', 'unknown', 'not_observed'].includes(value.status)
     || !['order', 'settings'].includes(value.kind) || !formatTimestamp(value.observedAt).available) return false;
-  if (value.status !== 'committed') return true;
+  if (value.status !== 'committed') return value.retryable === false;
   return value.kind === 'order' ? !!value.order && [value.order.id, value.order.status, value.order.quoteId]
     .every(item => typeof item === 'string' && item.length > 0 && item.length <= 191)
     : !!value.receipt && Number.isSafeInteger(value.receipt.resultRevision) && value.receipt.resultRevision > 0
@@ -138,20 +140,30 @@ export function TaskProposalExecutionBoundary({ value }: { value: AiTaskHumanRev
   </section>;
 }
 /** Per-step receipt observations survive choosing a successor, not scope refresh. */
-export function TaskActionResults({ steps, observations, identity, current, onAccessDenied }: { steps: readonly TaskHumanStep[];
+export function TaskActionResults({ steps, observations, identity, current, onAccessDenied, onReceiptUnavailable, focusStep }: { steps: readonly TaskHumanStep[];
   observations: Readonly<Record<string, AiTaskBusinessObservationDraft>>;
-  identity?: string; current?: () => boolean; onAccessDenied?: () => void }) {
+  identity?: string; current?: () => boolean; onAccessDenied?: () => void;
+  onReceiptUnavailable?(step: TaskHumanStep, observation: AiTaskBusinessObservationDraft): void;
+  focusStep?: { step: TaskHumanStep; elementRef: Ref<HTMLLIElement> } }) {
   const { aiTaskCenterApi } = useRentalAssistant();
 
   const { t } = useLocale();
+  const live = useRef({ steps, observations, current, onReceiptUnavailable });
+  live.current = { steps, observations, current, onReceiptUnavailable };
   if (!steps.length) return null;
   return <section aria-label={t('已登记动作与原结果')} style={{ overflowWrap: 'anywhere' }}>
     <h4>{t('已登记动作与原结果')}</h4>
     <p className="muted">{t('仅列已登记原步骤，不代表完整未执行计划；步骤状态不代替Core业务收据。')}</p>
     <ol>{steps.map(step => {
-      const value = observations[taskHumanStepKey(step)];
+      const key = taskHumanStepKey(step), value = observations[key];
       const observed = value && originalBusinessObservation(value, taskHumanStepQuery(step.taskId, step)) ? value : null;
-      return <li key={taskHumanStepKey(step)}>
+      const receiptCurrent = () => current?.() === true && live.current.current?.() === true
+        && live.current.steps.includes(step) && live.current.observations[key] === observed;
+      const withdraw = (signal: AbortSignal) => {
+        if (observed && !signal.aborted && receiptCurrent()) live.current.onReceiptUnavailable?.(step, observed);
+      };
+      const focused = focusStep?.step === step ? focusStep : undefined;
+      return <li key={key} ref={focused?.elementRef} tabIndex={focused ? -1 : undefined}>
         <p>{t('原运行')}: {safeDisplayText(step.runId, 36)} · {t('动作顺序')}: {step.sequence}
           {' · '}{t('原步骤')}: {safeDisplayText(step.stepId, 36)} · {t('步骤修订')}: {step.revision}</p>
         <p>{t(stepStatusLabels[step.status])}</p>
@@ -163,11 +175,19 @@ export function TaskActionResults({ steps, observations, identity, current, onAc
             : t(observed.status === 'unknown' ? '原业务结果待核对，不能自动重试。' : '尚未观察到原业务收据，不证明未提交。')}</p>
           {identity && current && observed.kind === 'order' && observed.status === 'committed' && <>
             <p className="muted">{t('订单收据不代表付款或履约已完成。')}</p>
-            <OriginalOrderReceiptLink key={`${identity}:${observed.observedAt}`} orderId={observed.order.id} identity={identity}
-              current={current} onAccessDenied={onAccessDenied} readOriginal={async signal => {
-                const query = taskHumanStepQuery(step.taskId, step), original = await aiTaskCenterApi.business(query, signal);
-                return originalBusinessObservation(original, query) && original.kind === 'order' && original.status === 'committed'
-                  ? original.order.id : null;
+            <OriginalOrderReceiptLink key={JSON.stringify([identity, step.revision, observed.order.id, observed.order.quoteId, observed.observedAt])}
+              orderId={observed.order.id} taskId={step.taskId} identity={identity}
+              current={receiptCurrent} onAccessDenied={onAccessDenied} readOriginal={async signal => {
+                try {
+                  const query = taskHumanStepQuery(step.taskId, step), original = await aiTaskCenterApi.business(query, signal);
+                  if (originalBusinessObservation(original, query) && original.kind === 'order' && original.status === 'committed'
+                    && original.order.id === observed.order.id && original.order.quoteId === observed.order.quoteId) return original.order.id;
+                  withdraw(signal);
+                  return null;
+                } catch (error) {
+                  if (conversationReceiptUnavailable(error)) withdraw(signal);
+                  throw error;
+                }
               }} />
           </>}
         </> : <p>{t('尚未读取该动作的原业务收据，不推断未执行或已回滚。')}</p>}
@@ -213,6 +233,43 @@ export function TaskOrderQuoteAmounts({ review }: { review: AiApprovalApplicatio
     <dt>{t("原报价版本")}</dt><dd>{safeDisplayText(review.deterministic.target.version, 191)}</dd>
     <dt>{t("报价有效期")}</dt><dd>{formatTimestamp(review.deterministic.quoteExpiresAt).value}</dd></dl>;
 }
+
+/** Compare the two frozen Core quotes without deriving fees or converting currencies. */
+export function TaskOrderQuoteComparison({ before, after }: { before: AiApprovalApplicationReviewDraft; after: AiApprovalApplicationReviewDraft }) {
+  const { locale, t } = useLocale();
+  const text = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
+  const [filter, setFilter] = useState('all');
+  const row = (key: string, title: string, read: (value: AiApprovalApplicationReviewDraft['deterministic']) => string | null) =>
+    ({ key, title, before: read(before.deterministic), after: read(after.deterministic) });
+  const rows = [
+    row('quote', text('报价编号', 'Quote ID'), value => safeDisplayText(value.target.resourceId, 191)),
+    row('version', text('报价版本', 'Quote version'), value => safeDisplayText(value.target.version, 191)),
+    row('expiry', text('报价有效期', 'Quote expiry'), value => {
+      const date = formatTimestamp(value.quoteExpiresAt);
+      return date.available ? date.value : null;
+    }),
+    ...Object.entries(amountLabels).map(([key, title]) => row(key, t(title), value => {
+      const amount = formatAmount(value.quoteAmounts[key as keyof typeof amountLabels], value.currency);
+      return amount.available && amount.unit ? `${amount.value} ${safeDisplayText(amount.unit, 16)}` : null;
+    })),
+  ];
+  const label = text('报价对比', 'Quote comparison');
+  const show = (value: string | null) => value ?? text('未核实', 'Unverified');
+  return <section aria-label={label} style={{ overflowWrap: 'anywhere' }}>
+    <h4>{label}</h4>
+    <Select aria-label={text('对比范围', 'Comparison scope')} value={filter} onChange={setFilter} options={[
+      { value: 'all', label: text('全部项目', 'All fields') },
+      { value: 'changed', label: text('差异与未核实项', 'Differences and unverified fields') },
+    ]} />
+    <Table rowKey="key" pagination={false} sorting={false} dataSource={filter === 'all' ? rows
+      : rows.filter(item => item.before === null || item.after === null || item.before !== item.after)}
+      locale={{ emptyText: text('报价对比项一致', 'Compared quote fields match') }} columns={[
+        { key: 'field', title: text('项目', 'Field'), render: (_, item) => item.title },
+        { key: 'before', title: text('原报价', 'Original quote'), render: (_, item) => show(item.before) },
+        { key: 'after', title: text('新报价', 'New quote'), render: (_, item) => show(item.after) },
+      ]} />
+  </section>;
+}
 /** Deterministic domain values, deliberately separate from generated model text. */
 export function TaskHumanReviewDetails({ value }: { value: AiTaskHumanReviewDraft }) {
   const { t } = useLocale(), payload = value.review.proposal.payload;
@@ -238,12 +295,14 @@ export function TaskHumanReviewDetails({ value }: { value: AiTaskHumanReviewDraf
 export type TaskOrderReviewReference = AiTaskReviewQueryDraft & {
   original: AiApprovalApplicationReferenceDraft; selection?: AiQuoteSelectionProofDraft;
 };
-export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, runId, onOrderReviewed, requestedProposal }: {
+export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, runId, onOrderReviewed, requestedProposal, observationKey = '' }: {
   taskId: string; identity: string; current: () => boolean; onAccessDenied: () => void; runId?: string;
   onOrderReviewed?: (value: TaskOrderReviewReference | null) => void;
   requestedProposal?: AiTaskReviewQueryDraft & { proposal: AiApprovalApplicationReferenceDraft };
+  observationKey?: string;
 }) {
-  const { aiTaskCenterApi } = useRentalAssistant();
+  const { aiTaskCenterApi, currentSessionSignal, currentSessionEpoch } = useRentalAssistant();
+  const sessionSignal = currentSessionSignal(), sessionEpoch = currentSessionEpoch();
 
   const { t } = useLocale(), labelId = useId();
   const storageKey = `ai-task-decision:${identity}:${taskId}${runId ? `:${runId}` : ''}`;
@@ -253,24 +312,64 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
   const [steps, setSteps] = useState<TaskHumanStep[]>([]), [selected, setSelected] = useState<string | null>(null);
   const [stepObservations, setStepObservations] = useState<Record<string, AiTaskBusinessObservationDraft>>({});
   const [review, setReview] = useState<AiTaskHumanReviewDraft | null>(null);
+  const liveReview = useRef(review); liveReview.current = review;
+  const [reviewBasis, setReviewBasis] = useState(observationKey);
   const [receipt, setReceipt] = useState<AiTaskHumanDecisionReceiptDraft | null>(null);
   const [business, setBusiness] = useState<AiTaskBusinessObservationDraft | null>(null);
   const [message, setMessage] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const requestedKey = JSON.stringify(requestedProposal ?? null), requestedOwner = useRef(requestedKey);
   requestedOwner.current = requestedKey;
-  const active = useRef({ current, onAccessDenied, onOrderReviewed }); active.current = { current, onAccessDenied, onOrderReviewed };
+  const owner = JSON.stringify([taskId, identity, runId, sessionEpoch]);
+  const active = useRef({ owner, current, onAccessDenied, onOrderReviewed }); active.current = { owner, current, onAccessDenied, onOrderReviewed };
   const reviewedOrder = useRef<TaskOrderReviewReference | null>(null);
   const reportOrderReview = (value: TaskOrderReviewReference | null) => {
     reviewedOrder.current = value;
     active.current.onOrderReviewed?.(value);
   };
   const flight = useRef<AbortController | null>(null);
-  useEffect(() => () => { flight.current?.abort(); }, []);
+  const mounted = useRef(false), materialOwner = useRef(owner);
+  const owns = () => mounted.current && active.current.owner === owner && !sessionSignal.aborted && currentSessionEpoch() === sessionEpoch;
+  const permitted = () => owns() && !document.hidden && active.current.current();
+  const observationOwner = useRef(observationKey); observationOwner.current = observationKey;
+  const operation = useRef<{ basis: string; write: boolean } | null>(null), materialBasis = useRef(observationKey);
+  const withdrawMaterial = () => {
+    // Folding withdraws authority without deleting the linked quote editor's
+    // locator or treating an already-dispatched decision as cancelled.
+    if (!operation.current?.write) { flight.current?.abort(); flight.current = null; operation.current = null; setBusy(false); }
+    liveReview.current = null;
+    setReview(null); setReceipt(null); setBusiness(null); setSteps([]); setStepObservations({}); setMessage(null);
+  };
+  useLayoutEffect(() => {
+    materialOwner.current = owner;
+    mounted.current = true; setOriginal(pendingDecision(storageKey, taskId, runId)); setContinuation(pendingContinuation(continueKey, taskId, runId));
+    setReview(null); setReceipt(null); setBusiness(null); setSteps([]); setStepObservations({}); setSelected(null); setMessage(null); setBusy(false);
+    reviewedOrder.current = null; operation.current = null;
+    const revoke = () => {
+      flight.current?.abort(); flight.current = null; operation.current = null;
+      withdrawMaterial(); reviewedOrder.current = null; setSelected(null); setOriginal(null); setContinuation(null);
+    };
+    const hide = () => { if (document.hidden) withdrawMaterial(); };
+    sessionSignal.addEventListener('abort', revoke); document.addEventListener('visibilitychange', hide);
+    return () => {
+      mounted.current = false; flight.current?.abort(); flight.current = null;
+      sessionSignal.removeEventListener('abort', revoke); document.removeEventListener('visibilitychange', hide);
+    };
+  }, [owner, sessionSignal]);
+  const allowed = permitted();
+  useLayoutEffect(() => { if (!allowed) withdrawMaterial(); }, [owner, allowed]);
+  useEffect(() => {
+    if (materialBasis.current === observationKey) return;
+    materialBasis.current = observationKey;
+    // Withdraw ready review material, not an in-flight decision or its original
+    // journal. The linked draft editor keeps its own input under an old basis.
+    if (!operation.current?.write) { flight.current?.abort(); flight.current = null; setBusy(false); }
+    setReview(null); setBusiness(null); setStepObservations({}); setSteps([]);
+  }, [observationKey]);
   useEffect(() => {
     if (!requestedProposal || requestedProposal.taskId !== taskId || runId !== undefined && requestedProposal.runId !== runId) return;
     // A model request is only a locator for the original fixed review. Pending
     // user decisions/continuations keep their own journal and are never replaced.
-    if (original || continuation || !active.current.current()) return;
+    if (original || continuation || !permitted()) return;
     flight.current?.abort();
     const source = reviewedOrder.current;
     if (source && (source.runId !== requestedProposal.runId || source.stepId !== requestedProposal.stepId
@@ -280,22 +379,25 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
     setReview(null); setReceipt(null); setBusiness(null); setSteps([]); setSelected(null);
   }, [requestedKey, taskId, runId]);
   const run = async (work: (signal: AbortSignal) => Promise<void>, write = false) => {
-    if (flight.current || !active.current.current() || requestedOwner.current !== requestedKey) throw Error("AI_SCOPE_CHANGED");
-    const controller = new AbortController(); flight.current = controller; setBusy(true); setMessage(null);
-    const same = () => active.current.current() && !controller.signal.aborted;
+    if (!permitted() || flight.current || requestedOwner.current !== requestedKey) throw Error("AI_SCOPE_CHANGED");
+    const controller = new AbortController(), started = { basis: observationKey, write };
+    flight.current = controller; operation.current = started; setBusy(true); setMessage(null);
+    const same = () => permitted() && !controller.signal.aborted && (write || observationOwner.current === started.basis);
     try { await work(controller.signal); if (!same()) throw Error("AI_SCOPE_CHANGED"); }
     catch (error) {
       if (same()) {
         setReview(null); setReceipt(null); setBusiness(null); setStepObservations({});
         setMessage(write ? t("本次写入应答未确认。保留原引用，只核对原决定或业务收据，不再次提交。") : t("当前不可读取，请核对权限、原版本或人工业务页。"));
-        if ([401, 403].includes((error as { response?: { status?: number } }).response?.status ?? 0)) {
-          reportOrderReview(null); active.current.onAccessDenied();
-        }
+      }
+      if (owns() && conversationReadAccessDenied(error, same())) {
+        setReview(null); setReceipt(null); setBusiness(null); setStepObservations({}); setSteps([]); setSelected(null);
+        reportOrderReview(null); active.current.onAccessDenied();
       }
       throw error;
-    } finally { if (flight.current === controller) { flight.current = null; if (same()) setBusy(false); } }
+    } finally { if (flight.current === controller) { flight.current = null; operation.current = null; if (owns()) setBusy(false); } }
   };
-  const same = (signal: AbortSignal) => active.current.current() && !signal.aborted && requestedOwner.current === requestedKey;
+  const same = (signal: AbortSignal) => permitted() && !signal.aborted && requestedOwner.current === requestedKey
+    && (!operation.current || operation.current.write || operation.current.basis === observationOwner.current);
   const readSteps = () => run(async signal => {
     setReview(null); setReceipt(null); setBusiness(null); setStepObservations({}); setSteps([]);
     const snapshot = await aiTaskCenterApi.snapshot(taskId, signal);
@@ -354,7 +456,7 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
         proposalRevision: proposal.payload.revision, reviewedPayloadHash: proposal.payloadHash
       } });
     } else reportOrderReview(null);
-    setReview(structuredClone(value));
+    setReviewBasis(observationKey); setReview(structuredClone(value));
   });
   const observe = (result: AiTaskHumanDecisionReceiptDraft, query: AiTaskDecisionQueryDraft, signal: AbortSignal) => {
     if (!same(signal)) return;
@@ -370,7 +472,8 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
     setReceipt(result);
   };
   const decide = (decision: "approve" | "reject") => run(async signal => {
-    if (!review || !hasOrderReviewMaterial(review) || original || continuation) throw Error("AI_RESOURCE_UNAVAILABLE");
+    if (!review || !canDecide || liveReview.current !== review || reviewBasis !== observationOwner.current || expires <= Date.now())
+      throw Error("AI_RESOURCE_UNAVAILABLE");
     const payload = review.review.proposal.payload;
     const query: AiTaskDecisionQueryDraft = { taskId, runId: review.runId, stepId: review.stepId, proposal: {
       contractVersion: AI_PROPOSAL_DRAFT_VERSION, proposalId: payload.proposalId, proposalRevision: payload.revision,
@@ -385,11 +488,14 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
   }, true);
   const expires = review ? Math.min(Date.parse(review.review.proposal.payload.expiresAt),
     review.kind === "order" ? Date.parse(review.review.deterministic.quoteExpiresAt) : Infinity) : NaN;
-  const canDecide = !!review && hasOrderReviewMaterial(review) && review.review.proposal.status === "pending_confirmation" && Number.isFinite(expires) && expires > Date.now() && !original && !continuation && !busy;
+  const canDecide = !!review && reviewBasis === observationKey && permitted() && hasOrderReviewMaterial(review)
+    && review.review.proposal.status === "pending_confirmation" && Number.isFinite(expires) && expires > Date.now() && !original && !continuation && !busy;
   const rejectionContinuation = review?.review.proposal.status === "cancelled";
-  const canContinue = !!review && hasOrderReviewMaterial(review) && (review.review.proposal.status === "confirmed" || rejectionContinuation) && Number.isFinite(expires) && expires > Date.now() && !original && !continuation && !busy;
+  const canContinue = !!review && reviewBasis === observationKey && permitted() && hasOrderReviewMaterial(review)
+    && (review.review.proposal.status === "confirmed" || rejectionContinuation) && Number.isFinite(expires) && expires > Date.now() && !original && !continuation && !busy;
   const continueOriginal = () => run(async signal => {
-    if (!review || !canContinue) throw Error("AI_RESOURCE_UNAVAILABLE");
+    if (!review || !canContinue || liveReview.current !== review || reviewBasis !== observationOwner.current || expires <= Date.now())
+      throw Error("AI_RESOURCE_UNAVAILABLE");
     const p = review.review.proposal;
     const command: AiTaskHumanContinueDraft = { taskId, runId: review.runId, stepId: review.stepId,
       checkpointRef: review.checkpointRef, expectedTaskRevision: review.taskRevision, proposal: {
@@ -411,6 +517,7 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
         : "原运行器应答已返回。请读取原业务结果，不能仅凭运行状态认定订单或设置已提交。"));
     } else throw Error("AI_RESULT_UNKNOWN");
   }, true);
+  if (!allowed || materialOwner.current !== owner) return null;
   return <section aria-label={t("原提案人工审阅")} aria-busy={busy}>
     <p className="muted">{t("批准与继续执行分开确认。")}</p>
     {requestedProposal && <p>{t('已定位原提案。读取原业务步骤并审阅后，再明确决定。')}</p>}
@@ -419,6 +526,7 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
       {!!steps.length && <><label id={labelId}>{t("原业务步骤")}</label><Select aria-labelledby={labelId} value={selected}
         disabled={busy || !!original || !!continuation} options={steps.map(step => ({ value: `${step.runId}:${step.stepId}`, label: safeDisplayText(step.stepId, 36) }))}
         onChange={(value: unknown) => {
+          if (!permitted() || flight.current) return;
           const next = typeof value === 'string' ? value : null;
           const source = reviewedOrder.current;
           if (source && next !== `${source.runId}:${source.stepId}`) reportOrderReview(null);
@@ -445,7 +553,7 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
         })} />
     </div>
     <TaskActionResults steps={steps} observations={stepObservations} identity={identity}
-      current={() => active.current.current() && requestedOwner.current === requestedKey} onAccessDenied={onAccessDenied} />
+      current={() => permitted() && requestedOwner.current === requestedKey} onAccessDenied={onAccessDenied} />
     {message && <Alert type="warning" title={message} />}
     {original === "invalid" && <Alert type="warning" title={t("原决定引用不可读取。请通过原业务页核对，不再提交新决定。")}/>}
     {continuation && <Alert type="warning" title={t(continuation === "invalid" ? "原继续引用不可读取，请通过原业务页核对。"
@@ -453,7 +561,7 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
     {original && original !== "invalid" && <ActionButton label={t("核对原决定收据")} disabled={busy} onAction={() => run(async signal => {
       setReceipt(null); observe(await aiTaskCenterApi.decisionReceipt(structuredClone(original), signal), original, signal);
     })} />}
-    {review && <><VisibleObservationBoundary kind="card" ready={hasOrderReviewMaterial(review) && active.current.current() && Number.isFinite(expires) && expires > Date.now()}
+    {review && reviewBasis === observationKey && <><VisibleObservationBoundary kind="card" ready={hasOrderReviewMaterial(review) && permitted() && Number.isFinite(expires) && expires > Date.now()}
       reference={{ taskId, runId: review.runId, source: { kind: 'approval_card', stepId: review.stepId,
         proposalId: review.review.proposal.payload.proposalId, proposalRevision: review.review.proposal.payload.revision } }}>
       <TaskHumanReviewDetails value={review} /></VisibleObservationBoundary><div className="panel-toolbar">

@@ -62,7 +62,8 @@ const incomplete = (extra: Record<string, AiLeafSchemaDraft>, required: string[]
   object({ ...extra, status: choice('qualification_required'), reason: choice('enterprise_identity_reader_unavailable'),
     clarifications }, [...required, 'status', 'reason', 'clarifications']),
   object({ ...extra, status: choice('unavailable'), reason: choice('category_unavailable', 'enterprise_payer_authority_unavailable', 'direct_corporate_booking_not_supported',
-    'current_product_rates_unavailable', 'category_configuration_unavailable', 'current_customer_addresses_unavailable'),
+    'current_product_rates_unavailable', 'category_configuration_unavailable', 'current_customer_addresses_unavailable',
+    'pricing_group_booking_requires_original_flow', 'duplicate_product_lines_require_original_form'),
     missingFields: fields, clarifications, selectionRevision: hash }, [...required, 'status', 'reason']),
   object({ ...extra, status: choice('ambiguous'), ambiguousFields: fields, missingFields: fields, selectionRevision: hash,
     clarifications, customerCandidates: list(object({ customerId: text(191), name: text(191), phoneMasked,
@@ -197,7 +198,8 @@ type Incomplete =
   | { status: 'missing_input'; missingFields: string[]; ambiguousFields?: string[]; selectionRevision?: string; clarifications?: Clarifications }
   | { status: 'qualification_required'; reason: 'enterprise_identity_reader_unavailable'; clarifications: Clarifications }
   | { status: 'unavailable'; reason: 'category_unavailable' | 'enterprise_payer_authority_unavailable' | 'direct_corporate_booking_not_supported' |
-      'current_product_rates_unavailable' | 'category_configuration_unavailable' | 'current_customer_addresses_unavailable';
+      'current_product_rates_unavailable' | 'category_configuration_unavailable' | 'current_customer_addresses_unavailable' |
+      'pricing_group_booking_requires_original_flow' | 'duplicate_product_lines_require_original_form';
       missingFields?: string[]; selectionRevision?: string; clarifications?: Clarifications }
   | { status: 'ambiguous'; ambiguousFields: string[]; missingFields: string[]; selectionRevision: string; clarifications: Clarifications;
       customerCandidates: Array<{ customerId: string; name: string; phoneMasked: string; membershipStatus: typeof CUSTOMER_MEMBERSHIP_STATUSES[number] }> };

@@ -8,42 +8,18 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
-      "ai": [
-        "dist/ai.d.ts"
-      ],
-      "ai/http": [
-        "dist/ai-http.d.ts"
-      ],
-      "external-webhooks": [
-        "dist/external-webhooks.d.ts"
-      ],
-      "connectors": [
-        "dist/connectors.d.ts"
-      ],
-      "federation": [
-        "dist/federation.d.ts"
-      ],
-      "service-identities": [
-        "dist/service-identities.d.ts"
-      ],
-      "collaboration": [
-        "dist/collaboration.d.ts"
-      ],
-      "collaboration/http": [
-        "dist/collaboration-http.d.ts"
-      ],
-      "platform-events": [
-        "dist/platform-events.d.ts"
-      ],
-      "events": [
-        "dist/events.d.ts"
-      ],
-      "automation": [
-        "dist/automation.d.ts"
-      ],
-      "automation/http": [
-        "dist/automation-http.d.ts"
-      ],
+      "ai": ["dist/ai.d.ts"],
+      "ai/http": ["dist/ai-http.d.ts"],
+      "external-webhooks": ["dist/external-webhooks.d.ts"],
+      "connectors": ["dist/connectors.d.ts"],
+      "federation": ["dist/federation.d.ts"],
+      "service-identities": ["dist/service-identities.d.ts"],
+      "collaboration": ["dist/collaboration.d.ts"],
+      "collaboration/http": ["dist/collaboration-http.d.ts"],
+      "platform-events": ["dist/platform-events.d.ts"],
+      "events": ["dist/events.d.ts"],
+      "automation": ["dist/automation.d.ts"],
+      "automation/http": ["dist/automation-http.d.ts"],
       "package": [
         "dist/package.d.ts"
       ],
@@ -55,6 +31,9 @@
       ],
       "deployment": [
         "dist/deployment.d.ts"
+      ],
+      "capability-activation": [
+        "dist/capability-activation.d.ts"
       ],
       "phased-installation": [
         "dist/phased-installation.d.ts"
@@ -97,61 +76,22 @@
       ],
       "business-components-http": [
         "dist/business-components-http.d.ts"
-      ],
-      "capability-activation": [
-        "dist/capability-activation.d.ts"
       ]
     }
   },
   "exports": {
-    "./ai": {
-      "types": "./dist/ai.d.ts",
-      "default": "./dist/ai.js"
-    },
-    "./ai/http": {
-      "types": "./dist/ai-http.d.ts",
-      "default": "./dist/ai-http.js"
-    },
-    "./external-webhooks": {
-      "types": "./dist/external-webhooks.d.ts",
-      "default": "./dist/external-webhooks.js"
-    },
-    "./connectors": {
-      "types": "./dist/connectors.d.ts",
-      "default": "./dist/connectors.js"
-    },
-    "./federation": {
-      "types": "./dist/federation.d.ts",
-      "default": "./dist/federation.js"
-    },
-    "./service-identities": {
-      "types": "./dist/service-identities.d.ts",
-      "default": "./dist/service-identities.js"
-    },
-    "./collaboration": {
-      "types": "./dist/collaboration.d.ts",
-      "default": "./dist/collaboration.js"
-    },
-    "./collaboration/http": {
-      "types": "./dist/collaboration-http.d.ts",
-      "default": "./dist/collaboration-http.js"
-    },
-    "./platform-events": {
-      "types": "./dist/platform-events.d.ts",
-      "default": "./dist/platform-events.js"
-    },
-    "./automation/http": {
-      "types": "./dist/automation-http.d.ts",
-      "default": "./dist/automation-http.js"
-    },
-    "./events": {
-      "types": "./dist/events.d.ts",
-      "default": "./dist/events.js"
-    },
-    "./automation": {
-      "types": "./dist/automation.d.ts",
-      "default": "./dist/automation.js"
-    },
+    "./ai": { "types": "./dist/ai.d.ts", "default": "./dist/ai.js" },
+    "./ai/http": { "types": "./dist/ai-http.d.ts", "default": "./dist/ai-http.js" },
+    "./external-webhooks": { "types": "./dist/external-webhooks.d.ts", "default": "./dist/external-webhooks.js" },
+    "./connectors": { "types": "./dist/connectors.d.ts", "default": "./dist/connectors.js" },
+    "./federation": { "types": "./dist/federation.d.ts", "default": "./dist/federation.js" },
+    "./service-identities": { "types": "./dist/service-identities.d.ts", "default": "./dist/service-identities.js" },
+    "./collaboration": { "types": "./dist/collaboration.d.ts", "default": "./dist/collaboration.js" },
+    "./collaboration/http": { "types": "./dist/collaboration-http.d.ts", "default": "./dist/collaboration-http.js" },
+    "./platform-events": { "types": "./dist/platform-events.d.ts", "default": "./dist/platform-events.js" },
+    "./automation/http": { "types": "./dist/automation-http.d.ts", "default": "./dist/automation-http.js" },
+    "./events": { "types": "./dist/events.d.ts", "default": "./dist/events.js" },
+    "./automation": { "types": "./dist/automation.d.ts", "default": "./dist/automation.js" },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -171,6 +111,10 @@
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "default": "./dist/deployment.js"
+    },
+    "./capability-activation": {
+      "types": "./dist/capability-activation.d.ts",
+      "default": "./dist/capability-activation.js"
     },
     "./phased-installation": {
       "types": "./dist/phased-installation.d.ts",
@@ -227,10 +171,6 @@
     "./business-components-http": {
       "types": "./dist/business-components-http.d.ts",
       "default": "./dist/business-components-http.js"
-    },
-    "./capability-activation": {
-      "types": "./dist/capability-activation.d.ts",
-      "default": "./dist/capability-activation.js"
     }
   },
   "scripts": {

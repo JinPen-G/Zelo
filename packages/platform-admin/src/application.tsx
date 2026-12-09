@@ -15,7 +15,7 @@ import { WorkbenchPage, WorkNavigationTracker } from "./features/workbench/Workb
 import { AgentWorkbench } from "./features/workbench/AgentWorkbench";
 import { validateCoreWorkSources } from "./core/work-sources";
 import { agentCapabilityKey, validateAgentCapabilities } from "./features/workbench/agent-capabilities";
-import { canReadAgentTaskSource, validateAgentTaskSources, visibleAgentTaskSources } from './features/workbench/agent-task-sources';
+import { agentTaskSourceIsInitiatorOnly, canReadAgentTaskSource, validateAgentTaskSources, visibleAgentTaskSources } from './features/workbench/agent-task-sources';
 import { AgentCapabilityDirectoryProvider, useAgentCapabilityDirectory } from "./features/workbench/useAgentCapabilities";
 import { AdminLoginPage, AdminPasswordPage, PasswordChangeGate } from "./session-pages";
 import { LoadingState, PageHeading, QueryState, WorkspaceRouteReady } from "./shell";
@@ -223,7 +223,7 @@ function AgentWorkspace() {
     const missingSelection = capabilityId && !capability
       || conversationId && (!agentWorkspaceChat || !capability || !capability.configuration || !capability.conversationScene);
     const noTaskEntry = taskList && !hasTaskEntry && (!agentTaskSources?.length || !cores.isPending && !cores.error);
-    const noCapabilityEntry = !taskList && !directory.data.length && (view === "new" || !hasTaskEntry);
+    const noCapabilityEntry = !taskList && !directory.data.length && view !== "new" && !hasTaskEntry;
     if (missingSelection || noTaskEntry || noCapabilityEntry) {
       const message = noTaskEntry ? agentTaskSources?.length
         ? (en ? "No task source is available to this account" : "当前账号没有可用的 Agent 任务来源")
@@ -415,7 +415,7 @@ function SharedAgentLanding({ fallback }: { fallback: string }) {
       if (!canRead() || !subjectId) return false;
       // The source reauthorizes the original history scope. Core business
       // readiness and the capability directory do not authorize this read.
-      const request = { initiatorId: subjectId, limit: 1 };
+      const request = { limit: 1, ...(agentTaskSourceIsInitiatorOnly(source) ? { initiatorId: subjectId } : {}) };
       const result = await source.list(request, active, canRead);
       return canRead() && isAiTaskMetadataPage(result, request);
     },
@@ -649,3 +649,4 @@ export type { AgentCapabilityPreset } from "./features/workbench/agent-capabilit
 export type { PlatformAgentTaskSource } from './features/workbench/agent-task-sources';
 export { agentCapabilityKey, agentCapabilityPath } from './features/workbench/agent-capabilities';
 export { AgentWorkspaceContentPortal, AgentWorkspaceNavigationPortal, useAgentWorkspaceControls } from './features/workbench/AgentResultWorkspace';
+export { AgentConversationIntro, AgentConversationSearch } from './features/workbench/AgentConversationIntro';

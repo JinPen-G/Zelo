@@ -7,7 +7,11 @@ import { ConfigService } from "@nestjs/config";
 import { ModuleRef } from "@nestjs/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { FreshRentalAiSelection } from "./ai-fresh-selection";
+import { ActivatedRentalAiSelection } from "./ai-activation-selection";
+import { rentalDeploymentPackageRoot } from "./deployment-package";
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { CoreDeploymentLockSchema, checkCoreCombination, checkPlatformDataCapabilities,
@@ -117,6 +121,24 @@ export interface RentalAiBindingInput {
  * the original factories; callers cannot replace them with executable objects. */
 export type RentalStandardConversations = readonly RentalStandardConversationPresetSelection[];
 
+/** 校验宿主选择与原 Runtime 发布，同一份模板供发现、准入与任务生产使用。 */
+export function prepareRentalStandardConversations(lock: CoreDeploymentLock, presets: RentalStandardConversations,
+  configuration: Pick<ConfigService, "get">) {
+  const rental = lock.cores.find(item => item.manifest.id === "rental")?.manifest;
+  const ai = lock.dataCapabilities?.find(item => item.id === "ai-native");
+  if (!rental || !(ai?.version === "0.2.22" && ai.data.version === "0.2.2"
+    || ai?.version === "0.2.24" && ai.data.version === "0.2.3"))
+    throw new Error("标准能力对话须选择完整公共会话绑定数据");
+  const entry = rental.entries.ai;
+  if (!entry || relative(resolve(realpathSync(rentalDeploymentPackageRoot()), entry),
+    realpathSync(require.resolve("@rental-os/rental-core/ai"))) !== "")
+    throw new Error("标准能力对话的实际 Rental AI 出口与固定清单不同");
+  const standard = selectRentalStandardConversations({ presets, publication: readRuntimePublication(configuration) });
+  const aiContribution = createRentalStandardAiContribution({ manifest: rental, tools: standard.tools, presets: standard.presets });
+  assertRentalCoreConversationPolicies(aiContribution, standard.models);
+  return { standard, aiContribution };
+}
+
 export interface RentalAiAuthenticatedRequest {
   method: string;
   url: string;
@@ -177,19 +199,21 @@ export function requireRentalAiSelection(value: CoreDeploymentLock): CoreDeploym
  * 延迟源在绑定前拒绝，不能让循环依赖变成空成功或临时另建业务实例。 */
 export function createRentalAiParticipants(input: {
   database: RentalAiDatabase; configuration: ConfigService; lock: CoreDeploymentLock; fresh?: FreshRentalAiSelection;
+  activated?: ActivatedRentalAiSelection;
   standardConversations?: RentalStandardConversations;
 }) {
-  const lock = input.fresh instanceof FreshRentalAiSelection ? input.fresh.select(input.lock) : requireRentalAiSelection(input.lock);
+  const activated = input.activated instanceof ActivatedRentalAiSelection ? input.activated : undefined;
+  if (input.activated !== undefined && !activated || activated && input.fresh)
+    throw new Error("公共 AI 运行选择缺失或冲突");
+  const selection = activated ?? (input.fresh instanceof FreshRentalAiSelection ? input.fresh : undefined);
+  const lock = selection ? selection.select(input.lock) : requireRentalAiSelection(input.lock);
   const { database, configuration } = input;
-  if (input.standardConversations !== undefined && (!(input.fresh instanceof FreshRentalAiSelection)
-    || lock.dataCapabilities?.find(item => item.id === 'ai-native')?.data.version !== '0.2.2'))
-    throw new Error('标准能力对话须选择完整公共会话绑定数据，不能启用旧混合数据');
-  const standard = input.standardConversations === undefined ? undefined : selectRentalStandardConversations({
-    presets: input.standardConversations, publication: readRuntimePublication(configuration) });
+  if (input.standardConversations !== undefined && !selection)
+    throw new Error("标准能力对话不能使用旧混合数据");
+  const prepared = input.standardConversations === undefined ? undefined
+    : prepareRentalStandardConversations(lock, input.standardConversations, configuration);
+  const standard = prepared?.standard, aiContribution = prepared?.aiContribution;
   const standardModels = standard?.models;
-  const aiContribution = standard ? createRentalStandardAiContribution({ manifest: lock.cores.find(item => item.manifest.id === 'rental')!.manifest,
-    tools: standard.tools, presets: standard.presets }) : undefined;
-  if (aiContribution) assertRentalCoreConversationPolicies(aiContribution, standardModels!);
   if (typeof database?.$transaction !== "function" || typeof database.aiBusinessFailureOutbox?.create !== "function"
     || typeof database.aiDataErasure?.findUnique !== "function" || typeof configuration?.get !== "function") {
     throw new Error("AI 组合缺少所选数据库或原配置读取器");

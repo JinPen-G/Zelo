@@ -5,13 +5,14 @@ import { useLocale } from "../../app/locale";
 import { Tabs } from "../../components/ui";
 import { FileTextOutlined, SafetyCertificateOutlined, CalendarOutlined, HistoryOutlined } from "../../components/ui/icons";
 import type { AgentDemoController } from "./AgentDemo";
-import type { PlatformAgentDraftHandoff } from "../../application-context";
+import type { PlatformAgentDraftContext, PlatformAgentDraftHandoff } from "../../application-context";
 
 export interface AgentWorkspaceControlValue {
   open: boolean;
   toggle: () => void;
   draft: string;
   setDraft: (value: string) => void;
+  contextDraft?: PlatformAgentDraftContext;
   /** Scope one draft handoff to the composer that requested the original receipt. */
   beginDraftHandoff?(): PlatformAgentDraftHandoff | undefined;
   demoStage: number;

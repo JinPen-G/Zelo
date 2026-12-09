@@ -14,7 +14,9 @@ import { AI_PROPOSAL_DRAFT_VERSION, validateAiQuoteSelectionHttpValue, type AiQu
   type AiQuoteRequestReissueSelectionOperationDraft, type AiSelectedQuoteTaskRequestDraft, type AiSelectedQuoteTaskRunDraft,
   type AiTaskInputFieldDraft, type AiWorkbenchFieldMaterialDraft } from '@rental-os/shared';
 import { commandHash } from './budget-settings-session';
+import { conversationPresentationInterrupted, conversationReadFailure } from './conversation-read-errors';
 import { inspectWorkbenchQuoteParameterCandidate, type WorkbenchQuoteParameterReview } from './workbench-input-review-session';
+import { applyQuoteConditionDraft, editQuoteConditionDraft, type QuoteConditionDraft, type QuoteItemListEdit } from './quote-condition-draft';
 
 type Ports = {
   list(input: { sceneCode: string; status: 'waiting_confirmation'; limit: number; cursor?: string }, signal: AbortSignal): Promise<AiTaskMetadataPageDraft>;
@@ -134,7 +136,7 @@ export class QuoteReprepareSession {
   clearPreparation() { this.prepared = null; this.publish({ ready: false, preparation: null, response: null }); }
   private publish(patch: Partial<QuoteReprepareState>) { this.state = Object.freeze({ ...this.state, ...patch }); this.listeners.forEach(fn => fn()); }
   private check(signal?: AbortSignal, original?: AiApprovalApplicationReferenceDraft) {
-    if (!this.active || !this.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED');
+    if (!this.active || !this.current() || signal?.aborted) throw conversationPresentationInterrupted();
     if (original && !same(this.original(), original)) throw Error('AI_REVISION_CONFLICT');
   }
   private journal(): AiHumanQuoteOrderReprepareRequestDraft {
@@ -182,7 +184,10 @@ export class QuoteReprepareSession {
     this.check(); if (this.flight) throw Error('AI_BUSY');
     const controller = new AbortController(); this.flight = controller; this.publish({ busy: true, feedback: 'idle' });
     try { await work(controller.signal); this.check(controller.signal); }
-    catch (error) { if (this.active) { this.prepared = null; this.publish({ ready: false, preparation: null, response: null, feedback: 'unknown' }); } throw error; }
+    catch (error) {
+      if (this.active) { this.prepared = null; this.publish({ ready: false, preparation: null, response: null, feedback: 'unknown' }); }
+      throw conversationReadFailure(error, controller.signal);
+    }
     finally { if (this.flight === controller) this.flight = null; if (this.active) this.publish({ busy: false }); }
   }
   list = (cursor?: string) => this.run(async signal => {
@@ -245,6 +250,10 @@ type ReissuePorts = {
 };
 type RequestPhase = 'request' | 'quote' | 'selection' | 'start';
 type RequestMarker = { version: 1; reference: AiQuoteRequestReissueReferenceDraft; phase: RequestPhase };
+type QuoteDraftScope = { signal: AbortSignal; owner: string };
+type OriginalConditions = { original: AiApprovalApplicationReferenceDraft; sourceHash: string; edits: QuoteConditionDraft | null };
+const hiddenQuoteDrafts = new WeakMap<AbortSignal, { owner: string; conditions: OriginalConditions }>();
+const clearHiddenQuoteDraft = (event: Event) => { if (event.target instanceof AbortSignal) hiddenQuoteDrafts.delete(event.target); };
 export type QuoteRequestReissueState = Readonly<{ busy: boolean; invalid: boolean; phase: RequestPhase | null; unknown: boolean;
   parameterFeedback: 'adopted' | 'conflict' | null;
   candidate: AiSceneQuoteCandidate | null; preparation: AiQuoteRequestReissuePreparationDraft | null;
@@ -258,10 +267,12 @@ export type QuoteRequestReissueState = Readonly<{ busy: boolean; invalid: boolea
 export class QuoteRequestReissueSession {
   private active = false; private flight: AbortController | null = null;
   private readonly listeners = new Set<() => void>(); private state: QuoteRequestReissueState;
+  private conditions: OriginalConditions | null = null;
   constructor(private readonly selection: AiQuoteSelectionProofDraft, private readonly ports: ReissuePorts,
     private readonly current: () => boolean, private readonly original: () => AiApprovalApplicationReferenceDraft | null,
     private readonly scope: { tenantId: string; workspaceId: string },
-    private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, private readonly key: string) {
+    private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, private readonly key: string,
+    private readonly draftScope?: QuoteDraftScope) {
     let phase: RequestPhase | null = null, invalid = false;
     try { phase = this.marker()?.phase ?? null; } catch { invalid = true; }
     this.state = Object.freeze({ busy: false, invalid, phase, unknown: !!phase, parameterFeedback: null, candidate: null, preparation: null,
@@ -274,7 +285,7 @@ export class QuoteRequestReissueSession {
     this.state = Object.freeze({ ...this.state, ...patch }); this.listeners.forEach(listener => listener());
   }
   private check(signal?: AbortSignal, original?: AiApprovalApplicationReferenceDraft) {
-    if (!this.active || !this.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED');
+    if (!this.active || !this.current() || signal?.aborted) throw conversationPresentationInterrupted();
     if (original && !same(original, this.original())) throw Error('AI_REVISION_CONFLICT');
   }
   private checkScope(scope: { tenantId: string; workspaceId: string }) {
@@ -297,23 +308,65 @@ export class QuoteRequestReissueSession {
     this.storage.setItem(this.key, raw); if (this.storage.getItem(this.key) !== raw) throw Error('AI_RESULT_UNKNOWN');
     this.publish({ phase: value.phase, unknown: true });
   }
-  activate() { this.active = true; }
+  activate() {
+    this.active = true;
+    const scope = this.draftScope, parked = scope && hiddenQuoteDrafts.get(scope.signal);
+    if (scope && parked && parked.owner !== scope.owner && this.current()) hiddenQuoteDrafts.delete(scope.signal);
+  }
   retract(preserveDraft = false) {
     this.flight?.abort(); this.flight = null;
+    if (!preserveDraft) this.conditions = null;
     this.state = Object.freeze({ ...this.state, busy: false, unknown: !!this.state.phase,
       candidate: preserveDraft && !this.state.phase ? this.state.candidate : null, preparation: null, parameterFeedback: null,
       operation: null, quoteReview: null, quote: null, selectionPreparation: null, selection: null });
-    if (this.active && this.current()) this.listeners.forEach(listener => listener());
+    if (this.active) this.listeners.forEach(listener => listener());
   }
   dispose() { this.active = false; this.retract(); }
+  parkDraft() {
+    const scope = this.draftScope, conditions = this.conditions;
+    if (!this.active || !scope || scope.signal.aborted || !conditions?.edits || !this.state.candidate || this.state.phase
+      || !same(conditions.original, this.original())) return;
+    try { if (this.marker()) return; } catch { return; }
+    hiddenQuoteDrafts.set(scope.signal, { owner: scope.owner, conditions: structuredClone(conditions) });
+    scope.signal.addEventListener('abort', clearHiddenQuoteDraft, { once: true });
+  }
+  forgetHiddenDraft() {
+    const scope = this.draftScope;
+    if (scope && hiddenQuoteDrafts.get(scope.signal)?.owner === scope.owner) hiddenQuoteDrafts.delete(scope.signal);
+  }
+  reviewOriginal(original: AiApprovalApplicationReferenceDraft) {
+    const scope = this.draftScope, parked = scope && hiddenQuoteDrafts.get(scope.signal);
+    if (scope && parked?.owner === scope.owner && !same(parked.conditions.original, original)) hiddenQuoteDrafts.delete(scope.signal);
+  }
+  private readDraft(source: AiQuoteRequestReissuePreparationDraft): QuoteConditionDraft | null {
+    const scope = this.draftScope, parked = scope && !scope.signal.aborted ? hiddenQuoteDrafts.get(scope.signal) : undefined;
+    const conditions = this.conditions ?? (parked && parked.owner === scope?.owner ? parked.conditions : null);
+    return conditions?.sourceHash === source.sourceHash && same(conditions.original, source.original) ? conditions.edits : null;
+  }
+  private rememberConditions(source: AiQuoteRequestReissuePreparationDraft, edits: QuoteConditionDraft | null) {
+    if (this.marker()) throw Error('AI_RESULT_UNKNOWN');
+    this.conditions = { original: structuredClone(source.original), sourceHash: source.sourceHash, edits };
+    if (this.draftScope) hiddenQuoteDrafts.delete(this.draftScope.signal);
+  }
   clearConditionPreview() { this.publish({ preparation: null, parameterFeedback: null }); }
   private async run(work: (signal: AbortSignal) => Promise<void>) {
     this.check(); if (this.flight || this.state.invalid) throw Error('AI_OPERATION_BUSY');
     const controller = new AbortController(); this.flight = controller; this.publish({ busy: true });
     try { await work(controller.signal); this.check(controller.signal); }
-    catch (error) { if (this.flight === controller && !controller.signal.aborted) this.publish({ unknown: !!this.state.phase,
-      preparation: null, quoteReview: null, selectionPreparation: null }); throw error; }
-    finally { if (this.flight === controller) { this.flight = null; this.publish({ busy: false }); } }
+    catch (error) {
+      if (this.flight === controller && !controller.signal.aborted) this.publish({ unknown: !!this.state.phase,
+        preparation: null, quoteReview: null, selectionPreparation: null });
+      throw conversationReadFailure(error, controller.signal);
+    }
+    finally { if (this.flight === controller) {
+      this.flight = null;
+      // A collapsed pane cannot publish material or dispatch more work, but
+      // the completed original request must release this session's busy flag.
+      if (this.active) {
+        this.state = Object.freeze({ ...this.state, busy: false });
+        this.listeners.forEach(listener => listener());
+      }
+    } }
   }
   private input(candidate?: AiSceneQuoteCandidate): AiQuoteRequestReissuePreparationInputDraft {
     const original = this.original(); if (!original || this.state.phase || this.state.unknown || this.marker()) throw Error('AI_RESOURCE_UNAVAILABLE');
@@ -329,7 +382,10 @@ export class QuoteRequestReissueSession {
   }
   prepareConditions = () => this.run(async signal => {
     const value = await this.readConditions(this.input(), signal);
-    this.publish({ candidate: structuredClone(value.candidate), preparation: value, parameterFeedback: null });
+    const edits = this.readDraft(value);
+    const candidate = edits ? applyQuoteConditionDraft(value.candidate, edits) : structuredClone(value.candidate);
+    this.rememberConditions(value, edits);
+    this.publish({ candidate, preparation: edits ? null : value, parameterFeedback: null });
   });
   adoptParameters = (review: WorkbenchQuoteParameterReview, currentReview: () => WorkbenchQuoteParameterReview | null) => this.run(async signal => {
     const checked = inspectWorkbenchQuoteParameterCandidate(review.candidate, review.fieldMaterial), current = this.state.candidate;
@@ -344,12 +400,17 @@ export class QuoteRequestReissueSession {
     const source = await this.readConditions(this.input(), signal); valid();
     const material = await this.ports.revalidateParameters(checked, signal); valid();
     if (!same(material, checked.fieldMaterial)) throw Error('AI_REVISION_CONFLICT');
-    const merged = await mergeWorkbenchQuoteParameters(checked, source.candidate, current); valid();
+    const edits = this.readDraft(source);
+    const sameSource = this.conditions?.sourceHash === source.sourceHash && same(this.conditions.original, source.original);
+    const restored = (sameSource ? current : null) ?? (edits ? applyQuoteConditionDraft(source.candidate, edits) : null);
+    const merged = await mergeWorkbenchQuoteParameters(checked, source.candidate, restored); valid();
+    this.rememberConditions(source, edits);
     this.publish({ candidate: merged.candidate, preparation: null,
       parameterFeedback: merged.conflicts.length ? 'conflict' : 'adopted' });
   });
-  editConditions(value: AiSceneQuoteCandidate) {
+  editConditions(value: AiSceneQuoteCandidate, listEdit?: QuoteItemListEdit) {
     this.check(); if (this.marker() || this.state.busy) throw Error('AI_OPERATION_BUSY');
+    if (this.conditions && this.state.candidate) this.conditions.edits = editQuoteConditionDraft(this.conditions.edits, this.state.candidate, value, listEdit);
     this.publish({ candidate: structuredClone(value), preparation: null, parameterFeedback: null });
   }
   inspectConditions = () => this.run(async signal => {
@@ -370,7 +431,8 @@ export class QuoteRequestReissueSession {
     if (value.preparation.status !== 'ready' || await this.preparedSignature(before) !== await this.preparedSignature(value)) throw Error('AI_REVISION_CONFLICT');
     const reference: AiQuoteRequestReissueReferenceDraft = { selection: this.selection, original: value.original,
       intent: value.intent, operationKey: crypto.randomUUID() }, marker: RequestMarker = { version: 1, reference, phase: 'request' };
-    this.check(signal, value.original); this.retain(marker, null); this.publish({ candidate: null, preparation: null });
+    this.check(signal, value.original); this.retain(marker, null);
+    this.conditions = null; this.forgetHiddenDraft(); this.publish({ candidate: null, preparation: null });
     this.check(signal, value.original);
     const response = await this.ports.reissueRequest({ ...reference, candidate: value.candidate, sourceHash: value.sourceHash,
       decision: 'create_linked_quote_request' }, signal); this.check(signal); this.observeRequest(response, marker);

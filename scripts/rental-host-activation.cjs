@@ -7,8 +7,10 @@ const { createRequire } = require('node:module');
 const { isDeepStrictEqual } = require('node:util');
 const pack = require('./package-rental-host.cjs');
 const { platformBaselineDirectory, readPinnedPlatformArchive, readActivationObservation,
-  requireOriginalHistoryContinuity, loadCandidateActivationContract } = require('./rental-platform-baseline.cjs');
-const { selectActivationHost, selectActivationWorkspaces, activationWebPackages, selectActivationWebLinks } = require('./rental-host-lock.cjs');
+  requireOriginalHistoryContinuity, loadCandidateActivationContract, readOrdinaryCandidateReceipt, readVerifiedOrdinaryCandidate,
+  platformBaselineFormat, rentalBaselineFormat } = require('./rental-platform-baseline.cjs');
+const { selectActivationHost, selectActivationWorkspaces, activationWebPackages, selectActivationWebLinks,
+  requireActivationDependencyLock, collaborationAdapters } = require('./rental-host-lock.cjs');
 const { compileRentalPlatformSource, publicDirectories } = require('./rental-platform-build.cjs');
 const { selectedCompilerOptions, samePrismaSchema } = require('./build-selected-prisma.cjs');
 
@@ -27,6 +29,7 @@ const buildFile = 'rental-host.build-provenance.json';
 const runtimeSource = 'apps/rental-api/prisma/ai-extension/runtime-source.json';
 const storage = 'CORE_PACKAGE_STORAGE_ROOT';
 const storageDirectory = 'core-package-storage';
+const archiveDirectory = `${storageDirectory}/archives`;
 const publicDataDirectory = 'public-ai-data';
 const clientDirectories = ['apps/platform-api/generated/client', 'apps/rental-api/generated/client'];
 const webPlatformPaths = ['packages/platform-admin/src/', 'packages/platform-admin/config/', 'packages/platform-admin/public/',
@@ -74,6 +77,44 @@ function requireWebEvidence(evidence, profile, api) {
   if (missing) throw Error('候选缺少固定 Web 入口或构建依赖：' + missing);
 }
 
+/** 只解析已固定的配置字节。不能让 Vite 沿 extends/references 读到活动源码或残留依赖。 */
+function requireWebConfigDependencies(files, profile) {
+  const ts = require('typescript'), visited = new Set(), visiting = new Set();
+  const resolveConfig = (from, value, reference) => {
+    if (typeof value !== 'string' || !value || value.includes('\\') || value.includes(':')
+      || path.posix.isAbsolute(value) || !reference && !/^\.\.?\//u.test(value))
+      throw Error('固定 Web 配置仅支持候选内的相对配置依赖：' + from);
+    const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), value));
+    const candidates = reference ? [target.endsWith('.json') ? target : target + '/tsconfig.json']
+      : target.endsWith('.json') ? [target] : [target, target + '.json'];
+    const selected = candidates.find(file => file.endsWith('.json') && webFileAllowed(file, profile) && files.has(file));
+    if (!selected) throw Error('固定 Web 配置依赖缺失或越界：' + from + ' -> ' + value);
+    return selected;
+  };
+  const visit = file => {
+    if (visiting.has(file)) throw Error('固定 Web 配置依赖成环：' + file);
+    if (visited.has(file)) return;
+    if (visiting.size >= 64) throw Error('固定 Web 配置依赖层级超过核定范围：' + file);
+    const parsed = ts.parseConfigFileTextToJson(file, get(files, file).toString('utf8'));
+    if (parsed.error) throw Error('固定 Web 配置无效：' + file + '：' + ts.flattenDiagnosticMessageText(parsed.error.messageText, '\n'));
+    const config = parsed.config;
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('固定 Web 配置须为对象：' + file);
+    visiting.add(file);
+    if (config.extends !== undefined) {
+      const parents = Array.isArray(config.extends) ? config.extends : [config.extends];
+      for (const parent of parents) visit(resolveConfig(file, parent, false));
+    }
+    if (config.references !== undefined) {
+      if (!Array.isArray(config.references)) throw Error('固定 Web 配置 references 无效：' + file);
+      for (const reference of config.references) visit(resolveConfig(file, reference?.path, true));
+    }
+    visiting.delete(file);
+    visited.add(file);
+  };
+  // 一并核协作模式的显式配置，不能只验证默认 tsconfig 后漏掉实际构建入口。
+  for (const file of files.keys()) if (/(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/u.test(file)) visit(file);
+}
+
 function captureWebBuild(profile, source, platformFiles, api) {
   const { readBuildSnapshot } = require('./rental-build-snapshot.cjs');
   const snapshot = readBuildSnapshot(source.commit, root, [profile.web, ...activationWebPackages.filter(directory => directory !== publicWeb),
@@ -86,19 +127,21 @@ function captureWebBuild(profile, source, platformFiles, api) {
   for (const file of webPlatformTsconfigs(profile)) files.set(file, get(platformFiles, file));
   const evidence = { app: profile.web, mode: profile.webMode, files: describe(files) };
   requireWebEvidence(evidence, profile, api);
+  requireWebConfigDependencies(files, profile);
   if ([...files.values()].some(bytes => bytes.length > api.CORE_ARCHIVE_LIMITS.fileBytes)
     || [...files.values()].reduce((sum, bytes) => sum + bytes.length, 0) > api.CORE_ARCHIVE_LIMITS.totalBytes)
     throw Error('候选 Web 运行材料超过原包读取上限');
   return { files, evidence };
 }
 
-function verifyWebBuild(directory, evidence, profile, lock) {
+function verifyWebBuild(directory, evidence, profile, lock, cores) {
   const { CorePackagePathSchema } = require('@rental-os/core-contracts');
   const { CORE_ARCHIVE_LIMITS } = require('@rental-os/core-contracts/archive');
   const { readPackageArtifacts } = require('@rental-os/core-contracts/package');
   requireWebEvidence(evidence, profile, { CorePackagePathSchema, CORE_ARCHIVE_LIMITS });
   const { files } = readPackageArtifacts(directory, evidence.files, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
-  const links = selectActivationWebLinks(lock, dir => JSON.parse(get(files, `${dir}/package.json`)), profile);
+  requireWebConfigDependencies(files, profile);
+  const links = selectActivationWebLinks(lock, dir => JSON.parse(get(files, `${dir}/package.json`)), profile, cores);
   for (const [link, workspace] of links) {
     const entry = path.join(directory, link);
     if (!fs.lstatSync(entry).isSymbolicLink() || path.relative(path.join(directory, workspace), fs.realpathSync(entry)) !== '')
@@ -131,30 +174,102 @@ function selectActivationInputs({ previousLock, previousCoreArchives }) {
     throw Error('当前 Node 版本与原底座锁不同');
   const installedDirectory = priorBaselineDirectory(previousLock);
   if (installedDirectory && previousCoreArchives?.length) throw Error('已采用普通候选须使用其自带原 Core 包');
-  return { previous, previousBytes, profile, installedDirectory };
+  const installedReceipt = installedDirectory ? readOrdinaryCandidateReceipt(installedDirectory, hash(previousBytes)) : undefined;
+  return { previous, previousBytes, profile, installedDirectory, installedReceipt };
+}
+
+function coreBaselineArchiveEntry(pin) {
+  const reference = `${pin.manifest.id}-${pin.sha256}`;
+  return { reference, file: `${reference}.tgz`, artifact: { kind: 'core', pin } };
+}
+
+/** 前进 Rental 候选保留原打包器的 TGZ，摘要和登记均须与已选 pin 配对。 */
+function readRentalBaselineArchive(pin, read, indexSchema, required = true) {
+  const expected = coreBaselineArchiveEntry(pin);
+  const index = indexSchema.parse(JSON.parse(read(`${archiveDirectory}/index.json`)));
+  if (!required && !index.artifacts.some(item => item.reference === expected.reference
+    || item.artifact.kind === 'core' && item.artifact.pin.manifest.id === pin.manifest.id)) return;
+  if (!isDeepStrictEqual(index.artifacts.find(item => item.reference === expected.reference), expected))
+    throw Error('Rental 前进候选缺少与当前 pin 一致的原归档登记');
+  const bytes = read(`${archiveDirectory}/${expected.file}`);
+  if (hash(bytes) !== pin.sha256) throw Error('Rental 前进候选的原归档摘要与当前 pin 不同');
+  return bytes;
+}
+
+/** 只传递已有的原 TGZ。旧候选未登记的 Core 仍核完整展开包，不从同版本源码补造归档。 */
+function readCoreBaselineArchives(corePackages, read, { CorePackageArchiveIndexSchema, readCoreArchive }, requireRental = false) {
+  const index = CorePackageArchiveIndexSchema.parse(JSON.parse(read(`${archiveDirectory}/index.json`))), archives = new Map();
+  for (const item of index.artifacts) {
+    if (item.artifact.kind !== 'core') continue;
+    const coreId = item.artifact.pin.manifest.id, core = corePackages.find(({ pin }) => pin.manifest.id === coreId);
+    if (!core || archives.has(coreId) || !isDeepStrictEqual(item, coreBaselineArchiveEntry(core.pin)))
+      throw Error('候选 Core 原归档登记与当前完整选择不同：' + coreId);
+    const bytes = read(`${archiveDirectory}/${item.file}`), original = readCoreArchive(bytes, core.pin.sha256);
+    if (original.files.size !== core.files.size || [...original.files].some(([file, content]) =>
+      !core.files.has(file) || !Buffer.from(content).equals(Buffer.from(core.files.get(file)))))
+      throw Error('Core 原归档与同次固定工作区不一致：' + coreId);
+    archives.set(coreId, Buffer.from(bytes));
+  }
+  if (requireRental && !archives.has('rental')) throw Error('Rental 前进候选缺少原打包器归档');
+  return archives;
+}
+
+/** 只投影已核的原归档位置；旧候选没有 TGZ 时明确留空，不把完整展开包冒认为原压缩文件。 */
+function describeCoreArchives(directory, cores, archives) {
+  return cores.map(pin => {
+    const entry = archives.has(pin.manifest.id) ? coreBaselineArchiveEntry(pin) : undefined;
+    return { coreId: pin.manifest.id, version: pin.manifest.version, sha256: pin.sha256,
+      reference: entry?.reference ?? null, file: entry ? path.join(directory, archiveDirectory, entry.file) : null };
+  });
 }
 
 /** Schema 准备与候选构建核同一批原归档；读取原账和检查已采用宿主仍属于完整准备。 */
-async function readActivationArchives({ previousLock, platformArchive, previousCoreArchives }, { previous, installedDirectory }) {
+async function readActivationArchives({ previousLock, platformArchive, previousCoreArchives },
+  { previous, previousBytes, installedDirectory, installedReceipt }) {
   if (installedDirectory) platformArchive ??= path.join(installedDirectory, storageDirectory, 'archives', `platform-${previous.platform.sha256}.tgz`);
   const { archive, platformFiles } = await readPinnedPlatformArchive(previous, previousLock, platformArchive);
   const corePackages = pack.readFixedCorePackages(installedDirectory ?? root, previous, { previousCoreArchives });
+  if (installedDirectory) {
+    const previousLockSha256 = hash(previousBytes);
+    const read = file => installedReceipt.requirePinned(file, pack.readOrdinary(path.join(installedDirectory, file)));
+    const preparation = JSON.parse(read(provenanceFile));
+    if (![platformBaselineFormat, rentalBaselineFormat].includes(preparation.format) || preparation.status !== 'prepared'
+      || preparation.deployment !== 'pending' || preparation.candidateLockSha256 !== previousLockSha256
+      || !isDeepStrictEqual(preparation.platform, previous.platform) || !isDeepStrictEqual(preparation.migrations, []))
+      throw Error('原普通候选缺少与实际原锁配对的准备记录');
+    {
+      const fromCandidate = createRequire(path.join(installedDirectory, 'apps/rental-api/package.json'));
+      const { CorePackageArchiveIndexSchema } = fromCandidate('@rental-os/platform-core-host/core-package-preflight');
+      const { readCoreArchive } = fromCandidate('@rental-os/core-contracts/archive');
+      const originals = readCoreBaselineArchives(corePackages, read, { CorePackageArchiveIndexSchema, readCoreArchive },
+        preparation.format === rentalBaselineFormat);
+      for (const core of corePackages) if (originals.has(core.pin.manifest.id)) core.archiveBytes = originals.get(core.pin.manifest.id);
+    }
+    installedReceipt.requireUnchanged();
+  }
   return { archive, platformFiles, corePackages };
 }
 
 async function readPreparationInputs(options) {
   const inputs = selectActivationInputs(options);
   const { previous, previousBytes, installedDirectory } = inputs;
-  const observation = readActivationObservation(options.baseline, hash(previousBytes), Boolean(installedDirectory));
-  if (installedDirectory) {
-    const { launchEnvironment, verifyMaterials } = require('./dev-workspace-ai.cjs');
-    const environment = launchEnvironment({}, false, installedDirectory, false);
-    const installed = await verifyMaterials(environment, false, installedDirectory, { publicAi: false });
-    if (installed.lockSha256 !== hash(previousBytes)) throw Error('原普通基线的实际锁已变化');
-    requireOriginalHistoryContinuity(previous, observation.observed.originalMigrations, installed,
+  const previousLockSha256 = hash(previousBytes);
+  const observation = readActivationObservation(options.baseline, previousLockSha256, Boolean(installedDirectory));
+  const installedReceipt = inputs.installedReceipt ? await readVerifiedOrdinaryCandidate(installedDirectory, previousLockSha256,
+    inputs.installedReceipt.contextDigest, true) : undefined;
+  if (installedReceipt) {
+    requireOriginalHistoryContinuity(previous, observation.observed.originalMigrations, installedReceipt.verified,
       loadCandidateActivationContract(installedDirectory).requireCoreActivationHistory);
   }
-  return { ...inputs, ...await readActivationArchives(options, inputs), ...observation };
+  const selected = { ...inputs, installedReceipt };
+  return { ...selected, ...await readActivationArchives(options, selected), ...observation };
+}
+
+function requireActivationPredecessorDependencies({ installedDirectory, installedReceipt }, npmLock) {
+  if (!installedReceipt) return;
+  // 两个宿主可用各自的工作区包，但成对切换必须共用原外部依赖安装。
+  const previousNpmLock = installedReceipt.requirePinned('package-lock.json', pack.readOrdinary(path.join(installedDirectory, 'package-lock.json')));
+  requireActivationDependencyLock(npmLock, JSON.parse(previousNpmLock));
 }
 
 /** 只解析 Prisma 5.22 的生成入口，核实际使用的 schema 并找出随包 native 引擎。 */
@@ -278,17 +393,50 @@ function fixedHostSources(sourceIdentity, paths, extra = [], readSource = requir
   return { sourceFiles, npmLockBytes, npmLock };
 }
 
-function seedOptionalCoreDeclarations(seed, npmLock, profile, cores) {
-  if (profile.id !== 'rental-collaboration' || cores.some(({ manifest }) => manifest.id === 'multimodal')) return;
-  // 原协作源码只在编译时需要未启用参加者的声明。
-  const optional = 'packages/multimodal-core', directory = path.join(root, optional);
-  const { readCorePackageFiles } = require('@rental-os/core-contracts/package');
-  const { CORE_ARCHIVE_LIMITS } = require('@rental-os/core-contracts/archive');
-  const metadata = pack.readOrdinary(path.join(directory, 'package.json'));
-  if (!npmLock.packages?.[optional] || JSON.parse(metadata).version !== npmLock.packages[optional].version)
-    throw Error('缺少同一根锁的可选多式联运编译声明');
-  for (const [file, bytes] of readCorePackageFiles(directory, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes))
-    if (file.endsWith('.d.ts') || file === 'package.json') seed.set(absolute(`${optional}/${file}`), bytes);
+/** 在编译或隔离 Client 准备之前核正式出口。仅消费所选固定材料，不借活动包补声明。 */
+function requireFixedHostExports(readMetadata, publicAi) {
+  const entries = [
+    ['packages/core-contracts', '@rental-os/core-contracts', 'capability-activation', 'dist/capability-activation.js'],
+    ['packages/core-host', '@rental-os/core-host', 'mysql-capability-activation', 'dist/mysql-capability-activation.js'],
+    ['apps/rental-api', '@rental-os/rental-api', 'activation-baseline', 'dist/activation-baseline.js'],
+    ...(publicAi ? [
+      ['apps/rental-api', '@rental-os/rental-api', 'ai-activation-bootstrap', 'dist-ai/ai-activation-main.js'],
+      ['apps/rental-api', '@rental-os/rental-api', 'ai-activation-deployment', 'dist-ai/ai-activation-deployment.js']
+    ] : [])
+  ];
+  for (const [directory, name, subpath, expected] of entries) {
+    const metadata = readMetadata(directory), specifier = `${name}/${subpath}`;
+    try {
+      if (metadata.name !== name || pack.workspaceExport(metadata, specifier) !== expected) throw Error('出口与宿主接点不同');
+    } catch (cause) {
+      throw Error(`固定宿主缺少或错配正式运行出口：${specifier}；核对 ${directory}/package.json，须解析到 ${expected}`, { cause });
+    }
+  }
+}
+
+function selectOptionalCoreSources(seed, profile, cores) {
+  if (profile.id !== 'rental-collaboration') return;
+  const selected = new Set(cores.map(({ manifest }) => manifest.id));
+  const configs = ['apps/crm-api/tsconfig.rental-collaboration.json', 'apps/crm-api/tsconfig.rental-collaboration-ai.json'];
+  for (const adapter of collaborationAdapters) {
+    const source = absolute(`apps/crm-api/src/${adapter.module}.ts`);
+    if (selected.has(adapter.id)) continue;
+    // 未选 Core 的入口必须已有正式选择边界；旧源码不能靠删模块冒认支持该组合。
+    // 历史无多式联运候选已允许不带适配叶，保留其原准备路径。
+    if (!seed.has(source) && adapter.id === 'multimodal') continue;
+    if (!seed.has(absolute(`apps/crm-api/src/${adapter.selection}.ts`)))
+      throw Error('所选固定协作源码尚未支持不安装此 Core 的制备：' + adapter.id);
+    seed.delete(source);
+    for (const config of configs) {
+      const file = absolute(config), bytes = seed.get(file);
+      if (!bytes) continue;
+      const value = JSON.parse(Buffer.from(bytes).toString('utf8'));
+      if (!Array.isArray(value.include)) continue;
+      const entry = `src/${adapter.module}.ts`;
+      value.include = value.include.filter(item => item !== entry);
+      seed.set(file, Buffer.from(JSON.stringify(value, null, 2) + '\n'));
+    }
+  }
 }
 
 function selectBuildClient(build, selected, mode, directories) {
@@ -323,9 +471,10 @@ function createLegacyBaselineReader({ sourceCommit, observerTree, previous, pris
   if (!isDeepStrictEqual(selectedPrisma, prisma)) throw Error('读观察器的固定源码改变了原底座 Prisma 材料');
   for (const { workspace, files } of corePackages)
     for (const [file, bytes] of files) seed.set(absolute(`${workspace}/${file}`), bytes);
-  seedOptionalCoreDeclarations(seed, npmLock, profile, previous.cores);
+  selectOptionalCoreSources(seed, profile, previous.cores);
   selectActivationWorkspaces(npmLock, directory => JSON.parse(get(seed, absolute(`${directory}/package.json`))),
     previous.cores, publicDirectories, false);
+  requireFixedHostExports(directory => JSON.parse(get(seed, absolute(`${directory}/package.json`))), false);
   const build = createBuild(path.join(root, 'node_modules'), { snapshot: snapshotFromFiles(sourceCommit, seed), quiet: true });
   if (build.ts.version !== npmLock.packages['node_modules/typescript']?.version) throw Error('观察器实际编译器与固定锁不同');
   seedBuiltModules(build, seed);
@@ -361,6 +510,14 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
   const source = { repository: 'https://github.com/JinPen-G/Zelo', commit: options.sourceCommit };
   const directories = new Set(projects.map(project => path.posix.dirname(project)));
   const { sourceFiles, npmLockBytes, npmLock } = fixedHostSources(source.commit, directories, standardRental ? ['scripts/miniprogram-shared-types.cjs'] : []);
+  const { installedDirectory, installedReceipt } = input;
+  requireActivationPredecessorDependencies(input, npmLock);
+  const requirePriorClient = selected => {
+    if (!installedReceipt) return;
+    const original = installedReceipt.context.clients.find(item => item.directory === selected.directory);
+    if (!isDeepStrictEqual(original?.files, describe(selected.files)))
+      throw Error('从普通前任读取的 Client 与其固定上下文不同：' + selected.directory);
+  };
   const files = new Map(), seed = new Map(sourceFiles);
   for (const [file, bytes] of input.platformFiles) if (publicDirectories.some(directory => file.startsWith(directory + '/')))
     seed.set(absolute(file), bytes);
@@ -371,18 +528,24 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
     files.set(`${workspace}/${file}`, bytes);
     seed.set(absolute(`${workspace}/${file}`), bytes);
   }
-  seedOptionalCoreDeclarations(seed, npmLock, input.profile, input.previous.cores);
+  selectOptionalCoreSources(seed, input.profile, input.previous.cores);
   const collaboration = selectActivationWorkspaces(npmLock, directory => JSON.parse(get(seed, absolute(`${directory}/package.json`))),
     input.previous.cores, publicDirectories, publicAiMode);
-  const priorRuntime = input.installedDirectory ?? root;
+  requireFixedHostExports(directory => JSON.parse(get(seed, absolute(`${directory}/package.json`))), publicAiMode);
+  const priorRuntime = installedDirectory ?? root;
   const platformFile = path.join(priorRuntime, clientDirectories[0], 'index.d.ts');
-  const platformClient = readClient(platformFile, clientDirectories[0], input.installedDirectory);
+  const platformClient = readClient(platformFile, clientDirectories[0], installedDirectory);
+  requirePriorClient(platformClient);
+  const schemaTools = publicAiMode ? require('./prepare-selected-prisma-schema.cjs') : undefined;
+  const expectedSchema = schemaTools?.composeFixedActivationSchema({ platformFiles: input.platformFiles, corePackages, sourceFiles });
+  const activationClientSource = schemaTools ? schemaTools.readPreparedActivationClientSource(options.rentalClient,
+    schemaTools.describeActivationClientSource(source.commit, input.previous, input.previousBytes, npmLockBytes, expectedSchema,
+      installedReceipt?.contextDigest)) : undefined;
   const rentalClient = readClient(options.rentalClient ?? path.join(priorRuntime, clientDirectories[1], 'index.d.ts'),
-    clientDirectories[1], input.installedDirectory);
+    clientDirectories[1], installedDirectory);
+  if (!publicAiMode && !options.rentalClient) requirePriorClient(rentalClient);
   const publicSchema = get(input.platformFiles, 'apps/platform-api/prisma/schema.prisma').toString('utf8');
   if (!samePrismaSchema(platformClient.schema, publicSchema)) throw Error('原公共 Client 与固定底座 schema 不一致');
-  const expectedSchema = publicAiMode ? require('./prepare-selected-prisma-schema.cjs').composeFixedActivationSchema({
-    platformFiles: input.platformFiles, corePackages, sourceFiles }) : undefined;
   if (publicAiMode && !samePrismaSchema(rentalClient.schema, expectedSchema))
     throw Error('所选 Rental Client 与原 v1 锁和固定源码组合出的 schema 不一致；先用同一输入准备隔离 Client');
   const build = createBuild(path.join(root, 'node_modules'), { snapshot: snapshotFromFiles(source.commit, seed), quiet: true });
@@ -423,6 +586,18 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
     throw Error('底座原数据计划或实际合同与固定运行 pin 不同');
   let rental = corePackages.find(({ pin }) => pin.manifest.id === 'rental');
   const additionalCores = corePackages.filter(item => item !== rental).map(({ pin, files }) => ({ pin, files }));
+  const originalCoreArchives = new Map(corePackages.filter(item => item.archiveBytes)
+    .map(item => [item.pin.manifest.id, item.archiveBytes]));
+  if (installedReceipt) {
+    const { CorePackageArchiveIndexSchema } = load('@rental-os/platform-core-host/core-package-preflight');
+    const read = file => installedReceipt.requirePinned(file, pack.readOrdinary(path.join(installedDirectory, file)));
+    for (const [coreId, bytes] of readCoreBaselineArchives(corePackages, read,
+      { CorePackageArchiveIndexSchema, readCoreArchive: api.readCoreArchive })) {
+      if (originalCoreArchives.has(coreId) && !bytes.equals(Buffer.from(originalCoreArchives.get(coreId))))
+        throw Error('同一 Core 的原 TGZ 来源不同：' + coreId);
+      originalCoreArchives.set(coreId, bytes);
+    }
+  }
   if (standardRental) {
     const { createRentalHostPackage } = load('@rental-os/rental-api/package');
     const { rentalPackageInputs } = require('./verify-rental-distribution.cjs');
@@ -431,10 +606,12 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
       platformGuide: get(input.platformFiles, 'packages/core-contracts/README.md').toString('utf8'), standardAi: true }, 'portable');
     const { RENTAL_STANDARD_AI_ENTRY } = load('@rental-os/rental-core/ai');
     if (packed.manifest.entries.ai !== RENTAL_STANDARD_AI_ENTRY) throw Error('实际 Rental 归档缺少已编译的标准 AI 出口');
+    originalCoreArchives.set('rental', packed.bytes);
     rental = { pin: { manifest: packed.manifest, sha256: packed.sha256 }, files: api.readCoreArchive(packed.bytes, packed.sha256).files };
     for (const [file, bytes] of rental.files) files.set(`${rentalWorkspace}/${file}`, bytes);
   }
   const deploymentInput = { release: runtimePlatform, pin: rental.pin, coreFiles: rental.files, additionalCores,
+    coreOrder: input.previous.cores.map(pin => pin.manifest.id),
     publicSchema, publicMigrations: plan.migrationNames.map((name, index) => ({ name,
       sql: get(input.platformFiles, 'apps/platform-api/' + plan.data.migrations[index].file) })) };
   let prepared, publicAi, baselineProvenance;
@@ -477,29 +654,41 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
   files.set('package-lock.json', npmLockBytes);
 
   const reference = `platform-${runtimePlatform.sha256}`;
-  const archivePath = `${storageDirectory}/archives`;
   const archiveFile = `${reference}.tgz`;
   const preflight = load('@rental-os/platform-core-host/core-package-preflight');
   const artifact = { kind: 'platform', release: runtimePlatform };
   if (!preflight.inspectCorePackageArtifact({ ...artifact, bytes: input.archive }, undefined, {}).ok)
     throw Error('原底座归档未通过正式完整包预检');
-  files.set(`${archivePath}/${archiveFile}`, input.archive);
-  files.set(`${archivePath}/index.json`, json(preflight.CorePackageArchiveIndexSchema.parse({
-    format: 'core-package-archives-1', artifacts: [{ reference, file: archiveFile, artifact }] })));
+  files.set(`${archiveDirectory}/${archiveFile}`, input.archive);
+  const artifacts = [{ reference, file: archiveFile, artifact }];
+  const currentCorePackages = input.previous.cores.map(pin => pin.manifest.id === 'rental' ? rental
+    : corePackages.find(item => item.pin.manifest.id === pin.manifest.id));
+  for (const core of currentCorePackages) {
+    const original = originalCoreArchives.get(core.pin.manifest.id);
+    if (!original) continue;
+    const entry = coreBaselineArchiveEntry(core.pin);
+    files.set(`${archiveDirectory}/${entry.file}`, Buffer.from(original));
+    artifacts.push(entry);
+  }
+  files.set(`${archiveDirectory}/index.json`, json(preflight.CorePackageArchiveIndexSchema.parse({ format: 'core-package-archives-1', artifacts })));
+  readCoreBaselineArchives(currentCorePackages, file => get(files, file),
+    { CorePackageArchiveIndexSchema: preflight.CorePackageArchiveIndexSchema, readCoreArchive: api.readCoreArchive }, standardRental);
+  const rentalArchive = originalCoreArchives.has('rental') ? coreBaselineArchiveEntry(rental.pin) : undefined;
 
   const entry = publicAiMode ? input.profile.apiEntry : input.profile.ordinaryEntry;
   const runtime = pack.checkRuntimeClosure(files, collaboration.workspaces, npmLock, entry, build.ts,
     { collaboration, expectedClients: clientDirectories });
   const web = captureWebBuild(input.profile, source, input.platformFiles, api);
   const links = new Map([...collaboration.links, ...selectActivationWebLinks(npmLock,
-    directory => JSON.parse(get(web.files, `${directory}/package.json`)), input.profile)]);
+    directory => JSON.parse(get(web.files, `${directory}/package.json`)), input.profile, input.previous.cores)]);
   const provenance = json({ format: publicAiMode ? 'rental-host-activation-build-1' : 'rental-host-baseline-build-1',
     source, baselineSha256: input.baselineSha256,
     ...(input.baselineLockSha256 ? { baselineLockSha256: input.baselineLockSha256 } : {}),
+    ...(installedReceipt && { previousContextSha256: installedReceipt.contextDigest }),
     previousLockSha256: hash(input.previousBytes), platformArchiveSha256: hash(input.archive), npmLockSha256: hash(npmLockBytes),
     projects: build.stages, inputs: describe(new Map([...seed].map(([file, bytes]) => [slash(path.relative(root, file)), bytes]))),
     compiler: platformBuild.evidence.compiler, clients, web: web.evidence,
-    ...(publicAiMode ? { publicAi: publicAi.release, pending: prepared.pending } : { pending: [] }) });
+    ...(publicAiMode ? { publicAi: publicAi.release, pending: prepared.pending, activationClientSource } : { pending: [] }) });
   files.set(buildFile, provenance);
   const pinnedFiles = new Map([...files].filter(([file]) => !corePackages.some(({ workspace }) => file.startsWith(workspace + '/'))));
   const { context, bytes } = pack.createRentalActivationRuntimeContext({ api, files: pinnedFiles, prepared, profile: input.profile,
@@ -509,6 +698,8 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
     files.set(file, content);
   }
   return { files, contextBytes: bytes, links, web: web.evidence, profile: input.profile, npmLock, runtime, context, prepared,
+    originalCoreArchives,
+    ...(rentalArchive ? { rentalArchive: `${archiveDirectory}/${rentalArchive.file}`, rentalArchiveReference: rentalArchive.reference } : {}),
     activeLock: publicAiMode ? prepared.lock.base : prepared.lock };
 }
 
@@ -516,6 +707,7 @@ function publish(directory, result) {
   const { writeCoreMigrationDeployment } = require('@rental-os/core-contracts/deployment');
   const { readPackageArtifacts } = require('@rental-os/core-contracts/package');
   const { CORE_ARCHIVE_LIMITS } = require('@rental-os/core-contracts/archive');
+  requireActivationDependencyLock(result.npmLock, JSON.parse(pack.readOrdinary(path.join(root, 'package-lock.json'))));
   for (const parent of [path.dirname(candidateParent), candidateParent]) {
     pack.ordinaryDirectories(path.dirname(parent));
     if (!fs.existsSync(parent)) fs.mkdirSync(parent);
@@ -550,19 +742,29 @@ function publish(directory, result) {
     requirePhysicalRuntime(directory, result.runtime, result.npmLock);
     readPackageArtifacts(directory, result.context.files, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
     pack.readFixedCorePackages(directory, result.activeLock);
-    verifyWebBuild(directory, result.web, result.profile, result.npmLock);
+    verifyWebBuild(directory, result.web, result.profile, result.npmLock, result.activeLock.cores);
     requireOwnedDirectory();
     const descriptor = fs.openSync(path.join(directory, contextFile), 'wx');
     try {
       contextIdentity = fs.fstatSync(descriptor);
       fs.writeFileSync(descriptor, result.contextBytes);
+      fs.fsyncSync(descriptor);
     } finally { fs.closeSync(descriptor); }
+    // 上下文是最后的可用标记；输出摘要必须对应已经落盘的同一文件，不能只报告内存结果。
+    requireOwnedDirectory();
+    const publishedContext = path.join(directory, contextFile), actual = fs.lstatSync(publishedContext);
+    if (!actual.isFile() || actual.isSymbolicLink() || actual.dev !== contextIdentity.dev || actual.ino !== contextIdentity.ino
+      || actual.birthtimeMs !== contextIdentity.birthtimeMs
+      || !pack.readOrdinary(publishedContext, 8 * 1024 * 1024).equals(result.contextBytes))
+      throw Error('候选运行上下文落盘后的身份或完整字节不同，停止发布');
+    requireActivationDependencyLock(result.npmLock, JSON.parse(pack.readOrdinary(path.join(root, 'package-lock.json'))));
   } catch (error) {
     try {
       requireOwnedDirectory();
       if (contextIdentity) {
         const target = path.join(directory, contextFile), actual = fs.lstatSync(target);
         if (!actual.isFile() || actual.isSymbolicLink() || actual.ino !== contextIdentity.ino || actual.dev !== contextIdentity.dev
+          || actual.birthtimeMs !== contextIdentity.birthtimeMs
           || actual.size > result.contextBytes.length || !pack.readOrdinary(target, actual.size).equals(result.contextBytes.subarray(0, actual.size)))
           throw Error('本次候选上下文已变化');
         fs.unlinkSync(target);
@@ -592,14 +794,18 @@ async function prepareActivation(options) {
   const input = await readPreparationInputs(options), result = assembleDevelopmentCandidate(options, input);
   if (!pack.readOrdinary(options.previousLock, 8 * 1024 * 1024).equals(input.previousBytes))
     throw Error('准备期间原 v1 锁已变化；候选未发布');
+  input.installedReceipt?.requireUnchanged();
   publish(directory, result);
   return { directory, profile: result.context.profile, installation: result.context.installation, ledgerVersion: result.context.ledgerVersion,
     deployment: result.context.deployment, lockSha256: result.context.deploymentLockSha256,
-    contextSha256: hash(result.contextBytes), pending: result.prepared.pending.map(item => item.migrationName) };
+    coreArchives: describeCoreArchives(directory, result.activeLock.cores, result.originalCoreArchives),
+    contextSha256: hash(result.contextBytes), baselineSha256: input.baselineSha256, previousLockSha256: hash(input.previousBytes),
+    ...(input.installedReceipt && { previousContextSha256: input.installedReceipt.contextDigest }),
+    pending: result.prepared.pending.map(item => item.migrationName) };
 }
 
 module.exports = { candidateDirectory, prepareActivation, assembleDevelopmentCandidate, createLegacyBaselineReader,
-  selectActivationInputs, readActivationArchives, fixedHostSources, publish, requirePhysicalRuntime, requireSelectedClientRuntime,
-  verifyWebBuild, deploymentDirectory,
-  lockFile, previousFile, contextFile, provenanceFile, buildFile, runtimeSource, storage, storageDirectory, publicDataDirectory,
+  selectActivationInputs, readActivationArchives, fixedHostSources, requireFixedHostExports, publish, requirePhysicalRuntime, requireSelectedClientRuntime,
+  requireActivationPredecessorDependencies, readRentalBaselineArchive, readCoreBaselineArchives, describeCoreArchives, verifyWebBuild, deploymentDirectory,
+  lockFile, previousFile, contextFile, provenanceFile, buildFile, runtimeSource, storage, storageDirectory, archiveDirectory, publicDataDirectory,
   clientDirectories };

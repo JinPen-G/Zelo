@@ -25,8 +25,12 @@ export const aiTaskMetadataQuerySchema = z.object({
   cursor: cursorSchema.optional(),
   status: statusSchema.optional(),
   sceneCode: taskId.optional(), initiatorId: taskId.optional(),
-  createdFrom: instant.optional(), createdBefore: instant.optional()
-}).strict().refine(value => !value.createdFrom || !value.createdBefore
+  createdFrom: instant.optional(), createdBefore: instant.optional(),
+  statuses: z.array(statusSchema).min(1).max(AI_TASK_STATUSES_DRAFT.length).refine(values => new Set(values).size === values.length)
+    .transform(values => values.sort()).optional(),
+  query: z.string().trim().min(1).max(160).optional(),
+  taskIds: z.array(taskId).min(1).max(20).refine(values => new Set(values).size === values.length).transform(values => values.sort()).optional()
+}).strict().refine(value => !(value.status && value.statuses), 'conflicting status filters').refine(value => !value.createdFrom || !value.createdBefore
   || Date.parse(value.createdFrom) < Date.parse(value.createdBefore), 'invalid creation time range');
 
 const taskSelect = {
@@ -46,7 +50,7 @@ export type AiTaskMetadataPage = AiTaskMetadataPageDraft;
 
 function filters(input: z.infer<typeof aiTaskMetadataQuerySchema>) {
   return { status: input.status, sceneCode: input.sceneCode, initiatorId: input.initiatorId,
-    createdFrom: input.createdFrom, createdBefore: input.createdBefore };
+    createdFrom: input.createdFrom, createdBefore: input.createdBefore, statuses: input.statuses, query: input.query, taskIds: input.taskIds };
 }
 function encodeCursor(updatedAt: Date, id: string, filterHash: string) {
   return Buffer.from(JSON.stringify({ updatedAt: updatedAt.toISOString(), id, filterHash }), 'utf8').toString('base64url');
@@ -70,7 +74,8 @@ export class AiTaskListRepository {
         const updatedAt = new Date(parsedCursor.updatedAt);
         const matches = 'filterHash' in parsedCursor ? parsedCursor.filterHash === filterHash
           : parsedCursor.status === input.status && parsedCursor.sceneCode === input.sceneCode
-            && input.initiatorId === undefined && input.createdFrom === undefined && input.createdBefore === undefined;
+            && input.initiatorId === undefined && input.createdFrom === undefined && input.createdBefore === undefined
+            && input.statuses === undefined && input.query === undefined && input.taskIds === undefined;
         if (!Number.isFinite(updatedAt.getTime()) || !matches) throw new Error('cursor_scope_changed');
         cursor = { updatedAt, id: parsedCursor.id };
       } catch { throw new AiTaskRepositoryError('AI_INVALID_INPUT'); }
@@ -84,7 +89,10 @@ export class AiTaskListRepository {
     const where: Prisma.AiTaskWhereInput = {
       ...ownerScopeWhere, contractVersion: AI_TASK_DRAFT_VERSION,
       ...(input.status ? { status: input.status.toUpperCase() as Prisma.AiTaskWhereInput['status'] } : {}),
+      ...(input.statuses ? { status: { in: input.statuses.map(value => value.toUpperCase()) as import('@prisma/client').AiTaskStatus[] } } : {}),
+      ...(input.taskIds ? { id: { in: input.taskIds } } : {}),
       ...(input.sceneCode ? { sceneCode: input.sceneCode } : {}),
+      ...(input.query ? { AND: [{ OR: [{ id: { contains: input.query } }, { sceneCode: { contains: input.query } }] }] } : {}),
       ...(input.createdFrom || input.createdBefore ? { createdAt: {
         ...(input.createdFrom ? { gte: new Date(input.createdFrom) } : {}),
         ...(input.createdBefore ? { lt: new Date(input.createdBefore) } : {}) } } : {}),

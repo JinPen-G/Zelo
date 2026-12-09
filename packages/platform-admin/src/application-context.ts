@@ -88,8 +88,21 @@ export interface PlatformAgentTaskLocation {
   admissionKey: string;
   taskId: string;
 }
-export type PlatformAgentDraftTarget = { conversationId: string } | PlatformAgentTaskLocation;
+export type PlatformAgentDraftTarget = { conversationId: string; closedTask?: Pick<PlatformAgentTaskLocation, "admissionKey" | "taskId"> }
+  | PlatformAgentTaskLocation;
 export type PlatformAgentDraftHandoff = (target: PlatformAgentDraftTarget) => boolean;
+export type PlatformAgentDraftFields = Readonly<Record<string, unknown>>;
+/** Current composer only. The Core owns the meaning of these in-memory fields. */
+export interface PlatformAgentDraftContext {
+  read(): PlatformAgentDraftFields | undefined;
+  update(change: (current: PlatformAgentDraftFields | undefined) => PlatformAgentDraftFields | undefined): void;
+  /** Input preferences follow the draft; they are never submitted as task material. */
+  presentation?: Pick<PlatformAgentDraftContext, "read" | "update">;
+  /** Settle only this submitted text revision and its original opaque fields. */
+  captureSubmittedText?(text: string): ((expectedFields: PlatformAgentDraftFields | undefined) => void) | undefined;
+  /** Remove the current entry when the original authority withdraws access. */
+  discard(): void;
+}
 
 export interface PlatformAgentPageProps {
   conversationId?: string;
@@ -130,6 +143,7 @@ export type PlatformAgentDemoStreamEvent =
   | { type: "error"; message: string };
 export interface PlatformAgentDemoSuggestion {
   label: string;
+  description?: string;
   prompt?: string;
   icon?: "database" | "timer" | "activity" | "search";
 }
@@ -152,6 +166,7 @@ export interface PlatformAgentChatProps {
   home: boolean;
   draft: string;
   onDraftChange(value: string): void;
+  contextDraft?: PlatformAgentDraftContext;
   /** 服务端本人目录投影；不代表模型/业务执行已经就绪。 */
   capability?: AgentCapabilityPreset;
   isCapabilityCurrent?(): boolean;

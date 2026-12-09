@@ -1,7 +1,7 @@
 /** Conversation/turn contracts, separate from Task/Run and their budgets.
  * IDs locate owner-authorized records, never create grants. Contract publication
  * does not register a persistence provider, accept a message or start a model. */
-import type { AiSceneCode, AiSceneRequestBody, AiSceneRequestReadDraft } from './ai-scene-request-draft';
+import type { AiSceneCode, AiConversationRequestBodyDraft, AiSceneRequestReadDraft } from './ai-scene-request-draft';
 import { AI_GATEWAY_MODEL_CATALOGUE_SCHEMA, isAiGatewayModelCatalogue, validateAiLeafSchemaValue,
   isAiGatewayModelObservation, type AiGatewayModelCatalogueDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { CoreAiPresetReferenceSchema, CoreAiConversationPresetSchema, type CoreAiPresetReference,
@@ -16,8 +16,9 @@ import { AI_WORKBENCH_MODEL_CONTROL_SCHEMAS } from './ai-workbench-model-control
 import { leafClosed as object, leafEnum as choice, leafId as id, leafInt as integer,
   leafList as list, leafRef as ref, leafText as text, leafTime as time, type AiLeafSchemaDraft } from './ai-gateway-draft-schemas';
 
-import { AI_CONVERSATION_DRAFT_VERSION, AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS, type AiConversationReferenceDraft,
-  type AiConversationTurnReferenceDraft } from '@rental-os/platform-contracts/ai-original-result';
+import { AI_CONVERSATION_DRAFT_VERSION, AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS, AI_CONVERSATION_FILE_HTTP_DRAFT, AI_CONVERSATION_FILE_SCHEMAS, type AiConversationReferenceDraft,
+  type AiConversationTurnReferenceDraft, AI_TASK_LIVE_TEXT_PREVIEW_SCHEMA, AI_LIVE_TEXT_PREVIEW_MAX_BYTES,
+  AI_LIVE_TEXT_PREVIEW_MAX_REVISION, type AiTaskLiveTextPreviewDraft } from '@rental-os/platform-contracts/ai-original-result';
 export { AI_CONVERSATION_DRAFT_VERSION, type AiConversationReferenceDraft, type AiConversationTurnReferenceDraft,
   type AiConversationTaskResultReadDraft,
   type AiConversationModelResultReadDraft } from '@rental-os/platform-contracts/ai-original-result';
@@ -54,7 +55,7 @@ export interface AiConversationListDraft extends Version { status: 'active' | 'a
  * retention. admissionKey identifies the attempted round even if its reply is
  * lost. Recovery must never silently choose a new original request key. */
 export interface AiConversationTurnAdmissionDraft extends AiConversationReferenceDraft {
-  expectedRevision: number; admissionKey: string; request: AiSceneRequestBody;
+  expectedRevision: number; admissionKey: string; request: AiConversationRequestBodyDraft;
 }
 export type AiConversationModelResultResponseDraft = AiConversationTurnReferenceDraft & {
   turn: AiConversationTurnObservationDraft; execution: 'read_only_no_start_no_dispatch';
@@ -119,9 +120,10 @@ export type AiConversationTaskResultDraft = Version & {
 } & ({ status: 'observed'; result: AiTaskModelObservationDraft; lineage: {
   kind: 'original_run' | 'human_answer' | 'model_control'; originRunId: string;
   runId: string; runSequence: number; proofHash: string;
-} } | { status: 'material_erased' | 'no_task_observed' | 'no_unique_result'; result: null; lineage: null });
+} } | { status: 'material_erased' | 'no_task_observed'; result: null; lineage: null }
+  | { status: 'no_unique_result'; result: null; lineage: null; liveText?: AiTaskLiveTextPreviewDraft });
 
-export const AI_CONVERSATION_HTTP_DRAFT = Object.freeze({ basePath: 'ai-native/conversations', operations: {
+export const AI_CONVERSATION_HTTP_DRAFT = Object.freeze({ basePath: AI_CONVERSATION_FILE_HTTP_DRAFT.basePath, operations: {
   models: { request: 'AiConversationModelsReadDraft', response: 'AiConversationModelsResponseDraft', write: false },
   create: { request: 'AiConversationCreateDraft', response: 'AiConversationOperationObservationDraft', write: true },
   read: { request: 'AiConversationReferenceDraft', response: 'AiConversationObservationDraft', write: false },
@@ -130,6 +132,7 @@ export const AI_CONVERSATION_HTTP_DRAFT = Object.freeze({ basePath: 'ai-native/c
   delete: { request: 'AiConversationMutationDraft', response: 'AiConversationOperationObservationDraft', write: true },
   operation: { request: 'AiConversationOperationRequestDraft', response: 'AiConversationOperationObservationDraft', write: false },
   admit: { request: 'AiConversationTurnAdmissionDraft', response: 'AiConversationAdmissionResponseDraft', write: true },
+  ...AI_CONVERSATION_FILE_HTTP_DRAFT.operations,
   admission: { request: 'AiConversationTurnReferenceDraft', response: 'AiConversationAdmissionResponseDraft', write: false },
   turns: { request: 'AiConversationTurnListDraft', response: 'AiConversationTurnPageDraft', write: false },
   release: { request: 'AiConversationMutationDraft', response: 'AiConversationOperationObservationDraft', write: true },
@@ -160,6 +163,7 @@ const unstartedReceipt = object({ draftVersion: choice(AI_CONVERSATION_UNSTARTED
   status: choice('observed'), conversationId: id(), revision, operation: choice('close_unstarted'),
   creation: choice('permanently_closed'), task: choice('not_created'), taskCancellation: choice('not_requested'), businessRecords: choice('not_modified') });
 export const AI_CONVERSATION_SCHEMAS: Record<string, AiLeafSchemaDraft> = {
+  ...AI_CONVERSATION_FILE_SCHEMAS,
   ...AI_WORKBENCH_MODEL_CONTROL_SCHEMAS,
   ...AI_WORKBENCH_DISPLAY_HTTP_SCHEMAS,
   AiConversationModelsReadDraft: { oneOf: [
@@ -178,7 +182,7 @@ export const AI_CONVERSATION_SCHEMAS: Record<string, AiLeafSchemaDraft> = {
   AiConversationMutationDraft: object(operation),
   AiConversationListDraft: object({ ...version, status: choice('active', 'archived'), limit: integer(1, 20), beforeId: id(), capabilityCode: capability,
     capabilityPreset: coreOpenApiSchema(CoreAiPresetReferenceSchema) }, ['draftVersion', 'status', 'limit']),
-  AiConversationTurnAdmissionDraft: object({ ...reference, expectedRevision: revision, admissionKey: { ...id(), maxLength: 128 }, request: ref('AiSceneRequestBodyDraft') }),
+  AiConversationTurnAdmissionDraft: object({ ...reference, expectedRevision: revision, admissionKey: { ...id(), maxLength: 128 }, request: ref('AiConversationRequestBodyDraft') }),
   AiConversationTurnReferenceDraft: AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS.AiConversationTurnReferenceDraft,
   AiConversationTaskResultReadDraft: AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS.AiConversationTaskResultReadDraft,
   AiConversationModelResultReadDraft: AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS.AiConversationModelResultReadDraft,
@@ -188,6 +192,9 @@ export const AI_CONVERSATION_SCHEMAS: Record<string, AiLeafSchemaDraft> = {
         originRunId: id(), runId: id(), runSequence: revision, proofHash: hash }), execution: choice('read_only_no_start_no_dispatch') }),
     object({ ...reference, admissionKey: key, turn: ref('AiConversationTurnObservationDraft'),
       status: choice('material_erased', 'no_task_observed', 'no_unique_result'), result: nil, lineage: nil,
+      execution: choice('read_only_no_start_no_dispatch') }),
+    object({ ...reference, admissionKey: key, turn: ref('AiConversationTurnObservationDraft'),
+      status: choice('no_unique_result'), result: nil, lineage: nil, liveText: AI_TASK_LIVE_TEXT_PREVIEW_SCHEMA,
       execution: choice('read_only_no_start_no_dispatch') })] },
   AiConversationModelResultResponseDraft: { oneOf: [
     object({ ...reference, admissionKey: key, turn: ref('AiConversationTurnObservationDraft'), status: choice('observed'),
@@ -411,11 +418,14 @@ function validateConversationTaskModel(value: unknown, turn: AiConversationTurnO
 /** The successor proof is delivered only by the original authorized reader.
  * Keep the old model validator pinned to its admitted Run for all old callers. */
 export function validateAiConversationTaskResultDraft(value: unknown, reference: AiConversationTurnReferenceDraft,
-  expected?: AiConversationTurnObservationDraft): value is AiConversationTaskResultDraft {
+  expected?: AiConversationTurnObservationDraft, projection: { includeLiveText?: true } = {}): value is AiConversationTaskResultDraft {
+  const fields = ['draftVersion', 'conversationId', 'admissionKey', 'turn', 'status', 'result', 'lineage', 'execution'];
+  const hasLiveText = value !== null && typeof value === 'object' && Object.hasOwn(value, 'liveText');
+  if (hasLiveText && projection.includeLiveText !== true) return false;
   if (!conversationClosed(reference, ['draftVersion', 'conversationId', 'admissionKey'])
     || reference.draftVersion !== AI_CONVERSATION_DRAFT_VERSION || !conversationId(reference.conversationId)
     || !conversationId(reference.admissionKey) || reference.admissionKey.length > 128
-    || !conversationClosed(value, ['draftVersion', 'conversationId', 'admissionKey', 'turn', 'status', 'result', 'lineage', 'execution'])
+    || !conversationClosed(value, hasLiveText ? [...fields, 'liveText'] : fields)
     || value.draftVersion !== AI_CONVERSATION_DRAFT_VERSION || value.conversationId !== reference.conversationId
     || value.admissionKey !== reference.admissionKey || value.execution !== 'read_only_no_start_no_dispatch'
     || !validateAiConversationTurnDraft(value.turn) || value.turn.admissionKey !== reference.admissionKey) return false;
@@ -426,6 +436,16 @@ export function validateAiConversationTaskResultDraft(value: unknown, reference:
     || turn.capabilityVersion !== expected.capabilityVersion || turn.createdAt !== expected.createdAt
     || turn.original.inputRef !== expected.original.inputRef || turn.material !== expected.material
     || turn.task?.taskId !== expected.task?.taskId || turn.task?.runId !== expected.task?.runId)) return false;
+  if (hasLiveText) {
+    const preview = value.liveText;
+    if (value.status !== 'no_unique_result' || turn.capabilityCode !== 'opening_diagnosis' || !turn.task
+      || !conversationClosed(preview, ['taskId', 'runId', 'revision', 'text', 'trust'])
+      || preview.taskId !== turn.task.taskId || preview.runId !== turn.task.runId
+      || !conversationRevision(preview.revision) || (preview.revision as number) > AI_LIVE_TEXT_PREVIEW_MAX_REVISION
+      || preview.trust !== 'provisional_model_text' || typeof preview.text !== 'string' || !preview.text.length
+      || preview.text.length > AI_LIVE_TEXT_PREVIEW_MAX_BYTES
+      || new TextEncoder().encode(preview.text).byteLength > AI_LIVE_TEXT_PREVIEW_MAX_BYTES) return false;
+  }
   if (value.status !== 'observed') return value.result === null && value.lineage === null
     && (value.status === 'material_erased' ? turn.material === 'erased'
       : value.status === 'no_task_observed' ? turn.material === 'retained' && !turn.task

@@ -9,6 +9,8 @@ import type { AiTaskOrderHandoffQuery, AiRegisteredEntryActionObservation, AiReg
 
 
 import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
+import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
+import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 
 
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
@@ -17,19 +19,32 @@ import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-nat
 export function RegisteredOrderActions({ query, identity, current }: {
   query: AiTaskOrderHandoffQuery; identity: string; current(): boolean;
 }) {
-  const { APP_ROUTES, aiEntryActionsApi, canAccessRoute, currentSessionEpoch, useAuthStore } = useRentalAssistant();
+  const { APP_ROUTES, aiEntryActionsApi, canAccessRoute, currentSessionEpoch, currentSessionSignal, useAuthStore } = useRentalAssistant();
 
-  const auth = useAuthStore(), { t } = useAiManagementLocale(), navigate = useNavigate();
-  const epoch = currentSessionEpoch(), key = JSON.stringify([query, identity, auth.user, auth.token, auth.currentWorkspaceId, epoch]);
+  const auth = useAuthStore(), { t } = useAiManagementLocale(), navigate = useNavigate(), taskNavigation = useAgentTaskNavigation();
+  const epoch = currentSessionEpoch(), sessionSignal = currentSessionSignal();
+  const sessionKey = (value: typeof auth) => JSON.stringify([value.tenant?.tenantId, value.user, value.token, value.currentWorkspaceId, value.sessionVerified]);
+  const authorization = sessionKey(auth), key = JSON.stringify([query, identity, authorization, epoch]);
   const active = useRef({ key, current }); active.current = { key, current };
-  const generation = useRef(0), request = useRef<AbortController | null>(null);
+  const generation = useRef(0), request = useRef<AbortController | null>(null), mounted = useRef(false);
   const [state, setState] = useState<{ key: string; rows: AiRegisteredEntryActionObservation[]; error: boolean }>({ key, rows: [], error: false });
-  const live = () => active.current.key === key && epoch === currentSessionEpoch() && !document.hidden && active.current.current();
+  const owns = () => active.current.key === key && epoch === currentSessionEpoch() && !sessionSignal.aborted
+    && sessionKey(useAuthStore.getState()) === authorization;
+  const live = () => owns() && !!auth.token && auth.sessionVerified && !document.hidden && active.current.current();
+  const allowed = live();
   useEffect(() => {
     const clear = () => { generation.current++; request.current?.abort(); request.current = null; setState({ key, rows: [], error: false }); };
-    clear(); document.addEventListener('visibilitychange', clear);
-    return () => { generation.current++; request.current?.abort(); request.current = null; document.removeEventListener('visibilitychange', clear); };
-  }, [key]);
+    mounted.current = true; clear();
+    const unsubscribe = useAuthStore.subscribe(() => { if (!owns()) clear(); });
+    document.addEventListener('visibilitychange', clear); sessionSignal.addEventListener('abort', clear);
+    return () => { mounted.current = false; generation.current++; request.current?.abort(); request.current = null; unsubscribe();
+      document.removeEventListener('visibilitychange', clear); sessionSignal.removeEventListener('abort', clear); };
+  }, [key, sessionSignal]);
+  useEffect(() => {
+    if (allowed) return;
+    generation.current++; request.current?.abort(); request.current = null;
+    setState({ key, rows: [], error: false });
+  }, [allowed, key]);
   useEffect(() => {
     if (state.key !== key || !state.rows.length) return;
     const remaining = Math.min(...state.rows.map(row => Date.parse(row.action.expiresAt))) - Date.now();
@@ -39,9 +54,9 @@ export function RegisteredOrderActions({ query, identity, current }: {
     const timer = setTimeout(clear, remaining); return () => clearTimeout(timer);
   }, [key, state]);
   const run = async (work: (signal: AbortSignal, valid: () => boolean) => Promise<void>) => {
-    if (!live() || request.current) throw Error('AI_SCOPE_CHANGED');
+    if (!mounted.current || !live() || request.current) throw Error('AI_SCOPE_CHANGED');
     const own = ++generation.current, controller = new AbortController(); request.current = controller;
-    const valid = () => live() && generation.current === own && !controller.signal.aborted;
+    const valid = () => mounted.current && live() && generation.current === own && !controller.signal.aborted;
     try { await work(controller.signal, valid); }
     catch (error) { if (valid()) setState({ key, rows: [], error: true }); throw error; }
     finally { if (request.current === controller) request.current = null; }
@@ -73,7 +88,7 @@ export function RegisteredOrderActions({ query, identity, current }: {
   const label = (code: AiRegisteredEntryAction['actionCode']) => code === 'OPEN_CUSTOMER' ? t('查看客户')
     : code === 'OPEN_PRODUCT' ? t('查看商品') : code === 'OPEN_DISPATCH' ? t('查看配货')
       : code === 'OPEN_PAYMENT' ? t('查看支付记录') : t('查看订单');
-  if (!live()) return null;
+  if (!allowed) return null;
   return <section aria-label={t('当前允许的下一步')}>
     <ActionButton label={t('读取当前允许的下一步')} pendingLabel={t('正在核对')} onAction={() => run(async (signal, valid) => {
       setState({ key, rows: [], error: false });
@@ -89,7 +104,9 @@ export function RegisteredOrderActions({ query, identity, current }: {
         const result = await aiEntryActionsApi.revalidate(row.action, signal);
         if (!valid() || result.actionId !== row.action.actionId || JSON.stringify(result.resource) !== JSON.stringify(row.action.resource)
           || JSON.stringify(result.scope) !== JSON.stringify(row.action.scope) || Date.parse(row.action.expiresAt) <= Date.now()) throw Error('AI_SCOPE_CHANGED');
-        const path = destination(row.action); if (!valid()) throw Error('AI_SCOPE_CHANGED'); navigate(path);
+        const path = destination(row.action); if (!valid()) throw Error('AI_SCOPE_CHANGED');
+        const state = taskNavigation({ coreId: 'rental', sourceId: RENTAL_AGENT_TASK_SOURCE_ID, taskId: query.taskId });
+        navigate(path, { state });
       })} />)}
   </section>;
 }

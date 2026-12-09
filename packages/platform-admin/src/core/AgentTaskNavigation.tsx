@@ -4,11 +4,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { corePageKey, CorePageDescriptorSchema, CoreScopeReferenceSchema, type CoreRegisteredPage, type CoreScopeReference } from '@rental-os/core-contracts';
-import { CoreAiTaskWorkspaceReferenceSchema } from '@rental-os/core-contracts/ai';
 import { useAdminRuntime, useAdminSession } from '../runtime';
 import { useCoreSession } from './useCoreSession';
 import { useAgentCapabilityDirectory } from '../features/workbench/useAgentCapabilities';
-import { agentTaskWorkspacePath, canReadAgentTaskSource, type PlatformAgentTaskSource } from '../features/workbench/agent-task-sources';
+import { canReadAgentTaskSource, resolveAgentTaskDestination, type PlatformAgentTaskSource } from '../features/workbench/agent-task-sources';
 import { ActionButton, Tooltip } from '../components/ui';
 import { useLocale } from '../app/locale';
 
@@ -20,6 +19,7 @@ type TaskAvailability = 'ready' | 'retry' | 'unavailable';
 type Navigation = { sources: readonly PlatformAgentTaskSource[]; pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>;
   createState(locator: AgentTaskLocator): AgentTaskNavigationState | null;
   sameMember(origin: Origin): boolean;
+  canReadPage(page: CoreRegisteredPage<unknown>): boolean;
   availability(origin: Origin, source?: PlatformAgentTaskSource, page?: CoreRegisteredPage<unknown>): TaskAvailability };
 const Context = createContext<Navigation | null>(null);
 const noOrigin = () => null;
@@ -86,7 +86,7 @@ export function AgentTaskNavigationProvider({ children, sources, pages, getConta
         && availability(origin, source, page) === 'ready' ? { zeloAgentTask: origin } : null;
     } catch { return null; }
   };
-  return <Context.Provider value={{ sources, pages, createState, sameMember, availability }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ sources, pages, createState, sameMember, canReadPage: cores.canReadPage, availability }}>{children}</Context.Provider>;
 }
 
 export function AgentTaskReturn({ workbenchPath = '/work' }: { workbenchPath?: '/agent' | '/work' }) {
@@ -128,13 +128,13 @@ export function AgentTaskReturn({ workbenchPath = '/work' }: { workbenchPath?: '
         const current = () => onOriginalPage() && !signal.aborted && check() === 'ready';
         try {
           if (!current()) throw Error('原任务入口已失效');
-          const result = await source.workspace(origin.taskId, signal, current);
-          if (!current()) throw Error('原任务定位已变化');
-          const reference = CoreAiTaskWorkspaceReferenceSchema.safeParse(result);
-          if (!reference.success || reference.data.taskId !== origin.taskId) { returnToWorkbench(); return; }
-          const target = agentTaskWorkspacePath(source, reference.data, context.pages, capabilities.data, capabilities.isCurrent);
+          const destination = await resolveAgentTaskDestination(source, { taskId: origin.taskId }, {
+            pages: context.pages, presets: capabilities.data, isCapabilityCurrent: capabilities.isCurrent,
+            canReadPage: candidate => latest.current.context?.canReadPage(candidate) === true,
+            subjectId: origin.subjectId, signal, current,
+          });
           if (!current()) throw Error('原任务入口当前不可用');
-          navigate(target, { state: null });
+          navigate(destination(), { state: null });
         } catch (error) {
           if (onOriginalPage() && !signal.aborted) {
             if (check() === 'unavailable' || isLocationUnavailable(error)) { returnToWorkbench(); return; }

@@ -1,4 +1,4 @@
-export type ChatModel = { id: string; name: string; note?: string; color?: string; brand?: string };
+export type ChatModel = { id: string; name: string; note?: string; color?: string; brand?: string; disabled?: boolean };
 export type ChatSource = { id: string; title: string; url: string; description?: string; brand?: string };
 export type ChatTool = { id: string; name: string; status: 'running' | 'done' | 'error'; summary?: string; input?: string; output?: string; sources?: ChatSource[]; queries?: string[]; kind?: 'search' | 'query'; brand?: string };
 export type ChatAttachment = { id: string; name: string; size: number; type: string; preview?: string };
@@ -10,6 +10,7 @@ export type AiChatMessage = {
   feedback?: 'up' | 'down' | null;
 };
 export type ChatStreamEvent =
+  | { type: 'model'; model: ChatModel }
   | { type: 'reasoning'; delta: string }
   | { type: 'reasoning-end'; seconds?: number }
   | { type: 'text'; delta: string }
@@ -56,6 +57,7 @@ export function updateNode(chat: ChatConversation, id: string, patch: Partial<Ai
 }
 export function applyEvent(message: AiChatMessage, event: ChatStreamEvent): Partial<AiChatMessage> {
   switch (event.type) {
+    case 'model': return { model: event.model };
     case 'reasoning': return { reasoning: (message.reasoning ?? '') + event.delta };
     case 'reasoning-end': return { thoughtFor: event.seconds ?? 2 };
     case 'text': return { content: message.content + event.delta, status: 'streaming' };

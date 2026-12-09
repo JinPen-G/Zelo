@@ -35,7 +35,8 @@ const localEnglish: Record<string, string> = {
   '目标受理后还需核对客户、商品、数量和时间；不会自动选择或批准建单。': 'After admission, the customer, products, quantities and times still need review. No choices or order approval are made automatically.',
   '核对租赁目标': 'Review rental goal',
   '已核对的租赁目标': 'Reviewed rental goal',
-  '将这份租赁目标交原场景受理？不会创建报价、订单或支付。': 'Submit this rental goal to the original scene? This does not create a quote, order or payment.'
+  '将这份租赁目标交原场景受理？不会创建报价、订单或支付。': 'Submit this rental goal to the original scene? This does not create a quote, order or payment.',
+  '原请求因模型选择失效被拒绝。请返回 Agent 刷新模型列表后重新选择，草稿仍保留。': 'The admission was rejected because its model selection changed. Return to Agent, refresh and choose explicitly; the draft is retained.'
 };
 export const ConversationOrderContext = createContext<{ orderId: string; current(): boolean } | null>(null);
 // Existing tenantReadiness section keys, not checks, routes or write authority.
@@ -188,6 +189,7 @@ export function ConversationAdmission({ conversationId, identity, capabilityCode
       : '须显式读取活动订单对话且无当前轮次；其他能力或已占用轮次不在此发送。')}</p>}
     {state.feedback === 'prepared' && <p>{t('原定位已保留，尚未发送或受理；关闭后只核对原键，不重建正文。')}</p>}
     {state.feedback === 'unknown' && <Alert type="warning" title={t('原轮次待核对，已禁止换键发送；没有受理观察不证明未提交。')} />}
+    {state.feedback === 'rejected' && <Alert type="info" title={t('原请求因模型选择失效被拒绝。请返回 Agent 刷新模型列表后重新选择，草稿仍保留。')} />}
     {state.feedback === 'unavailable' && <Alert type="warning" title={t('原请求定位不可用，未发送；请核对输入和存储。')} />}
     <ConversationClosure identity={identity} conversationId={conversationId} observation={observation}
       current={() => active() && lifecycle.current === generation} onChanged={onChanged}

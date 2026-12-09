@@ -197,6 +197,14 @@ const declarations: readonly RentalHttpAccessDeclaration[] = [
   ...reviewed(AiConversationController, [conversations.create, conversations.archive, conversations.delete,
     conversations.release, conversations.closeUnstarted, conversations.admit], "transactional-write",
   "original conversation CAS and operation receipts hold Auth/Tenant/Core in the owning transaction; admission shares original input save and resource fences, closure retains original creation fence and unresolved-effect checks; no implicit Task/model/business execution or unknown replay"),
+  ...reviewed(AiConversationController, [conversations.fileRead], "buffered-read",
+  "reads one original pending or completed upload under the current owned conversation revision and live Core grant; a short original staging reference may be renewed but no object or new upload is written"),
+  ...reviewed(AiConversationController, [conversations.fileHistory], "buffered-read",
+  "projects only retained original-turn file metadata after current owner, capability and upload receipt checks; no storage transport or model access"),
+  ...reviewed(AiConversationController, [conversations.fileDownload], "audited-read",
+  "uses the original private draft or retained turn, frozen file and current storage configuration; file download audit precedes release of the short HTTPS locator"),
+  ...reviewed(AiConversationController, [conversations.fileBegin, conversations.fileComplete], "transactional-write",
+  "starts or completes one original file receipt for an unoccupied conversation draft. Auth/Tenant/Core and the original head precede file locks in each short transaction; freeze recovery observes only the original destination, without starting a Task or model"),
   ...reviewed(AiConversationController, [conversations.modelResult, conversations.taskResult, conversations.display,
     conversations.displayRevalidate, conversations.displaySource, conversations.prepareModelControl,
     conversations.readModelControl], "audited-read",
@@ -436,11 +444,22 @@ export function rentalAiDeploymentContinuationSelector(policy: ReturnType<typeof
         ? '[^/]+' : segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')}$`, 'u') }));
   const matches = (route: typeof routes[number], request: { method: string; url: string }) =>
     route.method === request.method.toUpperCase() && route.pattern.test(matchableRequestPath(request.url));
+  // Task history may be browsed after a known stop. Keep exact original
+  // receipt and closeout handlers in their existing, independently gated sets.
+  const historyHandlers = new Set<Function>([center.list, center.plans, center.verification, center.snapshot,
+    center.events, center.usage, center.usageSummary, center.outcomes, center.performance, center.review]);
+  const historyRoutes = routes.filter(route => route.controller === AiTaskCenterController && historyHandlers.has(route.handler));
+  if (new Set(historyRoutes.map(route => route.handler)).size !== historyHandlers.size || historyRoutes.some(route =>
+    route.method !== 'POST' || route.path.includes(':') || !['buffered-read', 'audited-read'].includes(route.review.kind)))
+    throw new Error('原任务历史必须是已审定的精确 POST 读取处理器');
+  const historyKeys = new Set(historyRoutes.map(route => route.method + ' ' + route.path));
   return Object.freeze({
     isHandler: (controller: Function, handler: Function, request?: { method: string; url: string }) =>
       routes.some(route => route.controller === controller && route.handler === handler
         && (!request || matches(route, request))),
-    isRoute: (request: { method: string; url: string }) => routes.some(route => matches(route, request))
+    isRoute: (request: { method: string; url: string }) => routes.some(route => matches(route, request)),
+    isTaskHistoryRoute: (request: { method: string; url: string }) =>
+      historyKeys.has(request.method.toUpperCase() + ' ' + matchableRequestPath(request.url))
   });
 }
 

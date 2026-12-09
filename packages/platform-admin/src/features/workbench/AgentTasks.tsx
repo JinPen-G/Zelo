@@ -1,7 +1,7 @@
 /** Original task collections with independent source failures and cursors.
  * No writes/approval inference: opening resolves the original turn or GUI.
  * Only bounded recent locators persist; every title and status is reread. */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
@@ -15,7 +15,9 @@ import { useLocale } from '../../app/locale';
 import { ActionButton, Alert, Button, DataTableStatus, DataTableText, DatePicker, Empty, ListFilterBar, ListFilterItem, ListSection, SearchField, Select, Table } from '../../components/ui';
 import { QueryState } from '../../components/QueryState';
 import { useAgentCapabilityDirectory } from './useAgentCapabilities';
-import { agentTaskWorkspacePath, canReadAgentTaskSource, readAgentRecentTasks, visibleAgentTaskSources, type AgentRecentTaskLocator, type PlatformAgentTaskSource } from './agent-task-sources';
+import { agentTaskContainerKeyForCore, agentTaskWorkspacePath, canReadAgentTaskSource, readAgentRecentTasks, type AgentRecentTaskLocator, type PlatformAgentTaskSource } from './agent-task-sources';
+import { agentRecentTaskKey } from './agent-task-recent-locators';
+import { agentTaskSourcesForView } from './agent-task-collection-scope';
 
 type TaskView = 'tasks' | 'attention' | 'recent';
 type TaskRow = import('@rental-os/platform-contracts').AiTaskMetadataPageDraft['items'][number];
@@ -41,7 +43,7 @@ export function AgentTasks({ view = 'tasks', chosen = '*', summary = false }: { 
   const [period, setPeriod] = useState<[Dayjs, Dayjs] | null>(null), [rangeError, setRangeError] = useState(false);
   const allowedStatuses = view === 'attention' ? attention : AI_TASK_STATUSES_DRAFT;
   const selectedStatus = status !== 'all' && allowedStatuses.includes(status) ? status : 'all';
-  const sources = visibleAgentTaskSources(options.agentTaskSources ?? [], options.pages ?? new Map(), cores.canAccess, chosen, cores.canReadPage);
+  const sources = agentTaskSourcesForView(options.agentTaskSources ?? [], options.pages ?? new Map(), cores, view, chosen);
   const filter: AiTaskMetadataQueryDraft = { ...(query ? { query } : {}),
     ...(selectedStatus !== 'all' ? { status: selectedStatus } : view === 'attention' ? { statuses: attention } : {}),
     ...(period ? { createdFrom: period[0].toISOString(), createdBefore: period[1].toISOString() } : {}) };
@@ -67,7 +69,7 @@ export function AgentTasks({ view = 'tasks', chosen = '*', summary = false }: { 
       </ListFilterItem>
     </ListFilterBar>}
     {rangeError ? <Alert type="warning" title={text('请选择完整时间范围，结束时间须晚于开始时间', 'Choose a complete range with the end after the start')} />
-      : sources.length ? sources.map(source => <TaskSource key={JSON.stringify([source.coreId, source.id, view, summary, filter])}
+      : sources.length ? sources.map(source => <TaskSource key={JSON.stringify([source.coreId, source.id, view, summary])}
       source={source} view={view} summary={summary} filter={filter} />)
       : <Empty description={text('当前范围尚未接入原 Agent 任务来源', 'Original Agent tasks are not connected in this scope')} />}
   </QueryState>;
@@ -75,19 +77,53 @@ export function AgentTasks({ view = 'tasks', chosen = '*', summary = false }: { 
 
 function TaskSource({ source, ...props }: { source: PlatformAgentTaskSource; view: TaskView; summary: boolean; filter: AiTaskMetadataQueryDraft }) {
   const options = usePlatformApplication(), runtime = useAdminRuntime(), session = useAdminSession(), cores = useCoreSession(), { locale } = useLocale();
-  const containerKey = useSyncExternalStore(runtime.subscribe, () => JSON.stringify(options.getCoreContainer?.(source.coreId, source.pageId)) ?? '');
+  const owner = JSON.stringify([runtime.currentSessionEpoch(), session.tenant?.tenantId, session.user, source.coreId, source.id]);
+  const coreScope = cores.data?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
+  const [retryRevision, setRetryRevision] = useState(0), [, invalidateScope] = useState(0);
+  const failedOwner = useRef<string | undefined>(undefined), mounted = useRef(false);
+  const descriptor = useRef({ source, getter: options.getCoreContainer, revision: 0 });
+  if (descriptor.current.source !== source || descriptor.current.getter !== options.getCoreContainer)
+    descriptor.current = { source, getter: options.getCoreContainer, revision: descriptor.current.revision + 1 };
+  const generation = descriptor.current.revision;
+  const bound = useRef<{ owner: string; generation: number; containerKey: string } | null>(null);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; bound.current = null; }; }, []);
+  const failScope = () => {
+    if (failedOwner.current !== owner) {
+      failedOwner.current = owner;
+      queueMicrotask(() => { if (mounted.current) invalidateScope(value => value + 1); });
+    }
+    return null;
+  };
+  const readContainer = (): string | null => {
+    if (failedOwner.current === owner) return null;
+    try {
+      const key = agentTaskContainerKeyForCore(coreScope, options.getCoreContainer?.(source.coreId, source.pageId));
+      if (key === null) return failScope();
+      // A changed/failed sample retires an existing read even if another store
+      // notification returns the original value before React commits.
+      if (bound.current?.owner === owner && bound.current.generation === generation && bound.current.containerKey !== key) return failScope();
+      return key;
+    } catch { return failScope(); }
+  };
+  const containerKey = useSyncExternalStore(runtime.subscribe, readContainer, readContainer);
+  const binding = useMemo(() => containerKey === null ? null : ({ owner, generation, containerKey }), [owner, generation, containerKey, retryRevision]);
+  bound.current = binding;
+  const scopeCurrent = () => binding !== null && mounted.current && bound.current === binding && descriptor.current.revision === generation
+    && failedOwner.current !== owner && cores.isCurrent(source.coreId) && readContainer() === containerKey;
   const sourceTitle = `${cores.data?.cores.find(entry => entry.core.id === source.coreId)?.core.name ?? source.coreId} · ${corePageText(source.label, locale)}`;
-  const key = JSON.stringify([runtime.currentSessionEpoch(), session.tenant?.tenantId, session.user, containerKey,
-    cores.data?.cores.find(entry => entry.core.id === source.coreId)]);
+  const key = JSON.stringify([owner, containerKey, generation, retryRevision, props.filter, cores.data?.cores.find(entry => entry.core.id === source.coreId)]);
   // Original read ports reauthorize history in its own scope. New-business
   // readiness is not a history permission and must not block these reads.
-  return <ListSection title={sourceTitle}><TaskResults key={key} source={source} {...props}
-    containerKey={containerKey} readKey={key} /></ListSection>;
+  return <ListSection title={sourceTitle}>{containerKey === null
+    ? <Alert type="warning" title={locale === 'en-US' ? 'The business scope for this task source is unavailable' : '此任务来源的业务范围暂不可读取'}
+      action={<Button onClick={() => { failedOwner.current = undefined; bound.current = null; setRetryRevision(value => value + 1); }}>
+        {locale === 'en-US' ? 'Retry' : '重试'}</Button>} />
+    : <TaskResults key={key} source={source} {...props} containerKey={containerKey} readKey={key} scopeCurrent={scopeCurrent} />}</ListSection>;
 }
 
-function TaskResults({ source, view, summary, filter, containerKey, readKey }: {
+function TaskResults({ source, view, summary, filter, containerKey, readKey, scopeCurrent }: {
   source: PlatformAgentTaskSource; view: TaskView; summary: boolean; filter: AiTaskMetadataQueryDraft;
-  containerKey: string; readKey: string;
+  containerKey: string; readKey: string; scopeCurrent: () => boolean;
 }) {
   const options = usePlatformApplication(), runtime = useAdminRuntime(), session = useAdminSession(), cores = useCoreSession();
   const client = useQueryClient();
@@ -99,16 +135,17 @@ function TaskResults({ source, view, summary, filter, containerKey, readKey }: {
   const rejection = useRef(0);
   useLayoutEffect(() => { lifetime.current = true; return () => { lifetime.current = false; opening.current?.abort(); }; }, []);
   const current = () => {
-    const now = runtime.getSession();
-    return lifetime.current && !document.hidden && epoch === runtime.currentSessionEpoch() && now.sessionVerified && !now.user?.isSaasAdmin
+    try {
+      const now = runtime.getSession();
+      return scopeCurrent() && lifetime.current && !document.hidden && epoch === runtime.currentSessionEpoch() && now.sessionVerified && !now.user?.isSaasAdmin
       && now.user?.id === session.user?.id && now.tenant?.tenantId === session.tenant?.tenantId
       && identity === JSON.stringify([now.tenant?.tenantId, now.user])
       && options.pages?.get(page.key) === page
       && options.agentTaskSources?.includes(source) === true
-      && canReadAgentTaskSource(source, options.pages!, cores.canAccess, cores.canReadPage)
-      && containerKey === (JSON.stringify(options.getCoreContainer?.(source.coreId, source.pageId)) ?? '');
+      && canReadAgentTaskSource(source, options.pages!, cores.canAccess, cores.canReadPage);
+    } catch { return false; }
   };
-  const recentKey = `zelo:agent:recent:${JSON.stringify([session.tenant?.tenantId, session.user?.id, source.coreId, source.id, containerKey])}`;
+  const recentKey = agentRecentTaskKey(session.tenant?.tenantId, session.user?.id, source, containerKey);
   const [recent, setRecent] = useState<AgentRecentTaskLocator[]>([]), [recentError, setRecentError] = useState(false);
   const [visible, setVisible] = useState({ shown: !document.hidden, revision: 0 });
   const [position, setPosition] = useState({ page: 0, cursors: [undefined] as Array<string | undefined> });
@@ -146,12 +183,6 @@ function TaskResults({ source, view, summary, filter, containerKey, readKey }: {
   const rows = current() && !withdrawn && !query.error && !(view === 'recent' && recentError) ? [...(query.data?.items ?? [])] : [];
   if (view === 'recent') rows.sort((a, b) => recent.findIndex(row => row.taskId === a.taskId) - recent.findIndex(row => row.taskId === b.taskId));
   const title = (row: TaskRow) => source.sceneLabels?.[row.sceneCode] ? corePageText(source.sceneLabels[row.sceneCode], locale) : row.sceneCode;
-  const remember = (taskId: string) => {
-    try {
-      const next = [{ taskId, openedAt: new Date().toISOString() }, ...readAgentRecentTasks(window.localStorage, recentKey).filter(row => row.taskId !== taskId)].slice(0, 20);
-      window.localStorage.setItem(recentKey, JSON.stringify(next)); setRecent(next); setRecentError(false);
-    } catch { setRecentError(true); }
-  };
   const open = async (row: TaskRow) => {
     if (opening.current || !current() || !rows.some(item => item.taskId === row.taskId && item.revision === row.revision))
       throw new DOMException('原任务入口已失效，请重新读取', 'AbortError');
@@ -168,7 +199,7 @@ function TaskResults({ source, view, summary, filter, containerKey, readKey }: {
       const target = agentTaskWorkspacePath(source, reference, options.pages!, capabilities.data, capabilities.isCurrent);
       // Current registration owns the fallback; a model/source cannot supply a URL.
       if (options.pages?.get(page.key) !== page || !rowCurrent()) throw Error('原任务入口当前不可用');
-      remember(row.taskId); navigate(target);
+      navigate(target);
     } catch (error) { if (!active.aborted && current()) { setOpenError(true);
       if (accessDenied(error)) { rejection.current++; setWithdrawn(true); } } throw error; }
     finally { if (opening.current === controller) opening.current = null; if (lifetime.current) setOpeningId(null); }

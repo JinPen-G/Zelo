@@ -1,4 +1,4 @@
-/** 显式双 Core 后台共用 Rental 原会话、经营空间与公共外壳；Core 页面仍按当前目录授权。 */
+/** 所选 Core 共用原会话、经营空间与公共外壳；未安装 Core 不加载或登记页面及工作来源。 */
 import "@rental-os/platform-admin/styles";
 import { StrictMode, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,7 +14,6 @@ import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admi
 import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
 import { FederationSettingsPage, FederationLoginPage, EnterpriseAccountPage } from "@rental-os/platform-admin/external-integrations";
-import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin";
 import { createRentalAdminContribution, createRentalBrowserAdminHost, createRentalNavigation,
   createRentalNavigationPresentation, createRentalShell, rentalPublicManagement,
   rentalPublicPageContent, createRentalWorkSources } from "@rental-os/rental-core/admin";
@@ -26,9 +25,9 @@ import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-ic
 import { createRentalAgentPresets, createRentalAssistantAdminContribution } from "@rental-os/rental-core/admin/assistant-pages";
 import { createRentalAssistant } from '@rental-os/rental-core/admin/assistant';
 import { createRentalAssistantNavigation } from '@rental-os/rental-core/admin/assistant-navigation';
-import crm, { rental, multimodal } from "virtual:crm-core-manifest";
+import { crm, rental, multimodal, coreOrder } from "virtual:crm-core-manifest";
 
-if (!rental) throw new Error("双 Core 后台缺少已核定的 Rental 清单");
+if (!rental) throw new Error("组合后台缺少已核定的 Rental 清单");
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
   federation: import.meta.env.MODE === "monorepo" || import.meta.env.VITE_FEDERATION_ENABLED === "true",
   loginDevelopment: import.meta.env.VITE_SHOW_ACCOUNT_SHORTCUTS === undefined
@@ -53,15 +52,20 @@ const notifications = createRentalBrowserNotifications({ session,
   hasPageAccess: (pageId, auth) => navigation.canAccessPage(pageId, auth),
   soundScopeKey: auth => JSON.stringify([auth.tenant?.tenantId, auth.user?.id]) });
 const host = createRentalBrowserAdminHost({ session, categoryGovernancePreviewEnabled: false,
-  loginDefaults: { title: "一个工作台，管理日常业务。", description: "租赁与客户管理，共用账号和工作空间。",
+  loginDefaults: { title: "一个工作台，管理日常业务。", description: "在已授权的业务空间处理日常工作。",
     highlights: [], footerText: ADMIN_BRAND_NAME } });
 const assistant = createRentalAssistant({ session, useNavigation: createRentalAssistantNavigation(pages, session) });
 const assistantPages = rental.entries.ai ? createRentalAssistantAdminContribution(rental.version, { assistant }).pages : [];
-const registered = registerCoreAdminPages([
+const contributions = [
   { manifest: rental, contribution: createRentalAdminContribution(rental.version, host.contexts, [notifications.page, ...assistantPages]) },
-  { manifest: crm, contribution: createCrmAdmin() },
+  ...(crm ? [crm] : []),
   ...(multimodal ? [multimodal] : []),
-]);
+];
+const registered = registerCoreAdminPages(coreOrder.map(id => {
+  const selected = contributions.find(entry => entry.manifest.id === id);
+  if (!selected) { session.dispose(); throw new Error(`组合后台缺少已核定的 ${id} 页面贡献`); }
+  return selected;
+}));
 if (!registered.ok) {
   session.dispose();
   throw new Error(registered.issues.map(issue => `${issue.field} ${issue.message}`).join("\n"));
@@ -111,7 +115,7 @@ const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand:
   agentCapabilities: createRentalAgentPresets(),
   agentCapabilitySource: import.meta.env.DEV && !rental.entries.ai ? "preview" : "configured",
   agentDemo: import.meta.env.DEV,
-  workSources: [...createRentalWorkSources(), ...createCrmWorkSources()],
+  workSources: [...createRentalWorkSources(), ...(crm?.workSources ?? [])],
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),
   coreRouteAliases: navigation.aliases, getCoreContainer: navigation.getCoreContainer,
@@ -121,7 +125,7 @@ const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand:
 applyMotionPreference();
 MotionGlobalConfig.skipAnimations = isMotionReduced();
 const root = document.getElementById("root");
-if (!root) throw new Error("双 Core 后台缺少应用挂载节点");
+if (!root) throw new Error("组合后台缺少应用挂载节点");
 // 页面工厂的更新可传到宿主入口；保留唯一会话和 React root，避免重复 root 与并发刷新。
 const reactRoot = previous?.root ?? createRoot(root);
 reactRoot.render(<StrictMode><host.Provider><App /></host.Provider></StrictMode>);

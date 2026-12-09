@@ -36,7 +36,7 @@ import { useAgentCapabilityDirectory } from "./features/workbench/useAgentCapabi
 import { AgentDemoResults, useAgentMultimodalDemo } from "./features/workbench/AgentDemo";
 import { AgentTaskNavigationProvider, AgentTaskReturn } from './core/AgentTaskNavigation';
 import type { PlatformAgentTaskSource } from './features/workbench/agent-task-sources';
-import type { PlatformAgentDraftHandoff } from './application-context';
+import type { PlatformAgentDraftContext, PlatformAgentDraftFields, PlatformAgentDraftHandoff } from './application-context';
 import "./features/workbench/agent-workbench.css";
 
 const shellMessages = {
@@ -44,8 +44,8 @@ const shellMessages = {
   "面包屑": "Breadcrumb", "收起面板": "Collapse panel", "展开面板": "Expand panel",
   "当前没有可用的业务工作区": "No business workspace is currently available",
   "Agent工作台": "Agent", "管理控制台": "Admin", "工作模式": "Workspace mode",
-  "公共管理": "Shared administration", "业务协作": "Business collaboration",
-  "业务管理": "Business management",
+  "公共管理": "Shared administration", "业务协作": "Business collaboration", "自动化": "Automation",
+  "业务管理": "Business management", "业务空间": "Business spaces", "消息中心": "Inbox", "首页": "Home",
   "整个企业": "Tenant-wide", "切换空间失败": "Workspace switch failed"
 };
 
@@ -57,12 +57,16 @@ function agentDraftKey(capabilityId: string | null, conversationId: string | nul
   return JSON.stringify([capabilityId, conversationId, admissionKey, taskId]);
 }
 type AgentDraftState = {
-  drafts: Record<string, string>;
-  handoff?: { routeKey: string; from: string; to: string };
+  drafts: Record<string, AgentDraft>;
+  handoff?: { origin: AgentDraftOrigin; to: string };
 };
-function activeDraftKey(state: AgentDraftState, routeKey: string, requested: string) {
+type AgentDraft = { text: string; textRevision?: symbol; fields?: PlatformAgentDraftFields; presentation?: PlatformAgentDraftFields;
+  capability?: { coreId: string; key: string; configuration: string } };
+const hasDraftContent = (entry: AgentDraft) => Boolean(entry.text || entry.fields);
+type AgentDraftOrigin = { key: string; requestedDraftKey: string; taskDrafts: boolean };
+function activeDraftKey(state: AgentDraftState, origin: AgentDraftOrigin) {
   const handoff = state.handoff;
-  return handoff?.routeKey === routeKey && handoff.from === requested ? handoff.to : requested;
+  return handoff?.origin === origin ? handoff.to : origin.requestedDraftKey;
 }
 
 /** 可信宿主接回原 Agent/Copilot 呈现；插槽不改变菜单、路由或接口的授权集合。 */
@@ -120,6 +124,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const capabilitySource = useAgentCapabilityDirectory();
   const presets = capabilitySource.data;
   const preset = presets.find(item => agentCapabilityKey(item) === capabilityId);
+  const draftCapability = preset?.configuration && capabilityId
+    ? { coreId: preset.coreId, key: capabilityId, configuration: JSON.stringify(preset.configuration) } : undefined;
   // URL 定位仅用于内存草稿分区。原对话和任务仍经各自读口复权。
   const requestedDraftKey = agentDraftKey(capabilityId, conversationId, admissionKey, taskId);
   const demo = Boolean(agent && agentDemo && search.get("demo") === "multimodal" && !conversationId);
@@ -144,49 +150,119 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   }, []);
   // 当前身份代次内的未发送输入随 GUI 往返保留；不写本机持久缓存，不当成服务端任务。
   const [draftState, setDraftState] = useState<AgentDraftState>({ drafts: {} });
-  const draftStore = useRef(draftState), draftRoute = useRef({ key: location.key, requestedDraftKey });
-  draftRoute.current = { key: location.key, requestedDraftKey };
-  const draftKey = activeDraftKey(draftState, location.key, requestedDraftKey);
-  const agentDraft = agent && session.sessionVerified ? draftState.drafts[draftKey] ?? "" : "";
-  const currentDraftKey = () => activeDraftKey(draftStore.current, location.key, requestedDraftKey);
+  const taskDrafts = Boolean(agent && !demo);
+  const draftStore = useRef(draftState), draftRoute = useRef<AgentDraftOrigin>({ key: location.key, requestedDraftKey, taskDrafts });
+  if (draftRoute.current.key !== location.key || draftRoute.current.requestedDraftKey !== requestedDraftKey || draftRoute.current.taskDrafts !== taskDrafts)
+    draftRoute.current = { key: location.key, requestedDraftKey, taskDrafts };
+  const draftOrigin = draftRoute.current;
+  const draftKey = activeDraftKey(draftState, draftOrigin);
+  const matchingDraft = (entry: AgentDraft | undefined) => entry?.capability && (entry.capability.key !== draftCapability?.key
+    || entry.capability.configuration !== draftCapability?.configuration)
+    ? undefined : entry;
+  const agentDraft = agent && session.sessionVerified ? matchingDraft(draftState.drafts[draftKey])?.text ?? "" : "";
+  const currentDraftKey = () => activeDraftKey(draftStore.current, draftOrigin);
   const updateDraftState = (next: AgentDraftState) => {
     draftStore.current = next;
     setDraftState(next);
   };
-  const canUpdateDraft = () => {
-    const current = runtime.getSession(), latest = draftRoute.current;
-    return agent && session.sessionVerified && current.sessionVerified && !sessionSignal.aborted
+  const sameDraftSession = () => {
+    const current = runtime.getSession();
+    return session.sessionVerified && current.sessionVerified && !sessionSignal.aborted
       && runtime.currentSessionEpoch() === epoch && current.tenant?.tenantId === session.tenant?.tenantId
-      && current.user?.id === session.user?.id && latest.key === location.key && latest.requestedDraftKey === requestedDraftKey;
+      && current.user?.id === session.user?.id;
   };
-  const setAgentDraft = (value: string) => {
+  const canUpdateDraft = () => agent && sameDraftSession() && draftRoute.current === draftOrigin;
+  const editDraft = (change: (entry: AgentDraft | undefined) => AgentDraft | undefined) => {
     if (!canUpdateDraft()) return;
-    const current = draftStore.current;
-    updateDraftState({ ...current, drafts: { ...current.drafts, [currentDraftKey()]: value } });
+    const current = draftStore.current, key = currentDraftKey();
+    const previous = current.drafts[key], next = change(matchingDraft(previous));
+    if (next === previous) return;
+    const drafts = { ...current.drafts };
+    if (next && (hasDraftContent(next) || next.presentation)) drafts[key] = next;
+    else delete drafts[key];
+    updateDraftState({ ...current, drafts });
   };
+  const setAgentDraft = (text: string) => editDraft(entry => ({ ...entry, text, textRevision: text ? Symbol() : undefined, capability: draftCapability }));
+  const fieldsCurrent = () => canUpdateDraft() && !demo && Boolean(draftCapability && preset && capabilitySource.isCurrent(preset));
+  const draftFields = (kind: "fields" | "presentation"): NonNullable<PlatformAgentDraftContext["presentation"]> => ({
+    read: () => fieldsCurrent() ? matchingDraft(draftStore.current.drafts[currentDraftKey()])?.[kind] : undefined,
+    update: change => {
+      if (!fieldsCurrent()) return;
+      editDraft(entry => {
+        const fields = change(entry?.[kind]);
+        return fields === entry?.[kind] ? entry : { ...entry, text: entry?.text ?? "", [kind]: fields, capability: draftCapability };
+      });
+    },
+  });
+  const contextDraft: PlatformAgentDraftContext = {
+    ...draftFields("fields"),
+    presentation: draftFields("presentation"),
+    captureSubmittedText: text => {
+      if (!fieldsCurrent() || !preset) return;
+      const before = draftStore.current, submittedKey = currentDraftKey(), submitted = matchingDraft(before.drafts[submittedKey]);
+      if (!submitted?.text || submitted.text !== text) return;
+      const revision = submitted.textRevision ?? Symbol();
+      if (!submitted.textRevision) updateDraftState({ ...before, drafts: { ...before.drafts, [submittedKey]: { ...submitted, textRevision: revision } } });
+      return expectedFields => {
+        const origin = draftRoute.current;
+        if (!origin.taskDrafts || !sameDraftSession() || !capabilitySource.isCurrent(preset)) return;
+        const current = draftStore.current, key = activeDraftKey(current, origin), entry = matchingDraft(current.drafts[key]);
+        // Original receipt handoff preserves this revision. Equal text in a
+        // later edit or a different conversation is not the submitted draft.
+        if (entry?.textRevision !== revision || entry.fields !== expectedFields) return;
+        const drafts = { ...current.drafts };
+        if (entry.presentation) drafts[key] = { ...entry, text: "", textRevision: undefined, fields: undefined };
+        else delete drafts[key];
+        updateDraftState({ ...current, drafts });
+      };
+    },
+    discard: () => editDraft(() => undefined),
+  };
+  useEffect(() => {
+    const clear = () => { if (Object.keys(draftStore.current.drafts).length || draftStore.current.handoff) updateDraftState({ drafts: {} }); };
+    if (!session.sessionVerified || sessionSignal.aborted) clear();
+    sessionSignal.addEventListener("abort", clear);
+    return () => sessionSignal.removeEventListener("abort", clear);
+  }, [session.sessionVerified, sessionSignal]);
+  useEffect(() => {
+    const current = draftStore.current;
+    if (!Object.keys(current.drafts).length) return;
+    const drafts = Object.fromEntries(Object.entries(current.drafts).filter(([, { capability }]) => {
+      if (!capability) return true;
+      const { state } = capabilitySource.availability(capability.coreId);
+      if (state !== "configured" && state !== "empty" && state !== "denied" && state !== "unavailable") return true;
+      return presets.some(item => agentCapabilityKey(item) === capability.key && JSON.stringify(item.configuration) === capability.configuration);
+    }));
+    if (Object.keys(drafts).length !== Object.keys(current.drafts).length) updateDraftState({ ...current, drafts });
+  }, [capabilitySource, presets]);
   const beginDraftHandoff = (): PlatformAgentDraftHandoff | undefined => {
-    if (!canUpdateDraft() || demo || !preset || admissionKey !== null || taskId !== null
+    if (!canUpdateDraft() || demo || !preset
       || currentDraftKey() !== requestedDraftKey || !capabilitySource.isCurrent(preset)) return;
     let adopted = false;
     return target => {
       const task = "taskId" in target ? target : undefined;
+      const closed = "closedTask" in target ? target.closedTask : undefined;
       if (adopted || !canUpdateDraft() || currentDraftKey() !== requestedDraftKey || !capabilitySource.isCurrent(preset)
         || !agentLocatorId.test(target.conversationId) || conversationId !== null && conversationId !== target.conversationId
-        || task && (!agentLocatorId.test(task.admissionKey) || task.admissionKey.length > 128 || !agentLocatorId.test(task.taskId))) return false;
+        || task && (!agentLocatorId.test(task.admissionKey) || task.admissionKey.length > 128 || !agentLocatorId.test(task.taskId))
+        || (admissionKey !== null || taskId !== null) !== Boolean(closed)
+        || closed && (task || !conversationId || !admissionKey || closed.admissionKey !== admissionKey
+          || !agentLocatorId.test(closed.taskId) || taskId !== null && closed.taskId !== taskId)) return false;
       const to = agentDraftKey(capabilityId, target.conversationId, task?.admissionKey ?? null, task?.taskId ?? null);
       const current = draftStore.current;
-      if (to !== requestedDraftKey && current.drafts[to]) return false;
+      if (to !== requestedDraftKey && matchingDraft(current.drafts[to])) return false;
       adopted = true;
       if (to === requestedDraftKey) return true;
       const drafts = { ...current.drafts };
-      if (drafts[requestedDraftKey]) drafts[to] = drafts[requestedDraftKey];
+      const from = matchingDraft(drafts[requestedDraftKey]);
+      if (from) drafts[to] = from;
       delete drafts[requestedDraftKey];
       // Keep editing the migrated draft while the acknowledged route is being updated.
-      updateDraftState({ drafts, handoff: { routeKey: location.key, from: requestedDraftKey, to } });
+      updateDraftState({ drafts, handoff: { origin: draftOrigin, to } });
       return true;
     };
   };
-  const hasDraft = Object.values(draftState.drafts).some(Boolean);
+  const hasDraft = Object.values(draftState.drafts).some(hasDraftContent);
   const [newTaskPending, setNewTaskPending] = useState(false);
   const ensureDemoPanelOpen = useCallback(() => {
     if (typeof window !== "undefined" && window.matchMedia("(min-width: 960px)").matches) {
@@ -214,9 +290,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     return { path: agentCapabilityPath(item), label: agentCapabilityLabel(item, presets, locale, coreName),
       icon: <AnimatedIcon name="ai" /> };
   });
-  const agentSections: ShellNavigationSection[] = agentAvailable ? [{ key: "agent", label: "Agent", routes: [
+  const agentSections: ShellNavigationSection[] = agentAvailable ? [{ key: "agent", label: "", routes: [
     { path: "/agent?view=new", label: locale === "en-US" ? "New task" : "新任务", icon: <AnimatedIcon name="ai" /> },
-    { path: "/agent", label: locale === "en-US" ? "Workbench" : "工作台", icon: <AnimatedIcon name="dashboard" /> },
     { path: "/agent?view=tasks", label: locale === "en-US" ? "My tasks" : "我的任务", icon: <AnimatedIcon name="orders" /> },
     { path: "/agent?view=attention", label: locale === "en-US" ? "Needs attention" : "待我处理", icon: <AnimatedIcon name="review" /> },
     { path: "/agent?view=recent", label: locale === "en-US" ? "Recent tasks" : "最近任务", icon: <AnimatedIcon name="schedule" /> },
@@ -233,16 +308,18 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       const conversation = requested.searchParams.get('conversation');
       if (conversation && !agentLocatorId.test(conversation)) return;
     }
-    if (path === "/agent?view=new" && agent && agentDraft) {
-      const before = agentDraft;
+    const before = matchingDraft(draftStore.current.drafts[draftKey]);
+    if (path === "/agent?view=new" && agent && before && hasDraftContent(before)) {
       setNewTaskPending(true);
       try {
         const discard = await modal.confirm({ title: locale === "en-US" ? "Start a new task?" : "开始新任务？",
-          content: locale === "en-US" ? "You have an unsent goal. Keep editing it or clear it to start again." : "你有尚未发送的目标，可以继续编辑，也可以清空后重新开始。",
+          content: locale === "en-US" ? "You have unsent input. Keep editing it or clear it to start again." : "你有尚未发送的输入，可以继续编辑，也可以清空后重新开始。",
           okText: locale === "en-US" ? "Clear and start" : "清空并新建", cancelText: locale === "en-US" ? "Continue editing" : "继续编辑" });
         if (!discard || !canUpdateDraft() || currentDraftKey() !== draftKey || draftStore.current.drafts[draftKey] !== before) return;
-        setAgentDraft("");
+        contextDraft.discard();
       } finally { setNewTaskPending(false); }
+    } else if (path === "/agent?view=new" && agent && !conversationId && !admissionKey && !taskId && before?.presentation) {
+      contextDraft.discard();
     }
     onNavigate(path);
   };
@@ -261,6 +338,20 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const selectedCore = cores.data?.cores.find(entry => entry.core.id === selectedCoreId)?.core;
   const selectedWorkspace = selectedCoreId ? coreWorkspaces?.[selectedCoreId] : undefined;
   const corePicker = !session.user?.isSaasAdmin && (coreWorkspaces !== undefined || new Set([...pages.values()].map(page => page.coreId)).size > 1);
+  const inboxEntries = entries.filter(entry => pages.get(entry.key)?.definition.workEntry?.kind === "notifications");
+  const notificationEntry = notifications.center && inboxEntries.find(entry => entry.coreId === notifications.center?.coreId
+    && pages.get(entry.key)?.definition.id === notifications.center?.pageId);
+  const inboxEntry = notificationEntry || inboxEntries.find(entry => entry.coreId === selectedCoreId) || inboxEntries[0];
+  const inboxPath = inboxEntry?.path ?? "/work?view=entries";
+  const inboxFallback = location.pathname === "/work" && search.get("view") === "entries" && !inboxEntry;
+  const workbenchPath = agentAvailable ? "/agent" : "/work";
+  const unread = notificationEntry && !notifications.error && notifications.available !== false
+    ? notifications.messages.filter(item => item.folder === "Inbox" && !item.read && !item.demo).length : 0;
+  const primarySections: ShellNavigationSection[] = [{ key: "tenant-start", label: "", routes: [
+    { path: workbenchPath, label: t("首页"), icon: <AnimatedIcon name="dashboard" /> },
+    { path: inboxPath, label: t("消息中心"), icon: <AnimatedIcon name="messages" />,
+      ...(unread > 0 ? { badge: unread > 99 ? "99+" : String(unread), badgeLabel: locale === "en-US" ? `${unread} unread` : `${unread} 条未读` } : {}) },
+  ] }];
   useEffect(() => {
     if (!registered || !selectedCoreId) return;
     const menu = entries.filter(entry => entry.coreId === selectedCoreId &&
@@ -296,16 +387,17 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const publicGroups = new Map(publicSections.map(section => [section.key, section]));
   const publicPresentation = (section: ShellNavigationSection) => {
     const original = publicGroups.get(section.key);
-    return original ? { ...section, label: original.label, displayLabel: original.displayLabel, icon: original.icon } : section;
+    return original ? { ...section, label: original.label, displayLabel: t(original.displayLabel ?? original.label), icon: original.icon } : section;
   };
-  // Core与公共菜单统一放入“业务管理”，保留原折叠组；键带归属，避免同名组共享展开状态。
+  // 业务空间下保留当前 Core 和公共功能的原分组、权限与顺序。
   const businessSections = [
     ...navigation.business.map(section => ({ ...section, key: `core:${selectedCoreId}:${section.key}`,
       icon: section.icon ?? (section.key === "overview" ? <AnimatedIcon name="dashboard" /> : undefined) })),
     ...[...navigation.collaboration, ...navigation.public].map(publicPresentation).map(section => ({ ...section, key: `public:${section.key}`,
       icon: section.icon ?? (section.key === "overview" ? <AnimatedIcon name="dashboard" /> : undefined) })),
   ].map(section => ({ ...section, routes: section.routes.filter(route =>
-    route.path !== "/settings/appearance" && !(agentAvailable && (route.path === "/" || workbenchIntegrated && route.path === "/work"))) }))
+    route.path !== "/settings/appearance" && route.path !== inboxEntry?.path && route.path !== workbenchPath
+      && !(agentAvailable && (route.path === "/" || workbenchIntegrated && route.path === "/work"))) }))
     .filter(section => section.routes.length);
   const publicPathname = publicAdminMenuPath(location.pathname);
   const publicRoute = publicSections.flatMap(section => section.routes)
@@ -346,15 +438,15 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     : agent
       ? agentSubLabel
         ? [
-            { key: "agent-root", title: <button type="button" className="breadcrumb-link" onClick={() => navigate("/agent")}>{t("Agent工作台")}</button> },
+            { key: "agent-root", title: <button type="button" className="breadcrumb-link" onClick={() => navigate("/agent")}>{t("首页")}</button> },
             { key: "current", title: <WorkspaceBreadcrumbCurrent>{agentSubLabel}</WorkspaceBreadcrumbCurrent> },
           ]
-        : [{ key: "current", title: <WorkspaceBreadcrumbCurrent>{t("Agent工作台")}</WorkspaceBreadcrumbCurrent> }]
+        : [{ key: "current", title: <WorkspaceBreadcrumbCurrent>{t("首页")}</WorkspaceBreadcrumbCurrent> }]
       : personalPage
         ? [...(location.pathname === "/settings/profile" ? [] : [{ key: "profile", title: <button type="button" className="breadcrumb-link"
             onClick={() => navigate("/settings/profile")}>{t("个人中心")}</button> }]),
           { key: "current", title: <WorkspaceBreadcrumbCurrent>{personalPage}</WorkspaceBreadcrumbCurrent> }]
-        : [...sectionCrumb, { key: "current", title: <WorkspaceBreadcrumbCurrent>{t(publicRoute?.displayLabel ?? publicRoute?.label ?? "工作台")}</WorkspaceBreadcrumbCurrent> }];
+        : [...(inboxFallback ? [] : sectionCrumb), { key: "current", title: <WorkspaceBreadcrumbCurrent>{inboxFallback ? t("消息中心") : t(publicRoute?.displayLabel ?? publicRoute?.label ?? "工作台")}</WorkspaceBreadcrumbCurrent> }];
   const saas = session.user?.isSaasAdmin === true;
   const canPlatformSettings = canManagePublicResource(session.user, "saas", "system:params:manage");
   const billingPermission = saas ? "system:tenant:subscription:manage" : "rental-os:subscription:view";
@@ -375,7 +467,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   };
   const workspaceSwitch = selectedWorkspace && selectedCoreId ? { ...selectedWorkspace, onChange: async (id: string) => {
     const before = runtime.getSession();
-    if (!before.sessionVerified || !cores.canAccess(selectedCoreId, [])
+    if (!before.sessionVerified || runtime.currentSessionEpoch() !== epoch || !cores.canAccess(selectedCoreId, [])
       || !selectedWorkspace.options.some(option => option.id === id)) throw new Error("空间选择已失效");
     // 原空间命令负责会话与页面寿命。它可能重建整个 Shell，公共壳不在成功后补旧导航。
     await selectedWorkspace.onChange(id);
@@ -385,8 +477,18 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     ? (search.get('conversation') ? '' : preset ? agentCapabilityPath(preset) : demo ? "/agent?demo=multimodal" : agentView ? `/agent?view=${agentView}` : "/agent")
     : "";
   const nonAgentSelectedKey = !agent ? (current?.path ?? publicPathname) : "";
-  const documentTitle = agent ? agentSubLabel ?? t("工作台")
-    : personalPage ?? (registered ? corePageText(registered.definition.title, locale)
+  const primarySelectedKey = agent ? agentFlatSelectedKey : inboxFallback ? inboxPath
+    : location.pathname === "/work" && !search.has("view") ? workbenchPath : nonAgentSelectedKey;
+  const selectPrimary = (path: string, onNavigate: (path: string) => void) => {
+    if (path === workbenchPath && agentAvailable) { void navigateAgent(path, onNavigate); return; }
+    if (!runtime.getSession().sessionVerified || runtime.currentSessionEpoch() !== epoch) return;
+    const page = path === inboxEntry?.path ? pages.get(inboxEntry.key) : undefined;
+    if (path === inboxEntry?.path && (!page || !cores.canAccess(page.coreId, page.definition.permissions))) return;
+    onNavigate(path);
+  };
+  const notifyWorkspaceFailure = () => toast({ type: "error", title: t("切换空间失败") });
+  const documentTitle = agent ? agentSubLabel ?? t("首页")
+    : personalPage ?? (inboxFallback ? t("消息中心") : registered ? corePageText(registered.definition.title, locale)
       : t(publicRoute?.displayLabel ?? publicRoute?.label ?? (saas ? "平台管理面" : "工作台")));
   // Only the matched business route supplies a Core suffix. The remembered Core
   // does not make a platform page or the shared Agent belong to that Core.
@@ -394,7 +496,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   return <WorkspaceDocumentTitle scopeKey={JSON.stringify([identity, location.pathname, location.search, selectedWorkspace?.value])}
     title={documentTitle} brandName={brandName} context={documentContext}>
     <AgentWorkspaceControls.Provider value={{ open: agentPanelOpen, toggle: () => setAgentPanelOpen(value => !value),
-    draft: agentDraft, setDraft: setAgentDraft, beginDraftHandoff, demoStage, demoController,
+    draft: agentDraft, setDraft: setAgentDraft, contextDraft, beginDraftHandoff, demoStage, demoController,
     contentTarget: agentContentTarget, registerContent: registerAgentContent, ensureOpen: ensureDemoPanelOpen,
     navigationTarget: agentNavigation.target, navigationQuery: agentNavigation.query, navigateFromSidebar: navigateFromAgentSidebar,
     reportNavigationMatches: setAgentNavigationMatches }}>
@@ -405,7 +507,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
         ?? (selectedCore?.scope.kind === "tenant" ? t("整个企业") : undefined)].filter(Boolean).join(" · ") || t("管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact label={t("业务 Core")} value={selectedCoreId ?? ""}
       options={permittedCoreIds.map(id => ({ id, name: cores.data!.cores.find(entry => entry.core.id === id)!.core.name }))}
-      onChange={coreSwitch} secondary={workspaceSwitch} onError={() => toast({ type: "error", title: t("切换空间失败") })} />
+      onChange={coreSwitch} secondary={layout?.navigation ? workspaceSwitch : undefined} onError={notifyWorkspaceFailure} />
       : contextSwitcher ?? <NativeContextSwitcher title={saas ? brandName : session.tenant?.tenantName || brandName}
       fullTitle={saas ? brandName : session.tenant?.tenantName || brandName} subtitle={t(saas ? "平台管理面" : agent ? "Agent工作台" : "管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
@@ -424,11 +526,18 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       ]}
       onSignOut={onSignOut} /></>}
     navigation={layout?.navigation ?? (!saas ? ({ query, onNavigate }) => <>
-      {agentAvailable && <NativeNavigation flat showEmpty={false} query={query} onNavigate={path => void navigateAgent(path, onNavigate)}
-        selectedKey={agentFlatSelectedKey} sections={agentSections} />}
-      {agent && <AgentWorkspaceNavigationTarget query={query} onNavigate={path => void navigateAgent(path, onNavigate)} onTarget={setAgentNavigationTarget} />}
-      <nav aria-label={t("业务管理")}><NativeNavigation sections={businessSections}
-        showEmpty={!agentNavigationMatches && !filterNavigationSections(agentSections, query, translate).length}
+      {filterNavigationSections(primarySections, query, translate).length > 0 && <nav className="tenant-primary-navigation" aria-label={t("功能导航")}>
+        <NativeNavigation flat showEmpty={false} query={query} onNavigate={path => selectPrimary(path, onNavigate)}
+          selectedKey={primarySelectedKey} sections={primarySections} />
+      </nav>}
+      {agentAvailable && (agent || filterNavigationSections(agentSections, query, translate).length > 0) && <nav className="tenant-agent-navigation" aria-label="Agent">
+        <NativeNavigation flat showEmpty={false} query={query} onNavigate={path => void navigateAgent(path, onNavigate)}
+          selectedKey={agentFlatSelectedKey} sections={agentSections} />
+        {agent && <AgentWorkspaceNavigationTarget query={query} onNavigate={path => void navigateAgent(path, onNavigate)} onTarget={setAgentNavigationTarget} />}
+      </nav>}
+      <nav className="tenant-business-navigation" aria-label={t("业务空间")}><NativeNavigation sections={businessSections} groupLabel={t("业务空间")}
+        workspaceGroup={workspaceSwitch} onWorkspaceError={notifyWorkspaceFailure}
+        showEmpty={!agentNavigationMatches && !filterNavigationSections([...primarySections, ...agentSections], query, translate).length}
         selectedKey={nonAgentSelectedKey} query={query} onNavigate={onNavigate} /></nav>
     </> : ({ query, onNavigate }) => <>
       <NativeNavigation sections={navigation.business} groupLabel={selectedCore?.name ?? t("业务 Core")}
@@ -450,13 +559,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     headerPanelControl={layout?.headerPanelControl ?? <WorkspacePanelToggle open={agent ? agentPanelOpen : panelOpen}
       onChange={agent ? setAgentPanelOpen : setPanelOpen} controls={agent ? "agent-result-workspace" : "platform-workspace-panel"}
       label={agent ? locale === "en-US" ? "Results workspace" : "成果工作区" : t(panelOpen ? "收起面板" : "展开面板")} />}
-    wrapContent={layout?.wrapContent ?? (column => <WorkspacePanel id={agent ? "agent-result-workspace" : "platform-workspace-panel"}
+    wrapContent={layout?.wrapContent ?? ((column, { header, body }) => <WorkspacePanel id={agent ? "agent-result-workspace" : "platform-workspace-panel"}
       label={agent ? locale === "en-US" ? "Results workspace" : "成果工作区" : t("业务 Core")} open={agent ? agentPanelOpen : panelOpen}
+      header={saas ? undefined : header}
       defaultWidth={agent ? ADMIN_SHELL_METRICS.agentWorkspaceDefaultWidth : ADMIN_SHELL_METRICS.workspacePanelDefaultWidth}
       minWidth={agent ? 340 : ADMIN_SHELL_METRICS.workspacePanelMinWidth}
       maxWidth={ADMIN_SHELL_METRICS.workspacePanelMaxWidth}
       storageKey={agent ? "zelo:shell:agent-panel-width" : "zelo:shell:workspace-panel-width"}
-      onClose={agent ? closeAgentPanel : closePanel} panel={workspacePanel}><div className="workspace-main-panel">{column}</div></WorkspacePanel>)}
+      onClose={agent ? closeAgentPanel : closePanel} panel={workspacePanel}>{saas ? <div className="workspace-main-panel">{column}</div> : body}</WorkspacePanel>)}
     overlay={<SubscriptionExpiryFloatingCard />}>
     {children}
   </BusinessShell></AgentWorkspaceControls.Provider></WorkspaceDocumentTitle>;

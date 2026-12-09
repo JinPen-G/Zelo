@@ -15,6 +15,7 @@ type Observed = Extract<AiSceneModelQuotePreparationResponseDraft, { original: u
 type Ready = Observed & { preparation: Extract<Observed['preparation'], { status: 'ready' }>;
   sources: Extract<Observed['sources'], { status: 'prepared_input_sources' }> };
 type Result = Extract<AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>['result'];
+type TaskOutcome = NonNullable<Extract<AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>['taskOutcome']>;
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 type Ports = {
   admission(query: AiConversationTurnReferenceDraft, signal: AbortSignal): Promise<unknown>;
@@ -26,7 +27,8 @@ type Marker = { version: 1; turn: AiConversationTurnObservationDraft; answer: Qu
   contentHash: string; scope: AiWorkspaceScope; selectionRevision: string; inputFingerprint: string; projectionHash: string };
 type Prepared = { marker: Marker; signature: string };
 export type QuoteConfirmationState = Readonly<{ busy: boolean; locked: boolean; ready: boolean;
-  preparation: Observed | null; result: Result | null; source: ConfirmedQuoteSource | null; feedback: 'idle' | 'observed' | 'unknown' }>;
+  preparation: Observed | null; result: Result | null; source: ConfirmedQuoteSource | null; taskOutcome: TaskOutcome | null;
+  feedback: 'idle' | 'observed' | 'unknown' }>;
 const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted((value as Record<string, unknown>)[key])])) : value;
 const same = (left: unknown, right: unknown) => JSON.stringify(sorted(left)) === JSON.stringify(sorted(right));
@@ -48,12 +50,12 @@ export class ConversationQuoteConfirmationSession {
     private readonly ports: Ports, private readonly current: () => boolean, private readonly selected: () => QuoteAnswerReference | null,
     private readonly storage: Storage | undefined, private readonly key: string) {
     let locked = true; try { locked = !storage || storage.getItem(key) !== null; } catch { /* fail closed */ }
-    this.state = Object.freeze({ busy: false, locked, ready: false, preparation: null, result: null, source: null, feedback: locked ? 'unknown' : 'idle' });
+    this.state = Object.freeze({ busy: false, locked, ready: false, preparation: null, result: null, source: null, taskOutcome: null, feedback: locked ? 'unknown' : 'idle' });
   }
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   activate() { this.active = true; }
-  retract() { this.prepared = null; this.request?.abort(); this.publish({ ready: false, preparation: null, result: null, source: null }); }
+  retract() { this.prepared = null; this.request?.abort(); this.publish({ ready: false, preparation: null, result: null, source: null, taskOutcome: null }); }
   dispose() { this.active = false; this.prepared = null; this.request?.abort(); }
   private publish(patch: Partial<QuoteConfirmationState>) { this.state = Object.freeze({ ...this.state, ...patch }); this.listeners.forEach(fn => fn()); }
   private check(signal?: AbortSignal, answer?: QuoteAnswerReference) {
@@ -130,7 +132,7 @@ export class ConversationQuoteConfirmationSession {
     const prior = this.prepared;
     if (action === 'confirm' && (!prior || !this.state.ready || this.state.locked)) throw Error('AI_RESULT_UNKNOWN');
     const controller = new AbortController(); this.request = controller; this.prepared = null;
-    this.publish({ busy: true, ready: false, preparation: null, result: null, source: null });
+    this.publish({ busy: true, ready: false, preparation: null, result: null, source: null, taskOutcome: null });
     try {
       if (!this.storage) throw Error('AI_RESULT_UNKNOWN');
       if (action === 'receipt') {
@@ -140,7 +142,8 @@ export class ConversationQuoteConfirmationSession {
         this.binding(value, marker.answer); await this.verifyTurn(controller.signal);
         await this.result(value, marker); this.check(controller.signal);
         if (!same(this.original(), marker)) throw Error('AI_RESULT_UNKNOWN');
-        this.publish({ locked: true, result: structuredClone(value.result), source: this.source(value, marker), feedback: 'observed' }); return value;
+        this.publish({ locked: true, result: structuredClone(value.result), source: this.source(value, marker),
+          taskOutcome: this.taskOutcome(value), feedback: 'observed' }); return value;
       }
       if (this.state.locked || this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
       const answer = action === 'confirm' ? prior!.marker.answer : this.selected(); if (!answer) throw Error('AI_RESOURCE_UNAVAILABLE');
@@ -160,9 +163,10 @@ export class ConversationQuoteConfirmationSession {
       if (!validateAiSceneQuoteHttpResponse('AiSceneModelQuoteConfirmResponseDraft', reply)) throw Error('AI_RESULT_UNKNOWN');
       this.binding(reply, answer); await this.verifyTurn(controller.signal);
       if (this.storage.getItem(this.key) !== raw) throw Error('AI_RESULT_UNKNOWN');
-      if ('result' in reply) { await this.result(reply, prepared.marker); this.check(controller.signal); this.publish({ result: structuredClone(reply.result), source: this.source(reply, prepared.marker) }); }
+      if ('result' in reply) { await this.result(reply, prepared.marker); this.check(controller.signal); this.publish({ result: structuredClone(reply.result),
+        source: this.source(reply, prepared.marker), taskOutcome: this.taskOutcome(reply) }); }
       this.publish({ feedback: 'observed' }); return reply;
-    } catch (error) { if (this.active) this.publish({ ready: false, preparation: null, result: null, source: null, feedback: 'unknown' }); throw error; }
+    } catch (error) { if (this.active) this.publish({ ready: false, preparation: null, result: null, source: null, taskOutcome: null, feedback: 'unknown' }); throw error; }
     finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   }
   private async result(value: Extract<AiSceneModelQuoteConfirmResponseDraft | AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>, marker: Marker) {
@@ -173,5 +177,20 @@ export class ConversationQuoteConfirmationSession {
   private source(value: Extract<AiSceneModelQuoteConfirmResponseDraft | AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>, marker: Marker): ConfirmedQuoteSource | null {
     return value.result.status === 'quoted' && value.result.quote && value.receipt.state === 'observed'
       ? { answer: structuredClone(marker.answer), quoteId: value.result.quote.id, runId: value.receipt.runId } : null;
+  }
+  private taskOutcome(value: Extract<AiSceneModelQuoteConfirmResponseDraft | AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>): TaskOutcome | null {
+    const outcome = value.taskOutcome;
+    if (this.turn.quoteDeliverable !== 'saved_quote') {
+      if (outcome !== undefined && outcome !== 'not_changed_by_quote') throw Error('AI_RESULT_UNKNOWN');
+      return null;
+    }
+    if (outcome === 'saved_quote_completed') {
+      if (!value.result.quote || value.result.quotePersistence !== 'saved' || !['quoted', 'expired'].includes(value.result.status))
+        throw Error('AI_RESULT_UNKNOWN');
+      return outcome;
+    }
+    // Older hosts may return the original quote but no completion witness.
+    // Keep it readable without interpreting saved quotation as Task success.
+    return 'saved_quote_completion_not_observed';
   }
 }

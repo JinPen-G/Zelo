@@ -1,5 +1,6 @@
 'use strict';
-/** 旧同仓开发锁只记录 Prisma 输入。这里准备独立普通 v1 候选，并只读核对成对的恢复材料。 */
+/** 旧同仓开发锁只记录 Prisma 输入。普通 v1 首次转换与固定前任的继续前进共用原升级计划，
+ * 保留原数据、Core 和历史账，并核对普通及 v3 候选的恢复材料。 */
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -11,7 +12,6 @@ const root = path.resolve(__dirname, '..');
 const legacyDirectory = path.join(root, 'apps/rental-api/prisma-development');
 const legacyLock = path.join(legacyDirectory, 'core.deployment.lock.json');
 const development = path.join(root, 'output/development');
-const receiptPath = path.join(development, 'workspace.json');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const platformBaselineFormat = 'zelo-development-platform-baseline-1';
@@ -25,19 +25,35 @@ const jsonInput = file => {
   return pack.readOrdinary(file, 8 * 1024 * 1024);
 };
 
-function readLegacyWorkspace() {
-  const { CoreDeploymentLockSchema } = require('@rental-os/core-contracts');
-  const previousBytes = jsonInput(legacyLock), previous = CoreDeploymentLockSchema.parse(JSON.parse(previousBytes));
-  const receiptBytes = jsonInput(receiptPath), receipt = JSON.parse(receiptBytes);
-  if (receipt.format !== 'zelo-source-development-1' || receipt.release !== false || !samePath(receipt.sourceRoot, root)
-    || !samePath(receipt.lock, legacyLock) || receipt.baseCommit !== previous.platform.source.commit
+/** 原可变开发收据只证明其锁和完整选择；Prisma 原摘要另由旧底座转换入口核对。 */
+function readSourceDevelopmentReceipt(directory = root) {
+  require('./development-workspace-publication.cjs').requireNoPendingSourcePublication(directory);
+  const lockFile = path.join(directory, 'apps/rental-api/prisma-development/core.deployment.lock.json');
+  const recordFile = path.join(directory, 'output/development/workspace.json');
+  return parseSourceDevelopmentReceipt(directory, jsonInput(lockFile), jsonInput(recordFile));
+}
+
+/** 恢复入口核原始锁／收据快照，沿同一身份合同，不读取半发布的活动记录。 */
+function parseSourceDevelopmentReceipt(directory, previousBytes, receiptBytes) {
+  const { CoreDeploymentLockSchema } = createRequire(path.join(directory, 'package.json'))('@rental-os/core-contracts');
+  const lockFile = path.join(directory, 'apps/rental-api/prisma-development/core.deployment.lock.json');
+  const previous = CoreDeploymentLockSchema.parse(JSON.parse(previousBytes)), receipt = JSON.parse(receiptBytes);
+  require('./rental-host-lock.cjs').selectActivationHost(previous.cores);
+  if (receipt.format !== 'zelo-source-development-1' || receipt.release !== false || !samePath(receipt.sourceRoot, directory)
+    || !samePath(receipt.lock, lockFile) || receipt.baseCommit !== previous.platform.source.commit
     || receipt.platform !== previous.platform.versions.platform || !/^[a-f\d]{64}$/u.test(receipt.sourceSha256 ?? '')
     || !Number.isFinite(Date.parse(receipt.generatedAt)) || previous.dataCapabilities?.length
-    || previous.cores[0]?.manifest.id !== 'rental' || !previous.cores.some(({ manifest }) => manifest.id === 'crm')
     || !isDeepStrictEqual(receipt.cores, previous.cores.map(({ manifest }) => ({ id: manifest.id, version: manifest.version,
       dataVersion: manifest.data.version, migrations: manifest.data.migrations.length })))
     || !isDeepStrictEqual(receipt.packageSha256, Object.fromEntries(previous.cores.map(({ manifest, sha256 }) => [manifest.id, sha256]))))
     throw Error('旧开发锁缺同工作区原生成记录，或原底座与 Core 选择已经变化');
+  const coreArchives = require('./development-core-archives.cjs').readSourceCoreArchiveLocations(directory, previousBytes, previous, receipt);
+  return { previous, previousBytes, receiptBytes, receiptSha256: hash(receiptBytes), coreArchives };
+}
+
+function readLegacyWorkspace() {
+  const record = readSourceDevelopmentReceipt();
+  const { previous } = record;
   const prisma = pack.readTree(path.join(root, 'apps/platform-api/prisma'), () => true);
   const prismaSha256 = hash([...prisma].sort(([left], [right]) => left.localeCompare(right))
     .map(([file, bytes]) => file + '\0' + hash(bytes)).join('\n'));
@@ -45,12 +61,12 @@ function readLegacyWorkspace() {
   for (const migration of previous.platform.data.migrations)
     if (hash(prisma.get(migration.file.slice('prisma/'.length)) ?? Buffer.alloc(0)) !== migration.sha256)
       throw Error('旧开发锁的公共迁移原文变化：' + migration.id);
-  return { previous, previousBytes, receiptSha256: hash(receiptBytes), prisma, prismaSha256 };
+  return { ...record, prisma, prismaSha256 };
 }
 
 function inspectLegacyPlatformBaseline(options = {}) {
-  const { previous, previousBytes, receiptSha256, prisma, prismaSha256 } = readLegacyWorkspace();
-  const archives = pack.selectPreviousCoreArchives(previous, options);
+  const { previous, previousBytes, receiptSha256, prisma, prismaSha256, coreArchives } = readLegacyWorkspace();
+  const archives = pack.selectPreviousCoreArchives(previous, options, coreArchives);
   const packages = [];
   const corePackages = previous.cores.map(pin => {
     const archive = archives.get(pin.manifest.id);
@@ -146,11 +162,16 @@ function requireOriginalHistoryContinuity(lock, observed, prepared, requireCoreA
   return receipts;
 }
 
-function loadCandidateActivationContract(directory) {
+function loadCandidateContract(directory, name, expectedFile, receipt) {
   const fromCandidate = createRequire(path.join(directory, 'apps/rental-api/package.json'));
-  const file = fromCandidate.resolve('@rental-os/core-contracts/capability-activation');
-  if (!samePath(file, path.join(directory, activationContractFile))) throw Error('启用合同须来自所选候选的固定编译产物');
+  const file = fromCandidate.resolve('@rental-os/core-contracts/' + name);
+  if (!samePath(file, path.join(directory, expectedFile))) throw Error('启用合同须来自所选候选的固定编译产物');
+  if (receipt) receipt.requirePinned(expectedFile, pack.readOrdinary(file));
   return fromCandidate(file);
+}
+
+function loadCandidateActivationContract(directory) {
+  return loadCandidateContract(directory, 'capability-activation', activationContractFile);
 }
 
 function platformBaselineDirectory(candidate) {
@@ -164,13 +185,70 @@ function requireForwardPlatformSource(sourceCommit, previous, api) {
   const read = file => JSON.parse(snapshot.files.get(path.join(root, file).split(path.sep).join('/')));
   const version = api.CoreReleaseVersionSchema.parse(read('package.json').version);
   if (api.compareCoreReleaseVersions(version, previous.platform.versions.platform) <= 0)
-    throw Error(`原开发锁为 ${previous.platform.versions.platform}。固定底座提交须使用前进版本，不能以同版本更换摘要。`);
+    throw Error(`原普通锁为 ${previous.platform.versions.platform}。固定底座提交须使用前进版本，不能以同版本更换摘要。`);
   const incompatible = previous.cores.filter(({ manifest }) => !api.isCoreVersionSupported(version, manifest.compatibility.platform));
   if (incompatible.length) throw Error(`底座 ${version} 不在已装 Core 的兼容范围：` + incompatible.map(({ manifest }) => manifest.id).join('、'));
   const lock = read('package-lock.json');
   if (lock.version !== version || lock.packages?.['']?.version !== version)
     throw Error('固定底座根 package.json、npm 锁 version 及 packages[""].version 须声明同一版本');
   return version;
+}
+
+/** 普通 Rental 前进只接受固定源码中与原数据一致的一次包版本前进。 */
+function requireForwardRentalSource(sourceCommit, installedDirectory, pin, api) {
+  const { fixedHostSources } = require('./rental-host-activation.cjs');
+  const { lockedDependency } = require('./rental-host-lock.cjs');
+  const workspace = 'packages/rental-core', metadataPath = `${workspace}/package.json`, identityPath = `${workspace}/src/core-identity.ts`;
+  const { sourceFiles, npmLock } = fixedHostSources(sourceCommit, ['package.json', metadataPath, identityPath, `${workspace}/prisma`]);
+  const absolute = file => path.join(root, file).split(path.sep).join('/');
+  const read = file => sourceFiles.get(absolute(file));
+  const metadata = JSON.parse(read(metadataPath)), name = '@rental-os/rental-core';
+  const version = api.CoreReleaseVersionSchema.parse(metadata.version);
+  if (metadata.name !== name || pin.manifest.source.repository !== 'https://github.com/JinPen-G/Zelo'
+    || api.compareCoreReleaseVersions(version, pin.manifest.version) <= 0)
+    throw Error(`标准 Rental 包须来自 Zelo 固定提交及高于已安装 ${pin.manifest.version} 的前进版本`);
+
+  const ts = require('typescript');
+  const identity = ts.createSourceFile(identityPath, read(identityPath).toString('utf8'), ts.ScriptTarget.Latest, false);
+  const declarations = identity.statements.flatMap(statement => ts.isVariableStatement(statement)
+    && (statement.declarationList.flags & ts.NodeFlags.Const) && statement.modifiers?.some(item => item.kind === ts.SyntaxKind.ExportKeyword)
+    ? statement.declarationList.declarations.filter(item => ts.isIdentifier(item.name) && item.name.text === 'RENTAL_CORE_VERSION') : []);
+  const value = declarations[0]?.initializer;
+  if (identity.parseDiagnostics.length || declarations.length !== 1 || !value || !ts.isStringLiteral(value) || value.text !== version)
+    throw Error('固定 Rental 的 RENTAL_CORE_VERSION 须与其 package.json 版本一致');
+
+  const workspaces = JSON.parse(read('package.json')).workspaces;
+  const pointsToRental = owner => {
+    const link = npmLock.packages[lockedDependency(npmLock, owner, name)];
+    return link?.link === true && link.resolved === workspace;
+  };
+  if (npmLock.lockfileVersion !== 3 || !Array.isArray(workspaces) || !workspaces.includes(workspace)
+    || npmLock.packages?.[workspace]?.version !== version || !pointsToRental(''))
+    throw Error('固定根 npm 锁须把 Rental 前进版本登记为原工作区');
+  const mismatch = [];
+  for (const owner of ['', ...workspaces]) for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    const declared = npmLock.packages[owner]?.[field]?.[name];
+    if (declared === undefined) continue;
+    if (!pointsToRental(owner) || (api.CoreReleaseVersionSchema.safeParse(declared).success && declared !== version))
+      mismatch.push(`${owner || '根包'} (${field})`);
+  }
+  if (mismatch.length) throw Error('固定 npm 锁中的 Rental 引用与前进版本错配：' + mismatch.join('、'));
+
+  const sourcePrisma = absolute(`${workspace}/prisma`) + '/';
+  const migrations = new Map(pin.manifest.data.migrations.map(({ file, sha256 }) => [absolute(`${workspace}/${file}`), sha256]));
+  for (const file of sourceFiles.keys())
+    if (file.startsWith(sourcePrisma + 'migrations/') && file.endsWith('/migration.sql') && !migrations.has(file))
+      throw Error('普通 Rental 前进不能增加迁移：' + file.slice(sourcePrisma.length));
+  for (const [file, sha256] of migrations) {
+    const bytes = sourceFiles.get(file);
+    if (!bytes || hash(bytes) !== sha256) throw Error('普通 Rental 前进须保留原 SQL：' + file.slice(sourcePrisma.length));
+  }
+  for (const file of ['prisma/schema.prisma', 'prisma/migrations/migration_lock.toml']) {
+    const original = pack.readOrdinary(path.join(installedDirectory, workspace, file));
+    const selected = read(`${workspace}/${file}`);
+    if (!selected?.byteLength || !original.equals(selected))
+      throw Error('普通 Rental 前进须保留原数据材料：' + file);
+  }
 }
 
 /** 普通候选一次只前进一个包，保留其余 pin 与所有原数据。 */
@@ -197,13 +275,29 @@ function requireOrdinaryBaselineTransition(previous, current, format) {
   if (!valid) throw Error('普通候选须保留原数据、其他包与顺序，并从同一来源前进所选版本');
 }
 
-function readPreparedData(directory) {
-  return pack.readTree(directory, file => file === 'core.deployment.lock.json' || file === 'schema.prisma'
-    || /^migrations\/(?:migration_lock\.toml|[^/]+\/migration\.sql)$/u.test(file));
+/** 名称和摘要来自正式锁计划或已核原账；实际目录不能多出 Prisma 会发现的迁移。 */
+function readPreparedData(directory, migrations) {
+  const expected = new Map([['core.deployment.lock.json', undefined], ['schema.prisma', undefined],
+    ['migrations/migration_lock.toml', hash('provider = "mysql"\n')]]);
+  const directories = new Set(['migrations']);
+  for (const { migrationName, checksum } of migrations) {
+    if (typeof migrationName !== 'string' || !migrationName || /[/\\]/u.test(migrationName)
+      || ['.', '..', 'migration_lock.toml'].includes(migrationName) || !/^[a-f0-9]{64}$/u.test(checksum ?? ''))
+      throw Error('原迁移材料缺少准确的目录名称或摘要');
+    const parent = `migrations/${migrationName}`, file = `${parent}/migration.sql`;
+    if (expected.has(file)) throw Error('原迁移材料重复登记：' + migrationName);
+    directories.add(parent);
+    expected.set(file, checksum);
+  }
+  const files = pack.readTree(directory, file => expected.has(file), parent => directories.has(parent));
+  if (files.size !== expected.size || [...expected].some(([file, checksum]) => !files.get(file)?.length
+    || checksum !== undefined && hash(files.get(file)) !== checksum))
+    throw Error('实际部署目录缺少完整材料，或迁移原文与原锁／原账不同');
+  return files;
 }
 
 function requireSamePreparedData(directory, candidateFiles, receipts) {
-  const priorFiles = readPreparedData(directory);
+  const priorFiles = readPreparedData(directory, receipts);
   if (priorFiles.size !== candidateFiles.size
     || [...candidateFiles].some(([file, bytes]) => !priorFiles.has(file)
       || file !== 'core.deployment.lock.json' && !Buffer.from(bytes).equals(priorFiles.get(file)))
@@ -212,34 +306,76 @@ function requireSamePreparedData(directory, candidateFiles, receipts) {
     throw Error('普通 v1 候选未能逐字节保留原组合 schema、迁移目录和历史账对应关系');
 }
 
-async function readVerifiedOrdinaryCandidate(directory, lockSha256, contextSha256, web = false) {
+/** 原源码入口执行状态查询或显式迁移前核实际准备材料；不读取环境或连接数据库。 */
+function readSourcePreparedData(directory = root) {
+  const receipt = readSourceDevelopmentReceipt(directory);
+  // 旧普通开发包尚无 v3 出口；名称仍由原 v1 部署合同和公共迁移的原路径确定。
+  const { corePrismaMigrationName } = createRequire(path.join(directory, 'package.json'))('@rental-os/core-contracts/deployment');
+  const migrations = [...receipt.previous.platform.data.migrations.map(item => {
+    const migrationName = /^prisma\/migrations\/([^/]+)\/migration\.sql$/u.exec(item.file)?.[1];
+    if (!migrationName) throw Error('普通开发锁的公共迁移缺少原目录名');
+    return { migrationName, checksum: item.sha256 };
+  }), ...receipt.previous.cores.flatMap(({ manifest }) => manifest.data.migrations.map(item => ({
+    migrationName: corePrismaMigrationName(manifest.id, item.id), checksum: item.sha256 })))];
+  const files = readPreparedData(path.join(directory, 'apps/rental-api/prisma-development'), migrations);
+  const clientSchema = pack.readOrdinary(path.join(directory, 'apps/rental-api/generated/client/schema.prisma'));
+  const { samePrismaSchema } = require('./build-selected-prisma.cjs');
+  if (!files.get('core.deployment.lock.json').equals(receipt.previousBytes)
+    || !samePrismaSchema(files.get('schema.prisma').toString('utf8'), clientSchema.toString('utf8')))
+    throw Error('普通源码准备目录与原开发锁或所选 Client schema 不同');
+  const current = readSourceDevelopmentReceipt(directory);
+  if (!current.previousBytes.equals(receipt.previousBytes) || !current.receiptBytes.equals(receipt.receiptBytes))
+    throw Error('核对期间原开发锁或源码准备收据已变化');
+  return { files, lockSha256: hash(receipt.previousBytes), receiptSha256: receipt.receiptSha256 };
+}
+
+function readCandidateReceipt(directory, lockSha256, contextSha256, publicAi) {
   const { lockFile, contextFile } = require('./rental-host-activation.cjs');
+  const label = publicAi ? 'v3 候选' : '普通候选';
   const lockPath = path.join(directory, lockFile), contextPath = path.join(directory, contextFile);
   const lockBytes = jsonInput(lockPath);
-  if (hash(lockBytes) !== lockSha256) throw Error('所选普通候选的锁摘要与指定值不同');
+  if (hash(lockBytes) !== lockSha256) throw Error(`所选${label}的锁摘要与指定值不同`);
   const contextBytes = jsonInput(contextPath), contextDigest = hash(contextBytes);
-  if (contextSha256 !== undefined && contextDigest !== contextSha256) throw Error('所选普通候选的上下文摘要与指定值不同');
-  const { launchEnvironment, verifyMaterials } = require('./dev-workspace-ai.cjs');
-  const verified = await verifyMaterials(launchEnvironment({}, web, directory, false), web, directory, { publicAi: false });
+  if (contextSha256 !== undefined && contextDigest !== contextSha256) throw Error(`所选${label}的上下文摘要与指定值不同`);
+  const context = JSON.parse(contextBytes);
+  if (context?.format !== 'rental-host-context-1' || context.aiMode !== (publicAi ? 'enabled' : 'disabled') || context.deployment !== 'pending'
+    || context.installation !== (publicAi ? 'activate-capability' : undefined) || context.ledgerVersion !== (publicAi ? 3 : undefined)
+    || context.deploymentLockSha256 !== lockSha256
+    || !Array.isArray(context.files) || context.files.some(item => typeof item?.file !== 'string' || !/^[a-f0-9]{64}$/u.test(item.sha256 ?? '')))
+    throw Error(`缺少与实际部署锁配对的${label}上下文`);
+  const pinned = new Map(context.files.map(({ file, sha256 }) => [file, sha256]));
+  if (pinned.size !== context.files.length || pinned.get(lockFile) !== lockSha256)
+    throw Error(`${label}上下文的文件登记重复或未固定实际部署锁`);
   const requireUnchanged = () => {
     if (!lockBytes.equals(jsonInput(lockPath)) || !contextBytes.equals(jsonInput(contextPath)))
-      throw Error('核对期间所选普通候选的锁或上下文已变化');
+      throw Error(`核对期间所选${label}的锁或上下文已变化`);
   };
-  requireUnchanged();
-  if (verified.lockSha256 !== lockSha256 || verified.contextSha256 !== contextDigest)
-    throw Error('实际核对结果与所选普通候选的锁或上下文不同');
-  const pinned = new Map(JSON.parse(contextBytes).files.map(({ file, sha256 }) => [file, sha256]));
   const requirePinned = (file, bytes) => {
-    if (hash(bytes) !== pinned.get(file)) throw Error('所选普通候选材料与上下文不同：' + file);
+    if (hash(bytes) !== pinned.get(file)) throw Error(`所选${label}材料与上下文不同：` + file);
     return bytes;
   };
-  return { verified, requireUnchanged, requirePinned };
+  return { lockBytes, context, contextDigest, requireUnchanged, requirePinned };
+}
+
+function readOrdinaryCandidateReceipt(directory, lockSha256, contextSha256) {
+  return readCandidateReceipt(directory, lockSha256, contextSha256, false);
+}
+
+async function readVerifiedOrdinaryCandidate(directory, lockSha256, contextSha256, web = false) {
+  const receipt = readOrdinaryCandidateReceipt(directory, lockSha256, contextSha256);
+  const { launchEnvironment, verifyMaterials } = require('./dev-workspace-ai.cjs');
+  const verified = await verifyMaterials(launchEnvironment({}, web, directory, false), web, directory, { publicAi: false });
+  receipt.requireUnchanged();
+  if (verified.lockSha256 !== lockSha256 || verified.contextSha256 !== receipt.contextDigest)
+    throw Error('实际核对结果与所选普通候选的锁或上下文不同');
+  return { ...receipt, verified };
 }
 
 function describeBaseline(output, result, archiveSha256, originalHistoryCount) {
-  const { lockFile, contextFile, storageDirectory } = require('./rental-host-activation.cjs');
+  const { lockFile, contextFile, storageDirectory, describeCoreArchives } = require('./rental-host-activation.cjs');
   const reference = 'platform-' + archiveSha256;
   return { status: 'prepared', deployment: 'pending', directory: output, lock: path.join(output, lockFile),
+    coreArchives: describeCoreArchives(output, result.activeLock.cores, result.originalCoreArchives),
     lockSha256: result.context.deploymentLockSha256, context: path.join(output, contextFile), contextSha256: hash(result.contextBytes),
     storageRoot: path.join(output, storageDirectory), platformArchive: path.join(output, storageDirectory, 'archives', reference + '.tgz'),
     archiveSha256, reference, originalHistoryCount, pendingMigrations: 0 };
@@ -264,13 +400,25 @@ async function requireReadOnlyConnection(reader) {
 
 /** 显式读取本机安装。只向原观察入口提供同事务的读能力，不把连接配置写入输出。 */
 async function readActivationDatabase(directory, expectedSchema, observe, environment = process.env) {
+  // 连接参数可由调用者传入；Prisma 实际解析引擎仍读取当前进程。两处都不能覆盖随包引擎。
+  for (const selected of environment === process.env ? [environment] : [environment, process.env]) {
+    if (selected.PRISMA_QUERY_ENGINE_LIBRARY !== undefined || selected.PRISMA_QUERY_ENGINE_BINARY !== undefined
+      || selected.PRISMA_CLIENT_ENGINE_TYPE !== undefined && selected.PRISMA_CLIENT_ENGINE_TYPE !== 'library')
+      throw Error('安装观察只接受所选 Client 随包的 library 引擎，不能覆盖引擎路径或模式');
+  }
   const databaseUrl = new URL(activationReadOnlyUrl(environment));
   databaseUrl.searchParams.set('connection_limit', '1');
   const client = path.join(directory, 'apps/rental-api/generated/client/index.js');
-  pack.readOrdinary(client, 32 * 1024 * 1024);
-  const actualSchema = pack.readOrdinary(path.join(path.dirname(client), 'schema.prisma')).toString('utf8');
-  if (!require('./build-selected-prisma.cjs').samePrismaSchema(actualSchema, expectedSchema))
+  const runtime = pack.readOrdinary(client, 32 * 1024 * 1024);
+  const actualSchema = pack.readOrdinary(path.join(path.dirname(client), 'schema.prisma'));
+  if (!require('./build-selected-prisma.cjs').samePrismaSchema(actualSchema.toString('utf8'), expectedSchema))
     throw Error('安装观察须使用与所选锁组合 schema 一致的专属 Client');
+  // 旧开发与显式标准锁也要核真正交给 getPrismaClient 的 schema，旁边有同名文件不构成证明。
+  const engine = require('./rental-host-activation.cjs').requireSelectedClientRuntime(require('typescript'), runtime, actualSchema,
+    'apps/rental-api/generated/client');
+  const engineFile = path.join(path.dirname(client), engine), engineBytes = pack.readOrdinary(engineFile);
+  if (!engineBytes.length) throw Error('安装观察缺少所选 Client 的原 native 引擎');
+  const engineSha256 = hash(engineBytes);
   let connection;
   try {
     const { PrismaClient } = require(client);
@@ -278,10 +426,14 @@ async function readActivationDatabase(directory, expectedSchema, observe, enviro
     // 本进程的独立会话由服务器限制为只读。若连接池换了连接，先停止采集。
     await connection.$executeRaw`SET SESSION TRANSACTION READ ONLY`;
     const connectionId = await requireReadOnlyConnection(connection);
-    return await connection.$transaction(async transaction => {
+    const observed = await connection.$transaction(async transaction => {
       if (await requireReadOnlyConnection(transaction) !== connectionId) throw Error('读取期间 MySQL 会话已变化');
       return observe(Object.freeze({ $queryRaw: transaction.$queryRaw.bind(transaction) }));
     }, { isolationLevel: 'RepeatableRead', maxWait: 5000, timeout: 30000 });
+    if (!runtime.equals(pack.readOrdinary(client, 32 * 1024 * 1024))
+      || !actualSchema.equals(pack.readOrdinary(path.join(path.dirname(client), 'schema.prisma')))
+      || engineSha256 !== hash(pack.readOrdinary(engineFile))) throw Error('安装观察期间所选 Client 材料已变化');
+    return observed;
   } catch { throw Error('无法核定完整原迁移账与实际物理结构。请核对当前安装、所选 Core 和只读连接权限。'); }
   finally { if (connection) await connection.$disconnect().catch(() => { throw Error('原安装观察连接未正常结束'); }); }
 }
@@ -318,35 +470,47 @@ async function capturePlatformBaseline({ name, installed, previousLock, platform
   if (lock.platform.versions.node !== process.versions.node) throw Error('当前 Node 版本与所选原普通锁不同');
   const { selectActivationHost } = require('./rental-host-lock.cjs');
   const profile = selectActivationHost(lock.cores);
-  let adopted;
+  let adopted, adoptedReceipt;
   if (installed) {
-    const { launchEnvironment, verifyMaterials } = require('./dev-workspace-ai.cjs');
-    adopted = await verifyMaterials(launchEnvironment({}, false, directory, false), false, directory, { publicAi: false });
-    if (adopted.lockSha256 !== lockSha256) throw Error('已采用普通候选的实际锁已变化');
-    const fromRental = createRequire(path.join(directory, 'apps/rental-api/package.json'));
-    fromRental('./dist/bootstrap.js').requirePinnedRentalPrismaRuntime(process.env);
+    adoptedReceipt = await readVerifiedOrdinaryCandidate(directory, lockSha256);
+    adopted = adoptedReceipt.verified;
   } else if (previousLock) {
     await readPinnedPlatformArchive(lock, filename, platformArchive);
   }
-  const corePackages = adopted ? undefined : pack.readFixedCorePackages(root, lock, { previousCoreArchives, previousRentalPackage });
-  const expectedSchema = pack.readOrdinary(path.join(path.dirname(filename), 'schema.prisma')).toString('utf8');
+  const corePackages = adopted ? undefined : pack.readFixedCorePackages(root, lock, { previousCoreArchives, previousRentalPackage }, legacy?.coreArchives);
+  const schemaBytes = pack.readOrdinary(path.join(path.dirname(filename), 'schema.prisma'));
+  adoptedReceipt?.requirePinned('apps/rental-api/prisma-deployment/schema.prisma', schemaBytes);
+  const expectedSchema = schemaBytes.toString('utf8');
   let readBaseline;
   if (fixedObserver) {
     readBaseline = createLegacyBaselineReader({ sourceCommit, observerTree, previous: lock, prisma: legacy.prisma, expectedSchema, corePackages });
   } else {
     const fromHost = createRequire(path.resolve(directory, profile.ordinaryEntry));
     try {
-      readBaseline = profile.id === 'rental-collaboration'
-        ? fromHost('./rental-collaboration-baseline.js').createRentalCrmActivationBaseline(lock)
-        : fromHost('@rental-os/rental-api/activation-baseline').createRentalActivationBaseline(lock);
+      const collaboration = profile.id === 'rental-collaboration';
+      const specifier = collaboration ? './rental-collaboration-baseline.js' : '@rental-os/rental-api/activation-baseline';
+      const observerFile = collaboration ? 'apps/crm-api/dist-collaboration/rental-collaboration-baseline.js'
+        : 'apps/rental-api/dist/activation-baseline.js';
+      const resolved = fromHost.resolve(specifier);
+      if (!samePath(resolved, path.join(directory, observerFile))) throw Error('基线观察器未解析到所选宿主的正式入口');
+      adoptedReceipt?.requirePinned(observerFile, pack.readOrdinary(resolved));
+      const observer = fromHost(resolved);
+      readBaseline = collaboration ? observer.createRentalCrmActivationBaseline(lock) : observer.createRentalActivationBaseline(lock);
     } catch (error) {
       if (legacy && error?.code === 'MODULE_NOT_FOUND') throw Error('旧开发宿主缺基线观察器，请用 --source-commit 或 --observer-tree 选择固定源码');
       throw error;
     }
   }
+  adoptedReceipt?.requireUnchanged();
   const observation = await readActivationDatabase(directory, expectedSchema, readBaseline, environment);
-  if (adopted) requireOriginalHistoryContinuity(lock, observation.originalMigrations, adopted,
-    loadCandidateActivationContract(directory).requireCoreActivationHistory);
+  if (adoptedReceipt) {
+    // 数据读取期间允许其他开发继续，但采集结果不能绑定到被替换的同锁宿主或 Client。
+    // 复用原完整读口，既核原上下文，也核观察器、实际包、运行解析与两份 Client 字节。
+    await readVerifiedOrdinaryCandidate(directory, lockSha256, adoptedReceipt.contextDigest);
+    const contract = loadCandidateContract(directory, 'capability-activation', activationContractFile, adoptedReceipt);
+    requireOriginalHistoryContinuity(lock, observation.originalMigrations, adopted, contract.requireCoreActivationHistory);
+    adoptedReceipt.requireUnchanged();
+  }
   if (!bytes.equals(jsonInput(filename)) || (legacy && readLegacyWorkspace().receiptSha256 !== legacy.receiptSha256))
     throw Error('读取期间原运行锁或普通运行材料已变化，未写入基线');
 
@@ -356,20 +520,39 @@ async function capturePlatformBaseline({ name, installed, previousLock, platform
   pack.writeExclusiveMaterial(output, material, 8 * 1024 * 1024, 0o600);
   return { status: 'observed', deployment: 'not-prepared', baseline: output, sha256: hash(material), lockSha256,
     originalMigrations: observation.originalMigrations.length, originalHistorySha256: originalMigrationHistorySha256(observation.originalMigrations),
+    ...(adoptedReceipt && { contextSha256: adoptedReceipt.contextDigest }),
     ...(sourceCommit && { observerCommit: sourceCommit }), ...(observerTree && { observerTree }) };
 }
 
-async function preparePlatformBaseline({ candidate, baseline, sourceCommit, previousRentalPackage, previousCoreArchives }) {
+async function preparePlatformBaseline({ candidate, installed, baseline, sourceCommit, previousRentalPackage, previousCoreArchives }) {
   const output = platformBaselineDirectory(candidate);
   if (fs.existsSync(output)) throw Error('普通 v1 候选目录已存在');
-  const old = readLegacyWorkspace(), { previous } = old;
+  if (installed !== undefined && (installed === candidate || previousRentalPackage || previousCoreArchives?.length))
+    throw Error('普通底座前进须选择不同的固定前任，不能另选旧开发归档');
   const api = require('@rental-os/core-contracts');
   const { selectActivationHost } = require('./rental-host-lock.cjs');
-  const { assembleDevelopmentCandidate, publish } = require('./rental-host-activation.cjs');
-  if (previous.platform.versions.node !== process.versions.node) throw Error('当前 Node 版本与原开发锁不同');
+  const { assembleDevelopmentCandidate, publish, lockFile, deploymentDirectory, archiveDirectory } = require('./rental-host-activation.cjs');
+  let old, priorDataDirectory = legacyDirectory;
+  if (installed === undefined) old = readLegacyWorkspace();
+  else {
+    const installedDirectory = platformBaselineDirectory(installed), previousLock = path.join(installedDirectory, lockFile);
+    const previousBytes = jsonInput(previousLock), previous = api.CoreDeploymentLockSchema.parse(JSON.parse(previousBytes));
+    const installedReceipt = await readVerifiedOrdinaryCandidate(installedDirectory, hash(previousBytes), undefined, true);
+    const { platformFiles } = await readPinnedPlatformArchive(previous, previousLock,
+      path.join(installedDirectory, archiveDirectory, `platform-${previous.platform.sha256}.tgz`));
+    const prefix = 'apps/platform-api/prisma/';
+    const prisma = new Map([...platformFiles].filter(([file]) => file.startsWith(prefix))
+      .map(([file, bytes]) => [file.slice(prefix.length), Buffer.from(bytes)]));
+    old = { previous, previousBytes, prisma, installedDirectory, installedReceipt };
+    priorDataDirectory = path.join(installedDirectory, deploymentDirectory);
+  }
+  const { previous } = old;
+  if (previous.platform.versions.node !== process.versions.node) throw Error('当前 Node 版本与原普通锁不同');
   const forwardVersion = requireForwardPlatformSource(sourceCommit, previous, api);
   const input = readActivationObservation(baseline, hash(old.previousBytes), true);
-  const corePackages = pack.readFixedCorePackages(root, previous, { previousCoreArchives, previousRentalPackage });
+  if (old.installedReceipt) requireOriginalHistoryContinuity(previous, input.observed.originalMigrations, old.installedReceipt.verified,
+    loadCandidateActivationContract(old.installedDirectory).requireCoreActivationHistory);
+  const corePackages = pack.readFixedCorePackages(old.installedDirectory ?? root, previous, { previousCoreArchives, previousRentalPackage }, old.coreArchives);
   const { fixed, archive } = await readFixedPlatformSource({ ...previous.platform.source, commit: sourceCommit });
   if (fixed.version !== forwardVersion) throw Error('实际底座归档版本与固定提交的根版本不同');
   const prefix = 'apps/platform-api/prisma/';
@@ -393,48 +576,45 @@ async function preparePlatformBaseline({ candidate, baseline, sourceCommit, prev
     const observed = compiled.requireCoreActivationBaseline(previous, input.observed.observed);
     const candidateLock = check(compiled.planCoreUpdate(previous, request, observed));
     if (!isDeepStrictEqual(prepared.lock, candidateLock)) throw Error('普通 v1 底座候选与正式升级计划不同');
-    requireSamePreparedData(legacyDirectory, prepared.files, receipts);
+    requireSamePreparedData(priorDataDirectory, prepared.files, receipts);
     historyCount = receipts.length;
     return { prepared, provenance: { format: platformBaselineFormat, deployment: 'pending', status: 'prepared',
-      previousLockSha256: hash(old.previousBytes), previousWorkspaceReceiptSha256: old.receiptSha256,
+      previousLockSha256: hash(old.previousBytes), ...(old.receiptSha256 && { previousWorkspaceReceiptSha256: old.receiptSha256 }),
       originalHistorySha256: originalMigrationHistorySha256(receipts), originalHistoryCount: receipts.length, baselineSha256: input.baselineSha256,
       migrations: [] } };
   });
-  const latest = readLegacyWorkspace();
-  if (!latest.previousBytes.equals(old.previousBytes) || latest.receiptSha256 !== old.receiptSha256)
-    throw Error('准备期间原开发锁已经变化，请重取原基线');
+  if (old.installedReceipt) old.installedReceipt.requireUnchanged();
+  else {
+    const latest = readLegacyWorkspace();
+    if (!latest.previousBytes.equals(old.previousBytes) || latest.receiptSha256 !== old.receiptSha256)
+      throw Error('准备期间原开发锁已经变化，请重取原基线');
+  }
   publish(output, result);
-  return describeBaseline(output, result, archive.sha256, historyCount);
+  return { ...describeBaseline(output, result, archive.sha256, historyCount), previousLockSha256: hash(old.previousBytes),
+    baselineSha256: input.baselineSha256, ...(old.installedReceipt && { previousContextSha256: old.installedReceipt.contextDigest }) };
 }
 
 /** 从已采用普通候选前进 Rental 标准包。仍使用普通锁与原数据，不装配 AI 运行时。 */
 async function prepareRentalBaseline({ candidate, installed, baseline, sourceCommit }) {
   const output = platformBaselineDirectory(candidate), installedDirectory = platformBaselineDirectory(installed);
   if (fs.existsSync(output)) throw Error('普通 v1 候选目录已存在');
-  const { CoreDeploymentLockSchema, compareCoreReleaseVersions } = require('@rental-os/core-contracts');
+  const api = require('@rental-os/core-contracts');
   const { selectActivationHost } = require('./rental-host-lock.cjs');
-  const { readBuildSnapshot } = require('./rental-build-snapshot.cjs');
   const { assembleDevelopmentCandidate, publish, lockFile, storageDirectory } = require('./rental-host-activation.cjs');
   const previousLock = path.join(installedDirectory, lockFile), previousBytes = jsonInput(previousLock);
-  const previous = CoreDeploymentLockSchema.parse(JSON.parse(previousBytes)), profile = selectActivationHost(previous.cores);
+  const previous = api.CoreDeploymentLockSchema.parse(JSON.parse(previousBytes)), profile = selectActivationHost(previous.cores);
   const input = readActivationObservation(baseline, hash(previousBytes), true);
-  const rental = previous.cores.find(pin => pin.manifest.id === 'rental').manifest;
-  const metadataPath = 'packages/rental-core/package.json';
-  const source = readBuildSnapshot(sourceCommit, root, [metadataPath]);
-  const metadata = JSON.parse(source.files.get(path.join(root, metadataPath).split(path.sep).join('/')));
-  if (metadata.name !== '@rental-os/rental-core' || rental.source.repository !== 'https://github.com/JinPen-G/Zelo'
-    || compareCoreReleaseVersions(metadata.version, rental.version) <= 0)
-    throw Error(`标准 Rental 包须来自 Zelo 固定提交及高于已安装 ${rental.version} 的前进版本`);
+  requireForwardRentalSource(sourceCommit, installedDirectory, previous.cores.find(pin => pin.manifest.id === 'rental'), api);
 
-  const installedMaterial = await readVerifiedOrdinaryCandidate(installedDirectory, hash(previousBytes));
+  const installedReceipt = await readVerifiedOrdinaryCandidate(installedDirectory, hash(previousBytes), undefined, true);
   const contract = loadCandidateActivationContract(installedDirectory);
-  const receipts = requireOriginalHistoryContinuity(previous, input.observed.originalMigrations, installedMaterial.verified,
+  const receipts = requireOriginalHistoryContinuity(previous, input.observed.originalMigrations, installedReceipt.verified,
     contract.requireCoreActivationHistory);
   const observed = contract.requireCoreActivationBaseline(previous, input.observed.observed);
   const archiveFile = path.join(installedDirectory, storageDirectory, 'archives', `platform-${previous.platform.sha256}.tgz`);
   const { archive, platformFiles } = await readPinnedPlatformArchive(previous, previousLock, archiveFile);
   const result = assembleDevelopmentCandidate({ sourceCommit, standardRental: true }, { previous, previousBytes, profile,
-    installedDirectory, archive, platformFiles, ...input }, (compiled, prepared, pin) => {
+    installedDirectory, installedReceipt, archive, platformFiles, ...input }, (compiled, prepared, pin) => {
     const plan = compiled.planCoreUpdate(previous, { kind: 'core', coreId: 'rental', release: pin }, observed);
     if (!plan.ok) throw Error('正式 Rental 升级预检拒绝：' + plan.issues.map(item => `${item.owner}/${item.code}`).join(', '));
     if (plan.status !== 'candidate' || plan.migrations.length || !isDeepStrictEqual(plan.candidate, prepared.lock))
@@ -445,48 +625,84 @@ async function prepareRentalBaseline({ candidate, installed, baseline, sourceCom
       previousLockSha256: hash(previousBytes), originalHistorySha256: originalMigrationHistorySha256(receipts), originalHistoryCount: receipts.length,
       baselineSha256: input.baselineSha256, migrations: [] } };
   });
-  installedMaterial.requireUnchanged();
+  installedReceipt.requireUnchanged();
   publish(output, result);
   const selected = result.activeLock.cores.find(pin => pin.manifest.id === 'rental');
   return { ...describeBaseline(output, result, previous.platform.sha256, receipts.length),
-    rentalVersion: selected.manifest.version, rentalSha256: selected.sha256, standardAiEntry: selected.manifest.entries.ai };
+    previousLockSha256: hash(previousBytes), previousContextSha256: installedReceipt.contextDigest, baselineSha256: input.baselineSha256,
+    rentalVersion: selected.manifest.version, rentalSha256: selected.sha256, standardAiEntry: selected.manifest.entries.ai,
+    rentalArchive: path.join(output, result.rentalArchive), rentalArchiveReference: result.rentalArchiveReference };
+}
+
+/** 两种恢复都只提供已经完整核对的普通前任；材料检查不代办当前数据库兼容判断或切换。 */
+function describeOrdinaryRecovery(candidate, prior) {
+  return { kind: 'fixed-ordinary', previousContextSha256: prior.contextDigest,
+    coreArchives: prior.verified.coreArchives, condition: 'verify-database-compatibility-before-start',
+    checkStartupArgs: ['node', 'scripts/dev-workspace.cjs', 'check-startup', '--platform-baseline', candidate],
+    startArgs: ['node', 'scripts/dev-workspace.cjs', 'start', '--platform-baseline', candidate] };
 }
 
 /** 核对普通候选的直接前任。旧开发锁只有原数据和包身份，不能据此证明旧启动产物可重放。 */
 async function checkOrdinaryRecovery({ candidate, lockSha256, contextSha256, baseline, previousCandidate, previousContextSha256,
-  previousCoreArchives }) {
+  previousCoreArchives, previousRuntimeOnly = false }) {
   const isDigest = value => /^[a-f0-9]{64}$/u.test(value ?? '');
+  if (previousRuntimeOnly && previousCandidate === undefined) throw Error('--previous-runtime-only 只接受有固定上下文的普通前任');
   if (!isDigest(lockSha256) || !isDigest(contextSha256) || !path.isAbsolute(baseline ?? '') || !/\.json$/iu.test(baseline)
     || (previousCandidate === undefined && previousContextSha256 !== undefined)
     || (previousCandidate !== undefined && (!isDigest(previousContextSha256) || previousCandidate === candidate || previousCoreArchives?.length)))
     throw Error('须提供候选锁、上下文的固定摘要和原采集 JSON；固定前任须另给其上下文摘要');
   const directory = platformBaselineDirectory(candidate);
   const priorDirectory = previousCandidate === undefined ? undefined : platformBaselineDirectory(previousCandidate);
-  const { previousFile, provenanceFile, deploymentDirectory } = require('./rental-host-activation.cjs');
-  const current = await readVerifiedOrdinaryCandidate(directory, lockSha256, contextSha256, true);
+  const { previousFile, provenanceFile, buildFile, deploymentDirectory } = require('./rental-host-activation.cjs');
+  // 当前前后台已失效时，仍须核定切换时固定的锁、原前任、准备收据和完整数据目录。
+  const current = previousRuntimeOnly ? readOrdinaryCandidateReceipt(directory, lockSha256, contextSha256)
+    : await readVerifiedOrdinaryCandidate(directory, lockSha256, contextSha256, true);
   const pinnedInput = file => current.requirePinned(file, jsonInput(path.join(directory, file)));
   const previousBytes = pinnedInput(previousFile), previousLockSha256 = hash(previousBytes);
   const provenance = JSON.parse(pinnedInput(provenanceFile));
-  if (provenance.format !== (priorDirectory ? rentalBaselineFormat : platformBaselineFormat))
+  if (!(priorDirectory ? [rentalBaselineFormat, platformBaselineFormat] : [platformBaselineFormat]).includes(provenance.format))
     throw Error('回退只接受当前普通候选的直接前任');
+  if (!priorDirectory && !/^[a-f0-9]{64}$/u.test(provenance.previousWorkspaceReceiptSha256 ?? ''))
+    throw Error('当前普通候选来自固定前任，须提供其名称和准备结果中的 previousContextSha256');
+  if (priorDirectory) {
+    const buildBytes = pinnedInput(buildFile), build = JSON.parse(buildBytes);
+    if (current.context.buildProvenance?.file !== buildFile || current.context.buildProvenance.sha256 !== hash(buildBytes)
+      || build?.format !== 'rental-host-baseline-build-1' || build.previousLockSha256 !== previousLockSha256
+      || build.previousContextSha256 !== previousContextSha256 || build.baselineLockSha256 !== previousLockSha256
+      || build.baselineSha256 !== provenance.baselineSha256)
+      throw Error('所选普通前任的上下文与当前候选制备时不一致');
+  }
+  const { CoreDeploymentLockSchema } = require('@rental-os/core-contracts');
+  const previous = CoreDeploymentLockSchema.parse(JSON.parse(previousBytes));
+  if (previousRuntimeOnly) {
+    const active = CoreDeploymentLockSchema.parse(JSON.parse(current.lockBytes));
+    requireOrdinaryBaselineTransition(previous, active, provenance.format);
+    if (provenance.status !== 'prepared' || provenance.deployment !== 'pending' || provenance.previousLockSha256 !== previousLockSha256
+      || provenance.candidateLockSha256 !== lockSha256 || !isDeepStrictEqual(provenance.platform, active.platform)
+      || !isDeepStrictEqual(provenance.migrations, [])) throw Error('当前候选没有与固定锁配对的零迁移准备记录');
+  }
   const input = readActivationObservation(baseline, previousLockSha256, true);
   if (input.baselineSha256 !== provenance.baselineSha256) throw Error('回退须使用普通候选准备时固定的原采集文件');
-  const previous = require('@rental-os/core-contracts').CoreDeploymentLockSchema.parse(JSON.parse(previousBytes));
-  const contract = loadCandidateActivationContract(directory);
-  const receipts = requireOriginalHistoryContinuity(previous, input.observed.originalMigrations, current.verified, contract.requireCoreActivationHistory);
+  const prior = priorDirectory ? await readVerifiedOrdinaryCandidate(priorDirectory, previousLockSha256, previousContextSha256, true) : undefined;
+  const history = current.verified ?? provenance;
+  if (prior && (prior.verified.originalHistorySha256 !== history.originalHistorySha256
+    || prior.verified.originalHistoryCount !== history.originalHistoryCount)) throw Error('直接前任与当前普通候选的原迁移账不同');
+  const contract = loadCandidateActivationContract(previousRuntimeOnly ? priorDirectory : directory);
+  const receipts = requireOriginalHistoryContinuity(previous, input.observed.originalMigrations, history, contract.requireCoreActivationHistory);
   contract.requireCoreActivationBaseline(previous, input.observed.observed);
-  const data = readPreparedData(path.join(directory, deploymentDirectory));
+  const data = readPreparedData(path.join(directory, deploymentDirectory), receipts);
+  if (previousRuntimeOnly) {
+    const expected = ['core.deployment.lock.json', 'schema.prisma', 'migrations/migration_lock.toml',
+      ...receipts.map(({ migrationName }) => `migrations/${migrationName}/migration.sql`)];
+    if (data.size !== expected.length || expected.some(file => !data.get(file)?.length))
+      throw Error('当前候选目录缺少完整原 schema、迁移锁或原迁移材料');
+  }
   for (const [file, bytes] of data) current.requirePinned(`${deploymentDirectory}/${file}`, bytes);
   let recovery;
-  if (priorDirectory) {
-    const prior = await readVerifiedOrdinaryCandidate(priorDirectory, previousLockSha256, previousContextSha256, true);
-    if (prior.verified.originalHistorySha256 !== current.verified.originalHistorySha256
-      || prior.verified.originalHistoryCount !== current.verified.originalHistoryCount)
-      throw Error('直接前任与当前普通候选的原迁移账不同');
+  if (prior) {
     requireSamePreparedData(path.join(priorDirectory, deploymentDirectory), data, receipts);
     prior.requireUnchanged();
-    recovery = { kind: 'fixed-ordinary', previousContextSha256,
-      startArgs: ['node', 'scripts/dev-workspace.cjs', 'start', '--platform-baseline', previousCandidate] };
+    recovery = describeOrdinaryRecovery(previousCandidate, prior);
   } else {
     const requireLegacyIdentity = legacy => {
       if (!legacy.previousBytes.equals(previousBytes) || legacy.receiptSha256 !== provenance.previousWorkspaceReceiptSha256)
@@ -494,41 +710,118 @@ async function checkOrdinaryRecovery({ candidate, lockSha256, contextSha256, bas
     };
     const legacy = readLegacyWorkspace();
     requireLegacyIdentity(legacy);
-    pack.readFixedCorePackages(root, legacy.previous, { previousCoreArchives });
+    pack.readFixedCorePackages(root, legacy.previous, { previousCoreArchives }, legacy.coreArchives);
     requireSamePreparedData(legacyDirectory, data, receipts);
     requireLegacyIdentity(readLegacyWorkspace());
     recovery = { kind: 'legacy', runtime: 'separate-paired-runtime-required' };
   }
   current.requireUnchanged();
-  return { status: 'materials-verified', database: 'not-checked', lockSha256, contextSha256, previousLockSha256,
-    originalHistorySha256: current.verified.originalHistorySha256, pendingMigrations: 0, recovery };
+  return { status: previousRuntimeOnly ? 'previous-runtime-verified' : 'materials-verified',
+    ...(previousRuntimeOnly ? { currentRuntime: 'not-checked' } : {}), database: 'not-checked', lockSha256, contextSha256, previousLockSha256,
+    originalHistorySha256: history.originalHistorySha256, pendingMigrations: 0, recovery };
 }
 
-const recoveryUsage = '用法：node scripts/rental-platform-baseline.cjs check-recovery --candidate <名称> --lock-sha256 <候选锁 SHA256> '
-  + '--context-sha256 <候选上下文 SHA256> --baseline <原采集 JSON 绝对路径> '
-  + '[--previous-candidate <直接前任名称> --previous-context-sha256 <前任上下文 SHA256> | --previous-core-archive <Core-ID=绝对 TGZ> ...]';
+/** 当前 v3 API/Web 可用性未知。只从已核前任加载合同，核对固定的准备证据和直接前任。 */
+async function checkActivationRecovery({ candidate, lockSha256, contextSha256, baseline, previousCandidate, previousContextSha256 }) {
+  if (![lockSha256, contextSha256, previousContextSha256].every(value => /^[a-f0-9]{64}$/u.test(value ?? ''))
+    || !path.isAbsolute(baseline ?? '') || !/\.json$/iu.test(baseline))
+    throw Error('须提供 v3 候选锁、候选及普通前任上下文的固定摘要和原采集 JSON');
+  const { candidateDirectory, previousFile, provenanceFile, buildFile, deploymentDirectory } = require('./rental-host-activation.cjs');
+  const directory = candidateDirectory(candidate), priorDirectory = platformBaselineDirectory(previousCandidate);
+  const current = readCandidateReceipt(directory, lockSha256, contextSha256, true);
+  const read = file => current.requirePinned(file, jsonInput(path.join(directory, file)));
+  const previousBytes = read(previousFile), previousLockSha256 = hash(previousBytes);
+  const buildBytes = read(buildFile), build = JSON.parse(buildBytes), context = current.context;
+  const input = readActivationObservation(baseline, previousLockSha256, true);
+  if (context.deploymentProvenance !== provenanceFile || context.buildProvenance?.file !== buildFile
+    || context.buildProvenance.sha256 !== hash(buildBytes) || build?.format !== 'rental-host-activation-build-1'
+    || build.previousLockSha256 !== previousLockSha256 || build.baselineLockSha256 !== previousLockSha256
+    || build.baselineSha256 !== input.baselineSha256)
+    throw Error('回退须使用 v3 制备时固定的原普通锁、构建记录和采集文件');
+  if (build.previousContextSha256 !== previousContextSha256)
+    throw Error('所选普通前任的上下文与 v3 制备时不一致');
+
+  const prior = await readVerifiedOrdinaryCandidate(priorDirectory, previousLockSha256, previousContextSha256, true);
+  if (!previousBytes.equals(prior.lockBytes) || context.profile !== prior.verified.profile)
+    throw Error('所选普通候选不是 v3 同配套宿主的直接前任');
+  const { CoreCapabilityActivationLockSchema, coreCapabilityActivationMigrations, requireCoreActivationHistory, requireCoreActivationBaseline } =
+    loadCandidateContract(priorDirectory, 'capability-activation', activationContractFile, prior);
+  const { createCoreInstallationPreparation, CoreInstallationPreparationSchema } =
+    loadCandidateContract(priorDirectory, 'phased-installation', 'packages/core-contracts/dist/phased-installation.js', prior);
+  const lock = CoreCapabilityActivationLockSchema.parse(JSON.parse(current.lockBytes)), previous = lock.previous;
+  const pending = coreCapabilityActivationMigrations(lock), added = lock.base.dataCapabilities ?? [];
+  if (!isDeepStrictEqual(previous, JSON.parse(prior.lockBytes)) || previous.dataCapabilities?.length
+    || added.length !== 1 || added[0].id !== 'ai-native' || added[0].sha256 !== context.aiDataSha256
+    || build.platformArchiveSha256 !== previous.platform.sha256 || !isDeepStrictEqual(build.publicAi, added[0])
+    || !isDeepStrictEqual(build.pending, pending))
+    throw Error('v3 的增量锁、构建记录与原普通安装不同');
+  const receipts = requireOriginalHistoryContinuity(previous, input.observed.originalMigrations, prior.verified, requireCoreActivationHistory);
+  requireCoreActivationBaseline(previous, input.observed.observed);
+  if (!isDeepStrictEqual(receipts, lock.originalMigrations)) throw Error('v3 未保留直接前任的完整原迁移账');
+
+  const preparation = CoreInstallationPreparationSchema.parse(JSON.parse(read(provenanceFile)));
+  const data = readPreparedData(path.join(directory, deploymentDirectory), [...receipts, ...pending]);
+  for (const [file, bytes] of data) current.requirePinned(`${deploymentDirectory}/${file}`, bytes);
+  if (!isDeepStrictEqual(preparation, createCoreInstallationPreparation({ lock, files: data })))
+    throw Error('v3 的实际 schema、迁移材料与固定准备清单不同');
+  const { describeActivationClientSource } = require('./prepare-selected-prisma-schema.cjs');
+  const npmLockBytes = read('package-lock.json');
+  if (hash(npmLockBytes) !== context.originalNpmLockSha256 || build.npmLockSha256 !== context.originalNpmLockSha256
+    || !isDeepStrictEqual(build.source, added[0].source)
+    || !isDeepStrictEqual(build.source, lock.postCapability.find(item => item.coreId === 'rental')?.migration.source)
+    || !isDeepStrictEqual(build.activationClientSource, describeActivationClientSource(build.source?.commit, previous,
+      previousBytes, npmLockBytes, data.get('schema.prisma'), previousContextSha256)))
+    throw Error('v3 的隔离 Client 来源与直接普通前任、固定源码、npm 锁或完整 schema 不同');
+  const priorData = readPreparedData(path.join(priorDirectory, deploymentDirectory), receipts);
+  const original = ['migrations/migration_lock.toml', ...receipts.map(item => `migrations/${item.migrationName}/migration.sql`)];
+  if (priorData.size !== original.length + 2 || !priorData.has('schema.prisma') || !priorData.has('core.deployment.lock.json')
+    || original.some(file => !priorData.get(file)?.equals(data.get(file))))
+    throw Error('v3 的原 SQL 或迁移执行器与普通前任不同');
+  for (const [file, bytes] of priorData) prior.requirePinned(`${deploymentDirectory}/${file}`, bytes);
+  current.requireUnchanged();
+  prior.requireUnchanged();
+  return { status: 'previous-runtime-verified', currentRuntime: 'not-checked', database: 'not-checked',
+    lockSha256, contextSha256, previousLockSha256, baselineSha256: input.baselineSha256,
+    originalHistorySha256: prior.verified.originalHistorySha256, preparedAdditions: pending.length,
+    recovery: describeOrdinaryRecovery(previousCandidate, prior) };
+}
+
+const recoveryCommand = 'node scripts/rental-platform-baseline.cjs ';
+const recoveryInputs = ' --candidate <名称> --lock-sha256 <候选锁 SHA256> --context-sha256 <候选上下文 SHA256> --baseline <原采集 JSON 绝对路径>';
+const recoveryPrior = ' --previous-candidate <直接普通前任名称> --previous-context-sha256 <前任上下文 SHA256>';
+const recoveryUsage = '用法：' + recoveryCommand + 'check-recovery' + recoveryInputs
+  + ' [' + recoveryPrior.trimStart() + ' [--previous-runtime-only] | --previous-core-archive <Core-ID=绝对 TGZ> ...]\n'
+  + '      ' + recoveryCommand + 'check-activation-recovery' + recoveryInputs + recoveryPrior;
 
 module.exports = { inspectLegacyPlatformBaseline, readPinnedPlatformArchive, readActivationObservation, platformBaselineDirectory,
   readActivationDatabase, capturePlatformBaseline, preparePlatformBaseline, prepareRentalBaseline, requireOrdinaryBaselineTransition,
-  originalMigrationHistorySha256, requireOriginalHistoryContinuity, loadCandidateActivationContract, activationContractFile };
+  originalMigrationHistorySha256, requireOriginalHistoryContinuity, loadCandidateActivationContract, activationContractFile,
+  readSourceDevelopmentReceipt, parseSourceDevelopmentReceipt, readOrdinaryCandidateReceipt, readVerifiedOrdinaryCandidate,
+  readPreparedData, readSourcePreparedData, platformBaselineFormat, rentalBaselineFormat };
 
 if (require.main === module) {
   (async () => {
     const [command, ...args] = process.argv.slice(2);
     if (command === '--help' && !args.length) { console.log(recoveryUsage); return; }
-    if (command !== 'check-recovery') throw Error(recoveryUsage);
+    const activation = command === 'check-activation-recovery';
+    if (!activation && command !== 'check-recovery') throw Error(recoveryUsage);
     const names = { '--candidate': 'candidate', '--lock-sha256': 'lockSha256', '--context-sha256': 'contextSha256',
       '--baseline': 'baseline', '--previous-candidate': 'previousCandidate', '--previous-context-sha256': 'previousContextSha256' };
     const options = {};
-    for (let index = 0; index < args.length; index += 2) {
-      const [flag, value] = args.slice(index, index + 2);
+    for (let index = 0; index < args.length;) {
+      const flag = args[index++];
+      if (!activation && flag === '--previous-runtime-only' && !options.previousRuntimeOnly) {
+        options.previousRuntimeOnly = true;
+        continue;
+      }
+      const value = args[index++];
       if (!value || value.startsWith('--')) throw Error(recoveryUsage);
-      if (flag === '--previous-core-archive') (options.previousCoreArchives ??= []).push(value);
+      if (!activation && flag === '--previous-core-archive') (options.previousCoreArchives ??= []).push(value);
       else {
         if (!Object.hasOwn(names, flag) || Object.hasOwn(options, names[flag])) throw Error(recoveryUsage);
         options[names[flag]] = value;
       }
     }
-    console.log(JSON.stringify(await checkOrdinaryRecovery(options)));
+    console.log(JSON.stringify(await (activation ? checkActivationRecovery(options) : checkOrdinaryRecovery(options))));
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

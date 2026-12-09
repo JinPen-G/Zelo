@@ -4,11 +4,13 @@
  * Reload/absence/abort can only reconcile that key, never reconstruct or resend. */
 import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, validateAiConversationObservationDraft, validateAiConversationOperationDraft,
   AI_QUOTE_GOAL_DRAFT_VERSION, validateAiQuoteGoalInputDraft, validateAiSceneQuoteCandidateDraft,
-  type AiQuoteGoalInputDraft, type AiSceneQuoteCandidate,
+  type AiQuoteGoalInputDraft, type AiQuoteDeliverableDraft, type AiSceneQuoteCandidate,
   type AiConversationReferenceDraft,
   type AiConversationObservationDraft, type AiConversationTurnAdmissionDraft, type AiConversationTurnReferenceDraft,
   type AiConversationAdmissionResponseDraft } from '@rental-os/shared';
 import { commandHash } from './budget-settings-session';
+import { validateAiConversationAdmissionRejectionDraft, type AiConversationAdmissionRejectionDraft } from '@rental-os/shared';
+import { isAiGatewayModelSelection, type AiGatewayModelSelectionDraft } from '@rental-os/platform-contracts/ai-gateway';
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Rotation = { operationKey: string; turnId: string; originalInputRef: string; expectedRevision: number };
@@ -22,7 +24,13 @@ export type ConversationAdmissionState = Readonly<{ busy: boolean; locked: boole
   reviewedQuote: AiSceneQuoteCandidate | null;
   reviewedGoal: AiQuoteGoalInputDraft | null;
   rotationPending: boolean;
-  observation: AiConversationAdmissionResponseDraft | null; feedback: 'idle' | 'prepared' | 'admitted' | 'unknown' | 'unavailable' }>;
+  observation: AiConversationAdmissionResponseDraft | null; feedback: 'idle' | 'prepared' | 'admitted' | 'rejected' | 'unknown' | 'unavailable' }>;
+export class ConversationAdmissionModelRejectedError extends Error {
+  constructor(readonly observation: AiConversationAdmissionRejectionDraft) {
+    super('原请求因模型选择失效被拒绝，请刷新模型列表后明确选择。消息仍保留。');
+    this.name = 'ConversationAdmissionModelRejectedError';
+  }
+}
 const JOURNAL_MAX_LENGTH = 2048;
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
 function marker(value: unknown, conversationId: string): value is Marker {
@@ -64,16 +72,19 @@ export class ConversationAdmissionSession {
   }
   private check(signal?: AbortSignal) { if (!this.active || !this.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED'); }
   private publish(patch: Partial<ConversationAdmissionState>) { this.state = Object.freeze({ ...this.state, ...patch }); for (const listener of this.listeners) listener(); }
-  prepare = (observation: AiConversationObservationDraft, orderId: string, question: 'status' | 'fees' | 'payments' | 'next_steps') =>
-    this.prepareRequest(observation, { sceneCode: 'order_explanation', input: { orderId, question } });
-  prepareOpening = (observation: AiConversationObservationDraft, sections: string[]) =>
-    this.prepareRequest(observation, { sceneCode: 'opening_diagnosis', input: { sections: [...sections].sort() } });
+  prepare = (observation: AiConversationObservationDraft, orderId: string, question: 'status' | 'fees' | 'payments' | 'next_steps',
+    modelSelection?: AiGatewayModelSelectionDraft) =>
+    this.prepareRequest(observation, { sceneCode: 'order_explanation', input: { orderId, question }, ...(modelSelection ? { modelSelection } : {}) });
+  prepareOpening = (observation: AiConversationObservationDraft, sections: string[], modelSelection?: AiGatewayModelSelectionDraft) =>
+    this.prepareRequest(observation, { sceneCode: 'opening_diagnosis', input: { sections: [...sections].sort() }, ...(modelSelection ? { modelSelection } : {}) });
   /** Preserve the exact unsent human text. Goal admission carries no default
    * customer/quantity and cannot borrow fields from the separate candidate form. */
-  prepareQuoteGoal = (observation: AiConversationObservationDraft, goalText: string) =>
+  prepareQuoteGoal = (observation: AiConversationObservationDraft, goalText: string, modelSelection?: AiGatewayModelSelectionDraft,
+    deliverable?: AiQuoteDeliverableDraft) =>
     this.prepareRequest(observation, { sceneCode: 'quote_clarification', input: {
-      kind: 'quote_goal', draftVersion: AI_QUOTE_GOAL_DRAFT_VERSION, goalText } });
-  prepareQuote = async (observation: AiConversationObservationDraft, candidate: AiSceneQuoteCandidate) => {
+      kind: 'quote_goal', draftVersion: AI_QUOTE_GOAL_DRAFT_VERSION, goalText, ...(deliverable === undefined ? {} : { deliverable }) },
+      ...(modelSelection ? { modelSelection } : {}) });
+  prepareQuote = async (observation: AiConversationObservationDraft, candidate: AiSceneQuoteCandidate, modelSelection?: AiGatewayModelSelectionDraft) => {
     this.check();
     let conditions: AiSceneQuoteCandidate;
     // Preserve editing whitespace until explicit review, then use the same
@@ -86,10 +97,11 @@ export class ConversationAdmissionSession {
       if (conditions.items) conditions.items = conditions.items.map(item => ({ ...item,
         ...(item.productName === undefined ? {} : { productName: item.productName.trim() || undefined }) }));
     } catch { throw Error('AI_INVALID_INPUT'); }
-    return this.prepareRequest(observation, { sceneCode: 'quote_clarification', input: { candidate: conditions } });
+    return this.prepareRequest(observation, { sceneCode: 'quote_clarification', input: { candidate: conditions }, ...(modelSelection ? { modelSelection } : {}) });
   };
   private async prepareRequest(observation: AiConversationObservationDraft, request: AiConversationTurnAdmissionDraft['request']) {
     this.check(); if (this.request) throw Error('AI_BUSY');
+    if (request.modelSelection !== undefined && !isAiGatewayModelSelection(request.modelSelection)) throw Error('AI_INVALID_INPUT');
     if (this.state.locked || !this.storage) throw Error('AI_RESULT_UNKNOWN');
     if (!validateAiConversationObservationDraft(observation, { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: this.conversationId })
       || observation.capabilityCode !== request.sceneCode || observation.status !== 'active' || observation.currentTurn !== null
@@ -205,12 +217,26 @@ export class ConversationAdmissionSession {
       this.check(controller.signal);
       const value = await (send ? this.ports.admit(command!, controller.signal) : this.ports.admission({ draftVersion: original.draftVersion,
         conversationId: original.conversationId, admissionKey: original.admissionKey }, controller.signal));
-      this.check(controller.signal); const observation = this.observed(value, original);
+      this.check(controller.signal);
+      if (validateAiConversationAdmissionRejectionDraft(value, original)) {
+        if (JSON.stringify(this.original()) !== JSON.stringify(original) || !this.storage) throw Error('AI_RESULT_UNKNOWN');
+        this.storage.removeItem(this.key);
+        if (this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
+        const observation = structuredClone(value);
+        // Only the exact durable original refusal closes this journal. A
+        // null admission, timeout or ordinary failure cannot release it.
+        this.publish({ locked: false, rotationPending: false, observation, feedback: 'rejected' });
+        throw new ConversationAdmissionModelRejectedError(observation);
+      }
+      const observation = this.observed(value, original);
       if (JSON.stringify(this.original()) !== JSON.stringify(original)) throw Error('AI_RESULT_UNKNOWN');
       // Keep the locator after success: a later reload must not prepare a new
       // round from a stale empty-conversation observation. Release is separate.
       this.publish({ observation, feedback: 'admitted' }); return observation;
-    } catch (failure) { if (this.active) this.publish({ observation: null, feedback: 'unknown' }); throw failure; }
+    } catch (failure) {
+      if (this.active && !(failure instanceof ConversationAdmissionModelRejectedError)) this.publish({ observation: null, feedback: 'unknown' });
+      throw failure;
+    }
     finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   }
 }

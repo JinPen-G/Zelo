@@ -57,7 +57,7 @@ export interface RentalHostAiSetup<Binding> {
   dataPlan: CoreMysqlDataPlan;
   /** 已选能力的原完整安装包读取器；无 AI 宿主不导入能力实现。 */
   readDataPackages(): readonly { root: string; release: CorePlatformDataCapabilityRelease }[];
-  /** Fresh v2 admission includes the extension's original receipt on this reader. */
+  /** 完整 v2 新装/v3 存量启用核原账与后置扩展，不回退普通观察。 */
   phasedData?: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => Promise<CoreDataObservation>;
   verifyDataPackage?(): void;
   installation?(input: { database: RentalDatabaseClient; authentication: RentalApplication["authSource"];
@@ -66,6 +66,8 @@ export interface RentalHostAiSetup<Binding> {
   participants: RentalApplicationParticipants;
   /** 从实际 AI Controller/handler 闭集生成；只保留原结果/控制入口，新工作仍在原事务检查。 */
   deploymentContinuation(method: string, path: string): boolean;
+  /** Audited task history handlers require a known accepting or stopped state. */
+  taskHistoryRead(method: string, path: string): boolean;
   /** 只读原收据闭集；缺省不开放停用Core后的读取。 */
   originalReceiptRead?(method: string, path: string): boolean;
   /** 已审定的平台配置处理器闭集；仍由原SaaS身份权威和所选数据准入复核。 */
@@ -147,16 +149,25 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const rentalPackage = requireRentalDeploymentPackage(pin, lock.platform.versions);
   const platformPlan = createPublicPlatformDataPlan(rentalPackage.dataPlan.publicForeignKeys);
   if (!isDeepStrictEqual(lock.platform.data, platformPlan.data)) throw new Error("部署锁公共基线与当前宿主不一致");
+  const coreDataPlans = lock.cores.map(({ manifest }) => {
+    const plan = manifest.id === rentalPackage.manifest.id ? rentalPackage.dataPlan
+      : additional.find(item => item.coreId === manifest.id)?.dataPlan;
+    if (!plan) throw new Error("所选Core缺少原数据观察参加者：" + manifest.id);
+    return { ...plan, coreId: manifest.id };
+  });
   const { database, configuration } = input;
   const dependencies = createPublicCoreDependencies<RentalDatabaseTransaction>(database);
   const phasedData = !legacy && input.aiMode === "enabled" ? input.ai.phasedData : undefined;
   const verifyDataPackage = input.aiMode === "enabled" ? input.ai.verifyDataPackage : undefined;
-  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => phasedData
-    ? { read: () => phasedData(reader) }
+  // 根启动观察使用同一快照；已有业务事务不能换连接或再开嵌套事务。
+  const readPhasedData = phasedData && ((reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => reader === database
+    ? database.$transaction(transaction => phasedData(transaction), { isolationLevel: "RepeatableRead", timeout: 30_000 })
+    : phasedData(reader));
+  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => readPhasedData
+    ? { read: () => readPhasedData(reader) }
     : createMysqlCoreDeploymentObservation({
       database: reader, platform: platformPlan,
-      cores: [{ ...rentalPackage.dataPlan, coreId: rentalPackage.manifest.id },
-        ...additional.map(item => ({ ...item.dataPlan, coreId: item.coreId }))],
+      cores: coreDataPlans,
       ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {})
     });
   const source = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => legacy
@@ -200,9 +211,14 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     } }) }));
   const additionalBindings = new Map(bound.map(({ item, value }) => [item.coreId, value.binding]));
   bindCatalogue = createCoreDeployedCatalogueFactory({ lock,
-    registrations: [{ manifest: rentalPackage.manifest, server: platformHost.server,
-      ...(input.aiMode === 'enabled' && input.ai.aiContribution ? { ai: input.ai.aiContribution } : {}) },
-      ...bound.map(({ item, value }) => ({ manifest: item.manifest, server: value.server }))],
+    // 沿原锁的 Core 顺序登记；主宿主身份不改变额外 Core 的顺序。
+    registrations: lock.cores.map(({ manifest }) => {
+      if (manifest.id === rentalPackage.manifest.id) return { manifest: rentalPackage.manifest, server: platformHost.server,
+        ...(input.aiMode === 'enabled' && input.ai.aiContribution ? { ai: input.ai.aiContribution } : {}) };
+      const selected = bound.find(({ item }) => item.coreId === manifest.id);
+      if (!selected) throw new Error("所选Core缺少同实例服务绑定：" + manifest.id);
+      return { manifest: selected.item.manifest, server: selected.value.server };
+    }),
     http: additional.map(item => item.http) });
   catalogue = bindCatalogue(source(database));
   const permissionStartup = new CoreHostPermissionStartup({ database,
@@ -268,6 +284,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   // 两个范围复用同一数据库、Auth/ClientAuth、Guard 和原 Tenant/Core 锁；不能嵌套或相互借用。
   const aiAccess = input.aiMode === "enabled" ? createRentalApplicationAccess({ ...accessInput,
     deploymentContinuation: input.ai.deploymentContinuation,
+    taskHistoryRead: input.ai.taskHistoryRead,
     originalReceiptRead: input.ai.originalReceiptRead,
     platformManagement: input.ai.platformManagement,
     deploymentForTransaction: transaction => {
@@ -303,5 +320,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       configuration.get<string>("DATABASE_CONNECT_ON_START") === "true" ? () => database.$connect() : undefined,
       permissionStartup, legacy ? async () => { verifyDataPackage?.();
         await database.$transaction(async transaction => { await source(transaction).historical!.read(); }, { isolationLevel: "RepeatableRead" });
-      } : phasedData ? async () => { verifyDataPackage?.(); await phasedData(database); } : undefined) });
+      } : readPhasedData ? async () => {
+        verifyDataPackage?.(); await readPhasedData(database); verifyDataPackage?.();
+      } : undefined) });
 }

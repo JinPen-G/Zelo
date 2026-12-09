@@ -24,6 +24,12 @@ export class RentalApplicationLifecycle implements OnModuleInit, OnApplicationBo
     private readonly permissions?: { initialize(): Promise<void>; stop(): void },
     private readonly requireSelectedData?: () => Promise<void>) {}
 
+  /** 监听前的监督停止先关闭准入和后续初始化；在途启动及资源排空仍由原 close 链等待。 */
+  requestStop(): Promise<void> {
+    this.stopping = true;
+    return this.permissionsStopping ??= (async () => this.permissions?.stop())();
+  }
+
   /** HTTP 关闭不代表原处理器完成；唯一宿主等待完整请求作用域后才允许断库。 */
   runRequest<T>(consume: () => Promise<T>): Promise<T> {
     if (this.stopping) return Promise.reject(new ServiceUnavailableException("Rental 宿主正在停止新请求"));
@@ -38,6 +44,7 @@ export class RentalApplicationLifecycle implements OnModuleInit, OnApplicationBo
 
   private async initialize(): Promise<void> {
     try {
+      if (this.stopping) return;
       await this.connect?.();
       if (this.stopping) return;
       if (this.requireSelectedData) await this.requireSelectedData();
@@ -106,8 +113,7 @@ export class RentalApplicationLifecycle implements OnModuleInit, OnApplicationBo
   }
 
   private async stopWork(waitForStartup: boolean): Promise<unknown[]> {
-    this.stopping = true;
-    const permissionStop = this.permissionsStopping ??= (async () => this.permissions?.stop())();
+    const permissionStop = this.requestStop();
     // 正常关闭要等启动阶段退出，不能让晚到的预热在排空后再启动计时器。
     const participantStop = waitForStartup ? Promise.allSettled([this.initialization, this.startup])
       .then(() => this.stopParticipantsOnce()) : this.stopParticipantsOnce();

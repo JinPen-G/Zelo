@@ -1,7 +1,8 @@
 /** Observation methods never execute. Only explicit human decision/continue
  * methods mutate; original server domain policies and hosts remain mandatory.
  * Canonical HTTP retains tenant/session handling and abort lifetimes. */
-import { AI_TASK_CENTER_HTTP_DRAFT, type AiTaskMetadataPageDraft, type AiTaskMetadataQueryDraft,
+import { AI_TASK_CENTER_HTTP_DRAFT, AI_TASK_BUSINESS_LOCATORS, isAiTaskBusinessLocatorPage,
+  type AiTaskMetadataPageDraft, type AiTaskMetadataQueryDraft,
   type AiTaskSnapshotDraft, type AiTaskEventPageDraft, type AiTaskEventResetDraft,
   type AiTaskModelObservationDraft, type AiTaskBudgetUsagePageDraft, type AiTaskBudgetUsageSummaryDraft,
   type AiTaskOutcomeSampleDraft, type AiTaskPerformanceObservationDraft, type AiTaskClientVisibleReportDraft,
@@ -67,6 +68,11 @@ return Object.freeze({
   decision: (input: AiTaskDecisionQueryDraft, signal: AbortSignal) => read<AiTaskHumanDecisionReceiptDraft>("decision", input, signal),
   decisionReceipt: (input: AiTaskDecisionQueryDraft, signal: AbortSignal) => read<AiTaskHumanDecisionReceiptDraft>("decisionReceipt", input, signal),
   business: (input: AiTaskReviewQueryDraft, signal: AbortSignal) => read<AiTaskBusinessObservationDraft>("business", input, signal),
+  businessLocators: async (taskId: string, signal: AbortSignal) => {
+    const result = await read<unknown>('business', { taskId, view: AI_TASK_BUSINESS_LOCATORS.view }, signal);
+    if (!isAiTaskBusinessLocatorPage(result, taskId)) throw Error('AI_RESOURCE_UNAVAILABLE');
+    return result;
+  },
   continue: (input: AiTaskHumanContinueDraft, signal: AbortSignal) => read<AiTaskHumanContinuationDraft>("continue", input, signal)
 });
 

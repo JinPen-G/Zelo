@@ -222,13 +222,15 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
 
   const suggestions = useMemo(() => [
     {
-      label: t("编排订单 DEMO-001 公铁联运三段方案并生成待审草稿", "Plan road–rail–road 3-leg draft for order DEMO-001"),
+      label: t("比较公铁联运方案", "Compare road and rail options"),
+      description: t("核算三段运费，生成待审运单。", "Compare costs and prepare waybills for review."),
       prompt: t("为订单 DEMO-001（平顶山→苏州，64吨工业卷材）编排公铁联运三段方案，核算各段承运报价并准备一单制拆单草稿，待我审核后再下发。",
         "Prepare a road–rail–road 3-leg plan for shipment DEMO-001 (64t coils), compare carrier quotes, and hold the split-waybill draft for my approval."),
       icon: "activity" as const,
     },
     {
-      label: t("按 40 小时加急时效比选 DEMO-001 公路直达与接驳方案", "Plan 40h express road-priority scheme for DEMO-001"),
+      label: t("规划 40 小时加急方案", "Plan for a 40-hour deadline"),
+      description: t("比较公路直达和接驳，提交方案供审核。", "Compare express routes and pause for review."),
       prompt: t("为紧急订单 DEMO-001（平顶山→苏州，64吨工业卷材）优先按最快公路加急时效编排三段联运方案，生成草稿供我审核。",
         "Prepare an express road-priority 3-leg transport plan for urgent order DEMO-001 (64t coils) and pause for my review."),
       icon: "search" as const,
@@ -579,18 +581,12 @@ export function AgentDemoConversation() {
     <header className="agent-demo-heading">
       <div className="agent-demo-heading-row">
         <div className="agent-demo-title-group">
-          <h1>{en ? "Multimodal transport plan" : "多式联运方案"}</h1>
           <span className="agent-demo-badge" data-tone="neutral">{en ? "Interactive Demo" : "交互演示"}</span>
         </div>
         {demo && demo.phase !== "idle" && <Button size="small" type="text" onClick={demo.resetDemo}>
           {en ? "Replay demo" : "重新演示"}
         </Button>}
       </div>
-      <p className="agent-subtitle agent-demo-subtitle">
-        {en
-          ? "Click an example below: the chat streams tool steps while the right workspace builds the live plan and pauses for review."
-          : "点击下方示例：左侧运行工具与分析，右侧实时生成联运方案并在审批节点停下等待你确认。"}
-      </p>
     </header>
     <section className="agent-chat-stage agent-demo-chat" aria-label={en ? "Demo conversation" : "演示对话"}>
       {Chat && demo ? <Chat home={false} draft="" onDraftChange={() => undefined} demoSession={demo.session} /> : null}

@@ -25,6 +25,9 @@ export interface AgentTaskPlanReadOptions {
   onAccessDenied(): void;
   taskBasis?: AiTaskPlanObservationDraft['task'];
   beforeRead?(signal: AbortSignal): Promise<void>;
+  /** Revalidate the original source after the final admission check, before
+   * publishing a plan whose registered steps can be opened by the host. */
+  afterRead?(signal: AbortSignal): Promise<void>;
   /** One read on entry/visible return; never polling or an execution command. */
   autoRead?: boolean;
 }
@@ -114,6 +117,7 @@ export function useAgentTaskPlan(options: AgentTaskPlanReadOptions) {
         || new TextEncoder().encode(JSON.stringify(result)).length > AI_TASK_PLAN_OBSERVATION_LIMITS.bytes) throw Error('AI_RESOURCE_UNAVAILABLE');
       if (taskKey && basisKey(result.task) !== taskKey) throw Error('AI_REVISION_CONFLICT');
       await scope.current.options.beforeRead?.(signal); check();
+      await scope.current.options.afterRead?.(signal); check();
       setView({ owner, result, verification, busy: false, error: false, verificationFailed: verificationFailure !== undefined });
     } catch (error) {
       if (active()) {

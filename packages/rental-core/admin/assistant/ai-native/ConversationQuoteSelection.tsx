@@ -91,7 +91,7 @@ export function ConversationQuoteSelection({ identity, conversationId, turn, sou
       : <Alert type="warning" title={t('原订单结果待核对，未观察到不代表未创建；不会重新开单。')} />)}
     {result?.status === 'committed' && <>
       <p className="muted">{t('订单收据不代表付款或履约已完成。')}</p>
-      <OriginalOrderReceiptLink key={`${owner}:${result.order.id}`} orderId={result.order.id} identity={identity}
+      <OriginalOrderReceiptLink key={`${owner}:${result.order.id}`} orderId={result.order.id} taskId={receipt?.taskId} identity={identity}
         current={active} onAccessDenied={onAccessDenied} readOriginal={async signal => {
           if (!receipt || signal.aborted || !active()) return null;
           const selection = { draftVersion: receipt.draftVersion, originalInputRef: receipt.originalInputRef,

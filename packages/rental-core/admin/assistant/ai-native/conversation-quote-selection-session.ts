@@ -62,7 +62,8 @@ export class ConversationQuoteSelectionSession {
   }
   private async verifyTurn(signal: AbortSignal) {
     this.check(signal);
-    if (this.turn.capabilityCode !== 'quote_clarification' || this.turn.material !== 'retained' || !this.turn.task || 'creation' in this.turn)
+    if (this.turn.capabilityCode !== 'quote_clarification' || this.turn.quoteDeliverable === 'saved_quote'
+      || this.turn.material !== 'retained' || !this.turn.task || 'creation' in this.turn)
       throw Error('AI_RESOURCE_UNAVAILABLE');
     const query = { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: this.conversationId, admissionKey: this.turn.admissionKey };
     const response = await this.ports.admission(query, signal); this.check(signal);

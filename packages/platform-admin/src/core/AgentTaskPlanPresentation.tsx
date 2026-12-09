@@ -1,13 +1,57 @@
 /** Shared presentation of original goals, plans and evidence. It neither reads
- * business data nor grants navigation/execution; source lifetimes belong to the
+ * business data nor grants authority; optional locators belong to the host and
+ * are revalidated by original readers. Source lifetimes belong to the
  * selected reader. No Core names, tool registry or business state machine. */
+import { useRef } from 'react';
 import type { AiStepStatusDraft } from '@rental-os/platform-contracts/ai-task';
-import { aiTaskOriginalGoalSpec, type AiTaskPlanObservationDraft } from '@rental-os/platform-contracts/ai-task-plan';
+import { aiTaskOriginalGoalSpec, type AiTaskPlanObservationDraft,
+  type AiTaskPlanStepObservationDraft } from '@rental-os/platform-contracts/ai-task-plan';
 import { aiPlanGraphOrder, type AiGoalPlanDraft, type AiGoalSpecDraft } from '@rental-os/platform-contracts/ai-goal-plan';
 import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft, type AiGoalCriterionVerificationDraft }
   from '@rental-os/platform-contracts/ai-goal-verification';
 import { useLocale } from '../app/locale';
+import { ActionButton } from '../components/ui';
 import styles from './AgentTaskPlan.module.css';
+
+type RegisteredStep = AiTaskPlanStepObservationDraft & {
+  registration: Extract<AiTaskPlanStepObservationDraft['registration'], { state: 'observed' }>;
+};
+export type AgentTaskPlanResultReference = {
+  task: Readonly<AiTaskPlanObservationDraft['task']>;
+  runId: string; runRevision: number; planHash: string; step: RegisteredStep;
+  evidence?: Exclude<NonNullable<AiGoalCriterionVerificationDraft['evidence']>, { kind: 'original_input_core_receipt' }>;
+};
+export interface AgentTaskPlanResultActions {
+  canOpen(reference: AgentTaskPlanResultReference): boolean;
+  open(reference: AgentTaskPlanResultReference, origin: Element | null): Promise<void>;
+}
+
+/** Only a registered step supplies a locator. Model titles, URLs and an input
+ * receipt without a Runner Step cannot manufacture one. */
+export function agentTaskPlanStepReference(observation: AiTaskPlanObservationDraft, runId: string,
+  registrationRef: string, evidence?: AgentTaskPlanResultReference['evidence']): AgentTaskPlanResultReference | null {
+  const run = observation.runs.find(item => item.runId === runId);
+  if (!run || observation.status !== 'observed' || run.plan.state !== 'observed') return null;
+  const step = run.plan.steps.find(item => item.registrationRef === registrationRef);
+  if (!step || step.registration.state !== 'observed') return null;
+  if (evidence && (evidence.runId !== runId || evidence.stepId !== step.registration.stepId
+    || evidence.kind === 'source_revalidated_result' && evidence.resultId !== step.registration.resultId)) return null;
+  return { task: observation.task, runId, runRevision: run.revision, planHash: run.plan.planHash,
+    step: { ...step, registration: step.registration }, ...(evidence ? { evidence } : {}) };
+}
+
+export function AgentTaskPlanResultLink({ reference, actions, label }: { reference: AgentTaskPlanResultReference | null;
+  actions?: AgentTaskPlanResultActions; label(zh: string, en: string): string }) {
+  const clicked = useRef<{ reference: AgentTaskPlanResultReference; actions: AgentTaskPlanResultActions; origin: Element } | null>(null);
+  if (!reference || !actions?.canOpen(reference)) return null;
+  return <ActionButton variant="secondary" label={label('查看原成果', 'View original result')}
+    pendingLabel={label('正在定位', 'Locating')} successLabel={label('已定位', 'Located')}
+    onClickCapture={event => { clicked.current = { reference: structuredClone(reference), actions, origin: event.currentTarget }; }} onAction={async () => {
+      const request = clicked.current; clicked.current = null;
+      if (!request?.origin.isConnected || !request.actions.canOpen(request.reference)) throw Error('AI_SCOPE_CHANGED');
+      await request.actions.open(request.reference, request.origin);
+    }} />;
+}
 
 /** React text only, never HTML/URL. Keep the original bounded source intact. */
 export const agentObservationText = (value: string, limit: number) => Array.from(value).slice(0, limit).join('')
@@ -15,9 +59,9 @@ export const agentObservationText = (value: string, limit: number) => Array.from
 
 /** Expected criteria are separate from achieved evidence. This reader does not
  * turn a completed Step or model answer into a goal verification receipt. */
-export function AgentGoalCriteriaSummary({ goal, observation, verification, label }: { goal: AiGoalSpecDraft; observation: AiTaskPlanObservationDraft;
+export function AgentGoalCriteriaSummary({ goal, observation, verification, label, resultActions }: { goal: AiGoalSpecDraft; observation: AiTaskPlanObservationDraft;
   verification: AiTaskGoalVerificationDraft | null;
-  label(zh: string, en: string): string }) {
+  label(zh: string, en: string): string; resultActions?: AgentTaskPlanResultActions }) {
   const criterionResults = new Map(verification?.criteria.map(item => [item.criterionId, item]) ?? []);
   return <section className={styles.section} aria-label={label('当前任务交付条件', 'Current task deliverable criteria')}>
     {observation.goal.state === 'not_recorded' && <p className={styles.help}>{goal.objective.kind === 'human_goal'
@@ -33,7 +77,8 @@ export function AgentGoalCriteriaSummary({ goal, observation, verification, labe
           {agentObservationText(criterion.title, 512)}{' · '}{verification?.state === 'observed'
             ? label(...criterionLabels[result?.state ?? 'unavailable'])
             : label('等待原证据核验', 'Awaiting original evidence verification')}
-          {result?.evidence && <CriterionEvidence evidence={result.evidence} label={label} />}
+          {result?.evidence && <CriterionEvidence evidence={result.evidence} label={label}
+            observation={observation} resultActions={resultActions} />}
         </li>; })}</ul>}
     </div>
   </section>;
@@ -41,8 +86,8 @@ export function AgentGoalCriteriaSummary({ goal, observation, verification, labe
 
 /** The selected Run graph is historical evidence, independent of the root goal
  * and its current verification. An unpublished successor never hides either. */
-export function AgentGoalPlanSummary({ value, observation, label }: { value: AiGoalPlanDraft; observation: AiTaskPlanObservationDraft;
-  label(zh: string, en: string): string }) {
+export function AgentGoalPlanSummary({ value, observation, label, resultActions }: { value: AiGoalPlanDraft; observation: AiTaskPlanObservationDraft;
+  label(zh: string, en: string): string; resultActions?: AgentTaskPlanResultActions }) {
   const { graph } = value, order = aiPlanGraphOrder(graph) ?? [];
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const steps = new Map(observation.runs.flatMap(run => run.plan.state === 'observed'
@@ -60,17 +105,24 @@ export function AgentGoalPlanSummary({ value, observation, label }: { value: AiG
             : label(...agentTaskStepLabels[step.registration.status])}</p>
         {node.dependsOn.length > 0 && <p className={styles.help}>{label('前置', 'Dependencies')} · {node.dependsOn.map(parent => agentObservationText(nodes.get(parent)?.title ?? '', 512)).join('、')}</p>}
         {node.approval === 'original_proposal_required' && <p className={styles.help}>{label('须经原审批，不代表已批准。', 'Original approval is required; this does not attest approval.')}</p>}
+        <AgentTaskPlanResultLink reference={agentTaskPlanStepReference(observation, node.binding.runId, node.binding.registrationRef)}
+          actions={resultActions} label={label} />
       </div></li>;
     })}</ol>
   </section>;
 }
 
-function CriterionEvidence({ evidence, label }: { evidence: NonNullable<AiGoalCriterionVerificationDraft['evidence']>;
-  label(zh: string, en: string): string }) {
-  return <p className={styles.help}>{evidence.kind === 'source_revalidated_result'
+function CriterionEvidence({ evidence, label, observation, resultActions }: { evidence: NonNullable<AiGoalCriterionVerificationDraft['evidence']>;
+  label(zh: string, en: string): string; observation?: AiTaskPlanObservationDraft; resultActions?: AgentTaskPlanResultActions }) {
+  const run = evidence.kind !== 'original_input_core_receipt' ? observation?.runs.find(item => item.runId === evidence.runId) : undefined;
+  const step = evidence.kind !== 'original_input_core_receipt' && run?.plan.state === 'observed'
+    ? run.plan.steps.find(item => item.registration.state === 'observed' && item.registration.stepId === evidence.stepId) : undefined;
+  const reference = observation && run && step && evidence.kind !== 'original_input_core_receipt'
+    ? agentTaskPlanStepReference(observation, run.runId, step.registrationRef, evidence) : null;
+  return <><p className={styles.help}>{evidence.kind === 'source_revalidated_result'
     ? <>{label('原结果', 'Original result')} · {agentObservationText(evidence.resultId, 191)}</>
     : <>{label('原业务对象', 'Original business object')} · {agentObservationText(evidence.resource.resourceId, 191)}</>}
-  </p>;
+  </p><AgentTaskPlanResultLink reference={reference} actions={resultActions} label={label} /></>;
 }
 
 /** Both the plan and results panes consume the same server observation. */

@@ -32,6 +32,7 @@ import { AI_MODEL_SETTINGS_HTTP_DRAFT } from '@rental-os/shared';
 import { PLATFORM_AI_MODEL_SETTINGS_OPERATIONS } from '../../configuration/platform-model-settings-policy';
 import { AI_PROVIDER_DISCOVERY_INPUT_SCHEMA, AI_PROVIDER_DISCOVERY_RESULT_SCHEMA } from '@rental-os/shared';
 import { AI_TASK_CENTER_HTTP_DRAFT, AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_CONVERSATION_HTTP_DRAFT } from '@rental-os/shared';
+import { AI_TASK_BUSINESS_LOCATORS, AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAFT } from '@rental-os/shared';
 import { AI_TASK_CENTER_RECOVERY_HTTP, AI_TASK_CENTER_RECOVERY_CONTRACTS } from '@rental-os/shared';
 import { AI_QUOTE_SELECTION_HTTP_DRAFT, AI_HUMAN_QUOTE_ORDER_HTTP_DRAFT, AI_SELECTED_QUOTE_TASK_HTTP_DRAFT, AI_CLARIFIED_QUOTE_SELECTION_HTTP_DRAFT, AI_QUOTE_SELECTION_HTTP_CONTRACTS, AI_CLARIFIED_QUOTE_SELECTION_HTTP_CONTRACTS, AI_APPROVED_SETTINGS_CHANGE_HTTP_CONTRACTS, AI_APPROVED_SETTINGS_READ_HTTP_CONTRACTS, AI_SELECTED_QUOTE_TASK_HTTP_CONTRACTS, AI_HUMAN_QUOTE_ORDER_HTTP_CONTRACTS } from '@rental-os/shared';
 import { AI_MEMORY_MANAGEMENT_HTTP_DRAFT, AI_KNOWLEDGE_POLICY_HTTP_DRAFT, AI_KNOWLEDGE_MANAGEMENT_HTTP_DRAFT, AI_KNOWLEDGE_TARGET_HTTP_CONTRACTS } from '@rental-os/shared';
@@ -43,6 +44,19 @@ import { AI_PLATFORM_RETENTION_HTTP, AI_PLATFORM_RETENTION_HTTP_CONTRACTS } from
 import { AI_ENTRY_SCENE_CATALOG_HTTP, AI_ENTRY_SCENE_CATALOG_CONTRACTS } from '@rental-os/shared';
 import { AI_REGISTERED_ENTRY_ACTION_HTTP, AI_REGISTERED_ENTRY_ACTION_CONTRACTS } from '@rental-os/shared';
 import { AI_ENTRY_NOTIFICATION_DRAFT_HTTP, AI_ENTRY_NOTIFICATION_DRAFT_CONTRACTS } from '@rental-os/shared';
+
+const businessLocatorId: SchemaObject = { type: 'string', minLength: 1, maxLength: AI_TASK_BUSINESS_LOCATORS.idMax,
+  pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' };
+const businessLocatorRevision: SchemaObject = { type: 'integer', minimum: 1, maximum: AI_TASK_BUSINESS_LOCATORS.revisionMax };
+const businessLocatorQuery = objectOf({ taskId: businessLocatorId,
+  view: { type: 'string', enum: [AI_TASK_BUSINESS_LOCATORS.view] } }, ['taskId', 'view'], false);
+const businessLocatorStep = objectOf({ runId: businessLocatorId, stepId: businessLocatorId, sequence: businessLocatorRevision,
+  revision: businessLocatorRevision, status: { type: 'string', enum: [...AI_STEP_STATUSES_DRAFT] } },
+  ['runId', 'stepId', 'sequence', 'revision', 'status'], false);
+const businessLocatorPage = objectOf({ contractVersion: { type: 'string', enum: [AI_TASK_DRAFT_VERSION] },
+  taskId: businessLocatorId, taskRevision: businessLocatorRevision, incomplete: { type: 'boolean' },
+  steps: { type: 'array', maxItems: AI_TASK_BUSINESS_LOCATORS.limit, items: businessLocatorStep } },
+  ['contractVersion', 'taskId', 'taskRevision', 'steps', 'incomplete'], false);
 
 const SETTINGS_TASK_CONTRACTS: Record<string, readonly [string, string]> = {
   ...Object.fromEntries(Object.entries(AI_APPROVED_SETTINGS_READ_HTTP_CONTRACTS)
@@ -273,10 +287,18 @@ export const AI_HTTP_OPERATIONS: ContractOperation[] = [
 ...Object.entries(AI_CONVERSATION_HTTP_DRAFT.operations).map(([operation, contract]) => ({
     method: 'post' as const, path: `/api/${AI_CONVERSATION_HTTP_DRAFT.basePath}/${operation}`, tag: 'AI Native',
     operationId: `aiConversation_${operation}`, authRequired: true, permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS],
-    summary: operation === 'modelResult'
+    summary: operation === 'models'
+      ? '读取当前员工、准确能力模板或原会话获准的模型选择。复用原场景权益、企业限制、配置修订、Router及原能力收据；平台仅投影组织策略，BYOK只投影获准模型。不解密密钥、不探测Provider、不预占预算或创建任务。'
+      : operation === 'modelResult'
       ? 'Current owner-authorized conversation turn reads its existing source-revalidated model artifact through the original reader. Erased input exposes only its attested task locator, never recovered text. No model dispatch, task start, approval or business commit. Default-disabled conversation provider requires migration and explicit configuration.'
       : operation === 'task-result'
         ? '读取当前受权会话原 Task 的准确结果。原 admission Run 不变；回答或模型控制后继必须由原收据、计划与累计资源来源证明，再经原结果 reader 复核。读取不启动模型、恢复执行或创建业务操作。'
+      : operation === 'file-begin' || operation === 'file-read' || operation === 'file-complete'
+      ? '处理本次原会话草稿有界文件上传，并按原上传回执恢复。文件受当前归属与会话修订约束；完成上传不等于读取材料，也不会提交受理、创建任务或调用模型。'
+      : operation === 'file-download'
+      ? '按当前草稿修订或原会话受理中的准确引用读取冻结文件。复核当前权限、冻结证据及存储配置，成功审计后发放最长 60 秒的 HTTPS 下载地址；不处理上传或模型输入。'
+      : operation === 'file-history'
+      ? '核对当前会话所有人和准确原受理，只返回仍保留的文件名称、类型、大小与冻结引用。不返回正文或地址，不表示模型已读取。'
       : operation === 'model-control'
         ? '明确为同一当前受权材料登记一次重新解释或排版，沿原 Task、Gateway 与累计预算执行模型。原操作重放只读原收据，不重报价格、重放业务工具或授予业务批准。'
       : 'Current operator-owned conversation metadata and original request admission only. No model start, task cancellation, approval or business commit; unknown uses the original operation/admission. Default-disabled provider requires migration and explicit server configuration.',
@@ -444,6 +466,18 @@ export const AI_HTTP_OPERATIONS: ContractOperation[] = [
 { method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.list}`,
     tag: 'AI Native', operationId: 'aiTaskCenterList', summary: 'Read current owner task metadata; no task/run creation',
     permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS], requestSchema: 'AiTaskMetadataQueryDraft', responseSchema: 'AiTaskMetadataPageDraft' },
+{ method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.workspace}`,
+    tag: 'AI Native', operationId: 'aiTaskCenterWorkspace', authRequired: true,
+    summary: '读取当前受权Task的原会话、准确轮次和不可变能力定位。只有原元数据；不提供任意路由、正文、模型调用或新轮次授权。没有可用会话时仍可通过原任务读口查看。',
+    permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS], requestSchema: 'AiTaskWorkspaceReadDraft', responseSchema: 'AiTaskWorkspaceReferenceDraft' },
+{ method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.plans}`,
+    tag: 'AI Native', operationId: 'aiTaskCenterOriginalPlans', authRequired: true,
+    summary: '读取当前原Task的保存计划、登记步骤及原始目标。保留原哈希和资源上限，不用当前政策重建历史，不读取模型或批准正文，不领取租约、不派发。超限不返回局部计划冒充完整；计划和步骤状态不证明目标、账务或业务完成。',
+    permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS], requestSchema: 'AiTaskPlanReadDraft', responseSchema: 'AiTaskPlanObservationDraft' },
+{ method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.verification}`,
+    tag: 'AI Native', operationId: 'aiTaskCenterGoalVerification', authRequired: true,
+    summary: '按准确原计划的交付条件读取原模型／来源依据和Core收据，首尾重核当前身份、原输入及Task水位。逐项表示已核实、待推进、已失效、未知或不可核实；不推断付款／履约或账结清，不启动模型、批准、重规划、重试或改变Task状态。',
+    permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS], requestSchema: 'AiTaskGoalVerificationReadDraft', responseSchema: 'AiTaskGoalVerificationDraft' },
 ...(['review', 'decision', 'decisionReceipt'] as const).map(action => ({ method: 'post' as const,
     path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT[action]}`, tag: 'AI Native',
     operationId: `aiTaskCenterHuman_${action}`, permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS],
@@ -454,8 +488,9 @@ export const AI_HTTP_OPERATIONS: ContractOperation[] = [
     responseSchema: action === 'review' ? 'AiTaskHumanReviewDraft' : 'AiTaskHumanDecisionReceiptDraft' })),
 { method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.business}`, tag: 'AI Native',
     operationId: 'aiTaskCenterOriginalBusinessReceipt', permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS],
-    requestSchema: 'AiTaskReviewQueryDraft', responseSchema: 'AiTaskBusinessObservationDraft',
-    summary: 'Current owner exact original selection/Core order or settings operation receipt. No latest-object fallback, runner continuation, reconciliation write or inference of payment/fulfillment. Missing retains uncertainty.' },
+    requestSchema: { oneOf: [ref('AiTaskReviewQueryDraft'), businessLocatorQuery] },
+    responseSchema: { oneOf: [ref('AiTaskBusinessObservationDraft'), businessLocatorPage] },
+    summary: 'Current task owner reads exact original receipts by task, run and step. The receipt_locators view lists bounded, currently readable step references without event access. Missing receipts remain uncertain and reads create no execution or reconciliation.' },
 { method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.continue}`, tag: 'AI Native',
     operationId: 'aiTaskCenterContinueOriginalApprovedTask', permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS],
     requestSchema: 'AiTaskHumanContinueDraft', responseSchema: 'AiTaskHumanContinuationDraft',
@@ -463,8 +498,7 @@ export const AI_HTTP_OPERATIONS: ContractOperation[] = [
 { method: 'post', path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT.result}`,
     tag: 'AI Native', operationId: 'aiTaskCenterOriginalModelResult',
     summary: 'Read original order/opening/quote model text via current business/source authorization. No raw artifact fallback or model invocation.',
-    permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS], requestSchema: objectOf({ taskId: { type: 'string', minLength: 1, maxLength: 191, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' },
-      resultId: { type: 'string', minLength: 1, maxLength: 191, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' } }, ['taskId', 'resultId'], false),
+    permissions: [...AI_TASK_CENTER_ENTRY_PERMISSIONS], requestSchema: 'AiTaskModelObservationQueryDraft',
     responseSchema: 'AiTaskModelObservationDraft' },
 ...(['stop', 'stopReceipt'] as const).map(action => ({ method: 'post' as const,
     path: `/api/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT[action]}`,

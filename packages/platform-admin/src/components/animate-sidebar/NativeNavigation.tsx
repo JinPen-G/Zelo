@@ -2,20 +2,26 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowRight01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { ADMIN_SIDEBAR_REFERENCE_MOTION } from "../../app/designTokens";
 import { useLocale } from "../../app/locale";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { motion, type Transition } from "motion/react";
 import { useShouldReduceMotion, useTempoTransition } from "@animate-ui/react/utils/motion";
 import { Highlight, HighlightItem } from "@animate-ui/react/primitives/effects/highlight";
-import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuItem, SidebarMenuButton, SidebarMenuSub, SidebarMenuSubItem, SidebarMenuSubButton, useSidebar } from "./runtime/sidebar";
+import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuItem, SidebarMenuBadge, SidebarMenuButton, SidebarMenuSub, SidebarMenuSubItem, SidebarMenuSubButton, useSidebar } from "./runtime/sidebar";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem } from "./runtime/dropdown-menu";
 import { AnimatedIcon } from "../ui/AnimatedIcon";
+import type { ShellContextGroup } from "./NativeContextSwitcher";
 
 export interface ShellNavigationSection {
   key: string;
   label: string;
   displayLabel?: string;
   icon?: ReactNode;
-  routes: Array<{ path: string; label: string; displayLabel?: string; icon?: ReactNode }>;
+  routes: Array<{ path: string; label: string; displayLabel?: string; icon?: ReactNode; badge?: string; badgeLabel?: string }>;
+}
+
+export function filterSidebarWorkspaces(group: ShellContextGroup | undefined, query: string) {
+  const keyword = query.trim().toLocaleLowerCase();
+  return group?.options.filter(option => !keyword || option.name.toLocaleLowerCase().includes(keyword)) ?? [];
 }
 
 /** One matcher for route rendering and a composed sidebar's shared empty state. */
@@ -28,9 +34,11 @@ export function filterNavigationSections(sections: ShellNavigationSection[], que
 }
 
 /** Shared navigation: original collapsible groups and native icon-rail popups. */
-export function NativeNavigation({ sections, selectedKey, query, onNavigate, flat = false, showEmpty = true, groupLabel = "业务管理" }: {
+export function NativeNavigation({ sections, selectedKey, query, onNavigate, flat = false, showEmpty = true, groupLabel = "业务管理",
+  workspaceGroup, onWorkspaceError }: {
   sections: ShellNavigationSection[]; selectedKey: string; query: string; onNavigate: (path: string) => void;
   flat?: boolean; showEmpty?: boolean; groupLabel?: string;
+  workspaceGroup?: ShellContextGroup; onWorkspaceError?: () => void;
 }) {
   const { t } = useLocale(), { state, isMobile } = useSidebar();
   const submenuId = useId();
@@ -47,6 +55,7 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
   const [popupGroup, setPopupGroup] = useState<string | null>(null);
   const keyword = query.trim().toLocaleLowerCase();
   const visible = filterNavigationSections(sections, query, t);
+  const workspaces = filterSidebarWorkspaces(workspaceGroup, query);
   const collapsed = !isMobile && state === "collapsed";
   useEffect(() => { setPopupGroup(null); }, [collapsed, selectedKey, keyword]);
   const overview = flat ? visible.length ? { label: sections.length === 1 ? sections[0].label : "", routes: visible.flatMap(section => section.routes) } : undefined : visible.find(s => s.key === "overview");
@@ -59,14 +68,17 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
   return <Highlight mode="parent" controlledItems value={selectedValue} enabled={selectedValue !== null} hover={false} click={false}
     containerClassName="rental-sidebar-navigation" className="rental-sidebar-route-highlight">
     {overview && <SidebarGroup>{overview.label && <SidebarGroupLabel>{t(overview.label)}</SidebarGroupLabel>}<SidebarMenu>
-      {overview.routes.map(route => <SidebarMenuItem key={route.path}><HighlightItem value={route.path} asChild><div className="rental-sidebar-route-target"><SidebarMenuButton render={flat ? <a href={route.path} /> : undefined} data-route={route.path} data-sound="page" aria-current={selectedKey === route.path ? "page" : undefined} isActive={selectedKey === route.path} tooltip={t(route.label)} onClick={event => {
+      {overview.routes.map(route => <SidebarMenuItem key={route.path}><HighlightItem value={route.path} asChild><div className="rental-sidebar-route-target"><SidebarMenuButton render={flat ? <a href={route.path} /> : undefined} data-route={route.path} data-sound="page" aria-current={selectedKey === route.path ? "page" : undefined} isActive={selectedKey === route.path} tooltip={t(route.label)} aria-label={route.badgeLabel ? `${t(route.label)}, ${route.badgeLabel}` : undefined} onClick={event => {
         if (flat && (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
         event.preventDefault(); onNavigate(route.path);
       }}>
         {flat ? route.icon : route.icon ?? <AnimatedIcon name={route.path === "/workbench" ? "dashboard" : route.path === "/notifications" ? "messages" : "report"} />}<span>{t(route.displayLabel ?? route.label)}</span>
-      </SidebarMenuButton></div></HighlightItem></SidebarMenuItem>)}
+      </SidebarMenuButton></div></HighlightItem>{route.badge && !collapsed && <SidebarMenuBadge aria-hidden="true">{route.badge}</SidebarMenuBadge>}</SidebarMenuItem>)}
     </SidebarMenu></SidebarGroup>}
-    {!flat && groups.length > 0 && <SidebarGroup><SidebarGroupLabel>{t(groupLabel)}</SidebarGroupLabel><SidebarMenu>
+    {!flat && (groups.length > 0 || workspaces.length > 0) && <SidebarGroup>
+      {groupLabel && <SidebarGroupLabel>{t(groupLabel)}</SidebarGroupLabel>}
+      {workspaceGroup && workspaces.length > 0 && <WorkspaceRows group={workspaceGroup} options={workspaces} onError={onWorkspaceError} />}
+      {groups.length > 0 && <SidebarMenu>
       {groups.map(section => {
         const active = section.routes.some(route => selectedKey === route.path);
         const expanded = isExpanded(section);
@@ -112,7 +124,30 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
           </DropdownMenuContent>
         </DropdownMenu>;
       })}
-    </SidebarMenu></SidebarGroup>}
-    {showEmpty && !visible.length && keyword && <SidebarGroup><SidebarGroupLabel>{t("没有匹配的菜单")}</SidebarGroupLabel></SidebarGroup>}
+    </SidebarMenu>}</SidebarGroup>}
+    {showEmpty && !visible.length && !workspaces.length && keyword && <SidebarGroup><SidebarGroupLabel>{t("没有匹配的菜单")}</SidebarGroupLabel></SidebarGroup>}
   </Highlight>;
+}
+
+/** Workspace rows call the host's existing session switch; they never construct a workspace route. */
+function WorkspaceRows({ group, options, onError }: { group: ShellContextGroup; options: ShellContextGroup["options"]; onError?: () => void }) {
+  const { setOpenMobile } = useSidebar();
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+  const change = async (id: string) => {
+    if (id === group.value || pendingRef.current || !options.some(option => option.id === id)) return;
+    pendingRef.current = true; setPending(true);
+    try { await group.onChange(id); setOpenMobile(false); }
+    catch { onError?.(); }
+    finally { pendingRef.current = false; setPending(false); }
+  };
+  return <SidebarMenu aria-label={group.label} aria-busy={pending || undefined}>
+    {options.map(option => <SidebarMenuItem key={option.id}>
+      <SidebarMenuButton tooltip={option.name} aria-pressed={option.id === group.value} disabled={pending}
+        data-sound="press" onClick={() => { void change(option.id); }}>
+        {option.icon ?? <AnimatedIcon name="folder" />}<span>{option.name}</span>
+      </SidebarMenuButton>
+      {option.id === group.value && <SidebarMenuBadge aria-hidden="true"><HugeiconsIcon icon={Tick02Icon} size={14} /></SidebarMenuBadge>}
+    </SidebarMenuItem>)}
+  </SidebarMenu>;
 }

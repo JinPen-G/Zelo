@@ -15,7 +15,9 @@ function workspaceSource(root, { command, mode, environment }) {
   if (receipt.format !== 'zelo-source-development-1' || path.resolve(receipt.sourceRoot) !== root || receipt.release !== false)
     throw Error('先在当前 Zelo 根目录执行 npm run dev:prepare，不能使用另一目录的准备记录。');
   const aliases = [], names = [], compiledExports = new Set();
+  const optionalCores = new Map([['packages/crm-core', 'crm'], ['packages/multimodal-core', 'multimodal']]);
   for (const directory of metadata.workspaces) {
+    if (optionalCores.has(directory) && !receipt.cores.some(core => core.id === optionalCores.get(directory))) continue;
     const absolute = path.join(root, directory), pkg = read(path.join(absolute, 'package.json'));
     for (const [key, entry] of Object.entries(pkg.exports ?? {})) {
       if (key.includes('*')) continue;
@@ -37,7 +39,7 @@ function workspaceSource(root, { command, mode, environment }) {
       throw Error('Core 版本已变化，请重新 dev:prepare：' + core.id);
   }
   const directories = ['apps/crm-admin/src', 'packages/platform-admin/src', 'packages/rental-core/admin',
-    'packages/crm-core/admin', 'packages/rental-legacy-ai-admin/src',
+    ...(receipt.cores.some(core => core.id === 'crm') ? ['packages/crm-core/admin'] : []), 'packages/rental-legacy-ai-admin/src',
     ...receipt.cores.some(core => core.id === 'multimodal') ? ['packages/multimodal-core/admin'] : []];
   return { aliases, names, compiled: browserImports(root, directories, compiledExports), receipt };
 }

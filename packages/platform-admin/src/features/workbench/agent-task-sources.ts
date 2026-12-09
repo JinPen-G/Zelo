@@ -1,8 +1,10 @@
 /** Trusted host contributions for original task reads. This adapter has no
  * creator, approval or execution port, and never returns arbitrary routes. */
-import { CorePageDescriptorSchema, CorePageTextSchema, coreOriginalReadPage, corePageKey, type CorePageText, type CoreRegisteredPage } from '@rental-os/core-contracts';
+import { CorePageDescriptorSchema, CorePageTextSchema, CoreScopeReferenceSchema, coreOriginalReadPage, corePageKey, matchesCoreScope,
+  type CoreManifest, type CorePageText, type CoreRegisteredPage, type CoreScopeReference } from '@rental-os/core-contracts';
 import { CoreAiTaskWorkspaceReferenceSchema, type CoreAiTaskWorkspaceReference } from '@rental-os/core-contracts/ai';
-import type { AiTaskMetadataPageDraft, AiTaskMetadataQueryDraft } from '@rental-os/platform-contracts';
+import { bindAiTaskMetadataWindow, isAiTaskMetadataPage, type AiTaskMetadataPageDraft, type AiTaskMetadataQueryDraft } from '@rental-os/platform-contracts';
+import { isTransientRefreshError } from '../../runtime/query-errors';
 import { agentCapabilityPath, type AgentCapabilityPreset } from './agent-capabilities';
 
 export interface PlatformAgentTaskSource {
@@ -20,6 +22,25 @@ export interface PlatformAgentTaskSource {
   list(query: AiTaskMetadataQueryDraft, signal: AbortSignal, current: () => boolean): Promise<AiTaskMetadataPageDraft>;
   workspace(taskId: string, signal: AbortSignal, current: () => boolean): Promise<CoreAiTaskWorkspaceReference>;
 }
+
+/** Supply an initiator constraint only to the original owner-only reader. */
+export function agentTaskSourceIsInitiatorOnly(source: PlatformAgentTaskSource): boolean {
+  return source.relations === undefined || source.relations.length === 1 && source.relations[0] === 'initiator';
+}
+
+export function agentTaskContainerKey(container: CoreScopeReference['container']): string {
+  return container ? JSON.stringify({ type: container.type, id: container.id }) : '';
+}
+
+/** Missing container is tenant scope only when the trusted Core permits it.
+ * Unknown/mismatched scope is never normalized to the legitimate empty key. */
+export function agentTaskContainerKeyForCore(scope: CoreManifest['scope'] | undefined,
+  container: CoreScopeReference['container']): string | null {
+  return scope && CoreScopeReferenceSchema.shape.container.safeParse(container).success && matchesCoreScope(scope, container)
+    ? agentTaskContainerKey(container) : null;
+}
+
+const agentTaskMetadataReadWindowMs = 30_000;
 
 export function validateAgentTaskSources(sources: readonly PlatformAgentTaskSource[], pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>) {
   if (sources.length > 32) throw new Error('Agent任务最多登记32个原读取来源');
@@ -73,18 +94,87 @@ export function agentTaskWorkspacePath(source: PlatformAgentTaskSource, value: C
     : `${(coreOriginalReadPage(pages, page) ?? page).path}?taskId=${encodeURIComponent(reference.taskId)}`;
 }
 
+type TaskIdentity = Pick<AiTaskMetadataPageDraft['items'][number], 'taskId' | 'sceneCode' | 'sceneVersion'>;
+type TaskOpenOptions = {
+  pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>;
+  presets: readonly AgentCapabilityPreset[];
+  isCapabilityCurrent: (preset: AgentCapabilityPreset) => boolean;
+  canReadPage: (page: CoreRegisteredPage<unknown>) => boolean;
+  subjectId?: string;
+  signal: AbortSignal;
+  current: () => boolean;
+};
+
+function canRecheckTaskWithoutWorkspace(error: unknown) {
+  const failure = error as { name?: unknown; code?: unknown; message?: unknown; response?: { status?: number; data?: { code?: unknown } } } | null;
+  const status = failure?.response?.status, codes = [failure?.code, failure?.message, failure?.response?.data?.code];
+  if (status === 429 || status === 401 || status === 403 || status === 404 || status === 410 || failure?.name === 'AbortError'
+    || codes.some(code => code === 'AI_ACCESS_DENIED' || code === 'AI_SCOPE_CHANGED' || code === 'ERR_CANCELED')) return false;
+  return codes.includes('AI_STORAGE_UNAVAILABLE') || codes.includes('AI_REVISION_CONFLICT') || isTransientRefreshError(error);
+}
+
+/** A failed conversation lookup may fall back to an independently verified
+ * original Task. The returned destination checks the same reader and page
+ * again so waiting on an optional visit record cannot revive an old route. */
+export async function resolveAgentTaskDestination(source: PlatformAgentTaskSource,
+  task: Pick<TaskIdentity, 'taskId'> & Partial<Omit<TaskIdentity, 'taskId'>>,
+  { pages, presets, isCapabilityCurrent, canReadPage, subjectId, signal, current }: TaskOpenOptions): Promise<() => string> {
+  const page = pages.get(corePageKey(source.coreId, source.pageId));
+  if (!page || page.path.includes(':') || !CoreAiTaskWorkspaceReferenceSchema.shape.taskId.safeParse(task.taskId).success)
+    throw Error('AI_INVALID_INPUT');
+  const original = coreOriginalReadPage(pages, page);
+  const routeCurrent = () => !signal.aborted && current() && pages.get(page.key) === page && coreOriginalReadPage(pages, page) === original;
+  const check = () => { if (!routeCurrent()) throw Error('AI_SCOPE_CHANGED'); };
+  const sameTask = (value: TaskIdentity) => value.taskId === task.taskId
+    && (task.sceneCode === undefined || value.sceneCode === task.sceneCode)
+    && (task.sceneVersion === undefined || value.sceneVersion === task.sceneVersion);
+  check();
+  let raw: unknown;
+  try { raw = await source.workspace(task.taskId, signal, routeCurrent); }
+  catch (error) {
+    check();
+    if (!original || original.path.includes(':') || !canRecheckTaskWithoutWorkspace(error) || !canReadPage(original)) throw error;
+    const originalCurrent = () => routeCurrent() && canReadPage(original);
+    const ownerOnly = agentTaskSourceIsInitiatorOnly(source);
+    if (!originalCurrent() || ownerOnly && !subjectId) throw Error('AI_SCOPE_CHANGED');
+    const request: AiTaskMetadataQueryDraft = { taskIds: [task.taskId], limit: 1, ...(ownerOnly ? { initiatorId: subjectId } : {}) };
+    const started = performance.now();
+    const result = await source.list(request, signal, originalCurrent);
+    if (!originalCurrent()) throw Error('AI_SCOPE_CHANGED');
+    if (!isAiTaskMetadataPage(result, request) || result.nextCursor !== null) throw Error('AI_RESOURCE_UNAVAILABLE');
+    if (!result.items.length) throw Error('AI_ACCESS_DENIED');
+    if (!sameTask(result.items[0])) throw Error('AI_REVISION_CONFLICT');
+    const { until } = bindAiTaskMetadataWindow(result, started, agentTaskMetadataReadWindowMs).records[0];
+    if (!(until > performance.now())) throw Error('AI_SCOPE_CHANGED');
+    return () => {
+      if (!originalCurrent() || !(until > performance.now())) throw Error('AI_SCOPE_CHANGED');
+      return `${original.path}?taskId=${encodeURIComponent(task.taskId)}`;
+    };
+  }
+  check();
+  const reference = CoreAiTaskWorkspaceReferenceSchema.safeParse(raw);
+  if (!reference.success || !sameTask(reference.data)) throw Error('AI_RESOURCE_UNAVAILABLE');
+  return () => { check(); return agentTaskWorkspacePath(source, reference.data, pages, presets, isCapabilityCurrent); };
+}
+
 export type AgentRecentTaskLocator = { taskId: string; openedAt: string };
+export class InvalidAgentRecentTaskLocators extends Error {
+  constructor() { super('最近任务定位无法读取'); }
+}
+export const isAgentRecentTaskId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$(?![\s\S])/u.test(value);
 /** Only locators persist. Titles/status/body are reread using current authority. */
 export function readAgentRecentTasks(storage: Storage | undefined, key: string): AgentRecentTaskLocator[] {
   const raw = storage?.getItem(key);
-  if (!raw) return [];
-  if (raw.length > 8192) throw new Error('最近任务定位无法读取');
-  const values: unknown = JSON.parse(raw);
+  if (raw == null) return [];
+  if (raw.length > 8192) throw new InvalidAgentRecentTaskLocators();
+  let values: unknown;
+  try { values = JSON.parse(raw); } catch { throw new InvalidAgentRecentTaskLocators(); }
   if (!Array.isArray(values) || values.length > 20 || new Set(values.map(row => row?.taskId)).size !== values.length
     || values.some(row => !row || Object.keys(row).sort().join(',') !== 'openedAt,taskId'
-      || typeof row.taskId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(row.taskId)
+      || !isAgentRecentTaskId(row.taskId)
       || typeof row.openedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/u.test(row.openedAt)
       || row.openedAt.length > 40 || !Number.isFinite(Date.parse(row.openedAt))
-      || new Date(row.openedAt).toISOString() !== row.openedAt)) throw new Error('最近任务定位无法读取');
+      || new Date(row.openedAt).toISOString() !== row.openedAt)) throw new InvalidAgentRecentTaskLocators();
   return values;
 }

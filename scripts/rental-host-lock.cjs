@@ -112,6 +112,11 @@ function lockedDependency(lock, owner, name) {
 
 const collaborationCores = new Map([['rental', 'packages/rental-core'], ['crm', 'packages/crm-core'],
   ['multimodal', 'packages/multimodal-core']]);
+// 固定宿主的静态适配叶与选择接点。生产收集和运行闭包共用同一登记，不能由包清单指定代码。
+const collaborationAdapters = Object.freeze([
+  Object.freeze({ id: 'crm', module: 'crm-collaboration-core', selection: 'crm-host-selection' }),
+  Object.freeze({ id: 'multimodal', module: 'multimodal-core', selection: 'multimodal-host-selection' })
+]);
 const rentalActivationProjects = Object.freeze([
   'packages/platform-client-contracts/tsconfig.json',
   'packages/shared/tsconfig.json', 'packages/shared/tsconfig.agent-desktop.json',
@@ -144,9 +149,26 @@ function activationWorkspaceLink(lock, directory, metadata) {
 }
 
 /** Web 使用候选内实际包，由原锁限定工作区链接，禁止投影到活动源码。 */
-function selectActivationWebLinks(lock, readMetadata, profile) {
-  return new Map([...activationWebPackages, profile.web].map(directory =>
-    [activationWorkspaceLink(lock, directory, readMetadata(directory)), directory]));
+function selectActivationWebLinks(lock, readMetadata, profile, cores) {
+  return new Map([...activationWebPackages, profile.web].map(directory => {
+    const metadata = readMetadata(directory);
+    const link = activationWorkspaceLink(lock, directory, metadata);
+    if (profile.id === 'rental-collaboration' && directory === profile.web) requireOptionalCorePeers(metadata, cores?.map(({ manifest }) => manifest.id));
+    return [link, directory];
+  }));
+}
+
+function requireOptionalCorePeers(metadata, coreIds) {
+  if (!metadata || typeof metadata !== 'object') throw Error('可选 Core 依赖核对缺少宿主声明或对应 npm 锁项');
+  if (!Array.isArray(coreIds) || !coreIds.length || new Set(coreIds).size !== coreIds.length
+    || coreIds.some(id => !collaborationCores.has(id))) throw Error('可选 Core 依赖核对缺少完整部署选择');
+  for (const adapter of collaborationAdapters) {
+    if (coreIds.includes(adapter.id)) continue;
+    const name = `@rental-os/${adapter.id}-core`;
+    if (!metadata.peerDependencies?.[name] || !metadata.peerDependenciesMeta?.[name]?.optional
+      || Object.hasOwn(metadata.dependencies ?? {}, name) || Object.hasOwn(metadata.optionalDependencies ?? {}, name))
+      throw Error('协作宿主与原 npm 锁尚未将未选 Core 声明为可选 peer：' + metadata.name + ' -> ' + name);
+  }
 }
 
 /** 工作区包从各自候选核定。共用安装中的外部包须与候选发生在同一锁定来源。 */
@@ -165,8 +187,7 @@ function selectActivationHost(cores) {
   if (!ids.includes('rental') || new Set(ids).size !== ids.length || ids.some(id => !collaborationCores.has(id)))
     throw Error('公共 AI 缺少能保留全部原 Core 的固定宿主');
   if (ids.length === 1) return activationHosts.rental;
-  if (ids.includes('crm')) return activationHosts.collaboration;
-  throw Error('当前组合缺少附加 Core 的正式前后台装配，不能忽略原 Core');
+  return activationHosts.collaboration;
 }
 
 /** 复用原 npm workspace 链接，公共数据 SDK 开发别名仍指向同一正式包。 */
@@ -183,6 +204,7 @@ function selectActivationWorkspaces(lock, readMetadata, cores, platformDirectori
     workspaces.set(directory, metadata);
     links.set(location, directory);
   }
+  if (host.id === 'rental-collaboration') requireOptionalCorePeers(workspaces.get('apps/crm-api'), cores.map(({ manifest }) => manifest.id));
   if (!publicAi) return { host, workspaces, links, aliases: new Map() };
   const owner = publicDataSdk.owner, name = publicDataSdk.name;
   const location = lockedDependency(lock, owner, name), alias = lock.packages[location];
@@ -351,5 +373,5 @@ function projectWorkspaceLock(lock, workspaces, root, options = {}) {
 
 module.exports = { selectWorkspaces, projectHostLock, projectWorkspaceLock, mergeSourceLocks, lockedDependency, hostDirectory,
   retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, publicDataSdkLock, isPublicDataSdkDependency,
-  collaborationCores, selectActivationHost, selectActivationWorkspaces, activationWebPackages, selectActivationWebLinks,
-  requireActivationDependencyLock };
+  collaborationCores, collaborationAdapters, selectActivationHost, selectActivationWorkspaces, activationWebPackages, selectActivationWebLinks,
+  requireActivationDependencyLock, requireOptionalCorePeers };

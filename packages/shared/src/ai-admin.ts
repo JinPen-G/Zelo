@@ -5,6 +5,8 @@ export { AI_SCENE_REQUEST_DRAFT_VERSION } from "./ai-scene-request-draft";
 export type { AiTaskBudgetUsagePageDraft, AiTaskBudgetUsageSummaryDraft } from "./ai-scene-request-draft";
 export { AI_STEP_STATUSES_DRAFT, AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
 export { AI_TASK_CENTER_HTTP_DRAFT } from "./ai-task-draft";
+export { AI_TASK_BUSINESS_LOCATORS, isAiTaskBusinessLocatorPage } from './ai-task-draft';
+export type { AiTaskBusinessLocatorPageDraft } from './ai-task-draft';
 export { isAiTaskWorkspaceReference } from './ai-task-workspace-draft';
 export type { AiTaskWorkspaceReferenceDraft } from './ai-task-workspace-draft';
 export { isAiTaskPlanObservation } from '@rental-os/platform-contracts/ai-task-plan';

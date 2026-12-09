@@ -66,18 +66,20 @@ export function validateTaskClarificationProgress(value: AiTaskClarificationProg
   return structuredClone(value);
 }
 export function TaskClarification({ taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed,
-  visibleConversation }: {
+  visibleConversation, observationKey = '' }: {
   taskId: string; identity: string; current: () => boolean; onAccessDenied: () => void;
   onReceiptChange?: (value: { reference: ReceiptReference; receiptId: string; runId?: string } | null) => void;
   candidateReview?: WorkbenchInputCandidateReview | null;
   onCandidateReviewed?: (status: 'adopted' | 'conflict') => void;
   visibleConversation?: Readonly<{ conversationId: string; turnId: string }>;
+  observationKey?: string;
 }) {
   const { aiTaskCenterApi } = useRentalAssistant();
 
   const visible = useVisibleObservationHost();
   const { t } = useLocale(), label = useId(), key = `ai-task-input:${identity}:${taskId}`;
   const [input, setInput] = useState<Question | null>(null), [loaded, setLoaded] = useState(false);
+  const [inputBasis, setInputBasis] = useState(observationKey);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [draftConflict, setDraftConflict] = useState(false);
   const [candidateConflict, setCandidateConflict] = useState<'fields' | 'values' | null>(null);
@@ -88,6 +90,8 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
   const [error, setError] = useState(false), [busy, setBusy] = useState(false);
   const flight = useRef<AbortController | null>(null), mounted = useRef(true), owner = useRef({ taskId, identity });
   const draftBasis = useRef<Question | null>(null);
+  const observed = useRef(observationKey); observed.current = observationKey;
+  const materialObservation = useRef(observationKey), readBasis = useRef<string | null>(null);
   const active = useRef({ taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed, visibleConversation });
   active.current = { taskId, identity, current, onAccessDenied, onReceiptChange, candidateReview, onCandidateReviewed, visibleConversation };
   useEffect(() => {
@@ -104,11 +108,20 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
     return () => { mounted.current = false; flight.current?.abort(); flight.current = null; draftBasis.current = null;
       document.removeEventListener('visibilitychange', hidden); };
   }, [taskId, identity, key, visibleConversation?.conversationId, visibleConversation?.turnId]);
-  const same = (signal?: AbortSignal) => mounted.current && active.current.taskId === taskId && active.current.identity === identity
+  useEffect(() => {
+    if (materialObservation.current === observationKey) return;
+    materialObservation.current = observationKey;
+    // A task watermark is not a replacement question contract. Keep the user's
+    // fields mounted, but require the original question read before submitting.
+    if (readBasis.current !== null) { flight.current?.abort(); flight.current = null; readBasis.current = null; setBusy(false); }
+    setLoaded(false); setError(false); active.current.onReceiptChange?.(null);
+  }, [observationKey]);
+  const owns = () => mounted.current && active.current.taskId === taskId && active.current.identity === identity
     && owner.current.taskId === taskId && owner.current.identity === identity
     && active.current.visibleConversation?.conversationId === visibleConversation?.conversationId
-    && active.current.visibleConversation?.turnId === visibleConversation?.turnId
-    && !document.hidden && active.current.current() && !signal?.aborted;
+    && active.current.visibleConversation?.turnId === visibleConversation?.turnId;
+  const same = (signal?: AbortSignal) => owns()
+    && !document.hidden && active.current.current() && !signal?.aborted && (readBasis.current === null || readBasis.current === observed.current);
   const retainQuestion = (value: Question | null, offered: Parameters<typeof preserveWorkbenchQuestionDraft>[2] = []) => {
     // Absence of a successor question is not a replacement field contract.
     // Keep still-legal local input under its previous basis, with no submission
@@ -116,13 +129,15 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
     const previousBasis = input ?? draftBasis.current;
     const kept = preserveWorkbenchQuestionDraft(value ?? previousBasis, draft, offered);
     if (value) draftBasis.current = value;
-    setDraft(kept.draft); setInput(value); setLoaded(true);
+    setDraft(kept.draft); setInput(value); setInputBasis(observed.current); setLoaded(true);
     setDraftConflict(kept.rejected.length > 0 || !!previousBasis && !displaySame(previousBasis, value));
     return kept;
   };
   const run = async (operation: 'read' | 'candidate' | 'submit' | 'receipt' | 'continue') => {
     if (flight.current || !same()) throw Error('AI_SCOPE_CHANGED');
-    const controller = new AbortController(); flight.current = controller; setBusy(true); setError(false);
+    const controller = new AbortController(); flight.current = controller;
+    readBasis.current = operation === 'read' || operation === 'candidate' ? observationKey : null;
+    setBusy(true); setError(false);
     active.current.onReceiptChange?.(null);
     let dispatched = false, visibleKey: string | null = null;
     try {
@@ -180,6 +195,7 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
         }
       }
       if (operation === 'submit') {
+        if (inputBasis !== observed.current) throw Error('AI_REVISION_CONFLICT');
         if (locked || !input || sessionStorage.getItem(key)) throw Error('AI_RESULT_UNKNOWN');
         const latest = question(await aiTaskCenterApi.input(taskId, controller.signal), taskId);
         if (!same(controller.signal)) return;
@@ -235,12 +251,14 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
       if (same(controller.signal)) {
         setError(true); setReceipt(null);
         if (dispatched && operation === 'submit') { setInput(null); setDraft({}); }
-        if ([401, 403].includes((failure as { response?: { status?: number } }).response?.status ?? 0)) {
-          draftBasis.current = null; setInput(null); setDraft({}); setOriginal(null); active.current.onAccessDenied();
-        }
+      }
+      // A response may arrive after the pane was collapsed. Permanent denial
+      // still retracts this exact owner's material; it cannot affect a new task.
+      if (owns() && [401, 403].includes((failure as { response?: { status?: number } }).response?.status ?? 0)) {
+        draftBasis.current = null; setInput(null); setDraft({}); setOriginal(null); active.current.onAccessDenied();
       }
       throw failure;
-    } finally { if (flight.current === controller) flight.current = null; if (same()) setBusy(false); }
+    } finally { if (flight.current === controller) { flight.current = null; readBasis.current = null; if (owns()) setBusy(false); } }
   };
   if (!same()) return null;
   const expired = !!input && Date.parse(input.expiresAt) <= Date.now();
@@ -261,6 +279,7 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
       title={t('候选与当前问题的字段或版本不符；已保留原输入，请按原问题核对。')} />}
     {candidateConflict === 'values' && <Alert type="warning" title={t('候选与已填写内容不同；已保留原输入，请逐项核对。')} />}
     {draftConflict && <Alert type="warning" title={t('当前问题已变化，合法输入已保留；请核对字段和候选后再明确提交。')} />}
+    {input && inputBasis !== observationKey && <Alert type="warning" title={t('任务已有新进展，请重新读取当前问题；已填写内容保留，核对前不能提交。')} />}
     {loaded && !input && !locked && <p role="status">{t('当前没有待补充问题；没有记录不代表业务已完成。')}</p>}
     {input && <fieldset disabled={busy || locked || expired} aria-busy={busy} aria-describedby={`${label}-help${error ? ` ${label}-error` : ''}`}>
       <legend>{t('请明确补充')}</legend>
@@ -280,7 +299,7 @@ export function TaskClarification({ taskId, identity, current, onAccessDenied, o
             ? '输入明确UTC时间，例如2026-10-22T09:00:00.000Z；不自动猜测时区。' : `最多${field.maxLength}字符`)}</p>}
       </div>)}
       <ConfirmAction label={t('提交回答并继续')} prompt={t('确认以上为你的明确回答，并尝试继续原任务？不会自动批准业务操作。')}
-        doneLabel={t('原回答已记录')} disabled={busy || locked || expired} onConfirm={() => run('submit')} />
+        doneLabel={t('原回答已记录')} disabled={busy || locked || expired || inputBasis !== observationKey} onConfirm={() => run('submit')} />
     </fieldset>}
     {expired && <Alert type="warning" title={t('问题已过期，请重新读取；不能沿用旧问题提交。')} />}
     {locked && !original && <Alert type="warning" title={t(saved === 'invalid'

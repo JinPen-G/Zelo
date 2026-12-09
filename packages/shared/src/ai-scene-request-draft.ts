@@ -18,7 +18,8 @@ export type AiSceneModelQuoteConfirmDraft = AiSceneModelAnswerQueryDraft & {
   selectionRevision: string; inputFingerprint: string; confirmQuote: true;
 };
 
-import { AI_SCENE_REQUEST_DRAFT_VERSION, type AiSceneRequestReadDraft, type AiSceneTaskReceiptDraft, type AiSceneRequestRecoveryDraft } from '@rental-os/platform-contracts/ai-original-result';
+import { AI_SCENE_REQUEST_DRAFT_VERSION, type AiSceneRequestReadDraft, type AiSceneTaskReceiptDraft,
+  type AiSceneRequestRecoveryDraft, type AiTaskAttachmentReferenceDraft } from '@rental-os/platform-contracts/ai-original-result';
 export { AI_SCENE_REQUEST_DRAFT_VERSION, type AiSceneRequestReadDraft, type AiSceneTaskReceiptDraft, type AiSceneRequestRecoveryDraft,
   type AiSceneRecoveryStepDraft } from '@rental-os/platform-contracts/ai-original-result';
 export const AI_SCENE_REQUEST_MAX_BYTES = 32768;
@@ -89,6 +90,10 @@ export type AiSceneRequestBody = (
    * request. It does not change the business input or authorize a call. */
   modelSelection?: AiGatewayModelSelectionDraft;
 };
+/** Only the original conversation admission can bind completed draft files.
+ * Direct scene create/reissue and ordinary scene reads keep their old shape. */
+export type AiConversationRequestBodyDraft = AiSceneRequestBody & ({ attachments?: never }
+  | { attachments: AiTaskAttachmentReferenceDraft[]; modelSelection: AiGatewayModelSelectionDraft });
 export type AiSceneRequestCreateDraft = AiSceneRequestBody & {
   draftVersion: typeof AI_SCENE_REQUEST_DRAFT_VERSION;
   requestKey: string;

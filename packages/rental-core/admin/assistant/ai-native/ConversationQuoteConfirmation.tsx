@@ -17,7 +17,8 @@ export function ConversationQuoteConfirmation({ identity, conversationId, turn, 
 }) {
   const { aiConversationsApi } = useRentalAssistant();
 
-  const { t } = useAiManagementLocale(), owner = JSON.stringify([identity, conversationId, turn]);
+  const { t, locale } = useAiManagementLocale(), owner = JSON.stringify([identity, conversationId, turn]);
+  const label = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
   const scope = useRef({ owner, answer, current }); scope.current = { owner, answer, current };
   const session = useMemo(() => {
     let storage: Storage | undefined; try { storage = window.sessionStorage; } catch { /* no original journal means no execution */ }
@@ -76,6 +77,10 @@ export function ConversationQuoteConfirmation({ identity, conversationId, turn, 
       {p.status !== 'ready' && <Alert type="warning" title={t('报价条件尚未齐备，请补充原任务信息或按业务流程处理。')} />}
     </>}
     {result && <>
+      {state.taskOutcome === 'saved_quote_completed' && <Alert type="success" title={label('报价已保存，本次报价任务已完成。',
+        'The quote is saved and this quotation task is complete.')} />}
+      {state.taskOutcome === 'saved_quote_completion_not_observed' && <Alert type="warning" title={label('任务完成状态尚未核实，请核对原报价收据。',
+        'Task completion has not been verified. Check the original quote receipt.')} />}
       <p>{t('原 Core 结果')}: {safeDisplayText(result.status, 80)}</p>
       {quote ? <>
         <dl><dt>{t('报价单号')}</dt><dd>{safeDisplayText(quote.quoteNo, 191)}</dd>

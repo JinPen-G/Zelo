@@ -12,8 +12,10 @@ import { QueryState } from "../../components/QueryState";
 import { WorkSource } from "./WorkSource";
 import { WorkEntries } from "./WorkEntries";
 import { AgentTaskCollection } from './AgentTaskCollection';
+import { agentWorkbenchScopeCoreIds } from './agent-task-collection-scope';
 import { useAgentWorkspaceControls } from "./AgentResultWorkspace";
 import { AgentDemoConversation } from "./AgentDemo";
+import { AgentConversationIntro, AgentConversationSearch, type AgentConversationAction } from "./AgentConversationIntro";
 import { agentCapabilityKey, agentCapabilityLabel, agentCapabilityPath } from "./agent-capabilities";
 import { useAgentCapabilityDirectory } from "./useAgentCapabilities";
 import "./workbench.css";
@@ -30,20 +32,24 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
   const capabilities = capabilitySource.data;
   const capability = capabilities.find(item => agentCapabilityKey(item) === capabilityId);
   const available = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
-  const ids = [...new Set(available.map(entry => entry.coreId))];
-  const chosen = selected === "*" ? "*" : ids.includes(selected) ? selected : "*";
+  const ids = agentWorkbenchScopeCoreIds(available.map(entry => entry.coreId), options.agentTaskSources ?? [], pages, cores, view);
+  const chosen = selected;
+  const scopeUnavailable = chosen !== "*" && !ids.includes(chosen);
   const sources = (options.workSources ?? []).filter(source => {
     const page = pages.get(corePageKey(source.coreId, source.pageId));
     return source.kind === "tasks" && (chosen === "*" || source.coreId === chosen) && page
       && cores.canAccess(source.coreId, page.definition.permissions);
   });
   const home = view === "home", composeRequested = home || view === "new", compose = composeRequested && Boolean(capability);
-  const titles = { home: text("工作台", "Workbench"), new: text("新任务", "New task"),
+  const titles = { home: text("首页", "Home"), new: text("新任务", "New task"),
     tasks: text("我的任务", "My tasks"), attention: text("待我处理", "Needs attention"), recent: text("最近任务", "Recent tasks") };
-  const scope = <div className="agent-work-scope"><Select aria-label={text("工作范围", "Work scope")} value={chosen} disabled={cores.isPending || !ids.length}
+  const unavailableLabel = text("所选业务已不可用", "Selected business unavailable");
+  const scope = <div className="agent-work-scope"><Select<string> key={scopeUnavailable ? "unavailable" : "available"}
+    aria-label={text("工作范围", "Work scope")} value={scopeUnavailable ? "" : chosen} disabled={cores.isPending || !ids.length && !scopeUnavailable}
     options={[{ value: "*", label: text("全部获权业务", "All accessible business") },
-      ...ids.map(id => ({ value: id, label: cores.data?.cores.find(entry => entry.core.id === id)?.core.name ?? id }))]}
-    onChange={setSelected} /></div>;
+      ...ids.map(id => ({ value: id, label: cores.data?.cores.find(entry => entry.core.id === id)?.core.name ?? id })),
+      ...(scopeUnavailable ? [{ value: "", label: unavailableLabel, disabled: true }] : [])]}
+    onChange={next => { if (next === "*" || ids.includes(next)) setSelected(next); }} /></div>;
   const tasks = sources.length ? sources.map(source => <WorkSource key={JSON.stringify([source.coreId, source.id, chosen])}
     source={source} query="" presentation={home ? "summary" : "table"} />)
     : <Empty description={text("当前范围尚未接入业务待办", "Business work is not connected in this scope")}>
@@ -51,17 +57,46 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
   if (conversationId && !(Chat && capability?.configuration && capability.conversationScene)) return <main className="platform-agent-workbench" aria-label={text("Agent 任务不可用", "Agent task unavailable")}>
     <Alert type="info" title={text("当前环境无法读取此 Agent 任务", "This Agent task is unavailable here")}
       description={text("任务没有重新创建或执行。接通原任务来源后，才能按原记录继续。", "The task has not been recreated or executed. Its original source is required to continue.")} />
-    <Button onClick={() => navigate("/agent")}>{text("返回工作台", "Back to workbench")}</Button>
+    <Button onClick={() => navigate("/agent")}>{text("返回首页", "Back to Home")}</Button>
   </main>;
   if (demo) return <AgentDemoConversation />;
   if (capabilityId && !capability) return <main className="platform-agent-workbench">
     <QueryState loading={capabilitySource.isPending} error={capabilitySource.errors[0]} onRetry={capabilitySource.refetch}>
       <Empty description={text("此工作能力当前不可用", "This work capability is unavailable")}>
-        <Button onClick={() => navigate("/agent")}>{text("返回工作台", "Back to workbench")}</Button>
+        <Button onClick={() => navigate("/agent")}>{text("返回首页", "Back to Home")}</Button>
       </Empty>
     </QueryState>
   </main>;
-  return <main className={`platform-agent-workbench${compose && capability?.configuration ? " agent-conversation" : ""}`} aria-label={titles[view]}>
+  const openCapability = (item: typeof capabilities[number]) => {
+    if (capabilitySource.isCurrent(item)) navigate(agentCapabilityPath(item));
+  };
+  if (view === "new" && !capability) {
+    const visibleCount = options.agentDemo ? 3 : 4;
+    const actions: AgentConversationAction[] = capabilities.slice(0, visibleCount).map(item => ({
+      id: agentCapabilityKey(item), title: agentCapabilityLabel(item, capabilities, locale,
+        cores.data?.cores.find(entry => entry.core.id === item.coreId)?.core.name),
+      description: corePageText(item.description, locale), onSelect: () => openCapability(item),
+    }));
+    if (options.agentDemo) actions.push({ id: "demo", icon: "file", title: text("多式联运方案 · 演示", "Multimodal plan · Demo"),
+      description: text("体验从比较方案到人工审核的全过程。", "Explore option comparison, drafting and human review."),
+      onSelect: () => navigate("/agent?demo=multimodal") });
+    return <main className="platform-agent-workbench agent-conversation agent-conversation-start" aria-label={titles.new}>
+      <div className="agent-conversation-start-body">
+        <AgentConversationIntro title={text("今天想推进什么？", "What would you like to work on?")}
+          description={text("先选一项工作能力，再描述你的目标。", "Choose a capability, then describe your goal.")} actions={actions} />
+        <QueryState loading={capabilitySource.isPending} error={capabilitySource.errors[0]} onRetry={capabilitySource.refetch}>
+          {!capabilities.length ? <p className="agent-conversation-availability">{text("当前没有可用的工作能力。", "No work capability is available in this workspace.")}</p>
+            : capabilities.length > visibleCount ? <div className="agent-conversation-all"><Select aria-label={text("全部工作能力", "All capabilities")}
+              placeholder={text("查看全部工作能力", "See all capabilities")} value={undefined}
+              options={capabilities.map(item => ({ value: agentCapabilityKey(item), label: agentCapabilityLabel(item, capabilities, locale,
+                cores.data?.cores.find(entry => entry.core.id === item.coreId)?.core.name) }))}
+              onChange={key => { const item = capabilities.find(entry => agentCapabilityKey(entry) === key); if (item) openCapability(item); }} /></div> : null}
+        </QueryState>
+      </div>
+      <div className="agent-conversation-start-footer"><AgentConversationSearch /></div>
+    </main>;
+  }
+  return <main className={`platform-agent-workbench${compose ? " agent-conversation" : ""}`} aria-label={titles[view]}>
     {composeRequested && capabilitySource.errors.length > 0 && <Alert type="warning"
       title={text("部分工作能力暂时无法读取", "Some work capabilities could not be loaded")}
       action={<Button onClick={() => { void capabilitySource.refetch().catch(() => undefined); }}>{text("重新读取", "Reload")}</Button>} />}
@@ -82,7 +117,7 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
       <Button onClick={() => navigate("/work?view=search")}>{text("业务搜索", "Search business records")}</Button>
       <Button onClick={() => navigate("/work?view=pages")}>{text("常用与最近", "Favorites & recent pages")}</Button>
     </div>}
-    {capability && <header className="agent-capability-heading"><h1>{corePageText(capability.title, locale)}</h1>
+    {capability && !Chat && <header className="agent-capability-heading"><h1>{corePageText(capability.title, locale)}</h1>
       <p className="agent-subtitle">{corePageText(capability.description, locale)}</p>
       <Button size="small" disabled={Boolean(workspace.draft)} onClick={() => {
         if (capabilitySource.isCurrent(capability)) workspace.setDraft(corePageText(capability.prompt, locale));
@@ -91,7 +126,7 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
     </header>}
     {compose && Chat ? <section className="agent-chat-stage" aria-label={text("任务对话", "Task conversation")}>
       <Chat key={capability ? agentCapabilityKey(capability) : "new"} home={home}
-        draft={workspace.draft} onDraftChange={workspace.setDraft} capability={capability}
+        draft={workspace.draft} onDraftChange={workspace.setDraft} contextDraft={workspace.contextDraft} capability={capability}
         isCapabilityCurrent={() => Boolean(capability && capabilitySource.isCurrent(capability))}
         conversationId={conversationId} admissionKey={admissionKey} taskId={taskId}
         onConversationChange={(id, origin) => {
@@ -133,7 +168,8 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
     {view !== "new" && !compose && <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>
       <div className="agent-section-heading">{(home || view === 'attention') && <h2>{text(home ? '业务待办' : '需要跟进的任务',
         home ? 'Business work' : 'Tasks to follow up')}</h2>}{scope}</div>
-      {view === 'tasks' || view === 'recent' ? <AgentTaskCollection view={view} chosen={chosen} /> : <>
+      {scopeUnavailable ? <Empty description={text("请选择其他获权业务范围。", "Choose another accessible business scope.")} />
+        : view === 'tasks' || view === 'recent' ? <AgentTaskCollection view={view} chosen={chosen} /> : <>
         {view === 'attention' && <AgentTaskCollection view="attention" chosen={chosen} />}
         {view === 'attention' && <div className="agent-section-heading"><h2>{text('业务待办与审批', 'Business work & approvals')}</h2></div>}
         <div className="agent-work-columns">
@@ -145,7 +181,7 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
         {home && <section className="agent-results" aria-label={text("任务进展", "Task progress")}>
           <div className="agent-section-heading"><h2>{text("任务进展", "Task progress")}</h2>
             <Button type="text" onClick={() => navigate("/agent?view=recent")}>{text("最近任务", "Recent tasks")}<ArrowRightOutlined /></Button></div>
-          <AgentTaskCollection chosen={chosen} summary />
+          <AgentTaskCollection view="home" chosen={chosen} summary />
         </section>}
       </>}
     </QueryState>}

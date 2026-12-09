@@ -4,7 +4,7 @@
  */
 import { AI_TOOL_CODES } from './ai-native';
 import type { AiGatewayModelObservationDraft } from '@rental-os/platform-contracts/ai-gateway';
-import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_IMAGE_MODEL_STEP_CODE, AI_AUDIO_MODEL_STEP_CODE,
+import { AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAFT, AI_TEXT_MODEL_STEP_CODE, AI_IMAGE_MODEL_STEP_CODE, AI_AUDIO_MODEL_STEP_CODE,
   AI_TEXT_CAPABILITY_PROBE_STEP_CODE, type AiTaskStateDraft as TaskState, type AiStepStateDraft as StepState,
   type AiTaskStatusDraft, type AiStepStatusDraft } from '@rental-os/platform-contracts/ai-task';
 export { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT, AI_TASK_TERMINAL_STATUSES_DRAFT,
@@ -74,6 +74,46 @@ export interface AiTaskStopObservationDraft extends AiTaskStopQueryDraft {
 
 /** Original waiting-step lookup, not an execution or approval credential. */
 export interface AiTaskReviewQueryDraft { taskId: string; runId: string; stepId: string }
+
+/** Closed lookup on the original business read. Only the original receipt
+ * reader can open an individual reference under the current business ACL. */
+export const AI_TASK_BUSINESS_LOCATORS = Object.freeze({ view: 'receipt_locators', idMax: 36, limit: 20, revisionMax: 4294967295 } as const);
+export interface AiTaskBusinessLocatorQueryDraft { taskId: string; view: typeof AI_TASK_BUSINESS_LOCATORS.view }
+export interface AiTaskBusinessLocatorDraft {
+  runId: string; stepId: string; sequence: number; revision: number; status: AiStepStatusDraft;
+}
+export interface AiTaskBusinessLocatorPageDraft {
+  contractVersion: typeof AI_TASK_DRAFT_VERSION;
+  taskId: string; taskRevision: number; steps: AiTaskBusinessLocatorDraft[]; incomplete: boolean;
+}
+const receiptLocatorId = (value: unknown): value is string => typeof value === 'string'
+  && value.length <= AI_TASK_BUSINESS_LOCATORS.idMax && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value);
+const receiptLocatorRevision = (value: unknown) => typeof value === 'number' && Number.isInteger(value)
+  && value >= 1 && value <= AI_TASK_BUSINESS_LOCATORS.revisionMax;
+function closedReceiptLocatorRecord(value: unknown, keys: string): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === keys;
+}
+export function isAiTaskBusinessLocatorQuery(value: unknown): value is AiTaskBusinessLocatorQueryDraft {
+  return closedReceiptLocatorRecord(value, 'taskId,view') && value.view === AI_TASK_BUSINESS_LOCATORS.view && receiptLocatorId(value.taskId);
+}
+export function isAiTaskBusinessLocatorPage(value: unknown, taskId: string): value is AiTaskBusinessLocatorPageDraft {
+  if (!closedReceiptLocatorRecord(value, 'contractVersion,incomplete,steps,taskId,taskRevision')
+    || value.contractVersion !== AI_TASK_DRAFT_VERSION || value.taskId !== taskId || !receiptLocatorId(taskId)
+    || !receiptLocatorRevision(value.taskRevision) || typeof value.incomplete !== 'boolean' || !Array.isArray(value.steps)
+    || value.steps.length > AI_TASK_BUSINESS_LOCATORS.limit) return false;
+  const steps = new Set<string>(), positions = new Set<string>();
+  for (const step of value.steps) {
+    if (!closedReceiptLocatorRecord(step, 'revision,runId,sequence,status,stepId') || !receiptLocatorId(step.stepId)
+      || !receiptLocatorId(step.runId) || !receiptLocatorRevision(step.sequence) || !receiptLocatorRevision(step.revision)
+      || !AI_STEP_STATUSES_DRAFT.includes(step.status as AiStepStatusDraft)) return false;
+    const position = JSON.stringify([step.runId, step.sequence]);
+    if (steps.has(step.stepId) || positions.has(position)) return false;
+    steps.add(step.stepId);
+    positions.add(position);
+  }
+  return true;
+}
+
 export interface AiTaskDecisionQueryDraft extends AiTaskReviewQueryDraft {
   proposal: import('./ai-approval-application-draft').AiApprovalApplicationDecisionDraft;
 }

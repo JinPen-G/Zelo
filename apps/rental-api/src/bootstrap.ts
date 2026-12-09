@@ -1,13 +1,13 @@
 /** 独立启动只读取进程配置与明确的部署锁。导入不监听、不读 .env；bootstrap 的调用者负责执行授权。
  * 原 body/身份/员工路由/Guard/请求作用域依序装配，退出交给唯一生命周期排空。 */
 import "reflect-metadata";
-import { ValidationPipe, type DynamicModule } from "@nestjs/common";
+import { ShutdownSignal, ValidationPipe, type DynamicModule } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import type { Server } from "node:net";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CORE_CONTRACT_VERSION, CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { CoreCapabilityActivationLockSchema, type CoreCapabilityActivationLock } from "@rental-os/core-contracts/capability-activation";
@@ -16,6 +16,7 @@ import { createRentalStaffApiRouting } from "@rental-os/rental-core/staff-routin
 import { AI_STAFF_INSPECTION_HTTP_DRAFT, AI_INSPECTION_RECOGNITION_TASK_HTTP_DRAFT } from "@rental-os/shared";
 import type { createRentalHttpRequestScope } from "./http-request-scope";
 import { attachRentalBootstrapIngress, type RentalBootstrapIngress } from "./bootstrap-ingress";
+import { RentalApplicationLifecycle } from "./lifecycle";
 import { createRentalHostPortableHttp } from "./openapi";
 import { readCorePackageOrdinaryFile } from "@rental-os/platform-core-host/core-package-preflight";
 
@@ -25,23 +26,39 @@ export interface RentalBootstrapExtension {
 
 type RentalStartupProgress = {
   fixed: boolean;
-  phase: "configuration" | "lock" | "materials" | "assembly" | "initialization" | "listen" | "receipt";
+  phase: "configuration" | "lock" | "materials" | "registration" | "assembly" | "initialization" | "listen" | "receipt";
+  startedAt: number;
+  phaseStartedAt: number;
   failureReported?: true;
 };
+
+function enterRentalStartupPhase(progress: RentalStartupProgress, phase: RentalStartupProgress["phase"]): void {
+  progress.phase = phase;
+  progress.phaseStartedAt = performance.now();
+  // 同步包核验或原初始化尚未返回时，外层监督器仍须能定位最后进入的阶段。
+  // 这些记录只表示开始，不确认监听，也不输出部署配置、业务资料或底层错误。
+  if (progress.fixed) process.stderr.write(JSON.stringify({ type: "zelo-candidate-api-startup-phase", phase,
+    elapsedMs: Math.round(progress.phaseStartedAt - progress.startedAt) }) + "\n");
+}
 
 function reportRentalStartupFailure(progress: RentalStartupProgress, error: unknown): void {
   if (!progress.fixed || progress.failureReported) return;
   progress.failureReported = true;
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-  const reason = progress.phase === "listen" && code === "EADDRINUSE" ? "port_in_use"
+  const reason = code === "RENTAL_STARTUP_STOPPED" ? "stopped"
+    : progress.phase === "listen" && code === "EADDRINUSE" ? "port_in_use"
     : progress.phase === "listen" && (code === "EACCES" || code === "EADDRNOTAVAIL") ? "address_unavailable"
     : progress.phase === "initialization" && code === "core_unavailable" ? "data_unavailable" : "failed";
   // 监督器继承 stderr。只投影阶段和稳定原因，排空前先留下原失败以免关停遮住它。
-  process.stderr.write(JSON.stringify({ type: "zelo-candidate-api-startup-failed", phase: progress.phase, reason }) + "\n");
+  const now = performance.now();
+  process.stderr.write(JSON.stringify({ type: "zelo-candidate-api-startup-failed", phase: progress.phase, reason,
+    elapsedMs: Math.round(now - progress.startedAt), phaseElapsedMs: Math.round(now - progress.phaseStartedAt) }) + "\n");
 }
 
 async function runRentalStartup<T>(fixed: boolean, start: (progress: RentalStartupProgress) => Promise<T>): Promise<T> {
-  const progress: RentalStartupProgress = { fixed, phase: "configuration" };
+  const startedAt = performance.now();
+  const progress: RentalStartupProgress = { fixed, phase: "configuration", startedAt, phaseStartedAt: startedAt };
+  enterRentalStartupPhase(progress, "configuration");
   try { return await start(progress); }
   catch (error) {
     reportRentalStartupFailure(progress, error);
@@ -49,19 +66,133 @@ async function runRentalStartup<T>(fixed: boolean, start: (progress: RentalStart
   }
 }
 
-/** 固定开发候选由本次 API 进程报告实际监听及已读取锁，不探测可能仍在运行的旧服务。 */
-function candidateListeningSignal(bytes: Buffer): ((port: number) => Promise<void>) | undefined {
+type CandidateListeningSignal = {
+  controlsShutdown: boolean;
+  attach(application: NestExpressApplication, port: number): {
+    ready(): Promise<void>;
+    assertStarting(): void;
+    finishStartup(): void;
+    listening(): Promise<void>;
+    failed(): Promise<void>;
+  };
+};
+
+/** 固定开发候选由本次 API 进程报告实际监听及已读取锁，不探测可能仍在运行的旧服务。
+ * 新监督器显式协商关闭通道；旧监督器仍可断开只用于监听回执的 IPC。 */
+async function candidateListeningSignal(bytes: Buffer, lockPath: string): Promise<CandidateListeningSignal | undefined> {
   const expected = process.env.ZELO_DEV_API_LOCK_SHA256;
   if (expected === undefined) return;
   const lockSha256 = createHash("sha256").update(bytes).digest("hex"), send = process.send?.bind(process);
   if (expected !== lockSha256 || !send || !process.connected)
     throw new Error("固定候选 API 的锁摘要或启动通道不一致");
-  return port => new Promise<void>((resolve, reject) => {
-    send({ type: "zelo-candidate-api-listening", lockSha256, port }, error => {
+  const contextSha256 = process.env.ZELO_DEV_API_CONTEXT_SHA256;
+  const contextPath = resolve(__dirname, "../../../rental-host.context.json");
+  const requireSelectedMaterials = async () => {
+    if (!bytes.equals(await readCorePackageOrdinaryFile(lockPath, 8 * 1024 * 1024)))
+      throw new Error("固定候选 API 的部署锁在启动期间变化");
+    if (contextSha256 === undefined) return;
+    const contextBytes = await readCorePackageOrdinaryFile(contextPath, 8 * 1024 * 1024);
+    if (!/^[a-f0-9]{64}$/u.test(contextSha256) || createHash("sha256").update(contextBytes).digest("hex") !== contextSha256)
+      throw new Error("固定候选 API 的运行上下文与本次监督器选择不同");
+    const context: unknown = JSON.parse(contextBytes.toString("utf8"));
+    if (!context || typeof context !== "object" || !("format" in context) || context.format !== "rental-host-context-1"
+      || !("deploymentLockSha256" in context) || context.deploymentLockSha256 !== lockSha256)
+      throw new Error("固定候选 API 的运行上下文没有绑定本次部署锁");
+  };
+  await requireSelectedMaterials();
+  const control = process.env.ZELO_DEV_API_CONTROL;
+  if (control !== undefined && control !== "graceful-v1") throw new Error("固定候选 API 的进程控制协议未知");
+  const message = (value: Record<string, unknown>) => new Promise<void>((resolve, reject) => {
+    send({ ...value, ...(contextSha256 !== undefined ? { contextSha256 } : {}) }, error => {
       if (error) reject(new Error("固定候选 API 启动回执发送失败"));
       else resolve();
     });
   });
+  return { controlsShutdown: Boolean(control), attach(application, port) {
+    const lifecycle = control ? application.get(RentalApplicationLifecycle) : undefined;
+    let finishStartup!: () => void;
+    const startupFinished = new Promise<void>(resolve => { finishStartup = resolve; });
+    let stopping = false, startupFailed = false;
+    if (control) {
+      const closeApplication = application.close.bind(application);
+      let applicationClosing: Promise<void> | undefined;
+      // IPC 失联可能与监听回执发送失败同时到达；bootstrap 的异常关闭也复用同一次排空。
+      application.close = () => applicationClosing ??= Promise.resolve().then(() => closeApplication());
+    }
+    let closing: Promise<void> | undefined;
+    const detach = () => {
+      process.off("message", requested);
+      process.off("disconnect", disconnected);
+      if (control) for (const signal of Object.values(ShutdownSignal)) process.off(signal, disconnected);
+    };
+    const close = (): Promise<void> => closing ??= (async () => {
+      stopping = true;
+      // 先阻止原生命周期继续权限预热、作业启动和新请求；不能等整个 init 返回后才通知它。
+      // 立即收取停止失败，避免等待启动围栏期间出现无人处理的拒绝，完整关闭仍须报告失败。
+      const admissionStopped = Promise.allSettled([Promise.resolve().then(() => lifecycle?.requestStop())]);
+      // Nest HTTP init/listen 与 close 不自带同一串行围栏。先等当前启动步骤退出，
+      // 再沿原 close 排空，不能让关停后的异步初始化继续监听或启动作业。
+      await startupFinished;
+      let cleanup: "complete" | "incomplete" = (await admissionStopped).some(result => result.status === "rejected")
+        ? "incomplete" : "complete";
+      try { await application.close(); }
+      catch { cleanup = "incomplete"; }
+      if (cleanup === "incomplete") process.stderr.write(JSON.stringify({ type: "zelo-candidate-api-cleanup-failed", cleanup }) + "\n");
+      // 回执只确认原入口、请求、作业及连接的 close 链返回，不确认业务回滚或执行结果。
+      if (process.connected) {
+        try { await message({ type: "zelo-candidate-api-stopped", lockSha256, port, cleanup }); }
+        catch { cleanup = "incomplete"; }
+      }
+      detach();
+      process.exitCode = cleanup === "complete" && !startupFailed ? 0 : 1;
+      if (process.connected) process.disconnect();
+    })();
+    function requested(value: unknown): void {
+      if (!value || typeof value !== "object" || !("type" in value) || value.type !== "zelo-candidate-api-stop") return;
+      if (!("lockSha256" in value) || value.lockSha256 !== lockSha256 || !("port" in value) || value.port !== port
+        || contextSha256 !== undefined && (!("contextSha256" in value) || value.contextSha256 !== contextSha256)) {
+        process.stderr.write(JSON.stringify({ type: "zelo-candidate-api-stop-rejected", reason: "identity_mismatch" }) + "\n");
+        return;
+      }
+      void close();
+    }
+    function disconnected(): void { void close(); }
+    if (control) {
+      process.on("message", requested);
+      // 监督器失联也排空同一应用；不会另建宿主或继续无人持有的服务。
+      process.once("disconnect", disconnected);
+      // 与 IPC 共用同一个 close Promise，避免终端同时通知父子进程时重复销毁。
+      // 选装 ingress 只包装 close，仍先于 Native/DB 排空；此处统一负责关闭回执和退出。
+      for (const signal of Object.values(ShutdownSignal)) process.on(signal, disconnected);
+    }
+    const assertStarting = () => {
+      if (control && (stopping || !process.connected))
+        throw Object.assign(new Error("固定候选启动已收到停止请求或监督器已失联"), { code: "RENTAL_STARTUP_STOPPED" });
+    };
+    return { assertStarting, finishStartup,
+      async ready() {
+        assertStarting();
+        await requireSelectedMaterials();
+        assertStarting();
+        // 只确认应用已接管关闭通道；尚未初始化或监听，不是启动成功回执。
+        if (control) await message({ type: "zelo-candidate-api-control", lockSha256, port, shutdown: control });
+        assertStarting();
+      },
+      async listening() {
+        assertStarting();
+        await requireSelectedMaterials();
+        assertStarting();
+        await message({ type: "zelo-candidate-api-listening", lockSha256, port, ...(control ? { shutdown: control } : {}) });
+        assertStarting();
+      },
+      async failed() {
+        startupFailed = true;
+        finishStartup();
+        if (control) await close();
+        else await application.close();
+      }
+    };
+  } };
 }
 
 /** 固定候选只使用两个 Client 各自归档的原 Node-API 引擎，禁止进程配置替换路径或引擎模式。 */
@@ -123,7 +254,7 @@ export async function bootstrapRentalComposition(aiMode: "enabled" | "disabled",
   return runRentalStartup(process.env.ZELO_DEV_API_LOCK_SHA256 !== undefined, async progress => {
     const settings = readRentalStartupConfiguration(process.env, aiMode);
     if (progress.fixed) requirePinnedRentalPrismaRuntime(process.env);
-    progress.phase = "lock";
+    enterRentalStartupPhase(progress, "lock");
     let bytes: Buffer;
     if (progress.fixed) {
       bytes = await readCorePackageOrdinaryFile(settings.lockPath, 8 * 1024 * 1024);
@@ -132,7 +263,7 @@ export async function bootstrapRentalComposition(aiMode: "enabled" | "disabled",
       if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error("Rental 部署锁须为不超过 8 MiB 的实际文件");
       bytes = readFileSync(settings.lockPath);
     }
-    const signal = candidateListeningSignal(bytes);
+    const signal = await candidateListeningSignal(bytes, settings.lockPath);
     const lock = CoreDeploymentLockSchema.parse(JSON.parse(bytes.toString("utf8")));
     return startRentalComposition(settings, lock, register, progress, extension, signal);
   });
@@ -163,11 +294,11 @@ async function bootstrapSelectedRentalComposition(select: (value: unknown) => Pr
   return runRentalStartup(activated || process.env.ZELO_DEV_API_LOCK_SHA256 !== undefined, async progress => {
     if (activated) requirePinnedRentalPrismaRuntime(process.env);
     const settings = readRentalStartupConfiguration(process.env, "enabled");
-    progress.phase = "lock";
+    enterRentalStartupPhase(progress, "lock");
     const bytes = await readCorePackageOrdinaryFile(settings.lockPath, 8 * 1024 * 1024);
-    const signal = candidateListeningSignal(bytes);
+    const signal = await candidateListeningSignal(bytes, settings.lockPath);
     const value: unknown = JSON.parse(bytes.toString("utf8"));
-    progress.phase = "materials";
+    enterRentalStartupPhase(progress, "materials");
     const selected = await select(value);
     return startRentalComposition(settings, selected.base, selected.register, progress, extension, signal);
   });
@@ -175,23 +306,27 @@ async function bootstrapSelectedRentalComposition(select: (value: unknown) => Pr
 
 async function startRentalComposition(settings: ReturnType<typeof readRentalStartupConfiguration<"enabled" | "disabled">>,
   lock: CoreDeploymentLock, register: (lock: CoreDeploymentLock) => DynamicModule | Promise<DynamicModule>,
-  progress: RentalStartupProgress, extension?: RentalBootstrapExtension, listeningSignal?: (port: number) => Promise<void>) {
-  progress.phase = "lock";
+  progress: RentalStartupProgress, extension?: RentalBootstrapExtension, listeningSignal?: CandidateListeningSignal) {
+  enterRentalStartupPhase(progress, "lock");
   if (lock.platform.versions.node !== process.versions.node || lock.platform.versions.contract !== CORE_CONTRACT_VERSION)
     throw new Error(`Rental 部署锁须与当前 Node ${process.versions.node} 和 Core 合同 ${CORE_CONTRACT_VERSION} 一致`);
-  progress.phase = "assembly";
+  enterRentalStartupPhase(progress, "registration");
   const { RENTAL_HTTP_REQUEST_SCOPE } = await import("./app.module.js");
   // 两种合法文档入口共用同一实际处理器，文档文件名不决定规范业务路径是否挂载。
   const portable = createRentalHostPortableHttp();
   // 注册全量原路由前核定各接点，失败发生在 Client 构造/连接/监听之前。
   const module = await register(lock);
+  enterRentalStartupPhase(progress, "assembly");
   const app = await NestFactory.create<NestExpressApplication>(module, { rawBody: true,
     ...(progress.fixed ? { abortOnError: false } : {}) });
+  let candidate: ReturnType<CandidateListeningSignal["attach"]> | undefined;
   try {
     // 选装入口先消费原始流，再进入 Nest 的 body parser、CORS 或业务中间件。
     // 它与原请求使用同一模块实例，在 app.close / 进程信号时先于 Native 和 DB 排空。
     const ingress = await extension?.createIngress(app);
-    if (ingress) attachRentalBootstrapIngress(app, ingress);
+    if (ingress) attachRentalBootstrapIngress(app, ingress, { signals: !listeningSignal?.controlsShutdown });
+    candidate = listeningSignal?.attach(app, settings.port);
+    await candidate?.ready();
     if (settings.trustProxyHops > 0) app.set("trust proxy", settings.trustProxyHops);
     app.use((request: { method: string; url: string }, _response: unknown, next: () => void) => {
       const original = portable.originalUrl(request.method, request.url);
@@ -207,27 +342,30 @@ async function startRentalComposition(settings: ReturnType<typeof readRentalStar
     app.setGlobalPrefix("api");
     app.enableCors({ credentials: true, origin: settings.origins });
     app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
-    if (!ingress) app.enableShutdownHooks();
+    if (!ingress && !listeningSignal?.controlsShutdown) app.enableShutdownHooks();
     if (progress.fixed) {
       // Nest 的 listen 原本会先执行 init；显式分开以区分原账门禁与端口失败。
-      progress.phase = "initialization";
+      enterRentalStartupPhase(progress, "initialization");
       await app.init();
+      candidate?.assertStarting();
     }
-    progress.phase = "listen";
+    enterRentalStartupPhase(progress, "listen");
     if (settings.host) await app.listen(settings.port, settings.host);
     else await app.listen(settings.port);
-    if (listeningSignal) {
-      progress.phase = "receipt";
+    candidate?.assertStarting();
+    if (candidate) {
+      enterRentalStartupPhase(progress, "receipt");
       const address = (app.getHttpServer() as Server).address();
       if (!address || typeof address === "string" || address.port !== settings.port
         || settings.host && address.address !== settings.host)
         throw new Error("实际监听地址或端口与固定候选启动配置不同");
-      await listeningSignal(address.port);
+      await candidate.listening();
     }
+    candidate?.finishStartup();
     return app;
   } catch (error) {
     reportRentalStartupFailure(progress, error);
-    try { await app.close(); }
+    try { if (candidate) await candidate.failed(); else await app.close(); }
     catch (closingError) {
       if (progress.fixed) process.stderr.write(JSON.stringify({ type: "zelo-candidate-api-cleanup-failed", cleanup: "incomplete" }) + "\n");
       throw new AggregateError([error, closingError], "Rental 启动失败且资源排空未完成");

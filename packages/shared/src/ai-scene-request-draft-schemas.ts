@@ -7,6 +7,7 @@ import { AI_QUOTE_SELECTION_DRAFT_SCHEMAS } from './ai-quote-selection-draft-sch
 import { AI_APPROVED_SETTINGS_DRAFT_SCHEMAS } from './ai-approved-settings-draft-schemas';
 import { AI_QUOTE_DELIVERABLES, AI_QUOTE_GOAL_SCHEMAS } from './ai-quote-goal-draft';
 import { AI_GATEWAY_MODEL_SELECTION_SCHEMA } from '@rental-os/platform-contracts/ai-gateway';
+import { AI_TASK_ATTACHMENT_REFERENCES_SCHEMA } from '@rental-os/platform-contracts/ai-original-result';
 import { leafClosed as object, leafEnum as choice, leafId as id, leafText as text, leafInt as integer, leafList as list, leafTime, type AiLeafSchemaDraft } from './ai-gateway-draft-schemas';
 
 const uuid = { type: 'string', format: 'uuid' };
@@ -46,6 +47,10 @@ const budgetSummary = { taskId: text(36), observedAt: leafTime, invocationLimit:
   businessExecution: choice('not_inferred_from_usage'), admission: choice('not_granted') };
 export const AI_SCENE_REQUEST_DRAFT_SCHEMAS: Record<string, AiLeafSchemaDraft> = {
   AiSceneRequestBodyDraft: { oneOf: inputs.map(input => object({ ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA }, ['sceneCode', 'input'])) },
+  AiConversationRequestBodyDraft: { oneOf: inputs.flatMap(input => [
+    object({ ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA }, ['sceneCode', 'input']),
+    object({ ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA, attachments: AI_TASK_ATTACHMENT_REFERENCES_SCHEMA }),
+  ]) },
   AiSceneCreatedTaskDraft: object({ taskId: uuid, runId: uuid, status: choice(...AI_TASK_STATUSES_DRAFT),
     revision: integer(1, 4294967295), replayed: { type: 'boolean' } }),
   AiSceneRequestCreationResponseDraft: { oneOf: [

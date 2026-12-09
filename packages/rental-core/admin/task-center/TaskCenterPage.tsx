@@ -1,4 +1,5 @@
 import { useRentalTaskCenter } from "./runtime";
+import { useOriginalTaskReadRecorder } from '@rental-os/platform-admin/core';
 import { TaskOpeningProposals } from './TaskOpeningProposals';
 import { TaskReadPolicy } from './TaskReadPolicy';
 import { OrderHumanHandoff } from '../assistant/ai-native/OrderHumanHandoff';
@@ -10,6 +11,7 @@ import { NotificationChangeFlow } from './NotificationChangeFlow';
  * grants no execution; original domain services and server configuration do. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from 'react-router-dom';
 import type { Dayjs } from 'dayjs';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_SCENE_CODES, type AiTaskSnapshotDraft } from "@rental-os/shared";
 import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
@@ -21,7 +23,8 @@ import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagem
 import { AiTaskWorkbench, type AiTaskDetailReader } from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiTaskWorkbench";
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { readTaskCenterDetail, validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+import { readTaskCenterDetail, validateTaskCenterSnapshot, validateTaskCenterSnapshotProgress, TASK_CENTER_FOLLOW_LIMITS,
+  taskCenterSnapshotTerminal } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
 import { TaskUsageObservation } from "./TaskUsageObservation";
 import { TaskRuleDraft } from "./TaskRuleDraft";
 import { AI_TASK_RULE_DRAFT_READ_PERMISSIONS } from "@rental-os/shared";
@@ -29,6 +32,7 @@ import { TaskHumanApproval } from "../assistant/ai-native/TaskHumanApproval";
 import { TaskQuoteReprepare } from '../assistant/ai-native/TaskQuoteReprepare';
 import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskCancellation";
 import { TaskRecovery } from './TaskRecovery';
+import { TaskSavedPlans } from './TaskSavedPlans';
 import { TaskClarification } from "../assistant/ai-native/TaskClarification";
 import { VisibleObservationHost } from '@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost';
 import { ConversationHistory } from '../assistant/ai-native/ConversationHistory';
@@ -46,11 +50,13 @@ const displayStatus = (status: string) => status === "queued" ? "registered" : s
 const sceneLabels: Record<string, string> = { order_explanation: '订单解释', opening_diagnosis: '开业诊断',
   quote_clarification: '租赁报价', ordinary_profile_change: '普通资料修改', 'ai.capability.text': '模型能力检测' };
 
-export function TaskCenterPage() {
+export function TaskCenterPage({ initialStatus = "all" }: { initialStatus?: "all" | "waiting_confirmation" } = {}) {
   const { useAuthStore, identityKey } = useRentalTaskCenter();
 
   const { t } = useLocale();
   const auth = useAuthStore();
+  const [search] = useSearchParams(), requested = search.get('taskId');
+  const initialTaskId = requested && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(requested) ? requested : undefined;
   const allowed = !!auth.token && !!auth.tenant?.tenantId && !!auth.currentWorkspaceId && !!auth.user && !auth.user.isSaasAdmin
     && AI_TASK_CENTER_ENTRY_PERMISSIONS.some(auth.hasPermission);
   const reviewAllowed = !!auth.token && !!auth.tenant?.tenantId && !!auth.currentWorkspaceId && !!auth.user && !auth.user.isSaasAdmin
@@ -58,17 +64,23 @@ export function TaskCenterPage() {
   const identity = identityKey();
   return <>
     <PageHeader brandName={resolveAdminBrandName(auth.tenant, auth.user)} icon={<AnimatedIcon name="rules" />} title={t("AI 任务中心")} />
-    {allowed ? <TaskCenterReader key={identityKey()} identity={identityKey()} tenantId={auth.tenant!.tenantId} workspaceId={auth.currentWorkspaceId!} />
+    {requested && !initialTaskId && <Alert type="warning" title={t('原任务定位无效，未读取或执行任务。')} />}
+    {allowed ? <TaskCenterReader key={identityKey()} identity={identityKey()} tenantId={auth.tenant!.tenantId} workspaceId={auth.currentWorkspaceId!}
+      initialStatus={initialStatus} initialTaskId={initialTaskId} />
       : <Alert type="warning" title={t("当前没有任务中心读取入口权限。")}/>}
     {reviewAllowed && <AutomationReviewSection key={`review:${identity}`} identity={identity}
       current={() => identityKey() === identity} />}
   </>;
 }
-function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: string; tenantId: string; workspaceId: string }) {
+function TaskCenterReader({ identity, tenantId, workspaceId, initialStatus, initialTaskId }: { identity: string; tenantId: string; workspaceId: string;
+  initialStatus: "all" | "waiting_confirmation"; initialTaskId?: string }) {
   const { useAuthStore, aiTaskCenterApi, createAiWorkbenchDisplayPort, identityKey, aiTaskRecoveryApi } = useRentalTaskCenter();
+  const recordRead = useOriginalTaskReadRecorder('rental', 'ai-tasks');
 
   const { t, locale } = useLocale();
-  const [opened, setOpened] = useState(false);
+  const [search, setSearch] = useSearchParams();
+  const [taskLocator, setTaskLocator] = useState(initialTaskId);
+  const [opened, setOpened] = useState(Boolean(initialTaskId));
   const [readAccessEpoch, setReadAccessEpoch] = useState(0);
   const [historyOpen, setHistoryOpen] = useState<string[]>([]);
   const [notificationTask, setNotificationTask] = useState<{ taskId: string; runId: string } | null>(null);
@@ -77,7 +89,7 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
   const [period, setPeriod] = useState<[Dayjs, Dayjs] | null>(null), [rangeError, setRangeError] = useState(false);
   const [cursors, setCursors] = useState<Array<string | null>>([null]);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialTaskId ?? null);
   const [modelControlResult, setModelControlResult] = useState<AiWorkbenchModelControlObservation | null>(null);
   const [requestedProposal, setRequestedProposal] = useState<(AiTaskReviewQueryDraft & { proposal: AiApprovalApplicationReferenceDraft }) | null>(null);
   const [detailSections, setDetailSections] = useState<string[]>([]);
@@ -87,10 +99,15 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
   const [followEpoch, setFollowEpoch] = useState(0);
   const [followError, setFollowError] = useState(false);
   const [liveSnapshot, setLiveSnapshot] = useState<AiTaskSnapshotDraft | null>(null);
-  const followOwner = useRef<{ active: boolean; reads: number; deadline: number; request?: AbortController }>(
+  const followOwner = useRef<{ active: boolean; reads: number; deadline: number; request?: AbortController; snapshot?: AiTaskSnapshotDraft }>(
     { active: false, reads: 0, deadline: 0 });
   const stopFollowing = () => { followOwner.current.active = false; followOwner.current.request?.abort(); setFollowTask(null); };
   const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    if (!initialTaskId) return;
+    setTaskLocator(initialTaskId); setOpened(true); setSelected(initialTaskId); setStatus('all'); setSceneCode('all');
+    setPage(1); setCursors([null]); setPeriod(null); setRangeError(false);
+  }, [initialTaskId]);
   useEffect(() => { setModelControlResult(null); setRequestedProposal(null); }, [selected, visible, readAccessEpoch]);
   useEffect(() => { const change = () => { stopFollowing(); setLiveSnapshot(null); setVisible(!document.hidden); setSelected(null); setNotificationTask(null); };
     document.addEventListener("visibilitychange", change); return () => document.removeEventListener("visibilitychange", change); }, []);
@@ -156,8 +173,9 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
   }, [identity, selected, inputReview, displayPort]);
   const initiator = useAuthStore.getState().user;
   const createdFrom = period?.[0].toISOString(), createdBefore = period?.[1].toISOString();
-  const resetPage = () => { stopFollowing(); setLiveSnapshot(null); setSelected(null); setPage(1); setCursors([null]); };
-  const query = useQuery({ queryKey: ["ai-task-center", identity, status, sceneCode, initiator?.id, createdFrom, createdBefore, cursors[page - 1]],
+  const resetPage = () => { stopFollowing(); setLiveSnapshot(null); setSelected(null); setPage(1); setCursors([null]); setTaskLocator(undefined);
+    if (search.has('taskId')) setSearch(previous => { const next = new URLSearchParams(previous); next.delete('taskId'); return next; }, { replace: true }); };
+  const query = useQuery({ queryKey: ["ai-task-center", identity, status, sceneCode, initiator?.id, createdFrom, createdBefore, cursors[page - 1], taskLocator],
     enabled: opened && visible && !rangeError,
     // One explicit refresh. No ambient query polling creates AI activity.
     retry: false, refetchInterval: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
@@ -167,6 +185,7 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
       const result = await aiTaskCenterApi.list({ limit: 20, ...(cursors[page - 1] ? { cursor: cursors[page - 1]! } : {}),
         ...(status === "all" ? {} : { status: status as typeof AI_TASK_STATUSES_DRAFT[number] }),
         ...(sceneCode === 'all' ? {} : { sceneCode }), initiatorId: initiator.id,
+        ...(taskLocator ? { taskIds: [taskLocator] } : {}),
         ...(createdFrom && createdBefore ? { createdFrom, createdBefore } : {}) }, signal);
       if (!current() || !result || !Array.isArray(result.items) || result.items.length > 20
         || new Set(result.items.map(row => row.taskId)).size !== result.items.length
@@ -181,28 +200,32 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
     retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, gcTime: 0,
     meta: { liveRefresh: false },
     refetchInterval: query => query.state.status === 'error' || !followOwner.current.active
-      || followOwner.current.reads >= 200 || performance.now() >= followOwner.current.deadline
-      || query.state.data && ['succeeded', 'partially_succeeded', 'cancelled', 'failed'].includes(query.state.data.status) ? false : 3000,
+      || followOwner.current.reads >= TASK_CENTER_FOLLOW_LIMITS.maxReads || performance.now() >= followOwner.current.deadline
+      || query.state.data && taskCenterSnapshotTerminal(query.state.data) ? false : TASK_CENTER_FOLLOW_LIMITS.intervalMs,
     queryFn: async ({ signal }) => {
       const taskId = followTask, owner = followOwner.current;
-      const same = () => current() && owner.active && owner === followOwner.current && !signal.aborted;
-      if (!taskId || !same() || owner.reads >= 200 || performance.now() >= owner.deadline) throw Error('AI_SCOPE_CHANGED');
+      const same = () => current() && selectedOwner.current === taskId && owner.active && owner === followOwner.current && !signal.aborted;
+      if (!taskId || !same() || owner.reads >= TASK_CENTER_FOLLOW_LIMITS.maxReads || performance.now() >= owner.deadline) throw Error('AI_SCOPE_CHANGED');
       const controller = new AbortController(); owner.request = controller; owner.reads++;
       try {
-        const value = validateTaskCenterSnapshot(await aiTaskCenterApi.snapshot(taskId,
-          AbortSignal.any([signal, controller.signal, AbortSignal.timeout(6000)])), taskId);
+        const value = validateTaskCenterSnapshotProgress(validateTaskCenterSnapshot(await aiTaskCenterApi.snapshot(taskId,
+          AbortSignal.any([signal, controller.signal, AbortSignal.timeout(TASK_CENTER_FOLLOW_LIMITS.requestMs)])), taskId), owner.snapshot);
         if (!same() || controller.signal.aborted) throw Error('AI_SCOPE_CHANGED');
-        setLiveSnapshot(value);
+        owner.snapshot = structuredClone(value); setLiveSnapshot(value);
         return value;
       } finally { if (owner.request === controller) owner.request = undefined; }
     } });
   const followFailed = followTask === selected && followOwner.current.active && follow.isError;
+  useEffect(() => {
+    if (followTask === selected && followOwner.current.active && follow.data && taskCenterSnapshotTerminal(follow.data)) stopFollowing();
+  }, [followTask, selected, follow.data]);
   // Preserve the last observation when the user stops. Clearing it would
   // change the detail reader and accidentally trigger another read on stop.
   const observed = !followFailed && liveSnapshot?.taskId === selected ? liveSnapshot : undefined;
   const observationKey = observed ? `${observed.taskId}:${observed.revision}:${observed.cursor}` : '';
   const readTask: AiTaskDetailReader = useCallback(async (taskId, _context, signal) => {
-    const same = () => identityKey() === identity && !signal.aborted && !document.hidden;
+    const same = () => current() && selectedOwner.current === taskId
+      && readAccessOwner.current === readAccessEpoch && !signal.aborted;
     if (!same()) throw Error("AI_SCOPE_CHANGED");
     const { snapshot, result, coverage } = modelControlResult?.taskId === taskId
       ? await readWorkbenchControlResult(aiTaskCenterApi, modelControlResult, signal, same)
@@ -210,6 +233,7 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
     if (!same() || snapshot.contractVersion !== AI_TASK_DRAFT_VERSION || snapshot.taskId !== taskId
       || !AI_TASK_STATUSES_DRAFT.includes(snapshot.status) || !Array.isArray(snapshot.steps) || snapshot.steps.length > 1000
       || !/^(0|[1-9][0-9]{0,19})$/u.test(snapshot.cursor)) throw Error("AI_RESOURCE_UNAVAILABLE");
+    recordRead(snapshot.taskId, same);
     return { task: { id: taskId, status: displayStatus(snapshot.status), scene: snapshot.sceneCode, updatedAt: snapshot.updatedAt },
       confirmationSteps: snapshot.steps.filter(step => step.kind === "confirmation").map(step => ({ runId: step.runId, stepId: step.stepId })),
       ...(result?.status === "available" ? { modelText: result.text!.value, modelObservation: result } : {}),
@@ -224,7 +248,7 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
           : result?.status === "stale" ? "事实已变化，旧正文不显示，请回原业务页核对。"
             : result?.status === "unknown" ? "结果待核对，不自动重试。" : result?.status === "failed" ? "原步骤失败，未产生可展示答案。"
               : "本次没有可读取的结果，不能推断未执行或已成功。") }] };
-  }, [identity, t, observationKey, modelControlResult]);
+  }, [identity, t, observationKey, modelControlResult, readAccessEpoch, recordRead]);
   const readConfirmation = useCallback(async (reference: { taskId: string; runId: string; stepId: string }, signal: AbortSignal) => {
     if (!current() || signal.aborted) throw Error("AI_SCOPE_CHANGED");
     try {
@@ -313,7 +337,9 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
       <ActionButton variant="secondary" label={t(followTask === selected ? '停止刷新状态' : '自动刷新状态')}
         successLabel={t('只读跟随设置已更新')} onAction={async () => {
           if (followTask === selected) { stopFollowing(); return; }
-          stopFollowing(); setFollowError(false); followOwner.current = { active: true, reads: 0, deadline: performance.now() + 600000 };
+          stopFollowing(); setFollowError(false); followOwner.current = { active: true, reads: 0,
+            deadline: performance.now() + TASK_CENTER_FOLLOW_LIMITS.durationMs,
+            ...(liveSnapshot?.taskId === selected ? { snapshot: structuredClone(liveSnapshot) } : {}) };
           setFollowEpoch(value => value + 1); setFollowTask(selected);
         }} />
       <span className={styles.help} role="status">{t(followFailed ? '状态读取失败，已停止；旧详情已清除，请手动重读。'
@@ -336,6 +362,11 @@ function TaskCenterReader({ identity, tenantId, workspaceId }: { identity: strin
       detailActions={visible && !followFailed && selected && data?.items.some(row => row.taskId === selected) ? <Accordion key={selected}
         value={detailSections} onValueChange={setDetailSections}
         items={[
+          { key: 'plans', title: locale === 'en-US' ? 'Saved task plans' : t('任务计划'),
+            content: <TaskSavedPlans identity={identity} taskId={selected}
+              current={() => current() && selectedOwner.current === selected && detailSections.includes('plans')}
+              autoRead={detailSections.includes('plans')}
+              onAccessDenied={() => { stopFollowing(); setSelected(null); setOpened(false); }} /> },
           ...(data.items.find(row => row.taskId === selected)?.sceneCode === 'order_explanation'
             && useAuthStore.getState().hasPermission('rental-os:order:view') ? [{ key: 'order-handoff', title: t('订单人工办理'),
             content: <OrderHumanHandoff key={`order-handoff:${identity}:${selected}`} query={{ taskId: selected }} identity={identity} current={current}

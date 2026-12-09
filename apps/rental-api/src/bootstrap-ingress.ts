@@ -13,6 +13,7 @@ export interface RentalBootstrapIngress {
 /** 调用者在注册 Nest 默认 shutdown hooks 之前安装，应用仍是原同一实例。 */
 export function attachRentalBootstrapIngress(
   application: NestExpressApplication, ingress: RentalBootstrapIngress,
+  options: { signals?: boolean } = {},
 ): void {
   // Nest 10 的实现接收 signal，公共接口仅暴露无参 close；保留原生命周期的信号传递。
   const closeApplication: (signal?: string) => Promise<void> = application.close.bind(application);
@@ -55,7 +56,9 @@ export function attachRentalBootstrapIngress(
     }
   };
 
-  for (const signal of Object.values(ShutdownSignal)) {
+  // 已协商的候选监督协议拥有信号和退出回执；它仍调用此处包装后的同一排空链。
+  // 不能同时保留这里的自发信号退出，否则可能在 stopped IPC 发送前终止进程。
+  if (options.signals !== false) for (const signal of Object.values(ShutdownSignal)) {
     const listener = () => { void shutdown(signal); };
     listeners.set(signal, listener);
     process.on(signal, listener);

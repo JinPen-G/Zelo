@@ -8,6 +8,18 @@ import { rentalPagePermissions } from "@rental-os/rental-core/permissions";
 import type { createRentalAssistant } from "./assistant";
 import { useRentalAssistantContext } from "./assistant/host";
 import { TaskCenterPage } from "./task-center";
+import { OriginalTaskPage } from "./task-center/OriginalTaskPage";
+import type { AgentCapabilityPreset } from "@rental-os/platform-admin/application";
+import { OPERATOR_CAPABILITIES } from "./assistant/ai-operator/capabilities";
+export { AgentWorkbenchChat } from "./assistant/ai-operator/AgentWorkbenchChat";
+
+/** 沿原能力目录准备目标。只读UI预设不代表运行时就绪，不扩大原业务页面或执行权限。 */
+export function createRentalAgentPresets(): AgentCapabilityPreset[] {
+  return OPERATOR_CAPABILITIES.filter(item => Boolean(item.nativeScene)).map(item => ({
+    coreId: "rental", id: item.id, title: item.name, description: item.description, prompt: item.prompt,
+    requiredPages: [item.id === "opening" ? "governance" : "orders"], permissions: rentalPagePermissions("ai-operator"),
+  }));
+}
 
 const serviceGroup = { default: "服务与渠道", translations: { "en-US": "Services & channels" } };
 export const RENTAL_ASSISTANT_PAGES = {
@@ -21,7 +33,11 @@ export const RENTAL_ASSISTANT_PAGES = {
   },
   aiTasks: {
     id: "ai-tasks", path: "/ai/tasks", title: { default: "AI 任务中心", translations: { "en-US": "AI task center" } },
-    permissions: rentalPagePermissions("ai-tasks"), menu: { group: serviceGroup, order: 50 },
+    permissions: rentalPagePermissions("ai-tasks"), menu: { group: serviceGroup, order: 50 }, originalReadPage: "ai-task-history",
+  },
+  aiTaskHistory: {
+    id: "ai-task-history", path: "/ai/task-history", title: { default: "原任务记录", translations: { "en-US": "Original task records" } },
+    purpose: "original_read", permissions: rentalPagePermissions("ai-tasks"),
   },
 } satisfies Record<string, CorePageDescriptor>;
 
@@ -41,12 +57,16 @@ export function createRentalAssistantAdminContribution(
   function TasksPage() {
     return <assistant.Provider><TaskCenterPage /></assistant.Provider>;
   }
+  function TaskHistoryPage() {
+    return <assistant.Provider><OriginalTaskPage /></assistant.Provider>;
+  }
   return {
     coreId: "rental", implementationVersion,
     pages: [
       { ...RENTAL_ASSISTANT_PAGES.aiOperator, component: assistant.AiOperatorPage },
       { ...RENTAL_ASSISTANT_PAGES.aiSettings, component: SettingsPage },
       { ...RENTAL_ASSISTANT_PAGES.aiTasks, component: TasksPage },
+      { ...RENTAL_ASSISTANT_PAGES.aiTaskHistory, component: TaskHistoryPage },
     ],
   };
 }

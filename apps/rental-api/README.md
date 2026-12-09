@@ -50,11 +50,13 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 
 ### 标准能力与原Runtime配对
 
-`createRentalAiHostModule` 的源码选项 `standardConversations` 接收已有工作模板的选择，每项含 `id`、原 `resourceLimits`、允许的 `serviceModes` 和 `roles`。类型从 `@rental-os/rental-api/ai-app-module` 复用；不接收工具执行函数、schema 副本、Provider 端点或凭据。只有已核完整数据 `0.2.2` 的 `FreshRentalAiSelection` 与非 legacy 宿主接受该选择。单独提供前端能力菜单或普通部署锁不能开启此路径。
+`createRentalAiHostModule` 的源码选项 `standardConversations` 接收已有工作模板的选择，每项含 `id`、原 `resourceLimits`、允许的 `serviceModes` 和 `roles`。类型从 `@rental-os/rental-api/ai-app-module` 复用；不接收工具执行函数、schema 副本、Provider 端点或凭据。只有已核完整所选数据的 `FreshRentalAiSelection` 或 `ActivatedRentalAiSelection` 与非 legacy 宿主接受该选择。单独提供前端能力菜单或普通部署锁不能开启此路径。
 
 [同实例组合](src/ai-composition.ts)从原 `AI_NATIVE_RUNTIME_PUBLICATION` 读取配置，由 [原生产者](../../packages/rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)提供对应工具校验和实际模型政策。原 `conversations` 与所选 `orderModel/quoteModel/openingModel` 配置须有效且启用；模式和角色只能收紧，资源上限全部明确提供，不使用样例数字或默认额度。标准模板与原 DI 工厂共享同一不可变发布快照，原 Gateway 当前配置、能力、价格和预算仍在调用前核定。模型政策定义变化会改变模板摘要，旧会话不能静默换用新政策。
 
 组合把 [Rental Core AI 贡献](../../packages/rental-core/src/ai.ts)交给原部署注册，再把同一 `aiConfiguration` 权威、实际范围／模型政策与正文数据库绑定到原会话及任务工厂。企业启用、员工分配、原场景／任务／计划政策和业务权不由装配创建。历史没有绑定的会话不回填；已绑定输入漏装参加者拒绝新工作，原历史／unknown及结清路径继续独立核对。
+
+[任务历史](src/ai-http-policy.ts)允许当前仍获权的成员在部署已确认开放或停止新增时读取原任务列表、计划、快照和事件。部署状态无法核实时，这些读口返回不可用；原收据和已登记善后仍按各自的精确凭据与当前权限核对。
 
 固定 [Core 打包工厂](src/package.ts)接受显式 `standardAi: true`，声明 `entries.ai=dist/ai.js` 并要求实际构建文件。开发打包命令可在 `--development --fresh-ai` 后加 `--standard-ai`，只选择包含版本及绑定字段的完整公共 AI 数据候选；不改写历史 portable 发行。不加该选项时原清单保持。该声明不启用模板、模型或业务执行，也不构成发行、迁移或部署许可。
 
@@ -73,6 +75,14 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 公共运行身份沿包管理原配置 `CORE_PACKAGE_STORAGE_ROOT` 和 `CORE_PLATFORM_PACKAGE_REFERENCE` 读取受管归档索引。索引须指向同一完整锁的底座归档；底座六包入口、原 `rental-host.context.json`、准备回执与完整 v2 部署锁必须相符。缺归档或运行依据时标记 `runtime_identity_unverified`，不能把锁声明当实际运行结果。普通无 AI 与 legacy 宿主不挂载此路由，v1 包管理继续拒绝完整 v2 组合。
 
 本候选使用包含完整 v2 读口与 SDK 同源映射修复的固定 Zelo `5a6bbbf7593414a122a060018cb1abd87f1c20bf`。开发组合不具备正式发版或服务器迁移许可。
+
+### 已有标准安装追加公共 AI
+
+`@rental-os/rental-api/activation-baseline` 的[普通基线读取器](src/activation-baseline.ts)接受原 v1 锁及全部额外 Core 的真实物理读参加者，在调用者的同一只读事务取得完整原账和结构。连接、迁移和数据库生命周期由宿主持有；这个读口不安装 AI，不初始化数据或分配权限。
+
+`@rental-os/rental-api/ai-activation-deployment` 的[存量准备器](src/ai-activation-deployment.ts)沿公共 `capability-activation` 合同保留原平台、全部 Core pin、顺序及历史账，只追加已选公共 AI 和 Rental 后置扩展。`@rental-os/rental-api/ai-activation-bootstrap` 的[启动入口](src/ai-activation-main.ts)消费完整 v3 锁、同次固定包、Client、Runtime 来源和实际安装证据；[安装状态](src/ai-activation-status.ts)分别报告包、Client、原账、物理和原初始化，不以清单或表存在代替就绪。
+
+普通、fresh 和 activated 入口各用对应数据与启动路径，不将 v3 投影成 v1／v2。额外 Core 沿原 `additional-cores` 接口与锁中顺序参加，原 Auth、Guard、任务历史读门禁、文件下载和业务收据保持。准备结果不授予实际迁移或部署许可；缺正式出口、同源归档、所选 Client 或当前授权时拒绝启动。
 
 ## 显式选装 MCP（仅新装开发）
 

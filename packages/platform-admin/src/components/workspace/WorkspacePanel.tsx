@@ -1,4 +1,4 @@
-/** 公共同级面板及窄屏底部浮层，沿原侧栏尺寸/曲线并支持桌面受控拖拽调宽；正文、业务上下文和 AI 权限由宿主提供。 */
+/** 公共可停靠面板及窄屏浮层。可把唯一顶栏放在分栏正文上方；业务内容和权限由宿主提供。 */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ADMIN_SHELL_METRICS } from "../../app/designTokens";
 import { AnimatedIcon } from "../ui/AnimatedIcon";
@@ -8,6 +8,20 @@ import "./WorkspacePanel.css";
 
 const narrowViewportQuery = "(width < 768px)";
 const minDockWidth = 640;
+const panelFocusSelector = "button, a[href], input, textarea, select, summary, [contenteditable], [tabindex]";
+
+function isVisibleFocusRegion(node: Element) {
+  return !node.closest('[hidden], [inert], [aria-hidden="true"]')
+    && node.getClientRects().length > 0 && window.getComputedStyle(node).visibility === "visible";
+}
+
+function panelTabStops(pane: HTMLElement) {
+  // Inactive sheets stay mounted to keep their drafts. Recompute on Tab so
+  // the two ends of the loop always belong to the current visible view.
+  return [...pane.querySelectorAll<HTMLElement>(panelFocusSelector)]
+    .filter(node => node.tabIndex >= 0 && !node.matches(':disabled, [aria-disabled="true"], input[type="hidden"]') && isVisibleFocusRegion(node))
+    .sort((left, right) => (left.tabIndex || Number.MAX_SAFE_INTEGER) - (right.tabIndex || Number.MAX_SAFE_INTEGER));
+}
 
 function canDockPanel(hostWidth: number, viewport: MediaQueryList | null) {
   return hostWidth >= minDockWidth && viewport !== null && !viewport.matches;
@@ -32,12 +46,13 @@ export function WorkspacePanelToggle({ open, onChange, label, controls }: {
   </button></Tooltip>;
 }
 
-export function WorkspacePanel({ open, onClose, label, id, panel, children, defaultWidth = ADMIN_SHELL_METRICS.workspacePanelDefaultWidth,
+export function WorkspacePanel({ open, onClose, label, id, panel, children, header, defaultWidth = ADMIN_SHELL_METRICS.workspacePanelDefaultWidth,
   minWidth = ADMIN_SHELL_METRICS.workspacePanelMinWidth, maxWidth = ADMIN_SHELL_METRICS.workspacePanelMaxWidth, storageKey }: {
-  open: boolean; onClose: () => void; label: string; id: string; panel: ReactNode; children: ReactNode;
+  open: boolean; onClose: () => void; label: string; id: string; panel: ReactNode; children: ReactNode; header?: ReactNode;
   defaultWidth?: number; minWidth?: number; maxWidth?: number; storageKey?: string;
 }) {
-  const root = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null), pane = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null), pane = useRef<HTMLDivElement>(null), headerSlot = useRef<HTMLDivElement>(null);
+  const sharedFrame = header != null;
   const viewport = useRef<MediaQueryList | null>(null), stopResize = useRef<(() => void) | null>(null);
   const [narrow, setNarrow] = useState(false);
   const [hostWidth, setHostWidth] = useState(0);
@@ -85,21 +100,37 @@ export function WorkspacePanel({ open, onClose, label, id, panel, children, defa
   }, [defaultWidth, storageKey]);
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    pane.current?.querySelector<HTMLElement>("button, a[href], [tabindex='0']")?.focus({ preventScroll: true });
+    const previous = document.activeElement;
+    const trigger = [...(headerSlot.current?.querySelectorAll<HTMLButtonElement>("button[aria-controls]") ?? [])]
+      .find(button => button.getAttribute("aria-controls") === id);
+    const movesFocus = narrow || !sharedFrame;
+    if (movesFocus && pane.current) (panelTabStops(pane.current)[0] ?? pane.current).focus({ preventScroll: true });
     const keys = (event: KeyboardEvent) => {
       if ([...document.querySelectorAll('[role="menu"], dialog[open], [role="dialog"]')]
-        .some(node => node !== pane.current)) return;
-      if (event.key === "Escape") { event.preventDefault(); onClose(); }
+        .some(node => node !== pane.current && isVisibleFocusRegion(node))) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (sharedFrame && !narrow && pane.current?.contains(document.activeElement)) trigger?.focus({ preventScroll: true });
+        onClose();
+      }
       if (event.key !== "Tab" || !narrow || !pane.current) return;
-      const targets = Array.from(pane.current.querySelectorAll<HTMLElement>("button:not(:disabled),a[href],input,textarea,select,[tabindex='0']"));
+      const targets = panelTabStops(pane.current);
       const first = targets[0], last = targets.at(-1);
-      if (event.shiftKey && (document.activeElement === first || !pane.current.contains(document.activeElement))) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      const active = document.activeElement;
+      const inLoop = active instanceof HTMLElement && targets.includes(active);
+      if (!inLoop || active === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        ((event.shiftKey ? last : first) ?? pane.current).focus();
+      }
     };
     document.addEventListener("keydown", keys);
-    return () => { document.removeEventListener("keydown", keys); if (previous?.isConnected) previous.focus({ preventScroll: true }); };
-  }, [open, narrow, onClose, id]);
+    return () => {
+      document.removeEventListener("keydown", keys);
+      if (!movesFocus && !pane.current?.contains(document.activeElement)) return;
+      const restore = sharedFrame ? trigger : previous instanceof HTMLElement ? previous : undefined;
+      if (restore?.isConnected) restore.focus({ preventScroll: true });
+    };
+  }, [open, narrow, onClose, id, sharedFrame]);
   const handleResizerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!open || narrow || event.button !== 0 || !canDockPanel(root.current?.clientWidth ?? 0, viewport.current)) return;
     event.preventDefault();
@@ -142,9 +173,9 @@ export function WorkspacePanel({ open, onClose, label, id, panel, children, defa
   const resizeLabel = locale === "en-US"
     ? `Drag to resize ${label}; double-click to reset width`
     : `拖动调整${label}宽度，双击恢复默认宽度`;
-  return <div ref={root} style={narrow ? undefined : { "--workspace-panel-width": `${effectiveWidth}px` } as CSSProperties}
-    className={`workspace-panel-host${open ? " is-open" : ""}${narrow ? " is-sheet" : ""}${resizing ? " is-resizing" : ""}`}>
-    <div ref={content} className="workspace-panel-content" inert={open && narrow || undefined}>{children}</div>
+  const splitBody = <div ref={root} style={narrow ? undefined : { "--workspace-panel-width": `${effectiveWidth}px` } as CSSProperties}
+    className={`workspace-panel-host${sharedFrame ? " is-embedded" : ""}${open ? " is-open" : ""}${narrow ? " is-sheet" : ""}${resizing ? " is-resizing" : ""}`}>
+    <div className="workspace-panel-content" inert={open && narrow || undefined}>{children}</div>
     {open && narrow && <div className="workspace-panel-scrim" aria-hidden="true" onClick={onClose} />}
     <div className="workspace-panel-dock" inert={!open || undefined} aria-hidden={!open || undefined}>
       {!narrow && <div role="separator" aria-orientation="vertical" aria-controls={id} aria-label={resizeLabel} title={resizeLabel}
@@ -152,10 +183,14 @@ export function WorkspacePanel({ open, onClose, label, id, panel, children, defa
         className="workspace-panel-resizer" data-resizing={resizing || undefined}
         onPointerDown={handleResizerPointerDown} onDoubleClick={resetWidth} onKeyDown={handleResizerKeyDown} />}
       <div ref={pane} id={id} className="workspace-panel-inner" role={narrow ? "dialog" : "complementary"}
-        aria-modal={narrow && open || undefined} aria-label={label}>
-        <header className="workspace-panel-heading"><span>{label}</span><WorkspacePanelToggle open onChange={onClose} controls={id} label={t("收起面板")} /></header>
+        tabIndex={-1} aria-modal={narrow && open || undefined} aria-label={label}>
+        {(!sharedFrame || narrow) && <header className="workspace-panel-heading"><span>{label}</span><WorkspacePanelToggle open onChange={onClose} controls={id} label={t("收起面板")} /></header>}
         <div className="workspace-panel-body">{panel}</div>
       </div>
     </div>
   </div>;
+  return sharedFrame ? <div className="workspace-main-panel">
+    <div ref={headerSlot} className="workspace-panel-shared-header" inert={open && narrow || undefined}>{header}</div>
+    {splitBody}
+  </div> : splitBody;
 }

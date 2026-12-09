@@ -11,6 +11,8 @@ type Reads = {
   events(taskId: string, after: string, signal: AbortSignal): Promise<AiTaskEventPageDraft | AiTaskEventResetDraft>;
   result(taskId: string, resultId: string, signal: AbortSignal): Promise<AiTaskModelObservationDraft>;
 };
+export type TaskCenterReadIssue = 'not_granted' | 'unavailable' | 'unknown';
+type OptionalSourceFailure = (source: 'events' | 'result', error: unknown) => TaskCenterReadIssue | undefined;
 const cursor = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/u.test(value);
 const invalid = () => Error("AI_RESOURCE_UNAVAILABLE");
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
@@ -63,52 +65,77 @@ export function validateTaskCenterSnapshotProgress(value: AiTaskSnapshotDraft, p
   return next;
 }
 
-export async function readTaskCenterDetail(reads: Reads, taskId: string, signal: AbortSignal, current: () => boolean) {
+/** An independent history view may classify failures of its optional read
+ * ports. Returned invalid material and explicit revoked events stay fatal. */
+export async function readTaskCenterDetail(reads: Reads, taskId: string, signal: AbortSignal, current: () => boolean,
+  optionalFailure?: OptionalSourceFailure) {
   const check = () => { if (signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED"); };
   const snapshot = async () => {
     check(); const value = await reads.snapshot(taskId, signal); check();
     return validateTaskCenterSnapshot(value, taskId);
   };
   const first = await snapshot();
-  const events = await reads.events(taskId, "0", signal); check();
-  if (!events || events.taskId !== taskId || events.contractVersion !== AI_TASK_DRAFT_VERSION) throw invalid();
-  let result: AiTaskModelObservationDraft | null = null;
-  let resultId: string | undefined;
-  let coverage: "reset_required" | "first_page_only" | "retained_events";
-  if ("status" in events) {
-    if (events.status !== "reset_required") throw invalid();
-    coverage = "reset_required";
-  } else {
-    coverage = events.hasMore ? "first_page_only" : "retained_events";
-    if (!Array.isArray(events.events) || events.events.length > 50 || !cursor(events.nextCursor) || typeof events.hasMore !== "boolean") throw invalid();
-    let previous = 0n;
-    for (const event of events.events) {
-      if (!event || event.taskId !== taskId || event.contractVersion !== AI_TASK_DRAFT_VERSION || !cursor(event.cursor)
-        || BigInt(event.cursor) <= previous || BigInt(event.cursor) > BigInt(first.cursor)) throw invalid();
-      if (event.type === "access.revoked") throw Error("AI_ACCESS_DENIED");
-      previous = BigInt(event.cursor);
-    }
-    if (previous.toString() !== events.nextCursor) throw invalid();
-    const output = events.events.filter(event => event.type === "task.output_ready").at(-1);
-    if (output?.type === "task.output_ready") resultId = output.data.resultId;
+  let events: Awaited<ReturnType<Reads['events']>> | undefined, eventIssue: TaskCenterReadIssue | undefined;
+  try { events = await reads.events(taskId, "0", signal); }
+  catch (error) {
+    check();
+    eventIssue = optionalFailure?.('events', error);
+    if (!eventIssue) throw error;
   }
-  // Existing completed tasks predate output-ready publication. A unique stored
-  // model reference can still be re-authorized; do not invent/backfill events
-  // or guess which result is current when several are present.
-  const persisted = [...new Set(first.steps.flatMap(step => step.resultId ? [step.resultId] : []))];
-  resultId ??= persisted.length === 1 ? persisted[0] : undefined;
+  check();
+  let result: AiTaskModelObservationDraft | null = null;
+  let resultId: string | undefined, resultRunId: string | undefined, resultIssue: TaskCenterReadIssue | undefined;
+  let coverage: "reset_required" | "first_page_only" | "retained_events" | undefined;
+  if (!eventIssue) {
+    if (!events || events.taskId !== taskId || events.contractVersion !== AI_TASK_DRAFT_VERSION) throw invalid();
+    if ("status" in events) {
+      if (events.status !== "reset_required") throw invalid();
+      coverage = "reset_required";
+    } else {
+      coverage = events.hasMore ? "first_page_only" : "retained_events";
+      if (!Array.isArray(events.events) || events.events.length > 50 || !cursor(events.nextCursor) || typeof events.hasMore !== "boolean") throw invalid();
+      let previous = 0n;
+      for (const event of events.events) {
+        if (!event || event.taskId !== taskId || event.contractVersion !== AI_TASK_DRAFT_VERSION || !cursor(event.cursor)
+          || BigInt(event.cursor) <= previous || BigInt(event.cursor) > BigInt(first.cursor)) throw invalid();
+        if (event.type === "access.revoked") throw Error("AI_ACCESS_DENIED");
+        previous = BigInt(event.cursor);
+      }
+      if (previous.toString() !== events.nextCursor) throw invalid();
+      const output = events.events.filter(event => event.type === "task.output_ready").at(-1);
+      if (output?.type === "task.output_ready") resultId = output.data.resultId;
+    }
+    // Existing completed tasks predate output-ready publication. A unique stored
+    // model reference can still be reauthorized without backfilling events.
+    const persisted = [...new Set(first.steps.flatMap(step => step.resultId ? [step.resultId] : []))];
+    resultId ??= persisted.length === 1 ? persisted[0] : undefined;
+  } else {
+    // An unavailable event stream cannot choose a result. A unique model
+    // reference with its run in the verified snapshot can be read independently.
+    const references = first.steps.filter(step => step.kind === 'model' && step.resultId !== undefined);
+    if (references.length && new Set(references.map(step => JSON.stringify([step.resultId, step.runId]))).size === 1) {
+      resultId = references[0].resultId;
+      resultRunId = references[0].runId;
+    }
+  }
   if (["order_explanation", "opening_diagnosis", "quote_clarification"].includes(first.sceneCode) && resultId) {
-    try { result = await reads.result(taskId, resultId, signal); }
+    try {
+      result = await reads.result(taskId, resultId, signal);
+      if (!result) throw invalid();
+    }
     catch (error) {
-      // A formally unavailable result is not a successful/empty answer.
-      // Never downgrade access, context, storage or uncertain-result errors.
+      check();
       const failure = error as { response?: { status?: number; data?: { code?: string } } };
-      if (failure.response?.status !== 404 || failure.response?.data?.code !== "AI_RESOURCE_UNAVAILABLE") throw error;
+      if (failure?.response?.status !== 404 || failure.response?.data?.code !== "AI_RESOURCE_UNAVAILABLE") {
+        resultIssue = optionalFailure?.('result', error);
+        if (!resultIssue) throw error;
+      }
     }
     check();
     if (result && (result.model !== undefined && (!isAiGatewayModelObservation(result.model) || result.model.state === 'observed'
       && (result.model.runId !== result.runId || result.status === 'available' && result.model.resultStatus !== 'completed'))
       || result.contractVersion !== AI_TASK_DRAFT_VERSION || result.taskId !== taskId || result.resultId !== resultId
+      || resultRunId !== undefined && result.runId !== resultRunId
       || result.sceneCode !== first.sceneCode || !["available", "stale", "unknown", "failed"].includes(result.status)
       || result.execution !== "read_only_no_start_no_reconnect_side_effect" || result.businessExecution !== "not_inferred_from_model_result"
       || !Array.isArray(result.sources) || result.sources.length > 9
@@ -122,5 +149,5 @@ export async function readTaskCenterDetail(reads: Reads, taskId: string, signal:
   }
   const latest = await snapshot();
   if (taskCenterSnapshotKey(latest) !== taskCenterSnapshotKey(first)) throw Error("AI_REVISION_CONFLICT");
-  return { snapshot: latest, coverage, result };
+  return { snapshot: latest, coverage, result, eventIssue, resultIssue };
 }

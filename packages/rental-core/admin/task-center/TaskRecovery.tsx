@@ -69,8 +69,11 @@ export interface TaskRecoveryProps {
   /** Required source dependency. Absence remains explicitly unavailable. */
   locate?: TaskRecoveryLocator | null;
   onAccessDenied?(): void;
+  /** Historical view permits original reads, never a new lease mutation. */
+  readOnly?: boolean;
+  observationKey?: string;
 }
-export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, onAccessDenied }: TaskRecoveryProps) {
+export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, onAccessDenied, readOnly = false, observationKey = '' }: TaskRecoveryProps) {
   const { useAuthStore, aiTaskRecoveryApi } = useRentalTaskCenter();
   const locate = sourceLocate === undefined ? aiTaskRecoveryApi.locate : sourceLocate;
 
@@ -78,12 +81,14 @@ export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, 
   const auth = useAuthStore.getState();
   const storageKey = taskRecoveryStorageKey({ tenantId: auth.tenant?.tenantId ?? '', workspaceId: auth.currentWorkspaceId ?? '',
     userId: auth.user?.id ?? '', taskId });
-  const scope = useRef({ identity, taskId, storageKey, current, locate, onAccessDenied });
-  scope.current = { identity, taskId, storageKey, current, locate, onAccessDenied };
+  const scope = useRef({ identity, taskId, storageKey, current, locate, onAccessDenied, readOnly, observationKey });
+  scope.current = { identity, taskId, storageKey, current, locate, onAccessDenied, readOnly, observationKey };
   const session = useMemo(() => new TaskRecoverySession({ taskId, locate, port: aiTaskRecoveryApi,
     current: () => scope.current.identity === identity && scope.current.taskId === taskId && scope.current.storageKey === storageKey
       && scope.current.locate === locate && !document.hidden && scope.current.current(),
     onAccessDenied: () => scope.current.onAccessDenied?.(),
+    sourceKey: () => scope.current.observationKey,
+    canExecute: () => !scope.current.readOnly,
     store: { read: () => window.localStorage.getItem(storageKey), write: value => window.localStorage.setItem(storageKey, value),
       exclusive: async work => {
         if (!navigator.locks) throw Error('AI_OPERATION_LOCATOR_UNAVAILABLE');
@@ -102,24 +107,25 @@ export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, 
   if (!current() || document.hidden) return null;
   const canWrite = typeof navigator.locks?.request === 'function';
   const canInspect = !!locate && !state.busy && !state.invalid && (!state.original || state.resolved);
-  const ready = canInspect && canWrite;
-  const observed = state.observation;
+  const ready = canInspect && canWrite && !readOnly && session.reviewCurrent();
+  const review = session.reviewCurrent() ? state.review : null;
+  const observed = session.observationCurrent() ? state.observation : null;
   return <section className={styles.section} aria-label={t('原任务恢复与接管')} aria-busy={!!state.busy}>
     <p className={styles.help}>{t('恢复沿用原任务及累计资源；已完成操作保留，待核对操作只读取原证据。')}</p>
     {!locate && <p className={styles.help}>{t('当前没有受权恢复来源，可继续使用原任务读取或人工业务流程。')}</p>}
-    {!canWrite && <Alert type="warning" title={t('当前浏览器无法安全记录跨标签操作，恢复与接管暂不可提交。')} />}
+    {!readOnly && !canWrite && <Alert type="warning" title={t('当前浏览器无法安全记录跨标签操作，恢复与接管暂不可提交。')} />}
     <div className={styles.toolbar}>
       <ActionButton variant="secondary" label={t('核对恢复目标')} pendingLabel={t('读取中…')} disabled={!canInspect} onAction={() => session.inspect()} />
-      {state.review?.actions.includes('recover') && <ConfirmAction tone="neutral" label={t('恢复原运行')}
+      {!readOnly && review?.actions.includes('recover') && <ConfirmAction tone="neutral" label={t('恢复原运行')}
         prompt={t('确认恢复这次原运行？服务端会重新核对权限和原结果，待核对操作不会重新执行。')}
         doneLabel={t('已返回原运行结果')} disabled={!ready} onConfirm={() => session.execute('recover')} />}
-      {state.review?.actions.includes('takeover') && <ConfirmAction tone="neutral" label={t('接管原运行')}
+      {!readOnly && review?.actions.includes('takeover') && <ConfirmAction tone="neutral" label={t('接管原运行')}
         prompt={t('确认接管这次原运行？已发生的操作保留，待核对结果不会重新执行。')}
         doneLabel={t('已返回原运行结果')} disabled={!ready} onConfirm={() => session.execute('takeover')} />}
       {state.original && <ActionButton variant="secondary" label={t('核对原恢复操作')} pendingLabel={t('核对中…')}
         disabled={!!state.busy} onAction={() => session.read()} />}
     </div>
-    {state.review && state.review.actions.length === 0 && <p className={styles.help}>{t('没有可提交的恢复动作；等待输入或审批仍走原入口。')}</p>}
+    {review && review.actions.length === 0 && <p className={styles.help}>{t('没有可提交的恢复动作；等待输入或审批仍走原入口。')}</p>}
     {state.error && <Alert type="warning" title={t(errors[state.error])} />}
     {state.invalid && !state.error && <Alert type="warning" title={t(errors.journal_unavailable)} />}
     {state.outcome && state.resolved && <p className={styles.help} role="status" aria-live="polite">{t(state.outcome.kind === 'not_started'

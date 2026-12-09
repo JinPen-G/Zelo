@@ -13,7 +13,7 @@ const { selectedCompilerOptions, samePrismaSchema, prismaSchemaTokens } = requir
 const { compileRentalPlatformSource, requireMatchingPublicRuntime, publicDirectories } = require('./rental-platform-build.cjs');
 const { selectWorkspaces, projectHostLock, lockedDependency, hostDirectory,
   retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, isPublicDataSdkDependency,
-  collaborationCores } = require('./rental-host-lock.cjs');
+  collaborationCores, collaborationAdapters } = require('./rental-host-lock.cjs');
 const root = path.resolve(__dirname, '..');
 const targetNodeVersion = '24.13.0';
 const sourceProvenanceFile = 'development.workspace.json';
@@ -101,14 +101,22 @@ function readOrdinary(file, maxBytes = 32 * 1024 * 1024) {
   if (bytes.length > maxBytes) throw Error('输入在读取期间超过大小上限');
   return bytes;
 }
-function readTree(directory, allowed) {
+function readTree(directory, allowed, allowedDirectory) {
   ordinaryDirectories(directory);
-  const files = new Map(); let bytes = 0;
+  const files = new Map(), directories = new Map(); let bytes = 0;
   const visit = (current, prefix = '') => {
+    if (allowedDirectory) {
+      const before = fs.lstatSync(current);
+      if (!before.isDirectory() || before.isSymbolicLink()) throw Error('打包路径须为原普通目录');
+      directories.set(current, before);
+    }
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const relative = prefix + entry.name, file = path.join(current, entry.name);
       if (entry.isSymbolicLink()) throw Error('打包目录中存在链接：' + relative);
-      if (entry.isDirectory()) visit(file, relative + '/');
+      if (entry.isDirectory()) {
+        if (allowedDirectory && !allowedDirectory(relative)) throw Error('打包目录中存在未声明目录：' + relative);
+        visit(file, relative + '/');
+      }
       else {
         if (!allowed(relative)) throw Error('打包目录中存在未声明材料：' + relative);
         const content = readOrdinary(file); bytes += content.length;
@@ -117,11 +125,18 @@ function readTree(directory, allowed) {
       }
     }
   };
-  visit(directory); return files;
+  visit(directory);
+  for (const [current, before] of directories) {
+    const after = fs.lstatSync(current);
+    if (!after.isDirectory() || after.isSymbolicLink() || before.dev !== after.dev || before.ino !== after.ino
+      || before.birthtimeMs !== after.birthtimeMs || before.mtimeMs !== after.mtimeMs)
+      throw Error('打包目录在读取期间已变化');
+  }
+  return files;
 }
 
 /** 只让原锁内的 Core 选择固定归档；旧 Rental 参数仍是同一个选择。 */
-function selectPreviousCoreArchives(previous, { previousCoreArchives = [], previousRentalPackage } = {}) {
+function selectPreviousCoreArchives(previous, { previousCoreArchives = [], previousRentalPackage } = {}, recorded = new Map()) {
   const archives = new Map();
   const add = (coreId, file) => {
     if (!previous.cores.some(({ manifest }) => manifest.id === coreId))
@@ -137,6 +152,8 @@ function selectPreviousCoreArchives(previous, { previousCoreArchives = [], previ
     if (separator < 1) throw Error('原 Core 归档须使用 Core-ID=绝对 TGZ 路径');
     add(value.slice(0, separator), value.slice(separator + 1));
   }
+  // 只有原开发收据已核定的索引可作为默认来源；显式原包仍须通过同一完整 pin 核验。
+  for (const [coreId, file] of recorded) if (!archives.has(coreId)) add(coreId, file);
   return archives;
 }
 
@@ -147,10 +164,10 @@ function readFixedCorePackage(directory, pin, archive) {
   const { CORE_ARCHIVE_LIMITS, matchesInstalledCoreArchive, readCoreArchive } = require('@rental-os/core-contracts/archive');
   const coreId = pin.manifest.id, workspace = collaborationCores.get(coreId);
   if (!workspace) throw Error('协作宿主缺少原 Core 的静态配对：' + coreId);
-  let files;
+  let files, archiveBytes;
   if (archive !== undefined) {
-    const bytes = readOrdinary(archive, CORE_ARCHIVE_LIMITS.totalBytes);
-    ({ files } = readCoreArchive(bytes, pin.sha256));
+    archiveBytes = readOrdinary(archive, CORE_ARCHIVE_LIMITS.totalBytes);
+    ({ files } = readCoreArchive(archiveBytes, pin.sha256));
   } else {
     files = readCorePackageFiles(path.join(directory, workspace), CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
     if (!matchesInstalledCoreArchive(files, pin.sha256)) throw Error(`已装 ${coreId} 原包字节与 v1 pin 不同`);
@@ -159,11 +176,11 @@ function readFixedCorePackage(directory, pin, archive) {
   if (files.size !== expected.length || expected.some(file => !files.has(file))
     || !isDeepStrictEqual(CoreManifestSchema.parse(JSON.parse(Buffer.from(files.get('core.manifest.json')).toString('utf8'))), pin.manifest))
     throw Error('原 Core 的完整文件集合和清单须与 v1 锁相同：' + coreId);
-  return { pin, workspace, files };
+  return { pin, workspace, files, ...(archiveBytes && { archiveBytes }) };
 }
 
-function readFixedCorePackages(directory, previous, options) {
-  const archives = selectPreviousCoreArchives(previous, options);
+function readFixedCorePackages(directory, previous, options, recorded) {
+  const archives = selectPreviousCoreArchives(previous, options, recorded);
   return previous.cores.map(pin => readFixedCorePackage(directory, pin, archives.get(pin.manifest.id)));
 }
 
@@ -322,6 +339,15 @@ function checkRuntimeClosure(inputFiles, workspaces, lock, entry, ts, options = 
         }
         if (!target.startsWith(owner + '/')) throw Error('运行代码跨工作区深层导入：' + file);
         const resolved = mode === 'import' ? files.has(target) && target : locate(target);
+        const adapter = collaboration && collaborationAdapters.find(item => specifier === './' + item.module
+          && ['dist-collaboration', 'dist-collaboration-ai'].some(directory => file === `apps/crm-api/${directory}/${item.selection}.js`));
+        const optionalCore = adapter && `@rental-os/${adapter.id}-core`;
+        if (adapter && !packages.has(optionalCore)
+          && Object.hasOwn(metadata.peerDependencies ?? {}, optionalCore) && metadata.peerDependenciesMeta?.[optionalCore]?.optional
+          && !Object.hasOwn(metadata.dependencies ?? {}, optionalCore) && !Object.hasOwn(metadata.optionalDependencies ?? {}, optionalCore)) {
+          if (resolved) throw Error('未选 Core 的候选不能携带其运行适配器：' + adapter.id);
+          resolutions.pop(); continue;
+        }
         if (!resolved) throw Error('运行产物缺少内部依赖：' + file + ' -> ' + specifier);
         if (collaboration) resolution.expected = resolved;
         queue.push(resolved); continue;
@@ -334,12 +360,6 @@ function checkRuntimeClosure(inputFiles, workspaces, lock, entry, ts, options = 
           const dependency = lockedDependency(lock, owner, name), link = lock.packages[dependency];
           const alias = collaboration.aliases.get(name);
           const directory = alias ?? packages.get(name)?.directory;
-          // 这个可选模块只由共享宿主按 v3 中固定的 Core 选择显式调用。
-          if (!directory && /^apps\/crm-api\/dist-collaboration(?:-ai)?\/multimodal-core\.js$/u.test(file)
-            && name === '@rental-os/multimodal-core' && metadata.peerDependenciesMeta?.[name]?.optional
-            && ['', '/data', '/platform-host', '/nest'].includes(specifier.slice(name.length))) {
-            resolutions.pop(); continue;
-          }
           if (!directory || collaboration.links.get(dependency) !== directory || !link?.link || link.resolved !== directory)
             throw Error('协作 AI 运行模块不属于原 npm 工作区链接：' + file + ' -> ' + specifier);
           const target = directory + '/' + workspaceExport(workspaces.get(directory), specifier, mode, name);

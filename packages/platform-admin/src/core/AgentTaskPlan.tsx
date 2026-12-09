@@ -1,36 +1,61 @@
 /** Shared saved-plan pane. Core hosts supply original authorized read ports and
  * tool labels; all controls only read or select observations, never execute. */
+import { useLayoutEffect, useRef } from 'react';
 import { AI_TASK_PLAN_OBSERVATION_LIMITS, aiTaskOriginalGoalSpec } from '@rental-os/platform-contracts/ai-task-plan';
 import { ActionButton, Alert, Select, Accordion } from '../components/ui';
 import { useLocale } from '../app/locale';
 import { useAgentTaskPlan, type AgentTaskPlanReadOptions } from './useAgentTaskPlan';
 import { AgentGoalCriteriaSummary, AgentGoalPlanSummary, AgentGoalVerificationSummary,
-  agentObservationText, agentTaskStepLabels } from './AgentTaskPlanPresentation';
+  AgentTaskPlanResultLink, agentTaskPlanStepReference, agentObservationText, agentTaskStepLabels,
+  type AgentTaskPlanResultReference, type AgentTaskPlanResultActions } from './AgentTaskPlanPresentation';
 import styles from './AgentTaskPlan.module.css';
 
 export interface AgentTaskPlanProps extends AgentTaskPlanReadOptions {
   toolLabels?: Readonly<Record<string, [string, string]>>;
+  /** UI locators only. The host rechecks its original result authority and this
+   * display lifetime before changing the view after an asynchronous read. */
+  resultNavigation?: {
+    canOpen(reference: AgentTaskPlanResultReference): boolean;
+    open(reference: AgentTaskPlanResultReference, origin: Element | null, current: () => boolean): Promise<void>;
+  };
 }
 const noToolLabels = Object.freeze({});
 
-export function AgentTaskPlan({ toolLabels = noToolLabels, ...options }: AgentTaskPlanProps) {
+export function AgentTaskPlan({ toolLabels = noToolLabels, resultNavigation, ...options }: AgentTaskPlanProps) {
   const { allowed, permitted, view: shown, read, selectedRun, setSelectedRun, sections, setSections } = useAgentTaskPlan(options);
   const { locale } = useLocale(), label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
-  if (!allowed) return null;
   const result = shown.result;
   const run = result?.runs.find(item => item.runId === selectedRun) ?? result?.runs.at(-1), plan = run?.plan;
+  const mounted = useRef(false), intent = useRef(0);
+  const display = useRef({ result, runId: run?.runId, busy: shown.busy, identity: options.identity, resultNavigation });
+  display.current = { result, runId: run?.runId, busy: shown.busy, identity: options.identity, resultNavigation };
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; intent.current++; }; }, []);
+  const currentDisplay = () => mounted.current && permitted() && !display.current.busy && !!result
+    && display.current.result === result && display.current.runId === run?.runId && display.current.identity === options.identity;
+  const resultActions: AgentTaskPlanResultActions | undefined = resultNavigation ? {
+    canOpen: reference => currentDisplay() && Boolean(display.current.resultNavigation?.canOpen(reference)),
+    open: async (reference, origin) => {
+      const navigation = display.current.resultNavigation;
+      if (!currentDisplay() || !navigation?.canOpen(reference)) throw Error('AI_SCOPE_CHANGED');
+      const request = ++intent.current;
+      // This is the exact displayed registration, not an instruction to execute
+      // or permission to read a result. The source reader retains both checks.
+      await navigation.open(structuredClone(reference), origin, () => request === intent.current && currentDisplay());
+    },
+  } : undefined;
+  if (!allowed) return null;
   const goal = result ? aiTaskOriginalGoalSpec(result) : undefined;
   return <section className={styles.section} aria-label={label('任务计划', 'Task plan')} aria-busy={shown.busy}>
     <div className="panel-toolbar">
       <ActionButton variant="secondary" label={result ? label('更新计划', 'Refresh plan') : label('读取计划', 'Read plan')}
         pendingLabel={label('正在读取', 'Reading')} successLabel={label('已读取', 'Read')}
-        disabled={shown.busy} onAction={() => read()} />
+        disabled={shown.busy} onAction={() => { intent.current++; return read(); }} />
       {options.source.verification && <ActionButton variant="secondary" label={label('核验交付条件', 'Verify deliverable criteria')}
         pendingLabel={label('正在核对', 'Checking')} successLabel={label('已读取', 'Read')}
-        disabled={shown.busy} onAction={() => read(true)} />}
+        disabled={shown.busy} onAction={() => { intent.current++; return read(true); }} />}
       {result && result.runs.length > 1 && <Select value={run?.runId} aria-label={label('查看运行', 'View run')}
         options={result.runs.map(item => ({ value: item.runId, label: label(`第 ${item.sequence} 次运行`, `Run ${item.sequence}`) }))}
-        onChange={value => { if (!permitted()) throw Error('AI_SCOPE_CHANGED'); setSelectedRun(value); }} />}
+        onChange={value => { if (!permitted()) throw Error('AI_SCOPE_CHANGED'); intent.current++; setSelectedRun(value); }} />}
     </div>
     {shown.busy && <p className={styles.help} role="status">{label('正在读取当前任务材料…', 'Reading current task materials…')}</p>}
     {shown.error && <Alert type="warning" title={label('计划暂不可读取或任务已变化，请重新核对。', 'The plan is unavailable or the task changed. Read it again.')} />}
@@ -42,7 +67,7 @@ export function AgentTaskPlan({ toolLabels = noToolLabels, ...options }: AgentTa
       {label('交付条件核验对应当前任务；下方展示所选历史运行。', 'Deliverable verification applies to the current task; the selected historical run is shown below.')}</p>}
     {result?.goal.state === 'observed' && <p className={styles.goal}>{agentObservationText(result.goal.text, AI_TASK_PLAN_OBSERVATION_LIMITS.goalCharacters)}</p>}
     {result?.goal.state === 'material_erased' && <p className={styles.help}>{label('原目标内容已按保留规则清理。', 'The original goal was erased under its retention rules.')}</p>}
-    {goal && <AgentGoalCriteriaSummary goal={goal} observation={result!} verification={shown.verification} label={label} />}
+    {goal && <AgentGoalCriteriaSummary goal={goal} observation={result!} verification={shown.verification} label={label} resultActions={resultActions} />}
     {result && !goal && result.completionCriteria === 'not_recorded' && <p className={styles.help}>{label('目标完成条件尚未记录；当前展示原运行的保存计划。',
       'Completion criteria are not recorded. This view shows the original saved run plans.')}</p>}
     {result?.status === 'limit_exceeded' && <Alert type="warning" title={label('计划超出本次读取范围，未显示局部计划。请到原任务核对。',
@@ -51,7 +76,7 @@ export function AgentTaskPlan({ toolLabels = noToolLabels, ...options }: AgentTa
     {plan?.state === 'material_erased' && <p className={styles.help}>{label('这次运行的计划内容已清理，原收据仍按权限核对。',
       'This run plan was erased. Original receipts retain their own access checks.')}</p>}
     {plan?.state === 'observed' && <>
-      {plan.goalPlan && <AgentGoalPlanSummary value={plan.goalPlan} observation={result!} label={label} />}
+      {plan.goalPlan && <AgentGoalPlanSummary value={plan.goalPlan} observation={result!} label={label} resultActions={resultActions} />}
       {!plan.steps.length && <p className={styles.help}>{label('这次保存计划没有步骤。', 'This saved run plan has no steps.')}</p>}
       {!plan.goalPlan && <ol className={styles.steps}>{plan.steps.map(step => <li key={step.registrationRef}>
         <span className={styles.help}>{step.position}</span><div>
@@ -60,6 +85,8 @@ export function AgentTaskPlan({ toolLabels = noToolLabels, ...options }: AgentTa
           <p className={styles.help}>{step.registration.state === 'not_registered' ? label('尚未登记步骤', 'Step not registered')
             : step.registration.status === 'unknown' || step.registration.effect === 'possible' ? label('原结果待核对', 'Original result needs reconciliation')
               : label(...agentTaskStepLabels[step.registration.status])}</p>
+          <AgentTaskPlanResultLink reference={agentTaskPlanStepReference(result!, run!.runId, step.registrationRef)}
+            actions={resultActions} label={label} />
         </div>
       </li>)}</ol>}
       <Accordion value={sections} onValueChange={value => { if (permitted()) setSections(value); }} items={[{ key: 'basis', title: label('计划依据与资源上限', 'Plan basis and resource limits'),

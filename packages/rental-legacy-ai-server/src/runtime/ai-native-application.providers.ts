@@ -1,4 +1,5 @@
 import { AI_NATIVE_HTTP_HOST_PUBLICATION, type AiNativeHttpHostPublication } from "./http-host-publication";
+import { readAiCoreConversationDatabase } from './core-conversation-bindings';
 import { AI_TASK_READ_POLICY_REQUESTS, composeTaskReadPolicyRequests } from './task-read-policy.application';
 import { AI_TASK_ORIGINAL_READ_POLICY_REQUESTS, composeTaskOriginalReadPolicyRequests } from './task-original-read-policy.application';
 import { AI_TASK_ORDER_HANDOFF_REQUESTS, composeRequestBoundTaskOrderHandoff } from './task-order-handoff.application';
@@ -94,7 +95,8 @@ import { composeRequestBoundOriginalScenes, composeRequestBoundOriginalTaskRecov
 import { AI_ORIGINAL_ORDER_READ_HTTP_REQUESTS, originalOrderReadRequestMethods,
   type OriginalOrderReadHttpRequests } from './scenes/original-order-read.controller';
 import { gatewayPricingSelectionSchema } from './budget/gateway-pricing-evidence';
-import { taskInputCountingConfigurationSchema } from './task-model-gateway.composition';
+import { orderExecutionConfiguration, readConversationConfiguration, readOrderExecutionConfiguration,
+  readQuoteOrderConfiguration } from './scene-model-configuration';
 import { selectOriginalOrderReadHttpRequests } from './scenes/original-order-read-http.module';
 import { AI_ORIGINAL_TASK_ACCOUNTING_REQUESTS } from './scenes/original-task-accounting-http.module';
 import { AI_ORIGINAL_OPENING_MODEL_REQUESTS, type OpeningModelRequests } from './scenes/opening-model-execution.controller';
@@ -374,7 +376,8 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
       return { resume: original.resume.bind(original), continueAnswer: original.continueAnswer.bind(original) };
     };
     return composeRequestBoundTaskCenter({ db, auth, guard,
-      ...(transactionOrders ? { transactions: { auth, orders: transactionOrders, quotes: quoteFacts } } : {}),
+      ...(transactionOrders ? { transactions: { auth, orders: transactionOrders, quotes: quoteFacts,
+        coreConversationBindings: readAiCoreConversationDatabase(db) } } : {}),
       originalDb: db, usageDb: db, performanceDb: db, visibleDb: db,
       ...(configurationSource ? { faultOptions: { alertPolicy: new RuntimeTaskFaultAlertPolicySource(configurationSource) } } : {}),
       originalResults: { ...originalResults, async readOrderAnswer(request, reference) {
@@ -630,7 +633,7 @@ function originalSceneDependencies(db: PrismaService, auth: AuthService, guard: 
     historySelection?: RequestBoundOriginalSceneDependencies['historySelection'],
     capabilities?: Pick<WorkspaceCapabilityService, 'overview'>): RequestBoundOriginalSceneDependencies {
   return { db, auth, guard, subscriptions, core, business, reports, memberships, payments, funding,
-      transactions: { auth, orders: sceneOrders, quotes: sceneQuotes },
+      transactions: { auth, orders: sceneOrders, quotes: sceneQuotes, coreConversationBindings: readAiCoreConversationDatabase(db) },
       ...(integrations ? { integrations } : {}),
       ...(historySelection ? { historySelection } : {}),
       ...(capabilities ? { capabilities } : {}),
@@ -706,8 +709,7 @@ export const AI_NATIVE_CONVERSATION_PROVIDER: FactoryProvider = {
     observations?: Pick<ReturnType<typeof composeRequestBoundOriginalTaskRecoveryReaders>, 'readModelResult' | 'reopenModelSource'>,
     displayValue?: unknown, modelControls?: ReturnType<typeof composeWorkbenchModelControlRequests>, moduleRef?: Pick<ModuleRef, 'get'>,
     confirmation?: RentalOrderConfirmationService, quoteFacts?: RentalBusinessFactRepository) => {
-    const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(structuredClone(value ?? { enabled: false }));
-    if (!parsed.success) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    const configuration = readConversationConfiguration(value);
     const original = originalSceneDependencies(db, auth, guard, subscriptions, core, business, reports, memberships, payments, funding, sceneOrders, sceneQuotes,
       undefined, confirmation && quoteFacts ? { confirmation, quoteFacts, core } : undefined);
     const display = readWorkbenchDisplayConfiguration(displayValue);
@@ -723,13 +725,18 @@ export const AI_NATIVE_CONVERSATION_PROVIDER: FactoryProvider = {
         if (!center) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
         return center.review(request, query, signal);
       } }) : undefined;
-    return composeAiConversationRequests(original, parsed.data.enabled, observations, reads, modelControls, {
+    return composeAiConversationRequests(original, configuration.enabled, observations, reads, modelControls, {
       async read(request, query, signal) {
         const center = moduleRef?.get<ReturnType<typeof composeRequestBoundTaskCenter>>(AI_NATIVE_TASK_CENTER_REQUESTS, { strict: false });
         if (!center) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
         return center.result(request, query, signal);
       }
-    });
+    }, configuration.draftFiles && moduleRef ? () => moduleRef.get(TenantIntegrationService, { strict: false }) : undefined,
+    configuration.draftFiles && moduleRef ? async entry => {
+      const log = moduleRef.get(OperationLogService, { strict: false });
+      if (!log || typeof log.record !== 'function') throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+      return log.record(entry);
+    } : undefined);
   }
 };
 export const AI_NATIVE_ORIGINAL_REQUEST_PROVIDER: FactoryProvider = {
@@ -811,21 +818,6 @@ export const AI_NATIVE_ORIGINAL_OBSERVATION_PROVIDER: FactoryProvider = {
  * content cannot enable it. Operators still need current task/action/plan policies and all Gateway
  * capability, connection, entitlement and financial evidence dependencies. */
 export const AI_NATIVE_ORIGINAL_ORDER_EXECUTION_CONFIGURATION = Symbol('AI_NATIVE_ORIGINAL_ORDER_EXECUTION_CONFIGURATION');
-const orderExecutionConfiguration = z.discriminatedUnion('enabled', [
-  z.object({ enabled: z.literal(false) }).strict(),
-  z.object({ enabled: z.literal(true), platformProfileId: z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
-    maxOutputTokens: z.number().int().min(1).max(32768), pricing: gatewayPricingSelectionSchema,
-    inputCounting: taskInputCountingConfigurationSchema.optional(),
-    host: z.object({ holderId: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
-      leaseMs: z.number().int().min(1).max(120000) }).strict(), includeKnowledge: z.boolean() }).strict()
-]);
-function readOrderExecutionConfiguration(value: unknown) {
-  try {
-    const parsed = orderExecutionConfiguration.safeParse(structuredClone(value ?? { enabled: false }));
-    if (parsed.success && !(parsed.data.enabled && parsed.data.inputCounting && parsed.data.pricing.kind !== 'recorded')) return parsed.data;
-  } catch { /* Non-data DI values cannot become configuration. */ }
-  throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-}
 /** Quote model execution is independent of order creation and capability probes. */
 export const AI_NATIVE_QUOTE_MODEL_EXECUTION_CONFIGURATION = Symbol('AI_NATIVE_QUOTE_MODEL_EXECUTION_CONFIGURATION');
 export const AI_NATIVE_OPENING_MODEL_EXECUTION_CONFIGURATION = Symbol('AI_NATIVE_OPENING_MODEL_EXECUTION_CONFIGURATION');
@@ -967,6 +959,10 @@ export const AI_NATIVE_OPENING_MODEL_EXECUTION_PROVIDER: FactoryProvider<Opening
       ...(display.enabled ? { displayPublication: { currentConfiguration: () => displayValue } } : {}),
       scene: { code: 'opening_diagnosis', version: '1' },
       gatewayScene: { sceneCode: 'opening_diagnosis', routeScene: 'chat', maxOutputTokens: configuration.maxOutputTokens },
+      preferPlainTextStream: true,
+      // Retrieved knowledge has separate source ACLs; its body is only
+      // presented through the original result and source revalidation.
+      ...(configuration.includeKnowledge ? {} : { publishLiveText: true as const }),
       gateway: { secrets, platformProfileId: configuration.platformProfileId, routeScene: 'chat', capacity,
         pricing: configuration.pricing, nativeProtocol: NATIVE_MODEL_PROTOCOLS,
         ...(configuration.inputCounting ? { inputCounting: configuration.inputCounting } : {}) },
@@ -1197,14 +1193,6 @@ const originalOrderExecutionOperations = ['claim_run', 'claim_recovery_run', 're
 
 /** One existing quote-selection/approval/Core runner, never a second order
  * execution path. No configuration grants a task policy or business approval. */
-const quoteOrderConfiguration = z.discriminatedUnion('enabled', [z.object({ enabled: z.literal(false) }).strict(),
-  z.object({ enabled: z.literal(true), host: z.object({ holderId: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
-    leaseMs: z.number().int().min(1).max(120000) }).strict(), limits: aiTaskRunnerLimitsSchema }).strict()]);
-function readQuoteOrderConfiguration(value: unknown) {
-  const parsed = quoteOrderConfiguration.safeParse(structuredClone(value ?? { enabled: false }));
-  if (!parsed.success) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-  return parsed.data;
-}
 export const AI_NATIVE_QUOTE_ORDER_PROVIDERS: FactoryProvider[] = [AI_HUMAN_QUOTE_SELECTION_REQUESTS, AI_HUMAN_QUOTE_ORDER_REQUESTS,
   AI_SELECTED_QUOTE_TASK_REQUESTS].map(provide => ({ provide,
   inject: [...originalSceneInjection, RentalOrderConfirmationService, RentalBusinessFactRepository,

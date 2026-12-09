@@ -30,6 +30,8 @@ export function createRentalDeploymentFiles(input: {
   /** 本期额外 Core 仅支持 tenant/raw SQL；完整包顺序由调用方固定，不从目录或环境发现。
    * CLI 显式读取每个 --additional-core 完整目录；薄宿主也可直接传入固定包。 */
   additionalCores?: readonly { pin: CoreDeploymentLock["cores"][number]; files: ReadonlyMap<string, Uint8Array> }[];
+  /** 存量宿主传入原锁顺序；必须恰好包含本次全部 Core，不能借排序省略或替换包。 */
+  coreOrder?: readonly string[];
 }) {
   const release = CorePlatformReleaseSchema.parse(input.release);
   const legacyApiRoutes = rentalHostLegacyApiRoutes();
@@ -47,7 +49,14 @@ export function createRentalDeploymentFiles(input: {
     throw new Error("公共迁移目录名与宿主原账顺序不一致");
   const ai = input.ai && readAiNativeDataPackage(input.ai.files, input.ai.release);
   const additional = (input.additionalCores ?? []).map(value => ({ pin: CorePackagePinSchema.parse(value.pin), files: value.files }));
-  const lock: CoreDeploymentLock = { lockVersion: 1, platform: release, cores: [input.pin, ...additional.map(value => value.pin)],
+  const pins = [input.pin, ...additional.map(value => value.pin)];
+  const byId = new Map(pins.map(pin => [pin.manifest.id, pin]));
+  if (byId.size !== pins.length) throw new Error("额外 Core 不能重复选择或替换 Rental");
+  const coreOrder = input.coreOrder === undefined ? pins.map(pin => pin.manifest.id) : input.coreOrder;
+  if (!Array.isArray(coreOrder) || coreOrder.length !== pins.length || new Set(coreOrder).size !== pins.length
+    || coreOrder.some(id => !byId.has(id)))
+    throw new Error("Core 顺序须恰好包含本次全部固定包，不能缺少、重复或引入未知 Core");
+  const lock: CoreDeploymentLock = { lockVersion: 1, platform: release, cores: coreOrder.map(id => byId.get(id)!),
     ...(ai ? { dataCapabilities: [ai.release] } : {}) };
   const host = coreDeploymentHostVersions(lock), selected = new Map([[rental.manifest.id, input.coreFiles]]);
   for (const { pin, files: source } of additional) {
