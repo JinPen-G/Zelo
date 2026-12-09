@@ -6,11 +6,15 @@ import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
 import { optimizationHash } from "./observe";
 import { ActivatePolicy, PolicyCommand, PolicyEvaluation, PolicyFacts, PolicyLocator, PolicyQuery, PolicyReceiptSchema, PolicySchema, PolicySimulation, PolicyStatus, PolicyUsage,
-  PolicyUsageCommand, SavePolicy, SimulatePolicy, type CarrierPolicy, type PolicyPermission, type PolicyReceipt } from "./policy-contracts";
+  PolicyUsageCommand, PolicyPauseImpact, PolicyPausePending, SavePolicy, SimulatePolicy, type CarrierPolicy, type PolicyPermission, type PolicyReceipt } from "./policy-contracts";
 import type { CarrierPolicyDependencies, PolicyContext, PolicyExecution, PolicyExecutionIdentity, PolicyOriginalOutcome } from "./policy-ports";
 import { effectivePolicyState, emptyPolicyUsage, evaluatePolicy, selectUniquePolicy, validatePolicyDefinition } from "./policy-rules";
 import { PolicyInterventions, type PolicyCandidate, type PolicyManualOutcome } from "./policy-interventions";
 
+/** 原政策动作的字段顺序与SHA依据保持，暂停观察不能改写原命令。 */
+export function policyOperationFingerprint(principal: CorePrincipal, enterpriseId: string, action: PolicyReceipt["action"], id: string | null, input: unknown) {
+  return optimizationHash([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, action, id, input]);
+}
 const deny = (message: string): never => { throw new MultimodalError("denied", message); };
 export class MultimodalCarrierPolicyService {
   readonly interventions = new PolicyInterventions(this);
@@ -79,7 +83,7 @@ export class MultimodalCarrierPolicyService {
   }
   private change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: PolicyPermission, action: PolicyReceipt["action"], id: string | null,
     input: Input, work: (context: PolicyContext) => Promise<{ policy: CarrierPolicy; simulationId?: string; usage?: PolicyUsage }>) {
-    const fingerprint = optimizationHash([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, action, id, input]),
+    const fingerprint = policyOperationFingerprint(principal, enterpriseId, action, id, input),
       startsNewBusiness = ["save_policy", "submit_policy", "enable_policy", "resume_policy"].includes(action);
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = { principal, store, access }; await this.authorizeIn(context, enterpriseId, permission, true, startsNewBusiness);
@@ -175,6 +179,63 @@ export class MultimodalCarrierPolicyService {
         approval: { userId: context.access.userId, at: now, simulationId: simulation.id, definitionHash: hash, authorityRevision: grant.revision, delegationReference: delegated.reference, evidence: command.evidence } });
       await context.store.carrierPolicies.save(policy, previous.revision); return { policy, simulationId: simulation.id };
     });
+  }
+  /** 原减权暂停的读取准备；新占额属于在途观察，不能使暂停变成授予或撤销业务。 */
+  async pauseImpactIn(context: PolicyContext, enterpriseId: string, id: string, throughPolicyRevision: number): Promise<PolicyPauseImpact> {
+    const policy = await this.policyIn(context, enterpriseId, id);
+    const usages = (await context.store.carrierPolicies.usages(id)).map(value => PolicyUsage.parse(value));
+    if (usages.some(value => value.tenantId !== context.access.tenantId || value.enterpriseId !== enterpriseId || value.policyId !== policy.id))
+      throw new MultimodalError("denied", "原政策占额包含其他租户、企业或政策");
+    const selected = usages.filter(value => value.policyRevision <= throughPolicyRevision && (value.state === "pending" || value.state === "unknown")),
+      counts = { pending: selected.filter(value => value.state === "pending").length, unknown: selected.filter(value => value.state === "unknown").length };
+    let detailsAccess: "available" | "not_connected" | "restricted" = this.dependencies.sources ? "available" : "not_connected";
+    if (this.dependencies.sources) try {
+      for (const value of selected) await this.dependencies.sources.assertReadIn(context, enterpriseId, { action: value.action, object: value.object, eventId: value.eventId });
+    } catch (error) {
+      if (!(error instanceof MultimodalError) || !["denied", "not_found"].includes(error.code)) throw error; detailsAccess = "restricted";
+    }
+    const ordered = selected.sort((a, b) => a.id.localeCompare(b.id)), observedAt = this.clock().toISOString();
+    return PolicyPauseImpact.parse({ policyId: policy.id, throughPolicyRevision, currentPolicyRevision: policy.revision, currentState: policy.state,
+      effectiveState: effectivePolicyState(policy, this.clock()), observedAt, detailsAccess, totalUnsettled: selected.length, counts,
+      pending: detailsAccess === "available" ? ordered.slice(0, 50).map(value => PolicyPausePending.strip().parse(value)) : null, truncated: selected.length > 50 });
+  }
+  pauseImpact(principal: CorePrincipal, enterpriseId: string, id: string, throughPolicyRevision: number) {
+    return this.read(principal, enterpriseId, context => this.pauseImpactIn(context, enterpriseId, id, throughPolicyRevision));
+  }
+  async preparePauseIn(context: PolicyContext, enterpriseId: string, id: string, input: unknown) {
+    const command = PolicyCommand.parse(input); await this.authorizeIn(context, enterpriseId, "optimization:policy-pause", true);
+    const policy = await this.policyIn(context, enterpriseId, id); expectPlanRevision(policy, command.expectedRevision);
+    if (policy.state !== "enabled") planConflict("只有原已启用政策可进入本次暂停");
+    const impact = await this.pauseImpactIn(context, enterpriseId, id, policy.revision);
+    await this.authorizeIn(context, enterpriseId, "optimization:policy-pause", true); return { policy, impact };
+  }
+  preparePause(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    return this.execution.run({ principal, permission: "optimization:policy-pause", purpose: "business" }, (store, access) =>
+      this.preparePauseIn({ principal, store, access }, enterpriseId, id, input));
+  }
+  observePause(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    return this.execution.run({ principal, permission: "optimization:policy-read", purpose: "original_receipt", write: false }, (store, access) =>
+      this.observePauseIn({ principal, store, access }, enterpriseId, id, input));
+  }
+  async observePauseIn(context: PolicyContext, enterpriseId: string, id: string, input: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: PolicyReceipt }> {
+    const command = PolicyCommand.parse(input); await this.authorizeIn(context, enterpriseId, "optimization:policy-read");
+    const original = await context.store.carrierPolicies.operation(command.operationId);
+    if (original.status === "absent") return { status: "unknown" };
+    const fingerprint = policyOperationFingerprint(context.principal, enterpriseId, "pause_policy", id, command);
+    if (original.status !== "recorded" || original.receipt.actorId !== context.access.userId || original.receipt.fingerprint !== fingerprint)
+      throw new MultimodalError("operation_conflict", "原暂停号已用于其他主体、政策或命令");
+    const receipt = original.receipt;
+    if (receipt.action !== "pause_policy" || receipt.policyId !== id || receipt.enterpriseId !== enterpriseId || receipt.revision !== command.expectedRevision + 1
+      || receipt.state !== "paused" || receipt.simulationId !== null || receipt.usage)
+      throw new MultimodalError("operation_conflict", "原暂停收据与本次政策版本不符");
+    const paused = await context.store.carrierPolicies.version(id, receipt.revision), previous = await context.store.carrierPolicies.version(id, command.expectedRevision);
+    if (!paused || !previous || paused.id !== id || previous.id !== id || paused.revision !== receipt.revision || previous.revision !== command.expectedRevision || previous.state !== "enabled" || paused.tenantId !== context.access.tenantId || previous.tenantId !== paused.tenantId
+      || paused.enterpriseId !== enterpriseId || previous.enterpriseId !== enterpriseId || paused.state !== "paused" || paused.updatedBy !== receipt.actorId
+      || paused.evidence !== command.evidence || paused.version !== previous.version || optimizationHash(paused.definition) !== optimizationHash(previous.definition)
+      || optimizationHash(paused.approval) !== optimizationHash(previous.approval))
+      throw new MultimodalError("operation_conflict", "原暂停缺少准确前后政策及原授权范围历史");
+    await this.assertReceipt(context, receipt); const { actorId: _actor, fingerprint: _fingerprint, ...publicReceipt } = receipt;
+    return { status: "recorded", receipt: PolicyReceiptSchema.parse(publicReceipt) };
   }
   stop(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown, revoke = false) {
     const command = PolicyCommand.parse(input);

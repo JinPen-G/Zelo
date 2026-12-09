@@ -104,3 +104,15 @@ export const PolicyPage = z.object({ rows: z.array(PolicySchema), total: z.numbe
 export const PolicyStatus = z.object({ policy: PolicySchema, effectiveState: PolicySchema.shape.state, automation: z.enum(["not_connected", "available"]),
   detailsAccess: z.enum(["available", "not_connected", "restricted"]), simulation: PolicySimulation.nullable(), usage: z.array(PolicyUsage).max(10000).nullable() }).strict();
 export type PolicyStatus = z.infer<typeof PolicyStatus>;
+
+/** 仅原政策占额观察；不可读业务引用保持null，计数不等于业务已回滚或额度已释放。 */
+export const PolicyPausePending = PolicyUsage.pick({ id: true, revision: true, policyRevision: true, operationId: true, action: true, object: true,
+  eventId: true, originalReference: true, review: true }).extend({ state: z.enum(["pending", "unknown"]) }).strict();
+export const PolicyPauseImpact = z.object({ policyId: Id, throughPolicyRevision: TransportRevision, currentPolicyRevision: TransportRevision,
+  currentState: PolicySchema.shape.state, effectiveState: PolicySchema.shape.state, observedAt: At,
+  detailsAccess: z.enum(["available", "not_connected", "restricted"]), totalUnsettled: z.number().int().min(0),
+  counts: z.object({ pending: z.number().int().min(0), unknown: z.number().int().min(0) }).strict(),
+  pending: z.array(PolicyPausePending).max(50).nullable(), truncated: z.boolean() }).strict();
+export type PolicyPauseImpact = z.infer<typeof PolicyPauseImpact>;
+export const PolicyPauseOutcome = z.object({ receipt: PolicyReceiptSchema, impact: PolicyPauseImpact }).strict();
+export type PolicyPauseOutcome = z.infer<typeof PolicyPauseOutcome>;

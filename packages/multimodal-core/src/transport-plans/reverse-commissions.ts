@@ -42,9 +42,9 @@ export async function reverseCommittedCommissionsIn(context: PlansContext, plan:
 export async function reverseCommittedCargoIn(context: PlansContext, plan: ReverseTransportPlan, flowId: string, excludedId?: string) {
   return (await reverseCommittedCommissionsIn(context, plan, flowId, excludedId)).flatMap(value => value.cargo);
 }
-export async function reverseCommissionCapacityIn(context: PlansContext, value: Commission) {
+export async function reverseCommissionCapacityIn(context: PlansContext, value: Commission, lockProject = true) {
   const basis = await reverseCommissionBasisIn(context, value, true), { plan, flow, order } = basis;
-  if (plan.source.projectId) await context.store.orders.lockProject(plan.source.projectId);
+  if (lockProject && plan.source.projectId) await context.store.orders.lockProject(plan.source.projectId);
   const commitments = await reverseCommittedCommissionsIn(context, plan, flow.id, value.id);
   const reservations = plan.source.projectId ? await context.store.transportPlans.projects.records(plan.source.projectId, "reservation")
     : await context.store.transportPlans.records(order.id, "reservation"),

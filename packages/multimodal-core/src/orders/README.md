@@ -158,8 +158,30 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 [quotes.ts](quotes.ts)的observeReview/observeReviewIn按当前本企业办理人、原审核命令及准确历史报价读取原收据，缺结果保持unknown；读取权不恢复审核写权。[context.ts](context.ts)复用原字段顺序的ordersOperationFingerprint，由[正式T31参加者](../ai/transport/quote-issuance.ts)同Native消费，不新增HTTP、业务状态或操作账。
 
+## 原本人需求提交的批准与恢复
+
+[demands.ts](demands.ts)的`prepareSubmission/prepareSubmissionIn`与原提交共用本人需求、准确修订、原地址、公开线路和目标询价企业校验；准备不生成份额、询价、消息或收据。普通`submit`继续原`submit_demand`动作和指纹，生成一个原首份额及可选的单企业询价，不表示客户已接受报价或已创建运输合同。后续项目配置从该原已提交份额进入，不由工具建立第二套项目或货物账。
+
+[运输T25参加者](../ai/transport/demand-submission.ts)通过受限原服务加入已持有的同Native上下文，只允许本次唯一提交。原需求、份额、询价、消息／审计／收据和C05批准消费一起成立；真实草稿、地址或询价来源变化须重新预览。`observeSubmission/observeSubmissionIn`按当前本人读取权、原命令、历史需求／首份额／询价关系恢复，缺结果unknown，不重建份额或换号发送。真实Task、发布与批准来源由中心供给。
+
+当前原Core只支持client/user本人需求提交；企业代录原权限及方法仍未接，不能将operator转成客户或代他人提出。真实SQL、HTTP／Guard、页面与完整Task宿主仍需正式组合验收。
+
+本组两个业务入口完整noEmit为2008源码、0诊断，三份声明仅在内存生成。原100吨本人需求的未指定／指定企业路径分别生成1份首份额和0／1项询价；准备和原号观察／恢复零业务写入，不创建合同或改变实际货物／运单／运力。指定企业路径的收据／批准证明失败整体回滚，企业修订变化须重新预览；当前本人读取权、Task撤回及其他主体办理均按原门槛拒绝。运行加载840份真实源码，仓储、Task与批准为明确内存夹具；真实SQL、HTTP／Guard、页面、完整Task发布和企业代录仍未验／未接。没有新增落盘测试脚本、临时目录或编译物。
+
+原地址服务直接接点另已核实并修复当前`capturedAt`采集时钟导致的错误冲突：原`addressSnapshotIn`在等待两秒后只更新采集时间，修复后原C05提交100吨需求成功，原已存快照保留；地址版本变化及当前地址读取权撤回仍拒绝，恢复零业务写入。执行只排除当前重新取得地址快照的采集时钟，不忽略原需求中的完整快照、地址内容／修订／归属或真实读取权。只复验这一实际接点，原提交与回滚证据复用；最终2008源码和三份内存声明均0诊断，真实SQL、HTTP／Guard及页面仍未验。
+
 ### 本人项目说明任务
 
 货主项目页在已确认的项目来源上提供概况、原货物余额、各合同金额与计划四个查询入口。原同 Native 的 [项目来源](customer-transport/project-explain-source.ts)复用普通项目与订单读取，不进入第二次事务；逐合同保持本人成员权和客户字段投影。货物只读一次项目原账，配置量不冒充实收，不跨合同累加；金额来自原已接受报价，不合计跨币种。
 
 [T04 客户成果](customer-transport/project-explain-contracts.ts)按原请求类型、章节、分页及执行时修订闭合。选装宿主明确装配并发布 T04 才能创建任务；原 Task／Run／Step、计量和加密成果沿同一条任务链。历史回读按当前项目、原合同及运单关系复权，后续修订本身不重做原查询；失权即拒绝。官网将章节与页码分开保留原号，丢回复只核原记录，收到原终态后才可明确另查一次。
+
+## T32客户接受原正式报价
+
+[quotes.ts](quotes.ts)提供`prepareAcceptance/prepareAcceptanceIn`与`observeAcceptance/observeAcceptanceIn`。准备复用原接受校验：当前本人、客户成员办理岗位、明确报价／份额版本、效期、唯一发布与未成交、客户／签约方／账户和项目范围；项目沿原scopeIn核树与快照，不取写锁、不成交或消费优惠。返回原[客户报价投影](projections.ts)，内部价格规则及完整优惠占用只进入来源摘要。普通accept仍取原项目／份额锁，成交、优惠、其他报价退役与项目模式锁沿原业务同事务办理。
+
+[运输T32参加者](../ai/transport/quote-acceptance.ts)绑定client／原本人、Task／proposal／action／operationId与持久来源，在同一登记Native重核后调用quotes.accept一次。原报价、受理订单、份额、需求、项目、事件／审计／收据与C05消费共同提交或回滚；结果customer_confirmed保留原签署／付款及运输条件。每笔只接受本合同，不代其他企业或另一服务范围确认。原号观察核原指纹、准确历史与成交关联，后续另一合同完成仍读回当次收据；缺结果unknown，不换号或补认缺失批准。
+
+必要完整noEmit为2014源码、0诊断，三份声明只在内存生成。原需求／模式配置、询价分派／受理、报价保存送审发布及C05接受通过SINGLE_LEAD、MULTI_DIRECT和独立装卸服务；两企业两段分别接受，第一笔后另一报价仍approved、订单received，第二笔另行批准后两合同成交，项目货物保持100吨。事件／收据／批准证明失败整体回滚，当前权限／成员／Task／修订拒绝，viewer与Task撤回后的合法原读取零写入；需客户签署的合同仍pending_signature。运行842份实际源码。
+
+签约企业、客户／账户、服务价税及资格、Native／Task和原批准为明确内存夹具；只补齐旧夹具的完整法人／客户、明确固定包干及逐行到期、独立服务规则和资格，未放宽产品校验。含实际优惠占用的接受正向、真实SQL、HTTP／Guard、页面／H5与完整Runner发布尚未验；原acceptForOrder消费代码和真实参加者依赖保留，不能以本组替代MM05／MM22及整Core门槛。中心须装配真实来源、当前发布及原TaskRegisteredExecutor，本片不改PM的projects.ts／service.ts接点，不新增HTTP、业务账或迁移。

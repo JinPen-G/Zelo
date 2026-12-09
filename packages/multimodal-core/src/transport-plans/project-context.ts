@@ -15,6 +15,10 @@ import { expectPlanRevision, planDenied, type PlansWorkflow } from "./context";
 import { ProjectPlansReceiptSchema, type ProjectPlan, type ProjectPlanRecord, type ProjectPlanRecordKind, type ProjectPlansReceipt } from "./project-contracts";
 import type { PlansContext } from "./ports";
 import { planConflict } from "./rules";
+export function projectPlansOperationFingerprint(principal: CorePrincipal, enterpriseId: string, permission: "plans:manage" | "plans:confirm",
+  action: ProjectPlansReceipt["action"], target: string, input: unknown) {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+}
 export class ProjectPlansWorkflow {
   constructor(readonly original: PlansWorkflow) {}
   get clock() { return this.original.clock; }
@@ -90,7 +94,7 @@ export class ProjectPlansWorkflow {
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: "plans:manage" | "plans:confirm", action: ProjectPlansReceipt["action"],
     target: string, input: Input, newBusiness: boolean, work: (context: PlansContext) => Promise<ProjectPlansReceipt>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+    const fingerprint = projectPlansOperationFingerprint(principal, enterpriseId, permission, action, target, input);
     return this.original.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness: newBusiness }, async (store, access) => {
       const context = this.original.context(principal, { store, access }); await this.original.enterprise(context, enterpriseId, permission, true, newBusiness);
       const existing = await store.transportPlans.projects.operation(input.operationId);

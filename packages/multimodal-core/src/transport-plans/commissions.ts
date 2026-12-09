@@ -1,5 +1,6 @@
 /** 一份双边委托保留双方相同版本；采购沿原计费，外部凭证代录不冒充平台内接受。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { add, compare, decimal } from "../billing/decimal";
 import { CancelCommission, CommissionProcurementParties, IssueCommission, ObserveCommission, PlansReceiptLookup, RespondCommission, SaveCommission, type Commission } from "./contracts";
 import type { Party } from "../directory-contracts";
@@ -37,27 +38,27 @@ export class PlansCommissions {
       supplier: { kind: "carrier", entityKind: party.entityKind, enterpriseId: party.linkedEnterpriseId, directoryPartyId: party.id,
         revision: party.revision, enterpriseRevision: supplier?.revision ?? null, legalName: party.legalName, registrationCode: party.registrationCode } });
   }
-  private async contract(context: PlansContext, enterpriseId: string, orderId: string, effective = false) {
+  private async contract(context: PlansContext, enterpriseId: string, orderId: string, effective = false, lock = true) {
     const order = await this.workflow.contract(context, enterpriseId, orderId);
     if (order.projectScope) {
-      await context.store.orders.lockProject(order.projectScope.projectId);
+      if (lock) await context.store.orders.lockProject(order.projectScope.projectId);
       if (effective) await new ProjectPlansWorkflow(this.workflow).effective(context, order, enterpriseId);
     } else if (effective) await this.workflow.effective(context, enterpriseId, orderId);
     return order;
   }
-  private async original(context: PlansContext, value: Commission, current = false) {
+  private async original(context: PlansContext, value: Commission, current = false, lock = true) {
     if (!value.reverseExecution) {
       if (value.reverseCustodyContinuation) planConflict("正向委托不能夹带逆向保管承接");
-      return this.contract(context, value.enterpriseId, value.orderId, current);
+      return this.contract(context, value.enterpriseId, value.orderId, current, lock);
     }
     const basis = await reverseCommissionBasisIn(context, value, current);
     await assertReverseCommissionCustodyIn(this.workflow, context, value, current);
     if (current) await new ReverseTransportPlans(this.workflow).assertRouteIn(context, basis.plan.source);
     return basis.order;
   }
-  private async capacity(context: PlansContext, value: Commission) {
-    if (value.reverseExecution) { await reverseCommissionCapacityIn(context, value); return; }
-    const order = await this.contract(context, value.enterpriseId, value.orderId);
+  private async capacity(context: PlansContext, value: Commission, lock = true) {
+    if (value.reverseExecution) { await reverseCommissionCapacityIn(context, value, lock); return; }
+    const order = await this.contract(context, value.enterpriseId, value.orderId, false, lock);
     if (order.projectScope) return projectCommissionCapacityIn(new ProjectPlansWorkflow(this.workflow), context, order, value);
     if (value.projectScope) planConflict("历史合同委托不能伪带项目归属");
     const plan = await this.workflow.get(context, "plan", value.planId);
@@ -136,6 +137,24 @@ export class PlansCommissions {
       await this.capacity(context, value); await this.parties(context, value); await context.store.transportPlans.save({ kind: "commission", value }, command.expectedRevision);
       return workflow.result(context, command.operationId, "save_commission", enterpriseId, [{ kind: "commission", value }]);
     });
+  }
+  /** 原签发的只读准备复用同一校验；不持业务写锁，不发委托、占量或保存收据。 */
+  async prepareIssueIn(context: PlansContext, enterpriseId: string, id: string, input: unknown) {
+    const command = IssueCommission.parse(input), { workflow } = this;
+    await workflow.enterprise(context, enterpriseId, "plans:confirm", true, true); await workflow.enterprise(context, enterpriseId, "plans:read");
+    const commission = await workflow.get(context, "commission", id); expectPlanRevision(commission, command.expectedRevision);
+    if (commission.enterpriseId !== enterpriseId || commission.state !== "draft") planConflict("只可发出本企业的委托草稿");
+    const order = await this.original(context, commission, true, false); await this.capacity(context, commission, false); await this.parties(context, commission);
+    const plan = commission.reverseExecution ? (await reverseCommissionBasisIn(context, commission, true)).plan
+      : order.projectScope ? await new ProjectPlansWorkflow(workflow).get(context, "plan", commission.planId) : await workflow.get(context, "plan", commission.planId);
+    const orderBasis = { id: order.id, revision: order.revision, projectId: order.projectScope?.projectId ?? commission.reverseExecution?.projectId ?? null },
+      planBasis = { id: plan.id, revision: plan.revision, version: plan.version, state: plan.state };
+    await workflow.enterprise(context, enterpriseId, "plans:confirm", true, true);
+    return { commission, orderBasis, planBasis, sourceHash: requestFingerprint({ commission, orderBasis, planBasis }) };
+  }
+  prepareIssue(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "plans:confirm", purpose: "business" }, (store, access) =>
+      this.prepareIssueIn(this.workflow.context(principal, { store, access }), enterpriseId, id, input));
   }
   issue(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const command = IssueCommission.parse(input), { workflow } = this;

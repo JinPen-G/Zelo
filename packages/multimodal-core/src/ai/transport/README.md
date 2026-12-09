@@ -20,17 +20,90 @@ R2通过`confirmations[精确code]`传原`TaskRegisteredExecutor`，`resolve`只
 | T12 | exceptions.changes.preview，纯读影响 |
 | T13 | exceptions.incidentDrafts.save，保存原作者待核材料，不报告或冻结货物 |
 | T44/T45/T46 | policies.preview/save/get，历史来源当前复权 |
-| T25/T26/T27/T28 | 原需求提交、计划确认、委托发出、运单创建；逐项批准参加者待中心供给 |
+| T25 | demands.prepareSubmission、原submit和observeSubmission；本人需求同Native批准消费，原Task装配仍待 |
+| T26 | plans/projects.plans 的原准备、确认与观察；本企业范围同Native批准消费，原Task装配仍待 |
+| T27 | commissions.prepareIssue/issue/observe；本企业原委托同Native批准消费，原Task装配仍待 |
+| T28 | lifecycle.prepareCreation/save/observeCreation；原新建同Native批准消费，原Task装配仍待 |
 | T29 | incidentDrafts.preview/submitIn/observeIn；已有同Native批准消费参加者，原Task装配仍待 |
+| T36 | changes.prepareSubmission/submitIn/observeIn；本人客户或真实经营企业的原申请，同Native批准消费，原Task装配仍待 |
 | T31 | 原待审报价及C05逐项批准，调用OrdersQuotes.review并沿原审核号读取；原Task装配仍待 |
 | T35 | 原运单、趟次、货物和容量来源及C05批准，调用lifecycle.assign并沿原号读取；原Task装配仍待 |
-| T32/T36/T47 | 原报价接受、变更申请、政策暂停；同上 |
+| T32 | quotes.prepareAcceptance/accept/observeAcceptance；原本人逐合同同Native批准消费，原Task装配仍待 |
+| T47 | policy.preparePause/stop/observePause；原减权暂停与同Native批准消费，在途保留，原Task装配仍待 |
 | T34 | plans.receivedCommission、commissions.respond/observe；已有原采购条款与同Native批准消费参加者，原Task装配仍待 |
 | T49 | eventDrafts.save，保存本人整趟待核材料，不登记发运或到达 |
 | T50 | eventDrafts的preview/submit/observe与原WaybillTrips；已有同Native批准参加者，原Task装配仍待 |
 | T51 | deliveries.previewConfirmation/confirmIn/observeConfirmationIn，已有原批准消费参加者，原Task装配仍待 |
 
 [navigation.ts](navigation.ts)只输出已声明的具名普通后台/客户入口，不执行任意URL。[schema.ts](schema.ts)显式映射原转换器不支持的联合/null，其余继续消费原`coreOpenApiSchema`；未知语义校验报错，不换ZodAny或删除原校验。标准包从 `@rental-os/multimodal-core/ai-transport` 导出这些参加者；当前发布与宿主须按下述显式接点装配。
+
+## 原有限政策暂停批准参加者
+
+[policy-pause.ts](policy-pause.ts)提供createPolicyPauseParticipant(policyService, clock?)、createPolicyPauseProposal及createPolicyPauseApprovedCall。T47/version=1/R2只接原PolicyPauseInput，核本方已启用政策、修订及当前减权岗位，不启用、恢复或改范围。原preparePause只读，不领新意图或占额。
+
+execute在同一登记Native消费C05并调用原stop(..., false)一次，原政策／审计／收据与批准同事务。返回PolicyPauseOutcome的receipt仍是原PolicyReceipt，impact是当前占额观察。批准绑定原政策版本／定义；等待期间新在途可进入执行后的清单，不能阻止停止或被清零。观察按原修订上界隔离后继占额，可读业务最多50项并标总数／truncated，不可读时pending=null；原未知结果继续占额。
+
+observe只核原暂停指纹和前后政策／批准历史，仍须当前本方读权；暂停写权或Task撤回不授恢复／重发权。当前观察时点可能变化，不改写原暂停收据。中心须提供真实ApprovalEffectSource<PolicyPauseBinding>、原TaskRegisteredExecutor及当前发布／成果门禁后装入confirmations["multimodal.automation.pause"]，默认无R2普通invoke。
+
+必要2015源码完整0诊断，四份声明仅内存；可读／缺源／受限在途、等待新增、两类整体回滚、当前撤权和原号恢复已核，846份运行源码。原政策／占额／授权和Native为明确快照夹具，真实SQL／HTTP／页面／完整Runner及自动主办执行未验。carrierPolicies正式独立收据仓储及根装配尚待，未冻结policy-mysql草稿不作为已交付持久化。
+
+## 客户原报价接受批准参加者
+
+[quote-acceptance.ts](quote-acceptance.ts)提供`createQuoteAcceptanceParticipant(orders, clock?)`、`createQuoteAcceptanceProposal`和`createQuoteAcceptanceApprovedCall`。T32/version=1/R2接原QuoteAcceptInput，仅选择原报价、报价／份额修订和办理号；prepare调用原quotes.prepareAcceptance，投影原客户已发布报价及最小来源引用。原客户本人及活跃成员办理权仍由Core核验，企业经营身份和其他客户不能进入。
+
+execute绑定原client/user、租户、Task／proposal／action／operationId及持久来源，同Native先锁原项目／份额并重核，消费C05后调用原quotes.accept一次。优惠消费、项目模式锁及原成交／消息／审计／收据共同提交；结果仍须原签署／付款条件，不代表可以发运。多直接合同逐笔确认自己的原范围，不代另一企业接受。observe按原指纹与四类准确历史及项目引用读取，unknown只保留原号；商务办理岗位或Task撤回后，只有仍具原本人／活跃客户成员读权才可恢复，不补认缺失批准。
+
+中心提供真实ApprovalEffectSource<QuoteAcceptanceBinding>，装入confirmations["multimodal.quote.accept"]并接原client TaskRegisteredExecutor、当前发布和成果用途门禁。缺省没有R2普通invoke。必要2014源码完整0诊断、三份内存声明；三种原成交路径及两企业／两段C05逐笔接受、三类回滚和零写入恢复均已核。运行842份真实源码，身份、原价税／资格、Native与Task批准为明确样本。含实际优惠占用的正向、真实SQL／HTTP／Guard／页面／H5及完整Runner未验，MM05／MM22全量继续沿原任务。
+
+## 原运单新建批准参加者
+
+[waybill-creation.ts](waybill-creation.ts)提供`createWaybillCreationParticipant(waybills, clock?)`、`createWaybillCreationProposal`及`createWaybillCreationApprovedCall`。T28/version=1/R2复用原WaybillCreateInput，expectedRevision固定0且不接受id或逆向字段；准备沿原合同、已接受委托／项目自营依据、批次量、段节点和逐行计量，返回获权最小来源引用与内部摘要，不向受托方开放完整合同报价或他企内容。
+
+提案目标定位真实原委托或直接合同。execute在同一登记Native上重核当前operator／user、租户／数据范围、原Task／proposal／action／operationId与来源，消费C05后调用lifecycle.save一次。运单ID由原Core生成，结果仍为draft；数量／资源预留、装发到和签收保留各自原门槛。运单、原收据／审计和批准消费同事务。observe只读原意图和准确历史，unknown不换号或补认缺失批准；完成运输后仍返回当次创建收据。
+
+中心提供真实ApprovalEffectSource<WaybillCreationBinding>，以原TaskRegisteredExecutor装入confirmations["multimodal.waybill.create"]并核当前发布／成果门禁，缺省没有R2普通invoke。完整noEmit为2013源码、0诊断，四份声明只在内存生成；五条普通／项目创建路径、权限／Task／修订、两类回滚及零写入恢复已验。原批准创建另完成100吨首接、装发到、客户实收与趟次结束，物理余额结清并释放运力，超量新建拒绝。842份运行源码，原合同、采购与安全事实／Native／Task为明确夹具；真实SQL、HTTP／Guard、页面／H5、完整Runner及逆向／铁路专属组合仍待。
+
+## 原委托签发批准参加者
+
+[commission-issuance.ts](commission-issuance.ts)提供`createCommissionIssuanceParticipant(plans, clock?)`、`createCommissionIssuanceProposal`及`createCommissionIssuanceApprovedCall`。T27/version=1/R2接原`CommissionIssueInput`；prepare复用原`commissions.prepareIssue`，绑定准确草稿、合同／计划版本、原采购双方和逐行期限，读取不签发或占用。多直接合同只沿本企业实际合同委托，不生成总包关系。
+
+execute核当前operator／user、租户和数据范围、Task／proposal／action／operationId及持久来源，在原仓储Native内重核并消费C05，再调用原issue一次。外委仅pending，不能代受托方接受、订舱或付款；自营accepted仍是原内部安排，无采购应付。原委托、消息／审计、收据和批准消费同事务。observe按原指纹及历史读取；缺结果unknown，不换号或补认缺失的批准消费。当前写权或Task撤回拒绝执行，合法原读权仍可观察。
+
+中心须提供真实`ApprovalEffectSource<CommissionIssuanceBinding>`，包装原`TaskRegisteredExecutor`并接入`confirmations["multimodal.commission.issue"]`后才可发布；缺省没有R2普通invoke。必要完整noEmit为2012源码、0诊断，普通／单主合同／多直接合同外委及普通自营原Core/C05正向、两类整体回滚和原号恢复已核；运行842份实际源码，采购双方／价税／期限和Native／Task批准为明确内存夹具。真实SQL、HTTP／Guard、页面、完整Runner与逆向委托组合仍未验，不能把本片等同完整运输工具交付。
+
+## 原普通与项目计划确认参加者
+
+[plan-confirmation.ts](plan-confirmation.ts)提供`createPlanConfirmationParticipant(plans, clock?)`及原提案／已批准调用构造。prepare接原`PlanConfirmInput`的legacy/project分支，调用原计划服务核准确草稿、合同生效、节点、资格、当前前版与执行保留。项目只确认本企业的`orderIds`；协调方可以读取完整计划，承接方预览只含本方绑定、批次、段和已存确认。完整内部来源用摘要绑定，不向承接方开放他企合同或价格。
+
+原C05、计划新版本、前版归档、消息／审计和收据参加同一根仓储Native；受限原服务只加入本次上下文并调用原confirm一次。项目锁先于执行来源核对，原共同计划确认继续逐合同办理：未齐时结果仍是draft，全部真实确认及生效条件成立才为confirmed。准备不产生批准、版本或数量写入。
+
+observe核原命令指纹、准确历史计划、当次本方确认及必要前版归档。后续他方完成不能把原draft收据改成confirmed；缺结果unknown，不换号重确认。当前写入权限或Task撤回后仍须原读取权才能恢复，当前企业成员／项目关系失效即拒绝。中心须供给真实持久来源、发布和C05 `ApprovalEffectSource<PlanConfirmationBinding>`，包装原`TaskRegisteredExecutor`并装入`confirmations["multimodal.plan.confirm"]`后才可发布；默认无R2普通invoke。
+
+必要验证沿正式公共源码出口：三个业务入口完整noEmit为2011源码、0诊断，五份声明只在内存生成。原Core与C05在普通计划、SINGLE_LEAD和MULTI_DIRECT场景完成准备／确认／恢复；多直接合同先由本企业确认且保持draft，另一个企业只确认自身合同后才confirmed并产生一项事件，原部分收据仍读回draft。收据／批准证明失败整体回滚；当前本方范围、成员、读取权和Task门槛保持，恢复零业务写入。运行加载842份真实源码；原合同／目录／资源为明确快照夹具，Native与Task／批准为内存仓储，不代表真实SQL、HTTP／Guard、页面或完整Runner发布验收。未新增落盘测试脚本、临时目录或编译产物。
+
+## 原本人需求提交批准参加者
+
+[demand-submission.ts](demand-submission.ts)提供`createDemandSubmissionParticipant(orders, clock?)`及原提案／已批准调用构造。prepare接原`DemandSubmitInput`，由`orders.demands.prepareSubmission`核本人草稿、准确修订、尚无份额、原地址快照、公开服务线路及可选真实询价企业；来源为闭合`OriginalDemandSubmission`，准备不建立份额、询价或收据。T25/version=1提交后仍须原询价、项目模式配置、受理和报价接受，不表示成交或运输开始。
+
+execute绑定原client/user、租户、Task／proposal／action／operationId和持久来源，在原根仓储Native内重核。受限原服务只加入本次上下文，原`demands.submit`最多派发一次；需求新版本、原首份额、可选询价、消息／审计／收据与C05批准消费同事务。observe按原命令核准确历史首份额及询价，unknown不换号提交；没有匹配批准消费的既有结果不补认。当前本人读取权、发布和Task由原参加者核，中心包装`TaskRegisteredExecutor`并装入`confirmations["multimodal.demand.submit"]`后才可发布。
+
+原地址服务每次读取产生新的`capturedAt`。执行比较只排除当前重新取得地址快照的这一采集时钟，原需求已保存的完整地址快照、地址内容／版本／归属、公开线路和询价企业仍绑定原批准；当前地址读取权撤回或版本变化仍拒绝，不从手填字段推定地址簿关系。
+
+此直接接点另用原`MultimodalCustomerProfileService.addressSnapshotIn`核实：同一原地址在等待两秒后只变化采集时间，旧比较实际拒绝；修复后原C05提交100吨需求成功，保留原已存快照并产生一份首份额。地址版本变化和当前地址读取权撤回仍拒绝，恢复不写业务。仅复验该实际接点，原未指定／指定企业主线及回滚证据复用；最终2008源码、三份内存声明均0诊断。地址仓储及Task仍为明确内存夹具，真实SQL、HTTP／Guard和页面未验。
+
+本片沿原Core只开放本人客户需求提交。企业代录须先取得原业务域正式代录方法和权威，不能将operator转成client或据企业岗位代他人提交；该正式要求仍有缺口。后续两种项目模式继续消费原已提交份额，本工具不另造项目、价格或接单状态。
+
+必要验证沿正式公共源码出口为2008源码、0诊断，三份声明只在内存生成。原本人100吨需求在未指定／指定企业路径均产生一份首份额、分别0／1项询价，准备及原号恢复零业务写入；指定企业路径的收据／批准证明失败整体回滚，真实企业修订变化拒绝，当前本人读取权与Task撤回各自拒绝。经营人员或另一客户不能代本需求提交。840份真实源码的运行使用明确内存仓储／Task／批准夹具及原离线守卫，不代表真实SQL、HTTP／Guard、页面或完整Task宿主；无新增落盘测试脚本、临时目录或编译产物。
+
+## 原变更申请提交批准参加者
+
+[change-submission.ts](change-submission.ts)提供`createChangeSubmissionParticipant(exceptions.changes, clock?)`、`createChangeSubmissionProposal`和`createChangeSubmissionApprovedCall`。prepare接原`ChangeSubmitInput`，由原服务核本人草稿、客户／经营企业申请权、合同／计划／货物／委托来源和已保存的影响依据；返回闭合`OriginalChangeSubmission`及fingerprint供原Task持久化。T36/version=1只提交该原变更或取消申请，不能代客户确认条款、实施合同、释放外部资源或办理退款。
+
+原`ApprovalEffectSource<ChangeSubmissionBinding>`须由中心按真实Task、当前发布和持久来源供给；本模块不构造批准或恒真来源。提案绑定准确task/proposal/action/operationId、租户、受众及草稿版本。execute在原`withMultimodalNative`内重核当前身份和数据范围，比较完整原草稿及稳定影响；只排除当前影响的`evaluatedAt`观察时钟，原草稿中的时间、真实修订、数量和承诺仍参与核对。原C05消费、`changes.submitIn`、申请新版本、事件／审计／收据和批准commit同事务。
+
+observe只按原命令读取已提交申请的准确历史收据；缺结果保持unknown，不换号重提。执行权限或Task撤回后，仍有当前原读取权才能观察；成员／本人合同读取权撤回即拒绝。没有匹配批准消费的既有提交结果不能自动补认。中心包装原`TaskRegisteredExecutor`并接入`confirmations["multimodal.change.request.submit"]`后才可发布，默认不提供R2普通invoke。
+
+必要验证沿正式公共源码出口：两个业务入口的完整noEmit为2007源码、0诊断，三份声明仅内存生成。原客户与经营企业分别走save→prepare→原C05提交→同号观察／恢复，提交只生成原申请版本与一项消息，不改变合同、货物、计划、运单或运力。原收据和批准结果证明失败整体回滚；真实来源变化拒绝，等待时仅当前观察时间变化仍可提交；当前成员、本人读取权或Task撤回按各自边界拒绝。运行加载840份真实源码，使用明确内存仓储／Task／批准夹具和原离线守卫；真实SQL、HTTP／Guard、页面、完整Task／Runner发布和取消／退款实施未验。没有新增落盘测试脚本、编译物或后台服务。
 
 ## 原异常提交批准参加者
 
@@ -148,3 +221,35 @@ execute从原`withMultimodalNative`取得当前仓储登记的Native，在同事
 两个参加者分别提供原提案、批准调用和prepare/execute/observe工厂。T31与T35保持version=1/R2，原C05持久批准绑定Task、proposal/action、operationId及来源摘要；同一已登记Core Native重核来源后，分别调用OrdersQuotes.review(approve)和lifecycle.assign。业务结果、事件、审计、原收据与批准消费共同提交或回滚。客户接受、装载、发运和签收保持各自原动作，不由批准结果推定完成。
 
 原号观察核当前本企业办理人、原动作指纹及准确历史结果；缺结果保持unknown，不换号重做，不补认缺失的批准消费。当前写权或Task撤回拒绝新执行，合法本人读取权仍可核原结果。原字段顺序与指纹表达式不变。中心须提供真实ApprovalEffectSource、TaskRegisteredExecutor、当前发布及成果门禁后才登记confirmations，默认没有普通R2 invoke，也不授持续自动政策。
+
+## 承运商原R0／R1持久Task参加者
+
+[task-tools.ts](task-tools.ts)提供createOperatorTransportTaskExecutor及prepareOperatorTransportTaskInput。输入、原风险和显式开关复用[contribution.ts](contribution.ts)的transportReadToolDefinitions；R0为readonly，R1为idempotent，R2不从此入口注册或派发。规范化只供原Task计划保存输入与指纹，不授发布或业务权限。
+
+执行逐项核原Task／Run／Step、owner、租约和fencingToken，读取同范围aiTaskActionInput中的规范化输入、有效期、注册依据与发布修订。宿主供给真实authorizePublishedIn，当前发布的能力只能是已装配上界的子集，客户输入不从operator入口开放；发布、身份与输入在调用前后及成果释放后复权。
+
+宿主的withCoreCallIn须从同一个登记Native构建原CorePrincipal、业务AiExecutionContext、services及原revalidate/release；公共Task身份不携带运输地点授权，不能直接提升为业务全范围。执行器核仓储Native与Task事务相同，然后调用原贡献一次。原Core字段／用途／文件ACL release之后还须通过assertReleaseIn，任一门禁失败使同Native草稿、消息／审计及原收据整体回滚。读取与草稿仍由各原业务服务核企业及对象权限，不新增操作、数量或资金账。
+
+根负责人须登记该资产并接真实承运商场景发布、持久输入／计划、Task计量Runner及三个同Native来源接点。当前公共createPublicAiTaskMeasuredRunnerPorts不接纳confirmation阶段，R2原批准参加者仍有公共Runner依赖，不能借此R0／R1入口绕过；缺已发布工具或业务参加者保持不可用。
+
+必要验证：固定前置组合的三入口完整noEmit为2016源码、0诊断，三份公开声明仅在内存生成；原订单读取、原计划草稿和唯一原收据、三类事务回滚、发布撤回、释放时Task撤权、原fencingToken及异Native拒绝均已核。运行802份真实源码，身份、发布、Task存储／租约和业务仓储为明确内存夹具；类型标注后两文件的实际JavaScript与冒烟版本完全一致，复用同逻辑证据。真实SQL／HTTP／Auth／页面、完整Task计量Runner／输入计划／重启恢复及全部工具实际发布仍待根负责人装配，不将本片视为MM22整体完成。T09当前业务员代录仍未接，operator不能借本人需求输入执行。
+
+## 承运商原请求、步骤输入与计划登记
+
+[task-plan.ts](task-plan.ts)提供prepareOperatorTransportOriginalRequest、readOperatorTransportTaskPublication和createOperatorTransportTaskPreparation，仍使用原multimodal.carrier/version=1。规范化请求只含按顺序排列的原工具与闭合输入；R2和任意动作不进入此计划，T09业务员代录未接时拒绝。R1保留输入中的原operationId，重复操作号不能占两个步骤，不另建意图或重新生成办理号。
+
+原Task的inputRef/revision/hash必须匹配同scope、owner、audience和场景的aiTaskOriginalRequest。原aiTaskPlanPolicy及逐工具真实发布／权益共同形成摘要和期限；readToolPublication须由宿主按当前身份、企业和对象提供，缺源不写计划，安装能力上界不能代替当前发布。工具能力合同从[task-tools.ts](task-tools.ts)复用；公共Task本身仍不带运输地点授权。
+
+prepare只返回原Runner的准备函数，在其持有的计划事务中写aiTaskActionInput，并调用原plans.savePlan；逐步输入和计划同事务提交或回滚。registration/authorizePublishedIn逐项核原顺序、注册定位、工具／输入摘要、计划和当前发布，不能用另一个步骤的输入。resolveOriginal只读取已存原计划／输入并核不可变请求，不登记、不重新授权；政策撤回或原输入过期不等于未执行。实际业务、原成果门禁、Task计量／完整Runner以及场景创建仍须由宿主装配，当前本片不执行运输或连接外部服务。
+
+仅payload与contentHash写入原请求；返回的actions工具定义供服务端准备使用，不序列化为请求或模型成果。必要验证：三入口完整noEmit为2026源码、0诊断，三份声明只在内存生成。通过原createPublicAiTaskRunnerResources的plans.savePlan完成两步输入／计划正向、原计划重读不重插、逐步授权、三类只读／撤权边界及失败整体回滚；859份真实运行源码。身份、发布、Prisma数据／租约为明确内存夹具，业务／模型effects调用为0。完整步骤登记、成果计量Runner、R1原收据／unknown证据、实际场景创建、真实SQL／HTTP／页面仍待后继，不将本片或默认只读步骤证据视为R1实际履约完成。
+
+## 承运商原计量Runner与R1收据证据
+
+[task-runner.ts](task-runner.ts)提供createOperatorTransportTaskRunner，组合原公开Task计划、步骤、计量、资源和结果流转，消费前述原请求／输入与Core调用参加者。R0用原读取证据；R1由[task-draft-evidence.ts](task-draft-evidence.ts)核原草稿收据与snapshot事实，开始记录POSSIBLE，完整原计量和草稿事实一致后记录committed。该事实表示草稿已存，不表示成交、派单、发运或签收。
+
+readDraftObservationIn须在同一Native核当前Core权限、原命令及收据和不可变对象；事实按本Core资源种类、原对象修订与时间定位。不确定办理只能读原artifact／计量及原收据；无收据不产生not_dispatched，未派发状态须有原持久证据。recover只走原Runner的recovery分支，已存步骤和操作号保留，不重新prepare或调用保存；不完整artifact仍保持unknown及原占额，原业务已存与Task资源结清分别展示。R2与模型步骤不从这个工厂注册。
+
+真实场景创建、逐工具发布／权益、原Core调用／成果门禁和草稿收据来源由宿主明确装配；缺源不可执行。相关源码、JS与声明已纳入[包清单](../../manifest.ts)及原ai-transport出口；真实场景和当前权限仍由宿主登记。
+
+必要验证：三入口完整noEmit为2029源码、0诊断，三份公开声明只在内存生成。原公开Runner／步骤／计量／累计资源仓储与原OrdersService读取、PlansVersions.save完成两步正向，Task与两步成功，R1原草稿事实为committed，资源结清；原合同和货物账未变。原存储COMMIT失应答后Core草稿已存、artifact未完整计量，同号recover保留unknown／POSSIBLE与原占额，不增加Core调用或写入。完整artifact接续另用明确历史Step／Task状态快照验证：artifact、计量与Core收据沿真实原方法产物，写权撤回仍仅核原结果、不重发。运行880份真实源码。身份／发布、Prisma内存数据和历史状态为明确夹具，未连接真实SQL／HTTP／模型；实际signed Auth／Core宿主、页面、完整所有工具发布、未派发失败证据与生产重启仍未验。

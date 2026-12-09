@@ -16,7 +16,7 @@ import { assertRailwayReceiptIn } from "./rail-requests/receipts";
 import type { ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
 
 export const waybillDenied = (message: string): never => { throw new MultimodalError("denied", message); };
-/** 原分配办理与同号读取使用同一指纹；企业位置及原命令不能在恢复时改写。 */
+/** 原运单办理与同号读取使用同一指纹；企业位置及原命令不能在恢复时改写。 */
 export function waybillOperationFingerprint(principal: CorePrincipal, enterpriseId: string, permission: WaybillPermission, action: WaybillReceipt["action"], target: string | null, input: unknown): string {
   return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
 }
@@ -65,7 +65,7 @@ export class WaybillsWorkflow {
     const participant = this.dependencies.reverseTransport;
     if (!participant) planConflict("原逆向执行参加者尚未接入，不能沿正向委托或旧合同账代办退运"); return participant;
   }
-  async prepareBasis(context: WaybillsContext, enterpriseId: string, input: Pick<WaybillBasis, "orderId" | "flowId" | "commissionId" | "projectExecution" | "reverseExecution">): Promise<WaybillExecutionScope> {
+  async prepareBasis(context: WaybillsContext, enterpriseId: string, input: Pick<WaybillBasis, "orderId" | "flowId" | "commissionId" | "projectExecution" | "reverseExecution">, mode: "lock" | "inspect" = "lock"): Promise<WaybillExecutionScope> {
     if (input.reverseExecution) {
       const reference = input.reverseExecution;
       if (reference.orderId !== input.orderId || reference.flowId !== input.flowId || input.commissionId !== (reference.commission?.id ?? null) || input.projectExecution)
@@ -77,7 +77,8 @@ export class WaybillsWorkflow {
       const reference = input.projectExecution;
       if (reference.orderId !== input.orderId || reference.flowId !== input.flowId
         || (reference.basis.kind === "commission" ? input.commissionId !== reference.basis.id : input.commissionId !== null)) planConflict("运单草稿须引用准确项目执行依据");
-      const project = await this.projects().execution.scopeIn(context, enterpriseId, reference, "reserve");
+      const execution = this.projects().execution, project = mode === "inspect" ? await execution.inspectIn(context, enterpriseId, reference, "reserve")
+        : await execution.scopeIn(context, enterpriseId, reference, "reserve");
       return { order: project.order, commission: project.commission, plan: project.plan, segment: project.segment, project, reverse: null };
     }
     if (!input.commissionId) planConflict("历史合同运单仍须原真实委托");

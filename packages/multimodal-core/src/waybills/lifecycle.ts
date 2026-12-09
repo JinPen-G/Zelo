@@ -1,5 +1,6 @@
 /** 运单沿真实直接合同或原委托办理；旧合同/项目货物在同一事务分流，实际发生与登记时间分别保存。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
 import { add, compare, decimal, exact, multiply } from "../billing/decimal";
 import { CargoExecutionTransactions } from "../transport-plans/execution";
@@ -8,7 +9,7 @@ import { assertCargoAgainst, assertCargoLines, planConflict, positive, sumQuanti
 import { AssignWaybill, LoadWaybill, SaveWaybill, TripOccurrence, WaybillAction, WaybillSchema, type DirectLoadTargetQuery,
   type ExecutionOccurrence, type Trip, type Waybill, type WaybillReceipt, type WaybillRecord } from "./contracts";
 import type { WaybillsContext } from "./ports";
-import { waybillDenied, waybillOperationFingerprint, WaybillsWorkflow } from "./context";
+import { waybillDenied, waybillOperationFingerprint, WaybillsWorkflow, type WaybillBasis } from "./context";
 import { WaybillResources } from "./resources";
 import { assertRailwayCancellation, assertRailwayTransportIn, railwayRestorationIn } from "./rail-requests/gates";
 import { allocateRailwayGoodsIn, restoreRailwayGoodsIn } from "./rail-requests/cargo";
@@ -24,7 +25,7 @@ export class WaybillLifecycle {
     if (value.operatorEnterpriseId !== operatorEnterpriseId) planConflict("只有原受托承运企业可办理该运单");
     return this.workflow.gates(context, value, dispatch);
   }
-  private async quantities(context: WaybillsContext, value: Waybill) {
+  private async quantities(context: WaybillsContext, value: WaybillBasis & Pick<Waybill, "cargo">) {
     const { order, commission, plan, reverse } = await this.workflow.basis(context, value);
     if (reverse) assertCargoAgainst(reverse.flow.cargo, value.cargo); else assertCargoLines(order, value.cargo);
     const flow = plan.flows.find(candidate => candidate.id === value.flowId);
@@ -38,28 +39,93 @@ export class WaybillLifecycle {
       if (commission && (!commissionLine || compare(add(commissioned, decimal(line.quantity)), decimal(commissionLine.quantity)) > 0)
         || !flowLine || compare(add(allocated, decimal(line.quantity)), decimal(flowLine.quantity)) > 0) planConflict("本运单超出原执行依据或批次流剩余承运量");
     }
+    return other.filter(candidate => candidate.flowId === flow!.id || commission && candidate.commissionId === commission.id).map(candidate => ({ id: candidate.id, revision: candidate.revision,
+      state: candidate.state, flowId: candidate.flowId, commissionId: candidate.commissionId, cargo: candidate.cargo.filter(line => value.cargo.some(selected => selected.lineId === line.lineId && selected.unit === line.unit)) }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
+  private async saveSourceIn(context: WaybillsContext, enterpriseId: string, command: ReturnType<typeof SaveWaybill.parse>, mode: "lock" | "inspect" = "lock") {
+    const { workflow } = this;
+    const source = await workflow.prepareBasis(context, enterpriseId, command, mode), { order, commission, segment, plan } = source,
+      previous = command.id ? await workflow.get(context, "waybill", command.id) : undefined;
+    expectPlanRevision(previous, command.expectedRevision);
+    if (previous && (previous.operatorEnterpriseId !== enterpriseId || previous.orderId !== order.id || previous.commissionId !== (commission?.id ?? null)
+      || previous.planId !== plan.id || previous.projectExecution?.projectId !== command.projectExecution?.projectId
+      || JSON.stringify(previous.reverseExecution) !== JSON.stringify(command.reverseExecution) || previous.state !== "draft")) planConflict("只能编辑原执行关系下尚未分派的运单草稿");
+    if (command.sender.node?.id !== segment.from.id || command.sender.node.version !== segment.from.version
+      || command.receiver.node?.id !== segment.to.id || command.receiver.node.version !== segment.to.version) planConflict("运单装卸联系人须关联原段起讫节点版本");
+    if (segment.mode === "air" ? command.airChargeableWeightKg === null || !command.chargeableWeightEvidence : command.airChargeableWeightKg !== null || command.chargeableWeightEvidence !== null) planConflict("航空计费重量单独留依据，其他方式不能伪填航空计费重");
+    if (segment.mode !== "rail" && command.railwayService || command.railwayService === "bulk_request" && command.cargo.some(value => value.containerIds.length)
+      || previous?.railwayBookingId && command.railwayService !== previous.railwayService) planConflict("铁路业务类型须符合本段及原请车关系，不能借编辑解除原订舱");
+    for (const line of command.cargo) {
+      positive(line.quantity, line.unit);
+      if (line.unit === "tonne" && (line.weightTonnes === null || compare(decimal(line.weightTonnes), decimal(line.quantity)) !== 0)
+        || line.unit === "kg" && (line.weightTonnes === null || compare(multiply(decimal(line.weightTonnes), exact(1000n)), decimal(line.quantity)) !== 0)
+        || line.unit === "m3" && (line.volumeM3 === null || compare(decimal(line.volumeM3), decimal(line.quantity)) !== 0)) planConflict("运单计量须与本行运输单位一致");
+      if (line.containerIds.length && !line.containerType) planConflict("箱货分配须有原箱型和真实箱标识");
+    }
+    return { ...source, previous };
+  }
+  /** 原新建的只读准备；仅核正向合同/委托及拟建内容，不生成运单ID、占量或写收据。 */
+  async prepareCreationIn(context: WaybillsContext, enterpriseId: string, input: unknown) {
+    const command = SaveWaybill.parse(input), { workflow } = this;
+    if (command.id !== undefined || command.expectedRevision !== 0 || command.reverseExecution) planConflict("此入口只准备新建正向运单，编辑或逆向须沿各自原办理");
+    await workflow.enterprise(context, enterpriseId, "waybills:manage", true, true); await workflow.enterprise(context, enterpriseId, "waybills:read");
+    const source = await this.saveSourceIn(context, enterpriseId, command, "inspect"), { order, commission, plan, segment } = source;
+    const basis: WaybillBasis & Pick<Waybill, "cargo"> = { tenantId: context.access.tenantId, enterpriseId: order.enterpriseId, operatorEnterpriseId: enterpriseId,
+      orderId: order.id, planId: plan.id, segmentId: segment.id, flowId: command.flowId, mode: segment.mode,
+      commissionId: commission?.id ?? null, commissionVersion: commission?.version ?? null, cargo: command.cargo,
+      ...(command.projectExecution ? { projectExecution: command.projectExecution } : {}) };
+    const usedSources = await this.quantities(context, basis), orderBasis = { id: order.id, revision: order.revision, enterpriseId: order.enterpriseId,
+      projectId: order.projectScope?.projectId ?? null }, commissionBasis = commission ? { id: commission.id, enterpriseId: commission.enterpriseId,
+        supplierEnterpriseId: commission.supplierEnterpriseId, revision: commission.revision, version: commission.version, state: commission.state } : null,
+      planBasis = { id: plan.id, revision: plan.revision, version: plan.version, state: plan.state };
+    await workflow.enterprise(context, enterpriseId, "waybills:manage", true, true);
+    // 完整内部来源只进入摘要，受托方不因此取得整单报价或其他合同的内容。
+    return { tenantId: context.access.tenantId, orderBasis, commissionBasis, planBasis, flowId: command.flowId,
+      sourceHash: requestFingerprint({ command, order, commission, plan, project: source.project?.project ?? null, usedSources }) };
+  }
+  prepareCreation(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "waybills:manage", purpose: "business" }, (store, access) =>
+      this.prepareCreationIn(this.workflow.context(principal, { store, access }), enterpriseId, input));
+  }
+  /** 新建结果按原意图定位；不拿新生成的运单ID替换原命令或重发未知结果。 */
+  observeCreation(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "waybills:read", purpose: "original_receipt", write: false }, (store, access) =>
+      this.observeCreationIn(this.workflow.context(principal, { store, access }), enterpriseId, input));
+  }
+  async observeCreationIn(context: WaybillsContext, enterpriseId: string, input: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: WaybillReceipt }> {
+    const command = SaveWaybill.parse(input), { workflow } = this;
+    if (command.id !== undefined || command.expectedRevision !== 0 || command.reverseExecution) planConflict("只可观察本次原正向运单创建号");
+    workflow.context(context.principal, context);
+    if (context.access.supervisionRead) return waybillDenied("原运单创建号仅向当前企业办理人开放");
+    await workflow.enterprise(context, enterpriseId, "waybills:read");
+    const operation = await context.store.waybills.operation(command.operationId);
+    if (operation.status === "absent") return { status: "unknown" };
+    const fingerprint = waybillOperationFingerprint(context.principal, enterpriseId, "waybills:manage", "save_waybill", command.commissionId ?? command.orderId, command);
+    if (operation.status !== "recorded" || operation.receipt.actorId !== context.access.userId || operation.receipt.fingerprint !== fingerprint)
+      throw new MultimodalError("operation_conflict", "原创建号已用于其他主体、企业或命令");
+    const reference = operation.receipt.records[0];
+    if (operation.receipt.enterpriseId !== enterpriseId || operation.receipt.action !== "save_waybill"
+      || operation.receipt.records.length !== 1 || reference.kind !== "waybill" || reference.revision !== 1 || reference.state !== "draft")
+      throw new MultimodalError("operation_conflict", "原创建收据不是本次唯一运单草稿结果");
+    const historical = await context.store.waybills.version("waybill", reference.id, reference.revision);
+    if (!historical || historical.id !== reference.id || historical.revision !== reference.revision || historical.tenantId !== context.access.tenantId || historical.operatorEnterpriseId !== enterpriseId || historical.createdBy !== operation.receipt.actorId
+      || historical.state !== "draft" || historical.tripId !== null || historical.cargoReservationIds.length || historical.custodyPositionIds.length || historical.assignedAt !== null
+      || historical.loadedAt !== null || historical.departedAt !== null || historical.arrivedAt !== null)
+      throw new MultimodalError("operation_conflict", "原创建缺少相符的未安排历史版本");
+    const { operationId: _operation, expectedRevision: _revision, id: _id, ...expected } = command,
+      actual = { orderId: historical.orderId, flowId: historical.flowId, commissionId: historical.commissionId, number: historical.number, cargo: historical.cargo,
+        sender: historical.sender, receiver: historical.receiver, airChargeableWeightKg: historical.airChargeableWeightKg,
+        chargeableWeightEvidence: historical.chargeableWeightEvidence, evidence: historical.evidence,
+        ...(historical.projectExecution ? { projectExecution: historical.projectExecution } : {}), ...(historical.railwayService ? { railwayService: historical.railwayService } : {}) };
+    if (requestFingerprint(actual) !== requestFingerprint(expected)) throw new MultimodalError("operation_conflict", "原创建历史内容与当次命令不一致");
+    await workflow.assertReceipt(context, operation.receipt);
+    const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = operation.receipt; return { status: "recorded", receipt };
   }
   save(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = SaveWaybill.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "waybills:manage", "save_waybill", command.id ?? command.commissionId ?? command.orderId, command, true, async context => {
-      const source = await workflow.prepareBasis(context, enterpriseId, command), { order, commission, segment, plan } = source,
-        previous = command.id ? await workflow.get(context, "waybill", command.id) : undefined;
-      expectPlanRevision(previous, command.expectedRevision);
-      if (previous && (previous.operatorEnterpriseId !== enterpriseId || previous.orderId !== order.id || previous.commissionId !== (commission?.id ?? null)
-        || previous.planId !== plan.id || previous.projectExecution?.projectId !== command.projectExecution?.projectId
-        || JSON.stringify(previous.reverseExecution) !== JSON.stringify(command.reverseExecution) || previous.state !== "draft")) planConflict("只能编辑原执行关系下尚未分派的运单草稿");
-      if (command.sender.node?.id !== segment.from.id || command.sender.node.version !== segment.from.version
-        || command.receiver.node?.id !== segment.to.id || command.receiver.node.version !== segment.to.version) planConflict("运单装卸联系人须关联原段起讫节点版本");
-      if (segment.mode === "air" ? command.airChargeableWeightKg === null || !command.chargeableWeightEvidence : command.airChargeableWeightKg !== null || command.chargeableWeightEvidence !== null) planConflict("航空计费重量单独留依据，其他方式不能伪填航空计费重");
-      if (segment.mode !== "rail" && command.railwayService || command.railwayService === "bulk_request" && command.cargo.some(value => value.containerIds.length)
-        || previous?.railwayBookingId && command.railwayService !== previous.railwayService) planConflict("铁路业务类型须符合本段及原请车关系，不能借编辑解除原订舱");
-      for (const line of command.cargo) {
-        positive(line.quantity, line.unit);
-        if (line.unit === "tonne" && (line.weightTonnes === null || compare(decimal(line.weightTonnes), decimal(line.quantity)) !== 0)
-          || line.unit === "kg" && (line.weightTonnes === null || compare(multiply(decimal(line.weightTonnes), exact(1000n)), decimal(line.quantity)) !== 0)
-          || line.unit === "m3" && (line.volumeM3 === null || compare(decimal(line.volumeM3), decimal(line.quantity)) !== 0)) planConflict("运单计量须与本行运输单位一致");
-        if (line.containerIds.length && !line.containerType) planConflict("箱货分配须有原箱型和真实箱标识");
-      }
+      const { order, commission, segment, plan, previous } = await this.saveSourceIn(context, enterpriseId, command);
       const value = WaybillSchema.parse({ ...workflow.stamp(context, order.enterpriseId, previous), operatorEnterpriseId: enterpriseId, orderId: order.id, orderNumber: order.internalNumber,
         planId: plan.id, segmentId: segment.id, flowId: command.flowId, commissionId: commission?.id ?? null, commissionVersion: commission?.version ?? null, number: command.number,
         ...(command.projectExecution ? { projectExecution: command.projectExecution } : {}),

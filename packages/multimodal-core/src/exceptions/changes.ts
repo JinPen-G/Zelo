@@ -6,7 +6,7 @@ import { expectPlanRevision } from "../transport-plans/context";
 import { compare, decimal, exact } from "../billing/decimal";
 import { planConflict, positive } from "../transport-plans/rules";
 import { Id } from "../enterprise-contracts";
-import { ExceptionAction } from "./contracts";
+import { ExceptionAction, type ExceptionsReceipt } from "./contracts";
 import { PreviewTransportChange, RespondTransportChange, SaveTransportChange, SubmitTransportChange, SupplierChangeOptions, TransportChangeImpact,
   TransportChangeRequestSchema, type TransportChangeProposal, type TransportChangeRequest } from "./change-contracts";
 import { exceptionDenied, type ExceptionsWorkflow } from "./context";
@@ -20,6 +20,8 @@ import { ReversePlanChangePreparation } from "./reverse-plan-preparation-contrac
 import { reversePlanChangeStateIn } from "./reverse-plan-preparation";
 
 import { ReversePlanCustodyResponses } from "./reverse-custody";
+
+export interface TransportChangeSubmissionPreparation { request: TransportChangeRequest; current: TransportChangeImpact }
 
 export class TransportChangeRequests {
   readonly custody: ReversePlanCustodyResponses;
@@ -171,19 +173,56 @@ export class TransportChangeRequests {
       return this.workflow.result(context, order, enterpriseId, command.operationId, "save_change_request", [{ kind: "change_request", value }]);
     });
   }
-  submit(principal: CorePrincipal, enterpriseId: string | null, id: string, input: unknown) {
+  /** 普通提交和批准参加者核对同一原草稿与真实影响；这里只读，不消费批准或创建申请收据。 */
+  private async submissionBasisIn(context: ExceptionsContext, enterpriseId: string | null, id: string, input: unknown) {
+    this.workflow.context(context.principal, context);
+    this.workflow.require(context, enterpriseId ? "exceptions:manage" : "orders:self");
+    const command = SubmitTransportChange.parse(input), request = await this.workflow.get(context, "change_request", id), order = await this.workflow.order(context, request.orderId);
+    await this.authority(context, order, enterpriseId, true, request.proposal); this.requester(context, request, enterpriseId); expectPlanRevision(request, command.expectedRevision);
+    if (request.state !== "draft") planConflict("只能提交原变更草稿，重复提交请读取原操作");
+    const current = await this.previewIn(context, order, request.proposal, enterpriseId && enterpriseId !== order.enterpriseId ? enterpriseId : undefined);
+    if (current.basisHash !== command.expectedBasisHash || request.impact.basisHash !== command.expectedBasisHash) planConflict("原计划、货物或承诺已变化，须重新核对并保存影响预览");
+    await this.authority(context, order, enterpriseId, true, request.proposal);
+    return { request, current, order };
+  }
+  async prepareSubmissionIn(context: ExceptionsContext, enterpriseId: string | null, id: string, input: unknown): Promise<TransportChangeSubmissionPreparation> {
+    const { request, current } = await this.submissionBasisIn(context, enterpriseId, id, input);
+    return { request, current };
+  }
+  prepareSubmission(principal: CorePrincipal, enterpriseId: string | null, id: string, input: unknown): Promise<TransportChangeSubmissionPreparation> {
+    return this.workflow.execution.run({ principal, permission: enterpriseId ? "exceptions:manage" : "orders:self", purpose: "business" }, (store, access) =>
+      this.prepareSubmissionIn(this.workflow.context(principal, { store, access }), enterpriseId, id, input));
+  }
+  submit(principal: CorePrincipal, enterpriseId: string | null, id: string, input: unknown): Promise<ExceptionsReceipt> {
+    const command = SubmitTransportChange.parse(input);
+    return this.workflow.execution.run({ principal, permission: enterpriseId ? "exceptions:manage" : "orders:self", purpose: "business", write: true, startsNewBusiness: false }, (store, access) =>
+      this.submitIn(this.workflow.context(principal, { store, access }), enterpriseId, id, command));
+  }
+  /** 复用原操作指纹、事件和唯一收据；外层批准消费须与此办理处于同一Native事务。 */
+  submitIn(context: ExceptionsContext, enterpriseId: string | null, id: string, input: unknown): Promise<ExceptionsReceipt> {
     const command = SubmitTransportChange.parse(input), permission = enterpriseId ? "exceptions:manage" : "orders:self";
-    return this.workflow.change(principal, enterpriseId, permission, "submit_change_request", id, command, async context => {
-      const previous = await this.workflow.get(context, "change_request", id), order = await this.workflow.order(context, previous.orderId);
-      await this.authority(context, order, enterpriseId, true, previous.proposal); this.requester(context, previous, enterpriseId); expectPlanRevision(previous, command.expectedRevision);
-      if (previous.state !== "draft") planConflict("只能提交原变更草稿，重复提交请读取原操作");
-      const impact = await this.previewIn(context, order, previous.proposal, enterpriseId && enterpriseId !== order.enterpriseId ? enterpriseId : undefined);
-      if (impact.basisHash !== command.expectedBasisHash || previous.impact.basisHash !== command.expectedBasisHash) planConflict("原计划、货物或承诺已变化，须重新核对并保存影响预览");
+    return this.workflow.changeIn(context, enterpriseId, permission, "submit_change_request", id, command, async context => {
+      const { request: previous, current: impact, order } = await this.submissionBasisIn(context, enterpriseId, id, command);
       const value = TransportChangeRequestSchema.parse({ ...previous, ...this.workflow.stamp(context, order, previous.operatorEnterpriseId, previous), state: "submitted", impact, revisionEvidence: command.evidence, submittedAt: this.workflow.clock().toISOString() });
       await context.store.exceptions.save({ kind: "change_request", value }, previous.revision);
       const receipt = this.workflow.result(context, order, enterpriseId, command.operationId, "submit_change_request", [{ kind: "change_request", value }]);
       await this.workflow.event(context, receipt, "change_submitted", command.evidence); return receipt;
     });
+  }
+  /** 原号恢复按当前读取权核历史申请；不重新提交，不要求仍持有写入或Task批准。 */
+  async observeIn(context: ExceptionsContext, enterpriseId: string | null, id: string, input: unknown) {
+    const command = SubmitTransportChange.parse(input), request = await this.workflow.get(context, "change_request", id);
+    this.requester(context, request, enterpriseId); await this.workflow.assertReadIn(context, { kind: "change_request", value: request }, enterpriseId ?? undefined);
+    const original = await this.workflow.observeIn(context, enterpriseId, enterpriseId ? "exceptions:manage" : "orders:self", "submit_change_request", id, command);
+    if (original.status === "recorded" && (original.receipt.action !== "submit_change_request" || original.receipt.orderId !== request.orderId
+      || original.receipt.actorEnterpriseId !== enterpriseId || original.receipt.records.length !== 1 || original.receipt.records[0].kind !== "change_request"
+      || original.receipt.records[0].id !== request.id || original.receipt.records[0].revision !== command.expectedRevision + 1 || original.receipt.records[0].state !== "submitted"))
+      planConflict("原变更提交收据与该申请准确版本不一致");
+    return original;
+  }
+  observe(principal: CorePrincipal, enterpriseId: string | null, id: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: enterpriseId ? "exceptions:read" : "orders:self", purpose: "business" }, (store, access) =>
+      this.observeIn(this.workflow.context(principal, { store, access }), enterpriseId, id, input));
   }
   refresh(principal: CorePrincipal, enterpriseId: string | null, id: string, input: unknown) {
     const command = ExceptionAction.parse(input), permission = enterpriseId ? "exceptions:manage" : "orders:self";

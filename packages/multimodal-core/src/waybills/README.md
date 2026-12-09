@@ -147,3 +147,13 @@
 [正式T35参加者](../ai/transport/waybill-assignment.ts)沿原草稿、趟次、合同或委托、项目范围、逐行位置及容量和安全准备。铁路大宗读取同一原预订的货物预留，普通货物读取free_node。批准执行调用原lifecycle.assign，原货物和容量预留、运单、订舱转配、事件、审计、业务收据及C05消费同Native。
 
 [lifecycle.ts](lifecycle.ts)的observeAssignment/observeAssignmentIn按当前本企业办理人、原命令指纹及准确历史运单、容量和预订读取；缺结果保持unknown，不重复预留。[context.ts](context.ts)共用原waybillOperationFingerprint，字段顺序及SHA-256依据不变。
+
+## T28原运单新建批准与原号读取
+
+[lifecycle.ts](lifecycle.ts)的`prepareCreation/prepareCreationIn`复用原SaveWaybill的合同／已接受委托、项目执行引用、段节点、计量和批次承运量校验。准备不生成运单ID，不占货物或资源，也不写收据；项目沿原inspectIn读取相同执行门槛，实际保存仍使用原项目锁。新工具仅准新建正向运单，旧草稿编辑及逆向保存保持各自原入口。
+
+[原T28参加者](../ai/transport/waybill-creation.ts)以真实合同或委托作为提案目标，绑定原输入、来源摘要和C05持久批准，在原登记Native内重核并调用lifecycle.save一次。结果为原draft、revision1，后续安排／装载／发运仍须原动作。运单与原收据／审计和批准消费同事务；observeCreation按原命令指纹、唯一收据和准确历史内容恢复，新生成运单ID不替换原意图。当前写权或Task撤回不恢复执行，当前合法原读权仍可观察。
+
+必要完整noEmit为2013源码、0诊断，四份公开声明仅在内存生成。普通自营／外委、SINGLE_LEAD直接合同、MULTI_DIRECT直接合同／外委的原Core/C05创建、等待时钟、两类整体回滚和原号恢复通过；编辑、当前权限／成员／Task和原来源变化拒绝。原批准创建另沿首接、资源安排、装发到、客户授权／实收及趟次结束完成100吨，实收／交付各100吨、节点／保管／预留／冻结零、quantitySettled=true，容量释放；已有100吨分派后的超量新建被拒。运行842份实际源码。
+
+Native／Task批准、原成交／项目历史、采购双方、物理／安全记录为明确内存夹具；只修夹具缺失项目装配／历史、过去预留时段、司机已发生休息及原Native引用，未放宽产品规则。真实SQL、HTTP／Guard、页面／H5、完整Runner发布，以及逆向／铁路专属创建组合未验。中心沿原confirmations接真实批准来源和当前Task执行器，本片不新增HTTP、权限、表、迁移或业务操作账。

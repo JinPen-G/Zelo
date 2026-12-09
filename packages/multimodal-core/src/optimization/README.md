@@ -19,3 +19,15 @@
 ## 其他优化来源
 
 [调度候选](service.ts)、[线路观察](route-service.ts)、[容量读取](capacity-service.ts)及[企业政策](policy-service.ts)保留各自原业务边界，供[运输工具](../ai/transport/README.md)消费。ETA登记不自动挂载这些入口或授予执行权。真实数据库、认证HTTP、后台实页及整项业务验收按专项证据分别确认。
+
+## T47原有限政策的批准暂停
+
+[政策服务](policy-service.ts)提供preparePause／observePause及同事务入口，继续调用原stop(..., revoke=false)。准备核当前本方政策读取／暂停权和已启用版本，原定义、批准与额度范围保留；既有指纹表达式仅提取为policyOperationFingerprint，字段顺序和结果不变。暂停只减权，不恢复、不撤销已成交业务，不把pending／unknown当作未提交或释放额度。
+
+[暂停观察合同](policy-contracts.ts)按原政策修订上界列未决占额，完整计数来自原仓储，每次观察记录时点及当前政策状态。业务读取权威缺失或撤回时pending为null，明确not_connected／restricted；可读时最多列50项并保留总数与truncated。原操作、金额、数量与责任仍留原占额，没有另建执行账。
+
+[运输T47参加者](../ai/transport/policy-pause.ts)通过原C05、Task及同一登记Native重核政策后调用stop一次，原政策／审计／收据和批准消费共同提交。批准预览保留当时观察，执行及恢复返回当前观察；等待期间新增在途不是授予范围变化，仍允许停止同一原版本，新增占额继续待核。缺匹配批准消费的既有暂停号不得补认，unknown只读原号。
+
+必要完整noEmit为2015源码、0诊断，四份声明只在内存生成。原Core/C05通过可读在途、缺源TMS主办、读取受限、等待新增pending、收据／批准证明回滚、当前权限／成员／Task／政策修订和零写入恢复；暂停后原候选为空，原业务和占額历史未变。运行846份真实源码。原启用／批准、占额、企业身份和Native／Task为明确内存快照，业务读取调用原orders.getIn的企业模式；没有伪造自动执行、重新授权或TMS结果。
+
+当前policy-mysql.ts仍是未冻结的宽结果列草稿，不是本组固定前置；中心须提供符合现行独立收据规则的carrierPolicies同Native仓储、普通入口与真实原业务读取权威，再接Task／发布／资产。真实SQL、HTTP／Guard、页面、完整Runner及自动／TMS动作未验。本组保留PM的ETA、optimization/ports.ts／service.ts及所有其他WIP，不以此宣布MM17／MM22完成。

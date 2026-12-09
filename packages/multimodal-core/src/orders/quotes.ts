@@ -1,11 +1,13 @@
 /** 报价版本只在企业原授权内制作，客户接受在同一份额锁内成交；计费与权益不另起事务。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
-import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, OrderSchema, QuoteSchema, ReceiveInquiry, ReviewQuote, SaveQuote, SubmitQuote, type Order, type OrdersReceipt } from "./contracts";
+import { AcceptQuote, DemandSchema, DemandShareSchema, InquiryTargetSchema, OrderSchema, QuoteSchema, ReceiveInquiry, ReviewQuote, SaveQuote, SubmitQuote, type Order, type Quote, type DemandShare, type OrdersReceipt } from "./contracts";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, orderDenied, ordersOperationFingerprint, OrdersWorkflow } from "./context";
 import { assertQuoteAcceptable, assertQuotePricingForReview, payloadForShare, validateQuoteForReview } from "./rules";
 import { OrdersProjects } from "./projects";
+import { customerQuote } from "./projections";
 import { retireQuoteIn, retireShareQuotesIn } from "./quote-retirement";
 import { assertQuoteTrunkFormationIn } from "./trunk-formation";
 import { validateContractMeasurementTolerances } from "./measurement-tolerances";
@@ -162,27 +164,91 @@ export class OrdersQuotes {
     const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = result.receipt;
     return { status: "recorded", receipt };
   }
+  private async inspectAcceptanceProjectIn(context: OrdersContext, quote: Quote, share: DemandShare, order: Order) {
+    if (order.kind !== "transport") return undefined;
+    const snapshot = await this.projects.scopeIn(context, share);
+    if (!snapshot || !quote.projectScope) orderConflict("首次接受运输报价前须明确项目模式、服务范围及本版本报价");
+    const project = await context.store.orders.project(snapshot!.projectId);
+    if (!project || project.tenantId !== context.access.tenantId || project.requesterUserId !== quote.customerUserId
+      || JSON.stringify(snapshot) !== JSON.stringify(quote.projectScope) || order.projectScope && JSON.stringify(order.projectScope) !== JSON.stringify(snapshot))
+      orderConflict("报价、受理订单与当前本人项目范围不符");
+    return { project: project!, snapshot: snapshot! };
+  }
+  private async acceptanceSourceIn(context: OrdersContext, id: string, parsed: ReturnType<typeof AcceptQuote.parse>, locked = true) {
+    const workflow = this.workflow;
+    const original = await workflow.get(context, "quote", id); workflow.customer(context, original.customerUserId);
+    if (locked && original.projectScope) await context.store.orders.lockProject(original.projectScope.projectId);
+    if (locked) await context.store.orders.lockShare(original.shareId);
+    const previous = await workflow.get(context, "quote", id); workflow.customer(context, previous.customerUserId);
+    if (previous.shareId !== original.shareId || previous.projectScope?.projectId !== original.projectScope?.projectId)
+      orderConflict("报价原需求份额已变化，请重新读取");
+    await workflow.customerParty(context, previous.enterpriseId, previous.customerId, context.access.userId, true, true);
+    const share = await workflow.get(context, "share", previous.shareId), demand = await workflow.get(context, "demand", previous.demandId);
+    expectedOrderRevision(previous, parsed.expectedRevision); expectedOrderRevision(share, parsed.expectedShareRevision);
+    assertQuoteAcceptable(previous, share, workflow.clock());
+    const inquiry = await workflow.get(context, "inquiry", previous.inquiryId);
+    validateQuoteForReview(previous, demand, share, inquiry, workflow.clock());
+    await assertQuoteTrunkFormationIn(context, previous, workflow.clock()); await workflow.currentQuoteParties(context, previous);
+    const published = await context.store.orders.publishedQuote(inquiry.id);
+    if (published?.id !== id || published.revision !== previous.revision || await context.store.orders.acceptedOrder(share.id)) orderConflict("该报价已替代或需求份额已成交");
+    const received = await context.store.orders.orderForShare(previous.enterpriseId, share.id);
+    if (!received || received.state !== "received" || received.customerId !== previous.customerId || received.customerUserId !== context.access.userId) orderConflict("缺少本客户原受理订单");
+    const projectAcceptance = locked ? await this.projects.lockForAcceptanceIn(context, previous, share, received!) : await this.inspectAcceptanceProjectIn(context, previous, share, received!);
+    return { previous, share, demand, inquiry, received: received!, projectAcceptance };
+  }
+  /** 原本人接受的只读准备；共享同一正式报价校验，不取项目/份额写锁或消费优惠。 */
+  async prepareAcceptanceIn(context: OrdersContext, id: string, input: unknown) {
+    const command = AcceptQuote.parse(input), source = await this.acceptanceSourceIn(context, id, command, false), { previous, share, demand, received, projectAcceptance } = source;
+    this.workflow.customer(context, previous.customerUserId);
+    return { quote: customerQuote(previous, demand, share), customerUserId: previous.customerUserId,
+      orderBasis: { id: received.id, revision: received.revision, state: received.state }, shareBasis: { id: share.id, revision: share.revision },
+      demandBasis: { id: demand.id, revision: demand.revision }, projectBasis: projectAcceptance ? { id: projectAcceptance.project.id,
+        revision: projectAcceptance.project.revision, mode: projectAcceptance.project.mode, configurationRevision: projectAcceptance.project.configurationRevision } : null,
+      sourceHash: requestFingerprint({ quote: previous, share, demand, inquiry: source.inquiry, received, project: projectAcceptance?.project ?? null }) };
+  }
+  prepareAcceptance(principal: CorePrincipal, id: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" }, (store, access) =>
+      this.prepareAcceptanceIn(this.workflow.context(principal, { store, access }), id, input));
+  }
+  observeAcceptance(principal: CorePrincipal, id: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "original_receipt", write: false }, (store, access) =>
+      this.observeAcceptanceIn(this.workflow.context(principal, { store, access }), id, input));
+  }
+  async observeAcceptanceIn(context: OrdersContext, id: string, input: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: OrdersReceipt }> {
+    const command = AcceptQuote.parse(input), workflow = this.workflow; workflow.require(context, "orders:self");
+    const result = await context.store.orders.operation(command.operationId);
+    if (result.status === "absent") return { status: "unknown" };
+    const fingerprint = ordersOperationFingerprint(context.principal, "orders:self", "accept_quote", id, command);
+    if (result.status !== "recorded" || result.receipt.actorId !== context.access.userId || result.receipt.fingerprint !== fingerprint)
+      throw new MultimodalError("operation_conflict", "原报价接受号已用于其他本人、动作或命令");
+    const receipt = result.receipt, quoteRef = receipt.records.find(value => value.kind === "quote"), orderRef = receipt.records.find(value => value.kind === "order"),
+      shareRef = receipt.records.find(value => value.kind === "share"), demandRef = receipt.records.find(value => value.kind === "demand");
+    if (receipt.action !== "accept_quote" || receipt.requesterUserId !== context.access.userId || !receipt.enterpriseId || receipt.records.length !== 4
+      || !quoteRef || !orderRef || !shareRef || !demandRef || quoteRef.id !== id || quoteRef.state !== "accepted" || orderRef.state !== "customer_confirmed"
+      || shareRef.state !== "accepted" || shareRef.revision !== command.expectedShareRevision + 1)
+      throw new MultimodalError("operation_conflict", "原接受收据缺少准确成交、报价、份额或需求引用");
+    const quote = await context.store.orders.version("quote", quoteRef.id, quoteRef.revision), order = await context.store.orders.version("order", orderRef.id, orderRef.revision),
+      share = await context.store.orders.version("share", shareRef.id, shareRef.revision), demand = await context.store.orders.version("demand", demandRef.id, demandRef.revision);
+    if (!quote || !order || !share || !demand || quote.customerUserId !== context.access.userId || order.customerUserId !== context.access.userId
+      || demand.requesterUserId !== context.access.userId || quote.enterpriseId !== receipt.enterpriseId || order.enterpriseId !== receipt.enterpriseId
+      || quote.state !== "accepted" || order.state !== "customer_confirmed" || share.state !== "accepted" || quote.acceptedBy !== receipt.actorId
+      || order.acceptedBy !== receipt.actorId || share.confirmedBy !== receipt.actorId || quote.acceptanceEvidence !== command.evidence || order.acceptanceEvidence !== command.evidence
+      || quote.shareId !== share.id || order.shareId !== share.id || quote.demandId !== demand.id || order.demandId !== demand.id || share.demandId !== demand.id
+      || share.acceptedQuoteId !== quote.id || share.orderId !== order.id || order.quoteId !== quote.id || order.quoteVersion !== quote.version
+      || !order.acceptedQuote || requestFingerprint(order.acceptedQuote) !== requestFingerprint(quote)
+      || quote.revision !== command.expectedRevision + (quote.benefitReservation ? 2 : 1) || !quote.acceptedAt || order.acceptedAt !== quote.acceptedAt
+      || requestFingerprint(order.benefitReservation) !== requestFingerprint(quote.benefitReservation))
+      throw new MultimodalError("operation_conflict", "原成交历史与本次报价、本人、优惠或份额接受不一致");
+    if (quote.projectScope && (receipt.projects?.length !== 1 || receipt.projects[0].id !== quote.projectScope.projectId
+      || order.projectScope?.projectId !== quote.projectScope.projectId) || !quote.projectScope && receipt.projects?.length)
+      throw new MultimodalError("operation_conflict", "原成交缺少相符的项目模式及合同范围引用");
+    await workflow.assertReceipt(context, receipt, "orders:self");
+    const { actorId: _actor, fingerprint: _fingerprint, ...publicReceipt } = receipt; return { status: "recorded", receipt: publicReceipt };
+  }
   accept(principal: CorePrincipal, id: string, input: unknown) {
     const parsed = AcceptQuote.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:self", "accept_quote", id, parsed, true, async context => {
-      const original = await workflow.get(context, "quote", id); workflow.customer(context, original.customerUserId);
-      if (original.projectScope) await context.store.orders.lockProject(original.projectScope.projectId);
-      await context.store.orders.lockShare(original.shareId);
-      const previous = await workflow.get(context, "quote", id); workflow.customer(context, previous.customerUserId);
-      if (previous.shareId !== original.shareId || previous.projectScope?.projectId !== original.projectScope?.projectId)
-        orderConflict("报价原需求份额已变化，请重新读取");
-      await workflow.customerParty(context, previous.enterpriseId, previous.customerId, context.access.userId, true, true);
-      const share = await workflow.get(context, "share", previous.shareId), demand = await workflow.get(context, "demand", previous.demandId);
-      expectedOrderRevision(previous, parsed.expectedRevision); expectedOrderRevision(share, parsed.expectedShareRevision);
-      assertQuoteAcceptable(previous, share, workflow.clock());
-      const inquiry = await workflow.get(context, "inquiry", previous.inquiryId);
-      validateQuoteForReview(previous, demand, share, inquiry, workflow.clock());
-      await assertQuoteTrunkFormationIn(context, previous, workflow.clock()); await workflow.currentQuoteParties(context, previous);
-      const published = await context.store.orders.publishedQuote(inquiry.id);
-      if (published?.id !== id || published.revision !== previous.revision || await context.store.orders.acceptedOrder(share.id)) orderConflict("该报价已替代或需求份额已成交");
-      const received = await context.store.orders.orderForShare(previous.enterpriseId, share.id);
-      if (!received || received.state !== "received" || received.customerId !== previous.customerId || received.customerUserId !== context.access.userId) orderConflict("缺少本客户原受理订单");
-      const projectAcceptance = await this.projects.lockForAcceptanceIn(context, previous, share, received!);
+      const { previous, share, demand, received, projectAcceptance } = await this.acceptanceSourceIn(context, id, parsed);
       let quote = QuoteSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: "accepted", acceptedBy: context.access.userId,
         acceptedAt: workflow.clock().toISOString(), acceptanceEvidence: parsed.evidence });
       await context.store.orders.save({ kind: "quote", value: quote }, previous.revision);
