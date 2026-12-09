@@ -10,13 +10,13 @@ import { CustomerTransportProgress } from "./contracts";
 import { CustomerProjectExplainInput } from "../../ai/transport/contracts";
 import type { explainCustomerProject } from "../../ai/transport/customer-project";
 import { CustomerTransportTaskTracking, matchesCustomerTransportTracking, TransportTaskInput, transportProgressLimitation, transportTrackingLimitation,
-  CustomerOrderTransportTaskInput, CustomerProjectTransportTaskArtifact, projectTransportLimitation,
+  CustomerOrderTransportTaskInput, CustomerProjectTransportTaskInput, CustomerProjectTransportTaskArtifact, projectTransportLimitation,
   type CustomerTransportTrackingFocus } from "./task-contracts";
 import { CustomerProjectTransportProgress, CUSTOMER_PROJECT_CONTRACT_LIMIT, CUSTOMER_PROJECT_TRACKING_ROUTE } from "./project-progress-contracts";
 
 export const CUSTOMER_TRANSPORT_TRACK_TOOL = Object.freeze({ code: "multimodal.transport.track", version: "1", audience: "client", risk: "R0", operation: "readonly" } as const);
 export const CUSTOMER_PROJECT_EXPLAIN_TOOL = Object.freeze({ code: "multimodal.order.explain", version: "1", audience: "client", risk: "R0", operation: "readonly" } as const);
-export const CustomerTransportTrackInput = TransportTaskInput;
+export const CustomerTransportTrackInput = z.discriminatedUnion("kind", [CustomerOrderTransportTaskInput, CustomerProjectTransportTaskInput]);
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const publication = z.object({ bindingHash: hash, policyRevision: z.number().int().positive(),
   expiresAt: z.string().datetime(), maxSourceRows: z.number().int().min(1).max(50) }).strict();
@@ -80,7 +80,10 @@ function projectExplanation(value: z.infer<typeof CustomerProjectExplainInput>, 
   if (value.section === "summary" ? page !== undefined : !page || page.offset !== value.offset || page.limit !== limit
     || page.rows.length !== Math.min(limit, Math.max(0, page.total - value.offset))
     || page.hasMore !== (value.offset + limit < page.total)) return denied();
-  return { ...raw, manualEntry: { audience: "client" as const, coreId: "multimodal" as const,
+  const kind = value.section === "prices" ? "contract_price" : value.section === "plans" ? "contract_plan"
+    : "quantityBasis" in raw && raw.quantityBasis === "original_project_physical_ledger" ? "physical_cargo" : "configured_cargo";
+  return { ...raw, ...(page ? { page: { ...page, rows: page.rows.map(row => ({ ...row, kind })) } } : {}),
+    section: value.section, manualEntry: { audience: "client" as const, coreId: "multimodal" as const,
     destination: { routeId: "transport-project", params: { id: value.shareId } } } };
 }
 

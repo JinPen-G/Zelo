@@ -10,14 +10,15 @@ import { AiTaskRepositoryError } from "@rental-os/ai-native-server/task-errors";
 import { aiTaskAccessFromContext } from "@rental-os/ai-native-server/task-observation";
 import { aiTaskRunnerLimitsSchema } from "@rental-os/ai-native-server/task-runner-resources";
 import { beginTenantConfigurationTransaction, createTenantConfigurationTransactions, mayManageTenantConfiguration } from "@rental-os/ai-native-server/tenant-configuration-transactions";
-import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool } from "@rental-os/multimodal-core/agent-transport-progress";
+import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool, CUSTOMER_PROJECT_EXPLAIN_TOOL as projectTool } from "@rental-os/multimodal-core/agent-transport-progress";
 import { TransportTaskOutcomeUnknown } from "./client-ai-transport";
 
 type Tx = Prisma.TransactionClient;
 const permission = "system:params:manage", action = "multimodal.transport-task-publication.changed";
 const revision = z.number().int().min(1).max(4294967294), id = z.string().uuid(), hash = z.string().length(64).regex(/^[a-f0-9]{64}$/);
-const policy = z.object({ revision, enabled: z.boolean(), expiresAt: z.string().datetime(), limits: aiTaskRunnerLimitsSchema }).strict();
+const policy = z.object({ revision, enabled: z.boolean(), expiresAt: z.string().datetime(), limits: aiTaskRunnerLimitsSchema, projectExplanation: z.boolean().optional() }).strict();
 const tools = [{ code: tool.code, version: tool.version }] as const;
+const projectTools = [...tools, { code: projectTool.code, version: projectTool.version }] as const;
 const target = { sceneCode: scene.code, sceneVersion: scene.version, toolCode: tool.code, toolVersion: tool.version };
 export const TransportPublicationSave = policy.omit({ revision: true }).extend({ operationId: id, expectedRevision: revision.nullable() }).strict();
 export const TransportPublicationOperation = z.object({ operationId: id }).strict();
@@ -62,8 +63,11 @@ export function createTransportPublication(input: { database: Pick<PrismaClient,
   async function readPolicy(tx: Tx, scopeId: string) {
     const key = policyKey(scopeId), row = await tx.aiTaskPlanPolicy.findUnique({ where: { scopeId_sceneCode_sceneVersion: key } });
     if (!row) return null;
-    if (Object.entries(key).some(([k, v]) => Reflect.get(row, k) !== v) || requestFingerprint(row.allowedTools) !== requestFingerprint(tools)) throw unavailable();
-    return policy.parse({ revision: row.revision, enabled: row.enabled, expiresAt: row.expiresAt.toISOString(), limits: row.limits });
+    const projectExplanation = requestFingerprint(row.allowedTools) === requestFingerprint(projectTools);
+    if (Object.entries(key).some(([k, v]) => Reflect.get(row, k) !== v)
+      || !projectExplanation && requestFingerprint(row.allowedTools) !== requestFingerprint(tools)) throw unavailable();
+    return policy.parse({ revision: row.revision, enabled: row.enabled, expiresAt: row.expiresAt.toISOString(), limits: row.limits,
+      ...(projectExplanation ? { projectExplanation: true } : {}) });
   }
   async function original(tx: Tx, who: Subject, operationId: string) {
     const key = requestFingerprint([action, who.tenantId, who.actorId, operationId]);
@@ -124,8 +128,11 @@ export function createTransportPublication(input: { database: Pick<PrismaClient,
           const key = policyKey(scopeId), old = await readPolicy(tx, scopeId), now = clock().getTime();
           if ((old?.revision ?? null) !== command.expectedRevision || deadline.getTime() > now + retentionMs
             || command.enabled && deadline.getTime() <= now || !command.enabled && !old) throw conflict();
-          const next = policy.parse({ revision: (old?.revision ?? 0) + 1, enabled: command.enabled, expiresAt: deadline.toISOString(), limits: command.limits });
-          const data = { ...next, expiresAt: deadline, allowedTools: [...tools] };
+          if (old?.projectExplanation && command.projectExplanation === undefined) throw conflict();
+          const next = policy.parse({ revision: (old?.revision ?? 0) + 1, enabled: command.enabled, expiresAt: deadline.toISOString(), limits: command.limits,
+            ...(command.projectExplanation === undefined ? {} : { projectExplanation: command.projectExplanation }) });
+          const { projectExplanation: _project, ...stored } = next;
+          const data = { ...stored, expiresAt: deadline, allowedTools: command.projectExplanation ? [...projectTools] : [...tools] };
           wrote = true;
           if (old) {
             if ((await tx.aiTaskPlanPolicy.updateMany({ where: { ...key, revision: old.revision }, data })).count !== 1) throw conflict();

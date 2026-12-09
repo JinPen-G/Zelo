@@ -4,6 +4,7 @@ import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isPr
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CustomerTransportQuery } from "./orders/customer-transport/contracts";
+import { createCustomerProjectExplanationSource } from "./orders/customer-transport/project-explain-source";
 import type { CustomerTransportTrackingFocus } from "./orders/customer-transport/task-contracts";
 import { assertCustomerTrackingFocusIn, readCustomerTaskTrackingIn } from "./orders/customer-transport/task-tracking";
 import { connectMultimodalFileHost, type MultimodalFileHost } from "./attachment-platform";
@@ -624,7 +625,15 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const authorizeCustomerProjectTransportIn = (tx: Tx, subject: CustomerSubject, projectId: string,
     purpose: CustomerTransportPurpose = "business", contracts: readonly { orderId: string; pointIds: readonly string[] }[] = []) =>
     inCustomerTransport(tx, subject, purpose, context => service.customerProjectTransport.authorizeIn(context, projectId, contracts));
+  const projectExplanation = createCustomerProjectExplanationSource(service.orders, service.customerOrderTransport);
+  const customerProjectExplanationIn = (tx: Tx, subject: CustomerSubject, value: unknown, maxSourceRows: number,
+    control: { signal: AbortSignal; revalidate(): Promise<void> }) =>
+    inCustomerTransport(tx, subject, "business", context => projectExplanation.readIn(context, value, maxSourceRows, control));
+  const authorizeCustomerProjectExplanationIn = (tx: Tx, subject: CustomerSubject, shareId: string,
+    purpose: CustomerTransportPurpose = "business", artifact?: Parameters<typeof projectExplanation.authorizeIn>[2]) =>
+    inCustomerTransport(tx, subject, purpose, context => projectExplanation.authorizeIn(context, shareId, artifact));
   return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+    customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,
     communications: communicationPlatform, carrierServiceIdentities,
     carrierWebhookConnector: carrierWebhooks.connector, carrierWebhookConnectionScopes: carrierConnectionScopes.connectionScopes,

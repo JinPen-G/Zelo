@@ -12,7 +12,7 @@ import { createPublicClientTaskAuthority, type PublicAccountTaskAuthority } from
 import { createPublicAiTaskPersistence, type AiTaskRepositoryOperation } from "@rental-os/ai-native-server/task-persistence";
 import { createAiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
 import { aiStepActionId } from "@rental-os/ai-native-server/task-steps";
-import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool,
+import { CUSTOMER_TRANSPORT_TASK_SCENE as scene, CUSTOMER_TRANSPORT_TRACK_TOOL as tool, CUSTOMER_PROJECT_EXPLAIN_TOOL as projectTool,
   createCustomerTransportTaskRunner, prepareCustomerTransportOriginalRequest,
   readCustomerTransportTaskArtifact, readCustomerTransportTaskPublication } from "@rental-os/multimodal-core/agent-transport-progress";
 import { TransportTaskCreation, TransportTaskPrepare, TransportTaskPreparationReceipt, TransportTaskReference,
@@ -44,12 +44,13 @@ type ActionReader = Parameters<AuthorityInput["assertTaskAction"]>[0];
 type CreationInput = z.infer<typeof TransportTaskCreation>;
 type PreparationInput = z.infer<typeof TransportTaskPrepare>;
 type Purpose = "business" | "original_receipt";
-const creationKey = (inputRef: string) => `transport-t05:${inputRef}`;
+const taskTool = (value: z.infer<typeof TransportTaskInput>) => value.kind === "customer_project" ? projectTool : tool;
+const creationKey = (inputRef: string, value: z.infer<typeof TransportTaskInput>) => `${value.kind === "customer_project" ? "transport-t04" : "transport-t05"}:${inputRef}`;
 
 export function createCustomerTransportTaskRequests(input: {
   database: SelectedTransportTaskDatabase;
   clientAiData: NonNullable<Assembly["clientAiData"]>;
-  core: Pick<Assembly["multimodal"], "clientPrincipals" | "authorizeCustomerTransportIn" | "customerTransportIn" | "customerProjectTransportIn" | "authorizeCustomerProjectTransportIn">;
+  core: Pick<Assembly["multimodal"], "clientPrincipals" | "authorizeCustomerTransportIn" | "customerTransportIn" | "customerProjectTransportIn" | "authorizeCustomerProjectTransportIn" | "customerProjectExplanationIn" | "authorizeCustomerProjectExplanationIn">;
   auth: PlatformClientAuthService;
   secrets: Pick<SecretBox, "encrypt" | "decrypt">;
   subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">;
@@ -84,10 +85,11 @@ export function createCustomerTransportTaskRequests(input: {
         || matching.length !== 1 || !matching[0].available || matching[0].categories.length) throw denied();
     }
     const expectedRevision = (value: z.infer<typeof TransportTaskInput>) => value.kind === "customer_order"
-      ? value.query.expectedOrderRevision : value.query.expectedProjectRevision;
+      ? value.query.expectedOrderRevision : value.kind === "customer_project" ? value.expectedProjectRevision : value.query.expectedProjectRevision;
     const authorizeInput = (tx: Tx, who: Owner, value: z.infer<typeof TransportTaskInput>, purpose: Purpose) => value.kind === "customer_order"
       ? input.core.authorizeCustomerTransportIn(tx, who.subject, value.orderId, purpose, value.tracking)
-      : input.core.authorizeCustomerProjectTransportIn(tx, who.subject, value.projectId, purpose);
+      : value.kind === "customer_project" ? input.core.authorizeCustomerProjectExplanationIn(tx, who.subject, value.shareId, purpose)
+        : input.core.authorizeCustomerProjectTransportIn(tx, who.subject, value.projectId, purpose);
     async function source(tx: Tx, who: Owner, locator: { id: string } | { requestKey: string }, purpose: Purpose = "original_receipt") {
       const row = await tx.aiTaskOriginalRequest.findFirst({ where: { ...who.fields, ...locator } });
       if (!row) return null;
@@ -111,7 +113,7 @@ export function createCustomerTransportTaskRequests(input: {
       if (row.expiresAt <= clock() || row.creationClosedAt || row.creationCloseKey
         || order.revision !== expectedRevision(frozen.payload)) throw changed();
       await entitlement(tx, who);
-      const policy = await readCustomerTransportTaskPublication(tx, row.scopeId, clock());
+      const policy = await readCustomerTransportTaskPublication(tx, row.scopeId, clock(), taskTool(frozen.payload));
       if (policy.policyRevision !== row.policyRevision || policy.policyHash !== row.policyHash) throw changed();
     }
     async function task(tx: Tx, context: AiExecutionContext, taskId: string, purpose: Purpose = "original_receipt") {
@@ -122,9 +124,10 @@ export function createCustomerTransportTaskRequests(input: {
         inputRef: true, inputRevision: true, inputHash: true, creationKey: true, status: true, revision: true, archivedAt: true, cancelRequestedAt: true } });
       if (!row || row.id !== taskId || row.scopeKind !== access.scope.kind || row.archivedAt !== null
         || Object.entries(who.fields).some(([key, expected]) => row[key as keyof typeof row] !== expected)
-        || !row.inputRef || row.creationKey !== creationKey(row.inputRef)) throw denied();
+        || !row.inputRef) throw denied();
       const original = await requiredSource(tx, who, row.inputRef, purpose);
-      if (row.inputRevision !== original.row.revision || row.inputHash !== original.row.contentHash) throw denied();
+      if (row.inputRevision !== original.row.revision || row.inputHash !== original.row.contentHash
+        || row.creationKey !== creationKey(row.inputRef, original.frozen.payload)) throw denied();
       return { who, original, row, scope: access.scope };
     }
 
@@ -172,11 +175,12 @@ export function createCustomerTransportTaskRequests(input: {
       creation: {
         async resolve(sceneCode, inputRef, tx) { return { ...await originalGrant(sceneCode, inputRef, tx, true), creationAllowed: true }; },
         async assertCreationOpen(tx, command, grant) {
-          if (command.sceneCode !== scene.code || command.creationKey !== creationKey(command.inputRef)) throw denied();
+          if (command.sceneCode !== scene.code) throw denied();
           const rows = await tx.$queryRaw<{ id: string }[]>(sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${grant.scopeId} AND id = ${command.inputRef} FOR UPDATE`);
           if (rows.length !== 1 || rows[0].id !== command.inputRef) throw denied();
           const who = await owner(tx, grant.context), original = await requiredSource(tx, who, command.inputRef, "business");
-          if (who.fields.scopeId !== grant.scopeId || original.row.contentHash !== grant.inputHash || original.row.revision !== grant.inputRevision) throw denied();
+          if (who.fields.scopeId !== grant.scopeId || original.row.contentHash !== grant.inputHash || original.row.revision !== grant.inputRevision
+            || command.creationKey !== creationKey(command.inputRef, original.frozen.payload)) throw denied();
           await live(tx, who, original);
         },
         async registerActions(tx, created) {
@@ -194,6 +198,10 @@ export function createCustomerTransportTaskRequests(input: {
       original: original ? original.frozen.payload.kind === "customer_order" ? { inputRef: original.row.id, orderId: original.frozen.payload.orderId,
         orderRevision: original.frozen.payload.query.expectedOrderRevision, expiresAt: original.row.expiresAt.toISOString(),
         ...(original.frozen.payload.tracking ? { tracking: original.frozen.payload.tracking } : {}) }
+        : original.frozen.payload.kind === "customer_project" ? { kind: "customer_project" as const, inputRef: original.row.id,
+          shareId: original.frozen.payload.shareId, projectRevision: original.frozen.payload.expectedProjectRevision,
+          section: original.frozen.payload.section, offset: original.frozen.payload.offset, limit: original.frozen.payload.limit,
+          expiresAt: original.row.expiresAt.toISOString() }
         : { kind: "customer_project_tracking" as const, inputRef: original.row.id, projectId: original.frozen.payload.projectId,
           projectRevision: original.frozen.payload.query.expectedProjectRevision, offset: original.frozen.payload.query.offset,
           expiresAt: original.row.expiresAt.toISOString() } : null,
@@ -216,7 +224,7 @@ export function createCustomerTransportTaskRequests(input: {
           const order = await authorizeInput(tx, who, payload, "business");
           if (!order || order.revision !== expectedRevision(payload)) throw changed();
           await entitlement(tx, who);
-          const now = clock(), policy = await readCustomerTransportTaskPublication(tx, who.fields.scopeId, now);
+          const now = clock(), policy = await readCustomerTransportTaskPublication(tx, who.fields.scopeId, now, taskTool(payload));
           const basis = { ...who.fields, requestKey: operationId, policyRevision: policy.policyRevision, policyHash: policy.policyHash,
             authorizationBindingHash: who.binding };
           const frozen = prepareCustomerTransportOriginalRequest(basis, payload), inputRef = randomUUID();
@@ -237,7 +245,11 @@ export function createCustomerTransportTaskRequests(input: {
     }
 
     async function creation(command: CreationInput, start: boolean) {
-      const locator = { inputRef: command.inputRef, sceneCode: scene.code, creationKey: creationKey(command.inputRef) };
+      const locator = await inTx(undefined, async tx => {
+        const who = await owner(tx, await authority.principalOn(tx)), original = await requiredSource(tx, who, command.inputRef);
+        await authority.principalOn(tx);
+        return { inputRef: command.inputRef, sceneCode: scene.code, creationKey: creationKey(command.inputRef, original.frozen.payload) };
+      });
       const project = async (observation: Awaited<ReturnType<typeof tasks.readCreation>>) => {
         const saved = observation.task;
         if (saved) await authority.actions.resolve(saved.taskId, "read_metadata");
@@ -274,17 +286,17 @@ export function createCustomerTransportTaskRequests(input: {
         id: true, scopeId: true, taskId: true, runId: true, actionId: true, inputRef: true, requestFingerprint: true,
         toolCode: true, toolVersion: true, revision: true, status: true, resultRef: true } });
       if (steps.length > 1) throw unavailable();
-      const step = steps[0] ?? null, registrationRef = creationKey(original.row.id);
+      const step = steps[0] ?? null, registrationRef = creationKey(original.row.id, original.frozen.payload), selectedTool = taskTool(original.frozen.payload);
       if (step) {
         const actionInputId = id.safeParse(step.inputRef);
         if (!id.safeParse(step.id).success || step.scopeId !== key.scopeId || step.taskId !== taskId || step.runId !== run.id
           || step.actionId !== aiStepActionId(scope, taskId, registrationRef) || !actionInputId.success
-          || step.requestFingerprint !== original.frozen.fingerprint || step.toolCode !== tool.code || step.toolVersion !== tool.version) throw denied();
+          || step.requestFingerprint !== original.frozen.fingerprint || step.toolCode !== selectedTool.code || step.toolVersion !== selectedTool.version) throw denied();
         const action = await tx.aiTaskActionInput.findFirst({ where: { ...runKey, id: actionInputId.data, registrationRef },
           select: { id: true, scopeId: true, taskId: true, runId: true, registrationRef: true, fingerprint: true, toolCode: true, toolVersion: true } });
         if (!action || action.id !== actionInputId.data || action.scopeId !== key.scopeId || action.taskId !== taskId || action.runId !== run.id
           || action.registrationRef !== registrationRef || action.fingerprint !== step.requestFingerprint
-          || action.toolCode !== tool.code || action.toolVersion !== tool.version) throw denied();
+          || action.toolCode !== selectedTool.code || action.toolVersion !== selectedTool.version) throw denied();
       }
       await authority.principalOn(tx);
       return { checked, run, step };
@@ -303,6 +315,8 @@ export function createCustomerTransportTaskRequests(input: {
       const artifact = readCustomerTransportTaskArtifact(raw, original.frozen.payload);
       if (artifact.kind === "customer_project_tracking") await input.core.authorizeCustomerProjectTransportIn(tx, who.subject,
         artifact.projectId, purpose, artifact.rows.map(row => ({ orderId: row.progress.orderId, pointIds: row.tracking.points.map(point => point.id) })));
+      if (artifact.kind === "customer_project") await input.core.authorizeCustomerProjectExplanationIn(tx, who.subject,
+        artifact.shareId, purpose, artifact);
       await authority.principalOn(tx);
       return artifact;
     }
@@ -315,9 +329,9 @@ export function createCustomerTransportTaskRequests(input: {
       if (requestFingerprint(before) !== requestFingerprint(after) || result.taskRevision !== after.taskRevision
         || result.runRevision !== after.runRevision || result.taskStatus !== after.taskStatus || result.runStatus !== after.runStatus
         || result.hasMore || result.items.length !== (step ? 1 : 0)) throw changed();
-      const item = result.items[0];
-      if (item && (!step || item.stepId !== step.id || item.revision !== step.revision || item.toolCode !== tool.code
-        || item.toolVersion !== tool.version || item.stepStatus !== step.status.toLowerCase())) throw unavailable();
+      const item = result.items[0], selectedTool = taskTool(after.source);
+      if (item && (!step || item.stepId !== step.id || item.revision !== step.revision || item.toolCode !== selectedTool.code
+        || item.toolVersion !== selectedTool.version || item.stepStatus !== step.status.toLowerCase())) throw unavailable();
       const saved = item?.observation === "terminal_result" ? item.result : null;
       if (saved && (!step || !saved.completeMeasurement || saved.stepId !== step.id || saved.resultId !== step.resultRef
         || saved.actionId !== step.actionId || saved.status === "unknown")) throw unavailable();
@@ -347,6 +361,10 @@ export function createCustomerTransportTaskRequests(input: {
       if (!command) return result(taskId);
       const runner = createCustomerTransportTaskRunner({ database: db, transactions, authority, clock,
         customerTransportIn: input.core.customerTransportIn, customerProjectTransportIn: input.core.customerProjectTransportIn,
+        project: { readIn: input.core.customerProjectExplanationIn,
+          async assertReleaseIn(tx, context, location, raw) {
+            await release(tx, context, location.taskId, raw, location.fingerprint, "business");
+          } },
         async assertReleaseIn(tx, context, location, raw) {
           await release(tx, context, location.taskId, raw, location.fingerprint, "business");
         } });

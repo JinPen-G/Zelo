@@ -7,7 +7,7 @@ import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orde
 const coreId = "multimodal";
 const phases = ["prepare", "create", "execute"] as const;
 type Phase = typeof phases[number];
-type Order = { id: string; revision: number; offset?: number };
+type Order = { id: string; revision: number; offset?: number; section?: "summary" | "cargo" | "prices" | "plans" };
 type Client = ReturnType<typeof createCustomerTransportTaskClient>;
 type Original = NonNullable<Awaited<ReturnType<Client["readPreparation"]>>["original"]>;
 type Observation = Awaited<ReturnType<Client["result"]>>;
@@ -19,10 +19,11 @@ type State = { kind: "empty" | "checking" | "changed" }
 export type CustomerTransportTaskState = State;
 
 export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store: ClientOperationStore,
-  kind: "customer_order" | "customer_project_tracking" = "customer_order") {
+  kind: "customer_order" | "customer_project_tracking" | "customer_project" = "customer_order") {
   const client = createCustomerTransportTaskClient(http, kind), pending = new Set<string>();
-  const routeId = kind === "customer_order" ? "multimodal.transport-order" : "multimodal.transport-project-tracking";
-  const target = (order: Order) => kind === "customer_order" ? order.id : `${order.id}:${order.offset ?? 0}`;
+  const routeId = kind === "customer_order" ? "multimodal.transport-order" : kind === "customer_project" ? "multimodal.transport-project" : "multimodal.transport-project-tracking";
+  const target = (order: Order) => kind === "customer_order" ? order.id : kind === "customer_project"
+    ? `${order.id}:${order.section ?? "summary"}:${order.offset ?? 0}` : `${order.id}:${order.offset ?? 0}`;
 
   async function retained(order: Order, owner: ClientScope, life: ClientLifetime) {
     life.assertCurrent();
@@ -49,12 +50,13 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
   const originalBasis = (task: { taskId: string; runId: string }, original: Original): Basis => ({
     taskId: task.taskId, runId: task.runId, ...("orderId" in original
       ? { orderId: original.orderId, orderRevision: original.orderRevision, tracking: original.tracking }
-      : { projectId: original.projectId, projectRevision: original.projectRevision, offset: original.offset })
+      : original.kind === "customer_project" ? { shareId: original.shareId, projectRevision: original.projectRevision, section: original.section, offset: original.offset, limit: original.limit }
+        : { projectId: original.projectId, projectRevision: original.projectRevision, offset: original.offset })
   });
   async function inspect(order: Order, refs: Awaited<ReturnType<typeof retained>>, life: ClientLifetime): Promise<State> {
     const request = refs.get("prepare");
     if (!request) return { kind: "empty" };
-    const { original } = await client.readPreparation(order.id, request.operationKey, life, order.offset);
+    const { original } = await client.readPreparation(order.id, request.operationKey, life, order.offset, order.section);
     if (!original) return { kind: "checking" };
     const attemptedCreate = refs.get("create"), attemptedExecute = refs.get("execute");
     if (attemptedCreate && attemptedCreate.operationKey !== original.inputRef) throw new ClientError("unavailable");

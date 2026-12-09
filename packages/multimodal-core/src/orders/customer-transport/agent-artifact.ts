@@ -1,15 +1,20 @@
 /** 本合同查运成果只释放普通货主进度允许的字段，并绑定执行时的原输入。 */
 import { z } from "zod";
 import { MultimodalError } from "../../contracts";
-import type { CustomerTransportTrackInput } from "./agent";
+import { TransportTaskInput } from "./task-contracts";
+import { matchesCustomerProjectExplanation } from "./project-explain-contracts";
 import { CustomerTransportTaskArtifact, matchesCustomerTransportTracking, transportProgressLimitation, transportTrackingLimitation } from "./task-contracts";
 export { CustomerTransportTaskArtifact } from "./task-contracts";
 
-export function readCustomerTransportTaskArtifact(raw: unknown, input: z.infer<typeof CustomerTransportTrackInput>) {
+export function readCustomerTransportTaskArtifact(raw: unknown, input: z.infer<typeof TransportTaskInput>) {
   const denied = () => new MultimodalError("denied", "查运成果与原合同、范围或字段用途不符");
   const parsed = CustomerTransportTaskArtifact.safeParse(raw);
   if (!parsed.success) throw denied();
   const result = parsed.data;
+  if (result.kind === "customer_project" && input.kind === "customer_project") {
+    if (!matchesCustomerProjectExplanation(result, input)) throw denied();
+    return result;
+  }
   if (result.kind === "customer_project_tracking" && input.kind === "customer_project_tracking") {
     const { projectId, projectRevision, offset, previousOffset, nextOffset, rows } = result, params = result.manualEntry.destination.params;
     if (projectId !== input.projectId || projectRevision !== input.query.expectedProjectRevision || offset !== input.query.offset

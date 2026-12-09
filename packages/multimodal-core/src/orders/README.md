@@ -157,3 +157,9 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 ## 原报价审核结果与T31
 
 [quotes.ts](quotes.ts)的observeReview/observeReviewIn按当前本企业办理人、原审核命令及准确历史报价读取原收据，缺结果保持unknown；读取权不恢复审核写权。[context.ts](context.ts)复用原字段顺序的ordersOperationFingerprint，由[正式T31参加者](../ai/transport/quote-issuance.ts)同Native消费，不新增HTTP、业务状态或操作账。
+
+### 本人项目说明任务
+
+货主项目页在已确认的项目来源上提供概况、原货物余额、各合同金额与计划四个查询入口。原同 Native 的 [项目来源](customer-transport/project-explain-source.ts)复用普通项目与订单读取，不进入第二次事务；逐合同保持本人成员权和客户字段投影。货物只读一次项目原账，配置量不冒充实收，不跨合同累加；金额来自原已接受报价，不合计跨币种。
+
+[T04 客户成果](customer-transport/project-explain-contracts.ts)按原请求类型、章节、分页及执行时修订闭合。选装宿主明确装配并发布 T04 才能创建任务；原 Task／Run／Step、计量和加密成果沿同一条任务链。历史回读按当前项目、原合同及运单关系复权，后续修订本身不重做原查询；失权即拒绝。官网将章节与页码分开保留原号，丢回复只核原记录，收到原终态后才可明确另查一次。

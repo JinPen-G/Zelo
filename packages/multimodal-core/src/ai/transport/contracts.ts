@@ -30,8 +30,8 @@ export const QuotePreviewInput = z.discriminatedUnion("kind", [
 const explanation = { ...page, section: z.enum(["summary", "cargo", "prices", "plans"]).default("summary") };
 export const OrderExplainInput = z.discriminatedUnion("kind", [optionalEnterprise.extend({ kind: z.literal("order"), id: Id, ...explanation }).strict(),
   selected.extend({ kind: z.literal("commission"), ...explanation }).strict(), selected.extend({ kind: z.literal("project"), ...explanation }).strict()]);
-export const CustomerProjectExplainInput = z.object({ kind: z.literal("customer_project"), shareId: Id,
-  expectedProjectRevision: TransportRevision, ...explanation }).strict();
+import { CustomerProjectExplainInput } from "../../orders/customer-transport/project-explain-contracts";
+export { CustomerProjectExplainInput } from "../../orders/customer-transport/project-explain-contracts";
 /** 实物读取显式绑定项目修订；旧 cargo 节仍是合同分配，不能据它认定首接或交付。 */
 export const ProjectPhysicalCargoInput = z.object({ section: z.enum(["balances", "positions", "reservations", "holds"]),
   expectedProjectRevision: TransportRevision }).strict();

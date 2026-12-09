@@ -106,9 +106,14 @@ export class MultimodalOrdersService {
   get(principal: CorePrincipal, kind: OrderRecordKind, id: string, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {
     const permission = mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read";
     return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
-      const context = this.workflow.context(principal, { store, access }), value = await this.workflow.get(context, kind, id), document = OrderDocumentSchema.parse({ kind, value });
-      await this.assertReadIn(context, document, mode, enterpriseId); return this.project(context, document, mode === "customer", true);
+      return this.getIn(this.workflow.context(principal, { store, access }), kind, id, mode, enterpriseId);
     });
+  }
+  /** 同 Native 消费原读取和字段投影，仍由本领域核当前对象权限。 */
+  async getIn(context: OrdersContext, kind: OrderRecordKind, id: string, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {
+    this.workflow.require(context, mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read");
+    const value = await this.workflow.get(context, kind, id), document = OrderDocumentSchema.parse({ kind, value });
+    await this.assertReadIn(context, document, mode, enterpriseId); return this.project(context, document, mode === "customer", true);
   }
   inquiry(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.workflow.execution.run({ principal, permission: "orders:read", purpose: "business" }, async (store, access) => {

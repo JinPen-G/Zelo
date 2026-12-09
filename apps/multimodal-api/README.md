@@ -28,7 +28,7 @@ npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公�
 
 在本树生成所选 Client 后，使用 `npm run build:client-ai -w @rental-os/multimodal-api` 编译选装宿主。选装宿主在 `/api/cores/multimodal/my/transport/tasks` 登记 `prepare`、`preparation-receipt`、`create`、`creation-receipt`、`execute` 和 `result` 六个 POST。创建使用本人原客户会话、当前合同、已发布的 `multimodal.shipper` v1 和原 `ai.native.use` 订阅权益；同一个原操作号只能保存同一份输入。创建回执证明 Task 和首个 Run 已登记。`execute` 只接受原 `taskId`，沿原 Runner 的首个运行租约执行业务只读查询；已经进入执行的原运行只观察，不发起第二次执行。遇到中断或不确定结果，使用原号回读 `result`，该方法核当前合同读权和执行时的原投影，不因后续合同修订重跑原查询。只释放已完成计量的原成果，并沿本人合同的公开运输字段。普通人工业务仍沿现有入口。
 
-租户管理员在选装宿主通过 `GET /api/platform/multimodal/transport-task-publication` 读取当前发布，`POST` 同一路径按原修订显式发布或撤回，`POST /operation` 子路径按原操作号查询回执。仅发布 `multimodal.shipper` v1 的 `multimodal.transport.track` v1，使用原租户设置权限、Task 计划政策及审计；无默认发布、无模型调用。已有其他工具的政策不会被覆盖。撤回拒绝新查运任务，已登记的原回执仍须按当前合同读权核对。
+租户管理员在选装宿主通过 `GET /api/platform/multimodal/transport-task-publication` 读取当前发布，`POST` 同一路径按原修订显式发布或撤回，`POST /operation` 子路径按原操作号查询回执。默认只发布 `multimodal.shipper` v1 的 `multimodal.transport.track` v1；管理员可在保存命令中明确传 `projectExplanation: true`，同一政策追加 `multimodal.order.explain` v1。旧政策和未传该选项的新政策不取得 T04 权限；已启用 T04 后的后续保存须明确保留或撤回该选项。使用原租户设置权限、Task 计划政策及审计，无默认发布、无模型调用。已有其他工具的政策不会被覆盖。撤回拒绝新查运任务，已登记的原回执仍须按当前合同读权核对。
 
 承运商入站查询在[原模块](src/app.module.ts)消费公共`PlatformServiceIdentitiesModule`、原经营权益、Guard及唯一数据库。静态路由为`POST /api/integrations/services/multimodal/carrier.query/v1`，提供本方合同、项目摘要及原办理结果三项明确能力。服务身份管理沿`/api/platform/service-identities`；须先准备连接草稿，再授权原连接、绑定服务身份并核验启用。当前账号/Core成员/企业关系、连接范围、原映射版本和字段交集在原Native重新核定，保留真实service主体与公共审计。未登记服务写入，不能把负责人当人工执行人。文档与运行路由同源，未提供服务配额或配置不会自动获得权益；宿主构造不创建凭据或连接。
 
@@ -36,3 +36,5 @@ npm run prepare:deployment:client-ai -w @rental-os/multimodal-api -- <绝对公�
 
 
 同一 T05 还接受 `customer_project_tracking`：项目 ID、准确项目修订及合同页偏移来自原项目页。执行读取同一 Native 内的普通项目参加者；成果按项目和最多五份当前可读合同返回。原结果回读另核其中每条原运踪事件的当前合同承载关系，后续修订本身不抹去历史快照。合同收据的原字段保持兼容，项目收据显式标记类型；两者沿原发布、原 Task/Run/Step、计量及加密成果，不增加数据库迁移或另一套执行入口。
+
+T04 的 `customer_project` 输入接受本人来源份额、项目修订、章节及有界分页，仍使用六条原任务接口。创建键和步骤引用为 `transport-t04:<原请求ID>`，不与 T05 的原号混用。执行沿同 Native 普通项目/合同读口，结果回读逐项目、合同及运单复权；项目升级后可读仍获权的历史快照。不会因响应不确定、撤回发布或重新打开页面自动重派任务。

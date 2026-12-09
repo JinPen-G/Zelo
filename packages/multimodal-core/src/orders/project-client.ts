@@ -38,7 +38,8 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
       }
       if (!value.modeLockedAt) items.push({ id: "configure", title: "重新选择线路并确认模式", destination: { routeId: ids.projectRoutes, params: { id } } });
     } else items.push({ id: "configure", title: "选择项目线路与交易模式", detail: "首次接受运输报价前，请明确全程主合同或逐段直接合同。", destination: { routeId: ids.projectRoutes, params: { id } } });
-    return { title: "运输项目", items, emptyText: "当前项目资料不可用。" };
+    return { title: "运输项目", items, emptyText: "当前项目资料不可用。",
+      ...(lookup.status === "configured" ? { actionBasis: JSON.stringify({ kind: "customer_project", id, projectId: lookup.project.id, revision: lookup.project.revision }) } : {}) };
   };
   const projectRoutes: ClientRoute["load"] = async (request, scope, lifetime) => {
     const id = shareId(request), offset = z.number().int().min(0).max(1000000).parse(Number(request.params.offset ?? 0));

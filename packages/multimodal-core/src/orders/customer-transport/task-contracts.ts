@@ -5,6 +5,9 @@ import { CustomerTransportProgress, CustomerTransportQuery } from "./contracts";
 import { CargoTrackingProjection } from "../../handovers/container-contracts";
 import { CustomerProjectTransportProgress, CustomerProjectTransportQuery, CUSTOMER_PROJECT_TRACKING_ROUTE } from "./project-progress-contracts";
 
+import { CustomerProjectExplainInput, CustomerProjectExplainTaskArtifact } from "./project-explain-contracts";
+export { CustomerProjectExplainInput, CustomerProjectExplainTaskArtifact } from "./project-explain-contracts";
+
 const root = "/my/transport/tasks";
 export const CUSTOMER_TRANSPORT_TASK_PATHS = Object.freeze({ prepare: `${root}/prepare`, preparation: `${root}/preparation-receipt`,
   create: `${root}/create`, creation: `${root}/creation-receipt`, execute: `${root}/execute`, result: `${root}/result` });
@@ -24,7 +27,7 @@ export const CustomerOrderTransportTaskInput = z.object({ kind: z.literal("custo
   tracking: CustomerTransportTrackingFocus.optional() }).strict();
 export const CustomerProjectTransportTaskInput = z.object({ kind: z.literal("customer_project_tracking"), projectId: id,
   query: CustomerProjectTransportQuery.extend({ expectedProjectRevision: revision }).strict() }).strict();
-export const TransportTaskInput = z.discriminatedUnion("kind", [CustomerOrderTransportTaskInput, CustomerProjectTransportTaskInput]);
+export const TransportTaskInput = z.discriminatedUnion("kind", [CustomerOrderTransportTaskInput, CustomerProjectTransportTaskInput, CustomerProjectExplainInput]);
 export const TransportTaskPrepare = z.object({ operationId: id, input: TransportTaskInput }).strict();
 export const TransportTaskPreparationReceipt = z.object({ operationId: id }).strict();
 export const TransportTaskCreation = z.object({ inputRef: id }).strict();
@@ -33,7 +36,10 @@ export const TransportTaskPrepared = z.object({ operationId: id, state: z.enum([
   original: z.discriminatedUnion("kind", [z.object({ kind: z.literal("customer_order").optional(), inputRef: id, orderId: id, orderRevision: revision, expiresAt: z.string().datetime(),
     tracking: CustomerTransportTrackingFocus.optional() }).strict(),
     z.object({ kind: z.literal("customer_project_tracking"), inputRef: id, projectId: id, projectRevision: revision,
-      offset: CustomerProjectTransportQuery.shape.offset, expiresAt: z.string().datetime() }).strict()]).nullable(),
+      offset: CustomerProjectTransportQuery.shape.offset, expiresAt: z.string().datetime() }).strict(),
+    z.object({ kind: z.literal("customer_project"), inputRef: id, shareId: id, projectRevision: revision,
+      section: CustomerProjectExplainInput.shape.section, offset: CustomerProjectExplainInput.shape.offset, limit: CustomerProjectExplainInput.shape.limit,
+      expiresAt: z.string().datetime() }).strict()]).nullable(),
   retryable: z.literal(false) }).strict();
 export const TransportTaskCreated = z.object({ state: z.enum(["observed", "not_observed", "unknown"]), creationKey: z.string(), retryable: z.literal(false),
   nextAction: z.enum(["reconcile", "read_original_task"]), task: z.object({ taskId: id, runId: id, status, revision }).strict().nullable() }).strict();
@@ -82,7 +88,7 @@ export const CustomerProjectTransportTaskArtifact = CustomerProjectTransportProg
     destination: z.object({ routeId: z.literal(CUSTOMER_PROJECT_TRACKING_ROUTE),
       params: z.object({ id, offset: z.string().regex(/^(0|[1-9][0-9]*)$/), revision: z.string().regex(/^[1-9][0-9]*$/) }).strict() }).strict() }).strict()
 }).strict();
-export const CustomerTransportTaskArtifact = z.discriminatedUnion("kind", [CustomerOrderTransportTaskArtifact, CustomerProjectTransportTaskArtifact]);
+export const CustomerTransportTaskArtifact = z.discriminatedUnion("kind", [CustomerOrderTransportTaskArtifact, CustomerProjectTransportTaskArtifact, CustomerProjectExplainTaskArtifact]);
 export const TransportTaskRunObservation = z.object({ taskId: id, runId: id, taskStatus: status, runStatus: status,
   taskRevision: revision, runRevision: revision, retryable: z.literal(false),
   result: z.object({ resultId: id, observedAt: z.string().datetime(), status: z.enum(["succeeded", "failed"]),

@@ -5,6 +5,7 @@ import { ClientError, clientScopeKey } from "@rental-os/platform-client-contract
 import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
 import type { CustomerTransportTrackingFocus } from "@rental-os/multimodal-core/client-transport-task";
 import { TRANSPORT_CLIENT_ROUTES } from "./index";
+import { ProjectTaskResult } from "./project-task-result";
 import type { CustomerTransportTaskFlow, CustomerTransportTaskState } from "./task-flow";
 
 const local = (route: string) => route.startsWith("multimodal.") ? route.slice("multimodal.".length) : route;
@@ -20,12 +21,13 @@ const trackingQuality = { reported: ["来源报告", "Source reported"], verifie
 type PanelStatus = CustomerTransportTaskState | { kind: "loading" | "running" | "unavailable" };
 type Interaction = "read" | "advance" | "repeat";
 
-function TransportTaskPanel({ context, flow, order, project = false }: {
-  context: ClientPageSupplementContext; flow: CustomerTransportTaskFlow; order: z.infer<typeof basis> & { offset?: number }; project?: boolean;
+type ExplanationSection = "summary" | "cargo" | "prices" | "plans";
+function TransportTaskPanel({ context, flow, order, project = false, explanation = false, onPage }: {
+  context: ClientPageSupplementContext; flow: CustomerTransportTaskFlow; order: z.infer<typeof basis> & { offset?: number; section?: ExplanationSection }; project?: boolean; explanation?: boolean; onPage?(offset: number): void;
 }) {
   const { view, page, routeId, generation, disabled, locale } = context, { session } = view.getSnapshot();
   const owner = session.status === "authenticated" && session.scope.principal.audience === "client" ? clientScopeKey(session.scope) : undefined;
-  const title = useId(), slot = `transport-task:${generation}`, { id, revision, offset } = order;
+  const title = useId(), slot = `transport-task:${generation}`, { id, revision, offset, section } = order;
   const attempt = useRef<symbol | undefined>(undefined);
   const [latest, setLatest] = useState<{ owner: string; page: typeof page; status: PanelStatus }>();
   const state: PanelStatus = latest && latest.owner === owner && latest.page === page ? latest.status : { kind: "loading" };
@@ -43,13 +45,13 @@ function TransportTaskPanel({ context, flow, order, project = false }: {
     const current = () => attempt.current === ownAttempt && isCurrent();
     void view.runtime.withAccess<CustomerTransportTaskState>(routeId, "page", slot, (scope, life) => {
       if (!current()) throw new ClientError("stale");
-      const order = { id, revision, offset };
+      const order = { id, revision, offset, section };
       return intent === "read" ? flow.read(order, scope, life) : flow.advance(order, intent === "repeat", scope, life, tracking);
     }, undefined, { request: { params: { id }, search: "" } }).then(value => {
       if (current()) setState(value);
     }, () => { if (current()) setState({ kind: "unavailable" }); })
       .finally(() => { if (attempt.current === ownAttempt) attempt.current = undefined; });
-  }, [view, routeId, slot, id, revision, offset, isCurrent, flow, owner, page]);
+  }, [view, routeId, slot, id, revision, offset, section, isCurrent, flow, owner, page]);
   useEffect(() => {
     if (!isCurrent()) return;
     // Stop the original HTTP lifetime on navigation or identity change. Saved locators remain available for recovery.
@@ -70,12 +72,13 @@ function TransportTaskPanel({ context, flow, order, project = false }: {
   const startable = state.kind === "empty" || state.kind === "prepared" || state.kind === "queued";
   const busy = state.kind === "loading" || state.kind === "running";
   return <section aria-labelledby={title} aria-busy={busy}>
-    <h2 id={title}>{en ? "Transport assistant" : "查运助手"}</h2>
+    <h2 id={title}>{explanation ? en ? "Project assistant" : "项目说明助手" : en ? "Transport assistant" : "查运助手"}</h2>
     {busy && <p role="status">{state.kind === "loading"
       ? en ? "Checking the original query…" : "正在核对原查询…"
-      : project ? en ? "Checking this project’s transport progress…" : "正在查询本项目运输进度…"
+      : explanation ? en ? "Reading this project…" : "正在读取本人项目…"
+        : project ? en ? "Checking this project’s transport progress…" : "正在查询本项目运输进度…"
         : en ? "Checking this contract’s transport progress…" : "正在查询本合同运输进度…"}</p>}
-    {state.kind === "empty" && <p>{project ? en ? "Check the contracts on this project page." : "查询本项目当前页各合同的运输进度和近期运踪。"
+    {state.kind === "empty" && <p>{explanation ? en ? "Read the selected part of your project." : "查看本人项目当前所选部分的原资料。" : project ? en ? "Check the contracts on this project page." : "查询本项目当前页各合同的运输进度和近期运踪。"
       : en ? "Ask where the shipments for this contract are." : "查询本合同的运输段和运单进度。"}</p>}
     {(state.kind === "prepared" || state.kind === "queued") && <p role="status">{en ? "Continue the original query." : "可以继续办理原查询。"}</p>}
     {state.kind === "checking" && <p role="status">{en ? "The original result is not confirmed yet. Check it again later." : "原结果尚未确认，可稍后再核对。"}</p>}
@@ -134,21 +137,50 @@ function TransportTaskPanel({ context, flow, order, project = false }: {
         </div></li>)}</ul> : <p>{en ? "No contracts were visible on this page at query time." : "查询时本页没有可查看的合同。"}</p>}
         <p>{en ? "This result covers the current page. Use the original contract and paging links below for more. Planned times are not ETA, and tracking does not prove delivery."
           : "结果仅包含查询时本页的受权合同，更多详情沿下方合同及翻页入口查看。计划时间不是ETA，运踪不证明签收。"}</p>
-      </> : null}
+      </> : result.kind === "customer_project" ? <ProjectTaskResult result={result} revision={revision} en={en} page={onPage ?? (() => {})} /> : null}
     </>}
     <div className="zc-controls">
       {startable && <button type="button" onClick={() => interact("advance")}>{state.kind === "empty"
-        ? en ? "Ask for progress" : "查询运输进度" : en ? "Continue original query" : "继续原查询"}</button>}
-      {state.kind === "finished" && <button type="button" onClick={() => interact("repeat")}>{en ? "Ask for current progress" : "再查一次当前进度"}</button>}
+        ? explanation ? en ? "Read project" : "读取项目说明" : en ? "Ask for progress" : "查询运输进度" : en ? "Continue original query" : "继续原查询"}</button>}
+      {state.kind === "finished" && <button type="button" onClick={() => interact("repeat")}>{explanation ? en ? "Read current project" : "重新读取当前项目" : en ? "Ask for current progress" : "再查一次当前进度"}</button>}
       {!busy && state.kind !== "empty" && <button type="button" onClick={() => interact("read")}>{en ? "Check original result" : "核对原结果"}</button>}
     </div>
   </section>;
 }
 
+function ProjectExplanationPanel({ context, flow, order }: {
+  context: ClientPageSupplementContext; flow: CustomerTransportTaskFlow; order: z.infer<typeof basis>;
+}) {
+  const [section, setSection] = useState<ExplanationSection>("summary"), [offset, setOffset] = useState(0);
+  const label = useId(), en = context.locale === "en-US";
+  return <>
+    <label htmlFor={label}>{en ? "Project information" : "项目说明内容"}</label>
+    <select id={label} disabled={context.disabled} value={section} onChange={event => {
+      const value = z.enum(["summary", "cargo", "prices", "plans"]).parse(event.currentTarget.value);
+      setSection(value); setOffset(0);
+    }}>
+      <option value="summary">{en ? "Overview" : "项目概况"}</option>
+      <option value="cargo">{en ? "Cargo balances" : "原货物余额"}</option>
+      <option value="prices">{en ? "Contract amounts" : "各合同金额"}</option>
+      <option value="plans">{en ? "Contract plans" : "各合同计划"}</option>
+    </select>
+    <TransportTaskPanel key={section + ":" + offset} context={context} flow={flow}
+      order={{ ...order, section, offset }} explanation onPage={setOffset} />
+  </>;
+}
+
 type Supplement = NonNullable<ClientShellProps["renderPageSupplement"]>;
-export function withCustomerTransportTaskPanel(flow: CustomerTransportTaskFlow, previous: Supplement, projectFlow?: CustomerTransportTaskFlow): Supplement {
+export function withCustomerTransportTaskPanel(flow: CustomerTransportTaskFlow, previous: Supplement, projectFlow?: CustomerTransportTaskFlow, explanationFlow?: CustomerTransportTaskFlow): Supplement {
   return context => {
     const child = previous(context), id = context.request.params.id;
+    if (explanationFlow && local(context.routeId) === "transport-project") {
+      let value: unknown;
+      try { value = JSON.parse(context.page.actionBasis ?? "null"); } catch { return child; }
+      const project = basis.extend({ kind: z.literal("customer_project"), projectId: z.string().uuid() }).strict().safeParse(value);
+      if (!project.success || project.data.id !== id) return child;
+      return <><ProjectExplanationPanel key={context.generation + ":" + id + ":" + project.data.revision} context={context}
+        flow={explanationFlow} order={project.data} />{child}</>;
+    }
     if (projectFlow && local(context.routeId) === "transport-project-tracking") {
       let value: unknown;
       try { value = JSON.parse(context.page.actionBasis ?? "null"); } catch { return child; }

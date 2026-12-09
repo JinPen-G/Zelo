@@ -10,7 +10,11 @@ import type { TransportToolCall } from "./ports";
 const denied = (message: string): never => { throw new MultimodalError("denied", message); };
 const unavailable = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 
-export async function explainCustomerProject(input: z.infer<typeof CustomerProjectExplainInput>, call: TransportToolCall,
+type CustomerProjectReadCall = Pick<TransportToolCall, "principal" | "signal" | "revalidate"> & { services: {
+  orders: { projects: Pick<TransportToolCall["services"]["orders"]["projects"], "lookup">; get: TransportToolCall["services"]["orders"]["get"] };
+  customerTransport?: TransportToolCall["services"]["customerTransport"];
+} };
+export async function explainCustomerProject(input: z.infer<typeof CustomerProjectExplainInput>, call: CustomerProjectReadCall,
   maxSourceRows: number, physicalCargo = false) {
   if (call.principal.audience !== "client") return denied("本人项目说明须由原客户Task读取");
   const readProject = async () => {

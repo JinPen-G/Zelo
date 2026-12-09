@@ -23,12 +23,13 @@ export function createMultimodalBrowserWebsite(input: { tenantCode: string; invo
   const taskOperations = createBrowserOperationStore(storage, `${input.tenantCode.toLowerCase()}:multimodal-customer:transport-tasks`);
   const transportTasks = input.transportTasks && createCustomerTransportTaskFlow(http, taskOperations);
   const projectTransportTasks = input.transportTasks && createCustomerTransportTaskFlow(http, taskOperations, "customer_project_tracking");
+  const projectExplanationTasks = input.transportTasks && createCustomerTransportTaskFlow(http, taskOperations, "customer_project");
   const attachments: CustomerAttachmentServices = { bridge: customerAttachmentBridge, transfer: customerAttachmentTransfer,
     api: (scope, locator) => createCustomerAttachmentHttp(customerAttachmentBridge, identity, attachmentHttpRoutes(locator.target, "client"), scope),
     originals: scope => createCustomerAttachmentOriginals(customerAttachmentBridge, identity.session, scope, storage) };
   const website = createMultimodalWebsite({ session: identity.session,
     access: createMultimodalClientAccess(http, identity.session, input.invoiceFiles, attachments), operations, attachments, messageWorkItems: http,
-    ...(transportTasks && projectTransportTasks ? { transportTasks, projectTransportTasks } : {}),
+    ...(transportTasks && projectTransportTasks && projectExplanationTasks ? { transportTasks, projectTransportTasks, projectExplanationTasks } : {}),
     contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles, attachments) });
   return { ...website, refresh: () => website.view.refreshSession(), dispose() { website.dispose(); identity.dispose(); } };
 }

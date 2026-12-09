@@ -177,13 +177,23 @@ export class OrdersProjects {
     await context.store.orders.saveProject(value, previous.revision); return value;
   }
   lookup(principal: CorePrincipal, sourceShareId: string) {
-    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" }, async (store, access) => {
-      const context = this.workflow.context(principal, { store, access }), share = await this.workflow.get(context, "share", Id.parse(sourceShareId)), demand = await this.workflow.get(context, "demand", share.demandId);
-      this.workflow.customer(context, demand.requesterUserId); const project = share.projectScope ? await store.orders.project(share.projectScope.projectId) : await store.orders.projectForSource(share.id);
-      if (project) return ProjectLookup.parse({ status: "configured", project });
-      const order = await store.orders.acceptedOrder(share.id);
-      return ProjectLookup.parse(order?.kind === "transport" ? { status: "legacy", project: legacyProject(order) } : { status: "unconfigured" });
-    });
+    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" },
+      (store, access) => this.lookupIn(this.workflow.context(principal, { store, access }), sourceShareId));
+  }
+  /** 原本人项目读取可参加已有 Task 事务；来源份额和客户归属沿普通入口。 */
+  async lookupIn(context: OrdersContext, sourceShareId: string) {
+    this.workflow.context(context.principal, context);
+    const share = await this.workflow.get(context, "share", Id.parse(sourceShareId)), demand = await this.workflow.get(context, "demand", share.demandId);
+    this.workflow.customer(context, demand.requesterUserId);
+    const project = share.projectScope ? await context.store.orders.project(share.projectScope.projectId) : await context.store.orders.projectForSource(share.id);
+    if (project) {
+      if (project.tenantId !== context.access.tenantId || project.requesterUserId !== demand.requesterUserId
+        || project.demandId !== demand.id || (share.projectScope ? project.id !== share.projectScope.projectId : project.sourceShareId !== share.id))
+        orderDenied("原项目与本人来源份额不符");
+      return ProjectLookup.parse({ status: "configured", project });
+    }
+    const order = await context.store.orders.acceptedOrder(share.id);
+    return ProjectLookup.parse(order?.kind === "transport" ? { status: "legacy", project: legacyProject(order) } : { status: "unconfigured" });
   }
   async contractScopeIn(context: OrdersContext, order: Order) {
     if (order.tenantId !== context.access.tenantId) orderDenied("原合同不属于当前租户");
