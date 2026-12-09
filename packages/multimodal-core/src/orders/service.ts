@@ -6,6 +6,7 @@ import type { OrdersContext, OrdersDependencies, OrdersExecution, OrdersReadScop
 import { OrdersWorkflow, orderDenied } from "./context";
 import { OrdersDemands } from "./demands";
 import { OrdersQuotes } from "./quotes";
+import { OrdersAcceptance } from "./acceptance";
 import { OrdersFulfillment } from "./fulfillment";
 import { OrdersRecurring } from "./recurring";
 import { OrdersProjects } from "./projects";
@@ -20,6 +21,7 @@ export class MultimodalOrdersService {
   readonly workflow: OrdersWorkflow;
   readonly demands: OrdersDemands;
   readonly quotes: OrdersQuotes;
+  readonly acceptance: OrdersAcceptance;
   readonly fulfillment: OrdersFulfillment;
   readonly recurring: OrdersRecurring;
   readonly projects: OrdersProjects;
@@ -28,6 +30,7 @@ export class MultimodalOrdersService {
   readonly trunkFailureRelease: OrdersTrunkFailureRelease;
   constructor(execution: OrdersExecution, dependencies: OrdersDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new OrdersWorkflow(execution, dependencies, clock); this.demands = new OrdersDemands(this.workflow);
+    this.acceptance = new OrdersAcceptance(this.workflow);
     this.contractAdjustments = new OrdersContractAdjustments(this.workflow);
     this.trunkFormation = new OrdersTrunkFormation(this.workflow);
     this.trunkFailureRelease = new OrdersTrunkFailureRelease(this.workflow);

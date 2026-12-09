@@ -164,6 +164,22 @@ export class MysqlOrdersRepository implements OrdersRepository {
     const receipt = decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
+  async receiptForRecord(enterpriseId: string, action: "receive_inquiry" | "accept_quote", record: { kind: "order" | "quote"; id: string; revision: number }) {
+    const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>`SELECT operation_id AS operationId,
+      actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,orders_result AS ordersResult
+      FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
+        AND JSON_UNQUOTE(JSON_EXTRACT(orders_result,'$.action'))=${action}
+        AND JSON_CONTAINS(JSON_EXTRACT(orders_result,'$.records'),JSON_OBJECT('kind',${record.kind},'id',${record.id},'revision',${record.revision}))
+      LIMIT 2`;
+    if (rows.length > 1) throw new MultimodalError("operation_conflict", "同一原对象修订存在多个受理或成交收据，不能择新覆盖");
+    const row = rows[0]; if (!row) return undefined;
+    await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.operationId, row);
+    const receipt = decodeOrdersReceipt(this.tenantId, row.operationId, row);
+    if (!receipt || receipt.enterpriseId !== enterpriseId || receipt.action !== action
+      || !receipt.records.some(value => value.kind === record.kind && value.id === record.id && value.revision === record.revision))
+      throw new MultimodalError("operation_conflict", "原受理或成交查询与完整收据不符");
+    return receipt;
+  }
   async saveReceipt(value: StoredOrdersReceipt) {
     this.write(value.tenantId); const { actorId, fingerprint, ...receipt } = value;
     const enterprise = value.enterpriseId ? await this.original.enterprise(value.enterpriseId) : null;

@@ -50,6 +50,9 @@ export interface OrdersRepository {
   lockProject(id: string): Promise<void>;
   saveProject(project: TransportProject, expectedRevision: number): Promise<void>;
   operation(operationId: string): Promise<OrdersOperation>;
+  /** 按本企业、原动作与准确不可变对象定位唯一收据；缺接点不推定未执行。 */
+  receiptForRecord?(enterpriseId: string, action: "receive_inquiry" | "accept_quote",
+    record: { kind: "order" | "quote"; id: string; revision: number }): Promise<StoredOrdersReceipt | undefined>;
   saveReceipt(receipt: StoredOrdersReceipt): Promise<void>;
 }
 export interface OrdersEvent {

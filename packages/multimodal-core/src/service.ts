@@ -391,6 +391,7 @@ export class MultimodalService {
   readonly settlementMovementFunding: MultimodalSubdomainServices["settlementMovementFunding"];
   readonly settlementMovementImport: MultimodalSubdomainServices["settlementMovementImport"];
   readonly settlementChargeImport: MultimodalSubdomainServices["settlementChargeImport"];
+  readonly orderAcceptance: MultimodalSubdomainServices["orderAcceptance"];
   readonly invoices: MultimodalInvoiceService;
   readonly invoiceRequestSplits: MultimodalSubdomainServices["invoiceRequestSplits"];
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
@@ -493,7 +494,7 @@ export class MultimodalService {
     const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
     const benefitSources = createMultimodalBenefitSources(() => this.orders);
-    const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources,
+    const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources, orders: () => this.orders,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
       invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing,
       procurementAcceptanceIn: (context, reference) => createProcurementAcceptanceReader(this.transportPlans)(context, reference),
@@ -518,6 +519,7 @@ export class MultimodalService {
     this.settlementMovementFunding = subdomains.settlementMovementFunding;
     this.settlementMovementImport = subdomains.settlementMovementImport;
     this.settlementChargeImport = subdomains.settlementChargeImport;
+    this.orderAcceptance = subdomains.orderAcceptance;
     const claimParticipants = createSettlementClaimParticipants<MultimodalSqlTransaction>({
       nativeIn: context => multimodalNative(context.store as MultimodalRepository),
       async repositoriesIn(input, native) {

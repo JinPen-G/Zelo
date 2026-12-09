@@ -6,6 +6,7 @@ import { RecordDetailLayout } from "@rental-os/platform-admin/ui";
 import { InquiryView, OrderDocumentSchema, OrderRecordKind, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
 import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
+import { OrderAcceptanceFacts } from "./acceptance";
 import { DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, stateLabels, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
 type Values = Record<string, unknown>;
@@ -94,6 +95,8 @@ function OrderDetail() {
       header={<CorePage<Values> title="询价与合同办理" actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
+      {document?.kind === "order" && document.value.kind === "transport" && <OrderAcceptanceFacts order={document.value} enterpriseId={enterpriseId}
+        canRead={can("orders:read")} disabled={unavailable || editor.busy || editor.dirty} />}
       {document?.kind === "order" && document.value.state === "customer_confirmed" && document.value.acceptedQuote?.terms.trunkFormation &&
         <QueryState loading={formation.isPending} error={formation.error} onRetry={() => formation.refetch({ throwOnError: true })}>{formation.data &&
           <Alert type={formation.data.status === "formed" ? "info" : "warning"} title={formation.data.status === "formed" ? "原干线合同已成团" : "待干线成团核对"}

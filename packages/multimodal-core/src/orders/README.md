@@ -141,3 +141,9 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 
 货主项目查运继续使用同一 T05 工具和六条原任务接口。`customer_project_tracking` 输入固定原项目修订与五合同页界，执行消费[普通项目运踪](customer-transport/project-progress.ts)的本人范围、逐合同进度及近期事件。原成果以[闭合投影](customer-transport/agent-artifact.ts)绑定该次输入；回读重新核当前本人项目、每份合同及原事件承载区间，不拿后续项目或合同修订冒充执行时依据。任一已包含合同或原事件关系失权即拒绝本次旧成果，未确认结果只观察原号。旧合同 T05 输入及无判别字段的准备收据保持兼容。
+
+## 本企业原受理与客户成交凭据
+
+[acceptance.ts](acceptance.ts)只读本合同的企业 `receive_inquiry` 与货主 `accept_quote` 原收据，核准确动作、企业、历史修订、正式报价及当前合同关系。两笔事实成立才显示已进入原流程；未成交保留待客户接受，取消保留取消，缺来源／收据／历史明确待核。当前成员和读取权限前后复核，不新增第二次接单状态，不判断签署、付款或运输就绪。
+
+[纯HTTP声明与handler](acceptance-http.ts)提供本企业合同的 GET 原凭据；[薄工厂](acceptance-services.ts)延迟读取原 `orders.acceptance`，[静态子域贡献](acceptance-module.ts)和[Nest适配](acceptance-nest.ts)沿原 Guard/ALS 挂载并禁止缓存。[原合同详情](../../admin/orders/detail.tsx)复用[只读组件](../../admin/orders/acceptance.tsx)，缓存绑定宿主、企业、合同与修订，办理未知、忙碌或脏表单时不显示旧成功。原子域聚合登记路由、服务、控制器与包资产，根复用同一订单服务。
