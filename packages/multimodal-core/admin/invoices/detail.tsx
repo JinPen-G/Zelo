@@ -6,6 +6,7 @@ import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, 
 import { DataTableMoney, RecordDetailLayout, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceRequestExportSchema, InvoiceRequestSchema, RedInvoiceQuotaSchema } from "../../src/invoices/contracts";
 import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts";
+import { invoiceCorrectionFromBookAction } from "./correction-request-source";
 import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
 import { invoiceRequestSplitAction } from "./request-splits";
 import { invoiceRequestRegistrationAction } from "./request-registration";
@@ -60,7 +61,10 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     if (value.value.book.state === "quarantined" && value.value.document.colour === "blue" && !value.value.book.activeMatchId) {
       action("correction");
       if (value.value.corrections.length) action("corrected-match");
-      actions.push({ id: "correction-request", kind: "navigate", label: "准备原票红冲", permissions: permit("invoices:prepare"), disabled: blocked, to: invoiceAction(enterpriseId, "correction-request") });
+      if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+        const correction = invoiceCorrectionFromBookAction(enterpriseId, value.value);
+        if (correction) actions.push({ ...correction, disabled: blocked });
+      }
     }
     action("event");
   } else if (value?.kind === "observations" && value.value.state === "pending") {

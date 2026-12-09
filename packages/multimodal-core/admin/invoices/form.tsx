@@ -20,6 +20,9 @@ import { invoiceChargeRequestBasis } from "./charge-flow";
 import { invoiceRequestRegistration } from "./request-registration";
 import { invoicePayableRegistration } from "./payable-registration";
 import { InvoiceMatchLine } from "./match-line";
+import { CorrectedInvoiceMatchLine } from "./corrected-match-line";
+import { invoiceCorrectionRequestLines, invoiceCorrectionRequestSource } from "./correction-request-source";
+import { InvoiceCorrectionRequestLine } from "./correction-request-line";
 import { invoiceRedRequestSource, invoiceRedRequestLines } from "./red-request";
 import { InvoiceRedRequestLine } from "./red-request-line";
 export const invoiceForms = {
@@ -40,6 +43,8 @@ export type InvoiceFormKind = keyof typeof invoiceForms;
 export const invoiceAction = (enterpriseId: string, action: InvoiceFormKind, recordId = "new") => destination("invoice-form", { enterpriseId, action, recordId });
 type Values = Record<string, unknown>;
 type Name = (string | number)[];
+const queryReady = (query: { isSuccess: boolean; isPlaceholderData: boolean; fetchStatus: string }) =>
+  query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
 function normalize(value: unknown, key = ""): unknown {
   if (["net", "tax", "gross"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value)) {
     const [whole, fraction = ""] = value.split("."); return `${whole}.${fraction.padEnd(2, "0")}`;
@@ -54,8 +59,8 @@ export function InvoiceFormPage(_props: { files?: InvoiceAdminFiles }) {
 function InvoiceForm() {
   const { params, can, navigate } = useInvoiceNavigation(), { enterpriseId } = params, fromCharge = params.action === "request-from-charge",
     fromRequest = params.action === "register-from-request", fromBlue = params.action === "red-from-book", fromPayable = params.action === "register-from-payable",
-    recordId = fromCharge || fromRequest || fromBlue || fromPayable ? "new" : params.recordId,
-    kind = (fromCharge || fromBlue ? "request" : fromRequest || fromPayable ? "register" : params.action) as InvoiceFormKind, definition = invoiceForms[kind];
+    fromOriginal = params.action === "correction-from-book", recordId = fromCharge || fromRequest || fromBlue || fromPayable || fromOriginal ? "new" : params.recordId,
+    kind = (fromOriginal ? "correction-request" : fromCharge || fromBlue ? "request" : fromRequest || fromPayable ? "register" : params.action) as InvoiceFormKind, definition = invoiceForms[kind];
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), initialized = useRef(false);
   const session = useCoreSession(), tenantId = session.data?.tenantId;
   const chargeQuery = useQuery({ queryKey: [...queryKey, "invoice-request-from-charge", enterpriseId, params.recordId],
@@ -95,10 +100,26 @@ function InvoiceForm() {
   const redQuery = useQuery({ queryKey: [...queryKey, "invoice-correction-red", enterpriseId, redBookId], enabled: kind === "correction" && InvoiceId.safeParse(redBookId).success,
     queryFn: async ({ signal }) => { const value = InvoiceDetailSchema.parse(await request(invoicePath(enterpriseId, `books/${encodeURIComponent(redBookId as string)}`), { signal }));
       if (value.book.id !== redBookId || value.book.enterpriseId !== enterpriseId) throw new Error("红票与原企业记录不一致"); return value; } });
-  const originalBookId = Form.useWatch("bookId", form);
-  const originalQuery = useQuery({ queryKey: [...queryKey, "invoice-observation-book", enterpriseId, originalBookId], enabled: ["correction-request", "observation", "transcription"].includes(kind) && InvoiceId.safeParse(originalBookId).success,
+  const originalBookDraft = Form.useWatch("bookId", form), originalBookId = fromOriginal ? params.recordId : originalBookDraft;
+  const originalQuery = useQuery({ queryKey: [...queryKey, "invoice-observation-book", enterpriseId, originalBookId], enabled: ["correction-request", "observation", "transcription"].includes(kind) && InvoiceId.safeParse(originalBookId).success
+      && (kind !== "correction-request" || Boolean(tenantId) && can("invoices:read")),
     queryFn: async ({ signal }) => { const value = InvoiceDetailSchema.parse(await request(invoicePath(enterpriseId, `books/${encodeURIComponent(originalBookId as string)}`), { signal }));
-      if (value.book.id !== originalBookId || value.book.enterpriseId !== enterpriseId) throw new Error("原票与当前企业记录不一致"); return value; } });
+      if (value.book.id !== originalBookId || value.book.enterpriseId !== enterpriseId) throw new Error("原票与当前企业记录不一致");
+      if (kind === "correction-request") {
+        if (!tenantId || !session.isCurrent("multimodal") || !can("invoices:read")) throw new Error("当前原票读取权限已变化");
+        return invoiceCorrectionRequestSource(value, { tenantId, enterpriseId, bookId: InvoiceId.parse(originalBookId) });
+      }
+      return value; } });
+  const originalReady = Boolean(tenantId) && can("invoices:read") && session.isCurrent("multimodal") && queryReady(originalQuery)
+    && originalQuery.data?.book.tenantId === tenantId && originalQuery.data?.book.id === originalBookId;
+  const [correctionOriginal, setCorrectionOriginal] = useState<{ bookId: string; revision: number }>();
+  const correctionChanged = Boolean(kind === "correction-request" && correctionOriginal && originalQuery.data
+    && correctionOriginal.bookId === originalBookId && correctionOriginal.revision !== originalQuery.data.book.revision);
+  // 绑定本次核实的原票版本；刷新只显示变化，不把旧填写金额默默带到新录入版本。
+  useEffect(() => {
+    if (kind === "correction-request" && originalReady && originalQuery.data && correctionOriginal?.bookId !== originalBookId)
+      setCorrectionOriginal({ bookId: originalQuery.data.book.id, revision: originalQuery.data.book.revision });
+  }, [kind, originalReady, originalQuery.data, originalBookId, correctionOriginal]);
   useEffect(() => { const controller = new AbortController(); lifetime.current = controller; return () => controller.abort(); }, []);
   const loads = recordId !== "new" && Boolean(definition) && kind !== "register";
   const query = useQuery({ queryKey: [...queryKey, "invoice-form", enterpriseId, kind, recordId], enabled: loads, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -116,6 +137,8 @@ function InvoiceForm() {
     || fromRequest && (!registrationQuery.data || !registrationReady)
     || fromBlue && (!blueQuery.data || !blueReady)
     || fromPayable && (!payableQuery.data || !payableReady)
+    || fromOriginal && (!originalReady || !correctionOriginal)
+    || correctionChanged
     || kind === "corrected-match" && (!pairedRedIds.length || !pairedReds.data || pairedReds.isFetching || Boolean(pairedReds.error));
   const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "invoices:read"), disabled: unavailable || attachmentBusy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
     onSave: async values => {
@@ -127,6 +150,12 @@ function InvoiceForm() {
           if (!blueReady || !blueQuery.data || fields.colour !== "red") throw new Error("请先核对本企业原蓝票及分配");
           fields.lines = invoiceRedRequestLines(fields.lines, blueQuery.data);
         }
+      }
+      if (kind === "correction-request") {
+        if (!originalReady || !originalQuery.data || fields.bookId !== originalBookId || !correctionOriginal
+          || correctionOriginal.bookId !== fields.bookId || correctionOriginal.revision !== originalQuery.data.book.revision)
+          throw new Error("请从当前已核实版本的原隔离蓝票办理纠错申请");
+        fields.lines = invoiceCorrectionRequestLines(fields.lines, originalQuery.data);
       }
       if (["match", "corrected-match", "correction"].includes(kind)) fields.discrepancyEvidence ||= null;
       if (kind === "decision" || kind === "prepare-decision") fields.externalReference ||= null;
@@ -169,7 +198,8 @@ function InvoiceForm() {
     if (initialized.current || unavailable) return;
     const existing = query.data?.kind === "request" ? query.data.value : undefined;
     const values = kind === "correction-request" ? existing ? { bookId: existing.lines[0].rawOriginal?.bookId, evidence: existing.evidence,
-      lines: existing.lines.map(line => ({ chargeId: line.chargeId, amounts: line.amounts, documentLineId: line.rawOriginal?.line.lineId })) } : { lines: [] }
+      lines: existing.lines.map(line => ({ chargeId: line.chargeId, amounts: line.amounts, documentLineId: line.rawOriginal?.line.lineId })) }
+        : { ...(fromOriginal && originalQuery.data ? { bookId: originalQuery.data.book.id } : {}), lines: [] }
       : kind === "request" ? existing ? { colour: existing.colour, lines: existing.lines.map(({ chargeId, amounts, originalAllocationId }) => ({ chargeId, amounts, originalAllocationId })), evidence: existing.evidence }
       : { colour: fromBlue ? "red" : "blue", lines: fromBlue ? [{}] : fromCharge && chargeQuery.data ? [{ chargeId: chargeQuery.data.chargeId, originalAllocationId: null }] : [] } : kind === "register" ? fromRequest && registrationQuery.data ? registrationQuery.data.fields : fromPayable && payableQuery.data ? payableQuery.data.fields : { colour: "blue", direction: "outgoing", requestId: null, affectedChargeIds: [], attachments: [], lines: [],
         header: { currency: "CNY", agencyEvidence: null, seller: { kind: "organization", addressAndPhone: "", bankDetails: "" }, buyer: { kind: "organization", addressAndPhone: "", bankDetails: "" } } }
@@ -189,6 +219,8 @@ function InvoiceForm() {
     {text(["header", name, "addressAndPhone"], "票面地址及电话", false)}{text(["header", name, "bankDetails"], "票面开户行及账户", false)}</FormSection>;
   const receipt = operation.receipt ? InvoiceReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) }];
+  if (kind === "correction-request" && originalReady && originalQuery.data) actions.push({ id: "source-original-book", kind: "navigate", label: "返回原蓝票核对",
+    slot: "navigation", permissions: permit("invoices:read"), to: destination("invoice-detail", { enterpriseId, kind: "books", recordId: originalQuery.data.book.id }) });
   if (receipt?.invoice.kind === "request" && receipt.invoice.value.enterpriseId === enterpriseId) actions.push({
     id: "view-request", kind: "navigate", label: "查看申请并继续办理", permissions: permit("invoices:read"),
     to: destination("invoice-detail", { enterpriseId, kind: "requests", recordId: receipt.invoice.value.id }) });
@@ -237,7 +269,14 @@ function InvoiceForm() {
           {InvoiceId.safeParse(originalBookId).success && <QueryState loading={originalQuery.isPending} error={originalQuery.error} onRetry={() => originalQuery.refetch({ throwOnError: true })}>
             {originalQuery.data && <Alert type="info" title={`原票 ${originalQuery.data.document.identityNumber}`} description={`真实金额 CNY ${originalQuery.data.document.amounts.gross}，待核差异和原附件将继续保留。`} />}</QueryState>}</>}
         {kind === "request" && select(["colour"], "申请类型", { blue: "开具蓝票", red: "原蓝票红冲" }, true, fromBlue)}
-        {kind === "correction-request" && text(["bookId"], "被更正的隔离蓝票账簿编号")}
+      {kind === "correction-request" && <>
+        {text(["bookId"], "被更正的隔离蓝票账簿编号", true, fromOriginal)}
+        {InvoiceId.safeParse(originalBookId).success && <QueryState loading={originalQuery.isPending || originalQuery.isFetching} error={originalQuery.error}
+          onRetry={() => originalQuery.refetch({ throwOnError: true })}>
+          {originalReady && originalQuery.data && <Alert type="info" title={`原蓝票 ${originalQuery.data.document.identityNumber}`}
+            description={`原票含税 CNY ${originalQuery.data.document.amounts.gross}。按原行填写本次已核实红冲金额，草稿不代表已开具红票。`} />}
+        </QueryState>}
+      </>}
         {kind === "correction" && <>{text(["redBookId"], "真实更正红票账簿编号")}
           {InvoiceId.safeParse(redBookId).success && <QueryState loading={redQuery.isPending} error={redQuery.error} onRetry={() => redQuery.refetch({ throwOnError: true })}>
             {redQuery.data && <Alert type="info" title={`原红票 ${redQuery.data.document.identityNumber}`} description={`真实金额 CNY ${redQuery.data.document.amounts.gross}，将按原蓝票行核实更正。`} />}</QueryState>}</>}
@@ -303,7 +342,14 @@ function InvoiceForm() {
             }} /> : kind === "match" && query.data?.kind === "book" ? <InvoiceMatchLine enterpriseId={enterpriseId} book={query.data.value.book} document={query.data.value.document}
               line={item.name} disabled={locked} onAmounts={value => {
                 form.setFieldValue(["lines", item.name, "amounts"], value); editor.formProps.onValuesChange?.({ lines: form.getFieldValue("lines") }, form.getFieldsValue(true));
-              }} /> : <>{["correction-request", "corrected-match"].includes(kind) && text([item.name, "documentLineId"], "原票据行号")}{kind === "request"
+              }} /> : kind === "correction-request" ? <InvoiceCorrectionRequestLine enterpriseId={enterpriseId}
+                source={originalReady ? originalQuery.data : undefined} line={item.name} disabled={locked} onSourceChange={() => {
+                  form.setFieldValue(["lines", item.name, "amounts"], undefined);
+                  editor.formProps.onValuesChange?.({ lines: form.getFieldValue("lines") }, form.getFieldsValue(true));
+                }} /> : kind === "corrected-match" && query.data?.kind === "book" ? <CorrectedInvoiceMatchLine enterpriseId={enterpriseId}
+                blue={{ book: query.data.value.book, document: query.data.value.document }} line={item.name} disabled={locked} onAmounts={value => {
+                  form.setFieldValue(["lines", item.name, "amounts"], value); editor.formProps.onValuesChange?.({ lines: form.getFieldValue("lines") }, form.getFieldsValue(true));
+                }} /> : <>{["correction-request", "corrected-match"].includes(kind) && text([item.name, "documentLineId"], "原票据行号")}{kind === "request"
               ? <Form.Item name={[item.name, "chargeId"]} label="原已确认费用" rules={[{ required: true }]}><ConfirmedChargeSelect enterpriseId={enterpriseId} direction="receivable" disabled={locked} /></Form.Item>
               : text([item.name, "chargeId"], "原实际费用编号")}</>}
               {!fromBlue && !["match", "correction-request", "corrected-match"].includes(kind) && text([item.name, "originalAllocationId"], "红冲对应原蓝票分配", kind === "request" && colour === "red")}</>}
@@ -316,7 +362,11 @@ function InvoiceForm() {
         <Alert type="info" title={`原红票金额 CNY ${red.document.amounts.gross}`} description={red.document.lines.map(line => `${line.lineId}：${line.serviceName}，CNY ${line.amounts.gross}，原蓝票行 ${line.originalLineId}`).join("；")} />
         <Form.List name={["reds", index, "lines"]}>{(fields, controls) => <>
           {fields.map(item => <FormSection key={item.key} title={`红票分配${item.name + 1}`}>
-            {text([item.name, "documentLineId"], "红票原行号")}{text([item.name, "chargeId"], "对应蓝票的同一实际费用编号")}{amounts([item.name])}
+            <CorrectedInvoiceMatchLine enterpriseId={enterpriseId} blue={query.data?.kind === "book" ? { book: query.data.value.book, document: query.data.value.document } : undefined}
+              red={{ book: red.book, document: red.document, index }} line={item.name} disabled={locked} onAmounts={value => {
+                form.setFieldValue(["reds", index, "lines", item.name, "amounts"], value);
+                editor.formProps.onValuesChange?.({ reds: form.getFieldValue("reds") }, form.getFieldsValue(true));
+              }} />{amounts([item.name])}
             <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}
           <Button disabled={locked || fields.length >= 200} onClick={() => controls.add()}>增加红票分配</Button>
         </>}</Form.List></FormSection>)}
