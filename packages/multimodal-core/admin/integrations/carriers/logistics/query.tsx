@@ -5,7 +5,7 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, useCoreReques
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { Id } from "../../../../src/enterprise-contracts";
 import { LogisticsPage, LogisticsQuery, LogisticsRequest, type LogisticsAnchor } from "../../../../src/integrations/carrier-logistics/contracts";
-import { destination, kindLabels, LogisticsAnchorSelect, logisticsPath, LogisticsRecords, LogisticsWindowSummary, useCarrierNavigation, useLogisticsCatalog } from "./shared";
+import { confirmedLogisticsRead, currentLogisticsAllows, destination, kindLabels, LogisticsAnchorSelect, logisticsPath, LogisticsRecords, LogisticsWindowSummary, useCarrierNavigation, useLogisticsCatalog } from "./shared";
 export function CarrierLogisticsPage() {
   const { params } = useCarrierNavigation(), { queryKey } = useCoreRequest();
   return <Page key={JSON.stringify([params, queryKey])} enterpriseId={Id.parse(params.enterpriseId)} connectionId={Id.parse(params.connectionId)} />;
@@ -20,19 +20,27 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
   const key = [...queryKey, "carrier-logistics", enterpriseId, connectionId, applied, pages[pageIndex]], query = useQuery({ queryKey: key, enabled: Boolean(applied), retry: false,
     meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const value = applied!;
-      return LogisticsPage.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/query`, { method: "post", signal,
+      const result = LogisticsPage.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/query`, { method: "post", signal,
         data: { ...value, query: { ...value.query, cursor: pages[pageIndex] } } }));
+      const expected = value.query.anchor, actual = result.window.anchor;
+      if (actual.kind !== expected.kind || actual.id !== expected.id || actual.revision !== expected.revision)
+        throw new Error("返回的记录不属于本次原合同或委托");
+      return result;
     } });
-  const data = query.error ? undefined : query.data, current = catalog.error ? undefined : catalog.data;
+  const current = confirmedLogisticsRead(catalog);
+  const allowed = applied && currentLogisticsAllows(current, `logistics.${applied.query.mode}.read`, applied);
+  const data = allowed ? confirmedLogisticsRead(query) : undefined;
   const definition = current?.capabilities.find(cap => cap.operation === `logistics.${mode ?? "current"}.read`);
   const bookingPermitted = Boolean(definition?.fields.includes("booking_id"));
-  const changed = Boolean(applied && current && applied.connectionRevision !== current.revision);
+  const changed = Boolean(applied && current && !allowed);
   const submit = async () => {
     const values = await form.validateFields();
     if (!current || !definition || catalog.isFetching || catalog.error) throw new Error("当前连接能力不可用");
     const input = LogisticsQuery.parse({ ...values, anchor: values.anchor, limit: 20, from: values.from || undefined, cutoffAt: values.cutoffAt || undefined, id: values.id || undefined });
     if (input.kind === "railway_booking" && !bookingPermitted) throw new Error("当前连接尚未获准读取铁路请车记录");
-    setApplied(LogisticsRequest.parse({ connectionRevision: current.revision, fields: definition.fields, query: input })); setPages([undefined]); setPageIndex(0);
+    const next = LogisticsRequest.parse({ connectionRevision: current.revision, fields: definition.fields, query: input });
+    if (pageIndex === 0 && JSON.stringify(next) === JSON.stringify(applied)) await query.refetch({ throwOnError: true });
+    else { setApplied(next); setPages([undefined]); setPageIndex(0); }
   };
   return <CorePage title="运输执行查询" summary="仅查看此连接获权合同或真实受托段。数量与状态来自原业务记录。" actions={[
     { id: "back", kind: "navigate", label: "连接办理", slot: "navigation", to: destination("carrier-detail", { enterpriseId, connectionId }) },
@@ -40,7 +48,7 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
     { id: "query", kind: "command", label: "读取原记录", emphasis: "primary", disabled: !definition || kind === "railway_booking" && !bookingPermitted || catalog.isFetching || query.isFetching, execute: submit }
   ]}>
     <QueryState loading={catalog.isPending || catalog.isFetching} error={catalog.error} onRetry={() => catalog.refetch({ throwOnError: true })}>{current && <p>连接版本 {current.revision} · 当前获权能力 {current.capabilities.map(cap => cap.operation).join("、") || "尚未配置"}</p>}</QueryState>
-    {changed && <Alert type="warning" title="连接版本已变化" description="保留本次输入，请重新读取当前能力和原记录。" />}
+    {changed && <Alert type="warning" title="连接版本或读取范围已变化" description="保留本次输入，请重新读取当前能力和原记录。" />}
     {!definition && current && <Alert type="info" title="当前模式尚未授权" description="由本企业负责人在原连接管理中登记真实读取能力。" />}
     {kind === "railway_booking" && <Alert type={bookingPermitted ? "info" : "warning"} title="铁路大宗请车"
       description={bookingPermitted ? "仅列原合同或受托段的请车记录。未关联请车依据的班期，请回原业务按号核对。" : "当前读取方式尚未获得铁路请车记录的授权，请选择其他业务记录。"} />}
@@ -57,8 +65,9 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
         <Form.Item name="id" label="指定原对象号（可选）"><Input /></Form.Item>
       </FormSection>
     </Form>
-    {applied && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{data && !changed && <>
-      <LogisticsWindowSummary window={data.window} /><LogisticsRecords rows={data.rows} />
+    {applied && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{data && <>
+      <LogisticsWindowSummary window={data.window} /><LogisticsRecords rows={data.rows}
+        originalTransport={{ enterpriseId, anchor: data.window.anchor }} />
       <Button disabled={query.isFetching || pageIndex === 0} onClick={() => setPageIndex(value => value - 1)}>上一页</Button>
       <Button disabled={query.isFetching || !data.window.nextCursor} onClick={() => {
         if (!data.window.nextCursor) return;

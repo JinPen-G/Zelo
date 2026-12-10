@@ -40,6 +40,12 @@
 
 [records.ts](records.ts) 逐项核对不可变原版本，保留五个领域 family。销售合同只观察本合同，受托方须有已签发的真实委托、供应商企业关系、对应计划与段。项目执行继续核真实合同和计划流，计划货量按本合同投影，受托方数量来自自己的委托／运单。[tracking.ts](tracking.ts) 复用原装拆箱与货物保管纯规则，当前已核的卸回、交接和拆箱终点继续约束历史位置释放。
 
+### 组合原收据读取
+
+[原承运加载装配](outbound-original-phase-load.ts)只组合已登记的具体能力，不提供通用出站命令或厂商适配。宿主先在同一 Native 建立原业务或原收据授权：执行使用 `executeIn`，恢复使用 `readIn`。用 `createCarrierOriginalPhaseAuthority` 包住宿主原 `withCurrentAuthority/loadIn` 和 [固定准备读者](outbound-original-dispatch.ts)，再交 [原结果读者](outbound-original-readers.ts)，传入该次真实 `executeContextIn/contextIn`。首次准备仍由实名宿主根据原对象和批准提供，执行回调中的再次准备只按原执行权限对照已派发消息、目标和批准；恢复不借用执行权限。`readSourceEventIn` 保持源事件和原命令结果分离。此装配不补造首次准备、业务写入或厂商；没有获准原适配时继续使用普通获权页面及当前已接的原结果查询。
+
+宿主也可使用同文件的 `createCarrierOutboundOriginalParticipant`，一次提供原 `authority`、持久委托 `scope`、同一 `logistics` 权威和静态 `commands`。它返回同一实例的 `action`、`authority`、`readOriginalIn` 与 `readSourceEventIn`；后者仅在该实例的 `read_original_result` 授权回调内读取，返回源事件号、出站操作号和独立的源业务收据，不能接入 `domain.readOriginalIn` 代替出站业务结果。源事件缺证据仍返回未取得，普通页面与服务身份原有权限不变。
+
 ### 承运原结果对象
 
 原操作的 `family: waybills` 与原交换结果支持原 [WaybillRecordSchema](../../waybills/contracts.ts) 的五类对象。`trip`、`capacity`、`booking`、`document` 复用原对象和唯一操作收据；[record-access.ts](record-access.ts) 将裸原类型或 `waybills.<kind>` 映射到该领域，明确的 `plans.document` 保留原计划域及 `plans:read`，其他领域的同名 `document` 不作承运单证解释。

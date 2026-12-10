@@ -6,21 +6,53 @@ import { ActionButton, FormSection, Table } from "@rental-os/platform-admin/ui";
 import { OutboundOriginal, OutboundOriginalRequest, OutboundPage, OutboundRequest, type OutboundView } from "../../../../src/integrations/carrier-logistics/outbound-contracts";
 import { OutboundCommandOriginal, OutboundCommandOriginalRequest, OutboundCommandPage, type OutboundCommandView } from "../../../../src/integrations/carrier-logistics/command-contracts";
 import type { LogisticsAnchor } from "../../../../src/integrations/carrier-logistics/contracts";
-import { LogisticsAnchorSelect, LogisticsBusinessResultView, logisticsPath } from "./shared";
+import { confirmedLogisticsRead, LogisticsAnchorSelect, LogisticsBusinessResultView, logisticsPath, OriginalTransportButton } from "./shared";
 const stateLabels: Record<string, string> = { queued: "已入队", waiting_approval: "等待批准", running: "执行中", success: "作业成功", failed: "作业失败", denied: "已拒绝", retry_wait: "等待原作业重试",
   unknown: "结果待核", manual: "待人工核对", cancelled: "已取消", cancel_requested: "已请求取消", skipped: "已跳过", received: "技术已收到", not_received: "技术未收到", unavailable: "缺少原结果",
   pending_approval: "等待原批准", accepted: "业务已受理", completed: "业务已完成", rejected: "业务已拒绝", needs_review: "业务待核" };
 const status = (value: string) => stateLabels[value] ?? value;
-export function CarrierOutboundPanel({ enterpriseId, connectionId, revision, anchor, mode = "events" }: { enterpriseId: string; connectionId: string; revision: number; anchor?: LogisticsAnchor; mode?: "events" | "commands" }) {
+
+function outboundOriginalTransport(result: ReturnType<typeof OutboundOriginal.parse> | ReturnType<typeof OutboundCommandOriginal.parse> | undefined) {
+  if (result?.status !== "recorded" || !result.value) return;
+  const row = result.value;
+  if ("operationId" in row) {
+    // 命令读口已复核原目标；只在原业务终态回该对象核对，待核继续使用原号。
+    if (row.recovery !== "none" || row.business !== "completed" && row.business !== "rejected"
+      || row.job?.originalOperationId !== row.operationId) return;
+  } else if (row.recovery !== "manual_review" || !row.sourceOperationId) return;
+  return { type: row.objectType, id: row.objectId };
+}
+
+export function CarrierOutboundPanel({ enterpriseId, connectionId, revision, anchor, readAllowed, mode = "events" }: {
+  enterpriseId: string; connectionId: string; revision: number; anchor?: LogisticsAnchor; readAllowed: boolean; mode?: "events" | "commands";
+}) {
   const commands = mode === "commands", originalRequest = commands ? OutboundCommandOriginalRequest : OutboundOriginalRequest;
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm(), [input, setInput] = useState<ReturnType<typeof OutboundRequest.parse>>(),
     [originalInput, setOriginalInput] = useState<ReturnType<typeof originalRequest.parse>>();
-  const history = useQuery({ queryKey: [...queryKey, "carrier-outbound-history", mode, enterpriseId, connectionId, input], enabled: Boolean(input), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    (commands ? OutboundCommandPage : OutboundPage).parse(await request(`${logisticsPath(enterpriseId, connectionId)}/${commands ? "outbound-commands" : "outbound"}`, { method: "post", data: input, signal })) });
-  const original = useQuery({ queryKey: [...queryKey, "carrier-outbound-original", mode, enterpriseId, connectionId, originalInput], enabled: Boolean(originalInput), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    (commands ? OutboundCommandOriginal : OutboundOriginal).parse(await request(`${logisticsPath(enterpriseId, connectionId)}/${commands ? "outbound-command-original" : "outbound-original"}`, { method: "post", data: originalInput, signal })) });
-  const data = history.error || input?.connectionRevision !== revision ? undefined : history.data, value = original.error || originalInput?.connectionRevision !== revision ? undefined : original.data;
-  const busy = history.isFetching || original.isFetching;
+  const historyAllowed = readAllowed && input?.connectionRevision === revision;
+  const originalAllowed = readAllowed && originalInput?.connectionRevision === revision;
+  const history = useQuery({ queryKey: [...queryKey, "carrier-outbound-history", mode, enterpriseId, connectionId, input], enabled: historyAllowed, retry: false,
+    meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const page = (commands ? OutboundCommandPage : OutboundPage).parse(await request(`${logisticsPath(enterpriseId, connectionId)}/${commands ? "outbound-commands" : "outbound"}`, { method: "post", data: input, signal }));
+      if (page.rows.some(row => row.connectionId !== connectionId)) throw new Error("返回的出站记录不属于本次连接");
+      return page;
+    } });
+  const original = useQuery({ queryKey: [...queryKey, "carrier-outbound-original", mode, enterpriseId, connectionId, originalInput], enabled: originalAllowed, retry: false,
+    meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const query = originalInput?.query;
+      const expected = query ? (commands ? ("operationId" in query ? query.operationId : undefined) : ("outboxId" in query ? query.outboxId : undefined)) : undefined;
+      if (!expected) throw new Error("请先指定原出站编号");
+      const result = (commands ? OutboundCommandOriginal : OutboundOriginal).parse(await request(`${logisticsPath(enterpriseId, connectionId)}/${commands ? "outbound-command-original" : "outbound-original"}`, { method: "post", data: originalInput, signal }));
+      const returnedId = "operationId" in result ? result.operationId : result.outboxId;
+      if (returnedId !== expected || (result.status === "recorded") !== Boolean(result.value)
+        || result.value && (result.value.id !== expected || result.value.connectionId !== connectionId
+          || "operationId" in result.value && result.value.operationId !== expected)) throw new Error("返回的结果与本次连接或原出站编号不符");
+      return result;
+    } });
+  const data = historyAllowed ? confirmedLogisticsRead(history) : undefined;
+  const value = originalAllowed ? confirmedLogisticsRead(original) : undefined;
+  const busy = !readAllowed || history.isFetching || original.isFetching;
+  const originalTransport = !busy ? outboundOriginalTransport(value) : undefined;
   return <Form form={form} layout="vertical" initialValues={{ anchor }} onValuesChange={() => { setInput(undefined); setOriginalInput(undefined); }}>
     <FormSection title={commands ? "命令出站的原结果" : "原出站事件与作业结果"}>
       {commands && <p>查询已保存的原命令与结果。命令已保存不代表已发送；尚无结果时保留原号，继续核对原作业。</p>}
@@ -29,7 +61,9 @@ export function CarrierOutboundPanel({ enterpriseId, connectionId, revision, anc
       <Form.Item name="cutoffAt" label="截止时间（最多31日，留空取当前时间）"><Input placeholder="2026-12-06T00:00:00+08:00" disabled={busy} /></Form.Item>
       <ActionButton label="查询原出站" disabled={busy} onAction={async () => {
         const values = await form.validateFields(["anchor", "from", "cutoffAt"]);
-        setOriginalInput(undefined); setInput(OutboundRequest.parse({ connectionRevision: revision, query: { anchor: values.anchor, from: values.from, cutoffAt: values.cutoffAt || undefined, limit: 20 } }));
+        const next = OutboundRequest.parse({ connectionRevision: revision, query: { anchor: values.anchor, from: values.from, cutoffAt: values.cutoffAt || undefined, limit: 20 } });
+        setOriginalInput(undefined);
+        if (JSON.stringify(next) === JSON.stringify(input)) await history.refetch({ throwOnError: true }); else setInput(next);
       }} />
       <Form.Item name="originalId" label={commands ? "原命令操作号" : "原出站记录号"}><Input disabled={busy} /></Form.Item>
       <ActionButton label="按原号核对" disabled={busy} onAction={async () => {
@@ -60,6 +94,7 @@ export function CarrierOutboundPanel({ enterpriseId, connectionId, revision, anc
           {value.value.job?.originalReferenceSource === "persisted_outbound_request" && <p>原操作号来自发送前保存的原请求；尚未取得作业结果引用，请保留此原号。</p>}
           <LogisticsBusinessResultView label="远端原业务结果" value={value.value.remoteBusiness} />
           <LogisticsBusinessResultView label="本地原业务结果" value={value.value.localBusiness} />
+          {originalTransport && <OriginalTransportButton row={originalTransport} scope={{ enterpriseId, anchor: originalInput.query.anchor }} />}
         </>}
       </>}</QueryState>}
     </FormSection>

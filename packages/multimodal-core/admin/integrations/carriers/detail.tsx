@@ -14,18 +14,18 @@ export function CarrierDetailPage() {
 function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = useCarrierNavigation(), [form] = Form.useForm<Values>(), [basis, setBasis] = useState<number>(), operation = useCarrierOperation(enterpriseId, id);
   const [originalId, setOriginalId] = useState<string>(), queryClient = useQueryClient();
-  const originalOptions = (operationId?: string) => ({ queryKey: [...queryKey, "carrier-original", enterpriseId, id, operationId], staleTime: 0, retry: false,
+  const originalOptions = (operationId?: string, connectionRevision?: number) => ({ queryKey: [...queryKey, "carrier-original", enterpriseId, id, connectionRevision, operationId], staleTime: 0, retry: false,
     meta: { liveRefresh: false }, queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const selectedId = Id.parse(operationId);
       const result = CarrierReceiptLookup.parse(await request(`${connectionPath(enterpriseId, id)}/operations/${selectedId}`, { signal }));
       if (result.status === "recorded" && (result.receipt.operationId !== selectedId || result.receipt.connectionId !== id || result.receipt.enterpriseId !== enterpriseId)) throw new Error("原结果归属不符"); return result;
     } });
-  const original = useQuery({ ...originalOptions(originalId), enabled: false });
   const query = useQuery({ queryKey: [...queryKey, "carrier-detail", enterpriseId, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const result = CarrierDetail.parse(await request(connectionPath(enterpriseId, id), { signal })); if (result.connection.id !== id || result.connection.enterpriseId !== enterpriseId) throw new Error("连接与原页面不符"); return result;
   } });
   const detail = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined, connection = detail?.connection, active = connection?.state === "active";
-  const originalData = original.isSuccess && original.fetchStatus === "idle" && !original.isPlaceholderData ? original.data : undefined;
+  const original = useQuery({ ...originalOptions(originalId, connection?.revision), enabled: false });
+  const originalData = detail && original.isSuccess && original.fetchStatus === "idle" && !original.isPlaceholderData ? original.data : undefined;
   const changed = basis !== undefined && connection !== undefined && basis !== connection.revision;
   const manualEligible = Boolean(connection?.enabledAt && !active && connection.authorities.length && connection.authorities.every(group => group.mode === "platform" && group.rules.every(rule => [rule.authority, rule.creates, rule.approves, rule.confirms, rule.corrects].every(side => side === "platform") && rule.platformAccess === "edit")));
   const disabled = !detail || changed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), verb = active ? "停用连接" : "核验并启用连接";
@@ -41,7 +41,7 @@ function Detail({ enterpriseId, id }: { enterpriseId: string; id: string }) {
       throw new Error("当前无法核对本连接的原操作，请重读连接和读取权限");
     // 每次沿原会话查询键重读；按钮等待真实请求，原号相同也不能沿用旧业务结果。
     setOriginalId(nextId);
-    return queryClient.fetchQuery(originalOptions(nextId));
+    return queryClient.fetchQuery(originalOptions(nextId, connection?.revision));
   };
   const actions: CoreAdminPageAction<Values>[] = [
     { id: "back", kind: "navigate", label: "企业连接", slot: "navigation", to: destination("carrier-enterprise", { enterpriseId }) },

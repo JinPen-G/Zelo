@@ -8,7 +8,7 @@ import { CommunicationReceipt, CommunicationReceiptLookup } from "../../../../sr
 import { ExchangeIntake, ExchangePage, ExchangeQuery, ExchangeReview, ExchangeReviewRequest, LogisticsOriginal, LogisticsOriginalQuery, LogisticsResultRequest,
   type LogisticsAnchor } from "../../../../src/integrations/carrier-logistics/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../../../transport-resources/operation";
-import { destination, familyLabels, LogisticsAnchorSelect, LogisticsBusinessResultView, logisticsPath, LogisticsRecords, permit, useCarrierNavigation, useLogisticsCatalog } from "./shared";
+import { confirmedLogisticsRead, currentLogisticsAllows, destination, familyLabels, LogisticsAnchorSelect, LogisticsBusinessResultView, logisticsPath, LogisticsRecords, permit, useCarrierNavigation, useLogisticsCatalog } from "./shared";
 import { CarrierOutboundPanel } from "./outbound";
 export function CarrierLogisticsReviewPage() {
   const { params } = useCarrierNavigation(), { queryKey } = useCoreRequest();
@@ -22,15 +22,24 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
     [originalInput, setOriginalInput] = useState<ReturnType<typeof LogisticsResultRequest.parse>>(), [exchangeInput, setExchangeInput] = useState<ReturnType<typeof ExchangeQuery.parse>>(),
     [reviewInput, setReviewInput] = useState<ReturnType<typeof ExchangeReviewRequest.parse>>();
   const current = catalog.error ? undefined : catalog.data, fields = current?.capabilities.find(value => value.operation === "logistics.result.read")?.fields;
-  const original = useQuery({ queryKey: [...queryKey, "carrier-logistics-original", enterpriseId, connectionId, originalInput], enabled: Boolean(originalInput), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    LogisticsOriginal.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/original`, { method: "post", data: originalInput, signal })) });
+  const original = useQuery({ queryKey: [...queryKey, "carrier-logistics-original", enterpriseId, connectionId, originalInput], enabled: Boolean(originalInput), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const result = LogisticsOriginal.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/original`, { method: "post", data: originalInput, signal }));
+    if (result.operationId !== originalInput?.query.operationId) throw new Error("返回的收据不是本次查询的原操作");
+    return result;
+  } });
+  const confirmedCatalog = confirmedLogisticsRead(catalog);
+  const outboundReadAllowed = Boolean(confirmedCatalog && can("carrier-integrations:read")
+    && confirmedCatalog.capabilities.some(value => value.operation === "logistics.result.read" && value.fields.includes("result")));
+  const originalAllowed = originalInput && currentLogisticsAllows(confirmedCatalog, "logistics.result.read", originalInput);
+  const originalData = originalAllowed ? confirmedLogisticsRead(original) : undefined;
   const exchanges = useQuery({ queryKey: [...queryKey, "carrier-logistics-exchanges", enterpriseId, connectionId, exchangeInput], enabled: Boolean(exchangeInput), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
     ExchangePage.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/exchanges`, { method: "post", data: exchangeInput, signal })) });
+  const exchangeData = confirmedLogisticsRead(exchanges);
   const review = useQuery({ queryKey: [...queryKey, "carrier-logistics-review", enterpriseId, connectionId, reviewInput], enabled: Boolean(reviewInput), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
     ExchangeReview.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/review`, { method: "post", data: reviewInput, signal })) });
   const operation = useMultimodalOriginalOperation({ module: `carrier-logistics-intake:${connectionId}`, receipt: CommunicationReceipt.parse, lookup: CommunicationReceiptLookup.parse,
     identity: value => ({ id: value.communications.id, tenantId: value.tenantId, enterpriseId: value.enterpriseId }) }, undefined, enterpriseId);
-  const checked = review.error || !current || current.revision !== reviewInput?.connectionRevision ? undefined : review.data;
+  const reviewData = confirmedLogisticsRead(review), checked = reviewData && current && current.revision === reviewInput?.connectionRevision ? reviewData : undefined;
   const busy = catalog.isFetching || original.isFetching || exchanges.isFetching || review.isFetching || operation.busy;
   const editor = useCoreForm({ form, permissions: permit("carrier-integrations:operate"), disabled: busy || !checked || checked.intake !== "available" || operation.unknown || !operation.ready || Boolean(operation.receipt),
     onSave: async (values: Record<string, unknown>) => {
@@ -46,10 +55,12 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
   const actions = [
     { id: "back", kind: "navigate" as const, label: "运输查询", slot: "navigation" as const, to: destination("carrier-logistics", { enterpriseId, connectionId }) },
     { id: "original", kind: "command" as const, label: "查询原操作", disabled: busy || !fields || operation.unknown || editor.dirty, execute: async () => {
-      const query = await queryBasis(); setOriginalInput({ connectionRevision: current!.revision, fields: fields!, query }); setReviewInput(undefined);
+      const query = await queryBasis(), next = { connectionRevision: current!.revision, fields: fields!, query }; setReviewInput(undefined);
+      if (JSON.stringify(next) === JSON.stringify(originalInput)) await original.refetch({ throwOnError: true }); else setOriginalInput(next);
     } },
     { id: "exchange", kind: "command" as const, label: "读取原交换历史", disabled: busy || !fields || operation.unknown || editor.dirty, execute: async () => {
-      const values = await form.validateFields(["anchor"]); setExchangeInput(ExchangeQuery.parse({ anchor: values.anchor, limit: 20 }));
+      const values = await form.validateFields(["anchor"]), next = ExchangeQuery.parse({ anchor: values.anchor, limit: 20 });
+      if (JSON.stringify(next) === JSON.stringify(exchangeInput)) await exchanges.refetch({ throwOnError: true }); else setExchangeInput(next);
     } }
   ];
   return <><Form form={form} layout="vertical" initialValues={{ anchor, family: "waybills" }} onFinish={editor.formProps.onFinish} onValuesChange={(changed, all) => {
@@ -62,15 +73,20 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
         <Form.Item name="family" label="原操作所属业务" rules={[{ required: true }]}><Select disabled={busy || operation.unknown || editor.dirty} options={Object.entries(familyLabels).map(([value, label]) => ({ value, label }))} /></Form.Item>
         <Form.Item name="operationId" label="原操作号" rules={[{ required: true }]}><Input disabled={busy || operation.unknown || editor.dirty} /></Form.Item>
       </FormSection>
-      {originalInput && <QueryState loading={original.isPending || original.isFetching} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{original.data && !original.error && current?.revision === originalInput.connectionRevision && <>
-        <Alert type={original.data.status === "recorded" ? "info" : "warning"} title={original.data.status === "recorded" ? "已找到原办理收据" : "尚未取得原结果"}
-          description={`原操作 ${original.data.operationId} · 动作 ${original.data.action ?? "未知"} · 时间 ${original.data.recordedAt ?? "未知"}。此动作已记录不等于整单运输完成；不要换号重做。`} />
-        <LogisticsRecords rows={original.data.rows} />
-        <Button disabled={busy || original.data.nextOffset === null} onClick={() => setOriginalInput(value => value && ({ ...value, query: { ...value.query, offset: original.data!.nextOffset! } }))}>继续读取原结果</Button>
+      {originalInput && confirmedCatalog && !originalAllowed && <Alert type="warning" title="连接版本或原结果读取范围已变化" description="保留原操作号，请按当前连接重新查询。" />}
+      {originalInput && <QueryState loading={original.isPending || original.isFetching} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{originalData && <>
+        <Alert type={originalData.status === "recorded" ? "info" : "warning"} title={originalData.status === "recorded" ? "已找到原办理收据" : "尚未取得原结果"}
+          description={`原操作 ${originalData.operationId} · 动作 ${originalData.action ?? "未知"} · 时间 ${originalData.recordedAt ?? "未知"}。此动作已记录不等于整单运输完成；不要换号重做。`} />
+        <LogisticsRecords rows={originalData.rows} originalTransport={!busy && !operation.unknown && !editor.dirty
+          && originalData.status === "recorded" ? { enterpriseId, anchor: originalInput.query.anchor } : undefined} />
+        <Button disabled={busy || originalData.nextOffset === null} onClick={() => {
+          const offset = originalData.nextOffset;
+          if (offset !== null) setOriginalInput(value => value && ({ ...value, query: { ...value.query, offset } }));
+        }}>继续读取原结果</Button>
       </>}</QueryState>}
-      {exchangeInput && <QueryState loading={exchanges.isPending || exchanges.isFetching} error={exchanges.error} onRetry={() => exchanges.refetch({ throwOnError: true })}>{exchanges.data && !exchanges.error && <FormSection title="原交换历史">
-        <p>截止 {exchanges.data.cutoffAt} · {exchanges.data.complete ? "已到当前持久历史末页" : "仍有后续原记录"}；技术收到不代表业务接受。</p>
-        {exchanges.data.rows.map(row => <p key={row.id}>{row.operationId} · {row.disposition} · {row.reason ?? "无原差异码"} · {row.receivedAt}
+      {exchangeInput && <QueryState loading={exchanges.isPending || exchanges.isFetching} error={exchanges.error} onRetry={() => exchanges.refetch({ throwOnError: true })}>{exchangeData && <FormSection title="原交换历史">
+        <p>截止 {exchangeData.cutoffAt} · {exchangeData.complete ? "已到当前持久历史末页" : "仍有后续原记录"}；技术收到不代表业务接受。</p>
+        {exchangeData.rows.map(row => <p key={row.id}>{row.operationId} · {row.disposition} · {row.reason ?? "无原差异码"} · {row.receivedAt}
           <ActionButton label="核对原收据" variant="secondary" disabled={busy || operation.unknown || editor.dirty || !fields} onAction={async () => {
             if (operation.receipt) operation.prepareNext();
             form.setFieldValue("note", undefined);
@@ -78,7 +94,7 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
             setReviewInput(ExchangeReviewRequest.parse({ connectionRevision: current!.revision, anchor: query.anchor, exchangeOperationId: row.operationId, expectedDigest: row.digest, original: query }));
             editor.markClean();
           }} /></p>)}
-        <Button disabled={busy || !exchanges.data.next || editor.dirty || operation.unknown} onClick={() => setExchangeInput(value => value && ({ ...value, after: exchanges.data!.next!, cutoffAt: exchanges.data!.cutoffAt }))}>下一页交换历史</Button>
+        <Button disabled={busy || !exchangeData.next || editor.dirty || operation.unknown} onClick={() => setExchangeInput(value => value && ({ ...value, after: exchangeData.next!, cutoffAt: exchangeData.cutoffAt }))}>下一页交换历史</Button>
       </FormSection>}</QueryState>}
       {reviewInput && <QueryState loading={review.isPending || review.isFetching} error={review.error} onRetry={() => review.refetch({ throwOnError: true })}>{checked && <FormSection title="历史差异核对">
         <Alert type={checked.comparison === "consistent" ? "info" : "warning"} title={checked.comparison === "consistent" ? "本次可见原结果相符" : checked.comparison === "different" ? "原结果存在待核差异" : "尚不能完成比较"}
@@ -94,7 +110,7 @@ function Page({ enterpriseId, connectionId, anchor }: { enterpriseId: string; co
       {operation.receipt && <><Alert type="success" title="原客服已受理" description={`原工单 ${operation.receipt.communications.id}；接口差异仍待核。`} /><Button onClick={() => navigate("support-detail", { recordId: operation.receipt!.communications.id })}>打开原工单</Button></>}
     </RecordDetailLayout>
   </Form>{current && fields?.includes("result") && !operation.unknown && !editor.dirty && <>
-    <CarrierOutboundPanel key={`events:${connectionId}:${current.revision}`} enterpriseId={enterpriseId} connectionId={connectionId} revision={current.revision} anchor={anchor} />
-    <CarrierOutboundPanel key={`commands:${connectionId}:${current.revision}`} mode="commands" enterpriseId={enterpriseId} connectionId={connectionId} revision={current.revision} anchor={anchor} />
+    <CarrierOutboundPanel key={`events:${connectionId}:${current.revision}`} enterpriseId={enterpriseId} connectionId={connectionId} revision={current.revision} anchor={anchor} readAllowed={outboundReadAllowed} />
+    <CarrierOutboundPanel key={`commands:${connectionId}:${current.revision}`} mode="commands" enterpriseId={enterpriseId} connectionId={connectionId} revision={current.revision} anchor={anchor} readAllowed={outboundReadAllowed} />
   </>}</>;
 }

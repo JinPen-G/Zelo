@@ -1,10 +1,11 @@
 /** 仅消费原Core会话/HTTP/缓存及已注册页面，浏览器不创建服务身份或推断经营权限。 */
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Alert, Button, QueryState, Select, useCoreRequest } from "@rental-os/platform-admin/core";
 import { Table } from "@rental-os/platform-admin/ui";
 import { Id } from "../../../../src/enterprise-contracts";
-import { LogisticsCatalog, LogisticsChoices, type LogisticsAnchor, type LogisticsBusinessResult, type LogisticsRecord, type LogisticsWindow } from "../../../../src/integrations/carrier-logistics/contracts";
+import { LogisticsCatalog, LogisticsChoices, type LogisticsAnchor, type LogisticsBusinessResult, type LogisticsField, type LogisticsRecord, type LogisticsWindow } from "../../../../src/integrations/carrier-logistics/contracts";
+import { useCarrierNavigation } from "../shared";
 export { destination, permit, useCarrierNavigation } from "../shared";
 export const logisticsPath = (enterpriseId: string, connectionId: string) => `/enterprises/${Id.parse(enterpriseId)}/carrier-connections/${Id.parse(connectionId)}/logistics`;
 export const kindLabels = { plan: "运输计划", commission: "真实委托", waybill: "运单执行", handover: "双边交接", stay: "场站存储", task: "站内作业", position: "货物位置", movement: "货物移动", binding: "装拆箱", tracking: "货物轨迹", railway_booking: "铁路大宗请车" };
@@ -22,6 +23,15 @@ export function useLogisticsCatalog(enterpriseId: string, connectionId: string) 
     const result = LogisticsCatalog.parse(await request(`${logisticsPath(enterpriseId, connectionId)}/catalog`, { signal }));
     if (result.connectionId !== connectionId) throw new Error("原连接目录不符"); return result;
   } });
+}
+/** 查询外壳在后台刷新时保留子内容；原办理入口只使用已经确认的当前读取。 */
+export function confirmedLogisticsRead<Value>(query: Pick<UseQueryResult<Value>, "data" | "error" | "fetchStatus" | "isPlaceholderData" | "isSuccess">) {
+  return query.isSuccess && !query.error && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined;
+}
+export function currentLogisticsAllows(catalog: ReturnType<typeof LogisticsCatalog.parse> | undefined, operation: string,
+  request: { connectionRevision: number; fields: readonly LogisticsField[] }) {
+  return Boolean(catalog && catalog.revision === request.connectionRevision
+    && catalog.capabilities.some(value => value.operation === operation && request.fields.every(field => value.fields.includes(field))));
 }
 export function LogisticsAnchorSelect({ enterpriseId, connectionId, value, onChange, disabled = false }: {
   enterpriseId: string; connectionId: string; value?: LogisticsAnchor; onChange?: (value: LogisticsAnchor | undefined) => void; disabled?: boolean;
@@ -50,9 +60,25 @@ export function LogisticsWindowSummary({ window }: { window: LogisticsWindow }) 
   return <Alert type={window.complete ? "info" : "warning"} title={window.complete ? "此持久窗口完整" : "此窗口尚不完整"}
     description={`截止 ${window.cutoffAt}；范围 ${window.from ?? "截止时当前版本"}；获权明细 ${window.total ?? "未知"}；水位 ${window.watermark ?? "未取得"}。${window.complete ? "不证明外部同步完成或原在途清零。" : incomplete}`} />;
 }
-export function LogisticsRecords({ rows }: { rows: LogisticsRecord[] }) {
+type TransportEntry = { enterpriseId: string; anchor: LogisticsAnchor };
+export function OriginalTransportButton({ row, scope }: { row: Pick<LogisticsRecord, "type" | "id">; scope: TransportEntry }) {
+  const { can, navigate } = useCarrierNavigation(), id = Id.safeParse(row.id), { anchor, enterpriseId } = scope;
+  if (!id.success) return null;
+  if (row.type === "commission" && can("plans:read")) {
+    if (anchor.kind === "commission") return row.id === anchor.id
+      ? <Button onClick={() => navigate("transport-plans-received", { enterpriseId, recordId: id.data })}>打开原委托</Button> : null;
+    return <Button onClick={() => navigate("transport-plans-detail", { enterpriseId, kind: "commission", recordId: id.data })}>打开原委托</Button>;
+  }
+  const kind = row.type;
+  return (kind === "waybill" || kind === "trip") && can("waybills:read")
+    ? <Button onClick={() => navigate("waybills-detail", { enterpriseId, kind, recordId: id.data })}>{kind === "trip" ? "打开原趟次" : "打开原运单"}</Button> : null;
+}
+export function LogisticsRecords({ rows, originalTransport }: { rows: LogisticsRecord[]; originalTransport?: TransportEntry }) {
   return <Table dataSource={rows.map((row, index) => ({ ...row, rowKey: `${row.type}:${row.id}:${row.revision}:${index}` }))} rowKey="rowKey" pagination={false} columns={[
     { title: "原对象", render: (_, row) => <>{row.type}<br />{row.id}</> }, { title: "原修订", dataIndex: "revision" },
-    { title: "获权事实", render: (_, row) => <>{Object.entries(row.values).map(([key, value]) => <p key={key}>{key}：{value === null ? "未知／未发生" : String(value)}</p>)}</> }
+    { title: "获权事实", render: (_, row) => <>{Object.entries(row.values).map(([key, value]) => <p key={key}>{key}：{value === null ? "未知／未发生" : String(value)}</p>)}</> },
+    ...(originalTransport && rows.some(row => ["commission", "waybill", "trip"].includes(row.type))
+      ? [{ title: "原业务", key: "actions", render: (_: unknown, row: LogisticsRecord) => <OriginalTransportButton row={row} scope={originalTransport} /> }]
+      : [])
   ]} />;
 }
