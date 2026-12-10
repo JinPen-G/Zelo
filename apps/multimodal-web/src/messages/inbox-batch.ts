@@ -4,6 +4,7 @@ import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, t
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import { createCustomerCommunicationClientRoutes, CUSTOMER_COMMUNICATION_ROUTES as inbox,
   type CustomerCommunicationClientRequest } from "@rental-os/multimodal-core/client-communications";
+import { INBOX_DATES_ROUTE, inboxReceivedRange } from "./inbox-received-range";
 
 export const INBOX_BATCH_ROUTE = "message-inbox-batch";
 const destinations = { archive: "message-inbox-batch-archive", clear: "message-inbox-batch-clear" } as const;
@@ -49,16 +50,27 @@ async function groupKey(rows: readonly { id: string; revision: number }[]) {
 
 async function readInbox(http: CustomerCommunicationClientRequest, request: ClientPageRequest, scope: ClientScope, lifetime: ClientLifetime) {
   current(scope, lifetime);
+  const range = inboxReceivedRange(request.params.fromDay, request.params.untilDay), filters = inboxFilters(request);
   let source: unknown;
   const route = createCustomerCommunicationClientRoutes({ async request(path, input, life) {
     if (input.method !== "get" || path !== "/my/messages/inbox") throw new ClientError("denied");
-    source = await http.request(path, input, life);
+    source = await http.request(path, range ? { ...input, query: { ...input.query, ...range.query } } : input, life);
     return source;
   } }).find(route => route.id === inbox.inbox);
   if (!route) throw new ClientError("unavailable");
-  const page = await route.load({ params: inboxFilters(request), search: "" }, scope, lifetime);
+  const page = await route.load({ params: filters, search: "" }, scope, lifetime);
   current(scope, lifetime);
-  return { page, rows: unique(InboxRows.parse(source).rows) };
+  const rows = unique(InboxRows.parse(source).rows);
+  // 批量确认和准备都再次核对原范围，拒绝超出日期的意外投影。
+  if (range) {
+    const from = range.query.from ? Date.parse(range.query.from) : -Infinity;
+    const until = range.query.until ? Date.parse(range.query.until) : Infinity;
+    if (rows.some(row => { const at = Date.parse(row.receivedAt); return !Number.isFinite(at) || at < from || at > until; }))
+      throw new ClientError("unavailable");
+  }
+  const routedFilters: Record<string, string> = { ...filters };
+  if (range) Object.assign(routedFilters, range.params);
+  return { page, rows, range, filters: routedFilters };
 }
 
 const sameSnapshot = (left: z.infer<typeof Snapshot>, right: z.infer<typeof Snapshot>) => left.id === right.id
@@ -126,34 +138,34 @@ function batchAction(http: CustomerCommunicationClientRequest, operation: Operat
 
 export function customerInboxBatchRoutes(http: CustomerCommunicationClientRequest): ClientRoute[] {
   return [{ id: INBOX_BATCH_ROUTE, label: label("批量管理消息"), async load(request, scope, lifetime) {
-    const { page, rows } = await readInbox(http, request, scope, lifetime);
-    const { live, stale } = selectionOnPage(request, rows), filters = inboxFilters(request), ids = new Set(live.map(row => row.id));
-    const items: ClientItem[] = [{ id: "inbox", title: "返回消息列表", destination: { routeId: inbox.inbox, params: filters } }];
+    const { page, rows, range, filters } = await readInbox(http, request, scope, lifetime);
+    const { live, stale } = selectionOnPage(request, rows), ids = new Set(live.map(row => row.id));
+    const items: ClientItem[] = [{ id: "inbox", title: "返回消息列表", destination: { routeId: range ? INBOX_DATES_ROUTE : inbox.inbox, params: filters } }];
     for (const row of rows) {
       const next = ids.has(row.id) ? live.filter(value => value.id !== row.id) : [...live, Snapshot.parse(row)];
       items.push({ id: row.id, title: `${ids.has(row.id) ? "取消选择" : "选择"}：${row.title}`, detail: row.receivedAt,
         status: ids.has(row.id) ? "已选" : undefined, destination: { routeId: INBOX_BATCH_ROUTE, params: { ...filters, selected: selectionParam(next) } } });
     }
     for (const item of page.items) if ((item.id === "previous" || item.id === "next") && item.destination?.routeId === inbox.inbox) {
-      items.push({ ...item, destination: { routeId: INBOX_BATCH_ROUTE, params: item.destination.params } });
+      items.push({ ...item, destination: { routeId: INBOX_BATCH_ROUTE, params: { ...item.destination.params, ...range?.params } } });
     }
     if (live.length) for (const operation of ["archive", "clear"] as const) {
       if (operation === "archive" && filters.state === "archived") continue;
       items.push({ id: operation, title: `核对${labels[operation]}（${live.length} 条）`,
         destination: { routeId: destinations[operation], params: { ...filters, selected: selectionParam(live) } } });
     }
-    return { title: "批量管理本人消息", description: `仅选择当前页接收记录，切页会清空选择。已选 ${live.length} 条。${stale ? "有记录已变化，请重新选择。" : ""}`,
+    return { title: "批量管理本人消息", description: `${range?.description ?? ""}仅选择当前页接收记录，切页会清空选择。已选 ${live.length} 条。${stale ? "有记录已变化，请重新选择。" : ""}`,
       items, emptyText: "当前页没有可处理的消息。" };
   } }, ...(["archive", "clear"] as const).map(operation => ({ id: destinations[operation], label: label(labels[operation]), actions: [batchAction(http, operation)],
     async load(request, scope, lifetime) {
-      const { rows } = await readInbox(http, request, scope, lifetime);
-      const { live, stale } = selectionOnPage(request, rows), filters = inboxFilters(request);
+      const { rows, range, filters } = await readInbox(http, request, scope, lifetime);
+      const { live, stale } = selectionOnPage(request, rows);
       const allowed = !stale && live.length > 0 && !(operation === "archive" && filters.state === "archived");
       const items: ClientItem[] = [{ id: "choose-again", title: "返回批量选择",
         destination: { routeId: INBOX_BATCH_ROUTE, params: { ...filters, selected: selectionParam(live) } } }];
       if (!allowed) return { title: labels[operation], description: "当前页已没有完整的原选择，请返回列表核对。", items, emptyText: "没有可确认的消息。" };
       for (const target of live) items.push({ id: target.id, title: rows.find(row => row.id === target.id)!.title, detail: target.receivedAt });
-      return { title: `核对${labels[operation]}`, description: `仅处理下列 ${live.length} 条本人接收记录；接收截止 ${cutoff(live)}。${operation === "clear"
+      return { title: `核对${labels[operation]}`, description: `${range?.description ?? ""}仅处理下列 ${live.length} 条本人接收记录；接收截止 ${cutoff(live)}。${operation === "clear"
         ? "确认后这些消息不再出现在本人的消息列表，其他收件人和业务证据不受影响。" : "归档后可在已归档列表移回收件箱。"}`,
         items, emptyText: "没有可确认的消息。", actionBasis: JSON.stringify(live) };
     }

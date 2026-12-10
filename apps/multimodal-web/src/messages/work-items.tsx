@@ -7,14 +7,16 @@ import { CUSTOMER_COMMUNICATION_ROUTES as messages } from "@rental-os/multimodal
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { EventWorkItems, type EventWorkItem } from "@rental-os/multimodal-core/event-work-items";
 import { CustomerEventWorkItems } from "../assistant/event-work-items";
-import { readCustomerMessageOrigins } from "./origins";
+import { readCustomerMessageOriginsWithAnnouncement } from "./announcement";
 import { CustomerSupportResult } from "./support-result";
 import { CustomerSupportLinks, customerSupportLinkRoutes } from "./support-links";
 import { CustomerMessageInitialRead } from "./initial-read";
 import { CustomerStatementOrderLinks, customerStatementOrderRoute } from "./statement-orders";
-import { CustomerPaymentStatementLinks, customerPaymentStatementRoute } from "./payment-statements";
+import { CustomerStatementDownload } from "./statement-export";
 import { CustomerStatementInvoiceLinks } from "./statement-invoices";
+import { CustomerPaymentStatementLinks, customerPaymentStatementRoute } from "./payment-statements";
 import { CustomerUnreadCount } from "./unread-count";
+import { CustomerInboxDatesForm, INBOX_DATES_ROUTE } from "./inbox-dates";
 
 const localName = (routeId: string) => routeId.startsWith("multimodal.") ? routeId.slice("multimodal.".length) : routeId;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -37,7 +39,7 @@ function MessageOriginLinks({ context, http }: { context: ClientPageSupplementCo
     const slot = `ordinary-message-origin-links:${generation}`;
     setResult(undefined);
     const stop = view.subscribe(() => { if (!current()) view.runtime.cancel(slot); });
-    void view.runtime.withAccess(routeId, "page", slot, (scope, life) => readCustomerMessageOrigins(http, request, page, scope, life), undefined, { request })
+    void view.runtime.withAccess(routeId, "page", slot, (scope, life) => readCustomerMessageOriginsWithAnnouncement(http, request, page, scope, life), undefined, { request })
       .then(items => { if (active && current()) setResult({ key, items }); })
       .catch(error => {
         if (active && current() && !(error instanceof ClientError && error.code === "stale"))
@@ -117,9 +119,10 @@ function MessageWorkItems({ context, http }: { context: ClientPageSupplementCont
 }
 export function createCustomerEventWorkItemsSlots(http: OrdersClientRequest): Pick<ClientShellProps, "renderPageSupplement"> {
   return { renderPageSupplement(context) {
-    if (localName(context.routeId) === messages.inbox) return <CustomerUnreadCount context={context} http={http} />;
-    if (localName(context.routeId) === customerStatementOrderRoute) return <><CustomerStatementOrderLinks context={context} http={http} />
-      <CustomerStatementInvoiceLinks context={context} http={http} /></>;
+    if (localName(context.routeId) === messages.inbox) return <><CustomerUnreadCount context={context} http={http} /><CustomerInboxDatesForm context={context} /></>;
+    if (localName(context.routeId) === INBOX_DATES_ROUTE) return <CustomerInboxDatesForm context={context} />;
+    if (localName(context.routeId) === customerStatementOrderRoute) return <><CustomerStatementDownload context={context} http={http} />
+      <CustomerStatementOrderLinks context={context} http={http} /><CustomerStatementInvoiceLinks context={context} http={http} /></>;
     if (localName(context.routeId) === customerPaymentStatementRoute) return <CustomerPaymentStatementLinks context={context} http={http} />;
     if (localName(context.routeId) === "customer-communications-support-create") return <CustomerSupportResult context={context} http={http} />;
     if (customerSupportLinkRoutes.some(route => route === localName(context.routeId)))

@@ -2,8 +2,11 @@
 import { ClientError, type ClientAccessPort, type ClientContribution, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { createPublishingClientPort, publishingClientRoutes, type PublishingClientRequest } from "@rental-os/multimodal-core/client-publishing";
 import { customerInboxBatchRoutes } from "./inbox-batch";
+import { customerInboxDatesRoute } from "./inbox-dates";
 import { withReportPlanDescription } from "./report-plan";
-const publishingRoutes = (http: PublishingClientRequest) => [...withReportPlanDescription(publishingClientRoutes(createPublishingClientPort(http))), ...customerInboxBatchRoutes(http)];
+import { customerMessageAnnouncementRoute } from "./announcement";
+const publishingRoutes = (http: PublishingClientRequest) => [...withReportPlanDescription(publishingClientRoutes(createPublishingClientPort(http))),
+  ...customerInboxBatchRoutes(http), customerInboxDatesRoute(http), customerMessageAnnouncementRoute(http)];
 export function createMessagesPublishingContribution(http: PublishingClientRequest): ClientContribution {
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: publishingRoutes(http) };
 }
