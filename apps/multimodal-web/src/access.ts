@@ -1,11 +1,13 @@
 /** 货主页面准入消费同一Core的本人读取器；不根据菜单、角色名或本机缓存授予业务权限。
  * 新草稿也先读原本人需求入口，恢复只读原操作。业务状态及提交点仍由原服务复核。 */
 import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
-import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createQuoteNegotiationClientPort, QUOTE_NEGOTIATION_ROUTE, REQUEST_QUOTE_NEGOTIATION_ACTION } from "@rental-os/multimodal-core/client-quote-negotiation";
-import { createTransportTrackingClientPort, CUSTOMER_PROJECT_TRACKING_ROUTE } from "@rental-os/multimodal-core/client-tracking";
-import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
-import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
+import { CUSTOMER_PROJECT_TRACKING_ROUTE } from "@rental-os/multimodal-core/client-tracking";
+import { createCustomerWaybillTrackingPort } from "./transport/waybill-tracking";
+import { createCustomerOrderFlowPorts } from "./transport/customer-order-flow";
+import { createCustomerAftercareClientPort } from "./transport/customer-aftercare";
+import { bookingWithCurrentActions } from "./transport/booking-continuation";
 import { exceptionsClientRoutes } from "./transport/exceptions";
 import { deliveryReceiptFileDestination } from "./transport/receipt-file";
 import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
@@ -30,8 +32,8 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, { suggestionRewardDestination }), session),
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
   const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
-  const orders = createOrdersClientPort(http), bookings = createBookingsClientPort(http);
-  const tracking = createTransportTrackingClientPort(http);
+  const { orders, bookings } = createCustomerOrderFlowPorts(http);
+  const tracking = createCustomerWaybillTrackingPort(http);
   const negotiation = createQuoteNegotiationClientPort(http);
   const { settlements, refundApplications, prepaidBalances, benefits, benefitReturns, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
@@ -69,7 +71,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
     "transport-draft": order(orders.demands, ["save-transport-draft"]),
     "service-draft": order(orders.demands, ["save-service-draft"]),
     "transport-bookings": booking(bookings.bookings),
-    "transport-booking": booking(bookings.booking, ["accept-booking", "decline-booking", "cancel-booking"]),
+    "transport-booking": booking(bookingWithCurrentActions(bookings.booking), ["accept-booking", "decline-booking", "cancel-booking"]),
     "transport-booking-request": booking(bookings.request, ["request-booking"])
   };
   const messages = createMessagesPublishingAccess(http, session), messageRoutes = new Set(createMessagesPublishingContribution(http).routes.map(route => route.id));
@@ -81,7 +83,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);
     } };
-  const exceptions = createExceptionsClientPort(http, attachments ? { deliveryReceiptFileDestination } : {});
+  const exceptions = createCustomerAftercareClientPort(http, attachments ? { deliveryReceiptFileDestination } : {});
   for (const route of exceptionsClientRoutes(exceptions)) (policies as Record<string, Policy>)[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: exceptions.readReceipt
   };
@@ -111,7 +113,9 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
         if (request.purpose !== "page" && !request.actionId) return { status: "denied" };
         const page = request.request ?? { params: {}, search: "" };
         if (["transport-draft", "service-draft"].includes(request.routeId) && page.params.id) return { status: "denied" };
-        await policy.read(page, request.scope, lifetime);
+        const currentPage = await policy.read(page, request.scope, lifetime);
+        if (request.purpose === "action" && !request.reference && request.actionId
+          && currentPage.availableActionIds?.includes(request.actionId) === false) return { status: "unavailable" };
       }
       lifetime.assertCurrent();
       return { status: "allowed" };

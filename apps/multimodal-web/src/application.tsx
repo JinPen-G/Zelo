@@ -3,16 +3,17 @@ import { createClientRuntime, createClientView, type ClientAccessPort, type Clie
   type ClientOperationStore, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
-import { createOrdersClientPort, type OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
+import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createQuoteNegotiationClientPort } from "@rental-os/multimodal-core/client-quote-negotiation";
 import { customerOrderItems } from "@rental-os/multimodal-core/client-customer";
-import { createBookingsClientPort } from "@rental-os/multimodal-core/client-bookings";
-import { createTransportTrackingClientPort } from "@rental-os/multimodal-core/client-tracking";
+import { createCustomerOrderFlowPorts, withCustomerOrderFlowResults } from "./transport/customer-order-flow";
+import { createCustomerWaybillTrackingPort, customerWaybillTrackingDestination } from "./transport/waybill-tracking";
 import { transportTrackingClientRoutes } from "./transport/tracking";
 import { transportClientRoutes, TRANSPORT_CLIENT_ROUTES } from "./transport";
 import { createCustomerDeliveryProgressPort } from "./transport/delivery-progress";
+import { withCustomerDeliveryActualField } from "./transport/delivery-actual-field";
 import { bookingClientRoutes } from "./transport/bookings";
-import { createExceptionsClientPort } from "@rental-os/multimodal-core/client-exceptions";
+import { createCustomerAftercareClientPort, withCustomerAftercareResults } from "./transport/customer-aftercare";
 import { exceptionsClientRoutes } from "./transport/exceptions";
 import { deliveryReceiptFileDestination } from "./transport/receipt-file";
 import { createMultimodalFinanceRoutes } from "./finance/contribution";
@@ -46,7 +47,7 @@ import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
 export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles, attachments?: CustomerAttachmentServices): ClientContribution {
-  const business = createCustomerBusinessPorts(http, files), orders = createOrdersClientPort(http, { orderItems: customerOrderItems }), invoiceSplits = createInvoiceRequestSplitClientPort(http);
+  const business = createCustomerBusinessPorts(http, files), { orders, bookings } = createCustomerOrderFlowPorts(http, { orderItems: customerOrderItems }), invoiceSplits = createInvoiceRequestSplitClientPort(http);
   const financeRoutes = [...createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, { ...business.invoices, request: invoiceSplits.withRequestSplitEntry(business.invoices.request) }),
     ...invoiceRequestSplitClientRoutes(invoiceSplits.family),
     ...refundApplicationsClientRoutes(business.refundApplications), ...prepaidBalancesClientRoutes(business.prepaidBalances),
@@ -59,8 +60,8 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...createCustomerProfileContribution(http, session).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
     ...transportClientRoutes({ ...orders, quote: withQuoteNegotiationEntry(orders.quote) }), quoteNegotiationClientRoute(createQuoteNegotiationClientPort(http)),
-    ...transportTrackingClientRoutes(createTransportTrackingClientPort(http)), ...bookingClientRoutes(createBookingsClientPort(http)),
-    ...exceptionsClientRoutes(createCustomerDeliveryProgressPort(http, createExceptionsClientPort, TRANSPORT_CLIENT_ROUTES.order,
+    ...transportTrackingClientRoutes(createCustomerWaybillTrackingPort(http)), ...bookingClientRoutes(bookings),
+    ...exceptionsClientRoutes(createCustomerDeliveryProgressPort(http, createCustomerAftercareClientPort, TRANSPORT_CLIENT_ROUTES.order,
       attachments ? { deliveryReceiptFileDestination } : {})), business.financeHub, ...financeRoutes
   ] };
 }
@@ -84,14 +85,17 @@ export function createMultimodalWebsite(input: {
   let renderPageSupplement: NonNullable<ClientShellProps["renderPageSupplement"]> = context =>
     messageSlots.renderPageSupplement?.(context) ?? attachmentSlots.renderPageSupplement?.(context);
   if (input.messageWorkItems) {
+    renderPageSupplement = withCustomerOrderFlowResults(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerInvoiceProgressSlots(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerStatementPaymentSlots(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerTransferProgressSlots(input.messageWorkItems, renderPageSupplement);
     renderPageSupplement = withCustomerInvoiceColourLinks(input.messageWorkItems, renderPageSupplement);
-    renderPageSupplement = withCustomerOrderTransportProgress(input.messageWorkItems, renderPageSupplement);
+    renderPageSupplement = withCustomerOrderTransportProgress(input.messageWorkItems, renderPageSupplement, customerWaybillTrackingDestination);
+    renderPageSupplement = withCustomerAftercareResults(input.messageWorkItems, renderPageSupplement);
   }
   if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement, input.projectTransportTasks, input.projectExplanationTasks);
-  const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots, renderPageSupplement };
+  const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
+    renderActionField: withCustomerDeliveryActualField(attachmentSlots.renderActionField), renderPageSupplement };
   const Website = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   return { Website, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

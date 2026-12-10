@@ -29,19 +29,23 @@ export function createCustomerMessagesConsumer(routes: readonly ClientRoute[], s
       const page = await route.load(request, scope, lifetime); lifetime.assertCurrent();
       return { ...page, description: "已读状态以服务端保存为准；个人清空不删除业务证据。" };
     } } satisfies ClientRoute;
-    if (!detail || !responseAction(route.id)) return route;
+    const response = responseAction(route.id);
+    if (!detail || !response) return route;
     return { ...route, async load(request, scope, lifetime) {
-      const back = { id: "original-support", title: "返回原工单进度", destination: { routeId: support.detail, params: { id: supportId.parse(request.params.id) } } };
+      const id = supportId.parse(request.params.id);
+      const back = { id: "original-support", title: "返回原工单进度", destination: { routeId: support.detail, params: { id } } };
       try {
         const page = await route.load(request, scope, lifetime); lifetime.assertCurrent();
         return { ...page, items: [...page.items, back] };
       } catch (error) {
         lifetime.assertCurrent();
         if (!(error instanceof ClientError) || error.code !== "unavailable") throw error;
-        // 关闭或重开后旧办理页不再适用，仍可从同一权威读到当前本人工单。
+        // 原工单确认动作已撤下时才切为只读。暂时读取失败不能冒充工单状态变化。
         const original = await detail.load(request, scope, lifetime); lifetime.assertCurrent();
-        return { title: original.title, description: "当前工单状态不能办理此操作，请返回原工单查看进度。",
-          items: [back], emptyText: "原工单当前不可读。" };
+        if (original.items.some(item => item.id === `action-${response}` && item.destination?.routeId === route.id && item.destination.params?.id === id))
+          throw error;
+        return { ...original, description: ["此操作已不适用于当前工单。", original.description].filter(Boolean).join(" "),
+          actionBasis: undefined, availableActionIds: [], items: [...original.items, back] };
       }
     } } satisfies ClientRoute;
   });

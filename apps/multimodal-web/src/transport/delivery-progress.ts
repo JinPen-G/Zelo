@@ -6,8 +6,9 @@ import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orde
 
 type OrderRoute = typeof import("./index").TRANSPORT_CLIENT_ROUTES.order;
 type ExceptionsFactory = typeof createExceptionsClientPort;
-const routes = { workspace: "transport-exceptions", record: "transport-exception", fulfillment: "transport-fulfillment" } satisfies
-  Pick<typeof EXCEPTIONS_CLIENT_ROUTES, "workspace" | "record" | "fulfillment">;
+const routes = { workspace: "transport-exceptions", record: "transport-exception", fulfillment: "transport-fulfillment",
+  authority: "transport-receipt-authority" } satisfies
+  Pick<typeof EXCEPTIONS_CLIENT_ROUTES, "workspace" | "record" | "fulfillment" | "authority">;
 const Id = z.string().uuid();
 const deliveryEntry = (orderId: string): ClientItem => ({ id: "original-delivery-batches", title: "查看本合同分批交付与签收",
   destination: { routeId: routes.workspace, params: { id: orderId, kind: "delivery" } } });
@@ -38,8 +39,15 @@ export function deliveryRecordWithBatchReturn(load: ClientRoute["load"]): Client
   return async (request, scope, lifetime) => {
     const page = await load(request, scope, lifetime); lifetime.assertCurrent();
     if (request.params.kind !== "delivery") return page;
-    return { ...page, items: page.items.map(item => item.id === "back" && item.destination?.routeId === routes.workspace
-      ? { ...deliveryEntry(Id.parse(item.destination.params?.id)), id: item.id, title: "返回本合同分批交付与签收" } : item) };
+    const missingAuthority = page.items.filter(item => item.id === "no-authority"),
+      originalOrder = page.items.filter(item => item.id === "back" && item.destination?.routeId === routes.workspace);
+    if (missingAuthority.length && (missingAuthority.length !== 1 || originalOrder.length !== 1)) throw new ClientError("unavailable");
+    // 缺授权标记和合同定位均来自原批次读取；不从请求参数推测合同，也不在此授予签收权。
+    const authorityEntry: ClientItem | undefined = missingAuthority.length ? { id: "delivery-authority", title: "办理本合同收货授权",
+      destination: { routeId: routes.authority, params: { id: Id.parse(originalOrder[0].destination?.params?.id) } } } : undefined;
+    return { ...page, items: page.items.flatMap(item => item.id === "back" && item.destination?.routeId === routes.workspace
+      ? [{ ...deliveryEntry(Id.parse(item.destination.params?.id)), id: item.id, title: "返回本合同分批交付与签收" }]
+      : item.id === "no-authority" && authorityEntry ? [item, authorityEntry] : [item]) };
   };
 }
 

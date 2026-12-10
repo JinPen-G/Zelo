@@ -2,6 +2,7 @@
 import type { ClientAction, ClientContribution, ClientRoute } from "@rental-os/platform-client-contracts";
 import { action, field, route, text } from "./index";
 import { deliveryRecordWithBatchReturn } from "./delivery-progress";
+import { deliveryContinuation } from "./delivery-continuation";
 export interface MultimodalExceptionsClientPort {
   home: ClientRoute["load"]; workspace: ClientRoute["load"]; record: ClientRoute["load"]; fulfillment: ClientRoute["load"];
   report: ClientRoute["load"]; authority: ClientRoute["load"]; revoke: ClientRoute["load"]; confirm: ClientRoute["load"]; decide: ClientRoute["load"];
@@ -33,7 +34,7 @@ export function exceptionsClientRoutes(port: MultimodalExceptionsClientPort): Cl
       action("transport-change-agreement", "accept-transport-change-agreement", text("同意所示方案，待合同实施", "Accept these terms for original contract implementation"), [evidence], port.prepareChangeAgreementAccept, port),
       action("transport-change-agreement", "reject-transport-change-agreement", text("拒绝所示方案并说明原因", "Reject these terms with evidence"), [evidence], port.prepareChangeAgreementReject, port)
     ]),
-    route("transport-delivery-proxy-verify", text("核验纸质回单", "Verify the original paper receipt"), port.proxyVerify, false, [
+    route("transport-delivery-proxy-verify", text("核验纸质回单", "Verify the original paper receipt"), deliveryContinuation(port, "proxyVerify"), false, [
       action("transport-delivery-proxy-verify", "verify-transport-delivery-proxy", text("核验通过，登记原实收", "Verify and record the original receipt"), [
         field("authorityNumber", "上方原收货授权序号", "Receipt authority number shown above"), evidence
       ], port.prepareProxyVerify, port),
@@ -132,7 +133,7 @@ export function exceptionsClientRoutes(port: MultimodalExceptionsClientPort): Cl
     route("transport-receipt-revoke", text("撤销收货授权", "Revoke receipt authority"), port.revoke, false, [
       action("transport-receipt-revoke", "revoke-receipt-authority", text("确认撤销本项授权", "Confirm revocation"), [evidence], port.prepareRevoke, port)
     ]),
-    route("transport-delivery-confirm", text("逐行确认本批签收", "Confirm this delivery by cargo line"), port.confirm, false, [
+    route("transport-delivery-confirm", text("逐行确认本批签收", "Confirm this delivery by cargo line"), deliveryContinuation(port, "confirm"), false, [
       action("transport-delivery-confirm", "confirm-transport-delivery", text("确认本批实际签收与差异", "Confirm actual receipt and discrepancies"), [
         field("actualLines", "逐行填写：序号｜实收｜拒收｜短少｜实收中破损｜实测净重｜实测体积｜本行货况依据。每行一条，数量0须明填；未测净重或体积填-。", "One line each: number | received | refused | shortage | damaged received | measured net weight | volume m3 | cargo evidence. Enter explicit zeroes; use - for unmeasured dimensions.", true, true, 18000),
         field("weightUnit", "计量重量单位（kg／tonne，有实收必填）", "Measured weight unit: kg / tonne", false),
